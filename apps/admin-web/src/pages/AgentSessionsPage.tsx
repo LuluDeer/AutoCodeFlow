@@ -65,6 +65,7 @@ import { argsSummary } from '../utils/toolArgs';
 import { buildToolColumns } from './agent-sessions/ToolColumns';
 import { buildSessionColumns, statusTag, usageOf } from './agent-sessions/SessionColumns';
 import AgentSessionsMobileList from './agent-sessions/AgentSessionsMobileList';
+import SessionControlPanel from './agent-sessions/SessionControlPanel';
 import { buildChildColumns, buildStepColumns } from './agent-sessions/DetailColumns';
 import { parseApprovalPreview, type AgentApprovalWithExcerpt } from './agent-sessions/approvalExcerpt';
 import { useDecideApproval } from './agent-sessions/useDecideApproval';
@@ -454,6 +455,13 @@ export default function AgentSessionsPage() {
       setResuming(false);
     }
   }, [detail, refreshDetail, load, t]);
+
+  // 会话控制（取消/续发）成功后重读详情与列表：服务端状态才是唯一事实源。
+  // 详情走 silent 刷新：不把抽屉打回 loading（避免卸载控制区、丢失续发草稿）。
+  const refreshSession = useCallback(async (id: string) => {
+    await refreshDetail(id, true);
+    await load({ silent: true });
+  }, [refreshDetail, load]);
 
   // A1 审批闭环（实施轮 #12 前端半边）：审批单处置。
   //
@@ -980,6 +988,7 @@ export default function AgentSessionsPage() {
               </Space>
             </Paragraph>
             <AgentSessionLiveBanner status={streamStatus} live={live} t={t} />
+            <SessionControlPanel session={detail} ready={detailState === 'ready'} onRefresh={refreshSession} />
             {/* R171 体量压缩：单文本 Paragraph 5 行折 1 行（等价；本文件基线只减不增）。 */}
             {detail.waitingFor && <Paragraph><Text type="warning">⏳ {detail.waitingFor}</Text></Paragraph>}
             {/* incident 会话的 errorMessage 是「AI 复盘为什么没跑」，不是事件原因；

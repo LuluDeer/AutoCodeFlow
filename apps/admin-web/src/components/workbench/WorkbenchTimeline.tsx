@@ -28,7 +28,7 @@ import { copyText } from '../../utils/clipboard';
 import { message } from '../../utils/toast';
 import { clip, formatTime, statusTone, stripActorPrefix } from '../../pages/workbench/format';
 import { isTerminalStatus } from '../../pages/workbench/session-status';
-import { approvalDisplay, sessionStatusLabel, toolStatusLabel } from './statusLabel';
+import { approvalDisplay, approvalTone, sessionStatusLabel, toolStatusLabel } from './statusLabel';
 
 import type {
   WorkbenchApprovalDecision,
@@ -59,10 +59,98 @@ const FAILED_TOOL_STATUSES = new Set(['failed', 'error', 'timeout', 'denied', 'c
 
 export type WorkbenchApprovalAction = WorkbenchApprovalDecision | 'grant-session';
 
-type ApprovalWithCall = WorkbenchApprovalItem & { callId?: string | null };
+/** 兼容旧快照/旧测试夹具的宽松形状：新契约字段已进 WorkbenchApprovalItem。 */
+type ApprovalWithCall = WorkbenchApprovalItem;
 type ToolCallWithRaw = WorkbenchToolCall & { callId?: string | null; argsRaw?: unknown };
 type ApprovalCommand = { text: string; truncated: boolean };
 const COMMAND_PREVIEW_LIMIT = 200;
+
+/**
+ * R31 · 审批参数预览（后端已脱敏、≤2KB）：
+ *   · 新单是 JSON 信封 `{ truncated, omittedBytes?, args }`。后端 previewEnvelope
+ *     把已经是 JSON 字符串的 argsJson 再放进 args → 真实信封的 args 是「字符串」，
+ *     所以先对外层 args 再 JSON.parse 一次，得到对象/数组后格式化成可读文本；
+ *     第二次解析失败（如 args 被截成半个 JSON）则原样展示字符串，不丢片段；
+ *   · 兼容旧夹具的 `args` 直接是对象形状（照常格式化）；
+ *   · 解析失败 / 非信封 → 原样展示（不猜参数、不把它当命令）；
+ *   · 旧单 preview 为 null → 完全沿用 argsDigest 旧路径，不显示「无参数」。
+ * truncated=true 只表示「后端已截断」：界面必须提示，并展示 omittedBytes（仅有限
+ * 非负数）；不能当完整命令展示/复制。
+ * 展示裁到 APPROVAL_PREVIEW_LIMIT 加省略号；复制的是解析后的完整预览文本。
+ */
+export interface ApprovalPreviewText {
+  /** 解析后的完整可读预览（复制用，不裁切）。 */
+  copyText: string;
+  /** 界面展示文本（超长时带省略号）。 */
+  text: string;
+  /** 后端信封声明参数已截断。 */
+  truncated: boolean;
+  /** 后端信封声明的已省略字节数（只保留有限非负数）。 */
+  omittedBytes?: number;
+}
+const APPROVAL_PREVIEW_LIMIT = 600;
+
+function previewValueText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value === undefined) return '';
+  if (value === null) return 'null';
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  try { return JSON.stringify(value) ?? String(value); } catch { return String(value); }
+}
+
+function previewArgsText(args: unknown): string {
+  if (args !== null && typeof args === 'object' && !Array.isArray(args)) {
+    return Object.entries(args as Record<string, unknown>)
+      .map(([key, value]) => `${key}: ${previewValueText(value)}`)
+      .join('\n');
+  }
+  if (Array.isArray(args)) {
+    try { return JSON.stringify(args, null, 2) ?? previewValueText(args); } catch { return previewValueText(args); }
+  }
+  return previewValueText(args);
+}
+
+/** 真实信封的 args 是 argsJson 二次转义后的字符串：解析成功得到对象/数组再格式化，失败原样展示。 */
+function previewArgsFromEnvelope(args: unknown): string {
+  if (typeof args === 'string') {
+    try {
+      const inner: unknown = JSON.parse(args);
+      if (inner !== null && typeof inner === 'object') return previewArgsText(inner);
+    } catch {
+      // 被截断的 args 不是完整 JSON：原样展示已返回的片段。
+    }
+    return args;
+  }
+  return previewArgsText(args);
+}
+
+// eslint-disable-next-line react-refresh/only-export-components -- R31: pure parser exported for boundary tests
+export function parseApprovalPreview(raw: string | null | undefined): ApprovalPreviewText | null {
+  if (typeof raw !== 'string') return null;
+  const source = raw.trim();
+  if (!source) return null;
+  let envelope: Record<string, unknown> | null = null;
+  try {
+    const parsed: unknown = JSON.parse(source);
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) && 'args' in parsed) {
+      envelope = parsed as Record<string, unknown>;
+    }
+  } catch {
+    envelope = null;
+  }
+  const copyText = envelope ? previewArgsFromEnvelope(envelope.args) : source;
+  if (!copyText) return null;
+  const omittedRaw = envelope?.omittedBytes;
+  const omittedBytes = typeof omittedRaw === 'number' && Number.isFinite(omittedRaw) && omittedRaw >= 0
+    ? omittedRaw
+    : undefined;
+  return {
+    copyText,
+    text: clip(copyText, APPROVAL_PREVIEW_LIMIT),
+    truncated: envelope?.truncated === true,
+    ...(omittedBytes === undefined ? {} : { omittedBytes }),
+  };
+}
 
 function stepRoleLabel(t: (k: string) => string, role: string): string {
   switch (role) {
@@ -168,6 +256,7 @@ function StepCard({ step }: { step: WorkbenchStep }) {
     <div
       data-testid="workbench-step"
       data-role={step.role}
+      data-step-seq={step.seq}
       className={`cxwb-msg${modifier}`}
     >
       <span className="cxwb-msg-avatar" aria-hidden="true">{roleIcon(step.role)}</span>
@@ -240,6 +329,8 @@ function ApprovalDecisionButtons({
   onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
 }) {
   const { t } = useTranslation();
+  // R32：fail-closed —— 只有后端明确投影 true 才暴露 grant-session（旧夹具/未投影不猜值）。
+  const sessionEligible = item.sessionGrantEligible === true;
   return (
     <div className="cxwb-approval-decisions">
       <Button
@@ -251,14 +342,18 @@ function ApprovalDecisionButtons({
       >
         {t('workbench.approval.deny')}
       </Button>
-      <Button
-        size="small"
-        loading={acting}
-        data-testid="workbench-approval-decision-grant-session"
-        onClick={() => onDecide(item.approvalKey, 'grant-session')}
-      >
-        {t('workbench.approval.grantSession')}
-      </Button>
+      {sessionEligible ? (
+        <Button
+          size="small"
+          loading={acting}
+          title={t('workbench.approval.grantSessionHint')}
+          aria-description={t('workbench.approval.grantSessionHint')}
+          data-testid="workbench-approval-decision-grant-session"
+          onClick={() => onDecide(item.approvalKey, 'grant-session')}
+        >
+          {t('workbench.approval.grantSession')}
+        </Button>
+      ) : null}
       <Button
         size="small"
         type="primary"
@@ -274,12 +369,21 @@ function ApprovalDecisionButtons({
   );
 }
 
-function ApprovalCopy({ value, kind }: { value: string; kind: 'command' | 'digest' }) {
+function ApprovalCopy({ value, kind }: { value: string; kind: 'command' | 'digest' | 'preview' }) {
   const { t } = useTranslation();
-  const label = kind === 'command' ? t('workbench.approval.copyCommand') : t('workbench.approval.copyDigest');
+  const label = kind === 'command'
+    ? t('workbench.approval.copyCommand')
+    : kind === 'preview'
+      ? t('workbench.approval.previewCopy')
+      : t('workbench.approval.copyDigest');
+  const copied = kind === 'command'
+    ? t('workbench.approval.commandCopied')
+    : kind === 'preview'
+      ? t('workbench.approval.previewCopied')
+      : t('workbench.approval.digestCopied');
   const copy = async () => {
     if (await copyText(value)) {
-      message.success(kind === 'command' ? t('workbench.approval.commandCopied') : t('workbench.approval.digestCopied'));
+      message.success(copied);
     } else {
       message.error(t('workbench.approval.copyFailed'));
     }
@@ -287,7 +391,7 @@ function ApprovalCopy({ value, kind }: { value: string; kind: 'command' | 'diges
   return (
     <Button
       className="cxwb-approval-copy"
-      data-testid="workbench-approval-copy"
+      data-testid={kind === 'preview' ? 'workbench-approval-preview-copy' : 'workbench-approval-copy'}
       type="text"
       size="small"
       title={label}
@@ -312,7 +416,9 @@ function ApprovalCard({
   const { t } = useTranslation();
   const pending = item.status === 'pending';
   const digest = item.argsDigest?.trim();
-  const { status, actor, withdrawn } = approvalDisplay(t, item);
+  const preview = parseApprovalPreview((item as ApprovalWithCall).preview);
+  const { status, actor, outcome } = approvalDisplay(t, item);
+  const tone = approvalTone(outcome);
 
   /**
    * 审批卡键盘快捷键（第 12 轮，交互改进；结构参照 R8 审批卡、R9 审批裁决语义）：
@@ -322,12 +428,14 @@ function ApprovalCard({
    * 不绑定 Esc——抽屉关闭沿用既有契约。
    */
   const onCardKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (!pending) return;
+    if (!pending || acting || item.canDecide === false) return;
     const native = event.nativeEvent;
     if (native.isComposing) return;
     const target = event.target as HTMLElement | null;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
-      || target.tagName === 'SELECT' || target.isContentEditable)) {
+    // 输入类控件与按钮/链接等交互元素交给原生行为（Enter 激活按钮走 click），
+    // 不冒泡到卡片快捷键——否则聚焦「拒绝」按 Enter 会被这里吞成 grant。
+    if (target && (target.isContentEditable
+      || target.closest('button, a, [role="button"], input, textarea, select, [contenteditable="true"]') !== null)) {
       return;
     }
     const decision: WorkbenchApprovalAction | null =
@@ -344,6 +452,7 @@ function ApprovalCard({
     <div
       data-testid="workbench-approval-card"
       data-approval-key={item.approvalKey}
+      data-approval-outcome={outcome}
       tabIndex={-1}
       role="group"
       aria-label={item.toolName}
@@ -352,15 +461,41 @@ function ApprovalCard({
     >
       <div className="cxwb-approval-head">
         <span className="cxwb-approval-title">{item.toolName}</span>
-        {pending ? <span className="cx-pill cx-pill--warning">{status}</span> : (
+        {pending ? <span className={pillClass(tone)}>{status}</span> : (
           <span className="cxwb-approval-receipt" role="status">
             {actor ? <span>{actor}</span> : null}
-            <span className={pillClass(withdrawn ? 'default' : statusTone(item.status))}>{status}</span>
+            <span className={pillClass(tone)}>{status}</span>
           </span>
         )}
       </div>
       {item.reason ? <div className="cxwb-approval-reason">{item.reason}</div> : null}
-      {command ? (
+      {preview ? (
+        <div className="cxwb-approval-data" style={{ display: 'block' }}>
+          <div className="cxwb-approval-preview-head" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="cxwb-approval-meta">{t('workbench.approval.preview')}</span>
+            {preview.truncated ? (
+              <span className="cxwb-approval-meta" data-testid="workbench-approval-preview-truncated">
+                {t('workbench.approval.previewTruncated')}
+              </span>
+            ) : null}
+            {preview.truncated && preview.omittedBytes !== undefined ? (
+              <span className="cxwb-approval-meta" data-testid="workbench-approval-preview-omitted">
+                {`${preview.omittedBytes} B`}
+              </span>
+            ) : null}
+          </div>
+          <pre
+            data-testid="workbench-approval-preview"
+            className="cxwb-approval-digest cxwb-approval-preview"
+            style={{ margin: 0, whiteSpace: 'pre-wrap', userSelect: 'text' }}
+          >
+            {preview.text}
+          </pre>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <ApprovalCopy kind="preview" value={preview.copyText} />
+          </div>
+        </div>
+      ) : command ? (
         <div className="cxwb-approval-data">
           <code data-testid="workbench-approval-command" className="cxwb-approval-command">
             {pending && !command.truncated
@@ -371,14 +506,21 @@ function ApprovalCard({
           {pending && !command.truncated ? <ApprovalCopy kind="command" value={command.text} /> : null}
         </div>
       ) : null}
-      {digest && pending ? (
+      {preview ? (
+        digest ? (
+          <details className="cxwb-approval-meta">
+            <summary>{t('workbench.approval.digest')}</summary>
+            <code className="cxwb-approval-digest">{digest}</code>
+            <ApprovalCopy kind="digest" value={digest} />
+          </details>
+        ) : null
+      ) : digest && pending ? (
         <div className="cxwb-approval-data">
           <span className="cxwb-approval-meta">{t('workbench.approval.digest')}</span>
           <code className="cxwb-approval-digest">{digest}</code>
           <ApprovalCopy kind="digest" value={digest} />
         </div>
-      ) : null}
-      {digest && !pending ? (
+      ) : digest ? (
         <details className="cxwb-approval-meta">
           <summary>{t('workbench.approval.digest')}</summary>
           <code className="cxwb-approval-digest">{digest}</code>
@@ -484,6 +626,8 @@ export default function WorkbenchTimeline({
   const activityDurationMs = toolActivityDurationMs(detail.toolCalls);
   const lastUserStep = userSteps[userSteps.length - 1];
   const lastUserText = stripActorPrefix('user', lastUserStep?.content || lastUserStep?.contentPreview || '');
+  // 多轮会话：历史 user 步不能只留最后一条；和可见 assistant 步一起按 seq 还原顺序。
+  const conversationSteps = [...userSteps, ...visibleAssistantSteps].sort((a, b) => a.seq - b.seq);
   const conclusionText = typeof detail.conclusion === 'string'
     ? detail.conclusion
     : detail.conclusion ? JSON.stringify(detail.conclusion) : '';
@@ -581,8 +725,9 @@ export default function WorkbenchTimeline({
           ) : null}
 
           <div className="cxwb-timeline-group">{t('workbench.v2.conversation')}</div>
-          {lastUserStep ? <StepCard step={lastUserStep} /> : null}
-          {visibleAssistantSteps.length > 0 ? visibleAssistantSteps.map((step) => <StepCard key={step.seq} step={step} />) : null}
+          {conversationSteps.map((step) => (
+            <StepCard key={`${step.role}-${step.seq}`} step={step} />
+          ))}
           {liveDraft ? (
             <div className="cxwb-msg cxwb-msg--assistant cxwb-live-draft" data-testid="workbench-live-draft">
               <div className="cxwb-msg-main">

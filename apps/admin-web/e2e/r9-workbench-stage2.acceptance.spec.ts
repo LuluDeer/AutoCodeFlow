@@ -1,4 +1,5 @@
-// CI-SKIP: 本 spec 需本机系统 Chrome 与 5177 Vite dev 服务，CI 不提供该夹具。
+// CI-SKIP: 本 spec 需本机系统 Chrome（playwright channel=chrome）与 5177 Vite dev 服务，CI 不提供该夹具，且依赖本机真 Chromium 渲染 SPA。
+// review_by: 2027-01-31 — 复查口径：接进现有 Chromium + Vite dev job 后摘除 CI-SKIP；未复查前不得到期静默保留。
 /**
  * R9 阶段 2 · 中台工作台「决策卡主次 + 上下文用量条」真浏览器验收。
  *
@@ -10,7 +11,7 @@
  *   1. 待审批卡动作 DOM 顺序 = 拒绝 → 本次会话允许 → 批准一次，且「批准一次」是
  *      antd primary 并排最右；已决策卡收敛为 role=status 回执（含 decidedBy）。
  *   2. 上下文用量条：total/window 可得时恰一条 role=progressbar，65 为 warning、
- *      85 为 critical、fill 宽度随百分比；缺字段显示 — 且不画假进度。
+ *      85 为 critical、fill 宽度随百分比；缺 usage 显示「用量未知」且不画假进度。
  *   3. 1440×900 与 390×844 两种视口都验，且无 pageerror、无页面横向溢出。
  *
  * 跑法（先起 `VITE_PORT=5177 npm --prefix apps/admin-web run dev -- --port 5177`）：
@@ -59,7 +60,7 @@ function detailFor(sessionId: string, usage?: UsageProbe) {
     ],
     approvals: { pending: 1, granted: 1 },
     approvalItems: [
-      { approvalKey: 'ap-pending-1', toolName: 'terminal_send', status: 'pending', reason: '写操作需要确认', decidedBy: null, createdAt: AT, argsDigest: 'sha256:aaaa', canDecide: true, canWithdraw: false, reviewUrl: null },
+      { approvalKey: 'ap-pending-1', toolName: 'terminal_send', status: 'pending', reason: '写操作需要确认', decidedBy: null, createdAt: AT, argsDigest: 'sha256:aaaa', canDecide: true, canWithdraw: false, reviewUrl: null, sessionGrantEligible: true },
       { approvalKey: 'ap-granted-1', toolName: 'shell.exec', status: 'granted', reason: null, decidedBy: 'admin:alice', createdAt: AT, argsDigest: null, canDecide: false, canWithdraw: false, reviewUrl: null },
     ],
     artifacts: [],
@@ -263,8 +264,11 @@ test.describe('R9 阶段 2 真浏览器验收 @390', () => {
       await expect(page.locator('[data-testid="workbench-approval-card"][data-approval-key="ap-granted-1"]').getByRole('status')).toBeVisible();
       await shot(page, 'r9-390-approval-and-receipt');
       await ensureInspectorVisible(page, 390);
-      await expect(page.getByTestId('workbench-context-usage-missing')).toContainText('—');
-      await expect(page.getByTestId('workbench-context-usage-missing')).toHaveAttribute('title', /provider/);
+      await expect(page.getByTestId('workbench-context-usage-missing')).toHaveText('用量未知');
+      await expect(page.getByTestId('workbench-context-usage-missing')).toHaveAttribute(
+        'title',
+        '会话详情未提供用量数据',
+      );
       await expect(page.locator('[role="progressbar"]')).toHaveCount(0);
       const overflow = await page.evaluate(() => ({
         sw: document.documentElement.scrollWidth,

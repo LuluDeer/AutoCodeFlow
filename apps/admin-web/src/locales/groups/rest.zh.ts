@@ -71,7 +71,7 @@ export default {
   'execDetail.interpreter.reason.unavailable': '无法获取（未上报具体原因）',
   'execDetail.interpreter.reason.uvMissing': '执行器缺少 uv（安装 uv、指定 UV_BIN，或使用内置 uv 的桌面端）',
   'execList.fingerprintTooltip': '设备指纹（sha256 前 12 位）。它是执行器的稳定身份：换网/换 IP 不改变它，只有重建 WORK_DIR 或删除 .device-identity 盐才会变——那时会出现「同一台机器两行」，请据此排查。',
-  'inbox.group.approvals': 'Agent 审批单',
+  'inbox.group.approvals': '待审批事项',
   'inbox.group.needsInput': '等待人工输入',
   'inbox.group.signals': '最近失败',
   'inbox.search.placeholder': '全局搜索',

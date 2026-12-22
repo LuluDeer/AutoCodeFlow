@@ -71,7 +71,7 @@ export default {
   'execDetail.interpreter.reason.unavailable': 'Unavailable (no specific reason reported)',
   'execDetail.interpreter.reason.uvMissing': 'The executor has no uv (install uv, set UV_BIN, or use the desktop build with bundled uv)',
   'execList.fingerprintTooltip': 'Device fingerprint (first 12 hex chars of sha256). It is the executor’s stable identity: IP/network changes do not alter it; only recreating WORK_DIR or deleting .device-identity salts does — that is when "one machine, two rows" appears.',
-  'inbox.group.approvals': 'Agent approval requests',
+  'inbox.group.approvals': 'Pending approvals',
   'inbox.group.needsInput': 'Waiting for input',
   'inbox.group.signals': 'Recent failures',
   'inbox.search.placeholder': 'Global search',

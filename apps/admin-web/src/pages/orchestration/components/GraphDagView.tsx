@@ -5,6 +5,7 @@
 import { useId, type KeyboardEvent } from 'react';
 import type { GraphEdge, GraphNode, NodeRun } from '../api';
 import {
+  aggregateNodeRuns,
   edgeConditionText,
   layoutDag,
   NODE_HEIGHT,
@@ -57,8 +58,8 @@ export default function GraphDagView({
   const kindLabels = useKindLabels();
   const dagId = useId();
   const layout = layoutDag(nodes, edges);
-  const stateByNodeId = new Map<string, string>();
-  for (const run of nodeRuns) stateByNodeId.set(run.nodeId, run.state);
+  // 多 attempt 聚合：主状态取最大 attempt，不依赖 nodeRuns 的数组顺序（R32）。
+  const aggregates = aggregateNodeRuns(nodeRuns);
   const defaultBranch = t('orch.edge.default');
 
   const handleKey = (event: KeyboardEvent<SVGGElement>, node: GraphNode) => {
@@ -124,7 +125,8 @@ export default function GraphDagView({
         <g data-testid="orch-nodes">
           {layout.nodes.map((item) => {
             const kindLabel = kindLabels[item.node.nodeType];
-            const state = stateByNodeId.get(item.node.id);
+            const aggregate = aggregates.get(item.node.id);
+            const state = aggregate?.state;
             const stateId = state ? `${dagId}-state-${item.node.id}` : undefined;
             const isSelected = item.node.id === selectedNodeId;
             return (
@@ -133,6 +135,8 @@ export default function GraphDagView({
                 data-testid="orch-node"
                 data-node-key={item.node.nodeKey}
                 data-kind={item.node.nodeType}
+                data-attempts={aggregate ? aggregate.attempts : undefined}
+                data-latest-attempt={aggregate ? aggregate.attempt : undefined}
                 className={`acf-orch-node ${NODE_KIND_CLASS[item.node.nodeType]}${isSelected ? ' is-selected' : ''}`}
                 role="button"
                 tabIndex={0}
@@ -142,7 +146,7 @@ export default function GraphDagView({
                 onClick={() => onSelectNode(item.node)}
                 onKeyDown={(event) => handleKey(event, item.node)}
               >
-                <title>{`${item.node.nodeKey} · ${kindLabel}`}</title>
+                <title>{`${item.node.nodeKey} · ${kindLabel}${aggregate && aggregate.attempts > 1 ? ` · #${aggregate.attempt}` : ''}`}</title>
                 <rect
                   x={item.x}
                   y={item.y}
@@ -166,6 +170,7 @@ export default function GraphDagView({
                     textAnchor="end"
                   >
                     <RunStateLabel state={state} />
+                    {aggregate && aggregate.attempts > 1 ? ` ×${aggregate.attempts}` : ''}
                   </text>
                 ) : null}
               </g>

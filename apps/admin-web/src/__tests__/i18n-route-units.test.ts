@@ -208,6 +208,14 @@ const REMOVED_BY_R12_WORKBENCH_COPY = [
   'workbench.approval.noDigest',
 ] as const;
 
+/**
+ * R30 中台线：检查面板去重后「本次会话暂无文件上下文」占位行被移除，
+ * `workbench.v2.noFileContext` 零引用删除（同既有死键口径，反向断言仍钉住它不在单元里）。
+ */
+const REMOVED_BY_R30_INSPECTOR_DEDUPE = [
+  'workbench.v2.noFileContext',
+] as const;
+
 const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_SIBLING_SLICE,
   ...REMOVED_BY_R20_DEAD_GUIDE,
@@ -216,6 +224,7 @@ const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_R352_TRIGGER_ACTIONS,
   ...REMOVED_BY_P4E_ESCALATION_ACTIONABLE,
   ...REMOVED_BY_R12_WORKBENCH_COPY,
+  ...REMOVED_BY_R30_INSPECTOR_DEDUPE,
   // R374：R7 移除重复「项目范围」chip 后零引用的死键（同既有死键口径）。
   ...['console.scope.label'],
 ]);

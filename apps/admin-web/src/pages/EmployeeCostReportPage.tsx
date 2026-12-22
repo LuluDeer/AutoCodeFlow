@@ -21,12 +21,15 @@ import {
   getCostSummary,
   listCostEvents,
   type CostEvent,
+  type CostEventScope,
   type CostSummary,
 } from '../api/employee-cost-events';
 import PageSkeleton, { shouldShowPageSkeleton } from '../components/PageSkeleton';
+import PageHeader from '../components/PageHeader';
 import StateError from '../components/StateError';
 import CostEventTable from './cost-report/CostEventTable';
 import CostFilterBar from './cost-report/CostFilterBar';
+import CostExportButton from './cost-report/CostExportButton';
 import {
   CostDayTrend,
   CostScopeTable,
@@ -132,6 +135,30 @@ export default function EmployeeCostReportPage() {
     setPage(1);
   }, []);
 
+  /**
+   * 汇总「按层级」行 → 下钻：把该行真实存在的 scope 同时回填草稿与已生效过滤，
+   * 立刻重拉列表 + 汇总（页码回到 1）。行上只有 scope（没有 scopeId），
+   * 因此不触碰 scopeId / 其它过滤字段，也不伪造 id。
+   * 点击已选中的 scope 时返回原状态，避免无意义的重拉。
+   */
+  const handleScopeDrilldown = useCallback((scope: CostEventScope) => {
+    setDraft((prev) => (prev.scope === scope ? prev : { ...prev, scope }));
+    setFilter((prev) => (prev.scope === scope ? prev : { ...prev, scope }));
+    setPage(1);
+  }, []);
+
+  /** 只撤销 scope 下钻，保留其余已生效过滤；全量清空仍走筛选条的「重置」。 */
+  const handleScopeDrilldownClear = useCallback(() => {
+    setDraft((prev) => (prev.scope === undefined ? prev : { ...prev, scope: undefined }));
+    setFilter((prev) => {
+      if (prev.scope === undefined) return prev;
+      const next = { ...prev };
+      delete next.scope;
+      return next;
+    });
+    setPage(1);
+  }, []);
+
   const onPageChange = useCallback((nextPage: number, nextPageSize: number) => {
     setPage(nextPage);
     setPageSize(nextPageSize);
@@ -155,12 +182,7 @@ export default function EmployeeCostReportPage() {
 
   return (
     <div className="cx-page cx-list-page cost-report-page" data-testid="employee-cost-report-page">
-      <Typography.Title level={4} style={{ marginTop: 0 }}>
-        {t('costReport.title')}
-      </Typography.Title>
-      <Typography.Paragraph type="secondary">
-        {t('costReport.description')}
-      </Typography.Paragraph>
+      <PageHeader title={t('costReport.title')} description={t('costReport.description')} />
 
       <CostFilterBar
         draft={draft}
@@ -171,6 +193,8 @@ export default function EmployeeCostReportPage() {
         loading={loading}
       />
 
+      <CostExportButton filter={filter} />
+
       <div className="cost-summary-grid" style={{ marginTop: 16 }} data-testid="cost-summary">
         {summaryError ? (
           <StateError error={summaryError} onRetry={reload} title={t('costReport.error.summary')} />
@@ -179,7 +203,12 @@ export default function EmployeeCostReportPage() {
             <CostSummaryCards summary={summary} />
             <Space align="start" wrap size={16} className="cost-split-row">
               <div style={{ minWidth: isMobile ? 0 : 320 }} data-testid="cost-by-scope">
-                <CostScopeTable rows={summary.byScope} />
+                <CostScopeTable
+                  rows={summary.byScope}
+                  activeScope={filter.scope}
+                  onSelectScope={handleScopeDrilldown}
+                  onClearScope={handleScopeDrilldownClear}
+                />
               </div>
               <div style={{ flex: 1, minWidth: isMobile ? 0 : 360 }} data-testid="cost-by-day">
                 <CostDayTrend rows={summary.byDay} />

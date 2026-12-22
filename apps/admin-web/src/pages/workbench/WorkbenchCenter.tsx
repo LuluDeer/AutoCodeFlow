@@ -20,8 +20,22 @@ import WorkbenchComposer, { type ComposerDraft } from '../../components/workbenc
 import WorkbenchTimeline, { type WorkbenchApprovalAction } from '../../components/workbench/WorkbenchTimeline';
 import StateError from '../../components/StateError';
 import type { WorkbenchSessionDetail } from './types-public';
+import { clip } from './format';
 import type { EmployeeDeskItem } from '../../api/employee-desk';
 import EmployeeLocalFileAccess from './EmployeeLocalFileAccess';
+
+/**
+ * R31 · 会话发起人（`createdBy`）：后端存 `user:<username>` / `system:<...>` / null。
+ * 展示剥内部 `user:` 前缀（与 AgentGrants 同口径）；缺失（旧单/未知）不渲染 chip，
+ * 不伪造发起人。长度由调用处用 clip 截断，防撑爆会话头。
+ */
+function initiatorOf(createdBy: string | null | undefined): string | null {
+  const raw = createdBy?.trim();
+  if (!raw) return null;
+  const cleaned = raw.startsWith('user:') ? raw.slice('user:'.length) : raw;
+  const value = cleaned.trim();
+  return value || null;
+}
 
 export interface WorkbenchCenterProps {
   detail: WorkbenchSessionDetail | null;
@@ -91,7 +105,7 @@ export default function WorkbenchCenter({
   onSend, onDraftChange, onCancel, cancelConfirmation, onDecide, onRetry, onOpenInspector,
   employeeDraft = null, onExitEmployee, employeeLinkStatus, employeeAccessBusy, employeeLinkMessage, onRetryEmployeeLink,
 }: WorkbenchCenterProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   const insertExample = useRef<(example: string) => void>(null);
   const quickStarts = [
@@ -232,6 +246,8 @@ export default function WorkbenchCenter({
       ? t('workbench.session.detailUnavailable')
       : `${t('workbench.session.status.pending')} · ${sessionKey.slice(0, 8)}`);
   const pending = detail ? detail.approvalItems.filter((item) => item.status === 'pending').length : 0;
+  const initiator = initiatorOf(detail?.createdBy);
+  const initiatorSep = (i18n.language || 'zh').startsWith('en') ? ': ' : '：';
 
   return (
     <div className="cxwb-center-body wb-ux-center-session">
@@ -246,6 +262,18 @@ export default function WorkbenchCenter({
               <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--phase" title={`${t('workbench.inspector.phase')}: ${detail.phase}`}>
                 <span className="cxwb-meta-chip-key">{t('workbench.inspector.phase')}</span>
                 <span className="cxwb-meta-chip-val">{detail.phase}</span>
+              </span>
+            ) : null}
+            {initiator ? (
+              /* 次要 chip：容器查询只隐藏 --id / --phase 两档；本切片无 CSS 写域，
+                 故复用 --phase 让它在窄栏一并让位（保留 --initiator 语义类）。 */
+              <span
+                className="cx-chip cxwb-meta-chip cxwb-meta-chip--initiator cxwb-meta-chip--phase"
+                data-testid="workbench-center-initiator"
+                title={`${t('workbench.session.initiator')}${initiatorSep}${initiator}`}
+              >
+                <span className="cxwb-meta-chip-key">{t('workbench.session.initiator')}{initiatorSep}</span>
+                <span className="cxwb-meta-chip-val">{clip(initiator, 40)}</span>
               </span>
             ) : null}
             {pending > 0 ? (
@@ -266,6 +294,7 @@ export default function WorkbenchCenter({
             <Button
               size="small"
               className="cxwb-toggle"
+              data-testid="workbench-center-inspector-toggle"
               aria-label={t('workbench.layout.inspector')}
               title={t('workbench.layout.inspector')}
               icon={<EyeOutlined aria-hidden />}

@@ -1892,8 +1892,10 @@
   font-family: var(--font-mono);
 }
 
-/* 窄栏先留出标题和完整待批数，编号和阶段可在检查面板查看。 */
-@container (max-width: 460px) {
+/* 窄栏先留出标题和完整待批数，编号和阶段可在检查面板查看。
+   R30：1024 两栏时中栏约 492px，旧 460px 阈值下「检查面板」文字钮仍被右缘裁掉；
+   抬到 560px，让 492 档先收成图标钮并隐藏编号/阶段 chip。 */
+@container (max-width: 560px) {
   .cxwb-center-meta .cxwb-meta-chip--id,
   .cxwb-center-meta .cxwb-meta-chip--phase {
     display: none;

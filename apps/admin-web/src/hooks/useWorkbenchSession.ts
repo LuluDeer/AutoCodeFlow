@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as workbenchApiModule from '../api/workbench';
-import type { CommitResult } from '../api/workbench';
+import type { CommitResult, WorkbenchApprovalScope } from '../api/workbench';
 import type { WorkbenchSessionView } from '../components/workbench/WorkbenchSessionPanel';
 import type { WorkbenchStreamStatus } from '../pages/workbench/stream';
 import { useWorkbenchLiveSession } from './workbench/useWorkbenchLiveSession';
@@ -90,7 +90,7 @@ export interface UseWorkbenchSessionResult {
   decideApproval: (
     approvalKey: string,
     decision: WorkbenchApprovalDecision,
-    note?: string,
+    options?: { note?: string; scope?: WorkbenchApprovalScope },
   ) => Promise<boolean | void>;
   restore: (id: string) => void;
   reloadSessions: () => void;
@@ -241,14 +241,33 @@ function asIso(value: unknown): string | null {
   return null;
 }
 
-type SessionSnapshot = Awaited<ReturnType<NonNullable<typeof getWorkbenchSession>>>;
+export type SessionSnapshot = Awaited<ReturnType<NonNullable<typeof getWorkbenchSession>>>;
 
-function normalizeDetail(sessionId: string, raw: SessionSnapshot): WorkbenchSessionDetail {
+/** 用量形状归一：有限非负数保留，其余（缺失/NaN/负数/非数字）一律 null，六个键不丢。 */
+function normalizeUsage(value: unknown): WorkbenchContextUsage | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const count = (key: keyof WorkbenchContextUsage): number | null => {
+    const n = raw[key];
+    return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  return {
+    total: count('total'),
+    window: count('window'),
+    cache: count('cache'),
+    input: count('input'),
+    output: count('output'),
+    reasoning: count('reasoning'),
+  };
+}
+
+export function normalizeDetail(sessionId: string, raw: SessionSnapshot): WorkbenchSessionDetail {
   return {
     sessionId,
     title: raw.title ?? null,
     kind: raw.kind ?? 'chat',
     status: raw.status ?? 'pending',
+    createdBy: raw.createdBy ?? null,
     conclusion: raw.conclusion,
     errorMessage: raw.errorMessage ?? null,
     waitingFor: raw.waitingFor ?? null,
@@ -265,9 +284,15 @@ function normalizeDetail(sessionId: string, raw: SessionSnapshot): WorkbenchSess
     toolCallCount: raw.toolCallCount,
     toolCalls: (raw.toolCalls ?? []).map((c) => {
       // Generated schema does not declare `id` yet, but the API may send one.
-      const call = c as typeof c & { id?: string };
+      const call = c as typeof c & {
+        id?: string;
+        callId?: string | null;
+        approvalId?: string | null;
+      };
       return {
         id: call.id,
+        callId: call.callId ?? null,
+        approvalId: call.approvalId ?? null,
         toolName: call.toolName,
         status: call.status,
         argsPreview: call.argsPreview ?? null,
@@ -278,18 +303,32 @@ function normalizeDetail(sessionId: string, raw: SessionSnapshot): WorkbenchSess
       };
     }),
     approvals: (raw as { approvals?: Record<string, number> }).approvals ?? {},
-    approvalItems: (raw.approvalItems ?? []).map((a) => ({
-      approvalKey: a.approvalKey,
-      toolName: a.toolName,
-      status: a.status,
-      reason: a.reason ?? null,
-      argsDigest: a.argsDigest ?? null,
-      decidedBy: a.decidedBy ?? null,
-      createdAt: asIso(a.createdAt),
-      canDecide: a.canDecide ?? false,
-      canWithdraw: a.canWithdraw ?? false,
-      reviewUrl: a.reviewUrl ?? null,
-    })),
+    approvalItems: (raw.approvalItems ?? []).map((a) => {
+      const item = a as typeof a & {
+        preview?: string | null;
+        callId?: string | null;
+        decidedAt?: unknown;
+        sessionGrantEligible?: boolean;
+      };
+      return {
+        approvalKey: item.approvalKey,
+        toolName: item.toolName,
+        status: item.status,
+        reason: item.reason ?? null,
+        argsDigest: item.argsDigest ?? null,
+        preview: item.preview ?? null,
+        callId: item.callId ?? null,
+        decidedBy: item.decidedBy ?? null,
+        decidedAt: asIso(item.decidedAt),
+        createdAt: asIso(item.createdAt),
+        canDecide: item.canDecide ?? false,
+        canWithdraw: item.canWithdraw ?? false,
+        reviewUrl: item.reviewUrl ?? null,
+        ...(typeof item.sessionGrantEligible === 'boolean'
+          ? { sessionGrantEligible: item.sessionGrantEligible }
+          : {}),
+      };
+    }),
     artifacts: (raw.artifacts ?? []).map((a) => ({
       id: a.id,
       name: a.name,
@@ -298,9 +337,8 @@ function normalizeDetail(sessionId: string, raw: SessionSnapshot): WorkbenchSess
       downloadUrl: a.downloadUrl ?? null,
       previewUrl: a.previewUrl ?? null,
     })),
-    // R9 阶段 2：上下文用量是可选旁路（契约未落地）；不重建对象就会把它丢掉，
-    // 真浏览器里 total/window 可得时也只剩「—」。
-    usage: (raw as SessionSnapshot & { usage?: WorkbenchContextUsage }).usage ?? null,
+    // R31：契约已声明 usage；不重建对象就会把它丢掉，且必须把非数字值归一为 null。
+    usage: normalizeUsage(raw.usage),
   };
 }
 
@@ -349,13 +387,24 @@ function errorCode(err: unknown): number | undefined {
   return obj?.__status ?? obj?.status ?? obj?.response?.status;
 }
 
-function mergeSessionPage(current: WorkbenchSessionListItem[], incoming: WorkbenchSessionListItem[]) {
-  const seen = new Set(current.map((item) => item.sessionId));
+export function mergeSessionPage(current: WorkbenchSessionListItem[], incoming: WorkbenchSessionListItem[]) {
+  const indexById = new Map(current.map((item, index) => [item.sessionId, index]));
   const merged = [...current];
   for (const item of incoming) {
-    if (seen.has(item.sessionId)) continue;
-    seen.add(item.sessionId);
-    merged.push(item);
+    const existingIndex = indexById.get(item.sessionId);
+    if (existingIndex === undefined) {
+      indexById.set(item.sessionId, merged.length);
+      merged.push(item);
+      continue;
+    }
+    // 同 id 以首项（已展示顺序/标题）为准，但新字段 kind/updatedAt 用后到项的非空值，
+    // 否则续页重复行带来的最新分类/更新时间会被直接丢掉。
+    const existing = merged[existingIndex];
+    const kind = item.kind ?? existing.kind;
+    const updatedAt = item.updatedAt ?? existing.updatedAt;
+    if (kind !== existing.kind || updatedAt !== existing.updatedAt) {
+      merged[existingIndex] = { ...existing, kind, updatedAt };
+    }
   }
   return merged;
 }
@@ -641,7 +690,7 @@ export function useWorkbenchSession(
   const decideApproval = useCallback(async (
     approvalKey: string,
     decision: WorkbenchApprovalDecision,
-    note?: string,
+    options?: { note?: string; scope?: WorkbenchApprovalScope },
   ) => {
     const activeId = detailRef.current?.sessionId;
     if (!activeId || typeof decideWorkbenchApproval !== 'function') return;
@@ -649,7 +698,11 @@ export function useWorkbenchSession(
     const isCurrent = () => mountedRef.current && generation === detailGenerationRef.current;
     setActionError(null);
     try {
-      const result = await decideWorkbenchApproval(activeId, approvalKey, { decision, note });
+      const input = { decision, note: options?.note };
+      // R32：只有显式传入 scope 才走四参调用；无 scope 时与旧调用完全一致。
+      const result = options?.scope
+        ? await decideWorkbenchApproval(activeId, approvalKey, input, { scope: options.scope })
+        : await decideWorkbenchApproval(activeId, approvalKey, input);
       if (!isCurrent()) return;
       // applied=false ⇒ 后端回 ok:false（审批单不存在/会话不匹配/已处置）。
       // 不刷新成假成功：如实把失败写进 actionError（见 sendMessage 的同类处理）。

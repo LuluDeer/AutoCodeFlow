@@ -3,7 +3,7 @@
  * 分层用 Kahn 拓扑；成环或悬空引用的节点不参与拓扑，落到末层，
  * 保证「读模型有脏边时页面仍可渲染」，不伪造执行语义。
  */
-import type { GraphEdge, GraphNode } from './api';
+import type { GraphEdge, GraphNode, NodeRun } from './api';
 
 export const NODE_WIDTH = 168;
 export const NODE_HEIGHT = 60;
@@ -96,4 +96,67 @@ export function edgeConditionText(condition: Record<string, never> | undefined):
   return entries
     .map(([key, value]) => `${key}=${typeof value === 'object' ? '[object]' : String(value)}`)
     .join(' ');
+}
+
+/** 同一节点多条 nodeRun（多 attempt）在 DAG 上的聚合结果。 */
+export interface NodeRunAggregate {
+  state: string;
+  attempt: number;
+  attempts: number;
+  latestId: string;
+}
+
+function runTime(run: NodeRun): number {
+  const raw = run.finishedAt || run.startedAt;
+  const ms = raw ? Date.parse(raw) : Number.NaN;
+  return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;
+}
+
+function runTieKey(run: NodeRun): string {
+  return String(run.id ?? run.dedupeKey ?? '');
+}
+
+/**
+ * 节点状态聚合：以 attempt 最大的 run 为主状态（attempt 缺失/非法时退回
+ * startedAt/finishedAt，再退回输入顺序；平手按 id/dedupeKey 字典序，结果确定），
+ * 不依赖 nodeRuns 的数组顺序。attempts 统计该节点的 run 行数。
+ */
+export function aggregateNodeRuns(nodeRuns: readonly NodeRun[]): Map<string, NodeRunAggregate> {
+  const out = new Map<string, NodeRunAggregate>();
+  const chosen = new Map<string, { run: NodeRun; index: number; time: number; attempt: number }>();
+  nodeRuns.forEach((run, index) => {
+    if (!run || typeof run.nodeId !== 'string' || !run.nodeId) return;
+    const attempt = Number.isFinite(run.attempt) ? run.attempt : 0;
+    const time = runTime(run);
+    const prev = chosen.get(run.nodeId);
+    const aggregate = out.get(run.nodeId);
+    if (!prev || !aggregate) {
+      chosen.set(run.nodeId, { run, index, time, attempt });
+      out.set(run.nodeId, {
+        state: String(run.state ?? ''),
+        attempt,
+        attempts: 1,
+        latestId: String(run.id ?? ''),
+      });
+      return;
+    }
+    aggregate.attempts += 1;
+    const better = attempt !== prev.attempt
+      ? attempt > prev.attempt
+      : time !== prev.time
+        ? time > prev.time
+        : runTieKey(run) !== runTieKey(prev.run)
+          ? runTieKey(run) > runTieKey(prev.run)
+          : index > prev.index;
+    if (better) {
+      chosen.set(run.nodeId, { run, index, time, attempt });
+      out.set(run.nodeId, {
+        state: String(run.state ?? ''),
+        attempt,
+        attempts: aggregate.attempts,
+        latestId: String(run.id ?? ''),
+      });
+    }
+  });
+  return out;
 }

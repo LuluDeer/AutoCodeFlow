@@ -298,6 +298,7 @@ export default {
   "quotaLayers.saved": "配额层已保存",
   "quotaLayers.saveFail": "保存配额层失败",
   "quotaLayers.deleteFail": "删除配额层失败",
+  "quotaLayers.description": "按用户、员工、节点层级覆盖执行配额：日上限、30 天上限与活跃上限。",
   "quotaLayers.scope.employee": "员工",
   "quotaLayers.scope.node": "节点",
   "quotaLayers.scope.user": "用户",

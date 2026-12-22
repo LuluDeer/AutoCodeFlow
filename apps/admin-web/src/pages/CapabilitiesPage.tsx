@@ -6,19 +6,13 @@ import {
   Form,
   Input,
   Modal,
-  Popconfirm,
   Select,
   Space,
   Table,
   Tag,
   Typography,
 } from 'antd';
-import {
-  DeleteOutlined,
-  EditOutlined,
-  PlusOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons';
+import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import {
   capabilitiesApi,
@@ -35,6 +29,17 @@ import { isAdminUser, useAuthStore } from '../store/auth';
 import { useTranslation } from 'react-i18next';
 import PageHeader from '../components/PageHeader';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useListTableCompact, useListTableNarrow } from './task-list/useListTableCompact';
+import { buildCapabilityColumns } from './capabilities-page/columns-r30';
+import {
+  attestationRule,
+  backerMaxRule,
+  buildGovernanceFields,
+  governanceCreateFields,
+  governanceUpdateFields,
+  ownerMaxRule,
+  versionPinRule,
+} from './capabilities-page/governance-r31';
 import CapabilitiesMobileList from './capabilities-page/CapabilitiesMobileList';
 import CapabilitiesDumpMobileList from './capabilities-page/CapabilitiesDumpMobileList';
 import {
@@ -44,7 +49,6 @@ import {
   guidanceOptions,
   kindOptions,
   modeOptions,
-  optionLabel,
   parseOptionalObject,
   sourceOptions,
   useDefaultCapabilityKey,
@@ -88,6 +92,22 @@ function CapabilityTableCard({
 }: CapabilityTableCardProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  // R30：<1440 紧凑列（1024 首屏保 标识/类型/名称/启用/操作），<1024 再收类型，
+  // ≥1440 恢复全列（含 R31 治理四列）。列宽合计即 scroll.x，不再写死与列宽漂移的数字。
+  const isCompactTable = useListTableCompact();
+  const isNarrowTable = useListTableNarrow();
+
+  const { columns, scrollX } = buildCapabilityColumns({
+    t,
+    admin,
+    isCompactTable,
+    isNarrowTable,
+    busyId,
+    onEdit,
+    onToggle,
+    onRemove,
+    onTransfer,
+  });
   return (
     <>
       {error ? (
@@ -135,11 +155,12 @@ function CapabilityTableCard({
           ) : (
           <Table<Capability>
             data-testid="capabilities-table"
+            rootClassName="cx-table-scroll"
             rowKey="id"
             loading={isLoading}
             dataSource={capabilities}
             pagination={false}
-            scroll={{ x: 1080 }}
+            scroll={{ x: scrollX }}
             // R9（运行时审计）：**读失败不得渲染成「一个能力都没有」**。
             // 旧实现无条件给 `capabilities.empty`，于是 GET /capabilities reject 时
             // 表体说「暂无已登记的能力」、上方 Alert 说「加载失败」——同一屏两句
@@ -148,121 +169,7 @@ function CapabilityTableCard({
             // ApplicationListPage 的 `shouldShowSkeleton(loading, loadError, ...)` 同口径：
             // 错误态由上方 Alert 唯一承担，表体不再补一句假事实。
             locale={{ emptyText: error ? null : t('capabilities.empty') }}
-            columns={[
-              {
-                title: t('capabilities.col.key'),
-                dataIndex: 'key',
-                key: 'key',
-                width: 180,
-                render: (v: string) => <span className="sys-mono">{v}</span>,
-              },
-              {
-                title: t('capabilities.col.kind'),
-                dataIndex: 'kind',
-                key: 'kind',
-                width: 150,
-                render: (v: string) => <Tag color="blue">{optionLabel(kindOptions(t), v)}</Tag>,
-              },
-              { title: t('capabilities.col.label'), dataIndex: 'label', key: 'label', width: 160 },
-              { title: t('capabilities.col.version'), dataIndex: 'version', key: 'version', width: 90 },
-              {
-                title: t('capabilities.col.visibility'),
-                dataIndex: 'visibility',
-                key: 'visibility',
-                width: 140,
-                render: (v: string) => <Tag>{optionLabel(visibilityOptions(t), v)}</Tag>,
-              },
-              {
-                // 作用域拆成两个 pill：整列窄，单行文本此前折成三行。
-                title: t('capabilities.col.scope'),
-                key: 'scope',
-                width: 230,
-                render: (_: unknown, row: Capability) => (
-                  <span className="sys-pill-group" data-testid={`cap-scope-${row.key}`}>
-                    <span className="cx-pill cx-pill--info">
-                      {optionLabel(modeOptions(t), row.scope?.mode)}
-                    </span>
-                    {' '}
-                    <span className="sys-pill-sep" aria-hidden>×</span>
-                    {' '}
-                    <span className="cx-pill cx-pill--warning">
-                      {optionLabel(guidanceOptions(t), row.scope?.guidance)}
-                    </span>
-                  </span>
-                ),
-              },
-              {
-                title: t('capabilities.col.enabled'),
-                dataIndex: 'enabled',
-                key: 'enabled',
-                width: 100,
-                render: (v: boolean) => (
-                  <Tag color={v ? 'green' : 'default'}>{v ? t('capabilities.enabled') : t('capabilities.disabled')}</Tag>
-                ),
-              },
-              ...(admin
-                ? [
-                    {
-                      title: t('capabilities.col.actions'),
-                      key: 'actions',
-                      width: 250,
-                      fixed: 'right' as const,
-                      render: (_: unknown, row: Capability) => (
-                        <Space size={4} wrap>
-                          <Button
-                            type="link"
-                            size="small"
-                            icon={<EditOutlined aria-hidden />}
-                            onClick={() => onEdit(row)}
-                          >
-                            {t('capabilities.edit')}
-                          </Button>
-                          <Button
-                            type="link"
-                            size="small"
-                            aria-label={t('capabilities.transfer.aria', { key: row.key })}
-                            onClick={() => onTransfer(row)}
-                          >
-                            {t('capabilities.transfer')}
-                          </Button>
-                          <Popconfirm
-                            title={row.enabled
-                              ? t('capabilities.toggle.confirmDisable', { key: row.key })
-                              : t('capabilities.toggle.confirmEnable', { key: row.key })}
-                            okText={t('capabilities.toggle.confirmOk')}
-                            cancelText={t('capabilities.cancel')}
-                            onConfirm={() => onToggle(row)}
-                          >
-                            <Button
-                              type="link"
-                              size="small"
-                              loading={busyId === row.id}
-                            >
-                              {row.enabled ? t('capabilities.toggle.disable') : t('capabilities.toggle.enable')}
-                            </Button>
-                          </Popconfirm>
-                          <Popconfirm
-                            title={t('capabilities.delete.confirm')}
-                            okText={t('capabilities.delete.confirmOk')}
-                            cancelText={t('capabilities.cancel')}
-                            onConfirm={() => onRemove(row)}
-                          >
-                            <Button
-                              type="link"
-                              size="small"
-                              danger
-                              icon={<DeleteOutlined aria-hidden />}
-                              aria-label={t('capabilities.delete.aria', { key: row.key })}
-                            >
-                              {t('capabilities.delete')}
-                            </Button>
-                          </Popconfirm>
-                        </Space>
-                      ),
-                    },
-                  ]
-                : []),
-            ]}
+            columns={columns}
           />
           )}
         </div>
@@ -353,6 +260,26 @@ function CapabilityFormModal({
           rules={[{ required: true, message: t('capabilities.field.manifest.required') }]}
         >
           <Input.TextArea className="sys-code" data-testid="cap-manifest" rows={8} />
+        </Form.Item>
+        <Form.Item label={t('capabilities.field.owner')} name="owner" rules={[ownerMaxRule(t)]}>
+          <Input data-testid="cap-owner" placeholder={t('capabilities.field.owner.placeholder')} />
+        </Form.Item>
+        <Form.Item label={t('capabilities.field.backer')} name="backer" rules={[backerMaxRule(t)]}>
+          <Input data-testid="cap-backer" placeholder="role:platform-eng" />
+        </Form.Item>
+        <Form.Item
+          label={t('capabilities.field.versionPin')}
+          name="versionPin"
+          rules={[versionPinRule(t)]}
+        >
+          <Input data-testid="cap-version-pin" placeholder="1.2.3" />
+        </Form.Item>
+        <Form.Item
+          label={t('capabilities.field.attestation')}
+          name="attestationText"
+          rules={[attestationRule(t)]}
+        >
+          <Input.TextArea className="sys-code" data-testid="cap-attestation" rows={3} />
         </Form.Item>
       </Form>
     </Modal>
@@ -762,6 +689,10 @@ export default function CapabilitiesPage() {
       sourceType: 'builtin',
       sourceRef: '',
       manifestText: '{}',
+      owner: '',
+      backer: '',
+      versionPin: '',
+      attestationText: '',
     });
     setEditing('new');
   }
@@ -779,6 +710,10 @@ export default function CapabilitiesPage() {
       sourceType: cap.source?.type ?? 'builtin',
       sourceRef: cap.source?.ref ?? '',
       manifestText: JSON.stringify(cap.manifest ?? {}, null, 2),
+      owner: cap.owner ?? '',
+      backer: cap.backer ?? '',
+      versionPin: cap.versionPin ?? '',
+      attestationText: cap.attestation ? JSON.stringify(cap.attestation, null, 2) : '',
     });
     setEditing(cap);
   }
@@ -797,6 +732,11 @@ export default function CapabilitiesPage() {
       message.error(t('capabilities.form.invalidManifest'));
       return;
     }
+    const gov = buildGovernanceFields(values);
+    if (!gov.ok) {
+      message.error(t(gov.messageKey));
+      return;
+    }
     const scope = { mode: values.scopeMode, guidance: values.guidance };
     const source = {
       type: values.sourceType,
@@ -812,6 +752,7 @@ export default function CapabilitiesPage() {
       scope,
       source,
       manifest,
+      ...governanceCreateFields(gov.fields),
     };
     savingRef.current = true;
     setSaving(true);
@@ -819,7 +760,10 @@ export default function CapabilitiesPage() {
       if (editing !== null && editing !== 'new') {
         const { key: _ignored, ...changes } = payload;
         void _ignored;
-        await capabilitiesApi.update(editing.id, changes);
+        await capabilitiesApi.update(editing.id, {
+          ...changes,
+          ...governanceUpdateFields(gov.fields),
+        });
         message.success(t('capabilities.update.success'));
       } else {
         await capabilitiesApi.create(payload);

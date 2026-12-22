@@ -9,7 +9,8 @@
  * 单栏窄屏 rail 收在抽屉里，顶栏入口保留，避免空态没有任何可见的新建入口。
  *
  * 宽屏新会话先显示会话栏和编辑区，选择会话后再停靠检查面板。
- * 820–1279 两栏（inspector 走 Drawer）；<820 单栏（rail 与 inspector 都走 Drawer）。
+ * 三栏停靠由 pane-layout-r30 的宽度算术判据决定（容器宽 − 左 − 右 ≥ 360，迟滞 4px），
+ * 不再看视口断点；≤819 仍是单栏，rail 与 inspector 都走 Drawer。
  * 与 V4 兼容钩子 `v4-workspace` / `wb-ux-shell` / `v4-col` 逐字保留（单测断言 class）。
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
@@ -19,24 +20,23 @@ import { useTranslation } from 'react-i18next';
 import { ResizableHandle } from '@autocodeflow/workbench-ui';
 import { getDesktopBridge } from '../../api/desktop-bridge';
 import { InspectorNavigation } from './inspector-navigation';
+import {
+  INSPECTOR_WIDTH_DEFAULT,
+  INSPECTOR_WIDTH_MAX,
+  INSPECTOR_WIDTH_MIN,
+  RAIL_WIDTH_DEFAULT,
+  RAIL_WIDTH_MAX,
+  RAIL_WIDTH_MIN,
+  clampPaneWidth,
+  resolvePaneLayout,
+} from './pane-layout-r30';
 import type { WorkbenchStreamStatus } from './stream';
 
 const RAIL_PANEL_ID = 'wb-rail-column';
 const INSPECTOR_PANEL_ID = 'wb-inspector-column';
 
 const RAIL_WIDTH_STORAGE_KEY = 'acf-web-wb-rail-width';
-const RAIL_WIDTH_DEFAULT = 264;
-const RAIL_WIDTH_MIN = 210;
-const RAIL_WIDTH_MAX = 360;
-
 const INSPECTOR_WIDTH_STORAGE_KEY = 'acf-web-wb-inspector-width';
-const INSPECTOR_WIDTH_DEFAULT = 320;
-const INSPECTOR_WIDTH_MIN = 260;
-const INSPECTOR_WIDTH_MAX = 560;
-
-function clampPaneWidth(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, Math.round(value)));
-}
 
 function readStoredPaneWidth(key: string, fallback: number, min: number, max: number): number {
   if (typeof window === 'undefined') return fallback;
@@ -72,9 +72,19 @@ function useWorkbenchPaneWidths() {
     )
   ));
 
-  const onResizeRail = useCallback((deltaPx: number): void => {
+  /**
+   * 拖动/键盘的起算基准是「当前生效宽」而不是存值宽：
+   *  - 让位态（容器 880 时 rail 生效 244、存值仍是 264）下，从 244 起算，
+   *    并夹在 [MIN, effectiveMax]（effectiveMax 由当前布局给出）；
+   *  - 顶到上限仍无变化时（next === effective）不写存值，保留用户原来的
+   *    偏好 264，窗口放宽后恢复原偏好，不会突然弹到上限；
+   *  - 用户主动缩到可行值时才写入新存值，作为新的偏好。
+   */
+  const onResizeRail = useCallback((deltaPx: number, effectiveWidth: number, effectiveMax: number): void => {
     setRailWidth((prev) => {
-      const next = clampPaneWidth(prev + deltaPx, RAIL_WIDTH_MIN, RAIL_WIDTH_MAX);
+      const max = Math.max(RAIL_WIDTH_MIN, Math.min(RAIL_WIDTH_MAX, effectiveMax));
+      const next = clampPaneWidth(effectiveWidth + deltaPx, RAIL_WIDTH_MIN, max);
+      if (next === effectiveWidth) return prev;
       if (next !== prev) writeStoredPaneWidth(RAIL_WIDTH_STORAGE_KEY, next);
       return next;
     });
@@ -85,9 +95,11 @@ function useWorkbenchPaneWidths() {
     writeStoredPaneWidth(RAIL_WIDTH_STORAGE_KEY, RAIL_WIDTH_DEFAULT);
   }, []);
 
-  const onResizeInspector = useCallback((deltaPx: number): void => {
+  const onResizeInspector = useCallback((deltaPx: number, effectiveWidth: number, effectiveMax: number): void => {
     setInspectorWidth((prev) => {
-      const next = clampPaneWidth(prev - deltaPx, INSPECTOR_WIDTH_MIN, INSPECTOR_WIDTH_MAX);
+      const max = Math.max(INSPECTOR_WIDTH_MIN, Math.min(INSPECTOR_WIDTH_MAX, effectiveMax));
+      const next = clampPaneWidth(effectiveWidth - deltaPx, INSPECTOR_WIDTH_MIN, max);
+      if (next === effectiveWidth) return prev;
       if (next !== prev) writeStoredPaneWidth(INSPECTOR_WIDTH_STORAGE_KEY, next);
       return next;
     });
@@ -113,6 +125,11 @@ export interface WorkbenchShellProps {
   newConversation?: boolean;
   railOpen: boolean;
   inspectorOpen: boolean;
+  /**
+   * 显式 inspectorTarget：只有它存在时才允许检查面板以第三栏停靠（还须过宽度算术）。
+   * 缺省 = !newConversation（有活动会话即视为有检查目标）。
+   */
+  inspectorTarget?: boolean;
   rail: ReactNode;
   center: ReactNode;
   inspector: ReactNode;
@@ -169,6 +186,66 @@ function useMediaFlag(query: string): boolean {
   return matches;
 }
 
+/**
+ * 量工作台栅格容器的实际可用宽度（三栏算术判据的输入）。
+ * jsdom 没有布局 → 0；resolvePaneLayout 对 0 会退回默认两栏，不凭空停靠。
+ */
+function useContainerWidth<T extends HTMLElement>(ref: RefObject<T | null>): number {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return undefined;
+    const read = () => {
+      const next = node.getBoundingClientRect().width;
+      setWidth((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
+    };
+    read();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(() => read());
+      observer.observe(node);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', read);
+    return () => window.removeEventListener('resize', read);
+  }, [ref]);
+  return width;
+}
+
+/**
+ * 三栏停靠 = 宽度算术判据（容器宽 − 左 − 右 ≥ 中心地板 360），不再用视口断点。
+ * 记住上一次停靠态，给 resolvePaneLayout 的 closing 迟滞用。
+ */
+function usePaneLayout(args: {
+  containerRef: RefObject<HTMLDivElement | null>;
+  railWidth: number;
+  inspectorWidth: number;
+  inspectorTarget: boolean;
+  singleColumn: boolean;
+}) {
+  const containerWidth = useContainerWidth(args.containerRef);
+  const dockedRef = useRef(false);
+  const layout = resolvePaneLayout({
+    containerWidth,
+    railWidth: args.railWidth,
+    inspectorWidth: args.inspectorWidth,
+    inspectorTarget: args.inspectorTarget,
+    singleColumn: args.singleColumn,
+    wasDocked: dockedRef.current,
+  });
+  useEffect(() => {
+    dockedRef.current = layout.docked;
+  }, [layout.docked]);
+  return layout;
+}
+
+/** 把让位后的生效宽写进 CSS 令牌（data-layout 栅格规则消费）。 */
+function paneCssVars(railWidth: number, inspectorWidth: number): CSSProperties {
+  return {
+    '--wb-rail-width': `${railWidth}px`,
+    '--wb-inspector-width': `${inspectorWidth}px`,
+  } as CSSProperties;
+}
+
 /** DL-21：桌面桥推送配置失效时给出明确提示；只读订阅，不回写配置。 */
 function useDesktopConfigInvalid(): boolean {
   const [invalid, setInvalid] = useState(false);
@@ -198,29 +275,32 @@ function InspectorDrawerContent({
 }
 
 export default function WorkbenchShell({
-  isMobile, newConversation = false, railOpen, inspectorOpen, rail, center, inspector,
+  isMobile, newConversation = false, railOpen, inspectorOpen, inspectorTarget, rail, center, inspector,
   error, errorTitle, errorDescription, fallback, onRetry,
   streamStatus = null, sessionCount = 0, activeCount = 0,
   contextTitle = null, inspectorRequest = 0, onNewTask,
   onOpenRail, onCloseRail, onToggleInspector, onCloseInspector,
-}: WorkbenchShellProps) {
+}: WorkbenchShellProps) { // ALLOW: 工作台壳层三栏布局、窄屏 Drawer 与焦点/键盘闭环集中在本组件，拆分属独立重构任务。
   const { t } = useTranslation();
   const railToggleRef = useRef<HTMLButtonElement | null>(null);
   const inspectorToggleRef = useRef<HTMLButtonElement | null>(null);
   const inspectorTrigger = useRef<HTMLElement | null>(null);
   const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
   const afterInspectorClose = useRef<(() => void) | null>(null);
-  const wide = useMediaFlag('(min-width: 1280px)');
   const configInvalid = useDesktopConfigInvalid();
   const narrow = useMediaFlag('(max-width: 819px)');
   const panes = useWorkbenchPaneWidths();
-  const singleColumn = isMobile || narrow;
-  const inlineInspector = wide && !singleColumn && !newConversation;
-  const shellLayout = inlineInspector ? 'three' : singleColumn ? 'one' : 'two';
-  const workspaceStyle = {
-    '--wb-rail-width': `${panes.railWidth}px`,
-    '--wb-inspector-width': `${panes.inspectorWidth}px`,
-  } as CSSProperties;
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const inspectorTargetActive = inspectorTarget ?? !newConversation;
+  const layout = usePaneLayout({
+    containerRef: workspaceRef,
+    railWidth: panes.railWidth,
+    inspectorWidth: panes.inspectorWidth,
+    inspectorTarget: inspectorTargetActive,
+    singleColumn: isMobile || narrow,
+  });
+  const { mode: shellLayout, docked: inlineInspector, railWidth, inspectorWidth } = layout;
+  const singleColumn = shellLayout === 'one';
   // 空态只保留一个新建入口：宽屏/两栏由 rail 空态 CTA 承担，顶栏全局入口隐藏。
   // 单栏时 rail 收在抽屉里，若也隐藏顶栏会让空态没有任何可见入口，故保留顶栏。
   // sessionCount 为 '—'（会话列表加载失败）时按未知处理，不隐藏。
@@ -229,9 +309,19 @@ export default function WorkbenchShell({
   // 中栏的「检查面板」入口在窄屏必须真的打开抽屉：只翻 inspectorOpen 时
   // 抽屉状态不动，用户点了没反应（390/1024 实测）。
   const lastInspectorRequest = useRef(inspectorRequest);
+  const wasInlineInspector = useRef(inlineInspector);
   useEffect(() => {
+    const wasInline = wasInlineInspector.current;
+    wasInlineInspector.current = inlineInspector;
     // 从说明抽屉切到停靠态，再新建会话时不能重开旧抽屉。
     if (inlineInspector) setInspectorDrawerOpen(false);
+    else if (wasInline && inspectorOpen && inspectorTargetActive) {
+      // 三栏→两栏退停靠（容器放不下）：检查面板不能静默消失，回退到抽屉。
+      // 新建会话时 inspectorTargetActive=false（newConversation 使然），不会重开旧抽屉。
+      inspectorTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      afterInspectorClose.current = null;
+      setInspectorDrawerOpen(true);
+    }
     if (inspectorRequest === lastInspectorRequest.current) return;
     lastInspectorRequest.current = inspectorRequest;
     if (!inlineInspector) {
@@ -239,7 +329,7 @@ export default function WorkbenchShell({
       afterInspectorClose.current = null;
       setInspectorDrawerOpen(true);
     }
-  }, [inspectorRequest, inlineInspector]);
+  }, [inspectorRequest, inlineInspector, inspectorOpen, inspectorTargetActive]);
 
   const toggleInspector = () => {
     if (inlineInspector) return onToggleInspector();
@@ -386,9 +476,10 @@ export default function WorkbenchShell({
 
         <div
           className={workspaceClass}
+          ref={workspaceRef}
           data-testid="workbench-shell"
           data-layout={shellLayout}
-          style={workspaceStyle}
+          style={paneCssVars(railWidth, inspectorWidth)}
         >
           {singleColumn ? null : (
             <>
@@ -402,13 +493,13 @@ export default function WorkbenchShell({
               </section>
               <ResizableHandle
                 orientation="vertical"
-                onResize={panes.onResizeRail}
+                onResize={(delta) => panes.onResizeRail(delta, railWidth, layout.railMax)}
                 onReset={panes.onResetRail}
                 ariaLabel={t('workbench.layout.sessions')}
                 ariaControls={RAIL_PANEL_ID}
-                ariaValueNow={panes.railWidth}
+                ariaValueNow={layout.railWidth}
                 ariaValueMin={RAIL_WIDTH_MIN}
-                ariaValueMax={RAIL_WIDTH_MAX}
+                ariaValueMax={layout.railMax}
                 testId="wb-rail-resize-handle"
               />
             </>
@@ -420,13 +511,13 @@ export default function WorkbenchShell({
             <>
               <ResizableHandle
                 orientation="vertical"
-                onResize={panes.onResizeInspector}
+                onResize={(delta) => panes.onResizeInspector(delta, inspectorWidth, layout.inspectorMax)}
                 onReset={panes.onResetInspector}
                 ariaLabel={t('workbench.layout.inspector')}
                 ariaControls={INSPECTOR_PANEL_ID}
-                ariaValueNow={panes.inspectorWidth}
+                ariaValueNow={layout.inspectorWidth}
                 ariaValueMin={INSPECTOR_WIDTH_MIN}
-                ariaValueMax={INSPECTOR_WIDTH_MAX}
+                ariaValueMax={layout.inspectorMax}
                 testId="wb-inspector-resize-handle"
               />
               <section

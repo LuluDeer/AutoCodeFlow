@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WorkbenchSessionDetail } from './types-public';
+import type { WorkbenchApprovalScope } from '../../api/workbench';
 
 /**
- * 工作台会话级「自动允许」策略：仅前端策略，后端仍逐单收到 grant。
+ * 工作台会话级「自动允许」策略：仅前端策略，后端逐单收到显式 scope 的 grant。
+ * R32：手动「批准一次」→ scope 'once'；「本次会话允许」/自动允许 → scope 'session'；
+ * deny/withdraw 不带 scope。自动允许只处理后端明确投影 sessionGrantEligible === true 的待批单。
  * 从 WorkbenchPage 抽出，持有去重集合 / 重试出口 / 处置回调；策略随会话切换重置。
  */
 export type AutoGrantDecision = 'grant' | 'deny' | 'withdraw' | 'grant-session';
@@ -10,7 +13,11 @@ export type AutoGrantDecision = 'grant' | 'deny' | 'withdraw' | 'grant-session';
 export interface UseAutoGrantOptions {
   detail: WorkbenchSessionDetail | null;
   sessionId: string | null;
-  decideApproval: (approvalKey: string, decision: 'grant' | 'deny' | 'withdraw') => Promise<boolean | void>;
+  decideApproval: (
+    approvalKey: string,
+    decision: 'grant' | 'deny' | 'withdraw',
+    options?: { scope?: WorkbenchApprovalScope },
+  ) => Promise<boolean | void>;
 }
 
 export function useAutoGrant({ detail, sessionId, decideApproval }: UseAutoGrantOptions) {
@@ -48,7 +55,15 @@ export function useAutoGrant({ detail, sessionId, decideApproval }: UseAutoGrant
       const generation = policyGenerationRef.current;
       inFlight.add(key);
       setActingKey(key);
-      void decideApproval(key, automatic ? 'grant' : decision).then((applied) => {
+      // R32：父层按 decision 映射 scope——grant（批准一次）显式 once，不再走后端默认派生；
+      // grant-session 显式 session；deny/withdraw 不带 scope。
+      const scope: WorkbenchApprovalScope | undefined = decision === 'grant'
+        ? 'once'
+        : automatic ? 'session' : undefined;
+      const request = scope
+        ? decideApproval(key, automatic ? 'grant' : decision, { scope })
+        : decideApproval(key, automatic ? 'grant' : decision);
+      void request.then((applied) => {
         if (inFlightRef.current !== inFlight) return;
         if (applied && !automatic && autoGrantKeysRef.current.get(key) === 'failed') {
           autoGrantKeysRef.current.set(key, 'submitted');
@@ -74,7 +89,12 @@ export function useAutoGrant({ detail, sessionId, decideApproval }: UseAutoGrant
   useEffect(() => {
     if (!sessionAutoGrant || !detail) return;
     for (const item of detail.approvalItems) {
-      if (item.status === 'pending' && item.canDecide && !autoGrantKeysRef.current.has(item.approvalKey)) {
+      if (
+        item.status === 'pending'
+        && item.canDecide
+        && item.sessionGrantEligible === true
+        && !autoGrantKeysRef.current.has(item.approvalKey)
+      ) {
         handleDecide(item.approvalKey, 'grant-session');
       }
     }

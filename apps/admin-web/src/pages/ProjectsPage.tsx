@@ -1,23 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Button, Card, Drawer, Empty, Form, Input, Modal, Pagination, Popconfirm,
-  Select, Space, Table, Tag, Tooltip, Typography,
-  // TOAST-01 的例外：`message.useMessage()` 是 **Hook**，必须由组件直接从
-  // 'antd' 调用（utils/toast 只桥接命令式静态方法，不导出 Hook）。该 Hook
-  // 返回的实例本身就在 React 树内，已消费主题，不需要再走桥。
-  message as antdMessage,
+  Button, Card, Empty, Form, Input, Modal, Pagination, Popconfirm,
+  Space, Table, Tag, Tooltip, Typography,
 } from 'antd';
 import {
-  DeleteOutlined, EditOutlined, PlusOutlined, ProfileOutlined, TeamOutlined, UserAddOutlined,
+  DeleteOutlined, EditOutlined, PlusOutlined, ProfileOutlined, TeamOutlined,
 } from '@ant-design/icons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useDebounce } from '../hooks/useDebounce';
 import {
   projectsApi,
   type CreateProjectDto,
-  type ProjectMemberRow,
   type ProjectRemovalImpact,
   type ProjectRole,
   type ProjectViewRow,
@@ -27,13 +22,12 @@ import {
 // 项目的置灰逻辑静默失效。详见 constants/project.ts 头注。
 import { DEFAULT_PROJECT_ID } from '../constants/project';
 import { queryKeys } from '../api/queries';
-import { usersApi } from '../api/users';
 import { isAdminUser, useAuthStore } from '../store/auth';
 // TOAST-01：命令式 message 必须走主题化出口（antd 静态方法渲染在 React 树
 // 之外，暗色主题下仍是亮面、英文界面下文案回落中文）。本文件原先从 'antd'
 // 直接导入 message，与本仓约定不符。
 import { message } from '../utils/toast';
-import { getErrMsg, isFormValidationError, showApiError } from '../utils/error';
+import { isFormValidationError, showApiError } from '../utils/error';
 import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { formatDateTime } from '../utils/timeFormat';
 import PageHeader from '../components/PageHeader';
@@ -44,8 +38,9 @@ import StateError from '../components/StateError';
 // UI-09 第三轮：≤768px 表格 → 卡片列表的结构级降级（对齐 TaskListPage/
 // ApplicationListPage 的 MOBILE-CARD-01 先例；断点与 index.css ui09 媒体查询同值）
 import { useIsMobile } from '../hooks/useIsMobile';
-// A11Y-DRAWER-01：成员抽屉焦点管理（开→聚焦首个可交互元素；关→归还触发按钮）
-import { useDrawerA11y } from '../hooks/useDrawerA11y';
+// R32：成员抽屉外提（成员移除确认/行内改角色/自身提示），角色展示共用件
+import MembersDrawer from './project-members/MembersDrawer';
+import { RoleTag } from './project-members/roles';
 import '../i18n';
 import '../styles/console-lists-v5.css';
 import '../styles/system-pages-v5.css';
@@ -68,20 +63,6 @@ const { Text } = Typography;
  * 故该行两个按钮**置灰**并给 tooltip 说明——让「为什么点不动」在界面上有答案，
  * 而不是点下去弹一句英文 404。
  */
-
-type TFn = import('i18next').TFunction;
-
-const ROLE_COLOR: Record<ProjectRole, string> = {
-  viewer: 'default',
-  editor: 'blue',
-  admin: 'gold',
-};
-const roleLabel = (role: ProjectRole, t: TFn): string => t(`projects.role.${role}`);
-
-function RoleTag({ role, t }: { role: ProjectRole | null; t: TFn }) {
-  if (!role) return <Text type="secondary">—</Text>;
-  return <Tag color={ROLE_COLOR[role]}>{roleLabel(role, t)}</Tag>;
-}
 
 /** 默认项目：后端拒绝改名/删除，界面上提前置灰（见文件头注释）。 */
 const isDefaultProject = (id: string) => id === DEFAULT_PROJECT_ID;
@@ -890,254 +871,5 @@ export default function ProjectsPage() {
         onClose={() => setMembersProject(null)}
       />
     </div>
-  );
-}
-
-interface MembersDrawerProps {
-  project: ProjectViewRow | null;
-  isAdmin: boolean;
-  onClose: () => void;
-}
-
-function MembersDrawer({ project, isAdmin, onClose }: MembersDrawerProps) {
-  const { t } = useTranslation();
-  // UI-09 第三轮：成员抽屉窄屏满宽（桌面保留 size="large" 的 736px）
-  const isMobile = useIsMobile();
-  // A11Y-DRAWER-01：抽屉焦点管理（开→聚焦首个可交互元素；关→归还触发按钮）
-  const drawerA11y = useDrawerA11y();
-  const queryClient = useQueryClient();
-  const [addForm] = Form.useForm<{ userId: number; role: ProjectRole }>();
-  const [messageApi, contextHolder] = antdMessage.useMessage();
-  const open = project !== null;
-
-  const membersQuery = useQuery({
-    queryKey: queryKeys.projects.members(project?.id ?? ''),
-    queryFn: ({ signal }) => projectsApi.getMembers(project!.id, signal),
-    enabled: open,
-  });
-
-  // ADMIN 的添加成员表单需要可选用户清单（/users 为 ADMIN-only 端点，
-  // 打开 Drawer 且 isAdmin 时才拉取）
-  //
-  // 用 listAll 而非 list(1, 200)：后端 pageSize 上限是 100，此前写死 200
-  // 必然 400（"Validation failed: pageSize must not be greater than 100"），
-  // 于是**管理员一打开成员面板就整块报错**（普通用户看不到——该请求
-  // enabled 条件是 isAdmin）。listAll 按 total 翻页取全，用户数 >100 也不会截断。
-  const usersQuery = useQuery({
-    queryKey: queryKeys.projects.candidateUsers,
-    queryFn: ({ signal }) => usersApi.listAll(signal),
-    enabled: open && isAdmin,
-  });
-
-  const invalidate = () => {
-    if (project) {
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.projects.members(project.id),
-      });
-    }
-    // NETOPT-D P3: 成员变化影响当前用户的 myRole/成员态——projects.list 行
-    // 依赖它，不失效则列表页该行角色展示滞后到下次挂载重取。
-    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.list });
-    // D-24 hotfix（2026-11-03）：成员变化也影响「当前用户在各项目的角色」——
-    // `ExecutorDetailPage` 的编辑/配置热更入口可见性就靠它。此前只失效上面两键，
-    // 而 `['projects','list']` **不**前缀匹配 `['projects','me','roles']`
-    // （第二段不同）⇒ 非 admin 的入口可见性停在旧快照，需整页刷新。
-    // 必须**显式**列出本键，不能靠恢复 `projects.all` 级联（见 queries.ts 注释）。
-    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.myRoles });
-    // Round13-A：成员增删直接改变 `projects.summary(id).memberCount` 与详情页的
-    // 成员数格——而 summary 是 `['projects','summary',id]`，上面的 list/members
-    // 都不是它的前缀（第二段不同）⇒ 不显式失效则详情页成员数停在增删前。
-    // 用函数式前缀（无 id）覆盖所有已缓存的 summary/detail 条目。
-    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.summaryAll });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.detailAll });
-  };
-
-  const addMutation = useMutation({
-    mutationFn: (dto: { userId: number; role: ProjectRole }) =>
-      projectsApi.addMember(project!.id, dto.userId, dto.role),
-    onSuccess: () => {
-      messageApi.success(t('projects.members.addOk'));
-      addForm.resetFields();
-      invalidate();
-    },
-    onError: (e) => messageApi.error(getErrMsg(e)),
-  });
-  // FORM-IDEM：提交按钮 loading 要到 mutate 之后才置位 ⇒ 校验在途连点会各加一次成员。
-  // 同步 ref 在入口判定，onSettled 释放（与本页新建/编辑项目的 submitLockRef 同口径）。
-  const addLockRef = useRef(false);
-  const handleAddMember = (v: { userId: number; role: ProjectRole }) => {
-    if (addLockRef.current) return;
-    addLockRef.current = true;
-    addMutation.mutate(v, { onSettled: () => { addLockRef.current = false; } });
-  };
-  const removeMutation = useMutation({
-    mutationFn: (userId: number) => projectsApi.removeMember(project!.id, userId),
-    onSuccess: () => {
-      messageApi.success(t('projects.members.removeOk'));
-      invalidate();
-    },
-    onError: (e) => messageApi.error(getErrMsg(e)),
-  });
-
-  return (
-    // antd 6：width 已并入 size（number|string|'large'|'default'）——
-    // 窄屏 '100%' 满宽，桌面保留 size="large"（736px）
-    <Drawer
-      title={
-        project
-          ? t('projects.members.title', { name: project.name })
-          : t('projects.members.title', { name: '' })
-      }
-      size={isMobile ? '100%' : 'large'}
-      open={open}
-      onClose={onClose}
-      afterOpenChange={drawerA11y.afterOpenChange}
-      destroyOnHidden
-    >
-      {/* A11Y-DRAWER-01：内容包一层 ref 定位容器——焦点首站查询收窄到本抽屉 */}
-      <div ref={drawerA11y.contentRef}>
-      {contextHolder}
-      {membersQuery.error ? (
-        <StateError error={membersQuery.error} onRetry={() => void membersQuery.refetch()} />
-      ) : (
-        <Table
-          rowKey="userId"
-          size="small"
-          loading={membersQuery.isLoading}
-          dataSource={membersQuery.data ?? []}
-          pagination={false}
-          locale={{ emptyText: t('projects.members.empty') }}
-          columns={[
-            {
-              // 2026-10-23：此前这一列直接渲染 `userId`，面板上就是「用户 1」
-              // ——而旁边的候选下拉写着 `#1 admin`，同一块 UI 两种口径，
-              // 管理员根本认不出成员是谁。现在主显 username，ID 降为副信息
-              // （tooltip + 已删除场景的兜底），三态如实区分：
-              //   有 username → 名字（禁用账号加「已禁用」标记）
-              //   username === null → 用户已被删除（成员行残留，无 FK）
-              //   键缺席 → 后端身份补全不可用，退回 #N，绝不编造名字
-              title: t('projects.members.member'),
-              key: 'member',
-              render: (_: unknown, row: ProjectMemberRow) => {
-                const hasName = typeof row.username === 'string' && row.username.length > 0;
-                const deleted = row.username === null;
-                if (hasName) {
-                  return (
-                    <Space size={4} wrap={false}>
-                      <Tooltip title={`#${row.userId}${row.email ? ` · ${row.email}` : ''}`}>
-                        <Typography.Text strong>{row.username}</Typography.Text>
-                      </Tooltip>
-                      {row.userActive === false && (
-                        <Tag color="default">{t('projects.members.userDisabled')}</Tag>
-                      )}
-                    </Space>
-                  );
-                }
-                return (
-                  <Tooltip
-                    title={
-                      deleted
-                        ? t('projects.members.userDeletedHint', { id: row.userId })
-                        : t('projects.members.identityUnavailable', { id: row.userId })
-                    }
-                  >
-                    <Typography.Text type="secondary">
-                      {deleted
-                        ? t('projects.members.userDeleted', { id: row.userId })
-                        : `#${row.userId}`}
-                    </Typography.Text>
-                  </Tooltip>
-                );
-              },
-            },
-            {
-              title: t('projects.members.role'),
-              dataIndex: 'role',
-              key: 'role',
-              render: (v: ProjectRole) => <RoleTag role={v} t={t} />,
-            },
-            ...(isAdmin
-              ? [
-                  {
-                    title: t('projects.col.actions'),
-                    key: 'actions',
-                    render: (_: unknown, row: { userId: number }) => (
-                      <Button
-                        danger
-                        size="small"
-                        icon={<DeleteOutlined aria-hidden />}
-                        loading={removeMutation.isPending && removeMutation.variables === row.userId}
-                        onClick={() => removeMutation.mutate(row.userId)}
-                      >
-                        {t('projects.members.remove')}
-                      </Button>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-        />
-      )}
-
-      {isAdmin && (
-        <Form
-          form={addForm}
-          layout="vertical"
-          style={{ marginTop: 16 }}
-          onFinish={(v) => handleAddMember(v)}
-        >
-          {/* 候选用户清单拉取失败不再静默成空下拉——原位给出错误块 + 重试入口
-              （对齐上方 membersQuery 错误态口径）。否则管理员看到的是"没有可选
-              用户"，无从分辨是列表为空还是请求失败。 */}
-          {usersQuery.isError && (
-            <StateError
-              error={usersQuery.error}
-              title={t('projects.members.candidatesFail')}
-              onRetry={() => void usersQuery.refetch()}
-              style={{ marginBottom: 16 }}
-            />
-          )}
-          <Form.Item
-            name="userId"
-            label={t('projects.members.userId')}
-            rules={[{ required: true, message: t('projects.members.userIdRequired') }]}
-          >
-            <Select
-              showSearch
-              optionFilterProp="label"
-              placeholder={t('projects.members.userIdPlaceholder')}
-              options={(usersQuery.data ?? []).map((u) => ({
-                value: u.id,
-                label: `#${u.id} ${u.username}`,
-              }))}
-            />
-          </Form.Item>
-          <Form.Item
-            name="role"
-            label={t('projects.members.role')}
-            initialValue="viewer"
-            rules={[{ required: true }]}
-          >
-            <Select
-              options={(['viewer', 'editor', 'admin'] as ProjectRole[]).map((r) => ({
-                value: r,
-                label: roleLabel(r, t),
-              }))}
-            />
-          </Form.Item>
-          <Space>
-            <Button
-              type="primary"
-              icon={<UserAddOutlined aria-hidden />}
-              htmlType="submit"
-              loading={addMutation.isPending}
-            >
-              {t('projects.members.add')}
-            </Button>
-          </Space>
-        </Form>
-      )}
-      </div>
-    </Drawer>
   );
 }

@@ -11,6 +11,8 @@ import { getErrMsg, showApiError } from '../utils/error';
 import { formatDateTime } from '../utils/timeFormat';
 import { useTranslation } from 'react-i18next';
 import { useIsMobile } from '../hooks/useIsMobile';
+// R30：<1440 收掉剩余时间/创建人（1024 保住说明与删除操作），<1024 再收渠道列。
+import { useListTableCompact, useListTableNarrow } from './task-list/useListTableCompact';
 import { useAuthStore, isAdminUser } from '../store/auth';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../i18n';
@@ -363,6 +365,8 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
   const { t } = useTranslation();
   const scope: SilenceScope = Form.useWatch('scope', form) ?? 'global';
   const isMobile = useIsMobile();
+  const isCompactTable = useListTableCompact();
+  const isNarrowTable = useListTableNarrow();
   const [mobilePage, setMobilePage] = useState(1);
 
   const fmtEndTime = (v: string | null): string =>
@@ -428,7 +432,7 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
   };
 
   const cols: ColumnsType<NotificationSilence> = [
-    { title: t('notif.silence.col.dimension'), dataIndex: 'scope', width: 220,
+    { title: t('notif.silence.col.dimension'), dataIndex: 'scope', key: 'dimension', width: 220,
       // UI 打磨：36 位 UUID 在 220px 列内必折行 → 定宽不换行 + 省略号，
       // Tooltip 悬浮看全文（对齐 audit 页 resourceId 列的处理思路）。
       // 注：全文仍保留在文本节点内（notification-silences 用例锚定整串 UUID），
@@ -450,14 +454,14 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
           <span>{t('notif.silence.scope.application')} <Tooltip title={r.applicationId ?? undefined}><Typography.Text code style={{ ...clip, fontSize: 12 }}>{r.applicationId ?? '—'}</Typography.Text></Tooltip></span>
         );
       } },
-    { title: t('notif.silence.col.channel'), dataIndex: 'channelType', width: 100,
+    { title: t('notif.silence.col.channel'), dataIndex: 'channelType', key: 'channel', width: 100,
       render: (v: string | null) => (v ? CHANNEL_LABELS(t)[v] ?? v : t('notif.silence.channel.all')) },
-    { title: t('notif.silence.col.endTime'), dataIndex: 'endTime', width: 170, render: fmtEndTime },
+    { title: t('notif.silence.col.endTime'), dataIndex: 'endTime', key: 'endTime', width: 170, render: fmtEndTime },
     {
       // UI-09 第三轮：剩余时间/创建人是次要列——窄屏（≤768px）由媒体查询隐藏
       // （onHeaderCell/onCell 双端挂类，对齐 AppDeploymentPage 既有模式；断点与
       // index.css ui09 媒体查询同值）。维度/渠道/截止时间/说明/操作保留，scroll.x 兜底。
-      title: t('notif.silence.col.remaining'), dataIndex: 'endTime', width: 130,
+      title: t('notif.silence.col.remaining'), dataIndex: 'endTime', key: 'remaining', width: 130,
       onHeaderCell: () => ({ className: 'ui09-hide-mobile' }),
       onCell: () => ({ className: 'ui09-hide-mobile' }),
       render: (v: string | null) => {
@@ -465,13 +469,13 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
         if (remain) return remain;
         return v ? <Tag color="red">{t('notif.silence.expired')}</Tag> : <Typography.Text type="secondary">—</Typography.Text>;
       } },
-    { title: t('notif.silence.col.createdBy'), dataIndex: 'createdBy', width: 100,
+    { title: t('notif.silence.col.createdBy'), dataIndex: 'createdBy', key: 'createdBy', width: 100,
       onHeaderCell: () => ({ className: 'ui09-hide-mobile' }),
       onCell: () => ({ className: 'ui09-hide-mobile' }),
       render: (v: string | null) => v ?? '—' },
-    { title: t('notif.silence.col.reason'), dataIndex: 'reason', ellipsis: true, minWidth: 100,
+    { title: t('notif.silence.col.reason'), dataIndex: 'reason', key: 'reason', ellipsis: true, minWidth: 80,
       render: (v: string | null) => v ?? '—' },
-    { title: '', width: 80,
+    { title: '', key: 'actions', width: 80,
       render: (_: unknown, r: NotificationSilence) => (
         // Popconfirm 删除，对齐 settings 页 SystemConfigTab 先例
         <Popconfirm
@@ -485,6 +489,26 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
         </Popconfirm>
       ) },
   ];
+  // R30：<1440 紧凑列 = 维度/渠道/截止时间/说明/操作（650 ≤ 688 内容宽）；
+  // <1024 再收渠道列（550）；≥1440 全列恢复（880）。scroll.x 由可见列现算。
+  const visibleCols = isCompactTable
+    ? cols.filter((column) => {
+        const key = String(column.key);
+        if (key === 'remaining' || key === 'createdBy') return false;
+        if (key === 'channel') return !isNarrowTable;
+        return true;
+      })
+    : cols;
+  const scrollX = visibleCols.reduce(
+    (sum, column) =>
+      sum +
+      (typeof column.width === 'number'
+        ? column.width
+        : typeof column.minWidth === 'number'
+          ? column.minWidth
+          : 0),
+    0,
+  );
 
   return (
     <div>
@@ -612,14 +636,15 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
           </div>
         ) : (
           <Table
+            rootClassName="cx-table-scroll"
             loading={loading}
             dataSource={silences ?? []}
             rowKey="id"
-            columns={cols}
+            columns={visibleCols}
             size="small"
-            // UI 打磨：定宽列合计 800（220+100+170+130+100+80）+ 说明弹性列
-            // 最小 ≈100 → 900，窄屏横向滚动兜底
-            scroll={{ x: 900 }}
+            // UI 打磨：定宽列合计 800 + 说明弹性列 → 900；R30 紧凑档由可见列现算
+            // （650 / 550），1024 下说明与删除操作首屏可达，≥1440 恢复全列 880。
+            scroll={{ x: scrollX }}
             pagination={{ pageSize: 10, showTotal: (n) => t('notif.silence.count', { count: n }) }}
             locale={{ emptyText: t('notif.silence.empty') }}
           />

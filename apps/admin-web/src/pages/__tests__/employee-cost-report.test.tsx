@@ -172,6 +172,19 @@ describe('EmployeeCostReportPage 渲染', () => {
     expect(getCallParams('/employee-cost-events')).toMatchObject({ page: 1, pageSize: 20 });
   });
 
+  it('共享 PageHeader：唯一 h1 是页面标题，不再用 h4 充当主标题', async () => {
+    mockGet();
+    const { container } = renderPage();
+    await screen.findByTestId('cost-event-table');
+
+    const h1s = container.querySelectorAll('h1');
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0].textContent).toBe('成本可见');
+    expect(container.querySelectorAll('h4')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-testid="page-header"]')).toHaveLength(1);
+    expect(container.querySelector('.acf-page-desc')?.textContent).toContain('成本事件');
+  });
+
   it('汇总卡片、按层级表与按天趋势按后端返回值渲染', async () => {
     mockGet();
     renderPage();
@@ -186,6 +199,8 @@ describe('EmployeeCostReportPage 渲染', () => {
     expect(scopeTable.textContent).toContain('运行');
     expect(scopeTable.textContent).toContain('0.0001');
     expect(scopeTable.textContent).toContain('12.5000');
+    // R31：scope 汇总行可下钻（交互细节见 cost-report-drilldown-r31.test.tsx）。
+    expect(within(scopeTable).getByTestId('cost-scope-select-run')).toBeTruthy();
 
     const dayTable = await screen.findByTestId('cost-day-trend-table');
     expect(dayTable.textContent).toContain('2026-12-13');

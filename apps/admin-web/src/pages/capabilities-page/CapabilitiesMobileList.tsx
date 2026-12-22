@@ -11,6 +11,7 @@ import { DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { Capability } from '../../api/capabilities';
 import PageSkeleton from '../../components/PageSkeleton';
+import { formatAttestation, governanceText } from './governance-r31';
 import {
   guidanceOptions,
   kindOptions,
@@ -36,7 +37,7 @@ interface CapabilitiesMobileListProps {
 /**
  * MOBILE-CARD-01：≤768px 能力注册表卡片列表。
  *
- * 桌面 8 列表格（操作列固定 250px）在 390px 下几乎占满首屏，其余字段不可读；
+ * 桌面表格（含 R31 治理四列，操作列固定 250px）在 390px 下几乎占满首屏，其余字段不可读；
  * 本组件按「标识/名称 → 状态 → 枚举字段 → 描述 → 操作」重新组织信息层级，
  * 操作回调与桌面 Table 完全复用父组件同一组 handler。
  *
@@ -120,6 +121,24 @@ export default function CapabilitiesMobileList({
                 <span className="cx-pill cx-pill--warning">
                   {optionLabel(guidanceOptions(t), cap.scope?.guidance)}
                 </span>
+              </span>
+            </div>
+
+            <div
+              data-testid={`cap-mobile-governance-${cap.key}`}
+              style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: '4px 10px', fontSize: 12 }}
+            >
+              <span data-testid={`cap-mobile-owner-${cap.key}`}>
+                {t('capabilities.col.owner_colon')}{governanceText(cap.owner)}
+              </span>
+              <span data-testid={`cap-mobile-backer-${cap.key}`}>
+                {t('capabilities.col.backer_colon')}{governanceText(cap.backer)}
+              </span>
+              <span data-testid={`cap-mobile-version-pin-${cap.key}`}>
+                {t('capabilities.col.versionPin_colon')}{governanceText(cap.versionPin)}
+              </span>
+              <span data-testid={`cap-mobile-attestation-${cap.key}`}>
+                {t('capabilities.col.attestation_colon')}{formatAttestation(cap.attestation)}
               </span>
             </div>
 

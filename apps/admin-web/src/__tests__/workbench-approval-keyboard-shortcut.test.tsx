@@ -14,6 +14,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { setLanguage } from '../i18n';
 import type {
   WorkbenchApprovalItem,
@@ -43,16 +44,18 @@ function approval(over: Partial<WorkbenchApprovalItem> = {}): WorkbenchApprovalI
     canDecide: true,
     canWithdraw: false,
     reviewUrl: null,
+    // R32：显式投影白名单资格（缺省不再默认展示 grant-session）。
+    sessionGrantEligible: true,
     ...over,
   };
 }
 
-function renderTimeline(detail: WorkbenchSessionDetail, onDecide = vi.fn()) {
+function renderTimeline(detail: WorkbenchSessionDetail, onDecide = vi.fn(), actingKey: string | null = null) {
   return render(
     <WorkbenchTimeline
       detail={detail}
       live={false}
-      actingKey={null}
+      actingKey={actingKey}
       hideError
       onDecide={onDecide}
       onRetry={vi.fn()}
@@ -127,5 +130,61 @@ describe('审批卡键盘快捷键', () => {
     fireEvent.click(screen.getByTestId('workbench-approval-decision-deny'));
     expect(onDecide).toHaveBeenCalledTimes(2);
     expect(onDecide).toHaveBeenNthCalledWith(2, 'ap-kbd-1', 'deny');
+  });
+
+  it('聚焦拒绝按钮按 Enter 只走原生 click 发 deny 一次，不冒泡触发 grant', async () => {
+    const user = userEvent.setup();
+    const onDecide = vi.fn();
+    renderTimeline({ ...BASE, approvalItems: [approval()] }, onDecide);
+    const deny = screen.getByTestId('workbench-approval-decision-deny');
+    deny.focus();
+    await user.keyboard('{Enter}');
+    expect(onDecide.mock.calls).toEqual([['ap-kbd-1', 'deny']]);
+  });
+
+  it('聚焦其他按钮 / 链接 / role=button 时 Enter 不被卡片快捷键截走', () => {
+    const onDecide = vi.fn();
+    renderTimeline({
+      ...BASE,
+      approvalItems: [approval({ reviewUrl: '/agent-sessions?session=x&tab=approvals' })],
+    }, onDecide);
+    const card = screen.getByTestId('workbench-approval-card');
+    const link = screen.getByRole('link', { name: '查看审批单' });
+    link.focus();
+    fireEvent.keyDown(link, { key: 'Enter' });
+    expect(onDecide).not.toHaveBeenCalled();
+
+    const fakeButton = document.createElement('span');
+    fakeButton.setAttribute('role', 'button');
+    fakeButton.tabIndex = 0;
+    card.appendChild(fakeButton);
+    fakeButton.focus();
+    fireEvent.keyDown(fakeButton, { key: 'Enter' });
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
+  it('canDecide=false 时 Y / N / Enter 均不触发裁决', () => {
+    const onDecide = vi.fn();
+    renderTimeline(
+      { ...BASE, approvalItems: [approval({ canDecide: false })] },
+      onDecide,
+    );
+    const card = screen.getByTestId('workbench-approval-card');
+    card.focus();
+    for (const key of ['y', 'n', 'Enter']) fireEvent.keyDown(card, { key });
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
+  it('acting（提交中）时 Y / N / Enter 均不触发裁决', () => {
+    const onDecide = vi.fn();
+    renderTimeline(
+      { ...BASE, approvalItems: [approval()] },
+      onDecide,
+      'ap-kbd-1',
+    );
+    const card = screen.getByTestId('workbench-approval-card');
+    card.focus();
+    for (const key of ['y', 'n', 'Enter']) fireEvent.keyDown(card, { key });
+    expect(onDecide).not.toHaveBeenCalled();
   });
 });

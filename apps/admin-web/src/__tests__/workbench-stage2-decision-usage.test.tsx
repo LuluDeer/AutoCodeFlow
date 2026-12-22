@@ -20,12 +20,12 @@ import { message } from '../utils/toast';
 // 当前 detail 契约没有用量字段；测试用局部结构类型描述「后端日后带上」的可选 usage，
 // 只在 fixture 处做一次显式断言喂给组件，不改任何 API/type 文件。
 type UsageProbe = {
-  total?: number;
-  window?: number;
-  cache?: number;
-  input?: number;
-  output?: number;
-  reasoning?: number;
+  total?: number | null;
+  window?: number | null;
+  cache?: number | null;
+  input?: number | null;
+  output?: number | null;
+  reasoning?: number | null;
 };
 
 function withUsage(usage: UsageProbe): WorkbenchSessionDetail {
@@ -54,6 +54,8 @@ function approval(over: Partial<WorkbenchApprovalItem> = {}): WorkbenchApprovalI
     canDecide: true,
     canWithdraw: false,
     reviewUrl: null,
+    // R32：显式投影白名单资格（按钮/自动允许按 === true fail-closed）。
+    sessionGrantEligible: true,
     ...over,
   };
 }
@@ -198,7 +200,8 @@ describe('会话内自动允许', () => {
   it('开启时仅批准一次，重复快照跳过已处理的单，停止后不再批准新单', async () => {
     const { result, rerender, props, detail, decideApproval } = setup();
     await act(async () => result.current.handleDecide('ap-1', 'grant-session'));
-    expect(decideApproval).toHaveBeenCalledExactlyOnceWith('ap-1', 'grant');
+    // R32：会话级允许显式携带 scope=session（不再走后端缺省派生）。
+    expect(decideApproval).toHaveBeenCalledExactlyOnceWith('ap-1', 'grant', { scope: 'session' });
     const updated = { ...detail, approvalItems: [
       approval(),
       approval({ approvalKey: 'ap-2' }),
@@ -207,7 +210,10 @@ describe('会话内自动允许', () => {
     ] };
     await act(async () => rerender({ ...props, detail: updated }));
     rerender({ ...props, detail: { ...updated } });
-    expect(decideApproval.mock.calls).toEqual([['ap-1', 'grant'], ['ap-2', 'grant']]);
+    expect(decideApproval.mock.calls).toEqual([
+      ['ap-1', 'grant', { scope: 'session' }],
+      ['ap-2', 'grant', { scope: 'session' }],
+    ]);
     act(() => result.current.disableAutoGrant());
     rerender({ ...props, detail: { ...detail, approvalItems: [approval({ approvalKey: 'ap-3' })] } });
     expect(result.current.sessionAutoGrant).toBe(false);
@@ -223,7 +229,10 @@ describe('会话内自动允许', () => {
     rerender({ ...props, detail: { ...detail } });
     expect(decideApproval).toHaveBeenCalledTimes(1);
     await act(async () => result.current.retryAutoGrant());
-    expect(decideApproval.mock.calls).toEqual([['ap-1', 'grant'], ['ap-1', 'grant']]);
+    expect(decideApproval.mock.calls).toEqual([
+      ['ap-1', 'grant', { scope: 'session' }],
+      ['ap-1', 'grant', { scope: 'session' }],
+    ]);
     expect(result.current.autoGrantFailedKeys).toHaveLength(0);
   });
 
@@ -283,7 +292,12 @@ describe('会话内自动允许', () => {
   it.each(['grant', 'deny', 'withdraw'] as const)('手动 %s 不开启自动允许', async (decision) => {
     const { result, decideApproval } = setup();
     await act(async () => result.current.handleDecide('ap-1', decision));
-    expect(decideApproval).toHaveBeenCalledExactlyOnceWith('ap-1', decision);
+    // R32：批准一次显式 scope=once；deny/withdraw 不带 scope（旧 body 不变）。
+    if (decision === 'grant') {
+      expect(decideApproval).toHaveBeenCalledExactlyOnceWith('ap-1', 'grant', { scope: 'once' });
+    } else {
+      expect(decideApproval).toHaveBeenCalledExactlyOnceWith('ap-1', decision);
+    }
     expect(result.current.sessionAutoGrant).toBe(false);
   });
 
@@ -304,7 +318,10 @@ describe('会话内自动允许', () => {
     expect(result.current.actingKey).toBe('ap-2');
     rerender({ ...props, sessionId: next.sessionId });
     act(() => result.current.handleDecide('ap-1', 'grant-session'));
-    expect(decideApproval.mock.calls).toEqual([['ap-1', 'grant'], ['ap-2', 'grant']]);
+    expect(decideApproval.mock.calls).toEqual([
+      ['ap-1', 'grant', { scope: 'session' }],
+      ['ap-2', 'grant', { scope: 'session' }],
+    ]);
     await act(async () => finishNew());
     expect(result.current.actingKey).toBeNull();
   });
@@ -378,6 +395,7 @@ describe('B · 上下文用量条只表示 provider 总量 / context window', ()
     expect(bars[0].getAttribute('aria-valuenow')).toBe('65');
     expect(bars[0].getAttribute('aria-valuemin')).toBe('0');
     expect(bars[0].getAttribute('aria-valuemax')).toBe('100');
+    expect(bars[0].getAttribute('aria-label')).toBe('上下文用量条');
     expect(bars[0].className).toContain('is-warning');
     expect(bars[0].className).not.toContain('is-critical');
     // 可见 fill 恰一条：宽度随百分比，状态类随分级；aria-hidden 不进无障碍树。
@@ -390,8 +408,12 @@ describe('B · 上下文用量条只表示 provider 总量 / context window', ()
     expect(document.querySelectorAll('.cxwb-context-usage-fill')).toHaveLength(1);
     // 明细只做文本，不产生额外分段条。
     expect(document.querySelectorAll('.cxwb-context-usage-segment')).toHaveLength(0);
-    expect(document.body.textContent).toContain('cache');
-    expect(document.body.textContent).toContain('input');
+    const section = screen.getByTestId('workbench-context-usage');
+    expect(section.textContent).toContain('缓存 10');
+    expect(section.textContent).toContain('输入 40');
+    expect(section.textContent).toContain('输出 10');
+    expect(section.textContent).toContain('推理 5');
+    expect(section.textContent).not.toContain('cache');
 
     rerender(
       <WorkbenchInspector
@@ -410,15 +432,28 @@ describe('B · 上下文用量条只表示 provider 总量 / context window', ()
     expect(document.querySelectorAll('.cxwb-context-usage-segment')).toHaveLength(0);
   });
 
-  it('缺字段时显示 — 和 title 说明，不伪造 0 或百分比', () => {
+  it('total 可得但 window 缺失时显示「已用 N tokens · 窗口未知」，不画进度条', () => {
+    const detail = withUsage({ total: 12345, window: null, cache: null, input: 12000, output: 345, reasoning: null });
+    render(<WorkbenchInspector detail={detail} />);
+
+    expect(usageProgress()).toHaveLength(0);
+    expect(usageFill()).toBeNull();
+    const total = document.querySelector<HTMLElement>('[data-testid="workbench-context-usage-total"]');
+    expect(total).not.toBeNull();
+    expect(total?.textContent).toBe('已用 12,345 tokens · 窗口未知');
+    expect(screen.queryByTestId('workbench-context-usage-missing')).toBeNull();
+    expect(screen.getByTestId('workbench-context-usage').textContent).not.toContain('%');
+    expect(document.querySelectorAll('.cxwb-context-usage-segment')).toHaveLength(0);
+  });
+
+  it('缺字段时显示「用量未知」和 title 说明，不伪造 0 或百分比', () => {
     render(<WorkbenchInspector detail={{ ...BASE }} />);
 
     expect(usageProgress()).toHaveLength(0);
     const missing = document.querySelector<HTMLElement>('[data-testid="workbench-context-usage-missing"]');
     expect(missing).not.toBeNull();
-    expect(missing?.textContent).toContain('—');
-    expect(missing?.getAttribute('title')).toContain('provider');
-    expect(missing?.getAttribute('title')).toContain('context window');
+    expect(missing?.textContent).toBe('用量未知');
+    expect(missing?.getAttribute('title')).toBe('会话详情未提供用量数据');
     expect(missing?.textContent).not.toContain('0%');
     expect(usageFill()).toBeNull();
     expect(document.querySelectorAll('.cxwb-context-usage-segment')).toHaveLength(0);

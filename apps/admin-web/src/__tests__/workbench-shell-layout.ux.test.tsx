@@ -8,7 +8,7 @@
  *  · 只显示能操作的抽屉开关，aria-expanded 跟随实际开合。
  *  · 检查面板跳转到收起的审批组时，收回抽屉并聚焦选中的单据。
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n, { setLanguage } from '../i18n';
 import WorkbenchShell, { type WorkbenchShellProps } from '../pages/workbench/WorkbenchShell';
@@ -16,8 +16,16 @@ import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
 import { ApprovalList } from '../components/workbench/WorkbenchTimeline';
 
 const originalMatchMedia = window.matchMedia;
+const originalGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+/**
+ * 中台 MainLayout 的壳层占位：Sider 220 + Content 左右 padding 48 = 268。
+ * 三栏算术吃的是「栅格容器实测宽」，不是视口宽：1440 → 1172、1024 → 756。
+ */
+const ADMIN_CHROME_WIDTH = 268;
+let containerWidth = 0;
 
 function setViewportWidth(width: number): void {
+  containerWidth = Math.max(0, width - ADMIN_CHROME_WIDTH);
   window.matchMedia = ((query: string) => {
     const min = /min-width:\s*(\d+)px/.exec(query);
     const max = /max-width:\s*(\d+)px/.exec(query);
@@ -37,6 +45,14 @@ function setViewportWidth(width: number): void {
       dispatchEvent: () => false,
     } as unknown as MediaQueryList;
   }) as typeof window.matchMedia;
+}
+
+/** 容器宽变化（模拟 ResizeObserver / window resize 回调后的重测）。 */
+function resizeContainer(next: number): void {
+  containerWidth = next;
+  act(() => {
+    window.dispatchEvent(new Event('resize'));
+  });
 }
 
 function shellProps(overrides: Partial<WorkbenchShellProps> = {}): WorkbenchShellProps {
@@ -76,12 +92,29 @@ function countLabel(key: string, count: number): string {
 
 beforeEach(async () => {
   await setLanguage('zh');
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    if (this.getAttribute('data-testid') === 'workbench-shell') {
+      return {
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: containerWidth,
+        bottom: 0,
+        width: containerWidth,
+        height: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    }
+    return originalGetBoundingClientRect.call(this);
+  };
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   window.matchMedia = originalMatchMedia;
+  HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect;
 });
 
 describe('WorkbenchShell 工作台试点壳层', () => {
@@ -258,5 +291,60 @@ describe('WorkbenchShell 工作台试点壳层', () => {
     expect(group.open).toBe(true);
     expect(target.scrollIntoView).toHaveBeenCalledOnce();
     expect(document.getElementById('wb-ux-inspector-drawer')).toBeNull();
+  });
+});
+
+describe('R30 三栏停靠算术判据（容器宽）', () => {
+  it('冷启动停靠边界：容器 964 三栏 / 963 两栏（中心 363 < 迟滞线 364）', () => {
+    renderShell(1232); // 1232 − 268 = 964 → 中心 964 − 16 − 264 − 320 = 364
+    expect(screen.getByTestId('workbench-shell').getAttribute('data-layout')).toBe('three');
+    cleanup();
+
+    renderShell(1231); // 963 → 中心 363
+    const shell = screen.getByTestId('workbench-shell');
+    expect(shell.getAttribute('data-layout')).toBe('two');
+    expect(screen.queryByTestId('workbench-inspector-column')).toBeNull();
+    expect(screen.getByTestId('workbench-rail-column')).toBeTruthy();
+  });
+
+  it('closing 迟滞 4px：停靠后缩到 960 仍三栏；845 退两栏；回 960 不自动停靠，964 才恢复', () => {
+    renderShell(1440); // 容器 1172 → 三栏
+    const shell = screen.getByTestId('workbench-shell');
+    expect(shell.getAttribute('data-layout')).toBe('three');
+
+    resizeContainer(960); // 中心 360：已停靠保持三栏
+    expect(shell.getAttribute('data-layout')).toBe('three');
+
+    resizeContainer(845); // 三栏最小可行 846，放不下 → 两栏 + 检查面板抽屉
+    expect(shell.getAttribute('data-layout')).toBe('two');
+    expect(screen.queryByTestId('workbench-inspector-column')).toBeNull();
+
+    resizeContainer(960); // 未停靠需中心 ≥ 364 → 仍两栏
+    expect(shell.getAttribute('data-layout')).toBe('two');
+
+    resizeContainer(964); // 回到三栏
+    expect(shell.getAttribute('data-layout')).toBe('three');
+  });
+
+  it('先让右栏再让左栏：容器 950 只压检查面板（264 / 310），容器 880 才压左栏（244 / 260）', () => {
+    renderShell(1440);
+    const shell = screen.getByTestId('workbench-shell');
+
+    resizeContainer(950);
+    expect(shell.getAttribute('data-layout')).toBe('three');
+    expect(shell.style.getPropertyValue('--wb-rail-width')).toBe('264px');
+    expect(shell.style.getPropertyValue('--wb-inspector-width')).toBe('310px');
+
+    resizeContainer(880);
+    expect(shell.getAttribute('data-layout')).toBe('three');
+    expect(shell.style.getPropertyValue('--wb-rail-width')).toBe('244px');
+    expect(shell.style.getPropertyValue('--wb-inspector-width')).toBe('260px');
+  });
+
+  it('没有显式 inspectorTarget 时宽容器也不停靠（默认 264/1fr 两栏）', () => {
+    renderShell(1440, { inspectorTarget: false });
+    expect(screen.getByTestId('workbench-shell').getAttribute('data-layout')).toBe('two');
+    expect(screen.queryByTestId('workbench-inspector-column')).toBeNull();
+    expect(screen.getByTestId('workbench-rail-column')).toBeTruthy();
   });
 });

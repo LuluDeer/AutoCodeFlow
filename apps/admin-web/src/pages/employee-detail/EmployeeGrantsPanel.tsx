@@ -17,6 +17,8 @@ import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
 import { Modal as confirmModal } from '../../utils/modal';
 import { useIsMobile } from '../../hooks/useIsMobile';
+// R30：<1440 收掉到期/授予时间/父授权 ID（1024 保住授权身份/能力/配额/状态/操作）。
+import { useListTableCompact, useListTableNarrow } from '../task-list/useListTableCompact';
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
 import EmployeeGrantCreateModal, {
@@ -233,6 +235,8 @@ export default function EmployeeGrantsPanel({
 }: EmployeeGrantsPanelProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  const isCompactTable = useListTableCompact();
+  const isNarrowTable = useListTableNarrow();
 
   const [grants, setGrants] = useState<EmployeeGrant[]>([]);
   const [loading, setLoading] = useState(false);
@@ -270,7 +274,7 @@ export default function EmployeeGrantsPanel({
     {
       title: t('empDetail.grants.col.user'),
       key: 'user',
-      width: 140,
+      width: isCompactTable ? 125 : 140,
       render: (_: unknown, record: EmployeeGrant) => (
         <Text ellipsis={{ tooltip: grantIdentity(record) }} style={{ maxWidth: 140, wordBreak: 'break-word' }}>
           {grantIdentity(record)}
@@ -281,21 +285,21 @@ export default function EmployeeGrantsPanel({
       title: t('empDetail.grants.col.capabilitySubset'),
       dataIndex: 'capabilitySubset',
       key: 'capabilitySubset',
-      width: 200,
+      width: isCompactTable ? 155 : 200,
       render: (value: string[] | undefined) => renderSubset(value, t),
     },
     {
       title: t('empDetail.grants.col.quota'),
       dataIndex: 'quota',
       key: 'quota',
-      width: 180,
+      width: isCompactTable ? 150 : 180,
       render: (value: EmployeeGrant['quota'] | undefined) => renderQuota(value, t),
     },
     {
       title: t('empDetail.grants.col.status'),
       dataIndex: 'status',
       key: 'status',
-      width: 90,
+      width: isCompactTable ? 80 : 90,
       render: (_: unknown, record: EmployeeGrant) => statusTag(record, t),
     },
     {
@@ -323,6 +327,7 @@ export default function EmployeeGrantsPanel({
       title: t('empDetail.grants.col.actions'),
       key: 'actions',
       width: 180,
+      fixed: 'right' as const,
       render: (_: unknown, record: EmployeeGrant) => (
         <Space size={0}>
           {adjustButton(record, t, setQuotaTarget)}
@@ -331,6 +336,21 @@ export default function EmployeeGrantsPanel({
       ),
     },
   ];
+
+  // R30：<1440 只留值班首查列（授权身份/能力子集/配额/状态/操作）：
+  // 125+155+150+80+180=690 ≤ 726 内容宽；<1024 再收能力子集（535）；≥1440 全列恢复。
+  const visibleColumns = isCompactTable
+    ? columns.filter((column) => {
+        const key = String(column.key);
+        if (key === 'expiryAt' || key === 'grantedAt' || key === 'parentGrantId') return false;
+        if (key === 'capabilitySubset') return !isNarrowTable;
+        return true;
+      })
+    : columns;
+  const scrollX = visibleColumns.reduce(
+    (sum, column) => sum + (typeof column.width === 'number' ? column.width : 0),
+    0,
+  );
 
   const handleCreate = async (payload: CreateEmployeeGrantPayload) => {
     setCreating(true);
@@ -428,13 +448,14 @@ export default function EmployeeGrantsPanel({
           />
         ) : (
           <Table<EmployeeGrant>
+            rootClassName="cx-table-scroll"
             rowKey="id"
             size="middle"
             dataSource={grants}
-            columns={columns}
+            columns={visibleColumns}
             loading={loading}
             pagination={{ pageSize: 10, hideOnSinglePage: true }}
-            scroll={{ x: 1040 }}
+            scroll={{ x: scrollX }}
             locale={{
               // R10-09：空态用统一 .ant-empty 表达，而不是表内一行裸文字；
               // 加载中不展示空态，避免与 Table 的 loading spinner 叠加。

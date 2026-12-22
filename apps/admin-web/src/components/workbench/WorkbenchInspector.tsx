@@ -1,8 +1,9 @@
 /**
  * Console V5 —— 右栏检查面板。
  *
- * 「事实 / 说明」两个页签：事实页是 3 个统计块 + 计划 / 审批 / 产物 / 文件上下文
- * 的行化列表；说明页是引导、只读说明、校验详情与历史。产物仍可预览/下载。
+ * 「事实 / 说明」两个页签：事实页是 3 个统计块 + 计划 / 审批 / 产物
+ * 的行化列表（产物与「文件上下文」同源，已收口为唯一列表）；说明页是引导、
+ * 只读说明、校验详情与历史。产物仍可预览/下载。
  * 审批处置仍然只在主时间线，这里只做只读摘要与跳转。既有 data-testid 全部保留。
  */
 import { useContext, useEffect, useState } from 'react';
@@ -138,6 +139,27 @@ export default function WorkbenchInspector({
     node.scrollIntoView({ block: 'center', behavior: 'smooth' });
     node.focus?.({ preventScroll: true });
   };
+  /**
+   * 最近步骤锚点：StepCard 根节点带 data-step-seq（只在主时间线内查，
+   * 历史行按钮自身也带 data-step-seq，不能误命中）。折叠 / 截断未渲染时
+   * 回落聚焦时间线壳层（与审批卡缺失时同款）；命中时滚到可见并临时给
+   * tabIndex=-1 聚焦，失焦即还原，不改步骤卡的常态语义。
+   */
+  const focusStep = (seq: number) => {
+    const node = document.querySelector<HTMLElement>(
+      `[data-testid="workbench-timeline"] [data-step-seq="${seq}"]`,
+    );
+    if (!node) {
+      focusTimeline();
+      return;
+    }
+    if (!node.hasAttribute('tabindex')) {
+      node.setAttribute('tabindex', '-1');
+      node.addEventListener('blur', () => node.removeAttribute('tabindex'), { once: true });
+    }
+    node.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    node.focus?.({ preventScroll: true });
+  };
 
   const facts = (
     <InspectorFacts
@@ -166,6 +188,7 @@ export default function WorkbenchInspector({
       historySteps={historySteps}
       hasVerification={hasVerification}
       notesHasBody={notesHasBody}
+      onJumpToStep={(seq) => navigate(() => focusStep(seq))}
     />
   );
 

@@ -318,6 +318,7 @@ export default {
   "quotaLayers.saved": "Quota layer saved",
   "quotaLayers.saveFail": "Failed to save quota layer",
   "quotaLayers.deleteFail": "Failed to delete quota layer",
+  "quotaLayers.description": "Override execution quotas per user, employee, or node scope: daily limit, 30-day limit, and active limit.",
   "quotaLayers.scope.employee": "Employee",
   "quotaLayers.scope.node": "Node",
   "quotaLayers.scope.user": "User",

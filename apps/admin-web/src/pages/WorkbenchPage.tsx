@@ -53,6 +53,8 @@ export function workbenchDraftPath(sessionId: string, sopId: string): string {
 }
 
 const WORKBENCH_REPLAY_LIMIT = 5000;
+/** previewPlan 的 goal 后端 @MaxLength(500)；超长只跳过自动预览，不截断用户原文。 */
+const WORKBENCH_PREVIEW_GOAL_MAX_CHARS = 500;
 
 function historyTruncatedNotice(t: import('i18next').TFunction) {
   return (
@@ -199,11 +201,13 @@ function WorkbenchChatPage() {
     for (const [key, value] of Object.entries(draft.params)) {
       if (key.trim() && value.trim()) cardParams[key.trim()] = value.trim();
     }
-    void form.previewFromDraft({
-      goal: draft.prompt.trim(),
-      cadence: draft.cadence,
-      ...(Object.keys(cardParams).length > 0 ? { params: cardParams } : {}),
-    });
+    if (draft.prompt.trim().length <= WORKBENCH_PREVIEW_GOAL_MAX_CHARS) {
+      void form.previewFromDraft({
+        goal: draft.prompt.trim(),
+        cadence: draft.cadence,
+        ...(Object.keys(cardParams).length > 0 ? { params: cardParams } : {}),
+      });
+    }
     if (!sessionId || terminal) {
       // 透传 hook 的成功/失败布尔：失败时 Composer 保留原文不清空（对齐员工路径）。
       return sessionCtl.startChat({

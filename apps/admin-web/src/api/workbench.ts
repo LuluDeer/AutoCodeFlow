@@ -240,14 +240,22 @@ export function cancelWorkbenchSession(
   return client.post(`/workbench/sessions/${encodeURIComponent(sessionId)}/cancel`);
 }
 
+/** R32：审批作用域。'once' 仅批本次；'session' 批准并派生本会话同工具同参免审（仅白名单工具）。取值派生自合同 DecideWorkbenchApprovalDto.scope。 */
+export type WorkbenchApprovalScope = NonNullable<
+  components['schemas']['DecideWorkbenchApprovalDto']['scope']
+>;
+
 export function decideWorkbenchApproval(
   sessionId: string,
   approvalKey: string,
   input: { decision: 'grant' | 'deny' | 'withdraw'; note?: string },
+  options?: { scope?: WorkbenchApprovalScope },
 ): Promise<{ ok: boolean; sessionId?: string; status?: string; resumed?: boolean }> {
+  // R32：scope 仅在显式传入时进入 body；未传时 body 与旧调用逐字节一致（不新增 scope 键）。
+  const body = options?.scope ? { ...input, scope: options.scope } : input;
   return client.post(
     `/workbench/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalKey)}/decide`,
-    input,
+    body,
     // 仅由当前会话的错误横幅反馈，避免迟到的旧单错误打断新会话。
     { skipGlobalToast: true },
   );

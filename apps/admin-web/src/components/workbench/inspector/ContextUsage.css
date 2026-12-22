@@ -63,3 +63,12 @@
 .cxwb-inspector-body .cxwb-context-usage-missing {
   color: var(--acf-color-text-tertiary);
 }
+
+/* R31：total 可得但 window 缺失的「已用 N tokens · 窗口未知」单行文本。 */
+.cxwb-inspector-body .cxwb-context-usage-used-only {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-xs, 12px);
+  font-variant-numeric: tabular-nums;
+}

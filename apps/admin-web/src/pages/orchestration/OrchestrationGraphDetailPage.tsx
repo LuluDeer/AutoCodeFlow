@@ -10,10 +10,11 @@
  */
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import type { GraphDto, RunRow } from './api';
+import type { GraphDto, RunDto, RunRow } from './api';
 import { useRunTrace } from './useRunTrace';
 import { useT, errText, getOrchestrationApi, isForbidden, isNotFound, bannerText } from './view';
 import { EmptyHint, ErrorBlock, Skeleton } from './components/Ui';
+import GraphAuthoring from './components/GraphAuthoring';
 import GraphDagView from './components/GraphDagView';
 import NodeDetailDrawer from './components/NodeDetailDrawer';
 import RunTracePanel from './components/RunTracePanel';
@@ -126,6 +127,21 @@ function GraphDetail({ id }: { id: string }) {
     refetch();
   };
 
+  /** 作者流写成功：重拉图与 run 列表（成功判据是 2xx + 重拉，不做乐观更新）。 */
+  const refetchAfterAuthoring = () => {
+    loadGraph();
+    loadRuns();
+  };
+
+  /**
+   * run 启动成功：切到新 run（useRunTrace 随后按 runId 重拉详情与 trace）。
+   * 图 / run 列表的重拉由 GraphAuthoring 的 onChanged 统一触发，这里不重复发请求。
+   */
+  const handleRunStarted = (created: RunDto) => {
+    setDefaultRunId(created.id);
+    selectRun(created.id);
+  };
+
   const status = isNotFound(graphError) ? '404' : isForbidden(graphError) ? '403' : 'error';
   const title = isNotFound(graphError)
     ? t('orch.detail.notFound')
@@ -202,7 +218,18 @@ function GraphDetail({ id }: { id: string }) {
       ) : (
         <div className="acf-orch-layout">
           <section className="acf-orch-card" data-testid="orch-dag-card">
-            <h2>{t('orch.detail.section.graph')}</h2>
+            <div className="acf-orch-card__head">
+              <h2>{t('orch.detail.section.graph')}</h2>
+              {graph ? (
+                <GraphAuthoring
+                  graphId={id}
+                  graphVersion={graph.version}
+                  nodes={nodes}
+                  onChanged={refetchAfterAuthoring}
+                  onRunStarted={handleRunStarted}
+                />
+              ) : null}
+            </div>
             {nodes.length === 0 ? (
               <div data-testid="orch-dag-empty">
                 <EmptyHint text={t('orch.detail.empty.nodes')} />

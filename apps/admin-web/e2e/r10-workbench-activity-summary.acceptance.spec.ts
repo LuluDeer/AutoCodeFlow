@@ -1,4 +1,5 @@
-// CI-SKIP: 本 spec 需本机系统 Chrome 与 5177 Vite dev 服务，CI 不提供该夹具。
+// CI-SKIP: 本 spec 需本机系统 Chrome（playwright channel=chrome）与 5177 Vite dev 服务，CI 不提供该夹具，且依赖本机真 Chromium 渲染 SPA。
+// review_by: 2027-01-31 — 复查口径：接进现有 Chromium + Vite dev job 后摘除 CI-SKIP；未复查前不得到期静默保留。
 /**
  * 阶段 3 · ③ WorkbenchTimeline 活动折叠摘要 · 真浏览器验收。
  *

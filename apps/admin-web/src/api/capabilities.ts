@@ -41,6 +41,11 @@ export interface CapabilitySource {
   ref?: string;
 }
 
+/** N16：发布背书声明（合同派生；后端响应 DTO 的 CapabilityAttestationDto）。 */
+export type CapabilityAttestation = NonNullable<
+  components['schemas']['CapabilityViewDto']['attestation']
+>;
+
 /** GET /api/capabilities 返回行（对齐 capability.entity.ts）。 */
 export interface Capability {
   id: string;
@@ -55,6 +60,14 @@ export interface Capability {
   manifest: Record<string, unknown>;
   enabled: boolean;
   createdBy: string | null;
+  /** N16：发布者身份键；null = 未声明发布者。 */
+  owner: string | null;
+  /** N16：部门/角色背书（非个人）；null = 未声明背书。 */
+  backer: string | null;
+  /** N16：钉死版本（语义化版本或 40/64 位 hex hash）；null = 不钉版本。 */
+  versionPin: string | null;
+  /** N16：发布背书声明 `{signer, at?, scope?}`；null = 无声明。 */
+  attestation: CapabilityAttestation | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -77,11 +90,21 @@ export interface CreateCapabilityPayload {
   /** N16 钉死版本（语义化版本或 40/64 位 hex hash）。 */
   versionPin?: string;
   /** N16 签署声明：封闭键 {signer, at?, scope?}，signer 非空。 */
-  attestation?: Record<string, unknown>;
+  attestation?: CapabilityAttestation;
 }
 
-/** PATCH /api/capabilities/:id 请求体（UpdateCapabilityDto = PartialType）。 */
-export type UpdateCapabilityPayload = Partial<CreateCapabilityPayload>;
+/**
+ * PATCH /api/capabilities/:id 请求体（UpdateCapabilityDto = PartialType）。
+ * N16 治理字段列可空：显式传 null 表示清空（service 以 !== undefined 判合并）。
+ */
+export type UpdateCapabilityPayload = Partial<
+  Omit<CreateCapabilityPayload, 'owner' | 'backer' | 'versionPin' | 'attestation'>
+> & {
+  owner?: string | null;
+  backer?: string | null;
+  versionPin?: string | null;
+  attestation?: CapabilityAttestation | null;
+};
 
 /** POST /api/capabilities/resolve 的层（高→低）。 */
 export interface ResolveLayer {
