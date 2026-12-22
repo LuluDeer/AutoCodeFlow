@@ -146,6 +146,7 @@ export default {
   'audit.action.user_update': '更新用户',
   'audit.action.view': '查看',
   'audit.action.workbench_convert_to_sop': '工作台会话转为 SOP 草稿',
+  'audit.action.workbench_approval_decided': '工作台审批处置附言',
   'audit.action.workbench_rewind': '回退工作台会话（作废在途写入）',
   'audit.col.action': '操作',
   'audit.col.detail': '详情',

@@ -146,6 +146,7 @@ export default {
   'audit.action.user_update': 'Update user',
   'audit.action.view': 'View',
   'audit.action.workbench_convert_to_sop': 'Convert workbench session to SOP draft',
+  'audit.action.workbench_approval_decided': 'Workbench approval decision note',
   'audit.action.workbench_rewind': 'Rewind workbench session (invalidate in-flight writes)',
   'audit.col.action': 'Action',
   'audit.col.detail': 'Detail',
