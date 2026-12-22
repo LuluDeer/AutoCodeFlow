@@ -41,12 +41,12 @@
       "measuredAtPolicy": "R152：本端**声明了 `maxAgeHours` ⇒ 必须有 per-step `measuredAt`，缺失即红（不回落文件级 `generatedAt`）**。刷新（真跑 + 写回 `coveragePct` / `measuredAt`）：`node scripts/health-snapshot.mjs --only=\"executor-python\"`。本端**没有**单端快照脚本（`scripts/coverage-snapshot.mjs` 的 `ENDS` 只收 jest 的 json-summary 落点）⇒ **单跑** `cd apps/executor-python && python3 -m pytest --cov` 只打印数字、不写基线，解不了红 —— 这就是 `END_RUN_HINTS['executor-python']` 在 R152 改成 `--only` 的原因。R152 回填：2026-11-07 真跑 210s / exit 0。"
     },
     "executor-node": {
-      "floor": 88.83,
+      "floor": 92.0,
       "maxAgeDays": 14,
       "maxAgeHours": 336,
       "source": "docs/health-baseline.json 的 executor-node 步（summary.coveragePct，jest json-summary lines.pct）",
-      "runAt": "2026-11-21 R316 实测 88.83（npm run coverage:node，两次复测均 88.83）；原 88.88 为 11-07 单次偏高值",
-      "why": "首建基线：取当次实测 lines 覆盖率，未取整放宽【R316 重校准 -0.05pt：连续两次真跑均 88.83%，与旧基线 88.88 差 0.05pt 属测量波动；批准：PM（本轮产品决策）】",
+      "runAt": "2026-12-22 R35 实测 92.18（npm run coverage:node，exit 0，38.9s，measuredAt 2026-12-22T10:29:43Z）；上调收紧（原 88.83）；前值 2026-11-21 R316 实测 88.83（两次复测均 88.83）",
+      "why": "首建基线：取当次实测 lines 覆盖率，未取整放宽【R316 重校准 -0.05pt：连续两次真跑均 88.83%，与旧基线 88.88 差 0.05pt 属测量波动；批准：PM（本轮产品决策）】【R35 上调 +3.17pt：2026-12-22 真跑 `npm run coverage:node` exit 0 / 38.9s → lines 92.18%（json-summary total.lines.pct，step measuredAt 2026-12-22T10:29:43Z）> 旧 floor 88.83；floor 取 92.0 留 0.18pt 余量（低于实测 92.18，不取实测最高值，防 run-to-run 抖动误红；未取整放宽、未下调、未改新鲜度窗口）。】",
       "maxAgeDaysWhy": "单端重测 17–18s（`npm run coverage:node`）⇒ 数据本身很便宜；但 generatedAt 是**文件级**的，解红的路径仍是全量体检，故与 python 取同一窗口 14 天（同一份 generatedAt 上给两端不同的窗口只会制造「一端绿一端红」的假分歧）。17–18s 的代价说明「怎么会让数据过期」只可能是没按节奏体检，而不是刷不起。",
       "maxAgeHoursWhy": "R144：与 maxAgeDays **同一窗口**（336 小时 = 14 天），**不收紧**。本端是最便宜的单端重测（17–18s，`npm run coverage:node`）⇒ per-step `measuredAt` 会被频繁刷新，小时级判据真的会走到（一个生产上永不触发的字段等于没有判据面）。取更严者 ⇒ 本端实际上限 = min(14×24, 336) = 336 小时，与 R140 的天口径**完全等价**（回归可直接对比）。",
       "measuredAtPolicy": "R152：本端**声明了 `maxAgeHours` ⇒ 必须有 per-step `measuredAt`，缺失即红（不回落文件级 `generatedAt`）**。刷新（二选一，都真跑并写回）：`npm run coverage:node`（单端快照，17–19s）或 `node scripts/health-snapshot.mjs --only=\"executor-node 全量\"`。R152 回填：2026-11-07 真跑 19s / exit 0。"

@@ -65,7 +65,8 @@ export NO_PROXY="$no_proxy"
 # 非法名或解析结果为空 → rc=1；空串/缺参 → 默认 all。
 chaos_normalize_scenarios() {
   local raw="${1:-all}" out="" p want
-  raw="${raw,,}"
+  # Bash 3.2 没有 ${var,,}：用 tr 做 ASCII 小写归一（语义等价）。
+  raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
   raw="${raw//[[:space:]]/}"
   IFS=',' read -ra parts <<< "$raw"
   for p in "${parts[@]}"; do
@@ -90,7 +91,8 @@ chaos_normalize_scenarios() {
 
 # 每场景独立日志路径：<log_dir> <场景字母(大小写均可)> → "<dir>/scenario-<s>.log"
 chaos_log_path() {
-  local dir="${1%/}" s="${2,,}"
+  local dir="${1%/}" s
+  s="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
   case "$s" in a|b|c|d) ;; *) return 1 ;; esac
   printf '%s/scenario-%s.log\n' "$dir" "$s"
 }
@@ -157,9 +159,9 @@ log()  { echo "[chaos] $*"; }
 warn() { echo "[chaos] WARN: $*" >&2; }
 
 # 场景结果落账（不退出，让后续场景继续跑；总退出码=失败场景数）
-fail_scenario() { echo "✗ 场景 ${1^^} 失败：$2" >&2; FAILED=$((FAILED + 1)); SCENARIO_FAILED=1; }
-pass_scenario() { echo "✓ 场景 ${1^^} 通过"; PASSED=$((PASSED + 1)); }
-skip_scenario() { echo "- 场景 ${1^^} 跳过：$2"; SKIPPED=$((SKIPPED + 1)); SCENARIO_SKIPPED=1; }
+fail_scenario() { echo "✗ 场景 $(printf '%s' "$1" | tr '[:lower:]' '[:upper:]') 失败：$2" >&2; FAILED=$((FAILED + 1)); SCENARIO_FAILED=1; }
+pass_scenario() { echo "✓ 场景 $(printf '%s' "$1" | tr '[:lower:]' '[:upper:]') 通过"; PASSED=$((PASSED + 1)); }
+skip_scenario() { echo "- 场景 $(printf '%s' "$1" | tr '[:lower:]' '[:upper:]') 跳过：$2"; SKIPPED=$((SKIPPED + 1)); SCENARIO_SKIPPED=1; }
 
 http_get() { # <url> → body 输出；仅 2xx rc0
   curl -sf --max-time "$HTTP_TIMEOUT" "$1"
@@ -570,7 +572,7 @@ run_scenario() { # <场景字母（已规范化，小写）>
   export CHAOS_SCENARIO_LOG="$slog"
   : >"$slog"
   SCENARIO_FAILED=0; SCENARIO_SKIPPED=0
-  echo "════ 场景 ${s^^} 开始（$(date '+%F %T')，日志 ${slog}）════"
+  echo "════ 场景 $(printf '%s' "$s" | tr '[:lower:]' '[:upper:]') 开始（$(date '+%F %T')，日志 ${slog}）════"
   # 注意：场景体必须跑在「当前 shell」而非管道子 shell——早期实现用
   # `scenario_${s}_body 2>&1 | tee` 会把体放进子 shell，导致 fail_scenario/
   # skip_scenario 对 FAILED/SCENARIO_FAILED 的改动随子 shell 退出而丢失，

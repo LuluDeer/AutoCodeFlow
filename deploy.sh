@@ -359,10 +359,15 @@ dc_args() {
 
 # 用法：dc <compose 子命令及其参数...>
 dc() {
-    local -a base
-    # read -a 而非 $(...) 分词：覆盖层参数里不含空格，但项目名/路径在别的
+    local -a base=()
+    local _line
+    # 逐行读入数组而非 $(...) 分词：覆盖层参数里不含空格，但项目名/路径在别的
     # 平台上可能含空格，用数组语义更稳（与 compose 自身一致）。
-    mapfile -t base < <(dc_args)
+    # Bash 3.2（macOS 自带）没有 mapfile，用 while-read 等价替代（同样保留
+    # 每行原样、不做 glob/分词）。
+    while IFS= read -r _line; do
+        base+=("$_line")
+    done < <(dc_args)
     compose "${base[@]}" "$@"
 }
 
@@ -447,11 +452,16 @@ preflight() {
         *)       add_row "平台" fail "未知平台: $(uname -s)" ;;
     esac
 
-    # 源码模式必需：Bash 4+
+    # 源码模式必需：Bash 4+（Linux 原门槛不变）。
+    # macOS 自带 Bash 3.2：脚本已无 Bash 4 专属构造（mapfile → while-read），
+    # 3.2 上允许通过，dry-run 守卫才能在 macOS 上跑完全部阶段（R35 Q2）。
     if [ "$MODE" = "source" ]; then
         local bash_major="${BASH_VERSINFO[0]:-0}"
-        if [ "$bash_major" -ge 4 ]; then
+        local bash_minor="${BASH_VERSINFO[1]:-0}"
+        if [ "$bash_major" -ge 4 ] || { [ "$PLATFORM" = "macos" ] && [ "$bash_major" -eq 3 ] && [ "$bash_minor" -ge 2 ]; }; then
             add_row "Bash" ok "${BASH_VERSION}"
+        elif [ "$PLATFORM" = "macos" ]; then
+            add_row "Bash" fail "需要 Bash >= 3.2（当前 ${BASH_VERSION}）"
         else
             add_row "Bash" fail "需要 Bash >= 4（当前 ${BASH_VERSION}）"
         fi

@@ -12,10 +12,10 @@
         "testsFailed": 0,
         "testsSkipped": 0,
         "testsTotal": 8077,
-        "coveragePct": 92.89
+        "coveragePct": 92.91
       },
       "secs": 164,
-      "measuredAt": "2026-12-22T04:16:48Z"
+      "measuredAt": "2026-12-22T11:07:19Z"
     },
     {
       "label": "admin-api 全量（`SELFTEST_SKIP_ENV_FILE=1`，夹具干净态）",
@@ -56,10 +56,10 @@
         "testsFailed": 0,
         "testsSkipped": 13,
         "testsTotal": 1879,
-        "coveragePct": 92.13
+        "coveragePct": 92.11
       },
       "secs": 18,
-      "measuredAt": "2026-12-22T03:45:24Z"
+      "measuredAt": "2026-12-22T11:40:36Z"
     },
     {
       "label": "executor-python 全量（`python3 -m pytest`）",
