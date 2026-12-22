@@ -9,9 +9,20 @@ import { describe, expect, it } from "vitest";
 
 import { searchTools, type ToolDefinition } from "../tool-search";
 import {
+  registerApplicationTools,
+  registerAuditTools,
+  registerDeploymentTools,
+  registerExecutorTools,
+  registerMutexTools,
+  registerObservabilityTools,
+  registerProjectTools,
+  registerSopTools,
+  registerTaskTools,
+  registerTurnaroundTools,
   searchTools as reExported,
   withStructuredToolErrors,
 } from "../tools";
+import { TOOL_TIERS } from "../access-policy";
 
 const TOOLS: ToolDefinition[] = [
   { name: "get_task", description: "Get one task by id", tags: ["read", "task"] },
@@ -228,5 +239,133 @@ describe("tool_search — MCP 注册", () => {
       "get_task",
       "tool_search",
     ]);
+  });
+});
+
+/**
+ * R35-Q2：真实 63 工具面的 access/domain 标签。
+ *
+ * 旧实现用 `annotations.readOnlyHint === false` 判 write，但写工具只声明
+ * `destructiveHint`，于是 31 个写工具全被标成 read（tags:["write"] 恒空）。
+ * 本组测试装配**生产注册集合**，从 tool_search 的 handler 读回真实标签表：
+ *  - 每个非 readonly 工具带 write、不带 read；readonly 工具带 read；
+ *  - tags:["write"] / tags:["read"] 分别就是 31 / 32 个工具；
+ *  - domain 标签 = TOOL_TIERS 的 tier（mutating / destructive / readonly）。
+ */
+describe("tool_search — 生产 63 工具面的 access/domain 标签（R35-Q2）", () => {
+  type Handler = (
+    args: Record<string, unknown>,
+  ) => Promise<{ content: Array<{ type: string; text: string }> }>;
+
+  function setupFullSurface(): Map<string, Handler> {
+    const handlers = new Map<string, Handler>();
+    const registered: Record<
+      string,
+      { description?: string; annotations?: { readOnlyHint?: boolean } }
+    > = {};
+    const server = {
+      _registeredTools: registered,
+      tool: (
+        name: string,
+        description: string,
+        _schema: Record<string, unknown>,
+        fourth: unknown,
+        fifth?: Handler,
+      ) => {
+        // 生产注册全部是 5 参（name/description/schema/annotations/handler）。
+        const annotations = fifth
+          ? (fourth as { readOnlyHint?: boolean })
+          : undefined;
+        registered[name] = { description, annotations };
+        handlers.set(name, (fifth ?? fourth) as Handler);
+      },
+    };
+    // 与 index.ts 的装配顺序一致：先包结构化错误（注册 tool_search），
+    // 再把 10 组 register*Tools 注册到这个 server 上。
+    const wrapped = withStructuredToolErrors(server as never);
+    const call = (async () => ({ ok: true })) as never;
+    for (const fn of [
+      registerTaskTools,
+      registerApplicationTools,
+      registerMutexTools,
+      registerDeploymentTools,
+      registerExecutorTools,
+      registerObservabilityTools,
+      registerAuditTools,
+      registerProjectTools,
+      registerSopTools,
+      registerTurnaroundTools,
+    ]) {
+      (fn as (s: never, c: never) => void)(wrapped as never, call);
+    }
+    return handlers;
+  }
+
+  const rowsOf = async (handler: Handler, args: Record<string, unknown>) => {
+    const result = await handler(args);
+    return JSON.parse(result.content[0]!.text) as ToolDefinition[];
+  };
+
+  const namesOfTier = (tier: string): Set<string> =>
+    new Set(
+      Object.entries(TOOL_TIERS)
+        .filter(([, t]) => t === tier)
+        .map(([name]) => name),
+    );
+
+  it("31 个写工具全部 access=write 且不再带 read；32 个只读工具仍 read", async () => {
+    const handler = setupFullSurface().get("tool_search")!;
+
+    const writeRows = await rowsOf(handler, { tags: ["write"], limit: 50 });
+    const readRows = await rowsOf(handler, { tags: ["read"], limit: 50 });
+
+    expect(new Set(writeRows.map((r) => r.name))).toEqual(
+      new Set([
+        ...namesOfTier("mutating"),
+        ...namesOfTier("destructive"),
+      ]),
+    );
+    expect(new Set(readRows.map((r) => r.name))).toEqual(namesOfTier("readonly"));
+    expect(writeRows).toHaveLength(31);
+    expect(readRows).toHaveLength(32);
+    expect(writeRows.length + readRows.length).toBe(
+      Object.keys(TOOL_TIERS).length,
+    );
+
+    for (const row of writeRows) {
+      expect(row.tags).toContain("write");
+      expect(row.tags).not.toContain("read");
+    }
+    for (const row of readRows) {
+      expect(row.tags).toContain("read");
+    }
+    // 破坏性工具不能再被当成「只读检索」结果。
+    for (const name of [
+      "delete_task",
+      "kill_execution",
+      "deploy_application",
+      "create_task_from_template",
+      "retry_execution",
+    ]) {
+      expect(writeRows.some((r) => r.name === name)).toBe(true);
+    }
+  });
+
+  it("domain 标签取 TOOL_TIERS 的 tier（不再是被当成 domain 的动词前缀）", async () => {
+    const handler = setupFullSurface().get("tool_search")!;
+
+    for (const tier of ["readonly", "mutating", "destructive"]) {
+      const rows = await rowsOf(handler, { tags: [tier], limit: 50 });
+      expect(new Set(rows.map((r) => r.name))).toEqual(namesOfTier(tier));
+      for (const row of rows) expect(row.tags).toContain(tier);
+    }
+
+    // 旧实现的动词 domain 已不存在：create_task 的标签里没有 create。
+    const [createTask] = await rowsOf(handler, {
+      keyword: "create_task",
+      limit: 1,
+    });
+    expect(createTask?.name).toBe("create_task");
+    expect(createTask?.tags).toEqual(["write", "mutating"]);
   });
 });

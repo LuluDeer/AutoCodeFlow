@@ -36,6 +36,7 @@ import {
   withStructuredToolErrors as withStructuredToolErrorsBase,
 } from "./tools/shared";
 import type { ApiCall } from "./tools/shared";
+import { tierOf } from "./access-policy";
 
 // 共享件的**对外出口保持原路径**（消费方继续 `from "../tools"`），并且**只列拆分前
 // 就已经公开的那 13 个名字** —— 不写 `export *`：否则 `JSON_CONTENT` / `UUID_PATH_ID` /
@@ -86,9 +87,16 @@ export function withStructuredToolErrors(server: McpServer): McpServer {
       )._registeredTools ?? {};
       const tools: ToolDefinition[] = Object.entries(registered).map(
         ([name, definition]) => {
-          const access =
-            definition.annotations?.readOnlyHint === false ? "write" : "read";
-          const domain = name.split("_")[0] ?? "";
+          // R35-Q2：access 必须跟权威分级表（TOOL_TIERS via tierOf），不能看
+          // annotations.readOnlyHint === false —— 31 个写工具只声明
+          // destructiveHint，没有一个声明 readOnlyHint:false，旧判据于是把它们
+          // 全部标成 "read"（tags:["write"] 恒空，delete_task 也可被当成只读）。
+          // domain 用 tier（readonly | mutating | destructive）：工具名前缀是
+          // get/list/create 这类动词、且 sop_list / agent_session_list 把动词放在
+          // 尾部，不存在稳定的资源词表；tier 是现有模型里唯一权威的非动词语义。
+          const tier = tierOf(name);
+          const access = tier === "readonly" ? "read" : "write";
+          const domain = tier;
           return {
             name,
             description: definition.description ?? "",
@@ -294,6 +302,10 @@ export function registerApplicationTools(
         ),
     }, { destructiveHint: false },
     async (args) => {
+      // R35-Q1（F3 覆盖缺口）：env / manifest 会被部署链路直接落成应用环境；
+      // 读-改-写回传的 [redacted] 必须在发 POST 之前拒绝。
+      const blocked = rejectRedactionSentinel(args, "create_application");
+      if (blocked) return blocked;
       const data = await call<unknown>("POST", "/applications", args);
       return JSON_CONTENT(data);
     },
