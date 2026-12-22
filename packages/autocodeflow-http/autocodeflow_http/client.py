@@ -9,7 +9,8 @@
   决定是否重试。其余状态码（含 4xx 业务错误）原样返回 resp，不抛、不重试。
 - **安全方法 vs 非安全方法**（``RetryConfig.safe_methods_only``，默认 ``True``）：
   - 安全方法（GET/HEAD/OPTIONS，见 ``SAFE_METHODS``）：自动重试——tenacity 包装
-    ``_do``，最多 ``max_retries + 1`` 次，指数退避并尊重 ``Retry-After`` 头。
+    ``_do``，最多 ``max_retries + 1`` 次，指数退避并尊重 ``Retry-After`` 头
+    （默认 300s 封顶；``max_retry_after_sec=None`` 显式恢复无上限旧语义）。
   - 非安全方法（POST/PUT/PATCH/DELETE）：**默认只发一次，不自动重试**。即使收到
     429/503 这类可重试状态码，``HTTPStatusError`` 也立即抛给调用方——避免超时/5xx
     后服务端实际已提交导致重复副作用。需要重试 mutating 请求时显式设
@@ -80,6 +81,13 @@ DEFAULT_MAX_RESPONSE_BYTES = 50 * 1024 * 1024
 # 实际加的抖动还会被 min(JITTER, 本轮等待) 封顶——生产形态（min_wait=1s）下
 # 与 callback.py 一致，测试用极短退避时抖动不至于反客为主。
 BACKOFF_JITTER_SEC = 0.25
+
+# F5: default ceiling for a server-directed Retry-After wait (seconds).
+# Unlike BACKOFF_JITTER_SEC, this applies to the server's instruction, not
+# our own exponential backoff (which stays capped by max_wait_sec). Without a
+# finite default, a proxy answering "Retry-After: 3600" can park one logical
+# request for an hour — far beyond the caller's execution budget.
+DEFAULT_MAX_RETRY_AFTER_SEC = 300.0
 
 # PK-09: circuit breaker 只统计网络类失败（连接错误/超时/5xx）。
 # 非网络异常（ValueError/TypeError/业务逻辑错误）不计入熔断失败计数。
@@ -186,13 +194,13 @@ class ResponseTooLargeError(RuntimeError):
 class RetryConfig:
     """Configuration for HTTP retry behavior.
 
-    Production recommendation: set ``max_retry_after_sec`` explicitly (for
-    example ``300``) whenever the caller has its own scheduling/execution
-    budget. The default ``None`` is kept for backward compatibility: it honours
-    the server's ``Retry-After`` verbatim, so a proxy answering
-    ``Retry-After: 3600`` can park one logical request for an hour. Setting a
-    ceiling clamps that server-directed wait (and logs a warning) while
-    ``max_wait_sec`` continues to cap only our own exponential backoff.
+    ``max_retry_after_sec`` defaults to 300 seconds so a server-directed wait
+    (the ``Retry-After`` header, delta-seconds or HTTP-date) cannot park one
+    logical request for an hour: longer values are clamped and a warning is
+    logged. ``max_wait_sec`` continues to cap only our own exponential
+    backoff (30s by default). Pass ``max_retry_after_sec=None`` explicitly to
+    restore the historical unbounded behaviour: the server's ``Retry-After``
+    is then honoured verbatim, however large it is.
     """
     max_retries: int = 3
     min_wait_sec: float = 1.0
@@ -206,15 +214,14 @@ class RetryConfig:
     #: (only appropriate for endpoints whose payloads carry their own
     #: idempotency key).
     safe_methods_only: bool = True
-    #: R134-A1: optional ceiling for a **server-directed** wait (the
-    #: Retry-After header). None (default) keeps the historical behaviour --
-    #: the header is honoured verbatim even if it asks for hours;
-    #: max_wait_sec only caps our own exponential backoff, so a proxy
-    #: returning "Retry-After: 3600" used to park the task process for an
-    #: hour and blow through the execution budget. Set this when the caller
-    #: must stay inside its own scheduling budget; the server-directed wait
-    #: is then clamped and a warning is logged.
-    max_retry_after_sec: Optional[float] = None
+    #: R134-A1/F5: ceiling for a **server-directed** wait (the Retry-After
+    #: header), default 300 seconds. Longer values (delta-seconds or
+    #: HTTP-date) are clamped and a warning is logged; the ceiling also bounds
+    #: jitter on a wait already within it. max_wait_sec still caps only our
+    #: own exponential backoff. Set to None explicitly to restore the
+    #: historical unbounded behaviour (honour Retry-After verbatim even if it
+    #: asks for hours).
+    max_retry_after_sec: Optional[float] = DEFAULT_MAX_RETRY_AFTER_SEC
 
 
 class _WaitWithRetryAfter:
@@ -225,9 +232,11 @@ class _WaitWithRetryAfter:
     waits at least that long — taking the max of our backoff and the
     server-specified delay.
 
-    R134-A1: max_retry_after_sec 可选地对"服务端指定"的等待时间设上限
-    （None = 不设上限，即历史行为）。没有上限时一个 Retry-After: 3600 就能
-    把任务进程停一小时——max_wait_sec 从来不管这条路径。
+    R134-A1/F5: max_retry_after_sec 对"服务端指定"的等待时间设上限
+    （默认 300s；None = 不设上限，即历史行为）。没有上限时一个
+    Retry-After: 3600 就能把任务进程停一小时——max_wait_sec 从来不管这条
+    路径。该上限连叠加的抖动一起封顶（仅当自身退避本身未超过上限）；
+    max_wait_sec 约束的自身指数退避不会被它压低。
 
     P3-7: 最终等待时间加**加性均匀抖动**（上限 ``BACKOFF_JITTER_SEC``，实际
     幅度再被 min(JITTER, 本轮等待) 封顶）——对照 autoflow-sdk callback.py:422
@@ -240,7 +249,7 @@ class _WaitWithRetryAfter:
     def __init__(
         self,
         base: wait_exponential,
-        max_retry_after_sec: Optional[float] = None,
+        max_retry_after_sec: Optional[float] = DEFAULT_MAX_RETRY_AFTER_SEC,
         jitter_sec: float = BACKOFF_JITTER_SEC,
     ):
         self._base = base
@@ -249,12 +258,14 @@ class _WaitWithRetryAfter:
 
     def __call__(self, retry_state: RetryCallState) -> float:
         wait = self._base(retry_state)
+        server_directed = False
         exc = retry_state.outcome.exception() if retry_state.outcome else None
         if isinstance(exc, httpx.HTTPStatusError):
             raw = exc.response.headers.get("Retry-After")
             if raw:
                 parsed = self._parse_retry_after(raw)
                 if parsed is not None:
+                    server_directed = True
                     if self._max_retry_after is not None and parsed > self._max_retry_after:
                         logger.warning(
                             "Retry-After %.1fs exceeds RetryConfig.max_retry_after_sec "
@@ -266,8 +277,18 @@ class _WaitWithRetryAfter:
                     wait = max(wait, parsed)
         # P3-7: 抖动加在（含 Retry-After 的）最终延迟之上，与 callback.py:422
         # 同形态；min(JITTER, wait) 让极短退避（测试形态）不被抖动支配。
+        wait_without_jitter = wait
         if self._jitter_sec > 0 and wait > 0:
             wait += random.uniform(0, min(self._jitter_sec, wait))
+        # F5: max_retry_after_sec 是服务端等待（含抖动）的上限。只在该等待
+        # 本身未超过上限时封顶；当调用方把 max_wait_sec 配得比它更大时，
+        # 自身指数退避仍按 max_wait_sec 走，不被 max_retry_after_sec 压低。
+        if (
+            server_directed
+            and self._max_retry_after is not None
+            and wait_without_jitter <= self._max_retry_after
+        ):
+            wait = min(wait, self._max_retry_after)
         return wait
 
     @staticmethod
