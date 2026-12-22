@@ -10,6 +10,7 @@ import React, { useRef } from 'react';
 import { Activity, Sparkles } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger, cn } from '../../ui';
 import { lt, type LtKey } from '../../local-agent/texts';
+import type { WorkbenchAttentionBadge } from '../../local-agent/useWorkbenchAttention';
 
 export type AppMode = 'workbench' | 'executor';
 
@@ -17,6 +18,12 @@ export interface ModeSwitchProps {
   mode: AppMode;
   onSelect(next: AppMode): void;
   compact?: boolean;
+  /**
+   * R35 D1：待审批 / 失败会话的跨 Tab 提醒。只挂在「工作台」入口上（执行器侧栏
+   * 顶部），工作台内由 R34 的 wb-pending-approvals 铃铛负责，不在这里重复。
+   * 点击仍走 onSelect('workbench') → App.selectTab 的首个待处理会话直达 + markSeen。
+   */
+  workbenchBadge?: WorkbenchAttentionBadge;
 }
 
 const MODES: readonly AppMode[] = ['workbench', 'executor'];
@@ -35,14 +42,26 @@ export default function ModeSwitch({
   mode,
   onSelect,
   compact = false,
+  workbenchBadge,
 }: ModeSwitchProps): React.JSX.Element {
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
   const activeIndex = MODES.indexOf(mode);
   const nextMode = MODES[(MODES.length + activeIndex + 1) % MODES.length];
+  // 角标口径与 R33/R34 的 useWorkbenchAttention 一致：count=未读待审批+失败会话数，
+  // failed=其中含失败（旧 NavButton 的 bg-danger / bg-warning 同款语义）。
+  const badgeCount = workbenchBadge && workbenchBadge.count > 0 ? workbenchBadge.count : 0;
+  const badgeText = badgeCount > 99 ? '99+' : String(badgeCount);
+  const badgeTone = workbenchBadge?.failed === true
+    ? 'bg-danger text-on-danger'
+    : 'bg-warning text-on-warning';
 
   if (compact) {
     const NextIcon = nextMode === 'workbench' ? Sparkles : Activity;
     const nextLabel = lt(SWITCH_LABEL_KEY[nextMode]);
+    const showBadge = nextMode === 'workbench' && badgeCount > 0;
+    const nextAria = showBadge
+      ? lt('modeSwitch.workbenchPendingAria', nextLabel, badgeCount)
+      : nextLabel;
     return (
       <div
         role="group"
@@ -55,13 +74,25 @@ export default function ModeSwitch({
           <TooltipTrigger asChild>
             <button
               type="button"
-              aria-label={nextLabel}
-              title={nextLabel}
+              aria-label={nextAria}
+              title={nextAria}
               data-testid={`mode-switch-${nextMode}`}
               onClick={() => onSelect(nextMode)}
-              className="app-no-drag inline-flex size-8 items-center justify-center rounded-lg text-fg-secondary transition-colors duration-200 hover:bg-menu-hover hover:text-fg-primary cursor-pointer select-none"
+              className="app-no-drag relative inline-flex size-8 items-center justify-center rounded-lg text-fg-secondary transition-colors duration-200 hover:bg-menu-hover hover:text-fg-primary cursor-pointer select-none"
             >
               <NextIcon className="size-4 shrink-0" aria-hidden="true" />
+              {showBadge ? (
+                <span
+                  data-testid="mode-switch-workbench-badge"
+                  aria-hidden="true"
+                  className={cn(
+                    'absolute -top-1 -right-1 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full px-1 text-ui-xs font-semibold leading-none tabular-nums',
+                    badgeTone,
+                  )}
+                >
+                  {badgeText}
+                </span>
+              ) : null}
             </button>
           </TooltipTrigger>
           <TooltipContent side="right">{nextLabel}</TooltipContent>
@@ -102,14 +133,18 @@ export default function ModeSwitch({
         const selected = mode === entry;
         const Icon = entry === 'workbench' ? Sparkles : Activity;
         const label = lt(LABEL_KEY[entry]);
+        const showBadge = entry === 'workbench' && badgeCount > 0;
+        const ariaLabel = showBadge
+          ? lt('modeSwitch.workbenchPendingAria', label, badgeCount)
+          : label;
         return (
           <button
             key={entry}
             ref={(node) => { buttons.current[index] = node; }}
             type="button"
             aria-pressed={selected}
-            aria-label={label}
-            title={label}
+            aria-label={ariaLabel}
+            title={ariaLabel}
             data-testid={`mode-switch-${entry}`}
             onClick={() => onSelect(entry)}
             className={cn(
@@ -125,6 +160,18 @@ export default function ModeSwitch({
               aria-hidden="true"
             />
             <span className="truncate">{label}</span>
+            {showBadge ? (
+              <span
+                data-testid="mode-switch-workbench-badge"
+                aria-hidden="true"
+                className={cn(
+                  'inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1.5 text-ui-xs font-semibold leading-none tabular-nums',
+                  badgeTone,
+                )}
+              >
+                {badgeText}
+              </span>
+            ) : null}
           </button>
         );
       })}

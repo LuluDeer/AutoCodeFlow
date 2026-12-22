@@ -8,6 +8,7 @@
  */
 await import('./__tests__/action-error.selftest.mjs');
 await import('./__tests__/session-filter.selftest.mjs');
+await import('./attention-badge.selftest.mjs');
 await import('./bridge-console.selftest.mjs');
 await import('./connection-state.selftest.mjs');
 await import('./composer/use-command-catalog.selftest.mjs');

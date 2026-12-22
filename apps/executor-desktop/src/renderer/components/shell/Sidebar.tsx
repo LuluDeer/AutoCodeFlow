@@ -23,7 +23,6 @@ interface NavButtonProps {
   collapsed: boolean;
   compact?: boolean;
   daemonOnline: boolean | null;
-  workbenchBadge: WorkbenchAttentionBadge;
   onSelect: (next: Tab) => void;
 }
 
@@ -33,12 +32,10 @@ function NavButton({
   collapsed,
   compact = false,
   daemonOnline,
-  workbenchBadge,
   onSelect,
 }: NavButtonProps) {
   const IconComp = meta.icon;
   const idx = NAV_ITEMS.findIndex((n) => n.key === meta.key);
-  const hasBadge = meta.key === 'workbench' && workbenchBadge.count > 0;
   const tooltipText = shellT('shell.tabTooltip', meta.label, idx + 1);
   const iconOnly = collapsed || compact;
 
@@ -50,11 +47,7 @@ function NavButton({
       type="button"
       aria-selected={active}
       aria-controls={meta.panel}
-      aria-label={
-        hasBadge
-          ? shellT('shell.tabPendingAria', meta.label, workbenchBadge.count)
-          : tooltipText
-      }
+      aria-label={tooltipText}
       aria-keyshortcuts={`Control+${idx + 1} Meta+${idx + 1}`}
       tabIndex={active ? 0 : -1}
       title={iconOnly ? undefined : tooltipText}
@@ -82,7 +75,7 @@ function NavButton({
       {meta.key === 'status' && daemonOnline !== null && !iconOnly && (
         <StatusDot tone={daemonOnline ? 'success' : 'neutral'} className="size-1.5 shrink-0" />
       )}
-      {!iconOnly && !hasBadge && meta.shortcutHint && (
+      {!iconOnly && meta.shortcutHint && (
         <span
           aria-hidden="true"
           data-shortcut-hint={meta.shortcutHint}
@@ -92,23 +85,6 @@ function NavButton({
           )}
         >
           {meta.shortcutHint}
-        </span>
-      )}
-      {hasBadge && (
-        <span
-          data-testid="workbench-tab-badge"
-          aria-hidden="true"
-          className={cn(
-            'inline-flex items-center justify-center rounded-full font-semibold leading-none tabular-nums',
-            iconOnly
-              ? 'absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 text-ui-xs'
-              : 'min-w-[18px] h-[18px] px-1.5 text-ui-xs',
-            workbenchBadge.failed
-              ? 'bg-danger text-on-danger'
-              : 'bg-warning text-on-warning',
-          )}
-        >
-          {workbenchBadge.count > 99 ? '99+' : workbenchBadge.count}
         </span>
       )}
     </button>
@@ -206,6 +182,7 @@ export function ShellSidebar({
         <ModeSwitch
           mode="executor"
           compact={collapsed}
+          workbenchBadge={workbenchBadge}
           onSelect={(next) => { if (next === 'workbench') onSelect('workbench'); }}
         />
       </div>
@@ -237,7 +214,6 @@ export function ShellSidebar({
                 active={tab === meta.key}
                 collapsed={collapsed}
                 daemonOnline={daemonOnline}
-                workbenchBadge={workbenchBadge}
                 onSelect={onSelect}
               />
             ))}
@@ -291,7 +267,6 @@ export function ShellSidebar({
                 collapsed={collapsed}
                 compact
                 daemonOnline={daemonOnline}
-                workbenchBadge={workbenchBadge}
                 onSelect={onSelect}
               />
             ))}

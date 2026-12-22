@@ -6,9 +6,8 @@ import { drainPendingWorkbenchFocus, requestWorkbenchFocus } from './local-agent
 import {
   WORKBENCH_FOCUS_SESSION_EVENT,
   useWorkbenchAttention,
-  type WorkbenchAttentionBadge,
-  type WorkbenchFocusSessionDetail,
 } from './local-agent/useWorkbenchAttention';
+import { useTabSelector } from './local-agent/attention-tab-selector';
 import { subscribeLogViewerCount } from './components/LogViewer';
 import { TAB_SWITCH_EVENT, normalizeTabSwitchDetail } from './tab-switch';
 import { forwardLegacyHistoryOpen } from './components/command-center/history-deep-link';
@@ -158,41 +157,6 @@ function useLogViewerInert(): React.RefObject<HTMLDivElement | null> {
     [],
   );
   return ref;
-}
-
-function useTabSelector(
-  setTab: (tab: Tab) => void,
-  badge: WorkbenchAttentionBadge,
-  firstNeedSessionId: string | null,
-): (next: Tab, focus?: boolean) => void {
-  const badgeRef = useRef(badge);
-  badgeRef.current = badge;
-  const firstNeedSessionIdRef = useRef(firstNeedSessionId);
-  firstNeedSessionIdRef.current = firstNeedSessionId;
-  return (next: Tab, focus = false): void => {
-    setTab(next);
-    if (next === 'workbench') {
-      const badgeCount = badgeRef.current.count;
-      const sessionId = firstNeedSessionIdRef.current;
-      if (badgeCount > 0 && sessionId) {
-        window.requestAnimationFrame(() => {
-          try {
-            window.dispatchEvent(
-              new CustomEvent<WorkbenchFocusSessionDetail>(WORKBENCH_FOCUS_SESSION_EVENT, {
-                detail: { sessionId },
-              }),
-            );
-          } catch {
-            /* ignore */
-          }
-        });
-      }
-    }
-    if (focus) {
-      const meta = NAV_ITEMS.find((t) => t.key === next);
-      if (meta) document.getElementById(meta.id)?.focus();
-    }
-  };
 }
 
 /** 工作台入口与跨页深链（原 MainWindow 327-366 行，文本锚点保留在 App.tsx）。 */
@@ -560,7 +524,6 @@ function MainWindow() {
     tab,
     onSelectTab: selectTab,
     daemonOnline,
-    workbenchBadge,
     themeMode,
     onCycleTheme: cycleTheme,
     onOpenPalette: () => setPaletteOpen(true),

@@ -3,7 +3,6 @@ import { Copy, Minus, Square, X } from 'lucide-react';
 import { Button, cn } from '../../ui';
 import { createCfgTexts, resolveRendererLocale } from '../../i18n';
 import type { ThemeMode } from '../../theme/theme-mode';
-import type { WorkbenchAttentionBadge } from '../../local-agent/useWorkbenchAttention';
 import type { Tab } from './nav';
 
 const shellT = createCfgTexts(resolveRendererLocale(() => navigator.language));
@@ -12,7 +11,6 @@ export interface ShellChromeValue {
   tab: Tab;
   onSelectTab: (next: Tab) => void;
   daemonOnline: boolean | null;
-  workbenchBadge: WorkbenchAttentionBadge;
   themeMode: ThemeMode;
   onCycleTheme: () => void;
   onOpenPalette: () => void;
