@@ -23,6 +23,10 @@ const WORKSPACE_TARGET_PREFIX = 'ws-';
 const ENTRY_ID_RE = /^t:([A-Za-z0-9_-]+):(.+)$/;
 const MAX_STORAGE_BYTES = 64 * 1024;
 const MAX_RECORDS = 200;
+/** R31：workspace 设置存储路径越界 / 符号链接拒绝码（不回传绝对路径）。 */
+export const SETTINGS_PATH_UNSAFE = 'settings_path_unsafe';
+const SETTINGS_DIR_NAME = '.acf';
+const SETTINGS_FILE_NAME = 'settings-resources.json';
 
 export type SettingsBridgeEnvelope<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -183,7 +187,95 @@ function emptyState(): PersistedState {
   return { version: 1, resources: {}, trustedHooks: [] };
 }
 
-function readState(file: string): PersistedState {
+interface ResolvedTarget {
+  id: string;
+  file: string;
+  kind: 'user' | 'workspace';
+  /** workspace 信任根；user 目标不走 `.acf` 逐段闸。 */
+  root?: string;
+}
+
+function errnoCode(err: unknown): string | undefined {
+  return (err as NodeJS.ErrnoException | null | undefined)?.code;
+}
+
+function settingsPathUnsafe(): NodeJS.ErrnoException {
+  const err = new Error(SETTINGS_PATH_UNSAFE) as NodeJS.ErrnoException;
+  err.code = SETTINGS_PATH_UNSAFE;
+  return err;
+}
+
+function isSettingsPathUnsafe(err: unknown): boolean {
+  return errnoCode(err) === SETTINGS_PATH_UNSAFE;
+}
+
+/** realpath 后的 candidate 必须严格位于 realRoot 内（root 本身不算）。 */
+function isRealPathInside(realRoot: string, realCandidate: string): boolean {
+  const rel = path.relative(realRoot, realCandidate);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/**
+ * R31：workspace 的 settings 存储只允许落在 <root>/.acf/settings-resources.json。
+ *
+ * 逐段 lstat：`.acf` 必须是真目录（符号链接 / 普通文件 / 其他一律拒），最终
+ * 文件必须是普通文件（符号链接 / 目录 / FIFO 一律拒）；已存在的段再用
+ * realpath 校验必须仍在 realpath(root) 内。缺失的 `.acf` 或最终文件是合法
+ * 初始状态（读按空、写由 writeState 过闸后创建），不能误拒。
+ * 任何不满足都抛 code=SETTINGS_PATH_UNSAFE（不回传路径）。
+ */
+function assertWorkspaceSettingsPath(root: string): void {
+  const base = path.resolve(root);
+  let realRoot: string;
+  try {
+    realRoot = fs.realpathSync(base);
+  } catch {
+    throw settingsPathUnsafe();
+  }
+  const acfDir = path.join(base, SETTINGS_DIR_NAME);
+  let acfStat: fs.Stats;
+  try {
+    acfStat = fs.lstatSync(acfDir);
+  } catch (err) {
+    if (errnoCode(err) === 'ENOENT') return;
+    throw settingsPathUnsafe();
+  }
+  if (acfStat.isSymbolicLink() || !acfStat.isDirectory()) throw settingsPathUnsafe();
+  let realAcf: string;
+  try {
+    realAcf = fs.realpathSync(acfDir);
+  } catch {
+    throw settingsPathUnsafe();
+  }
+  if (!isRealPathInside(realRoot, realAcf)) throw settingsPathUnsafe();
+
+  const file = path.join(acfDir, SETTINGS_FILE_NAME);
+  let fileStat: fs.Stats;
+  try {
+    fileStat = fs.lstatSync(file);
+  } catch (err) {
+    if (errnoCode(err) === 'ENOENT') return;
+    throw settingsPathUnsafe();
+  }
+  if (fileStat.isSymbolicLink() || !fileStat.isFile()) throw settingsPathUnsafe();
+  let realFile: string;
+  try {
+    realFile = fs.realpathSync(file);
+  } catch {
+    throw settingsPathUnsafe();
+  }
+  if (!isRealPathInside(realRoot, realFile)) throw settingsPathUnsafe();
+}
+
+function assertTargetPath(target: ResolvedTarget): void {
+  if (target.kind !== 'workspace') return;
+  if (!target.root) throw settingsPathUnsafe();
+  assertWorkspaceSettingsPath(target.root);
+}
+
+function readState(target: ResolvedTarget): PersistedState {
+  assertTargetPath(target);
+  const file = target.file;
   try {
     const raw = fs.readFileSync(file, 'utf8');
     if (!raw.trim()) return emptyState();
@@ -214,12 +306,30 @@ function readState(file: string): PersistedState {
   }
 }
 
-function writeState(file: string, state: PersistedState): void {
+function writeState(target: ResolvedTarget, state: PersistedState): void {
   const content = JSON.stringify(state);
   if (Buffer.byteLength(content, 'utf8') > MAX_STORAGE_BYTES) throw new Error('settings_storage_full');
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const file = target.file;
+  const dir = path.dirname(file);
+  const workspace = target.kind === 'workspace';
+  // 过闸：读之后到 mkdir 之前，`.acf` 仍可能被换成符号链接。
+  assertTargetPath(target);
+  if (workspace) {
+    // 只创建 <root>/.acf 这一级；root 已由信任闸 + realpath 闸确认存在。
+    try {
+      fs.mkdirSync(dir);
+    } catch (err) {
+      if (errnoCode(err) !== 'EEXIST') throw err;
+    }
+  } else {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  // mkdir 之后、open tmp 之前再过闸（防 `.acf` 被替换成符号链接）。
+  assertTargetPath(target);
   const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
   try {
+    // open tmp 之前：`.acf` / 最终文件都不允许是符号链接。
+    assertTargetPath(target);
     const fd = fs.openSync(tmp, 'wx', 0o600);
     try {
       fs.writeFileSync(fd, content, 'utf8');
@@ -227,10 +337,35 @@ function writeState(file: string, state: PersistedState): void {
     } finally {
       fs.closeSync(fd);
     }
+    // rename 之前：`.acf` 若已变符号链接，rename 会把文件送进外部目录。
+    assertTargetPath(target);
     fs.renameSync(tmp, file);
+    // rename 之后复核最终落点仍在 root 内（不满足则报错，由调用方 fail-closed）。
+    assertTargetPath(target);
   } catch (err) {
     try { fs.unlinkSync(tmp); } catch { /* 临时文件清理失败不影响主错误 */ }
     throw err;
+  }
+}
+
+type StateLoad = { ok: true; state: PersistedState } | { ok: false; error: string };
+
+function loadState(target: ResolvedTarget): StateLoad {
+  try {
+    return { ok: true, state: readState(target) };
+  } catch (err) {
+    if (isSettingsPathUnsafe(err)) return { ok: false, error: SETTINGS_PATH_UNSAFE };
+    throw err;
+  }
+}
+
+/** 返回 null 表示成功；否则为稳定错误码（路径闸 → settings_path_unsafe，其余写失败）。 */
+function storeState(target: ResolvedTarget, state: PersistedState): string | null {
+  try {
+    writeState(target, state);
+    return null;
+  } catch (err) {
+    return isSettingsPathUnsafe(err) ? SETTINGS_PATH_UNSAFE : 'settings_write_failed';
   }
 }
 
@@ -253,10 +388,10 @@ export function createSettingsResourcesService(deps: SettingsResourcesDeps): Set
   const fail = <T>(error: string): SettingsBridgeEnvelope<T> => ({ ok: false, error });
   const ok = <T>(data: T): SettingsBridgeEnvelope<T> => ({ ok: true, data });
 
-  async function resolveTarget(rawTarget: unknown): Promise<{ id: string; file: string; kind: string } | null> {
+  async function resolveTarget(rawTarget: unknown): Promise<ResolvedTarget | null> {
     const id = bounded(rawTarget, 256) || USER_TARGET_ID;
     if (id === USER_TARGET_ID) {
-      return { id, file: path.join(deps.userRoot, 'settings-resources.json'), kind: 'user' };
+      return { id, file: path.join(deps.userRoot, SETTINGS_FILE_NAME), kind: 'user' };
     }
     if (id === REMOTE_TARGET_ID || !id.startsWith(WORKSPACE_TARGET_PREFIX)) return null;
     let root: string | null = null;
@@ -266,7 +401,13 @@ export function createSettingsResourcesService(deps: SettingsResourcesDeps): Set
       return null;
     }
     if (typeof root !== 'string' || !path.isAbsolute(root)) return null;
-    return { id, file: path.join(path.resolve(root), '.acf', 'settings-resources.json'), kind: 'workspace' };
+    const resolvedRoot = path.resolve(root);
+    return {
+      id,
+      root: resolvedRoot,
+      file: path.join(resolvedRoot, SETTINGS_DIR_NAME, SETTINGS_FILE_NAME),
+      kind: 'workspace',
+    };
   }
 
   function project(
@@ -303,7 +444,9 @@ export function createSettingsResourcesService(deps: SettingsResourcesDeps): Set
       if (!isSettingsResourceKind(kind)) return fail('invalid_resource_kind');
       const resolved = await resolveTarget(target);
       if (!resolved) return fail('invalid_target');
-      const state = readState(resolved.file);
+      const loaded = loadState(resolved);
+      if (!loaded.ok) return fail(loaded.error);
+      const state = loaded.state;
       const records = state.resources[kind] ?? [];
       return ok(records.map((rec) => project(rec, resolved, kind, isTrusted(state, kind, rec.id))));
     },
@@ -321,17 +464,16 @@ export function createSettingsResourcesService(deps: SettingsResourcesDeps): Set
         name: bounded(payload.name, 200) || bounded(payload.id, 240) || parsed.recordId,
       });
       if (!record) return fail('invalid_payload');
-      const state = readState(resolved.file);
+      const loaded = loadState(resolved);
+      if (!loaded.ok) return fail(loaded.error);
+      const state = loaded.state;
       const list = state.resources[kind] ?? [];
       const index = list.findIndex((entry) => entry.id === record.id);
       if (index >= 0) list[index] = record;
       else list.push(record);
       state.resources[kind] = list.slice(0, MAX_RECORDS);
-      try {
-        writeState(resolved.file, state);
-      } catch {
-        return fail('settings_write_failed');
-      }
+      const writeError = storeState(resolved, state);
+      if (writeError) return fail(writeError);
       return ok(project(record, resolved, kind, isTrusted(state, kind, record.id)));
     },
 
@@ -341,17 +483,16 @@ export function createSettingsResourcesService(deps: SettingsResourcesDeps): Set
       if (!parsed) return fail('invalid_id');
       const resolved = await resolveTarget(parsed.targetId);
       if (!resolved) return fail('invalid_target');
-      const state = readState(resolved.file);
+      const loaded = loadState(resolved);
+      if (!loaded.ok) return fail(loaded.error);
+      const state = loaded.state;
       const list = state.resources[kind] ?? [];
       state.resources[kind] = list.filter((entry) => entry.id !== parsed.recordId);
       if (kind === 'hooks') {
         state.trustedHooks = state.trustedHooks.filter((entry) => entry !== parsed.recordId);
       }
-      try {
-        writeState(resolved.file, state);
-      } catch {
-        return fail('settings_write_failed');
-      }
+      const writeError = storeState(resolved, state);
+      if (writeError) return fail(writeError);
       return ok({ id: entryId(resolved.id, parsed.recordId) });
     },
 
@@ -362,23 +503,24 @@ export function createSettingsResourcesService(deps: SettingsResourcesDeps): Set
       if (!parsed) return fail('invalid_id');
       const resolved = await resolveTarget(parsed.targetId);
       if (!resolved) return fail('invalid_target');
-      const state = readState(resolved.file);
+      const loaded = loadState(resolved);
+      if (!loaded.ok) return fail(loaded.error);
+      const state = loaded.state;
       const list = state.resources[kind] ?? [];
       const record = list.find((entry) => entry.id === parsed.recordId);
       if (!record) return fail('not_found');
       record.enabled = enabled;
-      try {
-        writeState(resolved.file, state);
-      } catch {
-        return fail('settings_write_failed');
-      }
+      const writeError = storeState(resolved, state);
+      if (writeError) return fail(writeError);
       return ok(project(record, resolved, kind, isTrusted(state, kind, record.id)));
     },
 
     async listHookTrust(target) {
       const resolved = await resolveTarget(target);
       if (!resolved || resolved.id === REMOTE_TARGET_ID) return fail('invalid_target');
-      const state = readState(resolved.file);
+      const loaded = loadState(resolved);
+      if (!loaded.ok) return fail(loaded.error);
+      const state = loaded.state;
       return ok(state.trustedHooks.map((id) => entryId(resolved.id, id)));
     },
 
@@ -393,15 +535,14 @@ export function createSettingsResourcesService(deps: SettingsResourcesDeps): Set
       if (parsedEntry && parsedEntry[1] !== resolved.id) return fail('invalid_target');
       const recordId = parsedEntry ? parsedEntry[2] : text;
       if (!recordId) return fail('invalid_id');
-      const state = readState(resolved.file);
+      const loaded = loadState(resolved);
+      if (!loaded.ok) return fail(loaded.error);
+      const state = loaded.state;
       const next = state.trustedHooks.filter((entry) => entry !== recordId);
       if (trusted) next.push(recordId);
       state.trustedHooks = next.slice(0, MAX_RECORDS);
-      try {
-        writeState(resolved.file, state);
-      } catch {
-        return fail('settings_write_failed');
-      }
+      const writeError = storeState(resolved, state);
+      if (writeError) return fail(writeError);
       return ok({ id: entryId(resolved.id, recordId), trusted });
     },
   };

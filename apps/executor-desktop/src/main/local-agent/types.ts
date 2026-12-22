@@ -61,6 +61,8 @@ export interface LocalSessionSummary {
   model: string;           // provider/model 标签
   /** 单会话权限模式：缺省等价 'guarded'（按需审批）；'plan' 只读规划；'full_access' 自动放行。 */
   permissionMode?: SessionPermissionMode;
+  /** R27：会话级思考档位覆盖；缺省跟随模型配置，'off' 表示显式关闭。 */
+  thoughtLevel?: string;
   /** 审批记忆规则：tool 命中后不再弹出审批；session 随会话落盘，workspace 另存工作区规则文件。 */
   approvalRules?: LocalApprovalRule[];
   error?: string;

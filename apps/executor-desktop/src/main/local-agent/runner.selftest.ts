@@ -13,11 +13,19 @@ const electronLog = require('electron-log') as { transports?: any; default?: any
   lg.transports.console.level = false;
 }
 import { LocalSessionStore } from './session-store';
-import { LocalApprovalGate, buildLocalSop, runLocalSession } from './runner';
+import {
+  LOCAL_FAILURE_HINTS,
+  LOCAL_TOOL_TRIAL,
+  LocalApprovalGate,
+  buildLocalSop,
+  classifyLocalFailure,
+  runLocalSession,
+} from './runner';
 import { buildConclusion } from './conclusion';
 import { LOCAL_TOOL_PREFLIGHT, PREFLIGHT_TAG, runPreflight } from './tool-preflight';
 import { preflightChangeCases, preflightToolCases } from './tool-preflight.selftest';
-import type { LlmClient } from '../agent/runtime';
+import { isRetryableRelayError, type LlmClient } from '../agent/runtime';
+import { providerApiFormatBlockReason } from './r29-provider-request';
 import type { LocalSession } from './types';
 
 const MAIN_OK = "require('fs').writeFileSync('out.txt', 'fine');\n";
@@ -484,6 +492,138 @@ async function diffStepCases(
   }
 }
 
+/** R29：失败分类（超时/429/403/空响应/格式错/取消）与 runtime 重试判据。 */
+function failureClassifyCases(): void {
+  const classify = (message: string): ReturnType<typeof classifyLocalFailure> =>
+    classifyLocalFailure(new Error(message));
+
+  // 超时：provider 中文文案 / relay 包装 / Node fetch 英文文案 → llm_unreachable 可重试
+  for (const message of [
+    '本地模型请求超时',
+    'LLM relay 不可用（已重试 2 次）：本地模型请求超时',
+    'The operation was aborted due to timeout',
+    'request total duration exceeded 30000ms',
+  ]) {
+    const f = classify(message);
+    assert.equal(f.code, 'llm_unreachable', `超时分类：${message}`);
+    assert.equal(f.retryable, true, `超时可重试：${message}`);
+    assert.match(f.hint, /超时/, `超时 hint 可读：${message}`);
+    assert.doesNotMatch(f.hint, /status=|timeout|duration/i, 'hint 不拼原始正文');
+  }
+
+  // 429：types 尚无 llm_rate_limited，复用既有最接近的瞬态 code + 限流 hint
+  for (const message of [
+    '本地模型请求失败 (status=429)：Too Many Requests',
+    'LLM relay 不可用（已重试 2 次）：本地模型请求失败 (status=429)：rate limit exceeded',
+  ]) {
+    const f = classify(message);
+    assert.equal(f.code, 'llm_unreachable', '429 复用既有模型链路瞬态 code');
+    assert.equal(f.retryable, true, '429 可重试');
+    assert.match(f.hint, /限流/, '429 hint 说清限流');
+    assert.doesNotMatch(f.hint, /status=|Too Many Requests|rate limit|本地模型请求失败/i, 'hint 不拼原始正文');
+  }
+
+  // 403：llm_unauthorized 不可重试 + 提示检查凭据；正文含「拒绝」也不被审批拒绝抢走
+  {
+    const f = classify('本地模型请求失败 (status=403)：Forbidden');
+    assert.equal(f.code, 'llm_unauthorized');
+    assert.equal(f.retryable, false);
+    assert.match(f.hint, /凭据|密钥/);
+    assert.doesNotMatch(f.hint, /status=|Forbidden|本地模型请求失败/);
+    assert.equal(classify('本地模型请求失败 (status=403)：拒绝访问').code, 'llm_unauthorized');
+  }
+  // 401 既有提示与不可重试语义不放宽
+  {
+    const f = classify('llm relay failed (status=401)');
+    assert.equal(f.code, 'llm_unauthorized');
+    assert.equal(f.retryable, false);
+    assert.equal(f.hint, '密钥无效，去配置模型');
+  }
+
+  // 空响应 / 空候选 / 响应格式错 → 可读的专属 hint，不落回泛化 unknown 文案
+  {
+    const empty = classify('本地模型返回内容为空（非 chat.completions 响应）');
+    assert.equal(empty.code, 'unknown');
+    assert.equal(empty.retryable, true);
+    assert.match(empty.hint, /为空/);
+    assert.notEqual(empty.hint, LOCAL_FAILURE_HINTS.unknown);
+    assert.match(classify('plan() 返回空候选（无法继续）').hint, /为空/);
+    const badFormat = classify('plan 输出不是合法 JSON（已重试 1 次）');
+    assert.equal(badFormat.code, 'unknown');
+    assert.match(badFormat.hint, /格式/);
+    assert.notEqual(badFormat.hint, LOCAL_FAILURE_HINTS.unknown);
+  }
+
+  // 其它显式 4xx 是确定性请求错误：不重试、不误导去查密钥
+  {
+    const bad = classify('本地模型请求失败 (status=400)：bad request');
+    assert.equal(bad.code, 'unknown');
+    assert.equal(bad.retryable, false);
+    assert.match(bad.hint, /模型/);
+  }
+
+  // 取消：信号/文案优先；带超时语义的 abort 不误判为用户取消
+  {
+    const controller = new AbortController();
+    controller.abort();
+    assert.equal(
+      classifyLocalFailure(new Error('本地模型请求超时'), { signal: controller.signal }).code,
+      'aborted',
+      '取消信号优先于超时文案',
+    );
+    assert.equal(classify('用户取消').code, 'aborted');
+    assert.equal(classify('用户取消（请求超时）').code, 'aborted', '显式用户取消文案优先于超时词');
+    assert.equal(classify('user_aborted').code, 'aborted');
+    assert.equal(classify('请求超时，aborted').code, 'llm_unreachable', '超时 abort 不误判为用户取消');
+    assert.equal(classify('用户拒绝执行试跑').code, 'approval_denied');
+    assert.equal(classify('第 1 轮试跑超时（30000ms），进程树已被终止').code, 'tool_failed', '试跑超时不是模型超时');
+  }
+
+  // R31：apiFormat fail-closed 文案含「已拒绝发送」，不是审批拒绝；需要 API Key 的 provider
+  // 配置错误同理。两条都归 llm_unauthorized（不可重试、提示去配置模型）。
+  {
+    for (const apiFormat of ['anthropic-messages', 'openai-responses'] as const) {
+      const reason = providerApiFormatBlockReason(apiFormat);
+      assert.ok(reason, `apiFormat=${apiFormat} 必须有阻断文案`);
+      const f = classify(reason!);
+      assert.equal(f.code, 'llm_unauthorized', `apiFormat=${apiFormat} 不得落 approval_denied`);
+      assert.notEqual(f.code, 'approval_denied');
+      assert.equal(f.retryable, false);
+      assert.doesNotMatch(f.hint, /审批/);
+      assert.match(f.hint, /API Key|API 格式|配置/);
+      assert.equal(f.hint.includes('apiFormat='), false, 'hint 不拼原始错误正文');
+    }
+    for (const message of [
+      'provider 自定义 headers 不允许认证类请求头「Authorization」：请使用 API Key 字段保存认证凭据',
+      'baseUrl 变更后需重新输入 API Key',
+      '鉴权失败（HTTP 401），请检查 API Key',
+      '这个 provider 需要 API Key 才能调用',
+    ]) {
+      const f = classify(message);
+      assert.equal(f.code, 'llm_unauthorized', `provider 配置错误不是审批：${message}`);
+      assert.equal(f.retryable, false);
+      assert.doesNotMatch(f.hint, /审批/);
+    }
+    // 真拒绝仍是 approval_denied：用户拒绝 / 审批被拒绝 / approval denied 三种真实文案。
+    for (const message of ['用户拒绝执行试跑', '审批被拒绝，可重新发起', 'approval denied']) {
+      const f = classify(message);
+      assert.equal(f.code, 'approval_denied', `真拒绝仍归审批：${message}`);
+      assert.equal(f.stage, 'trial');
+      assert.equal(f.retryable, true);
+      assert.equal(f.hint, LOCAL_FAILURE_HINTS.approval_denied);
+    }
+    // 连接被拒绝是网络不可达，不是审批拒绝。
+    assert.equal(classify('连接被拒绝：127.0.0.1:11434').code, 'llm_unreachable');
+  }
+
+  // runtime 重试判据同步：中文超时/限流可重试，403/空响应保持确定性不自动重试
+  assert.equal(isRetryableRelayError('本地模型请求超时'), true);
+  assert.equal(isRetryableRelayError('模型服务限流，请稍后重试'), true);
+  assert.equal(isRetryableRelayError('本地模型请求失败 (status=403)：Forbidden'), false);
+  assert.equal(isRetryableRelayError('本地模型请求失败 (status=429)：Too Many Requests'), true);
+  assert.equal(isRetryableRelayError('本地模型返回内容为空（非 chat.completions 响应）'), false);
+}
+
 async function main(): Promise<void> {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'local-runner-selftest-'));
   try {
@@ -524,6 +664,32 @@ async function main(): Promise<void> {
       const final = await running;
       assert.equal(final.status, 'succeeded', final.error ?? '');
       assert.equal(final.approvals[0].status, 'granted');
+    }
+
+    // 2b. workspace 规则读取必须带当前会话 workspaceRoot（不能退回全局文件）
+    {
+      const ws = fs.mkdtempSync(path.join(base, 'ws-rule-'));
+      const s = await make(ws);
+      const readRoots: Array<string | undefined> = [];
+      const spyStore = {
+        get: (id: string) => store.get(id),
+        save: (next: LocalSession) => store.save(next),
+        compareAndSave: (next: LocalSession, epoch: number) => store.compareAndSave(next, epoch),
+        getWorkspaceApprovalRules: async (workspaceRoot?: string) => {
+          readRoots.push(workspaceRoot);
+          return store.getWorkspaceApprovalRules(workspaceRoot);
+        },
+      } as unknown as LocalSessionStore;
+      const gate = new LocalApprovalGate();
+      const running = runLocalSession(s.id, { store: spyStore, llm: fakeLlm(), gate });
+      await waitUntil(async () => (await store.get(s.id))?.status === 'waiting_approval', '规则读取接线');
+      const pending = await store.get(s.id);
+      assert.equal(gate.decide(s.id, pending!.approvals[0].key, 'granted'), true);
+      const final = await running;
+      assert.equal(final.status, 'succeeded', final.error ?? '');
+      assert.ok(readRoots.length > 0, 'runner 必须读取工作区规则');
+      assert.equal(readRoots.every((root) => root === ws), true,
+        `runner 必须传入会话 workspaceRoot，实际 ${JSON.stringify(readRoots)}`);
     }
 
     // 3. 取消：审批等待中 abort → cancelled
@@ -589,6 +755,89 @@ async function main(): Promise<void> {
       );
     }
 
+    // 7. R29：provider 超时 → runtime 中文判据重试 3 次后失败，lastFailure 可读可重试
+    {
+      const ws = fs.mkdtempSync(path.join(base, 'ws-timeout-'));
+      const s = await make(ws);
+      let calls = 0;
+      const timeoutLlm: LlmClient = {
+        chat: async () => {
+          calls += 1;
+          return { ok: false, error: '本地模型请求超时', content: '' };
+        },
+      };
+      const final = await runLocalSession(s.id, { store, llm: timeoutLlm, approvalRequired: false });
+      assert.equal(final.status, 'failed');
+      assert.equal(final.lastFailure?.code, 'llm_unreachable');
+      assert.equal(final.lastFailure?.retryable, true);
+      assert.match(final.lastFailure?.hint ?? '', /超时/);
+      assert.equal(calls, 4, '预检 1 次 + 主规划按中文超时判据重试 3 次');
+      assert.equal((await store.get(s.id))?.lastFailure?.hint, final.lastFailure?.hint, 'lastFailure 随会话落盘');
+    }
+
+    // 8. R29：403 → 不重试（预检 1 + 主规划 1），llm_unauthorized 不可重试、提示检查凭据
+    {
+      const ws = fs.mkdtempSync(path.join(base, 'ws-403-'));
+      const s = await make(ws);
+      let calls = 0;
+      const forbiddenLlm: LlmClient = {
+        chat: async () => {
+          calls += 1;
+          return { ok: false, error: '本地模型请求失败 (status=403)：Forbidden', content: '' };
+        },
+      };
+      const final = await runLocalSession(s.id, { store, llm: forbiddenLlm, approvalRequired: false });
+      assert.equal(final.status, 'failed');
+      assert.equal(final.lastFailure?.code, 'llm_unauthorized');
+      assert.equal(final.lastFailure?.retryable, false);
+      assert.match(final.lastFailure?.hint ?? '', /凭据|密钥/);
+      assert.equal(calls, 2, '403 确定性失败不重试：预检 1 + 主规划 1');
+    }
+
+    // 9. R29：空响应 → lastFailure hint 非泛化 unknown
+    {
+      const ws = fs.mkdtempSync(path.join(base, 'ws-empty-'));
+      const s = await make(ws);
+      const emptyLlm: LlmClient = {
+        chat: async () => ({ ok: false, error: '本地模型返回内容为空（非 chat.completions 响应）', content: '' }),
+      };
+      const final = await runLocalSession(s.id, { store, llm: emptyLlm, approvalRequired: false });
+      assert.equal(final.status, 'failed');
+      assert.equal(final.lastFailure?.code, 'unknown');
+      assert.notEqual(final.lastFailure?.hint, LOCAL_FAILURE_HINTS.unknown);
+      assert.match(final.lastFailure?.hint ?? '', /为空/);
+    }
+
+    // 10. R29：自动 deny 规则命中的审批记录标题写「拒绝」；grant 记录仍写「放行」
+    {
+      const ws = fs.mkdtempSync(path.join(base, 'ws-rule-deny-'));
+      const s = await make(ws);
+      await store.save({
+        ...s,
+        approvalRules: [{ tool: LOCAL_TOOL_TRIAL, decision: 'deny', scope: 'session' }],
+      });
+      const final = await runLocalSession(s.id, { store, llm: fakeLlm() });
+      assert.equal(final.status, 'failed');
+      assert.equal(final.approvals.length, 1);
+      assert.equal(final.approvals[0].status, 'denied');
+      assert.equal(final.approvals[0].title, '审批规则自动拒绝');
+      assert.equal(final.lastFailure?.code, 'approval_denied');
+    }
+    {
+      const ws = fs.mkdtempSync(path.join(base, 'ws-rule-grant-'));
+      const s = await make(ws);
+      await store.save({
+        ...s,
+        approvalRules: [{ tool: LOCAL_TOOL_TRIAL, decision: 'grant', scope: 'session' }],
+      });
+      const final = await runLocalSession(s.id, { store, llm: fakeLlm() });
+      assert.equal(final.status, 'succeeded', final.error ?? '');
+      assert.equal(final.approvals.length, 1);
+      assert.equal(final.approvals[0].status, 'granted');
+      assert.equal(final.approvals[0].title, '审批规则自动放行');
+    }
+
+    failureClassifyCases();
     await conclusionCases(base, store, make);
     await preflightCases(base, store, make);
     await preflightToolCases(base);

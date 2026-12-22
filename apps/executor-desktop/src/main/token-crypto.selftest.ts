@@ -101,6 +101,7 @@ interface ConfigStoreLike {
   save(config: Record<string, unknown>): void;
   setLocalAgentProviders(providers: unknown[]): void;
   getLocalAgentProviders(): Array<Record<string, unknown>>;
+  getAllMasked(): Record<string, unknown>;
   setRaw(key: string, value: unknown): void;
   get(key: string): unknown;
 }
@@ -185,6 +186,11 @@ function loadConfigStoreModule(): ConfigStoreModule {
     }
     if (spec === './token-crypto') return { encryptToken, decryptToken, isValueEncrypted };
     if (spec === './personal-node/node-store') return loadPersonalNodeStoreModule(sourcePath);
+    // R23：config-store 新增纯函数消毒模块（只做字段有界化，无 Electron 依赖）。
+    // 用编译产物里的真实模块，避免复刻规则导致 shim 与生产漂移。
+    if (spec === './local-agent/r23-provider-fields') {
+      return require(path.join(path.dirname(process.argv[1] ?? __filename), 'local-agent', 'r23-provider-fields'));
+    }
     if (spec === './config-recovery') {
       return {
         createStoreToleratingCorruption: ({ createStore }: { createStore: () => unknown }) => ({
@@ -534,6 +540,36 @@ function configStoreWriteGateCases(): void {
       'sk-degraded-plain',
       '7g ADR-012 降级保留明文（无 keyring 离线机不会卡死）',
     );
+  }
+
+  // 7i. R30：认证类自定义 headers 视为凭据——写入拒绝、读面剔除、普通头保留。
+  {
+    setSafeStorageLoader(okAdapter);
+    const { cfg, store } = fresh();
+    const before = JSON.stringify(store.data);
+    assert.throws(
+      () => cfg.setLocalAgentProviders([providerRecord({ headers: { Authorization: 'Bearer sk-header-secret' } })]),
+      /请使用 API Key 字段/,
+      '7i 认证类 header 写入必须拒绝',
+    );
+    assert.equal(JSON.stringify(store.data), before, '7i 拒绝后 store 完全不变');
+    assert.throws(
+      () => cfg.save({ adminApiUrl: 'https://changed.example.com', localAgentProviders: [providerRecord({ headers: { 'x-api-key': 'sk-header-secret' } })] }),
+      /请使用 API Key 字段/,
+      '7i save() 预校验同样拒绝认证头',
+    );
+    assert.equal(store.get('adminApiUrl') === 'https://changed.example.com', false, '7i 拒绝时标量不落盘');
+
+    cfg.setLocalAgentProviders([providerRecord({ headers: { 'X-Tenant': 'acme' } })]);
+    assert.deepEqual(cfg.getLocalAgentProviders()[0].headers, { 'X-Tenant': 'acme' }, '7i 非认证头正常落盘');
+
+    // 历史数据：绕过写闸直接塞进 store，读面必须剔除认证头明文。
+    store.set('localAgentProviders', [providerRecord({
+      headers: { Authorization: 'Bearer sk-legacy-header-secret', 'X-Tenant': 'acme' },
+    })]);
+    const masked = cfg.getAllMasked() as { localAgentProviders: Array<Record<string, unknown>> };
+    assert.deepEqual(masked.localAgentProviders[0].headers, { 'X-Tenant': 'acme' }, '7i 读面剔除认证头');
+    assert.equal(JSON.stringify(masked).includes('sk-legacy-header-secret'), false, '7i 读面无认证头明文');
   }
 
   setSafeStorageLoader(null);

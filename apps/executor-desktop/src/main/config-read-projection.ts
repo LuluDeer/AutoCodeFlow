@@ -23,8 +23,17 @@
 import * as assert from 'node:assert';
 import { sanitizeConfigInput } from './config-sanitize';
 import {
+  cleanProviderApiFormat,
+  cleanProviderEffort,
+  sanitizeProviderHeaders,
+  sanitizeProviderModelConfigs,
+  sanitizeProviderModels,
+  sanitizeProviderTimeoutMs,
+} from './local-agent/r23-provider-fields';
+import {
   CONFIG_EXPORT_FORMAT, CONFIG_EXPORT_VERSION, EXPORT_TOKEN_MASK,
-  buildConfigExportPayload, parseImportedConfig,
+  buildConfigExportPayload, buildDiagnosticReport, collectDiagnosticKnownSecrets,
+  parseImportedConfig,
 } from './export-flows';
 
 /** 与 config-store.TOKEN_MASK / export-flows.EXPORT_TOKEN_MASK 同值。 */
@@ -35,22 +44,111 @@ const PROVIDER_VIEW_KEYS = [
   'id', 'label', 'baseUrl', 'model', 'temperature', 'maxTokens', 'enabled',
 ] as const;
 
-/**
- * provider 白名单投影：逐字段重建（不是 `{...p}`），返回新对象。
- * 掩码哨兵在「有密钥」时回 `******`，无密钥时回空串——与 executorToken 口径一致。
- */
-export function projectProviderForRead(p: unknown): Record<string, unknown> | null {
+/** 给 config-store.getAllMasked 对照契约的纯读面投影。 */
+export function projectProviderForReadRaw(p: unknown): Record<string, unknown> | null {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
   const raw = p as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const key of PROVIDER_VIEW_KEYS) {
     if (key in raw) out[key] = raw[key];
   }
+  const models = sanitizeProviderModels(raw.models);
+  if (models) out.models = models;
+  const modelConfigs = sanitizeProviderModelConfigs(raw.modelConfigs);
+  if (modelConfigs) out.modelConfigs = modelConfigs;
+  const apiFormat = cleanProviderApiFormat(raw.apiFormat);
+  if (apiFormat) out.apiFormat = apiFormat;
+  const effort = cleanProviderEffort(raw.reasoningEffort);
+  if (effort) out.reasoningEffort = effort;
+  if (typeof raw.supportsVision === 'boolean') out.supportsVision = raw.supportsVision;
+  if (typeof raw.supportsTools === 'boolean') out.supportsTools = raw.supportsTools;
+  const timeoutMs = sanitizeProviderTimeoutMs(raw.timeoutMs);
+  if (timeoutMs !== undefined) out.timeoutMs = timeoutMs;
+  const headers = sanitizeProviderHeaders(raw.headers);
+  if (headers) out.headers = headers;
   const hasKey =
     (typeof raw.apiKeyEnc === 'string' && raw.apiKeyEnc !== '') ||
     (typeof raw.apiKey === 'string' && raw.apiKey !== '');
   out.apiKeyEnc = hasKey ? READ_MASK : '';
   return out;
+}
+
+/**
+ * provider 白名单投影：逐字段重建（不是 `{...p}`），返回新对象。
+ * 掩码哨兵在「有密钥」时回 `******`，无密钥时回空串——与 executorToken 口径一致。
+ */
+export function projectProviderForRead(p: unknown): Record<string, unknown> | null {
+  return projectProviderForReadRaw(p);
+}
+
+/**
+ * R23 provider 新增字段的读面契约：复用落盘消毒函数，只回显消毒后的值。
+ * `headers` 属于用户配置，仅按 bounded 白名单回显；取值不来自 apiKey/apiKeyEnc，
+ * 且凭证明文/信封本身始终只输出掩码。
+ */
+export function runProviderReadProjectionChecks(): void {
+  const full = projectProviderForRead({
+    id: 'p1', label: 'P1', baseUrl: 'https://provider.example', model: 'm',
+    temperature: 0.2, maxTokens: 4096, enabled: true,
+    models: ['m', ' m ', 'other', 'm'],
+    modelConfigs: { m: { contextWindow: 128000, reasoningEffort: 'high', supportsVision: true, junk: 'x' } },
+    apiFormat: 'anthropic-messages', reasoningEffort: 'medium',
+    supportsVision: true, supportsTools: false, timeoutMs: 12345.9,
+    headers: {
+      'X-Test': 'ok', Authorization: 'user-configured',
+      'x-api-key': 'legacy-header-secret', Cookie: 'session=legacy',
+    },
+    apiKey: 'LITERAL_API_KEY_LEAK_98765', extra: 'leak',
+  });
+  assert.ok(full);
+  assert.deepStrictEqual(full!.models, ['m', 'other'], 'R23: models 去重/trim');
+  assert.deepStrictEqual(full!.modelConfigs, {
+    m: { contextWindow: 128000, reasoningEffort: 'high', supportsVision: true },
+  }, 'R23: modelConfigs 逐字段消毒，未知字段丢弃');
+  assert.equal(full!.apiFormat, 'anthropic-messages', 'R23: apiFormat 合法值回显');
+  assert.equal(full!.reasoningEffort, 'medium', 'R23: reasoningEffort 合法值回显');
+  assert.equal(full!.supportsVision, true, 'R23: supportsVision 回显');
+  assert.equal(full!.supportsTools, false, 'R23: supportsTools 显式 false 回显');
+  assert.equal(full!.timeoutMs, 12345, 'R23: timeoutMs 有界取整');
+  assert.deepStrictEqual(full!.headers, { 'X-Test': 'ok' },
+    'R30: 认证类 header 整项剔除，普通自定义 header 保留');
+  for (const leak of ['user-configured', 'legacy-header-secret', 'session=legacy']) {
+    assert.equal(JSON.stringify(full).includes(leak), false, `R30: 读面不得出现认证头明文 ${leak}`);
+  }
+  assert.equal(full!.apiKeyEnc, READ_MASK, 'DL-02: 有密钥 apiKeyEnc 恒掩码');
+  assert.ok(!('apiKey' in full!) && !('extra' in full!), 'DL-02/03: 明文 key 与未知字段剔除');
+  assert.ok(!JSON.stringify(full).includes('LITERAL_API_KEY_LEAK_98765'), 'DL-02: 读面无明文密钥');
+
+  const bad = projectProviderForRead({
+    id: 'p2', baseUrl: 'https://y', model: 'm', enabled: true,
+    models: [' ', 42], modelConfigs: { m: { thinkingBudget: 0, supportsVision: 'yes' } },
+    apiFormat: 'unknown-format', reasoningEffort: 'bad effort!',
+    supportsVision: 'yes', supportsTools: 1, timeoutMs: -1,
+    headers: { Authorization: 42, 'Bad Header': 'x', 'X-Test': 'ok' },
+    apiKeyEnc: 'enc:ss:QUJD',
+  });
+  assert.ok(bad);
+  for (const key of ['models', 'modelConfigs', 'apiFormat', 'reasoningEffort',
+    'supportsVision', 'supportsTools']) {
+    assert.ok(!(key in bad!), `R23: 坏值 ${key} 丢弃`);
+  }
+  assert.equal(bad!.timeoutMs, 1, 'R23: timeoutMs 越界按落盘消毒钳到 1');
+  assert.deepStrictEqual(bad!.headers, { 'X-Test': 'ok' }, 'R23: headers 非法项丢弃');
+  assert.equal(bad!.apiKeyEnc, READ_MASK, 'DL-02: 信封 apiKeyEnc 恒掩码');
+
+  // R30：大小写/空白不敏感的认证头名全覆盖；非认证头不受影响。
+  const mixed = projectProviderForRead({
+    id: 'p3', baseUrl: 'https://z', model: 'm', enabled: true,
+    headers: {
+      ' Authorization ': 'Bearer legacy-token', 'PROXY-AUTHORIZATION': 'Basic abcd',
+      'X-Goog-Api-Key': 'goog-legacy', 'Set-Cookie': 'sid=1', 'X-Tenant': 'acme',
+    },
+  });
+  assert.deepStrictEqual(mixed!.headers, { 'X-Tenant': 'acme' }, 'R30: 认证头名大小写不敏感剔除');
+  assert.equal(JSON.stringify(mixed).includes('legacy-token'), false, 'R30: 读面无认证头明文');
+
+  assert.equal(projectProviderForRead({ apiKey: '' })?.apiKeyEnc, '', '无密钥掩码为空串');
+  assert.strictEqual(projectProviderForRead(null), null, '非对象条目丢弃');
 }
 
 /** 读面/导出都不携带的键（用户视图、本机绝对路径、设备绑定）。 */
@@ -169,4 +267,43 @@ export function runConfigExportChecks(): void {
     executorName: 'x', localAgentProviders: [{ id: 'p', apiKey: 'PLAINTEXT_SHOULD_BE_REJECTED' }],
   });
   assert.ok(!dirtyProvider.ok && /未掩码.*provider/.test(dirtyProvider.error), 'DL-02: 导入拒绝明文 provider key');
+  // R30：配置导出/导入两条流都不得携带认证类自定义头明文（存量数据同样）。
+  const headerExport = buildConfigExportPayload({
+    executorToken: EXPORT_TOKEN_MASK,
+    localAgentProviders: [{
+      id: 'p', baseUrl: 'https://x', headers: { Authorization: 'Bearer legacy-export-secret' },
+    }],
+  });
+  assert.equal(JSON.stringify(headerExport).includes('legacy-export-secret'), false,
+    'R30: 配置导出无认证头明文');
+  const headerImport = parseImportedConfig({
+    executorName: 'x',
+    localAgentProviders: [{ id: 'p', headers: { Authorization: 'Bearer legacy-import-secret' } }],
+  });
+  assert.ok(headerImport.ok && !JSON.stringify(headerImport.payload).includes('legacy-import-secret'),
+    'R30: 配置导入不携带认证头明文');
+
+  // R30：诊断导出不得把存量认证头 JSON 化进报告；普通头仍需保留排障价值。
+  const legacyCfg = {
+    executorToken: EXPORT_TOKEN_MASK,
+    localAgentProviders: [{
+      id: 'legacy', baseUrl: 'https://legacy.example/v1', model: 'm', enabled: true,
+      apiKeyEnc: 'enc:ss:LEGACYKEY',
+      headers: { Authorization: 'Bearer HEADER_SECRET_98765', 'x-api-key': 'KEY_SECRET_98765', 'X-Test': 'ok' },
+    }],
+  };
+  const report = buildDiagnosticReport({
+    now: new Date(0),
+    runtime: { appVersion: 'x', electronVersion: 'x', nodeVersion: 'x', chromeVersion: 'x', platform: 'x', arch: 'x', osRelease: 'x' },
+    config: legacyCfg,
+    knownSecrets: [],
+  });
+  const reportText = JSON.stringify(report);
+  for (const leak of ['HEADER_SECRET_98765', 'KEY_SECRET_98765', 'enc:ss:LEGACYKEY']) {
+    assert.equal(reportText.includes(leak), false, `R30: 诊断报告不得出现认证头/信封明文 ${leak}`);
+  }
+  assert.ok(reportText.includes('X-Test'), 'R30: 非认证自定义头仍进诊断报告');
+  assert.ok(report.meta.redactedKeys.includes('localAgentProviders'), 'R30: 诊断报告标记 provider 已脱敏');
+  const known = collectDiagnosticKnownSecrets(legacyCfg, (value) => value);
+  assert.ok(known.includes('Bearer HEADER_SECRET_98765'), 'R30: 认证头值进入子串抹除集合');
 }

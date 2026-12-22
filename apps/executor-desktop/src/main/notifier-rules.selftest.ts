@@ -81,11 +81,24 @@ class FakeNotification {
   }
 }
 
+type CapturedLogLevel = 'info' | 'debug' | 'warn' | 'error';
+const capturedLogs: Array<{ level: CapturedLogLevel; message: string }> = [];
+
+function captureLog(level: CapturedLogLevel): (message: unknown) => void {
+  return (message: unknown) => {
+    capturedLogs.push({ level, message: String(message) });
+  };
+}
+
+function clearCapturedLogs(): void {
+  capturedLogs.length = 0;
+}
+
 function loadNotifierModule(): {
   Notifier: new () => {
     getUiLanguage: ((() => string | undefined) | null);
     onOpenStatusCallback: (() => void) | null;
-    onOpenWorkbenchCallback: (() => void) | null;
+    onOpenWorkbenchCallback: ((payload?: { sessionId: string }) => void) | null;
     notifyLocalSessionAttention: (payload: unknown) => void;
     getLastFailure: () => { reason: string; time: number } | null;
     setEnabled: (enabled: boolean) => void;
@@ -107,10 +120,10 @@ function loadNotifierModule(): {
   }).outputText;
   const mod: { exports: Record<string, unknown> } = { exports: {} };
   const fakeLogger = {
-    info: () => undefined,
-    debug: () => undefined,
-    warn: () => undefined,
-    error: () => undefined,
+    info: captureLog('info'),
+    debug: captureLog('debug'),
+    warn: captureLog('warn'),
+    error: captureLog('error'),
   };
   new Function('exports', 'module', 'require', js)(mod.exports, mod, (spec: string) => {
     if (spec === 'electron') return { Notification: FakeNotification, app: { getLocale: () => 'en' } };
@@ -245,7 +258,8 @@ function localSessionAttentionSelftest(): void {
     'index 必须把工作台点击路由接到 windowManager');
   assert.ok(index.includes('setLocalSessionAttentionHandler((e) => notifier.notifyLocalSessionAttention(e))'),
     'index 必须注入 notifier 通知器');
-  assert.ok(wm.includes('openWorkbenchTab(): void'), 'window-manager 必须提供 openWorkbenchTab');
+  assert.ok(wm.includes('openWorkbenchTab(sessionId?: string): void'),
+    'window-manager 必须提供 openWorkbenchTab 并接收可选 sessionId');
   assert.ok(preload.includes("'status', 'workbench', 'history', 'apps', 'console', 'config'"),
     'preload switch-tab 白名单必须与渲染层 TAB_WHITELIST 对齐（workbench/console）');
 }
@@ -274,7 +288,10 @@ function localSessionFailedSelftest(): void {
   assert.equal(reasonOf('读取"/Users/me/secret/config.json"失败'), null, '原因含引号粘连路径整段丢弃');
   assert.equal(reasonOf('C:\\Users\\me\\secret\\a.txt 不存在'), null, '原因含 Windows 路径整段丢弃');
   assert.equal(reasonOf('apiKey=sk-abcdefgh12345678'), null, '原因含凭据整段丢弃');
-  const longReason = reasonOf('x'.repeat(200));
+  // R31：全 ASCII 长串会命中 R30「长随机串」闸而整段丢弃；非敏感的冗长中文
+  // 原因仍保持 ≤80 字截断（复用完整敏感闸后，截断语义用中文长文本验证）。
+  assert.equal(reasonOf('x'.repeat(200)), null, 'R31 长随机串原因整段丢弃');
+  const longReason = reasonOf('失败'.repeat(100));
   assert.ok(longReason !== null && longReason.length <= 80 && longReason.endsWith('…'), '原因截断 ≤80 字');
 
   // ── 真实 Notifier：failed 弹一次、文案 / coalesceKey / 点击路由 ──
@@ -364,6 +381,148 @@ function localSessionFailedSelftest(): void {
   assert.equal(FakeNotification.instances.length, 4, '英文界面失败也要弹通知');
   assert.equal(FakeNotification.instances[3].title, 'Task failed', '英文失败标题走 uiText en 文案');
   assert.ok(FakeNotification.instances[3].body.includes('Fix login'), '英文失败正文带会话标题');
+}
+
+/**
+ * 本地会话成功终态通知：复用待审批 / 失败的判据、notify() 与文案表，
+ * 验证进入沿触发、敏感信息清洗、coalesceKey / target 与 succeeded ↔ failed 切换。
+ */
+function localSessionDoneSelftest(): void {
+  const notifierModule = loadNotifierModule();
+  const emit = notifierModule.shouldEmitLocalSessionAttention;
+
+  // ── 判据真值表：只在「进入 succeeded」的那一次为真 ──
+  assert.equal(emit(undefined, 'succeeded'), true, '首次进入 succeeded 要提醒');
+  assert.equal(emit('running', 'succeeded'), true, 'running → succeeded 要提醒');
+  assert.equal(emit('queued', 'succeeded'), true, 'queued → succeeded 要提醒');
+  assert.equal(emit('waiting_approval', 'succeeded'), true, 'waiting_approval → succeeded 要提醒');
+  assert.equal(emit('failed', 'succeeded'), true, 'failed → succeeded 要提醒（重试成功）');
+  assert.equal(emit('succeeded', 'succeeded'), false, 'succeeded 同状态重复事件不得重复提醒');
+  assert.equal(emit('succeeded', 'running'), false, 'succeeded → running 不提醒');
+  assert.equal(emit('succeeded', 'queued'), false, 'succeeded → queued 不提醒');
+  assert.equal(emit('succeeded', 'idle'), false, 'succeeded → idle 不提醒');
+  assert.equal(emit('succeeded', 'cancelled'), false, 'succeeded → cancelled 不提醒');
+  assert.equal(emit('succeeded', 'failed'), true, 'succeeded → failed 仍按失败提醒（既有语义）');
+  for (const idleStatus of ['queued', 'running', 'idle', 'cancelled']) {
+    assert.equal(emit('running', idleStatus), false, `进入 ${idleStatus} 永不提醒`);
+  }
+
+  // ── 事件桥同构模拟：Map 上一状态 + 纯函数门控，重复事件不投递 ──
+  const lastStatus = new Map<string, string>();
+  const delivered: string[] = [];
+  const bridge = (sessionId: string, next: string): void => {
+    const previous = lastStatus.get(sessionId);
+    lastStatus.set(sessionId, next);
+    if (emit(previous, next)) delivered.push(next);
+  };
+  bridge('s-done-gate', 'running');
+  bridge('s-done-gate', 'succeeded');
+  bridge('s-done-gate', 'succeeded');
+  bridge('s-done-gate', 'running');
+  bridge('s-done-gate', 'succeeded');
+  assert.deepEqual(delivered, ['succeeded', 'succeeded'], '重复 succeeded 不得再次投递；离开后重进才再投递');
+
+  // ── 真实 Notifier：进入 succeeded 真发一次，正文只带清洗后的标题 ──
+  FakeNotification.reset();
+  const notifier = new notifierModule.Notifier();
+  notifier.getUiLanguage = () => 'zh';
+  let statusClicks = 0;
+  let workbenchClicks = 0;
+  notifier.onOpenStatusCallback = () => { statusClicks += 1; };
+  notifier.onOpenWorkbenchCallback = () => { workbenchClicks += 1; };
+
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-done-1',
+    status: 'succeeded',
+    title: '修复登录页',
+    goal: 'goal-secret /Users/me/private sk-abcdefgh12345678',
+    error: 'sk-abcdefgh12345678',
+  });
+  assert.equal(FakeNotification.instances.length, 1, '进入 succeeded 必须真发一条通知');
+  const done = FakeNotification.instances[0];
+  assert.equal(done.title, '本地会话已完成', '成功通知标题走 uiText zh 文案');
+  assert.equal(done.body, '会话「修复登录页」已完成，点击回到工作台查看', '成功正文只带清洗后的会话标题');
+  assert.ok(!done.body.includes('/Users/'), '成功正文不得出现绝对路径');
+  assert.ok(!done.body.includes('goal-secret'), '成功正文不得带 goal 原文');
+  assert.ok(!done.body.includes('sk-'), '成功正文不得带凭据');
+  assert.ok(done.shown === 1, '成功通知必须 show()');
+  assert.ok(notifier.coalesced.has('local-done:s-done-1'), 'coalesceKey 必须是 local-done:<sessionId>');
+  done.click();
+  assert.equal(workbenchClicks, 1, '点击成功通知必须路由到工作台回调');
+  assert.equal(statusClicks, 0, '点击成功通知不得回落状态窗');
+
+  // 同会话重复送进通知层：合并窗口内复用同一条，不新增实例（去重主判据见上）。
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-done-1',
+    status: 'succeeded',
+    title: '修复登录页',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 1, '重复 succeeded 不得新增通知实例');
+  assert.equal(done.shown, 2, '合并路径复用同一条通知');
+
+  // 标题含绝对路径 → 回退通用文案（复用 localSessionAttentionTitle）。
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-done-2',
+    status: 'succeeded',
+    title: '看看 /Users/me/secret 的日志',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 2, '标题不安全也不得丢成功通知');
+  assert.equal(
+    FakeNotification.instances[1].body,
+    '有本地会话已完成，点击回到工作台查看',
+    '成功标题含绝对路径时回退通用文案',
+  );
+
+  // succeeded → failed 仍按失败通知（既有失败文案 / coalesceKey 不变）。
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-done-3',
+    status: 'failed',
+    title: '修复登录页',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 3, 'succeeded → failed 必须按失败发通知');
+  assert.equal(FakeNotification.instances[2].title, '任务失败', '失败分支仍走 notify.localFailed 文案');
+  assert.ok(notifier.coalesced.has('local-failed:s-done-3'), 'failed 的 coalesceKey 保持 local-failed:<sessionId>');
+
+  // 英文界面成功文案。
+  notifier.getUiLanguage = () => 'en';
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-done-4',
+    status: 'succeeded',
+    title: 'Fix login',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 4, '英文界面成功也要弹通知');
+  assert.equal(FakeNotification.instances[3].title, 'Local session completed', '英文成功标题走 uiText en 文案');
+  assert.ok(FakeNotification.instances[3].body.includes('Fix login'), '英文成功正文带会话标题');
+
+  // 静默时段 / 总开关复用 notify()：succeeded 不得绕过。
+  notifier.setQuietHours({ enabled: true, start: '00:00', end: '23:59' });
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-done-quiet',
+    status: 'succeeded',
+    title: '静默成功会话',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 4, '静默时段内 succeeded 不得弹通知');
+  notifier.setQuietHours({ enabled: false, start: '00:00', end: '23:59' });
+  notifier.setEnabled(false);
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-done-disabled',
+    status: 'succeeded',
+    title: '关闭成功会话',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 4, '总开关关闭时 succeeded 不得弹通知');
+  notifier.setEnabled(true);
+
+  // ── 接线锚点：ipc 事件桥放行 succeeded，且仍走同一个纯函数判据 ──
+  const ipc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'local-agent', 'ipc.ts'), 'utf8');
+  assert.ok(ipc.includes("nextStatus === 'succeeded'"), 'ipc 事件桥必须放行 succeeded 状态');
+  assert.ok(ipc.includes('shouldEmitLocalSessionAttention(previousStatus, nextStatus)'),
+    'ipc 事件桥必须继续用纯函数做状态转移去重');
 }
 
 /**
@@ -465,9 +624,184 @@ function notifierFailureSelftest(): void {
   }
 }
 
+/**
+ * R24：本地会话通知点击深链——sessionId 白名单、合并桶保留最新、脏输入拒绝、
+ * 主进程接线（index/window-manager）。仍用真实 notifier.ts 的 transpile 替身。
+ */
+function r24WorkbenchDeepLinkSelftest(): void {
+  const notifierModule = loadNotifierModule();
+  const idOf = (notifierModule as unknown as {
+    localSessionDeepLinkId: (raw: unknown) => string | null;
+  }).localSessionDeepLinkId;
+  assert.equal(idOf('s-123'), 's-123', '普通 sessionId 保留');
+  assert.equal(idOf('  s-456  '), 's-456', '首尾空白裁剪');
+  assert.equal(idOf('x'.repeat(129)), null, '>128 字符拒绝');
+  assert.equal(idOf('x'.repeat(128))?.length, 128, '128 字符边界保留');
+  for (const dirty of ['', '   ', 42, null, undefined, '/Users/me/app', 'C:\\tmp\\x', '../s', 'sk-abcdefgh12345678', 'apiKey=sk-abcdefgh']) {
+    assert.equal(idOf(dirty), null, `脏 sessionId ${String(dirty)} 必须拒绝`);
+  }
+
+  FakeNotification.reset();
+  const notifier = new notifierModule.Notifier();
+  notifier.getUiLanguage = () => 'zh';
+  const clicked: string[] = [];
+  notifier.onOpenWorkbenchCallback = (payload) => { clicked.push(payload?.sessionId ?? ''); };
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-first', status: 'waiting_approval', title: '修复登录页', goal: '...',
+  });
+  const n = FakeNotification.instances[0];
+  n.click();
+  assert.deepEqual(clicked, ['s-first'], '点击把 sessionId 传给工作台回调');
+
+  // 合并窗口内同会话有新通知：桶保留最新 sessionId（这里用相同 key 的不同 payload
+  // 模拟「用户刚看到的是最新一条」，验证点击读桶而非首条闭包）。
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-first', status: 'waiting_approval', title: '修复登录页', goal: '...',
+  });
+  clicked.length = 0;
+  n.click();
+  assert.deepEqual(clicked, ['s-first'], '合并后点击仍带 sessionId，不退化成无参');
+
+  // 脏 sessionId：照常弹通知，但深链为空（只切 Tab）。
+  notifier.notifyLocalSessionAttention({
+    sessionId: '/Users/me/secret', status: 'failed', title: '修复登录页', goal: '...',
+  });
+  const dirtyNotification = FakeNotification.instances[1];
+  clicked.length = 0;
+  dirtyNotification.click();
+  assert.deepEqual(clicked, [''], '脏 sessionId 不进通知载荷');
+
+  // 接线锚点：index 传 sessionId，window-manager 接收并可发对象载荷。
+  const root = path.join(__dirname, '..', 'src');
+  const index = fs.readFileSync(path.join(root, 'main', 'index.ts'), 'utf8');
+  const wm = fs.readFileSync(path.join(root, 'main', 'window-manager.ts'), 'utf8');
+  assert.ok(index.includes('windowManager.openWorkbenchTab(sessionId || undefined)'),
+    'index 必须把 sessionId 传给 windowManager');
+  assert.ok(wm.includes('openWorkbenchTab(sessionId?: string): void'),
+    'window-manager 必须接收可选 sessionId');
+  assert.ok(wm.includes("workbenchSessionId: sessionId }"),
+    'window-manager 必须发送带 workbenchSessionId 的 switch-tab 载荷');
+}
+
+/**
+ * R30：本地会话通知标题的敏感特征闸 + 主进程日志脱敏。
+ * 命中凭据/绝对路径（任意位置，含引号与中文前缀）/URL/控制字符/长随机串时
+ * 整段丢弃回退通用文案；log.info 只记通用标题，不记会话标题与正文。
+ */
+function r30NotificationTitlePrivacySelftest(): void {
+  const notifierModule = loadNotifierModule();
+  const safeTitle = notifierModule.localSessionAttentionTitle;
+  const notifier = new notifierModule.Notifier();
+  notifier.getUiLanguage = () => 'zh';
+  const allLogs = (): string => capturedLogs.map((l) => l.message).join('\n');
+  const send = (sessionId: string, status: string, title: string): void => {
+    notifier.notifyLocalSessionAttention({ sessionId, status, title, goal: 'goal 原文' });
+  };
+  const lastBody = (): string => FakeNotification.instances[FakeNotification.instances.length - 1].body;
+
+  // 正常标题保留（中文 / 英文 / 空白折叠 / 含连字符的普通英文）
+  for (const [raw, expected] of [
+    ['修复登录页', '修复登录页'], ['Fix login flow', 'Fix login flow'],
+    ['  修复   登录  ', '修复 登录'], ['Fix task-based login flow', 'Fix task-based login flow'],
+  ] as const) {
+    assert.equal(safeTitle(raw), expected, `R30 正常标题保留: ${raw}`);
+  }
+
+  // 凭据 / 绝对路径（任意位置，含引号与中文前缀）/ URL / 控制字符：整段丢弃
+  const rejected = [
+    // POSIX / Windows / UNC / ~
+    '/etc/passwd', '看看/etc/passwd', '看看“/Users/me/secret”的日志', '读取"/Users/me/secret"失败',
+    '修复 C:\\Users\\me\\secret 里的问题', '路径C:\\Users\\me\\secret', '共享\\\\server\\share\\x 无法访问',
+    '查看~/secret/file', '查看~\\secret\\file', '打开"~/secret/file"', '~root', '看看~root', '看看／Users／me／secret',
+    // URL
+    'https://example.com/path', '看看 https://example.com/path', 'http://localhost:3000', 'http:example.com',
+    'ftp://host/file', 'file:///tmp/x', 'www.example.com', 'mailto:user@example.com',
+    // 凭据
+    'sk-abcdefgh12345678', '用 sk-abcdefgh12345678 调用', 'Authorization: Bearer abcdefgh12345678',
+    'Authorization: Basic dXNlcjpwYXNz', 'Bearer abcdefgh12345678', 'Basic dXNlcjpwYXNzd29yZA==',
+    'token=abcdef123456', 'api_key=abcdef123456', 'apiKey=abcdef123456', 'api-key: abcdef123456',
+    'password=hunter2', 'my access_token=abcdef123456', 'ghp_abcdefgh12345678', 'github_pat_abcdefgh12345678',
+    ['xoxb', '123456789012', 'abcdefghijklmnop'].join('-'), 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.signature',
+    'a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6', 'AKIAIOSFODNN7EXAMPLE', '-----BEGIN PRIVATE KEY-----',
+    'OPENAI_API_KEY=sk-abcdefgh12345678', 'ｓｋ－ａｂｃｄｅｆｇｈ１２３４５６７８',
+    // 控制字符（换行 / tab / NUL / 零宽 / 方向控制）
+    '修复登录\n注入', '修复登录\t注入', '修复登录\u0000', '修复\u200B登录', '修复登录\u202E',
+    // 截断线之后的敏感串也必须命中（检查完整原始标题）
+    `${'正常标题'.repeat(15)} sk-abcdefgh12345678`,
+  ];
+  for (const title of rejected) {
+    assert.equal(safeTitle(title), null, `R30 敏感标题必须整段丢弃: ${title}`);
+  }
+  for (const raw of [undefined, 42]) {
+    assert.equal(safeTitle(raw), null, 'R30 非字符串 → null');
+  }
+
+  // 三种状态：敏感标题回退通用文案；正文不残留敏感片段
+  FakeNotification.reset();
+  clearCapturedLogs();
+  const cases = [
+    ['s-r30-approval', 'waiting_approval', '修复 https://example.com/secret', '有本地会话正在等待你的审批，点击回到工作台处理'],
+    ['s-r30-done', 'succeeded', '调用 sk-abcdefgh12345678', '有本地会话已完成，点击回到工作台查看'],
+    ['s-r30-failed', 'failed', '读取"/Users/me/secret/config.json"失败', '有本地会话执行失败，点击回到工作台查看'],
+  ];
+  for (const [sessionId, status, title, expectedBody] of cases) {
+    send(sessionId, status, title);
+    assert.equal(lastBody(), expectedBody, `R30 敏感标题回退通用文案: ${title}`);
+  }
+  assert.equal(FakeNotification.instances.length, 3, 'R30 敏感标题仍要发通知（只回退文案）');
+  for (const n of FakeNotification.instances) {
+    assert.ok(!n.body.includes('sk-') && !n.body.includes('/Users/') && !n.body.includes('example.com'),
+      'R30 通知正文不得残留敏感片段');
+  }
+
+  // 日志脱敏：未清洗标题 / 正文 / goal 不得进入日志，只允许通用标题
+  for (const secret of ['修复 https://example.com/secret', 'sk-abcdefgh12345678', '/Users/me/secret', 'goal 原文', '点击回到工作台', '会话「']) {
+    assert.ok(!allLogs().includes(secret), `R30 日志不得记录敏感内容: ${secret}`);
+  }
+  for (const title of ['本地会话待审批', '本地会话已完成', '任务失败']) {
+    assert.ok(capturedLogs.some((l) => l.level === 'info' && l.message.includes(title)), `R30 log.info 只记通用标题: ${title}`);
+  }
+
+  // 正常标题也不进日志；coalesce 路径同样只记通用标题
+  clearCapturedLogs();
+  send('s-r30-log-normal', 'waiting_approval', '正常会话标题不进日志');
+  assert.ok(!allLogs().includes('正常会话标题不进日志'), 'R30 正常会话标题不得写入日志');
+  assert.ok(!allLogs().includes('会话「') && !allLogs().includes('点击回到工作台'), 'R30 正常路径日志不得记正文');
+  assert.ok(allLogs().includes('本地会话待审批'), 'R30 正常路径日志只记通用文案');
+  clearCapturedLogs();
+  send('s-r30-log-normal', 'waiting_approval', '正常会话标题不进日志');
+  assert.ok(capturedLogs.some((l) => l.level === 'info' && l.message.includes('coalesced')), 'R30 合并路径必须有 info 日志');
+  assert.ok(!allLogs().includes('正常会话标题不进日志'), 'R30 合并路径日志不得含会话标题/正文');
+
+  // 静默时段 / 通知不可用 / 发送异常路径同样不得把标题带进日志
+  clearCapturedLogs();
+  notifier.setQuietHours({ enabled: true, start: '00:00', end: '23:59' });
+  send('s-r30-log-quiet', 'waiting_approval', '静默标题 sk-abcdefgh12345678');
+  notifier.setQuietHours({ enabled: false, start: '00:00', end: '23:59' });
+  assert.ok(capturedLogs.some((l) => l.level === 'debug' && l.message.includes('quiet hours')), 'R30 静默路径有 debug 日志');
+  assert.ok(!allLogs().includes('静默标题') && !allLogs().includes('sk-abcdefgh12345678'), 'R30 静默日志不得含标题/凭据');
+
+  clearCapturedLogs();
+  FakeNotification.isSupportedFlag = false;
+  send('s-r30-log-unsupported', 'waiting_approval', '不可用标题 sk-abcdefgh12345678');
+  FakeNotification.isSupportedFlag = true;
+  assert.ok(capturedLogs.some((l) => l.level === 'debug' && l.message.includes('not supported')), 'R30 不支持路径有 debug 日志');
+  assert.ok(!allLogs().includes('不可用标题') && !allLogs().includes('sk-abcdefgh12345678'), 'R30 不支持日志不得含标题/凭据');
+
+  clearCapturedLogs();
+  FakeNotification.throwOnShow = true;
+  send('s-r30-log-throw', 'waiting_approval', '异常标题 sk-abcdefgh12345678');
+  FakeNotification.throwOnShow = false;
+  assert.ok(capturedLogs.some((l) => l.level === 'warn' && l.message.includes('notify failed')), 'R30 发送异常路径有 warn 日志');
+  assert.ok(!allLogs().includes('异常标题') && !allLogs().includes('sk-abcdefgh12345678'), 'R30 发送异常日志不得含标题/凭据');
+}
+
 function main(): void {
   localSessionAttentionSelftest();
   localSessionFailedSelftest();
+  localSessionDoneSelftest();
+  r24WorkbenchDeepLinkSelftest();
+  r30NotificationTitlePrivacySelftest();
   notifierFailureSelftest();
   // ── sanitizeNotifyText ────────────────────────────────────
   assert.equal(sanitizeNotifyText('my-task', 40), 'my-task', 'plain name passthrough');
@@ -528,7 +862,7 @@ function main(): void {
   const dirty = summarizeExecMeta({
     executionId: 'e2', taskName: 'evil\ntoken-leak', status: 'failed',
   });
-  assert.ok(dirty && dirty.taskName === 'evil token-leak', 'malicious taskName sanitized (whitespace folded, newline stripped)');
+  assert.ok(dirty && dirty.taskName === 'e2', 'R31 taskName with control char falls back to executionId');
   // 非对象输入
   assert.equal(summarizeExecMeta(null), null, 'null → null');
   assert.equal(summarizeExecMeta('string'), null, 'string → null');

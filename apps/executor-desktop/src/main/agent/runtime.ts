@@ -45,6 +45,7 @@ import {
   type BrowserActionInput,
 } from './browser';
 import { buildAgentContext } from './prompt-context';
+import { PLAN_FIELD_HINT, planBodySection } from './plan-body';
 import { AgentGuiSession, GUI_ACTIONS_MAX, type GuiDriver } from './gui';
 import { WindowsGuiDriver } from './gui-windows';
 import type { CollabClient } from './collab-client';
@@ -211,7 +212,9 @@ const RELAY_RETRYABLE_TEXT_RES: ReadonlyArray<RegExp> = [
   /\beconn(?:reset|aborted|refused)\b|\betimedout\b|\besockettimedout\b|\bepipe\b|\beai_again\b|\benet(unreach|down)\b|\behostunreach\b/i,
   /socket hang up|connection reset|network error/i,
   /bad gateway|service unavailable|gateway timeout|internal server error/i,
-  /request timeout|total duration exceeded|timed?\s*out/i,
+  // R29：并入 provider 中文超时/限流文案（与 classifyLocalFailure 同口径），
+  // 不新增独立正则行，避免判定点推高已登记基线的分支密度。
+  /request timeout|total duration exceeded|timed?\s*out|超时|限流|请求过于频繁|too many requests|rate[ _-]limit|ratelimit/i,
 ];
 
 /** 瞬态 relay 错误值不值得重试（导出供 selftest 钉判据）。 */
@@ -556,7 +559,7 @@ export function buildLoopHandlers(deps: RuntimeDeps, llm: LlmClient): LoopHandle
       const user = [
         `【第 ${iteration} 轮】请产出（或修正）实现方案。`,
         feedback ? `上一轮试跑结果：\n${feedback.output}` : '',
-        baseContext(),
+        baseContext(), PLAN_FIELD_HINT,
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -589,7 +592,7 @@ export function buildLoopHandlers(deps: RuntimeDeps, llm: LlmClient): LoopHandle
       entry = spec;
       const notes = typeof parsed.notes === 'string' ? parsed.notes.slice(0, 200) : '';
       deps.onEvent?.('plan', `已产出候选入口 ${spec.interpreter} ${spec.path}`, notes);
-      return `${spec.interpreter} ${spec.path}${notes ? ` — ${notes}` : ''}${browserNote}`;
+      return `${spec.interpreter} ${spec.path}${notes ? ` — ${notes}` : ''}${browserNote}${planBodySection(parsed, spec, notes)}`;
     },
 
     // ── trialRun：真沙箱执行 ─────────────────────────────────────────

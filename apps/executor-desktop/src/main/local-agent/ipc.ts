@@ -19,7 +19,7 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { dialog, BrowserWindow, shell } from 'electron';
+import { app, dialog, BrowserWindow, shell } from 'electron';
 import type { GuardedIpcMain } from '../ipc-sender-guard';
 import log from '../logger';
 import { shouldEmitLocalSessionAttention } from '../notifier';
@@ -28,42 +28,22 @@ import { revertChangeFragment } from './revert';
 import { GitWriteError, gitWriteFromIpc } from './git-write';
 import { connectionService } from './connection';
 import {
-  listWorkspaceFiles,
-  readWorkspaceFile,
-  readWorkspaceGitDiff,
-  readWorkspaceGitStatus,
-  type WorkspaceFileList,
-  withGitWriteEnabled,
+  listWorkspaceFiles, listWorkspaceDir, readWorkspaceFile, readWorkspaceGitDiff,
+  readWorkspaceGitStatus, withGitWriteEnabled, type WorkspaceDirListing, type WorkspaceFileList,
 } from './workspace';
 import {
-  collectTrustedWorkspaceRoots,
-  isSystemRootPath,
-  resolveNoSessionWorkspaceRoot,
-  type TrustedWorkspaceRootSources,
+  collectTrustedWorkspaceRoots, createFileWorkspaceTrustRegistry,
+  resolveCreateSessionWorkspaceRootFromSources, resolveIpcWorkspaceRootFromSources,
+  type TrustedWorkspaceRootSources, type WorkspaceTrustRegistry,
 } from './workspace-root-policy';
-import {
-  createSettingsResourcesService,
-  decodeWorkspaceTarget,
-  isSettingsResourceKind,
-  type SettingsBridgeEnvelope,
-  type SettingsResourcesService,
-} from './settings-resources';
+import { createSettingsResourcesService, decodeWorkspaceTarget, isSettingsResourceKind, type SettingsBridgeEnvelope, type SettingsResourcesService } from './settings-resources';
 import { probeLocalProviders, testLocalProvider } from './provider';
 import { ConfigStore } from '../config-store';
-import {
-  activeTerminalCount,
-  createTerminalSession,
-  killTerminal,
-  onTerminalData,
-  resizeTerminal,
-  writeTerminal,
-} from './terminal-pty';
+import { activeTerminalCount, createTerminalSession, killTerminal, onTerminalData, resizeTerminal, writeTerminal } from './terminal-pty';
 import { parseTerminalSessionId } from './terminal-session-id';
-import {
-  SESSION_PERMISSION_MODES,
-  type SessionPermissionMode,
-  type TerminalSessionResult,
-} from './types';
+import { WORKSPACE_FILE_CHANGE_CHANNEL, WorkspaceFileWatcher } from './workspace-file-watcher';
+import { SESSION_PERMISSION_MODES, type SessionPermissionMode, type TerminalSessionResult } from './types';
+import { registerR31IpcHandlers } from './r31-ipc';
 
 type LocalAgentResponse<T> = { ok: true; data: T } | { ok: false; error: string };
 type LocalAgentProviderConfigLike = {
@@ -96,13 +76,13 @@ type LocalAgentProviderConfigLike = {
 };
 
 /**
- * R5/R6：本地会话待审批 / 失败事件（ipc 事件桥 → notifier 的注入面）。
+ * R5/R6：本地会话待审批 / 成功 / 失败事件（ipc 事件桥 → notifier 的注入面）。
  * 回调注入而非直接 import index.ts：index.ts 已经 import 本模块注册 IPC，
  * 反向依赖会形成循环；notifier 单例只由 index.ts 注入一次。
  */
 export type LocalSessionAttentionEvent = {
   sessionId: string;
-  status: 'waiting_approval' | 'failed';
+  status: 'waiting_approval' | 'succeeded' | 'failed';
   title: string;
   goal: string;
   /** failed 事件的原始失败原因；通知层负责清洗、截断与路径/凭据过滤。 */
@@ -110,6 +90,33 @@ export type LocalSessionAttentionEvent = {
 };
 
 let attentionHandler: ((e: LocalSessionAttentionEvent) => void) | null = null;
+
+/**
+ * R26-B 旁路哨：按「已过 IPC 白名单的 root」建立一次 fs.watch，切会话即退订旧柄。
+ * 跨桥只发 {sessionId}；root / 文件名从不进入 webContents.send 的 payload。
+ */
+let workspaceFileWatcher: WorkspaceFileWatcher | null = null;
+
+function ensureWorkspaceFileWatcher(sessionId: string, root: string): void {
+  if (!workspaceFileWatcher) {
+    workspaceFileWatcher = new WorkspaceFileWatcher({
+      onChange: (event) => {
+        for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(WORKSPACE_FILE_CHANGE_CHANNEL, event);
+      },
+      watchImpl: (dir, onEvent, onError) => {
+        let handle: fs.FSWatcher;
+        try { handle = fs.watch(dir, { recursive: true }, onEvent); }
+        catch {
+          // 平台不支持 recursive（如旧 Linux）时退回根级监听，仍是纯旁路信号。
+          handle = fs.watch(dir, onEvent);
+        }
+        handle.on('error', onError);
+        return handle;
+      },
+    });
+  }
+  workspaceFileWatcher.start(sessionId, root);
+}
 
 /** 注入待审批通知回调（index.ts 接线到 notifier.notifyLocalSessionAttention）。 */
 export function setLocalSessionAttentionHandler(
@@ -119,9 +126,9 @@ export function setLocalSessionAttentionHandler(
 }
 
 /**
- * 各会话最近一次见到的状态：只在「进入 waiting_approval / failed」那一次
+ * 各会话最近一次见到的状态：只在「进入 waiting_approval / succeeded / failed」那一次
  * 事件触发。同状态重复事件（runner 每次 persist 都会广播）不重复提醒；
- * 离开后再次进入（同一会话的下一轮审批 / 失败后重试再失败）会重新提醒。
+ * 离开后再次进入（同一会话的下一轮审批 / 重试后再终态）会重新提醒。
  */
 const lastSessionStatus = new Map<string, string>();
 
@@ -136,7 +143,7 @@ function bridgeLocalAgentEvents(): void {
     lastSessionStatus.set(event.sessionId, nextStatus);
     if (
       attentionHandler
-      && (nextStatus === 'waiting_approval' || nextStatus === 'failed')
+      && (nextStatus === 'waiting_approval' || nextStatus === 'succeeded' || nextStatus === 'failed')
       && shouldEmitLocalSessionAttention(previousStatus, nextStatus)
     ) {
       attentionHandler({
@@ -204,11 +211,35 @@ export interface IpcWorkspaceRootDeps extends TrustedWorkspaceRootSources {
   getSession: (id: string) => Promise<{ workspaceRoot?: string } | null>;
 }
 
+let workspaceTrustRegistryCache: WorkspaceTrustRegistry | null = null;
+
+/**
+ * R30 信任登记簿：只由主进程 pick/createSession 过闸后写入；生产路径在
+ * `<userData>/local-agent/trusted-roots.json`，读取失败按空表（fail-closed）。
+ */
+function workspaceTrustRegistry(): WorkspaceTrustRegistry {
+  return workspaceTrustRegistryCache ??= createFileWorkspaceTrustRegistry(
+    path.join(app.getPath('userData'), 'local-agent', 'trusted-roots.json'),
+    (message) => log.warn(message),
+  );
+}
+
+function resolveRootDeps(deps?: Partial<IpcWorkspaceRootDeps>): IpcWorkspaceRootDeps {
+  return {
+    getSession: deps?.getSession ?? ((id: string) => localAgentService.getSession(id)),
+    getRecentWorkspaces: deps?.getRecentWorkspaces ?? (() => {
+      const recent = recentWorkspaceStore()?.getRecentWorkspaces() ?? [];
+      return lastPickedWorkspace ? [lastPickedWorkspace, ...recent] : recent;
+    }),
+    getTrustedSessionRoots: deps?.getTrustedSessionRoots ?? (() => workspaceTrustRegistry().read()),
+  };
+}
+
 /**
  * workspaceRoot 解析：优先会话记录（权威），renderer 可传 root/workspaceRoot
- * 但必须 resolve 后一致；**无 sessionId 时必须命中可信 root 白名单**（优先取
- * ConfigStore.recentWorkspaces，其次已有会话记录的 workspaceRoot），并拒绝系统
- * 目录根。renderer 现传的路径只能用来「命中」白名单，不能自己成为信任依据。
+ * 但必须 resolve 后一致；**无论有无 sessionId 都必须命中可信 root 白名单**
+ * （ConfigStore.recentWorkspaces / 本次 pickWorkspace / 已登记的会话 root）。
+ * 存量会话里未经登记的 workspaceRoot 一律拒绝，不能自证信任。
  *
  * P2-B（2026-12-07 主进程安全审计）：旧实现无 sessionId 时直接返回 renderer
  * 传入的任意绝对路径，配合 workspace.ts 的调用方自选 root containment，
@@ -216,39 +247,17 @@ export interface IpcWorkspaceRootDeps extends TrustedWorkspaceRootSources {
  *
  * `deps` 仅 selftest 注入替身；生产调用不传，走真实 ConfigStore / service。
  */
-export async function resolveIpcWorkspaceRoot(
-  value: unknown,
-  deps?: Partial<IpcWorkspaceRootDeps>,
-): Promise<string> {
-  const input: Record<string, unknown> = typeof value === 'string'
-    ? { workspaceRoot: value }
-    : localAgentRecord(value);
-  const sessionId = typeof input.sessionId === 'string' && input.sessionId ? input.sessionId : '';
-  const rawRoot = [input.workspaceRoot, input.root]
-    .find((v): v is string => typeof v === 'string' && v.trim().length > 0);
-  if (sessionId) {
-    const session = await (deps?.getSession ?? ((id: string) => localAgentService.getSession(id)))(sessionId);
-    if (!session?.workspaceRoot) throw new Error('invalid session');
-    if (rawRoot && path.resolve(rawRoot) !== path.resolve(session.workspaceRoot)) {
-      throw new Error('workspaceRoot mismatch');
-    }
-    // 防御纵深：即使历史会话记录里是系统目录根，也不允许经会话通道读。
-    if (isSystemRootPath(session.workspaceRoot)) {
-      throw new Error('workspaceRoot is a protected system directory');
-    }
-    return session.workspaceRoot;
-  }
-  if (!rawRoot) throw new Error('invalid workspaceRoot');
-  const trustedRoots = await collectTrustedWorkspaceRoots({
-    getRecentWorkspaces: deps?.getRecentWorkspaces
-      ?? (() => {
-        const recent = recentWorkspaceStore()?.getRecentWorkspaces() ?? [];
-        return lastPickedWorkspace ? [lastPickedWorkspace, ...recent] : recent;
-      }),
-    listSessions: deps?.listSessions
-      ?? ((options) => localAgentService.listSessions(options)),
-  });
-  return resolveNoSessionWorkspaceRoot(rawRoot, trustedRoots);
+export async function resolveIpcWorkspaceRoot(value: unknown, deps?: Partial<IpcWorkspaceRootDeps>): Promise<string> {
+  return resolveIpcWorkspaceRootFromSources(value, resolveRootDeps(deps));
+}
+
+/**
+ * R30 createSession 真源：renderer 自报 root 只能命中可信 root；
+ * 子会话（parentId）继承父会话 root，父会话本身也必须过同一信任闸。
+ * 任一失败都抛可读错误，由 localAgentCall 包成 {ok:false,error}。
+ */
+export async function resolveCreateSessionWorkspaceRootFromIpc(value: unknown, deps?: Partial<IpcWorkspaceRootDeps>): Promise<string> {
+  return resolveCreateSessionWorkspaceRootFromSources(value, resolveRootDeps(deps));
 }
 
 /**
@@ -266,6 +275,24 @@ export async function listWorkspaceFilesFromIpc(
     ? input as Record<string, unknown>
     : null;
   return listWorkspaceFiles(root, undefined, record?.showHidden === true);
+}
+
+/**
+ * R29 `localAgent:listWorkspaceDir` 主进程真源：sessionId 必填，relDir 只接受字符串
+ * （缺省/空串 = 根目录）；showHidden 只有严格布尔 true 才放行隐藏项。root 仍走
+ * resolveIpcWorkspaceRoot 的会话权威 + 可信白名单 + 系统目录拒绝。
+ */
+export async function listWorkspaceDirFromIpc(
+  input: unknown,
+  deps?: Partial<IpcWorkspaceRootDeps>,
+): Promise<WorkspaceDirListing> {
+  const value = localAgentRecord(input);
+  localAgentString(value.sessionId, 'sessionId');
+  if (value.relDir !== undefined && typeof value.relDir !== 'string') {
+    throw new Error('invalid relative directory');
+  }
+  const root = await resolveIpcWorkspaceRoot(value, deps);
+  return listWorkspaceDir(root, value.relDir ?? '', undefined, value.showHidden === true);
 }
 
 /**
@@ -539,7 +566,7 @@ function registerSettingsIpcHandlers(ipcMain: GuardedIpcMain): void {
     settingsCall('listTargets', async () => {
       const trusted = await collectTrustedWorkspaceRoots({
         getRecentWorkspaces: () => recentWorkspaceStore()?.getRecentWorkspaces() ?? [],
-        listSessions: (options) => localAgentService.listSessions(options),
+        getTrustedSessionRoots: () => workspaceTrustRegistry().read(),
       });
       const service = settingsResources();
       return service
@@ -609,6 +636,7 @@ function registerSettingsIpcHandlers(ipcMain: GuardedIpcMain): void {
         : { ok: false as const, error: 'settings_unavailable' };
     }),
   );
+
 }
 
 /**
@@ -639,10 +667,20 @@ function registerGitWriteIpcHandler(ipcMain: GuardedIpcMain): void {
   });
 }
 
-function registerSessionIpcHandlers(ipcMain: GuardedIpcMain): void {
-  ipcMain.handle('localAgent:listSessions', () =>
-    localAgentCall('listSessions', () => localAgentService.listSessions()),
-  );
+function registerSessionIpcHandlers(
+  ipcMain: GuardedIpcMain,
+  deps?: Partial<IpcWorkspaceRootDeps>,
+): void {
+  ipcMain.handle('localAgent:listSessions', () => localAgentCall('listSessions', () => localAgentService.listSessions()));
+
+  // 只读正文检索：脏 query 直接回空命中，不把异常文本带回 renderer。
+  ipcMain.handle('localAgent:searchSessions', (_event, raw: unknown) => {
+    const query = typeof raw === 'string' ? raw.trim() : '';
+    if (!query || Array.from(query).length > 200) {
+      return Promise.resolve({ ok: true as const, data: [] });
+    }
+    return localAgentCall('searchSessions', () => localAgentService.searchSessions(query));
+  });
 
   ipcMain.handle('localAgent:listSessionsWithDeleted', (_event, includeDeleted: unknown) =>
     localAgentCall('listSessionsWithDeleted', () =>
@@ -650,24 +688,27 @@ function registerSessionIpcHandlers(ipcMain: GuardedIpcMain): void {
     ),
   );
 
-  ipcMain.handle('localAgent:getSession', (_event, id: unknown) =>
-    localAgentCall('getSession', () => localAgentService.getSession(localAgentString(id, 'id'))),
-  );
+  ipcMain.handle('localAgent:getSession', (_event, id: unknown) => localAgentCall('getSession', () => localAgentService.getSession(localAgentString(id, 'id'))));
 
   ipcMain.handle('localAgent:createSession', (_event, input: unknown) => {
     const value = localAgentRecord(input);
-    return localAgentCall('createSession', () => {
+    return localAgentCall('createSession', async () => {
       const parentId = typeof value.parentId === 'string' ? localAgentString(value.parentId, 'parentId') : '';
       if (value.originStepId !== undefined && value.originStepId !== null && typeof value.originStepId !== 'string') {
         throw new Error(parentId ? '来源步骤不存在' : 'invalid_input');
       }
-      return localAgentService.createSession({
+      // 信任闸：renderer 自报 root 必须命中 pick/recent/已登记会话 root，否则拒绝。
+      const workspaceRoot = await resolveCreateSessionWorkspaceRootFromIpc(value, deps);
+      const session = await localAgentService.createSession({
         goal: localAgentString(value.goal, 'goal'),
-        workspaceRoot: localAgentString(value.workspaceRoot, 'workspaceRoot'),
+        workspaceRoot,
         model: localAgentString(value.model, 'model'),
         ...(parentId ? { parentId } : {}),
         ...(typeof value.originStepId === 'string' ? { originStepId: value.originStepId } : {}),
       });
+      // 过了闸的 root 才登记；登记失败不回滚会话，但下次启动会重新要求用户 pick。
+      workspaceTrustRegistry().remember(workspaceRoot);
+      return session;
     });
   });
 
@@ -684,9 +725,7 @@ function registerSessionIpcHandlers(ipcMain: GuardedIpcMain): void {
     );
   });
 
-  ipcMain.handle('localAgent:cancel', (_event, id: unknown) =>
-    localAgentCall('cancel', () => localAgentService.cancel(localAgentString(id, 'id'))),
-  );
+  ipcMain.handle('localAgent:cancel', (_event, id: unknown) => localAgentCall('cancel', () => localAgentService.cancel(localAgentString(id, 'id'))));
 
   ipcMain.handle('localAgent:decideApproval', (_event, input: unknown) => {
     const value = localAgentRecord(input);
@@ -729,6 +768,11 @@ function registerSessionIpcHandlers(ipcMain: GuardedIpcMain): void {
         permissionMode,
       }),
     );
+  });
+  ipcMain.handle('localAgent:setSessionThoughtLevel', (_event, input: unknown) => {
+    const value = localAgentRecord(input); const raw = value.thoughtLevel;
+    if (raw !== undefined && (typeof raw !== 'string' || raw.length > 32)) return { ok: false as const, error: 'invalid_input' };
+    return localAgentCall('setSessionThoughtLevel', () => localAgentService.setSessionThoughtLevel(localAgentString(value.id, 'id'), raw));
   });
   ipcMain.handle('localAgent:markSessionRead', (_event, input: unknown) => {
     const value = localAgentRecord(input);
@@ -863,7 +907,25 @@ function registerRuntimeIpcHandlers(
   });
 
   ipcMain.handle('localAgent:listWorkspaceFiles', (_event, input: unknown) =>
-    localAgentCall('listWorkspaceFiles', () => listWorkspaceFilesFromIpc(input)),
+    localAgentCall('listWorkspaceFiles', async () => {
+      const files = await listWorkspaceFilesFromIpc(input);
+      const value = localAgentRecord(input);
+      const sessionId = localAgentString(value.sessionId, 'sessionId');
+      // root 由同一权威解析函数给出（可信白名单 + containment 已过闸）。
+      if (sessionId) ensureWorkspaceFileWatcher(sessionId, await resolveIpcWorkspaceRoot(value));
+      return files;
+    }),
+  );
+
+  ipcMain.handle('localAgent:listWorkspaceDir', (_event, input: unknown) =>
+    localAgentCall('listWorkspaceDir', async () => {
+      const listing = await listWorkspaceDirFromIpc(input);
+      const value = localAgentRecord(input);
+      const sessionId = localAgentString(value.sessionId, 'sessionId');
+      // 懒加载首屏（根目录）同样要启动 R26 旁路 watcher，否则展开后永远收不到变更信号。
+      if (sessionId) ensureWorkspaceFileWatcher(sessionId, await resolveIpcWorkspaceRoot(value));
+      return listing;
+    }),
   );
 
   ipcMain.handle('localAgent:readWorkspaceFile', (_event, input: unknown) =>
@@ -891,6 +953,10 @@ function registerRuntimeIpcHandlers(
     }),
   );
   registerGitWriteIpcHandler(ipcMain);
+  registerR31IpcHandlers(ipcMain, {
+    resolveWorkspaceRoot: (sessionId) => resolveIpcWorkspaceRoot({ sessionId }), isWriteEnabled: () => isGitWriteEnabled(),
+    bridgeEvents: bridgeLocalAgentEvents, localAgentCall, settingsCall, errorText: localAgentErrorText,
+  });
 }
 
 function registerWorkspaceIpcHandlers(ipcMain: GuardedIpcMain): void {
@@ -923,6 +989,7 @@ function registerWorkspaceIpcHandlers(ipcMain: GuardedIpcMain): void {
       if (picked) {
         // 本次 pick 的结果本身就是可信 root（进程内兜底，防 ConfigStore 落盘失败）。
         lastPickedWorkspace = path.resolve(picked);
+        workspaceTrustRegistry().remember(lastPickedWorkspace);
         try {
           recentWorkspaceStore()?.touchRecentWorkspace(picked);
         } catch (err) {
@@ -1040,7 +1107,8 @@ export function registerLocalAgentIpcHandlers(
   ipcMain: GuardedIpcMain,
   deps?: Partial<IpcWorkspaceRootDeps>,
 ): void {
-  registerSessionIpcHandlers(ipcMain);
+  app.once('before-quit', () => workspaceFileWatcher?.stop());
+  registerSessionIpcHandlers(ipcMain, deps);
   registerRuntimeIpcHandlers(ipcMain, deps);
   registerWorkspaceIpcHandlers(ipcMain);
   registerSettingsIpcHandlers(ipcMain);

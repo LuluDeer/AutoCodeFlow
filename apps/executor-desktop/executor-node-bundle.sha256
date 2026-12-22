@@ -827,5 +827,7 @@ dc6480ddbf857556cdd6bec6099be4b7298c9f0aea2383510b081a2a1328b341  index.js
 # 2026-12-16（审计圆次 1–4 的 executor-node 源改动 + 本轮 glob/semver 依赖升级）：
 #   79 个 bundle 输入文件，按 ADR-005 同 commit 重打并回填 ①②（本机 macOS arm64 /
 #   node 26.14.0 / ncc 0.45.0，bundle 4795kB，sha256 c25417d5…）。
-source-digest: a558be4175985647603b36e5f8373306f0330a63133a8ca2760278cee407d0d8
-c25417d50b15b3a72b313c92a61af5190f912fe8771d58b2792880a4b208dbde  index.js
+source-digest: 4ff30c4461fdf776cb78833debfd8c472ffb35a4bd210e0af6ec32edf3e5173e
+2c26586c678ad2e08538d7bf81e9fa919a4103b768225fb0f26133ecdc4bb5c0  index.js
+
+# 2026-12-22（R31 桌面端成熟度轮）：按本轮源改动重打并回填 ① 源码语义摘要与 ② 产物字节哈希（c25417d50b15… → 2c26586c678a…）。

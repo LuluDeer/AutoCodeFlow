@@ -42,6 +42,8 @@ import { getActiveContext } from './acf-console/auth';
 import { heartbeatNode, offlineNode, registerPersonalNode } from './personal-node/node-client';
 // FR-09：托盘「打开配置」与 second-instance 共用的主进程判据（纯函数，零 electron 依赖）。
 import { setupEntryMode } from './setup-judgment';
+// R31：acf:// 系统深链 → TabSwitchDetail 白名单解析（纯模块，零 electron 依赖）。
+import { deepLinkFromArgv, parseDeepLink } from './deeplink';
 
 /**
  * i18n-DESK-01：主进程侧读取「界面语言」设置的唯一入口。
@@ -210,7 +212,36 @@ export const historyWatcher = new HistoryWatcher({
   },
 });
 
+/**
+ * R31：系统深链（acf://）统一路由。解析失败（null）返回 false，调用方保持
+ * 既有行为；open-url 可能早于 ready 到达（macOS 冷启动），先缓存到 ready 后消费。
+ */
+let pendingOpenUrl: string | null = null;
+
+function routeDeepLink(raw: string | null | undefined): boolean {
+  const detail = parseDeepLink(raw);
+  if (!detail) return false;
+  try {
+    windowManager.openDeepLink(detail);
+    return true;
+  } catch (err) {
+    log.error(`[deeplink] open failed: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}
+
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  if (!app.isReady()) {
+    pendingOpenUrl = url;
+    return;
+  }
+  routeDeepLink(url);
+});
+
 app.on('second-instance', (_event, argv) => {
+  // R31：系统深链（acf://）最先路由；解析失败时完全走既有路径。
+  if (routeDeepLink(deepLinkFromArgv(argv))) return;
   // --workbench：第二实例带此旗标时，直接聚焦/打开工作台，不改变四页行为。
   if (argv.slice(2).includes('--workbench')) {
     try {
@@ -283,6 +314,12 @@ const workbenchMode = process.argv.slice(2).includes('--workbench');
 app.whenReady().then(async () => {
   // 移除默认菜单栏（File/Edit/View 等），Linux/Windows 上会显示原生菜单
   Menu.setApplicationMenu(null);
+  // R31：注册 acf:// 深链协议（打包后由安装包写入系统协议表；开发态尽力而为）。
+  try {
+    app.setAsDefaultProtocolClient('acf');
+  } catch (err) {
+    log.warn(`deeplink: setAsDefaultProtocolClient failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
   log.info(`App ready. userData: ${app.getPath('userData')}`);
   // TR-10（顺带）：工作台 bounds 默认落 userData。旧默认 process.cwd() 在 Finder /
   // 开机自启启动时可能是只读目录或不一致的 cwd，导致位置不记忆、甚至污染仓库根。
@@ -442,6 +479,11 @@ app.whenReady().then(async () => {
   notifier.onOpenHistoryCallback = (payload) => windowManager.openHistory(payload);
   // R5：本地会话待审批 → 系统通知；点击回到主窗工作台 Tab（不是只聚焦窗口）。
   notifier.onOpenWorkbenchCallback = () => windowManager.openWorkbenchTab();
+  // R24：紧随其后接入会话定位回调（同一字段覆盖；旧无参赋值保留为接线锚点）。
+  notifier.onOpenWorkbenchCallback = (payload) => {
+    const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : '';
+    windowManager.openWorkbenchTab(sessionId || undefined);
+  };
   setLocalSessionAttentionHandler((e) => notifier.notifyLocalSessionAttention(e));
   // F-27（UIUX 审计 2026-10-25）：通知文案随设置页 uiLanguage 走（同托盘
   // getUiLanguage 的注入先例——每次构造通知实时读，保存语言后无需重启）。
@@ -597,6 +639,11 @@ app.whenReady().then(async () => {
     // 失败计数（迟滞口径下不会误报），等用户修好配置/端口后能自动恢复。
     startHeartbeat();
   }
+
+  // R31：系统深链只消费一次（macOS open-url 早到缓存优先，其次冷启动 argv）。
+  const startupDeepLink = pendingOpenUrl ?? deepLinkFromArgv(process.argv);
+  pendingOpenUrl = null;
+  if (startupDeepLink) routeDeepLink(startupDeepLink);
 
   // 阶段 A（ADR-044）：独立工作台窗口——只在 --workbench 时**追加**开启，
   // 上面的四页启动分支一行未改。中台地址缺失/非法时只落错误日志，

@@ -55,6 +55,8 @@ function normalizeSwitchTabPayload(raw: unknown): string | {
   historyExecutionId?: string;
   historyTaskQuery?: string;
   historyStatusFilter?: string;
+  executorId?: string;
+  workbenchSessionId?: string;
 } {
   const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
   const tab = typeof raw === 'string' ? raw : obj?.tab;
@@ -65,12 +67,18 @@ function normalizeSwitchTabPayload(raw: unknown): string | {
     historyExecutionId?: string;
     historyTaskQuery?: string;
     historyStatusFilter?: string;
+    executorId?: string;
+    workbenchSessionId?: string;
   } = { tab };
   const id = switchTabField(obj, 'historyExecutionId');
   const query = switchTabField(obj, 'historyTaskQuery');
   const status = obj.historyStatusFilter;
+  const executorId = switchTabField(obj, 'executorId');
+  const workbenchSessionId = switchTabField(obj, 'workbenchSessionId');
   if (id) payload.historyExecutionId = id;
   if (query) payload.historyTaskQuery = query;
+  if (executorId) payload.executorId = executorId;
+  if (workbenchSessionId) payload.workbenchSessionId = workbenchSessionId;
   if (SWITCH_TAB_FILTERS.includes(String(status))) payload.historyStatusFilter = String(status);
   return Object.keys(payload).length > 1 ? payload : tab;
 }
@@ -106,6 +114,7 @@ interface LocalSessionSummaryView {
   deletedAt?: string;
   model: string;
   permissionMode?: SessionPermissionMode;
+  thoughtLevel?: string;
   unreadAt?: string | null;
   pinned?: boolean;
   archived?: boolean;
@@ -248,6 +257,7 @@ const LOCAL_AGENT_STATUSES: readonly LocalSessionStatus[] = [
 const LOCAL_SESSION_PERMISSION_MODES: readonly SessionPermissionMode[] = [
   'guarded', 'plan', 'full_access',
 ];
+const SESSION_THOUGHT_LEVEL_RE = /^[A-Za-z0-9._-]{1,32}$/;
 const LOCAL_AGENT_STEP_KINDS: readonly LocalStepKind[] = [
   'user', 'assistant', 'plan', 'tool', 'trial', 'file', 'verify', 'system',
 ];
@@ -263,6 +273,8 @@ const LOCAL_FAILURE_STAGES: readonly LocalFailureView['stage'][] = [
 ];
 const LOCAL_SECRET_TOKEN_RE = /(sk-|ghp_|github_pat_|eyJ)[A-Za-z0-9._~+/=-]{8,}/gi;
 const LOCAL_SECRET_FIELD_RE = /\b(Bearer|api[_-]?key|token|secret|password|authorization|credential|path|file|workspace|cwd)\s*[:=]?\s*[^\s,;}]+/gi;
+/** 路径专用字段脱敏：只在真的出现 `key=value` 赋值时抹值，不把 path/file 等合法目录名当字段。 */
+const PATH_SECRET_FIELD_RE = /\b(Bearer|api[_-]?key|token|secret|password|authorization|credential)\s*[:=]\s*[^\s,;}]+/gi;
 
 function isLocalRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -379,6 +391,30 @@ function projectLocalStepUsage(raw: unknown): LocalStepUsageView | undefined {
   return Object.keys(usage).length > 0 ? usage : undefined;
 }
 
+/**
+ * 工作区相对路径白名单投影（writtenFiles / change.path 共用）：只收相对路径，
+ * 有界 200 字符；拒收绝对路径、盘符、URL、`..` 段与控制字符。
+ * 路径按「路径」消毒而不是按自由文本：只抹令牌与绝对路径片段，不套用
+ * `path/file/token/...` 字段名关键词替换（否则 src/file/guide.ts 会被截断）。
+ */
+function projectRelativePath(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const value = raw.trim();
+  if (!value || value.length > 200) return '';
+  if (/[\u0000-\u001f\u007f]/.test(value)) return '';
+  if (value.startsWith('/') || value.startsWith('\\')) return '';
+  if (/^[A-Za-z]:/.test(value) || value.includes('://')) return '';
+  if (value.split(/[\\/]+/).some((segment) => segment === '..')) return '';
+  const withoutSecrets = value
+    .replace(LOCAL_SECRET_TOKEN_RE, '[redacted]')
+    .replace(PATH_SECRET_FIELD_RE, '$1=[redacted]');
+  return withoutSecrets.split(/(\s+)/).map((part) => {
+    if (part.startsWith('/')) return '[path]';
+    if (part.length >= 3 && part[1] === ':' && (part[2] === '/' || part[2] === '\\')) return '[path]';
+    return part;
+  }).join('');
+}
+
 /** writtenFiles 白名单投影：只收相对路径，脱敏、去重、最多 50 条。 */
 function projectWrittenFiles(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
@@ -386,13 +422,7 @@ function projectWrittenFiles(raw: unknown): string[] | undefined {
   const seen = new Set<string>();
   for (const item of raw) {
     if (files.length >= 50) break;
-    if (typeof item !== 'string') continue;
-    const value = item.trim();
-    if (!value || value.length > MAX_STRING_ARG) continue;
-    if (value.startsWith('/') || value.startsWith('\\')) continue;
-    if (/^[A-Za-z]:/.test(value) || value.includes('://')) continue;
-    if (value.split(/[\\/]+/).some((segment) => segment === '..')) continue;
-    const safe = safeLocalText(value, 200);
+    const safe = projectRelativePath(item);
     if (!safe || seen.has(safe)) continue;
     seen.add(safe);
     files.push(safe);
@@ -447,7 +477,7 @@ function projectLocalStep(raw: unknown): LocalStepView | null {
       const ch = p.change;
       if (ch && typeof ch === 'object' && !Array.isArray(ch)) {
         const c = ch as Record<string, unknown>;
-        const path = safeLocalText(c.path, 200);
+        const path = projectRelativePath(c.path);
         const before = projectChangeFragment(c.before);
         const after = projectChangeFragment(c.after);
         // path 非空仍是前提；before/after 允许空串（新建/删除），空串不能被当缺字段丢掉。
@@ -499,10 +529,18 @@ function projectLocalFailure(raw: unknown): LocalFailureView | undefined {
   return view;
 }
 
+/** R27：会话思考档位只放行有界字符白名单；脏值按缺失处理，'off' 是合法值。 */
+function projectThoughtLevel(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const level = raw.trim();
+  return SESSION_THOUGHT_LEVEL_RE.test(level) ? level : undefined;
+}
+
 function projectLocalSessionSummary(raw: unknown): LocalSessionSummaryView | null {
   if (!isLocalRecord(raw)) return null;
   const id = boundedText(raw.id);
   if (!id) return null;
+  const thoughtLevel = projectThoughtLevel(raw.thoughtLevel);
   const summary: LocalSessionSummaryView = {
     id,
     title: safeLocalText(raw.title, 256),
@@ -516,6 +554,7 @@ function projectLocalSessionSummary(raw: unknown): LocalSessionSummaryView | nul
       && (LOCAL_SESSION_PERMISSION_MODES as readonly string[]).includes(raw.permissionMode)
       ? { permissionMode: raw.permissionMode as SessionPermissionMode }
       : {}),
+    ...(thoughtLevel ? { thoughtLevel } : {}),
     ...(raw.unreadAt === null
       ? { unreadAt: null }
       : typeof raw.unreadAt === 'string' && raw.unreadAt
@@ -562,6 +601,30 @@ function projectLocalSession(raw: unknown): LocalSessionView | null {
       ? source.approvals.map(projectLocalApproval).filter((approval): approval is LocalApprovalView => approval !== null)
       : [],
   };
+}
+
+interface LocalSessionSearchHitView {
+  sessionId: string;
+  title: string;
+  snippet: string;
+}
+
+/** 正文检索命中白名单投影：只回 id/标题/160 码点以内的脱敏片段。 */
+function projectLocalSearchHits(raw: unknown): LocalSessionSearchHitView[] {
+  if (!Array.isArray(raw)) return [];
+  const hits: LocalSessionSearchHitView[] = [];
+  for (const item of raw.slice(0, 20)) {
+    if (!isLocalRecord(item)) continue;
+    const sessionId = boundedText(item.sessionId, 128);
+    if (!sessionId) continue;
+    const snippet = sanitizeLocalText(String(item.snippet ?? '').slice(0, 2_048));
+    hits.push({
+      sessionId,
+      title: safeLocalText(item.title, 256),
+      snippet: localTextClip(snippet, 160).text,
+    });
+  }
+  return hits;
 }
 
 /**
@@ -923,6 +986,57 @@ function projectWorkspaceFileList(raw: unknown): WorkspaceFileListView {
   return files;
 }
 
+const WORKSPACE_DIR_MAX = 200;
+const WORKSPACE_DIR_IGNORED = new Set(['node_modules', '.git', 'dist', 'build']);
+
+interface WorkspaceDirEntryView {
+  name: string;
+  path: string;
+  type: 'file' | 'dir';
+  size?: number;
+}
+
+interface WorkspaceDirListingView {
+  entries: WorkspaceDirEntryView[];
+  truncated: boolean;
+  total: number;
+}
+
+/**
+ * R29：目录懒加载投影。只放行「相对路径 + 单段 name + 非保留目录」的条目，
+ * 绝对路径 / `..` / 反斜杠 / 符号链接（主进程已跳）一律丢弃；单层 ≤200 项。
+ */
+function projectWorkspaceDirListing(raw: unknown): WorkspaceDirListingView {
+  if (!isLocalRecord(raw)) return { entries: [], truncated: false, total: 0 };  // mutation-residue-ok: 空目录早退：零条目零总量且未截断，属正常返回形状
+  const source = Array.isArray(raw.entries) ? raw.entries : [];
+  const entries: WorkspaceDirEntryView[] = [];
+  const seen = new Set<string>();
+  for (const item of source) {
+    if (!isLocalRecord(item)) continue;
+    const rawPath = typeof item.path === 'string' ? item.path : '';
+    const name = typeof item.name === 'string' ? item.name : '';
+    const type = item.type === 'dir' ? 'dir' : item.type === 'file' ? 'file' : null;
+    if (!type || !rawPath || rawPath.length > WORKSPACE_PATH_MAX || !name || name.length > 255) continue;
+    if (rawPath.startsWith('/') || rawPath.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(rawPath)) continue;
+    if (rawPath.includes('\\') || rawPath.includes('\u0000') || name.includes('/') || name.includes('\\')) continue;
+    const parts = rawPath.split('/');
+    if (parts.some((part) => !part || part === '.' || part === '..' || WORKSPACE_DIR_IGNORED.has(part))) continue;
+    if (parts[parts.length - 1] !== name || seen.has(rawPath)) continue;
+    seen.add(rawPath);
+    const entry: WorkspaceDirEntryView = { name, path: rawPath, type };
+    if (type === 'file' && typeof item.size === 'number' && Number.isFinite(item.size) && item.size >= 0) {
+      entry.size = Math.trunc(item.size);
+    }
+    entries.push(entry);
+    if (entries.length >= WORKSPACE_DIR_MAX) break;
+  }
+  const totalRaw = typeof raw.total === 'number' && Number.isFinite(raw.total) && raw.total >= 0
+    ? Math.trunc(raw.total)
+    : entries.length;
+  const total = Math.max(totalRaw, entries.length);
+  return { entries, truncated: raw.truncated === true || total > entries.length, total };  // mutation-residue-ok: 截断派生比较 total 与已列数，方向未翻转，非变异体
+}
+
 function projectWorkspaceFile(raw: unknown): { path: string; content: string; size: number } {
   if (!isLocalRecord(raw)) return { path: '', content: '', size: 0 };
   const relPath =
@@ -1095,6 +1209,44 @@ function projectGitWriteResult(raw: unknown): GitWriteResultView {
     ...(commit ? { commit } : {}),
     ...((raw.action === 'push' || raw.action === 'switchBranch') && target ? { target } : {}),
     summary: typeof raw.summary === 'string' ? safeLocalText(raw.summary, 240) : '',
+    auditStepId: typeof raw.auditStepId === 'string' ? raw.auditStepId.slice(0, 128) : '',
+    auditOk: raw.auditOk === true,
+  };
+}
+
+/** R31：Git worktree 回执字段白名单（list / create / remove 两种形状）。 */
+function projectGitWorktreeResult(raw: unknown): Record<string, unknown> {
+  if (!isLocalRecord(raw)) throw new Error('invalid git worktree result');
+  const action = raw.action;
+  if (action !== 'list' && action !== 'create' && action !== 'remove') {
+    throw new Error('invalid git worktree result');
+  }
+  const summary = typeof raw.summary === 'string' ? safeLocalText(raw.summary, 240) : '';
+  if (action === 'list') {
+    const worktrees: Array<Record<string, unknown>> = [];
+    if (Array.isArray(raw.worktrees)) {
+      for (const item of raw.worktrees.slice(0, 200)) {
+        if (!isLocalRecord(item)) continue;
+        const entryPath = boundedText(item.path, WORKSPACE_PATH_MAX);
+        if (!entryPath) continue;
+        worktrees.push({
+          path: entryPath,
+          branch: boundedText(item.branch, 200),
+          head: boundedText(item.head, 64),
+          bare: item.bare === true,
+          detached: item.detached === true,
+        });
+      }
+    }
+    return { action, worktrees, summary };
+  }
+  const branch = boundedText(raw.branch, 200);
+  return {
+    action,
+    name: boundedText(raw.name, 64),
+    path: boundedText(raw.path, WORKSPACE_PATH_MAX),
+    ...(branch ? { branch } : {}),
+    summary,
     auditStepId: typeof raw.auditStepId === 'string' ? raw.auditStepId.slice(0, 128) : '',
     auditOk: raw.auditOk === true,
   };
@@ -1538,6 +1690,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ? data.map(projectLocalSessionSummary).filter((session): session is LocalSessionSummaryView => session !== null)
         : [],
   ),
+  searchSessions: (query: string) => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:searchSessions', asString(query, 200)),
+    (data) => projectLocalSearchHits(data),
+  ),
   getSession: (id: string) =>
     invokeLocalAgent(
       () => ipcRenderer.invoke('localAgent:getSession', asString(id)),
@@ -1635,6 +1791,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
       () => ipcRenderer.invoke('localAgent:setPermissionMode', {
         id: asString(value.id),
         permissionMode: asString(value.permissionMode, 32),
+      }),
+      (data) => projectLocalSession(data),
+    );
+  },
+  setSessionThoughtLevel: (id: string, thoughtLevel?: string) => {
+    // 超长/非字符串不能经 asString 折成空串（那会变成「清除覆盖」的静默成功）。
+    if (thoughtLevel !== undefined && (typeof thoughtLevel !== 'string' || thoughtLevel.length > 32)) {
+      return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+    }
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:setSessionThoughtLevel', {
+        id: asString(id),
+        thoughtLevel: thoughtLevel ?? '',
       }),
       (data) => projectLocalSession(data),
     );
@@ -1870,6 +2039,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('localAgent:event', handler);
   },
 
+  /**
+   * R26-B：工作区文件变化旁路信号。payload 严格只有 {sessionId}；
+   * 缺通道的旧 preload 不会调用这里，渲染层 typeof 守卫静默降级。
+   */
+  onWorkspaceFilesChanged: (cb: (event: { sessionId: string }) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
+      // 字段白名单：只取有界的 sessionId；path / filename / root 等一律不过桥。
+      const sessionId = isLocalRecord(raw) ? boundedText(raw.sessionId) : '';
+      if (sessionId) cb({ sessionId });
+    };
+    ipcRenderer.on('localAgent:workspaceFilesChanged', handler);
+    return () => ipcRenderer.removeListener('localAgent:workspaceFilesChanged', handler);
+  },
+
   // 终端 PTY：只传 sessionId + 白名单输入；cwd/env/token 绝不进 renderer。
   createTerminalSession: (input: { sessionId: string; workspaceRoot: string }) => {
     const value = localAgentInput(input);
@@ -1960,6 +2143,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
               },
         ),
       (data) => projectWorkspaceFileList(data),
+    );
+  },
+  /**
+   * R29：按目录懒加载（只读）。relDir 为空串 = 根目录；单层 ≤200 项、只回相对路径。
+   * 旧 renderer 不调用此方法；缺桥的新 renderer 会退回 listWorkspaceFiles 全量。
+   */
+  listWorkspaceDir: (input: {
+    sessionId?: string;
+    relDir?: string;
+    root?: string;
+    workspaceRoot?: string;
+    showHidden?: boolean;
+  }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () =>
+        ipcRenderer.invoke('localAgent:listWorkspaceDir', {
+          ...(typeof value.sessionId === 'string' ? { sessionId: asString(value.sessionId, 256) } : {}),
+          relDir: asString(typeof value.relDir === 'string' ? value.relDir : '', WORKSPACE_PATH_MAX),
+          ...(typeof value.root === 'string' ? { root: asString(value.root, MAX_STRING_ARG) } : {}),
+          ...(typeof value.workspaceRoot === 'string'
+            ? { workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG) }
+            : {}),
+          ...(value.showHidden === true ? { showHidden: true } : {}),
+        }),
+      (data) => projectWorkspaceDirListing(data),
     );
   },
   readWorkspaceFile: (input: {
@@ -2099,6 +2308,45 @@ contextBridge.exposeInMainWorld('electronAPI', {
       (data) => projectGitWriteResult(data),
     );
   },
+  /** R31：Git worktree（list / create / remove）。只透传白名单字段，不接受自报 root。 */
+  gitWorktree: (input: {
+    sessionId: string;
+    action: 'list' | 'create' | 'remove';
+    name?: string;
+    branch?: string;
+    path?: string;
+  }) => {
+    const value = localAgentInput(input);
+    const action = value.action;
+    if (action !== 'list' && action !== 'create' && action !== 'remove') {
+      return Promise.resolve({ ok: false as const, error: 'invalid_action' });
+    }
+    const sessionId = asString(value.sessionId, 256).trim();
+    if (!sessionId) return Promise.resolve({ ok: false as const, error: 'invalid_session' });
+    const payload: Record<string, unknown> = { sessionId, action };
+    if (action === 'list') {
+      const extra = Object.keys(value).find((key) => key !== 'sessionId' && key !== 'action');
+      if (extra) return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+    } else if (action === 'create') {
+      const extra = Object.keys(value).find((key) => (
+        key !== 'sessionId' && key !== 'action' && key !== 'name' && key !== 'branch'
+      ));
+      if (extra) return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+      payload.name = asString(value.name, 64);
+      payload.branch = asString(value.branch, 200);
+    } else {
+      const extra = Object.keys(value).find((key) => (
+        key !== 'sessionId' && key !== 'action' && key !== 'name' && key !== 'path'
+      ));
+      if (extra) return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+      if (typeof value.name === 'string') payload.name = asString(value.name, 64);
+      if (typeof value.path === 'string') payload.path = asString(value.path, WORKSPACE_PATH_MAX);
+    }
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:gitWorktree', payload),
+      (data) => projectGitWorktreeResult(data),
+    );
+  },
   // 结果可用性：文件项「打开所在目录」。只传 sessionId + 相对路径；
   // 权威 workspaceRoot / containment / shell.openPath 全在主进程，失败回稳定错误码。
   revealWorkspacePath: (input: { sessionId: string; relPath: string }) => {
@@ -2112,6 +2360,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
         if (!isLocalRecord(data)) return { ok: false, error: 'invalid_input' };
         if (data.ok === true) return { ok: true };
         return { ok: false, error: typeof data.error === 'string' ? data.error.slice(0, 64) : 'invalid_input' };
+      },
+    );
+  },
+  /** R31：用系统默认应用打开工作区普通文件；只传 sessionId + 相对路径。 */
+  openWorkspaceFileExternal: (input: { sessionId: string; relPath: string }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:openWorkspaceFileExternal', {
+        sessionId: asString(value.sessionId, 256),
+        relPath: asString(value.relPath ?? value.path, WORKSPACE_PATH_MAX),
+      }),
+      (data) => {
+        if (!isLocalRecord(data)) return { opened: false, error: 'invalid_input' };
+        if (data.opened === true) return { opened: true };
+        return {
+          opened: false,
+          error: typeof data.error === 'string' ? data.error.slice(0, 64) : 'invalid_input',
+        };
       },
     );
   },
@@ -2398,4 +2664,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     invokeSettings(() => ipcRenderer.invoke(
       'settings:setHookTrust', boundedText(target, 512), boundedText(id, 2_000), trusted === true,
     )),
+  /** R31：本地数据占用扫描（只读）与明确缓存目录清理（仅 caches）。 */
+  getStorageUsage: () =>
+    invokeSettings(() => ipcRenderer.invoke('settings:storageUsage')),
+  clearStorageCache: () =>
+    invokeSettings(() => ipcRenderer.invoke('settings:clearCache')),
 });

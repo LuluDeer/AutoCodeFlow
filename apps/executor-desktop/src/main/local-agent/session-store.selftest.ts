@@ -106,6 +106,28 @@ async function main(): Promise<void> {
     assert.equal(dirty.steps[0].kind, 'system');
     assert.equal(dirty.steps[0].seq, 1);
 
+    // 5b. R27：会话思考档位 —— 合法值落盘、'off' 合法、脏值/超长回落 undefined、空值清除。
+    {
+      const off = normalizeLocalSession(makeSession(randomUUID(), { thoughtLevel: ' off ' }));
+      assert.equal(off.thoughtLevel, 'off', "'off' 是合法显式关闭值");
+      assert.equal(normalizeLocalSession(makeSession(randomUUID(), { thoughtLevel: 'bad value!' })).thoughtLevel,
+        undefined, '脏值必须回落 undefined');
+      assert.equal(normalizeLocalSession(makeSession(randomUUID(), { thoughtLevel: 'x'.repeat(33) })).thoughtLevel,
+        undefined, '超长档位必须回落 undefined');
+      assert.equal(normalizeLocalSession(makeSession(randomUUID(), { thoughtLevel: 42 as never })).thoughtLevel,
+        undefined, '非字符串档位必须回落 undefined');
+
+      const thought = makeSession(randomUUID(), { thoughtLevel: 'high' });
+      const savedThought = await store.save(thought);
+      assert.equal(savedThought.thoughtLevel, 'high');
+      assert.equal((await store.get(thought.id))?.thoughtLevel, 'high', '思考档位必须持久化');
+      await store.setThoughtLevel(thought.id, 'off');
+      assert.equal((await store.get(thought.id))?.thoughtLevel, 'off');
+      await store.setThoughtLevel(thought.id, '');
+      assert.equal((await store.get(thought.id))?.thoughtLevel, undefined, '空串清除覆盖');
+      await assert.rejects(store.setThoughtLevel(thought.id, 'bad value!'), /非法思考档位/);
+    }
+
     // 7. 新字段落盘：toolPart / approvalRules / approval.scope+reason+tool
     {
       const now = new Date().toISOString();
@@ -126,6 +148,87 @@ async function main(): Promise<void> {
       assert.equal(saved.approvals[0].tool, 'x');
       assert.deepEqual(saved.approvalRules, [{ tool: 'x', decision: 'grant', scope: 'session' }]);
       assert.deepEqual((await store.get(s.id))?.approvalRules, [{ tool: 'x', decision: 'grant', scope: 'session' }]);
+    }
+
+    // 7b. R24：按 workspaceRoot 隔离规则；旧全局文件只迁移一次，危险输入不落盘
+    {
+      const wsA = fs.mkdtempSync(path.join(base, 'rules-a-'));
+      const wsB = fs.mkdtempSync(path.join(base, 'rules-b-'));
+      const legacyPath = path.join(base, 'local-agent', 'workspace-approval-rules.json');
+
+      await store.addWorkspaceApprovalRule(
+        { tool: 'tool.a', decision: 'grant', scope: 'workspace' }, wsA);
+      await store.addWorkspaceApprovalRule(
+        { tool: 'tool.b', decision: 'deny', scope: 'workspace' }, wsB);
+      assert.deepEqual(await store.getWorkspaceApprovalRules(wsA), [
+        { tool: 'tool.a', decision: 'grant', scope: 'workspace' },
+      ], 'workspace A 只看到自己的规则');
+      assert.deepEqual(await store.getWorkspaceApprovalRules(wsB), [
+        { tool: 'tool.b', decision: 'deny', scope: 'workspace' },
+      ], 'workspace B 只看到自己的规则');
+      assert.equal(fs.existsSync(legacyPath), false, 'scoped 写入不得创建旧全局文件');
+
+      fs.writeFileSync(legacyPath, JSON.stringify({
+        version: 1,
+        rules: [
+          { tool: 'legacy.1', decision: 'grant', scope: 'workspace' },
+          { tool: 'legacy.2', decision: 'deny', scope: 'workspace' },
+        ],
+      }));
+      const wsM1 = fs.mkdtempSync(path.join(base, 'rules-migrate-1-'));
+      assert.deepEqual(await store.getWorkspaceApprovalRules(wsM1), [
+        { tool: 'legacy.1', decision: 'grant', scope: 'workspace' },
+        { tool: 'legacy.2', decision: 'deny', scope: 'workspace' },
+      ], '旧全局规则首次迁移到该工作区');
+      assert.equal(fs.existsSync(legacyPath), true, '旧全局文件保留给其它工作区');
+
+      const scopedDir = path.join(base, 'local-agent', 'workspace-rules');
+      const scopedFiles = fs.readdirSync(scopedDir).filter((f) => f.endsWith('.json'));
+      assert.equal(scopedFiles.length, 3, '两个隔离工作区 + 一个迁移工作区各一份独立文件');
+      const migratedFile = scopedFiles.find((f) =>
+        fs.readFileSync(path.join(scopedDir, f), 'utf8').includes('legacy.1'));
+      assert.ok(migratedFile, '迁移结果必须落盘');
+      const migratedBytes = fs.readFileSync(path.join(scopedDir, migratedFile!), 'utf8');
+
+      fs.writeFileSync(legacyPath, JSON.stringify({
+        version: 1,
+        rules: [{ tool: 'legacy.changed', decision: 'grant', scope: 'workspace' }],
+      }));
+      assert.deepEqual(await store.getWorkspaceApprovalRules(wsM1), [
+        { tool: 'legacy.1', decision: 'grant', scope: 'workspace' },
+        { tool: 'legacy.2', decision: 'deny', scope: 'workspace' },
+      ], '独立文件已存在时不得重复迁移');
+      assert.equal(fs.readFileSync(path.join(scopedDir, migratedFile!), 'utf8'), migratedBytes,
+        '重复读取不得改写独立文件');
+
+      const wsM2 = fs.mkdtempSync(path.join(base, 'rules-migrate-2-'));
+      assert.deepEqual(await store.getWorkspaceApprovalRules(wsM2), [
+        { tool: 'legacy.changed', decision: 'grant', scope: 'workspace' },
+      ], '其它工作区仍从保留的旧文件迁移');
+
+      assert.deepEqual(await store.getWorkspaceApprovalRules('   '), [
+        { tool: 'legacy.changed', decision: 'grant', scope: 'workspace' },
+      ], '空白 workspaceRoot 回落旧全局文件');
+      assert.deepEqual(await store.getWorkspaceApprovalRules(undefined), [
+        { tool: 'legacy.changed', decision: 'grant', scope: 'workspace' },
+      ], '不传 workspaceRoot 保持旧行为');
+      assert.deepEqual(await store.getWorkspaceApprovalRules(123 as never), [
+        { tool: 'legacy.changed', decision: 'grant', scope: 'workspace' },
+      ], '非字符串 workspaceRoot 回落旧行为');
+      await store.addWorkspaceApprovalRule(
+        { tool: 'legacy.global', decision: 'deny', scope: 'workspace' }, '  ');
+      assert.deepEqual(await store.getWorkspaceApprovalRules(), [
+        { tool: 'legacy.changed', decision: 'grant', scope: 'workspace' },
+        { tool: 'legacy.global', decision: 'deny', scope: 'workspace' },
+      ], '脏值写入仍走旧全局文件');
+
+      await assert.rejects(store.getWorkspaceApprovalRules('../escape'), /workspaceRoot/,
+        '路径穿越必须拒绝');
+      await assert.rejects(store.getWorkspaceApprovalRules(`/tmp/${'x'.repeat(4_100)}`), /workspaceRoot/,
+        '超长 workspaceRoot 必须拒绝');
+      await assert.rejects(store.addWorkspaceApprovalRule(
+        { tool: 'evil', decision: 'grant', scope: 'workspace' }, '/tmp/../etc'), /workspaceRoot/,
+      'add 路径穿越必须拒绝');
     }
 
     // 8. delete 同步更新 index

@@ -3,6 +3,7 @@
  * {ok,error} 包络由桥统一包裹。每次状态变更向 localAgent:event 订阅者广播。
  */
 import { randomUUID } from 'node:crypto';
+import * as path from 'node:path';
 import {
   SESSION_PERMISSION_MODES,
   type LocalProviderConfig,
@@ -13,10 +14,8 @@ import {
 import { LocalSessionStore, resolveSubsessionOrigin, type LocalSessionRecord } from './session-store';
 import {
   LocalApprovalGate,
-  buildLocalSop,
   classifyLocalFailure,
   isLocalRunActive,
-  startLocalRun,
   type LocalApprovalDecision,
   type LocalRunHandle,
   type LocalRunnerEventType,
@@ -41,6 +40,7 @@ import {
   type RewindReply,
 } from './revert';
 import { buildGitWriteAuditStep, type GitWriteAudit } from './git-write';
+import { buildGitWorktreeAuditStep, type GitWorktreeAudit } from './git-worktree';
 import type { LlmClient } from '../agent/runtime';
 import {
   buildSessionExport,
@@ -49,6 +49,16 @@ import {
   type LocalSessionExport,
   type RelayConfigState,
 } from './service-parts';
+import { normalizeSearchQuery, searchSessionList, withDeadline, type LocalSessionSearchHit } from './session-search';
+import {
+  applyQueueMetadata,
+  armAndStartRun,
+  classifySendTarget,
+  prepareRecoveredSession,
+  QueuedRunState,
+  selectRecoveryCandidates,
+  stillRecoverable,
+} from './r29-queued';
 
 export { buildSessionExport } from './service-parts';
 export type { LocalSessionExport } from './service-parts';
@@ -56,9 +66,7 @@ export type { LocalSessionExport } from './service-parts';
 export type LocalAgentEventType = LocalRunnerEventType;
 
 export interface LocalAgentEvent {
-  sessionId: string;
-  type: LocalAgentEventType;
-  session: LocalSession;
+  sessionId: string; type: LocalAgentEventType; session: LocalSession;
 }
 
 export interface LocalServiceConfigStore extends LocalProviderConfigStore {
@@ -66,12 +74,9 @@ export interface LocalServiceConfigStore extends LocalProviderConfigStore {
 }
 
 export interface LocalWorkbenchServiceDeps {
-  store?: LocalSessionStore;
-  configStore?: LocalServiceConfigStore;
-  llmFactory?: (model: string) => LlmClient;
-  gate?: LocalApprovalGate;
-  approvalRequired?: boolean;
-  now?: () => string;
+  store?: LocalSessionStore; configStore?: LocalServiceConfigStore;
+  llmFactory?: (model: string, opts?: { reasoningEffortOverride?: string }) => LlmClient; gate?: LocalApprovalGate;
+  approvalRequired?: boolean; now?: () => string;
   /** 中台连接参数；齐全时 llmFor 直接走 relay（连接即解锁）。 */
   relayDeps?: RelayLlmDeps;
 }
@@ -89,12 +94,8 @@ export const MAX_LOCAL_CONCURRENT_RUNS = 2;
 export const LOCAL_CONCURRENT_RUNS_CONFIG_KEY = 'localAgentMaxConcurrentRuns';
 
 interface QueuedLocalRun {
-  id: string;
-  llm: LlmClient;
-  session: LocalSession;
-  injectedMessages: string[];
-  resolve: (session: LocalSession | PromiseLike<LocalSession>) => void;
-  reject: (reason?: unknown) => void;
+  id: string; llm: LlmClient; session: LocalSession; injectedMessages: string[];
+  resolve: (session: LocalSession | PromiseLike<LocalSession>) => void; reject: (reason?: unknown) => void;
 }
 
 function resolveLocalConcurrencyLimit(raw: unknown): number {
@@ -129,7 +130,7 @@ function summary(session: LocalSession): LocalSession {
 export class LocalWorkbenchService {
   private readonly store: LocalSessionStore;
   private readonly configStore: LocalServiceConfigStore;
-  private readonly llmFactory?: (model: string) => LlmClient;
+  private readonly llmFactory?: (model: string, opts?: { reasoningEffortOverride?: string }) => LlmClient;
   /** 构造期注入的测试替身；仅当 ConfigStore 尚无完整配置时兜底。 */
   private readonly injectedRelayDeps?: RelayLlmDeps;
   /** 按需构造的 relay factory + 其配置指纹；配置一变即失效重建。 */
@@ -146,6 +147,8 @@ export class LocalWorkbenchService {
   private readonly activeRunSlots = new Set<string>();
   /** 待恢复队列：FIFO，终态释放槽位后逐轮取下一个。 */
   private readonly resumeQueue: QueuedLocalRun[] = [];
+  /** 本进程已认领的 queued 会话/串行闸/起跑前上下文：见 r29-queued.ts。 */
+  private readonly queuedRuns = new QueuedRunState();
   private readonly maxConcurrentRuns: number;
 
   constructor(deps: LocalWorkbenchServiceDeps = {}) {
@@ -213,23 +216,24 @@ export class LocalWorkbenchService {
   }
 
   /** 更新单会话权限模式：仅接受白名单 3 值，落盘并广播 status 事件。 */
-  async setPermissionMode(input: {
-    id: string;
-    permissionMode: SessionPermissionMode;
-  }): Promise<LocalSession> {
+  async setPermissionMode(input: { id: string; permissionMode: SessionPermissionMode }): Promise<LocalSession> {
     const id = typeof input?.id === 'string' ? input.id.trim() : '';
     if (!id) throw new Error('会话 id 不能为空');
     const permissionMode = input?.permissionMode;
-    if (typeof permissionMode !== 'string'
-      || !(SESSION_PERMISSION_MODES as readonly string[]).includes(permissionMode)) {
-      throw new Error(`非法权限模式: ${String(permissionMode).slice(0, 64)}`);
-    }
-    const updated = typeof this.store.setPermissionMode === 'function'
-      ? await this.store.setPermissionMode(id, permissionMode as SessionPermissionMode)
-      : await this.store.update(id, (s) => { s.permissionMode = permissionMode as SessionPermissionMode; });
+    if (typeof permissionMode !== 'string' || !(SESSION_PERMISSION_MODES as readonly string[]).includes(permissionMode)) throw new Error(`非法权限模式: ${String(permissionMode).slice(0, 64)}`);
+    const updated = typeof this.store.setPermissionMode === 'function' ? await this.store.setPermissionMode(id, permissionMode as SessionPermissionMode) : await this.store.update(id, (s) => { s.permissionMode = permissionMode as SessionPermissionMode; });
     if (!updated) throw new Error('会话不存在');
     this.emit('status', updated);
     return updated;
+  }
+
+  /** R27：更新会话级思考档位；空串清除覆盖，非法值 fail-closed。 */
+  async setSessionThoughtLevel(id: string, thoughtLevel?: string): Promise<LocalSession> {
+    const cleanId = typeof id === 'string' ? id.trim() : '';
+    if (!cleanId) throw new Error('会话 id 不能为空');
+    const updated = await this.store.setThoughtLevel(cleanId, thoughtLevel);
+    if (!updated) throw new Error('会话不存在');
+    this.emit('status', updated); return updated;
   }
 
   /** 侧栏状态原子更新：持久化后广播 status，缺字段旧数据由 store 归一化补齐。 */
@@ -237,8 +241,7 @@ export class LocalWorkbenchService {
     id: string,
     mutate: (session: LocalSession) => void,
   ): Promise<LocalSession> {
-    const updated = await this.store.updateSidebarState(id, mutate);
-    if (!updated) throw new Error('会话不存在');
+    const updated = await this.store.updateSidebarState(id, mutate); if (!updated) throw new Error('会话不存在');
     this.emit('status', updated);
     return updated;
   }
@@ -248,8 +251,7 @@ export class LocalWorkbenchService {
     const cleanId = typeof id === 'string' ? id.trim() : '';
     if (!cleanId) throw new Error('会话 id 不能为空');
     const marker = typeof onlyAt === 'string' && onlyAt ? onlyAt.slice(0, 64) : onlyAt ?? null;
-    const updated = await this.store.markRead(cleanId, marker);
-    if (!updated) throw new Error('会话不存在');
+    const updated = await this.store.markRead(cleanId, marker); if (!updated) throw new Error('会话不存在');
     this.emit('status', updated);
     return updated;
   }
@@ -332,35 +334,27 @@ export class LocalWorkbenchService {
   /**
    * 启动期陈旧态收敛：running / waiting_approval 收敛为 queued 并保留 steps/approvals，
    * 追加可续跑 system step；待审批单保持 pending（runner 可重新挂到门上）。
+   * 重启遗留的 queued（本进程未认领）同样重新入队，按上次排队序号续接 FIFO。
    * 有 provider 时启动后复用 startRun 自动续跑；无 provider 时保持 queued 等用户配置。
-   * 幂等：重跑只处理仍处活跃态的会话。
+   * 幂等：重跑只处理仍处活跃态/尚未被本进程认领的会话。
    */
   async reconcileStaleSessions(): Promise<LocalSession[]> {
     const all = await this.store.list();
     const changed: LocalSession[] = [];
     const recovered: LocalSession[] = [];
-    for (const session of all) {
-      if (session.status !== 'running' && session.status !== 'waiting_approval') continue;
+    // 重启遗留 queued（本进程未认领）按上次排队序号续接 FIFO；进程内在跑/等槽的跳过，防双起。
+    const candidates = selectRecoveryCandidates(all, (id) => this.queuedRuns.isOwned(id)
+      || this.resumeQueue.some((item) => item.id === id) || this.runs.has(id)
+      || this.activeRunSlots.has(id) || isLocalRunActive(id));
+    for (const { session, interrupted } of candidates) {
       const previousUpdatedAt = session.updatedAt;
       const timestamp = this.now();
-      const working: LocalSession = {
-        ...session,
-        steps: session.steps.map((step) => ({ ...step })),
-        approvals: session.approvals.map((approval) => ({ ...approval })),
-      };
-      working.status = 'queued';
-      // 审批单原样保留：冷恢复续跑会复用它们，标 denied 会让审批丢失。
-      const seq = working.steps.reduce((max, s) => Math.max(max, s.seq), 0) + 1;
-      working.steps.push({
-        seq,
-        kind: 'system',
-        summary: STALE_SESSION_STEP_SUMMARY,
-        detail: STALE_SESSION_STEP_DETAIL,
-        timestamp,
-      });
+      const working = prepareRecoveredSession(
+        session, interrupted, timestamp, STALE_SESSION_STEP_SUMMARY, STALE_SESSION_STEP_DETAIL,
+      );
       // save 前重读：reconcile 读快照到保存之间若有写路径改了会话，丢弃本次收敛。
       const fresh = await this.store.get(working.id);
-      if (!fresh || fresh.updatedAt !== previousUpdatedAt || fresh.status === 'queued') continue;
+      if (!stillRecoverable(fresh, previousUpdatedAt, interrupted)) continue;
       const expectedEpoch = fresh.runEpoch ?? 0;
       working.runEpoch = expectedEpoch + 1;
       working.updatedAt = timestamp;
@@ -369,6 +363,7 @@ export class LocalWorkbenchService {
         ? await this.store.compareAndSave(working, expectedEpoch)
         : { saved: await this.store.save(working), stale: false as const };
       if (result.stale) continue;
+      this.queuedRuns.markOwned(result.saved.id);
       changed.push(result.saved);
       this.emit('status', result.saved);
       recovered.push(result.saved);
@@ -396,7 +391,7 @@ export class LocalWorkbenchService {
         || isLocalRunActive(session.id)) continue;
       let llm: LlmClient;
       try {
-        llm = this.llmFor(session.model);
+        llm = this.llmFor(session.model, session.thoughtLevel);
       } catch {
         continue;
       }
@@ -428,6 +423,7 @@ export class LocalWorkbenchService {
     void promise.catch(() => undefined);
     this.resumeQueue.push({ id, llm, session, injectedMessages, resolve, reject });
     this.runs.set(id, promise);
+    this.queuedRuns.markOwned(id);
     return promise;
   }
 
@@ -436,13 +432,11 @@ export class LocalWorkbenchService {
     const total = this.resumeQueue.length;
     for (let i = 0; i < total; i += 1) {
       const entry = this.resumeQueue[i];
-      await this.persist(entry.id, (s) => {
-        if (s.status === 'succeeded' || s.status === 'failed' || s.status === 'cancelled') return;
-        s.status = 'queued';
-        s.resumeState = 'queued';
-        s.resumeQueuePosition = i + 1;
-        s.resumeQueueTotal = total;
-      }, 'status');
+      if (!entry) break;
+      // 已出队（起跑/取消）的会话不得被并发刷新回写排队态，避免位置/总数残留。
+      await this.persist(entry.id, (s) => applyQueueMetadata(
+        s, i + 1, total, this.resumeQueue.some((item) => item.id === entry.id),
+      ), 'status');
     }
   }
 
@@ -451,6 +445,7 @@ export class LocalWorkbenchService {
     if (index < 0) return null;
     const [entry] = this.resumeQueue.splice(index, 1);
     this.runs.delete(id);
+    this.queuedRuns.clearPending(id);
     return entry;
   }
 
@@ -473,7 +468,7 @@ export class LocalWorkbenchService {
   }
 
   /** 每次建会话/续跑都现读配置：向导写盘后的下一次调用立即生效。 */
-  private llmFor(model: string): LlmClient {
+  private llmFor(model: string, thoughtLevel?: string): LlmClient {
     const state = this.currentRelayState();
     if (state.deps) {
       const key = relayConfigFingerprint(state.deps);
@@ -486,8 +481,10 @@ export class LocalWorkbenchService {
     if (model === RELAY_MODEL_LITERAL) {
       throw new Error(`中台 relay 未连接：缺少 ${state.missing.join('/')}`);
     }
-    if (this.llmFactory) return this.llmFactory(model);
-    return resolveProviderLlm(model, this.configStore);
+    // R27：relay 路径不猜测思考档位；只有本地 provider 请求体支持 override。
+    const opts = thoughtLevel ? { reasoningEffortOverride: thoughtLevel } : undefined;
+    if (this.llmFactory) return opts ? this.llmFactory(model, opts) : this.llmFactory(model);
+    return opts ? resolveProviderLlm(model, this.configStore, opts) : resolveProviderLlm(model, this.configStore);
   }
 
   /** ConfigStore 实况优先；构造期注入只在配置尚未齐全时兜底旧 selftest。 */
@@ -517,6 +514,10 @@ export class LocalWorkbenchService {
     injectedMessages: string[] = [],
   ): Promise<LocalSession> {
     if (isLocalRunActive(id) || this.activeRunSlots.has(id) || this.runs.has(id)) {
+      // 已排队/已起跑：绝不再入队、不再起一轮；新 user step 已落盘，由该轮最新 SOP 消费。
+      this.queuedRuns.absorbExtras(
+        id, injectedMessages, this.resumeQueue, this.activeRunSlots.has(id) && !this.handles.has(id),
+      );
       return this.runs.get(id) ?? Promise.reject(new Error('会话正在运行'));
     }
     if (!this.hasFreeRunSlot()) {
@@ -535,57 +536,39 @@ export class LocalWorkbenchService {
   private launchRun(
     id: string,
     llm: LlmClient,
-    session: LocalSession,
+    _session: LocalSession,
     injectedMessages: string[],
   ): Promise<LocalSession> {
     const controller = new AbortController();
     this.controllers.set(id, controller);
     // 同步登记 run：arm epoch 的 await 期间 waitForRun/并发 startRun 也能看到在飞 run。
     const task = (async (): Promise<LocalSession> => {
-      const base = await this.store.get(id);
-      if (!base) throw new Error('会话不存在');
-      const previousEpoch = base.runEpoch ?? 0;
-      const runEpoch = previousEpoch + 1;
-      const armed = await this.persist(id, (s) => {
-        s.runEpoch = runEpoch;
-        // 拿到槽位即脱离待恢复队列，UI 不再显示排队序号。
-        delete s.resumeState;
-        delete s.resumeQueuePosition;
-        delete s.resumeQueueTotal;
-      }, 'status', previousEpoch);
-      if (armed.runEpoch !== runEpoch) return armed;
-      let handle: LocalRunHandle;
       try {
-        handle = startLocalRun(id, {
-          store: this.store,
-          llm,
-          signal: controller.signal,
-          gate: this.gate,
-          approvalRequired: this.approvalRequired,
-          runEpoch,
-          // file context 已由 buildLocalSop 的 extraMessages 进入 prompt；
-          // 运行中的追加消息由 handle.injectMessage 走 runner 的 flushInjected。
-          sop: buildLocalSop(session, injectedMessages),
+        // arm 与构建 SOP 在会话串行闸内完成：排队/起跑前追发的 user step 必进本轮 prompt。
+        const started = await armAndStartRun({
+          id, llm, signal: controller.signal, store: this.store, gate: this.gate,
+          approvalRequired: this.approvalRequired, injectedMessages, queued: this.queuedRuns,
           permissionProfile: typeof this.configStore.get?.('agentPermissionProfile') === 'string'
             ? String(this.configStore.get?.('agentPermissionProfile'))
             : undefined,
-          hooks: {
-            onEvent: (type, session) => {
-              this.emit(type, session);
-              if (type === 'done' || type === 'error') {
-                this.controllers.delete(id);
-                this.handles.delete(id);
-              }
-            },
+          persist: (sid, mutate, type, expectedEpoch) => this.persist(sid, mutate, type, expectedEpoch),
+          onHandle: (handle) => { this.handles.set(id, handle); },
+          onEvent: (type, session) => {
+            this.emit(type, session);
+            if (type === 'done' || type === 'error') {
+              this.controllers.delete(id);
+              this.handles.delete(id);
+            }
           },
         });
-        this.handles.set(id, handle);
-        return await handle.done
+        if ('early' in started) return started.early;
+        // 锁已释放：运行中的 sendMessage 可经 handle.injectMessage 进入下一轮 prompt。
+        return await started.handle.done
           .catch((err: unknown) => this.persist(id, (s) => {
             s.status = 'failed';
             s.error = errText(err).slice(0, 4_000);
             s.lastFailure = classifyLocalFailure(err, { signal: controller.signal, steps: s.steps });
-          }, 'error', runEpoch));
+          }, 'error', started.runEpoch));
       } finally {
         this.controllers.delete(id);
         this.handles.delete(id);
@@ -610,8 +593,13 @@ export class LocalWorkbenchService {
     const parentId = typeof input?.parentId === 'string' ? input.parentId.trim().slice(0, 128) : '';
     const { parent, originStepId } = await resolveSubsessionOrigin(this.store, parentId, input?.originStepId);
     const goal = typeof input?.goal === 'string' && input.goal.trim() ? input.goal.trim() : '新本地任务';
-    const workspaceRoot = parent ? parent.workspaceRoot : (typeof input?.workspaceRoot === 'string' && input.workspaceRoot.trim()
-      ? input.workspaceRoot.trim() : process.cwd());
+    // 防御纵深：IPC 已过信任闸；这里只做形状归一，绝不再用 process.cwd() 兜底
+    // 把「未选工作区」变成一个隐式可信 root。
+    const rawRoot = typeof input?.workspaceRoot === 'string' ? input.workspaceRoot.trim() : '';
+    const workspaceRoot = parent ? parent.workspaceRoot : path.resolve(rawRoot);
+    if (!parent && (!rawRoot || !path.isAbsolute(rawRoot))) {
+      throw new Error('workspaceRoot must be an absolute path');
+    }
     const model = parent ? parent.model : (typeof input?.model === 'string' && input.model.trim()
       ? input.model.trim() : this.configStore.getLocalAgentProviders().find((p) => p.enabled)?.id ?? 'default');
     const id = randomUUID();
@@ -644,7 +632,7 @@ export class LocalWorkbenchService {
 
     let llm: LlmClient;
     try {
-      llm = this.llmFor(model);
+      llm = this.llmFor(model, saved.thoughtLevel);
     } catch (err) {
       const epoch = saved.runEpoch ?? 0;
       return this.persist(id, (s) => {
@@ -703,13 +691,14 @@ export class LocalWorkbenchService {
       approvalRules: current.approvalRules?.map((r) => ({ ...r })),
     };
     delete (forked as LocalSessionRecord).deletedAt;
-    delete forked.error;
+    // 新会话继承默认档位：分叉不复制父会话的思考覆盖。
+    delete forked.thoughtLevel; delete forked.error;
     const saved = await this.store.save(forked);
     this.emit('status', saved);
 
     let llm: LlmClient;
     try {
-      llm = this.llmFor(saved.model);
+      llm = this.llmFor(saved.model, saved.thoughtLevel);
     } catch (err) {
       const epoch = saved.runEpoch ?? 0;
       return this.persist(saved.id, (s) => {
@@ -781,20 +770,11 @@ export class LocalWorkbenchService {
    * R9：Git 写操作成功后的审计 step（kind:'system'）。走既有 persist 落盘并 emit step；
    * 返回新 step 的 stepId / seq。失败抛错，调用方记 auditOk=false（不回滚 git）。
    */
-  async recordGitWriteAudit(
-    sessionId: string,
-    audit: GitWriteAudit,
-  ): Promise<{ stepId: string; seq: number }> {
+  /** Git 写操作 / worktree 审计共用的 system step 落盘（校验由调用方先做）。 */
+  private async recordGitAuditStep(sessionId: string, build: () => { summary: string; detail: string }): Promise<{ stepId: string; seq: number }> {
     const id = typeof sessionId === 'string' ? sessionId.trim() : '';
     if (!id) throw new Error('会话不存在');
-    if (
-      !audit
-      || (audit.action !== 'stage' && audit.action !== 'unstage' && audit.action !== 'commit'
-        && audit.action !== 'push' && audit.action !== 'switchBranch')
-    ) {
-      throw new Error('无效的 Git 审计记录');
-    }
-    const { summary, detail } = buildGitWriteAuditStep(audit);
+    const { summary, detail } = build();
     const stepId = randomUUID();
     const timestamp = this.now();
     const saved = await this.persist(id, (s) => {
@@ -806,6 +786,17 @@ export class LocalWorkbenchService {
     return { stepId, seq: appended.seq };
   }
 
+  async recordGitWriteAudit(sessionId: string, audit: GitWriteAudit): Promise<{ stepId: string; seq: number }> {
+    if (!audit || !['stage', 'unstage', 'commit', 'push', 'switchBranch'].includes(audit.action)) throw new Error('无效的 Git 审计记录');
+    return this.recordGitAuditStep(sessionId, () => buildGitWriteAuditStep(audit));
+  }
+
+  /** Git worktree 审计（create/remove 写 system step；list 不写）。 */
+  async recordGitWorktreeAudit(sessionId: string, audit: GitWorktreeAudit): Promise<{ stepId: string; seq: number }> {
+    if (!audit || (audit.action !== 'create' && audit.action !== 'remove')) throw new Error('无效的 Git worktree 审计记录');
+    return this.recordGitAuditStep(sessionId, () => buildGitWorktreeAuditStep(audit));
+  }
+
   /** 追消息：运行中注入下一轮；终态开新轮。injectedMessages 进入 SOP prompt。 */
   async sendMessage(input: {
     id: string;
@@ -815,47 +806,63 @@ export class LocalWorkbenchService {
     if (reconcilePending) await reconcilePending;
     const message = typeof input?.message === 'string' ? input.message.trim() : '';
     if (!message) throw new Error('消息不能为空');
-    const injectedMessages = Array.isArray(input?.injectedMessages)
-      ? input.injectedMessages
-        .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
-        .slice(0, 50)
-        .map((m) => m.slice(0, 20_000))
+    const rawInjected = Array.isArray(input?.injectedMessages)
+      ? input.injectedMessages.filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
       : [];
-    const current = await this.store.get(input.id);
-    if (!current) throw new Error('会话不存在');
-    // 只有「会话状态仍活跃」才走注入；取消/终态但 runner 尚在收尾时，
-    // 先等旧 run 的 done.finally 清掉 activeRuns，再开新轮——否则消息注入到
-    // 一个已在收尾的 run，plan 的 flushInjected 永不再消费，消息静默丢失。
-    const activeStatus = current.status === 'running' || current.status === 'waiting_approval';
-    const wasActive = activeStatus && (isLocalRunActive(input.id) || this.handles.has(input.id));
-    if (!wasActive && activeStatus) {
-      const old = this.runs.get(input.id);
-      if (old) await old.catch(() => undefined);
-    }
-    const saved = await this.persist(input.id, (s) => {
-      if (!wasActive && ['succeeded', 'failed', 'cancelled'].includes(s.status)) s.status = 'idle';
-      appendUserStep(s, message, this.now());
-    }, 'step');
-    if (wasActive) {
+    const injectedMaxItems = 50;
+    const injectedMaxChars = 20_000;
+    const injectedTruncated = '\n…（注入内容已截断）';
+    const clipInjected = (m: string): string => (m.length <= injectedMaxChars
+      ? m
+      : `${m.slice(0, injectedMaxChars - injectedTruncated.length)}${injectedTruncated}`);
+    // R31：已批准的计划正文优先保留（不被 50 条上限静默挤掉），其余按原序补足。
+    const planInjected = rawInjected.filter((m) => m.trimStart().startsWith('已批准的计划正文：'));
+    const otherInjected = rawInjected.filter((m) => !m.trimStart().startsWith('已批准的计划正文：'));
+    const keptOthers = otherInjected.slice(
+      0,
+      Math.max(0, injectedMaxItems - Math.min(planInjected.length, injectedMaxItems)),
+    );
+    const injectedMessages = [...keptOthers, ...planInjected.slice(0, injectedMaxItems)]
+      .slice(0, injectedMaxItems)
+      .map(clipInjected);
+    return this.queuedRuns.withLock(input.id, async () => {
+      const current = await this.store.get(input.id);
+      if (!current) throw new Error('会话不存在');
+      // 只有「会话状态仍活跃」才走注入；取消/终态但 runner 尚在收尾时，
+      // 先等旧 run 的 done.finally 清掉 activeRuns，再开新轮——否则消息注入到
+      // 一个已在收尾的 run，plan 的 flushInjected 永不再消费，消息静默丢失。
+      // queued 也属于活跃态：已起跑（有 handle）走注入，等槽则由该轮最新 SOP 消费。
       const handle = this.handles.get(input.id);
-      handle?.injectMessage(message);
-      for (const extra of injectedMessages) handle?.injectMessage(extra);
-      return saved;
-    }
-    let llm: LlmClient;
-    try {
-      llm = this.llmFor(saved.model);
-    } catch (err) {
-      const epoch = saved.runEpoch ?? 0;
-      return this.persist(input.id, (s) => {
-        s.status = 'failed';
-        s.error = errText(err);
-        s.lastFailure = classifyLocalFailure(err, { steps: s.steps });
-        s.runEpoch = epoch + 1;
-      }, 'error', epoch);
-    }
-    void this.startRun(input.id, llm, saved, injectedMessages);
-    return await this.currentAfterStart(input.id, saved);
+      const starting = handle === undefined && this.activeRunSlots.has(input.id);
+      const target = classifySendTarget(current.status, handle !== undefined, starting, isLocalRunActive(input.id));
+      if (target.awaitOld) {
+        const old = this.runs.get(input.id);
+        if (old) await old.catch(() => undefined);
+      }
+      const saved = await this.persist(input.id, (s) => {
+        if (!target.live && ['succeeded', 'failed', 'cancelled'].includes(s.status)) s.status = 'idle';
+        appendUserStep(s, message, this.now());
+      }, 'step');
+      // 落盘后分流：已起跑→注入；起跑中→挂 pending；仍排队→并入队列项（保持 queued/位置/总数）。
+      if (this.queuedRuns.routeFollowUp({
+        id: input.id, message, extras: injectedMessages, live: target.live, handle,
+        queue: this.resumeQueue, handles: this.handles, activeRunSlots: this.activeRunSlots,
+      })) return saved;
+      let llm: LlmClient;
+      try {
+        llm = this.llmFor(saved.model, saved.thoughtLevel);
+      } catch (err) {
+        const epoch = saved.runEpoch ?? 0;
+        return this.persist(input.id, (s) => {
+          s.status = 'failed';
+          s.error = errText(err);
+          s.lastFailure = classifyLocalFailure(err, { steps: s.steps });
+          s.runEpoch = epoch + 1;
+        }, 'error', epoch);
+      }
+      void this.startRun(input.id, llm, saved, injectedMessages);
+      return await this.currentAfterStart(input.id, saved);
+    });
   }
 
   async cancel(id: string): Promise<LocalSession> {
@@ -930,7 +937,7 @@ export class LocalWorkbenchService {
         tool,
         decision: decision === 'granted' ? 'grant' : 'deny',
         scope,
-      });
+      }, saved.workspaceRoot);
     }
     this.gate.decide(input.id, input.key, decision);
     return saved;
@@ -950,6 +957,12 @@ export class LocalWorkbenchService {
       this.pumpResumeQueue();
     }
     return { deleted };
+  }
+
+  async searchSessions(rawQuery: unknown): Promise<LocalSessionSearchHit[]> {
+    const query = normalizeSearchQuery(rawQuery); if (!query) return [];
+    const deadline = Date.now() + 2_000;
+    return searchSessionList(await withDeadline(this.store.list(), deadline, [] as LocalSession[]), query, deadline);
   }
 
   getProviders(): LocalProviderView[] {
@@ -1014,12 +1027,14 @@ function instance(): LocalWorkbenchService {
 
 export const localAgentService = {
   listSessions: (options?: { includeDeleted?: boolean }) => instance().listSessions(options),
+  searchSessions: (query: string) => instance().searchSessions(query),
   getSession: (id: string) => instance().getSession(id),
   renameSession: (id: string, title: string) => instance().renameSession(id, title),
   setPermissionMode: (input: {
     id: string;
     permissionMode: SessionPermissionMode;
   }) => instance().setPermissionMode(input),
+  setSessionThoughtLevel: (id: string, thoughtLevel?: string) => instance().setSessionThoughtLevel(id, thoughtLevel),
   markSessionRead: (id: string, onlyAt?: string | null) => instance().markSessionRead(id, onlyAt),
   setSessionPinned: (id: string, pinned: boolean) => instance().setSessionPinned(id, pinned),
   setSessionArchived: (id: string, archived: boolean) => instance().setSessionArchived(id, archived),
@@ -1037,6 +1052,7 @@ export const localAgentService = {
   rewindToCheckpoint: (input: RewindInput) => instance().rewindToCheckpoint(input),
   recordGitWriteAudit: (sessionId: string, audit: GitWriteAudit) =>
     instance().recordGitWriteAudit(sessionId, audit),
+  recordGitWorktreeAudit: (sessionId: string, audit: GitWorktreeAudit) => instance().recordGitWorktreeAudit(sessionId, audit),
   sendMessage: (input: {
     id: string;
     message: string;

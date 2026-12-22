@@ -119,6 +119,7 @@ async function main(): Promise<void> {
         checkedIds.push(id);
         return { workspaceRoot: base };
       },
+      getTrustedSessionRoots: () => [base],
     };
     const tabChunks: string[] = [];
     const tabUnsubscribe = onTerminalData((p) => { if (p.sessionId === tab2) tabChunks.push(p.data); });

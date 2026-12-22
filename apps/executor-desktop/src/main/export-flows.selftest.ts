@@ -620,6 +620,14 @@ function main(): void {
     );
   }
 
+  // R31：baseUrl 内嵌凭据 / 新补认证头在导出、导入、诊断统一剔除；普通 baseUrl/头保留。
+  { const u = 'https://user:token@host/v1?api_key=x';
+    const c = { executorToken: EXPORT_TOKEN_MASK, localAgentProviders: [{ id: 'p', baseUrl: u, model: 'm', headers: { 'x-functions-key': 'fn-secret-123', 'X-Trace-Id': 'trace-ok' } }] };
+    const e = JSON.stringify(buildConfigExportPayload(c)), d = JSON.stringify(buildDiagnosticReport({ now: new Date(0), runtime: { appVersion: 'x', electronVersion: 'x', nodeVersion: 'x', chromeVersion: 'x', platform: 'x', arch: 'x', osRelease: 'x' }, config: c, recentLogs: [u], knownSecrets: [] }));
+    assert.ok(e.includes('https://host/v1') && !e.includes('user:token') && !e.includes('api_key=x') && !e.includes('fn-secret-123') && !JSON.stringify((parseImportedConfig(c) as { payload?: unknown }).payload).includes('user:token') && !d.includes('user:token') && !d.includes('api_key=x') && !d.includes('fn-secret-123') && d.includes('trace-ok') && JSON.parse(d).meta.redactedKeys.includes('localAgentProviders'), 'R31: 导出/导入/诊断剥离 baseUrl 与认证头凭据');
+    assert.ok(JSON.stringify(buildConfigExportPayload({ executorToken: EXPORT_TOKEN_MASK, localAgentProviders: [{ id: 'p', baseUrl: 'https://api.example.com/v1' }] })).includes('"baseUrl":"https://api.example.com/v1"'), 'R31: 普通 baseUrl 导出不变');
+  }
+
   console.log(
     'export-flows selftest: all assertions passed (export mask guard, import whitelist + ' +
       'token-strip, 200MB gate, diagnostic report (5 sections + secret redaction + bounded size), ' +

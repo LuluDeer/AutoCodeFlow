@@ -13,7 +13,8 @@ const electronLog = require('electron-log') as { transports?: any; default?: any
 }
 import { LocalSessionStore, normalizeLocalSession } from './session-store';
 import { LocalWorkbenchService, startStaleReconcile } from './service';
-import type { LocalProviderConfig } from './types';
+import type { LocalProviderConfig, LocalSession, LocalStep } from './types';
+import type { LlmClient } from '../agent/runtime';
 import {
   createBasicServiceHarness,
   createPermissionServiceHarness,
@@ -21,10 +22,136 @@ import {
   createStaleServiceHarness,
   installServiceSelftestStorageStub,
   memoryConfig,
+  PLAN,
   resetServiceSelftestStorageStub,
   sleep,
   waitUntil,
 } from './service-selftest-parts';
+
+/** 正文检索自检独立成顶层函数，避免 main() 越过 300 行函数体上限。 */
+async function verifySessionSearch(base: string, llm: LlmClient): Promise<void> {
+  const searchBase = fs.mkdtempSync(path.join(base, 'ws-search-'));
+  const searchStore = new LocalSessionStore(searchBase);
+  const searchSvc = new LocalWorkbenchService({
+    store: searchStore, configStore: memoryConfig(), llmFactory: () => llm, approvalRequired: false,
+  });
+  const stamp = '2026-12-20T00:00:00.000Z';
+  const makeSession = (id: string, goal: string, steps: LocalStep[], deletedAt?: string): LocalSession => ({
+    id, title: id, goal, workspaceRoot: searchBase, status: 'idle',
+    createdAt: stamp, updatedAt: stamp, model: 'fake-model', steps, approvals: [],
+    ...(deletedAt ? { deletedAt } : {}),
+  });
+  const detailStep: LocalStep = {
+    seq: 1, kind: 'tool', summary: '无关摘要',
+    detail: '命中词出现在正文里 sk-abcdefghijklmnop /Users/me/secret.txt',
+    timestamp: stamp,
+  };
+  await searchStore.save(makeSession('search-detail', '无关目标', [detailStep]));
+  await searchStore.save(makeSession('search-deleted', '无关目标', [{ ...detailStep }], stamp));
+  await searchStore.save(makeSession('search-goal', '命中词在目标里', []));
+  for (let i = 0; i < 22; i += 1) {
+    await searchStore.save(makeSession(`search-cap-${i}`, '无关目标', [
+      { seq: 1, kind: 'assistant', summary: `命中词 ${i}`, timestamp: stamp },
+    ]));
+  }
+  assert.deepEqual(await searchSvc.searchSessions('   '), [], '空白 query 不检索');
+  assert.deepEqual(await searchSvc.searchSessions('x'.repeat(201)), [], '超 200 字 query 拒绝');
+  assert.deepEqual(await searchSvc.searchSessions(42 as unknown as string), [], '非字符串 query 拒绝');
+  const hits = await searchSvc.searchSessions('  命中词  ');
+  assert.equal(hits.length, 20, '命中上限 20');
+  assert.equal(hits.some((h) => h.sessionId === 'search-deleted'), false, '软删会话跳过');
+  const detail = hits.find((h) => h.sessionId === 'search-detail');
+  assert.ok(detail, 'steps.detail 必须参与检索（listSessions 摘要读不到）');
+  assert.ok(detail!.snippet.includes('命中词'));
+  assert.ok(Array.from(detail!.snippet).length <= 160, 'snippet ≤160 码点');
+  assert.equal(detail!.snippet.includes('sk-abcdefghijklmnop'), false, '密钥不得过桥');
+  assert.equal(detail!.snippet.includes('/Users/me/secret.txt'), false, '绝对路径不得过桥');
+  assert.ok(hits.some((h) => h.sessionId === 'search-goal'), 'goal 允许命中');
+  fs.writeFileSync(path.join(searchStore.getSessionsDir(), 'corrupt-1.json'), '{not json');
+  const afterCorrupt = await searchSvc.searchSessions('命中词');
+  assert.equal(afterCorrupt.length, 20, '坏会话文件静默跳过，其余命中不受影响');
+}
+
+/** R27：会话思考档位落盘 + service 把 override 传给本地 provider；relay 不注入。 */
+async function verifySessionThoughtLevel(base: string): Promise<void> {
+  const thoughtWs = fs.mkdtempSync(path.join(base, 'ws-thought-'));
+  const store = new LocalSessionStore(base);
+  const calls: Array<{ model: string; override?: string }> = [];
+  const thoughtLlm: LlmClient = { chat: async () => ({ ok: true, content: PLAN }) };
+  const svc = new LocalWorkbenchService({
+    store,
+    configStore: memoryConfig(),
+    llmFactory: (model, opts) => {
+      calls.push({ model, override: opts?.reasoningEffortOverride });
+      return thoughtLlm;
+    },
+    approvalRequired: false,
+  });
+  const events: string[] = [];
+  svc.subscribe((event) => {
+    if (event.type === 'status') events.push(String(event.session.thoughtLevel ?? ''));
+  });
+  const created = await svc.createSession({ goal: '产出 out.txt', workspaceRoot: thoughtWs, model: 'fake-model' });
+  assert.equal(created.thoughtLevel, undefined, '新会话默认无思考覆盖');
+  await svc.waitForRun(created.id);
+  assert.equal(calls[0]?.override, undefined, '无覆盖时不得传 override');
+
+  const high = await svc.setSessionThoughtLevel(created.id, 'high');
+  assert.equal(high.thoughtLevel, 'high');
+  assert.equal((await store.get(created.id))?.thoughtLevel, 'high', '思考档位必须落盘');
+  assert.ok(events.includes('high'), '切换思考档位必须广播 status 事件');
+  await svc.sendMessage({ id: created.id, message: '再跑一次' });
+  await svc.waitForRun(created.id);
+  assert.equal(calls[calls.length - 1]?.override, 'high', '本地 provider 必须收到会话 override');
+
+  await svc.setSessionThoughtLevel(created.id, 'off');
+  await svc.sendMessage({ id: created.id, message: '显式关闭思考' });
+  await svc.waitForRun(created.id);
+  assert.equal(calls[calls.length - 1]?.override, 'off', "'off' 必须原样传给本地 provider");
+
+  await svc.setSessionThoughtLevel(created.id, '');
+  assert.equal((await store.get(created.id))?.thoughtLevel, undefined, '空串清除覆盖');
+  await svc.sendMessage({ id: created.id, message: '恢复默认' });
+  await svc.waitForRun(created.id);
+  assert.equal(calls[calls.length - 1]?.override, undefined, '清除后不得继续传 override');
+
+  await assert.rejects(svc.setSessionThoughtLevel(created.id, 'bad value!'), /非法思考档位/);
+  await assert.rejects(svc.setSessionThoughtLevel('   ', 'high'), /会话 id 不能为空/);
+  await assert.rejects(svc.setSessionThoughtLevel('missing-session', 'high'), /会话不存在/);
+
+  // relay 路径：即使会话有 thoughtLevel，也不得把思考字段塞进 relay 请求体。
+  const relayBodies: Array<Record<string, unknown>> = [];
+  const relayWs = fs.mkdtempSync(path.join(base, 'ws-relay-thought-'));
+  const relayStore = new LocalSessionStore(fs.mkdtempSync(path.join(base, 'relay-store-')));
+  const relaySvc = new LocalWorkbenchService({
+    store: relayStore,
+    configStore: memoryConfig(),
+    approvalRequired: false,
+    relayDeps: {
+      adminApiUrl: 'http://relay.example',
+      executorToken: 'token',
+      address: 'address:1',
+      workDir: base,
+      fetchImpl: async (_url, init) => {
+        relayBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        return { ok: true, status: 200, text: async () => JSON.stringify({ content: PLAN }) };
+      },
+    },
+  });
+  const relaySession = await relaySvc.createSession({
+    goal: '产出 out.txt', workspaceRoot: relayWs, model: '__relay__',
+  });
+  await relaySvc.waitForRun(relaySession.id);
+  await relaySvc.setSessionThoughtLevel(relaySession.id, 'high');
+  await relaySvc.sendMessage({ id: relaySession.id, message: 'relay 第二轮' });
+  await relaySvc.waitForRun(relaySession.id);
+  assert.ok(relayBodies.length >= 2, 'relay 请求体必须真实捕获');
+  assert.equal(
+    relayBodies.every((body) => !('reasoning_effort' in body) && !('thinking' in body)),
+    true,
+    'relay 路径不得注入 reasoning_effort / thinking',
+  );
+}
 
 async function main(): Promise<void> {
   installServiceSelftestStorageStub();
@@ -126,9 +253,21 @@ async function main(): Promise<void> {
       await approvalService.decideApproval({ id: s2.id, key: p2.key, decision: 'grant', scope: 'workspace' });
       const f2 = await approvalService.waitForRun(s2.id);
       assert.equal(f2.status, 'succeeded', f2.error ?? '');
-      assert.deepEqual(await approvalStore.getWorkspaceApprovalRules(), [
+      assert.deepEqual(await approvalStore.getWorkspaceApprovalRules(ws), [
         { tool: 'local.trialRun', decision: 'grant', scope: 'workspace' },
-      ]);
+      ], 'service 必须按会话 workspaceRoot 写工作区规则');
+      const legacyRulesPath = path.join(base, 'local-agent', 'workspace-approval-rules.json');
+      assert.equal(fs.existsSync(legacyRulesPath), false,
+        'service 不得再把 workspace 规则写回旧全局文件');
+
+      // 8b. 无参调用仍只读旧全局文件：显式写入旧文件验证兼容契约，不掩盖新行为。
+      fs.writeFileSync(legacyRulesPath, JSON.stringify({
+        version: 1,
+        rules: [{ tool: 'legacy.only', decision: 'grant', scope: 'workspace' }],
+      }));
+      assert.deepEqual(await approvalStore.getWorkspaceApprovalRules(), [
+        { tool: 'legacy.only', decision: 'grant', scope: 'workspace' },
+      ], '无参调用只读旧全局文件');
       const s3 = await approvalService.createSession({ goal: '产出 out.txt', workspaceRoot: ws, model: 'fake-model' });
       const f3 = await approvalService.waitForRun(s3.id);
       assert.equal(f3.status, 'succeeded', f3.error ?? '');
@@ -295,6 +434,12 @@ async function main(): Promise<void> {
       );
       assert.notEqual(finalPlan.status, 'succeeded', 'plan 模式收紧为 minimal 后不得执行沙箱试跑成功');
     }
+
+    // 14. 正文检索边界（helper 定义在文件顶层，避免 main() 函数体超限）。
+    await verifySessionSearch(base, llm);
+
+    // 15. R27：思考档位持久化 + 本地 provider override + relay 不注入。
+    await verifySessionThoughtLevel(base);
 
     console.log('local-agent/service selftest ok');
   } finally {

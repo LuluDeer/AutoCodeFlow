@@ -12,6 +12,7 @@
  *   ④ `src/renderer/ui/` 分层边界：
  *      - 相对 import 解析后必须仍在 `src/renderer/ui/` 内
  *      - 非相对 import 只允许白名单包：`react`、`radix-ui`、`class-variance-authority`、`clsx`、`tailwind-merge`、`lucide-react`
+ *   ⑤ 状态色对比度：globals.css 的明暗语义 token 经 contrast-check 计算全部 ≥ AA 4.5:1
  *
  * 用法（包根由脚本自身位置推出，不依赖 cwd）：
  *   node apps/executor-desktop/scripts/ui-design-system-guard.mjs
@@ -27,6 +28,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from '../../../scripts/lib/script-entry.mjs';
+import { checkContrast } from './contrast-check.mjs';
 
 export const SCRIPT_PATH = fileURLToPath(import.meta.url);
 export const PACKAGE_ROOT = resolve(dirname(SCRIPT_PATH), '..');
@@ -64,9 +66,15 @@ export const REQUIRED_SEMANTIC_TOKENS = [
   '--accent-soft',
   '--accent-fg',
   '--success',
+  '--success-soft',
   '--warning',
+  '--warning-soft',
   '--danger',
+  '--danger-soft',
   '--info',
+  '--on-success',
+  '--on-warning',
+  '--on-danger',
 ];
 
 export const REQUIRED_ROOT_TOKENS = [
@@ -104,6 +112,9 @@ export const REQUIRED_THEME_INLINE_MAPPINGS = [
   '--color-warning',
   '--color-danger',
   '--color-info',
+  '--color-on-success',
+  '--color-on-warning',
+  '--color-on-danger',
 ];
 
 export const FORBIDDEN_LEGACY_CSS_FILES = [
@@ -254,6 +265,7 @@ export function check(root = PACKAGE_ROOT) {
   const uiDir = join(rootAbs, UI_DIR_REL);
   const rendererDir = join(rootAbs, RENDERER_DIR_REL);
   const globalsCssPath = join(rootAbs, GLOBALS_CSS_REL);
+  const contrastResult = checkContrast(rootAbs);
 
   const uiCodeFiles = walkFiles(uiDir).filter((f) => TS_CODE_RE.test(f));
   const rendererCodeFiles = walkFiles(rendererDir).filter((f) => TS_CODE_RE.test(f));
@@ -357,6 +369,12 @@ export function check(root = PACKAGE_ROOT) {
     zeroAntdImports: { ok: antdImports.length === 0, violations: antdImports },
     zeroLegacyCss: { ok: legacyCssPresent.length === 0, files: legacyCssPresent },
     uiLayerBoundary: { ok: uiBoundaryViolations.length === 0, violations: uiBoundaryViolations },
+    contrastTokens: {
+      ok: contrastResult.ok,
+      issues: contrastResult.issues,
+      pairsChecked: contrastResult.pairs.length,
+      minRatio: contrastResult.minPair ? Number(contrastResult.minPair.ratio.toFixed(2)) : null,
+    },
   };
 
   const ok =
@@ -375,6 +393,37 @@ export function check(root = PACKAGE_ROOT) {
   };
 }
 
+const FIXTURE_THEME_TOKENS = {
+  light: {
+    '--bg-surface': '#ffffff',
+    '--surface-card': '#f8f9fb',
+    '--bg-elevated': '#ffffff',
+    '--success': '#065f46',
+    '--success-soft': 'rgba(5, 150, 105, 0.09)',
+    '--warning': '#92400e',
+    '--warning-soft': 'rgba(217, 119, 6, 0.1)',
+    '--danger': '#b91c1c',
+    '--danger-soft': 'rgba(220, 38, 38, 0.09)',
+    '--on-success': '#ffffff',
+    '--on-warning': '#ffffff',
+    '--on-danger': '#ffffff',
+  },
+  dark: {
+    '--bg-surface': '#16181d',
+    '--surface-card': '#1d2027',
+    '--bg-elevated': '#1e2128',
+    '--success': '#34d399',
+    '--success-soft': 'rgba(52, 211, 153, 0.13)',
+    '--warning': '#fbbf24',
+    '--warning-soft': 'rgba(251, 191, 36, 0.13)',
+    '--danger': '#f87171',
+    '--danger-soft': 'rgba(248, 113, 113, 0.13)',
+    '--on-success': '#111114',
+    '--on-warning': '#111114',
+    '--on-danger': '#111114',
+  },
+};
+
 function makeFixtureRoot() {
   const dir = mkdtempSync(join(tmpdir(), 'acf-ui-guard-'));
   const uiDir = join(dir, UI_DIR_REL);
@@ -384,12 +433,13 @@ function makeFixtureRoot() {
   mkdirSync(stylesDir, { recursive: true });
   mkdirSync(pagesDir, { recursive: true });
 
-  const tokenLines = REQUIRED_SEMANTIC_TOKENS.map((t) => `  ${t}: #111111;`).join('\n');
+  const tokenLinesFor = (theme) =>
+    REQUIRED_SEMANTIC_TOKENS.map((t) => `  ${t}: ${FIXTURE_THEME_TOKENS[theme][t] ?? '#111111'};`).join('\n');
   const rootExtraLines = REQUIRED_ROOT_TOKENS.map((t) => `  ${t}: 14px;`).join('\n');
   const mapLines = REQUIRED_THEME_INLINE_MAPPINGS.map((t) => `  ${t}: var(--bg-app);`).join('\n');
   writeFileSync(
     join(dir, GLOBALS_CSS_REL),
-    `@import "tailwindcss";\n:root {\n${tokenLines}\n${rootExtraLines}\n}\n[data-theme="dark"] {\n${tokenLines}\n}\n@theme inline {\n${mapLines}\n}\n`,
+    `@import "tailwindcss";\n:root {\n${tokenLinesFor('light')}\n${rootExtraLines}\n}\n[data-theme="dark"] {\n${tokenLinesFor('dark')}\n}\n@theme inline {\n${mapLines}\n}\n`,
     'utf8',
   );
 
@@ -506,7 +556,34 @@ export function runSelftest() {
     }
   }
 
-  console.log('ui-design-system-guard selftest: all 6 assertions passed');
+  // 7. 状态色对比度不足 / 缺少 on-* 前景令牌必须判红
+  {
+    const dir = makeFixtureRoot();
+    try {
+      const p = join(dir, GLOBALS_CSS_REL);
+      const orig = readFileSync(p, 'utf8');
+      const broken = orig
+        .replace('--success: #065f46;', '--success: #059669;')
+        .replace('--on-danger: #111114;', '--on-danger: #ffffff;');
+      assert.notEqual(broken, orig);
+      writeFileSync(p, broken, 'utf8');
+      const res = check(dir);
+      assert.equal(res.ok, false);
+      assert.equal(res.checks.contrastTokens.ok, false);
+      assert.ok(res.checks.contrastTokens.issues.some((s) => s.includes('--success')));
+      assert.ok(res.checks.contrastTokens.issues.some((s) => s.includes('--on-danger')));
+
+      writeFileSync(p, orig.replace('--on-warning: #111114;', ''), 'utf8');
+      const missingRes = check(dir);
+      assert.equal(missingRes.ok, false);
+      assert.equal(missingRes.checks.contrastTokens.ok, false);
+      assert.ok(missingRes.checks.contrastTokens.issues.some((s) => s.includes('缺少 --on-warning')));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  console.log('ui-design-system-guard selftest: all 7 assertions passed');
 }
 
 function formatReport(res) {
@@ -514,7 +591,8 @@ function formatReport(res) {
     return (
       `✔ UI 设计系统守卫通过（Tailwind v4 + Radix UI + lucide-react）：` +
       `扫描 ui=${res.scanned.uiCodeFiles} 个、renderer=${res.scanned.rendererCodeFiles} 个源文件；` +
-      `globals.css 令牌齐全、零 antd 残留、零旧层 CSS、ui/ 分层边界干净。`
+      `globals.css 令牌齐全、状态色对比度 ${res.checks.contrastTokens.pairsChecked} 组全部 ≥ AA、` +
+      `零 antd 残留、零旧层 CSS、ui/ 分层边界干净。`
     );
   }
   const lines = ['✘ UI 设计系统守卫未通过：'];
@@ -523,6 +601,7 @@ function formatReport(res) {
   for (const v of res.checks.zeroAntdImports.violations) lines.push(`  [antd 残留] ${v}`);
   for (const f of res.checks.zeroLegacyCss.files) lines.push(`  [旧层 CSS] 禁止保留 ${f}`);
   for (const v of res.checks.uiLayerBoundary.violations) lines.push(`  [ui 分层] ${v}`);
+  for (const issue of res.checks.contrastTokens.issues) lines.push(`  [对比度] ${issue}`);
   return lines.join('\n');
 }
 

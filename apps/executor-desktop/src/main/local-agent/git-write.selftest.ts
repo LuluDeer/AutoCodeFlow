@@ -136,7 +136,7 @@ async function createCtx(base: string): Promise<Ctx> {
   const deps: GitWriteDeps = {
     resolveWorkspaceRoot: (sid) => resolveIpcWorkspaceRoot(
       { sessionId: sid },
-      { getSession: (id) => service.getSession(id) },
+      { getSession: (id) => service.getSession(id), getTrustedSessionRoots: () => [repo] },
     ),
     recordAudit: (sid, audit) => service.recordGitWriteAudit(sid, audit),
     isWriteEnabled: () => true,
@@ -574,7 +574,7 @@ async function testRejections(ctx: Ctx): Promise<void> {
       ...deps,
       resolveWorkspaceRoot: (sid) => resolveIpcWorkspaceRoot(
         { sessionId: sid },
-        { getSession: async () => ({ workspaceRoot: '/' }) },
+        { getSession: async () => ({ workspaceRoot: '/' }), getTrustedSessionRoots: () => ['/'] },
       ),
     },
   ), /protected system directory/);
@@ -832,6 +832,10 @@ function loadConfigStoreForGitPermission(): {
     if (spec === './logger' || spec === '../logger') return { warn: () => {}, info: () => {}, error: () => {} };
     if (spec === './token-crypto') return { encryptToken: () => null, decryptToken: (v: unknown) => v, isValueEncrypted: () => true };
     if (spec === './personal-node/node-store') return { normalizeBinding: () => null };
+    // R23：config-store 新增的纯函数消毒模块（零 Electron 依赖），注入真实编译产物。
+    if (spec === './local-agent/r23-provider-fields') {
+      return require(path.join(dir, 'r23-provider-fields'));
+    }
     if (spec === './config-recovery') {
       return {
         createStoreToleratingCorruption: ({ createStore }: { createStore: () => unknown }) => ({ store: createStore() }),

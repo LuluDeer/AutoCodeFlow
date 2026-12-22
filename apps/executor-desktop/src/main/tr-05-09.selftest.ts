@@ -255,10 +255,11 @@ function tr05RendererSelftest(): void {
     2,
     'TR-05: texts.ts 的 zh/en 两表都必须有 cfgx.checkUpToDate（成对）',
   );
-  const banner = fs.readFileSync(path.join(root, 'components', 'UpdateBanner.tsx'), 'utf-8');
+  // V2 页面清理后旧 UpdateBanner 已删除：检查终态只在设置页文案里呈现，
+  // 不再有常驻横幅冒充检查完成；这里钉住旧组件不得回归。
   assert.ok(
-    banner.includes("if (phase === 'idle') return null;"),
-    'TR-05: UpdateBanner idle 态必须保持不渲染（不得用横幅冒充检查完成）',
+    !fs.existsSync(path.join(root, 'components', 'UpdateBanner.tsx')),
+    'TR-05: 旧 UpdateBanner 不得回归（不得用横幅冒充检查完成）',
   );
   const preload = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload', 'index.ts'), 'utf-8');
   assert.ok(

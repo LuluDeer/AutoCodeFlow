@@ -4,6 +4,15 @@
  */
 import { decryptToken, encryptToken, isValueEncrypted } from '../token-crypto';
 import type { LlmClient } from '../agent/runtime';
+import { promises as dnsPromises } from 'node:dns';
+import { isIP } from 'node:net';
+import { describeConnectionError, describeConnectionMessage } from '../network-util';
+import {
+  classifyHostname,
+  isForbiddenAdminApiHost,
+  isPrivateOrLocalHost,
+  parseHttpUrl,
+} from '../security-policy';
 import type {
   LocalModelConfig,
   LocalProviderConfig,
@@ -11,6 +20,16 @@ import type {
   ProviderApiFormat,
   ProviderReasoningEffort,
 } from './types';
+import {
+  mergeProviderRequestHeaders,
+  providerApiFormatBlockReason,
+  redactProviderSecret,
+  resolveProviderTimeoutMs,
+} from './r29-provider-request';
+import {
+  assertWritableProviderHeaders,
+  sanitizeProviderHeaders,
+} from './r23-provider-fields';
 
 /**
  * 与 config-store.isStrictTokenEncryption 同判据（内联以免 provider 模块 import
@@ -71,13 +90,22 @@ export interface LocalProviderView {
   enabled: boolean;
 }
 
+/**
+ * R32 安全审计 P2：`localAgent:testProvider` 的 DNS 注入面（selftest 用）。
+ * 生产默认走 `dns.promises.lookup(hostname, { all: true, verbatim: true })`。
+ */
+export type ProviderTestDnsLookup = (
+  hostname: string,
+) => Promise<ReadonlyArray<{ address: string; family: number }>>;
+
 export interface ResolveProviderOptions {
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+  /** R27：会话级思考档位覆盖；'off' 显式关闭模型级配置。 */
+  reasoningEffortOverride?: string;
 }
 
 const API_KEY_MASK = '******';
-const DEFAULT_TIMEOUT_MS = 60_000;
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
 
 function errText(err: unknown): string {
@@ -120,6 +148,113 @@ export function isSameProviderOrigin(a: unknown, b: unknown): boolean {
   return left !== '' && left === right;
 }
 
+/**
+ * R32 P2-8：`testLocalProvider` 的出网目标判定（SSRF 闸）。
+ *
+ * 背景：渲染层可在 testProvider 入参里带任意 baseUrl，主进程直接 fetch `/models`，
+ * 旧实现只做字符串清理，等于把主进程当成内网/元数据探测器。这里复用
+ * config:test-connection 同一套 security-policy 主机分类与 URL 解析，口径与中台
+ * 连通性测试保持单一事实源。
+ *
+ * 与 config:test-connection 的差异（本地模型接入 UX，不可破坏）：
+ *  · **loopback 一律放行**：设置页「添加 provider」在未保存（无 id）状态下就要测
+ *    本机 LM Studio（127.0.0.1:1234）/ Ollama（127.0.0.1:11434），禁掉等于弄坏
+ *    本地模型接入流程；
+ *  · **私网（RFC1918 / CGNAT / fake-ip 等）非 loopback**：仅当与某个**已保存**
+ *    provider 同 origin 时放行（编辑已有内网 provider 的正常路径）；未保存草稿
+ *    指向内网 IP 一律拒绝；
+ *  · metadata / link-local / unspecified / multicast / reserved 字面量：一律拒绝；
+ *  · **域名目标**：fetch 前 DNS 预检（lookup all），任一解析地址落在 loopback /
+ *    私网 / 上述危险段即拒绝（防 DNS rebinding 把公网名解析到内网）；
+ *  · DNS 失败不回显解析结果，只回 network-util 的稳定错误文案。
+ *
+ * TOCTOU：DNS 预检与真正 connect 之间仍可能被 rebinding；该通道是「用户点测试」
+ * 的诊断面，不是网络边界，残余风险与 connection-probe.ts 记录一致。
+ */
+type ProviderTestDenyReason =
+  | 'invalid-url'
+  | 'unsupported-protocol'
+  | 'forbidden-host'
+  | 'private-target'
+  | 'dns-private'
+  | 'dns-failed';
+
+type ProviderTestTargetVerdict =
+  | { allowed: true; url: URL }
+  | { allowed: false; reason: ProviderTestDenyReason; message: string };
+
+async function evaluateProviderTestTarget(
+  store: LocalProviderConfigStore,
+  rawUrl: unknown,
+  dnsLookup: ProviderTestDnsLookup,
+): Promise<ProviderTestTargetVerdict> {
+  const parsed = parseHttpUrl(rawUrl);
+  if (!parsed.ok) {
+    if (parsed.reason === 'protocol') {
+      let protocol = '';
+      if (typeof rawUrl === 'string') {
+        try {
+          protocol = new URL(rawUrl.trim()).protocol;
+        } catch {
+          protocol = '';
+        }
+      }
+      return {
+        allowed: false,
+        reason: 'unsupported-protocol',
+        message: describeConnectionMessage({ kind: 'unsupportedProtocol', protocol }),
+      };
+    }
+    return { allowed: false, reason: 'invalid-url', message: '无效的 URL：必须是绝对 http(s) 地址' };
+  }
+  const url = parsed.url;
+  // WHATWG hostname 对 IPv6 字面量保留方括号；分类与 DNS 都需要裸地址。
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+
+  if (isForbiddenAdminApiHost(hostname)) {
+    return {
+      allowed: false,
+      reason: 'forbidden-host',
+      message: '已拒绝连接测试：目标为链路本地/元数据/未指定/多播/保留地址',
+    };
+  }
+  const category = classifyHostname(hostname);
+  if (category === 'loopback') {
+    return { allowed: true, url };
+  }
+  if (category === 'private') {
+    const savedOrigin = store.getLocalAgentProviders().some((p) => isSameProviderOrigin(p.baseUrl, rawUrl));
+    if (savedOrigin) return { allowed: true, url };
+    return {
+      allowed: false,
+      reason: 'private-target',
+      message: '已拒绝连接测试：内网地址需先保存为同来源 provider 后再测试',
+    };
+  }
+  // 字面量公网 IP 直接放行；域名（unknown）走 DNS 预检。
+  if (isIP(hostname) !== 0) {
+    return { allowed: true, url };
+  }
+  let addresses: ReadonlyArray<{ address: string; family: number }>;
+  try {
+    addresses = await dnsLookup(hostname);
+  } catch (err: unknown) {
+    return {
+      allowed: false,
+      reason: 'dns-failed',
+      message: describeConnectionError((err as NodeJS.ErrnoException)?.code),
+    };
+  }
+  if (addresses.length === 0 || addresses.some((addr) => isPrivateOrLocalHost(addr.address))) {
+    return {
+      allowed: false,
+      reason: 'dns-private',
+      message: '已拒绝连接测试：域名解析到本地/内网地址',
+    };
+  }
+  return { allowed: true, url };
+}
+
 function normalizeNumber(raw: unknown, min: number, max: number): number | undefined {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
   return Math.min(max, Math.max(min, raw));
@@ -158,6 +293,43 @@ function cleanReasoningEffort(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   return trimmed && REASONING_EFFORT_RE.test(trimmed) ? trimmed : undefined;
+}
+
+/**
+ * R23：生成要合并进本地 provider 请求体的思考字段（纯函数，不改 provider 入参）。
+ * 取当前 model 的 modelConfigs[model] 配置，缺省回落 provider 顶层同名字段。
+ *  - openai-completions / openai-responses：effort 经 cleanReasoningEffort 归一，
+ *    非空且 !== 'off'（大小写不敏感）才写 reasoning_effort；'off'/空/非法一律
+ *    不发，也不臆造 thinking_budget。
+ *  - anthropic-messages：仅当预算为有限正数时写
+ *    thinking: { type: 'enabled', budget_tokens: <整数> }；无预算不写 thinking，
+ *    也绝不把 effort 猜成预算值。
+ *  - 其它/未知 apiFormat：一律不写思考字段（fail-closed）。
+ *  - override（会话级）：'off' 一律不写 reasoning_effort / thinking；
+ *    非空非 off 仅覆盖 openai 的 reasoning_effort，anthropic 仍只看 thinkingBudget。
+ */
+export function reasoningRequestBodyFor(
+  provider: LocalAgentProviderRecord,
+  model: string = provider.model,
+  override?: string,
+): Record<string, unknown> {
+  const cleanOverride = override === undefined ? undefined : cleanReasoningEffort(override);
+  if (cleanOverride && cleanOverride.toLowerCase() === 'off') return {};
+  const cfg = provider.modelConfigs?.[model];
+  if (provider.apiFormat === 'openai-completions' || provider.apiFormat === 'openai-responses') {
+    const effort = cleanOverride ?? cleanReasoningEffort(cfg?.reasoningEffort ?? provider.reasoningEffort);
+    if (effort && effort.toLowerCase() !== 'off') return { reasoning_effort: effort };
+    return {};
+  }
+  if (provider.apiFormat === 'anthropic-messages') {
+    // 顶层 thinkingBudget 仅作兼容回退：写路径当前只把预算存进 modelConfigs。
+    const raw = cfg?.thinkingBudget
+      ?? (provider as LocalAgentProviderRecord & { thinkingBudget?: number }).thinkingBudget;
+    const budget = typeof raw === 'number' && Number.isFinite(raw) ? Math.floor(raw) : 0;
+    if (budget > 0) return { thinking: { type: 'enabled', budget_tokens: budget } };
+    return {};
+  }
+  return {};
 }
 
 function normalizeModelConfig(raw: unknown): LocalModelConfig | undefined {
@@ -210,44 +382,32 @@ function normalizeModelsList(raw: unknown, primary: string): string[] | undefine
   return out.length > 0 ? out : undefined;
 }
 
-function normalizeHeaders(raw: unknown): Record<string, string> | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const out: Record<string, string> = {};
-  let count = 0;
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    const k = key.trim();
-    if (!k || k.length > 128 || !/^[A-Za-z0-9-]+$/.test(k)) continue;
-    if (typeof value !== 'string') continue;
-    const v = value.trim().slice(0, 1024);
-    if (!v) continue;
-    out[k] = v;
-    count += 1;
-    if (count >= 16) break;
-  }
-  return count > 0 ? out : undefined;
-}
-
 export function getProviderViews(store: LocalProviderConfigStore): LocalProviderView[] {
-  return store.getLocalAgentProviders().map((p) => ({
-    id: p.id,
-    label: p.label || p.id,
-    model: p.model,
-    ...(p.models && p.models.length > 0 ? { models: p.models } : {}),
-    ...(p.modelConfigs && Object.keys(p.modelConfigs).length > 0 ? { modelConfigs: p.modelConfigs } : {}),
-    ...(p.apiFormat ? { apiFormat: p.apiFormat } : {}),
-    baseUrlMasked: maskBaseUrl(p.baseUrl),
-    apiKeyMasked: !!p.apiKeyEnc,
-    apiKeyPlaintext: !!p.apiKeyEnc && !providerKeyIsEncrypted(p),
-    ...(p.contextWindow !== undefined ? { contextWindow: p.contextWindow } : {}),
-    ...(p.temperature !== undefined ? { temperature: p.temperature } : {}),
-    ...(p.maxTokens !== undefined ? { maxTokens: p.maxTokens } : {}),
-    ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort } : {}),
-    ...(p.supportsVision !== undefined ? { supportsVision: p.supportsVision } : {}),
-    ...(p.supportsTools !== undefined ? { supportsTools: p.supportsTools } : {}),
-    ...(p.timeoutMs !== undefined ? { timeoutMs: p.timeoutMs } : {}),
-    ...(p.headers && Object.keys(p.headers).length > 0 ? { headers: p.headers } : {}),
-    enabled: p.enabled !== false,
-  }));
+  return store.getLocalAgentProviders().map((p) => {
+    // R30：跨 IPC 桥的 provider 视图只回显非认证自定义头；存储里的历史
+    // 认证头在这里被剔掉，明文绝不进 renderer。
+    const headers = sanitizeProviderHeaders(p.headers);
+    return {
+      id: p.id,
+      label: p.label || p.id,
+      model: p.model,
+      ...(p.models && p.models.length > 0 ? { models: p.models } : {}),
+      ...(p.modelConfigs && Object.keys(p.modelConfigs).length > 0 ? { modelConfigs: p.modelConfigs } : {}),
+      ...(p.apiFormat ? { apiFormat: p.apiFormat } : {}),
+      baseUrlMasked: maskBaseUrl(p.baseUrl),
+      apiKeyMasked: !!p.apiKeyEnc,
+      apiKeyPlaintext: !!p.apiKeyEnc && !providerKeyIsEncrypted(p),
+      ...(p.contextWindow !== undefined ? { contextWindow: p.contextWindow } : {}),
+      ...(p.temperature !== undefined ? { temperature: p.temperature } : {}),
+      ...(p.maxTokens !== undefined ? { maxTokens: p.maxTokens } : {}),
+      ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort } : {}),
+      ...(p.supportsVision !== undefined ? { supportsVision: p.supportsVision } : {}),
+      ...(p.supportsTools !== undefined ? { supportsTools: p.supportsTools } : {}),
+      ...(p.timeoutMs !== undefined ? { timeoutMs: p.timeoutMs } : {}),
+      ...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
+      enabled: p.enabled !== false,
+    };
+  });
 }
 
 /**
@@ -264,6 +424,8 @@ export function saveLocalProvider(
   if (!id || !input.config || input.config.kind !== 'openai-compatible') {
     throw new Error('provider id / kind 非法');
   }
+  // R30：认证类头先拒绝再落盘；提示与 ConfigStore 写闸同源。
+  assertWritableProviderHeaders(input.config.headers);
   const baseUrl = cleanUrl(input.config.baseUrl);
   const model = cleanModel(input.config.model);
   if (!baseUrl || !model) throw new Error('provider baseUrl / model 必填');
@@ -335,7 +497,7 @@ export function saveLocalProvider(
   if (typeof (primaryModelCfg?.supportsTools ?? input.config.supportsTools) === 'boolean') {
     next.supportsTools = primaryModelCfg?.supportsTools ?? input.config.supportsTools;
   }
-  const headers = normalizeHeaders(input.config.headers);
+  const headers = sanitizeProviderHeaders(input.config.headers);
   if (headers) next.headers = headers;
 
   const index = list.findIndex((p) => p.id === id);
@@ -352,17 +514,23 @@ export function saveLocalProvider(
 export async function testLocalProvider(
   store: LocalProviderConfigStore,
   input: { id?: string; baseUrl?: string; apiKey?: string; apiFormat?: ProviderApiFormat; headers?: Record<string, string> },
-  fetchImpl: typeof fetch = fetch,
+  options: { fetchImpl?: typeof fetch; dnsLookup?: ProviderTestDnsLookup } = {},
 ): Promise<LocalProviderTestResult> {
   const existing = input.id ? store.getLocalAgentProviders().find((p) => p.id === cleanId(input.id)) : undefined;
   const baseUrl = cleanUrl(input.baseUrl) || (existing ? cleanUrl(existing.baseUrl) : '');
   if (!baseUrl) {
     return { ok: false, latencyMs: 0, message: '请先填写 Base URL' };
   }
+  // R32 P2-8：出网目标先过 SSRF 闸（loopback 放行；私网需已保存同源；域名 DNS 预检）。
+  const dnsLookup = options.dnsLookup ?? ((hostname: string) => dnsPromises.lookup(hostname, { all: true, verbatim: true }));
+  const verdict = await evaluateProviderTestTarget(store, baseUrl, dnsLookup);
+  if (!verdict.allowed) {
+    return { ok: false, latencyMs: 0, message: verdict.message };
+  }
   const url = `${baseUrl}/models`;
   const reqHeaders: Record<string, string> = {
     Accept: 'application/json',
-    ...(normalizeHeaders(input.headers) ?? existing?.headers ?? {}),
+    ...(sanitizeProviderHeaders(input.headers) ?? sanitizeProviderHeaders(existing?.headers) ?? {}),
   };
   let bearer = typeof input.apiKey === 'string' && input.apiKey !== API_KEY_MASK ? input.apiKey.trim() : '';
   if (!bearer && existing?.apiKeyEnc && isSameProviderOrigin(existing.baseUrl, baseUrl)) {
@@ -377,6 +545,7 @@ export async function testLocalProvider(
     }
   }
 
+  const fetchImpl = options.fetchImpl ?? fetch;
   const startedAt = Date.now();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 6_000);
@@ -407,11 +576,14 @@ export async function testLocalProvider(
     };
   } catch (err) {
     const latencyMs = Math.max(1, Date.now() - startedAt);
-    const msg = errText(err);
-    if (/abort|timeout/i.test(msg)) {
+    const message = errText(err);
+    if (/abort|timeout/i.test(message)) {
       return { ok: false, latencyMs, message: '连接超时（6s），请检查网络或地址' };
     }
-    return { ok: false, latencyMs, message: `连接失败：${msg.slice(0, 120)}` };
+    // R32 P2-8：不回显 err.message（Node 消息可能带解析后的地址），只按 errno 码归一。
+    const code = (err as NodeJS.ErrnoException)?.code
+      ?? (err as { cause?: NodeJS.ErrnoException })?.cause?.code;
+    return { ok: false, latencyMs, message: describeConnectionError(code) };
   } finally {
     clearTimeout(timer);
   }
@@ -664,13 +836,15 @@ export function resolveProviderLlm(
   if (!endpoint) throw new Error('provider baseUrl 非法');
 
   const fetchImpl = opts.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
-  const timeoutMs = Number.isFinite(opts.timeoutMs) && (opts.timeoutMs ?? 0) > 0
-    ? Number(opts.timeoutMs)
-    : DEFAULT_TIMEOUT_MS;
+  // R29：opts.timeoutMs 最高优先；其次 provider 已存 timeoutMs（有界）；否则默认。
+  const timeoutMs = resolveProviderTimeoutMs(opts.timeoutMs, provider.timeoutMs);
   const apiKey = decryptToken(provider.apiKeyEnc);
 
   return {
     async chat(input) {
+      // R29：本轮只有 chat/completions 实现；其余已知格式 fail-closed，绝不按错协议发。
+      const formatBlock = providerApiFormatBlockReason(provider.apiFormat);
+      if (formatBlock) return { ok: false, error: formatBlock, content: '' };
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
@@ -683,9 +857,11 @@ export function resolveProviderLlm(
         };
         if (provider.temperature !== undefined) body.temperature = provider.temperature;
         if (provider.maxTokens !== undefined) body.max_tokens = provider.maxTokens;
+        Object.assign(body, reasoningRequestBodyFor(provider, provider.model, opts.reasoningEffortOverride));
 
-        const headers: Record<string, string> = { 'content-type': 'application/json' };
-        if (apiKey) headers.authorization = `Bearer ${apiKey}`;
+        // R29：内置头为底 + 用户 headers 覆盖（Host/Content-Length/空值被丢弃，大小写不敏感去重）。
+        // R30：先按读面规则剔除认证类头，存量数据里的旧 Authorization 不得覆盖 API Key 派生的 Bearer。
+        const headers = mergeProviderRequestHeaders(apiKey, sanitizeProviderHeaders(provider.headers));
         const res = await fetchImpl(endpoint, {
           method: 'POST',
           headers,
@@ -709,7 +885,11 @@ export function resolveProviderLlm(
             : typeof rec?.message === 'string' && rec.message
               ? rec.message
               : text.slice(0, 500) || `HTTP ${res.status}`;
-          return { ok: false, error: `本地模型请求失败 (status=${res.status})：${message}`, content: '' };
+          return {
+            ok: false,
+            error: redactProviderSecret(`本地模型请求失败 (status=${res.status})：${message}`, apiKey),
+            content: '',
+          };
         }
         const data = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null;
         const choices = Array.isArray(data?.choices) ? data!.choices : [];
@@ -726,7 +906,8 @@ export function resolveProviderLlm(
         return { ok: true, content };
       } catch (err: unknown) {
         const aborted = controller.signal.aborted;
-        return { ok: false, error: aborted ? '本地模型请求超时' : `本地模型请求失败：${errText(err)}`, content: '' };
+        const reason = aborted ? '本地模型请求超时' : `本地模型请求失败：${errText(err)}`;
+        return { ok: false, error: redactProviderSecret(reason, apiKey), content: '' };
       } finally {
         clearTimeout(timer);
       }

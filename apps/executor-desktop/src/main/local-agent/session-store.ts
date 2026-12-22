@@ -11,7 +11,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   hasRequiredSessionFields,
   parseSessionText,
@@ -32,6 +32,7 @@ import {
   type LocalToolPart,
   type SessionPermissionMode,
 } from './types';
+import { cleanProviderEffort } from './r23-provider-fields';
 
 /**
  * 会话扩展字段：软删除标记与步骤用量。types.ts 由其它切片拥有，这里在本文件内
@@ -51,7 +52,10 @@ export const LOCAL_SESSION_META_KEY = 'localAgentSessionMeta';
 export const LOCAL_STEPS_MAX = 500;
 export const LOCAL_APPROVALS_MAX = 100;
 export const LOCAL_APPROVAL_RULES_MAX = 100;
+/** 旧全局文件：仅兼容无 workspaceRoot 的老调用与一次性迁移源。 */
 const WORKSPACE_RULES_FILE = 'workspace-approval-rules.json';
+const WORKSPACE_RULES_DIR = 'workspace-rules';
+const WORKSPACE_ROOT_MAX = 4_000;
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const STATUSES = new Set<LocalSessionStatus>([
@@ -80,6 +84,30 @@ function defaultUserDataDir(): string {
 
 function clampText(value: unknown, max: number, fallback = ''): string {
   return typeof value === 'string' ? value.slice(0, max) : fallback;
+}
+
+/**
+ * 工作区规则只接受合法绝对路径：脏/空值回落旧全局行为，危险值直接拒绝。
+ * 拒绝路径穿越与超长输入，避免把不可信字符串拼进任何文件路径。
+ */
+function resolveWorkspaceRootForRules(workspaceRoot: unknown): string | undefined {
+  if (typeof workspaceRoot !== 'string') return undefined;
+  const trimmed = workspaceRoot.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > WORKSPACE_ROOT_MAX) throw new Error('workspaceRoot too long');
+  const segments = trimmed.split('\\').join('/').split('/');
+  if (segments.includes('..') || trimmed.includes('\0')) throw new Error('invalid workspaceRoot');
+  if (!path.isAbsolute(trimmed)) return undefined;
+  return path.resolve(trimmed);
+}
+
+/** 稳定有界 hash + 固定前缀/后缀：文件名不含用户输入，且与 session 文件分目录。 */
+function scopedWorkspaceRulesPath(baseDir: string, workspaceRoot: string): string {
+  const digest = createHash('sha256').update(workspaceRoot).digest('hex').slice(0, 32);
+  return path.join(
+    baseDir, 'local-agent', WORKSPACE_RULES_DIR,
+    `workspace-approval-rules-${digest}.json`,
+  );
 }
 
 /** 父会话 id 只保留有界、去空白的字符串；旧数据缺字段时保持缺字段。 */
@@ -267,6 +295,8 @@ export function normalizeLocalSession(raw: LocalSession): LocalSessionRecord {
   if (typeof raw.permissionMode === 'string' && PERMISSION_MODES.has(raw.permissionMode as SessionPermissionMode)) {
     normalized.permissionMode = raw.permissionMode as SessionPermissionMode;
   }
+  const thoughtLevel = cleanProviderEffort(raw.thoughtLevel);
+  if (thoughtLevel) normalized.thoughtLevel = thoughtLevel;
   const parentId = normalizeParentId(raw.parentId);
   if (parentId) normalized.parentId = parentId;
   const originStepId = normalizeOriginStepId(raw.originStepId);
@@ -332,13 +362,18 @@ export class LocalSessionStore {
     return this.sessionsDir;
   }
 
-  private workspaceRulesPath(): string {
+  private legacyWorkspaceRulesPath(): string {
     return path.join(this.baseDir, 'local-agent', WORKSPACE_RULES_FILE);
   }
 
-  private readWorkspaceRulesUnlocked(): LocalApprovalRule[] {
+  private workspaceRulesPath(workspaceRoot?: string): string {
+    const resolved = resolveWorkspaceRootForRules(workspaceRoot);
+    return resolved ? scopedWorkspaceRulesPath(this.baseDir, resolved) : this.legacyWorkspaceRulesPath();
+  }
+
+  private readRulesFile(file: string): LocalApprovalRule[] {
     try {
-      const parsed = JSON.parse(fs.readFileSync(this.workspaceRulesPath(), 'utf8')) as unknown;
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
       const rules = parsed && typeof parsed === 'object' && Array.isArray((parsed as { rules?: unknown }).rules)
         ? (parsed as { rules: unknown[] }).rules
         : [];
@@ -349,21 +384,36 @@ export class LocalSessionStore {
     }
   }
 
+  private readWorkspaceRulesUnlocked(workspaceRoot?: string): LocalApprovalRule[] {
+    const resolved = resolveWorkspaceRootForRules(workspaceRoot);
+    if (!resolved) return this.readRulesFile(this.legacyWorkspaceRulesPath());
+    const file = scopedWorkspaceRulesPath(this.baseDir, resolved);
+    if (!fs.existsSync(file)) {
+      const legacy = this.readRulesFile(this.legacyWorkspaceRulesPath());
+      if (legacy.length) {
+        const migrated = legacy.slice(-LOCAL_APPROVAL_RULES_MAX);
+        this.atomicWrite(file, { version: 1, rules: migrated });
+        return migrated;
+      }
+    }
+    return this.readRulesFile(file);
+  }
+
   /** 工作区级审批记忆：跨会话共用，与 session.approvalRules 同形状。 */
-  async getWorkspaceApprovalRules(): Promise<LocalApprovalRule[]> {
-    return this.enqueue(() => this.readWorkspaceRulesUnlocked());
+  async getWorkspaceApprovalRules(workspaceRoot?: string): Promise<LocalApprovalRule[]> {
+    return this.enqueue(() => this.readWorkspaceRulesUnlocked(workspaceRoot));
   }
 
   /** 同 tool 覆盖式写入（用户后续选择为最新事实）。 */
-  async addWorkspaceApprovalRule(rule: LocalApprovalRule): Promise<LocalApprovalRule[]> {
+  async addWorkspaceApprovalRule(rule: LocalApprovalRule, workspaceRoot?: string): Promise<LocalApprovalRule[]> {
     return this.enqueue(() => {
       const normalized = normalizeApprovalRule(rule);
-      if (!normalized) return this.readWorkspaceRulesUnlocked();
-      const rules = this.readWorkspaceRulesUnlocked()
+      if (!normalized) return this.readWorkspaceRulesUnlocked(workspaceRoot);
+      const rules = this.readWorkspaceRulesUnlocked(workspaceRoot)
         .filter((r) => r.tool !== normalized.tool);
       rules.push(normalized);
       const trimmed = rules.slice(-LOCAL_APPROVAL_RULES_MAX);
-      this.atomicWrite(this.workspaceRulesPath(), { version: 1, rules: trimmed });
+      this.atomicWrite(this.workspaceRulesPath(workspaceRoot), { version: 1, rules: trimmed });
       return trimmed;
     });
   }
@@ -629,6 +679,19 @@ export class LocalSessionStore {
     }
     return this.update(id, (session) => {
       session.permissionMode = permissionMode;
+    });
+  }
+
+  /** R27：原子更新单会话思考档位；空值清除覆盖，非法档位直接抛错。 */
+  async setThoughtLevel(id: string, thoughtLevel?: string): Promise<LocalSession | null> {
+    let clean: string | undefined;
+    if (thoughtLevel !== undefined && thoughtLevel !== '') {
+      clean = cleanProviderEffort(thoughtLevel);
+      if (!clean) throw new Error(`非法思考档位: ${String(thoughtLevel).slice(0, 64)}`);
+    }
+    return this.update(id, (session) => {
+      if (clean) session.thoughtLevel = clean;
+      else delete session.thoughtLevel;
     });
   }
 

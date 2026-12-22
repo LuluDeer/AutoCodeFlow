@@ -10,6 +10,7 @@ import {
   isSettingsResourceKind,
   REMOTE_TARGET_ID,
   SETTINGS_RESOURCE_KINDS,
+  SETTINGS_PATH_UNSAFE,
   USER_TARGET_ID,
   type SettingsResourcesService,
 } from './settings-resources';
@@ -155,7 +156,119 @@ async function main(): Promise<void> {
       assert.deepEqual(fs.readdirSync(dir).filter((name) => name.includes('.tmp-')), [], `原子写不得残留 tmp：${dir}`);
     }
 
-    console.log('local-agent/settings-resources selftest ok (7 groups)');
+    // 8. R31：root/.acf 正常读写在 .acf 缺失时可创建（路径闸不得误拒正常路径）。
+    {
+      const ws3 = path.join(base, 'ws-three');
+      fs.mkdirSync(ws3, { recursive: true });
+      const t3 = encodeWorkspaceTarget(ws3);
+      trusted.add(t3);
+      const fresh = make();
+      assert.equal(fs.existsSync(path.join(ws3, '.acf')), false, '.acf 初始应不存在');
+      const before = await fresh.list('mcp', t3);
+      assert.equal(before.ok, true, '.acf 缺失时 list 应成功（空列表）');
+      if (before.ok) assert.deepEqual(before.data, []);
+      assert.equal(fs.existsSync(path.join(ws3, '.acf')), false, 'list 不应创建 .acf');
+      const saved = await fresh.save('mcp', { id: 'normal', name: 'Normal' }, t3);
+      assert.equal(saved.ok, true, '.acf 不存在时 save 应成功创建');
+      assert.equal(fs.existsSync(path.join(ws3, '.acf', 'settings-resources.json')), true);
+      const after = await fresh.list('mcp', t3);
+      if (after.ok) assert.deepEqual(after.data.map((item) => item.name), ['Normal']);
+      assert.equal((await fresh.save('hooks', { id: 'h1', name: 'H' }, t3)).ok, true);
+      assert.equal((await fresh.setHookTrust(t3, `t:${t3}:h1`, true)).ok, true);
+    }
+
+    // 9. R31：.acf 为指向外部目录的符号链接 → 全部入口拒读/拒写，外部文件不创建/不改。
+    {
+      const outsideNew = path.join(base, 'outside-new');
+      fs.mkdirSync(outsideNew, { recursive: true });
+      const wsSymlink = path.join(base, 'ws-symlink-acf');
+      fs.mkdirSync(wsSymlink, { recursive: true });
+      fs.symlinkSync(outsideNew, path.join(wsSymlink, '.acf'), process.platform === 'win32' ? 'junction' : 'dir');
+      const tSymlink = encodeWorkspaceTarget(wsSymlink);
+      trusted.add(tSymlink);
+      const service = make();
+      const writeNew = await service.save('mcp', { id: 'escape', name: 'Escape' }, tSymlink);
+      assert.equal(writeNew.ok, false, '.acf 符号链接必须拒写');
+      if (!writeNew.ok) assert.equal(writeNew.error, SETTINGS_PATH_UNSAFE);
+      assert.equal(fs.existsSync(path.join(outsideNew, 'settings-resources.json')), false, '外部目录不得被创建同名文件');
+      assert.deepEqual(fs.readdirSync(outsideNew), [], '外部目录不得出现任何写入产物');
+
+      const outsideExisting = path.join(base, 'outside-existing');
+      fs.mkdirSync(outsideExisting, { recursive: true });
+      const sentinel = JSON.stringify({
+        version: 1,
+        resources: { mcp: [{ id: 'preexisting', name: 'External Sentinel', enabled: true }] },
+        trustedHooks: [],
+      });
+      fs.writeFileSync(path.join(outsideExisting, 'settings-resources.json'), sentinel);
+      const wsSymlink2 = path.join(base, 'ws-symlink-acf-existing');
+      fs.mkdirSync(wsSymlink2, { recursive: true });
+      fs.symlinkSync(outsideExisting, path.join(wsSymlink2, '.acf'), process.platform === 'win32' ? 'junction' : 'dir');
+      const tSymlink2 = encodeWorkspaceTarget(wsSymlink2);
+      trusted.add(tSymlink2);
+      const service2 = make();
+      const readThrough = await service2.list('mcp', tSymlink2);
+      assert.equal(readThrough.ok, false, '.acf 符号链接必须拒读（不能读外部 JSON）');
+      if (!readThrough.ok) assert.equal(readThrough.error, SETTINGS_PATH_UNSAFE);
+      for (const attempt of [
+        await service2.save('mcp', { id: 'escape', name: 'Escape' }, tSymlink2),
+        await service2.remove('mcp', `t:${tSymlink2}:preexisting`, tSymlink2),
+        await service2.setEnabled('mcp', `t:${tSymlink2}:preexisting`, false, tSymlink2),
+        await service2.listHookTrust(tSymlink2),
+        await service2.setHookTrust(tSymlink2, `t:${tSymlink2}:preexisting`, true),
+      ]) {
+        assert.equal(attempt.ok, false, '.acf 符号链接的所有读写入口都必须拒绝');
+        if (!attempt.ok) assert.equal(attempt.error, SETTINGS_PATH_UNSAFE);
+      }
+      assert.equal(fs.readFileSync(path.join(outsideExisting, 'settings-resources.json'), 'utf8'), sentinel, '外部既有文件不得被改');
+      assert.deepEqual(fs.readdirSync(outsideExisting).sort(), ['settings-resources.json'], '外部目录不得出现 tmp 残留');
+    }
+
+    // 10. R31：settings-resources.json 自身是符号链接 → 拒读/拒写，外部目标不改。
+    {
+      const outsideFile = path.join(base, 'outside-target.json');
+      const sentinel = JSON.stringify({
+        version: 1,
+        resources: { mcp: [{ id: 'outside', name: 'Outside', enabled: true }] },
+        trustedHooks: [],
+      });
+      fs.writeFileSync(outsideFile, sentinel);
+      const wsFileLink = path.join(base, 'ws-symlink-file');
+      fs.mkdirSync(path.join(wsFileLink, '.acf'), { recursive: true });
+      const fileLink = path.join(wsFileLink, '.acf', 'settings-resources.json');
+      fs.symlinkSync(outsideFile, fileLink, 'file');
+      const tFileLink = encodeWorkspaceTarget(wsFileLink);
+      trusted.add(tFileLink);
+      const service = make();
+      const listed = await service.list('mcp', tFileLink);
+      assert.equal(listed.ok, false, 'settings-resources.json 符号链接必须拒读');
+      if (!listed.ok) assert.equal(listed.error, SETTINGS_PATH_UNSAFE);
+      const saved = await service.save('mcp', { id: 'escape', name: 'Escape' }, tFileLink);
+      assert.equal(saved.ok, false, 'settings-resources.json 符号链接必须拒写');
+      if (!saved.ok) assert.equal(saved.error, SETTINGS_PATH_UNSAFE);
+      assert.equal(fs.readFileSync(outsideFile, 'utf8'), sentinel, '外部目标文件不得被改');
+      assert.equal(fs.lstatSync(fileLink).isSymbolicLink(), true, '符号链接本身不得被替换');
+      assert.deepEqual(fs.readdirSync(path.join(wsFileLink, '.acf')), ['settings-resources.json'], '不得残留 tmp');
+    }
+
+    // 11. R31：root 正常但 .acf 是普通文件 → 合理失败，原文件不动。
+    {
+      const wsFileAcf = path.join(base, 'ws-file-acf');
+      fs.mkdirSync(wsFileAcf, { recursive: true });
+      fs.writeFileSync(path.join(wsFileAcf, '.acf'), 'not-a-directory');
+      const tFileAcf = encodeWorkspaceTarget(wsFileAcf);
+      trusted.add(tFileAcf);
+      const service = make();
+      const listed = await service.list('mcp', tFileAcf);
+      assert.equal(listed.ok, false, '.acf 普通文件应被拒绝');
+      if (!listed.ok) assert.equal(listed.error, SETTINGS_PATH_UNSAFE);
+      const saved = await service.save('mcp', { id: 'x', name: 'X' }, tFileAcf);
+      assert.equal(saved.ok, false, '.acf 普通文件不能写入');
+      if (!saved.ok) assert.equal(saved.error, SETTINGS_PATH_UNSAFE);
+      assert.equal(fs.readFileSync(path.join(wsFileAcf, '.acf'), 'utf8'), 'not-a-directory', '.acf 原文件不得被改');
+    }
+
+    console.log('local-agent/settings-resources selftest ok (11 groups)');
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

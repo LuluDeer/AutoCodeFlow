@@ -193,6 +193,97 @@ function assertContained(base: string, target: string): void {
   }
 }
 
+export const WORKSPACE_DIR_MAX = 200;
+
+export interface WorkspaceDirEntry {
+  name: string;
+  path: string;
+  type: 'file' | 'dir';
+  size?: number;
+}
+
+export interface WorkspaceDirListing {
+  entries: WorkspaceDirEntry[];
+  truncated: boolean;
+  total: number;
+}
+
+/**
+ * R29：单层目录懒加载。relDir 为空串表示工作区根；非空时复用
+ * normalizeRelative 的路径形状闸，并逐段 lstat 拒符号链接 + realpath containment。
+ * 只回当前目录的直接子项（目录含空目录），按名称稳定排序，最多 WORKSPACE_DIR_MAX 条；
+ * total 是过滤后的全量子项数，truncated 表示还有未列出项。路径一律相对 POSIX 形态。
+ */
+export function listWorkspaceDir(
+  root: string,
+  relDir: unknown = '',
+  max: number = WORKSPACE_DIR_MAX,
+  showHidden = false,
+): WorkspaceDirListing {
+  const base = resolveRoot(root);
+  let relativeDir = '';
+  if (typeof relDir === 'string') {
+    const trimmed = relDir.trim().replace(/\\/g, '/');
+    if (trimmed !== '') relativeDir = normalizeRelative(trimmed);
+  } else if (relDir !== undefined && relDir !== null) {
+    throw new Error('invalid relative directory');
+  }
+  if (relativeDir.split('/').some((segment) => segment !== '' && shouldSkipEntry(segment, showHidden))) {
+    // 默认口径下隐藏 / 保留目录不可通过显式 relDir 绕过（与全量列表同一白名单）。
+    return { entries: [], truncated: false, total: 0 };  // mutation-residue-ok: 空目录早退：零条目零总量且未截断，属正常返回形状
+  }
+  let dir = base;
+  for (const segment of relativeDir.split('/')) {
+    if (!segment) continue;
+    dir = path.join(dir, segment);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(dir);
+    } catch {
+      throw new Error('directory not found');
+    }
+    if (stat.isSymbolicLink()) throw new Error('symbolic link not allowed');
+    if (!stat.isDirectory()) throw new Error('not a directory');
+  }
+  if (relativeDir !== '') {
+    const target = path.resolve(base, relativeDir);
+    assertContained(base, target);
+    assertContained(fs.realpathSync(base), fs.realpathSync(target));
+  }
+  const cap = clampListMax(max);
+  let dirents: fs.Dirent[] = [];
+  try {
+    dirents = fs.readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  } catch {
+    dirents = [];
+  }
+  const entries: WorkspaceDirEntry[] = [];
+  let total = 0;
+  for (const entry of dirents) {
+    if (shouldSkipEntry(entry.name, showHidden)) continue;
+    if (entry.isSymbolicLink()) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      total += 1;
+      if (entries.length < cap) entries.push({ name: entry.name, path: toRelative(base, full), type: 'dir' });
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    try {
+      const stat = fs.statSync(full);
+      if (stat.size > WORKSPACE_FILE_MAX_BYTES) continue;
+      total += 1;
+      if (entries.length < cap) {
+        entries.push({ name: entry.name, path: toRelative(base, full), type: 'file', size: stat.size });
+      }
+    } catch {
+      // 读取失败的文件跳过，不让单个坏文件拖垮目录列举。
+    }
+  }
+  return { entries, truncated: total > entries.length, total };  // mutation-residue-ok: 截断派生比较 total 与已列数，方向未翻转，非变异体
+}
+
 /**
  * 读取工作区内单个文件。校验顺序：顶层 root → 相对路径形状 → 逐段 lstat →
  * realpath 双重 containment → 大小上限。任一步失败即抛，不给半份内容。
