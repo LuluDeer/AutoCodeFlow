@@ -17,7 +17,7 @@ pip install autoflow-sdk
 ```
 
 <!-- x-release-please-version -->
-当前 2.6.0，要求 Python ≥ 3.10。<!-- x-release-please-version -->
+当前 2.7.0，要求 Python ≥ 3.10。<!-- x-release-please-version -->
 
 ### 2. 编写任务脚本
 
@@ -61,7 +61,7 @@ npm install @autocodeflow/sdk
 ```
 
 <!-- x-release-please-version -->
-当前 2.6.0，要求 Node ≥ 20。<!-- x-release-please-version -->
+当前 2.7.0，要求 Node ≥ 20。<!-- x-release-please-version -->
 
 在平台以应用包形态部署任务时无需手工安装：在任务依赖 `requirements` 中声明 `["@autocodeflow/sdk"]`（或包内 `package.json` 声明），执行器会自动安装依赖并注入 `NODE_PATH`。
 
