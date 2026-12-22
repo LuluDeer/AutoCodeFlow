@@ -12,6 +12,8 @@ export interface GitChangeReviewPaneProps {
   sessionId: string;
   path: string | null;
   staged?: boolean;
+  /** 传入即受控：来源切换只回调，由父级更新 staged prop 后再重新取 diff。 */
+  onStagedChange?: (staged: boolean) => void;
   onClose?: () => void;
   onOpenFile?: (path: string) => void;
 }
@@ -40,12 +42,24 @@ export default function GitChangeReviewPane({
   sessionId,
   path,
   staged = false,
+  onStagedChange,
   onClose,
   onOpenFile,
 }: GitChangeReviewPaneProps): React.JSX.Element {
   const [envelope, setEnvelope] = useState<DiffEnvelope | null>(null);
   const [loading, setLoading] = useState(false);
   const [nonce, setNonce] = useState(0);
+  const controlled = typeof onStagedChange === 'function';
+  const [uncontrolledStaged, setUncontrolledStaged] = useState<boolean>(staged);
+  const [seenStagedProp, setSeenStagedProp] = useState<boolean>(staged);
+  if (seenStagedProp !== staged) {
+    // 非受控调用（旧调用方）以最新 staged prop 为默认值；受控路径同样同步基线。
+    setSeenStagedProp(staged);
+    setUncontrolledStaged(staged);
+  }
+  const activeStaged = controlled
+    ? staged
+    : (seenStagedProp === staged ? uncontrolledStaged : staged);
   const requestRef = useRef(0);
 
   const hasBridge = useMemo(() => getDiffBridge() !== null, []);
@@ -67,7 +81,7 @@ export default function GitChangeReviewPane({
       return () => { requestRef.current += 1; };
     }
     setLoading(true);
-    void bridge({ sessionId, path: path as string, staged })
+    void bridge({ sessionId, path: path as string, staged: activeStaged })
       .then((res) => {
         if (requestRef.current === id) setEnvelope(res);
       })
@@ -78,7 +92,18 @@ export default function GitChangeReviewPane({
         if (requestRef.current === id) setLoading(false);
       });
     return () => { requestRef.current += 1; };
-  }, [sessionId, path, staged, nonce, hasBridge, ready]);
+  }, [sessionId, path, activeStaged, nonce, hasBridge, ready]);
+
+  function switchSource(next: boolean): void {
+    if (next === activeStaged) return;
+    setEnvelope(null);
+    if (ready && hasBridge) setLoading(true);
+    if (controlled) {
+      onStagedChange?.(next);
+      return;
+    }
+    setUncontrolledStaged(next);
+  }
 
   const parsed = useMemo(() => {
     if (!envelope?.ok) return null;
@@ -97,7 +122,42 @@ export default function GitChangeReviewPane({
         <div className="flex min-w-0 items-center gap-1.5">
           <FileDiff className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
           <span className="shrink-0 text-ui-sm font-medium text-fg-primary">{tGitDiff('title')}</span>
-          {staged ? (
+          <div
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border-subtle bg-sidebar p-0.5"
+            role="group"
+            aria-label={tGitDiff('sourceLabel')}
+            data-testid="git-change-review-source"
+          >
+            <button
+              type="button"
+              className={cn(
+                'inline-flex h-5 items-center rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
+                !activeStaged
+                  ? 'bg-card text-fg-primary shadow-2xs'
+                  : 'text-fg-muted hover:text-fg-primary',
+              )}
+              aria-pressed={!activeStaged}
+              data-testid="git-change-review-source-worktree"
+              onClick={() => switchSource(false)}
+            >
+              {tGitDiff('sourceWorktree')}
+            </button>
+            <button
+              type="button"
+              className={cn(
+                'inline-flex h-5 items-center rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
+                activeStaged
+                  ? 'bg-card text-fg-primary shadow-2xs'
+                  : 'text-fg-muted hover:text-fg-primary',
+              )}
+              aria-pressed={activeStaged}
+              data-testid="git-change-review-source-staged"
+              onClick={() => switchSource(true)}
+            >
+              {tGitDiff('sourceStaged')}
+            </button>
+          </div>
+          {activeStaged ? (
             <span
               className="shrink-0 rounded-full border border-border-subtle bg-sidebar px-1.5 py-0.5 text-ui-xs text-fg-muted"
               data-testid="git-change-review-staged"
@@ -176,6 +236,9 @@ export default function GitChangeReviewPane({
         </div>
       ) : loading ? (
         <div
+          key="git-change-review-loading"
+          role="status"
+          aria-busy="true"
           className="flex min-h-0 flex-1 items-center justify-center gap-2 py-8 text-ui-xs text-fg-muted"
           data-testid="git-change-review-loading"
         >
@@ -184,6 +247,8 @@ export default function GitChangeReviewPane({
         </div>
       ) : envelope && !envelope.ok ? (
         <div
+          key="git-change-review-error"
+          role="alert"
           className="flex min-h-0 flex-1 items-center justify-center gap-2 px-4 py-8 text-center text-ui-xs text-danger"
           data-testid="git-change-review-error"
         >

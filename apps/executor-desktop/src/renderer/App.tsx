@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { TooltipProvider } from './ui';
 import { ToastProvider } from './components/feedback/ToastProvider';
 import { subscribeLocalWorkbenchOpen } from './local-agent/events';
+import { drainPendingWorkbenchFocus, requestWorkbenchFocus } from './local-agent/workbench-focus-pending';
 import {
   WORKBENCH_FOCUS_SESSION_EVENT,
   useWorkbenchAttention,
@@ -13,10 +14,11 @@ import { TAB_SWITCH_EVENT, normalizeTabSwitchDetail } from './tab-switch';
 import { forwardLegacyHistoryOpen } from './components/command-center/history-deep-link';
 import { createCfgTexts, resolveRendererLocale } from './i18n';
 import {
-  applyThemeAttribute,
-  readStoredMode,
-  resolveTheme,
-  writeStoredMode,
+  commitThemeMode,
+  nextThemeMode,
+  readBootTheme,
+  readStoredModeOrFallback,
+  subscribeThemeModeChanged,
   type ThemeMode,
 } from './theme/theme-mode';
 import {
@@ -25,6 +27,7 @@ import {
   SIDEBAR_WIDTH,
   TAB_ORDER,
   clampSidebarWidth,
+  createSidebarWidthPersister,
   readStoredSidebarWidth,
   writeStoredSidebarWidth,
   type NavItem,
@@ -81,6 +84,23 @@ function readInitialTab(): Tab {
     /* ignore */
   }
   return 'workbench';
+}
+
+/** 当前主题模式：与 main.tsx / theme-init.ts 同源（storage 优先，缺键回落 bootTheme）。 */
+function readCurrentThemeMode(): ThemeMode {
+  let storage: Storage | null = null;
+  try {
+    storage = window.localStorage;
+  } catch {
+    storage = null;
+  }
+  let bootTheme: ThemeMode = 'system';
+  try {
+    bootTheme = readBootTheme(window.electronAPI);
+  } catch {
+    bootTheme = 'system';
+  }
+  return readStoredModeOrFallback(storage, bootTheme);
 }
 
 const Wizard = React.lazy(() => import('./pages/Wizard'));
@@ -295,7 +315,20 @@ function useAppTabSwitchListener(setTab: (tab: Tab) => void): void {
   useEffect(() => {
     const onSwitch = (e: Event) => {
       const detail = normalizeTabSwitchDetail((e as CustomEvent).detail);
-      if (detail) setTab(detail.tab);
+      if (!detail) return;
+      setTab(detail.tab);
+      if (detail.tab === 'workbench' && detail.workbenchSessionId) {
+        // R24：入队后等 React 提交 workbench 面板、shell 监听注册完成再补发；
+        // 冷启动（switch-tab 早于挂载）与热路径都走这一条缓冲，事件不会丢。
+        requestWorkbenchFocus(detail.workbenchSessionId);
+        // 双帧：第 1 帧让 React 提交 workbench 面板，第 2 帧确保 shell 的
+        // passive effect（WORKBENCH_FOCUS_SESSION_EVENT 监听）已注册。
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            drainPendingWorkbenchFocus();
+          });
+        });
+      }
     };
     window.addEventListener(TAB_SWITCH_EVENT, onSwitch);
     return () => window.removeEventListener(TAB_SWITCH_EVENT, onSwitch);
@@ -320,15 +353,15 @@ function MainWindow() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   // 侧栏宽度两种模式共用一份状态 + 同一个持久化键：切换模式不会横向跳动。
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => readStoredSidebarWidth());
+  // 宽度以 ref 为权威值：拖动期 rAF 已把 mousemove 合并成每帧一次 onResize，
+  // 这里不再用带副作用的 setState updater，落盘交给去抖器在拖动结束后做。
+  const sidebarWidthRef = useRef(sidebarWidth);
+  const sidebarPersisterRef = useRef<ReturnType<typeof createSidebarWidthPersister> | null>(null);
+  if (sidebarPersisterRef.current === null) sidebarPersisterRef.current = createSidebarWidthPersister();
+  const sidebarDraggingRef = useRef(false);
   const [paletteSessions, setPaletteSessions] = useState<PaletteSession[]>([]);
   const [daemonOnline, setDaemonOnline] = useState<boolean | null>(null);
-  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
-    try {
-      return readStoredMode(window.localStorage);
-    } catch {
-      return 'system';
-    }
-  });
+  const [themeMode, setThemeMode] = useState<ThemeMode>(readCurrentThemeMode);
 
   // 窄窗（≤1100px）自动收成图标轨；manualOverride 为 null 时跟随自动规则，用户手动点击 sidebar-toggle 后覆盖。
   const autoCollapsed = narrow;
@@ -342,16 +375,14 @@ function MainWindow() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // 配置页切主题后只写 localStorage + <html> 属性，这里监听属性变化回读，
-  // 保证侧栏主题按钮文案/图标与当前 themeMode 同步（不依赖跨页 state 共享）。
+  // 设置页切主题后写 localStorage + <html> 属性并广播同窗事件；这里以事件为主，
+  // 属性变化 / storage 兜底回读，保证侧栏、命令中心与 App 的 themeMode 同步
+  //（light→system 且系统为 light 时解析值不变、属性不变，必须靠事件刷新标签）。
   useEffect(() => {
     const syncFromStorage = () => {
-      try {
-        setThemeMode(readStoredMode(window.localStorage));
-      } catch {
-        /* ignore */
-      }
+      setThemeMode(readCurrentThemeMode());
     };
+    const unsubscribeThemeMode = subscribeThemeModeChanged((mode) => setThemeMode(mode));
     const observer = new MutationObserver(syncFromStorage);
     observer.observe(document.documentElement, {
       attributes: true,
@@ -359,9 +390,40 @@ function MainWindow() {
     });
     window.addEventListener('storage', syncFromStorage);
     return () => {
+      unsubscribeThemeMode();
       observer.disconnect();
       window.removeEventListener('storage', syncFromStorage);
     };
+  }, []);
+
+  // 拖动侧栏分隔条（含工作台会话栏/设置导航）期间只去抖落盘；mouseup 捕获阶段
+  // 先于 ResizableHandle 的 finishDrag 执行：先 flush 已提交的帧，finishDrag 再
+  // 同步提交本帧尾差并走到即时写盘分支，最终宽度不会丢。
+  useEffect(() => {
+    const isSeparatorTarget = (target: EventTarget | null): boolean => (
+      target instanceof Element && target.closest('[role="separator"][data-orientation]') !== null
+    );
+    const onMouseDown = (event: MouseEvent): void => {
+      if (isSeparatorTarget(event.target)) sidebarDraggingRef.current = true;
+    };
+    const finishSidebarDrag = (): void => {
+      if (!sidebarDraggingRef.current) return;
+      sidebarDraggingRef.current = false;
+      sidebarPersisterRef.current?.flush();
+    };
+    window.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('mouseup', finishSidebarDrag, true);
+    window.addEventListener('blur', finishSidebarDrag);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown, true);
+      window.removeEventListener('mouseup', finishSidebarDrag, true);
+      window.removeEventListener('blur', finishSidebarDrag);
+    };
+  }, []);
+
+  // 卸载时把尚未落盘的最终宽度写出，避免拖完立刻关窗丢宽度。
+  useEffect(() => () => {
+    sidebarPersisterRef.current?.flush();
   }, []);
 
   const { badge: workbenchBadge, firstNeedSessionId, markSeen } = useWorkbenchAttention(tab);
@@ -419,19 +481,21 @@ function MainWindow() {
   }
 
   function cycleTheme() {
-    const order: ThemeMode[] = ['light', 'dark', 'system'];
-    const next = order[(order.indexOf(themeMode) + 1) % order.length];
+    const next = nextThemeMode(themeMode);
     setThemeMode(next);
+    let storage: Storage | null = null;
     try {
-      writeStoredMode(next, window.localStorage);
+      storage = window.localStorage;
     } catch {
-      /* ignore */
+      storage = null;
     }
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const resolved = resolveTheme(next, prefersDark);
-    applyThemeAttribute(document.documentElement, resolved);
-    window.electronAPI?.applyTheme?.(resolved);
-    void window.electronAPI?.saveTheme?.(next)?.catch?.(() => {});
+    commitThemeMode(next, {
+      storage,
+      prefersDark: window.matchMedia('(prefers-color-scheme: dark)').matches,
+      root: document.documentElement,
+      applyResolvedTheme: (resolved) => window.electronAPI?.applyTheme?.(resolved),
+      saveThemeMode: (mode) => window.electronAPI?.saveTheme?.(mode),
+    });
   }
 
   const onNavKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -457,18 +521,30 @@ function MainWindow() {
     toggleMaximize();
   }
 
+  function persistSidebarWidthNow(value: number): void {
+    sidebarPersisterRef.current?.cancel();
+    writeStoredSidebarWidth(value);
+  }
+
   function changeSidebarWidth(next: number): void {
     const clamped = clampSidebarWidth(next);
+    sidebarWidthRef.current = clamped;
     setSidebarWidth(clamped);
-    writeStoredSidebarWidth(clamped);
+    persistSidebarWidthNow(clamped);
   }
 
   function resizeSidebarWidth(delta: number): void {
-    setSidebarWidth((prev) => {
-      const next = clampSidebarWidth(prev + delta);
-      writeStoredSidebarWidth(next);
-      return next;
-    });
+    const next = clampSidebarWidth(sidebarWidthRef.current + delta);
+    sidebarWidthRef.current = next;
+    // 更新值只做纯计算；localStorage 不再出现在 setState updater 内。
+    setSidebarWidth(next);
+    if (sidebarDraggingRef.current) {
+      // 拖动期：rAF 已合并 mousemove，持久化再去抖，mouseup 时 flush。
+      sidebarPersisterRef.current?.schedule(next);
+    } else {
+      // 键盘方向键/Home、双击与按钮调宽：不经过拖动，仍然即时写盘。
+      persistSidebarWidthNow(next);
+    }
   }
 
   function resetSidebarWidth(): void {

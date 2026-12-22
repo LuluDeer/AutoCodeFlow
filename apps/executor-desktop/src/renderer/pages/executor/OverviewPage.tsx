@@ -53,6 +53,10 @@ function toLines(value: unknown): string[] {
 function tail(lines: readonly string[]): string[] { return lines.slice(-LOG_LINES); }
 function reasonSummary(value: string): string { return value.replace(/\s+/g, ' ').trim(); }
 function errorText(err: unknown): string { return err instanceof Error && err.message ? err.message : str(err) || dash(); }
+function failMessage(err: unknown, fallback: string): string {
+  const detail = err instanceof Error && err.message ? err.message : str(err);
+  return detail && detail !== dash() ? `${fallback} · ${detail}` : fallback;
+}
 function normalizeStatus(value: unknown): OverviewState {
   const raw = str(rec(value)?.status).toLowerCase(); const running = rec(value)?.running;
   if (raw === 'online' || raw === 'offline' || raw === 'pending' || raw === 'stopped') return raw;
@@ -138,7 +142,12 @@ export default function OverviewPage({ active }: { active: boolean }): React.JSX
   const [healthCheckedAt, setHealthCheckedAt] = useState<number | null>(null); const [center, setCenter] = useState<HealthState>('unknown');
   const [port, setPort] = useState<number | null>(null); const [agent, setAgent] = useState<AgentState>('unknown');
   const [healthLoading, setHealthLoading] = useState(true);
+  const [healthError, setHealthError] = useState<string | null>(null);
   const [records, setRecords] = useState<readonly TodaySummaryRecord[] | null>(null); const [logs, setLogs] = useState<string[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [logsLoading, setLogsLoading] = useState(true);
+  const [logsError, setLogsError] = useState<string | null>(null);
   const [acting, setActing] = useState<'start' | 'stop' | null>(null); const [actionError, setActionError] = useState<string | null>(null);
   const [bridgeMissing, setBridgeMissing] = useState(false); const locale = getRendererLocale();
   const loadStatus = useCallback(() => {
@@ -154,8 +163,8 @@ export default function OverviewPage({ active }: { active: boolean }): React.JSX
   }, []);
   const loadHealth = useCallback(() => {
     const getHealthPanel = api().getHealthPanel;
-    if (typeof getHealthPanel !== 'function') { setHealthLoading(false); return; }
-    setHealthLoading(true);
+    if (typeof getHealthPanel !== 'function') { setHealthLoading(false); setHealthError(null); return; }
+    setHealthLoading(true); setHealthError(null);
     void Promise.resolve().then(getHealthPanel).then((payload) => {
       if (!alive.current) return;
       const checkedAt = checkedAtOf(payload, Date.now());
@@ -165,16 +174,27 @@ export default function OverviewPage({ active }: { active: boolean }): React.JSX
       setPort(num(health?.executorPort));
       setCenter(centerState(health));
       setHealthLoading(false);
-    }).catch(() => {
-      if (alive.current) { setHealthRows(null); setHealthCheckedAt(null); setPort(null); setCenter('unknown'); setHealthLoading(false); }
+      setHealthError(null);
+    }).catch((err: unknown) => {
+      if (alive.current) {
+        setHealthRows(null); setHealthCheckedAt(null); setPort(null); setCenter('unknown');
+        setHealthError(failMessage(err, lt('overview.health.loadFailed')));
+        setHealthLoading(false);
+      }
     });
   }, []);
   const loadHistory = useCallback(() => {
     const getHistory = api().getHistory;
-    if (typeof getHistory !== 'function') return;
+    if (typeof getHistory !== 'function') { setHistoryLoading(false); setHistoryError(null); return; }
+    setHistoryLoading(true); setHistoryError(null);
     void Promise.resolve().then(getHistory).then((data) => {
-      if (alive.current) setRecords(toRecords(data));
-    }).catch(() => { if (alive.current) setRecords(null); });
+      if (alive.current) { setRecords(toRecords(data)); setHistoryError(null); }
+    }).catch((err: unknown) => {
+      if (alive.current) {
+        setRecords(null);
+        setHistoryError(failMessage(err, lt('overview.failure.loadFailed')));
+      }
+    }).finally(() => { if (alive.current) setHistoryLoading(false); });
   }, []);
   const loadAgent = useCallback(() => {
     const getAgentStatus = api().getAgentStatus;
@@ -185,10 +205,16 @@ export default function OverviewPage({ active }: { active: boolean }): React.JSX
   }, []);
   const loadLogs = useCallback(() => {
     const getTodayLogs = api().getTodayLogs;
-    if (typeof getTodayLogs !== 'function') return;
+    if (typeof getTodayLogs !== 'function') { setLogsLoading(false); setLogsError(null); return; }
+    setLogsLoading(true); setLogsError(null);
     void Promise.resolve().then(getTodayLogs).then((result) => {
-      if (alive.current) setLogs(tail(toLines(result)));
-    }).catch(() => { if (alive.current) setLogs([]); });
+      if (alive.current) { setLogs(tail(toLines(result))); setLogsError(null); }
+    }).catch((err: unknown) => {
+      if (alive.current) {
+        setLogs([]);
+        setLogsError(failMessage(err, lt('overview.logs.loadFailed')));
+      }
+    }).finally(() => { if (alive.current) setLogsLoading(false); });
   }, []);
   const refreshMetrics = useCallback(() => { loadStatus(); loadHealth(); loadHistory(); loadAgent(); },
     [loadStatus, loadHealth, loadHistory, loadAgent]);
@@ -299,10 +325,12 @@ export default function OverviewPage({ active }: { active: boolean }): React.JSX
         failed={summary?.failed ?? null} running={summary?.running ?? null} t={lt} />
       <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <HealthMatrix rows={healthRows} updated={updated} loading={healthLoading}
-          onRetry={() => refreshAll()} t={lt} />
-        <FailureList rows={failures} onOpenHistory={openHistory} t={lt} />
+          error={healthError} onRetry={loadHealth} t={lt} />
+        <FailureList rows={failures} loading={historyLoading} error={historyError}
+          onRetry={loadHistory} onOpenHistory={openHistory} t={lt} />
       </div>
-      <LogTail lines={logs} waiting={!runningNow} onOpen={openLogs} t={lt} />
+      <LogTail lines={logs} waiting={!runningNow} loading={logsLoading} error={logsError}
+        onRetry={loadLogs} onOpen={openLogs} t={lt} />
     </div>
   );
 }

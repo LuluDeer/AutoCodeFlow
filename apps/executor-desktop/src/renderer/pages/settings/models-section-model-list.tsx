@@ -174,7 +174,7 @@ function ModelRow({
             )}
             {Number.isFinite(mtNum) && mtNum > 0 && (
               <span className="rounded bg-subtle px-1.5 py-0.5 font-mono text-fg-muted">
-                out {formatTokenCount(mtNum)}
+                {t('settings.models.outTokens')} {formatTokenCount(mtNum)}
               </span>
             )}
             {effortLabel && (
@@ -364,11 +364,13 @@ function ModelConfigEditor({
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1">
             <span className="text-[11px] text-fg-muted">
-              {isCustomEffort ? `Custom: ${cfg.reasoningEffort}` : t('settings.models.reasoningCustomPlaceholder')}
+              {isCustomEffort
+                ? t('settings.models.customEffortLabel', cfg.reasoningEffort)
+                : t('settings.models.reasoningCustomPlaceholder')}
             </span>
             <Input
               value={isCustomEffort ? cfg.reasoningEffort : ''}
-              aria-label={`${modelId} custom reasoning effort`}
+              aria-label={t('settings.models.customEffortAria', modelId)}
               placeholder={t('settings.models.reasoningCustomPlaceholder')}
               className="font-mono text-ui-xs"
               onChange={(event) => onPatchModelConfig(modelId, 'reasoningEffort', event.target.value || 'off')}

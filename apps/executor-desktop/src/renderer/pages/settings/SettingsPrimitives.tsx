@@ -112,6 +112,35 @@ export function SettingsRow({
   );
 }
 
+/** radiogroup 方向键 roving：返回目标下标；非导航键返回 null（不吞 Tab）。 */
+export function nextRadioIndex(key: string, index: number, count: number): number | null {
+  if (!Number.isFinite(count) || count <= 0) return null;
+  const size = Math.floor(count);
+  const current = Number.isFinite(index) ? Math.min(Math.max(Math.trunc(index), 0), size - 1) : 0;
+  if (key === 'ArrowRight' || key === 'ArrowDown') return (current + 1) % size;
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return (current - 1 + size) % size;
+  if (key === 'Home') return 0;
+  if (key === 'End') return size - 1;
+  return null;
+}
+
+/** 单选组键盘契约：方向键移动选中并聚焦目标 radio；Tab 等其它键不拦截。 */
+export function handleRadioGroupKeyDown(
+  event: React.KeyboardEvent<HTMLElement>,
+  index: number,
+  count: number,
+  onSelect: (index: number) => void,
+): void {
+  const next = nextRadioIndex(event.key, index, count);
+  if (next === null) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (next === index) return;
+  onSelect(next);
+  const radios = event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]');
+  radios?.[next]?.focus();
+}
+
 export function SegmentedControl<V extends string>({
   value,
   options,
@@ -127,6 +156,8 @@ export function SegmentedControl<V extends string>({
   size?: 'xs' | 'sm';
   className?: string;
 }) {
+  const selectedIndex = options.findIndex((option) => option.value === value);
+  const tabbableIndex = selectedIndex >= 0 ? selectedIndex : 0;
   return (
     <div
       role="radiogroup"
@@ -136,7 +167,7 @@ export function SegmentedControl<V extends string>({
         className,
       )}
     >
-      {options.map((option) => {
+      {options.map((option, index) => {
         const selected = option.value === value;
         return (
           <button
@@ -144,7 +175,14 @@ export function SegmentedControl<V extends string>({
             type="button"
             role="radio"
             aria-checked={selected}
+            tabIndex={index === tabbableIndex ? 0 : -1}
             onClick={() => onChange(option.value)}
+            onKeyDown={(event) => handleRadioGroupKeyDown(
+              event,
+              index,
+              options.length,
+              (next) => onChange(options[next].value),
+            )}
             className={cn(
               'inline-flex items-center gap-1.5 rounded-md font-medium transition-all duration-150 cursor-pointer select-none',
               size === 'xs' ? 'px-2 py-1 text-ui-xs' : 'px-2.5 py-1 text-ui-xs',

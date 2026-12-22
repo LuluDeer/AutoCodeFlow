@@ -7,11 +7,13 @@ import type { MockChannelDeps } from './channel-deps';
 import { createSystemChannels } from './system-channels';
 import { createLocalAgentChannels } from './local-agent-channels';
 import { createConsoleChannels } from './console-channels';
+import { createRefsChannels } from './refs-channels';
 
 export function createMockChannels(deps: MockChannelDeps): Record<string, unknown> {
   return {
     ...createSystemChannels(deps),
     ...createLocalAgentChannels(deps),
     ...createConsoleChannels(deps),
+    ...createRefsChannels(deps),
   };
 }

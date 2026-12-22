@@ -55,7 +55,9 @@ globalThis.window = {
 const tabSwitch = loadTsModule(resolve(rendererRoot, 'tab-switch.ts'));
 const vm = loadTsModule(resolve(acfRoot, 'view-model.ts'));
 const connText = loadTsModule(resolve(here, 'texts-connect.ts'));
-const connApi = loadTsModule(resolve(here, 'connection-api.ts'));
+const connApi = loadTsModule(resolve(here, 'connection-api.ts'), {
+  './followup-texts': loadTsModule(resolve(here, 'followup-texts.ts'), { '../i18n': { getRendererLocale: () => 'zh' } }),
+});
 const acfApiStub = {
   isAcfConsoleBridgeAvailable: () => true,
   getSession: async () => null,

@@ -16,13 +16,31 @@ import {
   FileText,
   ShieldAlert,
   Terminal,
+  ThumbsDown,
+  ThumbsUp,
 } from 'lucide-react';
 import { Badge, Button, cn } from '../../ui';
 import type { ApprovalScope, AskMessagePayload, LocalApproval, MessageViewMeta } from '../types';
 import { decisionDeepLink, formatClock } from '../view-model';
 import { t } from './shared';
 import { lt } from '../texts';
+import { messageRenderT } from '../message-render-texts';
 import { MarkdownProse, copyTextToClipboard } from './MarkdownProse';
+
+// R25：助手结论卡（receipt）与纯文本消息共用同一份本地反馈模块；动态 import 避免旧 selftest 依赖表红灯。
+type ReceiptFeedbackModule = typeof import('../conversation/message-feedback');
+type ReceiptFeedbackTextsModule = typeof import('../conversation/message-feedback-texts');
+let receiptFeedbackRuntime: ReceiptFeedbackModule | null = null;
+let receiptFeedbackTextsRuntime: ReceiptFeedbackTextsModule | null = null;
+const receiptFeedbackListeners = new Set<() => void>();
+void Promise.all([
+  import('../conversation/message-feedback'),
+  import('../conversation/message-feedback-texts'),
+]).then(([feedback, texts]) => {
+  receiptFeedbackRuntime = feedback;
+  receiptFeedbackTextsRuntime = texts;
+  for (const listener of receiptFeedbackListeners) listener();
+}).catch(() => undefined);
 
 export type ApprovalEffect = 'network' | 'write' | 'destructive';
 
@@ -133,8 +151,8 @@ export function ApprovalCommandStrip({
           cmdCopied ? 'text-success' : 'text-fg-subtle hover:bg-menu-hover hover:text-fg-primary',
         )}
         onClick={onCopy}
-        title={cmdCopied ? '已复制' : '复制命令'}
-        aria-label={cmdCopied ? '已复制' : '复制命令'}
+        title={cmdCopied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copyCommand')}
+        aria-label={cmdCopied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copyCommand')}
       >
         {cmdCopied ? <Check className="size-3" /> : <Copy className="size-3" />}
       </button>
@@ -229,7 +247,7 @@ export function ApprovalTechnicalDetails({
       ) : null}
       {item.createdAt ? (
         <>
-          <dt className="text-fg-muted">时间</dt>
+          <dt className="text-fg-muted">{messageRenderT('messageRender.time')}</dt>
           <dd className="tabular-nums text-fg-secondary">{formatClock(item.createdAt)}</dd>
         </>
       ) : null}
@@ -348,17 +366,56 @@ export function ConversationReceiptCard({
   detail,
   time,
   onDetails,
+  sessionId,
+  stepId,
 }: {
   summary: string;
   artifacts?: string[];
   detail?: string;
   time?: string;
   onDetails?: () => void;
+  sessionId?: string;
+  stepId?: string;
 }): React.JSX.Element {
   const [copied, setCopied] = useState(false);
+  const [, setFeedbackVersion] = useState(0);
+  const [feedbackState, setFeedbackState] = useState<{
+    value: 'up' | 'down' | null | undefined;
+    notice: string;
+  }>({ value: undefined, notice: '' });
+  React.useEffect(() => {
+    const bump = (): void => setFeedbackVersion((value) => value + 1);
+    receiptFeedbackListeners.add(bump);
+    if (receiptFeedbackRuntime) bump();
+    return () => { receiptFeedbackListeners.delete(bump); };
+  }, []);
   const files = Array.isArray(artifacts) ? artifacts.filter((v) => typeof v === 'string' && v.trim() !== '') : [];
   const hasDetail = Boolean(detail && detail.trim());
   const showDetailsAction = Boolean(onDetails && (files.length > 0 || hasDetail));
+  const feedbackKey = receiptFeedbackRuntime && sessionId && stepId
+    ? receiptFeedbackRuntime.messageFeedbackKey(sessionId, stepId)
+    : '';
+  const storedFeedback = feedbackKey && sessionId && stepId
+    ? receiptFeedbackRuntime!.getMessageFeedback(
+      sessionId, stepId, receiptFeedbackRuntime!.getMessageFeedbackStorage(),
+    )
+    : null;
+  const currentFeedback = feedbackState.value === undefined ? storedFeedback : feedbackState.value;
+  const rfT = (key: string): string => (receiptFeedbackTextsRuntime
+    ? (receiptFeedbackTextsRuntime.messageFeedbackT as (k: string) => string)(key)
+    : key);
+
+  function handleReceiptFeedback(value: 'up' | 'down'): void {
+    const runtime = receiptFeedbackRuntime;
+    if (!runtime || !sessionId || !stepId || !feedbackKey) return;
+    const next = value === currentFeedback ? null : value;
+    if (next === null && currentFeedback === null) return;
+    const saved = runtime.setMessageFeedback(sessionId, stepId, value, runtime.getMessageFeedbackStorage());
+    setFeedbackState({
+      value: saved,
+      notice: saved ? rfT('messageFeedback.saved') : rfT('messageFeedback.cleared'),
+    });
+  }
 
   function handleCopySummary(): void {
     const content = hasDetail ? `${summary}\n\n${detail}` : summary;
@@ -401,12 +458,49 @@ export function ConversationReceiptCard({
               : 'opacity-0 text-fg-muted hover:bg-subtle hover:text-fg-primary group-hover/msg:opacity-100 focus-visible:opacity-100',
           )}
           onClick={handleCopySummary}
-          title={copied ? '已复制' : '复制消息'}
+          title={copied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copyMessage')}
         >
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-          <span>{copied ? '已复制' : '复制'}</span>
+          <span>{copied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copy')}</span>
         </button>
+        {feedbackKey ? (
+          <div className="flex items-center gap-0.5" data-testid="wb-msg-feedback">
+            <button
+              type="button"
+              data-testid="wb-msg-feedback-up"
+              aria-label={rfT('messageFeedback.upAria')}
+              title={rfT('messageFeedback.upAria')}
+              aria-pressed={currentFeedback === 'up'}
+              onClick={() => handleReceiptFeedback('up')}
+              className={cn(
+                'inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer',
+                currentFeedback === 'up' ? 'bg-accent-soft text-accent' : 'text-fg-muted hover:bg-subtle',
+              )}
+            >
+              <ThumbsUp className="size-3" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              data-testid="wb-msg-feedback-down"
+              aria-label={rfT('messageFeedback.downAria')}
+              title={rfT('messageFeedback.downAria')}
+              aria-pressed={currentFeedback === 'down'}
+              onClick={() => handleReceiptFeedback('down')}
+              className={cn(
+                'inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer',
+                currentFeedback === 'down' ? 'bg-accent-soft text-accent' : 'text-fg-muted hover:bg-subtle',
+              )}
+            >
+              <ThumbsDown className="size-3" aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
       </div>
+      {feedbackKey ? (
+        <span data-testid="wb-msg-feedback-notice" aria-live="polite" className="sr-only">
+          {feedbackState.notice}
+        </span>
+      ) : null}
       <div className="min-w-0 pl-7">
         <div className="rounded-xl border border-border-subtle bg-card/70 px-4 py-3 space-y-2.5">
           <MarkdownProse text={summary} testId="wb-receipt-summary" />

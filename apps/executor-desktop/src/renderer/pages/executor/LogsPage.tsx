@@ -34,6 +34,8 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
   const [historyLines, setHistoryLines] = useState<LogLine[]>([]);
   const [liveLines, setLiveLines] = useState<LogLine[]>([]);
   const [loading, setLoading] = useState(false);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [notice, setNotice] = useState<{ kind: NoticeKind; text: string } | null>(null);
   const [level, setLevel] = useState<LogsLevelFilter>('all');
   const [query, setQuery] = useState('');
@@ -88,11 +90,14 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
     if (!active) return undefined;
     const api = bridge();
     let cancelled = false;
+    // 切换文件（或重试）先清掉上一个文件的旧行与旧错误，避免 B 文件名下展示 A 的日志。
+    setHistoryLines([]);
+    setViewError(null);
     if (selected) {
       const readLog = api.readLog;
       if (typeof readLog !== 'function') {
-        setHistoryLines([]);
-        showNotice('error', t('logs.files.unavailable'));
+        setViewError(t('logs.files.unavailable'));
+        setLoading(false);
         return undefined;
       }
       setLoading(true);
@@ -102,16 +107,17 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
           if (cancelled) return;
           const raw = linesOf(result);
           setHistoryLines(raw.map(normalizeLogLine));
+          setViewError(null);
           if (raw.length === HISTORY_LIMIT) showNotice('info', t('logs.files.tooMany'));
         })
-        .catch(() => { if (!cancelled) showNotice('error', t('logs.files.failed')); })
+        .catch(() => { if (!cancelled) setViewError(t('logs.files.failed')); })
         .finally(() => { if (!cancelled) setLoading(false); });
       return () => { cancelled = true; };
     }
     const getTodayLogs = api.getTodayLogs;
     if (typeof getTodayLogs !== 'function') {
-      setHistoryLines([]);
-      showNotice('error', t('logs.notice.liveOnly'));
+      setViewError(t('logs.notice.liveOnly'));
+      setLoading(false);
       return undefined;
     }
     setLoading(true);
@@ -121,12 +127,13 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
         if (cancelled) return;
         const raw = linesOf(result);
         setHistoryLines(raw.map(normalizeLogLine));
+        setViewError(null);
         if (raw.length === HISTORY_LIMIT) showNotice('info', t('logs.notice.historyFallback'));
       })
-      .catch(() => { if (!cancelled) showNotice('error', t('logs.notice.liveOnly')); })
+      .catch(() => { if (!cancelled) setViewError(t('logs.notice.liveOnly')); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [active, selected, showNotice, t]);
+  }, [active, selected, showNotice, t, reloadKey]);
 
   useEffect(() => {
     if (!active) return undefined;
@@ -215,6 +222,7 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
   const handleRefresh = useCallback(() => {
     setSelected(null);
     setLiveLines([]);
+    setReloadKey((value) => value + 1);
     loadFiles();
   }, [loadFiles]);
 
@@ -257,6 +265,7 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
             lines={lines}
             displayed={displayed}
             loading={loading}
+            error={viewError}
             query={query}
             level={level}
             following={following}
@@ -275,6 +284,7 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
             onExport={handleExport}
             onOpenFile={handleOpenFile}
             onRefresh={handleRefresh}
+            onRetry={() => setReloadKey((value) => value + 1)}
             onOpenFullViewer={() => setFullViewerOpen(true)}
           />
         </div>

@@ -49,14 +49,53 @@ import { useWorkspaceFileContext } from './useWorkspaceFileContext';
 import { focusWorkbenchConversation } from './workbench-focus';
 import {
   createMessageQueueRuntime,
+  isSessionPaused,
   loadMessageQueue,
+  loadMessageQueuePaused,
   queueForSession,
   saveMessageQueue,
+  saveMessageQueuePaused,
   type ConversationMessageQueue,
+  type MessageQueuePausedState,
   type MessageQueueRuntime,
   type MessageQueueState,
 } from '../conversation/message-queue';
 import { messageQueueT } from '../message-queue-texts';
+import {
+  attachmentInjectedMessages,
+  clearStagedAttachments,
+  readStagedAttachments,
+  resolveComposerText,
+  subscribeStagedAttachments,
+} from '../composer/attachments';
+import {
+  commitPlanApproval,
+  markPlanApproved,
+  mergeInjectedMessages,
+  planApprovalInjectedMessage,
+} from '../conversation/plan-approval';
+
+export const PLAN_APPROVAL_CONTINUE_TEXT = '已批准，请按计划执行';
+
+function parsePlanIds(input: string | null | undefined): string[] {
+  if (typeof input !== 'string' || input.trim() === '') return [];
+  let hash = 2166136261;
+  const ids: string[] = [];
+  let index = 0;
+  for (const raw of input.split(/\r?\n/)) {
+    if (/^\s{0,3}(?:[-*+]\s+|\d+[.)]\s+)(?:\[[ xX✓]\]\s+)?(?:✓\s+)?\S/.test(raw) === false) continue;
+    const text = raw.replace(/^\s{0,3}(?:[-*+]\s+|\d+[.)]\s+)(?:\[[ xX✓]\]\s+)?(?:✓\s+)?/, '').trim();
+    if (!text) continue;
+    hash = 2166136261;
+    for (let j = 0; j < text.length; j += 1) {
+      hash ^= text.charCodeAt(j);
+      hash = Math.imul(hash, 16777619);
+    }
+    index += 1;
+    ids.push(`plan-${index}-${(hash >>> 0).toString(36)}`);
+  }
+  return ids;
+}
 
 export interface DecisionExtras {
   scope?: ApprovalScope;
@@ -81,6 +120,21 @@ export interface ConversationFileBridge {
 let conversationFileBridge: ConversationFileBridge | null = null;
 export function getConversationFileBridge(): ConversationFileBridge | null {
   return conversationFileBridge;
+}
+
+/**
+ * R27：ConversationPane 不在 controller props 白名单内（LocalWorkbench.tsx 归其它切片），
+ * 用模块级只读快照把会话思考档位与真实 setter 接到 Composer，沿用文件桥先例。
+ */
+export interface ThoughtLevelBridgeSnapshot {
+  level?: string;
+  disabled: boolean;
+  relay: boolean;
+  setThoughtLevel?: (level?: string) => void;
+}
+let thoughtLevelBridge: ThoughtLevelBridgeSnapshot | null = null;
+export function getThoughtLevelBridge(): ThoughtLevelBridgeSnapshot | null {
+  return thoughtLevelBridge;
 }
 
 /**
@@ -396,6 +450,8 @@ function applyLocalAgentEvent(
 
 export function useLocalWorkbenchController(active: boolean) {
   const { show: showToast } = useToast();
+  /** R24：批准动作内存锁（按 session+step），即使重复调用 approvePlan 也不重复发消息。 */
+  const planApprovalInFlightRef = useRef<Set<string>>(new Set());
   /** FV-09：首次自动提权的一次性可见披露，走统一 Toast，不挂裸 DOM。 */
   const showExecAutoNotice = useCallback((): void => {
     showToast({
@@ -453,6 +509,15 @@ export function useLocalWorkbenchController(active: boolean) {
   const [queueSendingId, setQueueSendingId] = useState<string | null>(null);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
+  /** D13：每会话「暂停自动续跑」标志（localStorage 持久化）。 */
+  const [queuePausedState, setQueuePausedState] = useState<MessageQueuePausedState>(
+    () => loadMessageQueuePaused(),
+  );
+  // 附件暂存由 composer hook 写入；订阅其变化让 canSend 在「纯附件」时也能即时解禁。
+  const [, setComposerAttachmentsRevision] = useState(0);
+  useEffect(() => subscribeStagedAttachments(() => {
+    setComposerAttachmentsRevision((revision) => revision + 1);
+  }), []);
   const [drawer, setDrawer] = useState<'none' | 'rail' | 'inspector'>('none');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
@@ -490,6 +555,7 @@ export function useLocalWorkbenchController(active: boolean) {
   if (!queueRuntimeRef.current) {
     queueRuntimeRef.current = createMessageQueueRuntime({
       initialState: queueState,
+      initialPausedState: queuePausedState,
       getSelectedSessionId: () => selectedRef.current,
       isBusy: () => busyRef.current,
       sendMessage: (input) => api.sendMessage(input),
@@ -506,6 +572,7 @@ export function useLocalWorkbenchController(active: boolean) {
       onSendingChange: (itemId) => { setQueueSendingId(itemId); },
       onErrorChange: (next) => { setQueueError(next); },
       onNoticeChange: (next) => { setQueueNotice(next); },
+      onPausedChange: (next) => { setQueuePausedState(next); saveMessageQueuePaused(next); },
       formatFull: (limit) => messageQueueT('messageQueue.full', limit),
       formatSendFailed: () => t('localWb.error.sendFailed'),
       errorMessage: (error) => ipcErrorMessage(error),
@@ -560,6 +627,8 @@ export function useLocalWorkbenchController(active: boolean) {
   function choose(id: string | null): void {
     // 选中变化即作废所有在途 detail 回包。
     detailVersionRef.current += 1;
+    // 切会话不携带上一会话的暂存附件；composer hook 经订阅同步清空 chip。
+    if (selectedRef.current !== id) clearStagedAttachments();
     selectedRef.current = id;
     setSelectedId(id);
     wbStoreWrite(WB_STORE.selected, id ?? '');
@@ -750,7 +819,7 @@ export function useLocalWorkbenchController(active: boolean) {
     fn: () => Promise<LocalSession>,
     onSuccess: (session: LocalSession) => void,
     retry?: () => void,
-  ): Promise<void> {
+  ): Promise<boolean> {
     setActionError(null);
     setBusy(true);
     busyRef.current = true;
@@ -761,8 +830,10 @@ export function useLocalWorkbenchController(active: boolean) {
       knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
       rememberEventSession(eventSessionsRef.current, session.id, session);
       onSuccess(session);
+      return true;
     } catch (err) {
       fail(ipcErrorMessage(err) || fallback, action, retry);
+      return false;
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -889,33 +960,106 @@ export function useLocalWorkbenchController(active: boolean) {
     }
   }
 
-  async function send(): Promise<void> {
+  async function send(
+    overrideText?: string,
+    extraInjectedMessages: readonly string[] = [],
+  ): Promise<boolean> {
     const id = selectedId;
-    if (busy || queueSendingId !== null || !id || !message.trim()) return;
-    if (queueRuntimeRef.current?.isSending()) return;
+    const stagedAttachments = readStagedAttachments();
+    const text = typeof overrideText === 'string'
+      ? resolveComposerText(overrideText, stagedAttachments)
+      : resolveComposerText(message, stagedAttachments);
+    if (busy || queueSendingId !== null || !id || !text) return false;
+    if (queueRuntimeRef.current?.isSending()) return false;
+    // 附件正文 + 既有文件注入 + 调用方附加注入（计划正文）：去重保序、有界；
+    // 附加注入（计划正文）预留槽位，base 再多也不会把计划挤掉。
+    const injectedMessages = mergeInjectedMessages(
+      [
+        ...attachmentInjectedMessages(stagedAttachments),
+        ...buildInjectedMessages(fileCtx.selectedPaths),
+      ],
+      extraInjectedMessages,
+    );
     // 活跃态（running / waiting_approval / queued）：不立即 sendMessage，只入队；
     // 真正发送由 runtime 在「活跃→succeeded」或用户点队首「立即发送」时触发。
     if (activeSession && isActiveStatus(activeSession.status)) {
-      const injectedMessages = buildInjectedMessages(fileCtx.selectedPaths);
-      const outcome = queueRuntimeRef.current?.enqueue(id, message, injectedMessages) ?? 'empty';
-      if (outcome !== 'added') return;
+      const outcome = queueRuntimeRef.current?.enqueue(id, text, injectedMessages) ?? 'empty';
+      if (outcome !== 'added') return false;
       setActionError(null);
       setMessage('');
       fileCtx.clearSelection();
-      return;
+      clearStagedAttachments();
+      return true;
     }
-    const injectedMessages = buildInjectedMessages(fileCtx.selectedPaths);
-    await runAction(
+    return await runAction(
       t('localWb.error.sendFailed'),
       'send',
-      () => api.sendMessage({ id, message: message.trim(), injectedMessages }),
+      () => api.sendMessage({ id, message: text, injectedMessages }),
       (session) => {
         writeDetail(session);
         setMessage('');
         fileCtx.clearSelection();
+        clearStagedAttachments();
       },
-      () => { void send(); },
+      () => { void send(overrideText, extraInjectedMessages); },
     );
+  }
+
+  /** R24/R29/R31：批准 plan step 后切回 guarded，成功发送后才落已批准，并注入完整计划正文。 */
+  async function approvePlan(): Promise<void> {
+    const current = activeSession;
+    if (!current || current.permissionMode !== 'plan') return;
+    const id = current.id;
+    let storage: Storage | null = null;
+    try {
+      storage = typeof window === 'undefined' ? null : window.localStorage;
+    } catch {
+      storage = null;
+    }
+    if (!storage || typeof storage.setItem !== 'function' || isActiveStatus(current.status)) return;
+    const planStorage = storage;
+    const steps = current.steps ?? [];
+    let approvedStepId = '';
+    let approvedPlanInjected = '';
+    for (let index = steps.length - 1; index >= 0; index -= 1) {
+      const step = steps[index];
+      if (!step || step.kind !== 'plan') continue;
+      const detail = typeof step.detail === 'string' && step.detail.trim() !== ''
+        ? step.detail
+        : step.summary;
+      const ids = parsePlanIds(detail);
+      if (ids.length === 0) continue;
+      approvedStepId = ids[ids.length - 1];
+      approvedPlanInjected = planApprovalInjectedMessage(step);
+      break;
+    }
+    if (!approvedStepId) return;
+    const lockKey = `${id}:${approvedStepId}`;
+    const extraInjected = approvedPlanInjected ? [approvedPlanInjected] : [];
+    const committed = await commitPlanApproval({
+      inFlight: planApprovalInFlightRef.current,
+      lockKey,
+      setMode: async (mode) => {
+        if (mode === 'guarded') return setPermissionMode(mode);
+        // 发送失败回滚：此时闭包里的 activeSession 仍是旧值，直接走真实桥恢复。
+        try {
+          const restored = await api.setSessionPermissionMode(id, mode);
+          if (!restored) return false;
+          setSessions((prev) => mergeSessionIntoList(prev, restored));
+          rememberEventSession(eventSessionsRef.current, restored.id, restored);
+          if (selectedRef.current === id) writeDetail(restored);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      send: () => send(PLAN_APPROVAL_CONTINUE_TEXT, extraInjected),
+      markApproved: () => markPlanApproved(id, approvedStepId, planStorage),
+    });
+    if (!committed && actionErrorSnapshot) {
+      // 失败后已回滚到 plan 模式：错误条的重试应重走整套批准，而不是直接 send。
+      setActionError(actionErrorSnapshot.info, () => { void approvePlan(); });
+    }
   }
 
   async function cancel(): Promise<void> {
@@ -985,6 +1129,8 @@ export function useLocalWorkbenchController(active: boolean) {
         ? await api.purgeSession(id)
         : await api.softDeleteSession(id);
       if (!result.deleted) throw new Error(t('localWb.error.deleteRejected'));
+      // 彻底删除才丢队列/paused；软删项仍可恢复，队列必须原样保留。
+      if (target?.deletedAt) queueRuntimeRef.current?.forgetSession(id);
       // 必须在 bootstrap 前清掉痕迹，否则 bootstrap 仍会按旧的 autoSelectedId 选到已删会话。
       forgetSessionId(knownSessionIdsRef, autoSelectedIdRef, eventSessionsRef, id);
       await bootstrap();
@@ -1035,11 +1181,11 @@ export function useLocalWorkbenchController(active: boolean) {
     }
   }
 
-  async function setPermissionMode(mode: SessionPermissionMode): Promise<void> {
+  async function setPermissionMode(mode: SessionPermissionMode): Promise<boolean> {
     const current = activeSession;
-    if (!current) return;
+    if (!current) return false;
     const prevMode = current.permissionMode;
-    if ((prevMode ?? 'guarded') === mode) return;
+    if ((prevMode ?? 'guarded') === mode) return true;
     const targetId = current.id;
     setActionError(null);
     // 乐观更新当前会话与列表摘要，避免切档卡顿；失败时精确回滚。
@@ -1060,6 +1206,7 @@ export function useLocalWorkbenchController(active: boolean) {
           writeDetail(updated);
         }
       }
+      return true;
     } catch (err) {
       if (selectedRef.current === targetId) {
         setDetail((prev) => (prev && prev.id === targetId ? { ...prev, permissionMode: prevMode } : prev));
@@ -1075,6 +1222,42 @@ export function useLocalWorkbenchController(active: boolean) {
         ipcErrorMessage(err) || '切换会话权限模式失败',
         'unknown',
         () => { void setPermissionMode(mode); },
+      );
+      return false;
+    }
+  }
+
+  /**
+   * R27：会话思考档位切换。只走真实桥，不做乐观写入/localStorage 兜底：
+   * 失败时保留旧值并落可见错误条，绝不伪造成功。relay 模型直接拒绝。
+   */
+  async function setThoughtLevel(level?: string): Promise<void> {
+    const current = activeSession;
+    if (!current) return;
+    if (isRelayModel(model) || isRelayModel(current.model)) {
+      fail('中继模型不支持思考档位', 'unknown');
+      return;
+    }
+    const next = typeof level === 'string' ? level.trim() : '';
+    if (next && !/^[A-Za-z0-9._-]{1,32}$/.test(next)) {
+      fail('无效的思考档位', 'unknown');
+      return;
+    }
+    const target = next || undefined;
+    if ((current.thoughtLevel ?? undefined) === target) return;
+    const targetId = current.id;
+    setActionError(null);
+    try {
+      const updated = await api.setSessionThoughtLevel(targetId, target);
+      if (!updated) throw new Error('切换思考档位失败');
+      setSessions((prev) => mergeSessionIntoList(prev, updated));
+      rememberEventSession(eventSessionsRef.current, updated.id, updated);
+      if (selectedRef.current === targetId) writeDetail(updated);
+    } catch (err) {
+      fail(
+        ipcErrorMessage(err) || '切换思考档位失败',
+        'unknown',
+        () => { void setThoughtLevel(level); },
       );
     }
   }
@@ -1221,20 +1404,39 @@ export function useLocalWorkbenchController(active: boolean) {
     queueRuntimeRef.current?.sendNow(id, itemId);
   }
 
+  function queueMove(itemId: string, delta: number): void {
+    const id = selectedRef.current;
+    if (!id) return;
+    queueRuntimeRef.current?.move(id, itemId, delta);
+  }
+
+  function queueTogglePause(): void {
+    const id = selectedRef.current;
+    const runtime = queueRuntimeRef.current;
+    if (!id || !runtime) return;
+    runtime.setPaused(id, !runtime.isPaused(id));
+  }
+
   const messageQueue: ConversationMessageQueue | null = activeSession
     ? {
       items: queueForSession(queueState, activeSession.id),
       sendingId: queueSendingId,
       error: queueError,
       notice: queueNotice,
+      paused: isSessionPaused(queuePausedState, activeSession.id),
       onEdit: queueEdit,
       onRemove: queueRemove,
       onClear: queueClear,
       onSend: queueSendNow,
+      onMove: queueMove,
+      onTogglePause: queueTogglePause,
     }
     : null;
 
-  const canSend = Boolean(activeSession && message.trim() && !busy && queueSendingId === null);
+  const canSend = Boolean(
+    activeSession && resolveComposerText(message, readStagedAttachments())
+      && !busy && queueSendingId === null,
+  );
   const canCancel = Boolean(activeSession && isActiveStatus(activeSession.status) && !busy);
   const canCreate = Boolean(
     goal.trim() && workspace.trim() && model && !busy &&
@@ -1255,6 +1457,15 @@ export function useLocalWorkbenchController(active: boolean) {
   const actionMissing = missingCreateItems(createInput);
   // 首屏引导只在「首次列表成功回填且从未有过会话」时出现；loading / 列表失败都不抢跑。
   const firstRun = !bootstrapLoading && sessionsLoaded && sessions.length === 0 && !everHadSessions;
+  const thoughtLevelRelay = Boolean(activeSession && (isRelayModel(model) || isRelayModel(activeSession.model)));
+  thoughtLevelBridge = activeSession
+    ? {
+      level: activeSession.thoughtLevel,
+      disabled: thoughtLevelRelay,
+      relay: thoughtLevelRelay,
+      setThoughtLevel: (level) => { void setThoughtLevel(level); },
+    }
+    : null;
 
   return {
     sessions, visibleSessions, query, showDeleted, bootstrapLoading, selectedId, detail, providers, goal, workspace, model, message,
@@ -1266,8 +1477,8 @@ export function useLocalWorkbenchController(active: boolean) {
     guide, createHint, firstRun,
     setGoal, setModel, setMessage, setDrawer, setConfirmDeleteId, setExpanded, setQuery,
     draftPermissionMode, setDraftPermissionMode,
-    setActionError, choose, loadDetail, bootstrap, create, createFromPrompt, send, cancel, decide,
-    remove, restore, rename, setPermissionMode, exportOne, exportAll, toggleShowDeleted, guideAction,
+    setActionError, choose, loadDetail, bootstrap, create, createFromPrompt, send, cancel, decide, approvePlan,
+    remove, restore, rename, setPermissionMode, setThoughtLevel, exportOne, exportAll, toggleShowDeleted, guideAction,
     pick, useRecentWorkspace, openConfig, selectSession, cancelSession,
     ...fileCtx,
   };

@@ -48,6 +48,7 @@ function writeStub(markers) {
     '  if (channel === "localAgent:sendMessage") return orig(channel, async (_e, input) => { mark("send", input); return { ok: true, data: SESSION }; });',
     '  if (channel === "localAgent:decideApproval") return orig(channel, async (_e, input) => { mark("decide", input); return { ok: true, data: { ...SESSION, status: "succeeded", approvals: [] } }; });',
     '  if (channel === "localAgent:listWorkspaceFiles") return orig(channel, async () => ({ ok: true, data: [] }));',
+    '  if (channel === "localAgent:listWorkspaceDir") return orig(channel, async () => ({ ok: true, data: { entries: [], truncated: false, total: 0 } }));',
     '  if (channel === "localAgent:getConnectionStatus") return orig(channel, async () => ({ ok: true, data: { state: "connected", reason: "ok", message: "中台连接正常", checkedAt: "", baseUrlMasked: "http://stub.local", version: "2.1.0" } }));',
     '  return orig(channel, listener);',
     '};',

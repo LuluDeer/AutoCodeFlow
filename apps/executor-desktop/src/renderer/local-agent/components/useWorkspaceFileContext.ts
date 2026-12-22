@@ -29,6 +29,12 @@ import {
   truncateInjectedContent,
   type InjectedContextSnapshot,
 } from '../view-model';
+import {
+  LazyWorkspaceTreeModel,
+  clearActiveLazyTreeHost,
+  setActiveLazyTreeHost,
+  type LazyWorkspaceTreeHost,
+} from '../workspace-lazy-tree';
 
 /** Inspector 订阅同一份注入缓存，勾选/读取完成/发送统计都能即时刷新。 */
 export function useInjectedContextSnapshot(): InjectedContextSnapshot {
@@ -161,6 +167,148 @@ export interface FilePreview {
   totalChars: number;
 }
 
+/** R30：refreshFiles 选项。auto=后台自动刷新，不置 filesLoading（旧数据继续可见）。 */
+export interface WorkspaceRefreshOptions {
+  /** 强制刷新：越过单飞 / 首载闸（隐藏开关 / watcher 旁路信号）。 */
+  force?: boolean;
+  /** 自动刷新（watcher / 可见轮询 / 终态）：不置 filesLoading，保持旧数据可见。 */
+  auto?: boolean;
+}
+
+/**
+ * R26-B：旁路信号订阅。preload 已做字段白名单，这里再按 sessionId 校验一次；
+ * 只转发给调用方触发 refreshFiles(force)，不碰展开态 / 滚动 / 隐藏开关 / 搜索。
+ * 旧 preload 无该通道时返回 noop，不抛错、不伪造刷新。
+ */
+function subscribeWorkspaceFileChanges(
+  selectedId: string | null,
+  onChange: (sessionId: string) => void,
+): () => void {
+  const bridge = (globalThis as unknown as {
+    electronAPI?: {
+      onWorkspaceFilesChanged?: (cb: (raw: unknown) => void) => (() => void) | void;
+    };
+  }).electronAPI;
+  const subscribe = bridge?.onWorkspaceFilesChanged;
+  if (typeof subscribe !== 'function') return () => {};
+  let off: (() => void) | void;
+  try {
+    off = subscribe.call(bridge, (raw) => {
+      const event = raw !== null && typeof raw === 'object' && !Array.isArray(raw)
+        ? raw as { sessionId?: unknown }
+        : null;
+      if (typeof event?.sessionId === 'string' && event.sessionId === selectedId) {
+        onChange(event.sessionId);
+      }
+    });
+  } catch {
+    return () => {};
+  }
+  return () => { if (typeof off === 'function') off(); };
+}
+
+function createLazyTreeHost(
+  modelRef: { current: LazyWorkspaceTreeModel | null },
+  fullDemandRef: { current: Set<string> },
+): LazyWorkspaceTreeHost {
+  return {
+    isLazy: () => {
+      const model = modelRef.current;
+      return model !== null && model.getSnapshot().fullMode === false;
+    },
+    requestDir: (relDir) => { void modelRef.current?.requestDir(relDir, true); },
+    ensureDirLoaded: (relDir) => { void modelRef.current?.ensureDirLoaded(relDir); },
+    setFullListNeeded: (needed, source = 'tree') => {
+      const sources = fullDemandRef.current;
+      const had = sources.size > 0;
+      if (needed === true) sources.add(source);
+      else sources.delete(source);
+      const has = sources.size > 0;
+      if (had === has) return;
+      void modelRef.current?.setFullNeeded(has);
+    },
+  };
+}
+
+/** R29：每会话一个懒加载模型；dispose 后迟到响应按模型内 seq 丢弃。 */
+function useLazyWorkspaceModel(
+  active: boolean,
+  selectedId: string | null,
+  lazyCapable: boolean,
+  showHiddenRef: { current: boolean },
+  mountedRef: { current: boolean },
+  onUpdate: () => void,
+  fullDemandRef: { current: Set<string> },
+): { current: LazyWorkspaceTreeModel | null } {
+  const modelRef = useRef<LazyWorkspaceTreeModel | null>(null);
+  useEffect(() => {
+    if (!active || !selectedId || !lazyCapable) return undefined;
+    const model = new LazyWorkspaceTreeModel({
+      listDir: (relDir) => api.listWorkspaceDir({ sessionId: selectedId, relDir, showHidden: showHiddenRef.current }),
+      listAll: async () => {
+        const result = await loadWorkspaceFileList(selectedId, showHiddenRef.current);
+        return { entries: result.files, truncated: result.truncated, total: result.total };
+      },
+      onUpdate: () => { if (mountedRef.current) onUpdate(); },
+      describeError: (err) => ipcErrorMessage(err),
+    });
+    modelRef.current = model;
+    void model.init();
+    // R31：会话切换后新模型重建，把宿主作用域里仍生效的全量需求（搜索/仅变更/外层筛选）补回去。
+    if (fullDemandRef.current.size > 0) void model.setFullNeeded(true);
+    return () => {
+      model.dispose();
+      if (modelRef.current === model) modelRef.current = null;
+    };
+  }, [active, selectedId, lazyCapable]);
+  return modelRef;
+}
+
+/** 旧桥 / 缺 listWorkspaceDir 时的首载全量列表（与原 useEffect 内逻辑逐字等价）。 */
+function loadLegacyWorkspaceFilesForSession(args: {
+  selectedId: string;
+  initialSeq: number;
+  showHiddenRef: { current: boolean };
+  refreshSeqRef: { current: number };
+  initialLoadingRef: { current: boolean };
+  setWorkspaceFiles: (files: WorkspaceFileEntry[]) => void;
+  setFilesError: (error: string | null) => void;
+  setFilesLoading: (loading: boolean) => void;
+}): () => void {
+  let cancelled = false;
+  args.initialLoadingRef.current = true;
+  args.setFilesLoading(true);
+  args.setFilesError(null);
+  void loadWorkspaceFileList(args.selectedId, args.showHiddenRef.current)
+    .then(({ files, total, truncated }) => {
+      if (cancelled || args.refreshSeqRef.current !== args.initialSeq) return;
+      args.setWorkspaceFiles(files);
+      publishFileListMeta({ truncated, total, shown: files.length });
+    })
+    .catch((err) => {
+      if (cancelled || args.refreshSeqRef.current !== args.initialSeq) return;
+      args.setWorkspaceFiles([]);
+      publishFileListMeta(EMPTY_FILE_LIST_META);
+      args.setFilesError(ipcErrorMessage(err));
+    })
+    .finally(() => {
+      if (cancelled || args.refreshSeqRef.current !== args.initialSeq) return;
+      args.initialLoadingRef.current = false;
+      args.setFilesLoading(false);
+    });
+  return () => {
+    cancelled = true;
+    args.initialLoadingRef.current = false;
+  };
+}
+
+function useLazyMetaPublish(snapshot: { truncated: boolean; total: number; shown: number } | null): void {
+  useEffect(() => {
+    if (!snapshot) return;
+    publishFileListMeta({ truncated: snapshot.truncated, total: snapshot.total, shown: snapshot.shown });
+  }, [snapshot?.truncated, snapshot?.total, snapshot?.shown]);
+}
+
 export function useWorkspaceFileContext(active: boolean, selectedId: string | null) {
   const [relayReady, setRelayReady] = useState(false);
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFileEntry[]>([]);
@@ -185,6 +333,21 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
   const showHiddenRef = useRef(showHidden);
   /** 上一次已生效的开关值：首次挂载 / StrictMode 重跑都不刷新，只有真实切换才重取。 */
   const lastShowHiddenRef = useRef(showHidden);
+  /** R29：桥有 listWorkspaceDir 时默认懒加载；缺桥（旧 preload）退回既有全量模式。 */
+  const lazyCapable = api.hasWorkspaceFileBridge()
+    && typeof api.hasWorkspaceDirBridge === 'function'
+    && api.hasWorkspaceDirBridge();
+  const [, setLazyTick] = useState(0);
+  const lazyFullDemandRef = useRef<Set<string>>(new Set());
+  const lazyModelRef = useLazyWorkspaceModel(
+    active, selectedId, lazyCapable, showHiddenRef, mountedRef, () => setLazyTick((tick) => tick + 1),
+    lazyFullDemandRef,
+  );
+  const lazyHostRef = useRef<LazyWorkspaceTreeHost | null>(null);
+  if (!lazyHostRef.current) lazyHostRef.current = createLazyTreeHost(lazyModelRef, lazyFullDemandRef);
+  // 渲染期登记（先于子组件 WorkspaceFileTreeView 的渲染 / effect）：树首次渲染就要
+  // 知道当前是懒加载模式（默认折叠），不能等父组件 effect 晚一拍。
+  if (lazyCapable && active && selectedId) setActiveLazyTreeHost(lazyHostRef.current);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -196,6 +359,13 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
     if (!active) return;
     void api.isPlatformConnected().then(setRelayReady).catch(() => setRelayReady(false));
   }, [active]);
+
+  // 卸载时只清自己登记的宿主，避免误清后来挂载的实例。
+  useEffect(() => {
+    if (!lazyCapable) return undefined;
+    const host = lazyHostRef.current;
+    return () => { if (host) clearActiveLazyTreeHost(host); };
+  }, [lazyCapable]);
 
   // 会话切换时重取文件列表；旧 preload 无 listWorkspaceFiles 时只显示提示。
   useEffect(() => {
@@ -224,32 +394,19 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
       setFilesError(lt('localWb2.files.unavailable'));
       return;
     }
-    let cancelled = false;
-    initialLoadingRef.current = true;
-    setFilesLoading(true);
-    setFilesError(null);
-    void loadWorkspaceFileList(selectedId, showHiddenRef.current)
-      .then(({ files, total, truncated }) => {
-        if (cancelled || refreshSeqRef.current !== initialSeq) return;
-        setWorkspaceFiles(files);
-        publishFileListMeta({ truncated, total, shown: files.length });
-      })
-      .catch((err) => {
-        if (cancelled || refreshSeqRef.current !== initialSeq) return;
-        setWorkspaceFiles([]);
-        publishFileListMeta(EMPTY_FILE_LIST_META);
-        setFilesError(ipcErrorMessage(err));
-      })
-      .finally(() => {
-        if (cancelled || refreshSeqRef.current !== initialSeq) return;
-        initialLoadingRef.current = false;
-        setFilesLoading(false);
-      });
-    return () => {
-      cancelled = true;
-      initialLoadingRef.current = false;
-    };
-  }, [active, selectedId]);
+    if (lazyCapable) {
+      // R29：懒加载由下方模型 effect 负责首屏根目录；这里不触发全量递归列表。
+      setWorkspaceFiles([]);
+      publishFileListMeta(EMPTY_FILE_LIST_META);
+      setFilesError(null);
+      setFilesLoading(false);
+      return;
+    }
+    return loadLegacyWorkspaceFilesForSession({
+      selectedId, initialSeq, showHiddenRef, refreshSeqRef, initialLoadingRef,
+      setWorkspaceFiles, setFilesError, setFilesLoading,
+    });
+  }, [active, selectedId, lazyCapable]);
 
   // R20：开关切换后真实重取列表（force 越过单飞 / 首载闸，旧响应按 seq 作废）。
   // 首次挂载 / StrictMode 重跑时值没变，不刷新——首载效应已经在跑，避免多余 IPC。
@@ -257,6 +414,12 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
     if (lastShowHiddenRef.current === showHidden) return;
     lastShowHiddenRef.current = showHidden;
     if (!active || !selectedId || !api.hasWorkspaceFileBridge()) return;
+    const model = lazyCapable ? lazyModelRef.current : null;
+    if (model) {
+      // 懒加载：按新 showHidden 重取根 + 已加载目录并原子换缓存（展开态/滚动保持）。
+      void model.reloadAll();
+      return;
+    }
     void refreshFiles({ force: true });
     // 只在开关变化时重取；refreshFiles 每次渲染重建，不放进依赖避免重复刷新。
   }, [showHidden]);
@@ -270,9 +433,16 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
       const terminal = event.type === 'done' || event.session?.status === 'succeeded';
       if (!terminal || refreshedOnDoneRef.current) return;
       refreshedOnDoneRef.current = true;
-      void refreshFiles();
+      void refreshFiles({ auto: true });
     });
     // refreshFiles 每次渲染重建，但只依赖当前 selectedId；重新订阅会造成重复刷新。
+  }, [active, selectedId]);
+
+  // R26-B：文件变化是旁路信号，强制重取列表即可；不重置任何 UI 局部状态。
+  useEffect(() => {
+    if (!active || !selectedId) return undefined;
+    return subscribeWorkspaceFileChanges(selectedId, () => void refreshFiles({ force: true, auto: true }));
+    // refreshFiles 每次渲染重建；只跟随所选会话，避免重复订阅造成事件风暴。
   }, [active, selectedId]);
 
   // H8/I7：切回窗口 / 重新可见时刷新一次文件列表；8s 防抖 + 单飞，不改变 done 语义。
@@ -282,7 +452,7 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
     const refreshIfVisible = () => {
       if (!isRefreshableView(document.visibilityState)) return;
       if (!tryBeginRefresh(focusRefreshGateRef.current, Date.now(), REFRESH_ON_FOCUS_MIN_GAP_MS)) return;
-      void refreshFiles().finally(() => finishRefresh(focusRefreshGateRef.current));
+      void refreshFiles({ auto: true }).finally(() => finishRefresh(focusRefreshGateRef.current));
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') refreshIfVisible();
@@ -352,10 +522,17 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
     clearInjectedFiles(selectedId);
   }
 
-  async function refreshFiles(options?: { force?: boolean }): Promise<void> {
+  async function refreshFiles(options?: WorkspaceRefreshOptions): Promise<void> {
     if (!selectedId || !api.hasWorkspaceFileBridge()) return;
     if (!mountedRef.current) return;
+    const model = lazyCapable ? lazyModelRef.current : null;
+    if (model) {
+      // 懒加载态只重取已加载目录；全量回退态由模型重取全量列表（auto 不在失败后自动重试）。
+      await model.refresh({ auto: options?.auto === true });
+      return;
+    }
     const force = options?.force === true;
+    const auto = options?.auto === true;
     if (!force && (refreshInFlightRef.current || initialLoadingRef.current)) return;
     const targetId = selectedId;
     const seq = refreshSeqRef.current + 1;
@@ -364,13 +541,16 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
     refreshInFlightRef.current = true;
     // forced（开关切换）接管首载：旧首载响应随后按 seq 作废，loading 由本次刷新收尾。
     initialLoadingRef.current = false;
-    setFilesLoading(true);
-    setFilesError(null);
+    if (!auto) {
+      setFilesLoading(true);
+      setFilesError(null);
+    }
     try {
       const { files, total, truncated } = await loadWorkspaceFileList(targetId, showHiddenRef.current);
       if (!mountedRef.current || refreshTargetRef.current !== targetId) return;
       setWorkspaceFiles(files);
       publishFileListMeta({ truncated, total, shown: files.length });
+      setFilesError(null);
     } catch (err) {
       if (!mountedRef.current || refreshTargetRef.current !== targetId) return;
       setFilesError(ipcErrorMessage(err));
@@ -415,8 +595,15 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
     }
   }
 
+  // R29：懒加载模型快照 → 对外仍暴露既有字段（workspaceFiles / filesError / filesLoading）。
+  const lazySnapshot = lazyCapable && lazyModelRef.current ? lazyModelRef.current.getSnapshot() : null;
+  const effectiveFiles = lazySnapshot ? lazySnapshot.entries : workspaceFiles;
+  const effectiveError = lazySnapshot ? lazySnapshot.error : filesError;
+  const effectiveLoading = lazySnapshot ? lazySnapshot.loading : filesLoading;
+  useLazyMetaPublish(lazySnapshot);
+
   return {
-    relayReady, workspaceFiles, selectedPaths, filesError, filesLoading,
+    relayReady, workspaceFiles: effectiveFiles, selectedPaths, filesError: effectiveError, filesLoading: effectiveLoading,
     filePreview, previewError, toggleFile, removeFile, clearSelection, clearPreview: clearSelection,
     refreshFiles, previewFile, showHidden, setShowHidden, injectedContext: getInjectedContextSnapshot(),
   };

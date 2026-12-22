@@ -18,6 +18,7 @@ interface Props {
   lines: LogLike[];
   displayed: Array<{ line: LogLike; i: number }>;
   loading: boolean;
+  error: string | null;
   query: string;
   level: LogsLevelFilter;
   following: boolean;
@@ -36,14 +37,15 @@ interface Props {
   onExport: () => void;
   onOpenFile: () => void;
   onRefresh: () => void;
+  onRetry: () => void;
   onOpenFullViewer: () => void;
 }
 
 export default function LogsViewerPane(props: Props): React.JSX.Element {
   const {
-    t, lines, displayed, loading, query, level, following, wrap, copied, matchedCount,
+    t, lines, displayed, loading, error, query, level, following, wrap, copied, matchedCount,
     hasSelectedFile, searchRef, viewportRef, onQueryChange, onLevelChange, onToggleFollow,
-    onStopFollow, onToggleWrap, onCopyAll, onExport, onOpenFile, onRefresh, onOpenFullViewer,
+    onStopFollow, onToggleWrap, onCopyAll, onExport, onOpenFile, onRefresh, onRetry, onOpenFullViewer,
   } = props;
   const q = query.trim().toLowerCase();
   const chips: Array<{ value: LogsLevelFilter; label: string }> = [
@@ -179,32 +181,45 @@ export default function LogsViewerPane(props: Props): React.JSX.Element {
         onWheel={(event) => { if (event.deltaY < 0) onStopFollow(); }}
         onKeyDown={(event) => { if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) onStopFollow(); }}
       >
-        <LogLineList lines={lines} displayed={displayed} query={q} lineNumbers="buffered" lineNoOffset={null} />
-        {displayed.length === 0 ? (
-          <div role="status" aria-live="polite" className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-            {loading ? (
-              <>
-                <Spinner size="sm" className="text-[var(--log-dim)]" />
-                <span className="text-ui-xs text-[var(--log-dim)]">{t('logs.viewer.loading')}</span>
-              </>
-            ) : hasFilter ? (
-              <>
-                <Search className="size-5 text-[var(--log-dim)]" aria-hidden="true" />
-                <p className="text-ui-sm text-[var(--log-fg)]">{t('logs.viewer.noMatch')}</p>
-                <p className="text-ui-xs text-[var(--log-dim)]">{t('logs.viewer.noMatchHint')}</p>
-                <Button type="button" variant="secondary" size="xs" onClick={clearFilters} data-testid="logs-clear-filters">
-                  {t('logs.viewer.clearFilters')}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Terminal className="size-5 text-[var(--log-dim)]" aria-hidden="true" />
-                <p className="text-ui-sm text-[var(--log-fg)]">{t('logs.viewer.noData')}</p>
-                <p className="text-ui-xs text-[var(--log-dim)]">{t('logs.viewer.noDataHint')}</p>
-              </>
-            )}
+        {error ? (
+          <div role="alert" data-testid="logs-view-error"
+            className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+            <p className="text-ui-sm text-[var(--log-fg)]">{t('logs.viewer.loadFailed')}</p>
+            <p className="max-w-full break-words text-ui-xs text-[var(--log-dim)]">{error}</p>
+            <Button type="button" variant="secondary" size="xs" onClick={onRetry} data-testid="logs-view-retry">
+              {t('logs.files.retry')}
+            </Button>
           </div>
-        ) : null}
+        ) : loading ? (
+          <div role="status" aria-live="polite" className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+            <Spinner size="sm" className="text-[var(--log-dim)]" />
+            <span className="text-ui-xs text-[var(--log-dim)]">{t('logs.viewer.loading')}</span>
+          </div>
+        ) : (
+          <>
+            <LogLineList lines={lines} displayed={displayed} query={q} lineNumbers="buffered" lineNoOffset={null} />
+            {displayed.length === 0 ? (
+              <div role="status" aria-live="polite" className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+                {hasFilter ? (
+                  <>
+                    <Search className="size-5 text-[var(--log-dim)]" aria-hidden="true" />
+                    <p className="text-ui-sm text-[var(--log-fg)]">{t('logs.viewer.noMatch')}</p>
+                    <p className="text-ui-xs text-[var(--log-dim)]">{t('logs.viewer.noMatchHint')}</p>
+                    <Button type="button" variant="secondary" size="xs" onClick={clearFilters} data-testid="logs-clear-filters">
+                      {t('logs.viewer.clearFilters')}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Terminal className="size-5 text-[var(--log-dim)]" aria-hidden="true" />
+                    <p className="text-ui-sm text-[var(--log-fg)]">{t('logs.viewer.noData')}</p>
+                    <p className="text-ui-xs text-[var(--log-dim)]">{t('logs.viewer.noDataHint')}</p>
+                  </>
+                )}
+              </div>
+            ) : null}
+          </>
+        )}
       </div>
       <div className="flex shrink-0 items-center justify-between border-t border-border-subtle px-3 py-1 text-ui-xs text-fg-muted">
         <span className="tabular-nums" data-testid="logs-count">{t('logs.files.lines', lines.length)}</span>

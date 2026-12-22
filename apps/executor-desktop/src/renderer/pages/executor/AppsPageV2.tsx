@@ -198,6 +198,12 @@ export default function AppsPageV2({ active }: { active: boolean }): React.JSX.E
                 <AppLogPane log={log.key === logKey ? log : { ...log, key: logKey, unavailable: !logPath }} expanded={expanded}
                   onToggle={() => setExpanded((value) => !value)} onRetry={() => void loadLog(0)} t={t} />
               </>
+            ) : listError ? (
+              <div role="alert" data-testid="apps2-detail-error"
+                className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 rounded-card border border-danger/25 bg-danger-soft p-6 text-center text-ui-caption text-danger">
+                <span>{t('apps2.list.failed')}</span>
+                <Button size="xs" variant="secondary" onClick={() => { void refresh(false); }} data-testid="apps2-detail-retry">{t('apps2.retry')}</Button>
+              </div>
             ) : (
               <EmptyState icon="box" size="large" title={t('apps2.detail.empty')} className="min-h-0 flex-1">
                 <p>{t('apps2.detail.emptyHint')}</p>

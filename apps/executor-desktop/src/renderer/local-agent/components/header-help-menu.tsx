@@ -1,16 +1,22 @@
 /**
- * 工作台会话态顶栏「帮助与快捷键」入口（矩阵 C6）。
+ * 工作台顶栏「帮助与快捷键」入口（会话态与落地页共用，矩阵 C6）。
  *
+ * 可配置项实时读 loadShortcutBindings()：设置页改键派发 SHORTCUT_CHANGED_EVENT、
+ * 跨窗口写盘派发 storage，每次打开还会再读一次；平台修饰键走 primaryModifier()。
  * 只列当前实现真实存在的快捷键；没有可用的文档/反馈 URL 时不渲染假入口。
  * 交互契约：aria-expanded、Esc/外点关闭、Esc 焦点归还触发钮、菜单内方向键移动。
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { HelpCircle } from 'lucide-react';
 import { IconButton, Kbd, cn } from '../../ui';
-import { headerHelpT } from '../header-help-texts';
-
-/** 全局快捷键的主修饰键：实现同时接受 ctrlKey 与 metaKey。 */
-const MOD = 'Ctrl/⌘';
+import { primaryModifier } from '../../shortcuts/platform';
+import {
+  loadShortcutBindings,
+  SHORTCUT_CHANGED_EVENT,
+  type GlobalShortcutAction,
+  type ShortcutBindings,
+} from '../../shortcuts/shortcut-preferences';
+import { headerHelpT, type HeaderHelpTextKey } from '../header-help-texts';
 
 interface HelpShortcut {
   id: string;
@@ -18,24 +24,80 @@ interface HelpShortcut {
   keys: readonly string[];
 }
 
-function helpShortcuts(): HelpShortcut[] {
+interface BoundShortcut {
+  action: GlobalShortcutAction;
+  id: string;
+  labelKey: HeaderHelpTextKey;
+}
+
+/** 设置页可改的 12 个全局动作 → 帮助面板行（顺序：命令中心、tab 1–7、其余）。 */
+const BOUND_SHORTCUTS: readonly BoundShortcut[] = [
+  { action: 'command-palette', id: 'palette', labelKey: 'headerHelp.shortcut.palette' },
+  { action: 'tab-1', id: 'tab-1', labelKey: 'headerHelp.shortcut.tab1' },
+  { action: 'tab-2', id: 'tab-2', labelKey: 'headerHelp.shortcut.tab2' },
+  { action: 'tab-3', id: 'tab-3', labelKey: 'headerHelp.shortcut.tab3' },
+  { action: 'tab-4', id: 'tab-4', labelKey: 'headerHelp.shortcut.tab4' },
+  { action: 'tab-5', id: 'tab-5', labelKey: 'headerHelp.shortcut.tab5' },
+  { action: 'tab-6', id: 'tab-6', labelKey: 'headerHelp.shortcut.tab6' },
+  { action: 'tab-7', id: 'tab-7', labelKey: 'headerHelp.shortcut.tab7' },
+  { action: 'toggle-sidebar', id: 'sidebar', labelKey: 'headerHelp.shortcut.sidebar' },
+  { action: 'toggle-terminal', id: 'terminal', labelKey: 'headerHelp.shortcut.terminal' },
+  { action: 'open-settings', id: 'settings', labelKey: 'headerHelp.shortcut.settings' },
+  { action: 'new-session', id: 'new-session', labelKey: 'headerHelp.shortcut.newSession' },
+];
+
+function displayBindingKey(binding: string): string {
+  const clean = String(binding ?? '').trim();
+  return /^[a-z]$/i.test(clean) ? clean.toUpperCase() : clean;
+}
+
+function helpShortcuts(bindings: ShortcutBindings): HelpShortcut[] {
+  const mod = primaryModifier();
+  const bound = (action: GlobalShortcutAction): readonly string[] => [
+    mod,
+    displayBindingKey(bindings[action]),
+  ];
   return [
-    { id: 'palette', label: headerHelpT('headerHelp.shortcut.palette'), keys: [MOD, 'K'] },
-    { id: 'sidebar', label: headerHelpT('headerHelp.shortcut.sidebar'), keys: [MOD, 'B'] },
-    { id: 'terminal', label: headerHelpT('headerHelp.shortcut.terminal'), keys: [MOD, 'J'] },
-    { id: 'settings', label: headerHelpT('headerHelp.shortcut.settings'), keys: [MOD, ','] },
-    { id: 'new-session', label: headerHelpT('headerHelp.shortcut.newSession'), keys: [MOD, 'N'] },
+    ...BOUND_SHORTCUTS.map(({ action, id, labelKey }) => ({
+      id,
+      label: headerHelpT(labelKey),
+      keys: bound(action),
+    })),
     // Ctrl+` 由 LocalWorkbench 的 window keydown 接管，只认 ctrlKey（不认 metaKey）。
     { id: 'bottom-terminal', label: headerHelpT('headerHelp.shortcut.bottomTerminal'), keys: ['Ctrl', '`'] },
+    // 对话 / 终端 / 差异查找：各自容器内 Ctrl 或 ⌘ + F（不接受 Alt）。
+    { id: 'conversation-find', label: headerHelpT('headerHelp.shortcut.conversationFind'), keys: [mod, 'F'] },
+    { id: 'terminal-find', label: headerHelpT('headerHelp.shortcut.terminalFind'), keys: [mod, 'F'] },
+    { id: 'diff-find', label: headerHelpT('headerHelp.shortcut.diffFind'), keys: [mod, 'F'] },
     // 审批卡 Y/N 只在审批卡聚焦时生效（按 Y 允许，按 N 进入拒绝确认）。
     { id: 'approval', label: headerHelpT('headerHelp.shortcut.approval'), keys: ['Y / N'] },
   ];
 }
 
-const MENU_ITEM_SELECTOR = '[role="menuitem"]:not([aria-disabled="true"])';
+function renderShortcutKeys(keys: readonly string[]): React.JSX.Element {
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      {keys.map((key, index) => (
+        <React.Fragment key={`${key}-${index}`}>
+          {index > 0 ? <span className="text-ui-xs text-fg-subtle" aria-hidden="true">+</span> : null}
+          <Kbd>{key}</Kbd>
+        </React.Fragment>
+      ))}
+    </span>
+  );
+}
+
+/** 菜单内全部项：disabled 的静态快捷键行也留在 roving 里（WAI-ARIA menu 模式允许聚焦禁用项）。 */
+const MENU_ITEM_SELECTOR = '[role="menuitem"]';
+/** 初始焦点优先交给可操作项；全部都是静态行时回退到菜单容器。 */
+const ENABLED_MENU_ITEM_SELECTOR = '[role="menuitem"]:not([aria-disabled="true"])';
+
+function menuItems(menu: HTMLElement | null): HTMLElement[] {
+  return Array.from(menu?.querySelectorAll<HTMLElement>(MENU_ITEM_SELECTOR) ?? []);
+}
 
 function enabledMenuItems(menu: HTMLElement | null): HTMLElement[] {
-  return Array.from(menu?.querySelectorAll<HTMLElement>(MENU_ITEM_SELECTOR) ?? []);
+  return Array.from(menu?.querySelectorAll<HTMLElement>(ENABLED_MENU_ITEM_SELECTOR) ?? []);
 }
 
 /** 顶栏同一时刻只留一个浮层：键盘打开帮助时，先把已打开的「更多」菜单关掉。 */
@@ -54,9 +116,29 @@ export function WorkbenchHeaderHelpMenuButton({
   onOpenPalette,
 }: WorkbenchHeaderHelpMenuButtonProps): React.JSX.Element {
   const [open, setOpen] = useState(false);
+  const [bindings, setBindings] = useState<ShortcutBindings>(() => loadShortcutBindings());
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  // 设置页改键 / 跨窗口写盘后立即同步，面板打开时无需重新挂载。
+  useEffect(() => {
+    const sync = (): void => setBindings(loadShortcutBindings());
+    sync();
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    window.addEventListener(SHORTCUT_CHANGED_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(SHORTCUT_CHANGED_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  // 每次打开重新读盘：即使事件丢失，也显示当前真实绑定。
+  useEffect(() => {
+    if (!open) return;
+    setBindings(loadShortcutBindings());
+  }, [open]);
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return undefined;
@@ -103,7 +185,7 @@ export function WorkbenchHeaderHelpMenuButton({
       return;
     }
 
-    const items = enabledMenuItems(menuRef.current);
+    const items = menuItems(menuRef.current);
     if (items.length === 0) return;
     const active = typeof document === 'undefined' ? null : document.activeElement;
     const index = items.indexOf(active as HTMLElement);
@@ -118,6 +200,8 @@ export function WorkbenchHeaderHelpMenuButton({
   }
 
   const label = headerHelpT('headerHelp.button.aria');
+  const shortcuts = helpShortcuts(bindings);
+  const paletteKeys = shortcuts.find((item) => item.id === 'palette')?.keys ?? [];
   return (
     <div ref={rootRef} className="app-no-drag relative">
       <IconButton
@@ -152,31 +236,24 @@ export function WorkbenchHeaderHelpMenuButton({
           aria-label={headerHelpT('headerHelp.menu.aria')}
           data-testid="wb-header-help-menu"
           tabIndex={-1}
-          className="app-no-drag absolute right-0 top-full z-40 mt-1 w-80 rounded-xl border border-border-default bg-popover p-1 shadow-lg"
+          className="app-no-drag absolute right-0 top-full z-40 mt-1 max-h-[min(70vh,32rem)] w-80 overflow-y-auto overscroll-contain rounded-xl border border-border-default bg-popover p-1 shadow-lg"
           onKeyDown={handleMenuKeyDown}
         >
           <div className="px-2 py-1 text-ui-xs font-semibold text-fg-subtle" role="presentation">
             {headerHelpT('headerHelp.section.shortcuts')}
           </div>
 
-          {helpShortcuts().map((item) => (
+          {shortcuts.map((item) => (
             <div
               key={item.id}
               role="menuitem"
               aria-disabled="true"
               tabIndex={-1}
               data-testid={`wb-header-help-shortcut-${item.id}`}
-              className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-ui-sm text-fg-secondary"
+              className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-ui-sm text-fg-secondary focus-visible:bg-menu-hover focus-visible:text-fg-primary focus-visible:outline-none"
             >
               <span className="min-w-0 truncate">{item.label}</span>
-              <span className="flex shrink-0 items-center gap-1">
-                {item.keys.map((key, index) => (
-                  <React.Fragment key={`${item.id}-${key}-${index}`}>
-                    {index > 0 ? <span className="text-ui-xs text-fg-subtle" aria-hidden="true">+</span> : null}
-                    <Kbd>{key}</Kbd>
-                  </React.Fragment>
-                ))}
-              </span>
+              {renderShortcutKeys(item.keys)}
             </div>
           ))}
 
@@ -187,18 +264,14 @@ export function WorkbenchHeaderHelpMenuButton({
                 type="button"
                 role="menuitem"
                 data-testid="wb-header-help-open-palette"
-                className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left text-ui-sm text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring/40 cursor-pointer"
+                className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left text-ui-sm text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer"
                 onClick={() => {
                   closeAndFocus();
                   onOpenPalette();
                 }}
               >
                 <span className="min-w-0 truncate">{headerHelpT('headerHelp.action.openPalette')}</span>
-                <span className="flex shrink-0 items-center gap-1">
-                  <Kbd>{MOD}</Kbd>
-                  <span className="text-ui-xs text-fg-subtle" aria-hidden="true">+</span>
-                  <Kbd>K</Kbd>
-                </span>
+                {renderShortcutKeys(paletteKeys)}
               </button>
             </>
           ) : null}
@@ -207,7 +280,7 @@ export function WorkbenchHeaderHelpMenuButton({
             data-testid="wb-header-help-note"
             className="px-2 pb-1 pt-2 text-ui-xs leading-relaxed text-fg-subtle"
           >
-            {headerHelpT('headerHelp.note.conflicts')}
+            {headerHelpT('headerHelp.note.customize')}
           </p>
         </div>
       ) : null}

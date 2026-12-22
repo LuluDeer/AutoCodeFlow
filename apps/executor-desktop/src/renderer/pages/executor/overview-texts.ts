@@ -89,8 +89,12 @@ const ZH = {
   'overview.health.empty': '暂无健康数据',
   'overview.health.loading': '正在读取健康数据…',
   'overview.health.retry': '重试',
+  'overview.health.loadFailed': '健康数据读取失败',
+  'overview.retry': '重试',
   'overview.failure.title': '最近失败',
   'overview.failure.empty': '今日暂无失败记录',
+  'overview.failure.loading': '正在读取今日失败记录…',
+  'overview.failure.loadFailed': '今日失败记录读取失败',
   'overview.failure.unnamed': '未命名任务',
   'overview.failure.openLog': '查看日志',
   'overview.failure.openAll': '查看全部历史',
@@ -102,6 +106,8 @@ const ZH = {
   'overview.logs.open': '打开日志中心',
   'overview.logs.empty': '暂无日志输出',
   'overview.logs.waiting': '启动执行器后将实时显示日志',
+  'overview.logs.loading': '正在读取日志…',
+  'overview.logs.loadFailed': '日志读取失败',
   'overview.logs.count': (count) => `共 ${count} 行`,
 } satisfies Record<string, Entry>;
 
@@ -188,8 +194,12 @@ const EN = {
   'overview.health.empty': 'No health data yet',
   'overview.health.loading': 'Loading health data…',
   'overview.health.retry': 'Retry',
+  'overview.health.loadFailed': 'Failed to load health data',
+  'overview.retry': 'Retry',
   'overview.failure.title': 'Recent failures',
   'overview.failure.empty': 'No failures today',
+  'overview.failure.loading': 'Loading today’s failures…',
+  'overview.failure.loadFailed': 'Failed to load today’s failures',
   'overview.failure.unnamed': 'Untitled task',
   'overview.failure.openLog': 'Open log',
   'overview.failure.openAll': 'View all history',
@@ -201,6 +211,8 @@ const EN = {
   'overview.logs.open': 'Open log center',
   'overview.logs.empty': 'No log output',
   'overview.logs.waiting': 'Logs stream here once the executor starts',
+  'overview.logs.loading': 'Loading logs…',
+  'overview.logs.loadFailed': 'Failed to load logs',
   'overview.logs.count': (count) => `${count} lines`,
 } satisfies Record<keyof typeof ZH, Entry>;
 

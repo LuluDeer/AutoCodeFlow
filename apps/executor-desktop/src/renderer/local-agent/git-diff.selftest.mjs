@@ -206,8 +206,10 @@ const Pane = loadTsModule(resolve(here, 'components', 'GitChangeReviewPane.tsx')
   assert.equal(pending[0].input.path, 'src/old.ts');
 
   // 同一组件实例换 path：旧 effect cleanup 必须让旧 promise 失效。
-  renderPane({ ...props, path: 'src/new.ts' });
+  const loadingTree = renderPane({ ...props, path: 'src/new.ts' });
   commitEffects();
+  assert.equal(byTestId(loadingTree, 'git-change-review-loading')[0]?.props.role, 'status', '加载容器 role=status');
+  assert.equal(byTestId(loadingTree, 'git-change-review-loading')[0]?.props['aria-busy'], 'true', '加载容器 aria-busy=true');
   assert.equal(pending.length, 2, '路径变化必须发起新请求');
   assert.equal(pending[1].input.path, 'src/new.ts');
 
@@ -243,6 +245,8 @@ const Pane = loadTsModule(resolve(here, 'components', 'GitChangeReviewPane.tsx')
   const tree = renderPane(errProps);
   commitEffects();
   assert.equal(byTestId(tree, 'git-change-review-error').length, 1);
+  assert.equal(byTestId(tree, 'git-change-review-error')[0].props.role, 'alert', '错误容器 role=alert');
+  assert.equal(byTestId(tree, 'git-change-review-loading').length, 0, '错误态不残留 loading');
   assert.match(textOf(tree), /denied/);
   assert.equal(byTestId(tree, 'git-change-review-body').length, 0);
 }

@@ -19,6 +19,17 @@ import {
   type DiffFindMatch,
 } from '../diff-find';
 import { diffFindT } from '../diff-find-texts';
+import {
+  buildDiffSplitRows,
+  readStoredDiffViewMode,
+  sliceDiffSplitText,
+  writeStoredDiffViewMode,
+  type DiffSplitCell,
+  type DiffViewMode,
+  type DiffViewStorage,
+} from '../diff-split';
+import { diffSplitT } from '../diff-split-texts';
+import { tDiffPreview } from '../diff-preview-texts';
 import { copyTextToClipboard } from './MarkdownProse';
 
 export interface DiffFileEntry {
@@ -98,6 +109,7 @@ interface DiffFileCardProps {
   removed: number;
   expanded: boolean;
   onToggleExpand: () => void;
+  viewMode: DiffViewMode;
   findMarks?: ReadonlyMap<number, readonly DiffLineMark[]>;
   findActiveIndex?: number;
 }
@@ -150,6 +162,7 @@ function DiffFileCard({
   removed,
   expanded,
   onToggleExpand,
+  viewMode,
   findMarks,
   findActiveIndex = -1,
 }: DiffFileCardProps): React.JSX.Element {
@@ -208,7 +221,7 @@ function DiffFileCard({
         <div className="flex shrink-0 items-center gap-1.5">
           {entry.binary ? (
             <span className="rounded-full border border-border-subtle bg-panel px-1.5 py-0.5 text-ui-xs text-fg-muted">
-              二进制
+              {tDiffPreview('diffPreview.binary')}
             </span>
           ) : (
             <span className="flex items-center gap-1 font-mono text-ui-xs font-medium tabular-nums">
@@ -230,14 +243,15 @@ function DiffFileCard({
                   ? 'bg-success-soft text-success font-medium'
                   : 'text-fg-muted hover:bg-menu-hover hover:text-fg-primary',
               )}
-              title={copied ? '已复制 Diff' : '复制 Diff'}
+              title={copied ? tDiffPreview('diffPreview.copied') : tDiffPreview('diffPreview.copy')}
+              aria-label={copied ? tDiffPreview('diffPreview.copied') : tDiffPreview('diffPreview.copy')}
               data-testid="diff-file-copy"
               onClick={(event) => void handleCopyDiff(event)}
             >
               {copied ? (
                 <>
                   <Check className="size-3" aria-hidden="true" />
-                  <span>已复制</span>
+                  <span>{tDiffPreview('diffPreview.copiedShort')}</span>
                 </>
               ) : (
                 <Copy className="size-3" aria-hidden="true" />
@@ -250,12 +264,14 @@ function DiffFileCard({
       {expanded ? (
         entry.binary ? (
           <div className="bg-panel px-3 py-2.5 text-ui-xs text-fg-muted">
-            二进制文件已变更，无法按文本行展示差异。
+            {tDiffPreview('diffPreview.binaryUnavailable')}
           </div>
         ) : lines.length === 0 ? (
           <div className="bg-panel px-3 py-2.5 text-ui-xs text-fg-muted">
-            暂无可展示的文本差异。
+            {tDiffPreview('diffPreview.noTextDiff')}
           </div>
+        ) : viewMode === 'split' ? (
+          <DiffSplitView lines={lines} findMarks={findMarks} findActiveIndex={findActiveIndex} />
         ) : (
           <div className="overflow-x-auto bg-panel font-mono text-ui-xs leading-relaxed">
             <div className="min-w-full w-max py-1">
@@ -279,6 +295,156 @@ function DiffFileCard({
         )
       ) : null}
     </article>
+  );
+}
+
+function resolveDiffViewStorage(): DiffViewStorage | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+interface DiffSplitCellViewProps {
+  side: 'left' | 'right';
+  cell: DiffSplitCell | null;
+  findMarks?: ReadonlyMap<number, readonly DiffLineMark[]>;
+  findActiveIndex: number;
+}
+
+function DiffSplitCellView({
+  side,
+  cell,
+  findMarks,
+  findActiveIndex,
+}: DiffSplitCellViewProps): React.JSX.Element {
+  const sideTestId = side === 'left' ? 'diff-split-left' : 'diff-split-right';
+  if (!cell) {
+    return (
+      <div
+        className="min-w-0 whitespace-pre border-border-subtle bg-sidebar/30 px-2 text-fg-subtle"
+        data-testid={sideTestId}
+        data-empty="true"
+        aria-hidden="true"
+      >
+        {'\u00A0'}
+      </div>
+    );
+  }
+  const slice = sliceDiffSplitText(cell.kind, cell.text, findMarks?.get(cell.lineIndex));
+  return (
+    <div
+      className={cn(
+        'min-w-0 whitespace-pre border-border-subtle px-2',
+        side === 'left' && 'border-r',
+        cell.kind === 'add' && 'bg-success-soft text-fg-primary',
+        cell.kind === 'del' && 'bg-danger-soft text-fg-primary',
+        cell.kind === 'context' && 'text-fg-secondary',
+      )}
+      data-testid={sideTestId}
+      data-kind={cell.kind}
+      data-line-index={cell.lineIndex}
+    >
+      {renderDiffLineText(slice.text, slice.marks, findActiveIndex)}
+    </div>
+  );
+}
+
+interface DiffSplitViewProps {
+  lines: readonly ParsedDiffLine[];
+  findMarks?: ReadonlyMap<number, readonly DiffLineMark[]>;
+  findActiveIndex: number;
+}
+
+/** 并排视图：行模型来自纯函数 buildDiffSplitRows，两侧按原 lineIndex 取 findMarks。 */
+function DiffSplitView({
+  lines,
+  findMarks,
+  findActiveIndex,
+}: DiffSplitViewProps): React.JSX.Element {
+  const rows = useMemo(() => buildDiffSplitRows(lines), [lines]);
+  return (
+    <div
+      className="overflow-x-auto bg-panel font-mono text-ui-xs leading-relaxed"
+      data-testid="diff-split-view"
+    >
+      <div className="w-max min-w-full py-1">
+        {rows.map((row, rowIndex) => (
+          row.kind === 'pair' ? (
+            <div key={rowIndex} className="grid grid-cols-2" data-testid="diff-split-row">
+              <DiffSplitCellView
+                side="left"
+                cell={row.left}
+                findMarks={findMarks}
+                findActiveIndex={findActiveIndex}
+              />
+              <DiffSplitCellView
+                side="right"
+                cell={row.right}
+                findMarks={findMarks}
+                findActiveIndex={findActiveIndex}
+              />
+            </div>
+          ) : (
+            <div
+              key={rowIndex}
+              className={cn(
+                'px-3 py-0 whitespace-pre',
+                row.kind === 'hunk' && 'bg-info-soft text-info font-medium',
+                row.kind === 'meta' && 'bg-sidebar/60 text-fg-subtle',
+              )}
+              data-testid="diff-split-header"
+              data-line-index={row.lineIndex}
+            >
+              {renderDiffLineText(row.text, findMarks?.get(row.lineIndex), findActiveIndex)}
+            </div>
+          )
+        ))}
+      </div>
+    </div>
+  );
+}
+
+interface DiffViewToggleProps {
+  viewMode: DiffViewMode;
+  onChange: (mode: DiffViewMode) => void;
+}
+
+function DiffViewToggle({ viewMode, onChange }: DiffViewToggleProps): React.JSX.Element {
+  const buttonClass = (active: boolean): string => cn(
+    'inline-flex h-5 items-center gap-1 rounded px-1.5 text-ui-xs font-medium transition-colors cursor-pointer',
+    active ? 'bg-card text-fg-primary shadow-2xs' : 'text-fg-muted hover:text-fg-primary',
+  );
+  return (
+    <div
+      className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border-subtle bg-sidebar p-0.5"
+      role="group"
+      aria-label={diffSplitT('diffView.label')}
+      data-testid="diff-view-toggle"
+    >
+      <button
+        type="button"
+        className={buttonClass(viewMode === 'unified')}
+        aria-pressed={viewMode === 'unified'}
+        title={diffSplitT('diffView.switchUnified')}
+        data-testid="diff-view-unified"
+        onClick={() => onChange('unified')}
+      >
+        {diffSplitT('diffView.unified')}
+      </button>
+      <button
+        type="button"
+        className={buttonClass(viewMode === 'split')}
+        aria-pressed={viewMode === 'split'}
+        title={diffSplitT('diffView.switchSplit')}
+        data-testid="diff-view-split"
+        onClick={() => onChange('split')}
+      >
+        {diffSplitT('diffView.split')}
+      </button>
+    </div>
   );
 }
 
@@ -375,6 +541,7 @@ interface UseDiffFindOptions {
   setExpandedOverrides: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
   paneRef: React.RefObject<HTMLDivElement | null>;
   scrollRef: React.RefObject<HTMLDivElement | null>;
+  viewMode: DiffViewMode;
 }
 
 interface DiffFindController {
@@ -399,6 +566,7 @@ function useDiffFind({
   setExpandedOverrides,
   paneRef,
   scrollRef,
+  viewMode,
 }: UseDiffFindOptions): DiffFindController {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -456,7 +624,7 @@ function useDiffFind({
     setExpandedOverrides((prev) => (
       prev[item.entry.path] === true ? prev : { ...prev, [item.entry.path]: true }
     ));
-  }, [open, currentKey]);
+  }, [open, currentKey, viewMode]);
 
   useEffect(() => {
     if (!open || currentKey === '') return;
@@ -468,7 +636,7 @@ function useDiffFind({
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced) hit.scrollIntoView({ block: 'center', behavior: 'instant' });
     else hit.scrollIntoView({ block: 'center' });
-  }, [open, currentKey]);
+  }, [open, currentKey, viewMode]);
 
   function focusInput(): void {
     const input = inputRef.current;
@@ -558,11 +726,12 @@ function useDiffFind({
 
 export function DiffPreviewPane({
   entries,
-  emptyText = '暂无文件变更',
+  emptyText = tDiffPreview('diffPreview.empty'),
 }: DiffPreviewPaneProps): React.JSX.Element {
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
   const paneRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [viewMode, setViewMode] = useState<DiffViewMode>(() => readStoredDiffViewMode(resolveDiffViewStorage()));
 
   const parsedEntries = useMemo(
     () => entries.map((entry) => {
@@ -606,12 +775,18 @@ export function DiffPreviewPane({
     }));
   }
 
+  function handleViewModeChange(next: DiffViewMode): void {
+    setViewMode(next);
+    writeStoredDiffViewMode(resolveDiffViewStorage(), next);
+  }
+
   const find = useDiffFind({
     parsedEntries,
     isExpanded,
     setExpandedOverrides,
     paneRef,
     scrollRef,
+    viewMode,
   });
 
   if (entries.length === 0) {
@@ -653,7 +828,7 @@ export function DiffPreviewPane({
       >
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-ui-sm font-medium text-fg-primary tabular-nums">
-            共修改 {entries.length} 个文件
+            {tDiffPreview('diffPreview.modifiedCount', entries.length)}
           </span>
           <span className="flex shrink-0 items-center gap-1.5 font-mono text-ui-xs font-medium tabular-nums">
             <span className="text-success" data-testid="diff-total-added">
@@ -665,16 +840,19 @@ export function DiffPreviewPane({
           </span>
         </div>
 
-        {entries.length > 1 ? (
-          <button
-            type="button"
-            className="shrink-0 rounded-md px-2 py-0.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
-            data-testid="diff-toggle-all"
-            onClick={handleToggleAll}
-          >
-            {allExpanded ? '全部折叠' : '全部展开'}
-          </button>
-        ) : null}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <DiffViewToggle viewMode={viewMode} onChange={handleViewModeChange} />
+          {entries.length > 1 ? (
+            <button
+              type="button"
+              className="shrink-0 rounded-md px-2 py-0.5 text-ui-xs text-fg-muted transition-colors hover:bg-menu-hover hover:text-fg-primary cursor-pointer"
+              data-testid="diff-toggle-all"
+              onClick={handleToggleAll}
+            >
+              {allExpanded ? tDiffPreview('diffPreview.collapseAll') : tDiffPreview('diffPreview.expandAll')}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {find.open ? (
@@ -701,6 +879,7 @@ export function DiffPreviewPane({
             removed={item.removed}
             expanded={isExpanded(item.entry.path, idx)}
             onToggleExpand={() => toggleCard(item.entry.path, idx)}
+            viewMode={viewMode}
             findMarks={find.marksByEntry[idx]}
             findActiveIndex={find.currentIndex}
           />

@@ -10,6 +10,7 @@ type TextEntry = string | ((...args: (string | number | boolean)[]) => string);
 
 export const FILE_TREE_ZH = {
   'fileTree.filter.placeholder': '过滤文件路径...',
+  'fileTree.filter.aria': '过滤文件路径',
   'fileTree.filter.clear': '清空过滤词',
   'fileTree.changed.toggle': '仅看变更',
   'fileTree.changed.title': '只显示 Git 变更或本会话改动的文件',
@@ -39,10 +40,13 @@ export const FILE_TREE_ZH = {
   'fileTree.status.?': '未跟踪',
   'fileTree.status.staged': '（已暂存）',
   'fileTree.status.unstaged': '（未暂存）',
+  'fileTree.tree.aria': '工作区文件树：方向键导航，Enter 预览，Space 选择',
+  'fileTree.ancestor.label': '当前所在层级',
 } as const satisfies Record<string, TextEntry>;
 
 export const FILE_TREE_EN: Record<keyof typeof FILE_TREE_ZH, TextEntry> = {
   'fileTree.filter.placeholder': 'Filter file paths...',
+  'fileTree.filter.aria': 'Filter file paths',
   'fileTree.filter.clear': 'Clear filter',
   'fileTree.changed.toggle': 'Only changed',
   'fileTree.changed.title': 'Show only files with Git changes or session changes',
@@ -72,6 +76,8 @@ export const FILE_TREE_EN: Record<keyof typeof FILE_TREE_ZH, TextEntry> = {
   'fileTree.status.?': 'Untracked',
   'fileTree.status.staged': ' (staged)',
   'fileTree.status.unstaged': ' (unstaged)',
+  'fileTree.tree.aria': 'Workspace file tree: arrow keys navigate, Enter previews, Space selects',
+  'fileTree.ancestor.label': 'Current location',
 };
 
 export type FileTreeTextKey = keyof typeof FILE_TREE_ZH;

@@ -22,6 +22,7 @@ import type {
   LocalProviderTestResult,
   LocalProviderView,
   LocalSaveProviderInput,
+  LocalSessionSearchHit,
   ProviderApiFormat,
   GitWriteInput,
   GitWriteResult,
@@ -38,6 +39,7 @@ import type {
 } from './types';
 import {
   bridgeHasMethod,
+  decisionOptions,
   expectArray,
   normalizeEnvelope,
   relayConfigReady,
@@ -58,20 +60,10 @@ export type LocalSessionView = LocalSessionSummary & {
 };
 
 export interface LocalSessionExportView {
-  format: 'auto-code-flow-local-session';
-  version: 1;
-  exportedAt: string;
-  id: string;
-  title: string;
-  goal: string;
-  workspaceRoot: string;
-  model: string;
-  status: string;
-  createdAt: string;
-  updatedAt: string;
-  deletedAt?: string;
-  steps: LocalStep[];
-  approvals: LocalApproval[];
+  format: 'auto-code-flow-local-session'; version: 1; exportedAt: string;
+  id: string; title: string; goal: string; workspaceRoot: string; model: string;
+  status: string; createdAt: string; updatedAt: string; deletedAt?: string;
+  steps: LocalStep[]; approvals: LocalApproval[];
   conclusion?: { summary: string; detail?: string; timestamp: string };
 }
 
@@ -86,6 +78,8 @@ const SESSION_META_KEY = 'localwb.session.meta.v1';
 function isSessionPermissionMode(value: unknown): value is SessionPermissionMode {
   return value === 'guarded' || value === 'plan' || value === 'full_access';
 }
+
+const SESSION_THOUGHT_LEVEL_RE = /^[A-Za-z0-9._-]{1,32}$/;
 
 /** 状态筛选档位：全部 + 三种用户可操作的终态/阻塞态。 */
 export type SessionStatusFilter = 'all' | 'waiting_approval' | 'failed' | 'succeeded';
@@ -348,6 +342,18 @@ export async function listSessions(options?: { includeDeleted?: boolean }): Prom
   return decorated;
 }
 
+/**
+ * 命令中心正文检索薄封装：桥缺失 / IPC 失败 / 形状异常一律回空数组，
+ * 由调用方与本地 searchTranscript 合并，绝不把错误抛进渲染树。
+ */
+export async function searchSessions(query: string): Promise<LocalSessionSearchHit[]> {
+  const clean = typeof query === 'string' ? query.trim() : '';
+  if (!clean || Array.from(clean).length > 200) return [];
+  const seen = new Set<string>();
+  const raw = await invokeOptional<LocalSessionSearchHit[]>('searchSessions', [clean], '本地会话正文检索失败').catch(() => []);
+  return (Array.isArray(raw) ? raw : []).slice(0, 20).filter((h) => h && typeof h.sessionId === 'string' && h.sessionId && !seen.has(h.sessionId) && Boolean(seen.add(h.sessionId))).map((h) => ({ sessionId: h.sessionId.slice(0, 128), title: typeof h.title === 'string' ? h.title.slice(0, 256) : h.sessionId, snippet: typeof h.snippet === 'string' ? Array.from(h.snippet).slice(0, 160).join('') : '' }));
+}
+
 export async function getSession(id: string): Promise<LocalSession | null> {
   const target = nonempty(id, '会话 ID');
   const session = await invoke<LocalSession | null>('getSession', [target], '本地会话读取失败');
@@ -370,19 +376,10 @@ export async function renameSession(id: string, title: string): Promise<string> 
 }
 
 /** 切换单会话权限模式：优先走新桥；桥不可用时写入 localStorage 会话元数据兜底（刷新不丢）。 */
-export async function setSessionPermissionMode(
-  id: string,
-  permissionMode: SessionPermissionMode,
-): Promise<LocalSession | null> {
+export async function setSessionPermissionMode(id: string, permissionMode: SessionPermissionMode): Promise<LocalSession | null> {
   const target = nonempty(id, '会话 ID');
-  if (!isSessionPermissionMode(permissionMode)) {
-    throw new Error('无效的会话权限模式');
-  }
-  const updated = await invokeOptional<LocalSession>(
-    'setSessionPermissionMode',
-    [{ id: target, permissionMode }],
-    '切换会话权限模式失败',
-  );
+  if (!isSessionPermissionMode(permissionMode)) throw new Error('无效的会话权限模式');
+  const updated = await invokeOptional<LocalSession>('setSessionPermissionMode', [{ id: target, permissionMode }], '切换会话权限模式失败');
   if (updated) {
     const map = readMetaMap();
     if (map[target]?.permissionMode) {
@@ -396,6 +393,16 @@ export async function setSessionPermissionMode(
   map[target] = { ...(map[target] ?? {}), permissionMode };
   writeMetaMap(map);
   return null;
+}
+
+/**
+ * R27：切换会话级思考档位。level 空串/缺省表示清除覆盖；
+ * 桥缺失或 IPC 失败一律抛错，不写本地元数据、不伪造成功。
+ */
+export async function setSessionThoughtLevel(id: string, level?: string): Promise<LocalSession> {
+  const target = nonempty(id, '会话 ID'); const thoughtLevel = typeof level === 'string' ? level.trim() : '';
+  if (thoughtLevel && !SESSION_THOUGHT_LEVEL_RE.test(thoughtLevel)) throw new Error('无效的思考档位');
+  return invoke<LocalSession>('setSessionThoughtLevel', [target, thoughtLevel], '切换思考档位失败');
 }
 
 /** 软删除：新桥缺失时只写本地元数据标记，文件保留。 */
@@ -636,6 +643,8 @@ export async function decideApproval(input: LocalDecisionInput): Promise<LocalSe
     id: nonempty(input?.id, '会话 ID'),
     key: nonempty(input?.key, '审批项'),
     decision,
+    // 可选 scope/reason 归一后只在非空时加入；缺省/非法值保持旧三键载荷不变。
+    ...decisionOptions(input?.scope, input?.reason),
   };
   return invoke<LocalSession>('decideApproval', [payload], '审批提交失败');
 }
@@ -754,6 +763,9 @@ export function hasWorkspaceFileReadBridge(): boolean {
   return bridgeHasMethod(bridge(), 'readWorkspaceFile');
 }
 
+// R29：目录懒加载 API 拆到独立模块，避免本文件越过 size-cap；对外仍从 api.ts 导出。
+export { hasWorkspaceDirBridge, listWorkspaceDir, normalizeWorkspaceDirListing } from './workspace-dir-api';
+
 /**
  * IPC 回 string[]；这里归一成条目并做相对路径 / 隐藏项 / 数量闸。
  * R20：`showHidden` **仅 true 时**进 payload（缺字段=旧桥=false 降级），归一化同步放行隐藏项。
@@ -824,7 +836,11 @@ export async function getWorkspaceGitStatus(workspaceRoot: string, sessionId?: s
       ...(typeof raw.writesEnabled === 'boolean' ? { writesEnabled: raw.writesEnabled } : {}),
       entries,
     };
-  } catch { return { ...EMPTY_WORKSPACE_GIT_STATUS, entries: [] }; }
+  } catch (err) {
+    // R29 集成：错误必须上抛给调用方（Inspector 错误态/重试、顶栏分支 catch 兜底），
+    // 不能吞成 EMPTY 让界面误显示“不是 Git 仓库”。旧调用方（LocalWorkbench）已有 catch。
+    throw err;
+  }
 }
 
 const GIT_WRITE_MAX_PATHS = 100;
@@ -1087,3 +1103,7 @@ export function exportMarkdown(
   const filename = markdownReportFileName(session?.title ?? '', at);
   return { ok: downloadMarkdownFile(filename, report), filename };
 }
+
+// R31：Git worktree / 外部打开薄包装（实现在 refs-api.ts；动态 import 兼容既有 selftest 注入映射，避免本文件越过 size-cap）。
+export const gitWorktree = (input: import('./types').GitWorktreeInput): Promise<import('./types').GitWorktreeResult> => import('./refs-api').then((m) => m.gitWorktree(input)); export const openWorkspaceFileExternal = (input: { sessionId: string; relPath: string }): Promise<{ ok: boolean; error?: string }> => import('./refs-api').then((m) => m.openWorkspaceFileExternal(input));
+export const hasOpenWorkspaceFileExternalBridge = (): boolean => typeof bridge()?.openWorkspaceFileExternal === 'function';

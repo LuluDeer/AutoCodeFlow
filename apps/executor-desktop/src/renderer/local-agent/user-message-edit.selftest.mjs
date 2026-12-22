@@ -157,6 +157,9 @@ let locale = 'zh';
 const editTexts = loadTsModule(resolve(here, 'user-message-edit-texts.ts'), {
   '../i18n': { getRendererLocale: () => locale },
 });
+const messageRenderTexts = loadTsModule(resolve(here, 'message-render-texts.ts'), {
+  '../i18n': { getRendererLocale: () => locale },
+});
 const editHelpers = loadTsModule(resolve(here, 'user-message-edit.ts'));
 const UserMessageEditForm = loadTsModule(resolve(here, 'components/UserMessageEditForm.tsx'), {
   react,
@@ -177,6 +180,7 @@ const conversationMessageParts = loadTsModule(resolve(here, 'components/conversa
   },
   './shared': { t: (key) => key },
   '../texts': { lt: (key) => key },
+  '../message-render-texts': messageRenderTexts,
   './MarkdownProse': { MarkdownProse: markdownProseStub, copyTextToClipboard: async () => true },
 });
 const ConversationStep = loadTsModule(resolve(here, 'components/ConversationStep.tsx'), {
@@ -192,6 +196,7 @@ const ConversationStep = loadTsModule(resolve(here, 'components/ConversationStep
   },
   './shared': { t: (key) => key },
   '../texts': { lt: (key) => key },
+  '../message-render-texts': messageRenderTexts,
   './MarkdownProse': { MarkdownProse: markdownProseStub, copyTextToClipboard: async () => true },
   './conversation-message-parts': conversationMessageParts,
 });

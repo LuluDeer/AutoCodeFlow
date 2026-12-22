@@ -6,7 +6,10 @@ import React from 'react';
 import { Monitor, Moon, PanelLeftClose, PanelLeftOpen, Settings, Sun } from 'lucide-react';
 import { cn } from '../../ui';
 import type { ShellChromeValue } from '../../components/shell/ShellChromeContext';
+import { createCfgTexts, getRendererLocale } from '../../i18n';
 import { lt } from '../texts';
+
+const t = createCfgTexts(getRendererLocale());
 
 export function RailLoadingSkeleton({ panelProps, asideClasses }: {
   panelProps: Record<string, unknown>;
@@ -29,13 +32,12 @@ export function RailChromeFooter({ chrome, collapsed, onToggleCollapse, settings
   onToggleCollapse?: () => void;
   settingsLabel: string;
 }): React.JSX.Element {
-  const en = settingsLabel === 'Settings';
   const ThemeIcon = chrome.themeMode === 'light' ? Sun : chrome.themeMode === 'dark' ? Moon : Monitor;
   const themeLabel = chrome.themeMode === 'light'
-    ? (en ? 'Light' : '浅色')
+    ? t('cfg.gen.themeLight')
     : chrome.themeMode === 'dark'
-      ? (en ? 'Dark' : '深色')
-      : (en ? 'System' : '跟随系统');
+      ? t('cfg.gen.themeDark')
+      : t('cfg.gen.themeSystem');
   return (
     <div className="flex w-full items-center gap-1">
         <button

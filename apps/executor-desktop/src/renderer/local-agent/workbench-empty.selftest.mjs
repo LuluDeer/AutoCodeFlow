@@ -169,6 +169,7 @@ function eq(actual, expected, message) {
     'lucide-react': createLucideStub(createElement),
     '../texts': { lt: T },
     '../texts-workspace': { tWs: T },
+    '../texts-session': { tSession: T },
     './shared': sharedStub,
   });
   const landing = loadTsModule(resolve(here, 'components', 'WorkbenchLanding.tsx'), {
@@ -189,6 +190,7 @@ function eq(actual, expected, message) {
       },
     },
     '../draft-greeting': loadTsModule(resolve(here, 'draft-greeting.ts')),
+    '../model-picker-groups': loadTsModule(resolve(here, 'model-picker-groups.ts')),
     '../../assets/acf-fox.png': { __esModule: true, default: '' },
   }).default;
 

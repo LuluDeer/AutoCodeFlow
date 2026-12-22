@@ -21,8 +21,14 @@ export function DialogContent({
   className,
   children,
   showClose = true,
+  closeLabel,
   ...props
-}: React.ComponentPropsWithoutRef<typeof RadixDialog.Content> & { showClose?: boolean }) {
+}: React.ComponentPropsWithoutRef<typeof RadixDialog.Content> & {
+  showClose?: boolean;
+  /** 关闭按钮可读名称；调用方按当前语言传入，缺省保持旧行为（Close）。 */
+  closeLabel?: string;
+}) {
+  const resolvedCloseLabel = closeLabel ?? 'Close';
   return (
     <RadixDialog.Portal>
       <RadixDialog.Overlay className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px]" />
@@ -39,7 +45,7 @@ export function DialogContent({
         {showClose && (
           <RadixDialog.Close
             className="absolute right-4 top-4 rounded-sm p-1 text-fg-muted hover:bg-subtle hover:text-fg-primary transition-colors duration-fast ease-standard cursor-pointer"
-            aria-label="Close"
+            aria-label={resolvedCloseLabel}
           >
             <X className="size-4" />
           </RadixDialog.Close>

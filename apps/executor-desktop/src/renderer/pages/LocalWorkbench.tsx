@@ -22,6 +22,9 @@ import {
   applyConversationWidth, initialAutoCollapseState, isAutoCollapsed, noteManualRestore,
   type AutoCollapseState, type AutoCollapseTarget,
 } from '../local-agent/conversation/width-auto-collapse';
+import {
+  DOCK_CENTER_MIN_USABLE_WIDTH, DOCK_HYSTERESIS_PX, evaluateDockVisibility,
+} from '../local-agent/state/dock-layout';
 import { lt } from '../local-agent/texts';
 import { Button, cn } from '../ui';
 import { ConfigInvalidBanner, ConnectionPopover } from './LocalWorkbenchParts';
@@ -80,12 +83,19 @@ export interface WorkbenchDockLayout {
   railDrawer: boolean;
 }
 
-export function workbenchDockLayoutOf(input: {
+export interface WorkbenchDockLayoutInput {
   inspectorTarget: InspectorDockTarget | null;
-  wideEnough: boolean;
+  /** 算术入口：当前 tab 宽度让位后 center 的剩余宽度（px）。提供时优先于 wideEnough。 */
+  centerWidth?: number;
+  /** 4px 迟滞：上一帧是否停靠（仅算术入口使用，缺省 false）。 */
+  wasDocked?: boolean;
+  /** 旧视口布尔（1280 等价的算术点）：无测量宽度/旧调用方的兼容回退。 */
+  wideEnough?: boolean;
   narrow900: boolean;
   sheet560: boolean;
-}): WorkbenchDockLayout {
+}
+
+export function workbenchDockLayoutOf(input: WorkbenchDockLayoutInput): WorkbenchDockLayout {
   const railDrawer = input.narrow900 || input.sheet560;
   if (!input.inspectorTarget) {
     return {
@@ -108,7 +118,14 @@ export function workbenchDockLayoutOf(input: {
       inertMain: true, backdrop: true, railDrawer,
     };
   }
-  if (input.wideEnough) {
+  // 旧 wideEnough 布尔只作兼容：映射到 360 门限两侧的等价算术点，与真实测量同走一条判定。
+  const centerWidth = typeof input.centerWidth === 'number'
+    ? input.centerWidth
+    : input.wideEnough === true
+      ? DOCK_CENTER_MIN_USABLE_WIDTH + DOCK_HYSTERESIS_PX
+      : DOCK_CENTER_MIN_USABLE_WIDTH - 1;
+  const wasDocked = input.wasDocked ?? input.wideEnough === true;
+  if (evaluateDockVisibility(centerWidth, wasDocked)) {
     return {
       mode: 'docked', columns: 'three', gridClass: 'is-inspector-docked',
       docked: true, overlay: false, sheet: false,
@@ -307,26 +324,41 @@ export default function LocalWorkbench({
   const configInvalid = useWorkbenchConfigInvalid();
   // 顶栏分支胶囊：只在 activeSession 的 id / workspaceRoot 变化时读一次 Git 状态，丢弃过期响应。
   const [headerBranch, setHeaderBranch] = useState<string | null>(null);
-  useEffect(() => {
-    const activeSession = c.activeSession;
+  const headerBranchSeqRef = useRef(0);
+  const activeSessionRef = useRef(c.activeSession);
+  activeSessionRef.current = c.activeSession;
+  /** 读当前会话的 Git 分支；seq 丢弃过期响应，branch 同值时不触发重渲染。 */
+  const loadHeaderBranch = useCallback((clearOnError: boolean): void => {
+    const activeSession = activeSessionRef.current;
+    const seq = headerBranchSeqRef.current + 1;
+    headerBranchSeqRef.current = seq;
     if (!activeSession) {
       setHeaderBranch(null);
-      return undefined;
+      return;
     }
-    let cancelled = false;
     if (typeof api.getWorkspaceGitStatus !== 'function') {
       setHeaderBranch(null);
-      return undefined;
+      return;
     }
     void api.getWorkspaceGitStatus(activeSession.workspaceRoot, activeSession.id)
       .then((status) => {
-        if (!cancelled) setHeaderBranch(status?.isGitRepo ? (status.branch || null) : null);
+        if (headerBranchSeqRef.current !== seq) return;
+        const nextBranch = status?.isGitRepo ? (status.branch || null) : null;
+        setHeaderBranch((prev) => (prev === nextBranch ? prev : nextBranch));
       })
       .catch(() => {
-        if (!cancelled) setHeaderBranch(null);
+        if (headerBranchSeqRef.current !== seq || !clearOnError) return;
+        setHeaderBranch((prev) => (prev === null ? prev : null));
       });
-    return () => { cancelled = true; };
+  }, []);
+  useEffect(() => {
+    loadHeaderBranch(true);
+    return () => { headerBranchSeqRef.current += 1; };
   }, [c.activeSession?.id, c.activeSession?.workspaceRoot]);
+  // Git 写操作成功后（onWritten）立即重读真实分支；失败保留上一次已知分支。
+  const refreshHeaderBranch = useCallback((): void => {
+    loadHeaderBranch(false);
+  }, [loadHeaderBranch]);
 
   const restoreAutoCollapseLatch = useCallback((target: AutoCollapseTarget): void => {
     const previous = autoCollapseRef.current;
@@ -406,6 +438,7 @@ export default function LocalWorkbench({
   } : null;
   const inspectorProps: React.ComponentProps<typeof SessionInspector> = buildInspectorProps({
     c, shell, lastTab, fullViewEnabled, inspectorInline, closeDrawer, focusApprovals, onInspectorTabChange,
+    onGitWritten: refreshHeaderBranch,
   });
   const conversationProps: React.ComponentProps<typeof WorkbenchConversation> | null = c.activeSession ? {
     ...buildConversationProps(c, shell, onDecide, onRelaunch),
@@ -517,6 +550,9 @@ export default function LocalWorkbench({
                   detailError={c.detailError}
                   onRetryDetail={() => { if (c.selectedId) void c.loadDetail(c.selectedId); }}
                   missingItems={c.actionMissing}
+                  guide={c.guide}
+                  firstRun={c.firstRun}
+                  createHint={c.createHint}
                   onStart={(prompt) => void c.createFromPrompt(prompt)}
                   models={c.models}
                   model={c.model}

@@ -32,6 +32,10 @@ function loadTsModule(file, deps = {}) {
   });
   return mod.exports;
 }
+// R30：消息渲染组件文案模块（组件按 zh 渲染既有断言；en 由 message-render-i18n 自检覆盖）。
+const messageRenderTexts = loadTsModule(resolve(here, 'message-render-texts.ts'), {
+  '../i18n': { getRendererLocale: () => 'zh' },
+});
 // ── ④ R13 对话区滚动锚点：CV-01/03/04/05/08 纯函数真执行 ───────────────────
 {
   const S = loadTsModule(resolve(here, 'conversation', 'scroll-anchors.ts'));
@@ -90,6 +94,7 @@ function loadTsModule(file, deps = {}) {
   const markdownProse = loadTsModule(resolve(here, 'components', 'MarkdownProse.tsx'), {
     react,
     '../../ui': createUiStub(react.createElement),
+    '../message-render-texts': messageRenderTexts,
   });
   const conversationMessageParts = loadTsModule(resolve(here, 'components', 'conversation-message-parts.tsx'), {
     react,
@@ -98,6 +103,7 @@ function loadTsModule(file, deps = {}) {
     './shared': { t: (key) => key },
     './MarkdownProse': markdownProse,
     '../texts': { lt: (key) => key },
+    '../message-render-texts': messageRenderTexts,
   });
   const step = loadTsModule(resolve(here, 'components', 'ConversationStep.tsx'), {
     react,
@@ -107,6 +113,7 @@ function loadTsModule(file, deps = {}) {
     './shared': { t: (key) => key },
     './MarkdownProse': markdownProse,
     '../texts': { lt: (key) => key },
+    '../message-render-texts': messageRenderTexts,
     './ApprovalScopeControl': loadTsModule(resolve(here, 'components', 'ApprovalScopeControl.tsx'), {
       react, '../../ui': createUiStub(react.createElement), '../texts': { lt: (key) => key },
     }),
@@ -343,7 +350,7 @@ function loadTsModule(file, deps = {}) {
     ? value.toLocaleString('en-US')
     : '—');
   const IconStub = { __esModule: true, default: () => createElement('span', null) };
-  const vm = loadTsModule(resolve(here, 'view-model.ts'), { './types': { RELAY_MODEL_ID: '__relay__' }, './context-budget': loadTsModule(resolve(here, 'context-budget.ts')) });
+  const vm = loadTsModule(resolve(here, 'view-model.ts'), { './types': { RELAY_MODEL_ID: '__relay__' }, './context-budget': loadTsModule(resolve(here, 'context-budget.ts')), './followup-texts': { tFollow: (key) => key } });
 
   const steps = [
     { seq: 1, kind: 'user', summary: '请执行任务', timestamp: '2026-12-13T00:00:00.000Z' },
@@ -377,6 +384,13 @@ function loadTsModule(file, deps = {}) {
             '../texts': { lt: T },
             './MarkdownProse': { copyTextToClipboard: async () => true },
             './shared': { formatFileSize: (size) => `${size} B` },
+            './CodePreviewFullscreen': { CodePreviewFullscreen: () => null },
+            '../code-preview-texts': { tCodePreview: T },
+            '../api': {
+              hasOpenWorkspaceFileExternalBridge: () => false,
+              openWorkspaceFileExternal: async () => ({ ok: false, error: 'open_external_bridge_unavailable' }),
+            },
+            '../open-external-texts': { tOpenExternal: (key) => key, openExternalErrorText: (code) => String(code ?? '') },
           });
           return cp.CodePreviewPane(p);
         },
@@ -428,6 +442,13 @@ function loadTsModule(file, deps = {}) {
             '../texts': { lt: T },
             './MarkdownProse': { copyTextToClipboard: async () => true },
             './shared': { formatFileSize: (size) => `${size} B` },
+            './CodePreviewFullscreen': { CodePreviewFullscreen: () => null },
+            '../code-preview-texts': { tCodePreview: T },
+            '../api': {
+              hasOpenWorkspaceFileExternalBridge: () => false,
+              openWorkspaceFileExternal: async () => ({ ok: false, error: 'open_external_bridge_unavailable' }),
+            },
+            '../open-external-texts': { tOpenExternal: (key) => key, openExternalErrorText: (code) => String(code ?? '') },
           });
           return cp.CodePreviewPane(p);
         },
@@ -501,6 +522,13 @@ function loadTsModule(file, deps = {}) {
             '../texts': { lt: T },
             './MarkdownProse': { copyTextToClipboard: async () => true },
             './shared': { formatFileSize: (size) => `${size} B` },
+            './CodePreviewFullscreen': { CodePreviewFullscreen: () => null },
+            '../code-preview-texts': { tCodePreview: T },
+            '../api': {
+              hasOpenWorkspaceFileExternalBridge: () => false,
+              openWorkspaceFileExternal: async () => ({ ok: false, error: 'open_external_bridge_unavailable' }),
+            },
+            '../open-external-texts': { tOpenExternal: (key) => key, openExternalErrorText: (code) => String(code ?? '') },
           });
           return cp.CodePreviewPane(p);
         },
@@ -534,6 +562,13 @@ function loadTsModule(file, deps = {}) {
             '../texts': { lt: T },
             './MarkdownProse': { copyTextToClipboard: async () => true },
             './shared': { formatFileSize: (size) => `${size} B` },
+            './CodePreviewFullscreen': { CodePreviewFullscreen: () => null },
+            '../code-preview-texts': { tCodePreview: T },
+            '../api': {
+              hasOpenWorkspaceFileExternalBridge: () => false,
+              openWorkspaceFileExternal: async () => ({ ok: false, error: 'open_external_bridge_unavailable' }),
+            },
+            '../open-external-texts': { tOpenExternal: (key) => key, openExternalErrorText: (code) => String(code ?? '') },
           });
           return cp.CodePreviewPane(p);
         },
@@ -682,6 +717,7 @@ function loadTsModule(file, deps = {}) {
     // R386 WB-07：二进制 diff 走提示分支，不渲染控制字符。
     const stepRowParts = loadTsModule(resolve(here, 'components', 'step-row-parts.tsx'), {
       react, '../../ui': createUiStub(createElement), 'lucide-react': createLucideStub(createElement), '../texts': { lt: T },
+      '../message-render-texts': messageRenderTexts,
     });
     const sharedStepRow = loadTsModule(resolve(here, 'components', 'shared-step-row.tsx'), { react, '../../ui': createUiStub(createElement), '../view-model': vm,
       '../api': { copyConclusionText: async () => ({ ok: true }), hasClipboardBridge: () => false },
@@ -695,6 +731,13 @@ function loadTsModule(file, deps = {}) {
             '../texts': { lt: T },
             './MarkdownProse': { copyTextToClipboard: async () => true },
             './shared': { formatFileSize: (size) => `${size} B` },
+            './CodePreviewFullscreen': { CodePreviewFullscreen: () => null },
+            '../code-preview-texts': { tCodePreview: T },
+            '../api': {
+              hasOpenWorkspaceFileExternalBridge: () => false,
+              openWorkspaceFileExternal: async () => ({ ok: false, error: 'open_external_bridge_unavailable' }),
+            },
+            '../open-external-texts': { tOpenExternal: (key) => key, openExternalErrorText: (code) => String(code ?? '') },
           });
           return cp.CodePreviewPane(p);
         },
@@ -718,6 +761,13 @@ function loadTsModule(file, deps = {}) {
             '../texts': { lt: T },
             './MarkdownProse': { copyTextToClipboard: async () => true },
             './shared': { formatFileSize: (size) => `${size} B` },
+            './CodePreviewFullscreen': { CodePreviewFullscreen: () => null },
+            '../code-preview-texts': { tCodePreview: T },
+            '../api': {
+              hasOpenWorkspaceFileExternalBridge: () => false,
+              openWorkspaceFileExternal: async () => ({ ok: false, error: 'open_external_bridge_unavailable' }),
+            },
+            '../open-external-texts': { tOpenExternal: (key) => key, openExternalErrorText: (code) => String(code ?? '') },
           });
           return cp.CodePreviewPane(p);
         },
@@ -739,6 +789,16 @@ function loadTsModule(file, deps = {}) {
     assert.equal(sharedMod.formatFileSize(209), '209 B', 'WB-07：文件大小格式');
     const binaryDiffTree = sharedMod.StepRow({ step: { seq: 9, kind: 'tool', summary: '写入 assets/logo.bin', timestamp: '2026-12-13T00:00:00.000Z', toolPart: { tool: 'edit', status: 'ok', change: { path: 'assets/logo.bin', before: '\u0000' + '\uFFFD'.repeat(200), after: '' } } }, texts: T, sessionId: 's-exec' });
     assert.equal(byTestId(binaryDiffTree, 'diff-binary').length, 1, 'WB-07：二进制 diff 必须显示提示'); assert.equal(walk(binaryDiffTree).some((node) => node.type === 'pre' && /[\u0000\uFFFD]/.test(textOf(node))), false, 'WB-07：二进制 diff 不得渲染控制字符');
+
+    // R29：plan/思考折叠行标题走 zh/en 成对 i18n，不硬编码中文；保留既有可折叠结构。
+    slots = []; cursor = 0;
+    const planRowNode = sharedStepRow.StepRow({ step: { seq: 10, kind: 'plan', summary: '长'.repeat(80), detail: '计划正文', timestamp: '2026-12-13T00:00:00.000Z' }, texts: T, sessionId: 's-exec' });
+    const planRowTree = typeof planRowNode.component === 'function' ? planRowNode.component(planRowNode.props) : planRowNode;
+    assert.ok(textOf(planRowTree).includes('localWb2.tool.thinking'), 'R29：plan 行超长摘要标题走 i18n key');
+    assert.equal(walk(planRowTree).some((node) => node.type === 'summary'), true, 'R29：plan 行保留可折叠 summary');
+    const stepRowSrc = readFileSync(resolve(here, 'components', 'shared-step-row.tsx'), 'utf8');
+    assert.ok(!stepRowSrc.includes('思考过程'), 'R29：shared-step-row 不再硬编码中文「思考过程」');
+    assert.ok(stepRowSrc.includes("lt('localWb2.tool.thinking')"), 'R29：shared-step-row plan 标题走 localWb2.tool.thinking');
 
     // R386 WB-11：去确认交棒标记存在；无审批时 LocalWorkbench 退回「会话详情」。
     const inspectorSrc = readFileSync(resolve(here, 'components/SessionInspector.tsx'), 'utf8');

@@ -85,6 +85,23 @@ function SectionTitle({ title, action, t }: {
   );
 }
 
+/** 读取失败时的专用错误条：只给原因 + 重试，不冒充正常空态。 */
+function LoadErrorBar({ message, onRetry, retryLabel }: {
+  message: string;
+  onRetry?: () => void;
+  retryLabel: string;
+}): React.JSX.Element {
+  return (
+    <div role="alert" data-testid="overview-load-error"
+      className="flex min-w-0 items-center justify-between gap-2 rounded-control border border-danger/25 bg-danger-soft px-3 py-2 text-ui-caption text-danger">
+      <span className="min-w-0 break-words" title={message}>{message}</span>
+      {onRetry ? (
+        <Button size="xs" variant="secondary" onClick={onRetry} data-testid="overview-load-retry">{retryLabel}</Button>
+      ) : null}
+    </div>
+  );
+}
+
 export function StatusBelt(props: {
   state: OverviewState;
   center: HealthState;
@@ -105,6 +122,10 @@ export function StatusBelt(props: {
   const { t, acting } = props;
   const dash = t('overview.dash');
   const [confirmingStop, setConfirmingStop] = React.useState(false);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const confirmRef = React.useRef<HTMLButtonElement>(null);
+  const cancelRef = React.useRef<HTMLButtonElement>(null);
+  const wasConfirming = React.useRef(false);
   const failed = props.failed ?? null;
   const centerValue = props.centerHost
     ? `${t(CENTER_LABEL[props.center])} · ${props.centerHost}`
@@ -114,6 +135,27 @@ export function StatusBelt(props: {
   const capacityText = `${t('overview.status.concurrency')} ${concurrencyText} · ${t('overview.status.port')} ${portText}`;
   const pendingText = failed === null ? dash : t('overview.hero.pending', failed);
   const stopMode = props.state === 'online' || props.state === 'pending' || props.canStop;
+  React.useEffect(() => {
+    if (!stopMode) { setConfirmingStop(false); return; }
+    if (confirmingStop) {
+      wasConfirming.current = true;
+      const confirmDisabled = !props.canStop || acting !== null;
+      (confirmDisabled ? cancelRef.current : confirmRef.current)?.focus();
+    } else if (wasConfirming.current) {
+      wasConfirming.current = false;
+      triggerRef.current?.focus();
+    }
+  }, [confirmingStop, stopMode, props.canStop, acting]);
+  React.useEffect(() => {
+    if (!confirmingStop) return undefined;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setConfirmingStop(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [confirmingStop]);
 
   return (
     <section data-testid="overview-status-belt"
@@ -142,18 +184,20 @@ export function StatusBelt(props: {
               <>
                 <span className="max-w-[14rem] text-ui-caption text-fg-muted">{t('overview.action.stopConfirmHint')}</span>
                 <Button size="sm" variant="danger-subtle"
+                  ref={confirmRef}
                   onClick={() => { setConfirmingStop(false); props.onStop(); }}
                   disabled={!props.canStop || acting !== null} title={t('overview.action.stopHint')}
                   data-testid="overview-stop-confirm" aria-label={t('overview.action.stop')}>
                   <Square aria-hidden="true" />
                   {t('overview.action.confirmStop')}
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setConfirmingStop(false)}>
+                <Button size="sm" variant="ghost" ref={cancelRef} onClick={() => setConfirmingStop(false)}
+                  data-testid="overview-stop-cancel">
                   {t('overview.action.cancel')}
                 </Button>
               </>
             ) : (
-              <Button size="sm" variant="danger-subtle" onClick={() => setConfirmingStop(true)}
+              <Button size="sm" variant="danger-subtle" ref={triggerRef} onClick={() => setConfirmingStop(true)}
                 disabled={!props.canStop || acting !== null} title={t('overview.action.stopHint')}
                 data-testid="overview-stop" aria-label={t('overview.action.stop')}>
                 <Square aria-hidden="true" />
@@ -233,6 +277,7 @@ export function HealthMatrix(props: {
   rows: readonly HealthRowView[] | null;
   updated?: string;
   loading?: boolean;
+  error?: string | null;
   onRetry?: () => void;
   t: Lt;
 }): React.JSX.Element {
@@ -247,7 +292,9 @@ export function HealthMatrix(props: {
         <span>{t('overview.health.column.state')}</span>
         <span>{t('overview.health.column.detail')}</span>
       </div>
-      {props.rows === null || props.rows.length === 0 ? (
+      {props.error ? (
+        <LoadErrorBar message={props.error} onRetry={props.onRetry} retryLabel={t('overview.health.retry')} />
+      ) : props.rows === null || props.rows.length === 0 ? (
         <div className="flex flex-col items-center gap-2 py-6 text-center text-ui-caption text-fg-muted">
           <span>{props.loading ? t('overview.health.loading') : t('overview.health.empty')}</span>
           {!props.loading && props.onRetry ? (
@@ -277,7 +324,10 @@ export function HealthMatrix(props: {
 
 export function FailureList(props: {
   rows: readonly FailureRowView[] | null;
+  error?: string | null;
+  loading?: boolean;
   onOpenHistory(executionId?: string): void;
+  onRetry?: () => void;
   onOpenLog?: () => void;
   t: Lt;
 }): React.JSX.Element {
@@ -291,8 +341,12 @@ export function FailureList(props: {
             {t('overview.failure.openAll')}
           </Button>
         } />
-      {props.rows === null || props.rows.length === 0 ? (
-        <div className="py-6 text-center text-ui-caption text-fg-muted">{t('overview.failure.empty')}</div>
+      {props.error ? (
+        <LoadErrorBar message={props.error} onRetry={props.onRetry} retryLabel={t('overview.retry')} />
+      ) : props.rows === null || props.rows.length === 0 ? (
+        <div className="py-6 text-center text-ui-caption text-fg-muted">
+          {props.loading ? t('overview.failure.loading') : t('overview.failure.empty')}
+        </div>
       ) : (
         <div>
           <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,0.55fr)_minmax(0,1.7fr)] gap-2 border-b border-border-subtle pb-1 text-ui-caption text-fg-subtle">
@@ -320,6 +374,9 @@ export function FailureList(props: {
 export function LogTail(props: {
   lines: readonly string[];
   waiting: boolean;
+  error?: string | null;
+  loading?: boolean;
+  onRetry?: () => void;
   onOpen(): void;
   t: Lt;
 }): React.JSX.Element {
@@ -336,9 +393,12 @@ export function LogTail(props: {
             </Button>
           </div>
         } />
-      {props.lines.length === 0 ? (
+      {props.error ? (
+        <LoadErrorBar message={props.error} onRetry={props.onRetry} retryLabel={t('overview.retry')} />
+      ) : props.lines.length === 0 ? (
         <div className="py-4 text-center text-ui-caption text-fg-muted">
-          {props.waiting ? t('overview.logs.waiting') : t('overview.logs.empty')}
+          {props.loading ? t('overview.logs.loading')
+            : props.waiting ? t('overview.logs.waiting') : t('overview.logs.empty')}
         </div>
       ) : (
         <div className="h-[200px] min-w-0 overflow-y-auto rounded-control bg-[var(--log-bg)] px-3 py-2 font-mono text-ui-caption leading-relaxed text-[var(--log-fg)]">

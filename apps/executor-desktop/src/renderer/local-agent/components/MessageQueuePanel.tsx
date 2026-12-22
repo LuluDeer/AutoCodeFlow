@@ -3,15 +3,17 @@
  * 编辑 / 删除 / 清空是纯本地操作；「立即发送」只允许队首（保持顺序），
  * 由 controller 调既有 api.sendMessage，成功后由 controller 出队。
  */
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import type { ConversationMessageQueue, QueuedMessage } from '../conversation/message-queue';
 import { messageQueueT } from '../message-queue-texts';
 
-export interface MessageQueuePanelProps extends ConversationMessageQueue {
+export interface MessageQueuePanelProps extends Omit<ConversationMessageQueue, 'onEdit'> {
   /** 当前会话是否处于活跃态（只影响提示文案）。 */
   active?: boolean;
   /** 控制器 busy（其它操作在途）时禁用发送。 */
   busy?: boolean;
+  /** 返回 false 或抛错视为保存失败：保留编辑态，用户可重试或 Esc 取消。 */
+  onEdit: (itemId: string, text: string) => void | boolean;
 }
 
 const actionButtonClass = 'inline-flex h-6 shrink-0 cursor-pointer items-center rounded-md border border-border-subtle bg-menu px-2 text-ui-xs font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring';
@@ -23,30 +25,52 @@ export function MessageQueuePanel({
   sendingId = null,
   error = null,
   notice = null,
+  paused = false,
   onEdit,
   onRemove,
   onClear,
   onSend,
+  onMove,
+  onTogglePause,
 }: MessageQueuePanelProps): React.JSX.Element | null {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
+  const editButtonRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const list = Array.isArray(items) ? items : [];
 
   if (list.length === 0) return null;
+
+  const reorderLocked = busy || sendingId !== null;
+
+  /** R30：退出编辑后等重渲染挂回「编辑」按钮，再延迟把焦点还回去（Esc / 保存都走这里）。 */
+  const focusEditButtonLater = (itemId: string): void => {
+    const run = (): void => { editButtonRefs.current.get(itemId)?.focus(); };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+    else setTimeout(run, 0);
+  };
 
   const startEdit = (item: QueuedMessage): void => {
     setEditingId(item.id);
     setEditText(item.text);
   };
-  const cancelEdit = (): void => {
+  const cancelEdit = (itemId: string): void => {
     setEditingId(null);
     setEditText('');
+    focusEditButtonLater(itemId);
   };
   const saveEdit = (item: QueuedMessage): void => {
     const text = editText.trim();
     if (!text) return;
-    onEdit(item.id, text);
-    cancelEdit();
+    let outcome: void | boolean;
+    try {
+      outcome = onEdit(item.id, text);
+    } catch {
+      return;
+    }
+    if (outcome === false) return;
+    setEditingId(null);
+    setEditText('');
+    focusEditButtonLater(item.id);
   };
 
   return (
@@ -65,8 +89,21 @@ export function MessageQueuePanel({
           {messageQueueT('messageQueue.count', list.length)}
         </span>
         <span className="min-w-0 flex-1 truncate text-fg-muted" data-testid="wb-queue-mode-hint">
-          {active ? messageQueueT('messageQueue.autoHint') : messageQueueT('messageQueue.manualHint')}
+          {paused
+            ? messageQueueT('messageQueue.pausedModeHint')
+            : active ? messageQueueT('messageQueue.autoHint') : messageQueueT('messageQueue.manualHint')}
         </span>
+        <button
+          type="button"
+          className={actionButtonClass}
+          data-testid="wb-queue-pause-toggle"
+          aria-pressed={paused}
+          aria-label={paused ? messageQueueT('messageQueue.resume') : messageQueueT('messageQueue.pause')}
+          disabled={sendingId !== null}
+          onClick={() => onTogglePause?.()}
+        >
+          {paused ? messageQueueT('messageQueue.resume') : messageQueueT('messageQueue.pause')}
+        </button>
         <button
           type="button"
           className={actionButtonClass}
@@ -77,6 +114,16 @@ export function MessageQueuePanel({
           {messageQueueT('messageQueue.clear')}
         </button>
       </div>
+
+      {paused ? (
+        <p
+          className="mb-1.5 rounded-md border border-border-subtle bg-subtle px-2 py-1 text-ui-xs text-fg-secondary"
+          role="status"
+          data-testid="wb-queue-paused-hint"
+        >
+          {messageQueueT('messageQueue.pausedHint')}
+        </p>
+      ) : null}
 
       {notice ? (
         <p
@@ -137,7 +184,7 @@ export function MessageQueuePanel({
                       if (event.key === 'Escape') {
                         event.preventDefault();
                         event.stopPropagation();
-                        cancelEdit();
+                        cancelEdit(item.id);
                         return;
                       }
                       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -164,7 +211,7 @@ export function MessageQueuePanel({
                       className={actionButtonClass}
                       data-testid="wb-queue-edit-cancel"
                       aria-label={messageQueueT('messageQueue.editCancel')}
-                      onClick={cancelEdit}
+                      onClick={() => cancelEdit(item.id)}
                     >
                       {messageQueueT('messageQueue.editCancel')}
                     </button>
@@ -193,6 +240,28 @@ export function MessageQueuePanel({
                     <button
                       type="button"
                       className={actionButtonClass}
+                      data-testid="wb-queue-up"
+                      aria-label={messageQueueT('messageQueue.upAria', index + 1, item.text)}
+                      title={reorderLocked ? messageQueueT('messageQueue.reorderBlocked') : undefined}
+                      disabled={reorderLocked || index === 0}
+                      onClick={() => onMove?.(item.id, -1)}
+                    >
+                      {messageQueueT('messageQueue.up')}
+                    </button>
+                    <button
+                      type="button"
+                      className={actionButtonClass}
+                      data-testid="wb-queue-down"
+                      aria-label={messageQueueT('messageQueue.downAria', index + 1, item.text)}
+                      title={reorderLocked ? messageQueueT('messageQueue.reorderBlocked') : undefined}
+                      disabled={reorderLocked || index === list.length - 1}
+                      onClick={() => onMove?.(item.id, 1)}
+                    >
+                      {messageQueueT('messageQueue.down')}
+                    </button>
+                    <button
+                      type="button"
+                      className={actionButtonClass}
                       data-testid="wb-queue-send"
                       aria-label={sendLabel}
                       title={isHead ? undefined : messageQueueT('messageQueue.sendBlockedOrder')}
@@ -202,6 +271,10 @@ export function MessageQueuePanel({
                       {messageQueueT('messageQueue.sendNow')}
                     </button>
                     <button
+                      ref={(node) => {
+                        if (node) editButtonRefs.current.set(item.id, node);
+                        else editButtonRefs.current.delete(item.id);
+                      }}
                       type="button"
                       className={actionButtonClass}
                       data-testid="wb-queue-edit"

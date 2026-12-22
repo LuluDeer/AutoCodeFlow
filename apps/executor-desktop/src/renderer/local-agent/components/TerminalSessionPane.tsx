@@ -3,24 +3,38 @@
  * bridge 经 typeof 守卫读取；缺桥只显示降级文案，不发 IPC、不崩。
  * R5：一个 pane 内维护最多 4 个 tab；每个 tab 有独立 id / registry state / PTY，
  * 卸载只 detach（registry 保活），关闭 tab 才 release，关闭最后一个 tab 才 onClose。
+ * R28：tab 列表 + activeTabId 按 [sessionId, workspaceRoot] 存入内存 registry，
+ * 收起 / 全屏 / 切会话卸载重开后恢复；关闭最后 tab 只清 tab 元数据，不碰其它 PTY。
  *
  * 接线契约（签名不得更改）：
  *   interface TerminalSessionPaneProps { sessionId; workspaceRoot; active; onClose; height? }
  *   export default function TerminalSessionPane(props): React.JSX.Element
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Plus, Square, Trash2, X } from 'lucide-react';
+import { Copy, Plus, Square, Trash2, X } from 'lucide-react';
 import { Button, IconButton, cn } from '../../ui';
 import {
   appendTerminalHistory, appendTerminalLine, navigateTerminalHistory,
   terminalSessionKey, terminalSessionRegistry as defaultRegistry,
   type TerminalSessionRegistry, type TerminalScrollLine, type TerminalSessionState,
+  type TerminalTabSnapshot,
 } from '../terminalSessionRegistry';
 import {
   makeTabTerminalSessionId, parseTabTerminalSessionId,
   TERMINAL_TAB_MAX_INDEX, TERMINAL_TAB_MIN_INDEX,
 } from '../terminal-session-id';
 import { terminalT, type TerminalTextKey } from '../terminal-texts';
+import {
+  loadTerminalFontSize, subscribeTerminalFontSize,
+} from '../terminal-preferences';
+import {
+  buildTerminalCopyAllText, clipboardWriteSucceeded, outputSelectionText,
+  selectionText, terminalCopyKeyAction, textareaSelectionText,
+} from '../terminal-clipboard';
+import {
+  TerminalSessionOutputLines, TerminalSessionSearchBar, TerminalSessionSearchToggle,
+  useTerminalSessionSearch,
+} from './TerminalSessionSearchBar';
 
 interface TerminalDataPayload { sessionId: string; data: string }
 interface TerminalBridge {
@@ -31,6 +45,7 @@ interface TerminalBridge {
   resizeTerminal?: (sessionId: string, cols: number, rows: number) => Promise<unknown>;
   killTerminal?: (sessionId: string) => Promise<unknown>;
   onTerminalData?: (cb: (payload: TerminalDataPayload) => void) => (() => void) | void;
+  writeClipboardText?: (text: string) => Promise<unknown>;
 }
 
 export interface TerminalSessionPaneProps {
@@ -52,6 +67,100 @@ interface TerminalTab {
   draft: string;
   historyIndex: number | null;
   draftBeforeHistory: string;
+}
+
+function defaultTerminalTabs(
+  sessionId: string,
+  makeLabel: (index: number) => string,
+): { tabs: TerminalTab[]; activeTabId: string } {
+  return {
+    tabs: [{
+      id: sessionId,
+      index: TERMINAL_TAB_MIN_INDEX,
+      label: makeLabel(TERMINAL_TAB_MIN_INDEX),
+      draft: '',
+      historyIndex: null,
+      draftBeforeHistory: '',
+    }],
+    activeTabId: sessionId,
+  };
+}
+
+/**
+ * R28：从 registry 快照恢复 tab 列表 + activeTabId。
+ * 逐项校验属主（只接受当前 base session 的合法 id）、去重、上限 4；
+ * 坏值/空列表回落「默认单 tab」，activeTabId 不在列表时回退首个。
+ */
+export function restoreTerminalTabs(
+  snapshot: TerminalTabSnapshot | undefined,
+  sessionId: string,
+  makeLabel: (index: number) => string,
+): { tabs: TerminalTab[]; activeTabId: string } {
+  if (!snapshot || !Array.isArray(snapshot.tabs)) return defaultTerminalTabs(sessionId, makeLabel);
+  const seen = new Set<string>();
+  const tabs: TerminalTab[] = [];
+  for (const record of snapshot.tabs) {
+    if (tabs.length >= TERMINAL_TAB_MAX_INDEX) break;
+    if (!record || typeof record.id !== 'string' || seen.has(record.id)) continue;
+    const parsed = parseTabTerminalSessionId(record.id);
+    if (!parsed || parsed.baseSessionId !== sessionId) continue;
+    seen.add(record.id);
+    tabs.push({
+      id: record.id,
+      index: parsed.index,
+      label: makeLabel(parsed.index),
+      draft: typeof record.draft === 'string' ? record.draft : '',
+      historyIndex: typeof record.historyIndex === 'number' && Number.isInteger(record.historyIndex) && record.historyIndex >= 0
+        ? record.historyIndex : null,
+      draftBeforeHistory: typeof record.draftBeforeHistory === 'string' ? record.draftBeforeHistory : '',
+    });
+  }
+  if (tabs.length === 0) return defaultTerminalTabs(sessionId, makeLabel);
+  const activeTabId = tabs.some((tab) => tab.id === snapshot.activeTabId) ? snapshot.activeTabId : tabs[0].id;
+  return { tabs, activeTabId };
+}
+
+function snapshotTerminalTabs(tabs: readonly TerminalTab[], activeTabId: string): TerminalTabSnapshot {
+  return {
+    activeTabId,
+    tabs: tabs.map((tab) => ({
+      id: tab.id,
+      index: tab.index,
+      draft: tab.draft,
+      historyIndex: tab.historyIndex,
+      draftBeforeHistory: tab.draftBeforeHistory,
+    })),
+  };
+}
+
+function nextTerminalTabIndex(tabs: readonly TerminalTab[]): number | undefined {
+  const usedIndices = new Set<number>();
+  for (const tab of tabs) {
+    usedIndices.add(parseTabTerminalSessionId(tab.id)?.index ?? TERMINAL_TAB_MIN_INDEX);
+  }
+  return [2, 3, 4].find((index) => !usedIndices.has(index));
+}
+
+function updateTerminalTabDraft(tabs: readonly TerminalTab[], tabId: string, value: string): TerminalTab[] {
+  return tabs.map((tab) => (
+    tab.id === tabId
+      ? { ...tab, draft: value, historyIndex: null, draftBeforeHistory: value }
+      : tab
+  ));
+}
+
+function updateTerminalTabHistory(
+  tabs: readonly TerminalTab[],
+  tabId: string,
+  nextDraft: string,
+  index: number | null,
+  draftBeforeHistory: string,
+): TerminalTab[] {
+  return tabs.map((candidate) => (
+    candidate.id === tabId
+      ? { ...candidate, historyIndex: index, draft: nextDraft, draftBeforeHistory }
+      : candidate
+  ));
 }
 
 function readBridge(): TerminalBridge | null {
@@ -174,21 +283,248 @@ function useTerminalSessionRuntime({
   }, [active, lines, outputRef]);
 }
 
+function TerminalSessionTabs({
+  tabs, activeTabId, lineCount, t, onSelect, onCloseTab, onNew, panelId,
+}: {
+  tabs: readonly TerminalTab[];
+  activeTabId: string;
+  lineCount: number;
+  t: (key: TerminalTextKey, ...args: (string | number | boolean)[]) => string;
+  onSelect: (id: string) => void;
+  onCloseTab: (id: string, event?: React.MouseEvent) => void;
+  onNew: () => void;
+  panelId: string;
+}): React.JSX.Element {
+  const tabDomId = (id: string): string => `${panelId}-tab-${id}`;
+  const onTabsKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (tabs.length === 0) return;
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]'));
+    if (buttons.length === 0) return;
+    const index = buttons.indexOf(event.target as HTMLElement);
+    let next = -1;
+    if (event.key === 'ArrowRight') next = index < 0 ? 0 : (index + 1) % buttons.length;
+    else if (event.key === 'ArrowLeft') next = index < 0 ? buttons.length - 1 : (index - 1 + buttons.length) % buttons.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = buttons.length - 1;
+    if (next < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onSelect(tabs[next].id);
+    buttons[next]?.focus();
+  };
+  return (
+    <div data-testid="wb-terminal-tabs" role="tablist" aria-label={t('terminal.tabs')} onKeyDown={onTabsKeyDown}
+      className="flex min-w-0 items-center gap-1">
+      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        {tabs.map((tab) => {
+          const selected = tab.id === activeTabId;
+          return (
+            <div key={tab.id} data-active={String(selected)}
+              className={cn('flex shrink-0 items-center rounded-sm', selected && 'bg-elevated shadow-xs')}>
+              <Button role="tab" id={tabDomId(tab.id)} aria-controls={panelId}
+                aria-selected={selected} tabIndex={selected ? 0 : -1} variant="ghost" size="xs"
+                data-testid="wb-terminal-tab" data-tab-id={tab.id} data-active={String(selected)}
+                onClick={() => onSelect(tab.id)}
+                className={cn('h-6 max-w-[140px] gap-1 px-2', selected && 'text-fg-primary')}>
+                <span className="truncate">{tab.label}</span>
+              </Button>
+              {tabs.length > 1 ? (
+                <IconButton label={t('terminal.tab.close')} variant="ghost" size="sm"
+                  data-testid="wb-terminal-tab-close" data-tab-id={tab.id}
+                  onClick={(event) => onCloseTab(tab.id, event)} className="h-6 w-6">
+                  <X aria-hidden="true" />
+                </IconButton>
+              ) : null}
+            </div>
+          );
+        })}
+        <IconButton label={t('terminal.tab.new')} variant="ghost" size="sm"
+          data-testid="wb-terminal-tab-new" className="h-6 w-6"
+          disabled={tabs.length >= TERMINAL_TAB_MAX_INDEX} onClick={onNew}>
+          <Plus aria-hidden="true" />
+        </IconButton>
+      </div>
+      <span className="ml-1 shrink-0 font-mono tabular-nums text-fg-subtle">{t('terminal.lines', lineCount)}</span>
+    </div>
+  );
+}
+
+type TerminalCopyNoticeState =
+  | { kind: 'done'; count: number; truncated: boolean }
+  | { kind: 'failed' };
+
+/** R29：终端剪贴板交互（选区优先复制 / 复制全部 / 失败提示）抽成 hook，压主组件体量。 */
+function useTerminalClipboard({
+  lines, outputRef, mountedRef, onPaneKeyDown,
+}: {
+  lines: readonly TerminalScrollLine[];
+  outputRef: React.RefObject<HTMLPreElement | null>;
+  mountedRef: React.RefObject<boolean>;
+  onPaneKeyDown: (event: React.KeyboardEvent<HTMLElement>) => void;
+}) {
+  const [copyNotice, setCopyNotice] = useState<TerminalCopyNoticeState | null>(null);
+
+  const readSelection = useCallback((): { any: string; output: string } => {
+    if (typeof window === 'undefined' || typeof window.getSelection !== 'function') {
+      return { any: '', output: '' };
+    }
+    let selection: Selection | null = null;
+    try {
+      selection = window.getSelection();
+    } catch {
+      return { any: '', output: '' };
+    }
+    return {
+      any: selectionText(selection),
+      output: outputSelectionText(selection, outputRef.current),
+    };
+  }, [outputRef]);
+
+  /** 复用既有 writeClipboardText 桥；缺桥 / 拒绝 / 异常一律失败反馈，不伪造成功。 */
+  const copyTextToClipboard = useCallback(async (text: string, truncated = false): Promise<void> => {
+    const bridge = readBridge();
+    const write = bridge?.writeClipboardText;
+    if (typeof write !== 'function' || !text) {
+      if (mountedRef.current) setCopyNotice({ kind: 'failed' });
+      return;
+    }
+    try {
+      const result = await write.call(bridge, text);
+      if (!mountedRef.current) return;
+      setCopyNotice(clipboardWriteSucceeded(result)
+        ? { kind: 'done', count: text.length, truncated }
+        : { kind: 'failed' });
+    } catch {
+      if (mountedRef.current) setCopyNotice({ kind: 'failed' });
+    }
+  }, [mountedRef]);
+
+  /** 输出区选区走桥复制并 preventDefault；textarea 自身选区交回浏览器原生复制。 */
+  const resolveCopyAction = useCallback((
+    event: React.KeyboardEvent<HTMLElement>,
+    draft: string,
+    textarea: HTMLTextAreaElement | null | undefined,
+  ): 'copy' | 'interrupt' | 'none' => {
+    const selection = readSelection();
+    const inputSelection = textareaSelectionText(draft, textarea);
+    const action = terminalCopyKeyAction(event, selection.any || inputSelection);
+    if (action === 'copy' && selection.output) {
+      event.preventDefault();
+      void copyTextToClipboard(selection.output);
+    }
+    return action;
+  }, [copyTextToClipboard, readSelection]);
+
+  const handleCopyAll = useCallback(() => {
+    const result = buildTerminalCopyAllText(lines);
+    if (!result.text) {
+      setCopyNotice({ kind: 'failed' });
+      return;
+    }
+    void copyTextToClipboard(result.text, result.truncated);
+  }, [copyTextToClipboard, lines]);
+
+  const handlePaneKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
+    const selection = readSelection();
+    if (selection.output && terminalCopyKeyAction(event, selection.any) === 'copy') {
+      event.preventDefault();
+      void copyTextToClipboard(selection.output);
+      return;
+    }
+    onPaneKeyDown(event);
+  }, [copyTextToClipboard, onPaneKeyDown, readSelection]);
+
+  return { copyNotice, setCopyNotice, resolveCopyAction, handleCopyAll, handlePaneKeyDown };
+}
+
+function TerminalCopyNotice({
+  notice, t,
+}: {
+  notice: TerminalCopyNoticeState | null;
+  t: (key: TerminalTextKey, ...args: (string | number | boolean)[]) => string;
+}): React.JSX.Element | null {
+  if (!notice) return null;
+  return (
+    <p data-testid="wb-terminal-copy-notice" role="status" aria-live="polite"
+      className={cn('shrink-0 border-b border-border-subtle px-3 py-1 text-ui-xs',
+        notice.kind === 'failed' ? 'text-danger' : 'text-fg-muted')}>
+      {notice.kind === 'failed'
+        ? t('terminal.copy.failed')
+        : t(notice.truncated ? 'terminal.copy.doneTruncated' : 'terminal.copy.done', notice.count)}
+    </p>
+  );
+}
+
+interface TerminalSessionHeaderProps {
+  t: (key: TerminalTextKey, ...args: (string | number | boolean)[]) => string;
+  tabs: readonly TerminalTab[];
+  activeTabId: string;
+  lineCount: number;
+  panelId: string;
+  session: TerminalSessionState;
+  workspaceRoot: string;
+  lineNumbers: boolean;
+  onLineNumbersChange: (value: boolean) => void;
+  searchOpen: boolean;
+  onToggleSearch: () => void;
+  onSelectTab: (id: string) => void;
+  onCloseTab: (id: string, event?: React.MouseEvent) => void;
+  onNewTab: () => void;
+  onCopyAll: () => void;
+  onInterrupt: () => void;
+  onClear: () => void;
+  onClose: () => void;
+}
+
+function TerminalSessionHeader({
+  t, tabs, activeTabId, lineCount, session, workspaceRoot, lineNumbers, onLineNumbersChange, panelId,
+  searchOpen, onToggleSearch, onSelectTab, onCloseTab, onNewTab, onCopyAll, onInterrupt, onClear, onClose,
+}: TerminalSessionHeaderProps): React.JSX.Element {
+  return (
+    <header className="shrink-0 border-b border-border-subtle px-2 py-1 text-ui-xs text-fg-muted select-none">
+      <TerminalSessionTabs
+        tabs={tabs} activeTabId={activeTabId} lineCount={lineCount} t={t} panelId={panelId}
+        onSelect={onSelectTab} onCloseTab={onCloseTab} onNew={onNewTab}
+      />
+      <div className="mt-0.5 flex h-7 items-center gap-2">
+        <span className="font-semibold text-fg-primary">{t('terminal.title')}</span>
+        <span data-testid="wb-terminal-cwd" className="min-w-0 truncate font-mono" title={session.cwd ?? workspaceRoot}>
+          {t('terminal.cwd')}: {session.cwd ?? workspaceRoot}
+        </span>
+        <span data-testid="wb-terminal-pid" className="shrink-0 font-mono tabular-nums">
+          {t('terminal.pid')}: {session.pid ?? t('terminal.pid.unknown')}
+        </span>
+        <label className="ml-auto inline-flex shrink-0 items-center gap-1 cursor-pointer">
+          <input type="checkbox" data-testid="wb-terminal-line-numbers" checked={lineNumbers}
+            onChange={(event) => onLineNumbersChange(event.target.checked)} className="size-3" />
+          {t('terminal.lineNumbers')}
+        </label>
+        <IconButton label={t('terminal.copy.all')} title={t('terminal.copy.all')} data-testid="wb-terminal-copy-all"
+          size="sm" variant="ghost" disabled={lineCount === 0} onClick={onCopyAll}><Copy aria-hidden="true" /></IconButton>
+        <TerminalSessionSearchToggle open={searchOpen} onToggle={onToggleSearch} />
+        <IconButton label={t('terminal.ctrlc')} data-testid="wb-terminal-ctrlc" size="sm" variant="ghost" onClick={onInterrupt}><Square aria-hidden="true" /></IconButton>
+        <IconButton label={t('terminal.clear')} data-testid="wb-terminal-clear" size="sm" variant="ghost" onClick={onClear}><Trash2 aria-hidden="true" /></IconButton>
+        <IconButton label={t('terminal.close')} data-testid="wb-terminal-close" size="sm" variant="danger" onClick={onClose}><X aria-hidden="true" /></IconButton>
+      </div>
+    </header>
+  );
+}
+
 export function TerminalSessionPane({
   sessionId, workspaceRoot, active, onClose, height = 260, registry = defaultRegistry,
 }: PropsInternal): React.JSX.Element {
   const t = useCallback((k: TerminalTextKey, ...args: (string | number | boolean)[]) => terminalT(k, ...args), []);
   const makeLabel = useCallback((index: number) => t('terminal.tab.label', index), [t]);
 
-  const [tabs, setTabs] = useState<TerminalTab[]>(() => [{
-    id: sessionId,
-    index: TERMINAL_TAB_MIN_INDEX,
-    label: makeLabel(TERMINAL_TAB_MIN_INDEX),
-    draft: '',
-    historyIndex: null,
-    draftBeforeHistory: '',
-  }]);
-  const [activeTabId, setActiveTabId] = useState(sessionId);
+  // R28：tab 列表 + activeTabId 按 [base sessionId, workspaceRoot] 存于内存 registry；
+  // 收起 / 全屏 / 切会话导致的卸载重开都从这里恢复。
+  const tabStateKey = terminalSessionKey(sessionId, workspaceRoot);
+  const [tabs, setTabs] = useState<TerminalTab[]>(() => (
+    restoreTerminalTabs(registry.getTabs(tabStateKey), sessionId, makeLabel).tabs
+  ));
+  const [activeTabId, setActiveTabId] = useState<string>(() => (
+    restoreTerminalTabs(registry.getTabs(tabStateKey), sessionId, makeLabel).activeTabId
+  ));
 
   const sessionsRef = useRef(new Map<string, TerminalSessionState>());
   const lineSeqRef = useRef(0);
@@ -198,6 +534,13 @@ export function TerminalSessionPane({
   const pendingCreateRef = useRef(new Set<string>());
   const attachedRef = useRef(new Set<string>());
   const outputRef = useRef<HTMLPreElement | null>(null);
+  const writeAttemptRef = useRef(0);
+
+  const persistTabs = useCallback((nextTabs: TerminalTab[], nextActiveTabId: string) => {
+    tabsRef.current = nextTabs;
+    activeTabIdRef.current = nextActiveTabId;
+    registry.saveTabs(tabStateKey, snapshotTerminalTabs(nextTabs, nextActiveTabId));
+  }, [registry, tabStateKey]);
 
   const stateFor = useCallback((id: string): TerminalSessionState => {
     const key = terminalSessionKey(id, workspaceRoot);
@@ -220,6 +563,22 @@ export function TerminalSessionPane({
   const [error, setError] = useState<string | null>(session.error);
   const [bridgeMissing, setBridgeMissing] = useState(false);
   const [lineNumbers, setLineNumbers] = useState(false);
+  const [terminalFontSize, setTerminalFontSize] = useState(loadTerminalFontSize);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => subscribeTerminalFontSize(setTerminalFontSize), []);
+
+  // 命中结果只从「当前 tab 的 lines + 该 tab 的 query/current」派生（hook 内 useMemo）。
+  const {
+    activeSearch, result: searchResult, matchIndices: searchMatchIndices, searchInputRef,
+    removeTabSearch, openSearch, closeSearch, toggleSearch, handleSearchChange,
+    handleSearchInputKeyDown, stepSearch, registerMatchNode, handlePaneKeyDown: handleSearchPaneKeyDown,
+  } = useTerminalSessionSearch({
+    lines, tabId: activeTab.id, tabIdRef: activeTabIdRef, textareaRef, outputRef,
+  });
+  const {
+    copyNotice, setCopyNotice, resolveCopyAction, handleCopyAll, handlePaneKeyDown,
+  } = useTerminalClipboard({ lines, outputRef, mountedRef, onPaneKeyDown: handleSearchPaneKeyDown });
 
   const pushLineFor = useCallback((tabId: string, text: string, kind: TerminalScrollLine['kind']) => {
     if (!text) return;
@@ -247,17 +606,14 @@ export function TerminalSessionPane({
     const target = tabsRef.current.find((tab) => tab.id === id);
     if (!target) return;
     const state = stateFor(id);
+    persistTabs(tabsRef.current, id);
     setActiveTabId(id);
     setLines([...state.lines]);
     setError(state.error);
-  }, [stateFor]);
+  }, [persistTabs, stateFor]);
 
   const handleNewTab = useCallback(() => {
-    const usedIndices = new Set<number>();
-    for (const tab of tabsRef.current) {
-      usedIndices.add(parseTabTerminalSessionId(tab.id)?.index ?? TERMINAL_TAB_MIN_INDEX);
-    }
-    const nextIndex = [2, 3, 4].find((index) => !usedIndices.has(index));
+    const nextIndex = nextTerminalTabIndex(tabsRef.current);
     if (!nextIndex) {
       setError(t('terminal.tab.limit'));
       return;
@@ -268,24 +624,27 @@ export function TerminalSessionPane({
       return;
     }
     stateFor(fullId);
-    setTabs((prev) => [...prev, {
+    const nextTabs = [...tabsRef.current, {
       id: fullId,
       index: nextIndex,
       label: makeLabel(nextIndex),
       draft: '',
       historyIndex: null,
       draftBeforeHistory: '',
-    }]);
+    }];
+    setTabs(nextTabs);
+    persistTabs(nextTabs, fullId);
     setActiveTabId(fullId);
     setLines([]);
     setError(null);
-  }, [makeLabel, sessionId, stateFor, t]);
+  }, [makeLabel, persistTabs, sessionId, stateFor, t]);
 
   const handleCloseTab = useCallback((id: string, event?: React.MouseEvent) => {
     event?.stopPropagation();
     const current = tabsRef.current;
     const index = current.findIndex((tab) => tab.id === id);
     if (index < 0) return;
+    removeTabSearch(id);
     const state = stateFor(id);
     const bridge = readBridge();
     if (state.liveSessionId && typeof bridge?.killTerminal === 'function') {
@@ -299,16 +658,18 @@ export function TerminalSessionPane({
 
     const remaining = current.filter((tab) => tab.id !== id);
     if (remaining.length === 0) {
+      registry.releaseTabs(tabStateKey);
       onClose(); // 只有最后一个 tab 关闭才收起整个终端面板
       return;
     }
     const next = remaining[Math.min(index, remaining.length - 1)];
     const nextState = stateFor(next.id);
     setTabs(remaining);
+    persistTabs(remaining, next.id);
     setActiveTabId(next.id);
     setLines([...nextState.lines]);
     setError(nextState.error);
-  }, [onClose, registry, stateFor, workspaceRoot]);
+  }, [onClose, persistTabs, registry, stateFor, tabStateKey, workspaceRoot]);
 
   const send = useCallback((raw: string) => {
     const command = typeof raw === 'string' ? raw.trim() : '';
@@ -321,14 +682,22 @@ export function TerminalSessionPane({
       return;
     }
     state.history = appendTerminalHistory(state.history, command);
-    setTabs((prev) => prev.map((tab) => (
+    const nextTabs = tabsRef.current.map((tab) => (
       tab.id === tabId ? { ...tab, draft: '', historyIndex: null, draftBeforeHistory: '' } : tab
-    )));
+    ));
+    setTabs(nextTabs);
+    persistTabs(nextTabs, activeTabIdRef.current);
     pushLineFor(tabId, `$ ${command}`, 'input');
+    // 新命令开始即清掉上一条命令的失败提示；只让最新一次写入的失败播报，避免乱序残留。
+    const writeAttempt = writeAttemptRef.current + 1;
+    writeAttemptRef.current = writeAttempt;
+    setError(null);
     void Promise.resolve(bridge.writeTerminal(state.liveSessionId, `${command}\n`)).catch((reason: unknown) => {
-      if (mountedRef.current) setError(formatData(reason) || t('terminal.command.failed'));
+      if (mountedRef.current && writeAttempt === writeAttemptRef.current) {
+        setError(formatData(reason) || t('terminal.command.failed'));
+      }
     });
-  }, [active, pushLineFor, stateFor, t]);
+  }, [active, persistTabs, pushLineFor, stateFor, t]);
 
   const interrupt = useCallback(() => {
     const state = stateFor(activeTabIdRef.current);
@@ -341,9 +710,21 @@ export function TerminalSessionPane({
 
   const handleKeyDown = useCallback((event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     event.stopPropagation(); // 终端按键不冒到工作台 Composer
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      openSearch();
+      return;
+    }
     const tabId = activeTabIdRef.current;
     const tab = tabsRef.current.find((candidate) => candidate.id === tabId);
     if (!tab) return;
+    const copyAction = resolveCopyAction(event, tab.draft, event.currentTarget ?? textareaRef.current);
+    if (copyAction === 'copy') return; // 输出区选区已走桥复制；textarea 选区交回浏览器原生复制
+    if (copyAction === 'interrupt') {
+      event.preventDefault();
+      interrupt();
+      return;
+    }
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       event.preventDefault();
       const direction = event.key === 'ArrowUp' ? -1 : 1;
@@ -352,19 +733,16 @@ export function TerminalSessionPane({
       if (result.index !== null && tab.historyIndex === null && direction === -1) draftBeforeHistory = tab.draft;
       if (result.index === null && direction === 1) draftBeforeHistory = '';
       const nextDraft = result.text ?? (direction === 1 ? '' : draftBeforeHistory);
-      setTabs((prev) => prev.map((candidate) => (
-        candidate.id === tabId
-          ? { ...candidate, historyIndex: result.index, draft: nextDraft, draftBeforeHistory }
-          : candidate
-      )));
+      const nextTabs = updateTerminalTabHistory(
+        tabsRef.current, tabId, nextDraft, result.index, draftBeforeHistory,
+      );
+      setTabs(nextTabs);
+      persistTabs(nextTabs, activeTabIdRef.current);
     } else if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       send(tab.draft);
-    } else if (event.key === 'c' && event.ctrlKey) {
-      event.preventDefault();
-      interrupt();
     }
-  }, [interrupt, send, stateFor]);
+  }, [interrupt, openSearch, persistTabs, resolveCopyAction, send, stateFor]);
 
   const handleClear = useCallback(() => {
     const state = stateFor(activeTabIdRef.current);
@@ -373,91 +751,60 @@ export function TerminalSessionPane({
   }, [stateFor]);
 
   const handleClose = useCallback(() => { handleCloseTab(activeTabIdRef.current); }, [handleCloseTab]);
+  const terminalPanelId = `wb-terminal-session-${sessionId}-panel`;
 
-  const lineText = (line: { kind: string }) =>
-    line.kind === 'input' ? 'text-info' : line.kind === 'system' ? 'text-fg-muted' : undefined;
   return (
     <section data-testid="wb-terminal-session" data-session-id={sessionId} data-active-tab-id={activeTab.id}
       data-active={String(active)} aria-label={t('terminal.title')} style={{ height }}
       className="flex min-h-0 flex-col overflow-hidden rounded-card border border-border-subtle bg-panel"
-      onKeyDown={(event) => event.stopPropagation()}>
-      <header className="shrink-0 border-b border-border-subtle px-2 py-1 text-ui-xs text-fg-muted select-none">
-        <div data-testid="wb-terminal-tabs" role="tablist" aria-label={t('terminal.tabs')}
-          className="flex min-w-0 items-center gap-1">
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-            {tabs.map((tab) => {
-              const selected = tab.id === activeTab.id;
-              return (
-                <div key={tab.id} data-active={String(selected)}
-                  className={cn('flex shrink-0 items-center rounded-sm', selected && 'bg-elevated shadow-xs')}>
-                  <Button role="tab" aria-selected={selected} variant="ghost" size="xs"
-                    data-testid="wb-terminal-tab" data-tab-id={tab.id} data-active={String(selected)}
-                    onClick={() => handleSelectTab(tab.id)}
-                    className={cn('h-6 max-w-[140px] gap-1 px-2', selected && 'text-fg-primary')}>
-                    <span className="truncate">{tab.label}</span>
-                  </Button>
-                  {tabs.length > 1 ? (
-                    <IconButton label={t('terminal.tab.close')} variant="ghost" size="sm"
-                      data-testid="wb-terminal-tab-close" data-tab-id={tab.id}
-                      onClick={(event) => handleCloseTab(tab.id, event)} className="h-6 w-6">
-                      <X aria-hidden="true" />
-                    </IconButton>
-                  ) : null}
-                </div>
-              );
-            })}
-            <IconButton label={t('terminal.tab.new')} variant="ghost" size="sm"
-              data-testid="wb-terminal-tab-new" className="h-6 w-6"
-              disabled={tabs.length >= TERMINAL_TAB_MAX_INDEX} onClick={handleNewTab}>
-              <Plus aria-hidden="true" />
-            </IconButton>
-          </div>
-          <span className="ml-1 shrink-0 font-mono tabular-nums text-fg-subtle">{t('terminal.lines', lines.length)}</span>
-        </div>
-        <div className="mt-0.5 flex h-7 items-center gap-2">
-          <span className="font-semibold text-fg-primary">{t('terminal.title')}</span>
-          <span data-testid="wb-terminal-cwd" className="min-w-0 truncate font-mono" title={session.cwd ?? workspaceRoot}>
-            {t('terminal.cwd')}: {session.cwd ?? workspaceRoot}
-          </span>
-          <span data-testid="wb-terminal-pid" className="shrink-0 font-mono tabular-nums">
-            {t('terminal.pid')}: {session.pid ?? t('terminal.pid.unknown')}
-          </span>
-          <label className="ml-auto inline-flex shrink-0 items-center gap-1 cursor-pointer">
-            <input type="checkbox" data-testid="wb-terminal-line-numbers" checked={lineNumbers}
-              onChange={(event) => setLineNumbers(event.target.checked)} className="size-3" />
-            {t('terminal.lineNumbers')}
-          </label>
-          <IconButton label={t('terminal.ctrlc')} data-testid="wb-terminal-ctrlc" size="sm" variant="ghost" onClick={interrupt}><Square aria-hidden="true" /></IconButton>
-          <IconButton label={t('terminal.clear')} data-testid="wb-terminal-clear" size="sm" variant="ghost" onClick={handleClear}><Trash2 aria-hidden="true" /></IconButton>
-          <IconButton label={t('terminal.close')} data-testid="wb-terminal-close" size="sm" variant="danger" onClick={handleClose}><X aria-hidden="true" /></IconButton>
-        </div>
-      </header>
-      {error ? <p data-testid="wb-terminal-error" className="shrink-0 border-b border-border-subtle px-3 py-1 text-ui-xs text-danger">{error}</p> : null}
-      <pre ref={outputRef} data-testid="wb-terminal-output" aria-live="polite"
-        className={cn('min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all bg-app px-3 py-2', 'font-mono text-ui-xs leading-relaxed text-fg-primary')}>
+      onKeyDown={handlePaneKeyDown}>
+      <TerminalSessionHeader
+        t={t} tabs={tabs} activeTabId={activeTab.id} lineCount={lines.length}
+        panelId={terminalPanelId} session={session} workspaceRoot={workspaceRoot} lineNumbers={lineNumbers}
+        onLineNumbersChange={setLineNumbers} searchOpen={activeSearch.open}
+        onToggleSearch={toggleSearch} onSelectTab={handleSelectTab} onCloseTab={handleCloseTab}
+        onNewTab={handleNewTab} onCopyAll={handleCopyAll} onInterrupt={interrupt}
+        onClear={handleClear} onClose={handleClose}
+      />
+      {activeSearch.open ? (
+        <TerminalSessionSearchBar
+          query={activeSearch.query} result={searchResult} inputRef={searchInputRef}
+          onChange={handleSearchChange} onInputKeyDown={handleSearchInputKeyDown}
+          onStep={stepSearch} onClose={closeSearch}
+        />
+      ) : null}
+      {error ? <p role="alert" data-testid="wb-terminal-error" className="shrink-0 border-b border-border-subtle px-3 py-1 text-ui-xs text-danger">{error}</p> : null}
+      <TerminalCopyNotice notice={copyNotice} t={t} />
+      <pre ref={outputRef} data-testid="wb-terminal-output" aria-live="polite" tabIndex={-1}
+        id={terminalPanelId} role="tabpanel"
+        aria-labelledby={`${terminalPanelId}-tab-${activeTab.id}`}
+        style={{ fontSize: `${terminalFontSize}px` }}
+        className={cn('min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all bg-app px-3 py-2', 'font-mono leading-relaxed text-fg-primary')}>
         {bridgeMissing ? (
           <span data-testid="wb-terminal-bridge-missing" className="text-warning">{t('terminal.bridge.missing')}</span>
         ) : lines.length === 0 ? (
           <span className="text-fg-muted">{t('terminal.noOutput')}</span>
-        ) : lines.map((line, index) => (
-          <span key={line.id} className="block">
-            {lineNumbers ? <span className="mr-2 text-fg-subtle tabular-nums">{String(index + 1).padStart(4, ' ')}</span> : null}
-            <span className={lineText(line)}>{line.text}</span>
-          </span>
-        ))}
+        ) : (
+          <TerminalSessionOutputLines
+            lines={lines} lineNumbers={lineNumbers} highlight={activeSearch.open}
+            matchIndices={searchMatchIndices} currentIndex={searchResult.currentIndex}
+            query={activeSearch.query} registerMatchNode={registerMatchNode}
+          />
+        )}
       </pre>
-      <textarea data-testid="wb-terminal-input" aria-label={t('terminal.placeholder')} placeholder={t('terminal.placeholder')}
+      <textarea ref={textareaRef} data-testid="wb-terminal-input" aria-label={t('terminal.placeholder')} placeholder={t('terminal.placeholder')}
         value={activeTab.draft} disabled={bridgeMissing || !active} spellCheck={false} rows={2}
+        style={{ fontSize: `${terminalFontSize}px` }}
         onChange={(event) => {
           const value = event.target.value;
-          setTabs((prev) => prev.map((tab) => (
-            tab.id === activeTab.id
-              ? { ...tab, draft: value, historyIndex: null, draftBeforeHistory: value }
-              : tab
-          )));
+          const nextTabs = updateTerminalTabDraft(tabsRef.current, activeTab.id, value);
+          setTabs(nextTabs);
+          persistTabs(nextTabs, activeTabIdRef.current);
         }}
+        // 粘贴走 textarea 原生 onPaste：不 preventDefault、不新增读剪贴板 IPC，value 仍由 onChange 接管。
+        onPaste={() => { setCopyNotice(null); }}
         onKeyDown={handleKeyDown}
-        className="shrink-0 resize-none border-t border-border-subtle bg-surface px-3 py-2 font-mono text-ui-xs text-fg-primary outline-none placeholder:text-fg-subtle focus:border-border-default" />
+        className="shrink-0 resize-none border-t border-border-subtle bg-surface px-3 py-2 font-mono text-fg-primary outline-none placeholder:text-fg-subtle focus:border-border-default" />
     </section>
   );
 }

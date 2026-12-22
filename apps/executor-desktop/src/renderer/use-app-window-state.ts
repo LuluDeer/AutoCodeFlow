@@ -10,11 +10,24 @@ export type PaletteSession = {
   title: string;
   workspaceRoot?: string;
   status?: string;
+  updatedAt?: string | number;
   transcript?: string[];
+  /** 摘要自带的目标文本（真机 listSessions 有 goal，但无 transcript/steps）。 */
+  goal?: string;
+  summary?: string;
+  lastMessage?: string;
   changedFiles?: string[];
 };
 
 type SetPaletteSessions = Dispatch<SetStateAction<PaletteSession[]>>;
+
+/** 摘要文本有界投影：桥侧已经过 preload 白名单，这里只再收口长度，防脏 IPC 撑爆检索。 */
+const PALETTE_SUMMARY_MAX = 4_096;
+function paletteSummaryText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim();
+  return text ? text.slice(0, PALETTE_SUMMARY_MAX) : undefined;
+}
 
 /** 窗口状态、页签持久化、侧栏折叠持久化与 IPC 切页桥（原 MainWindow 266-325 行）。 */
 export function useAppWindowPersistenceEffects({
@@ -101,14 +114,31 @@ export function useAppWindowPaletteEffects({
     let alive = true;
     void Promise.resolve(api.listSessions()).then((res) => {
       if (!alive || !res?.ok || !Array.isArray(res.data)) return;
-      setPaletteSessions((res.data as unknown as Array<Record<string, unknown>>).map((s) => ({
-        id: String(s.id ?? ''),
-        title: String(s.title ?? s.goal ?? ''),
-        workspaceRoot: typeof s.workspaceRoot === 'string' ? s.workspaceRoot : undefined,
-        status: typeof s.status === 'string' ? s.status : undefined,
-        transcript: Array.isArray(s.transcript) ? s.transcript.map(String) : undefined,
-        changedFiles: Array.isArray(s.changedFiles) ? s.changedFiles.map(String) : undefined,
-      })).filter((s: { id: string }) => s.id));
+      setPaletteSessions((res.data as unknown as Array<Record<string, unknown>>).map((s) => {
+        const title = String(s.title ?? s.goal ?? '').slice(0, 256);
+        const goal = paletteSummaryText(s.goal);
+        const summary = paletteSummaryText(s.summary);
+        const lastMessage = paletteSummaryText(s.lastMessage);
+        const rawTranscript = Array.isArray(s.transcript) ? s.transcript.map(String) : undefined;
+        // 真机 listSessions 摘要不带 transcript/steps：用已过 preload 白名单的
+        // title/goal/lastMessage 构造最小可检索文本，让 searchTranscript 的本地兜底真机可达。
+        // 这只是会话定位文本，不伪造正文；摘要自带 transcript 时仍以它为准。
+        const fallbackText = [title, goal, lastMessage].filter((value): value is string => Boolean(value));
+        return {
+          id: String(s.id ?? ''),
+          title,
+          workspaceRoot: typeof s.workspaceRoot === 'string' ? s.workspaceRoot : undefined,
+          status: typeof s.status === 'string' ? s.status : undefined,
+          updatedAt: typeof s.updatedAt === 'string' || typeof s.updatedAt === 'number'
+            ? s.updatedAt
+            : undefined,
+          transcript: rawTranscript?.length ? rawTranscript : fallbackText,
+          goal,
+          summary,
+          lastMessage,
+          changedFiles: Array.isArray(s.changedFiles) ? s.changedFiles.map(String) : undefined,
+        };
+      }).filter((s: { id: string }) => s.id));
     }).catch(() => undefined);
     // 当前任务最近变更：listSessions 摘要不带 steps，按已选会话再读一次 detail，
     // 从 writtenFiles / toolPart.change.path 派生（仅命令中心首页 Recent changes 用）。

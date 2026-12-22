@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowUp, ChevronDown, Cpu, Slash, Square } from 'lucide-react';
+import { ArrowUp, ChevronDown, Cpu, Slash, Sparkles, Square } from 'lucide-react';
 import { IconButton, cn } from '../../ui';
 import type { LocalProviderView, SessionPermissionMode } from '../types';
 import { lt } from '../texts';
@@ -13,6 +13,11 @@ function compactToolbarTokens(value: number): string {
   const k = value / 1000;
   return `${k >= 100 ? Math.round(k) : k.toFixed(1).replace(/\.0$/, '')}k`;
 }
+
+/** 会话思考档位白名单；'off' 是显式关闭，空值表示跟随模型默认。 */
+const THOUGHT_LEVELS: readonly string[] = [
+  'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max',
+];
 
 export interface ComposerToolbarProps {
   /** 文件上下文触发按钮及弹窗插槽（承接 wb-add-file 与 wb-file-picker） */
@@ -31,6 +36,14 @@ export interface ComposerToolbarProps {
   relayReady: boolean;
   /** 模型变更回调 */
   onModelChange: (value: string) => void;
+  /** R27：会话级思考档位；缺省表示跟随模型默认。 */
+  thoughtLevel?: string;
+  /** 是否禁用思考档位切换（relay 模型/缺桥）。 */
+  thoughtLevelDisabled?: boolean;
+  /** 禁用态/启用态说明文案。 */
+  thoughtLevelTitle?: string;
+  /** 会话思考档位变更回调；传 undefined 表示清除覆盖。 */
+  onThoughtLevelChange?: (level?: string) => void;
   /** 单会话权限模式（默认 'guarded'） */
   permissionMode?: SessionPermissionMode;
   /** 单会话权限模式变更回调 */
@@ -76,6 +89,10 @@ export function ComposerToolbar({
   model,
   relayReady,
   onModelChange,
+  thoughtLevel,
+  thoughtLevelDisabled = false,
+  thoughtLevelTitle,
+  onThoughtLevelChange,
   permissionMode = 'guarded',
   onPermissionModeChange,
   permissionDisabled = false,
@@ -106,6 +123,14 @@ export function ComposerToolbar({
     active, canCancel, canSubmitOverride, sendDisabled,
   });
   const context = contextUsageOf(usageTotal, contextWindow, tComposer, (value) => compactToolbarTokens(value));
+  const thoughtLevelValue = typeof thoughtLevel === 'string' ? thoughtLevel : '';
+  const thoughtLevelValues = thoughtLevelValue && !THOUGHT_LEVELS.includes(thoughtLevelValue)
+    ? [...THOUGHT_LEVELS, thoughtLevelValue]
+    : THOUGHT_LEVELS;
+  const thoughtLevelInactive = thoughtLevelDisabled || typeof onThoughtLevelChange !== 'function';
+  const thoughtLevelHint = thoughtLevelDisabled
+    ? (thoughtLevelTitle ?? tComposer('composer.thought.relayDisabled'))
+    : (thoughtLevelTitle ?? tComposer('composer.thought.title'));
 
   return (
     <div className="wb-composer-actions mt-2 flex min-w-0 items-center gap-2 border-t border-border-subtle/70 pt-2">
@@ -121,8 +146,8 @@ export function ComposerToolbar({
             aria-haspopup="listbox"
             aria-expanded={slashOpen}
             disabled={slashDisabled}
-            label="快捷指令 (/)"
-            title="快捷指令 (/)"
+            label={tComposer('composer.slash.trigger')}
+            title={tComposer('composer.slash.trigger')}
             className={cn(
               slashOpen && 'bg-menu-hover text-fg-primary',
             )}
@@ -171,6 +196,38 @@ export function ComposerToolbar({
           />
         </div>
 
+        <div
+          className={cn(
+            'relative inline-flex h-7 items-center gap-1.5 rounded-md border border-border-subtle bg-menu px-2 transition-colors duration-fast hover:bg-menu-hover',
+            'focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring/30',
+            thoughtLevelInactive && 'opacity-60',
+          )}
+        >
+          <Sparkles className="size-3.5 shrink-0 text-fg-muted pointer-events-none" aria-hidden="true" />
+          <select
+            className="wb-thought-level-select appearance-none border-0 bg-transparent pr-4 text-ui-xs font-medium text-fg-secondary hover:text-fg-primary focus:outline-none focus-visible:outline-none max-w-[120px] truncate cursor-pointer disabled:cursor-not-allowed"
+            data-testid="wb-thought-level"
+            aria-label={tComposer('composer.thought.label')}
+            value={thoughtLevelValue}
+            disabled={thoughtLevelInactive}
+            title={thoughtLevelHint}
+            onChange={(event) => onThoughtLevelChange?.(event.target.value || undefined)}
+          >
+            <option className="bg-popover text-fg-primary" value="">
+              {tComposer('composer.thought.default')}
+            </option>
+            {thoughtLevelValues.map((value) => (
+              <option className="bg-popover text-fg-primary" key={value} value={value}>
+                {value === 'off' ? tComposer('composer.thought.off') : value}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            className="pointer-events-none -ml-3.5 size-3 shrink-0 text-fg-subtle"
+            aria-hidden="true"
+          />
+        </div>
+
         <PermissionMenu
           mode={permissionMode}
           disabled={permissionDisabled}
@@ -207,7 +264,7 @@ export function ComposerToolbar({
             'disabled:pointer-events-none disabled:opacity-45',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
             active
-              ? 'border border-danger/25 bg-danger-soft text-danger hover:bg-danger hover:text-white'
+              ? 'border border-danger/25 bg-danger-soft text-danger hover:bg-danger hover:text-on-danger'
               : 'bg-accent text-accent-fg shadow-xs hover:bg-accent-hover',
           )}
         >

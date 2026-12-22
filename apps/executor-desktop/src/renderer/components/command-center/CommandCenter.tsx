@@ -3,17 +3,20 @@ import { CornerDownLeft, FileCode2, FileSearch, History as HistoryIcon, ListTodo
 import { Dialog, DialogContent, DialogTitle, Kbd, cn } from '../../ui';
 import { staticEntries } from './actions';
 import {
-  HOME_RECENT_LIMIT, RESULT_LIMIT, clearHistory, dispatchAcfEvent, historyKey, matchesQuery,
-  pushHistory, readHistory, recentChangedFiles, removeHistory, scopeFromQuery, searchTranscript, sessionFileEntries,
+  HOME_RECENT_LIMIT, RESULT_LIMIT, buildTranscriptIndex, clearHistory, dispatchAcfEvent, historyKey,
+  matchesQuery, mergeTranscriptHits, pushHistory, readHistory, recentChangedFiles, removeHistory,
+  scopeFromQuery, searchTranscriptIndex, sessionFileEntries,
 } from './data';
-import { EmptyState, PaletteGroup } from './PaletteRow';
+import { EmptyState, PaletteGroup, TranscriptSearchNotice } from './PaletteRow';
 import { openHistoryDeepLink } from './history-deep-link';
 import {
   executionErrorSummary, normalizeExecutionHistory, searchExecutions, type ExecutionRecord,
 } from './history-search';
 import { tCC, type CCTextKey } from './texts';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
-import type { CommandPaletteProps, FileEntry, HistoryEntry, PaletteEntry, Scope } from './types';
+import type { CommandPaletteProps, FileEntry, HistoryEntry, PaletteEntry, Scope, TranscriptHit } from './types';
+import { searchSessions } from '../../local-agent/api';
+import { normalizeConversationFindQuery } from '../../local-agent/conversation/conversation-find-request';
 
 const SCOPES: readonly Scope[] = ['all', 'actions', 'tasks', 'files'];
 const TAB_KEYS: Record<Scope, CCTextKey> = {
@@ -42,6 +45,202 @@ function useExecutionHistory(open: boolean): ExecutionRecord[] {
   return executions;
 }
 
+const SESSION_SEARCH_DEBOUNCE_MS = 200;
+const SESSION_SEARCH_LIMIT = 20;
+
+/** 桥返回命中：兼容 {ok,data} 信封与旧夹具的裸数组，字段按 api.ts 同口径收敛。 */
+function projectSessionSearchHits(raw: unknown): TranscriptHit[] {
+  if (!Array.isArray(raw)) return [];
+  const hits: TranscriptHit[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as Record<string, unknown>;
+    const sessionId = typeof record.sessionId === 'string' ? record.sessionId.trim() : '';
+    if (!sessionId || seen.has(sessionId)) continue;
+    seen.add(sessionId);
+    hits.push({
+      sessionId: sessionId.slice(0, 128),
+      title: typeof record.title === 'string' && record.title ? record.title.slice(0, 256) : sessionId,
+      snippet: typeof record.snippet === 'string' ? record.snippet.slice(0, 160) : '',
+    });
+    if (hits.length >= SESSION_SEARCH_LIMIT) break;
+  }
+  return hits;
+}
+
+/**
+ * 正文真搜索：桥缺桥仍由本地检索兜底；桥 ok:false / 抛错必须让 UI 知道
+ * （失败不写缓存，重试会真的重发）。直接读桥是因为 api.ts 薄封装把失败吞成 []。
+ */
+async function fetchSessionSearch(query: string): Promise<TranscriptHit[]> {
+  const clean = query.trim();
+  if (!clean || Array.from(clean).length > 200) return [];
+  const bridge = typeof window === 'undefined' ? undefined : window.electronAPI?.searchSessions;
+  if (typeof bridge !== 'function') return searchSessions(clean);
+  const raw: unknown = await bridge(clean);
+  if (Array.isArray(raw)) return projectSessionSearchHits(raw);
+  if (raw && typeof raw === 'object' && (raw as { ok?: unknown }).ok === true) {
+    return projectSessionSearchHits((raw as { data?: unknown }).data);
+  }
+  throw new Error('session_search_failed');
+}
+
+type SessionSearchStatus = 'idle' | 'loading' | 'success' | 'error';
+
+/** 无命中/未激活时复用同一个空数组，避免每次渲染都让下游 memo（合并结果）失效。 */
+const EMPTY_TRANSCRIPT_HITS: TranscriptHit[] = [];
+
+interface SessionSearchSnapshot {
+  query: string;
+  hits: TranscriptHit[];
+  status: Exclude<SessionSearchStatus, 'idle'>;
+}
+
+/**
+ * 命令中心正文检索：200ms 防抖 + 序号守卫丢弃过期响应；成功按 query 缓存，
+ * 失败不缓存并暴露重试。查询变化的首帧即视为 loading，不回显「无匹配结果」。
+ */
+export function useSessionSearch(open: boolean, query: string): {
+  hits: TranscriptHit[];
+  status: SessionSearchStatus;
+  retry: () => void;
+} {
+  const [snapshot, setSnapshot] = useState<SessionSearchSnapshot>({
+    query: '', hits: EMPTY_TRANSCRIPT_HITS, status: 'success',
+  });
+  const [retryNonce, setRetryNonce] = useState(0);
+  const cacheRef = useRef(new Map<string, TranscriptHit[]>());
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seqRef = useRef(0);
+  const scheduledRef = useRef<{ query: string; retry: number } | null>(null);
+  const retry = (): void => { setRetryNonce((value) => value + 1); };
+
+  useEffect(() => {
+    const clean = typeof query === 'string' ? query.trim() : '';
+    if (!open || !clean) {
+      seqRef.current += 1;
+      scheduledRef.current = null;
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      setSnapshot({ query: '', hits: EMPTY_TRANSCRIPT_HITS, status: 'success' });
+      return undefined;
+    }
+    const cached = cacheRef.current.get(clean);
+    if (cached !== undefined) {
+      seqRef.current += 1;
+      scheduledRef.current = { query: clean, retry: retryNonce };
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      setSnapshot({ query: clean, hits: cached, status: 'success' });
+      return undefined;
+    }
+    // 同一 query + 重试代次已经排过队：重复渲染不得重发，也不得取消在途防抖。
+    const scheduled = scheduledRef.current;
+    if (scheduled && scheduled.query === clean && scheduled.retry === retryNonce) {
+      return undefined;
+    }
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    scheduledRef.current = { query: clean, retry: retryNonce };
+    const seq = seqRef.current + 1;
+    seqRef.current = seq;
+    setSnapshot({ query: clean, hits: [], status: 'loading' });
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      void fetchSessionSearch(clean)
+        .then((remote) => {
+          if (seqRef.current !== seq) return;
+          cacheRef.current.set(clean, remote);
+          setSnapshot({ query: clean, hits: remote, status: 'success' });
+        })
+        .catch(() => {
+          if (seqRef.current !== seq) return;
+          setSnapshot({ query: clean, hits: [], status: 'error' });
+        });
+    }, SESSION_SEARCH_DEBOUNCE_MS);
+    return () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [open, query, retryNonce]);
+
+  const clean = typeof query === 'string' ? query.trim() : '';
+  const active = open && Boolean(clean);
+  const current = active && snapshot.query === clean;
+  return {
+    hits: current ? snapshot.hits : EMPTY_TRANSCRIPT_HITS,
+    status: !active ? 'idle' : current ? snapshot.status : 'loading',
+    retry,
+  };
+}
+
+/** 结果区渲染：正文检索状态行 + 工作区文件失败提示 + 空态/分组，移出主组件控制函数体量。 */
+function renderCommandResults({
+  transcriptActive,
+  transcriptStatus,
+  transcriptRetry,
+  workspaceFilesFailed,
+  entries,
+  groups,
+  selectedId,
+  emptyQuery,
+  onClearEmpty,
+  onHover,
+}: {
+  transcriptActive: boolean;
+  transcriptStatus: SessionSearchStatus;
+  transcriptRetry: () => void;
+  workspaceFilesFailed: boolean;
+  entries: readonly PaletteEntry[];
+  groups: ReadonlyArray<{ title: string; items: readonly PaletteEntry[] }>;
+  selectedId?: string;
+  emptyQuery: string;
+  onClearEmpty: () => void;
+  onHover: (id: string) => void;
+}): React.JSX.Element {
+  const transcriptNotice = transcriptActive
+    && (transcriptStatus === 'loading' || transcriptStatus === 'error');
+  return (
+    <>
+      {transcriptNotice ? (
+        <TranscriptSearchNotice
+          status={transcriptStatus === 'loading' ? 'loading' : 'error'}
+          onRetry={transcriptRetry}
+        />
+      ) : null}
+      {workspaceFilesFailed ? (
+        <div
+          role="status"
+          data-testid="cc-workspace-files-error"
+          className="px-3 py-2 text-ui-xs text-fg-muted"
+        >
+          {tCC('cc.files.error')}
+        </div>
+      ) : null}
+      {entries.length === 0 ? (
+        transcriptNotice ? null : <EmptyState query={emptyQuery} onClear={onClearEmpty} />
+      ) : groups.map(({ title, items }) => (
+        <PaletteGroup
+          key={title}
+          title={title}
+          items={items}
+          selectedId={selectedId}
+          onHover={onHover}
+        />
+      ))}
+    </>
+  );
+}
+
 export default function CommandCenter({
   open,
   onOpenChange,
@@ -54,7 +253,7 @@ export default function CommandCenter({
   sessions = [],
   onOpenSession,
   onOpenFile,
-}: CommandPaletteProps): React.JSX.Element {
+}: CommandPaletteProps): React.JSX.Element { // ALLOW: 命令面板检索分组、键盘导航与滚动定位集中在本组件，拆分属独立重构任务。
   const [rawQuery, setRawQuery] = useState('');
   const [activeScope, setActiveScope] = useState<Scope>('all');
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -72,6 +271,20 @@ export default function CommandCenter({
   const sessionFiles = useMemo(() => sessionFileEntries(sessions), [sessions]);
 
   const { scope: prefixScope, query } = scopeFromQuery(rawQuery);
+  const transcriptSearch = useSessionSearch(open, query);
+  const remoteHits = transcriptSearch.hits;
+  const q = query.toLowerCase();
+  // R32：会话变化时一次性建好小写正文索引（collectText + toLowerCase 只跑一次），
+  // 每次按键只做 includes 匹配；命中与合并结果按依赖 memo，渲染间引用稳定。
+  const transcriptIndex = useMemo(() => buildTranscriptIndex(sessions), [sessions]);
+  const localTranscriptHits = useMemo(
+    () => (q ? searchTranscriptIndex(transcriptIndex, q) : []),
+    [transcriptIndex, q],
+  );
+  const transcriptHits = useMemo(
+    () => (q ? mergeTranscriptHits(remoteHits, localTranscriptHits) : []),
+    [q, remoteHits, localTranscriptHits],
+  );
   const scope: Scope = prefixScope === 'all' ? activeScope : prefixScope;
   const isHome = rawQuery.trim() === '' && scope === 'all';
   const activeSessionId = useMemo(() => {
@@ -115,7 +328,6 @@ export default function CommandCenter({
   });
 
   const entries: PaletteEntry[] = [];
-  const q = query.toLowerCase();
   if (isHome) {
     for (const change of recentChangedFiles(sessions, activeSessionId)) {
       entries.push(wrap({
@@ -143,7 +355,7 @@ export default function CommandCenter({
     }
   }
   if (scope === 'all' || scope === 'files') {
-    const pool: FileEntry[] = sessionFiles.length > 0 ? sessionFiles : workspaceFiles;
+    const pool: FileEntry[] = sessionFiles.length > 0 ? sessionFiles : workspaceFiles.files;
     const files = pool.filter((file) => matchesQuery(file.label, file.path, q))
       .slice(0, isHome ? HOME_RECENT_LIMIT : RESULT_LIMIT);
     for (const file of files) {
@@ -180,14 +392,16 @@ export default function CommandCenter({
     entries.push(...statics);
   }
   if (q && (scope === 'all' || scope === 'tasks')) {
-    for (const hit of searchTranscript(sessions, q)) {
+    const transcriptQuery = normalizeConversationFindQuery(query);
+    for (const hit of transcriptHits) {
       entries.push(wrap({
         id: `transcript:${hit.sessionId}`, group: 'transcript', scope: 'tasks',
         label: hit.title, detail: hit.snippet,
+        detailQuery: query,
         keywords: `${hit.title} ${hit.snippet}`,
         icon: FileSearch,
         onSelect: () => dispatchAcfEvent('acf:focus-session', {
-          sessionId: hit.sessionId, snippet: hit.snippet,
+          sessionId: hit.sessionId, snippet: hit.snippet, query: transcriptQuery,
         }),
       }));
     }
@@ -323,20 +537,19 @@ export default function CommandCenter({
           </div>
         ) : null}
         <div className="max-h-[340px] overflow-y-auto px-2 py-1.5">
-          {entries.length === 0 ? (
-            <EmptyState
-              query={query}
-              onClear={() => { setRawQuery(''); setActiveScope('all'); setSelectedIdx(0); inputRef.current?.focus(); }}
-            />
-          ) : groups.map(({ title, items }) => (
-            <PaletteGroup
-              key={title}
-              title={title}
-              items={items}
-              selectedId={entries[safeIdx]?.id}
-              onHover={(id) => setSelectedIdx(Math.max(0, entries.findIndex((entry) => entry.id === id)))}
-            />
-          ))}
+          {renderCommandResults({
+            transcriptActive: Boolean(q) && (scope === 'all' || scope === 'tasks'),
+            transcriptStatus: transcriptSearch.status,
+            transcriptRetry: transcriptSearch.retry,
+            workspaceFilesFailed: workspaceFiles.error && sessionFiles.length === 0
+              && (scope === 'all' || scope === 'files'),
+            entries,
+            groups,
+            selectedId: entries[safeIdx]?.id,
+            emptyQuery: query,
+            onClearEmpty: () => { setRawQuery(''); setActiveScope('all'); setSelectedIdx(0); inputRef.current?.focus(); },
+            onHover: (id) => setSelectedIdx(Math.max(0, entries.findIndex((entry) => entry.id === id))),
+          })}
         </div>
         <div className="flex items-center justify-between border-t border-border-subtle bg-app/50 px-4 py-2 text-ui-xs text-fg-subtle">
           <span className="inline-flex items-center gap-1.5">

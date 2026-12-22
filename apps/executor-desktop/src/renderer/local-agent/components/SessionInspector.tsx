@@ -93,6 +93,8 @@ export interface SessionInspectorProps {
   onToggleFile: (path: string) => void;
   onPreviewFile: (path: string) => void;
   onRefreshFiles: () => void;
+  /** Git 写操作成功后刷新顶栏分支胶囊（由 LocalWorkbench 提供，缺省无影响）。 */
+  onGitWritten?: () => void;
   /** R20：文件树「显示隐藏文件」开关状态与切换回调（缺省关闭，链路见 LocalWorkbenchRender）。 */
   showHidden?: boolean;
   onToggleShowHidden?: () => void;
@@ -133,6 +135,7 @@ export default function SessionInspector({
   onToggleFile,
   onPreviewFile,
   onRefreshFiles,
+  onGitWritten,
   showHidden = false,
   onToggleShowHidden,
   subsessions,
@@ -266,6 +269,7 @@ export default function SessionInspector({
           onToggleFile,
           onPreviewFile,
           onRefreshFiles,
+          onGitWritten,
           showHidden,
           onToggleShowHidden,
         }}

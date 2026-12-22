@@ -338,7 +338,9 @@ const MORE_KEYS = [
     },
     '../local-agent/components/useLocalWorkbenchController': { useLocalWorkbenchController: () => controller },
     '../local-agent/useWorkbenchAttention': { WORKBENCH_FOCUS_SESSION_EVENT: 'wb-focus-session' },
+    '../local-agent/conversation/conversation-find-request': loadTsModule(resolve(here, 'conversation', 'conversation-find-request.ts')),
     '../local-agent/state/workbenchSidePane': loadTsModule(resolve(here, 'state', 'workbenchSidePane.ts')),
+    '../local-agent/state/dock-layout': loadTsModule(resolve(here, 'state', 'dock-layout.ts')),
     '../local-agent/side-pane-full-view/useFullView': {
       useFullViewState: () => ({ active: false, toggle() {}, enter() {}, exit() {} }),
     },
@@ -358,6 +360,7 @@ const MORE_KEYS = [
     '../local-agent/view-model': shellDeps['../local-agent/view-model'],
     '../local-agent/conversation/background-works': { projectBackgroundWorks: () => ({ items: [], count: 0 }) },
     '../local-agent/conversation/subagents': { projectSubagentSessions: () => [] },
+    '../local-agent/workbench-empty': loadTsModule(resolve(here, 'workbench-empty.ts')),
     '../local-agent/components/ConversationStep': {
       __esModule: true, conversationTurns: () => [], employeeStateText: () => null,
     },
@@ -409,6 +412,7 @@ const MORE_KEYS = [
     '../local-agent/texts': { lt: (key) => key },
     '../components/Icon': { __esModule: true, default: Stub },
     '../local-agent/state/workbenchSidePane': loadTsModule(resolve(here, 'state', 'workbenchSidePane.ts')),
+    '../local-agent/state/dock-layout': loadTsModule(resolve(here, 'state', 'dock-layout.ts')),
     '../local-agent/side-pane-full-view/useFullView': {
       useFullViewState: () => ({ active: false, toggle() {}, enter() {}, exit() {} }),
     },

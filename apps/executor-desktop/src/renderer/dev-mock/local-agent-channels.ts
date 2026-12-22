@@ -18,8 +18,35 @@ type MockSessionWithSub = MockSession & {
   parentId?: string;
   originStepId?: string;
   permissionMode?: unknown;
-  approvalRules?: unknown;
+  approvalRules?: Array<{ tool: string; decision: 'grant' | 'deny'; scope: 'session' | 'workspace' }>;
 };
+
+/**
+ * dev-mock 审批处置（与 main/local-agent/service.ts 同口径）：
+ * 缺省/非法 scope 归一为 once；deny 且 reason 非空才回写 approval.reason；
+ * session/workspace 且审批项有 tool 时在 session 上记同 tool 覆盖的 approvalRules。
+ */
+function applyMockApprovalDecision(
+  s: MockSession,
+  input: { key: string; decision: 'grant' | 'deny'; scope?: unknown; reason?: unknown },
+): void {
+  const scope = input.scope === 'session' || input.scope === 'workspace' ? input.scope : 'once';
+  const reason = typeof input.reason === 'string' ? input.reason.trim().slice(0, 2_000) : '';
+  let tool = '';
+  for (const a of s.approvals) {
+    if (a.key !== input.key) continue;
+    a.status = input.decision === 'grant' ? 'granted' : 'denied';
+    a.scope = scope;
+    if (input.decision === 'deny' && reason) a.reason = reason;
+    if (typeof a.tool === 'string' && a.tool) tool = a.tool;
+  }
+  if (scope === 'once' || !tool) return;
+  const session = s as MockSessionWithSub;
+  const rules = (Array.isArray(session.approvalRules) ? session.approvalRules : [])
+    .filter((rule) => rule && rule.tool !== tool);
+  rules.push({ tool, decision: input.decision === 'grant' ? 'grant' : 'deny', scope });
+  session.approvalRules = rules;
+}
 
 /** 摘要投影补子会话锚点：保持 createLocalAgentChannels 主函数体不越体量上限。 */
 function summaryWithParentId(
@@ -32,6 +59,43 @@ function summaryWithParentId(
   const originStepId = (s as MockSessionWithSub).originStepId;
   if (typeof originStepId === 'string' && originStepId.trim()) summary.originStepId = originStepId;
   return summary;
+}
+
+/** dev-mock 正文检索：与真实 service 同口径（软删跳过、20/160 上限、只扫 steps 与标题/目标）。 */
+function mockSearchHits(
+  sessions: Record<string, MockSession>,
+  raw: unknown,
+): Array<{ sessionId: string; title: string; snippet: string }> {
+  const query = typeof raw === 'string' ? raw.trim() : '';
+  if (!query || Array.from(query).length > 200) return [];
+  const needle = query.toLowerCase();
+  const hits: Array<{ sessionId: string; title: string; snippet: string }> = [];
+  for (const s of Object.values(sessions ?? {})) {
+    if (!s || s.deletedAt || hits.length >= 20) continue;
+    const lines: string[] = [];
+    for (const extra of [s.goal, s.title]) {
+      if (typeof extra === 'string' && extra.trim()) lines.push(extra);
+    }
+    for (const step of Array.isArray(s.steps) ? s.steps : []) {
+      if (!step) continue;
+      for (const text of [step.summary, step.detail]) {
+        if (typeof text === 'string' && text.trim()) lines.push(text);
+      }
+    }
+    const matched = lines.find((line) => line.toLowerCase().includes(needle));
+    if (!matched) continue;
+    const clean = matched.replace(/\s+/g, ' ');
+    const idx = clean.toLowerCase().indexOf(needle);
+    const start = Math.max(0, idx - 48);
+    const end = Math.min(clean.length, idx + query.length + 80);
+    const snippet = `${start > 0 ? '…' : ''}${clean.slice(start, end)}${end < clean.length ? '…' : ''}`;
+    hits.push({
+      sessionId: s.id,
+      title: s.title || s.id,
+      snippet: Array.from(snippet).slice(0, 160).join(''),
+    });
+  }
+  return hits;
 }
 
 /** 来源步骤校验独立成纯函数：让 createLocalAgentChannels 主函数体不越行数上限。 */
@@ -377,7 +441,7 @@ function forkMockSession(
   emitAgent({ sessionId: nextId, type: 'status', session: clone(next) });
   setTimeout(() => {
     const s = state[nextId];
-    if (!s) return;
+    if (!s || s.status !== 'running') return;
     s.steps.push({
       seq: s.steps.length + 1,
       stepId: `a-${Date.now()}`,
@@ -413,6 +477,61 @@ export function mockWorkspaceFileList(showHidden: boolean): typeof MOCK_WORKSPAC
     : [...MOCK_WORKSPACE_FILES];
 }
 
+/** R29：从同一份夹具派生单层目录懒加载结果（dev 预览与主进程契约同形）。 */
+export function mockWorkspaceDirListing(
+  relDir: string,
+  showHidden: boolean,
+): { ok: true; data: { entries: Array<{ name: string; path: string; type: 'file' | 'dir'; size?: number }>; truncated: boolean; total: number } } | { ok: false; error: string } {
+  const rawDir = typeof relDir === 'string' ? relDir.trim().replace(/\\/g, '/') : '';
+  if (rawDir.startsWith('/') || /^[A-Za-z]:\//.test(rawDir)) return { ok: false, error: 'absolute path not allowed' };
+  const dir = rawDir.replace(/\/+$/g, '');
+  if (dir.split('/').some((seg) => seg === '.' || seg === '..')) {
+    return { ok: false, error: 'invalid relative directory' };
+  }
+  const files = mockWorkspaceFileList(showHidden);
+  const entries: Array<{ name: string; path: string; type: 'file' | 'dir'; size?: number }> = [];
+  const seen = new Set<string>();
+  const addDir = (path: string, name: string): void => {
+    if (seen.has(path)) return;
+    seen.add(path);
+    entries.push({ name, path, type: 'dir' });
+  };
+  for (const file of files) {
+    const parts = file.path.split('/');
+    if (dir === '') {
+      if (parts.length === 1) entries.push({ name: parts[0], path: file.path, type: 'file', size: file.size });
+      else addDir(parts[0], parts[0]);
+      continue;
+    }
+    if (file.path === dir || !file.path.startsWith(`${dir}/`)) continue;
+    const rest = file.path.slice(dir.length + 1).split('/');
+    if (rest.length === 1) entries.push({ name: rest[0], path: file.path, type: 'file', size: file.size });
+    else addDir(`${dir}/${rest[0]}`, rest[0]);
+  }
+  if (dir !== '' && entries.length === 0) return { ok: false, error: 'directory not found' };
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  return { ok: true, data: { entries, truncated: false, total: entries.length } };  // mutation-residue-ok: dev-mock 夹具固定返回形状，不代表生产派生逻辑
+}
+
+function createMockWorkspaceDirChannels(): { listWorkspaceDir: (rawInput?: unknown) => unknown } {
+  return {
+    listWorkspaceDir: async (rawInput?: unknown) => mockWorkspaceDirListing(
+      typeof (rawInput as { relDir?: unknown } | null | undefined)?.relDir === 'string'
+        ? (rawInput as { relDir: string }).relDir
+        : '',
+      (rawInput as { showHidden?: boolean } | null | undefined)?.showHidden === true,
+    ),
+  };
+}
+
+/** R28 集成：renderer api.readWorkspaceFile 以 payload 对象调用；旧 DEV mock 只接字符串。 */
+function readMockWorkspaceFilePath(raw: unknown): string {
+  if (typeof raw === 'string') return raw;
+  const rec = raw && typeof raw === 'object' ? raw as { path?: unknown; relPath?: unknown } : null;
+  if (typeof rec?.path === 'string' && rec.path.trim()) return rec.path.trim();
+  return typeof rec?.relPath === 'string' ? rec.relPath.trim() : '';
+}
+
 export function createLocalAgentChannels(deps: MockChannelDeps): Record<string, unknown> {
   const {
     state,
@@ -433,6 +552,7 @@ export function createLocalAgentChannels(deps: MockChannelDeps): Record<string, 
         .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
       return { ok: true, data: list };
     },
+    searchSessions: async (raw: unknown) => ({ ok: true, data: mockSearchHits(state.sessions, raw) }),
     getSession: async (id: string) => ({
       ok: true,
       data: state.sessions[id] ? clone(state.sessions[id]) : null,
@@ -482,7 +602,7 @@ export function createLocalAgentChannels(deps: MockChannelDeps): Record<string, 
       state.sessions[id] = created;
       setTimeout(() => {
         const s = state.sessions[id];
-        if (!s) return;
+        if (!s || s.status !== 'running') return;
         s.steps.push({
           seq: s.steps.length + 1,
           stepId: `a-${Date.now()}`,
@@ -515,6 +635,7 @@ export function createLocalAgentChannels(deps: MockChannelDeps): Record<string, 
       emitAgent({ sessionId: s.id, type: 'step', session: snapshot });
 
       setTimeout(() => {
+        if (s.status !== 'running') return;
         s.steps.push({
           seq: s.steps.length + 1,
           stepId: `a-${Date.now()}`,
@@ -538,14 +659,16 @@ export function createLocalAgentChannels(deps: MockChannelDeps): Record<string, 
       }
       return { ok: true, data: s ? clone(s) : null };
     },
-    decideApproval: async (input: { id: string; key: string; decision: 'grant' | 'deny' }) => {
+    decideApproval: async (input: {
+      id: string;
+      key: string;
+      decision: 'grant' | 'deny';
+      scope?: unknown;
+      reason?: unknown;
+    }) => {
       const s = state.sessions[input.id];
       if (!s) return { ok: false, error: 'Session not found' };
-      for (const a of s.approvals) {
-        if (a.key === input.key) {
-          a.status = input.decision === 'grant' ? 'granted' : 'denied';
-        }
-      }
+      applyMockApprovalDecision(s, input);
       s.status = 'succeeded';
       s.updatedAt = new Date().toISOString();
       s.steps.push({
@@ -626,16 +749,14 @@ export function createLocalAgentChannels(deps: MockChannelDeps): Record<string, 
     localAgentReadAppLog: async () => ({ ok: true, data: { lines: ['Server ready on :18001'], totalLines: 1 } }),
     localAgentStartApp: async () => ({ ok: true, data: true }),
     localAgentStopApp: async () => ({ ok: true, data: true }),
+    ...createMockWorkspaceDirChannels(),
     listWorkspaceFiles: async (rawInput?: unknown) => ({
-      ok: true,
-      data: mockWorkspaceFileList(
-        (rawInput as { showHidden?: boolean } | null | undefined)?.showHidden === true,
-      ),
+      ok: true, data: mockWorkspaceFileList((rawInput as { showHidden?: boolean } | null | undefined)?.showHidden === true),
     }),
-    readWorkspaceFile: async (path: string) => ({
-      ok: true,
-      data: { path, content: `// Preview of ${path}\nexport const ready = true;\n` },
-    }),
+    readWorkspaceFile: async (raw: unknown) => {
+      const path = readMockWorkspaceFilePath(raw);
+      return { ok: true, data: { path, content: `// Preview of ${path}\nexport const ready = true;\n` } };
+    },
     revealWorkspacePath: async () => ({ ok: true, data: true }),
     pickWorkspace: async () => ({ ok: true, data: '/Users/zou/project/AutoCodeFlow' }),
     getProviders: async () => ({

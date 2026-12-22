@@ -48,6 +48,27 @@ const INSPECTOR_TAB_ICONS: Record<InspectorTab, React.ComponentType<{ className?
   subagents: Users,
 };
 
+const INSPECTOR_PANEL_SELECTOR = '[data-testid="wb-inspector"]';
+/** 关闭最后一个 tab 后的焦点落点：优先「重开最近」，禁用时退回菜单触发按钮（仍在 Inspector 内）。 */
+const INSPECTOR_EMPTY_FOCUS_SELECTOR = '[data-testid="wb-inspector-tab-reopen"]:not([disabled]),[data-testid="wb-inspector-tab-menu-trigger"]';
+
+/** 等一帧（setState 提交后）把焦点交给面板内第一个命中的控件。 */
+function focusPanelTarget(panel: HTMLElement | null | undefined, selector: string): void {
+  if (!panel) return;
+  const focus = (): void => {
+    panel.querySelector<HTMLElement>(selector)?.focus();
+  };
+  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    window.requestAnimationFrame(focus);
+  } else {
+    focus();
+  }
+}
+
+function panelFromEventTarget(target: Element | null | undefined): HTMLElement | null {
+  return (target?.closest?.(INSPECTOR_PANEL_SELECTOR) as HTMLElement | null) ?? null;
+}
+
 export interface UseInspectorStateInput {
   activeSession: LocalSession | null;
   tabConfigs: readonly InspectorTabConfig[];
@@ -82,7 +103,8 @@ export function useInspectorState({
     : ensureSidePaneTab(tabState, tabSourceKey(initialTab), initialTab, requestId);
   const activeEntry = syncedTabState.open.find((entry) => entry.sourceKey === syncedTabState.activeSourceKey)
     ?? syncedTabState.open[0];
-  const tab = activeEntry?.tab ?? initialTab;
+  // 最后一个 tab 关闭后 open=[]：tab 为 null，正文渲染「已全部关闭」空态而不是旧 tab 内容。
+  const tab: InspectorTab | null = activeEntry?.tab ?? null;
   const tabConfigBySourceKey = new Map(tabConfigs.map((entry) => [tabSourceKey(entry.id), entry]));
   const visibleTabs = syncedTabState.open
     .map((entry) => tabConfigBySourceKey.get(entry.sourceKey))
@@ -125,13 +147,21 @@ export function useInspectorState({
       });
     }
   }
-  function closeCurrentTab(): void {
-    const next = closeSidePaneTab(syncedTabState, tabSourceKey(tab));
+  function closeTabBySourceKey(sourceKey: string): void {
+    if (!sourceKey) return;
+    const next = closeSidePaneTab(syncedTabState, sourceKey);
+    if (next === syncedTabState) return;
     applyTabState(next);
-    const nextActive = next.open.find((entry) => entry.sourceKey === next.activeSourceKey);
-    if (nextActive) {
-      panelRef.current?.querySelector<HTMLElement>(`[data-testid="wb-inspector-tab-${nextActive.tab}"]`)?.focus();
-    }
+    const nextActive = next.open.find((entry) => entry.sourceKey === next.activeSourceKey) ?? next.open[0];
+    const panel = panelRef.current
+      ?? (typeof document !== 'undefined' ? document.getElementById(baseId) : null);
+    focusPanelTarget(
+      panel,
+      nextActive ? `[data-testid="wb-inspector-tab-${nextActive.tab}"]` : INSPECTOR_EMPTY_FOCUS_SELECTOR,
+    );
+  }
+  function closeCurrentTab(): void {
+    closeTabBySourceKey(activeEntry?.sourceKey ?? (tab ? tabSourceKey(tab) : ''));
   }
 
   async function onExportMarkdown(): Promise<void> {
@@ -244,10 +274,11 @@ export function useInspectorState({
       reorderTab(event.key === 'ArrowLeft' ? -1 : 1);
       return;
     }
-    const index = visibleTabs.findIndex((entry) => entry.id === tab);
+    if (visibleTabs.length === 0) return;
+    const index = tab === null ? -1 : visibleTabs.findIndex((entry) => entry.id === tab);
     let next = -1;
-    if (event.key === 'ArrowRight' && visibleTabs.length > 0) next = (index + 1) % visibleTabs.length;
-    else if (event.key === 'ArrowLeft' && visibleTabs.length > 0) next = (index + visibleTabs.length - 1) % visibleTabs.length;
+    if (event.key === 'ArrowRight') next = (index + 1) % visibleTabs.length;
+    else if (event.key === 'ArrowLeft') next = (index + visibleTabs.length - 1) % visibleTabs.length;
     else if (event.key === 'Home') next = 0;
     else if (event.key === 'End') next = visibleTabs.length - 1;
     if (next < 0) return;
@@ -257,24 +288,29 @@ export function useInspectorState({
     buttons?.[next]?.focus();
   }
 
-  const menuTarget = menuSourceKey ?? tabSourceKey(tab);
+  const menuTarget = menuSourceKey ?? activeEntry?.sourceKey ?? '';
   const menuItems: TabActionItem[] = [
     {
       id: 'close-others',
       label: tSidePane('tab.closeOthers'),
       disabled: syncedTabState.open.length <= 1,
+      disabledReason: syncedTabState.open.length <= 1 ? lt('localWb4.inspector.tabDisabled.closeOthers') : undefined,
       onSelect: () => applyTabState(closeOtherSidePaneTabs(syncedTabState, menuTarget)),
     },
     {
       id: 'close-all',
       label: tSidePane('tab.closeAll'),
       disabled: syncedTabState.open.length === 0,
+      disabledReason: syncedTabState.open.length === 0 ? lt('localWb4.inspector.tabDisabled.closeAll') : undefined,
       onSelect: () => applyTabState(closeAllSidePaneTabs(syncedTabState)),
     },
     {
       id: 'reopen-recent',
       label: tSidePane('tab.reopenRecent'),
       disabled: syncedTabState.recentlyClosed.length === 0,
+      disabledReason: syncedTabState.recentlyClosed.length === 0
+        ? lt('localWb4.inspector.tabDisabled.reopenRecent')
+        : undefined,
       onSelect: () => applyTabState(reopenLastSidePaneTab(syncedTabState)),
     },
   ];
@@ -307,7 +343,7 @@ export function useInspectorState({
 export interface InspectorHeaderProps {
   chrome: ReturnType<typeof useShellChrome>;
   visibleTabs: readonly InspectorTabConfig[];
-  tab: InspectorTab;
+  tab: InspectorTab | null;
   baseId: string;
   menuSourceKey: string | null;
   onMenuSourceKeyChange: (value: string | null) => void;
@@ -341,17 +377,53 @@ export function InspectorHeader({
   onClose,
   showWindowControls,
 }: InspectorHeaderProps): React.JSX.Element {
+  const activeSourceKey = syncedTabState.open.find((entry) => entry.sourceKey === syncedTabState.activeSourceKey)?.sourceKey
+    ?? syncedTabState.open[0]?.sourceKey
+    ?? '';
+  const canReopenLast = syncedTabState.recentlyClosed.length > 0;
+  const reopenDisabledReason = canReopenLast ? undefined : lt('localWb4.inspector.tabDisabled.reopenRecent');
+
   return (
     <div
       className="app-drag relative flex h-11 shrink-0 items-center justify-between gap-1 border-b border-border-subtle/80 bg-panel px-2"
       onDoubleClick={chrome?.onTitlebarDoubleClick}
     >
-      <div
-        className="app-no-drag flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        role="tablist"
-        aria-label={lt('localWb4.inspector.tabsLabel')}
-      >
-        {visibleTabs.map((entry) => {
+      {visibleTabs.length === 0 ? (
+        <div
+          className="app-no-drag flex min-w-0 flex-1 items-center gap-1.5 px-1 text-ui-xs"
+          data-testid="wb-inspector-tabs-empty"
+        >
+          <span className="truncate text-fg-muted">{lt('localWb4.inspector.tabsEmpty')}</span>
+          <span aria-hidden="true" className="text-fg-subtle">·</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="shrink-0 text-accent hover:text-accent-hover"
+            data-testid="wb-inspector-tab-reopen"
+            title={reopenDisabledReason ?? tSidePane('tab.reopenRecent')}
+            aria-label={tSidePane('tab.reopenRecent')}
+            aria-description={reopenDisabledReason}
+            disabled={!canReopenLast}
+            onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
+              const next = reopenLastSidePaneTab(syncedTabState);
+              if (next === syncedTabState) return;
+              const panel = panelFromEventTarget(event.currentTarget);
+              onApplyTabState(next);
+              const reopened = next.open.find((entry) => entry.sourceKey === next.activeSourceKey) ?? next.open[0];
+              if (reopened) focusPanelTarget(panel, `[data-testid="wb-inspector-tab-${reopened.tab}"]`);
+            }}
+          >
+            {tSidePane('tab.reopenRecent')}
+          </Button>
+        </div>
+      ) : (
+        <div
+          className="app-no-drag flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          role="tablist"
+          aria-label={lt('localWb4.inspector.tabsLabel')}
+        >
+          {visibleTabs.map((entry) => {
           const count = typeof entry.count === 'number' && entry.count > 0 ? entry.count : null;
           const attention = entry.attention === true && count !== null;
           const isSelected = tab === entry.id;
@@ -426,7 +498,15 @@ export function InspectorHeader({
                 data-testid={`wb-inspector-tab-close-${entry.id}`}
                 onClick={(event) => {
                   event.stopPropagation();
-                  onApplyTabState(closeSidePaneTab(syncedTabState, sourceKey));
+                  const next = closeSidePaneTab(syncedTabState, sourceKey);
+                  if (next === syncedTabState) return;
+                  const panel = panelFromEventTarget(event.currentTarget);
+                  onApplyTabState(next);
+                  const nextActive = next.open.find((item) => item.sourceKey === next.activeSourceKey) ?? next.open[0];
+                  focusPanelTarget(
+                    panel,
+                    nextActive ? `[data-testid="wb-inspector-tab-${nextActive.tab}"]` : INSPECTOR_EMPTY_FOCUS_SELECTOR,
+                  );
                 }}
                 onKeyDown={(event) => event.stopPropagation()}
               >
@@ -434,8 +514,9 @@ export function InspectorHeader({
               </button>
             </div>
           );
-        })}
-      </div>
+          })}
+        </div>
+      )}
 
       <div className="app-no-drag flex shrink-0 items-center gap-0.5 pl-1">
         {fullViewEnabled && onToggleFullView ? (
@@ -449,7 +530,9 @@ export function InspectorHeader({
           label={tSidePane('tab.menu')}
           title={tSidePane('tab.menu')}
           data-testid="wb-inspector-tab-menu-trigger"
-          onClick={() => onMenuSourceKeyChange(menuSourceKey === null ? tabSourceKey(tab) : null)}
+          aria-haspopup="menu"
+          aria-expanded={menuSourceKey !== null}
+          onClick={() => onMenuSourceKeyChange(menuSourceKey === null ? activeSourceKey : null)}
         >
           <MoreHorizontal className="size-3.5" />
         </IconButton>
@@ -490,6 +573,7 @@ interface InspectorFileInputProps {
   onToggleFile: FilesContentProps['onToggleFile'];
   onPreviewFile: FilesContentProps['onPreviewFile'];
   onRefreshFiles: FilesContentProps['onRefreshFiles'];
+  onGitWritten?: FilesContentProps['onGitWritten'];
   showHidden: FilesContentProps['showHidden'];
   onToggleShowHidden: FilesContentProps['onToggleShowHidden'];
 }
@@ -498,7 +582,7 @@ export interface InspectorContentProps {
   loading: boolean;
   activeSession: LocalSession | null;
   steps?: readonly LocalStep[];
-  tab: InspectorTab;
+  tab: InspectorTab | null;
   baseId: string;
   relayReady: boolean;
   selectedProvider: LocalProviderView | null;
@@ -546,6 +630,22 @@ export function InspectorContent({
   subsessions, onOpenSubagent,
   onCancelSubagent, busy, bridgeReady,
 }: InspectorContentProps): React.JSX.Element {
+  if (tab === null) {
+    return (
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2.5" data-testid="wb-inspector-panels">
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="wb-inspector-all-closed"
+          className="flex flex-col items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-4 py-8 text-center text-ui-xs"
+        >
+          <strong className="text-ui-sm font-semibold text-fg-primary">{lt('localWb4.inspector.tabsEmpty')}</strong>
+          <p className="text-fg-muted">{lt('localWb4.inspector.tabsEmptyHint')}</p>
+        </div>
+      </div>
+    );
+  }
+
   const status = loading ? (
     <div className="space-y-2.5 animate-pulse" data-testid="wb-loading-inspector">
       <div className="h-20 rounded-lg border border-border-subtle bg-card/70" />

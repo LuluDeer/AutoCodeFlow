@@ -518,7 +518,7 @@ export function ConnectionSection({
         >
           <SlidersHorizontal className="size-3.5 text-fg-muted" aria-hidden="true" />
           <span>{t('settings.models.connAdvanced')}</span>
-          <span className="font-normal text-fg-subtle">· Timeout / Custom Headers</span>
+          <span className="font-normal text-fg-subtle">{t('settings.models.connAdvancedSummary')}</span>
           <ChevronRight className={cn('ml-auto size-3.5 text-fg-muted transition-transform', showConnAdvanced && 'rotate-90')} aria-hidden="true" />
         </button>
         {showConnAdvanced && (

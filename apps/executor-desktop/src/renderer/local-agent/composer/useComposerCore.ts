@@ -2,8 +2,16 @@
  * S3 Composer 核心 hook：把正文、@chips、附件、斜杠/提及面板串起来。
  * ConversationPane 仍是 message/onSend 的所有者；这里不碰后端协议。
  */
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { acceptAttachments, buildAttachment, writeStagedAttachments, type AttachmentResult, type ComposerAttachment } from './attachments';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  acceptAttachments,
+  buildAttachment,
+  readStagedAttachments,
+  subscribeStagedAttachments,
+  writeStagedAttachments,
+  type AttachmentResult,
+  type ComposerAttachment,
+} from './attachments';
 import { mergeComposerPaths } from './chips';
 import { contextUsageOf } from './context';
 import { composerKey, isComposingEvent, type ComposerKeyResult } from './keys';
@@ -21,6 +29,7 @@ import {
   type SlashCatalogItem,
   type SlashCommandItem,
 } from './mention';
+import { applySlashCommand } from './slash-apply';
 import { tComposer, type ComposerTextKey } from './texts';
 
 export interface UseComposerCoreOptions {
@@ -44,9 +53,21 @@ export function useComposerCore(options: UseComposerCoreOptions) {
   const [dismissed, setDismissed] = useState<{ slash: boolean; mention: boolean }>({
     slash: false, mention: false,
   });
-  const [attachments, setAttachments] = useState<readonly ComposerAttachment[]>([]);
+  const [attachments, setAttachments] = useState<readonly ComposerAttachment[]>(() => readStagedAttachments());
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const caretRef = useRef(options.value.length);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  // 文本变化（尤其重新键入 /token）复位 dismissed；Esc 关闭时文本未变，不强行重开。
+  useEffect(() => {
+    setDismissed((current) => (
+      current.slash || current.mention ? { slash: false, mention: false } : current
+    ));
+  }, [options.value]);
+  // controller 在发送成功 / 切会话时清暂存附件；这里同步镜像，失败则保持原样可重试。
+  useEffect(() => subscribeStagedAttachments(() => {
+    setAttachments(readStagedAttachments());
+  }), []);
 
   const slashCommands = useMemo(
     () => slashCommandsFrom(options.slashCatalog),
@@ -94,21 +115,20 @@ export function useComposerCore(options: UseComposerCoreOptions) {
   }, [options, mentionMatch, updateText]);
 
   const applySlash = useCallback((command: SlashCommandItem) => {
-    if (!slashMatch) {
-      setSlashManualOpen(false);
-      setDismissed((current) => ({ ...current, slash: true }));
-      return;
-    }
-    const insertion = command.action === 'clear'
-      ? ''
-      : `${command.command}${command.hint ? ` ${command.hint}` : ''}`;
-    const next = replaceRange(options.value, slashMatch, insertion);
-    caretRef.current = next.caret;
+    // 模板渲染 / 旧提示回退 / 空输入手动面板插入 / /clear 清全文 + chips 都在纯函数里。
+    const result = applySlashCommand(command, {
+      value: options.value,
+      caret,
+      range: slashMatch,
+      chips: effectivePaths,
+    });
+    caretRef.current = result.caret;
     setSlashManualOpen(false);
     setDismissed((current) => ({ ...current, slash: true }));
     setSlashActive(0);
-    options.onChange(next.text);
-  }, [options, slashMatch]);
+    for (const path of result.removedPaths) options.onRemoveFile(path);
+    options.onChange(result.text);
+  }, [options, slashMatch, caret, effectivePaths]);
 
   const removeChip = useCallback((chip: MentionChip) => {
     let next = options.value;
@@ -142,20 +162,18 @@ export function useComposerCore(options: UseComposerCoreOptions) {
         return buildAttachment({ name: file.name, size: file.size, type: file.type });
       }
     }));
-    setAttachments((current) => {
-      const result: AttachmentResult = acceptAttachments(current, built, tComposer);
-      setAttachmentError(result.error);
-      writeStagedAttachments([...current, ...result.accepted]);
-      return [...current, ...result.accepted];
-    });
+    const current = attachmentsRef.current;
+    const result: AttachmentResult = acceptAttachments(current, built, tComposer);
+    setAttachmentError(result.error);
+    const next = [...current, ...result.accepted];
+    writeStagedAttachments(next);
+    setAttachments(next);
   }, []);
 
   const removeAttachment = useCallback((id: string) => {
-    setAttachments((current) => {
-      const next = current.filter((item) => item.id !== id);
-      writeStagedAttachments(next);
-      return next;
-    });
+    const next = attachmentsRef.current.filter((item) => item.id !== id);
+    writeStagedAttachments(next);
+    setAttachments(next);
   }, []);
 
   const submit = useCallback(() => {

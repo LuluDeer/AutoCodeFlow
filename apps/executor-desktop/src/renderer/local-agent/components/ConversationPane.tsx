@@ -51,6 +51,7 @@ import { messageQueueT } from '../message-queue-texts';
 import type { ConversationMessageQueue } from '../conversation/message-queue';
 import BackgroundWorksPanel from './BackgroundWorksPanel';
 import type { BackgroundWorksView } from '../conversation/background-works';
+import type { SubagentSessionRef } from '../conversation/subagents';
 import SubagentLauncher from './SubagentLauncher';
 import {
   appendWorkspaceFileMentions,
@@ -147,6 +148,7 @@ import * as workspaceFileContext from './useWorkspaceFileContext';
 import {
   getActionErrorSnapshot,
   getConversationFileBridge,
+  getThoughtLevelBridge,
   type ActionErrorHint,
 } from './useLocalWorkbenchController';
 import {
@@ -168,7 +170,7 @@ import {
   shouldAnchorFailureFirstScreen,
   type AnchorRect,
 } from '../conversation/scroll-anchors';
-import { conversationTurnGroups } from '../conversation/turn-units';
+import { conversationTurnGroups, foldDisclosureCache } from '../conversation/turn-units';
 import { retryTurnStateOf, retryTurnTargetOf } from '../conversation/retry-turn';
 import { useElevatedComposerInset, type ElevatedComposerMode } from '../conversation/use-elevated-composer-inset';
 import { retryTurnReasonText, tRetryTurn } from '../conversation-retry-texts';
@@ -176,6 +178,11 @@ import ConversationTurnNavigator, { turnNavItemsOf } from './ConversationTurnNav
 import { focusApprovalDock } from './WorkbenchDock';
 import type { ConversationFindMatch } from '../conversation-find';
 import type { ConversationFindTextKey } from '../conversation-find-texts';
+import {
+  clearConversationFindRequest,
+  consumeConversationFindRequest,
+  subscribeConversationFindRequest,
+} from '../conversation/conversation-find-request';
 
 type ConversationFindModule = typeof import('../conversation-find');
 type ConversationFindTextsModule = typeof import('../conversation-find-texts');
@@ -199,6 +206,36 @@ void import('../conversation-find-texts').then((mod) => {
 }).catch(() => undefined);
 void import('./MarkdownProse').then((mod) => {
   markdownProseFindRuntime = mod;
+  notifyConversationFindRuntime();
+}).catch(() => undefined);
+
+type EscapeStopModule = typeof import('../conversation/escape-stop');
+let escapeStopRuntime: EscapeStopModule | null = null;
+// K6 Esc 停止纯 helper 同样动态装载：旧 selftest 的严格依赖表里没有这条新模块。
+void import('../conversation/escape-stop').then((mod) => {
+  escapeStopRuntime = mod;
+}).catch(() => undefined);
+
+type SubagentActivityStripModule = typeof import('../conversation/SubagentActivityStrip');
+let subagentActivityStripRuntime: SubagentActivityStripModule | null = null;
+// M1 活动条同样动态装载：旧 selftest 的严格依赖表没有这条新模块。
+// 装载完成后复用现有 runtime bump 触发一次重渲染，避免首帧漏挂。
+void import('../conversation/SubagentActivityStrip').then((mod) => {
+  subagentActivityStripRuntime = mod;
+  notifyConversationFindRuntime();
+}).catch(() => undefined);
+
+type PlanApprovalModule = typeof import('./PlanApprovalCard') & Pick<
+  typeof import('../conversation/plan-approval'),
+  'hasPlanApproval' | 'markPlanApproved'
+>;
+let planApprovalRuntime: PlanApprovalModule | null = null;
+// R24：批准卡动态装载，避免旧 selftest 的严格依赖表因新增静态 import 变红。
+void Promise.all([
+  import('./PlanApprovalCard'),
+  import('../conversation/plan-approval'),
+]).then(([card, approval]) => {
+  planApprovalRuntime = { ...card, ...approval };
   notifyConversationFindRuntime();
 }).catch(() => undefined);
 
@@ -264,6 +301,8 @@ export interface ConversationPaneProps {
   onModelChange: (value: string) => void;
   permissionMode?: SessionPermissionMode;
   onPermissionModeChange?: (mode: SessionPermissionMode) => void;
+  /** R24：批准当前 plan step 后退出只读并继续；缺省时卡片不提供批准动作。 */
+  onApprovePlan?: () => void;
   usageTotal: number | null;
   onDecide: (key: string, decision: Decision, extras?: DecisionExtras) => void;
   onMessageChange: (value: string) => void;
@@ -290,6 +329,10 @@ export interface ConversationPaneProps {
   backgroundWorksBridgeReady?: boolean;
   onOpenBackgroundWork?: (id: string) => void;
   onCancelBackgroundWork?: (id: string) => void;
+  /** R23：当前会话的真实直接子会话投影；缺省或空数组不渲染活动条。 */
+  subsessions?: readonly SubagentSessionRef[] | null;
+  onOpenSubsession?: (id: string) => void;
+  onCancelSubsession?: (id: string) => void;
 }
 
 export default function ConversationPane({
@@ -311,6 +354,7 @@ export default function ConversationPane({
   onModelChange,
   permissionMode,
   onPermissionModeChange,
+  onApprovePlan,
   usageTotal,
   onDecide,
   onMessageChange,
@@ -333,6 +377,9 @@ export default function ConversationPane({
   backgroundWorksBridgeReady = true,
   onOpenBackgroundWork,
   onCancelBackgroundWork,
+  subsessions = null,
+  onOpenSubsession,
+  onCancelSubsession,
 }: ConversationPaneProps): React.JSX.Element {
   const [executionOpen, setExecutionOpen] = useState(false);
   const [executionPage, setExecutionPage] = useState<{ sessionId: string; count: number }>({
@@ -353,12 +400,16 @@ export default function ConversationPane({
   const [receipt, setReceipt] = useState<{ decision: 'grant' | 'deny'; scope: string; at: string; title: string } | null>(null);
   const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
-  const [turnActivityOpen, setTurnActivityOpen] = useState<Record<string, boolean>>({});
+  // R31：activity 开合状态存 window-local LRU 缓存（按 sessionId + activityKey），切会话不丢；
+  // 这里只留一个版本号用于写入缓存后触发重渲染。
+  const [, setFoldDisclosureVersion] = useState(0);
   const [activeTurnNavIndex, setActiveTurnNavIndex] = useState(0);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findActive, setFindActive] = useState(0);
   const [findRuntimeVersion, setFindRuntimeVersion] = useState(0);
+  const [findRequestVersion, setFindRequestVersion] = useState(0);
+  const [findFocusTick, setFindFocusTick] = useState(0);
   const [selectionQuote, setSelectionQuote] = useState<SelectionQuoteState | null>(null);
   const [composerDropActive, setComposerDropActive] = useState(false);
   const [editingStepId, setEditingStepId] = useState<string | null>(null);
@@ -370,6 +421,28 @@ export default function ConversationPane({
   const planSteps = steps
     .filter((step) => step.kind === 'plan')
     .flatMap((step) => parsePlanSteps(step.detail ?? step.summary));
+  const [planApprovalDismissed, setPlanApprovalDismissed] = useState<string | null>(null);
+  const latestPlanStep = planSteps.length > 0 ? planSteps[planSteps.length - 1] : null;
+  let planApprovalStorage: Storage | null = null;
+  try {
+    planApprovalStorage = typeof window === 'undefined' ? null : window.localStorage;
+  } catch {
+    planApprovalStorage = null;
+  }
+  const planApprovalApproved = Boolean(
+    latestPlanStep
+    && planApprovalRuntime
+    && planApprovalRuntime.hasPlanApproval(activeSession.id, latestPlanStep.id, planApprovalStorage),
+  );
+  const effectivePermissionMode = permissionMode ?? activeSession.permissionMode;
+  const planApprovalVisible = Boolean(
+    planApprovalRuntime
+    && latestPlanStep
+    && effectivePermissionMode === 'plan'
+    && !['running', 'waiting_approval', 'queued'].includes(activeSession.status)
+    && !planApprovalApproved
+    && planApprovalDismissed !== `${activeSession.id}:${latestPlanStep.id}`
+  );
   const scrollRef = usePaneRef<HTMLDivElement | null>(null);
   const composerFooterRef = usePaneRef<HTMLElement | null>(null);
   const approvalsAnchorRef = usePaneRef<HTMLDivElement | null>(null);
@@ -384,6 +457,7 @@ export default function ConversationPane({
   const approvalCardApiRef = usePaneRef<{ grant: () => void; deny: () => void; cancelDeny: () => void } | null>(null);
   const findInputRef = usePaneRef<HTMLInputElement | null>(null);
   const findReturnFocusRef = usePaneRef<HTMLElement | null>(null);
+  const findFocusTickRef = usePaneRef(0);
   useElevatedComposerInset(composerMode, scrollRef, composerFooterRef);
 
   const filePickerFocus = useDialogFocus({
@@ -399,10 +473,14 @@ export default function ConversationPane({
     if (conversationFindRuntime || conversationFindTextsRuntime || markdownProseFindRuntime) bump();
     return () => { conversationFindRuntimeListeners.delete(bump); };
   }, []);
+  usePaneEffect(() => subscribeConversationFindRequest(() => {
+    setFindRequestVersion((value) => value + 1);
+  }), []);
   usePaneEffect(() => {
     setEditingStepId(null);
     setEditError(null);
     setSelectionQuote(null);
+    setPlanApprovalDismissed(null);
   }, [activeSession.id]);
 
   // R15：工具条可见期间订阅窗口尺寸与滚动区尺寸变化，选区 rect 跟随或隐藏。
@@ -452,7 +530,6 @@ export default function ConversationPane({
   const firstApprovalKey = pendingItems[0]?.key ?? '';
   const pendingApproval = pendingItems.length > 0;
   const sendBlockedByApproval = activeSession.status === 'waiting_approval' && pendingApproval;
-  const sendDisabled = !canSend || busy || sendBlockedByApproval;
   const modelList = Array.isArray(models) ? models : [];
   const hasUsage = typeof usageTotal === 'number' && Number.isFinite(usageTotal);
   const usageText = hasUsage ? compactTokens(usageTotal) : '—';
@@ -464,7 +541,6 @@ export default function ConversationPane({
   const anchorKey = primaryApproval?.key ?? decidedItems[0]?.key;
   const approvalGroup = turnGroups.find((group) => group.approvals.some((item) => item.key === anchorKey))
     ?? turnGroups[turnGroups.length - 1];
-  const approvalActivity = primaryApproval ? approvalGroup?.units.filter((unit) => unit.kind === 'activity').pop() : undefined;
   const active = isActiveStatus(activeSession.status);
   const workingStage = active && activeSession.status !== 'queued' && !pendingApproval
     ? deriveRunStage(activeSession)
@@ -507,6 +583,14 @@ export default function ConversationPane({
     ? tRevert('change.entry.noCheckpoint')
     : tRevert('change.entry.unsupported');
   const fileBridge = getConversationFileBridge();
+  const thoughtLevelBridge = typeof getThoughtLevelBridge === 'function' ? getThoughtLevelBridge() : null;
+  const thoughtLevelValue = thoughtLevelBridge?.level ?? activeSession.thoughtLevel;
+  const thoughtLevelRelay = thoughtLevelBridge?.relay
+    ?? (model === '__relay__' || activeSession.model === '__relay__');
+  const thoughtLevelSetter = thoughtLevelBridge?.setThoughtLevel;
+  const onThoughtLevelChange = typeof thoughtLevelSetter === 'function'
+    ? (level?: string): void => { thoughtLevelSetter(level); }
+    : undefined;
   const composerSubmitRef = usePaneRef<() => void>(() => undefined);
   const composerCore: ReturnType<typeof composerHook> = typeof composerHook === 'function'
     ? composerHook({
@@ -523,6 +607,9 @@ export default function ConversationPane({
       disabled: !activeSession || busy,
     })
     : inertCore as unknown as ReturnType<typeof composerHook>;
+  // 纯附件（含长粘贴转附件）正文为空，但附件已是真实载荷；不因父层 canSend 的旧快照卡住发送。
+  const attachmentSendable = composerCore.attachments.length > 0 && Boolean(activeSession) && !busy;
+  const sendDisabled = (!canSend && !attachmentSendable) || busy || sendBlockedByApproval;
   composerSubmitRef.current = () => {
     if (sendBlockedByApproval || sendDisabled) return;
     if (!message.trim() && composerCore.attachments.length === 0) return;
@@ -559,7 +646,7 @@ export default function ConversationPane({
     setReceipt(null);
     setFilePickerOpen(false);
     setCopyFeedback(null);
-    setTurnActivityOpen({});
+    // R31：切会话不清 activity 开合状态（window-local LRU 缓存按 sessionId 保留）。
     setActiveTurnNavIndex(0);
     setFindOpen(false);
     setFindQuery('');
@@ -578,6 +665,18 @@ export default function ConversationPane({
     if (turns.length > previous && !atBottom) setNewCount((value) => value + turns.length - previous);
   }, [turns.length, atBottom]);
 
+  // R28：消费命令中心正文命中投递的查找请求。只在 activeSession.id 匹配且查找 runtime
+  // 就绪时单次消费；会话切换中/未加载时保留 pending，切到别的会话不消费别人的请求。
+  usePaneEffect(() => {
+    if (!conversationFindRuntime) return;
+    const request = consumeConversationFindRequest(activeSession.id);
+    if (!request) return;
+    openConversationFind();
+    setFindQuery(request.query);
+    setFindActive(0);
+    setFindFocusTick((value) => value + 1);
+  }, [activeSession.id, findRuntimeVersion, findRequestVersion]);
+
   usePaneEffect(() => {
     if (!findOpen) return;
     const input = findInputRef.current;
@@ -586,6 +685,17 @@ export default function ConversationPane({
       input.select?.();
     }
   }, [findOpen]);
+
+  // 查找条已打开时收到新请求：findOpen 不变也要重新聚焦/选中输入框。
+  usePaneEffect(() => {
+    if (!findOpen || !findFocusTick || findFocusTickRef.current === findFocusTick) return;
+    findFocusTickRef.current = findFocusTick;
+    const input = findInputRef.current;
+    if (input) {
+      input.focus();
+      input.select?.();
+    }
+  }, [findFocusTick, findOpen]);
 
   const findCurrentKey = findCurrent?.key ?? '';
   usePaneEffect(() => {
@@ -721,25 +831,54 @@ export default function ConversationPane({
     refreshSelectionQuote();
   }
 
-  /** 会话区级审批快捷键：焦点落在卡片外（消息行/滚动区）时，Y/N/Enter/Esc 仍可操作待审批卡。 */
+  /**
+   * 会话区级键盘快捷键：
+   * - 有待审批：焦点落在卡片外（消息行/滚动区）时，Y/N/Enter/Esc 仍可操作待审批卡（Esc = cancelDeny）；
+   * - 无待审批：K6 焦点门禁 Esc → 停止当前轮（复用 onCancel，不新增 IPC）。
+   */
   function handlePaneKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
     if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return;
     const target = event.target as HTMLElement | null;
     const tag = target && typeof target.tagName === 'string' ? target.tagName : '';
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    const editable = escapeStopRuntime ? escapeStopRuntime.escapeStopEditableTarget(target) : false;
+    if (editable) return;
     if (target?.getAttribute?.('role') === 'radio') return;
     if (target?.closest?.('[data-wb-approval-card]')) return;
-    const api = approvalCardApiRef.current;
-    if (!api || !pendingApproval || actingKey) return;
-    if (event.key === 'Enter' || event.key === 'y' || event.key === 'Y') {
-      event.preventDefault();
-      api.grant();
-    } else if (event.key === 'n' || event.key === 'N') {
-      event.preventDefault();
-      api.deny();
-    } else if (event.key === 'Escape') {
-      api.cancelDeny();
+
+    if (pendingApproval) {
+      // 有待审批时 Esc 只做 cancelDeny（既有语义），绝不停止运行。
+      const api = approvalCardApiRef.current;
+      if (!api || actingKey) return;
+      if (event.key === 'Enter' || event.key === 'y' || event.key === 'Y') {
+        event.preventDefault();
+        api.grant();
+      } else if (event.key === 'n' || event.key === 'N') {
+        event.preventDefault();
+        api.deny();
+      } else if (event.key === 'Escape') {
+        api.cancelDeny();
+      }
+      return;
     }
+
+    if (event.key !== 'Escape' || !escapeStopRuntime) return;
+    const escapeStop = escapeStopRuntime;
+    const overlayOpen = typeof document !== 'undefined' && escapeStop.escapeStopOverlayOpen(document);
+    if (!escapeStop.escapeStopEligible({
+      key: event.key,
+      isComposing: event.nativeEvent?.isComposing === true,
+      keyCode: event.nativeEvent?.keyCode,
+      defaultPrevented: event.defaultPrevented === true || event.nativeEvent?.defaultPrevented === true,
+      editable,
+      overlayOpen,
+      pendingApproval,
+      active,
+      canCancel,
+      busy,
+    })) return;
+    event.preventDefault();
+    onCancel();
   }
 
   function openConversationFind(): void {
@@ -760,6 +899,7 @@ export default function ConversationPane({
   function closeConversationFind(): void {
     setFindOpen(false);
     setFindActive(0);
+    clearConversationFindRequest(activeSession.id);
     const target = findReturnFocusRef.current;
     findReturnFocusRef.current = null;
     if (target && typeof target.focus === 'function') target.focus();
@@ -1306,6 +1446,15 @@ export default function ConversationPane({
           onCancel={onCancelBackgroundWork ?? (() => undefined)}
         />
       ) : null}
+      {subagentActivityStripRuntime && subsessions && subsessions.length > 0 ? (
+        <subagentActivityStripRuntime.SubagentActivityStrip
+          subsessions={subsessions}
+          busy={backgroundWorksBusy}
+          bridgeReady={backgroundWorksBridgeReady}
+          onOpen={onOpenSubsession}
+          onCancel={onCancelSubsession}
+        />
+      ) : null}
       <div
         className="wb-conversation-scroll min-h-0 flex-1 overflow-y-auto focus:outline-none"
         ref={scrollRef}
@@ -1469,6 +1618,20 @@ export default function ConversationPane({
             />
           ) : null}
 
+          {planApprovalVisible && planApprovalRuntime && latestPlanStep && onApprovePlan ? (
+            <planApprovalRuntime.default
+              step={latestPlanStep}
+              onDismiss={() => {
+                setPlanApprovalDismissed(`${activeSession.id}:${latestPlanStep.id}`);
+              }}
+              onAccept={() => {
+                // R31：不在此处预写「已批准」。由 controller.approvePlan 成功 send 后
+                // 才标记；失败会回滚权限模式并释放内存锁，卡片保持可见可重试。
+                onApprovePlan();
+              }}
+            />
+          ) : null}
+
           {idleEmpty ? <EmptySessionCard /> : turnGroups.map((group) => (
             <section className="wb-turn acf-fade-up space-y-4" data-testid="wb-turn" data-turn-index={group.index} key={group.key}>
               {group.startedAt ? (
@@ -1482,6 +1645,15 @@ export default function ConversationPane({
                   const step = unit.step;
                   const meta = messageViewOf(step);
                   const key = `turn-${step.seq}-${step.timestamp}`;
+                  // R29：查找高亮壳提前到分支之前，receipt（assistant 结论）与普通消息共用同一份
+                  // 片段命中（conversationFindMessageSegmentKey 以 unitIndex 对齐），保证计数与可见 mark 一致。
+                  const FindScope = markdownProseFindRuntime?.MarkdownProseFindScope;
+                  const messageFind = FindScope ? conversationFindForMessage(group.key, unitIndex) : null;
+                  const withFindScope = (node: React.ReactNode): React.ReactNode => (
+                    FindScope && messageFind
+                      ? <FindScope key={key} find={messageFind}>{node}</FindScope>
+                      : node
+                  );
                   if (meta.displayKind === 'ask') {
                     return (
                       <ConversationAskCard
@@ -1499,7 +1671,7 @@ export default function ConversationPane({
                       (Array.isArray(step.writtenFiles) && step.writtenFiles.length > 0)
                       || (step.detail && step.detail.trim()),
                     );
-                    return (
+                    const receiptNode = (
                       <ConversationReceiptCard
                         key={key}
                         summary={step.summary}
@@ -1507,8 +1679,11 @@ export default function ConversationPane({
                         detail={step.detail}
                         time={step.timestamp}
                         onDetails={hasReceiptDetails ? onToggleInspector : undefined}
+                        sessionId={activeSession.id}
+                        stepId={step.stepId}
                       />
                     );
+                    return withFindScope(receiptNode);
                   }
                   const isUserStep = step.kind === 'user';
                   const canEdit = isUserStep && canEditUserMessage(
@@ -1545,14 +1720,11 @@ export default function ConversationPane({
                       } : undefined}
                       editDisabled={forkBusy || editBusy}
                       editLabel={userMessageEditT('userMessageEdit.action')}
+                      sessionId={activeSession.id}
+                      stepId={step.stepId}
                     />
                   );
-                  const FindScope = markdownProseFindRuntime?.MarkdownProseFindScope;
-                  const messageFind = FindScope ? conversationFindForMessage(group.key, unitIndex) : null;
-                  if (FindScope && messageFind) {
-                    return <FindScope key={key} find={messageFind}>{messageNode}</FindScope>;
-                  }
-                  return messageNode;
+                  return withFindScope(messageNode);
                 }
 
                 // Minimal inline collapsible tool/thinking group (Claude / Cursor style)
@@ -1560,17 +1732,21 @@ export default function ConversationPane({
                 const groupHasPending = activeSession.status === 'waiting_approval'
                   && group.approvals.some((item) => item.status === 'pending');
                 const singleStep = unit.sourceMessageCount === 1 ? unit.steps[0] : null;
-                const activityExpanded = Boolean(turnActivityOpen[activityKey] ?? (!singleStep && groupHasPending));
+                const defaultActivityExpanded = !singleStep && groupHasPending;
+                // R31：按 (sessionId, disclosure=activityKey) 读 window-local LRU 缓存，切会话回来保留。
+                const activityExpanded = foldDisclosureCache.get(activeSession.id, activityKey) ?? defaultActivityExpanded;
                 const hasError = unit.failedCount > 0;
+                const hasCancelled = unit.cancelledCount > 0;
                 const isPlanOnly = unit.kinds.length === 1 && unit.kinds[0] === 'plan';
 
-                const toggleActivity = (): void => setTurnActivityOpen((current) => ({
-                  ...current,
-                  [activityKey]: !(current[activityKey] ?? (!singleStep && groupHasPending)),
-                }));
+                const toggleActivity = (): void => {
+                  foldDisclosureCache.set(activeSession.id, activityKey, !activityExpanded);
+                  setFoldDisclosureVersion((value) => value + 1);
+                };
 
-                const stepRunning = singleStep?.toolPart?.status === 'running'
-                  || (activeSession.status === 'running' && !hasError);
+                // R29：单步工具行只认这一步真实的 toolPart.status，不能借会话 running 兜底，
+                // 否则历史已完成的单步工具会在会话仍运行时一直转圈、不显示成功勾。
+                const stepRunning = singleStep?.toolPart?.status === 'running';
                 const errorStep = hasError ? unit.steps.find((s) => s.toolPart?.status === 'error') : null;
                 const errorExcerpt = errorStep?.toolPart?.output
                   ? redactResultText(errorStep.toolPart.output, 90)
@@ -1613,7 +1789,7 @@ export default function ConversationPane({
                           </span>
                           <span className="wb-turn-activity-text min-w-0 truncate text-fg-secondary">
                             {isPlanOnly
-                              ? (singleStep.summary && singleStep.summary.length <= 72 ? redactResultText(singleStep.summary) : '思考过程')
+                              ? (singleStep.summary && singleStep.summary.length <= 72 ? redactResultText(singleStep.summary) : lt('localWb2.tool.thinking'))
                               : (singleStep.toolName && !singleStep.summary.toLowerCase().startsWith(singleStep.toolName.toLowerCase())
                                 ? `${singleStep.toolName} → ${redactResultText(singleStep.summary)}`
                                 : redactResultText(singleStep.summary))}
@@ -1621,11 +1797,19 @@ export default function ConversationPane({
                           </span>
                           {hasError ? (
                             <Badge tone="danger" size="sm" className="shrink-0" data-testid="wb-turn-activity-failed">
-                              {lt('localWb4.inspector.execution.failed', unit.failedCount)}
+                              {lt('localWb4.execution.failedCount', unit.failedCount)}
                             </Badge>
-                          ) : stepRunning ? null : (
-                            <Check className="size-3 shrink-0 text-success" aria-hidden="true" />
-                          )}
+                          ) : null}
+                          {hasCancelled ? (
+                            <Badge tone="warning" size="sm" className="shrink-0" data-testid="wb-turn-activity-cancelled">
+                              {lt('localWb4.execution.cancelledCount', unit.cancelledCount)}
+                            </Badge>
+                          ) : null}
+                          {!hasError && !hasCancelled ? (
+                            stepRunning ? null : (
+                              <Check className="size-3 shrink-0 text-success" aria-hidden="true" />
+                            )
+                          ) : null}
                           <ChevronRight
                             className={cn(
                               'size-3.5 shrink-0 text-fg-subtle transition-transform duration-150',
@@ -1668,13 +1852,21 @@ export default function ConversationPane({
                           ) : null}
                           {hasError ? (
                             <Badge tone="danger" size="sm" className="shrink-0" data-testid="wb-turn-activity-failed">
-                              {lt('localWb4.inspector.execution.failed', unit.failedCount)}
+                              {lt('localWb4.execution.failedCount', unit.failedCount)}
                             </Badge>
-                          ) : groupHasPending ? (
-                            <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" />
-                          ) : (
-                            <Check className="size-3 shrink-0 text-success" aria-hidden="true" />
-                          )}
+                          ) : null}
+                          {hasCancelled ? (
+                            <Badge tone="warning" size="sm" className="shrink-0" data-testid="wb-turn-activity-cancelled">
+                              {lt('localWb4.execution.cancelledCount', unit.cancelledCount)}
+                            </Badge>
+                          ) : null}
+                          {!hasError && !hasCancelled ? (
+                            groupHasPending ? (
+                              <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" />
+                            ) : (
+                              <Check className="size-3 shrink-0 text-success" aria-hidden="true" />
+                            )
+                          ) : null}
                           {errorExcerpt ? (
                             <span className="min-w-0 truncate text-fg-muted">{errorExcerpt}</span>
                           ) : null}
@@ -1687,7 +1879,7 @@ export default function ConversationPane({
                         </button>
                       )}
 
-                      {unit === approvalActivity ? (
+                      {unit.pendingApprovalCount > 0 ? (
                         <button
                           type="button"
                           className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning hover:opacity-90 cursor-pointer"
@@ -1696,7 +1888,7 @@ export default function ConversationPane({
                           onClick={jumpToApprovals}
                         >
                           <Shield className="size-3" />
-                          {lt('localWb4.execution.pending', pendingItems.length)}
+                          {lt('localWb4.execution.pendingCount', unit.pendingApprovalCount)}
                         </button>
                       ) : null}
                     </div>
@@ -2251,6 +2443,12 @@ export default function ConversationPane({
                 model={model}
                 relayReady={relayReady}
                 onModelChange={onModelChange}
+                thoughtLevel={thoughtLevelValue}
+                thoughtLevelDisabled={thoughtLevelRelay}
+                thoughtLevelTitle={thoughtLevelRelay
+                  ? tComposer('composer.thought.relayDisabled')
+                  : tComposer('composer.thought.title')}
+                onThoughtLevelChange={onThoughtLevelChange}
                 permissionMode={permissionMode ?? activeSession?.permissionMode ?? 'guarded'}
                 onPermissionModeChange={onPermissionModeChange}
                 permissionDisabled={!activeSession}

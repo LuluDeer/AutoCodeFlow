@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowUp, Square } from 'lucide-react';
 import { Button, cn } from '../../ui';
 import type { LocalProviderView } from '../types';
+import { messageRenderT } from '../message-render-texts';
 import {
   appendWorkspaceFileMentions,
   hasWorkspaceFileMime,
@@ -126,7 +127,7 @@ export default function WorkbenchComposer(props: WorkbenchComposerProps): React.
           {showStop ? (
             <Button type="button" variant="danger-subtle" size="sm" data-testid={sendTestId} disabled={!canStop} onClick={() => onStop?.()}>
               <Square className="size-3" />
-              <span>停止</span>
+              <span>{messageRenderT('messageRender.stop')}</span>
             </Button>
           ) : (
             <Button
@@ -134,14 +135,14 @@ export default function WorkbenchComposer(props: WorkbenchComposerProps): React.
               variant="primary"
               size="sm"
               data-testid={sendTestId}
-              aria-label={submitLabel ?? '发送'}
-              title={submitLabel ?? '发送'}
+              aria-label={submitLabel ?? messageRenderT('messageRender.send')}
+              title={submitLabel ?? messageRenderT('messageRender.send')}
               disabled={submitBlocked}
               onClick={onSubmit}
               className="h-8 w-8 rounded-full px-0"
             >
               <ArrowUp className="size-4" />
-              <span className="sr-only">{submitLabel ?? '发送'}</span>
+              <span className="sr-only">{submitLabel ?? messageRenderT('messageRender.send')}</span>
             </Button>
           )}
         </div>

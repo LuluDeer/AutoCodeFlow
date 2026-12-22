@@ -95,7 +95,7 @@ export default function ConfigSearchBox<Id extends string>({
           <button
             type="button"
             onClick={() => onQueryChange('')}
-            aria-label="Clear search"
+            aria-label={t('cfgx.search.clear')}
             className="absolute right-2.5 rounded p-0.5 text-fg-muted hover:bg-subtle hover:text-fg-primary transition-colors cursor-pointer"
           >
             <X className="size-3" aria-hidden="true" />

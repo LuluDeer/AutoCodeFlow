@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback, useEffect, useMemo, useRef, useState,
+  type Dispatch, type SetStateAction,
+} from 'react';
 import {
   EXECUTOR_PORT,
   displayNumber,
@@ -8,7 +11,8 @@ import { ipcErrorMessage } from '../../ipc-error';
 import { restartRequiredFieldsDiffer } from '../../../main/config-restart';
 import { prefersReducedMotion } from '../../utils/scroll-reduced';
 import { getProviders } from '../../local-agent/api';
-import type { ThemeMode } from '../../theme/theme-mode';
+import { subscribeThemeModeChanged, type ThemeMode } from '../../theme/theme-mode';
+import { applyUiFontSizeDom, readStoredUiFontSize } from '../../theme/ui-font-size';
 import { changedEntriesOf, dirtySectionsOf } from '../config/dirty';
 import { classifyConnectionTest, shouldPromptRetestAfterSave } from '../config/connection-test-view';
 import { type NumRule, commitFromDraft, draftOrDisplay, settleDraft, withoutKey } from '../config/num-draft';
@@ -31,30 +35,131 @@ import { applyThemeMode as applyThemeModeEffect, initialThemeMode, agentValueLab
 import { useConfigIoState } from './use-config-io-state';
 import { useClampNotice } from './use-clamp-notice';
 import { createConnectionTester, createDiscardChanges, createFieldValidators } from './use-config-state-parts';
-import type { ConfigRecord, ViewId } from './types';
+import type { ConfigRecord, Translate, ViewId } from './types';
 
-const UI_FONT_SIZE_KEY = 'acf-ui-font-size';
-const DEFAULT_UI_FONT_SIZE = 14;
-
-function readStoredFontSize(): number {
-  try {
-    const raw = window.localStorage.getItem(UI_FONT_SIZE_KEY);
-    const parsed = Number(raw);
-    if (Number.isFinite(parsed) && parsed >= 12 && parsed <= 18) return Math.round(parsed);
-  } catch {
-    /* ignore */
-  }
-  return DEFAULT_UI_FONT_SIZE;
+interface InstantSaveDeps {
+  t: Translate;
+  savedFormRef: { current: ConfigRecord };
+  setForm: Dispatch<SetStateAction<ConfigRecord>>;
+  setSavedForm: (next: ConfigRecord) => void;
+  setSaved: (value: boolean) => void;
+  setAutoSaveToast: (value: boolean) => void;
 }
 
-function applyUiFontSizeDom(px: number): void {
-  const clamped = Math.min(18, Math.max(12, Math.round(px)));
-  document.documentElement.style.setProperty('--ui-font-size', `${clamped}px`);
-  try {
-    window.localStorage.setItem(UI_FONT_SIZE_KEY, String(clamped));
-  } catch {
-    /* ignore */
-  }
+/**
+ * 偏好类即时保存的状态机（从 useConfigState 外提以守住单函数体 300 行上限）：
+ * 写盘成功才推进 savedForm 并提示「已自动保存」；缺桥 / {ok:false} / reject
+ * 三类失败一律回滚本次 patch 的字段（form === savedForm 的已落盘基线），
+ * 清掉成功提示，留下错误文案与可重试的 patch（重试会真的再次调用 saveConfig）。
+ */
+function useInstantSave({
+  t, savedFormRef, setForm, setSavedForm, setSaved, setAutoSaveToast,
+}: InstantSaveDeps) {
+  const [instantSaveError, setInstantSaveError] = useState<string | null>(null);
+  const [instantSaveRetrying, setInstantSaveRetrying] = useState(false);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const queueRef = useRef<ConfigRecord | null>(null);
+  const retryPatchRef = useRef<ConfigRecord | null>(null);
+  const runningRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
+    };
+  }, []);
+
+  const attempt = useCallback(async (patch: ConfigRecord): Promise<boolean> => {
+    const prevSaved = savedFormRef.current;
+    const nextSaved = { ...prevSaved, ...patch };
+    setForm((prev) => ({ ...prev, ...patch }));
+    try {
+      const bridge = window.electronAPI;
+      if (typeof bridge?.saveConfig !== 'function') {
+        throw new Error(t('settings.general.autoSaveBridgeMissing'));
+      }
+      const result = await bridge.saveConfig(nextSaved);
+      if (result && typeof result === 'object' && (result as { ok?: unknown }).ok === false) {
+        const detail = (result as { error?: unknown }).error;
+        throw new Error(
+          typeof detail === 'string' && detail.trim()
+            ? detail
+            : t('settings.general.autoSaveRejected'),
+        );
+      }
+      savedFormRef.current = nextSaved;
+      setSavedForm(nextSaved);
+      setInstantSaveError(null);
+      retryPatchRef.current = null;
+      if ('uiLanguage' in patch && languageChangeReloadsUi(prevSaved.uiLanguage, patch.uiLanguage)) {
+        window.location.reload();
+        return true;
+      }
+      setAutoSaveToast(true);
+      if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = window.setTimeout(() => setAutoSaveToast(false), 1800);
+      return true;
+    } catch (err) {
+      // 写盘失败：把本次 patch 的字段回滚到最近一次已落盘基线，
+      // 不推进 savedForm，避免 UI 看起来已保存而磁盘未写。
+      setForm((prev) => {
+        const reverted = { ...prev };
+        for (const key of Object.keys(patch)) {
+          if (Object.prototype.hasOwnProperty.call(prevSaved, key)) reverted[key] = prevSaved[key];
+          else delete reverted[key];
+        }
+        return reverted;
+      });
+      setSaved(false);
+      setAutoSaveToast(false);
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      const detail = ipcErrorMessage(err).trim() || t('settings.general.autoSaveUnknownError');
+      setInstantSaveError(detail);
+      retryPatchRef.current = patch;
+      return false;
+    }
+  }, [t, savedFormRef, setForm, setSavedForm, setSaved, setAutoSaveToast]);
+
+  /** 串行排空即时保存队列：同一时刻只有一次 saveConfig 在飞，连续修改不互相覆盖基线。 */
+  const drain = useCallback(async (first: ConfigRecord | null): Promise<void> => {
+    if (runningRef.current) return;
+    runningRef.current = true;
+    try {
+      let patch = first;
+      while (patch !== null) {
+        await attempt(patch);
+        patch = queueRef.current;
+        queueRef.current = null;
+      }
+    } finally {
+      runningRef.current = false;
+    }
+  }, [attempt]);
+
+  const instantSave = useCallback(async (patch: ConfigRecord): Promise<void> => {
+    setForm((prev) => ({ ...prev, ...patch }));
+    if (runningRef.current) {
+      queueRef.current = { ...(queueRef.current ?? {}), ...patch };
+      return;
+    }
+    await drain(patch);
+  }, [drain, setForm]);
+
+  /** 重试最近一次失败的即时保存：重新用原 patch 调用 saveConfig，成功后清错误并提示已保存。 */
+  const retryInstantSave = useCallback(async (): Promise<void> => {
+    const patch = retryPatchRef.current;
+    if (patch === null || runningRef.current) return;
+    setInstantSaveRetrying(true);
+    try {
+      await drain(patch);
+    } finally {
+      setInstantSaveRetrying(false);
+    }
+  }, [drain]);
+
+  return { instantSave, retryInstantSave, instantSaveError, instantSaveRetrying };
 }
 
 /** 设置页统一配置状态：偏好类支持即时自动落盘，运维/网络/校验类走显式底部保存。 */
@@ -85,7 +190,7 @@ export function useConfigState() {
     }
   }, []);
   const [themeMode, setThemeMode] = useState<ThemeMode>(initialThemeMode);
-  const [uiFontSize, setUiFontSizeState] = useState<number>(readStoredFontSize);
+  const [uiFontSize, setUiFontSizeState] = useState<number>(() => readStoredUiFontSize());
   const [showDiff, setShowDiff] = useState(false);
   const [numDrafts, setNumDrafts] = useState<Record<string, string>>({});
   const clamp = useClampNotice();
@@ -102,17 +207,17 @@ export function useConfigState() {
   const viewChangesRef = useRef<HTMLButtonElement>(null);
   const confirmOpenRef = useRef(false);
   const scrollRestoredRef = useRef(false);
-  const autoSaveTimerRef = useRef<number | null>(null);
+
+  const { instantSave, retryInstantSave, instantSaveError, instantSaveRetrying } = useInstantSave({
+    t, savedFormRef, setForm, setSavedForm, setSaved, setAutoSaveToast,
+  });
 
   useEffect(() => {
     applyUiFontSizeDom(uiFontSize);
   }, [uiFontSize]);
 
-  useEffect(() => {
-    return () => {
-      if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
-    };
-  }, []);
+  // R28：设置页常驻挂载时，侧栏 cycleTheme 派发的同窗事件也要同步这里的标签。
+  useEffect(() => subscribeThemeModeChanged((mode) => setThemeMode(mode)), []);
 
   const applyThemeMode = useCallback((mode: ThemeMode) => {
     setThemeMode(mode);
@@ -120,9 +225,7 @@ export function useConfigState() {
   }, []);
 
   const applyUiFontSize = useCallback((px: number) => {
-    const clamped = Math.min(18, Math.max(12, Math.round(px)));
-    setUiFontSizeState(clamped);
-    applyUiFontSizeDom(clamped);
+    setUiFontSizeState(applyUiFontSizeDom(px));
   }, []);
 
   function clearFieldError(key: string): void {
@@ -139,32 +242,6 @@ export function useConfigState() {
     }
     clearFieldError(key);
   }
-
-  /**
-   * 偏好类即时自动保存：直接更新本地表单并静默写盘，不触发底部显式保存横幅。
-   * 若写入语言变更导致 UI 语言切换，按既有机制自动重载页面并保留当前视图。
-   */
-  const instantSave = useCallback(async (patch: ConfigRecord): Promise<void> => {
-    const prevSaved = savedFormRef.current;
-    const nextSaved = { ...prevSaved, ...patch };
-    setForm((prev) => ({ ...prev, ...patch }));
-    setSavedForm(nextSaved);
-    try {
-      if (typeof window.electronAPI?.saveConfig === 'function') {
-        await window.electronAPI.saveConfig(nextSaved);
-      }
-      if ('uiLanguage' in patch && languageChangeReloadsUi(prevSaved.uiLanguage, patch.uiLanguage)) {
-        window.location.reload();
-        return;
-      }
-      setAutoSaveToast(true);
-      if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
-      autoSaveTimerRef.current = window.setTimeout(() => setAutoSaveToast(false), 1800);
-    } catch {
-      // 写盘失败时回退基线，让用户看到实际未保存或重试
-      setSavedForm(prevSaved);
-    }
-  }, []);
 
   function setFieldError(key: string, message: string): void {
     setFieldErrors((prev) => (prev[key] === message ? prev : { ...prev, [key]: message }));
@@ -330,11 +407,11 @@ export function useConfigState() {
 
   return {
     locale, t, form, savedForm, allowedAppsText, allowedDomainsText,
-    saved, autoSaveToast, testing, testResult, testLatency, searchQuery, setSearchQuery, pendingField,
+    saved, autoSaveToast, instantSaveError, instantSaveRetrying, testing, testResult, testLatency, searchQuery, setSearchQuery, pendingField,
     fieldErrors, active, setActive, autoLaunch, themeMode, setThemeMode, uiFontSize, applyUiFontSize,
     showDiff, setShowDiff, numDrafts, clampNotice: clamp.notice, pyEnv, pyEnvError, agentStatus,
     loaded, loadError, localIPs, externalSyncMsg, loadConfig, enabledProviderCount, refreshProviderCount,
-    set, instantSave, setFieldError, clearFieldError, applyThemeMode, validateAdminApiUrl,
+    set, instantSave, retryInstantSave, setFieldError, clearFieldError, applyThemeMode, validateAdminApiUrl,
     validateRequired, validatePortRange, validateDomains, numValue, numChange, numBlur,
     changedEntries, dirtySections, isDirty, writer, test, testConnectionReady,
     discardChanges, io, searchTerm, searchResults, pickSearchResult,

@@ -7,6 +7,7 @@
 import React, { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { cn } from '../../ui';
+import { messageRenderT } from '../message-render-texts';
 
 /** D12 对话内查找的可选高亮入参（旧调用不传，行为不变）。 */
 export interface MarkdownProseFindOptions {
@@ -486,11 +487,11 @@ export function MarkdownProse({
                       ? 'text-success'
                       : 'text-fg-muted hover:bg-subtle hover:text-fg-primary',
                   )}
-                  aria-label={isCopied ? '已复制' : '复制代码'}
+                  aria-label={isCopied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copyCode')}
                   onClick={() => handleCopyCode(key, block.code)}
                 >
                   {isCopied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
-                  <span>{isCopied ? '已复制' : '复制'}</span>
+                  <span>{isCopied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copy')}</span>
                 </button>
               </div>
               <pre

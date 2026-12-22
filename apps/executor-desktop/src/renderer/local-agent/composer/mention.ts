@@ -1,4 +1,5 @@
 /** S3 Composer 类型与纯函数底座：无 React / DOM / IPC 依赖，便于 selftest。 */
+import { resolveRendererLocale } from '../../i18n';
 
 export interface MentionFileEntry {
   path: string;
@@ -24,7 +25,7 @@ export interface SlashCommandItem extends SlashCatalogItem {
   action?: 'insert' | 'clear';
 }
 
-const FALLBACK_SLASH_COMMANDS: readonly SlashCommandItem[] = [
+export const FALLBACK_SLASH_COMMANDS_ZH: readonly SlashCommandItem[] = [
   { id: 'plan', label: '制定计划', command: '/plan', description: '先分析需求并给出分步执行计划', hint: '说明目标与约束', template: '请先分析需求并制定分步执行计划，待我确认后再开始修改：' },
   { id: 'review', label: '代码审查', command: '/review', description: '检查当前改动的缺陷与边界情况', hint: '可附加关注文件', template: '请审查当前改动，重点指出潜在缺陷、边界情况与可维护性问题：' },
   { id: 'fix', label: '诊断修复', command: '/fix', description: '定位报错根因并给出最小修复', hint: '粘贴报错或现象', template: '请定位以下报错的根因并给出最小可行修复：' },
@@ -32,10 +33,25 @@ const FALLBACK_SLASH_COMMANDS: readonly SlashCommandItem[] = [
   { id: 'clear', label: '清空输入', command: '/clear', description: '清空当前输入框正文', hint: '', template: '', action: 'clear' },
 ];
 
+export const FALLBACK_SLASH_COMMANDS_EN: readonly SlashCommandItem[] = [
+  { id: 'plan', label: 'Plan', command: '/plan', description: 'Analyze the request and propose a step-by-step plan', hint: 'Goals and constraints', template: 'Please analyze the request and outline a step-by-step plan. Wait for my confirmation before making changes:' },
+  { id: 'review', label: 'Review code', command: '/review', description: 'Check the current changes for defects and edge cases', hint: 'Optional files to focus on', template: 'Please review the current changes, focusing on potential defects, edge cases, and maintainability:' },
+  { id: 'fix', label: 'Diagnose & fix', command: '/fix', description: 'Find the root cause and apply a minimal fix', hint: 'Paste the error or symptom', template: 'Please identify the root cause of the following error and apply the smallest viable fix:' },
+  { id: 'diff', label: 'Summarize changes', command: '/diff', description: 'Summarize workspace changes and their impact', hint: '', template: 'Please summarize the current workspace changes, their impact, and potential risks.' },
+  { id: 'clear', label: 'Clear input', command: '/clear', description: 'Clear the current composer draft', hint: '', template: '', action: 'clear' },
+];
+
+/** 无 catalog 时的本地兜底；按当前渲染语言取表（英文界面不得再插入中文模板）。 */
+export function fallbackSlashCommands(): readonly SlashCommandItem[] {
+  return resolveRendererLocale(() => (
+    typeof navigator === 'undefined' ? '' : navigator.language
+  )) === 'en' ? FALLBACK_SLASH_COMMANDS_EN : FALLBACK_SLASH_COMMANDS_ZH;
+}
+
 export function slashCommandsFrom(
   catalog?: readonly SlashCatalogItem[],
 ): readonly SlashCommandItem[] {
-  if (!catalog || catalog.length === 0) return FALLBACK_SLASH_COMMANDS;
+  if (!catalog || catalog.length === 0) return fallbackSlashCommands();
   return catalog.map((item) => {
     const id = String(item.id ?? '').trim();
     const command = id.startsWith('/') ? id : `/${id}`;
@@ -54,21 +70,26 @@ export function slashCommandsFrom(
 
 export function filterSlashCommands(
   query: string,
-  commands: readonly SlashCommandItem[] = FALLBACK_SLASH_COMMANDS,
+  commands?: readonly SlashCommandItem[],
 ): SlashCommandItem[] {
+  const source = commands ?? fallbackSlashCommands();
   const normalized = query.trim().replace(/^\/+/, '').toLowerCase();
-  if (!normalized) return [...commands];
+  if (!normalized) return [...source];
   const prefix: SlashCommandItem[] = [];
-  const other: SlashCommandItem[] = [];
-  for (const item of commands) {
+  const contains: SlashCommandItem[] = [];
+  const fuzzy: SlashCommandItem[] = [];
+  for (const item of source) {
     const haystack = `${item.id} ${item.command} ${item.label} ${item.description}`.toLowerCase();
     if (item.id.toLowerCase().startsWith(normalized) || item.command.toLowerCase().startsWith(`/${normalized}`)) {
       prefix.push(item);
     } else if (haystack.includes(normalized)) {
-      other.push(item);
+      contains.push(item);
+    } else if (fuzzyMatch(haystack, normalized)) {
+      // 前缀 / 子串之后才落到子序列 fuzzy（与 mention 过滤同口径）。
+      fuzzy.push(item);
     }
   }
-  return [...prefix, ...other];
+  return [...prefix, ...contains, ...fuzzy];
 }
 
 /** 子序列 fuzzy：空 query 返回全部，保序稳定；大小写不敏感。 */

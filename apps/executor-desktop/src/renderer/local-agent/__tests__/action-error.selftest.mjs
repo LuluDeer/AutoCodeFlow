@@ -58,6 +58,19 @@ const requireShim = (spec) => {
       queueForSession: () => [], saveMessageQueue: () => {},
     };
     case '../message-queue-texts': return { messageQueueT: (key) => key };
+    case '../composer/attachments': return {
+      readStagedAttachments: () => [],
+      subscribeStagedAttachments: () => () => undefined,
+      clearStagedAttachments: () => undefined,
+      writeStagedAttachments: () => undefined,
+      attachmentInjectedMessages: () => [],
+      resolveComposerText: (value) => String(value ?? '').trim(),
+    };
+    case '../conversation/plan-approval': return {
+      markPlanApproved: () => false,
+      planApprovalInjectedMessage: () => '',
+      mergeInjectedMessages: () => [],
+    };
     default: throw new Error(`action-error selftest 出现未注入依赖 ${spec}`);
   }
 };

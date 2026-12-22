@@ -24,9 +24,9 @@ export const buttonVariants = cva(
         secondary: 'bg-elevated text-fg-primary border border-border-default shadow-xs hover:bg-subtle hover:border-border-strong',
         subtle: 'bg-subtle text-fg-primary hover:bg-muted',
         ghost: 'text-fg-secondary hover:bg-subtle hover:text-fg-primary',
-        danger: 'bg-danger text-white shadow-xs hover:opacity-90',
-        'danger-subtle': 'bg-danger-soft text-danger hover:bg-danger hover:text-white',
-        success: 'bg-success text-white shadow-xs hover:opacity-90',
+        danger: 'bg-danger text-on-danger shadow-xs hover:opacity-90',
+        'danger-subtle': 'bg-danger-soft text-danger hover:bg-danger hover:text-on-danger',
+        success: 'bg-success text-on-success shadow-xs hover:opacity-90',
         link: 'text-accent underline-offset-4 hover:underline p-0 h-auto',
       },
       size: {

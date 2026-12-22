@@ -245,6 +245,9 @@ let locale = 'zh';
 const writeTexts = loadTsModule(resolve(here, 'git-write-texts.ts'), {
   '../i18n': { getRendererLocale: () => locale },
 });
+const statusTexts = loadTsModule(resolve(here, 'git-status-texts.ts'), {
+  '../i18n': { getRendererLocale: () => locale },
+});
 {
   const zhKeys = Object.keys(writeTexts.ZH).sort();
   const enKeys = Object.keys(writeTexts.EN).sort();
@@ -840,7 +843,15 @@ const paneModule = loadTsModule(resolve(here, 'components', 'GitStatusPane.tsx')
   'lucide-react': createLucideStub(createElement),
   '../../ui': createUiStub(createElement),
   '../git-write-texts': writeTexts,
+  '../git-status-texts': statusTexts,
   './GitWriteDialog': { __esModule: true, default: GitWriteDialogMarker },
+    './GitWorktreePanel': { GitWorktreePanel: () => null },
+  '../api': { revealWorkspacePath: async () => ({ ok: true }) },
+  './git-review-context-menu': loadTsModule(resolve(here, 'components', 'git-review-context-menu.tsx'), {
+    react: paneHarness.react,
+    'lucide-react': createLucideStub(createElement),
+    '../../ui': createUiStub(createElement),
+  }),
 });
 const GitStatusPane = paneModule.GitStatusPane;
 
@@ -1447,6 +1458,45 @@ function paneDialog(tree) {
   locale = 'zh';
 }
 
+// ③-4g R29 读侧：请求失败有可读错误与重试，不把 null 误报为「不是 Git 仓库」；真非仓库保持旧空态
+{
+  paneHarness.reset();
+  const oldEmpty = renderPane({ status: null });
+  assert.equal(byTestId(oldEmpty, 'git-status-non-repo').length, 1, 'null 且无 error 仍是旧非仓库空态');
+  assert.equal(byTestId(oldEmpty, 'git-status-error').length, 0, '无 error 不渲染错误态');
+
+  paneHarness.reset();
+  let retried = 0;
+  const failed = renderPane({
+    status: null,
+    error: new Error('工作区 Git 状态读取失败'),
+    onRetry: () => { retried += 1; },
+  });
+  assert.equal(byTestId(failed, 'git-status-non-repo').length, 0, '请求失败不得显示非仓库空态');
+  assert.equal(byTestId(failed, 'git-status-error').length, 1, '请求失败显示错误态');
+  const alert = walk(failed).find((node) => node.props?.role === 'alert');
+  assert.ok(alert, '错误态 role=alert');
+  assert.match(textOf(alert), /工作区 Git 状态读取失败/, '错误态展示可读错误');
+  const retry = byTestId(failed, 'git-status-retry')[0];
+  assert.ok(retry, '错误态有重试按钮');
+  retry.props.onClick();
+  assert.equal(retried, 1, '重试按钮调用 onRetry');
+
+  paneHarness.reset();
+  const realEmpty = renderPane({ status: { isGitRepo: false, branch: '', dirtyCount: 0, entries: [] } });
+  assert.equal(byTestId(realEmpty, 'git-status-non-repo').length, 1, '真非仓库保持旧空态');
+  assert.equal(byTestId(realEmpty, 'git-status-error').length, 0, '真非仓库不显示错误态');
+
+  assert.equal(statusTexts.tGitStatus('statusModified'), '已修改');
+  locale = 'en';
+  assert.equal(statusTexts.tGitStatus('statusModified'), 'Modified');
+  assert.equal(statusTexts.tGitStatus('retryButton'), 'Retry');
+  locale = 'zh';
+  const paneSrc = readFileSync(resolve(here, 'components', 'GitStatusPane.tsx'), 'utf8');
+  assert.ok(!/\b(?:amber|emerald|rose|sky)-\d{2,3}\b/.test(paneSrc), 'GitStatusPane 去掉原生色板 class');
+  assert.ok(paneSrc.includes("from '../git-status-texts'"), 'GitStatusPane 接入 tGitStatus');
+}
+
 // ③-5 摘要派生纯函数：优先真实 summary / auditStepId，不造假
 {
   assert.deepEqual(
@@ -1557,10 +1607,12 @@ function paneDialog(tree) {
     });
   }
   const inspectorFiles = loadInspectorFiles(apiStub);
+  let gitWrittenCalls = 0;
   const sessionProps = {
     activeSession: { id: 'sess-1', workspaceRoot: '/workspace', steps: [] }, workspaceFiles: [], selectedPaths: [],
     filesError: null, filesLoading: false, filePreview: null, previewError: null,
     onToggleFile: () => {}, onPreviewFile: () => {}, onRefreshFiles: () => {}, onReveal: () => {},
+    onGitWritten: () => { gitWrittenCalls += 1; },
     revealReady: false, fileFilter: 'all', onFileFilterChange: () => {},
     exportFeedback: null, revealFeedback: null, onExportMarkdown: () => {}, injectedFiles: 0, injectedChars: 0,
   };
@@ -1590,6 +1642,7 @@ function paneDialog(tree) {
   pane.props.onWritten();
   await new Promise((done) => setImmediate(done));
   assert.equal(statusCalls, beforeRefresh + 1, 'onWritten 触发 loadGitStatus 刷新');
+  assert.equal(gitWrittenCalls, 1, 'onWritten 同时冒泡 onGitWritten（顶栏分支刷新）');
 
   // 缺桥：api.gitWrite 不存在时向 GitStatusPane 传 undefined（按钮不出现，不白屏）
   delete apiStub.gitWrite;
@@ -1912,7 +1965,22 @@ const localAgentChannels = fsLoader.load(resolve(here, '..', 'dev-mock', 'local-
   assert.ok(inspectorSrc.includes('sessionId={activeSession.id}'), 'InspectorFilesContent 传当前会话 id');
   assert.ok(inspectorSrc.includes('onGitWrite={onGitWrite}'), 'InspectorFilesContent 传 api.gitWrite 桥');
   assert.ok(inspectorSrc.includes('onWritten={onRefreshGit}'), 'InspectorFilesContent 写成功后刷新 Git 状态');
+  assert.ok(inspectorSrc.includes('onGitWritten?: () => void'), 'InspectorFilesContent 接收 onGitWritten');
+  assert.ok(inspectorSrc.includes('onGitWritten?.()'), 'onWritten 冒泡：调用 onGitWritten');
+  assert.ok(inspectorSrc.includes('onRefreshGit={reloadGitStatus}'), 'onWritten 同时保留既有 loadGitStatus 刷新');
   assert.ok(inspectorSrc.includes("api.getWorkspaceGitStatus(activeSession.workspaceRoot, activeSession.id)"), '复用现有 loadGitStatus');
+  const sessionInspectorSrc = readFileSync(resolve(here, 'components', 'SessionInspector.tsx'), 'utf8');
+  assert.ok(sessionInspectorSrc.includes('onGitWritten?: () => void'), 'SessionInspector 对外暴露可选 onGitWritten');
+  assert.ok(sessionInspectorSrc.includes('onGitWritten,'), 'SessionInspector 透传 onGitWritten 到 fileProps');
+  const inspectorShellSrc = readFileSync(resolve(here, 'components', 'InspectorShell.tsx'), 'utf8');
+  assert.ok(inspectorShellSrc.includes("onGitWritten?: FilesContentProps['onGitWritten']"), 'InspectorShell 只做类型透传');
+  const workbenchRenderSrc = readFileSync(resolve(here, '..', 'pages', 'LocalWorkbenchRender.tsx'), 'utf8');
+  assert.ok(workbenchRenderSrc.includes('onGitWritten?: () => void'), 'LocalWorkbenchRender 接 onGitWritten');
+  assert.ok(workbenchRenderSrc.includes('onGitWritten,'), 'LocalWorkbenchRender 透传 onGitWritten 给 SessionInspector');
+  const workbenchPageSrc = readFileSync(resolve(here, '..', 'pages', 'LocalWorkbench.tsx'), 'utf8');
+  assert.ok(workbenchPageSrc.includes('onGitWritten: refreshHeaderBranch'), 'LocalWorkbench 把分支刷新回调接到 onGitWritten');
+  assert.ok(workbenchPageSrc.includes('const refreshHeaderBranch = useCallback'), 'LocalWorkbench 定义 refreshHeaderBranch');
+  assert.ok(workbenchPageSrc.includes('setHeaderBranch((prev) => (prev === nextBranch ? prev : nextBranch))'), 'branch 同值不写状态');
   const paneSrc = readFileSync(resolve(here, 'components', 'GitStatusPane.tsx'), 'utf8');
   assert.ok(paneSrc.includes('useDialogFocus') === false, 'GitStatusPane 自身不重复实现焦点陷阱（由 GitWriteDialog 复用 shared.useDialogFocus）');
   assert.ok(paneSrc.includes('data-testid="git-write-push"'), 'GitStatusPane 暴露 push 按钮 testid');

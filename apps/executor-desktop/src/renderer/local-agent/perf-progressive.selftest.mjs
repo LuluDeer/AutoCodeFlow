@@ -39,6 +39,10 @@ function loadTsModule(file, deps = {}) {
   return mod.exports;
 }
 
+const messageRenderTexts = loadTsModule(resolve(here, 'message-render-texts.ts'), {
+  '../i18n': { getRendererLocale: () => 'zh' },
+});
+
 function createElement(type, props, ...children) {
   return {
     type: typeof type === 'function' ? (type.name || 'component') : String(type),
@@ -118,6 +122,7 @@ const iconStub = { __esModule: true, default: () => createElement('span', null) 
 const vm = loadTsModule(resolve(here, 'view-model.ts'), {
   './types': { RELAY_MODEL_ID: '__relay__' },
   './context-budget': loadTsModule(resolve(here, 'context-budget.ts')),
+  './followup-texts': { tFollow: (key) => key },
 });
 const scrollAnchors = loadTsModule(resolve(here, 'conversation/scroll-anchors.ts'));
 const turnUnits = loadTsModule(resolve(here, 'conversation/turn-units.ts'));
@@ -186,6 +191,7 @@ function baseProps(session) {
   const MarkdownProse = loadTsModule(resolve(here, 'components/MarkdownProse.tsx'), {
     react: env.react,
     '../../ui': createUiStub(createElement),
+    '../message-render-texts': messageRenderTexts,
   });
   const conversationMessageParts = loadTsModule(resolve(here, 'components/conversation-message-parts.tsx'), {
     react: env.react,
@@ -194,6 +200,7 @@ function baseProps(session) {
     './MarkdownProse': MarkdownProse,
     '../view-model': vm,
     '../texts': texts,
+    '../message-render-texts': messageRenderTexts,
   });
   const ConversationStep = loadTsModule(resolve(here, 'components/ConversationStep.tsx'), {
     react: env.react,
@@ -204,10 +211,16 @@ function baseProps(session) {
     './MarkdownProse': MarkdownProse,
     '../view-model': vm,
     '../texts': texts,
+    '../message-render-texts': messageRenderTexts,
     './ApprovalScopeControl': loadTsModule(resolve(here, 'components/ApprovalScopeControl.tsx'), {
       react: env.react, ...approvalScopeDeps(createElement),
     }),
     './conversation-message-parts': conversationMessageParts,
+  });
+  // R29：对话查找 runtime 也显式注入，才能断言 receipt 分支被 FindScope 包裹（含 activeIndex 对应）。
+  const findHelper = loadTsModule(resolve(here, 'conversation-find.ts'));
+  const findTexts = loadTsModule(resolve(here, 'conversation-find-texts.ts'), {
+    '../i18n': { getRendererLocale: () => 'zh' },
   });
   const Pane = loadTsModule(resolve(here, 'components/ConversationPane.tsx'), {
     react: env.react,
@@ -245,6 +258,10 @@ function baseProps(session) {
     './WorkbenchDock': { focusApprovalDock: () => false },
     '../conversation/scroll-anchors': scrollAnchors,
     '../conversation/turn-units': turnUnits,
+    '../conversation/conversation-find-request': loadTsModule(resolve(here, 'conversation', 'conversation-find-request.ts')),
+    '../conversation-find': findHelper,
+    '../conversation-find-texts': findTexts,
+    './MarkdownProse': MarkdownProse,
     '../conversation/use-elevated-composer-inset': { __esModule: true, useElevatedComposerInset: () => undefined },
     '../usePromptHistory': { usePromptHistory: () => ({ items: [], append() {}, previous: () => ({ index: null, text: null }), next: () => ({ index: null, text: null }), clear() {} }) },
     './TodoPanel': { __esModule: true, default: () => null },
@@ -311,6 +328,114 @@ function baseProps(session) {
   byType(tree, 'summary')[0].props.onClick({ preventDefault() {} });
   tree = env.render(Pane, props);
   assert.equal(byType(tree, 'StepRow').length, 60, 'PERF-02：再次展开重新从首屏 60 开始（不瞬时全量）');
+
+  // ── R29：单步工具行只认真实 toolPart.status；思考标题走 zh/en 成对 i18n ──
+  const singleToolTree = (status) => {
+    env.reset();
+    return env.render(Pane, baseProps({
+      ...session,
+      id: `s-single-${status}`,
+      status: 'running',
+      steps: [
+        { seq: 1, kind: 'user', summary: '读取文件', timestamp: '2026-12-13T00:00:00.000Z' },
+        { seq: 2, kind: 'tool', summary: '读取文件', toolName: 'local.read', timestamp: '2026-12-13T00:00:01.000Z',
+          toolPart: { tool: 'local.read', status, output: 'ok' } },
+      ],
+    }));
+  };
+  const completedTree = singleToolTree('ok');
+  const completedRow = byTestId(completedTree, 'wb-turn-activity-single')[0];
+  const hasActivityIcon = (row, name) => walk(row).some((node) => node.type === name || node.props?.['data-icon'] === name);
+  assert.ok(completedRow, 'R29：单步工具活动行保持 wb-turn-activity-single');
+  assert.equal(hasActivityIcon(completedRow, 'Loader2'), false, 'R29：会话 running 但单步工具已完成 → 不再转圈');
+  assert.equal(walk(completedRow).some((node) => String(node.props?.className || '').includes('animate-spin')), false, 'R29：已完成单步工具无旋转动画');
+  assert.equal(walk(completedRow).some((node) => (node.type === 'Check' || node.props?.['data-icon'] === 'Check') && String(node.props?.className || '').includes('text-success')), true, 'R29：已完成单步工具显示成功勾');
+  const runningTree = singleToolTree('running');
+  const runningRow = byTestId(runningTree, 'wb-turn-activity-single')[0];
+  assert.ok(runningRow, 'R29：运行中单步工具活动行存在');
+  assert.equal(walk(runningRow).some((node) => (node.type === 'Loader2' || node.props?.['data-icon'] === 'Loader2') && String(node.props?.className || '').includes('animate-spin')), true, 'R29：toolPart.status=running 的单步工具仍转圈');
+  assert.equal(hasActivityIcon(runningRow, 'Check'), false, 'R29：运行中单步工具不显示成功勾');
+
+  const enTexts = loadTsModule(resolve(here, 'texts.ts'), {
+    '../i18n': { resolveRendererLocale: () => 'en', createCfgTexts: () => (key) => key },
+  });
+  assert.equal(texts.lt('localWb2.tool.thinking'), '思考过程', 'R29：zh 思考过程文案');
+  assert.equal(enTexts.ltForLocale('en', 'localWb2.tool.thinking'), 'Thinking process', 'R29：en 思考过程文案成对，不回退中文');
+  assert.notEqual(enTexts.ltForLocale('en', 'localWb2.tool.thinking'), texts.lt('localWb2.tool.thinking'), 'R29：en/zh 标题不同');
+  env.reset();
+  const planTree = env.render(Pane, baseProps({
+    ...session, id: 's-plan-fallback', status: 'running', steps: [
+      { seq: 1, kind: 'user', summary: '规划一下', timestamp: '2026-12-13T00:00:00.000Z' },
+      { seq: 2, kind: 'plan', summary: '长'.repeat(80), detail: '计划正文', timestamp: '2026-12-13T00:00:01.000Z' },
+    ],
+  }));
+  const planRow = byTestId(planTree, 'wb-turn-activity-single')[0];
+  assert.ok(planRow, 'R29：单步 plan 活动行存在');
+  assert.ok(textOf(planRow).includes(texts.lt('localWb2.tool.thinking')), 'R29：超长 plan 摘要的折叠标题走 i18n 文案');
+  const paneSrcR29 = readFileSync(resolve(here, 'components', 'ConversationPane.tsx'), 'utf8');
+  assert.ok(!paneSrcR29.includes('思考过程'), 'R29：ConversationPane 不再硬编码中文「思考过程」');
+  assert.ok(paneSrcR29.includes("lt('localWb2.tool.thinking')"), 'R29：ConversationPane 标题走 localWb2.tool.thinking');
+  assert.match(paneSrcR29, /const stepRunning = singleStep\?\.toolPart\?\.status === 'running';/, 'R29：stepRunning 只认真实 toolPart.status');
+  assert.ok(!/const stepRunning = [^;]*activeSession\.status/.test(paneSrcR29), 'R29：stepRunning 不得再用会话 running 兜底');
+  console.log('R29 单步工具行自检: 已完成不转圈+成功勾 / running 仍转圈 / 思考过程 zh-en 成对与接线通过');
+
+  // ── R29 对话查找：assistant 结论（receipt）分支也被 FindScope 包裹，计数与 activeIndex 一一对应 ──
+  await new Promise((done) => { setTimeout(done, 0); }); // 等动态 import 落 runtime（conversation-find / MarkdownProse）
+  env.reset();
+  const findSession = {
+    ...session,
+    id: 's-find-receipt',
+    status: 'succeeded',
+    steps: [
+      { seq: 1, kind: 'user', summary: '请查 needle', timestamp: '2026-12-13T00:00:00.000Z' },
+      { seq: 2, kind: 'assistant', summary: '结论：needle 已确认，另有 needle 复核', timestamp: '2026-12-13T00:00:01.000Z', stepId: 'find-r1' },
+    ],
+  };
+  const findProps = baseProps(findSession);
+  let findTree = env.render(Pane, findProps);
+  const findWrap = walk(findTree).find((node) => String(node.props?.className || '').includes('wb-conversation-wrap'));
+  assert.ok(findWrap, 'R29-find：ConversationPane 渲染 wb-conversation-wrap');
+  findWrap.props.onKeyDown({
+    key: 'f', ctrlKey: true, target: { tagName: 'DIV' }, nativeEvent: {},
+    preventDefault() {}, stopPropagation() {},
+  });
+  findTree = env.render(Pane, findProps);
+  const findInput = byTestId(findTree, 'wb-conversation-find-input')[0];
+  assert.ok(findInput, 'R29-find：Ctrl+F 打开查找条');
+  findInput.props.onChange({ target: { value: 'needle' } });
+  findTree = env.render(Pane, findProps);
+  assert.equal(textOf(byTestId(findTree, 'wb-conversation-find-count')[0]), '1/3', 'R29-find：计数含 user 1 处 + receipt 2 处 = 3');
+  const scopes = byType(findTree, 'MarkdownProseFindScope');
+  assert.equal(scopes.length, 2, 'R29-find：user 与 assistant receipt 都套 FindScope');
+  const receiptScope = scopes.find((node) => walk(node).some((child) => child.type === 'ConversationReceiptCard'));
+  const userScope = scopes.find((node) => walk(node).some((child) => child.type === 'ConversationMessage'));
+  assert.ok(receiptScope, 'R29-find：receipt 分支被 FindScope 包裹');
+  assert.ok(userScope, 'R29-find：user 文本分支仍被 FindScope 包裹');
+  assert.equal(receiptScope.props.find.query, 'needle', 'R29-find：receipt FindScope 携带 query');
+  assert.equal(receiptScope.props.find.activeIndex, -1, 'R29-find：当前项在 user 片段时 receipt activeIndex=-1');
+  assert.equal(userScope.props.find.activeIndex, 0, 'R29-find：当前项在 user 片段时 user activeIndex=0');
+  const receiptCard = walk(receiptScope).find((node) => node.type === 'ConversationReceiptCard');
+  assert.equal(receiptCard.props.summary, '结论：needle 已确认，另有 needle 复核', 'R29-find：receipt 摘要原样传递');
+  byTestId(findTree, 'wb-conversation-find-next')[0].props.onClick();
+  findTree = env.render(Pane, findProps);
+  assert.equal(textOf(byTestId(findTree, 'wb-conversation-find-count')[0]), '2/3', 'R29-find：下一条到 2/3');
+  let scopesNext = byType(findTree, 'MarkdownProseFindScope');
+  let receiptScopeNext = scopesNext.find((node) => walk(node).some((child) => child.type === 'ConversationReceiptCard'));
+  let userScopeNext = scopesNext.find((node) => walk(node).some((child) => child.type === 'ConversationMessage'));
+  assert.equal(receiptScopeNext.props.find.activeIndex, 0, 'R29-find：2/3 时 receipt 第 1 个命中为当前');
+  assert.equal(userScopeNext.props.find.activeIndex, -1, 'R29-find：2/3 时 user activeIndex=-1');
+  byTestId(findTree, 'wb-conversation-find-next')[0].props.onClick();
+  findTree = env.render(Pane, findProps);
+  assert.equal(textOf(byTestId(findTree, 'wb-conversation-find-count')[0]), '3/3', 'R29-find：下一条到 3/3');
+  scopesNext = byType(findTree, 'MarkdownProseFindScope');
+  receiptScopeNext = scopesNext.find((node) => walk(node).some((child) => child.type === 'ConversationReceiptCard'));
+  assert.equal(receiptScopeNext.props.find.activeIndex, 1, 'R29-find：3/3 时 receipt 第 2 个命中为当前');
+  byTestId(findTree, 'wb-conversation-find-close')[0].props.onClick();
+  findTree = env.render(Pane, findProps);
+  assert.equal(byType(findTree, 'MarkdownProseFindScope').length, 0, 'R29-find：关闭查找后不再套 FindScope');
+  assert.equal(byType(findTree, 'ConversationReceiptCard').length, 1, 'R29-find：关闭查找后 receipt 旧渲染仍在');
+  assert.equal(byType(findTree, 'ConversationReceiptCard')[0].props.summary, '结论：needle 已确认，另有 needle 复核', 'R29-find：关闭后 receipt 摘要不变');
+  console.log('R29 对话查找 receipt 自检: 计数 1/3→2/3→3/3 与 FindScope activeIndex 一一对应，关闭后旧渲染通过');
   console.log('PERF-02 ConversationPane 渐进渲染自检: 折叠 0 / 首屏 60 / 120→…→500 / 再折叠 0 通过');
 }
 

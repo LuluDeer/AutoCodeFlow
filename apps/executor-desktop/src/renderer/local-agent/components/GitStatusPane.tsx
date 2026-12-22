@@ -9,6 +9,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   CheckCircle2,
@@ -19,9 +20,32 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { Button, cn } from '../../ui';
-import type { WorkspaceGitFileEntry, WorkspaceGitStatus } from '../api';
+import { revealWorkspacePath, type WorkspaceGitFileEntry, type WorkspaceGitStatus } from '../api';
 import { tGitWrite } from '../git-write-texts';
+import { tGitStatus } from '../git-status-texts';
 import GitWriteDialog, { type GitWriteAction, type GitWriteInput } from './GitWriteDialog';
+import { GitWorktreePanel } from './GitWorktreePanel';
+import {
+  useGitReviewContextMenu,
+  type GitReviewContextTexts,
+} from './git-review-context-menu';
+
+function gitReviewContextTexts(): GitReviewContextTexts {
+  return {
+    menuLabel: tGitStatus('contextMenuLabel'),
+    copyLabel: tGitStatus('contextCopyPath'),
+    revealLabel: tGitStatus('contextReveal'),
+    copySuccess: (path) => tGitStatus('contextCopySuccess', path),
+    copyFailed: tGitStatus('contextCopyFailed'),
+    copyBridgeMissing: tGitStatus('contextCopyBridgeMissing'),
+    revealSuccess: (path) => tGitStatus('contextRevealSuccess', path),
+    revealFailed: tGitStatus('contextRevealFailed'),
+    revealFailedDetail: (detail) => tGitStatus('contextRevealFailedDetail', detail),
+    revealDeleted: tGitStatus('contextRevealDeleted'),
+    revealNoSession: tGitStatus('contextRevealNoSession'),
+    revealNoPath: tGitStatus('contextRevealNoPath'),
+  };
+}
 
 /** api.WorkspaceGitStatus 的本地宽化投影：共享契约落地前 also 接受 branches/remotes/writesEnabled。 */
 type GitStatusWithBranches = WorkspaceGitStatus & {
@@ -36,13 +60,17 @@ export interface GitStatusPaneProps {
   loading?: boolean;
   activePreviewPath?: string | null;
   onRefresh?: () => void;
-  onPreviewFile?: (path: string) => void;
+  onPreviewFile?: (path: string, staged?: boolean) => void;
   /** 当前会话 id；与 onGitWrite 同时存在时才渲染写操作入口。 */
   sessionId?: string;
   /** Git 写操作桥（api.gitWrite）；缺省时保持只读旧 DOM。 */
   onGitWrite?: (input: GitWriteInput) => Promise<unknown>;
   /** 写操作成功后回调（InspectorFilesContent 用于刷新 Git 状态）。 */
   onWritten?: () => void;
+  /** 读取 Git 状态失败时的错误；存在时展示可读错误态而不是「不是 Git 仓库」。 */
+  error?: unknown;
+  /** 错误态重试按钮；由 InspectorFilesContent 接回 loadGitStatus。 */
+  onRetry?: () => void;
 }
 
 export interface GitWriteNotice {
@@ -116,6 +144,22 @@ export function formatGitWriteError(error: unknown): string {
   return tGitWrite('errorUnknown');
 }
 
+/** 把 Git 状态读取失败统一成可读文案；空错误回退本地化兜底。 */
+export function formatGitStatusError(error: unknown): string {
+  if (error instanceof Error) {
+    const message = error.message.trim();
+    if (message) return message;
+  }
+  if (typeof error === 'string' && error.trim()) return error.trim();
+  if (error && typeof error === 'object') {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message.trim()) return message.trim();
+    const text = (error as { error?: unknown }).error;
+    if (typeof text === 'string' && text.trim()) return text.trim();
+  }
+  return tGitStatus('loadErrorUnknown');
+}
+
 /** 状态里的分支/远程候选统一 trim、去空、去重；只展示主进程回报的真实值。 */
 function normalizeGitNames(raw: readonly string[] | undefined): string[] {
   if (!Array.isArray(raw)) return [];
@@ -140,33 +184,33 @@ function statusMeta(rawStatus: string): StatusBadgeMeta {
     case 'M':
       return {
         code: 'M',
-        label: '已修改',
-        className: 'border-amber-500/30 bg-amber-500/12 text-amber-700 dark:text-amber-300',
+        label: tGitStatus('statusModified'),
+        className: 'border-info/30 bg-info-soft text-info',
       };
     case 'A':
       return {
         code: 'A',
-        label: '新增',
-        className: 'border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+        label: tGitStatus('statusAdded'),
+        className: 'border-info/20 bg-info-soft/60 text-info',
       };
     case 'D':
       return {
         code: 'D',
-        label: '已删除',
-        className: 'border-rose-500/30 bg-rose-500/12 text-rose-700 dark:text-rose-300',
+        label: tGitStatus('statusDeleted'),
+        className: 'border-border-default bg-subtle text-fg-secondary',
       };
     case 'R':
     case 'C':
       return {
         code,
-        label: code === 'R' ? '重命名' : '复制',
-        className: 'border-sky-500/30 bg-sky-500/12 text-sky-700 dark:text-sky-300',
+        label: code === 'R' ? tGitStatus('statusRenamed') : tGitStatus('statusCopied'),
+        className: 'border-info/25 bg-info-soft/50 text-info',
       };
     case '?':
     default:
       return {
         code: '?',
-        label: '未跟踪',
+        label: tGitStatus('statusUntracked'),
         className: 'border-border-subtle bg-subtle text-fg-muted',
       };
   }
@@ -186,12 +230,13 @@ interface GitEntryGroupProps {
   title: string;
   entries: readonly WorkspaceGitFileEntry[];
   activePreviewPath?: string | null;
-  onPreviewFile?: (path: string) => void;
+  onPreviewFile?: (path: string, staged?: boolean) => void;
   testId: string;
   writeEnabled?: boolean;
   writeBusy?: boolean;
   writeBlockedReason?: string | null;
   onWriteEntry?: (action: 'stage' | 'unstage', path: string, trigger: HTMLElement | null) => void;
+  onOpenContextMenu?: (event: React.MouseEvent<HTMLElement>, entry: WorkspaceGitFileEntry) => void;
 }
 
 function GitEntryGroup({
@@ -204,6 +249,7 @@ function GitEntryGroup({
   writeBusy = false,
   writeBlockedReason = null,
   onWriteEntry,
+  onOpenContextMenu,
 }: GitEntryGroupProps): React.JSX.Element {
   return (
     <div className="space-y-1" data-testid={testId}>
@@ -234,7 +280,8 @@ function GitEntryGroup({
                   ? 'bg-accent/10 text-fg-primary'
                   : 'hover:bg-sidebar/80 text-fg-secondary',
               )}
-              onClick={() => onPreviewFile?.(entry.path)}
+              onClick={() => onPreviewFile?.(entry.path, entry.staged)}
+              onContextMenu={(event) => onOpenContextMenu?.(event, entry)}
               title={`${meta.label} · ${entry.path}`}
               data-testid="git-status-entry"
               data-path={entry.path}
@@ -288,7 +335,10 @@ function GitEntryGroup({
             </Button>
           ) : null;
           return (
-            <li key={`${entry.staged ? 'staged' : 'unstaged'}:${entry.status}:${entry.path}`}>
+            <li
+              key={`${entry.staged ? 'staged' : 'unstaged'}:${entry.status}:${entry.path}`}
+              onContextMenu={(event) => onOpenContextMenu?.(event, entry)}
+            >
               {writeButton ? (
                 <div className="flex items-center gap-1 pr-1">
                   {previewButton}
@@ -326,8 +376,8 @@ function RefreshButton({
       type="button"
       className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-fg-muted transition-colors hover:bg-subtle hover:text-fg-primary cursor-pointer"
       onClick={onRefresh}
-      aria-label="刷新 Git 状态"
-      title="刷新 Git 状态"
+      aria-label={tGitStatus('refreshAria')}
+      title={tGitStatus('refreshAria')}
       data-testid="git-status-refresh"
     >
       <RefreshCw className={cn('size-3', loading && 'animate-spin')} aria-hidden="true" />
@@ -561,6 +611,65 @@ function BranchPicker({
   );
 }
 
+/** Git 状态读取失败态：可读错误 + 重试按钮（不误报「不是 Git 仓库」）。 */
+function renderGitStatusError(
+  errorMessage: string,
+  onRetry?: () => void,
+): React.JSX.Element {
+  return (
+    <div
+      className="flex flex-col items-center justify-center gap-2 px-4 py-8 text-center"
+      data-testid="git-status-error"
+    >
+      <AlertTriangle className="size-4 text-danger" aria-hidden="true" />
+      <div role="alert" className="space-y-1" data-testid="git-status-error-alert">
+        <p className="text-ui-xs font-medium text-fg-secondary">{tGitStatus('loadErrorTitle')}</p>
+        <p className="break-words text-[11px] text-fg-muted leading-relaxed">{errorMessage}</p>
+        <p className="text-[11px] text-fg-muted leading-relaxed">{tGitStatus('loadErrorHint')}</p>
+      </div>
+      <Button
+        type="button"
+        variant="secondary"
+        size="xs"
+        data-testid="git-status-retry"
+        disabled={typeof onRetry !== 'function'}
+        onClick={() => onRetry?.()}
+      >
+        {tGitStatus('retryButton')}
+      </Button>
+    </div>
+  );
+}
+
+/** Git 状态加载中占位。 */
+function renderGitStatusLoading(): React.JSX.Element {
+  return (
+    <div
+      className="flex items-center justify-center gap-2 py-8 text-ui-xs text-fg-muted"
+      data-testid="git-status-loading"
+    >
+      <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />
+      <span>{tGitStatus('loadingLabel')}</span>
+    </div>
+  );
+}
+
+/** 非 Git 仓库空态。 */
+function renderGitStatusNonRepo(): React.JSX.Element {
+  return (
+    <div
+      className="flex flex-col items-center justify-center gap-1.5 px-4 py-8 text-center"
+      data-testid="git-status-non-repo"
+    >
+      <GitBranch className="size-4 text-fg-subtle" aria-hidden="true" />
+      <p className="text-ui-xs font-medium text-fg-secondary">{tGitStatus('nonRepoTitle')}</p>
+      <p className="text-[11px] text-fg-muted leading-relaxed">
+        {tGitStatus('nonRepoHint')}
+      </p>
+    </div>
+  );
+}
+
 export function GitStatusPane({
   status,
   loading = false,
@@ -570,6 +679,8 @@ export function GitStatusPane({
   sessionId,
   onGitWrite,
   onWritten,
+  error,
+  onRetry,
 }: GitStatusPaneProps): React.JSX.Element {
   const { stagedEntries, unstagedEntries } = useMemo(() => {
     const entries = status?.entries ?? [];
@@ -618,6 +729,12 @@ export function GitStatusPane({
     && (upstream.length > 0 || (remotes.length > 0 && branches.length > 0));
   const branchSwitchAvailable = branches.length > 0;
 
+  const reviewContext = useGitReviewContextMenu({
+    sessionId,
+    reveal: revealWorkspacePath,
+    texts: gitReviewContextTexts(),
+  });
+
   function openWrite(
     action: GitWriteAction,
     paths: string[],
@@ -661,32 +778,16 @@ export function GitStatusPane({
     }
   }
 
-  if (loading && !status) {
-    return (
-      <div
-        className="flex items-center justify-center gap-2 py-8 text-ui-xs text-fg-muted"
-        data-testid="git-status-loading"
-      >
-        <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />
-        <span>正在读取 Git 状态…</span>
-      </div>
-    );
+  const errorMessage = error === null || error === undefined
+    ? null
+    : formatGitStatusError(error);
+
+  if (errorMessage) {
+    return renderGitStatusError(errorMessage, onRetry);
   }
 
-  if (!status || !status.isGitRepo) {
-    return (
-      <div
-        className="flex flex-col items-center justify-center gap-1.5 px-4 py-8 text-center"
-        data-testid="git-status-non-repo"
-      >
-        <GitBranch className="size-4 text-fg-subtle" aria-hidden="true" />
-        <p className="text-ui-xs font-medium text-fg-secondary">当前工作区不是 Git 仓库</p>
-        <p className="text-[11px] text-fg-muted leading-relaxed">
-          仅在本地 Git 仓库中展示分支与文件变更（只读）
-        </p>
-      </div>
-    );
-  }
+  if (loading && !status) return renderGitStatusLoading();
+  if (!status || !status.isGitRepo) return renderGitStatusNonRepo();
 
   return (
     <div className="flex flex-col bg-card" data-testid="git-status-pane">
@@ -707,7 +808,7 @@ export function GitStatusPane({
           {typeof status.ahead === 'number' && status.ahead > 0 ? (
             <span
               className="inline-flex items-center gap-0.5 rounded bg-subtle px-1 py-0.5 font-mono text-[10px] text-fg-secondary tabular-nums"
-              title={`领先上游 ${status.ahead} 个提交`}
+              title={tGitStatus('aheadTitle', status.ahead)}
             >
               <ArrowUp className="size-2.5" aria-hidden="true" />
               {status.ahead}
@@ -716,7 +817,7 @@ export function GitStatusPane({
           {typeof status.behind === 'number' && status.behind > 0 ? (
             <span
               className="inline-flex items-center gap-0.5 rounded bg-subtle px-1 py-0.5 font-mono text-[10px] text-fg-secondary tabular-nums"
-              title={`落后上游 ${status.behind} 个提交`}
+              title={tGitStatus('behindTitle', status.behind)}
             >
               <ArrowDown className="size-2.5" aria-hidden="true" />
               {status.behind}
@@ -726,12 +827,14 @@ export function GitStatusPane({
             className={cn(
               'rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums',
               status.dirtyCount > 0
-                ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+                ? 'bg-warning-soft text-warning'
+                : 'bg-success-soft text-success',
             )}
             data-testid="git-status-dirty-count"
           >
-            {status.dirtyCount > 0 ? `${status.dirtyCount} 项变更` : '干净'}
+            {status.dirtyCount > 0
+              ? tGitStatus('dirtyCountLabel', status.dirtyCount)
+              : tGitStatus('cleanLabel')}
           </span>
         </div>
 
@@ -753,6 +856,8 @@ export function GitStatusPane({
           />
         ) : <RefreshButton loading={loading} onRefresh={onRefresh} />}
       </div>
+
+      {reviewContext.feedbackNode}
 
       {writeBlockedReason ? (
         <div
@@ -790,15 +895,15 @@ export function GitStatusPane({
           className="flex flex-col items-center justify-center gap-1.5 px-4 py-7 text-center"
           data-testid="git-status-clean"
         >
-          <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-          <p className="text-ui-xs font-medium text-fg-secondary">工作区干净</p>
-          <p className="text-[11px] text-fg-muted">当前分支暂无未提交的文件变更</p>
+          <CheckCircle2 className="size-4 text-success" aria-hidden="true" />
+          <p className="text-ui-xs font-medium text-fg-secondary">{tGitStatus('cleanTitle')}</p>
+          <p className="text-[11px] text-fg-muted">{tGitStatus('cleanHint')}</p>
         </div>
       ) : (
         <div className="max-h-64 overflow-y-auto divide-y divide-border-subtle/60">
           {stagedEntries.length > 0 ? (
             <GitEntryGroup
-              title="已暂存"
+              title={tGitStatus('stagedGroup')}
               entries={stagedEntries}
               activePreviewPath={activePreviewPath}
               onPreviewFile={onPreviewFile}
@@ -807,11 +912,12 @@ export function GitStatusPane({
               writeBusy={writeBusy}
               writeBlockedReason={writeBlockedReason}
               onWriteEntry={(action, path, trigger) => openWrite(action, [path], trigger)}
+              onOpenContextMenu={reviewContext.open}
             />
           ) : null}
           {unstagedEntries.length > 0 ? (
             <GitEntryGroup
-              title="未暂存变更"
+              title={tGitStatus('unstagedGroup')}
               entries={unstagedEntries}
               activePreviewPath={activePreviewPath}
               onPreviewFile={onPreviewFile}
@@ -820,6 +926,7 @@ export function GitStatusPane({
               writeBusy={writeBusy}
               writeBlockedReason={writeBlockedReason}
               onWriteEntry={(action, path, trigger) => openWrite(action, [path], trigger)}
+              onOpenContextMenu={reviewContext.open}
             />
           ) : null}
         </div>
@@ -839,6 +946,11 @@ export function GitStatusPane({
           onConfirm={confirmWrite}
           returnFocusRef={writeTriggerRef}
         />
+      ) : null}
+
+      {reviewContext.menu}
+      {writeCapable ? (
+        <GitWorktreePanel sessionId={sessionId ?? ''} writesEnabled={writesAllowed} onRefresh={onRefresh} />
       ) : null}
     </div>
   );

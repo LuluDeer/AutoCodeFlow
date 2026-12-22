@@ -121,6 +121,15 @@ let locale = 'zh';
 const texts = loadTsModule(resolve(here, 'diff-find-texts.ts'), {
   '../i18n': { getRendererLocale: () => locale },
 });
+// R22 切片 D：DiffPreviewPane 新增并排视图依赖，按真实模块补注入（不改本文件既有断言）。
+const split = loadTsModule(resolve(here, 'diff-split.ts'));
+const splitTexts = loadTsModule(resolve(here, 'diff-split-texts.ts'), {
+  '../i18n': { getRendererLocale: () => locale },
+});
+// R29：DiffPreviewPane 读侧文案依赖，按真实模块补注入。
+const previewTexts = loadTsModule(resolve(here, 'diff-preview-texts.ts'), {
+  '../i18n': { getRendererLocale: () => locale },
+});
 assert.deepEqual(
   Object.keys(texts.DIFF_FIND_TEXTS_EN).sort(),
   Object.keys(texts.DIFF_FIND_TEXTS_ZH).sort(),
@@ -134,6 +143,26 @@ locale = 'en';
 assert.equal(texts.diffFindT('diffFind.label'), 'Find in diff');
 assert.equal(texts.diffFindT('diffFind.count', 2, 4), '2/4');
 assert.equal(texts.diffFindT('diffFind.next'), 'Next match');
+locale = 'zh';
+
+// R29：DiffPreviewPane 读侧文案 zh/en 成对、{count} 占位符一致。
+assert.deepEqual(
+  Object.keys(previewTexts.DIFF_PREVIEW_TEXTS_EN).sort(),
+  Object.keys(previewTexts.DIFF_PREVIEW_TEXTS_ZH).sort(),
+  'diff-preview zh/en 文案键集合一致',
+);
+for (const table of [previewTexts.DIFF_PREVIEW_TEXTS_ZH, previewTexts.DIFF_PREVIEW_TEXTS_EN]) {
+  assert.ok(String(table['diffPreview.modifiedCount']).includes('{count}'), '文件数占位符 {count} 两侧一致');
+}
+assert.equal(previewTexts.tDiffPreview('diffPreview.modifiedCount', 3), '共修改 3 个文件', 'zh 文件数插值');
+assert.equal(previewTexts.tDiffPreview('diffPreview.collapseAll'), '全部折叠', 'zh 全部折叠');
+assert.equal(previewTexts.tDiffPreview('diffPreview.expandAll'), '全部展开', 'zh 全部展开');
+assert.equal(previewTexts.tDiffPreview('diffPreview.copy'), '复制 Diff', 'zh 复制按钮文案');
+assert.equal(previewTexts.tDiffPreview('diffPreview.copied'), '已复制 Diff', 'zh 已复制状态文案');
+locale = 'en';
+assert.equal(previewTexts.tDiffPreview('diffPreview.modifiedCount', 3), 'Files changed: 3', 'en 文件数插值');
+assert.equal(previewTexts.tDiffPreview('diffPreview.copy'), 'Copy diff', 'en 复制按钮文案');
+assert.equal(previewTexts.tDiffPreview('diffPreview.copied'), 'Diff copied', 'en 已复制状态文案');
 locale = 'zh';
 
 // ── ③ 组件最小 React hooks 替身 ───────────────────────────────────────────
@@ -333,6 +362,9 @@ const Pane = loadTsModule(resolve(here, 'components', 'DiffPreviewPane.tsx'), {
   '../../ui': createUiStub(createElement),
   '../diff-find': helper,
   '../diff-find-texts': texts,
+  '../diff-split': split,
+  '../diff-split-texts': splitTexts,
+  '../diff-preview-texts': previewTexts,
   './MarkdownProse': { copyTextToClipboard: async () => true },
 }).DiffPreviewPane;
 
@@ -382,6 +414,7 @@ assert.equal(byTestId(tree, 'diff-total-removed').length, 1, '既有 diff-total-
 assert.equal(byTestId(tree, 'diff-file-card').length, 2, '既有 diff-file-card');
 assert.equal(byTestId(tree, 'diff-file-toggle').length, 2, '既有 diff-file-toggle');
 assert.equal(byTestId(tree, 'diff-file-copy').length, 2, '既有 diff-file-copy');
+assert.equal(byTestId(tree, 'diff-file-copy')[0].props['aria-label'], '复制 Diff', '复制按钮带 zh aria-label');
 assert.equal(byTestId(tree, 'diff-find-bar').length, 0, '默认不显示查找条');
 assert.equal(byTestId(tree, 'diff-find-hit').length, 0, '默认不渲染 mark');
 assert.ok(textOf(tree).includes('-const alpha = 1;'), '默认原样展示 diff 行文本');
@@ -609,6 +642,12 @@ for (const id of [
 ]) {
   assert.ok(paneSrc.includes(`data-testid="${id}"`), `既有 testid 必须保留：${id}`);
 }
+assert.ok(paneSrc.includes("from '../diff-preview-texts'"), 'DiffPreviewPane 接线 diff-preview-texts');
+assert.ok(
+  paneSrc.includes("aria-label={copied ? tDiffPreview('diffPreview.copied') : tDiffPreview('diffPreview.copy')}"),
+  '复制按钮 aria-label 含已复制状态语义',
+);
+assert.ok(!paneSrc.includes('暂无文件变更'), '默认 emptyText 不再硬编码中文');
 
 const helperSrc = readFileSync(resolve(here, 'diff-find.ts'), 'utf8');
 assert.ok(!/^\s*import\s/m.test(helperSrc), 'diff-find.ts 是无依赖纯 helper');

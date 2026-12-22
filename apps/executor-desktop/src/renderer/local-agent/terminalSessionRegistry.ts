@@ -33,15 +33,38 @@ export interface TerminalSessionState {
   lastUsed: number;
 }
 
+/** 一个 tab 的持久化记录：label 不入库，按 index + 当前语言在渲染时派生。 */
+export interface TerminalTabRecord {
+  id: string;
+  index: number;
+  draft: string;
+  historyIndex: number | null;
+  draftBeforeHistory: string;
+}
+
+/** 一个 base session 的 tab 列表 + 当前选中 tab；卸载重开后按会话恢复。 */
+export interface TerminalTabSnapshot {
+  tabs: TerminalTabRecord[];
+  activeTabId: string;
+}
+
 export interface TerminalSessionRegistry {
   ensure(key: string): TerminalSessionState;
   get(key: string): TerminalSessionState | undefined;
   release(key: string): void;
+  /** 读取 tab 快照（返回副本，不触碰 PTY）；首次进入的会话返回 undefined。 */
+  getTabs(key: string): TerminalTabSnapshot | undefined;
+  /** 保存 tab 快照（深拷贝 + 最多 4 个 tab；空列表等价于清空）。 */
+  saveTabs(key: string, snapshot: TerminalTabSnapshot): void;
+  /** 只清 tab 元数据，不 kill PTY：关闭最后一个 tab / 显式清理时用。 */
+  releaseTabs(key: string): void;
 }
 
 export const TERMINAL_SESSION_LIMIT = 4;
 export const TERMINAL_HISTORY_LIMIT = 50;
 export const TERMINAL_SCROLLBACK_LIMIT = 800;
+/** 与 terminal-session-id 的 MAX_INDEX 同口径：每个 base session 最多 4 个 tab。 */
+export const TERMINAL_TAB_LIMIT = 4;
 
 /** key 由调用方拼：字面 JSON 数组，避免 `a:b` / `a:b` 的拼接碰撞。 */
 export function terminalSessionKey(sessionId: string, workspaceRoot: string): string {
@@ -80,6 +103,30 @@ function createState(key: string, now: number): StoredSession {
   };
 }
 
+/** 快照深拷贝：过滤坏项、限制上限 4、activeTabId 不在列表时回退首个。 */
+export function cloneTerminalTabSnapshot(snapshot: TerminalTabSnapshot): TerminalTabSnapshot {
+  const tabs: TerminalTabRecord[] = [];
+  if (snapshot && Array.isArray(snapshot.tabs)) {
+    for (const tab of snapshot.tabs) {
+      if (tabs.length >= TERMINAL_TAB_LIMIT) break;
+      if (!tab || typeof tab.id !== 'string' || typeof tab.index !== 'number') continue;
+      tabs.push({
+        id: tab.id,
+        index: tab.index,
+        draft: typeof tab.draft === 'string' ? tab.draft : '',
+        historyIndex: typeof tab.historyIndex === 'number' && Number.isInteger(tab.historyIndex) && tab.historyIndex >= 0
+          ? tab.historyIndex : null,
+        draftBeforeHistory: typeof tab.draftBeforeHistory === 'string' ? tab.draftBeforeHistory : '',
+      });
+    }
+  }
+  const activeTabId = typeof snapshot?.activeTabId === 'string' ? snapshot.activeTabId : '';
+  if (tabs.length > 0 && !tabs.some((tab) => tab.id === activeTabId)) {
+    return { tabs, activeTabId: tabs[0].id };
+  }
+  return { tabs, activeTabId };
+}
+
 let clock: () => number = () => Date.now();
 /** 仅 selftest 使用：固定时钟，避免依赖真实时间。 */
 export function setTerminalClockForTest(fn: () => number): void {
@@ -89,6 +136,7 @@ export function setTerminalClockForTest(fn: () => number): void {
 /** 工厂：每个 registry 独立 Map / 计数器，测试互不污染。 */
 export function createTerminalSessionRegistry(): TerminalSessionRegistry {
   const sessions = new Map<string, StoredSession>();
+  const tabSnapshots = new Map<string, TerminalTabSnapshot>();
   let sequence = 0;
   let touched = 0;
 
@@ -134,6 +182,21 @@ export function createTerminalSessionRegistry(): TerminalSessionRegistry {
     },
     release(key: string): void {
       sessions.delete(key); // close 才 release：无条件删除，不保活
+    },
+    getTabs(key: string): TerminalTabSnapshot | undefined {
+      const snapshot = tabSnapshots.get(key);
+      return snapshot ? cloneTerminalTabSnapshot(snapshot) : undefined;
+    },
+    saveTabs(key: string, snapshot: TerminalTabSnapshot): void {
+      const copy = cloneTerminalTabSnapshot(snapshot);
+      if (copy.tabs.length === 0) {
+        tabSnapshots.delete(key);
+        return;
+      }
+      tabSnapshots.set(key, copy);
+    },
+    releaseTabs(key: string): void {
+      tabSnapshots.delete(key); // 只清元数据：这里没有 bridge，也绝不 kill 任何 PTY
     },
   };
 }

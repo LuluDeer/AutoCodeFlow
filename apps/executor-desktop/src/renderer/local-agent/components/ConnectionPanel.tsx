@@ -394,7 +394,7 @@ export default function ConnectionPanel({
             ) : null}
             {status.version ? (
               <>
-                <dt className="text-fg-muted">Version</dt>
+                <dt className="text-fg-muted">{tConn('connection.localApps.version')}</dt>
                 <dd className="truncate text-right font-mono text-fg-secondary tabular-nums">v{status.version}</dd>
               </>
             ) : null}

@@ -7,6 +7,9 @@ import { getRendererLocale } from '../../i18n';
 export type GitDiffReviewKey =
   | 'title'
   | 'staged'
+  | 'sourceLabel'
+  | 'sourceWorktree'
+  | 'sourceStaged'
   | 'refresh'
   | 'close'
   | 'locate'
@@ -21,6 +24,9 @@ export type GitDiffReviewKey =
 const ZH: Record<GitDiffReviewKey, string> = {
   title: 'Git 变更审阅',
   staged: '已暂存',
+  sourceLabel: '差异来源',
+  sourceWorktree: '工作树',
+  sourceStaged: '已暂存',
   refresh: '刷新',
   close: '关闭',
   locate: '在文件树定位',
@@ -36,6 +42,9 @@ const ZH: Record<GitDiffReviewKey, string> = {
 const EN: Record<GitDiffReviewKey, string> = {
   title: 'Git Change Review',
   staged: 'Staged',
+  sourceLabel: 'Diff source',
+  sourceWorktree: 'Working tree',
+  sourceStaged: 'Staged',
   refresh: 'Refresh',
   close: 'Close',
   locate: 'Locate in file tree',

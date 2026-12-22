@@ -56,10 +56,14 @@ const react = {
   createElement,
   useState(init) {
     const i = cursor++;
-    if (!(i in slots)) slots[i] = init;
+    if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init;
     return [slots[i], () => {}];
   },
   useEffect() {},
+  useMemo(factory) { return factory(); },
+  useCallback(fn) { return fn; },
+  useRef(init) { return { current: init }; },
+  useId() { return 'r29-id'; },
 };
 react.default = react;
 
@@ -258,4 +262,276 @@ function walk(node, out = []) {
   '分区文件不重复定义 testid（避免与组件内属性漂移）');
 }
 
+// ⑦ R29 a11y：i18n 成对、字号增减 aria 名区分、radiogroup 方向键、清空/关闭 label。
+{
+  const i18n = loadTs('../../i18n.ts', {
+    '../main/ui-language': loadTs('../../../main/ui-language.ts'),
+    './workbench-texts': loadTs('../../workbench-texts.ts'),
+    './texts-wizard': loadTs('../../texts-wizard.ts'),
+  });
+  eq(Object.keys(i18n.CFG_TEXTS.zh).sort(), Object.keys(i18n.CFG_TEXTS.en).sort(),
+    'R29：i18n CFG_TEXTS zh/en 键集成对');
+  const tZh = i18n.createCfgTexts('zh');
+  const tEn = i18n.createCfgTexts('en');
+  const newKeys = [
+    'cfgx.search.clear',
+    'settings.appearance.fontSizeDecrease',
+    'settings.appearance.fontSizeIncrease',
+    'settings.appearance.terminalFontDecrease',
+    'settings.appearance.terminalFontIncrease',
+    'settings.models.outTokens',
+    'settings.models.connAdvancedSummary',
+    'cfg.localWb.terminalResizeAria',
+  ];
+  for (const key of newKeys) {
+    ok(tZh(key) !== key && tEn(key) !== key, `R29：${key} zh/en 都有真值`);
+    ok(tZh(key) !== tEn(key), `R29：${key} 中英不同`);
+  }
+  eq(tZh('cfgx.search.clear'), '清空搜索', 'R29：清空搜索 zh');
+  eq(tEn('cfgx.search.clear'), 'Clear search', 'R29：清空搜索 en');
+  const zhNames = ['fontSizeDecrease', 'fontSizeIncrease', 'terminalFontDecrease', 'terminalFontIncrease']
+    .map((suffix) => tZh(`settings.appearance.${suffix}`));
+  const enNames = ['fontSizeDecrease', 'fontSizeIncrease', 'terminalFontDecrease', 'terminalFontIncrease']
+    .map((suffix) => tEn(`settings.appearance.${suffix}`));
+  eq(new Set(zhNames).size, 4, 'R29：zh 四个字号增减无障碍名互不相同');
+  eq(new Set(enNames).size, 4, 'R29：en 四个字号增减无障碍名互不相同');
+  ok(/decrease/i.test(tEn('settings.appearance.fontSizeDecrease'))
+    && /increase/i.test(tEn('settings.appearance.fontSizeIncrease')), 'R29：界面字号 en 名区分 decrease/increase');
+  ok(/decrease/i.test(tEn('settings.appearance.terminalFontDecrease'))
+    && /increase/i.test(tEn('settings.appearance.terminalFontIncrease')), 'R29：终端字号 en 名区分 decrease/increase');
+  // R30 i18n：模型列表/连接高级项/终端拖拽 aria 的中英真实文案（不再是硬编码残片）。
+  eq(tZh('settings.models.outTokens'), '输出', 'R30：输出 token 徽标 zh');
+  eq(tEn('settings.models.outTokens'), 'out', 'R30：输出 token 徽标 en');
+  eq(tZh('settings.models.connAdvancedSummary'), '· 超时 / 自定义请求头', 'R30：连接高级摘要 zh');
+  eq(tEn('settings.models.connAdvancedSummary'), '· Timeout / Custom Headers', 'R30：连接高级摘要 en');
+  eq(tZh('cfg.localWb.terminalResizeAria'), '调整终端面板高度', 'R30：终端高度拖拽 aria zh');
+  eq(tEn('cfg.localWb.terminalResizeAria'), 'Resize terminal panel height', 'R30：终端高度拖拽 aria en');
+  eq(tZh('settings.models.customEffortLabel', 'auto'), '自定义：auto', 'R30：自定义档位标签 zh');
+  eq(tEn('settings.models.customEffortLabel', 'auto'), 'Custom: auto', 'R30：自定义档位标签 en');
+  eq(tZh('settings.models.customEffortAria', 'm1'), 'm1 自定义推理强度', 'R30：自定义档位 aria zh');
+  eq(tEn('settings.models.customEffortAria', 'm1'), 'm1 custom reasoning effort', 'R30：自定义档位 aria en');
+  const modelListSrc = read('models-section-model-list.tsx');
+  const panelsSrc = read('models-section-panels.tsx');
+  ok(modelListSrc.includes("t('settings.models.outTokens')") && !modelListSrc.includes('out {formatTokenCount'),
+    'R30：模型列表 out 徽标走 i18n');
+  ok(modelListSrc.includes("t('settings.models.customEffortLabel'") && !modelListSrc.includes('`Custom: ${'),
+    'R30：Custom 标签走 i18n');
+  ok(modelListSrc.includes("t('settings.models.customEffortAria'") && !modelListSrc.includes('custom reasoning effort`'),
+    'R30：custom effort aria 走 i18n');
+  ok(panelsSrc.includes("t('settings.models.connAdvancedSummary')") && !panelsSrc.includes('· Timeout / Custom Headers'),
+    'R30：连接高级摘要走 i18n');
+  const workbenchSrc = read('../LocalWorkbenchRender.tsx');
+  ok(workbenchSrc.includes("t('cfg.localWb.terminalResizeAria')") && !workbenchSrc.includes('ariaLabel="调整终端面板高度"'),
+    'R30：终端拖拽 aria 走 i18n');
+
+  const iconStub = new Proxy({}, { get: () => function Icon() { return null; } });
+  const uiStub = {
+    Button: function Button() { return null; },
+    cn: (...parts) => parts.filter(Boolean).join(' '),
+  };
+  const settingsPrimitives = loadTs('SettingsPrimitives.tsx', {
+    react,
+    'lucide-react': iconStub,
+    '../../ui': uiStub,
+  });
+
+  // 语言 / 分段控件 radiogroup：方向键移动选中并聚焦，Tab 不吞。
+  {
+    const options = [
+      { value: 'zh', label: '中文' },
+      { value: 'en', label: 'English' },
+      { value: 'auto', label: '跟随系统' },
+    ];
+    let changed = null;
+    cursor = 0; slots = [];
+    const tree = settingsPrimitives.SegmentedControl({
+      value: 'zh', options, label: '界面语言', onChange: (next) => { changed = next; },
+    });
+    const radios = walk(tree).filter((node) => node.props?.role === 'radio');
+    eq(radios.length, 3, 'R29：语言 radiogroup 三个 radio');
+    eq(radios.map((node) => node.props.tabIndex), [0, -1, -1], 'R29：语言 radiogroup roving tabindex 落在选中项');
+    let focused = -1;
+    radios.forEach((node, index) => { node.focus = () => { focused = index; }; });
+    const keyEvent = (key) => ({
+      key, defaultPrevented: false, propagationStopped: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.propagationStopped = true; },
+      currentTarget: { parentElement: { querySelectorAll: () => radios } },
+    });
+    const right = keyEvent('ArrowRight');
+    radios[0].props.onKeyDown(right);
+    eq(changed, 'en', 'R29：语言 radiogroup ArrowRight 更新选中');
+    eq(focused, 1, 'R29：语言 radiogroup ArrowRight 聚焦下一 radio');
+    eq(right.defaultPrevented, true, 'R29：语言方向键 preventDefault');
+    changed = null; focused = -1;
+    const left = keyEvent('ArrowLeft');
+    radios[0].props.onKeyDown(left);
+    eq(changed, 'auto', 'R29：语言 radiogroup ArrowLeft 从首项回环到末项');
+    eq(focused, 2, 'R29：语言 radiogroup 回环后聚焦末项');
+    changed = null;
+    const tab = keyEvent('Tab');
+    radios[0].props.onKeyDown(tab);
+    eq(tab.defaultPrevented, false, 'R29：radiogroup Tab 放行');
+    eq(changed, null, 'R29：radiogroup Tab 不改变选中');
+    eq(settingsPrimitives.nextRadioIndex('ArrowRight', 0, 3), 1, 'R29：nextRadioIndex → 下一项');
+    eq(settingsPrimitives.nextRadioIndex('ArrowLeft', 0, 3), 2, 'R29：nextRadioIndex 首项 ← 回环');
+    eq(settingsPrimitives.nextRadioIndex('ArrowDown', 2, 3), 0, 'R29：nextRadioIndex ↓ 回环');
+    eq(settingsPrimitives.nextRadioIndex('ArrowUp', 0, 3), 2, 'R29：nextRadioIndex ↑ 回环');
+    eq(settingsPrimitives.nextRadioIndex('Home', 1, 3), 0, 'R29：nextRadioIndex Home');
+    eq(settingsPrimitives.nextRadioIndex('End', 0, 3), 2, 'R29：nextRadioIndex End');
+    eq(settingsPrimitives.nextRadioIndex('Tab', 0, 3), null, 'R29：nextRadioIndex 非导航键返回 null');
+    eq(settingsPrimitives.nextRadioIndex('ArrowRight', 0, 0), null, 'R29：nextRadioIndex 空组返回 null');
+  }
+
+  // 外观页：字号增减 aria/title 走 i18n 且语义区分；主题 radiogroup 方向键 roving。
+  const settingsTexts = loadTs('texts.ts', { '../../i18n': i18n });
+  const t = settingsTexts.createSettingsTexts('zh');
+  const appearance = loadTs('AppearanceSection.tsx', {
+    react,
+    'lucide-react': iconStub,
+    '../../ui': uiStub,
+    '../../theme/theme-mode': loadTs('../../theme/theme-mode.ts'),
+    './SettingsPrimitives': settingsPrimitives,
+    './settings-density': density,
+    './settings-density-texts': texts,
+    '../../local-agent/terminal-preferences': {
+      loadTerminalFontSize: () => 14,
+      saveTerminalFontSize: (value) => value,
+    },
+  });
+  const prevWindow = globalThis.window;
+  const prevReact = globalThis.React;
+  globalThis.window = {
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  };
+  globalThis.React = react;
+  try {
+    let appliedTheme = null;
+    const state = {
+      t,
+      themeMode: 'light',
+      applyThemeMode: (mode) => { appliedTheme = mode; },
+      uiFontSize: 14,
+      applyUiFontSize: () => {},
+      savedForm: { uiLanguage: 'auto' },
+      locale: 'zh',
+    };
+    cursor = 0; slots = [];
+    const tree = appearance.default({ state });
+    const nodes = walk(tree);
+    const radios = nodes.filter((node) => node.props?.role === 'radio');
+    eq(radios.length, 3, 'R29：主题 radiogroup 三个 radio');
+    eq(radios.map((node) => node.props.tabIndex), [0, -1, -1],
+      'R29：主题 radiogroup roving tabindex 落在选中项');
+    for (const suffix of ['fontSizeDecrease', 'fontSizeIncrease', 'terminalFontDecrease', 'terminalFontIncrease']) {
+      const label = t(`settings.appearance.${suffix}`);
+      const node = nodes.find((candidate) => candidate.props?.['aria-label'] === label);
+      ok(node, `R29：渲染出 ${suffix} 的无障碍名`);
+      eq(node?.props.title, label, `R29：${suffix} 的 title 与 aria-label 同走 i18n`);
+    }
+    ok(!nodes.some((node) => node.props?.['aria-label'] === 'Decrease font size'
+      || node.props?.['aria-label'] === 'Increase font size'), 'R29：硬编码英文 aria 名已移除');
+    let focused = -1;
+    radios.forEach((node, index) => { node.focus = () => { focused = index; }; });
+    const keyEvent = (key) => ({
+      key, defaultPrevented: false, propagationStopped: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.propagationStopped = true; },
+      currentTarget: { parentElement: { querySelectorAll: () => radios } },
+    });
+    const right = keyEvent('ArrowRight');
+    radios[0].props.onKeyDown(right);
+    eq(appliedTheme, 'dark', 'R29：主题 radiogroup ArrowRight 更新选中');
+    eq(focused, 1, 'R29：主题 radiogroup ArrowRight 聚焦下一 radio');
+    eq(right.defaultPrevented, true, 'R29：主题方向键 preventDefault');
+
+    state.themeMode = 'dark';
+    cursor = 0; slots = [];
+    const tree2 = appearance.default({ state });
+    const radios2 = walk(tree2).filter((node) => node.props?.role === 'radio');
+    eq(radios2.map((node) => node.props.tabIndex), [-1, 0, -1],
+      'R29：主题切换后 roving tabindex 跟随选中项');
+    radios2.forEach((node, index) => { node.focus = () => { focused = index; }; });
+    focused = -1; appliedTheme = null;
+    const left = keyEvent('ArrowLeft');
+    left.currentTarget = { parentElement: { querySelectorAll: () => radios2 } };
+    radios2[0].props.onKeyDown(left);
+    eq(appliedTheme, 'system', 'R29：主题 radiogroup ArrowLeft 从首项回环到末项');
+    eq(focused, 2, 'R29：主题回环后聚焦末项');
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+    if (prevReact === undefined) delete globalThis.React;
+    else globalThis.React = prevReact;
+  }
+
+  // 配置搜索清空按钮：无障碍名走 i18n，点击行为不变。
+  const searchBox = loadTs('../config/ConfigSearchBox.tsx', {
+    react,
+    'lucide-react': iconStub,
+    '../../ui': uiStub,
+    './search-index': loadTs('../config/search-index.ts'),
+  });
+  let query = 'abc';
+  cursor = 0; slots = [];
+  const boxTree = searchBox.default({
+    query, term: 'abc', results: [], sectionLabelOf: (section) => section,
+    onQueryChange: (value) => { query = value; },
+    onPick: () => {},
+    t,
+  });
+  const clearButton = walk(boxTree).find((node) => node.props?.['aria-label'] === tZh('cfgx.search.clear'));
+  ok(clearButton, 'R29：搜索清空按钮的无障碍名走 i18n');
+  ok(!walk(boxTree).some((node) => node.props?.['aria-label'] === 'Clear search'),
+    'R29：硬编码 Clear search 已移除');
+  clearButton?.props.onClick();
+  eq(query, '', 'R29：清空按钮仍调用 onQueryChange(空串)');
+
+  // 浮层关闭按钮：可传 closeLabel，缺省保持旧行为 Close；ui 层不 import i18n。
+  const radixStub = {
+    Dialog: {
+      Root: 'Dialog.Root', Trigger: 'Dialog.Trigger', Close: 'Dialog.Close', Portal: 'Dialog.Portal',
+      Overlay: 'Dialog.Overlay', Content: 'Dialog.Content', Title: 'Dialog.Title', Description: 'Dialog.Description',
+    },
+    Popover: {
+      Root: 'Popover.Root', Trigger: 'Popover.Trigger', Close: 'Popover.Close',
+      Portal: 'Popover.Portal', Content: 'Popover.Content',
+    },
+    Tooltip: {
+      Provider: 'Tooltip.Provider', Root: 'Tooltip.Root', Trigger: 'Tooltip.Trigger',
+      Portal: 'Tooltip.Portal', Content: 'Tooltip.Content',
+    },
+    DropdownMenu: {
+      Root: 'DropdownMenu.Root', Trigger: 'DropdownMenu.Trigger', Portal: 'DropdownMenu.Portal',
+      Content: 'DropdownMenu.Content', Item: 'DropdownMenu.Item', Separator: 'DropdownMenu.Separator',
+    },
+    Tabs: { Root: 'Tabs.Root', List: 'Tabs.List', Trigger: 'Tabs.Trigger', Content: 'Tabs.Content' },
+  };
+  const overlays = loadTs('../../ui/overlays.tsx', {
+    react,
+    'radix-ui': radixStub,
+    'lucide-react': iconStub,
+    './cn': { cn: (...parts) => parts.filter(Boolean).join(' ') },
+  });
+  const defaultDialog = overlays.DialogContent({ children: 'body' });
+  eq(walk(defaultDialog).find((node) => node.type === 'Dialog.Close')?.props['aria-label'], 'Close',
+    'R29：DialogContent 缺省 closeLabel 兼容旧调用（Close）');
+  const localizedDialog = overlays.DialogContent({ children: 'body', closeLabel: '关闭' });
+  eq(walk(localizedDialog).find((node) => node.type === 'Dialog.Close')?.props['aria-label'], '关闭',
+    'R29：DialogContent closeLabel 可传本地化文案');
+  const hiddenClose = overlays.DialogContent({ children: 'body', showClose: false });
+  ok(!walk(hiddenClose).some((node) => node.type === 'Dialog.Close'),
+    'R29：showClose=false 仍不渲染关闭按钮');
+  ok(!/from ['"]\.\.\/i18n['"]/.test(read('../../ui/overlays.tsx')),
+    'R29：ui/overlays 不 import ../i18n（保持 ui 分层边界）');
+  ok(!/aria-label="Close"/.test(read('../../ui/overlays.tsx')), 'R29：overlays 不再硬编码 Close');
+  ok(read('../config/ConfigSearchBox.tsx').includes("aria-label={t('cfgx.search.clear')}"),
+    'R29：ConfigSearchBox 清空按钮接线 i18n key');
+  ok(!/aria-label="(Decrease|Increase) font size"/.test(read('AppearanceSection.tsx')),
+    'R29：AppearanceSection 不再硬编码英文 aria-label');
+}
+
 console.log(`✔ settings-density selftest：${checks} 条断言通过`);
+
+// R30：即时保存失败/重试路径（本文件既有断言不改，新增切片由独立文件承载）。
+await import('./settings-instant-save.selftest.mjs');

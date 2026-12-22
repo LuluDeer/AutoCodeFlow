@@ -91,6 +91,7 @@ function textOf(node, out = []) {
 const vm = loadTsModule(resolve(root, 'view-model.ts'), {
   './types': { RELAY_MODEL_ID: '__relay__' },
   './context-budget': loadTsModule(resolve(root, 'context-budget.ts')),
+  './followup-texts': { tFollow: (key) => key },
 });
 const subagents = loadTsModule(resolve(here, 'subagents.ts'));
 const works = loadTsModule(resolve(here, 'background-works.ts'), {

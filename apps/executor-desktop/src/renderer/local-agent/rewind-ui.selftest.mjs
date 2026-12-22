@@ -103,6 +103,7 @@ const textsRevert = loadTs('texts-revert.ts', { '../i18n': i18nStub });
 const vm = loadTs('view-model.ts', {
   './types': { RELAY_MODEL_ID: '__relay__' },
   './context-budget': loadTs('context-budget.ts', {}),
+  './followup-texts': { tFollow: (key) => key },
 });
 const bridge = loadTs('rewind-bridge.ts', {});
 let clipboardReady = true;
@@ -119,11 +120,15 @@ const resultApiStub = {
   },
 };
 const resultTextsStub = { tResult: (key) => key };
+const messageRenderTexts = loadTs('message-render-texts.ts', {
+  '../i18n': { getRendererLocale: () => 'zh' },
+});
 const stepRowParts = loadTs('components/step-row-parts.tsx', {
   react,
   '../../ui': createUiStub(createElement),
   'lucide-react': createLucideStub(createElement),
   '../texts': { lt: (key) => key },
+  '../message-render-texts': messageRenderTexts,
 });
 const sharedStepRow = loadTs('components/shared-step-row.tsx', {
   react,
@@ -341,6 +346,7 @@ try {
     const railShell = loadTs('components/session-rail-shell.tsx', {
       react, '../../ui': createUiStub(createElement), 'lucide-react': createLucideStub(createElement),
       '../texts': { lt: (key) => key },
+      '../../i18n': { createCfgTexts: () => (key) => key, getRendererLocale: () => 'zh' },
     });
     const railList = loadTs('components/session-rail-list.tsx', {
       react, '../../ui': createUiStub(createElement), 'lucide-react': createLucideStub(createElement),

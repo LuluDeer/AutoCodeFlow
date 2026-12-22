@@ -36,6 +36,21 @@ const ZH = {
   'terminal.retry': '重试',
   'terminal.noOutput': '暂无输出',
   'terminal.command.failed': '命令发送失败',
+  'terminal.bottom.title': '终端 / 运行输出',
+  'terminal.bottom.modeLabel': '终端输出模式',
+  'terminal.bottom.logs': '运行日志',
+  'terminal.bottom.commands': '会话命令',
+  'terminal.bottom.clear': '清空输出',
+  'terminal.bottom.closeTitle': '关闭终端 (Ctrl+`)',
+  'terminal.bottom.emptyCommands': '当前会话暂无命令或工具执行输出。执行任务或工具调用后会在此实时展示。',
+  'terminal.bottom.emptyLogs': '暂无运行输出，等待执行器日志流…',
+  'terminal.bottom.emptyNoBridge': '未检测到 Electron 日志桥接（预览环境），暂无运行日志。可切换「会话命令」查看本会话工具输出。',
+  'terminal.bottom.loadingLogs': '正在加载运行日志…',
+  'terminal.bottom.loadLogsFailed': (detail) => (detail ? `运行日志加载失败：${detail}` : '运行日志加载失败，请重试。'),
+  'terminal.copy.all': '复制全部输出',
+  'terminal.copy.done': (count) => `已复制 ${count} 个字符`,
+  'terminal.copy.doneTruncated': (count) => `已复制最近 ${count} 个字符（已达上限）`,
+  'terminal.copy.failed': '复制失败：剪贴板不可用或内容过大',
 } satisfies Record<string, TextEntry>;
 
 const EN: Record<string, TextEntry> = {
@@ -60,6 +75,21 @@ const EN: Record<string, TextEntry> = {
   'terminal.retry': 'Retry',
   'terminal.noOutput': 'No output yet',
   'terminal.command.failed': 'Failed to send command',
+  'terminal.bottom.title': 'Terminal / Run output',
+  'terminal.bottom.modeLabel': 'Terminal output modes',
+  'terminal.bottom.logs': 'Run logs',
+  'terminal.bottom.commands': 'Session commands',
+  'terminal.bottom.clear': 'Clear output',
+  'terminal.bottom.closeTitle': 'Close terminal (Ctrl+`)',
+  'terminal.bottom.emptyCommands': 'No command or tool output for this session yet. It will appear here as tasks and tools run.',
+  'terminal.bottom.emptyLogs': 'No runtime output yet. Waiting for the executor log stream…',
+  'terminal.bottom.emptyNoBridge': 'No Electron log bridge detected (preview environment), so runtime logs are unavailable. Switch to "Session commands" to view tool output for this session.',
+  'terminal.bottom.loadingLogs': 'Loading runtime logs…',
+  'terminal.bottom.loadLogsFailed': (detail) => (detail ? `Failed to load runtime logs: ${detail}` : 'Failed to load runtime logs. Please retry.'),
+  'terminal.copy.all': 'Copy all output',
+  'terminal.copy.done': (count) => `Copied ${count} characters`,
+  'terminal.copy.doneTruncated': (count) => `Copied the latest ${count} characters (limit reached)`,
+  'terminal.copy.failed': 'Copy failed: clipboard unavailable or content too large',
 };
 
 export const TERMINAL_TEXTS_ZH = ZH;

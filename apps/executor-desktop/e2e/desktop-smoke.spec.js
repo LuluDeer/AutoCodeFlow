@@ -179,8 +179,10 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           'downloadUpdate', 'exportConfig', 'exportDiagnosticReport', 'exportExecLog', 'exportTextFile', 'exportSession', 'getNotifierFailure', 'onUpdateNotAvailable', 'getHistoryBefore', 'forkSession', 'getAgentStatus', 'getAutoLaunch',
           'getConfig', 'getHealthPanel', 'getHistory',
           'getLocalIPs', 'getProviders', 'getPythonEnvStatus', 'getRunningApps', 'getSession', 'getStatus', 'getTodayLogs', 'getUpdateSupport',
-          'getWindowState', 'getWorkspaceGitStatus', 'getWorkspaceGitDiff', 'gitWrite', 'getConnectionStatus', 'importConfig', 'installUpdate', 'listApps', 'listLogFiles', 'localAgentGetExecutorStatus', 'localAgentGetRunningApps', 'localAgentListDeployedApps', 'localAgentReadAppLog', 'localAgentStartApp', 'localAgentStopApp', 'listLocalPrograms', 'listSessions', 'listWorkspaceFiles', 'minimizeWindow',
+          'getWindowState', 'getWorkspaceGitStatus', 'getWorkspaceGitDiff', 'gitWrite', 'getConnectionStatus', 'importConfig', 'installUpdate', 'listApps', 'listLogFiles', 'localAgentGetExecutorStatus', 'localAgentGetRunningApps', 'localAgentListDeployedApps', 'localAgentReadAppLog', 'localAgentStartApp', 'localAgentStopApp', 'listLocalPrograms', 'listSessions', 'listWorkspaceDir', 'listWorkspaceFiles', 'minimizeWindow',
           'onAgentLiveEvent', 'onConfigChanged', 'onHistoryChanged', 'onLocalAgentEvent', 'onLogLine',
+          // R26-B：文件变化旁路通道（只投 sessionId，preload 白名单投影后过桥）。
+          'onWorkspaceFilesChanged',
           'onStatusChange', 'onSwitchTab', 'onUpdateAvailable', 'onUpdateDownloaded',
           'onWindowMaximizeChange',
           'onUpdateError', 'onUpdateProgress', 'openAppFolder', 'openLogFile',
@@ -190,7 +192,7 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           // 136396f4c 落地，白名单一直没跟上；用 HEAD 纯净快照重跑同样红 ⇒ 属
           // 「实现已落地、白名单没跟上」，补进后仍保持「新增即红」。
           'personalNode', 'personalNode.getStatus', 'personalNode.onChanged', 'personalNode.reconnect',
-          'saveAndCloseWizard', 'saveConfig', 'saveProvider', 'saveTheme', 'sendMessage', 'setAutoLaunch', 'setSessionPermissionMode', 'softDeleteSession', 'startApp', 'startExecutor',
+          'saveAndCloseWizard', 'saveConfig', 'saveProvider', 'saveTheme', 'searchSessions', 'sendMessage', 'setAutoLaunch', 'setSessionPermissionMode', 'setSessionThoughtLevel', 'softDeleteSession', 'startApp', 'startExecutor',
           'stopApp', 'stopExecutor', 'testConnection', 'testInterpreterSource', 'toggleMaximizeWindow', 'uninstallApp', 'writeClipboardText',
           // 2026-12 新桥面（terminal / hook / MCP / skill / plugin / 会话组织 / provider 测试）：
           // 均已由 src/preload/index.ts 实现并暴露；白名单按当前实现补齐，新增通道仍会红。
@@ -200,6 +202,8 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           'reorderSession', 'resizeTerminal', 'saveCommand', 'saveHook', 'saveMcpServer',
           'saveSkill', 'setHookTrust', 'setPluginEnabled', 'setSessionArchived', 'setSessionGroup',
           'setSessionPinned', 'testProvider', 'writeTerminal',
+          // R31：本地数据占用 / 缓存清理 / Git worktree / 外部打开工作区文件。
+          'getStorageUsage', 'clearStorageCache', 'gitWorktree', 'openWorkspaceFileExternal',
         ].sort(),
       );
     } finally {

@@ -32,6 +32,17 @@ function mapSessionDotTone(status: LocalSessionStatus | undefined): { tone: Stat
   return null;
 }
 
+/** 把 ISO 时间投影为本地精确时间；脏时间返回 null，不把键名/原始串上屏。 */
+function formatHeaderLocalTime(iso: string): string | null {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  try {
+    return new Date(ms).toLocaleString();
+  } catch {
+    return null;
+  }
+}
+
 /** 顶栏左侧会话态派生数据；由页面层从 activeSession 计算后传入。 */
 export interface WorkbenchHeaderSession {
   title: string;
@@ -43,6 +54,10 @@ export interface WorkbenchHeaderSession {
   workspaceName?: string | null;
   /** 当前 Git 分支名；null/空不显示。 */
   branch?: string | null;
+  /** 当前工作区会话最后活动的 ISO 时间；只用于精确本地时间提示。 */
+  lastActiveAt?: string | null;
+  /** 由 relativeSessionTime + lt() 预生成的相对时间文案；空则不渲染胶囊。 */
+  lastActiveText?: string | null;
   /** 会话 ID；仅用于「复制会话 ID」，缺省时隐藏该项。 */
   id?: string;
   /** 工作区根名/路径；仅用于 openWorkspaceFolder 调用，不拿它假造日志路径。 */
@@ -146,11 +161,22 @@ function useWorkbenchHeaderMoreMenu(
   const workspaceName = session?.workspaceName?.trim() || null;
   const [moreOpen, setMoreOpen] = useHeaderState(false);
   const [moreNotice, setMoreNotice] = useHeaderState<string | null>(null);
+  const [moreActiveIndex, setMoreActiveIndex] = useHeaderState(0);
   const moreRef = useHeaderRef<HTMLDivElement | null>(null);
   const moreButtonRef = useHeaderRef<HTMLButtonElement | null>(null);
+  const moreMenuRef = useHeaderRef<HTMLDivElement | null>(null);
 
   useHeaderEffect(() => {
     if (!moreOpen || typeof document === 'undefined') return undefined;
+    // 打开后焦点进入首个可用项；roving tabindex 同步归零。
+    const items = moreMenuRef.current && typeof moreMenuRef.current.querySelectorAll === 'function'
+      ? Array.from(moreMenuRef.current.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      : [];
+    const first = items[0];
+    if (first && typeof first.focus === 'function') {
+      setMoreActiveIndex(0);
+      first.focus();
+    }
     const onPointerDown = (event: PointerEvent): void => {
       if (typeof Node !== 'undefined' && event.target instanceof Node && moreRef.current?.contains(event.target)) return;
       setMoreOpen(false);
@@ -172,7 +198,57 @@ function useWorkbenchHeaderMoreMenu(
     if (writeHeaderClipboard(value)) setMoreNotice(lt('localWb4.header.more.copied'));
   }
 
+  function moreMenuItems(): HTMLElement[] {
+    if (!moreMenuRef.current || typeof moreMenuRef.current.querySelectorAll !== 'function') return [];
+    return Array.from(moreMenuRef.current.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+  }
+
+  function onMoreMenuKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault();
+      event.stopPropagation();
+      setMoreOpen(false);
+      moreButtonRef.current?.focus();
+      return;
+    }
+    const items = moreMenuItems();
+    if (items.length === 0) return;
+    const index = items.indexOf(event.target as HTMLElement);
+    let next = -1;
+    if (event.key === 'ArrowDown') next = index < 0 ? 0 : (index + 1) % items.length;
+    else if (event.key === 'ArrowUp') next = index < 0 ? items.length - 1 : (index - 1 + items.length) % items.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = items.length - 1;
+    if (next < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setMoreActiveIndex(next);
+    items[next]?.focus();
+  }
+
   if (!session) return null;
+  const moreItems: Array<{ id: string; label: string; run: () => void }> = [
+    ...(sessionId ? [{
+      id: 'copy-session',
+      label: lt('localWb4.header.more.copySession'),
+      run: () => copyHeaderValue(sessionId),
+    }] : []),
+    ...(workspaceName ? [{
+      id: 'copy-workspace',
+      label: lt('localWb4.header.more.copyWorkspace'),
+      run: () => copyHeaderValue(workspaceName),
+    }] : []),
+    ...(sessionWorkspaceRoot ? [{
+      id: 'reveal',
+      label: lt('localWb4.header.more.reveal'),
+      run: () => openHeaderWorkspaceFolder(sessionWorkspaceRoot),
+    }] : []),
+    {
+      id: 'settings',
+      label: lt('localWb4.header.more.settings'),
+      run: onOpenConfig,
+    },
+  ];
   return (
     <div ref={moreRef} className="app-no-drag relative">
       <IconButton
@@ -192,6 +268,7 @@ function useWorkbenchHeaderMoreMenu(
         aria-expanded={moreOpen}
         onClick={() => {
           setMoreNotice(null);
+          setMoreActiveIndex(0);
           setMoreOpen((prev) => !prev);
         }}
       >
@@ -199,59 +276,27 @@ function useWorkbenchHeaderMoreMenu(
       </IconButton>
       {moreOpen ? (
         <div
+          ref={moreMenuRef}
           className="app-no-drag absolute right-0 top-full z-40 mt-1 w-56 rounded-xl border border-border-default bg-popover p-1 shadow-lg"
           role="menu"
           data-testid="wb-header-more-menu"
           aria-label={lt('localWb4.header.more.aria')}
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape') return;
-            event.stopPropagation();
-            setMoreOpen(false);
-            moreButtonRef.current?.focus();
-          }}
+          onKeyDown={onMoreMenuKeyDown}
         >
-          {sessionId ? (
+          {moreItems.map((item, index) => (
             <button
+              key={item.id}
               type="button"
               role="menuitem"
-              data-testid="wb-header-more-copy-session"
+              tabIndex={index === moreActiveIndex ? 0 : -1}
+              data-testid={`wb-header-more-${item.id}`}
               className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-ui-sm text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring/40 cursor-pointer"
-              onClick={() => { copyHeaderValue(sessionId); setMoreOpen(false); }}
+              onFocus={() => setMoreActiveIndex(index)}
+              onClick={() => { item.run(); setMoreOpen(false); }}
             >
-              {lt('localWb4.header.more.copySession')}
+              {item.label}
             </button>
-          ) : null}
-          {workspaceName ? (
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="wb-header-more-copy-workspace"
-              className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-ui-sm text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring/40 cursor-pointer"
-              onClick={() => { copyHeaderValue(workspaceName); setMoreOpen(false); }}
-            >
-              {lt('localWb4.header.more.copyWorkspace')}
-            </button>
-          ) : null}
-          {sessionWorkspaceRoot ? (
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="wb-header-more-reveal"
-              className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-ui-sm text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring/40 cursor-pointer"
-              onClick={() => { openHeaderWorkspaceFolder(sessionWorkspaceRoot); setMoreOpen(false); }}
-            >
-              {lt('localWb4.header.more.reveal')}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="wb-header-more-settings"
-            className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-ui-sm text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring/40 cursor-pointer"
-            onClick={() => { onOpenConfig(); setMoreOpen(false); }}
-          >
-            {lt('localWb4.header.more.settings')}
-          </button>
+          ))}
         </div>
       ) : null}
       <span className="sr-only" role="status" aria-live="polite">{moreNotice ?? ''}</span>
@@ -298,6 +343,9 @@ export default function WorkbenchHeader({
   const sessionDot = session ? mapSessionDotTone(session.status) : null;
   const workspaceName = session?.workspaceName?.trim() || null;
   const branch = session?.branch?.trim() || null;
+  const lastActiveText = session?.lastActiveText?.trim() || null;
+  const lastActiveExact = session?.lastActiveAt ? formatHeaderLocalTime(session.lastActiveAt) : null;
+  const lastActiveExactText = lastActiveText && lastActiveExact ? lastActiveExact : null;
   const isInspectorActive = inspectorOpen ?? drawer === 'inspector';
   const showInspectorToggle = Boolean(onToggleInspector && (session || inspectorOpen !== undefined));
   const headerMoreMenu = useWorkbenchHeaderMoreMenu(session, onOpenConfig);
@@ -417,6 +465,16 @@ export default function WorkbenchHeader({
                 <span className="min-w-0 max-w-[12rem] truncate">{branch}</span>
               </span>
             ) : null}
+            {lastActiveExactText ? (
+              <span
+                className="wb-header-last-active inline-flex min-w-0 shrink-0 items-center rounded-full border border-border-subtle bg-subtle/60 px-1.5 py-0.5 text-ui-xs text-fg-subtle"
+                data-testid="wb-header-last-active"
+                aria-label={lt('localWb4.header.lastActive.aria', lastActiveExactText)}
+                title={lastActiveExactText}
+              >
+                <span className="min-w-0 max-w-[8rem] truncate">{lastActiveText}</span>
+              </span>
+            ) : null}
           </div>
         ) : (
           <div className="wb-head-brand flex min-w-0 items-center gap-2">
@@ -509,8 +567,8 @@ export default function WorkbenchHeader({
             )}
             data-testid="wb-terminal-toggle"
             aria-pressed={terminalOpen}
-            label="Terminal"
-            title="Terminal"
+            label={lt('runtimeDock.tab.terminal')}
+            title={lt('runtimeDock.tab.terminal')}
             onClick={onToggleTerminal}
           >
             <Terminal className="size-3.5" />
@@ -536,9 +594,8 @@ export default function WorkbenchHeader({
           </IconButton>
         ) : null}
 
-        {hasSession ? (
-          <WorkbenchHeaderHelpMenuButton onOpenPalette={chrome?.onOpenPalette} />
-        ) : null}
+        {/* 落地页（无会话）也保留帮助入口：快捷键清单与有无会话无关。 */}
+        <WorkbenchHeaderHelpMenuButton onOpenPalette={chrome?.onOpenPalette} />
 
         {headerMoreMenu}
 

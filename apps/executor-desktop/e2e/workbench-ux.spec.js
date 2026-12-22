@@ -89,6 +89,12 @@ function writeFixtureStub(mode, overrides = {}, failOnce = {}, extraSessions = [
     '  if (channel === "localAgent:forkSession") return orig(channel, async () => failOnce("localAgent:forkSession") || { ok: true, data: { ...SESSION, id: "qa-forked", title: "分叉会话" } });',
     '  if (channel === "localAgent:getConnectionStatus") return orig(channel, async () => ({ ok: true, data: { state: "connected", reason: "ok", message: "中台连接正常", checkedAt: "", baseUrlMasked: "http://stub.local", version: "2.1.0" } }));',
     '  if (channel === "localAgent:listWorkspaceFiles") return orig(channel, async () => ({ ok: true, data: ["README.md", "src/main.ts"] }));',
+    '  if (channel === "localAgent:listWorkspaceDir") return orig(channel, async (_e, input) => {',
+    '    const relDir = input && typeof input.relDir === "string" ? input.relDir : "";',
+    '    const DIRS = { "": [{ name: "README.md", path: "README.md", type: "file", size: 12 }, { name: "src", path: "src", type: "dir" }], "src": [{ name: "main.ts", path: "src/main.ts", type: "file", size: 12 }] };',
+    '    const entries = DIRS[relDir] || [];',
+    '    return { ok: true, data: { entries, truncated: false, total: entries.length } };',
+    '  });',
     '  if (channel === "localAgent:readWorkspaceFile") return orig(channel, async (_e, input) => ({ ok: true, data: { path: input.path, content: "stub content", size: 12 } }));',
     '  return orig(channel, listener);',
     '};',
@@ -184,8 +190,10 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       const workspaceTrigger = panel.getByTestId('wb-workspace-picker-trigger');
       await expect(workspaceTrigger).toBeVisible();
       await workspaceTrigger.click();
-      // Popover 内容走 portal 挂在 #workbench-panel 之外，按 window 作用域取 option。
-      const workspaceOption = win.getByRole('option', { name: /qa-ia-ws/ });
+      // Popover 内容走 portal 挂在 #workbench-panel 之外，按 window 作用域取 option；
+      // landing 高级选项里还有原生 select 的 option，按 listbox 可访问名收窄。
+      const workspaceOption = win.getByRole('listbox', { name: /切换工作区|Switch workspace/ })
+        .getByRole('option', { name: /qa-ia-ws/ });
       await expect(workspaceOption).toBeVisible();
       await workspaceOption.click();
       await expect(workspaceTrigger).toContainText('qa-ia-ws');
@@ -553,6 +561,17 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
     try {
       const { panel } = ctx;
       await expect(panel.locator('[data-testid="wb-session-head"]')).toBeVisible({ timeout: 15_000 });
+      // R29 懒加载默认：根目录只有 README.md + src(dir)，先在 Inspector 文件树展开 src
+      // 才会加载 src/main.ts（listWorkspaceDir 单层），随后 composer 文件弹层可见它。
+      await panel.locator('[data-testid="wb-inspector-toggle"]').click();
+      const inspector = panel.locator('[data-testid="wb-inspector"]');
+      await expect(inspector).toBeVisible({ timeout: 10_000 });
+      await inspector.locator('[data-testid="wb-inspector-tab-files"]').click();
+      const srcDir = inspector.locator('[data-testid="file-tree-dir"][data-path="src"]');
+      await expect(srcDir).toBeVisible({ timeout: 10_000 });
+      // 目录行标了 aria-disabled（禁止拖入输入框）但仍可点击展开，绕过 enabled 检查。
+      await srcDir.click({ force: true });
+      await expect(inspector.locator('[data-testid="file-tree-file"][data-path="src/main.ts"]')).toBeVisible({ timeout: 10_000 });
       const add = panel.locator('[data-testid="wb-add-file"]');
       await expect(add).toBeVisible();
       await add.click();

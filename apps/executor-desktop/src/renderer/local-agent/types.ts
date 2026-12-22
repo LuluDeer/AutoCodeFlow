@@ -136,6 +136,8 @@ export interface LocalSession {
   deletedAt?: string;
   /** 单会话权限模式；缺省等同于 'guarded'。 */
   permissionMode?: SessionPermissionMode;
+  /** R27：会话级思考档位覆盖；缺省跟随模型配置，'off' 表示显式关闭。 */
+  thoughtLevel?: string;
   model: string;
   /** 派生子会话的父会话 id；普通会话缺省。主进程按父会话解析可信工作目录/模型/权限。 */
   parentId?: string;
@@ -159,6 +161,13 @@ export interface LocalSession {
 
 /** `localAgent:listSessions` 只回摘要，不携带 steps/approvals 明细。 */
 export type LocalSessionSummary = Omit<LocalSession, 'steps' | 'approvals'>;
+
+/** `localAgent:searchSessions` 的命中片段：有界、脱敏、可按 sessionId 去重。 */
+export interface LocalSessionSearchHit {
+  sessionId: string;
+  title: string;
+  snippet: string;
+}
 
 export type ProviderApiFormat = 'openai-completions' | 'openai-responses' | 'anthropic-messages';
 /** 思考/推理强度：覆盖主流档位（off/minimal/low/medium/high/xhigh/max）并允许自定义档位值。 */
@@ -271,6 +280,29 @@ export interface WorkspaceFileListInput {
   showHidden?: boolean;
 }
 
+/** R29：目录懒加载的单层条目（只含相对路径；目录 size 省略）。 */
+export interface WorkspaceDirEntry {
+  name: string;
+  path: string;
+  type: 'file' | 'dir';
+  size?: number;
+}
+
+export interface WorkspaceDirListing {
+  entries: WorkspaceDirEntry[];
+  truncated: boolean;
+  total: number;
+}
+
+export interface WorkspaceDirListInput {
+  sessionId: string;
+  /** 空串 = 工作区根目录；非空必须是相对 POSIX 路径（不接受绝对路径 / `..`）。 */
+  relDir: string;
+  root?: string;
+  workspaceRoot?: string;
+  showHidden?: boolean;
+}
+
 export interface WorkspaceFileReadInput {
   sessionId: string;
   path?: string;
@@ -311,6 +343,48 @@ export interface GitWriteResult {
   auditOk: boolean;
 }
 
+/** R31 Git worktree（list / create / remove）。与 electron-api.d.ts 同形。 */
+export type GitWorktreeAction = 'list' | 'create' | 'remove';
+
+export interface GitWorktreeInput {
+  sessionId: string;
+  action: GitWorktreeAction;
+  /** create / remove 专用：worktree 名称 slug（1..64）。 */
+  name?: string;
+  /** create 专用：新分支名；remove 不接受。 */
+  branch?: string;
+  /** remove 专用：工作区相对 POSIX 路径 `.worktrees/<name>`。 */
+  path?: string;
+}
+
+export interface GitWorktreeEntry {
+  /** 已脱敏：`<workspace>` / 相对路径 / `<path>`，绝不含绝对 root。 */
+  path: string;
+  branch: string;
+  head: string;
+  bare: boolean;
+  detached: boolean;
+}
+
+export interface GitWorktreeListData {
+  action: 'list';
+  worktrees: GitWorktreeEntry[];
+  summary: string;
+}
+
+export interface GitWorktreeWriteData {
+  action: 'create' | 'remove';
+  name: string;
+  /** 工作区相对 POSIX 路径 `.worktrees/<name>`（不含绝对 root）。 */
+  path: string;
+  branch?: string;
+  summary: string;
+  auditStepId: string;
+  auditOk: boolean;
+}
+
+export type GitWorktreeResult = GitWorktreeListData | GitWorktreeWriteData;
+
 export interface LocalSaveProviderInput {
   id: string;
   config: LocalProviderConfig;
@@ -320,6 +394,11 @@ export interface LocalAgentEvent {
   sessionId: string;
   type: 'step' | 'status' | 'approval' | 'error' | 'done';
   session: LocalSession;
+}
+
+/** R26-B：工作区变化旁路信号，只有会话 id，不含任何绝对路径/文件名。 */
+export interface WorkspaceFileChangeEvent {
+  sessionId: string;
 }
 
 export interface IpcEnvelope<T> {
@@ -345,6 +424,8 @@ export interface LocalForkSessionInput {
 
 export interface LocalAgentBridge {
   listSessions: () => Promise<IpcEnvelope<LocalSessionSummary[]>>;
+  /** 可选能力：旧 preload 缺桥时命令中心退回本地 sessions 检索。 */
+  searchSessions?: (query: string) => Promise<IpcEnvelope<LocalSessionSearchHit[]>>;
   getSession: (id: string) => Promise<IpcEnvelope<LocalSession | null>>;
   createSession: (input: LocalCreateSessionInput) => Promise<IpcEnvelope<LocalSession>>;
   /** 从这里重试：通道 localAgent:forkSession；lead 接线前按可选方法守卫降级。 */
@@ -354,6 +435,8 @@ export interface LocalAgentBridge {
     id: string;
     permissionMode: SessionPermissionMode;
   }) => Promise<IpcEnvelope<LocalSession>>;
+  /** R27：会话级思考档位；level 空串/缺省表示清除覆盖。 */
+  setSessionThoughtLevel?: (id: string, thoughtLevel?: string) => Promise<IpcEnvelope<LocalSession>>;
   /** 侧栏状态：精确未读 marker / 置顶 / 归档 / 分组 / 排序（可选能力）。 */
   markSessionRead?: (id: string, onlyAt?: string | null) => Promise<IpcEnvelope<LocalSession>>;
   setSessionPinned?: (id: string, pinned: boolean) => Promise<IpcEnvelope<LocalSession>>;
@@ -384,10 +467,21 @@ export interface LocalAgentBridge {
   }) => Promise<IpcEnvelope<LocalProviderTestResult>>;
   pickWorkspace: () => Promise<IpcEnvelope<{ path: string | null }>>;
   onLocalAgentEvent: (cb: (event: LocalAgentEvent) => void) => () => void;
+  /** R26-B：可选通道；旧 preload 缺方法时静默无操作，不打断文件树既有刷新路径。 */
+  onWorkspaceFilesChanged?: (cb: (event: WorkspaceFileChangeEvent) => void) => () => void;
   // Round2 C-FILES：可选方法，旧 preload 缺失时 typeof 守卫降级，不计入 bridgeOk。
   listWorkspaceFiles?: (input: WorkspaceFileListInput) => Promise<IpcEnvelope<string[]>>;
+  /** R29：可选；缺桥时 useWorkspaceFileContext 退回 listWorkspaceFiles 全量模式。 */
+  listWorkspaceDir?: (input: WorkspaceDirListInput) => Promise<IpcEnvelope<WorkspaceDirListing>>;
   readWorkspaceFile?: (input: WorkspaceFileReadInput) => Promise<IpcEnvelope<WorkspaceFileRead>>;
   /** R9 Git 写操作：新桥提供；缺桥时 UI 用 typeof 守卫降级。 */
   gitWrite?: (input: GitWriteInput) => Promise<IpcEnvelope<GitWriteResult>>;
+  /** R31 Git worktree：新桥提供；缺桥时 UI 用 typeof 守卫降级。 */
+  gitWorktree?: (input: GitWorktreeInput) => Promise<IpcEnvelope<GitWorktreeResult>>;
+  /** R31：用系统默认应用打开工作区普通文件；只传 sessionId + 相对路径。 */
+  openWorkspaceFileExternal?: (input: {
+    sessionId: string;
+    relPath: string;
+  }) => Promise<IpcEnvelope<{ opened: boolean; error?: string }>>;
   getConfig?: () => Promise<Record<string, unknown> | undefined>;
 }

@@ -8,6 +8,7 @@ import type { SessionPermissionMode } from './local-agent/types';
 import { createMockData } from './dev-mock/mock-data';
 import { createMockChannels } from './dev-mock/mock-channels';
 import { readMockWorkspaceGitStatus } from './dev-mock/local-agent-channels';
+import { parseThemeMode } from './theme/theme-mode';
 
 export function installDevMockElectronApi(): void {
   if (typeof window === 'undefined' || window.electronAPI) return;
@@ -63,6 +64,9 @@ export function installDevMockElectronApi(): void {
     toSummary,
   });
 
+  // P3 首帧防闪：dev 预览与 preload 同形暴露 bootTheme 快照（非法 / 缺失回落 system）。
+  mock.bootTheme = parseThemeMode(state.configState.theme);
+
   mock.setSessionPermissionMode = async (input: {
     id: string;
     permissionMode: SessionPermissionMode;
@@ -77,6 +81,21 @@ export function installDevMockElectronApi(): void {
       return { ok: false, error: 'Invalid permission mode' };
     }
     s.permissionMode = input.permissionMode;
+    s.updatedAt = new Date().toISOString();
+    const snapshot = clone(s);
+    emitAgent({ sessionId: s.id, type: 'status', session: snapshot });
+    return { ok: true, data: snapshot };
+  };
+
+  // R27：按会话思考档位（本地 provider 生效；relay 由 controller 禁用）。
+  // position 参数与 preload 桥一致：setSessionThoughtLevel(id, level?)。
+  mock.setSessionThoughtLevel = async (id: string, level?: string) => {
+    const sid = typeof id === 'string' ? id.trim() : '';
+    const s = state.sessions[sid] as (MockSession & { thoughtLevel?: string }) | undefined;
+    if (!s) return { ok: false, error: 'Session not found' };
+    const clean = typeof level === 'string' ? level.trim().slice(0, 32) : '';
+    if (clean) s.thoughtLevel = clean;
+    else delete s.thoughtLevel;
     s.updatedAt = new Date().toISOString();
     const snapshot = clone(s);
     emitAgent({ sessionId: s.id, type: 'status', session: snapshot });

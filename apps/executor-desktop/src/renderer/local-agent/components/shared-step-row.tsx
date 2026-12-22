@@ -268,7 +268,7 @@ function PlanStepRow({
   sessionId?: string;
   actions?: React.ReactNode;
 }): React.JSX.Element {
-  const planTitle = step.summary && step.summary.length <= 72 ? step.summary : '思考过程';
+  const planTitle = step.summary && step.summary.length <= 72 ? step.summary : lt('localWb2.tool.thinking');
   const planBody = typeof step.detail === 'string' && step.detail.trim() !== '' ? step.detail : step.summary;
   return (
     <article

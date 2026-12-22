@@ -6,14 +6,19 @@ import type { ConfigState } from './use-config-state';
 
 /** 单层悬浮底部保存栏：仅在有未保存变更、保存中、刚保存或报错时浮现。 */
 export default function SettingsFooter({ state }: { state: ConfigState }) {
-  const { t, writer, isDirty, changedEntries, saved, showDiff, setShowDiff } = state;
+  const {
+    t, writer, isDirty, changedEntries, saved, showDiff, setShowDiff,
+    instantSaveError, instantSaveRetrying,
+  } = state;
   const showBar =
     isDirty ||
     writer.saving ||
     writer.checkingSaveImpact ||
     Boolean(writer.saveError) ||
     saved ||
-    writer.saveImpact !== null;
+    writer.saveImpact !== null ||
+    instantSaveError !== null ||
+    instantSaveRetrying;
 
   if (!showBar) return null;
 
@@ -63,6 +68,30 @@ export default function SettingsFooter({ state }: { state: ConfigState }) {
                 ))}
               </div>
             </div>
+          </div>
+        )}
+
+        {instantSaveError !== null && (
+          <div
+            role="alert"
+            data-testid="cfg-instant-save-error"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/25 bg-danger-soft/70 px-3 py-2 text-ui-xs text-danger shadow-md backdrop-blur-md"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="break-words">{t('settings.general.autoSaveFailed', instantSaveError)}</span>
+            </span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              onClick={() => void state.retryInstantSave()}
+              disabled={instantSaveRetrying}
+            >
+              {instantSaveRetrying
+                ? t('settings.general.autoSaveRetrying')
+                : t('settings.general.autoSaveRetry')}
+            </Button>
           </div>
         )}
 

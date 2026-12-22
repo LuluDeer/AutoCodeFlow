@@ -164,3 +164,18 @@ export function subagentElapsedMs(
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
   return end - start;
 }
+
+export interface SubagentActivityView {
+  items: SubagentSessionRef[];
+  count: number;
+  activeCount: number;
+}
+
+/** 活动条投影：复用直接子会话过滤，计数只取真实活跃状态，不读系统时钟。 */
+export function projectSubagentActivity(
+  sessions: readonly LocalSessionSummary[] | null | undefined,
+  parentId: unknown,
+): SubagentActivityView {
+  const items = projectSubagentSessions(sessions, parentId);
+  return { items, count: items.length, activeCount: countActiveSubagents(items) };
+}

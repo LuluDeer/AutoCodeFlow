@@ -126,10 +126,16 @@ let viewport = 1440;
 const savedWindow = globalThis.window;
 const savedDocument = globalThis.document;
 let focusedTab = null;
-const focusTarget = {
-  props: { 'data-testid': 'wb-inspector-tab-overview' },
-  focus() { focusedTab = focusTarget; },
-};
+let lastFocusSelector = '';
+function focusNodeFor(selector) {
+  const matched = /data-testid="([^"]+)"/.exec(selector);
+  const testid = matched?.[1] ?? 'wb-inspector-tab-overview';
+  const node = {
+    props: { 'data-testid': testid },
+    focus() { focusedTab = node; lastFocusSelector = selector; },
+  };
+  return node;
+}
 globalThis.window = {
   matchMedia(query) {
     const matches = query.includes('min-width: 1280px')
@@ -148,7 +154,7 @@ globalThis.window = {
 };
 globalThis.document = {
   activeElement: null,
-  getElementById: () => ({ querySelector: () => focusTarget }),
+  getElementById: () => ({ querySelector: (selector) => focusNodeFor(selector) }),
   querySelector: () => null,
 };
 
@@ -177,7 +183,9 @@ const shellDeps = {
   },
   '../local-agent/components/useLocalWorkbenchController': { useLocalWorkbenchController: () => controller },
   '../local-agent/useWorkbenchAttention': { WORKBENCH_FOCUS_SESSION_EVENT: 'wb-focus-session' },
+  '../local-agent/conversation/conversation-find-request': loadTsModule(resolve(here, '..', 'conversation', 'conversation-find-request.ts')),
   '../local-agent/state/workbenchSidePane': loadTsModule(resolve(here, '..', 'state', 'workbenchSidePane.ts')),
+  '../local-agent/state/dock-layout': loadTsModule(resolve(here, '..', 'state', 'dock-layout.ts')),
   '../local-agent/side-pane-full-view/useFullView': {
     useFullViewState: () => ({ active: false, toggle() {}, enter() {}, exit() {} }),
   },
@@ -197,6 +205,7 @@ const renderModule = loadTsModule(resolve(here, '..', '..', 'pages', 'LocalWorkb
   '../local-agent/view-model': shellDeps['../local-agent/view-model'],
   '../local-agent/conversation/background-works': { projectBackgroundWorks: () => ({ items: [], count: 0 }) },
   '../local-agent/conversation/subagents': { projectSubagentSessions: () => [] },
+  '../local-agent/workbench-empty': loadTsModule(resolve(here, '..', 'workbench-empty.ts')),
   '../local-agent/components/ConversationStep': {
     __esModule: true, conversationTurns: () => [], employeeStateText: () => null,
   },
@@ -254,6 +263,7 @@ const page = loadTsModule(resolve(here, '..', '..', 'pages', 'LocalWorkbench.tsx
   '../local-agent/texts': { lt: T },
   '../components/Icon': { __esModule: true, default: PageIcon },
   '../local-agent/state/workbenchSidePane': loadTsModule(resolve(here, '..', 'state', 'workbenchSidePane.ts')),
+  '../local-agent/state/dock-layout': loadTsModule(resolve(here, '..', 'state', 'dock-layout.ts')),
   '../local-agent/side-pane-full-view/useFullView': {
     useFullViewState: () => ({ active: false, toggle() {}, enter() {}, exit() {} }),
   },
@@ -267,6 +277,7 @@ const budget = loadTsModule(resolve(here, '..', 'context-budget.ts'));
 const vm = loadTsModule(resolve(here, '..', 'view-model.ts'), {
   './types': { RELAY_MODEL_ID: '__relay__' },
   './context-budget': budget,
+  './followup-texts': { tFollow: (key) => key },
 });
 const inspectorModules = loadInspectorModules({
   loadTsModule,
@@ -275,6 +286,10 @@ const inspectorModules = loadInspectorModules({
   vm,
   T,
   baseDir: resolve(here, '..'),
+});
+const tabActionsMenuModule = loadTsModule(resolve(here, '..', 'side-pane-full-view', 'TabActionsMenu.tsx'), {
+  react,
+  './texts': { tSidePane: (key) => key },
 });
 const inspectorModule = loadTsModule(resolve(here, 'SessionInspector.tsx'), {
   ...inspectorModules.sessionInspectorDeps,
@@ -633,6 +648,261 @@ assert.equal(focused?.props['data-testid'], 'wb-inspector-tab-overview', 'Home �
     'wb-inspector-tab-artifacts',
     'wb-inspector-tab-overview',
   ], 'Ctrl/Cmd+Alt+ArrowRight 把当前 tab 右移一位');
+}
+
+// ── R30：关闭最后 tab 的空态 CTA / 焦点回退；TabActionsMenu 键盘、Esc、点外与禁用原因 ──
+{
+  const panelStub = { querySelector: (selector) => focusNodeFor(selector) };
+  const closeEvent = () => ({
+    stopPropagation() {},
+    currentTarget: { closest: () => panelStub },
+  });
+  const tabsOf = (tree) => walk(tree).filter((node) => node.props?.role === 'tab');
+  const closeTab = (tree, id) => {
+    const btn = walk(tree).find((node) => node.props?.['data-testid'] === `wb-inspector-tab-close-${id}`);
+    assert.ok(btn, `存在 ${id} 的 × 关闭按钮`);
+    btn.props.onClick(closeEvent());
+  };
+  const closeTo = (hooks, props, ids) => {
+    let tree = render(Inspector, props, hooks);
+    for (const id of ids) {
+      closeTab(tree, id);
+      tree = render(Inspector, props, hooks);
+    }
+    return tree;
+  };
+  const baseProps = { ...inspectorProps, initialTab: 'overview' };
+
+  // ① 双 tab 关当前 → 下一 tab 激活并接焦点；× 与 Ctrl+W 两条路径。
+  {
+    const hooks = [];
+    let tree = closeTo(hooks, baseProps, ['execution', 'files', 'artifacts', 'approvals']);
+    assert.deepEqual(tabsOf(tree).map((node) => node.props['data-testid']), [
+      'wb-inspector-tab-overview', 'wb-inspector-tab-subagents',
+    ], '双 tab 场景：overview + subagents');
+    lastFocusSelector = '';
+    closeTab(tree, 'overview');
+    tree = render(Inspector, baseProps, hooks);
+    assert.equal(tabsOf(tree).find((node) => node.props['aria-selected'] === true)?.props['data-testid'], 'wb-inspector-tab-subagents', '× 关闭当前 tab 后下一 tab 激活');
+    assert.equal(lastFocusSelector, '[data-testid="wb-inspector-tab-subagents"]', '× 关闭后焦点落到下一 tab');
+    assert.equal(walk(tree).filter((node) => node.props?.role === 'tabpanel').length, 1, '双 tab 关一个后仍有一个 tabpanel');
+  }
+  {
+    const hooks = [];
+    let tree = closeTo(hooks, baseProps, ['execution', 'files', 'artifacts', 'approvals']);
+    const selected = tabsOf(tree).find((node) => node.props['aria-selected'] === true);
+    lastFocusSelector = '';
+    let prevented = false; let stopped = false;
+    selected.props.onKeyDown({
+      key: 'w', ctrlKey: true, metaKey: false, altKey: false,
+      preventDefault() { prevented = true; }, stopPropagation() { stopped = true; },
+      currentTarget: { parentElement: { querySelectorAll: () => tabsOf(tree) } },
+    });
+    tree = render(Inspector, baseProps, hooks);
+    assert.equal(prevented, true, 'Ctrl+W 仍 preventDefault');
+    assert.equal(stopped, true, 'Ctrl+W 仍 stopPropagation');
+    assert.equal(tabsOf(tree).find((node) => node.props['aria-selected'] === true)?.props['data-testid'], 'wb-inspector-tab-subagents', 'Ctrl+W 关闭当前后下一 tab 激活');
+    assert.equal(lastFocusSelector, '[data-testid="wb-inspector-tab-subagents"]', 'Ctrl+W 保持焦点落到下一 tab');
+    lastFocusSelector = '';
+    tabsOf(tree).find((node) => node.props['aria-selected'] === true).props.onKeyDown({
+      key: 'w', ctrlKey: true, metaKey: false, altKey: false,
+      preventDefault() {}, stopPropagation() {},
+      currentTarget: { parentElement: { querySelectorAll: () => tabsOf(tree) } },
+    });
+    tree = render(Inspector, baseProps, hooks);
+    assert.equal(tabsOf(tree).length, 0, 'Ctrl+W 关闭最后 tab 后 tab 栏为空');
+    assert.ok(lastFocusSelector.includes('wb-inspector-tab-reopen'), 'Ctrl+W 关闭最后 tab 后焦点落到「重开最近」CTA');
+  }
+
+  // ② × 逐个关到最后一个：CTA 可见、无残留正文、焦点仍在 Inspector；CTA 重开并回焦新 tab。
+  {
+    const hooks = [];
+    let tree = closeTo(hooks, baseProps, ['execution', 'files', 'artifacts', 'approvals', 'subagents']);
+    assert.equal(tabsOf(tree).length, 1, '只剩 overview 一个 tab');
+    lastFocusSelector = '';
+    closeTab(tree, 'overview');
+    tree = render(Inspector, baseProps, hooks);
+    assert.equal(tabsOf(tree).length, 0, '关闭最后 tab 后不再渲染 tab');
+    assert.equal(walk(tree).filter((node) => node.props?.['data-testid'] === 'wb-inspector-tabs-empty').length, 1, '空态 CTA 存在');
+    assert.ok(textOf(walk(tree).find((node) => node.props?.['data-testid'] === 'wb-inspector-tabs-empty')).includes('localWb4.inspector.tabsEmpty'), 'CTA 显示「已全部关闭」');
+    const reopen = walk(tree).find((node) => node.props?.['data-testid'] === 'wb-inspector-tab-reopen');
+    assert.ok(reopen, '空态有「重开最近」按钮');
+    assert.equal(reopen.props.disabled, false, '有最近关闭时「重开最近」可点');
+    assert.equal(walk(tree).filter((node) => node.props?.role === 'tabpanel').length, 0, '空态不得渲染残留 tabpanel');
+    assert.equal(walk(tree).filter((node) => ['FilesContent', 'SessionInspectorExecution', 'SessionInspectorArtifacts'].includes(node.type)).length, 0, '空态不得残留旧 tab 正文');
+    assert.equal(walk(tree).filter((node) => node.props?.['data-testid'] === 'wb-inspector-all-closed').length, 1, '正文区显示已全部关闭状态');
+    assert.ok(lastFocusSelector.includes('wb-inspector-tab-reopen'), '× 关闭最后 tab 后焦点仍在 Inspector 的「重开最近」CTA');
+    lastFocusSelector = '';
+    reopen.props.onClick({ currentTarget: { closest: () => panelStub } });
+    tree = render(Inspector, baseProps, hooks);
+    assert.equal(tabsOf(tree).length, 1, 'CTA 重开最近关闭的 tab');
+    assert.equal(tabsOf(tree)[0].props['data-testid'], 'wb-inspector-tab-overview', '重开的是最近关闭的 overview');
+    assert.equal(lastFocusSelector, '[data-testid="wb-inspector-tab-overview"]', '重开后焦点落到恢复的 tab');
+    assert.equal(walk(tree).filter((node) => node.props?.role === 'tabpanel').length, 1, '重开后正文恢复');
+  }
+
+  // ③ TabActionsMenu：首个可用项聚焦、方向键/Home/End、Esc 停冒泡+回焦、点外、禁用原因。
+  {
+    const calls = [];
+    const triggerFocused = [];
+    const trigger = { focus() { triggerFocused.push('trigger'); } };
+    const menuPanel = { querySelector: (selector) => (selector.includes('wb-inspector-tab-menu-trigger') ? trigger : null) };
+    const items = [
+      { id: 'close-others', label: '关闭其他标签页', disabled: true, disabledReason: '至少需要两个打开的标签页', onSelect() { calls.push('others'); } },
+      { id: 'close-all', label: '关闭全部标签页', onSelect() { calls.push('all'); } },
+      { id: 'reopen-recent', label: '重新打开最近关闭', onSelect() { calls.push('reopen'); } },
+    ];
+    let closed = 0;
+    const onClose = () => { closed += 1; };
+    const menu = tabActionsMenuModule.default({ open: true, items, onClose });
+    assert.equal(menu.props.role, 'menu', '菜单保持 menu 语义');
+    assert.equal(menu.children.length, 3, '菜单项按传入动作渲染');
+    const [disabledItem, firstEnabled, third] = menu.children;
+    assert.equal(disabledItem.props.disabled, true, '禁用项不可点');
+    assert.equal(disabledItem.props.title, '至少需要两个打开的标签页', '禁用项 title 说明原因');
+    assert.equal(disabledItem.props['aria-description'], '至少需要两个打开的标签页', '禁用项 aria-description 说明原因');
+    assert.equal(disabledItem.props['aria-disabled'], true, '禁用项 aria-disabled=true');
+    assert.equal(firstEnabled.props.title, undefined, '可用项不带禁用原因');
+    assert.equal(typeof firstEnabled.props.ref, 'function', '首个可用 menuitem 挂载 ref 以接焦点');
+    assert.equal(third.props.ref, undefined, '非首个可用项不抢打开焦点');
+    const ownerDocument = { activeElement: null };
+    const enabledEls = [];
+    const focusOrder = [];
+    const fakeMenu = {
+      ownerDocument,
+      contains: () => true,
+      querySelectorAll: () => enabledEls,
+      closest: () => menuPanel,
+    };
+    for (const id of ['close-all', 'reopen-recent']) {
+      const el = { id, focus() { ownerDocument.activeElement = el; focusOrder.push(id); } };
+      enabledEls.push(el);
+    }
+    const firstNode = {
+      ownerDocument,
+      closest: () => fakeMenu,
+      focus() { ownerDocument.activeElement = firstNode; focusOrder.push('first'); },
+    };
+    firstEnabled.props.ref(firstNode);
+    assert.equal(ownerDocument.activeElement, firstNode, '打开菜单聚焦首个可用 menuitem（跳过禁用首项）');
+    ownerDocument.activeElement = enabledEls[0];
+    const pressMenu = (key) => {
+      let prevented = false; let stopped = false;
+      menu.props.onKeyDown({
+        key,
+        currentTarget: fakeMenu,
+        preventDefault() { prevented = true; },
+        stopPropagation() { stopped = true; },
+      });
+      return { prevented, stopped };
+    };
+    pressMenu('ArrowDown');
+    assert.equal(ownerDocument.activeElement.id, 'reopen-recent', 'ArrowDown 到下一可用项');
+    pressMenu('ArrowDown');
+    assert.equal(ownerDocument.activeElement.id, 'close-all', 'ArrowDown 末尾回环');
+    pressMenu('ArrowUp');
+    assert.equal(ownerDocument.activeElement.id, 'reopen-recent', 'ArrowUp 回环到末项');
+    pressMenu('Home');
+    assert.equal(ownerDocument.activeElement.id, 'close-all', 'Home 到首个可用项');
+    pressMenu('End');
+    assert.equal(ownerDocument.activeElement.id, 'reopen-recent', 'End 到末个可用项');
+    const esc = pressMenu('Escape');
+    assert.equal(esc.prevented, true, 'Esc preventDefault');
+    assert.equal(esc.stopped, true, 'Esc stopPropagation（不冒泡关整个 Inspector）');
+    assert.equal(closed, 1, 'Esc 只关闭菜单');
+    assert.equal(triggerFocused.length, 1, 'Esc 回焦菜单 trigger');
+    firstEnabled.props.onClick({ currentTarget: { closest: () => menuPanel } });
+    assert.deepEqual(calls, ['all'], '菜单项点击执行 onSelect');
+    assert.equal(closed, 2, '菜单项点击后关闭菜单');
+    assert.equal(triggerFocused.length, 2, '菜单项点击后回焦 trigger');
+    ownerDocument.activeElement = enabledEls[1];
+    let stolen = false;
+    firstEnabled.props.ref({ ownerDocument, closest: () => fakeMenu, focus() { stolen = true; } });
+    assert.equal(stolen, false, '重渲染时焦点已在菜单内则不抢回首项');
+  }
+  {
+    const listeners = new Map();
+    const fakeDocument = {
+      activeElement: null,
+      addEventListener(type, fn) { listeners.set(type, fn); },
+      removeEventListener(type) { listeners.delete(type); },
+    };
+    let outsideClosed = 0;
+    const outsideMenu = tabActionsMenuModule.default({
+      open: true,
+      items: [{ id: 'only', label: 'Only', onSelect() {} }],
+      onClose: () => { outsideClosed += 1; },
+    });
+    const insideTarget = { inside: true };
+    const outsideTarget = { inside: false };
+    const fakeRoot = {
+      ownerDocument: fakeDocument,
+      contains: (target) => target === insideTarget,
+      querySelector: () => ({ focus() {} }),
+      focus() {},
+    };
+    const cleanup = outsideMenu.props.ref(fakeRoot);
+    assert.equal(typeof cleanup, 'function', '菜单根 ref 返回卸载清理函数');
+    const pointerDown = listeners.get('pointerdown');
+    assert.equal(typeof pointerDown, 'function', '菜单打开时监听 document pointerdown');
+    pointerDown({ target: insideTarget });
+    assert.equal(outsideClosed, 0, '菜单内 pointerdown 不关闭');
+    pointerDown({ target: { closest: () => ({}) } });
+    assert.equal(outsideClosed, 0, '触发按钮自身交给 onClick toggle，点外监听不抢先关闭');
+    pointerDown({ target: outsideTarget });
+    assert.equal(outsideClosed, 1, '点外 pointerdown 关闭菜单');
+    cleanup();
+    assert.equal(listeners.has('pointerdown'), false, '卸载时移除点外监听');
+  }
+
+  // ④ Inspector 接线的真实菜单：打开 open=true、禁用项带原因；关闭全部后进入空态 CTA。
+  {
+    const hooks = [];
+    let tree = render(Inspector, baseProps, hooks);
+    const triggerNode = walk(tree).find((node) => node.props?.['data-testid'] === 'wb-inspector-tab-menu-trigger');
+    assert.ok(triggerNode, '菜单触发按钮存在');
+    triggerNode.props.onClick();
+    tree = render(Inspector, baseProps, hooks);
+    const menuNode = walk(tree).find((node) => node.type === 'TabActionsMenu');
+    assert.ok(menuNode, 'InspectorHeader 渲染 TabActionsMenu（依赖表 stub；真实组件在③单独执行）');
+    assert.equal(menuNode.props.open, true, '点击 trigger 后菜单打开');
+    assert.equal(typeof menuNode.props.onClose, 'function', '菜单关闭回写 menuSourceKey');
+    const items = menuNode.props.items;
+    const others = items.find((item) => item.id === 'close-others');
+    const reopen = items.find((item) => item.id === 'reopen-recent');
+    assert.equal(others.disabled, false, '多个 tab 时关闭其他可用');
+    assert.equal(others.disabledReason, undefined, '可用项不带禁用原因');
+    assert.equal(reopen.disabled, true, '无最近关闭时重开最近禁用');
+    assert.equal(reopen.disabledReason, T('localWb4.inspector.tabDisabled.reopenRecent'), '禁用重开最近有原因');
+    const closeAll = items.find((item) => item.id === 'close-all');
+    closeAll.onSelect();
+    menuNode.props.onClose();
+    tree = render(Inspector, baseProps, hooks);
+    assert.equal(walk(tree).filter((node) => node.type === 'TabActionsMenu').length, 1, '关闭全部后菜单仍挂载但 open=false');
+    assert.equal(walk(tree).find((node) => node.type === 'TabActionsMenu').props.open, false, '菜单项点击后菜单关闭');
+    assert.equal(walk(tree).filter((node) => node.props?.['data-testid'] === 'wb-inspector-tab-reopen').length, 1, '关闭全部后显示重开 CTA');
+    assert.equal(walk(tree).filter((node) => node.props?.role === 'tabpanel').length, 0, '关闭全部后无残留正文');
+  }
+
+  // ⑤ 源码接线：空态/回焦/点外/禁用原因都必须真接到组件上。
+  {
+    const inspectorShellSrc = readFileSync(resolve(here, 'InspectorShell.tsx'), 'utf8');
+    const tabActionsMenuSrc = readFileSync(resolve(here, '..', 'side-pane-full-view', 'TabActionsMenu.tsx'), 'utf8');
+    for (const token of [
+      'wb-inspector-tab-reopen', 'wb-inspector-tabs-empty', 'wb-inspector-all-closed',
+      'localWb4.inspector.tabsEmpty', 'reopenLastSidePaneTab(syncedTabState)',
+      'INSPECTOR_EMPTY_FOCUS_SELECTOR', 'onApplyTabState(next)',
+      'open={menuSourceKey !== null}', 'onClose={() => onMenuSourceKeyChange(null)}',
+    ]) {
+      assert.ok(inspectorShellSrc.includes(token), `InspectorShell 接线 ${token}`);
+    }
+    for (const token of [
+      'pointerdown', 'stopPropagation()', 'aria-description', 'disabledReason',
+      'ArrowDown', 'ArrowUp', "'Home'", "'End'", 'wb-inspector-tab-menu-trigger', 'ENABLED_ITEM_SELECTOR',
+    ]) {
+      assert.ok(tabActionsMenuSrc.includes(token), `TabActionsMenu 接线 ${token}`);
+    }
+  }
 }
 
 if (savedWindow === undefined) delete globalThis.window;

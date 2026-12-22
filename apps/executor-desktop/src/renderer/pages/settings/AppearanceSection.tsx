@@ -2,10 +2,13 @@ import { useEffect, useState } from 'react';
 import { Check, Minus, Plus, RotateCcw } from 'lucide-react';
 import { Button, cn } from '../../ui';
 import { resolveTheme, type ResolvedTheme, type ThemeMode } from '../../theme/theme-mode';
-import { SettingsGroup, SettingsRow } from './SettingsPrimitives';
+import { SettingsGroup, SettingsRow, handleRadioGroupKeyDown } from './SettingsPrimitives';
 import { SettingsContextSummary, buildAppearanceSummaryRows } from './settings-density';
 import { createSettingsDensityTexts } from './settings-density-texts';
 import type { ConfigState } from './use-config-state';
+import {
+  loadTerminalFontSize, saveTerminalFontSize,
+} from '../../local-agent/terminal-preferences';
 
 const THEME_CARDS: ReadonlyArray<{
   mode: ThemeMode;
@@ -109,6 +112,7 @@ export default function AppearanceSection({ state }: { state: ConfigState }) {
   const { t, themeMode, applyThemeMode, uiFontSize, applyUiFontSize } = state;
   const d = createSettingsDensityTexts(state.locale);
   const resolvedTheme = useResolvedTheme(themeMode);
+  const [terminalFontSize, setTerminalFontSize] = useState(loadTerminalFontSize);
   const summaryRows = buildAppearanceSummaryRows({
     t,
     d,
@@ -118,6 +122,11 @@ export default function AppearanceSection({ state }: { state: ConfigState }) {
     uiLanguage: state.savedForm.uiLanguage,
     locale: state.locale,
   });
+
+  const applyTerminalFontSize = (value: number): void => {
+    setTerminalFontSize(saveTerminalFontSize(value));
+  };
+  const themeSelectedIndex = Math.max(0, THEME_CARDS.findIndex((card) => card.mode === themeMode));
 
   return (
     <div className="cfg-section space-y-6">
@@ -130,7 +139,7 @@ export default function AppearanceSection({ state }: { state: ConfigState }) {
           aria-label={t('cfg.gen.themeLabel')}
           className="grid gap-3 sm:grid-cols-3"
         >
-          {THEME_CARDS.map((card) => {
+          {THEME_CARDS.map((card, index) => {
             const selected = themeMode === card.mode;
             return (
               <button
@@ -138,7 +147,14 @@ export default function AppearanceSection({ state }: { state: ConfigState }) {
                 type="button"
                 role="radio"
                 aria-checked={selected}
+                tabIndex={index === themeSelectedIndex ? 0 : -1}
                 onClick={() => applyThemeMode(card.mode)}
+                onKeyDown={(event) => handleRadioGroupKeyDown(
+                  event,
+                  index,
+                  THEME_CARDS.length,
+                  (next) => applyThemeMode(THEME_CARDS[next].mode),
+                )}
                 className={cn(
                   'group flex flex-col gap-2.5 rounded-xl border p-3 text-left transition-all cursor-pointer select-none shadow-2xs',
                   selected
@@ -182,7 +198,8 @@ export default function AppearanceSection({ state }: { state: ConfigState }) {
               type="button"
               variant="secondary"
               size="xs"
-              aria-label="Decrease font size"
+              aria-label={t('settings.appearance.fontSizeDecrease')}
+              title={t('settings.appearance.fontSizeDecrease')}
               disabled={uiFontSize <= 12}
               onClick={() => applyUiFontSize(uiFontSize - 1)}
             >
@@ -195,7 +212,8 @@ export default function AppearanceSection({ state }: { state: ConfigState }) {
               type="button"
               variant="secondary"
               size="xs"
-              aria-label="Increase font size"
+              aria-label={t('settings.appearance.fontSizeIncrease')}
+              title={t('settings.appearance.fontSizeIncrease')}
               disabled={uiFontSize >= 18}
               onClick={() => applyUiFontSize(uiFontSize + 1)}
             >
@@ -207,11 +225,61 @@ export default function AppearanceSection({ state }: { state: ConfigState }) {
                 variant="ghost"
                 size="xs"
                 onClick={() => applyUiFontSize(14)}
+                aria-label={t('settings.appearance.fontSizeReset')}
                 title={t('settings.appearance.fontSizeReset')}
               >
                 <RotateCcw className="size-3" aria-hidden="true" />
               </Button>
             )}
+          </div>
+        </SettingsRow>
+
+        <SettingsRow
+          label={d('settings.density.appearance.terminalFontLabel')}
+          field="terminalFontSize"
+          hint={d('settings.density.appearance.terminalFontHint')}
+          controlWidth="auto"
+        >
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              aria-label={t('settings.appearance.terminalFontDecrease')}
+              title={t('settings.appearance.terminalFontDecrease')}
+              data-testid="cfg-terminal-font-size-decrease"
+              disabled={terminalFontSize <= 12}
+              onClick={() => applyTerminalFontSize(terminalFontSize - 1)}
+            >
+              <Minus className="size-3" aria-hidden="true" />
+            </Button>
+            <input
+              type="range"
+              min={12}
+              max={18}
+              step={1}
+              value={terminalFontSize}
+              aria-label={d('settings.density.appearance.terminalFontLabel')}
+              title={d('settings.density.appearance.terminalFontHint')}
+              data-testid="cfg-terminal-font-size"
+              onChange={(event) => applyTerminalFontSize(Number(event.target.value))}
+              className="w-24 accent-accent cursor-pointer"
+            />
+            <span className="min-w-[44px] text-center font-mono text-ui-xs font-medium tabular-nums text-fg-primary">
+              {terminalFontSize}px
+            </span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              aria-label={t('settings.appearance.terminalFontIncrease')}
+              title={t('settings.appearance.terminalFontIncrease')}
+              data-testid="cfg-terminal-font-size-increase"
+              disabled={terminalFontSize >= 18}
+              onClick={() => applyTerminalFontSize(terminalFontSize + 1)}
+            >
+              <Plus className="size-3" aria-hidden="true" />
+            </Button>
           </div>
         </SettingsRow>
 

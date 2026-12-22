@@ -62,6 +62,58 @@ export function writeStoredSidebarWidth(value: number): void {
   }
 }
 
+/** 拖动侧栏时的持久化去抖窗口（毫秒）；拖动结束由调用方 flush 立即落盘。 */
+export const SIDEBAR_WIDTH_PERSIST_DEBOUNCE_MS = 160;
+
+export interface SidebarWidthPersister {
+  /** 记录最新宽度并重置去抖计时器；窗口内多次调用只落盘最后一次。 */
+  schedule(value: number): void;
+  /** 立即写出尚未落盘的值并取消计时器；没有待写值时为空操作。 */
+  flush(): void;
+  /** 丢弃尚未落盘的值并取消计时器。 */
+  cancel(): void;
+}
+
+/** 侧栏宽度持久化去抖器：把拖动期的多次写入合并成停下后的一次 setItem。 */
+export function createSidebarWidthPersister(
+  write: (value: number) => void = writeStoredSidebarWidth,
+  delayMs: number = SIDEBAR_WIDTH_PERSIST_DEBOUNCE_MS,
+): SidebarWidthPersister {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let pending: number | null = null;
+
+  const clearTimer = (): void => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  return {
+    schedule(value: number): void {
+      pending = value;
+      clearTimer();
+      timer = setTimeout(() => {
+        timer = null;
+        const next = pending;
+        pending = null;
+        if (next !== null) write(next);
+      }, delayMs);
+    },
+    flush(): void {
+      if (pending === null) return;
+      const next = pending;
+      pending = null;
+      clearTimer();
+      write(next);
+    },
+    cancel(): void {
+      clearTimer();
+      pending = null;
+    },
+  };
+}
+
 export const NAV_ITEMS: NavItem[] = [
   { key: 'workbench', id: 'workbench-tab', panel: 'workbench-panel', label: shellT('shell.tab.workbench'), shortcutHint: '1', group: 'workspace', icon: Sparkles },
   { key: 'status', id: 'status-tab', panel: 'status-panel', label: shellT('shell.tab.status'), shortcutHint: '2', group: 'runtime', icon: Activity },

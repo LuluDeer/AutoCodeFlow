@@ -5,7 +5,7 @@
  * - 无 Electron 日志桥时优雅回退到会话命令输出或预览提示，支持自动滚底与清空。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Search, Terminal, Trash2, X } from 'lucide-react';
+import { ArrowDown, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Loader2, Search, Terminal, Trash2, X } from 'lucide-react';
 import { Badge, Button, IconButton, Input, cn } from '../../ui';
 import type { LocalStep } from '../types';
 import {
@@ -18,6 +18,10 @@ import {
   type TerminalFoldRow,
 } from '../terminal-search';
 import { terminalSearchT } from '../terminal-search-texts';
+import {
+  loadTerminalFontSize, subscribeTerminalFontSize,
+} from '../terminal-preferences';
+import { terminalT } from '../terminal-texts';
 
 export type BottomTerminalMode = 'logs' | 'commands';
 
@@ -52,6 +56,8 @@ interface TerminalLine {
   seq?: number;
 }
 
+type TerminalLoadStatus = 'loading' | 'error' | 'ready';
+
 const MAX_RUNTIME_LINES = 800;
 
 function readTerminalLogBridge(): TerminalLogBridge | null {
@@ -84,6 +90,15 @@ function classifyLineTone(text: string): TerminalLine['tone'] {
   if (/\b(error|err|failed|exception|fatal)\b|失败|异常/i.test(text)) return 'error';
   if (/\b(warn|warning)\b|警告/i.test(text)) return 'warn';
   return 'default';
+}
+
+function describeLogLoadError(error: unknown): string {
+  const detail = error instanceof Error
+    ? error.message.trim()
+    : typeof error === 'string'
+      ? error.trim()
+      : '';
+  return terminalT('terminal.bottom.loadLogsFailed', detail);
 }
 
 function shortTime(timestamp?: string): string {
@@ -141,11 +156,11 @@ function extractCommandLines(steps: readonly LocalStep[] | undefined): TerminalL
 function lineToneClass(tone: TerminalLine['tone']): string {
   switch (tone) {
     case 'command':
-      return 'text-sky-300';
+      return 'text-[var(--log-info)]';
     case 'error':
-      return 'text-rose-400';
+      return 'text-[var(--log-error)]';
     case 'warn':
-      return 'text-amber-300';
+      return 'text-[var(--log-warn)]';
     case 'muted':
       return 'text-[var(--log-fg)]/60';
     default:
@@ -223,6 +238,7 @@ function TerminalOutputView({
 
 interface TerminalPaneHeaderProps {
   mode: BottomTerminalMode;
+  panelId: string;
   displayedCount: number;
   searchOpen: boolean;
   foldCollapsed: boolean;
@@ -235,8 +251,11 @@ interface TerminalPaneHeaderProps {
   onClose: () => void;
 }
 
+const TERMINAL_MODE_TABS: readonly BottomTerminalMode[] = ['logs', 'commands'];
+
 function TerminalPaneHeader({
   mode,
+  panelId,
   displayedCount,
   searchOpen,
   foldCollapsed,
@@ -248,16 +267,37 @@ function TerminalPaneHeader({
   onClear,
   onClose,
 }: TerminalPaneHeaderProps): React.JSX.Element {
+  const tabId = (next: BottomTerminalMode): string => `${panelId}-tab-${next}`;
+  const panelDomId = `${panelId}-panel`;
+  const onTabsKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]'));
+    if (tabs.length === 0) return;
+    const index = tabs.indexOf(event.target as HTMLElement);
+    let next = -1;
+    if (event.key === 'ArrowRight') next = index < 0 ? 0 : (index + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') next = index < 0 ? tabs.length - 1 : (index - 1 + tabs.length) % tabs.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = tabs.length - 1;
+    if (next < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onSelectMode(TERMINAL_MODE_TABS[next]);
+    tabs[next]?.focus();
+  };
   return (
     <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle/80 bg-panel px-3 select-none">
       <div className="flex min-w-0 items-center gap-2">
         <Terminal className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
-        <span className="truncate text-ui-xs font-semibold text-fg-primary">终端 / 运行输出</span>
-        <div role="tablist" aria-label="终端输出模式" className="ml-1 inline-flex items-center rounded-md bg-subtle/70 p-0.5">
+        <span className="truncate text-ui-xs font-semibold text-fg-primary">{terminalT('terminal.bottom.title')}</span>
+        <div role="tablist" aria-label={terminalT('terminal.bottom.modeLabel')} onKeyDown={onTabsKeyDown}
+          className="ml-1 inline-flex items-center rounded-md bg-subtle/70 p-0.5">
           <button
             type="button"
             role="tab"
+            id={tabId('logs')}
+            aria-controls={panelDomId}
             aria-selected={mode === 'logs'}
+            tabIndex={mode === 'logs' ? 0 : -1}
             data-testid="wb-terminal-mode-logs"
             onClick={() => onSelectMode('logs')}
             className={cn(
@@ -265,12 +305,15 @@ function TerminalPaneHeader({
               mode === 'logs' ? 'bg-panel text-fg-primary shadow-2xs' : 'text-fg-muted hover:text-fg-primary',
             )}
           >
-            运行日志
+            {terminalT('terminal.bottom.logs')}
           </button>
           <button
             type="button"
             role="tab"
+            id={tabId('commands')}
+            aria-controls={panelDomId}
             aria-selected={mode === 'commands'}
+            tabIndex={mode === 'commands' ? 0 : -1}
             data-testid="wb-terminal-mode-commands"
             onClick={() => onSelectMode('commands')}
             className={cn(
@@ -278,14 +321,14 @@ function TerminalPaneHeader({
               mode === 'commands' ? 'bg-panel text-fg-primary shadow-2xs' : 'text-fg-muted hover:text-fg-primary',
             )}
           >
-            会话命令
+            {terminalT('terminal.bottom.commands')}
           </button>
         </div>
         <span
           data-testid="wb-terminal-line-count"
           className="inline-flex shrink-0 items-center rounded-full border border-border-subtle bg-subtle/60 px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-fg-muted tabular-nums"
         >
-          {displayedCount} 行
+          {terminalT('terminal.lines', displayedCount)}
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-1">
@@ -324,8 +367,8 @@ function TerminalPaneHeader({
           variant="ghost"
           size="sm"
           className="size-6 text-fg-muted hover:text-fg-primary"
-          label="清空输出"
-          title="清空输出"
+          label={terminalT('terminal.bottom.clear')}
+          title={terminalT('terminal.bottom.clear')}
           disabled={displayedCount === 0}
           data-testid="wb-terminal-clear"
           onClick={onClear}
@@ -337,8 +380,8 @@ function TerminalPaneHeader({
           variant="ghost"
           size="sm"
           className="size-6 text-fg-muted hover:text-fg-primary"
-          label="关闭终端"
-          title="关闭终端 (Ctrl+`)"
+          label={terminalT('terminal.close')}
+          title={terminalT('terminal.bottom.closeTitle')}
           data-testid="wb-terminal-close"
           onClick={onClose}
         >
@@ -608,8 +651,14 @@ export function BottomTerminalPane({
   const [runtimeLines, setRuntimeLines] = useState<TerminalLine[]>([]);
   const [hasBridge, setHasBridge] = useState<boolean>(() => readTerminalLogBridge() !== null);
   const [clearedCommandSeq, setClearedCommandSeq] = useState<number>(-1);
+  const [terminalFontSize, setTerminalFontSize] = useState(loadTerminalFontSize);
+  const [loadStatus, setLoadStatus] = useState<TerminalLoadStatus>(() => (readTerminalLogBridge() ? 'loading' : 'ready'));
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const lineCounterRef = useRef(0);
+  const loadSeqRef = useRef(0);
+
+  useEffect(() => subscribeTerminalFontSize(setTerminalFontSize), []);
 
   const appendRuntimeLine = useCallback((entry: RawLogEntry): void => {
     const formatted = formatRawLogEntry(entry);
@@ -626,31 +675,34 @@ export function BottomTerminalPane({
     });
   }, []);
 
-  useEffect(() => {
-    if (!open) return undefined;
+  const loadInitial = useCallback(async (): Promise<void> => {
     const bridge = readTerminalLogBridge();
-    setHasBridge(bridge !== null);
-    if (!bridge) return undefined;
-
-    let cancelled = false;
-
-    const loadInitial = async (): Promise<void> => {
-      try {
-        let initialRaw: readonly RawLogEntry[] = [];
-        if (typeof bridge.getRecentLogs === 'function') {
-          const res = await bridge.getRecentLogs();
-          if (Array.isArray(res)) {
-            initialRaw = res;
-          } else if (res && typeof res === 'object' && 'lines' in res && Array.isArray(res.lines)) {
-            initialRaw = res.lines;
-          }
-        } else if (typeof bridge.getTodayLogs === 'function') {
-          const res = await bridge.getTodayLogs();
-          if (res && Array.isArray(res.lines)) {
-            initialRaw = res.lines;
-          }
+    if (!bridge) {
+      setHasBridge(false);
+      setLoadStatus('ready');
+      setLoadError(null);
+      return;
+    }
+    const seq = ++loadSeqRef.current;
+    setLoadStatus('loading');
+    setLoadError(null);
+    try {
+      let initialRaw: readonly RawLogEntry[] = [];
+      if (typeof bridge.getRecentLogs === 'function') {
+        const res = await bridge.getRecentLogs();
+        if (Array.isArray(res)) {
+          initialRaw = res;
+        } else if (res && typeof res === 'object' && 'lines' in res && Array.isArray(res.lines)) {
+          initialRaw = res.lines;
         }
-        if (cancelled || initialRaw.length === 0) return;
+      } else if (typeof bridge.getTodayLogs === 'function') {
+        const res = await bridge.getTodayLogs();
+        if (res && Array.isArray(res.lines)) {
+          initialRaw = res.lines;
+        }
+      }
+      if (loadSeqRef.current !== seq) return;
+      if (initialRaw.length > 0) {
         const sliced = initialRaw.slice(-MAX_RUNTIME_LINES);
         const mapped: TerminalLine[] = [];
         for (const entry of sliced) {
@@ -665,10 +717,25 @@ export function BottomTerminalPane({
         if (mapped.length > 0) {
           setRuntimeLines((prev) => (prev.length > 0 ? prev : mapped));
         }
-      } catch {
-        // 忽略日志初始化异常，保持终端面板可用
       }
-    };
+      setLoadStatus('ready');
+      setLoadError(null);
+    } catch (error) {
+      if (loadSeqRef.current !== seq) return;
+      setLoadError(describeLogLoadError(error));
+      setLoadStatus('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const bridge = readTerminalLogBridge();
+    setHasBridge(bridge !== null);
+    if (!bridge) {
+      setLoadStatus('ready');
+      setLoadError(null);
+      return undefined;
+    }
 
     void loadInitial();
 
@@ -680,10 +747,10 @@ export function BottomTerminalPane({
     }
 
     return () => {
-      cancelled = true;
+      loadSeqRef.current += 1;
       if (typeof unsub === 'function') unsub();
     };
-  }, [open, appendRuntimeLine]);
+  }, [open, appendRuntimeLine, loadInitial]);
 
   const allCommandLines = useMemo(() => extractCommandLines(sessionSteps), [sessionSteps]);
 
@@ -734,16 +801,16 @@ export function BottomTerminalPane({
   if (!open) return null;
 
   const emptyMessage = mode === 'commands'
-    ? '当前会话暂无命令或工具执行输出。执行任务或工具调用后会在此实时展示。'
+    ? terminalT('terminal.bottom.emptyCommands')
     : hasBridge
-      ? '暂无运行输出，等待执行器日志流…'
-      : '未检测到 Electron 日志桥接（预览环境），暂无运行日志。可切换「会话命令」查看本会话工具输出。';
+      ? terminalT('terminal.bottom.emptyLogs')
+      : terminalT('terminal.bottom.emptyNoBridge');
 
   return (
     <section
       id={panelId}
       data-testid="wb-bottom-terminal"
-      aria-label="终端 / 运行输出"
+      aria-label={terminalT('terminal.bottom.title')}
       tabIndex={-1}
       onKeyDown={handlePaneKeyDown}
       className="relative rounded-xl border border-border-subtle bg-panel flex flex-col overflow-hidden shrink-0 shadow-2xs"
@@ -751,6 +818,7 @@ export function BottomTerminalPane({
     >
       <TerminalPaneHeader
         mode={mode}
+        panelId={panelId}
         displayedCount={displayedLines.length}
         searchOpen={searchOpen}
         foldCollapsed={foldCollapsed}
@@ -779,16 +847,52 @@ export function BottomTerminalPane({
         ref={scrollRef}
         onScroll={handleScroll}
         data-testid="wb-terminal-output"
-        className="flex-1 min-h-0 overflow-y-auto bg-[var(--log-bg)] px-3 py-2 font-mono text-[11.5px] leading-[1.55] text-[var(--log-fg)]"
+        id={`${panelId}-panel`}
+        role="tabpanel"
+        aria-labelledby={`${panelId}-tab-${mode}`}
+        aria-busy={mode === 'logs' && loadStatus === 'loading' ? true : undefined}
+        style={{ fontSize: `${terminalFontSize}px` }}
+        className="flex-1 min-h-0 overflow-y-auto bg-[var(--log-bg)] px-3 py-2 font-mono leading-[1.55] text-[var(--log-fg)]"
       >
-        <TerminalOutputView
-          rows={foldView.rows}
-          emptyMessage={emptyMessage}
-          matchIndices={matchIndices}
-          currentMatchLine={currentMatchLine}
-          registerMatchNode={registerMatchNode}
-          onExpandFold={handleToggleFold}
-        />
+        {mode === 'logs' && loadStatus === 'error' ? (
+          <div
+            role="alert"
+            data-testid="wb-terminal-load-error"
+            className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger-soft/40 px-2.5 py-1.5 font-sans text-xs text-danger"
+          >
+            <span className="min-w-0 break-words">{loadError ?? terminalT('terminal.bottom.loadLogsFailed', '')}</span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              className="shrink-0"
+              data-testid="wb-terminal-load-retry"
+              onClick={() => void loadInitial()}
+            >
+              {terminalT('terminal.retry')}
+            </Button>
+          </div>
+        ) : null}
+        {mode === 'logs' && loadStatus === 'loading' && displayedLines.length === 0 ? (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="wb-terminal-loading"
+            className="flex h-full items-center justify-center gap-1.5 px-4 text-center text-xs text-[var(--log-fg)]/70"
+          >
+            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+            {terminalT('terminal.bottom.loadingLogs')}
+          </div>
+        ) : mode === 'logs' && loadStatus === 'error' && displayedLines.length === 0 ? null : (
+          <TerminalOutputView
+            rows={foldView.rows}
+            emptyMessage={emptyMessage}
+            matchIndices={matchIndices}
+            currentMatchLine={currentMatchLine}
+            registerMatchNode={registerMatchNode}
+            onExpandFold={handleToggleFold}
+          />
+        )}
       </div>
       {displayedLines.length > 0 && !isAtBottom ? (
         <Button

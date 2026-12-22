@@ -69,14 +69,20 @@ let fakeLocale = 'zh';
 const texts = loadTs(resolve(here, 'file-tree-texts.ts'), {
   '../i18n': { resolveRendererLocale: () => fakeLocale },
 });
+// R28：组件新增键盘导航 / 引导线静态依赖，按严格依赖表显式注入（不改断言）。
+const fileTreeKeyboard = loadTs(resolve(here, 'file-tree-keyboard.ts'));
+const fileTreeGuide = loadTs(resolve(here, 'file-tree-guide.ts'));
+const workspaceLazyTree = loadTs(resolve(here, 'workspace-lazy-tree.ts'));
 const contextBudget = loadTs(resolve(here, 'context-budget.ts'));
 const vm = loadTs(resolve(here, 'view-model.ts'), {
   './types': { RELAY_MODEL_ID: 'relay-local' },
   './context-budget': contextBudget,
+  './followup-texts': { tFollow: (key) => key },
 });
 const apiMod = loadTs(resolve(here, 'api.ts'), {
   '../ipc-error': { ipcErrorMessage },
   './view-model': vm,
+  './workspace-dir-api': {},
 });
 
 // ── 最小 React 替身：槽位按 hook 调用顺序固定，effect 首渲染全跑、依赖变了才重跑 ──
@@ -135,10 +141,14 @@ function createHookHarness(args) {
   const runtime = createReactRuntime();
   const hookModule = loadHookModule(runtime.react);
   let latest = null;
+  const cleanups = [];
   const render = () => {
     runtime.beginRender();
     latest = hookModule.useWorkspaceFileContext(...args);
-    for (const effect of runtime.takeEffects()) effect();
+    for (const effect of runtime.takeEffects()) {
+      const off = effect();
+      if (typeof off === 'function') cleanups.push(off);
+    }
   };
   const settle = async () => {
     for (let i = 0; i < 30; i += 1) {
@@ -153,6 +163,7 @@ function createHookHarness(args) {
     current: () => latest,
     settle,
     act: async (mutate) => { mutate(latest); await settle(); return latest; },
+    unmount: () => { for (const off of cleanups.splice(0)) off(); },
   };
 }
 
@@ -181,6 +192,7 @@ function loadHookModule(reactStub) {
       tryBeginRefresh: () => false,
     },
     '../view-model': vm,
+    '../workspace-lazy-tree': workspaceLazyTree,
   });
   return mod;
 }
@@ -233,6 +245,9 @@ function renderFileTree(props) {
     '../file-tree-git-filter': filter,
     '../file-tree-status': status,
     '../file-tree-texts': textsReal,
+    '../file-tree-keyboard': fileTreeKeyboard,
+    '../file-tree-guide': fileTreeGuide,
+    '../workspace-lazy-tree': workspaceLazyTree,
     '../file-tree-virtual': {
       FILE_TREE_OVERSCAN: 4,
       FILE_TREE_ROW_HEIGHT: 28,
@@ -376,6 +391,157 @@ function renderFileTree(props) {
   delete globalThis.electronAPI;
 }
 
+// ⑤b R26-B：文件变化旁路 → force 重取；异会话 / 畸形 / 缺桥静默，卸载退订。
+{
+  const bridgeCalls = [];
+  let listener = null;
+  let offCount = 0;
+  globalThis.electronAPI = {
+    listWorkspaceFiles: async (payload) => {
+      bridgeCalls.push(payload);
+      return { ok: true, data: ['src/app.ts'] };
+    },
+    onWorkspaceFilesChanged: (cb) => {
+      listener = cb;
+      return () => { offCount += 1; };
+    },
+  };
+  setLocalStorage(memoryStorage({}));
+  const hook = createHookHarness([true, 'sess-watch']);
+  await hook.mount();
+  eq(bridgeCalls.length, 1, '首载仍只发一次列表 IPC');
+  ok(typeof listener === 'function', 'hook 订阅文件变化旁路通道');
+
+  listener({ sessionId: 'sess-watch', path: '/secret/a.ts', filename: 'a.ts' });
+  await hook.settle();
+  eq(bridgeCalls.length, 2, '命中会话触发强制重取');
+  eq(bridgeCalls[1], { sessionId: 'sess-watch' }, '刷新 payload 不携带任何路径字段');
+  ok(paths(hook.current().workspaceFiles).includes('src/app.ts'), '刷新后文件树仍有内容');
+
+  listener({ sessionId: 'other' });
+  await hook.settle();
+  eq(bridgeCalls.length, 2, '其它会话信号被忽略');
+  for (const bad of [null, undefined, {}, { sessionId: 42 }, '/abs/path']) listener(bad);
+  await hook.settle();
+  eq(bridgeCalls.length, 2, '畸形 / 含路径的载荷被忽略');
+
+  hook.unmount();
+  eq(offCount, 1, '卸载后退订 watcher 通道');
+  listener({ sessionId: 'sess-watch' });
+  await hook.settle();
+  eq(bridgeCalls.length, 2, '退订后迟到信号不再刷新');
+  clearLocalStorage();
+  delete globalThis.electronAPI;
+}
+
+// ⑤b2 R30：自动刷新（watcher）不置 loading、旧数据保持可见；手动刷新仍显示 loading。
+{
+  const bridgeCalls = [];
+  let listener = null;
+  let pending = null;
+  let data = ['src/app.ts'];
+  const deferred = () => {
+    let resolvePromise;
+    const promise = new Promise((resolve) => { resolvePromise = resolve; });
+    return { promise, resolve: resolvePromise };
+  };
+  globalThis.electronAPI = {
+    listWorkspaceFiles: (payload) => {
+      bridgeCalls.push(payload);
+      return pending ? pending.promise : Promise.resolve({ ok: true, data: data.slice() });
+    },
+    onWorkspaceFilesChanged: (cb) => {
+      listener = cb;
+      return () => {};
+    },
+  };
+  setLocalStorage(memoryStorage({}));
+  const hook = createHookHarness([true, 'sess-auto']);
+  await hook.mount();
+  eq(hook.current().filesLoading, false, '首载完成 loading=false');
+  eq(paths(hook.current().workspaceFiles), ['src/app.ts'], '首载数据就位');
+
+  data = ['src/app.ts', 'src/b.ts'];
+  pending = deferred();
+  listener({ sessionId: 'sess-auto' });
+  await hook.settle();
+  eq(bridgeCalls.length, 2, 'watcher 命中会话触发重取');
+  eq(hook.current().filesLoading, false, '自动刷新不置 loading');
+  eq(paths(hook.current().workspaceFiles), ['src/app.ts'], '自动刷新在途时旧数据保持可见');
+  pending.resolve({ ok: true, data: data.slice() });
+  await hook.settle();
+  eq(paths(hook.current().workspaceFiles), ['src/app.ts', 'src/b.ts'], '自动刷新完成后原位替换数据');
+  eq(hook.current().filesLoading, false, '自动刷新收尾不残留 loading');
+
+  data = ['src/app.ts', 'src/b.ts', 'src/c.ts'];
+  pending = deferred();
+  const manual = hook.current().refreshFiles();
+  await hook.settle();
+  eq(bridgeCalls.length, 3, '手动刷新发起重取');
+  eq(hook.current().filesLoading, true, '手动刷新仍显示 loading');
+  pending.resolve({ ok: true, data: data.slice() });
+  await manual;
+  await hook.settle();
+  eq(hook.current().filesLoading, false, '手动刷新收尾 loading=false');
+  eq(paths(hook.current().workspaceFiles), ['src/app.ts', 'src/b.ts', 'src/c.ts'], '手动刷新替换数据');
+
+  bridgeCalls.length = 0;
+  data = ['src/app.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'];
+  pending = deferred();
+  hook.current().refreshFiles();
+  await hook.settle();
+  eq(hook.current().filesLoading, true, '自动刷新后手动刷新仍可再次显示 loading');
+  pending.resolve({ ok: true, data: data.slice() });
+  await hook.settle();
+  eq(hook.current().filesLoading, false);
+
+  hook.unmount();
+  clearLocalStorage();
+  delete globalThis.electronAPI;
+}
+
+// ⑤c 缺桥：旧 preload 没有 onWorkspaceFilesChanged 时静默降级，不影响首载。
+{
+  const bridgeCalls = [];
+  globalThis.electronAPI = {
+    listWorkspaceFiles: async () => {
+      bridgeCalls.push(1);
+      return { ok: true, data: ['src/app.ts'] };
+    },
+  };
+  setLocalStorage(memoryStorage({}));
+  const hook = createHookHarness([true, 'sess-legacy']);
+  await hook.mount();
+  eq(bridgeCalls.length, 1, '缺 watcher 桥时首载照常');
+  ok(true, '缺 watcher 桥不抛错（noop 订阅）');
+  hook.unmount();
+  clearLocalStorage();
+  delete globalThis.electronAPI;
+}
+
+// ⑤d 桥投影 / 声明 / 白名单接线：只投 sessionId，新通道同步进类型与 e2e 白名单。
+{
+  const watcher = loadTs(resolve(here, '../../main/local-agent/workspace-file-watcher.ts'));
+  eq(watcher.WORKSPACE_FILE_CHANGE_CHANNEL, 'localAgent:workspaceFilesChanged', '旁路通道名固定');
+  eq(watcher.projectWorkspaceFileChange({ sessionId: ' s ', path: '/secret' }), { sessionId: 's' },
+    '投影只留 sessionId，路径字段丢弃');
+  eq(watcher.projectWorkspaceFileChange({ sessionId: 'x'.repeat(257) }), null, '超长会话 id 丢弃');
+
+  const preload = source('../../preload/index.ts');
+  ok(preload.includes("ipcRenderer.on('localAgent:workspaceFilesChanged', handler)"), 'preload 订阅固定通道');
+  ok(preload.includes('boundedText(raw.sessionId)'), 'preload 投影只取有界 sessionId');
+  ok(preload.includes('cb({ sessionId })'), 'preload 回调只带 sessionId');
+
+  const dts = source('../electron-api.d.ts');
+  ok(dts.includes('onWorkspaceFilesChanged?'), '桥类型声明为可选方法');
+  ok(dts.includes("_Eq<keyof WorkspaceFileChangeEvent, 'sessionId'>"), '事件形状钉死单键');
+  ok(source('types.ts').includes('onWorkspaceFilesChanged?'), 'LocalAgentBridge 同步可选通道');
+  ok(readFileSync(resolve(here, '../../../e2e/desktop-smoke.spec.js'), 'utf8').includes("'onWorkspaceFilesChanged'"),
+    '新通道进入 desktop-smoke 白名单');
+  ok(source('components/useWorkspaceFileContext.ts').includes('subscribeWorkspaceFileChanges(selectedId'),
+    'hook 订阅旁路信号');
+}
+
 // ⑥ 文案 zh/en 成对（编译期由 Record<keyof ZH> 兜底，这里再钉一次运行时口径）。
 {
   eq(Object.keys(texts.FILE_TREE_ZH).sort().join('|'), Object.keys(texts.FILE_TREE_EN).sort().join('|'), 'zh/en 键集一致');
@@ -417,6 +583,8 @@ function renderFileTree(props) {
   ok(hook.includes("'localwb.files.showHidden.v1'"), '持久化键只此一处');
   ok(hook.includes('workspaceFileListPayload(sessionId, showHidden)'), 'loader 用统一 payload 助手');
   ok(hook.includes('refreshFiles({ force: true })'), '切换后强制真实刷新');
+  ok(hook.includes('refreshFiles({ force: true, auto: true })'), 'watcher 自动刷新走 auto，不置 loading');
+  ok(hook.includes('refreshFiles({ auto: true })'), '可见轮询 / 终态自动刷新走 auto');
   ok(hook.includes('}, [showHidden]);'), '刷新效应只跟随开关变量');
 
   const apiSrc = source('api.ts');

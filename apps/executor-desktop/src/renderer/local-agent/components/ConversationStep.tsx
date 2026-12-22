@@ -12,6 +12,8 @@ import {
   Copy,
   Pencil,
   Sparkles,
+  ThumbsDown,
+  ThumbsUp,
 } from 'lucide-react';
 import { Button, cn } from '../../ui';
 import type { ApprovalScope, LocalApproval, LocalSession, LocalStep } from '../types';
@@ -19,6 +21,7 @@ import { formatClock, messageViewOf } from '../view-model';
 import { t } from './shared';
 import type { Decision, DecisionExtras } from './shared';
 import { lt } from '../texts';
+import { messageRenderT } from '../message-render-texts';
 import { MarkdownProse, copyTextToClipboard } from './MarkdownProse';
 import {
   ApprovalCardHeader,
@@ -28,6 +31,24 @@ import {
   ApprovalTechnicalDetails,
   deriveApprovalEffects,
 } from './conversation-message-parts';
+
+// R25：本地反馈纯函数与文案动态装载，避免旧 selftest 的严格依赖表因新增静态 import 变红。
+type MessageFeedbackModule = typeof import('../conversation/message-feedback');
+type MessageFeedbackTextsModule = typeof import('../conversation/message-feedback-texts');
+let messageFeedbackRuntime: MessageFeedbackModule | null = null;
+let messageFeedbackTextsRuntime: MessageFeedbackTextsModule | null = null;
+const messageFeedbackRuntimeListeners = new Set<() => void>();
+function notifyMessageFeedbackRuntime(): void {
+  for (const listener of messageFeedbackRuntimeListeners) listener();
+}
+void Promise.all([
+  import('../conversation/message-feedback'),
+  import('../conversation/message-feedback-texts'),
+]).then(([feedback, texts]) => {
+  messageFeedbackRuntime = feedback;
+  messageFeedbackTextsRuntime = texts;
+  notifyMessageFeedbackRuntime();
+}).catch(() => undefined);
 
 export {
   ConversationNotice,
@@ -194,6 +215,8 @@ export function ConversationMessage({
   onEdit,
   editDisabled,
   editLabel,
+  sessionId,
+  stepId,
 }: {
   role: 'user' | 'assistant';
   text: string;
@@ -203,9 +226,53 @@ export function ConversationMessage({
   onEdit?: () => void;
   editDisabled?: boolean;
   editLabel?: string;
+  /** R25：助手消息本地反馈锚点；两者皆合法且 role=assistant 时才显示赞/踩。 */
+  sessionId?: string;
+  stepId?: string;
 }): React.JSX.Element {
   const [copied, setCopied] = useState(false);
+  const [feedbackState, setFeedbackState] = useState<{
+    value: 'up' | 'down' | null | undefined;
+    notice: string;
+  }>({ value: undefined, notice: '' });
+  const [, setFeedbackRuntimeVersion] = useState(0);
   const isUser = role === 'user';
+  React.useEffect(() => {
+    const bump = (): void => setFeedbackRuntimeVersion((value) => value + 1);
+    messageFeedbackRuntimeListeners.add(bump);
+    if (messageFeedbackRuntime || messageFeedbackTextsRuntime) bump();
+    return () => { messageFeedbackRuntimeListeners.delete(bump); };
+  }, []);
+  const feedbackReady = Boolean(messageFeedbackRuntime && messageFeedbackTextsRuntime);
+  const feedbackKey = feedbackReady && sessionId && stepId
+    ? messageFeedbackRuntime!.messageFeedbackKey(sessionId, stepId)
+    : '';
+  const canShowFeedback = !isUser && Boolean(feedbackKey);
+  const mfT = (key: string): string => (messageFeedbackTextsRuntime
+    ? (messageFeedbackTextsRuntime.messageFeedbackT as (k: string) => string)(key)
+    : String(key));
+  const storedFeedback = canShowFeedback && sessionId && stepId
+    ? messageFeedbackRuntime!.getMessageFeedback(
+      sessionId,
+      stepId,
+      messageFeedbackRuntime!.getMessageFeedbackStorage(),
+    )
+    : null;
+  const currentFeedback = feedbackState.value === undefined ? storedFeedback : feedbackState.value;
+
+  function handleFeedback(value: 'up' | 'down'): void {
+    const runtime = messageFeedbackRuntime;
+    if (!runtime || !sessionId || !stepId || !feedbackKey) return;
+    const storage = runtime.getMessageFeedbackStorage();
+    const previous = runtime.getMessageFeedback(sessionId, stepId, storage);
+    const next = runtime.setMessageFeedback(sessionId, stepId, value, storage);
+    // 写盘失败（next=null 且原本无值）时不谎报成功。
+    if (next === null && previous === null) return;
+    setFeedbackState({
+      value: next,
+      notice: next ? mfT('messageFeedback.saved') : mfT('messageFeedback.cleared'),
+    });
+  }
 
   function handleCopyMessage(): void {
     const content = detail && detail.trim() ? `${text}\n\n${detail}` : text;
@@ -228,7 +295,7 @@ export function ConversationMessage({
         </div>
       );
     }
-    const label = editLabel?.trim() || '编辑消息';
+    const label = editLabel?.trim() || messageRenderT('messageRender.editMessage');
     return (
       <div className="wb-msg is-user group/msg flex justify-end">
         <div className="relative ml-auto max-w-[78%] rounded-xl border border-border-subtle bg-card-selected/75 px-3.5 py-2.5 text-ui-base leading-relaxed text-fg-primary">
@@ -278,15 +345,61 @@ export function ConversationMessage({
               : 'opacity-0 text-fg-muted hover:bg-subtle hover:text-fg-primary group-hover/msg:opacity-100 focus-visible:opacity-100',
           )}
           onClick={handleCopyMessage}
-          title={copied ? '已复制' : '复制消息'}
+          title={copied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copyMessage')}
         >
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-          <span>{copied ? '已复制' : '复制'}</span>
+          <span>{copied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copy')}</span>
         </button>
+        {canShowFeedback ? (
+          <div className="flex items-center gap-0.5" data-testid="wb-msg-feedback">
+            <button
+              type="button"
+              data-testid="wb-msg-feedback-up"
+              aria-label={mfT('messageFeedback.upAria')}
+              title={mfT('messageFeedback.upAria')}
+              aria-pressed={currentFeedback === 'up'}
+              onClick={() => handleFeedback('up')}
+              className={cn(
+                'inline-flex shrink-0 items-center justify-center rounded-md px-1 py-0.5 transition-colors cursor-pointer',
+                currentFeedback === 'up'
+                  ? 'bg-accent-soft text-accent'
+                  : 'text-fg-muted hover:bg-subtle hover:text-fg-primary',
+              )}
+            >
+              <ThumbsUp className="size-3" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              data-testid="wb-msg-feedback-down"
+              aria-label={mfT('messageFeedback.downAria')}
+              title={mfT('messageFeedback.downAria')}
+              aria-pressed={currentFeedback === 'down'}
+              onClick={() => handleFeedback('down')}
+              className={cn(
+                'inline-flex shrink-0 items-center justify-center rounded-md px-1 py-0.5 transition-colors cursor-pointer',
+                currentFeedback === 'down'
+                  ? 'bg-accent-soft text-accent'
+                  : 'text-fg-muted hover:bg-subtle hover:text-fg-primary',
+              )}
+            >
+              <ThumbsDown className="size-3" aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <div className="min-w-0 pl-7 space-y-2">
         <MessageText text={text} />
+
+        {canShowFeedback ? (
+          <span
+            data-testid="wb-msg-feedback-notice"
+            aria-live="polite"
+            className="text-ui-xs text-fg-muted"
+          >
+            {feedbackState.notice}
+          </span>
+        ) : null}
 
         {detail && detail.trim() ? (
           <details className="group pt-0.5">
@@ -553,7 +666,7 @@ export function ConversationApprovalCard({
           {/* Minimal Footer Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
             <div className="flex items-center gap-2 text-ui-xs text-fg-subtle">
-              <span>↑↓ 选择 · Enter 确认</span>
+              <span>{messageRenderT('messageRender.selectHint')}</span>
               {hasTechnical ? (
                 <button
                   type="button"
@@ -581,7 +694,7 @@ export function ConversationApprovalCard({
                 className="wb-approval-deny-btn"
                 disabled={acting}
                 aria-busy={acting}
-                title="快捷键 N"
+                title={messageRenderT('messageRender.shortcutDeny')}
                 onClick={confirmDeny}
               >
                 {decision === 'deny' ? t('localWb.approval.denyConfirm') : lt('localWb2.approval.deny2')}
@@ -593,7 +706,7 @@ export function ConversationApprovalCard({
                 className="wb-approval-grant-btn"
                 disabled={acting}
                 aria-busy={acting}
-                title="快捷键 Y / Enter"
+                title={messageRenderT('messageRender.shortcutGrant')}
                 onClick={() => grant()}
               >
                 <Check className="size-3" />

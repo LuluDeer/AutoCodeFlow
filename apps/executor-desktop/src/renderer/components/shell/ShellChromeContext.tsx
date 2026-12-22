@@ -76,7 +76,7 @@ export function ShellWindowButtons({ className }: ShellWindowButtonsProps) {
         onClick={onRequestClose}
         title={shellT('shell.winCloseTitle')}
         aria-label={shellT('shell.winCloseAria')}
-        className="app-no-drag flex h-7 w-8 items-center justify-center rounded-md text-fg-muted hover:bg-danger hover:text-white transition-colors cursor-pointer"
+        className="app-no-drag flex h-7 w-8 items-center justify-center rounded-md text-fg-muted hover:bg-danger hover:text-on-danger transition-colors cursor-pointer"
       >
         <X className="size-3.5" />
       </button>

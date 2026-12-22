@@ -53,7 +53,11 @@ globalThis.window = {
 };
 
 const connection = loadTsModule(resolve(srcRoot, 'main/local-agent/connection.ts'));
-const connApi = loadTsModule(resolve(here, 'connection-api.ts'));
+let followupLocaleStub = 'zh';
+const followupTexts = loadTsModule(resolve(here, 'followup-texts.ts'), { '../i18n': { getRendererLocale: () => followupLocaleStub } });
+const connApi = loadTsModule(resolve(here, 'connection-api.ts'), {
+  './followup-texts': followupTexts,
+});
 const connText = loadTsModule(resolve(here, 'texts-connect.ts'));
 const tabSwitch = loadTsModule(resolve(rendererRoot, 'tab-switch.ts'));
 const vm = loadTsModule(resolve(rendererRoot, 'acf-console/view-model.ts'));
@@ -253,6 +257,48 @@ await test('P1 定位到此设备：行内展开详情卡且保留 console 入�
   panel.locateExecutor('e-1', PROGRAM.address);
   assert.equal(dispatched.length, 1);
   assert.deepEqual(dispatched[0].detail, { tab: 'console', executorId: 'e-1' });
+});
+
+await test('R30 i18n：connection-api 错误兜底随 locale 切换', async () => {
+  followupLocaleStub = 'zh';
+  await assert.rejects(
+    () => connApi.listLocalPrograms(makeApi({ listLocalPrograms: async () => ({ ok: true, data: { items: [] } }) })),
+    /中台程序列表响应不是数组/,
+    'zh 错误兜底逐字不变',
+  );
+  await assert.rejects(
+    () => connApi.getConnectionStatus(makeApi({ getConnectionStatus: async () => ({ ok: false, error: '' }) })),
+    /连接状态读取失败/,
+    'zh 连接状态读取失败兜底',
+  );
+  followupLocaleStub = 'en';
+  await assert.rejects(
+    () => connApi.listLocalPrograms(makeApi({ listLocalPrograms: async () => ({ ok: true, data: { items: [] } }) })),
+    /not an array/,
+    'en 错误兜底为英文',
+  );
+  await assert.rejects(
+    () => connApi.getConnectionStatus(makeApi({ getConnectionStatus: async () => ({ ok: false, error: '' }) })),
+    /Failed to read connection status/,
+    'en 连接状态读取失败兜底',
+  );
+  assert.equal(followupTexts.tFollowForLocale('zh', 'followup.conn.unknownState'), '未知');
+  assert.equal(followupTexts.tFollowForLocale('en', 'followup.conn.unknownState'), 'Unknown');
+  connApi.setConnStatusLocale('en');
+  assert.equal(connApi.connectionUnknownLabel(), 'Unknown', '未知态 en 覆盖仍生效');
+  connApi.setConnStatusLocale('zh');
+  assert.equal(connApi.connectionUnknownLabel(), '未知', '未知态 zh');
+  connApi.setConnStatusLocale(null);
+  assert.equal(connApi.connectionUnknownLabel(), 'Unknown', '无覆盖时跟随真实 locale（en）');
+  followupLocaleStub = 'zh';
+  assert.equal(connApi.connectionUnknownLabel(), '未知', '无覆盖时跟随真实 locale（zh）');
+  const zhKeys = Object.keys(followupTexts.FOLLOWUP_TEXTS_ZH).sort();
+  const enKeys = Object.keys(followupTexts.FOLLOWUP_TEXTS_EN).sort();
+  assert.deepEqual(zhKeys, enKeys, 'followup-texts zh/en 键集成对');
+  for (const key of zhKeys) {
+    assert.ok(typeof followupTexts.FOLLOWUP_TEXTS_ZH[key] === 'string' && followupTexts.FOLLOWUP_TEXTS_ZH[key].length > 0, `zh ${key} 非空`);
+    assert.ok(typeof followupTexts.FOLLOWUP_TEXTS_EN[key] === 'string' && followupTexts.FOLLOWUP_TEXTS_EN[key].length > 0, `en ${key} 非空`);
+  }
 });
 
 await test('文案 zh/en 键位成对', () => {

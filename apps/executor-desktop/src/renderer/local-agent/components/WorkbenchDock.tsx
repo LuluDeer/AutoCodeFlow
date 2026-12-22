@@ -11,6 +11,7 @@ import {
 import { Badge, Button, IconButton, Input, Kbd, NativeSelect, cn, type StatusTone } from '../../ui';
 import type { ApprovalScope, LocalApproval } from '../types';
 import { lt } from '../texts';
+import { messageRenderT } from '../message-render-texts';
 import { t } from './shared';
 import type { Decision, DecisionExtras } from './shared';
 import WorkbenchComposer from './WorkbenchComposer';
@@ -42,15 +43,6 @@ export function focusApprovalDock(): boolean {
     return false;
   }
 }
-
-const DOCK_TEXT = {
-  prev: '上一条',
-  next: '下一条',
-  expand: '展开全部',
-  collapse: '收起',
-  copy: '复制',
-  copied: '已复制',
-} as const;
 
 const COMMAND_CLAMP_LINES = 3;
 const COMMAND_CLAMP_CHARS = 240;
@@ -240,12 +232,12 @@ export function ApprovalDockCard({ item, actingKey, onDecide, current = true }: 
                 onClick={() => setExpanded((value) => !value)}
               >
                 {expanded ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
-                {expanded ? DOCK_TEXT.collapse : DOCK_TEXT.expand}
+                {expanded ? messageRenderT('messageRender.collapse') : messageRenderT('messageRender.expandAll')}
               </Button>
             ) : null}
             <Button type="button" variant="ghost" size="xs" onClick={copyCommand}>
               <Copy className="size-3" />
-              {copied ? DOCK_TEXT.copied : DOCK_TEXT.copy}
+              {copied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copy')}
             </Button>
           </div>
         </div>
@@ -443,8 +435,8 @@ export default function WorkbenchDock(props: WorkbenchDockProps): React.JSX.Elem
                       type="button"
                       variant="ghost"
                       size="sm"
-                      label={DOCK_TEXT.prev}
-                      title={DOCK_TEXT.prev}
+                      label={messageRenderT('messageRender.prevApproval')}
+                      title={messageRenderT('messageRender.prevApproval')}
                       disabled={index === 0}
                       onClick={() => moveTo(index - 1)}
                     >
@@ -457,8 +449,8 @@ export default function WorkbenchDock(props: WorkbenchDockProps): React.JSX.Elem
                       type="button"
                       variant="ghost"
                       size="sm"
-                      label={DOCK_TEXT.next}
-                      title={DOCK_TEXT.next}
+                      label={messageRenderT('messageRender.nextApproval')}
+                      title={messageRenderT('messageRender.nextApproval')}
                       disabled={index >= total - 1}
                       onClick={() => moveTo(index + 1)}
                     >

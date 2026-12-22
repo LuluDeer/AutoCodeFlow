@@ -7,7 +7,8 @@ export type BridgeMethod =
   | 'listSkills' | 'saveSkill' | 'deleteSkill'
   | 'listCommands' | 'saveCommand' | 'deleteCommand'
   | 'listHooks' | 'saveHook' | 'deleteHook'
-  | 'listHookTrust' | 'setHookTrust';
+  | 'listHookTrust' | 'setHookTrust'
+  | 'getStorageUsage' | 'clearStorageCache';
 
 type AsyncFn = (...args: unknown[]) => Promise<unknown>;
 type BridgeLike = Record<string, unknown>;

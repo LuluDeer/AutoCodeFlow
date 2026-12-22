@@ -2,7 +2,7 @@
  * 设置页「快捷键」分区：真实动作表格 + 改键捕获 + 冲突检测 + 恢复默认。
  * 键位持久化与冲突判定全部走 renderer/shortcuts 的纯模块，不新增 IPC 通道。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Kbd } from '../../ui';
 import { primaryModifier } from '../../shortcuts/platform';
 import {
@@ -34,6 +34,7 @@ export default function ShortcutSettingsSection({ state }: { state: ConfigState 
   const [bindings, setBindings] = useState<ShortcutBindings>(() => loadShortcutBindings());
   const [capturing, setCapturing] = useState<GlobalShortcutAction | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const captureTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const syncFromStorage = useCallback(() => {
     setBindings(loadShortcutBindings());
@@ -54,8 +55,18 @@ export default function ShortcutSettingsSection({ state }: { state: ConfigState 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
+        event.stopPropagation();
         setCapturing(null);
         setNotice({ tone: 'success', text: t('shortcuts.cancel') });
+        // Esc 取消后把焦点还给触发改键的按钮，键盘用户不会掉到 body。
+        captureTriggerRef.current?.focus();
+        return;
+      }
+      // Tab/Shift+Tab 放行并退出捕获态：不 preventDefault，焦点交给浏览器按
+      // 默认顺序移动；同时必须撤掉 window capture 监听，否则焦点虽离开，
+      // 下一个控件上的 Enter/Space/输入仍会被这里 preventDefault 吞掉。
+      if (event.key === 'Tab') {
+        setCapturing(null);
         return;
       }
       event.preventDefault();
@@ -91,7 +102,8 @@ export default function ShortcutSettingsSection({ state }: { state: ConfigState 
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [capturing, bindings, state.locale, t]);
 
-  function beginCapture(action: GlobalShortcutAction): void {
+  function beginCapture(action: GlobalShortcutAction, trigger: HTMLButtonElement | null): void {
+    captureTriggerRef.current = trigger;
     setCapturing(action);
     setNotice(null);
   }
@@ -138,7 +150,7 @@ export default function ShortcutSettingsSection({ state }: { state: ConfigState 
                     <button
                       type="button"
                       data-testid={`shortcut-change-${action}`}
-                      onClick={() => beginCapture(action)}
+                      onClick={(event) => beginCapture(action, event.currentTarget)}
                       disabled={capturing !== null && capturing !== action}
                       className="rounded-lg border border-border-default px-2.5 py-1 text-ui-xs text-fg-secondary transition-colors hover:border-border-strong hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                     >
@@ -152,7 +164,7 @@ export default function ShortcutSettingsSection({ state }: { state: ConfigState 
         </div>
 
         {capturing && (
-          <p role="status" className="text-ui-xs text-fg-muted">
+          <p role="status" aria-live="polite" className="text-ui-xs text-fg-muted">
             {t('shortcuts.captureHint')}
           </p>
         )}

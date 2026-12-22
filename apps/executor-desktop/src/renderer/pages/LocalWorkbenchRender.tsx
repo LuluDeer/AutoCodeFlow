@@ -13,6 +13,7 @@ import TerminalSessionPane from '../local-agent/components/TerminalSessionPane';
 import { canRelaunch, failureCardOf } from '../local-agent/view-model';
 import { projectBackgroundWorks } from '../local-agent/conversation/background-works';
 import { projectSubagentSessions } from '../local-agent/conversation/subagents';
+import { relativeSessionTime } from '../local-agent/workbench-empty';
 import { conversationTurns, employeeStateText } from '../local-agent/components/ConversationStep';
 import { t } from '../local-agent/components/shared';
 import { useLocalWorkbenchController } from '../local-agent/components/useLocalWorkbenchController';
@@ -24,6 +25,47 @@ import { TERMINAL_HEIGHT_MAX, TERMINAL_HEIGHT_MIN } from './LocalWorkbenchShell'
 
 type Shell = ReturnType<typeof useWorkbenchShell>;
 type Controller = ReturnType<typeof useLocalWorkbenchController>;
+
+/** 顶栏「会话最后活动」投影所需的最小会话字段，不依赖完整 LocalSession。 */
+export interface WorkspaceActivitySession {
+  workspaceRoot?: string | null;
+  updatedAt?: string | null;
+  deletedAt?: string | null;
+}
+
+/**
+ * 从当前 workspaceRoot 的会话派生最后活动时间：过滤软删与脏时间，取 max(updatedAt)。
+ * 纯函数、无 IPC、无定时器；非法/空输入返回 null，不渲染胶囊。
+ */
+export function deriveWorkspaceLastActive(
+  sessions: readonly WorkspaceActivitySession[] | null | undefined,
+  workspaceRoot: string | null | undefined,
+): string | null {
+  const root = typeof workspaceRoot === 'string' ? workspaceRoot.trim() : '';
+  if (!root || !Array.isArray(sessions)) return null;
+  let latest = 0;
+  let latestIso: string | null = null;
+  for (const item of sessions) {
+    if (!item || item.deletedAt) continue;
+    const itemRoot = typeof item.workspaceRoot === 'string' ? item.workspaceRoot.trim() : '';
+    if (itemRoot !== root || typeof item.updatedAt !== 'string') continue;
+    const ms = Date.parse(item.updatedAt);
+    if (!Number.isFinite(ms)) continue;
+    // 相同时间保持首次出现，避免无意义抖动。
+    if (ms > latest || (ms === latest && latestIso === null)) {
+      latest = ms;
+      latestIso = item.updatedAt;
+    }
+  }
+  return latestIso;
+}
+
+/** 复用左栏相对时间口径，交给 lt() 生成和会话行同文案的紧凑胶囊文本。 */
+function lastActiveTextOf(iso: string | null): string | null {
+  const relative = relativeSessionTime(iso);
+  if (!relative) return null;
+  return relative.value === undefined ? lt(relative.key) : lt(relative.key, relative.value);
+}
 
 /** 当前 provider/model 的真实上下文窗口；未知时返回 null，绝不猜数。 */
 function contextWindowOf(c: Controller): number | null {
@@ -45,21 +87,29 @@ export interface HeaderSessionView {
   relaunchable: boolean;
   workspaceName: string | null;
   branch: string | null;
+  /** 当前工作区会话最后活动（ISO / 相对文案）；两者都有才显示胶囊。 */
+  lastActiveAt: string | null;
+  lastActiveText: string | null;
 }
 
 /** 顶栏会话胶囊的派生字段；workspaceName / branch 由页面按原源码断言保留。 */
 export function buildHeaderSession(
   session: NonNullable<Controller['activeSession']>,
   busy: boolean,
+  sessions?: readonly WorkspaceActivitySession[] | null,
 ): Omit<HeaderSessionView, 'workspaceName' | 'branch'> {
+  const workspaceRoot = session.workspaceRoot || '';
+  const lastActiveAt = deriveWorkspaceLastActive(sessions, workspaceRoot);
   return {
     id: session.id,
-    workspaceRoot: session.workspaceRoot || '',
+    workspaceRoot,
     title: session.title || session.goal,
     status: session.status,
     statusText: t(`localWb.status.${session.status}`),
     stateText: employeeStateText(session, conversationTurns(session)),
     relaunchable: canRelaunch(session) && !busy && !failureCardOf(session),
+    lastActiveAt,
+    lastActiveText: lastActiveTextOf(lastActiveAt),
   };
 }
 
@@ -72,10 +122,12 @@ export interface InspectorPropsArgs {
   closeDrawer: () => void;
   focusApprovals: () => void;
   onInspectorTabChange: (tab: InspectorTab) => void;
+  /** Git 写操作成功后刷新顶栏分支胶囊（由 LocalWorkbench 提供）。 */
+  onGitWritten?: () => void;
 }
 
 export function buildInspectorProps({
-  c, shell, lastTab, fullViewEnabled, inspectorInline, closeDrawer, focusApprovals, onInspectorTabChange,
+  c, shell, lastTab, fullViewEnabled, inspectorInline, closeDrawer, focusApprovals, onInspectorTabChange, onGitWritten,
 }: InspectorPropsArgs): React.ComponentProps<typeof SessionInspector> {
   return {
     activeSession: c.activeSession,
@@ -102,6 +154,7 @@ export function buildInspectorProps({
     onToggleFile: c.toggleFile,
     onPreviewFile: (path) => void c.previewFile(path),
     onRefreshFiles: () => void c.refreshFiles(),
+    onGitWritten,
     // R20：隐藏文件开关（状态与持久化都在 useWorkspaceFileContext，经 controller 展开透传）。
     showHidden: c.showHidden,
     onToggleShowHidden: () => c.setShowHidden(!c.showHidden),
@@ -219,6 +272,13 @@ export function renderWorkbenchHeader({
   c, shell, connectionText, connectionTone, connectionOpen, headerSession, sidebarCollapsed, restoreAutoCollapseLatch,
   toggleConnection, toggleTerminal, startNewSession,
 }: HeaderSectionArgs): React.JSX.Element {
+  // 每次渲染按当前 workspaceRoot + sessions 重算；切换工作区或新事件自然刷新，无轮询。
+  const lastActiveAt = headerSession
+    ? deriveWorkspaceLastActive(c.sessions, headerSession.workspaceRoot)
+    : null;
+  const headerSessionForHeader = headerSession
+    ? { ...headerSession, lastActiveAt, lastActiveText: lastActiveTextOf(lastActiveAt) }
+    : null;
   return (
     <WorkbenchHeader
       connectionText={connectionText}
@@ -230,7 +290,7 @@ export function renderWorkbenchHeader({
       drawer={shell.effectiveDrawer}
       railId="localwb-session-rail"
       connectionId="wb-connection-popover"
-      session={headerSession}
+      session={headerSessionForHeader}
       onToggleConnection={toggleConnection}
       onNewSession={() => startNewSession()}
       onOpenConfig={c.openConfig}
@@ -271,6 +331,7 @@ export function buildConversationProps(
   onRelaunch: Shell['onRelaunch'],
 ): Omit<NonNullable<React.ComponentProps<typeof WorkbenchConversation>>, 'messageQueue'> {
   const backgroundWorks = projectBackgroundWorks(c.sessions, c.selectedId);
+  const directSubsessions = projectSubagentSessions(c.sessions, c.activeSession?.id);
   return {
     activeSession: c.activeSession!,
     steps: c.steps,
@@ -290,6 +351,7 @@ export function buildConversationProps(
     onModelChange: c.setModel,
     permissionMode: c.activeSession!.permissionMode ?? 'guarded',
     onPermissionModeChange: (mode) => { void c.setPermissionMode(mode); },
+    onApprovePlan: () => { void c.approvePlan(); },
     usageTotal: shell.usageTotal,
     onDecide,
     onMessageChange: c.setMessage,
@@ -319,6 +381,9 @@ export function buildConversationProps(
     backgroundWorksBridgeReady: c.bridgeOk,
     onOpenBackgroundWork: c.selectSession,
     onCancelBackgroundWork: (id) => { void c.cancelSession(id); },
+    subsessions: directSubsessions,
+    onOpenSubsession: c.selectSession,
+    onCancelSubsession: (id) => { void c.cancelSession(id); },
   };
 }
 
@@ -331,7 +396,7 @@ export function renderTerminalDock({ c, shell, closeTerminal }: TerminalDockArgs
           orientation="horizontal"
           onResize={shell.panes.onResizeTerminal}
           onReset={shell.panes.onResetTerminal}
-          ariaLabel="调整终端面板高度"
+          ariaLabel={t('cfg.localWb.terminalResizeAria')}
           ariaControls="localwb-bottom-terminal"
           ariaValueNow={shell.panes.terminalHeight}
           ariaValueMin={TERMINAL_HEIGHT_MIN}
@@ -342,6 +407,8 @@ export function renderTerminalDock({ c, shell, closeTerminal }: TerminalDockArgs
       </div>
       {c.activeSession ? (
         <TerminalSessionPane
+          // R28：按会话 + 工作区 remount；tab 列表 / activeTabId 由内存 registry 恢复。
+          key={`${c.activeSession.id}\u0000${c.activeSession.workspaceRoot || c.workspace || ''}`}
           sessionId={c.activeSession.id}
           workspaceRoot={c.activeSession.workspaceRoot || c.workspace || ''}
           active={shell.terminalOpen}

@@ -56,13 +56,22 @@ import type { ThemeMode } from './theme/theme-mode';
  */
 
 /** 托盘/深链切 tab 的跨端 payload；TabSwitchDetail 只在 tab-switch.ts 定义一次。 */
-export type SwitchTabPayload = string | (Pick<TabSwitchDetail, 'historyExecutionId'> & { tab: string });
+export type SwitchTabPayload = string | (
+  Pick<
+    TabSwitchDetail,
+    'historyExecutionId' | 'historyTaskQuery' | 'historyStatusFilter' | 'executorId' | 'workbenchSessionId'
+  > & { tab: string }
+);
 
 /** 编译期契约断言：payload 同时接受纯字符串与带 historyExecutionId 的对象。 */
 type Assert<T extends true> = T;
 type _SwitchTabAcceptsString = Assert<string extends SwitchTabPayload ? true : false>;
 type _SwitchTabAcceptsDetail = Assert<
   { tab: string; historyExecutionId?: string } extends SwitchTabPayload ? true : false
+>;
+/** R31：深链对象可携带 console executorId / workbenchSessionId（preload ≤256 透传）。 */
+type _SwitchTabAcceptsDeepLinkFields = Assert<
+  { tab: string; executorId?: string; workbenchSessionId?: string } extends SwitchTabPayload ? true : false
 >;
 type _BootThemeSnapshot = Assert<
   ElectronApiBridge['bootTheme'] extends ThemeMode | null ? true : false
@@ -157,6 +166,8 @@ export interface LocalSessionSummary {
   model: string;
   /** 单会话权限模式：缺省等价 'guarded'（按需审批）；'plan' 只读规划；'full_access' 自动放行。 */
   permissionMode?: SessionPermissionMode;
+  /** R27：会话级思考档位覆盖；缺省跟随模型配置，'off' 表示显式关闭。 */
+  thoughtLevel?: string;
   error?: string;
   /** 失败卡事实源；preload 白名单投影，hint 无 token/URL/绝对路径。 */
   lastFailure?: {
@@ -177,6 +188,14 @@ export interface LocalSessionSummary {
   groupId?: string | null;
   order?: number;
 }
+
+/** 正文检索命中：只有会话 id/标题与有界片段，绝不携带完整正文、绝对路径或凭据。 */
+export interface LocalSessionSearchHit {
+  sessionId: string;
+  title: string;
+  snippet: string;
+}
+
 /**
  * 本步 LLM 用量；字段全部可选，preload 只投影实际存在的有限数字。
  * 与 main/local-agent/types.ts、renderer/local-agent/types.ts 同形。
@@ -275,6 +294,11 @@ export interface LocalAgentEvent {
   session: LocalSession;
 }
 
+/** R26-B：工作区文件变化旁路信号——只允许 sessionId，绝不携带路径/文件名。 */
+export interface WorkspaceFileChangeEvent {
+  sessionId: string;
+}
+
 type _LocalAgentCreateSessionShape = Assert<
   ElectronApiBridge['createSession'] extends (
     input: { goal: string; workspaceRoot: string; model: string },
@@ -282,6 +306,9 @@ type _LocalAgentCreateSessionShape = Assert<
 >;
 type _LocalAgentEventPayloadIsClosed = Assert<
   _Eq<keyof LocalAgentEvent, 'sessionId' | 'type' | 'session'>
+>;
+type _WorkspaceFileChangePayloadIsClosed = Assert<
+  _Eq<keyof WorkspaceFileChangeEvent, 'sessionId'>
 >;
 
 // ── A-BRIDGE：连接中台高级操作（用户 JWT 管理面）────────────────────────────
@@ -371,6 +398,20 @@ export interface WorkspaceFileView {
   size: number;
 }
 
+/** R29：目录懒加载的单层条目（相对路径，绝无绝对路径；目录 size 省略）。 */
+export interface WorkspaceDirEntryView {
+  name: string;
+  path: string;
+  type: 'file' | 'dir';
+  size?: number;
+}
+
+export interface WorkspaceDirListingView {
+  entries: WorkspaceDirEntryView[];
+  truncated: boolean;
+  total: number;
+}
+
 export interface WorkspaceGitFileEntryView {
   path: string;
   status: string;
@@ -416,6 +457,39 @@ export interface GitWriteResult {
   auditOk: boolean;
 }
 
+/** R31 Git worktree（list / create / remove）。 */
+export type GitWorktreeAction = 'list' | 'create' | 'remove';
+export interface GitWorktreeInput {
+  sessionId: string;
+  action: GitWorktreeAction;
+  name?: string;
+  branch?: string;
+  /** remove 专用：工作区相对 POSIX 路径 `.worktrees/<name>`。 */
+  path?: string;
+}
+export interface GitWorktreeEntry {
+  path: string;
+  branch: string;
+  head: string;
+  bare: boolean;
+  detached: boolean;
+}
+export interface GitWorktreeListData {
+  action: 'list';
+  worktrees: GitWorktreeEntry[];
+  summary: string;
+}
+export interface GitWorktreeWriteData {
+  action: 'create' | 'remove';
+  name: string;
+  path: string;
+  branch?: string;
+  summary: string;
+  auditStepId: string;
+  auditOk: boolean;
+}
+export type GitWorktreeResult = GitWorktreeListData | GitWorktreeWriteData;
+
 /** S9-BRIDGE：设置资源统一信封；错误串为固定码，不含路径/凭据。 */
 export type SettingsBridgeEnvelope<T> = { ok: true; data: T } | { ok: false; error: string };
 export interface SettingsTargetView {
@@ -434,6 +508,43 @@ export interface SettingsResourceView {
   source: string;
   trusted: boolean;
   config?: unknown;
+}
+
+/** R31：本地数据占用扫描（settings:storageUsage）。 */
+export type StorageUsageCategory =
+  | 'config' | 'sessions' | 'logs' | 'caches' | 'interpreters' | 'runtime' | 'tasks';
+export interface StorageUsageCategoryUsage {
+  category: StorageUsageCategory;
+  bytes: number;
+  files: number;
+  truncated: boolean;
+}
+export interface StorageUsageLimits {
+  maxDepth: number;
+  maxEntries: number;
+}
+export interface LocalStorageUsage {
+  categories: StorageUsageCategoryUsage[];
+  totalBytes: number;
+  truncated: boolean;
+  scannedEntries: number;
+  limits: StorageUsageLimits;
+}
+export interface CleanedCacheItem {
+  /** 相对允许根的稳定 id，不含绝对路径。 */
+  id: string;
+  bytes: number;
+  files: number;
+}
+export interface LocalStorageCleanResult {
+  removedBytes: number;
+  items: CleanedCacheItem[];
+  skippedItems: number;
+  failedItems: number;
+  failedEntries: number;
+  skippedEntries: number;
+  truncated: boolean;
+  policy: 'explicit-cache-dirs-only';
 }
 
 export interface ElectronApiBridge {
@@ -555,6 +666,7 @@ export interface ElectronApiBridge {
 
   // ── 本地 Agent 工作台（离线，不依赖中台）────────────────────────────────
   listSessions: (options?: { includeDeleted?: boolean }) => Promise<LocalAgentResult<LocalSessionSummary[]>>;
+  searchSessions: (query: string) => Promise<LocalAgentResult<LocalSessionSearchHit[]>>;
   getSession: (id: string) => Promise<LocalAgentResult<LocalSession | null>>;
   createSession: (input: {
     goal: string;
@@ -582,6 +694,8 @@ export interface ElectronApiBridge {
     id: string;
     permissionMode: SessionPermissionMode;
   }) => Promise<LocalAgentResult<LocalSession>>;
+  /** R27：会话级思考档位；level 空串/缺省表示清除覆盖。 */
+  setSessionThoughtLevel: (id: string, thoughtLevel?: string) => Promise<LocalAgentResult<LocalSession>>;
   markSessionRead: (id: string, onlyAt?: string | null) => Promise<LocalAgentResult<LocalSession>>;
   setSessionPinned: (id: string, pinned: boolean) => Promise<LocalAgentResult<LocalSession>>;
   setSessionArchived: (id: string, archived: boolean) => Promise<LocalAgentResult<LocalSession>>;
@@ -666,6 +780,8 @@ export interface ElectronApiBridge {
   pickWorkspace: () => Promise<LocalAgentResult<{ path: string | null }>>;
   /** 本地会话事件：payload 严格只有 {sessionId,type,session}。 */
   onLocalAgentEvent: (cb: (event: LocalAgentEvent) => void) => () => void;
+  /** R26-B：文件变化旁路信号（可选；旧 preload 缺方法时渲染层静默降级）。 */
+  onWorkspaceFilesChanged?: (cb: (event: WorkspaceFileChangeEvent) => void) => () => void;
 
   // ── C-CORE 文件上下文（本地 Agent 工作台）────────────────────────────────
   /** 只回 ≤200 条相对路径；绝对路径/符号链接在主进程已排除，隐藏项默认排除。
@@ -675,6 +791,14 @@ export interface ElectronApiBridge {
   listWorkspaceFiles: (
     input: string | { sessionId?: string; root?: string; workspaceRoot?: string; showHidden?: boolean },
   ) => Promise<LocalAgentResult<string[] & { truncated?: boolean; total?: number }>>;
+  /** R29：按目录懒加载（只读，单层 ≤200 项）。可选：旧 preload 缺此方法时退回 listWorkspaceFiles 全量。 */
+  listWorkspaceDir?: (input: {
+    sessionId: string;
+    relDir: string;
+    root?: string;
+    workspaceRoot?: string;
+    showHidden?: boolean;
+  }) => Promise<LocalAgentResult<WorkspaceDirListingView>>;
   /** 内容有界（≤2MiB）；path 为相对路径，size 为主进程原始字节数。relPath/path 别名兼容。 */
   readWorkspaceFile: (input: {
     workspaceRoot?: string;
@@ -700,11 +824,18 @@ export interface ElectronApiBridge {
   }>;
   /** R9 Git 写操作：sessionId 定信任根，不接受 root；返回审计 step 与摘要。 */
   gitWrite: (input: GitWriteInput) => Promise<LocalAgentResult<GitWriteResult>>;
+  /** R31 Git worktree：list / create / remove；sessionId 定信任根，不接受 root。 */
+  gitWorktree: (input: GitWorktreeInput) => Promise<LocalAgentResult<GitWorktreeResult>>;
   /** 结果可用性：只传 sessionId + 相对路径；主进程 containment 后 shell.openPath。 */
   revealWorkspacePath: (input: {
     sessionId: string;
     relPath: string;
   }) => Promise<LocalAgentResult<{ ok: boolean; error?: string }>>;
+  /** R31：用系统默认应用打开工作区普通文件；只传 sessionId + 相对路径。 */
+  openWorkspaceFileExternal: (input: {
+    sessionId: string;
+    relPath: string;
+  }) => Promise<LocalAgentResult<{ opened: boolean; error?: string }>>;
 
   // ── A-BRIDGE：连接中台高级操作（嵌套命名空间）────────────────────────────
   acfConsole: AcfConsoleBridge;
@@ -730,6 +861,10 @@ export interface ElectronApiBridge {
   /** 工作区 hook 信任事实源（lead 决定是否接回 UI 替代 localStorage）。 */
   listHookTrust: (target?: string) => Promise<SettingsBridgeEnvelope<string[]>>;
   setHookTrust: (target?: string, id?: string, trusted?: boolean) => Promise<SettingsBridgeEnvelope<{ id: string; trusted: boolean }>>;
+  /** R31：本地数据占用扫描（只读）。 */
+  getStorageUsage: () => Promise<SettingsBridgeEnvelope<LocalStorageUsage>>;
+  /** R31：清理明确缓存目录（仅 caches）。 */
+  clearStorageCache: () => Promise<SettingsBridgeEnvelope<LocalStorageCleanResult>>;
 }
 
 // ── 本轮新增方法的编译期存在性 / 形状断言（仿 _SwitchTabAcceptsString）──────
@@ -800,6 +935,18 @@ type _WorkspaceFileListIsBounded = Assert<
     ? true
     : false
 >;
+type _WorkspaceDirListIsBounded = Assert<
+  ReturnType<NonNullable<ElectronApiBridge['listWorkspaceDir']>> extends Promise<
+    LocalAgentResult<WorkspaceDirListingView>
+  >
+    ? true
+    : false
+>;
+type _SessionSearchIsBounded = Assert<
+  ReturnType<ElectronApiBridge['searchSessions']> extends Promise<LocalAgentResult<LocalSessionSearchHit[]>>
+    ? true
+    : false
+>;
 type _WorkspaceFileContentIsBounded = Assert<
   ReturnType<ElectronApiBridge['readWorkspaceFile']> extends Promise<
     LocalAgentResult<WorkspaceFileView>
@@ -817,6 +964,17 @@ type _SettingsSaveCarriesTarget = Assert<
 >;
 type _SettingsListReturnsEnvelope = Assert<
   ReturnType<ElectronApiBridge['listHooks']> extends Promise<SettingsBridgeEnvelope<SettingsResourceView[]>>
+    ? true
+    : false
+>;
+type _GitWorktreeIsSessionScoped = Assert<
+  'workspaceRoot' extends keyof Parameters<ElectronApiBridge['gitWorktree']>[0] ? false : true
+>;
+type _OpenWorkspaceFileExternalIsRelative = Assert<
+  'workspaceRoot' extends keyof Parameters<ElectronApiBridge['openWorkspaceFileExternal']>[0] ? false : true
+>;
+type _StorageUsageReturnsEnvelope = Assert<
+  ReturnType<ElectronApiBridge['getStorageUsage']> extends Promise<SettingsBridgeEnvelope<LocalStorageUsage>>
     ? true
     : false
 >;

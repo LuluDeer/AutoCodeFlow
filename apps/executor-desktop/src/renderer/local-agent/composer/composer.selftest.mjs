@@ -24,6 +24,21 @@ function loadTs(name) {
   return mod.exports;
 }
 
+function loadTsWithDeps(name, deps) {
+  const file = resolve(here, name);
+  const js = ts.transpileModule(readFileSync(file, 'utf8'), {
+    fileName: file,
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const mod = { exports: {} };
+  new Function('exports', 'module', 'require', js)(mod.exports, mod, (spec) => {
+    if (Object.prototype.hasOwnProperty.call(deps, spec)) return deps[spec];
+    if (spec === '../../i18n') return { resolveRendererLocale: () => 'zh' };
+    throw new Error(`composer selftest: unexpected dep ${spec}`);
+  });
+  return mod.exports;
+}
+
 const mention = loadTs('mention.ts');
 const attachments = loadTs('attachments.ts');
 const context = loadTs('context.ts');
@@ -85,6 +100,33 @@ assert.equal(attachments.attachmentKindOf({ name: 'x.exe', type: 'application/oc
 assert.equal(attachments.isLongPaste('x'.repeat(5120)), true, '>=5120 转附件');
 assert.equal(attachments.isLongPaste('x'.repeat(5119)), false, '短文本保留正文');
 
+// ④-b R30：附件正文真正进入发送载荷；纯附件/长粘贴可发；图片不伪造多模态
+const longText = '行'.repeat(6000);
+const longAtt = attachments.longTextAttachment(longText, 'pasted-r30.txt');
+assert.ok(longAtt.content.includes('行'), '长粘贴正文保存在附件里（不再只留 preview）');
+assert.equal(longAtt.preview.length, 160, 'chip preview 仍然有界');
+const injected = attachments.attachmentInjectedMessages([longAtt]);
+assert.equal(injected.length, 1, '一个文本附件产生一条 injectedMessages');
+assert.ok(injected[0].includes('pasted-r30.txt'), 'injectedMessages 标注附件文件名');
+assert.ok(injected[0].includes('行'.repeat(100)), 'injectedMessages 带真实正文');
+assert.ok(injected[0].length <= attachments.ATTACHMENT_INJECTED_MAX_CHARS, 'injectedMessages 单条有界');
+const imageAtt = attachments.buildAttachment({ name: 'shot.png', size: 10, type: 'image/png' }, 'blob:stub');
+assert.deepEqual(attachments.attachmentInjectedMessages([imageAtt]), [], '图片附件不注入正文/不伪造视觉');
+assert.equal(attachments.resolveComposerText('  ', [longAtt]), attachments.ATTACHMENT_ONLY_MESSAGE, '纯附件发送用固定占位');
+assert.equal(attachments.resolveComposerText('  看这个  ', [longAtt]), '看这个', '有正文时保持可见正文');
+assert.equal(attachments.resolveComposerText('  '), '', '无正文无附件仍为空');
+const hugeAtt = attachments.buildAttachment({ name: 'huge.txt', size: 1, type: 'text/plain' }, 'x'.repeat(30000));
+assert.ok(hugeAtt.content.length <= attachments.ATTACHMENT_CONTENT_MAX_CHARS, '附件正文有界');
+assert.ok(hugeAtt.content.includes('已截断'), '超长正文带截断标记');
+let stagedNotices = 0;
+const unsubscribe = attachments.subscribeStagedAttachments(() => { stagedNotices += 1; });
+attachments.writeStagedAttachments([longAtt]);
+assert.deepEqual(attachments.readStagedAttachments().map((item) => item.name), ['pasted-r30.txt'], '暂存读写往返');
+assert.ok(stagedNotices >= 1, '暂存变化通知订阅者');
+attachments.clearStagedAttachments();
+assert.deepEqual(attachments.readStagedAttachments(), [], '清空暂存供发送/切会话使用');
+unsubscribe();
+
 // ⑤ context 未知不伪造 0
 const unknown = context.contextUsageOf(10, null, t);
 assert.equal(unknown.text, '—', '未知窗口显示破折号');
@@ -105,4 +147,172 @@ const enter = keys.composerKey('Enter', { composing: false, panel: null, itemCou
 assert.equal(enter.submit, true, 'Enter 发送');
 assert.equal(keys.composerKey('Enter', { composing: true, panel: null, itemCount: 0, emptyText: true }).handled, false, '组合态不发送');
 
-console.log('composer.selftest: 6 组断言全通过');
+// ⑦ slash-apply 纯函数：真实模板 / 占位符 / 空值 / 旧提示回退 / 空输入 / /clear / 前缀过滤
+await import('./slash-apply.selftest.mjs');
+
+// ⑧ useComposerCore 接线：工具栏空输入点选模板 + /clear 清全文与 chips（极简 React hook stub）
+const slashApply = loadTs('slash-apply.ts');
+const chipsModule = loadTs('chips.ts');
+const hookSlots = [];
+let hookCursor = 0;
+let hookDirty = false;
+const pendingEffects = [];
+const reactStub = {
+  useState(initial) {
+    const i = hookCursor++;
+    if (!(i in hookSlots)) hookSlots[i] = typeof initial === 'function' ? initial() : initial;
+    return [hookSlots[i], (next) => {
+      const prev = hookSlots[i];
+      const value = typeof next === 'function' ? next(prev) : next;
+      if (!Object.is(value, prev)) {
+        hookSlots[i] = value;
+        hookDirty = true;
+      }
+    }];
+  },
+  useRef(initial) {
+    const i = hookCursor++;
+    if (!(i in hookSlots)) hookSlots[i] = { current: initial };
+    return hookSlots[i];
+  },
+  useMemo(fn) { hookCursor += 1; return fn(); },
+  useCallback(fn) { hookCursor += 1; return fn; },
+  useEffect(effect, deps) {
+    const i = hookCursor++;
+    if (!(i in hookSlots)) hookSlots[i] = { deps: undefined };
+    const slot = hookSlots[i];
+    const changed = slot.deps === undefined || deps === undefined
+      || deps.length !== slot.deps.length
+      || deps.some((dep, k) => !Object.is(dep, slot.deps[k]));
+    if (!changed) return;
+    slot.deps = deps;
+    pendingEffects.push(effect);
+  },
+};
+const useComposerCore = loadTsWithDeps('useComposerCore.ts', {
+  react: reactStub,
+  './attachments': attachments,
+  './chips': chipsModule,
+  './context': context,
+  './keys': keys,
+  './mention': mention,
+  './texts': texts,
+  './slash-apply': slashApply,
+}).useComposerCore;
+
+let hookValue = '';
+let hookSelected = [];
+const hookRemoved = [];
+const hookChanges = [];
+const hookFiles = [{ path: 'src/a.ts' }, { path: 'docs/notes.md' }];
+
+function renderComposerHook() {
+  for (let pass = 0; pass < 8; pass += 1) {
+    hookCursor = 0;
+    hookDirty = false;
+    pendingEffects.length = 0;
+    const result = useComposerCore({
+      value: hookValue,
+      onChange(next) { hookValue = next; hookChanges.push(next); },
+      onSend() {},
+      files: hookFiles,
+      selectedPaths: hookSelected,
+      onToggleFile(path) {
+        hookSelected = hookSelected.includes(path) ? hookSelected.filter((p) => p !== path) : [...hookSelected, path];
+      },
+      onRemoveFile(path) {
+        hookRemoved.push(path);
+        hookSelected = hookSelected.filter((p) => p !== path);
+      },
+      slashCatalog: undefined,
+      contextWindow: null,
+      usageTotal: null,
+      disabled: false,
+    });
+    for (const effect of pendingEffects) effect();
+    if (!hookDirty) return result;
+  }
+  throw new Error('composer selftest: hook render did not settle');
+}
+
+let hook = renderComposerHook();
+assert.equal(hook.slashOpen, false, '空输入默认不打开 slash 面板');
+hook.toggleSlash();
+hook = renderComposerHook();
+assert.equal(hook.slashOpen, true, '工具栏 toggleSlash 打开空输入面板');
+assert.equal(hook.slashItems.length, 5, '空输入面板列出全部 5 条命令');
+hook.applySlash(hook.slashItems[0]);
+hook = renderComposerHook();
+assert.equal(hookValue, mention.slashCommandsFrom()[0].template, '空输入点选命令插入真实模板');
+assert.equal(hookChanges[hookChanges.length - 1], mention.slashCommandsFrom()[0].template, 'onChange 收到模板正文');
+assert.equal(hook.slashOpen, false, '点选后面板关闭');
+assert.equal(hook.chips.length, 0, '模板插入不产生 chips');
+
+// /clear：正文 + picker 勾选 + 正文 @提及一起清
+hookValue = '草稿 @src/a.ts 与 @docs/notes.md';
+hookSelected = ['src/b.ts'];
+hookRemoved.length = 0;
+hook = renderComposerHook();
+hook.setCaret(hookValue.length);
+hook = renderComposerHook();
+assert.deepEqual(hook.chips.map((chip) => chip.path), ['src/b.ts', 'src/a.ts', 'docs/notes.md'], 'chips 合并 picker 与正文提及');
+hook.toggleSlash();
+hook = renderComposerHook();
+const clearCommand = hook.slashCommands.find((command) => command.action === 'clear');
+assert.ok(clearCommand, 'slash 命令表含 clear');
+hook.applySlash(clearCommand);
+hook = renderComposerHook();
+assert.equal(hookValue, '', '/clear 清空全文');
+assert.deepEqual([...hookRemoved].sort(), ['docs/notes.md', 'src/a.ts', 'src/b.ts'], '/clear 移除全部相关 chips（picker + 正文）');
+assert.equal(hook.chips.length, 0, '/clear 后 chips 清空');
+assert.equal(hook.slashOpen, false, '/clear 后面板关闭');
+
+// 文本变化复位 dismissed：选中命令后重新键入 /token 自动弹面板；Esc 关闭后同文本不重开
+const reviewTemplate = mention.slashCommandsFrom().find((command) => command.id === 'review').template;
+hookValue = '请 /re';
+hookSelected = [];
+hookRemoved.length = 0;
+hook = renderComposerHook();
+hook.setCaret(hookValue.length);
+hook = renderComposerHook();
+assert.equal(hook.slashOpen, true, '文本变化复位 dismissed：重新键入 /re 自动弹面板');
+assert.equal(hook.slashItems[0].command, '/review', '/re 前缀过滤命中 review');
+hook.closePanels();
+hook = renderComposerHook();
+assert.equal(hook.slashOpen, false, 'Esc 关闭后文本未变不强行重开');
+hookValue = '请 /rev';
+hook.setCaret(hookValue.length);
+hook = renderComposerHook();
+assert.equal(hook.slashOpen, true, '继续输入（文本变化）后 /rev 重新弹面板');
+assert.equal(hook.slashItems[0].command, '/review', '/rev 前缀过滤命中 review');
+hook.applySlash(hook.slashItems[0]);
+hook = renderComposerHook();
+assert.equal(hookValue, `请 ${reviewTemplate}`, '斜杠 token 被真实模板替换（保留前后文）');
+
+// ⑨ R30：发送成功 / 切会话的程序化清空能同步到 composer hook
+hookValue = '';
+attachments.writeStagedAttachments([longAtt]);
+hook = renderComposerHook();
+assert.equal(hook.attachments.length, 1, '暂存附件在 hook 中可见');
+assert.equal(hook.submitDisabled, false, '纯附件时发送按钮不被禁用');
+attachments.clearStagedAttachments();
+hook = renderComposerHook();
+assert.equal(hook.attachments.length, 0, '外部清空后 chip 消失');
+assert.equal(hook.submitDisabled, true, '无正文无附件时恢复禁用');
+
+// ⑩ R30：controller 接线锚点（载荷/清空），行为由 hook 与运行时自检覆盖
+const controllerSrc = readFileSync(resolve(here, '..', 'components', 'useLocalWorkbenchController.ts'), 'utf8');
+const sendBlock = controllerSrc.slice(
+  controllerSrc.indexOf('async function send('),
+  controllerSrc.indexOf('async function cancel('),
+);
+assert.ok(sendBlock.includes('resolveComposerText(message, stagedAttachments)'), '纯附件用占位正文发送');
+assert.ok(sendBlock.includes('attachmentInjectedMessages(stagedAttachments)'), '附件正文进 injectedMessages');
+assert.ok(sendBlock.includes('clearStagedAttachments()'), '发送/入队成功后清附件');
+const chooseBlock = controllerSrc.slice(
+  controllerSrc.indexOf('function choose('),
+  controllerSrc.indexOf('function writeDetail('),
+);
+assert.ok(chooseBlock.includes('clearStagedAttachments()'), '切会话清当前会话附件');
+
+console.log('composer.selftest: 10 组断言全通过');

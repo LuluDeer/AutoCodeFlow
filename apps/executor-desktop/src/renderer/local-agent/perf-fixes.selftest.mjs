@@ -37,6 +37,7 @@ function loadTsModule(file, deps = {}) {
 const vm = loadTsModule(resolve(root, 'view-model.ts'), {
   './types': { RELAY_MODEL_ID: '__relay__' },
   './context-budget': loadTsModule(resolve(root, 'context-budget.ts')),
+  './followup-texts': { tFollow: (key) => key },
 });
 
 // ── PERF-01 ────────────────────────────────────────────────────────────────
@@ -155,6 +156,19 @@ const vm = loadTsModule(resolve(root, 'view-model.ts'), {
       queueForSession: () => [], saveMessageQueue: () => {},
     },
     '../message-queue-texts': { messageQueueT: (key) => key },
+    '../composer/attachments': {
+      readStagedAttachments: () => [],
+      subscribeStagedAttachments: () => () => undefined,
+      clearStagedAttachments: () => undefined,
+      writeStagedAttachments: () => undefined,
+      attachmentInjectedMessages: () => [],
+      resolveComposerText: (value) => String(value ?? '').trim(),
+    },
+    '../conversation/plan-approval': {
+      markPlanApproved: () => false,
+      planApprovalInjectedMessage: () => '',
+      mergeInjectedMessages: () => [],
+    },
   });
   assert.equal(controller.EVENT_SESSION_CACHE_LIMIT, 50, 'PERF-04：事件回填缓存上限 50 条');
 

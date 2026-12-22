@@ -58,6 +58,8 @@ export interface PaletteEntry {
   scope: Exclude<Scope, 'all'>;
   label: string;
   detail?: string;
+  /** 仅 transcript 命中详情设置：按该字面词高亮 detail；其它组/历史项不设置。 */
+  detailQuery?: string;
   keywords: string;
   shortcut?: string;
   active?: boolean;

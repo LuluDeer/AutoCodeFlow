@@ -1,10 +1,8 @@
 import { ipcErrorMessage } from '../../ipc-error';
 import {
-  applyThemeAttribute,
-  parseThemeMode,
+  commitThemeMode,
+  readBootTheme,
   readStoredModeOrFallback,
-  resolveTheme,
-  writeStoredMode,
   type ThemeMode,
 } from '../../theme/theme-mode';
 import { DOMAIN_RE, AGENT_VALUE_LABEL_KEYS } from './model';
@@ -19,15 +17,23 @@ export function safeThemeStorage(): Storage | null {
 }
 
 export function initialThemeMode(): ThemeMode {
-  return readStoredModeOrFallback(safeThemeStorage(), parseThemeMode(window.electronAPI?.bootTheme));
+  let bootTheme: ThemeMode = 'system';
+  try {
+    bootTheme = readBootTheme(window.electronAPI);
+  } catch {
+    bootTheme = 'system';
+  }
+  return readStoredModeOrFallback(safeThemeStorage(), bootTheme);
 }
 
 export function applyThemeMode(mode: ThemeMode): void {
-  writeStoredMode(mode, safeThemeStorage());
-  const resolved = resolveTheme(mode, window.matchMedia('(prefers-color-scheme: dark)').matches);
-  applyThemeAttribute(document.documentElement, resolved);
-  window.electronAPI?.applyTheme?.(resolved);
-  window.electronAPI?.saveTheme?.(mode);
+  commitThemeMode(mode, {
+    storage: safeThemeStorage(),
+    prefersDark: window.matchMedia('(prefers-color-scheme: dark)').matches,
+    root: document.documentElement,
+    applyResolvedTheme: (resolved) => window.electronAPI?.applyTheme?.(resolved),
+    saveThemeMode: (next) => window.electronAPI?.saveTheme?.(next),
+  });
 }
 
 export function formatDiffValue(t: Translate, key: string, value: unknown): string {

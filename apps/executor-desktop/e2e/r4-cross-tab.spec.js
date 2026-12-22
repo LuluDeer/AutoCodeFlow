@@ -71,6 +71,7 @@ function writeFixtureStub(sessions = [SESSION]) {
     '  if (channel === "config:get") return orig(channel, async () => ({ agentPermissionProfile: "standard", agentCodeExecution: "sandbox", uiLanguage: "zh" }));',
     '  if (channel === "localAgent:readRecentWorkspaces") return orig(channel, async () => ({ ok: true, data: ["ws"] }));',
     '  if (channel === "localAgent:listWorkspaceFiles") return orig(channel, async () => ({ ok: true, data: ["README.md"] }));',
+    '  if (channel === "localAgent:listWorkspaceDir") return orig(channel, async () => ({ ok: true, data: { entries: [{ name: "README.md", path: "README.md", type: "file", size: 4 }], truncated: false, total: 1 } }));',
     '  if (channel === "localAgent:readWorkspaceFile") return orig(channel, async (_e, input) => ({ ok: true, data: { path: input.path, content: "stub", size: 4 } }));',
     '  if (channel === "localAgent:getConnectionStatus") return orig(channel, async () => ({ ok: true, data: { state: "connected", reason: "ok", message: "中台连接正常", checkedAt: "", baseUrlMasked: "http://stub.local", version: "2.1.0" } }));',
     '  return orig(channel, listener);',

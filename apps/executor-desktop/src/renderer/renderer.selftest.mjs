@@ -205,4 +205,29 @@ function loadTsModule(filePath, deps = {}) {
   assert.deepEqual(hits, [], `src/renderer/ 中仍存在禁止的 AntD 引用:\n${hits.join('\n')}`);
 }
 
+// ── 5. 侧栏拖动性能：rAF 合并 + 去抖持久化（sidebar-resize.selftest.mjs）─────
+await import('./sidebar-resize.selftest.mjs');
+
+// R32 收尾：补齐此前未接线的 renderer 自检（独立 runner，逐一直连 import）。
+await import('./acf-console/acf-console.selftest.mjs');
+await import('./acf-console/console-gate.selftest.mjs');
+await import('./acf-console/personal-node-ui.selftest.mjs');
+await import('./components/command-center/command-center-r32-perf.selftest.mjs');
+await import('./components/feedback/toast.selftest.mjs');
+await import('./pages/config/agent-matrix.selftest.mjs');
+await import('./pages/config/connection-test-view.selftest.mjs');
+await import('./pages/config/io-result.selftest.mjs');
+await import('./pages/config/local-model-autodetect.selftest.mjs');
+await import('./pages/config/pure-logic.selftest.mjs');
+await import('./pages/config/writer-layer.selftest.mjs');
+await import('./pages/executor/apps.selftest.mjs');
+await import('./pages/executor/executor-shell.selftest.mjs');
+await import('./pages/executor/logs.selftest.mjs');
+await import('./pages/executor/overview-redesign.selftest.mjs');
+await import('./pages/executor/overview.selftest.mjs');
+await import('./pages/settings/settings.selftest.mjs');
+await import('./pages/status/status-helpers.selftest.mjs');
+await import('./pages/wizard/wizard-bind-host.selftest.mjs');
+await import('./time-tick.selftest.mjs');
+
 console.log('renderer.selftest: all structural & contract checks passed (App, LogViewer, theme-mode, zero-antd)');

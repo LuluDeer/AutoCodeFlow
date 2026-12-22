@@ -4,8 +4,8 @@
  */
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  Archive, ArchiveRestore, Copy, Download, FolderInput, MoreHorizontal, Pencil, Pin,
-  PinOff, RotateCcw, Trash2,
+  Archive, ArchiveRestore, Copy, Download, ExternalLink, FolderInput, MoreHorizontal,
+  Pencil, Pin, PinOff, RotateCcw, Trash2,
 } from 'lucide-react';
 import { Badge, Button, Input, StatusDot, cn } from '../../ui';
 import type { LocalSessionView } from '../api';
@@ -18,6 +18,14 @@ import {
 } from './session-rail-parts';
 
 const SESSION_READ_ERROR_MARKER = 'local_agent_session_read_error';
+
+/** 通知只展示末段目录名；完整路径只经用户主动的剪贴板桥流出，不进可见 UI。 */
+export function workspaceDisplayName(workspaceRoot: unknown): string {
+  if (typeof workspaceRoot !== 'string' || workspaceRoot.trim() === '') return '';
+  const normalized = workspaceRoot.replace(/[\\/]+$/, '');
+  const parts = normalized.split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? '';
+}
 
 /** 徽标唯一事实源：真实非空 parentId 才算子会话；旧数据缺字段不显示，不造数量/进度。 */
 export function hasSubsessionParent(item: { parentId?: unknown } | null | undefined): boolean {
@@ -105,6 +113,9 @@ export const SessionRow = React.memo(function SessionRow({
   const [exportedName, setExportedName] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [copyState, setCopyState] = useState<'copied' | 'failed' | null>(null);
+  const [workspaceNotice, setWorkspaceNotice] = useState<
+    { kind: 'copied' | 'opened' | 'failed'; name: string } | null
+  >(null);
   const deleteTriggerRef = useRef<HTMLElement | null>(null);
 
   function handleMainKeyDown(event: React.KeyboardEvent<HTMLButtonElement>): void {
@@ -182,6 +193,93 @@ export const SessionRow = React.memo(function SessionRow({
       setCopyState('failed');
     }
   }
+
+  /** 复用 writeClipboardText 桥复制真实工作区路径；通知只显示 basename。 */
+  async function copyWorkspaceViaMenu(): Promise<void> {
+    const root = typeof item.workspaceRoot === 'string' ? item.workspaceRoot : '';
+    const name = workspaceDisplayName(root);
+    if (!root || !name) {
+      setWorkspaceNotice({ kind: 'failed', name: '' });
+      return;
+    }
+    try {
+      const api = (globalThis as unknown as {
+        electronAPI?: { writeClipboardText?: (text: string) => Promise<unknown> };
+      }).electronAPI;
+      const write = api?.writeClipboardText;
+      if (typeof write !== 'function') {
+        setWorkspaceNotice({ kind: 'failed', name });
+        return;
+      }
+      const result = await write.call(api, root);
+      const ok = Boolean(result && typeof result === 'object'
+        && (result as { ok?: unknown }).ok === true);
+      setWorkspaceNotice(ok ? { kind: 'copied', name } : { kind: 'failed', name });
+    } catch {
+      setWorkspaceNotice({ kind: 'failed', name });
+    }
+  }
+
+  /** 打开工作区文件夹；只有主进程回 ok 才提示成功，失败/缺桥/异常都给可见失败反馈。 */
+  async function openWorkspaceViaMenu(): Promise<void> {
+    const root = typeof item.workspaceRoot === 'string' ? item.workspaceRoot : '';
+    const name = workspaceDisplayName(root);
+    if (!root || !name) {
+      setWorkspaceNotice({ kind: 'failed', name: '' });
+      return;
+    }
+    try {
+      const api = (globalThis as unknown as {
+        electronAPI?: {
+          openWorkspaceFolder?: (input: { workspaceRoot: string }) => Promise<unknown>;
+        };
+      }).electronAPI;
+      const open = api?.openWorkspaceFolder;
+      if (typeof open !== 'function') {
+        setWorkspaceNotice({ kind: 'failed', name });
+        return;
+      }
+      const result = await open.call(api, { workspaceRoot: root });
+      const ok = Boolean(result && typeof result === 'object'
+        && (result as { ok?: unknown }).ok === true
+        && (result as { data?: unknown }).data
+        && typeof (result as { data?: unknown }).data === 'object'
+        && ((result as { data?: { ok?: unknown } }).data as { ok?: unknown }).ok === true);
+      setWorkspaceNotice(ok ? { kind: 'opened', name } : { kind: 'failed', name });
+    } catch {
+      setWorkspaceNotice({ kind: 'failed', name });
+    }
+  }
+
+  const workspaceRoot = typeof item.workspaceRoot === 'string' && item.workspaceRoot.trim() !== ''
+    ? item.workspaceRoot
+    : '';
+  const workspaceActions = workspaceRoot ? (
+    <>
+      <button
+        type="button"
+        data-testid="wb-row-copy-workspace"
+        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ui-xs text-fg-primary hover:bg-subtle cursor-pointer"
+        aria-label={rt('rail.copyWorkspace')}
+        title={rt('rail.copyWorkspace')}
+        onClick={(event) => runMenuAction(event, () => { void copyWorkspaceViaMenu(); })}
+      >
+        <Copy className="size-3.5 text-fg-muted" />
+        {rt('rail.copyWorkspace')}
+      </button>
+      <button
+        type="button"
+        data-testid="wb-row-open-workspace"
+        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ui-xs text-fg-primary hover:bg-subtle cursor-pointer"
+        aria-label={rt('rail.openWorkspace')}
+        title={rt('rail.openWorkspace')}
+        onClick={(event) => runMenuAction(event, () => { void openWorkspaceViaMenu(); })}
+      >
+        <ExternalLink className="size-3.5 text-fg-muted" />
+        {rt('rail.openWorkspace')}
+      </button>
+    </>
+  ) : null;
 
   const timeLabel = relativeTime(item.updatedAt);
 
@@ -355,6 +453,8 @@ export const SessionRow = React.memo(function SessionRow({
                   <Copy className="size-3.5 text-fg-muted" />
                   {rt('rail.copyId')}
                 </button>
+                {workspaceActions ? <div className="my-1 h-px bg-border-subtle" /> : null}
+                {workspaceActions}
                 <div className="my-1 h-px bg-border-subtle" />
                 {item.deletedAt ? (
                   <button
@@ -487,6 +587,24 @@ export const SessionRow = React.memo(function SessionRow({
               data-testid="wb-row-copy-notice"
             >
               {rt(copyState === 'copied' ? 'rail.copyId.done' : 'rail.copyId.fail')}
+            </div>
+          ) : null}
+
+          {workspaceNotice ? (
+            <div
+              className={cn(
+                'px-2.5 pb-1.5 text-ui-xs',
+                workspaceNotice.kind === 'failed' ? 'text-danger' : 'text-success',
+              )}
+              role="status"
+              aria-live="polite"
+              data-testid="wb-row-workspace-notice"
+            >
+              {workspaceNotice.kind === 'copied'
+                ? rt('rail.copyWorkspace.done', workspaceNotice.name)
+                : workspaceNotice.kind === 'opened'
+                  ? rt('rail.openWorkspace.done', workspaceNotice.name)
+                  : rt('rail.workspace.fail')}
             </div>
           ) : null}
 

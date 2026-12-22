@@ -14,31 +14,41 @@ import type { FullViewSurfaceValue } from '../local-agent/side-pane-full-view/Fu
 import { useLocalWorkbenchController } from '../local-agent/components/useLocalWorkbenchController';
 import { useFullViewState, type FullViewDrawer, type FullViewLayout } from '../local-agent/side-pane-full-view/useFullView';
 import { isElectronRenderer, type SidePaneOwner } from '../local-agent/state/workbenchSidePane';
+import {
+  DOCK_PANE_KINDS, DOCK_WIDTH_PRESETS, clampDockWidth, dockWidthPresetOf,
+  readStoredDockWidth, resolveDockGeometry, stepDockDrag, writeStoredDockWidth,
+  type DockPaneKind, type DockWidthStorage,
+} from '../local-agent/state/dock-layout';
 import type { AutoCollapseState } from '../local-agent/conversation/width-auto-collapse';
+import { requestConversationFind } from '../local-agent/conversation/conversation-find-request';
 import {
   WORKBENCH_FOCUS_SESSION_EVENT, type WorkbenchFocusSessionDetail,
 } from '../local-agent/useWorkbenchAttention';
 import { lt } from '../local-agent/texts';
 import { railLoadErrorKeyOf } from '../local-agent/error-copy';
 import type {
-  InspectorDockTarget, RailPanelState, WorkbenchDockLayout,
+  InspectorDockTarget, RailPanelState, WorkbenchDockLayout, WorkbenchDockLayoutInput,
 } from './LocalWorkbench';
 
+/** 旧视口断点：仅在容器宽度测量不可用（Node 替身 / 无 ResizeObserver）时回退，不再是停靠判据。 */
 export const WORKBENCH_DOCK_QUERY = '(min-width: 1280px)';
 export const WORKBENCH_NARROW_QUERY = '(max-width: 1100px)';
 export const WORKBENCH_SHEET_QUERY = '(max-width: 560px)';
 
 export const RAIL_WIDTH_MIN = 220;
 export const RAIL_WIDTH_MAX = 340;
-export const INSPECTOR_WIDTH_MIN = 300;
-export const INSPECTOR_WIDTH_MAX = 680;
+/** 所有 tab 预设的全局包络（ARIA value 语义；每 tab 具体 min/max 在 dock-layout.ts）。 */
+export const INSPECTOR_WIDTH_MIN = Math.min(
+  ...DOCK_PANE_KINDS.map((kind) => DOCK_WIDTH_PRESETS[kind].minWidth),
+);
+export const INSPECTOR_WIDTH_MAX = Math.max(
+  ...DOCK_PANE_KINDS.map((kind) => DOCK_WIDTH_PRESETS[kind].maxWidth),
+);
 export const TERMINAL_HEIGHT_MIN = 150;
 export const TERMINAL_HEIGHT_MAX = 420;
 
 const RAIL_WIDTH_STORAGE_KEY = 'acf-wb-rail-width';
 const RAIL_WIDTH_DEFAULT = 256;
-const INSPECTOR_WIDTH_STORAGE_KEY = 'acf-wb-inspector-width';
-const INSPECTOR_WIDTH_DEFAULT = 360;
 const TERMINAL_HEIGHT_STORAGE_KEY = 'acf-wb-terminal-height';
 const TERMINAL_HEIGHT_DEFAULT = 220;
 
@@ -67,7 +77,99 @@ function writeStoredPaneWidth(key: string, value: number): void {
   }
 }
 
-function useWorkbenchPaneWidths(): {
+/** 拖动面板边界时的落盘去抖窗口（毫秒）：拖动期只更新状态，停止/松手后统一写 localStorage。 */
+export const PANE_WIDTH_PERSIST_DEBOUNCE_MS = 200;
+
+export interface PaneWidthPersister {
+  /** 记录某个存储 key 的最新宽度；同一 key 只保留最后一次写入。 */
+  schedule(key: string, write: () => void): void;
+  /** 立即写出全部待写值并取消计时器（拖动结束/失焦时调用）。 */
+  flush(): void;
+  /** 丢弃某个 key 的待写值（键盘/复位等即时写盘路径先取消拖动期遗留值）。 */
+  cancel(key: string): void;
+}
+
+/**
+ * 面板宽度落盘去抖器。
+ * 拖动期每帧只会 schedule（纯内存），不会触碰 localStorage；mouseup/blur
+ * 或停手超过去抖窗口才真正 setItem 一次。键盘 nudge 走 cancel + 即时写盘。
+ */
+export function createPaneWidthPersister(
+  delayMs: number = PANE_WIDTH_PERSIST_DEBOUNCE_MS,
+): PaneWidthPersister {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const pending = new Map<string, () => void>();
+  const clearTimer = (): void => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  const flush = (): void => {
+    clearTimer();
+    if (pending.size === 0) return;
+    const writes = Array.from(pending.values());
+    pending.clear();
+    for (const write of writes) write();
+  };
+  return {
+    schedule(key: string, write: () => void): void {
+      pending.set(key, write);
+      clearTimer();
+      timer = setTimeout(() => {
+        timer = null;
+        flush();
+      }, delayMs);
+    },
+    flush,
+    cancel(key: string): void {
+      pending.delete(key);
+      if (pending.size === 0) clearTimer();
+    },
+  };
+}
+
+function workbenchStorage(): DockWidthStorage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readInitialInspectorWidths(): Record<DockPaneKind, number> {
+  const storage = workbenchStorage();
+  const widths = {} as Record<DockPaneKind, number>;
+  for (const kind of DOCK_PANE_KINDS) widths[kind] = readStoredDockWidth(kind, storage);
+  return widths;
+}
+
+/** 用 ResizeObserver 实测工作台栅格宽度；测量不可用时返回 null（回退旧 wideEnough 兼容入口）。 */
+function useWorkbenchContainerWidth(): number | null {
+  const [width, setWidth] = useState<number | null>(null);
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return undefined;
+    const node = document.querySelector<HTMLElement>('[data-testid="wb-grid"]');
+    if (!node) return undefined;
+    const measure = (): void => {
+      const next = Math.round(node.getBoundingClientRect().width);
+      if (next <= 0) return;
+      setWidth((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return width;
+}
+
+export function useWorkbenchPaneWidths(
+  activeTab: DockPaneKind,
+  onCloseByDrag?: () => void,
+): {
   railWidth: number;
   inspectorWidth: number;
   terminalHeight: number;
@@ -82,51 +184,170 @@ function useWorkbenchPaneWidths(): {
   const [railWidth, setRailWidth] = useState<number>(() => (
     readStoredPaneWidth(RAIL_WIDTH_STORAGE_KEY, RAIL_WIDTH_DEFAULT, RAIL_WIDTH_MIN, RAIL_WIDTH_MAX)
   ));
-  const [inspectorWidth, setInspectorWidth] = useState<number>(() => (
-    readStoredPaneWidth(INSPECTOR_WIDTH_STORAGE_KEY, INSPECTOR_WIDTH_DEFAULT, INSPECTOR_WIDTH_MIN, INSPECTOR_WIDTH_MAX)
-  ));
+  const [inspectorWidths, setInspectorWidths] = useState<Record<DockPaneKind, number>>(readInitialInspectorWidths);
   const [terminalHeight, setTerminalHeight] = useState<number>(() => (
     readStoredPaneWidth(TERMINAL_HEIGHT_STORAGE_KEY, TERMINAL_HEIGHT_DEFAULT, TERMINAL_HEIGHT_MIN, TERMINAL_HEIGHT_MAX)
   ));
+  // 宽度以 ref 为权威值：拖动期间 rAF 会多次调用 onResize，ref 同步推进可避免
+  // setState updater 里夹带 localStorage 之类的副作用。
+  const railWidthRef = useRef(railWidth);
+  railWidthRef.current = railWidth;
+  const terminalHeightRef = useRef(terminalHeight);
+  terminalHeightRef.current = terminalHeight;
+  const inspectorWidthsRef = useRef(inspectorWidths);
+  inspectorWidthsRef.current = inspectorWidths;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const closeByDragRef = useRef(onCloseByDrag);
+  closeByDragRef.current = onCloseByDrag;
+  const dragOvershootRef = useRef(0);
+  const pointerDragRef = useRef(false);
+  const panePersisterRef = useRef<PaneWidthPersister | null>(null);
+  if (panePersisterRef.current === null) panePersisterRef.current = createPaneWidthPersister();
+
+  useEffect(() => {
+    dragOvershootRef.current = 0;
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    let endDragTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearEndDragTimer = (): void => {
+      if (endDragTimer !== null) {
+        clearTimeout(endDragTimer);
+        endDragTimer = null;
+      }
+    };
+    const beginDrag = (): void => {
+      clearEndDragTimer();
+      pointerDragRef.current = true;
+    };
+    const finishPointerDrag = (): void => {
+      clearEndDragTimer();
+      pointerDragRef.current = false;
+      dragOvershootRef.current = 0;
+      panePersisterRef.current?.flush();
+    };
+    const endDrag = (): void => {
+      if (!pointerDragRef.current) return;
+      // ResizableHandle 在同一个 mouseup 事件里还会同步补发本帧尾差；把「结束拖动」
+      // 推迟到当前事件分发之后，尾差仍按拖动路径入队，最终由一次 flush 落盘。
+      clearEndDragTimer();
+      endDragTimer = setTimeout(() => {
+        endDragTimer = null;
+        finishPointerDrag();
+      }, 0);
+    };
+    const endDragNow = (): void => finishPointerDrag();
+    window.addEventListener('mousedown', beginDrag);
+    window.addEventListener('mouseup', endDrag);
+    window.addEventListener('blur', endDragNow);
+    return () => {
+      clearEndDragTimer();
+      window.removeEventListener('mousedown', beginDrag);
+      window.removeEventListener('mouseup', endDrag);
+      window.removeEventListener('blur', endDragNow);
+      // 卸载前把尚未落盘的最终宽度写出去，避免拖完立刻关窗丢失。
+      panePersisterRef.current?.flush();
+    };
+  }, []);
 
   const onResizeRail = useCallback((deltaPx: number): void => {
-    setRailWidth((prev) => {
-      const next = clampPaneWidth(prev + deltaPx, RAIL_WIDTH_MIN, RAIL_WIDTH_MAX);
-      if (next !== prev) writeStoredPaneWidth(RAIL_WIDTH_STORAGE_KEY, next);
-      return next;
-    });
+    const previous = railWidthRef.current;
+    const next = clampPaneWidth(previous + deltaPx, RAIL_WIDTH_MIN, RAIL_WIDTH_MAX);
+    if (next === previous) return;
+    railWidthRef.current = next;
+    setRailWidth(next);
+    const write = (): void => { writeStoredPaneWidth(RAIL_WIDTH_STORAGE_KEY, next); };
+    if (pointerDragRef.current) {
+      panePersisterRef.current?.schedule(RAIL_WIDTH_STORAGE_KEY, write);
+    } else {
+      // 键盘方向键/Home 复位：不经过拖动，仍然即时写盘。
+      panePersisterRef.current?.cancel(RAIL_WIDTH_STORAGE_KEY);
+      write();
+    }
   }, []);
 
   const onResetRail = useCallback((): void => {
+    railWidthRef.current = RAIL_WIDTH_DEFAULT;
     setRailWidth(RAIL_WIDTH_DEFAULT);
+    panePersisterRef.current?.cancel(RAIL_WIDTH_STORAGE_KEY);
     writeStoredPaneWidth(RAIL_WIDTH_STORAGE_KEY, RAIL_WIDTH_DEFAULT);
   }, []);
 
   const onResizeInspector = useCallback((deltaPx: number): void => {
-    setInspectorWidth((prev) => {
-      const next = clampPaneWidth(prev - deltaPx, INSPECTOR_WIDTH_MIN, INSPECTOR_WIDTH_MAX);
-      if (next !== prev) writeStoredPaneWidth(INSPECTOR_WIDTH_STORAGE_KEY, next);
-      return next;
+    const kind = activeTabRef.current;
+    const preset = dockWidthPresetOf(kind);
+    const current = inspectorWidthsRef.current[kind] ?? preset.defaultWidth;
+    const pointerDrag = pointerDragRef.current;
+    const step = stepDockDrag({
+      width: current,
+      deltaPx,
+      minWidth: preset.minWidth,
+      maxWidth: preset.maxWidth,
+      overshootPx: pointerDrag ? dragOvershootRef.current : 0,
     });
+    dragOvershootRef.current = pointerDrag ? step.overshootPx : 0;
+    if (pointerDrag && step.close) {
+      dragOvershootRef.current = 0;
+      closeByDragRef.current?.();
+      return;
+    }
+    if (step.width === current) return;
+    const next = { ...inspectorWidthsRef.current, [kind]: step.width };
+    inspectorWidthsRef.current = next;
+    setInspectorWidths(next);
+    const write = (): void => { writeStoredDockWidth(kind, step.width, workbenchStorage()); };
+    if (pointerDrag) {
+      panePersisterRef.current?.schedule(preset.storageKey, write);
+    } else {
+      panePersisterRef.current?.cancel(preset.storageKey);
+      write();
+    }
+  }, []);
+
+  const setInspectorWidth = useCallback((value: number): void => {
+    const kind = activeTabRef.current;
+    const clamped = clampDockWidth(kind, value);
+    const next = { ...inspectorWidthsRef.current, [kind]: clamped };
+    inspectorWidthsRef.current = next;
+    setInspectorWidths(next);
   }, []);
 
   const onResetInspector = useCallback((): void => {
-    setInspectorWidth(INSPECTOR_WIDTH_DEFAULT);
-    writeStoredPaneWidth(INSPECTOR_WIDTH_STORAGE_KEY, INSPECTOR_WIDTH_DEFAULT);
+    const kind = activeTabRef.current;
+    const preset = dockWidthPresetOf(kind);
+    dragOvershootRef.current = 0;
+    const next = { ...inspectorWidthsRef.current, [kind]: preset.defaultWidth };
+    inspectorWidthsRef.current = next;
+    setInspectorWidths(next);
+    panePersisterRef.current?.cancel(preset.storageKey);
+    writeStoredDockWidth(kind, preset.defaultWidth, workbenchStorage());
   }, []);
 
   const onResizeTerminal = useCallback((deltaPx: number): void => {
-    setTerminalHeight((prev) => {
-      const next = clampPaneWidth(prev - deltaPx, TERMINAL_HEIGHT_MIN, TERMINAL_HEIGHT_MAX);
-      if (next !== prev) writeStoredPaneWidth(TERMINAL_HEIGHT_STORAGE_KEY, next);
-      return next;
-    });
+    const previous = terminalHeightRef.current;
+    const next = clampPaneWidth(previous - deltaPx, TERMINAL_HEIGHT_MIN, TERMINAL_HEIGHT_MAX);
+    if (next === previous) return;
+    terminalHeightRef.current = next;
+    setTerminalHeight(next);
+    const write = (): void => { writeStoredPaneWidth(TERMINAL_HEIGHT_STORAGE_KEY, next); };
+    if (pointerDragRef.current) {
+      panePersisterRef.current?.schedule(TERMINAL_HEIGHT_STORAGE_KEY, write);
+    } else {
+      panePersisterRef.current?.cancel(TERMINAL_HEIGHT_STORAGE_KEY);
+      write();
+    }
   }, []);
 
   const onResetTerminal = useCallback((): void => {
+    terminalHeightRef.current = TERMINAL_HEIGHT_DEFAULT;
     setTerminalHeight(TERMINAL_HEIGHT_DEFAULT);
+    panePersisterRef.current?.cancel(TERMINAL_HEIGHT_STORAGE_KEY);
     writeStoredPaneWidth(TERMINAL_HEIGHT_STORAGE_KEY, TERMINAL_HEIGHT_DEFAULT);
   }, []);
+
+  const inspectorWidth = inspectorWidths[activeTab] ?? dockWidthPresetOf(activeTab).defaultWidth;
 
   return {
     railWidth,
@@ -159,6 +380,8 @@ function useMediaQuery(query: string): boolean {
   return matches;
 }
 
+type FocusSessionDetailWithFind = WorkbenchFocusSessionDetail & { query?: unknown };
+
 function useFocusSessionRequest(
   selectedId: string | null,
   selectSession: (id: string) => void,
@@ -167,9 +390,12 @@ function useFocusSessionRequest(
   const requestRef = useRef<string | null>(null);
   useEffect(() => {
     const handler = (event: Event): void => {
-      const detail = (event as CustomEvent<WorkbenchFocusSessionDetail | undefined>).detail;
+      const detail = (event as CustomEvent<FocusSessionDetailWithFind | undefined>).detail;
       const sessionId = detail && typeof detail.sessionId === 'string' ? detail.sessionId.trim() : '';
       if (!sessionId) return;
+      // R28：正文命中带 query 时先投递对话查找请求；已选中/切换中都要保留，由
+      // ConversationPane 在 activeSession.id 匹配且查找就绪时单次消费。
+      if (detail && typeof detail === 'object') requestConversationFind(sessionId, detail.query);
       if (selectedId === sessionId) {
         requestRef.current = null;
         onSeen?.(sessionId);
@@ -291,12 +517,7 @@ export interface WorkbenchShellArgs {
     activeSession: unknown, query: string, statusFilter: api.SessionStatusFilter,
   ) => boolean;
   inspectorDockTargetOf: (sessionId: string | null | undefined, drawer: Drawer) => InspectorDockTarget | null;
-  workbenchDockLayoutOf: (input: {
-    inspectorTarget: InspectorDockTarget | null;
-    wideEnough: boolean;
-    narrow900: boolean;
-    sheet560: boolean;
-  }) => WorkbenchDockLayout;
+  workbenchDockLayoutOf: (input: WorkbenchDockLayoutInput) => WorkbenchDockLayout;
   railPanelState: (narrow900: boolean, railCollapsed: boolean, drawer: Drawer, inspectorOpen: boolean) => RailPanelState;
 }
 
@@ -317,9 +538,11 @@ export function useWorkbenchShell(args: WorkbenchShellArgs) {
   const narrow900 = useMediaQuery(WORKBENCH_NARROW_QUERY);
   const wide1280 = useMediaQuery(WORKBENCH_DOCK_QUERY);
   const sheet560 = useMediaQuery(WORKBENCH_SHEET_QUERY);
+  const containerWidth = useWorkbenchContainerWidth();
   // 首启无会话也保留会话栏本体，否则用户看不到模式切换/会话入口，也无法打开侧栏。
   const railCollapsed = !narrow900 && sidebarCollapsed;
   const [connectionOpen, setConnectionOpen] = useState(false);
+  const dockWasDockedRef = useRef(false);
   const centerRef = useRef<HTMLDivElement>(null);
   const connectionPopoverRef = useRef<HTMLDivElement>(null);
   useFocusSessionRequest(c.selectedId, c.selectSession, onFocusSessionSeen);
@@ -365,8 +588,10 @@ export function useWorkbenchShell(args: WorkbenchShellArgs) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const panes = useWorkbenchPaneWidths();
+  const closeInspectorByDrag = useCallback((): void => { c.setDrawer('none'); }, [c.setDrawer]);
+  const panes = useWorkbenchPaneWidths(lastTab, closeInspectorByDrag);
   const sidebarWidth = controlledSidebarWidth ?? panes.railWidth;
+  const railInline = !narrow900 && !railCollapsed;
   const fullViewEnabled = isElectronRenderer();
   const fullViewOwner: SidePaneOwner = useMemo(() => ({
     sessionId: c.activeSession?.id ?? '',
@@ -399,25 +624,44 @@ export function useWorkbenchShell(args: WorkbenchShellArgs) {
   // 无会话时右栏也允许打开：SessionInspector 自带空态，展示工作区/文件/设置入口。
   const inspectorTarget = inspectorDockTargetOf(c.activeSession?.id, effectiveDrawer)
     ?? (effectiveDrawer === 'inspector' ? { sessionId: '' } : null);
-  const dock = workbenchDockLayoutOf({ inspectorTarget, wideEnough: wide1280, narrow900, sheet560 });
+  const activeDockPreset = dockWidthPresetOf(lastTab);
+  const dockGeometry = containerWidth === null ? null : resolveDockGeometry({
+    containerWidth,
+    railInline,
+    railWidth: sidebarWidth,
+    desiredWidth: panes.inspectorWidth,
+    minWidth: activeDockPreset.minWidth,
+    maxWidth: activeDockPreset.maxWidth,
+  });
+  const dock = workbenchDockLayoutOf({
+    inspectorTarget,
+    narrow900,
+    sheet560,
+    wideEnough: wide1280,
+    centerWidth: dockGeometry?.centerWidth,
+    wasDocked: dockWasDockedRef.current,
+  });
+  dockWasDockedRef.current = dock.docked;
   const inspectorDrawer = Boolean(inspectorTarget);
   const drawerOpen = railDrawer || dock.overlay;
   const railPanel = railPanelState(narrow900, railCollapsed, effectiveDrawer, dock.overlay);
   const showNewSession = Boolean(c.activeSession);
-  const railInline = !narrow900 && !railCollapsed;
   const inspectorInline = inspectorDrawer && dock.docked && !fullView.active;
+  const dockedPaneWidth = dock.docked && dockGeometry
+    ? Math.max(1, Math.round(dockGeometry.paneWidth))
+    : panes.inspectorWidth;
   const gridStyle = useMemo<React.CSSProperties | undefined>(() => {
     if (!railInline && !inspectorInline) return undefined;
     const columns: string[] = [];
     if (railInline) columns.push(`${sidebarWidth}px`, '4px');
     columns.push('minmax(0, 1fr)');
-    if (inspectorInline) columns.push('4px', `${panes.inspectorWidth}px`);
+    if (inspectorInline) columns.push('4px', `${dockedPaneWidth}px`);
     return {
       gridTemplateColumns: columns.join(' '),
       '--wb-rail-width': `${sidebarWidth}px`,
-      '--wb-inspector-width': `${panes.inspectorWidth}px`,
+      '--wb-inspector-width': `${dockedPaneWidth}px`,
     } as React.CSSProperties;
-  }, [railInline, inspectorInline, sidebarWidth, panes.inspectorWidth]);
+  }, [railInline, inspectorInline, sidebarWidth, dockedPaneWidth]);
 
   const closeDrawer = useCallback((): void => { c.setDrawer('none'); }, [c.setDrawer]);
   const focusApprovals = useCallback((): void => {

@@ -4,15 +4,16 @@
  * 旧 selftest 用固定依赖表加载 SessionRail / session-row / session-rail-parts，
  * 新增静态依赖会红；这些新面板只在真实渲染运行时按 chunk 载入，缺失时回退为空。
  */
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Archive, Check, ChevronDown, FolderPlus, GripVertical, Palette, RotateCcw,
   Trash2, Upload,
 } from 'lucide-react';
 import { Button, cn } from '../../ui';
 import { rt } from '../rail-status-texts';
-import type {
-  RailGroup, RailSession, RailSortMode, RailViewMode,
+import {
+  projectArchivedSessions,
+  type RailArchiveSortMode, type RailGroup, type RailSession, type RailSortMode, type RailViewMode,
 } from './rail-organization';
 
 export const GROUP_COLORS = ['accent', 'success', 'warning', 'danger', 'info'] as const;
@@ -276,29 +277,102 @@ export function ArchivePanel({ sessions, selected, busy, onToggle, onRestore, on
   busy: boolean;
   onToggle: (id: string) => void;
   onRestore: (id: string) => void;
-  onDeleteSelected: () => void;
+  onDeleteSelected: (ids: string[]) => void;
 }): React.JSX.Element {
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<RailArchiveSortMode>('updated-desc');
+  const visible = useMemo(() => projectArchivedSessions(sessions, query, sort), [sessions, query, sort]);
+  /** 批量动作只认当前搜索/排序后仍可见的选中项：被筛掉的旧选中不能误删/误恢复。 */
+  const visibleSelected = useMemo(
+    () => visible.filter((item) => selected.has(item.id)).map((item) => item.id),
+    [visible, selected],
+  );
+  const busyReason = busy ? rt('rail.busyReason') : null;
+  const deleteReason = busyReason ?? (visibleSelected.length === 0 ? rt('rail.archive.deleteSelected.none') : null);
+  const restoreReason = busyReason ?? (visibleSelected.length === 0 ? rt('rail.archive.restoreSelected.none') : null);
   return (
     <div className="space-y-1.5" data-testid="wb-rail-archive-panel">
+      <div className="flex items-center gap-1">
+        <input
+          type="search"
+          value={query}
+          maxLength={120}
+          placeholder={rt('rail.archive.searchPlaceholder')}
+          aria-label={rt('rail.archive.searchPlaceholder')}
+          title={rt('rail.archive.searchPlaceholder')}
+          data-testid="wb-rail-archive-search"
+          className="h-6 min-w-0 flex-1 rounded-md border border-border-subtle bg-input px-1.5 text-ui-xs text-fg-primary"
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            setQuery('');
+          }}
+        />
+        {query ? (
+          <button
+            type="button"
+            aria-label={rt('rail.archive.searchClear')}
+            title={rt('rail.archive.searchClear')}
+            className="inline-flex size-5 items-center justify-center rounded-sm text-fg-subtle hover:text-fg-primary cursor-pointer"
+            onClick={() => setQuery('')}
+          >
+            ×
+          </button>
+        ) : null}
+        <select
+          value={sort}
+          aria-label={rt('rail.sort.label')}
+          title={rt('rail.sort.label')}
+          data-testid="wb-rail-archive-sort"
+          className="h-6 max-w-32 rounded-md border border-border-subtle bg-input px-1 text-ui-xs text-fg-secondary"
+          onChange={(event) => setSort(event.target.value as RailArchiveSortMode)}
+        >
+          <option value="updated-desc">{rt('rail.archive.sort.updatedDesc')}</option>
+          <option value="updated-asc">{rt('rail.archive.sort.updatedAsc')}</option>
+          <option value="title">{rt('rail.archive.sort.title')}</option>
+        </select>
+      </div>
       <div className="flex items-center gap-1.5 rounded-md border border-border-subtle bg-subtle/40 px-2 py-1">
         <span className="min-w-0 flex-1 text-ui-xs text-fg-muted">
-          {selected.size === 0 ? rt('rail.archive.empty') : rt('rail.archive.selected', selected.size)}
+          {visibleSelected.length === 0 ? rt('rail.archive.empty') : rt('rail.archive.selected', visibleSelected.length)}
         </span>
         <Button
           type="button"
           variant="ghost"
           size="xs"
-          disabled={busy || selected.size === 0}
-          onClick={onDeleteSelected}
+          data-testid="wb-rail-archive-delete-selected"
+          disabled={deleteReason !== null}
+          title={deleteReason ?? undefined}
+          aria-label={deleteReason ? `${rt('rail.archive.deleteSelected')}: ${deleteReason}` : undefined}
+          onClick={() => onDeleteSelected(visibleSelected)}
         >
           <Trash2 className="size-3" />
           {rt('rail.archive.deleteSelected')}
         </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          data-testid="wb-rail-archive-restore-selected"
+          disabled={restoreReason !== null}
+          title={restoreReason ?? undefined}
+          aria-label={restoreReason ? `${rt('rail.archive.restoreSelected')}: ${restoreReason}` : undefined}
+          onClick={() => { for (const id of visibleSelected) onRestore(id); }}
+        >
+          <RotateCcw className="size-3" />
+          {rt('rail.archive.restoreSelected')}
+        </Button>
       </div>
-      {sessions.length === 0 ? null : (
+      {visible.length === 0 ? (
+        <p className="px-1.5 py-2 text-ui-xs text-fg-subtle" role="status" data-testid="wb-rail-archive-empty">
+          {sessions.length === 0 ? rt('rail.archive.empty') : rt('rail.archive.noMatch')}
+        </p>
+      ) : (
         <ul className="space-y-0.5">
-          {sessions.map((item) => (
-            <li key={item.id} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-ui-xs">
+          {visible.map((item) => (
+            <li key={item.id} data-session-id={item.id} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-ui-xs">
               <input
                 type="checkbox"
                 checked={selected.has(item.id)}
@@ -309,8 +383,9 @@ export function ArchivePanel({ sessions, selected, busy, onToggle, onRestore, on
               <button
                 type="button"
                 disabled={busy}
-                aria-label={rt('rail.unarchive')}
-                title={rt('rail.unarchive')}
+                data-testid="wb-rail-archive-row-restore"
+                aria-label={busy ? `${rt('rail.unarchive')}: ${rt('rail.busyReason')}` : rt('rail.unarchive')}
+                title={busy ? rt('rail.busyReason') : rt('rail.unarchive')}
                 className="inline-flex size-5 items-center justify-center rounded-sm text-fg-subtle hover:text-fg-primary cursor-pointer disabled:opacity-40"
                 onClick={() => onRestore(item.id)}
               >
@@ -339,7 +414,10 @@ export function DiagnosticsButton({ busy, supported, message, onExport }: {
         className="w-full justify-start rounded-md text-ui-xs text-fg-secondary hover:bg-menu-hover hover:text-fg-primary"
         data-testid="wb-rail-diagnostics"
         disabled={busy || !supported}
-        title={supported ? undefined : rt('rail.diagnostics.unsupported')}
+        title={!supported ? rt('rail.diagnostics.unsupported') : busy ? rt('rail.busyReason') : undefined}
+        aria-label={!supported
+          ? `${rt('rail.diagnostics')}: ${rt('rail.diagnostics.unsupported')}`
+          : busy ? `${rt('rail.diagnostics')}: ${rt('rail.busyReason')}` : undefined}
         onClick={onExport}
       >
         {busy ? <Upload className="size-3" /> : <Archive className="size-3" />}

@@ -2,11 +2,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  THEME_MODE_CHANGED_EVENT,
   THEME_STORAGE_KEY,
   applyThemeAttribute,
+  commitThemeMode,
+  emitThemeModeChanged,
+  nextThemeMode,
   parseThemeMode,
+  readBootTheme,
   readStoredMode,
+  readStoredModeOrFallback,
   resolveTheme,
+  subscribeThemeModeChanged,
   writeStoredMode,
 } from './theme-mode.ts';
 
@@ -136,6 +143,171 @@ assert.equal(root.style.colorScheme, 'light');
   assert.match(primitives, /border-border-subtle/, '卡片必须消费 --border-subtle');
 
   console.log('theme-mode selftest: globals.css 令牌契约、双主题块与边框层级断言通过');
+}
+
+// 7. bootTheme 回退：localStorage 缺键时才回落快照；快照缺失 / 非法 / 读取抛错 → system。
+{
+  assert.equal(readBootTheme({ bootTheme: 'dark' }), 'dark');
+  assert.equal(readBootTheme({ bootTheme: 'light' }), 'light');
+  assert.equal(readBootTheme({ bootTheme: 'system' }), 'system');
+  assert.equal(readBootTheme(null), 'system');
+  assert.equal(readBootTheme(undefined), 'system');
+  assert.equal(readBootTheme({}), 'system');
+  assert.equal(readBootTheme({ bootTheme: 'neon' }), 'system');
+  assert.equal(
+    readBootTheme({
+      get bootTheme() {
+        throw new Error('bridge failed');
+      },
+    }),
+    'system',
+    'bootTheme 读取抛错必须回落 system，不能崩 App 初值',
+  );
+  assert.equal(
+    readStoredModeOrFallback(fakeStorage(), readBootTheme({ bootTheme: 'dark' })),
+    'dark',
+    'localStorage 缺键时回落 bootTheme',
+  );
+  assert.equal(
+    readStoredModeOrFallback(
+      fakeStorage({ [THEME_STORAGE_KEY]: 'light' }),
+      readBootTheme({ bootTheme: 'dark' }),
+    ),
+    'light',
+    'localStorage 有键时优先于 bootTheme',
+  );
+  assert.equal(readStoredModeOrFallback(fakeStorage(), readBootTheme(null)), 'system');
+}
+
+// 8. 同窗主题事件：固定事件名、携带三态模式、可取消订阅、非法 detail 忽略。
+{
+  assert.equal(THEME_MODE_CHANGED_EVENT, 'acf-theme-mode-changed');
+  const target = new EventTarget();
+  const seen = [];
+  const unsubscribe = subscribeThemeModeChanged((mode) => seen.push(mode), target);
+  emitThemeModeChanged('dark', target);
+  assert.deepEqual(seen, ['dark']);
+  emitThemeModeChanged('system', target);
+  assert.deepEqual(seen, ['dark', 'system']);
+  unsubscribe();
+  emitThemeModeChanged('light', target);
+  assert.deepEqual(seen, ['dark', 'system'], '取消订阅后不再收到事件');
+
+  let invalidSeen = 0;
+  const stopInvalid = subscribeThemeModeChanged(() => {
+    invalidSeen += 1;
+  }, target);
+  target.dispatchEvent(new CustomEvent(THEME_MODE_CHANGED_EVENT, { detail: { mode: 'neon' } }));
+  target.dispatchEvent(new CustomEvent(THEME_MODE_CHANGED_EVENT, { detail: null }));
+  target.dispatchEvent(new CustomEvent(THEME_MODE_CHANGED_EVENT));
+  stopInvalid();
+  assert.equal(invalidSeen, 0, '非法 detail 不应把非法模式塞进 App state');
+
+  // 默认目标解析到当前 window（同窗）；裸 Node 无 window 时静默不抛错。
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+  const savedWindow = globalThis.window;
+  globalThis.window = new EventTarget();
+  try {
+    let got = null;
+    const off = subscribeThemeModeChanged((mode) => {
+      got = mode;
+    });
+    emitThemeModeChanged('system');
+    off();
+    assert.equal(got, 'system', '默认事件目标应为当前 window（同窗同步）');
+  } finally {
+    if (hadWindow) globalThis.window = savedWindow;
+    else delete globalThis.window;
+  }
+  assert.doesNotThrow(() => emitThemeModeChanged('dark'));
+  assert.doesNotThrow(() => subscribeThemeModeChanged(() => {})());
+}
+
+// 9. 循环顺序：light → dark → system → light；非法入参先归一到 system。
+{
+  assert.equal(nextThemeMode('light'), 'dark');
+  assert.equal(nextThemeMode('dark'), 'system');
+  assert.equal(nextThemeMode('system'), 'light');
+  assert.equal(nextThemeMode('light'), 'dark');
+  assert.equal(nextThemeMode('neon'), 'light', '非法模式按 system 的下一档（light）处理');
+}
+
+// 10. 统一提交路径：写存储、解析并写根属性、镜像主进程、落盘后端、广播事件一次到位。
+{
+  const storage2 = fakeStorage();
+  const rootEl = { dataset: {}, style: {} };
+  const target = new EventTarget();
+  const seen = [];
+  const stop = subscribeThemeModeChanged((mode) => seen.push(mode), target);
+  const mirrored = [];
+  const saved = [];
+  const resolved = commitThemeMode('system', {
+    storage: storage2,
+    prefersDark: true,
+    root: rootEl,
+    applyResolvedTheme: (value) => {
+      mirrored.push(value);
+    },
+    saveThemeMode: (mode) => {
+      saved.push(mode);
+    },
+    eventTarget: target,
+  });
+  stop();
+  assert.equal(resolved, 'dark');
+  assert.equal(storage2._map.get(THEME_STORAGE_KEY), 'system');
+  assert.equal(rootEl.dataset.theme, 'dark');
+  assert.equal(rootEl.style.colorScheme, 'dark');
+  assert.deepEqual(mirrored, ['dark']);
+  assert.deepEqual(saved, ['system']);
+  assert.deepEqual(seen, ['system'], 'commitThemeMode 必须派发同窗模式事件');
+}
+
+// 11. 回归：light→system（系统为 light）解析值不变，标签仍要靠同窗事件刷新，cycle 顺序才对。
+{
+  const storage2 = fakeStorage({ [THEME_STORAGE_KEY]: 'light' });
+  let label = readStoredModeOrFallback(storage2, 'system');
+  assert.equal(label, 'light');
+  const target = new EventTarget();
+  const stop = subscribeThemeModeChanged((mode) => {
+    label = mode;
+  }, target);
+  const rootEl = { dataset: {}, style: {} };
+  const before = resolveTheme(label, false);
+  commitThemeMode('system', {
+    storage: storage2,
+    prefersDark: false,
+    root: rootEl,
+    eventTarget: target,
+  });
+  const after = resolveTheme('system', false);
+  assert.equal(before, after, 'light→system（系统 light）解析值应保持不变');
+  assert.equal(rootEl.dataset.theme, 'light');
+  assert.equal(label, 'system', '解析值不变时也必须把 App 的 themeMode 标签从 light 更新为 system');
+  assert.equal(nextThemeMode(label), 'light', '标签刷新后 cycle 顺序为 system → light');
+  stop();
+}
+
+// 12. 源码接线：App / 设置页 / main / theme-init / dev-mock 共用同一真相源与事件。
+{
+  const appSrc = readFileSync(resolve(import.meta.dirname, '../App.tsx'), 'utf8');
+  const settingsSrc = readFileSync(resolve(import.meta.dirname, '../pages/settings/utils.ts'), 'utf8');
+  const themeInitSrc = readFileSync(resolve(import.meta.dirname, './theme-init.ts'), 'utf8');
+  const mainSrc = readFileSync(resolve(import.meta.dirname, '../main.tsx'), 'utf8');
+  const mockSrc = readFileSync(resolve(import.meta.dirname, '../dev-mock-api.ts'), 'utf8');
+
+  assert.ok(appSrc.includes('readStoredModeOrFallback'), 'App 初值必须走 readStoredModeOrFallback（同源）');
+  assert.ok(appSrc.includes('readBootTheme'), 'App 必须读取 bootTheme 作为 localStorage 缺键回退');
+  assert.ok(!/\breadStoredMode\s*\(/.test(appSrc), 'App 不得再用无 fallback 的 readStoredMode');
+  assert.ok(appSrc.includes('subscribeThemeModeChanged'), 'App 必须订阅同窗主题模式变更事件');
+  assert.ok(appSrc.includes('nextThemeMode'), 'cycleTheme 必须复用共享循环顺序');
+  assert.ok(appSrc.includes('commitThemeMode'), 'cycleTheme 必须走统一提交路径（含同窗事件）');
+  assert.ok(settingsSrc.includes('readBootTheme'), '设置初值必须读取 bootTheme 回退');
+  assert.ok(settingsSrc.includes('readStoredModeOrFallback'), '设置初值必须与 App 同源');
+  assert.ok(settingsSrc.includes('commitThemeMode'), '设置写主题必须走统一提交路径并派发事件');
+  assert.ok(themeInitSrc.includes('readStoredModeOrFallback'), 'theme-init 首帧与 App 同源');
+  assert.ok(mainSrc.includes('readStoredModeOrFallback'), 'main applyTheme 与 App 同源');
+  assert.ok(mockSrc.includes('bootTheme'), 'dev-mock 必须提供 bootTheme 快照');
 }
 
 console.log('theme-mode selftest: all assertions passed');

@@ -33,6 +33,9 @@ function loadTs(file, deps = {}) {
 }
 
 const virtual = loadTs(resolve(here, 'file-tree-virtual.ts'));
+// R28：组件新增键盘导航 / 引导线静态依赖，按严格依赖表显式注入（不改断言）。
+const keyboard = loadTs(resolve(here, 'file-tree-keyboard.ts'));
+const guide = loadTs(resolve(here, 'file-tree-guide.ts'));
 
 // ① 全展开：目录优先、深度正确、key 沿用 <type>:<path>。
 const tree = [
@@ -278,6 +281,7 @@ eq(frozenRows.length, 100, '入参长度不变');
   const filterMod = loadTs(resolve(here, 'file-tree-git-filter.ts'), {
     './file-tree-status': statusMod,
   });
+  const workspaceLazyTree = loadTs(resolve(here, 'workspace-lazy-tree.ts'));
 
   // 最小 React 替身：hook 槽位按调用顺序固定，重渲染沿用同一批槽位（useMemo 每次重算）。
   function createReactRuntime() {
@@ -363,6 +367,9 @@ eq(frozenRows.length, 100, '入参长度不变');
       '../file-tree-status': statusMod,
       '../file-tree-texts': texts,
       '../file-tree-virtual': virtual,
+      '../file-tree-keyboard': keyboard,
+      '../file-tree-guide': guide,
+      '../workspace-lazy-tree': workspaceLazyTree,
     });
     return () => {
       runtime.beginRender();

@@ -33,6 +33,9 @@ import {
   WORKSPACE_ORDER_STORAGE_KEY, normalizeWorkspaceOrder,
 } from '../workspace-order';
 
+type RailRuntime = ReturnType<typeof useRailRuntime>;
+type RailNoticeKey = Parameters<RailRuntime['rt']>[0];
+
 export { forkLabelOf, nextSessionIndex, resolveRovingSessionId, emptyRailReasonOf } from './session-rail-parts';
 export type { EmptyRailReason } from './session-rail-parts';
 
@@ -93,43 +96,19 @@ function handleRailPanelRef(node: HTMLElement | null, drawerOpen: boolean): void
 }
 
 export interface SessionRailProps {
-  sessions: LocalSessionView[];
-  selectedId: string | null;
-  query: string;
-  onQueryChange: (value: string) => void;
-  onSelect: (id: string) => void;
-  onNewSession: () => void;
-  onRename: (id: string, title: string) => void;
-  onExport: (id: string) => void | Promise<string | null>;
-  onAskDelete: (id: string) => void;
-  onCancelDelete: () => void;
-  onRemove: (id: string) => void;
-  onRestore: (id: string) => void;
-  confirmDeleteId: string | null;
-  showDeleted: boolean;
-  deletedCount?: number;
-  onToggleShowDeleted: () => void;
-  onExportAll: () => void;
-  busy: boolean;
-  loading: boolean;
-  listError: string | null;
-  providerError?: string | null;
-  onRetry?: () => void;
-  panelId?: string;
-  drawerOpen?: boolean;
-  onClose?: () => void;
-  panelInert?: boolean;
-  panelAriaHidden?: boolean;
-  emptyRail?: boolean;
-  showNewSession: boolean;
-  statusFilter: SessionStatusFilter;
-  onStatusFilterChange: (value: SessionStatusFilter) => void;
-  collapsed?: boolean;
-  onToggleCollapse?: () => void;
+  sessions: LocalSessionView[]; selectedId: string | null; query: string;
+  onQueryChange: (value: string) => void; onSelect: (id: string) => void; onNewSession: () => void;
+  onRename: (id: string, title: string) => void; onExport: (id: string) => void | Promise<string | null>;
+  onAskDelete: (id: string) => void; onCancelDelete: () => void; onRemove: (id: string) => void;
+  onRestore: (id: string) => void; confirmDeleteId: string | null; showDeleted: boolean; deletedCount?: number;
+  onToggleShowDeleted: () => void; onExportAll: () => void; busy: boolean; loading: boolean;
+  listError: string | null; providerError?: string | null; onRetry?: () => void; panelId?: string;
+  drawerOpen?: boolean; onClose?: () => void; panelInert?: boolean; panelAriaHidden?: boolean;
+  emptyRail?: boolean; showNewSession: boolean; statusFilter: SessionStatusFilter;
+  onStatusFilterChange: (value: SessionStatusFilter) => void; collapsed?: boolean; onToggleCollapse?: () => void;
   onAddWorkspace?: () => void;
   /** 已添加但可能还没有会话的工作区目录（来自 recentWorkspaces）。 */
-  workspaceRoots?: readonly string[];
-  onNewSessionInWorkspace?: (root: string) => void;
+  workspaceRoots?: readonly string[]; onNewSessionInWorkspace?: (root: string) => void;
 }
 
 type RailControllerInput = SessionRailProps;
@@ -150,34 +129,28 @@ function writeStored(key: string, value: unknown): void {
 }
 
 interface RailState {
-  renamingId: string | null;
-  renameDraft: string;
-  organization: StoredOrganization;
-  view: RailViewMode;
-  listMode: RailListMode;
-  sort: RailSortMode;
-  unreadOnly: boolean;
-  activeGroupId: string | null;
-  expanded: Record<string, boolean>;
-  cleared: Record<string, string>;
-  overrides: Record<string, RailSessionFields>;
-  archiveSelected: Set<string>;
-  notice: string | null;
+  renamingId: string | null; renameDraft: string; organization: StoredOrganization;
+  view: RailViewMode; listMode: RailListMode; sort: RailSortMode; unreadOnly: boolean;
+  activeGroupId: string | null; expanded: Record<string, boolean>; cleared: Record<string, string>;
+  overrides: Record<string, RailSessionFields>; archiveSelected: Set<string>; notice: string | null;
+  /** 失败 notice 的可重试动作；点击后重发原 RPC（成功/新失败会覆盖）。 */
+  noticeRetry: { run: () => void } | null;
   diagnostics: { busy: boolean; message: string | null; supported: boolean };
-  setRenamingId: React.Dispatch<React.SetStateAction<string | null>>;
-  setRenameDraft: React.Dispatch<React.SetStateAction<string>>;
-  setOrganization: React.Dispatch<React.SetStateAction<StoredOrganization>>;
-  setView: React.Dispatch<React.SetStateAction<RailViewMode>>;
-  setSort: React.Dispatch<React.SetStateAction<RailSortMode>>;
-  setUnreadOnly: React.Dispatch<React.SetStateAction<boolean>>;
-  setActiveGroupId: React.Dispatch<React.SetStateAction<string | null>>;
-  setExpanded: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
-  setCleared: React.Dispatch<React.SetStateAction<Record<string, string>>>;
-  setOverrides: React.Dispatch<React.SetStateAction<Record<string, RailSessionFields>>>;
-  setArchiveSelected: React.Dispatch<React.SetStateAction<Set<string>>>;
-  setNotice: React.Dispatch<React.SetStateAction<string | null>>;
+  setRenamingId: React.Dispatch<React.SetStateAction<string | null>>; setRenameDraft: React.Dispatch<React.SetStateAction<string>>;
+  setOrganization: React.Dispatch<React.SetStateAction<StoredOrganization>>; setView: React.Dispatch<React.SetStateAction<RailViewMode>>;
+  setSort: React.Dispatch<React.SetStateAction<RailSortMode>>; setUnreadOnly: React.Dispatch<React.SetStateAction<boolean>>;
+  setActiveGroupId: React.Dispatch<React.SetStateAction<string | null>>; setExpanded: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  setCleared: React.Dispatch<React.SetStateAction<Record<string, string>>>; setOverrides: React.Dispatch<React.SetStateAction<Record<string, RailSessionFields>>>;
+  setArchiveSelected: React.Dispatch<React.SetStateAction<Set<string>>>; setNotice: React.Dispatch<React.SetStateAction<string | null>>;
+  setNoticeRetry: React.Dispatch<React.SetStateAction<{ run: () => void } | null>>;
   setDiagnostics: React.Dispatch<React.SetStateAction<{ busy: boolean; message: string | null; supported: boolean }>>;
   setListMode: (value: RailListMode) => void;
+}
+
+/** 统一 notice 口径：写文案时同步挂上/清掉重试动作，避免文案与按钮错位。 */
+function setRailNotice(state: RailState, text: string | null, retry?: () => void): void {
+  state.setNotice(text);
+  state.setNoticeRetry(text !== null && retry ? { run: retry } : null);
 }
 
 function useRailState(input: RailControllerInput, canDiagnostics: boolean): RailState {
@@ -197,6 +170,7 @@ function useRailState(input: RailControllerInput, canDiagnostics: boolean): Rail
   const [overrides, setOverrides] = useState<Record<string, RailSessionFields>>({});
   const [archiveSelected, setArchiveSelected] = useState<Set<string>>(() => new Set());
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeRetry, setNoticeRetry] = useState<{ run: () => void } | null>(null);
   const [diagnostics, setDiagnostics] = useState<{ busy: boolean; message: string | null; supported: boolean }>({
     busy: false, message: null, supported: false,
   });
@@ -212,10 +186,10 @@ function useRailState(input: RailControllerInput, canDiagnostics: boolean): Rail
 
   return {
     renamingId, renameDraft, organization, view, listMode, sort, unreadOnly,
-    activeGroupId, expanded, cleared, overrides, archiveSelected, notice, diagnostics,
+    activeGroupId, expanded, cleared, overrides, archiveSelected, notice, noticeRetry, diagnostics,
     setRenamingId, setRenameDraft, setOrganization, setView, setSort, setUnreadOnly,
     setActiveGroupId, setExpanded, setCleared, setOverrides, setArchiveSelected,
-    setNotice, setDiagnostics,
+    setNotice, setNoticeRetry, setDiagnostics,
     setListMode: (value) => {
       setListMode(value);
       writeStored('acf-wb-rail-grouping', value);
@@ -224,20 +198,11 @@ function useRailState(input: RailControllerInput, canDiagnostics: boolean): Rail
 }
 
 interface RailDerived {
-  railSessions: RailSession[];
-  base: RailSession[];
-  statusCounts: Record<SessionStatusFilter, number>;
-  unreadCount: number;
-  visible: RailSession[];
-  ordered: RailSession[];
-  pinned: RailSession[];
-  rest: RailSession[];
-  archived: RailSession[];
-  queuedPositions: Map<string, number>;
-  rovingSessions: RailSession[];
-  rovingId: string | null;
-  emptyRailReason: ReturnType<typeof emptyRailReasonOf>;
-  linkSelection: boolean;
+  railSessions: RailSession[]; base: RailSession[]; statusCounts: Record<SessionStatusFilter, number>;
+  unreadCount: number; visible: RailSession[]; ordered: RailSession[]; pinned: RailSession[];
+  rest: RailSession[]; archived: RailSession[]; queuedPositions: Map<string, number>;
+  rovingSessions: RailSession[]; rovingId: string | null;
+  emptyRailReason: ReturnType<typeof emptyRailReasonOf>; linkSelection: boolean;
 }
 
 function useRailDerived(input: RailControllerInput, state: RailState): RailDerived {
@@ -307,16 +272,12 @@ function useRailDerived(input: RailControllerInput, state: RailState): RailDeriv
 }
 
 interface RailCoreActions {
-  handleSelect: (id: string) => void;
-  changeStatusFilter: (value: SessionStatusFilter) => void;
-  changeListMode: (mode: RailListMode) => void;
-  beginRename: (item: LocalSessionView) => void;
-  commitRename: () => void;
-  cancelRename: () => void;
+  handleSelect: (id: string) => void; changeStatusFilter: (value: SessionStatusFilter) => void;
+  changeListMode: (mode: RailListMode) => void; beginRename: (item: LocalSessionView) => void;
+  commitRename: () => void; cancelRename: () => void;
   moveSessionFocus: (event: React.KeyboardEvent<HTMLButtonElement>, id: string) => void;
-  handlePin: (id: string, value: boolean) => void;
-  handleArchive: (id: string, value: boolean) => void;
-  handleSetGroup: (id: string, value: string | null) => void;
+  handlePin: (id: string, value: boolean) => void; handleArchive: (id: string, value: boolean) => void;
+  handleRestoreArchive: (id: string) => void; handleSetGroup: (id: string, value: string | null) => void;
   handleDiagnostics: () => void;
 }
 
@@ -330,13 +291,20 @@ function useRailCoreActions(
   const { rt } = runtime;
   async function invokeRpc(
     operation: (() => Promise<{ ok: boolean; unsupported?: boolean }>) | null,
+    failKey: RailNoticeKey,
     onSuccess?: () => void,
   ): Promise<void> {
-    if (!operation) { state.setNotice(rt('rail.bridgeMissing')); return; }
-    const result = await operation();
-    if (result.unsupported) state.setNotice(rt('rail.bridgeMissing'));
-    else if (!result.ok) state.setNotice(rt('rail.diagnostics.fail'));
-    else { state.setNotice(null); onSuccess?.(); }
+    if (!operation) { setRailNotice(state, rt('rail.bridgeMissing')); return; }
+    // 重试按钮重新执行同一个操作闭包；业务失败与 reject 都留可见文案，绝不静默吞错。
+    const retry = (): void => { void invokeRpc(operation, failKey, onSuccess); };
+    try {
+      const result = await operation();
+      if (result.unsupported) setRailNotice(state, rt('rail.bridgeMissing'));
+      else if (!result.ok) setRailNotice(state, rt(failKey), retry);
+      else { setRailNotice(state, null); onSuccess?.(); }
+    } catch {
+      setRailNotice(state, rt(failKey), retry);
+    }
   }
 
   function handleSelect(id: string): void {
@@ -385,18 +353,34 @@ function useRailCoreActions(
   function handlePin(id: string, value: boolean): void {
     void invokeRpc(
       can.pin && runtime.bridge ? () => runtime.bridge!.setSessionPinnedRpc(id, value) : null,
+      value ? 'rail.pin.fail' : 'rail.unpin.fail',
       () => state.setOverrides((prev) => ({ ...prev, [id]: { ...prev[id], pinned: value } })),
     );
   }
   function handleArchive(id: string, value: boolean): void {
     void invokeRpc(
       can.archive && runtime.bridge ? () => runtime.bridge!.setSessionArchivedRpc(id, value) : null,
+      value ? 'rail.archive.fail' : 'rail.archive.restoreFail',
       () => state.setOverrides((prev) => ({ ...prev, [id]: { ...prev[id], archived: value } })),
+    );
+  }
+  /** 归档恢复：只处理已归档项，成功才改本地投影并给出可见反馈；失败/缺桥不伪造成功。 */
+  function handleRestoreArchive(id: string): void {
+    const item = derived.railSessions.find((candidate) => candidate.id === id);
+    if (!item || item.archived !== true) return;
+    void invokeRpc(
+      can.archive && runtime.bridge ? () => runtime.bridge!.setSessionArchivedRpc(id, false) : null,
+      'rail.archive.restoreFail',
+      () => {
+        state.setOverrides((prev) => ({ ...prev, [id]: { ...prev[id], archived: false } }));
+        setRailNotice(state, rt('rail.archive.restored'));
+      },
     );
   }
   function handleSetGroup(id: string, value: string | null): void {
     void invokeRpc(
       can.group && runtime.bridge ? () => runtime.bridge!.setSessionGroupRpc(id, value) : null,
+      'rail.group.fail',
       () => {
         state.setOrganization((prev) => ({ ...prev, membership: { ...prev.membership, [id]: value } }));
         state.setOverrides((prev) => ({ ...prev, [id]: { ...prev[id], groupId: value } }));
@@ -426,17 +410,16 @@ function useRailCoreActions(
 
   return {
     handleSelect, changeStatusFilter, changeListMode, beginRename, commitRename,
-    cancelRename, moveSessionFocus, handlePin, handleArchive, handleSetGroup, handleDiagnostics,
+    cancelRename, moveSessionFocus, handlePin, handleArchive, handleRestoreArchive,
+    handleSetGroup, handleDiagnostics,
   };
 }
 
 interface RailGroupActions {
-  handleCreateGroup: (name: string, color: string) => void;
-  handleRenameGroup: (id: string, name: string) => void;
-  handleRecolorGroup: (id: string, color: string) => void;
-  handleDeleteGroup: (id: string) => void;
+  handleCreateGroup: (name: string, color: string) => void; handleRenameGroup: (id: string, name: string) => void;
+  handleRecolorGroup: (id: string, color: string) => void; handleDeleteGroup: (id: string) => void;
   handleToggleArchive: (id: string) => void;
-  handleDeleteArchiveSelected: () => void;
+  handleDeleteArchiveSelected: (ids?: string[]) => void;
 }
 
 function useRailGroupActions(
@@ -446,9 +429,25 @@ function useRailGroupActions(
   canGroup: boolean,
   runtime: ReturnType<typeof useRailRuntime>,
 ): RailGroupActions {
+  const { rt } = runtime;
   function updateGroup(mutate: (groups: RailGroup[]) => RailGroup[]): void {
     state.setOrganization((prev) => ({ ...prev, groups: mutate(prev.groups) }));
   }
+
+  /** 删组后的成员归属同步也走真实 RPC；失败文案与重试都按分组操作给，不借诊断报告。 */
+  function resetGroupsRpc(ids: string[]): void {
+    if (ids.length === 0 || !canGroup || !runtime.bridge) return;
+    const bridge = runtime.bridge;
+    const retry = (): void => { resetGroupsRpc(ids); };
+    void Promise.all(ids.map((sessionId) => bridge.setSessionGroupRpc(sessionId, null)))
+      .then((results) => {
+        if (results.some((result) => result.unsupported)) setRailNotice(state, rt('rail.bridgeMissing'));
+        else if (results.some((result) => !result.ok)) setRailNotice(state, rt('rail.group.fail'), retry);
+        else setRailNotice(state, null);
+      })
+      .catch(() => setRailNotice(state, rt('rail.group.fail'), retry));
+  }
+
   function handleCreateGroup(name: string, color: string): void {
     const id = `group-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     updateGroup((groups) => [...groups, { id, name, color }]);
@@ -469,9 +468,7 @@ function useRailGroupActions(
       for (const sessionId of affected) next[sessionId] = { ...next[sessionId], groupId: null };
       return next;
     });
-    if (canGroup && runtime.bridge) {
-      void Promise.all(affected.map((sessionId) => runtime.bridge!.setSessionGroupRpc(sessionId, null)));
-    }
+    resetGroupsRpc(affected);
     state.setActiveGroupId(null);
   }
   function handleToggleArchive(id: string): void {
@@ -479,9 +476,17 @@ function useRailGroupActions(
     if (next.has(id)) next.delete(id); else next.add(id);
     state.setArchiveSelected(next);
   }
-  function handleDeleteArchiveSelected(): void {
-    for (const id of state.archiveSelected) input.onRemove(id);
-    state.setArchiveSelected(new Set());
+  /** 批量删除只收 ArchivePanel 当前搜索/排序后可见的选中集；看不见的旧选中保持不动。 */
+  function handleDeleteArchiveSelected(ids?: string[]): void {
+    const targets = (ids ?? Array.from(state.archiveSelected))
+      .filter((id) => state.archiveSelected.has(id));
+    if (targets.length === 0) return;
+    for (const id of targets) input.onRemove(id);
+    state.setArchiveSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of targets) next.delete(id);
+      return next;
+    });
   }
   return {
     handleCreateGroup,
@@ -496,8 +501,7 @@ function useRailGroupActions(
 interface RailMoveActions {
   handleMove: (fromId: string, beforeId: string | null) => void;
   handleKeyboardMove: (id: string, direction: -1 | 1) => void;
-  handleToggleGroup: (key: string) => void;
-  handleToggleExpand: (key: string) => void;
+  handleToggleGroup: (key: string) => void; handleToggleExpand: (key: string) => void;
 }
 
 function useRailMoveActions(
@@ -522,12 +526,19 @@ function useRailMoveActions(
       return { ...prev, order: nextOrder };
     });
     if (!canReorder || !runtime.bridge) {
-      state.setNotice(rt('rail.bridgeMissing'));
+      setRailNotice(state, rt('rail.bridgeMissing'));
       return;
     }
-    void runtime.bridge.reorderSessionRpc(fromId, beforeId).then((result) => {
-      state.setNotice(result.ok ? null : result.unsupported ? rt('rail.bridgeMissing') : rt('rail.diagnostics.fail'));
-    });
+    function sendReorder(): void {
+      void runtime.bridge!.reorderSessionRpc(fromId, beforeId)
+        .then((result) => {
+          if (result.unsupported) setRailNotice(state, rt('rail.bridgeMissing'));
+          else if (!result.ok) setRailNotice(state, rt('rail.move.fail'), sendReorder);
+          else setRailNotice(state, null);
+        })
+        .catch(() => setRailNotice(state, rt('rail.move.fail'), sendReorder));
+    }
+    sendReorder();
   }
   function handleKeyboardMove(id: string, direction: -1 | 1): void {
     const ids = derived.ordered.map((item) => item.id);
@@ -546,19 +557,11 @@ function useRailMoveActions(
 }
 
 interface SessionRailController extends RailDerived {
-  state: RailState;
-  canPin: boolean;
-  canArchive: boolean;
-  canGroup: boolean;
-  canReorder: boolean;
-  canDiagnostics: boolean;
-  core: RailCoreActions;
-  groups: RailGroupActions;
-  move: RailMoveActions;
-  setView: (value: RailViewMode) => void;
-  setSort: (value: RailSortMode) => void;
-  setUnreadOnly: (value: boolean) => void;
-  setActiveGroupId: (value: string | null) => void;
+  state: RailState; canPin: boolean; canArchive: boolean; canGroup: boolean;
+  canReorder: boolean; canDiagnostics: boolean; core: RailCoreActions;
+  groups: RailGroupActions; move: RailMoveActions;
+  setView: (value: RailViewMode) => void; setSort: (value: RailSortMode) => void;
+  setUnreadOnly: (value: boolean) => void; setActiveGroupId: (value: string | null) => void;
   setRenameDraft: (value: string) => void;
   handleDrawerKey: (event: React.KeyboardEvent<HTMLElement>) => void;
 }
@@ -626,6 +629,59 @@ function useSessionRailController(input: RailControllerInput): SessionRailContro
   };
 }
 
+/** 侧栏 notice：失败文案 + 可选重试按钮（按钮只负责重发调用方给的 RPC）。 */
+function RailNotice({ notice, retryLabel, onRetry }: {
+  notice: string | null;
+  retryLabel: string;
+  onRetry?: () => void;
+}): React.JSX.Element | null {
+  if (!notice) return null;
+  return (
+    <div className="flex items-center gap-2 px-2.5 pb-1 text-ui-xs text-fg-subtle" role="status" data-testid="wb-rail-notice">
+      <span className="min-w-0 flex-1 break-words">{notice}</span>
+      {onRetry ? (
+        <button
+          type="button"
+          data-testid="wb-rail-notice-retry"
+          className="shrink-0 rounded-md border border-border-subtle bg-card px-2 py-0.5 text-ui-xs text-fg-primary cursor-pointer"
+          onClick={onRetry}
+        >
+          {retryLabel}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** 会话/模型加载失败卡：去重后单卡片，重试与错误文案同源。 */
+function RailLoadError({ text, retryLabel, testId, onRetry }: {
+  text: string | null;
+  retryLabel: string;
+  testId: string;
+  onRetry?: () => void;
+}): React.JSX.Element | null {
+  if (!text) return null;
+  return (
+    <div
+      className="mx-2.5 mt-2 flex items-center justify-between gap-2 rounded-md border border-danger/30 bg-danger-soft/40 px-2.5 py-2 text-ui-xs text-danger"
+      role="alert"
+      data-testid={testId}
+    >
+      <span className="min-w-0 break-words">{text}</span>
+      {onRetry ? (
+        <button
+          type="button"
+          className="rounded-md border border-border-subtle bg-card px-2 py-0.5 text-ui-xs text-fg-primary cursor-pointer"
+          data-testid="wb-provider-retry"
+          onClick={onRetry}
+        >
+          {retryLabel}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export default function SessionRail(props: SessionRailProps): React.JSX.Element {
   const chrome = useShellChrome();
   const runtime = useRailRuntime();
@@ -640,22 +696,11 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
   } = props;
   const { rt } = runtime;
   const rowHandlers = useStableRowHandlers({
-    onSelect: c.core.handleSelect,
-    onBeginRename: c.core.beginRename,
-    onRenameDraftChange: c.setRenameDraft,
-    onCommitRename: c.core.commitRename,
-    onCancelRename: c.core.cancelRename,
-    onExport,
-    onAskDelete,
-    onRemove,
-    onRestore,
-    onCancelDelete,
-    onNavigate: c.core.moveSessionFocus,
-    onPin: c.core.handlePin,
-    onArchive: c.core.handleArchive,
-    onSetGroup: c.core.handleSetGroup,
-    onMove: c.move.handleMove,
-    onKeyboardMove: c.move.handleKeyboardMove,
+    onSelect: c.core.handleSelect, onBeginRename: c.core.beginRename, onRenameDraftChange: c.setRenameDraft,
+    onCommitRename: c.core.commitRename, onCancelRename: c.core.cancelRename,
+    onExport, onAskDelete, onRemove, onRestore, onCancelDelete, onNavigate: c.core.moveSessionFocus,
+    onPin: c.core.handlePin, onArchive: c.core.handleArchive, onSetGroup: c.core.handleSetGroup,
+    onMove: c.move.handleMove, onKeyboardMove: c.move.handleKeyboardMove,
   });
 
   function renderRow(item: LocalSessionView): React.JSX.Element {
@@ -755,23 +800,23 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
     if (typeof document === 'undefined') return;
     document.querySelector<HTMLInputElement>('[data-testid="wb-search"]')?.focus();
   };
+  function retryNotice(): void {
+    const retry = c.state.noticeRetry;
+    if (!retry) return;
+    c.state.setNoticeRetry(null);
+    retry.run();
+  }
 
   if (loading) return <RailLoadingSkeleton panelProps={panelProps} asideClasses={asideClasses} />;
 
   return (
     <aside {...panelProps} className={asideClasses} style={{ width: 'var(--wb-rail-width, 256px)' }} data-testid="wb-rail">
       <RailHeader
-        foxSrc={foxImg as unknown as string}
-        paletteLabel="⌘K"
-        newSessionLabel={lt('localWb4.action.newSession')}
-        dismissLabel={t('localWb.action.dismiss')}
-        showNewSession={showNewSession}
-        showPalette={Boolean(chrome)}
-        busy={busy}
-        drawerOpen={drawerOpen}
+        foxSrc={foxImg as unknown as string} paletteLabel="⌘K"
+        newSessionLabel={lt('localWb4.action.newSession')} dismissLabel={t('localWb.action.dismiss')}
+        showNewSession={showNewSession} showPalette={Boolean(chrome)} busy={busy} drawerOpen={drawerOpen}
         onOpenPalette={() => chrome?.onOpenPalette()}
-        onNewSession={onNewSession}
-        onClose={onClose}
+        onNewSession={onNewSession} onClose={onClose}
         modeSwitch={
           <ModeSwitch
             mode="workbench"
@@ -813,27 +858,13 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         onUnreadToggle={() => c.setUnreadOnly(!c.state.unreadOnly)}
       />
 
-      {c.state.notice ? <p className="px-2.5 pb-1 text-ui-xs text-fg-subtle" role="status">{c.state.notice}</p> : null}
-
-      {railLoadErrorKey ? (
-        <div
-          className="mx-2.5 mt-2 flex items-center justify-between gap-2 rounded-md border border-danger/30 bg-danger-soft/40 px-2.5 py-2 text-ui-xs text-danger"
-          role="alert"
-          data-testid={providerError && !listError ? 'wb-provider-error' : 'wb-rail-load-error'}
-        >
-          <span className="min-w-0 break-words">{lt(railLoadErrorKey)}</span>
-          {onRetry ? (
-            <button
-              type="button"
-              className="rounded-md border border-border-subtle bg-card px-2 py-0.5 text-ui-xs text-fg-primary cursor-pointer"
-              data-testid="wb-provider-retry"
-              onClick={onRetry}
-            >
-              {lt(providerError && !listError ? 'localWb4.rail.providerRetry' : 'localWb4.action.retry')}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      <RailNotice notice={c.state.notice} retryLabel={rt('rail.retry')} onRetry={c.state.noticeRetry ? retryNotice : undefined} />
+      <RailLoadError
+        text={railLoadErrorKey ? lt(railLoadErrorKey) : null}
+        retryLabel={lt(providerError && !listError ? 'localWb4.rail.providerRetry' : 'localWb4.action.retry')}
+        testId={providerError && !listError ? 'wb-provider-error' : 'wb-rail-load-error'}
+        onRetry={onRetry}
+      />
 
       <RailListBody
         pinned={c.pinned}
@@ -877,7 +908,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         archiveSelected={c.state.archiveSelected}
         busy={busy}
         onToggleArchive={c.groups.handleToggleArchive}
-        onRestore={onRestore}
+        onRestore={c.core.handleRestoreArchive}
         onDeleteArchiveSelected={c.groups.handleDeleteArchiveSelected}
         emptyNode={c.visible.length === 0 && c.emptyRailReason !== 'error' ? (
           <RailEmptyState

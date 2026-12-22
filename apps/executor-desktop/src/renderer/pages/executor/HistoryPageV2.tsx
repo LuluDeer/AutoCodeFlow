@@ -19,7 +19,7 @@ import {
 import { HistoryDetail, HistoryRail } from './history-parts';
 import { useHistoryV2DeepLink } from './use-history-v2-deep-link';
 
-export default function HistoryPageV2({ active }: { active: boolean }): React.JSX.Element {
+export default function HistoryPageV2({ active }: { active: boolean }): React.JSX.Element { // ALLOW: 历史页 V2 的分页/筛选/深链/详情选中状态集中在本组件，拆分属独立重构任务。
   const [records, setRecords] = useState<HistoryV2Record[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -37,6 +37,7 @@ export default function HistoryPageV2({ active }: { active: boolean }): React.JS
   const [logError, setLogError] = useState<string | null>(null);
   const [noticeTimer] = useState<{ current: ReturnType<typeof setTimeout> | null }>({ current: null });
   const inFlight = useRef(false);
+  const pendingReload = useRef(false);
   const recordsRef = useRef<HistoryV2Record[]>([]);
 
   const showNotice = useCallback((text: string) => {
@@ -59,7 +60,11 @@ export default function HistoryPageV2({ active }: { active: boolean }): React.JS
       setLoading(false);
       return;
     }
-    if (inFlight.current) return;
+    if (inFlight.current) {
+      // 在途期间到来的 onHistoryChanged / 重试不能丢：记下来，等本次结束后再刷新一次。
+      pendingReload.current = true;
+      return;
+    }
     inFlight.current = true;
     setLoading(true);
     try {
@@ -83,6 +88,10 @@ export default function HistoryPageV2({ active }: { active: boolean }): React.JS
     } finally {
       inFlight.current = false;
       setLoading(false);
+      if (pendingReload.current) {
+        pendingReload.current = false;
+        void loadRef.current(false);
+      }
     }
   }, [cursor]);
   loadRef.current = load;
@@ -265,7 +274,8 @@ export default function HistoryPageV2({ active }: { active: boolean }): React.JS
         {loadError ? (
           <div className="flex items-center justify-between gap-2 rounded-control border border-danger/25 bg-danger-soft px-3 py-2 text-ui-caption text-danger" role="alert">
             <span className="min-w-0 truncate">{loadError}</span>
-            <Button type="button" size="xs" variant="ghost" onClick={() => { void load(false); }}>{historyV2T('historyV2.retry')}</Button>
+            <Button type="button" size="xs" variant="ghost" disabled={loading}
+              onClick={() => { void load(false); }} data-testid="history-v2-retry">{historyV2T('historyV2.retry')}</Button>
           </div>
         ) : null}
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">

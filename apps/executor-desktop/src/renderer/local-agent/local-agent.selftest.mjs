@@ -22,6 +22,7 @@ const requireShim = (spec) => {
   if (spec === './types') return { RELAY_MODEL_ID: '__relay__' };
   // view-model 的纯预算模块（零依赖）；loadTsModule 是函数声明，此处可直接调用。
   if (spec === './context-budget') return loadTsModule(resolve(root, 'context-budget.ts'));
+  if (spec === './followup-texts') return loadTsModule(resolve(root, 'followup-texts.ts'), { '../i18n': { getRendererLocale: () => 'zh' } });
   throw new Error(`local-agent selftest 出现未注入依赖 ${spec}`);
 };
 new Function('exports', 'module', 'require', js)(mod.exports, mod, requireShim);
@@ -959,6 +960,9 @@ console.log(`L-UI local-agent 纯函数自检: 39 组断言通过（含 CR10-04 
 // 工作台 UX 行为自检（首屏 loading / 抽屉语义 / 审批跳转 / 回退 scope 弹层）：
 // 已按体量拆为 a（文案/占位/会话列表）与 b（滚动锚点/分段/日志查看器/Inspector），
 // 真执行 TSX 组件并调用事件回调，接线后由 test:renderer 一并运行。
+// R28：主题/字号自检要在其它 selftest 改写 CustomEvent/window 等全局之前运行。
+await import('../theme/ui-font-size.selftest.mjs');
+await import('../theme/theme-mode.selftest.mjs');
 await import('./workbench-ux-a.selftest.mjs');
 await import('./workbench-ux-b.selftest.mjs');
 // R388 PERF-02/03/07：执行过程渐进渲染（60/+60）与 ConversationPane memo 接线。
@@ -1027,3 +1031,26 @@ await import('./file-tree-dnd.selftest.mjs');
 await import('./session-row-r19.selftest.mjs');
 // 成熟度 R20：文件树显示隐藏文件开关。
 await import('./file-tree-hidden.selftest.mjs');
+// 成熟度 R22–R29：以下自检共享 runner 状态，顺序固定（审批→Esc→终端→Diff→…→懒加载）。
+for (const spec of [
+  './approval-scope.selftest.mjs', './conversation/escape-stop.selftest.mjs',
+  './terminal-session-search.selftest.mjs', './diff-split.selftest.mjs',
+  './conversation/subagent-activity.selftest.mjs', './terminal-preferences.selftest.mjs',
+  './conversation/plan-approval.selftest.mjs', './workbench-focus-pending.selftest.mjs',
+  './conversation/message-feedback.selftest.mjs', './session-row-workspace.selftest.mjs',
+  './rail-archive.selftest.mjs', './header-last-active.selftest.mjs',
+  './conversation/thought-level.selftest.mjs', './conversation/conversation-find-request.selftest.mjs',
+  './git-review-source.selftest.mjs', './terminal-tabs.selftest.mjs',
+  './file-tree-keyboard.selftest.mjs', './code-preview-fullscreen.selftest.mjs',
+  './composer/composer.selftest.mjs', './git-status-i18n.selftest.mjs',
+  './diff-preview-i18n.selftest.mjs', './terminal.selftest.mjs',
+  './workspace-lazy-tree.selftest.mjs', './code-preview-saveas.selftest.mjs',
+  './message-render-i18n.selftest.mjs', './workspace-lazy-tree-fallback.selftest.mjs',
+  './state/dock-layout.selftest.mjs', './conversation/intervention.selftest.mjs',
+  './conversation/fold-latency.selftest.mjs', './open-external-ui.selftest.mjs',
+  '../pages/settings/storage-usage.selftest.mjs', './git-worktree-ui.selftest.mjs',
+]) await import(spec);
+
+// R32 收尾：补齐此前未接线的 local-agent 自检。主入口已逼近体量闸，第二批聚合到
+// local-agent-extra.selftest.mjs，由本入口顺序串起（不并入上方 R22–R29 共享状态数组）。
+await import('./local-agent-extra.selftest.mjs');

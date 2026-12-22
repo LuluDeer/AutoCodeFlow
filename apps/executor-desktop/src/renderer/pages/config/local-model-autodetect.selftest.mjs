@@ -42,6 +42,7 @@ const deeplink = loadTs('use-local-model-deeplink.ts', {
 });
 const api = loadTs('../../local-agent/api.ts', {
   '../ipc-error': { ipcErrorMessage: (e) => String(e?.message ?? e) },
+  './workspace-dir-api': {},
   './view-model': {
     bridgeHasMethod: (obj, name) => !!obj && typeof obj[name] === 'function',
     expectArray: (v) => {

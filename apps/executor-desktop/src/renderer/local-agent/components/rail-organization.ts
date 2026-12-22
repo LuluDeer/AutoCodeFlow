@@ -22,6 +22,8 @@ export interface RailGroup {
   color: string;
 }
 export type RailSortMode = 'updated' | 'created' | 'manual';
+/** 归档视图本地排序：更新时间新→旧 / 旧→新 / 标题。 */
+export type RailArchiveSortMode = 'updated-desc' | 'updated-asc' | 'title';
 export type RailViewMode = 'all' | 'archived' | 'groups';
 export type RailListMode = 'project' | 'recent' | 'timeline';
 
@@ -304,6 +306,35 @@ export function applyView(
       : groupIdOf(item, membership) === null);
   }
   return active;
+}
+
+/**
+ * 归档视图投影：只收已归档项，按标题/goal 即时搜索，再按本地排序模式派生。
+ * 纯本地派生——不发起 IPC、不修改入参；非法时间落底由 timeOf 兜住。
+ */
+export function projectArchivedSessions(
+  sessions: readonly RailSession[],
+  query: string,
+  sort: RailArchiveSortMode,
+): RailSession[] {
+  const needle = typeof query === 'string' ? query.trim().toLocaleLowerCase() : '';
+  const matched = sessions.filter((item) => {
+    if (!isArchived(item)) return false;
+    if (!needle) return true;
+    const title = typeof item.title === 'string' ? item.title.toLocaleLowerCase() : '';
+    const goal = typeof item.goal === 'string' ? item.goal.toLocaleLowerCase() : '';
+    return title.includes(needle) || goal.includes(needle);
+  });
+  return matched.sort((a, b) => {
+    if (sort === 'updated-asc') return timeOf(a.updatedAt) - timeOf(b.updatedAt);
+    if (sort === 'title') {
+      const left = a.title || a.goal || '';
+      const right = b.title || b.goal || '';
+      const byTitle = left.localeCompare(right);
+      return byTitle !== 0 ? byTitle : timeOf(b.updatedAt) - timeOf(a.updatedAt);
+    }
+    return timeOf(b.updatedAt) - timeOf(a.updatedAt);
+  });
 }
 
 /** 方向键/拖拽统一产出新顺序 id 列表；越界或同 id 返回 null（不制造副作用）。 */

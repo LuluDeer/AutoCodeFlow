@@ -12,6 +12,7 @@ import { Button, Input, NativeSelect, Textarea, cn } from '../../ui';
 import type { LocalProviderView } from '../types';
 import { lt, type LtKey } from '../texts';
 import { tWs } from '../texts-workspace';
+import { tSession } from '../texts-session';
 import { t } from './shared';
 import type { CreateMissingItem } from './useLocalWorkbenchController';
 
@@ -95,28 +96,34 @@ export interface ReadinessStripProps {
   busy: boolean;
   workspaceDone: boolean;
   modelDone: boolean;
-  permissionDone: boolean;
+  goalDone: boolean;
   setupDone: boolean;
   workspaceLabel: string;
   modelLabel: string;
   modelTitle: string;
   workspace: string;
+  /** 首启缺项汇总（controller.createHint，可选）；缺省时回落到通用待办文案。 */
+  hint?: string | null;
   onPick: () => void;
   onOpenConfig: () => void;
+  /** 目标项动作：聚焦首屏目标输入框。 */
+  onFocusGoal?: () => void;
 }
 
 export function ReadinessStrip({
   busy,
   workspaceDone,
   modelDone,
-  permissionDone,
+  goalDone,
   setupDone,
   workspaceLabel,
   modelLabel,
   modelTitle,
   workspace,
+  hint = null,
   onPick,
   onOpenConfig,
+  onFocusGoal,
 }: ReadinessStripProps): React.JSX.Element {
   const readinessItemClass = (done: boolean) => cn(
     'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs transition-colors select-none',
@@ -146,28 +153,31 @@ export function ReadinessStrip({
     );
   }
 
-  // 有缺项：只渲染未就绪的项，附「去处理」入口。
+  // 有缺项：只渲染未就绪的项，附「去处理」入口（模型 / 工作区 / 目标三项）。
   const missing = [
-    {
-      key: 'workspace',
-      done: workspaceDone,
-      title: workspace || undefined,
-      label: workspaceLabel,
-      onClick: onPick,
-    },
     {
       key: 'model',
       done: modelDone,
       title: modelDone ? modelTitle : undefined,
+      name: lt('localWb4.setup.model'),
       label: modelDone ? modelLabel : lt('localWb4.setup.connectModel'),
       onClick: onOpenConfig,
     },
     {
-      key: 'permission',
-      done: permissionDone,
+      key: 'workspace',
+      done: workspaceDone,
+      title: workspace || undefined,
+      name: lt('localWb4.setup.workspace'),
+      label: workspaceDone ? workspaceLabel : lt('localWb4.setup.pickWorkspace'),
+      onClick: onPick,
+    },
+    {
+      key: 'goal',
+      done: goalDone,
       title: undefined,
-      label: permissionDone ? lt('localWb4.setup.permissionSandbox') : lt('localWb4.setup.permissionReadonly'),
-      onClick: onOpenConfig,
+      name: tSession('localWb3.guide.step4'),
+      label: '',
+      onClick: onFocusGoal,
     },
   ];
 
@@ -192,23 +202,55 @@ export function ReadinessStrip({
             onClick={item.onClick}
           >
             <span className={cn('size-1.5 shrink-0 rounded-full', item.done ? 'bg-success' : 'bg-warning')} aria-hidden="true" />
-            <span className="text-fg-muted">{lt(`localWb4.setup.${item.key}` as LtKey)}</span>
-            <span className="max-w-[150px] truncate font-medium text-fg-secondary">{item.label}</span>
+            <span className="text-fg-muted">{item.name}</span>
+            {item.label ? <span className="max-w-[150px] truncate font-medium text-fg-secondary">{item.label}</span> : null}
             <span className="sr-only">{item.done ? lt('localWb4.setup.itemDone') : lt('localWb4.setup.itemTodo')}</span>
           </button>
         ))}
-        <Button type="button" variant="secondary" size="xs" disabled={busy} onClick={onOpenConfig}>
-          {lt('localWb4.setup.permissionConfigure')}
-        </Button>
       </div>
       <span
         className="text-xs text-fg-subtle"
         data-testid="wb-readiness-status"
         role="status"
       >
-        {lt('localWb4.setup.checklistTodo')}
+        {hint || lt('localWb4.setup.checklistTodo')}
       </span>
     </section>
+  );
+}
+
+/* ── 只读权限提醒（execOff：首屏常显 + 一键启用标准执行）────────────────────── */
+
+export interface ExecOffNoticeProps {
+  busy: boolean;
+  onOpenConfig: () => void;
+  onEnableExec: () => void;
+}
+
+export function ExecOffNotice({ busy, onOpenConfig, onEnableExec }: ExecOffNoticeProps): React.JSX.Element {
+  return (
+    <div
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/35 bg-warning-soft/35 px-3 py-2 text-xs"
+      role="status"
+      data-testid="wb-exec-off"
+    >
+      <span className="min-w-0 flex-1 text-fg-primary">{lt('localWb2.exec.offHint')}</span>
+      <div className="flex items-center gap-1.5">
+        <Button type="button" variant="secondary" size="xs" onClick={onOpenConfig}>
+          {lt('localWb4.action.settings')}
+        </Button>
+        <Button
+          type="button"
+          variant="primary"
+          size="xs"
+          data-testid="wb-enable-exec"
+          disabled={busy}
+          onClick={onEnableExec}
+        >
+          {lt('localWb2.exec.enableStandard')}
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -216,6 +258,8 @@ export function ReadinessStrip({
 
 export interface AdvancedOptionsProps {
   execOff: boolean;
+  /** 首屏已常显 ExecOffNotice 时置 true，避免折叠区重复同一动作。 */
+  hideExecNotice?: boolean;
   onOpenConfig: () => void;
   onEnableExec: () => void;
   workspace: string;
@@ -236,6 +280,7 @@ export interface AdvancedOptionsProps {
 
 export function AdvancedOptions({
   execOff,
+  hideExecNotice = false,
   onOpenConfig,
   onEnableExec,
   workspace,
@@ -257,18 +302,8 @@ export function AdvancedOptions({
     <div className="mt-2.5 space-y-3 text-xs">
       <p className="text-xs text-fg-muted">{lt('localWb4.landing.moreHint')}</p>
 
-      {execOff ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/35 bg-warning-soft/35 px-3 py-2 text-xs" role="status">
-          <span className="text-fg-primary">{lt('localWb2.exec.offHint')}</span>
-          <div className="flex items-center gap-1.5">
-            <Button type="button" variant="secondary" size="xs" onClick={onOpenConfig}>
-              {lt('localWb4.action.settings')}
-            </Button>
-            <Button type="button" variant="primary" size="xs" onClick={onEnableExec}>
-              {lt('localWb2.exec.enableStandard')}
-            </Button>
-          </div>
-        </div>
+      {execOff && !hideExecNotice ? (
+        <ExecOffNotice busy={busy} onOpenConfig={onOpenConfig} onEnableExec={onEnableExec} />
       ) : null}
 
       <div className="grid gap-3 sm:grid-cols-2">

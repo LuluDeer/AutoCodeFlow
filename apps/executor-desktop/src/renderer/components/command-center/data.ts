@@ -30,6 +30,36 @@ export function matchesQuery(label: string, keywords: string, query: string): bo
   return `${label} ${keywords}`.toLowerCase().includes(q);
 }
 
+/** 字面高亮切片：大小写不敏感、多命中；query 含正则元字符时按字面处理。 */
+export interface SnippetSegment {
+  text: string;
+  hit: boolean;
+}
+
+/**
+ * 把 snippet 切成命中/非命中段，供渲染层用 React 节点包裹 <mark>。
+ * 纯字符串处理：不构造 RegExp、不拼 HTML；空 query / 空 snippet 原样降级。
+ */
+export function highlightSegments(snippet: string, query: string): SnippetSegment[] {
+  const text = typeof snippet === 'string' ? snippet : '';
+  if (!text) return [];
+  const needle = typeof query === 'string' ? query.trim() : '';
+  if (!needle) return [{ text, hit: false }];
+  const target = needle.toLowerCase();
+  const out: SnippetSegment[] = [];
+  let cursor = 0;
+  // 逐位比对避免整串 toLowerCase 改变码点长度后错位；索引始终落在原串上。
+  for (let i = 0; i <= text.length - needle.length; i += 1) {
+    if (text.slice(i, i + needle.length).toLowerCase() !== target) continue;
+    if (i > cursor) out.push({ text: text.slice(cursor, i), hit: false });
+    out.push({ text: text.slice(i, i + needle.length), hit: true });
+    cursor = i + needle.length;
+    i = cursor - 1;
+  }
+  if (cursor < text.length) out.push({ text: text.slice(cursor), hit: false });
+  return out;
+}
+
 function collectText(value: unknown, out: string[]): void {
   if (typeof value === 'string') {
     const text = value.trim();
@@ -59,24 +89,81 @@ export function snippetAround(text: string, query: string): string {
   return `${start > 0 ? '…' : ''}${clean.slice(start, end)}${end < clean.length ? '…' : ''}`;
 }
 
-/** 正文片段检索：只消费会话自带的 transcript/messages/goal/summary/lastMessage，不新建 IPC 协议。 */
-export function searchTranscript(sessions: readonly CommandSession[], query: string): TranscriptHit[] {
-  const q = String(query ?? '').trim();
-  if (!q) return [];
-  const needle = q.toLowerCase();
-  const hits: TranscriptHit[] = [];
+/** 预建的小写正文索引：sessions 变化时一次性 collectText + toLowerCase，查询期不重复处理原始对象。 */
+export interface TranscriptIndexEntry {
+  sessionId: string;
+  title: string;
+  /** 原始行与小写行一一对应：命中用小写行判断，snippet 仍用原始行保留大小写。 */
+  lines: readonly string[];
+  lowered: readonly string[];
+}
+export type TranscriptIndex = readonly TranscriptIndexEntry[];
+
+export function buildTranscriptIndex(sessions: readonly CommandSession[]): TranscriptIndex {
+  const entries: TranscriptIndexEntry[] = [];
   for (const session of sessions ?? []) {
     if (!session || typeof session.id !== 'string' || !session.id) continue;
     const lines: string[] = [];
     collectText(session.transcript, lines);
     collectText(session.messages, lines);
     for (const extra of [session.goal, session.summary, session.lastMessage]) collectText(extra, lines);
-    const hit = lines.find((line) => line.toLowerCase().includes(needle));
-    if (!hit) continue;
-    hits.push({ sessionId: session.id, title: session.title || session.id, snippet: snippetAround(hit, q) });
+    if (lines.length === 0) continue;
+    entries.push({
+      sessionId: session.id,
+      title: session.title || session.id,
+      lines,
+      lowered: lines.map((line) => line.toLowerCase()),
+    });
+  }
+  return entries;
+}
+
+export function searchTranscriptIndex(index: TranscriptIndex, query: string): TranscriptHit[] {
+  const q = String(query ?? '').trim();
+  if (!q) return [];
+  const needle = q.toLowerCase();
+  const hits: TranscriptHit[] = [];
+  for (const entry of index ?? []) {
+    for (let i = 0; i < entry.lowered.length; i += 1) {
+      if (!entry.lowered[i].includes(needle)) continue;
+      hits.push({
+        sessionId: entry.sessionId,
+        title: entry.title,
+        snippet: snippetAround(entry.lines[i], q),
+      });
+      break;
+    }
     if (hits.length >= RESULT_LIMIT) break;
   }
   return hits;
+}
+
+/** 正文片段检索：只消费会话自带的 transcript/messages/goal/summary/lastMessage，不新建 IPC 协议。 */
+export function searchTranscript(sessions: readonly CommandSession[], query: string): TranscriptHit[] {
+  return searchTranscriptIndex(buildTranscriptIndex(sessions), query);
+}
+
+/**
+ * 真搜索优先、本地回退补位，按 sessionId 唯一去重并封顶 RESULT_LIMIT。
+ * 真搜索失败时 remote 为空，结果自然退化为现有 sessions 的本地检索。
+ */
+export function mergeTranscriptHits(
+  remote: readonly TranscriptHit[] | null | undefined,
+  local: readonly TranscriptHit[] | null | undefined,
+): TranscriptHit[] {
+  const out: TranscriptHit[] = [];
+  const seen = new Set<string>();
+  for (const hit of [...(remote ?? []), ...(local ?? [])]) {
+    if (!hit || typeof hit.sessionId !== 'string' || !hit.sessionId || seen.has(hit.sessionId)) continue;
+    seen.add(hit.sessionId);
+    out.push({
+      sessionId: hit.sessionId,
+      title: typeof hit.title === 'string' && hit.title ? hit.title : hit.sessionId,
+      snippet: typeof hit.snippet === 'string' ? hit.snippet.slice(0, 160) : '',
+    });
+    if (out.length >= RESULT_LIMIT) break;
+  }
+  return out;
 }
 
 export function fileLabel(path: string): string {

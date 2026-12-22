@@ -27,7 +27,7 @@ import GitChangeReviewPane from './GitChangeReviewPane';
 import { CodePreviewPane } from './CodePreviewPane';
 import { DiffPreviewPane, type DiffFileEntry } from './DiffPreviewPane';
 import { GitStatusPane } from './GitStatusPane';
-import { WorkspaceFileTreeView } from './WorkspaceFileTreeView';
+import { WorkspaceFileTreeView, setInspectorChangedFullListDemand } from './WorkspaceFileTreeView';
 
 export type InspectorFeedback = { tone: 'ok' | 'error'; text: string } | null;
 
@@ -138,6 +138,8 @@ export interface FilesContentProps {
   onToggleFile: (path: string) => void;
   onPreviewFile: (path: string) => void;
   onRefreshFiles: () => void;
+  /** Git 写操作成功后刷新顶栏分支胶囊（由 LocalWorkbench 经 SessionInspector 透传）。 */
+  onGitWritten?: () => void;
   /** R20：隐藏文件开关状态与切换回调；缺省 false，旧调用方行为不变。 */
   showHidden?: boolean;
   onToggleShowHidden?: () => void;
@@ -255,6 +257,7 @@ function FilesHeader({
 }
 
 interface FilesTreePanelProps {
+  sessionId: string;
   visibleFiles: WorkspaceFileEntry[];
   selectedPaths: string[];
   changedPaths: string[];
@@ -272,6 +275,7 @@ interface FilesTreePanelProps {
   onFileFilterChange: (value: 'all' | 'changed') => void;
   filesError: string | null;
   filesLoading: boolean;
+  onRefreshFiles: () => void;
   previewError: string | null;
   revealFeedback: InspectorFeedback;
   injectedFiles: number;
@@ -279,6 +283,7 @@ interface FilesTreePanelProps {
 }
 
 function FilesTreePanel({
+  sessionId,
   visibleFiles,
   selectedPaths,
   changedPaths,
@@ -296,6 +301,7 @@ function FilesTreePanel({
   onFileFilterChange,
   filesError,
   filesLoading,
+  onRefreshFiles,
   previewError,
   revealFeedback,
   injectedFiles,
@@ -327,9 +333,22 @@ function FilesTreePanel({
       </div>
 
       {filesError ? (
-        <p className="rounded-lg bg-danger-soft/40 px-2.5 py-1.5 text-ui-xs text-danger" role="alert">{filesError}</p>
+        <div className="flex items-start justify-between gap-2 rounded-lg bg-danger-soft/40 px-2.5 py-1.5 text-ui-xs text-danger">
+          <p className="min-w-0 flex-1 break-words" role="alert" data-testid="file-tree-error">{filesError}</p>
+          <Button
+            type="button"
+            variant="secondary"
+            size="xs"
+            data-testid="file-tree-retry"
+            onClick={onRefreshFiles}
+          >
+            {lt('localWb4.action.retry')}
+          </Button>
+        </div>
       ) : null}
-      {filesLoading ? <p className="text-ui-xs text-fg-muted">{lt('localWb2.files.loading')}</p> : null}
+      {filesLoading ? (
+        <p className="text-ui-xs text-fg-muted" role="status" data-testid="file-tree-loading">{lt('localWb2.files.loading')}</p>
+      ) : null}
       {!filesError && !filesLoading && visibleFiles.length === 0 ? (
         <p className="py-2 text-ui-xs text-fg-muted">
           {fileFilter === 'changed' ? tResult('result.files.changedEmpty') : lt('localWb2.files.empty')}
@@ -379,6 +398,7 @@ function FilesTreePanel({
             binary={filePreview.binary}
             truncated={filePreview.truncated}
             totalChars={filePreview.totalChars}
+            sessionId={sessionId}
             onReveal={() => void onReveal(filePreview.path)}
             revealReady={revealReady}
           />
@@ -392,11 +412,14 @@ interface FilesGitPanelProps {
   activeSession: LocalSession;
   gitStatus: WorkspaceGitStatus | null;
   gitLoading: boolean;
+  gitError: unknown;
   filePreview: FilesContentProps['filePreview'];
   previewError: string | null;
   revealReady: boolean;
   gitReviewPath: string | null;
+  gitReviewStaged: boolean;
   onGitReviewPathChange: (path: string | null) => void;
+  onGitReviewStagedChange: (staged: boolean) => void;
   onRefreshGit: () => void;
   onPreviewFile: (path: string) => void;
   onReveal: (path: string) => void;
@@ -406,11 +429,14 @@ function FilesGitPanel({
   activeSession,
   gitStatus,
   gitLoading,
+  gitError,
   filePreview,
   previewError,
   revealReady,
   gitReviewPath,
+  gitReviewStaged,
   onGitReviewPathChange,
+  onGitReviewStagedChange,
   onRefreshGit,
   onPreviewFile,
   onReveal,
@@ -425,10 +451,13 @@ function FilesGitPanel({
         <GitStatusPane
           status={gitStatus}
           loading={gitLoading}
+          error={gitError}
+          onRetry={onRefreshGit}
           activePreviewPath={filePreview?.path ?? null}
           onRefresh={onRefreshGit}
-          onPreviewFile={(path) => {
+          onPreviewFile={(path, staged) => {
             onGitReviewPathChange(path);
+            onGitReviewStagedChange(staged === true);
             void onPreviewFile(path);
           }}
           sessionId={activeSession.id}
@@ -441,7 +470,12 @@ function FilesGitPanel({
           <GitChangeReviewPane
             sessionId={activeSession?.id ?? ''}
             path={gitReviewPath}
-            onClose={() => onGitReviewPathChange(null)}
+            staged={gitReviewStaged}
+            onStagedChange={onGitReviewStagedChange}
+            onClose={() => {
+              onGitReviewPathChange(null);
+              onGitReviewStagedChange(false);
+            }}
             onOpenFile={(path) => void onPreviewFile(path)}
           />
         </div>
@@ -458,6 +492,7 @@ function FilesGitPanel({
             binary={filePreview.binary}
             truncated={filePreview.truncated}
             totalChars={filePreview.totalChars}
+            sessionId={activeSession.id}
             onReveal={() => void onReveal(filePreview.path)}
             revealReady={revealReady}
           />
@@ -478,6 +513,7 @@ export function FilesContent({
   onToggleFile,
   onPreviewFile,
   onRefreshFiles,
+  onGitWritten,
   showHidden = false,
   onToggleShowHidden,
   onReveal,
@@ -494,7 +530,9 @@ export function FilesContent({
   const [filterQuery, setFilterQuery] = useState('');
   const [gitStatus, setGitStatus] = useState<WorkspaceGitStatus | null>(null);
   const [gitLoading, setGitLoading] = useState(false);
+  const [gitError, setGitError] = useState<unknown>(null);
   const [gitReviewPath, setGitReviewPath] = useState<string | null>(null);
+  const [gitReviewStaged, setGitReviewStaged] = useState(false);
   /** H8/I7 自动刷新用：不因事件回调重建而重挂监听，也不阻塞手动刷新。 */
   const subViewRef = useRef(subView);
   subViewRef.current = subView;
@@ -502,6 +540,8 @@ export function FilesContent({
   onRefreshFilesRef.current = onRefreshFiles;
   const filesLoadingRef = useRef(filesLoading);
   filesLoadingRef.current = filesLoading;
+  const filesErrorRef = useRef(filesError);
+  filesErrorRef.current = filesError;
   const gitLoadingRef = useRef(gitLoading);
   gitLoadingRef.current = gitLoading;
   const autoRefreshGateRef = useRef(createRefreshGate(Date.now()));
@@ -509,8 +549,18 @@ export function FilesContent({
   const gitRefreshingRef = useRef(false);
   const gitRequestSeqRef = useRef(0);
 
+  // R31：外层「仅本次改动」筛选在懒加载下也只过滤已加载条目；必须登记全量需求，
+  // 才能命中未加载目录里的变更文件。卸载（切走 files tab）时清掉这个来源。
+  useEffect(() => {
+    if (typeof setInspectorChangedFullListDemand !== 'function') return undefined;
+    setInspectorChangedFullListDemand(fileFilter === 'changed');
+    return () => setInspectorChangedFullListDemand(false);
+  }, [fileFilter]);
+
   const loadGitStatus = useCallback(() => {
     if (typeof api.getWorkspaceGitStatus !== 'function') {
+      setGitError(null);
+      setGitLoading(false);
       setGitStatus({ isGitRepo: false, branch: '', dirtyCount: 0, entries: [] });
       return undefined;
     }
@@ -519,9 +569,16 @@ export function FilesContent({
     const requestId = gitRequestSeqRef.current + 1;
     gitRequestSeqRef.current = requestId;
     setGitLoading(true);
+    setGitError(null);
     void api.getWorkspaceGitStatus(activeSession.workspaceRoot, activeSession.id)
       .then((next) => {
-        if (gitRequestSeqRef.current === requestId) setGitStatus(next);
+        if (gitRequestSeqRef.current !== requestId) return;
+        setGitStatus(next);
+        setGitError(null);
+      })
+      .catch((error: unknown) => {
+        if (gitRequestSeqRef.current !== requestId) return;
+        setGitError(error);
       })
       .finally(() => {
         if (gitRequestSeqRef.current !== requestId) return;
@@ -547,7 +604,7 @@ export function FilesContent({
     const refreshIfVisible = () => {
       const current = subViewRef.current;
       if (!isRefreshableSubview(current, document.visibilityState)) return;
-      if (current === 'tree' && filesLoadingRef.current) return;
+      if (current === 'tree' && (filesLoadingRef.current || filesErrorRef.current)) return;
       if (current === 'git' && (gitLoadingRef.current || gitRefreshingRef.current)) return;
       if (!tryBeginRefresh(autoRefreshGateRef.current, Date.now(), REFRESH_ON_FOCUS_MIN_GAP_MS)) return;
       try {
@@ -590,6 +647,12 @@ export function FilesContent({
     else onRefreshFiles();
   }, [subView, loadGitStatus, onRefreshFiles]);
 
+  // Git 写操作成功（onWritten）→ 既有 loadGitStatus 刷新 + 顶栏分支胶囊同步。
+  const reloadGitStatus = useCallback(() => {
+    loadGitStatus();
+    onGitWritten?.();
+  }, [loadGitStatus, onGitWritten]);
+
   return (
     <div className="space-y-2.5 text-ui-sm">
       <section className="rounded-lg border border-border-subtle bg-card p-3 space-y-2.5">
@@ -605,6 +668,7 @@ export function FilesContent({
 
         {subView === 'tree' ? (
           <FilesTreePanel
+            sessionId={activeSession.id}
             visibleFiles={visibleFiles}
             selectedPaths={selectedPaths}
             changedPaths={changedPaths}
@@ -622,6 +686,7 @@ export function FilesContent({
             onFileFilterChange={onFileFilterChange}
             filesError={filesError}
             filesLoading={filesLoading}
+            onRefreshFiles={onRefreshFiles}
             previewError={previewError}
             revealFeedback={revealFeedback}
             injectedFiles={injectedFiles}
@@ -639,12 +704,15 @@ export function FilesContent({
             activeSession={activeSession}
             gitStatus={gitStatus}
             gitLoading={gitLoading}
+            gitError={gitError}
             filePreview={filePreview}
             previewError={previewError}
             revealReady={revealReady}
             gitReviewPath={gitReviewPath}
+            gitReviewStaged={gitReviewStaged}
             onGitReviewPathChange={setGitReviewPath}
-            onRefreshGit={loadGitStatus}
+            onGitReviewStagedChange={setGitReviewStaged}
+            onRefreshGit={reloadGitStatus}
             onPreviewFile={onPreviewFile}
             onReveal={onReveal}
           />

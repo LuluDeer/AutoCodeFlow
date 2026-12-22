@@ -148,7 +148,9 @@ const newSessionChain = {};
     },
     '../local-agent/components/useLocalWorkbenchController': { useLocalWorkbenchController: () => controller },
     '../local-agent/useWorkbenchAttention': { WORKBENCH_FOCUS_SESSION_EVENT: 'wb-focus-session' },
+    '../local-agent/conversation/conversation-find-request': loadTsModule(resolve(here, 'conversation', 'conversation-find-request.ts')),
     '../local-agent/state/workbenchSidePane': loadTsModule(resolve(here, 'state', 'workbenchSidePane.ts')),
+    '../local-agent/state/dock-layout': loadTsModule(resolve(here, 'state', 'dock-layout.ts')),
     '../local-agent/side-pane-full-view/useFullView': {
       useFullViewState: () => ({ active: false, toggle() {}, enter() {}, exit() {} }),
     },
@@ -168,6 +170,7 @@ const newSessionChain = {};
     '../local-agent/view-model': shellDeps['../local-agent/view-model'],
     '../local-agent/conversation/background-works': { projectBackgroundWorks: () => ({ items: [], count: 0 }) },
     '../local-agent/conversation/subagents': { projectSubagentSessions: () => [] },
+    '../local-agent/workbench-empty': loadTsModule(resolve(here, 'workbench-empty.ts')),
     '../local-agent/components/ConversationStep': {
       __esModule: true, conversationTurns: () => [], employeeStateText: () => null,
     },
@@ -223,6 +226,7 @@ const newSessionChain = {};
     '../local-agent/texts': { lt: (key) => key },
     '../components/Icon': { __esModule: true, default: Icon },
     '../local-agent/state/workbenchSidePane': loadTsModule(resolve(here, 'state', 'workbenchSidePane.ts')),
+    '../local-agent/state/dock-layout': loadTsModule(resolve(here, 'state', 'dock-layout.ts')),
     '../local-agent/side-pane-full-view/useFullView': {
       useFullViewState: () => ({ active: false, toggle() {}, enter() {}, exit() {} }),
     },
@@ -418,6 +422,7 @@ const newSessionChain = {};
   const railShell = loadTsModule(resolve(here, 'components', 'session-rail-shell.tsx'), {
     react, '../../ui': createUiStub(createElement), 'lucide-react': createLucideStub(createElement),
     '../texts': { lt: (key) => key },
+    '../../i18n': { createCfgTexts: () => (key) => key, getRendererLocale: () => 'zh' },
   });
   const railList = loadTsModule(resolve(here, 'components', 'session-rail-list.tsx'), {
     react, '../../ui': createUiStub(createElement), 'lucide-react': createLucideStub(createElement),
@@ -640,4 +645,19 @@ const newSessionChain = {};
   assert.match(paneSrc, /APPROVAL_TOP_SAFE_GAP\s*=\s*24/, 'WB-02：审批卡顶部安全距离常量必须为 24px');
 
   console.log('CR10-01/03 会话列表 roving 自检: 纯函数/唯一 Tab 站/aria-current/菜单退出 Tab 序/空态 通过');
+}
+
+// ── R30 i18n：会话栏主题 / 顶栏 Terminal / 终端拖拽 aria 跟随真实 locale ──────
+{
+  const railShellSrc = readFileSync(resolve(here, 'components', 'session-rail-shell.tsx'), 'utf8');
+  assert.ok(railShellSrc.includes('getRendererLocale()') && railShellSrc.includes("t('cfg.gen.themeLight')"),
+    'R30：会话栏主题标签走 getRendererLocale + i18n，不再靠英文标签猜语言');
+  assert.ok(!/settingsLabel\s*===\s*'Settings'/.test(railShellSrc), 'R30：会话栏不再用 settingsLabel 猜测语言');
+  const headerSrc = readFileSync(resolve(here, 'components', 'WorkbenchHeader.tsx'), 'utf8');
+  assert.ok(headerSrc.includes("lt('runtimeDock.tab.terminal')") && !headerSrc.includes('label="Terminal"'),
+    'R30：顶栏 Terminal 标签/标题走 i18n');
+  const renderSrc = readFileSync(resolve(here, '..', 'pages', 'LocalWorkbenchRender.tsx'), 'utf8');
+  assert.ok(renderSrc.includes("t('cfg.localWb.terminalResizeAria')")
+    && !renderSrc.includes('ariaLabel="调整终端面板高度"'), 'R30：终端面板拖拽 aria 走 i18n');
+  console.log('R30 i18n 接线自检: 会话栏主题 / 顶栏 Terminal / 终端拖拽 aria 通过');
 }

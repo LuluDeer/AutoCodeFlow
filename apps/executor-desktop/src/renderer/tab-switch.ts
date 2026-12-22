@@ -50,6 +50,8 @@ export interface TabSwitchDetail extends HistoryDeepLinkFields {
   tab: SwitchableTab;
   /** 工作台「定位到此设备」：切到 console 后由执行器分区按 id/address 高亮该行。 */
   executorId?: string;
+  /** R24：工作台会话定位：切到 workbench 后由 shell 选中并打开该会话。 */
+  workbenchSessionId?: string;
 }
 
 const TAB_WHITELIST: readonly SwitchableTab[] = ['status', 'workbench', 'history', 'apps', 'console', 'config'];
@@ -65,8 +67,8 @@ function readDetailString(raw: Record<string, unknown>, key: string): string | u
 
 /**
  * 白名单归一：字符串 tab 保持向后兼容；对象形态只保留 `TabSwitchDetail` 的收窄
- * 键（history 三枚 + executorId），任何未知键（含 `__proto__` / errorMessage /
- * filePath）都被剥掉。executorId 与 history 字段同走 ≤256 字符白名单。非法 tab
+ * 键（history 三枚 + executorId + workbenchSessionId），任何未知键（含
+ * `__proto__` / errorMessage / filePath）都被剥掉。深链字段同走 ≤256 字符白名单。非法 tab
  * 返回 null（调用方不切换，避免所有面板被 hidden）。
  */
 export function normalizeTabSwitchDetail(raw: unknown): TabSwitchDetail | null {
@@ -79,9 +81,11 @@ export function normalizeTabSwitchDetail(raw: unknown): TabSwitchDetail | null {
   const query = readDetailString(obj, 'historyTaskQuery');
   const status = obj.historyStatusFilter;
   const executorId = readDetailString(obj, 'executorId');
+  const workbenchSessionId = readDetailString(obj, 'workbenchSessionId');
   if (executionId) detail.historyExecutionId = executionId;
   if (query) detail.historyTaskQuery = query;
   if (executorId) detail.executorId = executorId;
+  if (workbenchSessionId) detail.workbenchSessionId = workbenchSessionId;
   if ((STATUS_FILTER_WHITELIST as readonly string[]).includes(String(status))) {
     detail.historyStatusFilter = status as HistoryStatusFilter;
   }

@@ -164,6 +164,7 @@ const vmStub = {
 const api = loadTsModule(resolve(root, 'api.ts'), {
   '../ipc-error': { ipcErrorMessage: (err) => (err instanceof Error ? err.message : String(err)) },
   './view-model': vmStub,
+  './workspace-dir-api': {},
 });
 const channelDeps = loadTsModule(resolve(root, '..', 'dev-mock', 'channel-deps.ts'));
 const mockChannels = loadTsModule(resolve(root, '..', 'dev-mock', 'local-agent-channels.ts'), {

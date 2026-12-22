@@ -104,8 +104,8 @@ function NavButton({
               ? 'absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 text-ui-xs'
               : 'min-w-[18px] h-[18px] px-1.5 text-ui-xs',
             workbenchBadge.failed
-              ? 'bg-danger text-white'
-              : 'bg-warning text-white',
+              ? 'bg-danger text-on-danger'
+              : 'bg-warning text-on-warning',
           )}
         >
           {workbenchBadge.count > 99 ? '99+' : workbenchBadge.count}

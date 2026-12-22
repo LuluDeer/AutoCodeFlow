@@ -17,6 +17,7 @@ import type { LocalSession, LocalSessionStatus } from '../types';
 
 export const MESSAGE_QUEUE_LIMIT = 20;
 export const MESSAGE_QUEUE_STORAGE_KEY = 'localwb.v1.message-queue';
+export const MESSAGE_QUEUE_PAUSED_STORAGE_KEY = 'localwb.v1.message-queue.paused';
 
 export interface QueuedMessage {
   id: string;
@@ -28,6 +29,9 @@ export interface QueuedMessage {
 
 export type MessageQueueState = Record<string, QueuedMessage[]>;
 
+/** 每会话的「暂停自动续跑」标志；只保留 true 项（未出现 = 未暂停）。 */
+export type MessageQueuePausedState = Record<string, boolean>;
+
 /** 只需要 getItem / setItem；localStorage 或 selftest 的内存替身均可。 */
 export type QueueStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
@@ -37,10 +41,15 @@ export interface ConversationMessageQueue {
   sendingId?: string | null;
   error?: string | null;
   notice?: string | null;
+  /** 当前会话是否暂停自动续跑（缺省 = 未暂停）。 */
+  paused?: boolean;
   onEdit: (itemId: string, text: string) => void;
   onRemove: (itemId: string) => void;
   onClear: () => void;
   onSend: (itemId: string) => void;
+  /** 上/下移一格（delta=-1 上移，+1 下移）；缺省时点击为 no-op。 */
+  onMove?: (itemId: string, delta: number) => void;
+  onTogglePause?: () => void;
 }
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -144,6 +153,69 @@ export function saveMessageQueue(
   }
 }
 
+/** 解析暂停标志原文；坏 JSON / 非对象 / 非 true 值一律忽略（回落未暂停）。 */
+export function parseMessageQueuePaused(raw: string | null | undefined): MessageQueuePausedState {
+  if (typeof raw !== 'string' || !raw.trim()) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const state: MessageQueuePausedState = {};
+  for (const [sessionId, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!sessionId || DANGEROUS_KEYS.has(sessionId)) continue;
+    if (value === true) state[sessionId] = true;
+  }
+  return state;
+}
+
+export function loadMessageQueuePaused(
+  storage: QueueStorage | null = defaultStorage(),
+): MessageQueuePausedState {
+  if (!storage) return {};
+  try {
+    return parseMessageQueuePaused(storage.getItem(MESSAGE_QUEUE_PAUSED_STORAGE_KEY));
+  } catch {
+    return {};
+  }
+}
+
+export function saveMessageQueuePaused(
+  state: MessageQueuePausedState,
+  storage: QueueStorage | null = defaultStorage(),
+): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(MESSAGE_QUEUE_PAUSED_STORAGE_KEY, JSON.stringify(state));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isSessionPaused(
+  state: MessageQueuePausedState,
+  sessionId: string | null | undefined,
+): boolean {
+  if (!sessionId) return false;
+  if (!Object.prototype.hasOwnProperty.call(state, sessionId)) return false;
+  return state[sessionId] === true;
+}
+
+function withSessionPaused(
+  state: MessageQueuePausedState,
+  sessionId: string,
+  paused: boolean,
+): MessageQueuePausedState {
+  if (isSessionPaused(state, sessionId) === paused) return state;
+  const next: MessageQueuePausedState = { ...state };
+  if (paused) next[sessionId] = true;
+  else delete next[sessionId];
+  return next;
+}
+
 export function queueForSession(
   state: MessageQueueState,
   sessionId: string | null | undefined,
@@ -233,6 +305,29 @@ export function editMessage(
   return { state: withQueue(state, sessionId, next), changed: true };
 }
 
+/**
+ * 重排：把 itemId 上移（delta<0）或下移（delta>0）|delta| 格（UI 每次 ±1）。
+ * 边界、找不到或 delta 无效时原样返回同一个 state；不修改入参。
+ */
+export function moveQueuedMessage(
+  state: MessageQueueState,
+  sessionId: string,
+  itemId: string,
+  delta: number,
+): { state: MessageQueueState; moved: boolean } {
+  if (!sessionId || !Number.isFinite(delta) || delta === 0) return { state, moved: false };
+  const current = queueForSession(state, sessionId);
+  const index = current.findIndex((entry) => entry.id === itemId);
+  if (index < 0) return { state, moved: false };
+  const step = Math.trunc(delta);
+  const target = Math.max(0, Math.min(current.length - 1, index + step));
+  if (step === 0 || target === index) return { state, moved: false };
+  const next = current.slice();
+  const [item] = next.splice(index, 1);
+  next.splice(target, 0, item);
+  return { state: withQueue(state, sessionId, next), moved: true };
+}
+
 export function removeMessage(
   state: MessageQueueState,
   sessionId: string,
@@ -248,6 +343,24 @@ export function clearQueue(
 ): { state: MessageQueueState; cleared: boolean } {
   if (!Object.prototype.hasOwnProperty.call(state, sessionId)) return { state, cleared: false };
   return { state: withQueue(state, sessionId, []), cleared: true };
+}
+
+/** 彻底删除会话：整会话队列连带 paused 标志一起丢弃（软删不调用）。 */
+export function forgetSessionQueue(state: MessageQueueState, sessionId: string): MessageQueueState {
+  if (!sessionId || !Object.prototype.hasOwnProperty.call(state, sessionId)) return state;
+  const next: MessageQueueState = { ...state };
+  delete next[sessionId];
+  return next;
+}
+
+export function forgetSessionPaused(
+  state: MessageQueuePausedState,
+  sessionId: string,
+): MessageQueuePausedState {
+  if (!sessionId || !Object.prototype.hasOwnProperty.call(state, sessionId)) return state;
+  const next: MessageQueuePausedState = { ...state };
+  delete next[sessionId];
+  return next;
 }
 
 /** 自动出队观察基线：sessionId 是当前被观察的会话，status 是上次真实观测到的状态。 */
@@ -280,6 +393,8 @@ export function watchQueueStatus(
 
 export interface MessageQueueRuntimeDeps {
   initialState: MessageQueueState;
+  /** 初始的每会话暂停标志（持久化读取）；缺省 = 全部未暂停。 */
+  initialPausedState?: MessageQueuePausedState;
   getSelectedSessionId: () => string | null;
   isBusy: () => boolean;
   sendMessage: (input: { id: string; message: string; injectedMessages?: string[] }) => Promise<LocalSession>;
@@ -292,6 +407,8 @@ export interface MessageQueueRuntimeDeps {
   onSendingChange: (itemId: string | null) => void;
   onErrorChange: (message: string | null) => void;
   onNoticeChange: (notice: string | null) => void;
+  /** 暂停标志变化：写 localStorage + 刷新 React 状态。 */
+  onPausedChange?: (state: MessageQueuePausedState) => void;
   formatFull: (limit: number) => string;
   formatSendFailed: () => string;
   errorMessage: (error: unknown) => string;
@@ -303,10 +420,15 @@ export interface MessageQueueRuntime {
   getState(): MessageQueueState;
   enqueue(sessionId: string, text: string, injectedMessages?: readonly string[]): EnqueueOutcome;
   edit(sessionId: string, itemId: string, text: string): boolean;
+  move(sessionId: string, itemId: string, delta: number): boolean;
   remove(sessionId: string, itemId: string): boolean;
   clear(sessionId: string): boolean;
+  forgetSession(sessionId: string): boolean;
   sendNow(sessionId: string, itemId: string): void;
   retry(sessionId: string, itemId: string): void;
+  setPaused(sessionId: string, paused: boolean): boolean;
+  isPaused(sessionId: string): boolean;
+  getPausedState(): MessageQueuePausedState;
   observeStatus(session: Pick<LocalSession, 'id' | 'status'>): void;
   resetForSession(sessionId: string | null): void;
   invalidate(): void;
@@ -320,6 +442,7 @@ export interface MessageQueueRuntime {
  */
 export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): MessageQueueRuntime {
   let state = deps.initialState;
+  let pausedState: MessageQueuePausedState = deps.initialPausedState ?? {};
   let watch = resetQueueStatusWatch(deps.getSelectedSessionId());
   let epoch = 0;
   let pendingAutoSessionId: string | null = null;
@@ -341,6 +464,8 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     const sessionId = pendingAutoSessionId;
     if (!sessionId) return;
     if (flight || deps.isBusy()) return;
+    // 暂停只挂起自动续跑：待续跑标记保留，恢复后（setPaused(false)）再 drain。
+    if (isSessionPaused(pausedState, sessionId)) return;
     pendingAutoSessionId = null;
     if (deps.getSelectedSessionId() !== sessionId) return;
     if (queueForSession(state, sessionId).length === 0) return;
@@ -389,6 +514,10 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     if (deps.getSelectedSessionId() !== session.id) return;
     const result = watchQueueStatus(watch, session);
     watch = result.watch;
+    // 待续跑只对「已 succeeded」有效：会话重新活跃 / 失败 / 取消时清掉旧标记。
+    if (pendingAutoSessionId === session.id && session.status !== 'succeeded') {
+      pendingAutoSessionId = null;
+    }
     if (!result.shouldFlush) return;
     if (queueForSession(state, session.id).length === 0) return;
     pendingAutoSessionId = session.id;
@@ -400,7 +529,40 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     if (deps.getSelectedSessionId() !== sessionId) return;
     const head = queueForSession(state, sessionId)[0];
     if (!head || head.id !== itemId) return;
+    // 手动发送也是用户对「待续跑」的显式消费，避免恢复时再补发一条。
+    if (pendingAutoSessionId === sessionId) pendingAutoSessionId = null;
     void sendHead(sessionId);
+  }
+
+  /**
+   * 切换某会话的自动续跑暂停标志。发送中不允许切换（返回 false，不打断在途发送）。
+   * 恢复时：若该会话有挂起的待续跑，或最后观测为 succeeded 且队列非空，立即 drain。
+   */
+  function setPaused(sessionId: string, paused: boolean): boolean {
+    if (!sessionId || flight !== null) return false;
+    const next = withSessionPaused(pausedState, sessionId, paused);
+    if (next === pausedState) return false;
+    pausedState = next;
+    deps.onPausedChange?.(next);
+    if (!paused) resumePending(sessionId);
+    return true;
+  }
+
+  function resumePending(sessionId: string): void {
+    if (pendingAutoSessionId === sessionId) {
+      drainPending();
+      return;
+    }
+    if (deps.getSelectedSessionId() !== sessionId) return;
+    if (watch.sessionId !== sessionId || watch.status !== 'succeeded') return;
+    if (queueForSession(state, sessionId).length === 0) return;
+    if (flight || deps.isBusy()) return;
+    pendingAutoSessionId = sessionId;
+    drainPending();
+  }
+
+  function isPaused(sessionId: string): boolean {
+    return isSessionPaused(pausedState, sessionId);
   }
 
   function enqueue(
@@ -430,6 +592,15 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     return true;
   }
 
+  function move(sessionId: string, itemId: string, delta: number): boolean {
+    // 发送中 / busy 时不允许重排，避免队首在途时顺序被改写。
+    if (flight || deps.isBusy()) return false;
+    const result = moveQueuedMessage(state, sessionId, itemId, delta);
+    if (!result.moved) return false;
+    commit(result.state);
+    return true;
+  }
+
   function remove(sessionId: string, itemId: string): boolean {
     const result = removeMessage(state, sessionId, itemId);
     if (!result.removed) return false;
@@ -445,6 +616,25 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     deps.onErrorChange(null);
     commit(result.state);
     return true;
+  }
+
+  /** purge 成功后调用：内存队列 + paused 都清；在途同会话回包一并作废。 */
+  function forgetSession(sessionId: string): boolean {
+    if (!sessionId) return false;
+    const nextQueue = forgetSessionQueue(state, sessionId);
+    const nextPaused = forgetSessionPaused(pausedState, sessionId);
+    const changed = nextQueue !== state || nextPaused !== pausedState;
+    if (flight?.sessionId === sessionId) invalidate();
+    if (pendingAutoSessionId === sessionId) pendingAutoSessionId = null;
+    if (watch.sessionId === sessionId) watch = resetQueueStatusWatch(null);
+    if (nextQueue !== state) commit(nextQueue);
+    if (nextPaused !== pausedState) {
+      pausedState = nextPaused;
+      deps.onPausedChange?.(nextPaused);
+    }
+    deps.onNoticeChange(null);
+    deps.onErrorChange(null);
+    return changed;
   }
 
   function resetForSession(sessionId: string | null): void {
@@ -468,10 +658,15 @@ export function createMessageQueueRuntime(deps: MessageQueueRuntimeDeps): Messag
     getState: () => state,
     enqueue,
     edit,
+    move,
     remove,
     clear,
+    forgetSession,
     sendNow,
     retry: sendNow,
+    setPaused,
+    isPaused,
+    getPausedState: () => ({ ...pausedState }),
     observeStatus,
     resetForSession,
     invalidate,

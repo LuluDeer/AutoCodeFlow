@@ -5,6 +5,7 @@ import React from 'react';
 import { Check, Copy, FileDiff } from 'lucide-react';
 import { cn } from '../../ui';
 import { lt } from '../texts';
+import { messageRenderT } from '../message-render-texts';
 import type { FormattedDiff } from '../view-model';
 import type { LocalStep, LocalToolPart } from '../types';
 
@@ -139,7 +140,7 @@ export function renderStepRowDetails({
               onClick={() => onCopy('detail', step.detail ?? '')}
             >
               {copiedId === 'detail' ? <Check className="size-3" /> : <Copy className="size-3" />}
-              <span>{copiedId === 'detail' ? '已复制' : '复制'}</span>
+              <span>{copiedId === 'detail' ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copy')}</span>
             </button>
           </div>
           <pre className="max-h-60 overflow-auto px-2.5 py-2 font-mono text-ui-xs leading-relaxed text-fg-primary whitespace-pre-wrap break-words">
@@ -163,7 +164,7 @@ export function renderStepRowDetails({
                   onClick={() => onCopy('input', inputText)}
                 >
                   {copiedId === 'input' ? <Check className="size-3" /> : <Copy className="size-3" />}
-                  <span>{copiedId === 'input' ? '已复制' : '复制'}</span>
+                  <span>{copiedId === 'input' ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copy')}</span>
                 </button>
               ) : null}
             </div>
@@ -186,7 +187,7 @@ export function renderStepRowDetails({
                   onClick={() => onCopy('output', outputText)}
                 >
                   {copiedId === 'output' ? <Check className="size-3" /> : <Copy className="size-3" />}
-                  <span>{copiedId === 'output' ? '已复制' : '复制'}</span>
+                  <span>{copiedId === 'output' ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copy')}</span>
                 </button>
               ) : null}
             </div>
@@ -219,7 +220,7 @@ export function renderStepRowDetails({
                   onClick={() => onCopy('args', args)}
                 >
                   {copiedId === 'args' ? <Check className="size-3" /> : <Copy className="size-3" />}
-                  <span>{copiedId === 'args' ? '已复制' : '复制'}</span>
+                  <span>{copiedId === 'args' ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copy')}</span>
                 </button>
               </div>
               <pre className="max-h-48 overflow-auto px-2.5 py-2 font-mono text-ui-xs leading-relaxed text-fg-secondary whitespace-pre-wrap break-words">
@@ -240,7 +241,7 @@ export function renderStepRowDetails({
                   onClick={() => onCopy('detail', step.detail ?? '')}
                 >
                   {copiedId === 'detail' ? <Check className="size-3" /> : <Copy className="size-3" />}
-                  <span>{copiedId === 'detail' ? '已复制' : '复制'}</span>
+                  <span>{copiedId === 'detail' ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copy')}</span>
                 </button>
               </div>
               <pre className="max-h-60 overflow-auto px-2.5 py-2 font-mono text-ui-xs leading-relaxed text-fg-primary whitespace-pre-wrap break-words">
