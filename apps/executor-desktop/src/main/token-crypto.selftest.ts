@@ -572,6 +572,49 @@ function configStoreWriteGateCases(): void {
     assert.equal(JSON.stringify(masked).includes('sk-legacy-header-secret'), false, '7i 读面无认证头明文');
   }
 
+  // 7j. R31/R33：config:get 读面（getAllMasked）对 baseUrl 内嵌凭据与 R31
+  //     新增认证头同源脱敏；普通 baseUrl / 非认证头逐字保留（不误伤）。
+  {
+    setSafeStorageLoader(okAdapter);
+    const { cfg, store } = fresh();
+    const envelope = encryptToken('sk-readface-secret')!;
+    store.set('localAgentProviders', [
+      providerRecord({
+        baseUrl: 'https://user:token@gateway.example/v1?api_key=query-secret',
+        apiKeyEnc: envelope,
+        headers: {
+          'X-Functions-Key': 'fn-key-secret',
+          'X-Client-Key': 'client-key-secret',
+          'X-OpenAI-Key': 'openai-key-secret',
+          'X-Trace-Id': 'trace-ok',
+          'X-Request-Id': 'request-ok',
+        },
+      }),
+      providerRecord({
+        id: 'p2',
+        baseUrl: 'https://api.example.com:8443/v2',
+        headers: { 'X-Api-Version': '2024-02-01' },
+      }),
+    ]);
+    const masked = cfg.getAllMasked() as { localAgentProviders: Array<Record<string, unknown>> };
+    assert.equal(masked.localAgentProviders[0].baseUrl, 'https://gateway.example/v1',
+      '7j 读面剥离 baseUrl userinfo/query 凭据');
+    assert.deepEqual(masked.localAgentProviders[0].headers, {
+      'X-Trace-Id': 'trace-ok', 'X-Request-Id': 'request-ok',
+    }, '7j 读面剔除认证头并保留非认证头');
+    assert.equal(masked.localAgentProviders[1].baseUrl, 'https://api.example.com:8443/v2',
+      '7j 普通 baseUrl 读面逐字不变');
+    const text = JSON.stringify(masked);
+    for (const leak of [
+      'user:token', 'query-secret', 'fn-key-secret', 'client-key-secret',
+      'openai-key-secret', 'sk-readface-secret',
+    ]) {
+      assert.equal(text.includes(leak), false, `7j 读面不得出现凭据 ${leak}`);
+    }
+    assert.ok(text.includes('trace-ok') && text.includes('request-ok'),
+      '7j 非认证头保留排障值');
+  }
+
   setSafeStorageLoader(null);
   console.log('token-crypto selftest: all assertions passed');
 }

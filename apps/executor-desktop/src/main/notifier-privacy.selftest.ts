@@ -199,6 +199,45 @@ async function r31TaskNameFailurePrivacySelftest(): Promise<void> {
     'R31 非敏感长原因仍截断 ≤80 字',
   );
 
+  // ── 会话标题走同一道闸：敏感标题回退通用文案；通知 title 恒为静态文案 ──
+  FakeNotification.reset();
+  const titleNotifier = new notifierModule.Notifier();
+  titleNotifier.getUiLanguage = () => 'zh';
+  const sensitiveTitles = [
+    '/Users/me/secret/plan.md',
+    'https://example.com/private?api_key=abcdef123456',
+    'Authorization: Bearer abcdefgh12345678',
+  ];
+  const statuses = ['waiting_approval', 'succeeded', 'failed'] as const;
+  statuses.forEach((status, index) => {
+    titleNotifier.notifyLocalSessionAttention({
+      sessionId: `s-title-${status}`,
+      status,
+      title: sensitiveTitles[index],
+      goal: '...',
+    });
+  });
+  assert.equal(FakeNotification.instances.length, 3, 'R31 敏感标题仍要发通知');
+  for (const [index, notice] of FakeNotification.instances.entries()) {
+    assert.equal(notice.title, uiTextsModule.uiText('zh', `notify.${[
+      'localApproval', 'localDone', 'localFailed',
+    ][index]}.title`), 'R31 通知 title 必须是静态文案');
+    for (const leak of ['/Users/', 'example.com', 'abcdef123456', 'Bearer']) {
+      assert.equal(notice.title.includes(leak), false, `R31 title 不得含敏感标题 ${leak}`);
+      assert.equal(notice.body.includes(leak), false, `R31 body 不得含敏感标题 ${leak}`);
+    }
+  }
+  assert.equal(
+    FakeNotification.instances[0].body,
+    uiTextsModule.uiText('zh', 'notify.localApproval.bodyGeneric'),
+    'R31 敏感标题待审批通知回退通用文案',
+  );
+  assert.equal(
+    FakeNotification.instances[1].body,
+    uiTextsModule.uiText('zh', 'notify.localDone.bodyGeneric'),
+    'R31 敏感标题完成通知回退通用文案',
+  );
+
   // ── 真实 Notifier：失败通知正文命中敏感原因 → 回落安全通用文案 ──
   FakeNotification.reset();
   const notifier = new notifierModule.Notifier();

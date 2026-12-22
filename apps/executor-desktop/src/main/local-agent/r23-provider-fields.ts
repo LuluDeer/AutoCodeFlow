@@ -24,8 +24,9 @@ const MAX_HEADERS = 16;
  *
  * 判据是「头名承载认证材料」：头名按连字符分段（下划线视作连字符，大小写/
  * 首尾空白不敏感），任一段命中 authorization / authentication / auth / token /
- * secret / credential / key / password / cookie / session / signature / sig /
- * bearer 等凭据词，或命中紧凑写法（apikey / accesskey / secretkey ...），
+ * secret / credential / key / password / pwd / jwt / cookie / session /
+ * signature / sig / bearer 等凭据词，或命中紧凑写法（apikey / accesskey /
+ * secretkey ...），
  * 即视为认证头。R31 补上 `x-functions-key` / `x-client-key` / `x-openai-key`
  * 这类以 `-key` 结尾的漏网头；`x-trace-id` / `x-request-id` / `x-tenant` /
  * `x-custom` 等无害自定义头不含上述分段，不受影响。`idempotency-key` 这类
@@ -40,8 +41,10 @@ const AUTH_HEADER_NAMES: ReadonlySet<string> = new Set([
   // R31：常见但此前漏掉的网关/函数凭据头（通用 -key 分段规则也覆盖）。
   'x-functions-key', 'x-client-key', 'x-openai-key', 'x-ms-client-key',
   'ocp-apim-subscription-key', 'x-functions-client-key',
+  // R33：JWT / 口令类头同样承载认证材料（通用分段规则同时覆盖 x-jwt-* / x-pwd-*）。
+  'x-jwt', 'x-jwt-assertion', 'x-pwd',
 ]);
-const AUTH_HEADER_COMPOUND_RE = /(?:^|-)(?:authorization|authentication|auth|token|secret|credential|key|password|passwd|cookie|session|signature|sig|bearer)(?:s)?(?:$|-)/;
+const AUTH_HEADER_COMPOUND_RE = /(?:^|-)(?:authorization|authentication|auth|token|secret|credential|key|password|passwd|pwd|jwt|cookie|session|signature|sig|bearer)(?:s)?(?:$|-)/;
 const AUTH_HEADER_KEY_SUBSTRINGS = [
   'api-key', 'apikey', 'api_key', 'subscription-key', 'accesskey', 'secretkey',
   'privatekey', 'clientkey', 'functionkey', 'openai-key',
@@ -247,7 +250,9 @@ export function runProviderFieldSecurityChecks(): void {
   const denied = [
     'x-functions-key', 'X-Client-Key', 'x-openai-key', 'x-api-key',
     'Authorization', 'X-Goog-Api-Key', 'x-auth-token', 'x-client-secret',
-    'x-credential', 'x-access-key', 'x-password',
+    'x-credential', 'x-access-key', 'x-password', 'x-amz-security-token',
+    'ocp-apim-subscription-key', 'x-ms-client-key', 'private-token',
+    'x-jwt-assertion', 'x-pwd',
   ];
   for (const name of denied) {
     if (!isAuthProviderHeaderName(name)) fail(`认证头未被识别：${name}`);
@@ -261,12 +266,23 @@ export function runProviderFieldSecurityChecks(): void {
   }
   const kept = sanitizeProviderHeaders({
     'X-Trace-Id': 'trace-1',
+    'X-Request-Id': 'request-1',
+    'X-Correlation-Id': 'corr-1',
+    'X-Api-Version': '2024-02-01',
+    'Content-Type': 'application/json',
     'x-functions-key': 'fn-key-secret',
     'x-client-key': 'client-key-secret',
     'x-openai-key': 'openai-key-secret',
   });
-  if (!kept || kept['X-Trace-Id'] !== 'trace-1' || Object.keys(kept).length !== 1) {
-    fail('sanitizeProviderHeaders 必须剔除认证头并保留 x-trace-id');
+  const expectedKept = {
+    'X-Trace-Id': 'trace-1',
+    'X-Request-Id': 'request-1',
+    'X-Correlation-Id': 'corr-1',
+    'X-Api-Version': '2024-02-01',
+    'Content-Type': 'application/json',
+  };
+  if (!kept || JSON.stringify(kept) !== JSON.stringify(expectedKept)) {
+    fail('sanitizeProviderHeaders 必须剔除认证头并保留非认证 header');
   }
   if (JSON.stringify(kept).includes('secret')) fail('认证头值不得回显');
 
@@ -276,6 +292,12 @@ export function runProviderFieldSecurityChecks(): void {
   }
   const normal = 'https://api.example.com/v1';
   if (sanitizeProviderBaseUrl(normal) !== normal) fail('普通 baseUrl 必须原样保留');
+  if (sanitizeProviderBaseUrl('https://api.example.com/v1/') !== 'https://api.example.com/v1/') {
+    fail('普通 baseUrl 的尾斜杠必须原样保留');
+  }
+  if (sanitizeProviderBaseUrl('https://user@[::1]:8080/v1#frag') !== 'https://[::1]:8080/v1') {
+    fail('IPv6 / userinfo / hash 的 baseUrl 必须只保留 scheme+host+path');
+  }
   if (sanitizeProviderBaseUrl('not a url') !== '***') fail('非法 baseUrl 必须 fail-closed');
   const parts = extractProviderBaseUrlSecrets(dirty);
   if (!parts.includes('token') || !parts.includes('x')) fail('baseUrl 凭据片段未被提取');

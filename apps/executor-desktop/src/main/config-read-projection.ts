@@ -25,6 +25,7 @@ import { sanitizeConfigInput } from './config-sanitize';
 import {
   cleanProviderApiFormat,
   cleanProviderEffort,
+  sanitizeProviderBaseUrl,
   sanitizeProviderHeaders,
   sanitizeProviderModelConfigs,
   sanitizeProviderModels,
@@ -41,7 +42,7 @@ export const READ_MASK = '******';
 
 /** provider 记录允许出现在读面/导出里的字段（密钥字段不在其中）。 */
 const PROVIDER_VIEW_KEYS = [
-  'id', 'label', 'baseUrl', 'model', 'temperature', 'maxTokens', 'enabled',
+  'id', 'label', 'model', 'temperature', 'maxTokens', 'enabled',
 ] as const;
 
 /** 给 config-store.getAllMasked 对照契约的纯读面投影。 */
@@ -52,6 +53,10 @@ export function projectProviderForReadRaw(p: unknown): Record<string, unknown> |
   for (const key of PROVIDER_VIEW_KEYS) {
     if (key in raw) out[key] = raw[key];
   }
+  // R31/R33（baseUrl-credential）：读面投影与 config:get / 导出 / 诊断同源——
+  // baseUrl 内嵌的 userinfo / query 凭据一律剥离，普通 baseUrl 逐字保留。
+  const baseUrl = sanitizeProviderBaseUrl(raw.baseUrl);
+  if (baseUrl !== undefined) out.baseUrl = baseUrl;
   const models = sanitizeProviderModels(raw.models);
   if (models) out.models = models;
   const modelConfigs = sanitizeProviderModelConfigs(raw.modelConfigs);
@@ -142,10 +147,23 @@ export function runProviderReadProjectionChecks(): void {
     headers: {
       ' Authorization ': 'Bearer legacy-token', 'PROXY-AUTHORIZATION': 'Basic abcd',
       'X-Goog-Api-Key': 'goog-legacy', 'Set-Cookie': 'sid=1', 'X-Tenant': 'acme',
+      'X-Functions-Key': 'fn-legacy', 'X-Client-Key': 'client-legacy', 'X-OpenAI-Key': 'openai-legacy',
+      'X-Request-Id': 'request-ok', 'X-Api-Version': '2024-02-01',
     },
   });
-  assert.deepStrictEqual(mixed!.headers, { 'X-Tenant': 'acme' }, 'R30: 认证头名大小写不敏感剔除');
+  assert.deepStrictEqual(mixed!.headers, {
+    'X-Tenant': 'acme', 'X-Request-Id': 'request-ok', 'X-Api-Version': '2024-02-01',
+  }, 'R30/R31: 认证头名大小写不敏感剔除，非认证头保留');
   assert.equal(JSON.stringify(mixed).includes('legacy-token'), false, 'R30: 读面无认证头明文');
+
+  // R31/R33：读面 baseUrl 与 config:get / 导出 / 诊断同源脱敏。
+  const dirtyUrl = projectProviderForRead({
+    id: 'p4', baseUrl: 'https://user:token@gateway.example/v1?api_key=x', model: 'm', enabled: true,
+  });
+  assert.equal(dirtyUrl!.baseUrl, 'https://gateway.example/v1', 'R31: 读面剥离 baseUrl userinfo/query 凭据');
+  assert.equal(JSON.stringify(dirtyUrl).includes('user:token'), false, 'R31: 读面不得回显 baseUrl 凭据');
+  const normalUrl = 'https://api.example.com:8443/v1';
+  assert.equal(projectProviderForRead({ baseUrl: normalUrl })!.baseUrl, normalUrl, 'R31: 普通 baseUrl 逐字保留');
 
   assert.equal(projectProviderForRead({ apiKey: '' })?.apiKeyEnc, '', '无密钥掩码为空串');
   assert.strictEqual(projectProviderForRead(null), null, '非对象条目丢弃');

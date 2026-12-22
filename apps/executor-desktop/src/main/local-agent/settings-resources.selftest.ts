@@ -268,7 +268,30 @@ async function main(): Promise<void> {
       assert.equal(fs.readFileSync(path.join(wsFileAcf, '.acf'), 'utf8'), 'not-a-directory', '.acf 原文件不得被改');
     }
 
-    console.log('local-agent/settings-resources selftest ok (11 groups)');
+    // 12. R31/R33：正常写入后 .acf 被换成外部符号链接 → 逐调用复核必须立即拒绝。
+    {
+      const outsideSwap = path.join(base, 'outside-swap');
+      fs.mkdirSync(outsideSwap, { recursive: true });
+      const wsSwap = path.join(base, 'ws-swap-acf');
+      fs.mkdirSync(wsSwap, { recursive: true });
+      const tSwap = encodeWorkspaceTarget(wsSwap);
+      trusted.add(tSwap);
+      const service = make();
+      assert.equal((await service.save('mcp', { id: 'before', name: 'Before' }, tSwap)).ok,
+        true, '换链前正常写入成功');
+      assert.equal(fs.existsSync(path.join(wsSwap, '.acf', 'settings-resources.json')), true);
+      fs.rmSync(path.join(wsSwap, '.acf'), { recursive: true, force: true });
+      fs.symlinkSync(outsideSwap, path.join(wsSwap, '.acf'), process.platform === 'win32' ? 'junction' : 'dir');
+      const listedAfterSwap = await service.list('mcp', tSwap);
+      assert.equal(listedAfterSwap.ok, false, '换链后 list 必须立即拒绝');
+      if (!listedAfterSwap.ok) assert.equal(listedAfterSwap.error, SETTINGS_PATH_UNSAFE);
+      const savedAfterSwap = await service.save('mcp', { id: 'after', name: 'After' }, tSwap);
+      assert.equal(savedAfterSwap.ok, false, '换链后 save 必须立即拒绝');
+      if (!savedAfterSwap.ok) assert.equal(savedAfterSwap.error, SETTINGS_PATH_UNSAFE);
+      assert.deepEqual(fs.readdirSync(outsideSwap), [], '换链后外部目录不得出现写入产物');
+    }
+
+    console.log('local-agent/settings-resources selftest ok (12 groups)');
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
