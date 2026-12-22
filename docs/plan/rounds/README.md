@@ -30,6 +30,7 @@
 | [2026-12-22-r33-parallel-sprint.md](2026-12-22-r33-parallel-sprint.md) | 2026-12-22 · R33 并行冲刺 | 活文件 | 多 agent 互斥写域任务板、进度登记、裁决与验收证据（用户要求的 MD 工作计划） |
 | [2026-12-22-r34-parallel-sprint.md](2026-12-22-r34-parallel-sprint.md) | 2026-12-22 · R34 并行冲刺 | 活文件 | R34 工作计划、4 个 L2 域总指挥、agent 编排深度上限 8、进度与验收 |
 | [2026-12-22-r35-parallel-sprint.md](2026-12-22-r35-parallel-sprint.md) | 2026-12-22 · R35 并行冲刺 | 活文件 | R35 安全 TOCTOU 收口、OTLP 二阶段、桌面补齐、真后端回归与新审计 |
+| [2026-12-22-r36-parallel-sprint.md](2026-12-22-r36-parallel-sprint.md) | 2026-12-22 · R36 安全深化与真后端扩测 | 活文件 | R36 安全残余、OTLP TLS、真后端 e2e 扩测、coverage 棘轮与第三轮深审计 |
 
 ## 自治循环（常设，非历史归档）
 
