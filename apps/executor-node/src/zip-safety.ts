@@ -579,6 +579,28 @@ export function safeExtractZip(
         );
       }
 
+      // N1：上面只 realpath 了**父目录**。末级 target 若已经是一个符号链接，
+      // `writeFileSync` 会跟随它，把内容写穿到 destRoot 之外（名字闸门与父目录
+      // 闸门都看不见：条目名合法、父目录也在 dest 内）。落盘前 lstat 目标自身
+      // 是唯一能看到末级链接的检查。fail-closed：只要是链接就拒绝（与 zip 内
+      // symlink 条目同等对待；python 侧 resolve 后判定，方向一致），普通文件的
+      // 合法覆盖不受影响——lstat 只区分"是不是链接"，不禁止覆盖。
+      let existingTarget: fs.Stats | undefined;
+      try {
+        existingTarget = fs.lstatSync(target, { throwIfNoEntry: false });
+      } catch (err) {
+        throw new ZipSafetyError(
+          'zip_slip',
+          `条目 ${entry.name}：无法检查落盘目标 ${target}：${err}`,
+        );
+      }
+      if (existingTarget?.isSymbolicLink()) {
+        throw new ZipSafetyError(
+          'zip_slip',
+          `条目 ${entry.name} 的落盘目标已是符号链接，拒绝跟随写入`,
+        );
+      }
+
       fs.writeFileSync(target, content);
       written.push(target);
     }

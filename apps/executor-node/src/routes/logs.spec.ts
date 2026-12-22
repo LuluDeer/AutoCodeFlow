@@ -1,7 +1,7 @@
 import request from 'supertest';
 import express from 'express';
 import * as fs from 'fs';
-import * as _path from 'path';
+import * as path from 'path';
 import { Readable } from 'stream';
 
 // Mock dependencies before importing the router
@@ -15,12 +15,17 @@ jest.mock('../config', () => ({
   },
 }));
 jest.mock('../logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
+jest.mock('../file-logger', () => ({ getPinnedLogFilePath: jest.fn() }));
 
 import { logsRouter, getExecutorAuthToken } from './logs';
+import { getPinnedLogFilePath } from '../file-logger';
 // A3（kill/logs 契约化）：真实出参用生成的 schema 现校验
 import { LogsResponseSchema } from '../generated/protocol.schemas';
 
 const mockFs = fs as jest.Mocked<typeof fs>;
+const mockPinnedLogFilePath = getPinnedLogFilePath as jest.MockedFunction<
+  typeof getPinnedLogFilePath
+>;
 
 // LOG-02: the router streams via fs.createReadStream — feed it a real stream
 // built from the mock content instead of mocking readFileSync.
@@ -47,6 +52,20 @@ beforeEach(() => {
   delete process.env.EXECUTOR_SHARED_TOKEN;
   delete process.env.EXECUTOR_SECRET;
   (mockFs.existsSync as jest.Mock).mockReturnValue(false);
+  // N4: 路由改为 realpathSync + path.relative 判定。这个替身默认让
+  // `existsSync(p) === true` 的路径 realpath 成自身（目录下没有软链），
+  // 不存在时抛 ENOENT —— 与真实 fs 语义一致；软链用例在测试内覆盖映射。
+  (mockFs.realpathSync as unknown as jest.Mock).mockImplementation((p: fs.PathLike) => {
+    const target = String(p);
+    if (!(mockFs.existsSync as jest.Mock)(target)) {
+      throw Object.assign(
+        new Error(`ENOENT: no such file or directory, realpath '${target}'`),
+        { code: 'ENOENT' },
+      );
+    }
+    return target;
+  });
+  mockPinnedLogFilePath.mockReturnValue(undefined);
 });
 
 afterEach(() => {
@@ -207,6 +226,108 @@ describe('GET /api/logs/:executionId', () => {
     const res = await request(appNoAuth).get('/api/logs/exec-error');
     expect(res.status).toBe(500);
     expect(res.body.error).toMatch(/读取日志文件失败/);
+  });
+
+  // -------------------------------------------------------------------------
+  // N4: 物理路径包含性。logs/<dateDir> 或 pinned / flat 路径可以是**已存在的
+  // 软链**；纯字符串 `startsWith(logsBase + sep)` 对它们恒真，realpath 后才
+  // 能看出真实目标已逃出 logsBase。以下三条旧实现分别返回 200 / 200 / 200。
+  // -------------------------------------------------------------------------
+  it('rejects a dated-directory symlink that resolves outside logsBase', async () => {
+    const base = '/tmp/test-workdir/logs';
+    const candidate = path.join(base, '2026-01-01', 'exec-symlink.log');
+    const outside = '/tmp/outside/exec-symlink.log';
+    (mockFs.existsSync as jest.Mock).mockImplementation((p: fs.PathLike) =>
+      [base, candidate].includes(String(p)),
+    );
+    (mockFs.readdirSync as jest.Mock).mockReturnValue(['2026-01-01']);
+    (mockFs.realpathSync as unknown as jest.Mock).mockImplementation((p: fs.PathLike) => {
+      const target = String(p);
+      if (target === base) return base;
+      if (target === candidate) return outside;
+      throw Object.assign(new Error(`ENOENT: realpath '${target}'`), {
+        code: 'ENOENT',
+      });
+    });
+    mockLogFile('TOP SECRET OUTSIDE\n');
+
+    const res = await request(appNoAuth).get('/api/logs/exec-symlink');
+
+    expect(res.status).toBe(404);
+    expect(res.body.error).toMatch(/日志文件不存在/);
+    // 关键：拒绝发生在读取之前——绝不能让越界文件被 pageLogLines 打开。
+    expect(mockFs.createReadStream).not.toHaveBeenCalled();
+  });
+
+  it('rejects a pinned log path that resolves outside logsBase', async () => {
+    const base = '/tmp/test-workdir/logs';
+    const pinned = '/tmp/outside/pinned.log';
+    (mockFs.existsSync as jest.Mock).mockImplementation((p: fs.PathLike) =>
+      [base, pinned].includes(String(p)),
+    );
+    (mockFs.readdirSync as jest.Mock).mockReturnValue([]);
+    (mockFs.realpathSync as unknown as jest.Mock).mockImplementation((p: fs.PathLike) => {
+      const target = String(p);
+      if (target === base || target === pinned) return target;
+      throw Object.assign(new Error(`ENOENT: realpath '${target}'`), {
+        code: 'ENOENT',
+      });
+    });
+    mockPinnedLogFilePath.mockReturnValue(pinned);
+    mockLogFile('TOP SECRET OUTSIDE\n');
+
+    const res = await request(appNoAuth).get('/api/logs/exec-pinned-escape');
+
+    expect(res.status).toBe(404);
+    expect(res.body.error).toMatch(/日志文件不存在/);
+    expect(mockFs.createReadStream).not.toHaveBeenCalled();
+  });
+
+  it('rejects a flat log path that resolves outside logsBase', async () => {
+    const base = '/tmp/test-workdir/logs';
+    const direct = path.join(base, 'exec-flat.log');
+    const outside = '/tmp/outside/exec-flat.log';
+    (mockFs.existsSync as jest.Mock).mockImplementation((p: fs.PathLike) =>
+      [base, direct].includes(String(p)),
+    );
+    (mockFs.readdirSync as jest.Mock).mockReturnValue([]);
+    (mockFs.realpathSync as unknown as jest.Mock).mockImplementation((p: fs.PathLike) => {
+      const target = String(p);
+      if (target === base) return base;
+      if (target === direct) return outside;
+      throw Object.assign(new Error(`ENOENT: realpath '${target}'`), {
+        code: 'ENOENT',
+      });
+    });
+    mockLogFile('TOP SECRET OUTSIDE\n');
+
+    const res = await request(appNoAuth).get('/api/logs/exec-flat');
+
+    expect(res.status).toBe(404);
+    expect(mockFs.createReadStream).not.toHaveBeenCalled();
+  });
+
+  it('still serves a pinned path that resolves inside logsBase (no over-blocking)', async () => {
+    const base = '/tmp/test-workdir/logs';
+    const pinned = path.join(base, '2026-01-01', 'exec-pinned-ok.log');
+    (mockFs.existsSync as jest.Mock).mockImplementation((p: fs.PathLike) =>
+      [base, pinned].includes(String(p)),
+    );
+    (mockFs.readdirSync as jest.Mock).mockReturnValue([]);
+    (mockFs.realpathSync as unknown as jest.Mock).mockImplementation((p: fs.PathLike) => {
+      const target = String(p);
+      if (target === base || target === pinned) return target;
+      throw Object.assign(new Error(`ENOENT: realpath '${target}'`), {
+        code: 'ENOENT',
+      });
+    });
+    mockPinnedLogFilePath.mockReturnValue(pinned);
+    mockLogFile('pinned line\n');
+
+    const res = await request(appNoAuth).get('/api/logs/exec-pinned-ok');
+
+    expect(res.status).toBe(200);
+    expect(res.body.lines).toEqual(['pinned line']);
   });
 
   // A3 反证有牙：真实出参必须被**生成的** LogsResponse 接受（字段改名/缺字段

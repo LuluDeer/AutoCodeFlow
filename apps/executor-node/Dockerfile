@@ -14,7 +14,9 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 # SHELL-RUNTIME: POSIX shell 任务在 routes/execute.ts 里硬编码 spawn('bash')；
 # node:24-alpine 默认不带 bash，缺它时任务直接 ENOENT/exit 127。builder 不需要。
-RUN apk add --no-cache bash
+# GIT-RUNTIME (N2): gitRepo 渠道在 git-cache.ts 里 spawn('git')，官方镜像默认
+# 不带 git；HTTPS 克隆还需要 CA 根证书。
+RUN apk add --no-cache bash git ca-certificates
 COPY --from=builder /app/dist ./dist
 
 # Q-09: run as non-root user

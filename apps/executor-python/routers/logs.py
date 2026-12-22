@@ -34,7 +34,11 @@ def get_execution_logs(
     base = Path(settings.work_dir).resolve()
     # B-05: log is written inside the execution's work subdirectory by execute.py
     log_file = (base / execution_id / f'{execution_id}.log').resolve()
-    if not str(log_file).startswith(str(base)):
+    # N5: `startswith(str(base))` 缺路径分隔符——`/data/tasks` 会放行兄弟目录
+    # `/data/tasks-evil/...`（`work_dir/<id>` 预置成指向该目录的软链即可触发）。
+    # `is_relative_to` 按路径组件比较（等价于 `base + os.sep` 前缀），且已
+    # 对两侧 resolve，软链逃逸同样被挡。Python 3.9+（本包 3.12）。
+    if not log_file.is_relative_to(base):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='无效的 executionId')
 
     if not log_file.exists():

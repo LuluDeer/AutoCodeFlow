@@ -456,6 +456,10 @@ services:
       EXECUTOR_SECRET: ${EXECUTOR_SECRET:?set EXECUTOR_SECRET in .env}
       WORK_DIR: /data/tasks
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # F8（R34）：执行器日志默认单行 JSON（executor-python main.py 的 JsonFormatter
+      # 支持 LOG_FORMAT=json，字段 timestamp/level/logger/message + exc_info）；
+      # 显式设 LOG_FORMAT=text 可回退既有文本格式。
+      LOG_FORMAT: ${LOG_FORMAT:-json}
       # DEEP-AUDIT D2-P1-1（2026-09-22，2026-10 修正）：任务沙箱默认**关闭**。
       # 历史实现硬编码 TASK_SANDBOX=bwrap，但 executor-python 镜像不含
       # bubblewrap，且 compose 的 cap_drop/no-new-privileges 与多数宿主的
@@ -616,6 +620,10 @@ services:
       WORK_DIR: /data/tasks
       MAX_CONCURRENT_TASKS: 10
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # F8（R34）：与 executor-python 同默认——winston 单行 JSON
+      # （timestamp/level/message，ALS 有 trace 时带 traceId，错误带 stack）；
+      # 显式设 LOG_FORMAT=text 可回退既有文本格式。
+      LOG_FORMAT: ${LOG_FORMAT:-json}
       # 显式堆上限：执行器承载任务子进程，BoundedLogBuffer 已防日志 OOM，但
       # 解释器池清单/心跳/回调聚合等仍有内存峰值；1024MB 堆给任务子进程与
       # 解释器池留足余量，比堆膨胀到 mem_limit 被 cgroup 杀掉更早、更可控。

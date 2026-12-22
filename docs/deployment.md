@@ -224,7 +224,10 @@ docker compose -f docker-compose.yml -f docker-compose.secure.yml up -d
 | `CLAMD_ENABLED` | `false` | SEC-05 可选 clamd（ClamAV 守护进程）病毒扫描钩子。**默认 false = 零影响**；`true` 时 application / executor-package 上传包流式 INSTREAM 送扫。**失败策略 = fail-closed**：扫描不可达/超时/异常一律拒绝上传（503），检出威胁 400（签名名仅入服务端日志）——未获 verdict 绝不放行（安全缺省） |
 | `CLAMD_HOST` / `CLAMD_PORT` | `127.0.0.1` / `3310` | SEC-05——clamd TCP 地址（`CLAMD_ENABLED=true` 时必达，否则上传全拒） |
 | `CLAMD_TIMEOUT_MS` | `10000` | SEC-05——单次扫描超时（毫秒），超时按 fail-closed 拒绝 |
-| `OTEL_ENABLED` | `false` | OBS-01 OpenTelemetry 分布式追踪开关。**默认 false = 零开销零行为变化**（不生成 traceId、不带头、不落库）；`true` 时 traceId 贯穿落库（`task_executions.traceId`）+ W3C traceparent 头 dispatch 透传/回调回传，执行详情页展示追踪标识（详见下方「分布式追踪现状」段；OTLP 出站未实现，无 trace backend） |
+| `OTEL_ENABLED` | `false` | OBS-01 OpenTelemetry 分布式追踪开关。**默认 false = 零开销零行为变化**（不生成 traceId、不带头、不落库、不加载 SDK）；`true` 时 traceId 贯穿落库（`task_executions.traceId`）+ W3C traceparent 头 dispatch 透传/回调回传，执行详情页展示追踪标识。R34 F3：`true` 且配 `OTEL_EXPORTER_OTLP_ENDPOINT` 时另经 OTLP/HTTP 外发 span（未配仅进程内日志） |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | 空 | R34 F3b：OTLP/HTTP collector 基址（自动补 `/v1/traces`）或完整 `/v1/traces` URL。**只有 `OTEL_ENABLED=true` 且此项非空才懒加载 OTel SDK 并外发**；空=仅进程内 `[trace]` 日志、零出站 |
+| `OTEL_TRACES_SAMPLER` | `parentbased_always_on` | R34 F3b：`always_on` / `always_off` / `traceidratio` / `parentbased_always_on` / `parentbased_always_off` / `parentbased_traceidratio`（未知值回落默认） |
+| `OTEL_TRACES_SAMPLER_ARG` | 空（比例默认 1） | R34 F3b：`traceidratio` / `parentbased_traceidratio` 的采样比例 0~1 |
 | `PYTHON_RUNTIME_VERSION_MIN` / `PYTHON_RUNTIME_VERSION_MAX` | `3.7` / `3.14` | Python 任务可声明的运行时版本区间（主.次，`^\d+\.\d+$`）。**admin-api（写面校验）与 executor-python（运行时）必须同源一致**，compose 已对两侧注入同一变量；非法值静默回退契约缺省，不会让写面 500。区间外声明 → 400。3.7 需离线预填（见「解释器缓存与私有化模式」段） |
 
 ### 内网部署 LLM / webhook 的最小 env 清单
@@ -859,11 +862,13 @@ docker compose --profile replica up -d postgres-replica
 3. **副本必须是真只读/流复制形态**：云 RDS read replica 天然满足；自建用 `standby.signal` + `primary_conninfo`。compose 的 `postgres-replica`（`--profile replica`）**只是演示形态**（独立空实例，不自动同步主库数据），仅用于本地联调连接与路由行为。
 4. **迁移不写副本**：`migrationsRun`/手动迁移恒走 master；副本以只读身份跟随回放 WAL，请勿给应用配置带写权限的副本账号，避免误写。
 
-### 分布式追踪现状（OBS-01，OTLP 出站未实现）
+### 分布式追踪（OBS-01 / R34 F3：进程内父子 + 可选 OTLP 外发）
 
 平台在 `OTEL_ENABLED=true` 时启用 admin-api → 执行器 → 回调的全链路 traceId 贯穿（W3C Trace Context）；**默认 `false`，开启与否不影响任何既有行为**（关闭时不生成 traceId、不加请求头、`task_executions.traceId` 保持 null）。trace-id 在触发/入队侧生成落库，dispatch 指令以 `traceparent` 头透传执行器并注入任务 env `AUTOFLOW_TRACE_ID`（任务代码可读），执行器终态回调回传同名头关联。管理台执行详情页在 traceId 有值时展示追踪标识与「复制 traceId」按钮。契约细节见 api-reference.md「Distributed Tracing」段。
 
-**现状（如实）**：traceId **仅存在于进程内**——admin-api 进程内以 `[trace] start/end` 结构化日志输出 span 树（`TracingService` 只依赖 `crypto`，不引 `sdk-*`/exporter），并随 SSE 日志流透出；**OTLP 出站导出未实现**，没有 trace backend 可消费。Jaeger collector 组件已从 compose 移除（此前预置的 `--profile jaeger` 服务对运维是个恒空 UI 的陷阱）。将来实现 SDK `TracerProvider` 挂载 + OTLP exporter 后，会随实现一并把 Jaeger/Tempo 组件加回 compose 并更新本节。
+**R34 F3 起的现状**：admin-api 进程内以 `[trace] start/end` 结构化日志输出 span 树，并由每实例 `AsyncLocalStorage` 串起父子（同 traceId 的嵌套 span `parentSpanId === 外层 spanId`，独立 span 为 null）；`end` 幂等并恢复外层。请求 `X-Trace-Id` 另经请求级 ALS 进入 JSON logger 顶层 `traceId` 字段（F4；与 W3C traceId 是两套标识，无请求上下文时不输出该键）。
+
+**OTLP 外发（可选，默认关）**：`OTEL_ENABLED=false` 时全方法短路、不加载 SDK。`OTEL_ENABLED=true` 且**未配** `OTEL_EXPORTER_OTLP_ENDPOINT` 时仍只有进程内日志、不发起任何出站。配了 endpoint 后首次 `startSpan` 懒加载 `@opentelemetry/sdk-trace` + `OTLPTraceExporter`（OTLP/HTTP、BatchSpanProcessor），根 span 沿用任务 traceId；`OnModuleDestroy` 先 forceFlush 再 shutdown；初始化/映射失败 warn 降级仅日志。采样由 `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG` 控制（默认 `parentbased_always_on`）。边界：仅 OTLP/HTTP，无 headers/认证/TLS/压缩配置；异常退出可能丢队列中未 flush 的 span；`enterWith` 下同一同步上下文连续 start 的 span 会成父子链。Jaeger collector 组件仍不在 compose 中（需运维自备 OTLP collector）。详细口径见 `docs/observability/README.md` §6。
 
 **执行器侧行为**：双执行器读取 dispatch 头 → 记日志（trace-id 段）→ 注入 `AUTOFLOW_TRACE_ID` env → 回调回传；执行器侧不做完整 span 树（缩水声明，见 api-reference 契约段）。
 
@@ -1309,7 +1314,7 @@ node dist\main.js
 - `WORK_DIR` 支持中文与空格（如 `C:/测试 目录/af`，R14-2.7 实测通过）；POSIX 风格路径（`/var/lib/...`）会被解析到当前盘根，建议显式用盘符路径。
 - 运行机需 `git`（任务 git 检出）；`node.exe` 与 `python.exe`（runtime=node/python）**在桌面客户端形态下不再强制**：node 可由客户端自带的 Electron 运行时复用（`ELECTRON_RUN_AS_NODE=1`），python 若宿主没有则由 uv 解释器池按声明版本提供。executor-python 侧已统一用 `sys.executable` 免 `python3` 依赖（W-02）。
   - **裸机（非桌面）部署仍需自行安装** `node` / `python` / `git`：容器镜像把运行时焊进了镜像（`FROM node:24-alpine` / `FROM python:3.12-slim`），而裸机没有这层保证。
-  - **已知未收敛项**：`git` 与 `npm` 仍是宿主依赖（执行器只探测、调用点尚未消费结果）。`gitRepo` 渠道的任务与需要装 node 依赖的任务，在全无工具链的机器上仍会失败——见 `docs/design/desktop-self-contained-runtime/DESIGN.md` 的 D-4。
+  - **已知未收敛项**：裸机部署的 `npm` 仍是宿主依赖（执行器只探测、调用点尚未消费结果）；`git` 已随两个执行器镜像安装（node 镜像 `apk add git`、python 镜像 `apt-get install git`），容器部署的 `gitRepo` 渠道不再缺件。需要装 node 依赖的任务在全无工具链的裸机上仍会失败——见 `docs/design/desktop-self-contained-runtime/DESIGN.md` 的 D-4。
   - **Windows 特有陷阱**：`python.exe` / `python3.exe` 可能是 **Microsoft Store 的 App Execution Alias 占位程序**——文件存在、能被 `spawn` 命中，但实跑必失败（exit 9009）并打印一句 "Python was not found… from the Microsoft Store"。执行器的判定一律用**实跑 `--version`**，故 stub 会被正确识别为"不可用"并给出可读的失败原因，而不是抛一句莫名英文。若看到该失败，从 python.org 安装 Python 3.8+，或给任务声明 `runtimeVersion` 让执行器用 uv 取解释器。
 
 ### 4. shell 任务在 Windows 的语义（R-09 / W-11）

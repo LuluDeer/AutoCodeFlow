@@ -360,6 +360,77 @@ describe('zip-safety: symlink entries', () => {
   });
 });
 
+describe('zip-safety: pre-existing symlink at the destination path (N1)', () => {
+  // 这一组守的是**名称闸门看不到**的一类：条目名完全合法（`evil.txt`），
+  // 但 dest 里已经有一条指向外部的符号链接（前次解压残留 / 外部构造 / 同 UID
+  // 的其他任务）。父目录 realpath 闸门只解析 dirname，只有 lstat 落盘目标
+  // 才能发现末级链接；`writeFileSync` 会跟随它，把内容写到 dest 之外。
+  function makeDestSymlink(destDir: string, name: string, linkTarget: string): string | null {
+    fs.mkdirSync(destDir, { recursive: true });
+    const linkPath = path.join(destDir, name);
+    try {
+      fs.symlinkSync(linkTarget, linkPath, 'file');
+    } catch {
+      // Windows 默认无 CreateSymbolicLink 权限；与 python 用例一致按跳过处理。
+      return null;
+    }
+    return linkPath;
+  }
+
+  it('refuses to follow a pre-existing outbound symlink and leaves the outside file intact', () => {
+    const { zipPath, destDir } = stage([{ name: 'evil.txt', data: Buffer.from('PWNED2') }]);
+    const outsideDir = path.join(tmpRoot, 'outside');
+    fs.mkdirSync(outsideDir, { recursive: true });
+    const victim = path.join(outsideDir, 'victim.txt');
+    fs.writeFileSync(victim, 'ORIGINAL');
+
+    const linkPath = makeDestSymlink(destDir, 'evil.txt', victim);
+    if (linkPath === null) return;
+
+    try {
+      safeExtractZip(zipPath, destDir, { limits: LIMITS });
+      throw new Error('expected a throw');
+    } catch (err) {
+      expect(err).toBeInstanceOf(ZipSafetyError);
+      expect((err as ZipSafetyError).violation).toBe('zip_slip');
+    }
+
+    // 关键断言：dest 之外的既有文件一个字节都没被覆盖。
+    expect(fs.readFileSync(victim, 'utf8')).toBe('ORIGINAL');
+    // 预置链接本身属于既有内容，也不该被失败清理误删。
+    expect(fs.lstatSync(linkPath).isSymbolicLink()).toBe(true);
+  });
+
+  it('still overwrites an existing regular file (no false positive)', () => {
+    const { zipPath, destDir } = stage([{ name: 'a.txt', data: Buffer.from('NEW') }]);
+    fs.mkdirSync(destDir, { recursive: true });
+    fs.writeFileSync(path.join(destDir, 'a.txt'), 'OLD');
+
+    const result = safeExtractZip(zipPath, destDir, { limits: LIMITS });
+
+    expect(result.entries).toBe(1);
+    expect(fs.readFileSync(path.join(destDir, 'a.txt'), 'utf8')).toBe('NEW');
+  });
+
+  it('also refuses a symlink that resolves inside destDir (fail-closed, never follow)', () => {
+    // 比 python 的 resolve 语义更严格：只要末级已存在链接就拒绝，因为合法解压
+    // 从不需要预置符号链接，而跟随写入本身就是一条可被替换的 TOCTOU 通道。
+    const { zipPath, destDir } = stage([{ name: 'alias.txt', data: Buffer.from('PWNED') }]);
+    fs.mkdirSync(destDir, { recursive: true });
+    fs.writeFileSync(path.join(destDir, 'real.txt'), 'ORIGINAL');
+    const linkPath = makeDestSymlink(destDir, 'alias.txt', path.join(destDir, 'real.txt'));
+    if (linkPath === null) return;
+
+    try {
+      safeExtractZip(zipPath, destDir, { limits: LIMITS });
+      throw new Error('expected a throw');
+    } catch (err) {
+      expect((err as ZipSafetyError).violation).toBe('zip_slip');
+    }
+    expect(fs.readFileSync(path.join(destDir, 'real.txt'), 'utf8')).toBe('ORIGINAL');
+  });
+});
+
 describe('zip-safety: limits', () => {
   it('rejects too many entries', () => {
     const entries: ZipEntryInput[] = [];

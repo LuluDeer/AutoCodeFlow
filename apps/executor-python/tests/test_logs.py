@@ -15,6 +15,40 @@ def test_path_traversal_returns_400(auth_client):
     assert response.status_code == 400
 
 
+def test_logs_rejects_sibling_directory_sharing_work_dir_prefix(
+    auth_client, tmp_path, monkeypatch
+):
+    """N5：`work_dir=/x/tasks` 时不得放行 `/x/tasks-evil/...` 的兄弟前缀目录。
+
+    复现路径：`work_dir/<id>` 预置成指向兄弟目录的软链，日志真实落在
+    `<work_dir>-evil/<id>.log`。旧判定 `str(log_file).startswith(str(base))`
+    对 `/x/tasks-evil/...` 恒真（缺 os.sep），修复后 `Path.is_relative_to`
+    必须以 400 拒绝，且绝不能读到兄弟目录里的内容。
+    """
+    from config import settings
+
+    work_dir = tmp_path / 'tasks'
+    sibling = tmp_path / 'tasks-evil'
+    work_dir.mkdir()
+    sibling.mkdir()
+
+    execution_id = 'exec-sibling-prefix'
+    (sibling / f'{execution_id}.log').write_text(
+        'TOP SECRET OUTSIDE\n', encoding='utf-8'
+    )
+    try:
+        (work_dir / execution_id).symlink_to(sibling, target_is_directory=True)
+    except OSError as exc:  # Windows / 受限文件系统无法建软链
+        pytest.skip(f'symlink unavailable: {exc}')
+
+    monkeypatch.setattr(settings, 'work_dir', str(work_dir))
+
+    response = auth_client.get(f'/api/logs/{execution_id}')
+
+    assert response.status_code == 400
+    assert 'TOP SECRET OUTSIDE' not in response.text
+
+
 def _write_log(tmp_path, monkeypatch, execution_id: str, lines: list[str]) -> None:
     from config import settings
 
