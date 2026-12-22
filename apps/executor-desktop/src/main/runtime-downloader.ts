@@ -62,6 +62,11 @@
  *   · 每跳 3xx 响应体立即 cancel()（不读完、不泄漏连接）；同一个 AbortController
  *     （总 timeout + 调用方 signal）覆盖所有跳与 DNS 等待。当前不发送任何自定义
  *     请求头（没有 Authorization/Cookie 可被跨域转发；将来加头必须仅限同源）。
+ *   · **R36：禁止 https → http 降级**。`new URL(location, current)` 解析后若当前跳
+ *     是 https 而目标是 http，一律 `config` 拒绝（message 含「重定向」，不带 Location
+ *     原文/凭据）；相对与协议相对 Location 继承当前 https scheme，不会误报。http
+ *     初始 → https 的升级允许，http 初始的同源 stub 路径保持。该拒绝不受
+ *     allowedRedirectOrigins / allowPrivateRedirects 放宽。
  *   · 重定向策略拒绝统一 `reason: 'config'`（不可重试），message 一律含「重定向」。
  *   · 完整性语义不变：跳转后的最终响应仍走同一套流式 sha256 / sizeBytes 校验，
  *     通过才 rename；失败不碰既有可用文件、不留 .part。
@@ -591,6 +596,16 @@ async function fetchWithRedirectPolicy(
     }
     if (next.username !== '' || next.password !== '') {
       return { ok: false, message: '重定向被拒绝：目标 URL 内嵌凭据' };
+    }
+    // R36 S2：https → http 降级一律拒绝（不受 allowedRedirectOrigins /
+    // allowPrivateRedirects 放宽）。必须在 new URL(location, current) 之后判：
+    // 相对 / 协议相对 Location 继承当前 https scheme，不会误报；http 初始 → https
+    // 升级允许，http 初始的同源路径保持原语义。message 不带 Location 原文/凭据。
+    if (current.protocol === 'https:' && next.protocol === 'http:') {
+      return {
+        ok: false,
+        message: '重定向被拒绝：禁止从 https 降级到 http（目标主机 ' + next.hostname + '）',
+      };
     }
     if (next.origin !== initial.origin) {
       const targetCheck = await checkCrossOriginRedirectTarget(next, policy, signal);

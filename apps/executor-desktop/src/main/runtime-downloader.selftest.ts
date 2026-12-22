@@ -1,5 +1,5 @@
 /**
- * ALLOW: T2 下载器自测：清单解析 / 校验 / 原子落盘 / 取消 / 各类失败分类 / R35 重定向策略共 37 例共用一个真 HTTP + 真 fs 的 suite；替身只在网络边界，拆开要重复建临时目录与起服务，属独立测试重构（R35 实测 1132 非注释行 / 1258 总行 / 最长函数 1058 行）。
+ * ALLOW: T2 下载器自测：清单解析 / 校验 / 原子落盘 / 取消 / 各类失败分类 / R35-R36 重定向策略共 43 例共用一个真 HTTP + 真 fs 的 suite；替身只在网络边界，拆开要重复建临时目录与起服务，属独立测试重构（R36 实测 1324 非注释行 / 1459 总行 / 最长函数 1257 行）。
  * runtime-downloader.ts 的**真链路**自检（node:assert，无测试框架）。
  *
  * 纪律与 local-agent/live-chain.selftest.ts 一致：listen(0) 随机端口、真 socket、
@@ -21,6 +21,9 @@
  *   ⑪-㉜ R35 重定向加固：同源/公网/白名单/allowPrivate 放行；file:/data:/私网/
  *           metadata/localhost 拒绝；DNS 私网/失败 fail-closed；跳数上限；跳转后
  *           sha256/size 仍生效；总 timeout/AbortSignal 覆盖全链；3xx body cancel。
+ *   ㉝-㊳ R36 禁止 https→http 降级：https 初始/中间跳降级一律 config 拒绝且下一跳
+ *           fetch 不调用（放宽开关也不放行）；同源 https 相对/绝对/协议相对保持；
+ *           http 初始 → https 升级允许。
  *
  * Run via: npm run test:main
  */
@@ -1226,6 +1229,205 @@ async function suite(): Promise<void> {
           await s.close();
         }
       }
+    });
+
+    // ── ㉝-㊳ R36：禁止 https → http 降级重定向（https 初始用注入 fetch，无需真 TLS）──
+    await check('㉝ https 初始 → http 绝对 Location 降级：config 拒绝、第二跳 fetch 未调用、放宽开关也无效', async () => {
+      const calls: string[] = [];
+      const fetchImpl = (async (input: string | URL | Request): Promise<Response> => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        calls.push(url);
+        return new Response(null, { status: 302, headers: { location: 'http://cdn.r36.test/payload.zip' } });
+      }) as typeof fetch;
+      const userData = path.join(workDir, 'ud-r36-downgrade');
+      const result = await downloadRuntimeFile({
+        userDataDir: userData,
+        manifest: manifestFor('https://cdn.r36.test/start.zip', payload),
+        fileName: FILE_NAME,
+        fetchImpl,
+        redirectPolicy: {
+          allowPrivateRedirects: true,
+          allowedRedirectOrigins: ['http://cdn.r36.test'],
+        },
+      });
+      assert.equal(result.ok, false);
+      if (result.ok) return;
+      assert.equal(result.reason, 'config', result.message);
+      assert.equal(result.message.includes('重定向'), true, result.message);
+      assert.equal(result.message.includes('降级'), true, result.message);
+      assert.equal(calls.length, 1, 'https→http 降级后不得再发 fetch');
+      assert.equal(calls[0], 'https://cdn.r36.test/start.zip');
+      assert.equal(fs.existsSync(runtimeTargetDir(userData, RUNTIME, REVISION)), false);
+    });
+
+    await check('㉞ https → http 且 Location 内嵌凭据：config 拒绝、message 含「重定向」且不泄露口令', async () => {
+      let calls = 0;
+      const fetchImpl = (async (): Promise<Response> => {
+        calls += 1;
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'http://alice:s3cret-r36@cdn.r36.test/payload.zip' },
+        });
+      }) as typeof fetch;
+      const userData = path.join(workDir, 'ud-r36-downgrade-cred');
+      const result = await downloadRuntimeFile({
+        userDataDir: userData,
+        manifest: manifestFor('https://cdn.r36.test/start.zip', payload),
+        fileName: FILE_NAME,
+        fetchImpl,
+      });
+      assert.equal(result.ok, false);
+      if (result.ok) return;
+      assert.equal(result.reason, 'config', result.message);
+      assert.equal(result.message.includes('重定向'), true, result.message);
+      assert.equal(result.message.includes('s3cret-r36'), false, result.message);
+      assert.equal(result.message.includes('alice'), false, result.message);
+      assert.equal(calls, 1);
+      assert.equal(fs.existsSync(runtimeTargetDir(userData, RUNTIME, REVISION)), false);
+    });
+
+    await check('㉟ https 同源：相对 / 绝对 / 协议相对 Location 解析后仍为 https → 跟随成功', async () => {
+      const locations = ['./next.zip', 'https://cdn.r36.test/next.zip', '//cdn.r36.test/next.zip'];
+      for (let i = 0; i < locations.length; i += 1) {
+        const location = locations[i];
+        const calls: string[] = [];
+        const fetchImpl = (async (input: string | URL | Request): Promise<Response> => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          calls.push(url);
+          if (calls.length === 1) {
+            return new Response(null, { status: 302, headers: { location } });
+          }
+          return new Response(payload, {
+            status: 200,
+            headers: { 'content-length': String(payload.length) },
+          });
+        }) as typeof fetch;
+        const userData = path.join(workDir, 'ud-r36-https-same-' + String(i));
+        const result = await downloadRuntimeFile({
+          userDataDir: userData,
+          manifest: manifestFor('https://cdn.r36.test/start.zip', payload),
+          fileName: FILE_NAME,
+          fetchImpl,
+        });
+        assert.equal(result.ok, true, location + ': ' + JSON.stringify(result));
+        if (!result.ok) continue;
+        assert.equal(calls.length, 2, location);
+        assert.equal(calls[1], 'https://cdn.r36.test/next.zip', location);
+        assert.equal(result.bytes, payload.length, location);
+        assert.equal(fs.readFileSync(result.path).equals(payload), true, location);
+      }
+    });
+
+    await check('㊱ http 初始 → https 升级允许（真 HTTP stub 初始 + 注入 fetch 接住 https 最终响应）', async () => {
+      const s = await startStub(redirectTo('https://upgrade.r36.test/final.zip'));
+      try {
+        const calls: string[] = [];
+        const fetchImpl = (async (
+          input: string | URL | Request,
+          init?: RequestInit,
+        ): Promise<Response> => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          calls.push(url);
+          if (url.startsWith('https://')) {
+            return new Response(payload, {
+              status: 200,
+              headers: { 'content-length': String(payload.length) },
+            });
+          }
+          return fetch(input, init);
+        }) as typeof fetch;
+        const userData = path.join(workDir, 'ud-r36-upgrade');
+        const result = await downloadRuntimeFile({
+          userDataDir: userData,
+          manifest: manifestFor(s.url + '/start.zip', payload),
+          fileName: FILE_NAME,
+          fetchImpl,
+          redirectPolicy: { resolveHost: async () => ['93.184.216.34'] },
+        });
+        assert.equal(result.ok, true, JSON.stringify(result));
+        if (!result.ok) return;
+        assert.equal(result.bytes, payload.length);
+        assert.equal(fs.readFileSync(result.path).equals(payload), true);
+        assert.equal(s.requests, 1);
+        assert.equal(calls.length, 2, calls.join(' , '));
+        assert.equal(calls[0], s.url + '/start.zip');
+        assert.equal(calls[1], 'https://upgrade.r36.test/final.zip');
+      } finally {
+        await s.close();
+      }
+    });
+
+    await check('㊲ http 初始 → https 升级 → 再降级 http：config 拒绝且第三跳 fetch 未调用', async () => {
+      const s = await startStub(redirectTo('https://upgrade.r36.test/mid.zip'));
+      try {
+        const calls: string[] = [];
+        const fetchImpl = (async (
+          input: string | URL | Request,
+          init?: RequestInit,
+        ): Promise<Response> => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          calls.push(url);
+          if (url === 'https://upgrade.r36.test/mid.zip') {
+            return new Response(null, {
+              status: 302,
+              headers: { location: 'http://downgrade.r36.test/final.zip' },
+            });
+          }
+          if (url.startsWith('https://')) throw new Error('unexpected https fetch: ' + url);
+          return fetch(input, init);
+        }) as typeof fetch;
+        const userData = path.join(workDir, 'ud-r36-upgrade-downgrade');
+        const result = await downloadRuntimeFile({
+          userDataDir: userData,
+          manifest: manifestFor(s.url + '/start.zip', payload),
+          fileName: FILE_NAME,
+          fetchImpl,
+          redirectPolicy: { resolveHost: async () => ['93.184.216.34'] },
+        });
+        assert.equal(result.ok, false);
+        if (result.ok) return;
+        assert.equal(result.reason, 'config', result.message);
+        assert.equal(result.message.includes('重定向'), true, result.message);
+        assert.equal(result.message.includes('降级'), true, result.message);
+        assert.equal(calls.length, 2, calls.join(' , '));
+        assert.equal(s.requests, 1);
+        assert.equal(fs.existsSync(runtimeTargetDir(userData, RUNTIME, REVISION)), false);
+      } finally {
+        await s.close();
+      }
+    });
+
+    await check('㊳ https 同源相对跳转后（当前跳仍 https）再降级 http → config 拒绝、第三跳不调用', async () => {
+      const calls: string[] = [];
+      const fetchImpl = (async (input: string | URL | Request): Promise<Response> => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        calls.push(url);
+        if (calls.length === 1) {
+          return new Response(null, { status: 302, headers: { location: './mid.zip' } });
+        }
+        if (calls.length === 2) {
+          return new Response(null, {
+            status: 302,
+            headers: { location: 'http://cdn.r36.test/final.zip' },
+          });
+        }
+        throw new Error('unexpected fetch after https downgrade: ' + url);
+      }) as typeof fetch;
+      const userData = path.join(workDir, 'ud-r36-https-hop-downgrade');
+      const result = await downloadRuntimeFile({
+        userDataDir: userData,
+        manifest: manifestFor('https://cdn.r36.test/start.zip', payload),
+        fileName: FILE_NAME,
+        fetchImpl,
+      });
+      assert.equal(result.ok, false);
+      if (result.ok) return;
+      assert.equal(result.reason, 'config', result.message);
+      assert.equal(result.message.includes('重定向'), true, result.message);
+      assert.equal(result.message.includes('降级'), true, result.message);
+      assert.equal(calls.length, 2, calls.join(' , '));
+      assert.equal(calls[1], 'https://cdn.r36.test/mid.zip');
+      assert.equal(fs.existsSync(runtimeTargetDir(userData, RUNTIME, REVISION)), false);
     });
 
     if (failures.length > 0) {
