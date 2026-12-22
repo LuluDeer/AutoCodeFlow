@@ -309,6 +309,41 @@ function useLazyMetaPublish(snapshot: { truncated: boolean; total: number; shown
   }, [snapshot?.truncated, snapshot?.total, snapshot?.shown]);
 }
 
+/**
+ * 正文本身只经既有 readWorkspaceFile IPC 由主进程读取；renderer 不碰绝对路径。
+ * 读取完成前勾选状态仍在，注入文案会如实说「正文尚未载入，本次未注入」。
+ */
+async function loadContextFileIntoInjection(
+  selectedId: string,
+  path: string,
+  selectedPathsRef: { current: string[] },
+): Promise<void> {
+  if (!api.hasWorkspaceFileReadBridge()) {
+    setInjectedFile(selectedId, {
+      path, content: '', size: 0, chars: 0, truncated: false, failed: true, error: 'unavailable', // mutation-residue-ok: 桥缺失时注入项明确标记未载入/失败，非截断是失败态固定值
+    });
+    return;
+  }
+  try {
+    const result = await api.readWorkspaceFile({ sessionId: selectedId, path });
+    if (!selectedPathsRef.current.includes(path)) return;
+    const body = truncateInjectedContent(result.content, CTX_FILE_MAX_CHARS);
+    setInjectedFile(selectedId, {
+      path: result.path || path,
+      content: body.content,
+      size: result.size,
+      chars: body.chars,
+      truncated: body.truncated,
+    });
+  } catch (err) {
+    if (!selectedPathsRef.current.includes(path)) return;
+    setInjectedFile(selectedId, {
+      path, content: '', size: 0, chars: 0, truncated: false, failed: true, // mutation-residue-ok: 读取失败时注入项落失败占位，未截断是失败态固定值
+      error: ipcErrorMessage(err),
+    });
+  }
+}
+
 export function useWorkspaceFileContext(active: boolean, selectedId: string | null) {
   const [relayReady, setRelayReady] = useState(false);
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFileEntry[]>([]);
@@ -472,46 +507,17 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
     // refreshFiles 每次渲染重建，但只依赖当前 selectedId；重新订阅会造成重复刷新。
   }, [active, selectedId]);
 
-  /**
-   * 正文本身只经既有 readWorkspaceFile IPC 由主进程读取；renderer 不碰绝对路径。
-   * 读取完成前勾选状态仍在，注入文案会如实说「正文尚未载入，本次未注入」。
-   */
-  async function loadContextFile(path: string): Promise<void> {
-    if (!selectedId) return;
-    if (!api.hasWorkspaceFileReadBridge()) {
-      setInjectedFile(selectedId, {
-        path, content: '', size: 0, chars: 0, truncated: false, failed: true, error: 'unavailable',
-      });
-      return;
-    }
-    try {
-      const result = await api.readWorkspaceFile({ sessionId: selectedId, path });
-      if (!selectedPathsRef.current.includes(path)) return;
-      const body = truncateInjectedContent(result.content, CTX_FILE_MAX_CHARS);
-      setInjectedFile(selectedId, {
-        path: result.path || path,
-        content: body.content,
-        size: result.size,
-        chars: body.chars,
-        truncated: body.truncated,
-      });
-    } catch (err) {
-      if (!selectedPathsRef.current.includes(path)) return;
-      setInjectedFile(selectedId, {
-        path, content: '', size: 0, chars: 0, truncated: false, failed: true,
-        error: ipcErrorMessage(err),
-      });
-    }
-  }
-
   function toggleFile(path: string): void {
     const next = selectedPathsRef.current.includes(path)
       ? selectedPathsRef.current.filter((p) => p !== path)
       : [...selectedPathsRef.current, path];
     selectedPathsRef.current = next;
     setSelectedPaths(next);
-    if (next.includes(path)) void loadContextFile(path);
-    else if (selectedId) removeInjectedFile(selectedId, path);
+    if (next.includes(path)) {
+      if (selectedId) void loadContextFileIntoInjection(selectedId, path, selectedPathsRef);
+    } else if (selectedId) {
+      removeInjectedFile(selectedId, path);
+    }
   }
 
   function removeFile(path: string): void {

@@ -130,7 +130,7 @@ const viewModel = {
   resetInjectedContext() {},
   setInjectedFile() {},
   subscribeInjectedContext: () => () => {},
-  truncateInjectedContent: (text) => ({ content: text, chars: text.length, truncated: false }),
+  truncateInjectedContent: (text) => ({ content: text, chars: text.length, truncated: false }), // mutation-residue-ok: 预览竞态夹具只喂短文本，非截断是这个替身的正常语义
 };
 const hookModule = loadTs(resolve(here, 'components', 'useWorkspaceFileContext.ts'), {
   react: reactStub,
