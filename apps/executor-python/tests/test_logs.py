@@ -248,3 +248,50 @@ def test_log_line_splitting_contract_vectors(auth_client, tmp_path, monkeypatch)
         )
         assert body['totalLines'] == len(expected)
         assert body['hasMore'] is False
+
+
+# ---------------------------------------------------------------------------
+# S4（R35）：resolve 闸门之后的 TOCTOU —— 打开时 O_NOFOLLOW 拒绝末级软链
+# ---------------------------------------------------------------------------
+
+
+def test_logs_rejects_final_symlink_swapped_after_resolve(
+    auth_client, tmp_path, monkeypatch
+):
+    """模拟「Path.resolve 校验通过后、打开前目标被换成软链」的真实竞态。
+
+    Path.resolve 只对日志文件返回未解析的词法路径（=校验时看到的路径），
+    实际文件已是通向 base 外部的软链。旧实现按路径 open 会读到外部内容；
+    现在 os.open(O_NOFOLLOW) 得到 ELOOP → 路由 404，响应绝不带外部内容。
+    """
+    import os
+    from pathlib import Path
+    from config import settings
+
+    work_dir = tmp_path / 'tasks'
+    work_dir.mkdir()
+    execution_id = 'exec-swap-after-resolve'
+    exec_dir = work_dir / execution_id
+    exec_dir.mkdir()
+    outside = tmp_path / 'outside-secret.log'
+    outside.write_text('TOP SECRET OUTSIDE\n', encoding='utf-8')
+    link = exec_dir / f'{execution_id}.log'
+    try:
+        link.symlink_to(outside)
+    except OSError as exc:  # Windows / 受限文件系统
+        pytest.skip(f'symlink unavailable: {exc}')
+
+    monkeypatch.setattr(settings, 'work_dir', str(work_dir))
+    real_resolve = Path.resolve
+
+    def fake_resolve(self, *args, **kwargs):
+        if self.name == f'{execution_id}.log':
+            return Path(os.path.abspath(str(self)))
+        return real_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'resolve', fake_resolve)
+
+    response = auth_client.get(f'/api/logs/{execution_id}')
+
+    assert response.status_code == 404
+    assert 'TOP SECRET OUTSIDE' not in response.text

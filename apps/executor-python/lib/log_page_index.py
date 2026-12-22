@@ -46,6 +46,27 @@ _READ_CHUNK_BYTES = 64 * 1024
 _open = open
 
 
+def _open_log_read(path: Union[str, Path], mode: str = 'rb', **kwargs):
+    """以 ``O_NOFOLLOW`` 打开日志（可用时），返回与 ``_open`` 同形的文件对象。
+
+    N4/Python 对应残余：路由先 ``resolve()`` 判包含性，再按**路径**打开；同 UID
+    可以在两者之间把末级文件换成指向外部的软链。``os.open`` 的 ``O_NOFOLLOW``
+    把「拒绝末级符号链接」与「拿到 fd」合成一个原子操作：要么拿到原文件的 fd，
+    要么 ELOOP——不存在「校验的是 A、读的是 B」的窗口。
+
+    仍然走模块级 ``_open``（内建 open）：它接受 fd 并接管其关闭，测试的读放大
+    计量器（monkeypatch ``_open``）因此照常生效。平台没有 ``os.O_NOFOLLOW``
+    （如 Windows）时按 0 降级为普通打开——这是已知的平台边界，不改变正常行为。
+    """
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+    fd = os.open(path, flags)
+    try:
+        return _open(fd, mode, **kwargs)
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 @dataclass
 class _Checkpoint:
     offset: int
@@ -255,45 +276,49 @@ def page_log_lines(
     """
     path = str(log_file)
     try:
-        st = os.stat(path)
+        os.stat(path)
     except OSError:
         return page_log_lines_streaming(path, from_line, limit)
 
-    lock = _lock_for(path)
-    with lock:
-        idx = _cached_index(path, st)
-        try:
-            with _open(path, 'rb') as fh:
+    try:
+        # 只打开一次：fstat 与两段读取共用同一个 fd（不是「stat 一个路径，再按
+        # 路径打开两次」）。O_NOFOLLOW 令「校验后换软链」在 open 处 ELOOP。
+        with _open_log_read(path, 'rb') as fh:
+            st = os.fstat(fh.fileno())
+            lock = _lock_for(path)
+            with lock:
+                idx = _cached_index(path, st)
                 _extend_index(fh, idx, st.st_size)
-        except OSError:
-            return page_log_lines_streaming(path, from_line, limit)
 
-    total = _total_lines(idx, st.st_size)
-    if from_line >= total:
-        return [], total, False
+            total = _total_lines(idx, st.st_size)
+            if from_line >= total:
+                return [], total, False
 
-    start = _checkpoint_for(idx, from_line)
-    want_end = from_line + limit
-    window: list[str] = []
-    line_no = start.line
+            start = _checkpoint_for(idx, from_line)
+            want_end = from_line + limit
+            window: list[str] = []
+            line_no = start.line
 
-    def on_line(line: str) -> None:
-        nonlocal line_no
-        if from_line <= line_no < want_end:
-            window.append(line)
-        line_no += 1
+            def on_line(line: str) -> None:
+                nonlocal line_no
+                if from_line <= line_no < want_end:
+                    window.append(line)
+                line_no += 1
 
-    splitter = _ByteLineSplitter(keep_content=True)
-    with _open(path, 'rb') as fh:
-        for chunk in _iter_chunks(fh, start.offset, st.st_size):
-            splitter.push(chunk, False, on_line)
-            if len(window) >= limit:
-                break
-    if len(window) < limit:
-        # 收尾：尾部未提交行（含末尾孤立 \r 与无换行末行）在 EOF 语义下成行。
-        splitter.push(b'', True, on_line)
+            splitter = _ByteLineSplitter(keep_content=True)
+            for chunk in _iter_chunks(fh, start.offset, st.st_size):
+                splitter.push(chunk, False, on_line)
+                if len(window) >= limit:
+                    break
+            if len(window) < limit:
+                # 收尾：尾部未提交行（含末尾孤立 \r 与无换行末行）在 EOF 语义下成行。
+                splitter.push(b'', True, on_line)
 
-    return window[:limit], total, from_line + min(len(window), limit) < total
+            return window[:limit], total, from_line + min(len(window), limit) < total
+    except OSError:
+        # 与旧实现一致：stat/索引不可用时回落整文件流式（该路径同样用
+        # O_NOFOLLOW 打开，所以 ELOOP 不会被这里吞成一次成功读取）。
+        return page_log_lines_streaming(path, from_line, limit)
 
 
 def page_log_lines_streaming(
@@ -307,7 +332,7 @@ def page_log_lines_streaming(
     """
     total = 0
     window: list[str] = []
-    with _open(log_file, 'r', encoding='utf-8', errors='replace') as f:
+    with _open_log_read(log_file, 'r', encoding='utf-8', errors='replace') as f:
         for raw in f:
             line = raw.rstrip('\r\n')
             if from_line <= total < from_line + limit:
