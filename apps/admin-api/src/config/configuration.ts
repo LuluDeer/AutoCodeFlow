@@ -2,6 +2,10 @@ import { parseAllowedOrigins } from "../common/utils/cors-origin.util";
 import { buildPgSessionTimezoneOption } from "../common/utils/pg-session-timezone.util";
 import { resolveRequestTimeoutMs } from "../common/utils/artifact-upload-timeout-contract.util";
 import { EXECUTOR_PULL_WAIT_DEFAULT_MS } from "../common/utils/executor-pull-wait-contract.util";
+import {
+  parseOtlpHeaders,
+  parseOtelTimeoutMs,
+} from "../common/tracing/otel-tracing.options";
 
 /**
  * DB_POOL_SIZE 解析 + fail-fast（最小值 2）。
@@ -1013,6 +1017,24 @@ export default () => ({
         .toLowerCase() || "parentbased_always_on",
     tracesSamplerArg:
       (process.env.OTEL_TRACES_SAMPLER_ARG || "").trim() || undefined,
+    // R35 platform-otlp-options：OTLP exporter 生产化配置。默认全部不配置 =
+    // 与 R34 逐字一致（无 header/压缩/自定义超时，关闭上限 5000ms）。
+    // otlpHeaders 的值是**秘密**（token/租户）：只透传给 exporter，绝不进
+    // 日志、错误或 health 输出；解析失败条目静默丢弃（dropped 仅用于诊断）。
+    otlpHeaders: parseOtlpHeaders(process.env.OTEL_EXPORTER_OTLP_HEADERS)
+      .headers,
+    // 只做 trim+lowercase，合法性交 runtime 校验：合法 none/gzip 透传
+    // exporter；未知值由 runtime 告警（不含原值）并按 none 处理——不在
+    // 配置层静默吞掉，否则「未知值可诊断」落空。绝不阻断启动。
+    otlpCompression:
+      (process.env.OTEL_EXPORTER_OTLP_COMPRESSION || "").trim().toLowerCase() ||
+      undefined,
+    // 单次 OTLP 导出超时；缺省/非法由 exporter 用 SDK 默认 10000ms。
+    otlpTimeoutMs: parseOtelTimeoutMs(
+      process.env.OTEL_EXPORTER_OTLP_TIMEOUT_MS,
+    ),
+    // forceFlush / shutdown 各自上限；缺省由 runtime 用 5000ms。
+    shutdownTimeoutMs: parseOtelTimeoutMs(process.env.OTEL_SHUTDOWN_TIMEOUT_MS),
   },
   // WIKI-OPT-1: 健康检查判定阈值与全量响应缓存（health.service 经
   // ConfigService 读取）。队列积压三项阈值与执行器在线比例下限此前

@@ -684,6 +684,16 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
           .allow("")
           .default("parentbased_always_on"),
         OTEL_TRACES_SAMPLER_ARG: Joi.string().allow("").default(""),
+        // R35 platform-otlp-options：OTLP exporter 生产化配置。默认空 =
+        // R34 行为（无 header/压缩/自定义超时）。headers 的值是秘密：
+        // 只透传 exporter，绝不打印；COMPRESSION 故意不 .valid()——未知值
+        // 由 runtime fail-safe 告警后按 none 处理，不能让 telemetry 配置
+        // 把控制面启动弄挂。TIMEOUT 两项由配置层 parse，非法值忽略回落
+        // SDK/runtime 默认。
+        OTEL_EXPORTER_OTLP_HEADERS: Joi.string().allow("").default(""),
+        OTEL_EXPORTER_OTLP_COMPRESSION: Joi.string().allow("").default(""),
+        OTEL_EXPORTER_OTLP_TIMEOUT_MS: Joi.string().allow("").default(""),
+        OTEL_SHUTDOWN_TIMEOUT_MS: Joi.string().allow("").default(""),
 
         // WIKI-OPT-1: 健康检查判定阈值与全量响应缓存（configuration.ts
         // health 节，health.service 构造器经 ConfigService 读取）。队列积压

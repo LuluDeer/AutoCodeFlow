@@ -2,9 +2,11 @@ import { Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
+import type { SpanExporter } from "@opentelemetry/sdk-trace";
 import * as otelRuntimeModule from "../otel-tracing.runtime";
 import {
   createOtelTracingRuntime,
+  DEFAULT_SHUTDOWN_TIMEOUT_MS,
   resolveOtlpTracesUrl,
 } from "../otel-tracing.runtime";
 import type { OtelTracingRuntime } from "../otel-tracing.runtime";
@@ -12,6 +14,9 @@ import { TracingService } from "../tracing.service";
 
 const TRACE_A = "0123456789abcdef0123456789abcdef";
 const TRACE_B = "fedcba9876543210fedcba9876543210";
+/** sdk 3.1.2 TraceIdRatioBasedSampler 的确定性测试向量（ratio=0.5）。 */
+const RATIO_SAMPLED_TRACE = "a956ea15a4eee16625dd66a955bd7980";
+const RATIO_UNSAMPLED_TRACE = "da2c24a0c8fef7cca7290fe136f92f39";
 
 const enabledConfig = {
   get: (key: string) => (key === "tracing.enabled" ? true : undefined),
@@ -150,6 +155,197 @@ describe("TracingService + OpenTelemetry SDK（F3b）", () => {
     expect(oneExporter.getFinishedSpans()).toHaveLength(1);
     await oneService.onModuleDestroy();
   });
+
+  it("traceidratio=0.5 按 traceId 确定性采样：同一向量跨实例结论一致", async () => {
+    const exporter = new InMemorySpanExporter();
+    const service = new InMemoryTracingService(exporter, "traceidratio", "0.5");
+    service.startSpan(RATIO_SAMPLED_TRACE, "ratio-sampled")();
+    service.startSpan(RATIO_UNSAMPLED_TRACE, "ratio-unsampled")();
+
+    const names = exporter.getFinishedSpans().map((span) => span.name);
+    expect(names).toEqual(["ratio-sampled"]);
+    await service.onModuleDestroy();
+  });
+
+  it("parentbased_traceidratio：根按 ratio 决策，子 span 跟随父 sampled", async () => {
+    const exporter = new InMemorySpanExporter();
+    const service = new InMemoryTracingService(
+      exporter,
+      "parentbased_traceidratio",
+      "0.5",
+    );
+    const endRoot = service.startSpan(RATIO_SAMPLED_TRACE, "root-sampled");
+    const endChild = service.startSpan(RATIO_SAMPLED_TRACE, "child-sampled");
+    endChild();
+    endRoot();
+
+    const unsampledRoot = service.startSpan(
+      RATIO_UNSAMPLED_TRACE,
+      "root-unsampled",
+    );
+    const unsampledChild = service.startSpan(
+      RATIO_UNSAMPLED_TRACE,
+      "child-unsampled",
+    );
+    unsampledChild();
+    unsampledRoot();
+
+    const spans = exporter.getFinishedSpans();
+    const byName = new Map(spans.map((span) => [span.name, span]));
+    expect([...byName.keys()].sort()).toEqual([
+      "child-sampled",
+      "root-sampled",
+    ]);
+    const root = byName.get("root-sampled")!;
+    const child = byName.get("child-sampled")!;
+    expect(child.spanContext().traceId).toBe(RATIO_SAMPLED_TRACE);
+    expect(child.parentSpanContext?.spanId).toBe(root.spanContext().spanId);
+    await service.onModuleDestroy();
+  });
+
+  it("parentbased_always_off：根 span 不导出（子 span 也无父可继承）", async () => {
+    const exporter = new InMemorySpanExporter();
+    const service = new InMemoryTracingService(
+      exporter,
+      "parentbased_always_off",
+    );
+    const endRoot = service.startSpan(TRACE_A, "off-root");
+    const endChild = service.startSpan(TRACE_A, "off-child");
+    endChild();
+    endRoot();
+    expect(exporter.getFinishedSpans()).toHaveLength(0);
+    expect(
+      logSpy.mock.calls.some(([m]) => String(m).includes("[trace] start")),
+    ).toBe(true);
+    await service.onModuleDestroy();
+  });
+
+  it("toOtelAttributes：数组原样、对象 JSON.stringify、序列化抛错回退 String", async () => {
+    const exporter = new InMemorySpanExporter();
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const runtime = createOtelTracingRuntime({
+      endpoint: "http://collector.invalid",
+      serviceName: "admin-api-test",
+      sampler: "always_on",
+      exporter,
+    });
+    const span = runtime.startSpan({
+      traceId: TRACE_A,
+      parentSpanId: null,
+      name: "attributes",
+      attributes: {
+        arr: [1, "two", true],
+        mixedArray: [1, { nested: true }],
+        obj: { nested: { x: 1 } },
+        circular,
+        nil: null,
+        undef: undefined,
+      },
+    });
+    span.end();
+
+    const [exported] = exporter.getFinishedSpans();
+    expect(exported.attributes.arr).toEqual([1, "two", true]);
+    expect(exported.attributes.mixedArray).toBe('[1,{"nested":true}]');
+    expect(exported.attributes.obj).toBe('{"nested":{"x":1}}');
+    expect(exported.attributes.circular).toBe("[object Object]");
+    expect(exported.attributes).not.toHaveProperty("nil");
+    expect(exported.attributes).not.toHaveProperty("undef");
+    await runtime.shutdown();
+  });
+
+  it("既无测试 exporter 又空 endpoint → 构造时 throw（不静默不导出）", () => {
+    expect(() =>
+      createOtelTracingRuntime({
+        endpoint: "   ",
+        serviceName: "admin-api-test",
+      }),
+    ).toThrow(/endpoint/);
+  });
+
+  it("未知 sampler：不抛、按 parentbased_always_on 导出；告警不含原值且回调抛错被吞", async () => {
+    const exporter = new InMemorySpanExporter();
+    const warnings: string[] = [];
+    const runtime = createOtelTracingRuntime({
+      endpoint: "http://collector.invalid",
+      serviceName: "admin-api-test",
+      sampler: "parentbased_always_on-s3cr3t-token-123",
+      exporter,
+      onWarning: (message) => {
+        warnings.push(message);
+        throw new Error("warning sink boom");
+      },
+    });
+    runtime
+      .startSpan({
+        traceId: TRACE_A,
+        parentSpanId: null,
+        name: "unknown-sampler",
+      })
+      .end();
+
+    expect(exporter.getFinishedSpans()).toHaveLength(1);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("parentbased_always_on");
+    expect(warnings[0]).not.toContain("s3cr3t-token-123");
+    await runtime.shutdown();
+  });
+
+  it("非法 compression：告警不含原值、不阻断导出（按 none 处理）", async () => {
+    const exporter = new InMemorySpanExporter();
+    const warnings: string[] = [];
+    const runtime = createOtelTracingRuntime({
+      endpoint: "http://collector.invalid",
+      serviceName: "admin-api-test",
+      sampler: "always_on",
+      compression: "br-secret-tenant",
+      exporter,
+      onWarning: (message) => warnings.push(message),
+    });
+    runtime
+      .startSpan({
+        traceId: TRACE_A,
+        parentSpanId: null,
+        name: "bad-compression",
+      })
+      .end();
+    expect(exporter.getFinishedSpans()).toHaveLength(1);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("COMPRESSION");
+    expect(warnings[0]).not.toContain("br-secret-tenant");
+    await runtime.shutdown();
+  });
+
+  it("默认关闭上限 5000ms；有界 shutdown 在低上限下 reject 且不挂起", async () => {
+    expect(DEFAULT_SHUTDOWN_TIMEOUT_MS).toBe(5000);
+    const neverExport: SpanExporter = {
+      export: jest.fn(() => undefined),
+      shutdown: jest.fn(() => new Promise<void>(() => undefined)),
+    };
+    const runtime = createOtelTracingRuntime({
+      endpoint: "http://collector.invalid",
+      serviceName: "admin-api-test",
+      sampler: "always_on",
+      exporter: neverExport,
+      shutdownTimeoutMs: 50,
+    });
+    runtime
+      .startSpan({
+        traceId: TRACE_A,
+        parentSpanId: null,
+        name: "hanging-export",
+      })
+      .end();
+
+    const flushStartedAt = Date.now();
+    await expect(runtime.forceFlush()).rejects.toBeDefined();
+    expect(Date.now() - flushStartedAt).toBeLessThan(1500);
+
+    const shutdownStartedAt = Date.now();
+    await expect(runtime.shutdown()).rejects.toThrow(/shutdown 超时/);
+    expect(Date.now() - shutdownStartedAt).toBeLessThan(1500);
+  }, 10000);
 
   it("onModuleDestroy 先 forceFlush 再 shutdown；重复调用不重复执行", async () => {
     const order: string[] = [];

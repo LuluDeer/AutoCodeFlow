@@ -1,7 +1,10 @@
 import { Logger } from "@nestjs/common";
 import { ConsoleLogger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { TracingConsoleLogger } from "../tracing-console-logger";
+import {
+  TracingConsoleLogger,
+  resolveLogLevels,
+} from "../tracing-console-logger";
 import {
   getRequestTraceId,
   runWithRequestTraceId,
@@ -183,5 +186,26 @@ describe("TracingConsoleLogger 请求 traceId 字段（F4）", () => {
       });
     });
     expect(obj.traceId).toBe("req-async");
+  });
+});
+
+describe("resolveLogLevels LOG_LEVEL 映射（F4）", () => {
+  const defaultLevels = ["log", "warn", "error", "fatal"];
+  const levelCases: Array<[string, string[]]> = [
+    ["verbose", ["verbose", "debug", "log", "warn", "error", "fatal"]],
+    ["debug", ["debug", "log", "warn", "error", "fatal"]],
+    ["warn", ["warn", "error", "fatal"]],
+    ["error", ["error", "fatal"]],
+    ["info", defaultLevels],
+  ];
+
+  it.each(levelCases)("%s → 对应级别白名单", (raw, expected) => {
+    expect(resolveLogLevels(raw)).toEqual(expected);
+  });
+
+  it("未设置 / 空串 / 未知级别都回落 info 默认", () => {
+    for (const raw of [undefined, "", "trace", "silent", "INFO"]) {
+      expect(resolveLogLevels(raw)).toEqual(defaultLevels);
+    }
   });
 });

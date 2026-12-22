@@ -1,5 +1,5 @@
 # 环境变量总表（以 .env.example 为准）
-> 所属: docs/atlas/06-infra · 最后核对: 2026-12-04 · 对应代码: .env.example（632 行）、apps/admin-api/src/config/configuration.ts（Joi 校验侧）、docker-compose.yml（注入侧）
+> 所属: docs/atlas/06-infra · 最后核对: 2026-12-22 · 对应代码: .env.example（632 行）、apps/admin-api/src/config/configuration.ts（Joi 校验侧）、docker-compose.yml（注入侧）
 
 ## 怎么用
 
@@ -105,6 +105,21 @@
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `INITIAL_ADMIN_PASSWORD` | `change_me_immediately` | 首启 seed admin 用户（compose 另有默认 `INITIAL_ADMIN_EMAIL=admin@autoflow.local`） |
+
+## 可观测性（OpenTelemetry）
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `OTEL_ENABLED` | `false` | 分布式追踪总开关。默认关闭 = 零开销零行为变化（不生成 traceId、不加载 SDK） |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | 空 | OTLP/HTTP collector 基址（自动补 `/v1/traces`）或完整 URL；只有 enabled 且非空才外发 |
+| `OTEL_TRACES_SAMPLER` | `parentbased_always_on` | `always_on` / `always_off` / `traceidratio` / `parentbased_always_on` / `parentbased_always_off` / `parentbased_traceidratio`；未知值告警后回落默认，不阻断启动 |
+| `OTEL_TRACES_SAMPLER_ARG` | 空（比例默认 1） | `traceidratio` 系采样比例 0~1 |
+| `OTEL_EXPORTER_OTLP_HEADERS` | 空 | OTLP/HTTP header（W3C `key=value,key2=value2`，值可 percent-encode）。**值是秘密**：只透传 exporter，绝不打印；默认空 = R34 行为 |
+| `OTEL_EXPORTER_OTLP_COMPRESSION` | 空（=none） | `none` / `gzip`；未知值告警后按 none 处理，不阻断启动 |
+| `OTEL_EXPORTER_OTLP_TIMEOUT_MS` | 空（SDK 默认 10000） | 单次 OTLP 导出超时（毫秒）；非法/≤0 忽略 |
+| `OTEL_SHUTDOWN_TIMEOUT_MS` | `5000` | forceFlush / shutdown 各自上限（毫秒），collector 不可达时停机有界 |
+
+默认关闭；默认无新增配置时与 R34 行为一致。header 值绝不进日志/错误/健康输出。
 
 ## 常见坑
 

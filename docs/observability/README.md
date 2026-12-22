@@ -1,6 +1,6 @@
 # AutoCodeFlow 观测性（第十轮）
 
-> **受众**：负责部署/调优监控与告警的运维与 SRE · **状态**：稳定 · **最后核对**：2026-11-02
+> **受众**：负责部署/调优监控与告警的运维与 SRE · **状态**：稳定 · **最后核对**：2026-12-22
 
 admin-api 的 Prometheus 指标（`GET /api/metrics`）配套的 Grafana 面板、告警规则与抓取配置。
 
@@ -1179,14 +1179,36 @@ cd apps/admin-api && npm run typecheck:specs   # exit 0
   `parentbased_always_on`（默认）/ `parentbased_always_off` /
   `parentbased_traceidratio`，比例由 `OTEL_TRACES_SAMPLER_ARG`（0~1）给出。
   根 span 沿用任务 traceId（不是 SDK 随机 traceId），嵌套用外层 spanId 作
-  parentSpanContext。只支持 OTLP/HTTP；暂无 headers/认证/TLS/压缩配置。
-  异常退出（SIGKILL）可能丢失 BatchSpanProcessor 队列中未 flush 的 span。
+  parentSpanContext。`traceidratio` 系按 traceId 确定性决策（同一 traceId 在
+  不同进程/重启后结论一致）；未知 sampler 名**不阻断启动**——告警一次（文案
+  不含原值）后回落 `parentbased_always_on`。
+- OTLP 生产化（R35 platform-otlp-options，默认不配 = 与 R34 一致）：
+  - `OTEL_EXPORTER_OTLP_HEADERS`：W3C 形态 `key=value,key2=value2`，值可
+    percent-encode（空格写 `%20`），用于 collector 认证/租户标识。**值是
+    秘密**：只透传给 exporter，绝不进日志/错误/健康输出；本服务的 OTel
+    告警统一经 `redactSensitiveValues` 抹掉 header 值。非法 header name
+    （会让 Node 抛 `ERR_INVALID_HTTP_TOKEN`）与解码失败条目会被丢弃。
+  - `OTEL_EXPORTER_OTLP_COMPRESSION`：`none` / `gzip`（默认 none）。未知值
+    不阻断启动：告警一句（不含原值）后不传，由 exporter 按 none 处理。
+  - `OTEL_EXPORTER_OTLP_TIMEOUT_MS`：单次导出超时（毫秒；缺省用 SDK 默认
+    10000，非法/≤0 忽略）。
+  - `OTEL_SHUTDOWN_TIMEOUT_MS`：`OnModuleDestroy` 的 forceFlush / shutdown
+    **各自**上限（默认 5000ms）。sdk 的 `forceFlush` 自带 timer；`shutdown`
+    由本进程 `Promise.race` 加超时，超时 reject 被 catch + warn，停机有界。
+    超时后底层导出请求可能仍在后台直到 exporter 自身 timeout。
+  - 边界：仅 OTLP/HTTP；无独立 TLS 配置（`https://` URL 走 Node 默认 CA）；
+    异常退出（SIGKILL）可能丢失 BatchSpanProcessor 队列中未 flush 的 span。
 
 ```dotenv
 OTEL_ENABLED=true
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 OTEL_TRACES_SAMPLER=parentbased_traceidratio
 OTEL_TRACES_SAMPLER_ARG=0.1
+# 认证/租户 header（占位；真实 token 绝不提交，也绝不打印）
+OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>,X-Tenant-Id=<tenant>
+OTEL_EXPORTER_OTLP_COMPRESSION=gzip
+OTEL_EXPORTER_OTLP_TIMEOUT_MS=10000
+OTEL_SHUTDOWN_TIMEOUT_MS=5000
 ```
 
 ### 6.3 执行器结构化日志与 Promtail（F8）

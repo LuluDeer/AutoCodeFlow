@@ -7,6 +7,10 @@ import type {
   SpanExporter,
   SpanProcessor,
 } from "@opentelemetry/sdk-trace";
+import {
+  isKnownOtelSampler,
+  normalizeOtlpCompression,
+} from "./otel-tracing.options";
 
 /**
  * F3b：OTel SDK 的懒加载边界。
@@ -21,8 +25,19 @@ type ResourcesModule = typeof import("@opentelemetry/resources");
 type OtlpHttpExporterModule =
   typeof import("@opentelemetry/exporter-trace-otlp-http");
 type OtelApiModule = typeof import("@opentelemetry/api");
+/** 用 exporter 的构造参数推导配置类型，避免直接 import 传递依赖包。 */
+type OtlpExporterConfig = NonNullable<
+  ConstructorParameters<OtlpHttpExporterModule["OTLPTraceExporter"]>[0]
+>;
 
 const load = createRequire(__filename);
+
+/**
+ * OnModuleDestroy 有界关闭的默认上限：forceFlush 与 shutdown **各自**最多
+ * 等这么久。不再沿用 sdk 默认 forceFlush 超时（30s）——控制面
+ * 停机不能因为 collector 不可达而卡住进程。
+ */
+export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5000;
 
 export interface OtelTracingRuntimeOptions {
   /** OTLP/HTTP collector 基址或完整 `/v1/traces` URL。 */
@@ -32,6 +47,26 @@ export interface OtelTracingRuntimeOptions {
   sampler?: string;
   /** traceidratio / parentbased_traceidratio 的 0~1 比例。 */
   samplerArg?: string;
+  /**
+   * 附加到 OTLP/HTTP 请求的 header（通常是认证/租户标识）。仅非空对象
+   * 才传给 exporter；空对象/undefined = 不显式配置，保持 R34 行为。
+   * 值属秘密，本 runtime 的告警/错误文案绝不打印它们。
+   */
+  headers?: Record<string, string>;
+  /**
+   * `none` / `gzip`（大小写不敏感）。合法值显式传给 exporter；空 =
+   * 不配置；其它值告警后按 exporter 默认 none 处理（告警不含原值）。
+   */
+  compression?: string;
+  /** 单次 OTLP 导出超时（毫秒）；非法/缺省由 exporter 用 SDK 默认 10000。 */
+  timeoutMillis?: number;
+  /** forceFlush / shutdown 各自的上限；缺省 DEFAULT_SHUTDOWN_TIMEOUT_MS。 */
+  shutdownTimeoutMs?: number;
+  /**
+   * 非致命配置问题的告警出口（未知 sampler / 非法 compression）。回调
+   * 自身抛错会被吞掉——telemetry 不能打断主链。文案不含任何配置原值。
+   */
+  onWarning?: (message: string) => void;
   /**
    * 测试接缝：直接注入 exporter（如 InMemorySpanExporter）时改用
    * SimpleSpanProcessor，不走 OTLP/网络；生产不传，使用 BatchSpanProcessor
@@ -69,6 +104,50 @@ function parseSampleRatio(raw: string | undefined): number {
   const ratio = Number(raw);
   if (!Number.isFinite(ratio)) return 1;
   return Math.min(1, Math.max(0, ratio));
+}
+
+/** onWarning 是外部注入回调：它抛错也只能吞掉，绝不让追踪打断主链。 */
+function emitWarning(
+  onWarning: ((message: string) => void) | undefined,
+  message: string,
+): void {
+  if (!onWarning) return;
+  try {
+    onWarning(message);
+  } catch {
+    // 故意的：告警通道故障 ≠ 追踪/业务故障。
+  }
+}
+
+function resolveShutdownTimeout(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return DEFAULT_SHUTDOWN_TIMEOUT_MS;
+  }
+  return Math.max(1, Math.floor(value));
+}
+
+/**
+ * 给 `provider.shutdown()` 加本地超时。sdk 3.1.2 的 shutdown 没有 timeout
+ * 参数（内部会等导出完成，export 自身受 exporter timeoutMillis 约束），
+ * 因此这里用 Promise.race；race 已经给底层 promise 挂了 handler，超时后
+ * 它再 reject 也不会变成 unhandled。timer 在 settle 时清除（含 reject）。
+ */
+function raceWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${label} 超时（${timeoutMs}ms）`)),
+      timeoutMs,
+    );
+    timer.unref?.();
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
 }
 
 function buildSampler(
@@ -169,6 +248,22 @@ export function createOtelTracingRuntime(
     throw new Error("未提供测试 exporter 时必须配置 OTLP endpoint");
   }
 
+  const samplerName = (options.sampler ?? "").trim();
+  if (samplerName && !isKnownOtelSampler(samplerName)) {
+    emitWarning(
+      options.onWarning,
+      "OTEL_TRACES_SAMPLER 值无法识别，已回落 parentbased_always_on",
+    );
+  }
+  const compression = normalizeOtlpCompression(options.compression);
+  if ((options.compression ?? "").trim() && !compression) {
+    emitWarning(
+      options.onWarning,
+      "OTEL_EXPORTER_OTLP_COMPRESSION 无法识别（仅支持 none/gzip），已按 none 处理",
+    );
+  }
+  const shutdownTimeoutMs = resolveShutdownTimeout(options.shutdownTimeoutMs);
+
   const sdk = load("@opentelemetry/sdk-trace") as SdkTraceModule;
   const resources = load("@opentelemetry/resources") as ResourcesModule;
   const api = load("@opentelemetry/api") as OtelApiModule;
@@ -182,9 +277,27 @@ export function createOtelTracingRuntime(
     const otlpHttp = load(
       "@opentelemetry/exporter-trace-otlp-http",
     ) as OtlpHttpExporterModule;
-    exporter = new otlpHttp.OTLPTraceExporter({
+    const exporterConfig: OtlpExporterConfig = {
       url: resolveOtlpTracesUrl(options.endpoint),
-    });
+    };
+    if (options.headers && Object.keys(options.headers).length > 0) {
+      exporterConfig.headers = { ...options.headers };
+    }
+    if (compression) {
+      exporterConfig.compression =
+        compression as OtlpExporterConfig["compression"];
+    }
+    if (
+      typeof options.timeoutMillis === "number" &&
+      Number.isFinite(options.timeoutMillis) &&
+      options.timeoutMillis > 0
+    ) {
+      exporterConfig.timeoutMillis = Math.max(
+        1,
+        Math.floor(options.timeoutMillis),
+      );
+    }
+    exporter = new otlpHttp.OTLPTraceExporter(exporterConfig);
     processor = new sdk.BatchSpanProcessor({ exporter });
   }
 
@@ -247,10 +360,15 @@ export function createOtelTracingRuntime(
       };
     },
     forceFlush() {
-      return provider.forceFlush();
+      // sdk 自己按 processor 建 timer；超时 reject errors 数组（不是 Error）。
+      return provider.forceFlush({ timeoutMillis: shutdownTimeoutMs });
     },
     shutdown() {
-      return provider.shutdown();
+      return raceWithTimeout(
+        Promise.resolve(provider.shutdown()),
+        shutdownTimeoutMs,
+        "OpenTelemetry shutdown",
+      );
     },
   };
 }

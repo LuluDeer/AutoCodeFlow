@@ -12,6 +12,7 @@ import type {
   OtelStartedSpan,
   OtelTracingRuntime,
 } from "./otel-tracing.runtime";
+import { redactSensitiveValues } from "./otel-tracing.options";
 
 /**
  * OBS-01 / F3a / F3b: 极薄 span 管理（进程内父子 + 可选 OTel 外发）。
@@ -24,8 +25,16 @@ import type {
  * - OTEL_ENABLED=true 且配 endpoint：首次 startSpan 懒加载 @opentelemetry/
  *   sdk-trace 3.x TracerProvider 与 OTLP/HTTP exporter（BatchSpanProcessor），
  *   把 startSpan/end 映射为 OTel span（沿用任务 traceId，父子关系由本进程
- *   AsyncLocalStorage 栈传入）；OnModuleDestroy 负责 forceFlush + shutdown。
- *   采样口径由 OTEL_TRACES_SAMPLER / OTEL_TRACES_SAMPLER_ARG 控制。
+ *   AsyncLocalStorage 栈传入）；OnModuleDestroy 负责 forceFlush + shutdown，
+ *   两者各自受 `OTEL_SHUTDOWN_TIMEOUT_MS`（默认 5000ms）约束，collector
+ *   不可达时停机不会无限挂起。
+ *   采样口径由 OTEL_TRACES_SAMPLER / OTEL_TRACES_SAMPLER_ARG 控制；未知
+ *   sampler 名告警一次并回落 parentbased_always_on。
+ * - OTLP/HTTP 认证/租户 header 由 `OTEL_EXPORTER_OTLP_HEADERS` 提供
+ *   （W3C key=value 列表，值可 percent-encode）；压缩由
+ *   `OTEL_EXPORTER_OTLP_COMPRESSION`（none/gzip）、单次导出超时由
+ *   `OTEL_EXPORTER_OTLP_TIMEOUT_MS` 控制。**header 值是秘密**：本服务的
+ *   OTel 告警统一经 redactSensitiveValues 脱敏，绝不把值写进日志/错误。
  *
  * span 树在本进程内自管理（AsyncLocalStorage 串联父子）并输出结构化日志
  * （`[trace] start/end` 行）；只有配置了 collector endpoint 才额外外发。
@@ -70,6 +79,11 @@ export class TracingService implements OnModuleDestroy {
   private readonly otlpEndpoint?: string;
   private readonly tracesSampler: string;
   private readonly tracesSamplerArg?: string;
+  /** OTLP/HTTP header（认证/租户）；值属秘密，只用于透传与告警脱敏。 */
+  private readonly otlpHeaders?: Record<string, string>;
+  private readonly otlpCompression?: string;
+  private readonly otlpTimeoutMs?: number;
+  private readonly shutdownTimeoutMs?: number;
   /** undefined = 尚未尝试初始化；null = 未配置 endpoint 或初始化失败（降级仅日志）。 */
   private otelRuntime: OtelTracingRuntime | null | undefined;
   private readonly spanContext = new AsyncLocalStorage<
@@ -88,6 +102,18 @@ export class TracingService implements OnModuleDestroy {
     this.tracesSamplerArg =
       configService?.get<string>("tracing.tracesSamplerArg")?.trim() ||
       undefined;
+    const headers = configService?.get<Record<string, string>>(
+      "tracing.otlpHeaders",
+    );
+    this.otlpHeaders =
+      headers && Object.keys(headers).length > 0 ? { ...headers } : undefined;
+    this.otlpCompression =
+      configService?.get<string>("tracing.otlpCompression")?.trim() ||
+      undefined;
+    this.otlpTimeoutMs = configService?.get<number>("tracing.otlpTimeoutMs");
+    this.shutdownTimeoutMs = configService?.get<number>(
+      "tracing.shutdownTimeoutMs",
+    );
   }
 
   get isEnabled(): boolean {
@@ -105,7 +131,22 @@ export class TracingService implements OnModuleDestroy {
       serviceName: "admin-api",
       sampler: this.tracesSampler,
       samplerArg: this.tracesSamplerArg,
+      headers: this.otlpHeaders,
+      compression: this.otlpCompression,
+      timeoutMillis: this.otlpTimeoutMs,
+      shutdownTimeoutMs: this.shutdownTimeoutMs,
+      onWarning: (message) => this.warnOtel(message),
     });
+  }
+
+  /** OTel 告警统一出口：先把 header 值（秘密）从文案里抹掉再进日志。 */
+  private warnOtel(message: string): void {
+    this.logger.warn(
+      redactSensitiveValues(
+        message,
+        this.otlpHeaders ? Object.values(this.otlpHeaders) : undefined,
+      ),
+    );
   }
 
   private resolveOtelRuntime(): OtelTracingRuntime | null {
@@ -115,7 +156,7 @@ export class TracingService implements OnModuleDestroy {
       this.otelRuntime = this.createOtelRuntime();
     } catch (error) {
       this.otelRuntime = null;
-      this.logger.warn(
+      this.warnOtel(
         `[trace] OpenTelemetry SDK 初始化失败，降级为仅日志：${error instanceof Error ? error.message : String(error)}`,
       );
     }
@@ -191,7 +232,7 @@ export class TracingService implements OnModuleDestroy {
       } catch (error) {
         // 追踪永远不能打断主链：首次 OTel 失败即停用 runtime，后续仅日志。
         this.otelRuntime = null;
-        this.logger.warn(
+        this.warnOtel(
           `[trace] OpenTelemetry span 创建失败，降级为仅日志：${error instanceof Error ? error.message : String(error)}`,
         );
       }
@@ -233,7 +274,7 @@ export class TracingService implements OnModuleDestroy {
         try {
           otelSpan.end(error);
         } catch (otelError) {
-          this.logger.warn(
+          this.warnOtel(
             `[trace] OpenTelemetry span end 失败（已忽略）：${otelError instanceof Error ? otelError.message : String(otelError)}`,
           );
         }
@@ -257,14 +298,14 @@ export class TracingService implements OnModuleDestroy {
     try {
       await runtime.forceFlush();
     } catch (error) {
-      this.logger.warn(
+      this.warnOtel(
         `[trace] OpenTelemetry forceFlush 失败（继续 shutdown）：${error instanceof Error ? error.message : String(error)}`,
       );
     }
     try {
       await runtime.shutdown();
     } catch (error) {
-      this.logger.warn(
+      this.warnOtel(
         `[trace] OpenTelemetry shutdown 失败：${error instanceof Error ? error.message : String(error)}`,
       );
     }

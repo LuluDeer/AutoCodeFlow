@@ -1,6 +1,6 @@
 # 部署指南
 
-> **受众**：负责把平台部署到服务器/生产环境的运维与实施人员 · **状态**：稳定 · **最后核对**：2026-12-05
+> **受众**：负责把平台部署到服务器/生产环境的运维与实施人员 · **状态**：稳定 · **最后核对**：2026-12-22
 
 ## 目录
 
@@ -228,6 +228,10 @@ docker compose -f docker-compose.yml -f docker-compose.secure.yml up -d
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | 空 | R34 F3b：OTLP/HTTP collector 基址（自动补 `/v1/traces`）或完整 `/v1/traces` URL。**只有 `OTEL_ENABLED=true` 且此项非空才懒加载 OTel SDK 并外发**；空=仅进程内 `[trace]` 日志、零出站 |
 | `OTEL_TRACES_SAMPLER` | `parentbased_always_on` | R34 F3b：`always_on` / `always_off` / `traceidratio` / `parentbased_always_on` / `parentbased_always_off` / `parentbased_traceidratio`（未知值回落默认） |
 | `OTEL_TRACES_SAMPLER_ARG` | 空（比例默认 1） | R34 F3b：`traceidratio` / `parentbased_traceidratio` 的采样比例 0~1 |
+| `OTEL_EXPORTER_OTLP_HEADERS` | 空 | R35：OTLP/HTTP 请求 header（W3C 形态 `key=value,key2=value2`；值可 percent-encode）。用于 collector 认证/租户标识；**值是秘密**——只透传给 exporter，绝不进日志/错误/健康输出。默认空 = R34 行为（无 header） |
+| `OTEL_EXPORTER_OTLP_COMPRESSION` | 空（=none） | R35：导出压缩 `none` / `gzip`。未知值启动不失败：runtime 告警一句（不含原值）后按 none 处理 |
+| `OTEL_EXPORTER_OTLP_TIMEOUT_MS` | 空（SDK 默认 10000） | R35：单次 OTLP 导出超时（毫秒）。非法/≤0 忽略并回落 SDK 默认 |
+| `OTEL_SHUTDOWN_TIMEOUT_MS` | `5000` | R35：`OnModuleDestroy` 的 forceFlush / shutdown **各自**上限（毫秒）。collector 不可达时停机最多各等这么久，不会无限挂起 |
 | `PYTHON_RUNTIME_VERSION_MIN` / `PYTHON_RUNTIME_VERSION_MAX` | `3.7` / `3.14` | Python 任务可声明的运行时版本区间（主.次，`^\d+\.\d+$`）。**admin-api（写面校验）与 executor-python（运行时）必须同源一致**，compose 已对两侧注入同一变量；非法值静默回退契约缺省，不会让写面 500。区间外声明 → 400。3.7 需离线预填（见「解释器缓存与私有化模式」段） |
 
 ### 内网部署 LLM / webhook 的最小 env 清单
@@ -868,7 +872,16 @@ docker compose --profile replica up -d postgres-replica
 
 **R34 F3 起的现状**：admin-api 进程内以 `[trace] start/end` 结构化日志输出 span 树，并由每实例 `AsyncLocalStorage` 串起父子（同 traceId 的嵌套 span `parentSpanId === 外层 spanId`，独立 span 为 null）；`end` 幂等并恢复外层。请求 `X-Trace-Id` 另经请求级 ALS 进入 JSON logger 顶层 `traceId` 字段（F4；与 W3C traceId 是两套标识，无请求上下文时不输出该键）。
 
-**OTLP 外发（可选，默认关）**：`OTEL_ENABLED=false` 时全方法短路、不加载 SDK。`OTEL_ENABLED=true` 且**未配** `OTEL_EXPORTER_OTLP_ENDPOINT` 时仍只有进程内日志、不发起任何出站。配了 endpoint 后首次 `startSpan` 懒加载 `@opentelemetry/sdk-trace` + `OTLPTraceExporter`（OTLP/HTTP、BatchSpanProcessor），根 span 沿用任务 traceId；`OnModuleDestroy` 先 forceFlush 再 shutdown；初始化/映射失败 warn 降级仅日志。采样由 `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG` 控制（默认 `parentbased_always_on`）。边界：仅 OTLP/HTTP，无 headers/认证/TLS/压缩配置；异常退出可能丢队列中未 flush 的 span；`enterWith` 下同一同步上下文连续 start 的 span 会成父子链。Jaeger collector 组件仍不在 compose 中（需运维自备 OTLP collector）。详细口径见 `docs/observability/README.md` §6。
+**OTLP 外发（可选，默认关）**：`OTEL_ENABLED=false` 时全方法短路、不加载 SDK。`OTEL_ENABLED=true` 且**未配** `OTEL_EXPORTER_OTLP_ENDPOINT` 时仍只有进程内日志、不发起任何出站。配了 endpoint 后首次 `startSpan` 懒加载 `@opentelemetry/sdk-trace` + `OTLPTraceExporter`（OTLP/HTTP、BatchSpanProcessor），根 span 沿用任务 traceId；`OnModuleDestroy` 先 forceFlush 再 shutdown；初始化/映射失败 warn 降级仅日志。采样由 `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG` 控制（默认 `parentbased_always_on`）；未知 sampler 名不阻断启动——告警一次（文案不含原值）后回落 `parentbased_always_on`。
+
+**R35 platform-otlp-options（OTLP 生产化）**：新增 4 项配置，默认全部不配 = 与 R34 行为一致（无 header / 无压缩 / SDK 默认超时 / 关闭上限 5000ms）：
+
+- `OTEL_EXPORTER_OTLP_HEADERS`：W3C 形态 `key=value,key2=value2`（值可 percent-encode，如空格写 `%20`），用于 collector 认证/租户标识。**值是秘密**：只透传给 exporter，绝不进日志、错误或健康输出；本服务所有 OTel 告警统一经脱敏 helper 处理。
+- `OTEL_EXPORTER_OTLP_COMPRESSION`：`none` / `gzip`（大小写不敏感，默认 none）。未知值启动不失败：告警一句（不含原值）后按 none 处理。
+- `OTEL_EXPORTER_OTLP_TIMEOUT_MS`：单次 OTLP 导出超时（毫秒；缺省用 SDK 默认 10000）。非法/≤0 忽略。
+- `OTEL_SHUTDOWN_TIMEOUT_MS`：`OnModuleDestroy` 的 forceFlush / shutdown **各自**上限（毫秒，默认 5000）。超时 reject 会被 catch 并 warn，停机总时长有界；**超时后底层导出请求可能仍在后台**直到 exporter 自身 timeout（属于外部 HTTP 生命周期的已知边界）。
+
+边界：仅 OTLP/HTTP；无独立 TLS 配置（URL 用 `https://` 时走 Node 默认 CA 校验）；异常退出（SIGKILL）可能丢队列中未 flush 的 span；`enterWith` 下同一同步上下文连续 start 的 span 会成父子链。Jaeger collector 组件仍不在 compose 中（需运维自备 OTLP collector）。详细口径见 `docs/observability/README.md` §6。
 
 **执行器侧行为**：双执行器读取 dispatch 头 → 记日志（trace-id 段）→ 注入 `AUTOFLOW_TRACE_ID` env → 回调回传；执行器侧不做完整 span 树（缩水声明，见 api-reference 契约段）。
 
