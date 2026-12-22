@@ -83,6 +83,8 @@ export function ResizableHandle({
 
       event.preventDefault();
       let lastPos = orientation === 'vertical' ? event.clientX : event.clientY;
+      let pendingDelta = 0;
+      let frameId: number | null = null;
       setIsDragging(true);
       onResizeStart?.();
 
@@ -91,13 +93,36 @@ export function ResizableHandle({
       document.body.style.cursor = orientation === 'vertical' ? 'col-resize' : 'row-resize';
       document.body.style.userSelect = 'none';
 
+      const cancelPendingFrame = () => {
+        if (frameId !== null) {
+          cancelAnimationFrame(frameId);
+          frameId = null;
+        }
+      };
+
+      const flushPendingResize = () => {
+        if (pendingDelta === 0) return;
+        const delta = pendingDelta;
+        pendingDelta = 0;
+        onResizeRef.current(delta);
+      };
+
+      const schedulePendingResize = () => {
+        if (frameId !== null) return;
+        frameId = requestAnimationFrame(() => {
+          frameId = null;
+          flushPendingResize();
+        });
+      };
+
       const handleMouseMove = (moveEvent: globalThis.MouseEvent) => {
         const currentPos = orientation === 'vertical' ? moveEvent.clientX : moveEvent.clientY;
         const delta = currentPos - lastPos;
-        if (delta !== 0) {
-          lastPos = currentPos;
-          onResizeRef.current(delta);
-        }
+        if (delta === 0) return;
+        lastPos = currentPos;
+        // 同一帧内的多次 mousemove 合并成一次 onResize，避免每像素触发顶层 setState。
+        pendingDelta += delta;
+        schedulePendingResize();
       };
 
       const finishDrag = () => {
@@ -106,6 +131,9 @@ export function ResizableHandle({
         document.body.style.cursor = prevCursor;
         document.body.style.userSelect = prevUserSelect;
         cleanupDragRef.current = null;
+        cancelPendingFrame();
+        // 先同步提交本帧尚未落下的位移，再通知拖动结束，保证最终宽度不丢。
+        flushPendingResize();
         setIsDragging(false);
         onResizeEndRef.current?.();
       };
@@ -115,6 +143,8 @@ export function ResizableHandle({
         window.removeEventListener('mouseup', finishDrag);
         document.body.style.cursor = prevCursor;
         document.body.style.userSelect = prevUserSelect;
+        cancelPendingFrame();
+        pendingDelta = 0;
       };
 
       window.addEventListener('mousemove', handleMouseMove);

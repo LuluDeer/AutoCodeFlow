@@ -19,3 +19,19 @@ export type {
   WorkspaceBadgeTone,
   WorkspaceBadgeVariant,
 } from './components/WorkspaceBadge';
+
+export { WorkbenchStatusDot } from './components/WorkbenchStatusDot';
+export type {
+  WorkbenchStatusDotProps,
+  WorkbenchStatusDotSize,
+  WorkbenchStatusDotTone,
+} from './components/WorkbenchStatusDot';
+
+export { WorkbenchSessionMeta } from './components/WorkbenchSessionMeta';
+export type { WorkbenchSessionMetaProps } from './components/WorkbenchSessionMeta';
+
+export { WorkbenchKbd } from './components/WorkbenchKbd';
+export type { WorkbenchKbdProps } from './components/WorkbenchKbd';
+
+export { WorkbenchEmptyState } from './components/WorkbenchEmptyState';
+export type { WorkbenchEmptyStateProps } from './components/WorkbenchEmptyState';
