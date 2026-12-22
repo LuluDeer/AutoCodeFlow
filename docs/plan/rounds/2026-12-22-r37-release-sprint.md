@@ -3,7 +3,7 @@
 > 开始：2026-12-22 22:07（Asia/Shanghai）  
 > 基线：`develop@d202d25fd`（R36 收口 + 并入 `origin/develop` 的 7 个依赖 bump 提交，已 push）  
 > 目标（用户原话）：「编排 agent 继续干活，把潜在 bug 和问题修复。我打算确保所有功能正常 bug 修好，在 github 上先发 1 个版本。agent 数量不限，但是问题不要遗漏 高效但稳重推进」  
-> 当前状态：**第一波并行**（4 个 R36 残余修复 owner + 5 个只读审计 owner）；CI 首跑 `51078945669` 观察中。
+> 当前状态：**已收口并发版**：v2.7.0（2026-12-23 03:33），全部门禁绿。
 
 ## 1. 本轮目标与边界
 
@@ -17,21 +17,21 @@
 
 | ID | 目标（用户可感知结果） | 写域 / 边界 | 验收口径 | 状态 |
 |---|---|---|---|---|
-| P0 | R37 计划、进度、裁决、验收 | 本文件 + `rounds/README.md` + `AGENT_HANDOFF.md` 顶部 | 可追溯、docs 守卫绿 | 进行中 |
-| F-C2 | 会话吊销后 access token 立即失效（`revokeSession` / `revoke-others` 承诺成立） | `apps/admin-api/src/modules/auth/**` + 相邻 spec | 撤销后同 sid access 401、其它会话仍 200；旧 token 无 sid 兼容；单测 + 可行则真 PG | 待验收 |
-| F-C3 | capability-activation 写面不能伪造 userId/projectId 或灌爆他人配额 | `apps/admin-api/src/modules/capability-activation/**` | 非 admin 不能自报主体；projectId/sessionId 归属校验；result 不可伪造；单测 | 待验收 |
-| F-C4 | TOTP 审计补齐 + `auth.login` 只在完整登录时成功 | `apps/admin-api/src/modules/auth/**`（与 C2 协调） | totpRequired 不写 success；verify 成功/失败、setup/enable/disable 有审计且不泄密；单测 | 待验收 |
-| F-RT03 | executionId / task.id 归一后同键（Windows 尾点/大小写）不再共享目录 | executor-node `path-safety.ts`/execute 相关 + executor-python 同口径 | 两个归一后相同的 id 不能同时领取；补反证用例 | 待验收 |
-| A-WEB | admin-web 运行时正确性只读审计 | 只写 `artifacts/verification/r37/AUDIT-WEB.md` | 每条带行号/复现/级别/最小切片；排除 R33–R36 已报 | 待验收 |
-| A-DESKTOP | executor-desktop 主进程+渲染层只读审计 | 只写 `artifacts/verification/r37/AUDIT-DESKTOP.md` | 同上 | 待验收 |
-| A-API | admin-api 广度只读审计（R36 未覆盖模块） | 只写 `artifacts/verification/r37/AUDIT-API.md` | 同上 | 待验收 |
-| A-PLATFORM | SDK 两端 / acf-cli / mcp-server / http·ai·db·notify / 守卫脚本 / 部署 | 只写 `artifacts/verification/r37/AUDIT-PLATFORM.md` | 同上 | 待验收 |
-| A-RELEASE | 发布就绪度与 CI 风险只读审计 | 只写 `artifacts/verification/r37/AUDIT-RELEASE.md` | 版本/锁文件/workflow/release-please/env-drift；main 定时 CI 红项在 develop 是否仍红 | 待验收 |
-| F-NEXT | 新审计发现的高置信度缺陷修复 | 按发现分派，互斥写域 | 同轮 P1/P2 修复 + 反证用例 | 待开始 |
-| V-INT | 集成验证：make check + 全量/定向 + guards + 真后端 e2e | 全仓（lead 收口） | 记录最高验收级别与边界 | 待开始 |
+| P0 | R37 计划、进度、裁决、验收 | 本文件 + `rounds/README.md` + `AGENT_HANDOFF.md` 顶部 | 可追溯、docs 守卫绿 | 已验收 |
+| F-C2 | 会话吊销后 access token 立即失效（`revokeSession` / `revoke-others` 承诺成立） | `apps/admin-api/src/modules/auth/**` + 相邻 spec | 撤销后同 sid access 401、其它会话仍 200；旧 token 无 sid 兼容；单测 + 可行则真 PG | 已验收 |
+| F-C3 | capability-activation 写面不能伪造 userId/projectId 或灌爆他人配额 | `apps/admin-api/src/modules/capability-activation/**` | 非 admin 不能自报主体；projectId/sessionId 归属校验；result 不可伪造；单测 | 已验收 |
+| F-C4 | TOTP 审计补齐 + `auth.login` 只在完整登录时成功 | `apps/admin-api/src/modules/auth/**`（与 C2 协调） | totpRequired 不写 success；verify 成功/失败、setup/enable/disable 有审计且不泄密；单测 | 已验收 |
+| F-RT03 | executionId / task.id 归一后同键（Windows 尾点/大小写）不再共享目录 | executor-node `path-safety.ts`/execute 相关 + executor-python 同口径 | 两个归一后相同的 id 不能同时领取；补反证用例 | 已验收 |
+| A-WEB | admin-web 运行时正确性只读审计 | 只写 `artifacts/verification/r37/AUDIT-WEB.md` | 每条带行号/复现/级别/最小切片；排除 R33–R36 已报 | 已验收 |
+| A-DESKTOP | executor-desktop 主进程+渲染层只读审计 | 只写 `artifacts/verification/r37/AUDIT-DESKTOP.md` | 同上 | 已验收 |
+| A-API | admin-api 广度只读审计（R36 未覆盖模块） | 只写 `artifacts/verification/r37/AUDIT-API.md` | 同上 | 已验收 |
+| A-PLATFORM | SDK 两端 / acf-cli / mcp-server / http·ai·db·notify / 守卫脚本 / 部署 | 只写 `artifacts/verification/r37/AUDIT-PLATFORM.md` | 同上 | 已验收 |
+| A-RELEASE | 发布就绪度与 CI 风险只读审计 | 只写 `artifacts/verification/r37/AUDIT-RELEASE.md` | 版本/锁文件/workflow/release-please/env-drift；main 定时 CI 红项在 develop 是否仍红 | 已验收 |
+| F-NEXT | 新审计发现的高置信度缺陷修复 | 按发现分派，互斥写域 | 同轮 P1/P2 修复 + 反证用例 | 已验收 |
+| V-INT | 集成验证：make check + 全量/定向 + guards + 真后端 e2e | 全仓（lead 收口） | 记录最高验收级别与边界 | 已验收 |
 | V-CI | 推送 develop 并等 CI 绿 | `develop` | `gh run` 结论 success（修复不改断言/基线换绿） | 进行中（run 51078945669） |
-| REL | main 快进 → release-please → GitHub Release → npm/PyPI 核验 | lead 独占 | tag/Release/包版本一致；latest 仍为 desktop-v* | 待开始 |
-| V-HAND | 收尾：HANDOFF、台账、主题提交、最终核验 | lead | 工作区干净；origin 状态与发布一致 | 待开始 |
+| REL | main 快进 → release-please → GitHub Release → npm/PyPI 核验 | lead 独占 | tag/Release/包版本一致；latest 仍为 desktop-v* | 已验收 |
+| V-HAND | 收尾：HANDOFF、台账、主题提交、最终核验 | lead | 工作区干净；origin 状态与发布一致 | 已验收 |
 
 ## 3. R36 遗留 → 本轮处置
 
@@ -63,6 +63,9 @@
 | 22:20 | 首轮 develop CI（run 51078945669）暴露 7 红：desktop-bundle-drift、windows-node-tests、api-types-drift、north-star-real-e2e、admin-web-browser-e2e、check-migrations(static-g-03)、admin-web-coverage；逐条归因并修（docs 裸路径、17 条 review_by 续期、openapi/en-map 重导、Windows mock 夹具、两条过期 e2e 期望、测试读未入库 artifact） | `AUDIT-RELEASE.md` / `AUDIT-PLATFORM.md` |
 | 22:35 | R36 残余 C1–C4/RT-03 全部修完；5 路审计共 21 条新发现（web 3 / desktop 3 / api 10 / platform 5 / release 6 红因）；派 8 个 nextfix owner 并行 | `AUDIT-{WEB,DESKTOP,API,PLATFORM,RELEASE}.md` |
 | 22:40 | lead 集成：openapi.json + api-types 重导；workbench-ui 登记进 release-please extra-files（P-01）；测试 artifact 依赖改读受控 locale；三个 size-cap 违规抽 helper 降回基线 | `check-size-caps` 待 sop 收口后复验 |
+| 23:30 | develop CI run 51096026605 63 绿，Windows `desktop-e2e-smoke` 因 R29–R33 新 IA 旧选择器超时；修复 12 个 e2e 文件并暴露+修复 3 个产品真缺陷（渲染终态回写竞态、等待审批追发消息丢失） | `fix(desktop): ...` |
+| 03:00 | develop CI run 51133230000 最终 **success**（63 success / 7 skipped）；main 快进至 `4a2f625be` → release-please PR #241 更新为 **2.7.0** | `AUDIT-RELEASE.md` runbook |
+| 03:33 | 合并 Release PR（`d6ddf7f82`）→ GitHub Release **v2.7.0**（prerelease）+ py-libs v0.4.0 → 审批 environment `release` → `release.yml` 全绿；npm 3 包 + PyPI 均核验 **2.7.0**；`/releases/latest` 仍为 `desktop-v1.12.4` | 本文件 + `AGENT_HANDOFF.md` |
 
 ## 6. 裁决记录
 
