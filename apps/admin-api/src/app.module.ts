@@ -674,10 +674,16 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
         CLAMD_PORT: Joi.number().port().default(3310),
         CLAMD_TIMEOUT_MS: Joi.number().integer().min(1).default(10000),
 
-        // OBS-01: OpenTelemetry 分布式追踪开关（tracing.enabled 节）。
+        // OBS-01 / F3: OpenTelemetry 分布式追踪开关（tracing.enabled 节）。
         // 默认 false——零开销零行为变化（span 生成短路）；true 时 traceId
-        // 贯穿 + W3C traceparent 透传（@opentelemetry/api-only 方案）。
+        // 贯穿 + W3C traceparent 透传。R34 F3b：仅再配
+        // OTEL_EXPORTER_OTLP_ENDPOINT 才懒加载 SDK 并 OTLP/HTTP 外发。
         OTEL_ENABLED: Joi.string().valid("true", "false").default("false"),
+        OTEL_EXPORTER_OTLP_ENDPOINT: Joi.string().allow("").default(""),
+        OTEL_TRACES_SAMPLER: Joi.string()
+          .allow("")
+          .default("parentbased_always_on"),
+        OTEL_TRACES_SAMPLER_ARG: Joi.string().allow("").default(""),
 
         // WIKI-OPT-1: 健康检查判定阈值与全量响应缓存（configuration.ts
         // health 节，health.service 构造器经 ConfigService 读取）。队列积压

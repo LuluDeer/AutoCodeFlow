@@ -994,12 +994,25 @@ export default () => ({
     port: parseInt(process.env.CLAMD_PORT || "3310", 10),
     timeoutMs: parseInt(process.env.CLAMD_TIMEOUT_MS || "10000", 10),
   },
-  // OBS-01: OpenTelemetry 分布式追踪开关。默认 false——零开销零行为变化
-  // （TracingService 全方法短路：不产 span、不生成 traceparent、不加请求头）。
-  // true 时进程内 span 树 + traceId 贯穿落库（@opentelemetry/api-only 方案，
-  // 不引 sdk-*/exporter——升级路径见 docs/deployment.md OTEL 段）。
+  // OBS-01 / F3a / F3b: OpenTelemetry 分布式追踪开关。默认 false——零开销零
+  // 行为变化（TracingService 全方法短路：不产 span、不生成 traceparent、不加
+  // 请求头、不加载 OTel SDK）。
   tracing: {
     enabled: process.env.OTEL_ENABLED === "true",
+    // 仅 enabled 且 endpoint 非空时懒加载 OTel SDK 并外发 OTLP/HTTP；未配
+    // endpoint 保持「进程内 span 日志」现状、不发起任何出站。可传基址
+    // （自动补 /v1/traces）或完整 /v1/traces URL。
+    otlpEndpoint:
+      (process.env.OTEL_EXPORTER_OTLP_ENDPOINT || "").trim() || undefined,
+    // 采样口径（OTel 标准名）：always_on / always_off / traceidratio /
+    // parentbased_always_on（默认）/ parentbased_always_off /
+    // parentbased_traceidratio；ratio 由 OTEL_TRACES_SAMPLER_ARG（0~1）给出。
+    tracesSampler:
+      (process.env.OTEL_TRACES_SAMPLER || "parentbased_always_on")
+        .trim()
+        .toLowerCase() || "parentbased_always_on",
+    tracesSamplerArg:
+      (process.env.OTEL_TRACES_SAMPLER_ARG || "").trim() || undefined,
   },
   // WIKI-OPT-1: 健康检查判定阈值与全量响应缓存（health.service 经
   // ConfigService 读取）。队列积压三项阈值与执行器在线比例下限此前

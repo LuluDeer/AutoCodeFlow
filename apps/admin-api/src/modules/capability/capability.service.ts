@@ -31,7 +31,6 @@ import type { CapabilityAttestation } from "./entities/capability.entity";
 import {
   assertOriginAllowed,
   canAutoUpdate,
-  canToggleMarketplace,
   isSupportedSourceType,
   SUPPORTED_SOURCE_TYPES,
 } from "./source-policy";
@@ -559,37 +558,6 @@ export class CapabilityService {
     // 含 enable-disable（DTO 的 enabled 列走同一条 update 路径）。
     this.emitCapabilityChanged(saved.key, "update");
     return saved;
-  }
-
-  /**
-   * N25 marketplace 启停写口：资格判定唯一委托 source-policy 的
-   * canToggleMarketplace（源闭包 + marketplace 身份 + ref 形态 + 布尔 enabled），
-   * service 不复制任何字面量判据。非法组合零写入 + 失败审计，沿用 update 的
-   * 条件写与既有审计通道，不新开旁路 save。
-   */
-  async toggleMarketplace(
-    id: string,
-    enabled: unknown,
-    actor?: CapabilityActor,
-  ): Promise<Capability> {
-    const cap = await this.findOne(id);
-    if (!canToggleMarketplace(cap.source, enabled)) {
-      await this.writeAudit(
-        "capability.marketplace.toggle_failed",
-        cap,
-        actor,
-        {
-          source: cap.source,
-          enabled,
-          result: "failure",
-          reason:
-            "marketplace toggle requires an eligible source, a <package>@marketplace ref, and a boolean enabled",
-        },
-        "failure",
-      );
-      invalid("marketplace toggle is not eligible for this source/ref/enabled");
-    }
-    return this.update(id, { enabled } as never, actor);
   }
 
   /** N25 autoUpdate 只接纯判定；拉取/落库属 external，本切片不实现。 */

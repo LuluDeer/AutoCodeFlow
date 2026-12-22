@@ -1,35 +1,37 @@
-import { Injectable, Logger, Optional } from "@nestjs/common";
+import { Injectable, Logger, OnModuleDestroy, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { randomBytes } from "crypto";
+import { AsyncLocalStorage } from "async_hooks";
 import {
   generateTraceparent,
   extractTraceId,
   buildTraceparent,
 } from "./traceparent.util";
+import { createOtelTracingRuntime } from "./otel-tracing.runtime";
+import type {
+  OtelStartedSpan,
+  OtelTracingRuntime,
+} from "./otel-tracing.runtime";
 
 /**
- * OBS-01: 极薄 span 管理（进程内）。
+ * OBS-01 / F3a / F3b: 极薄 span 管理（进程内父子 + 可选 OTel 外发）。
  *
- * 架构决策（认领记录已论证）：
- * - 架构决策是「**只用 `@opentelemetry/api`，不引 `sdk-*`/exporter**」——注意本
- *   服务**自身并不 import 它**（纯 `crypto` + `traceparent.util`），该依赖是刻意的
- *   **SDK 挂载锚点**：接 Jaeger/Tempo 时把 SDK `TracerProvider` 挂到
- *   `@opentelemetry/api` 全局并替换本服务的日志输出即可，埋点调用点零改动。
- *   （另：`prom-client` 本就把 `@opentelemetry/api` 作为硬运行时依赖引入，
- *   所以这个包无论如何都在依赖树里——「删掉声明」并不会删掉它。）span 树在本
- *   进程内自管理（AsyncLocalStorage 串联父子）并仅输出到结构化日志
- *   （`[trace] start/end` 行）。**不引 `@opentelemetry/sdk-*` 全家桶/exporter**
- *   ——本项目无稳定 collector 部署，SDK 捆绑大量传递依赖与出站序列化开销，
- *   当前唯一消费者是「traceId 贯穿 + UI 展示/跳转」，span 树+traceId 落库
- *   即达成验收。未来接 Jaeger/Tempo 时：实现 SDK TracerProvider 挂到
- *   @opentelemetry/api 全局（API 契约稳定），替换本服务的日志输出即可
- *   （升级路径见 docs/deployment.md OTEL 段）。
+ * - OTEL_ENABLED=false（默认）：所有方法先短路——不产 span、不写
+ *   AsyncLocalStorage、不生成 traceparent、不加载 OTel SDK，零行为变化。
+ * - OTEL_ENABLED=true 且未配 OTEL_EXPORTER_OTLP_ENDPOINT：保持原「进程内
+ *   span + 结构化日志」；SDK 懒加载边界见 otel-tracing.runtime.ts，不发起
+ *   任何出站。
+ * - OTEL_ENABLED=true 且配 endpoint：首次 startSpan 懒加载 @opentelemetry/
+ *   sdk-trace 3.x TracerProvider 与 OTLP/HTTP exporter（BatchSpanProcessor），
+ *   把 startSpan/end 映射为 OTel span（沿用任务 traceId，父子关系由本进程
+ *   AsyncLocalStorage 栈传入）；OnModuleDestroy 负责 forceFlush + shutdown。
+ *   采样口径由 OTEL_TRACES_SAMPLER / OTEL_TRACES_SAMPLER_ARG 控制。
  *
- * 默认关闭（OTEL_ENABLED=false）：isEnabled=false 时全部方法短路——不产
- * span 对象、不写 AsyncLocalStorage、不生成 traceparent，零行为变化。
+ * span 树在本进程内自管理（AsyncLocalStorage 串联父子）并输出结构化日志
+ * （`[trace] start/end` 行）；只有配置了 collector endpoint 才额外外发。
  */
 
-/** 进程内 span 记录（日志输出形态，无出站）。 */
+/** 进程内 span 记录（日志输出形态；OTel 外发由 runtime 另行映射）。 */
 export interface TraceSpan {
   traceId: string;
   spanId: string;
@@ -41,6 +43,20 @@ export interface TraceSpan {
   error?: string;
 }
 
+/**
+ * 进程内 span 上下文（F3a）：只用于同一 TracingService 实例的父子关联与
+ * end 恢复。previous 指向 start 时的上一上下文（可能属于另一个 traceId，
+ * 只用于恢复，绝不拿来当 parentSpanId）。
+ */
+interface LocalSpanContext {
+  readonly traceId: string;
+  readonly spanId: string;
+  readonly previous?: LocalSpanContext;
+  /** OTel 采样结果（TraceFlags.SAMPLED）；无 OTel 时恒 false，仅作子 span 父标志。 */
+  readonly sampled: boolean;
+  ended: boolean;
+}
+
 const OTEL_TRACE_ID_RE = /^[0-9a-f]{32}$/;
 
 function randomHexId(bytes: number): string {
@@ -48,18 +64,62 @@ function randomHexId(bytes: number): string {
 }
 
 @Injectable()
-export class TracingService {
+export class TracingService implements OnModuleDestroy {
   private readonly logger = new Logger(TracingService.name);
   private readonly enabled: boolean;
+  private readonly otlpEndpoint?: string;
+  private readonly tracesSampler: string;
+  private readonly tracesSamplerArg?: string;
+  /** undefined = 尚未尝试初始化；null = 未配置 endpoint 或初始化失败（降级仅日志）。 */
+  private otelRuntime: OtelTracingRuntime | null | undefined;
+  private readonly spanContext = new AsyncLocalStorage<
+    LocalSpanContext | undefined
+  >();
 
   constructor(@Optional() configService?: ConfigService) {
     // @Optional：既有单测装配（直接 new / 未提供 ConfigService 的模块）
     // 降级为 disabled——与「默认关闭」语义一致，零破坏。
     this.enabled = configService?.get<boolean>("tracing.enabled") ?? false;
+    this.otlpEndpoint =
+      configService?.get<string>("tracing.otlpEndpoint")?.trim() || undefined;
+    this.tracesSampler =
+      configService?.get<string>("tracing.tracesSampler") ||
+      "parentbased_always_on";
+    this.tracesSamplerArg =
+      configService?.get<string>("tracing.tracesSamplerArg")?.trim() ||
+      undefined;
   }
 
   get isEnabled(): boolean {
     return this.enabled;
+  }
+
+  /**
+   * 测试可覆写的 OTel runtime 工厂。生产仅在 enabled 且配了 endpoint 时
+   * 懒创建；未配 endpoint 返回 null（保持仅日志、不加载 SDK）。
+   */
+  protected createOtelRuntime(): OtelTracingRuntime | null {
+    if (!this.enabled || !this.otlpEndpoint) return null;
+    return createOtelTracingRuntime({
+      endpoint: this.otlpEndpoint,
+      serviceName: "admin-api",
+      sampler: this.tracesSampler,
+      samplerArg: this.tracesSamplerArg,
+    });
+  }
+
+  private resolveOtelRuntime(): OtelTracingRuntime | null {
+    if (!this.enabled) return null;
+    if (this.otelRuntime !== undefined) return this.otelRuntime;
+    try {
+      this.otelRuntime = this.createOtelRuntime();
+    } catch (error) {
+      this.otelRuntime = null;
+      this.logger.warn(
+        `[trace] OpenTelemetry SDK 初始化失败，降级为仅日志：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    return this.otelRuntime ?? null;
   }
 
   /** 生成新 trace 根（traceparent 头值形态）。disabled 时返回 null。 */
@@ -94,6 +154,12 @@ export class TracingService {
   /**
    * 开一个进程内 span 并挂到当前上下文（AsyncLocalStorage 父子串联）。
    * disabled 时返回 no-op endSpan。enabled 时记录 start 日志行。
+   *
+   * 边界（F3a 审计）：`enterWith` 作用于「当前异步执行上下文」，不是
+   * 回调作用域。同一同步上下文中连续开两个未结束 span 会形成父子链；
+   * 真正的并发兄弟必须各自在自己的异步分支里 start（或先结束前者）。
+   * end 只在本 span 仍是栈顶时恢复 previous，并跳过已结束祖先；重复或
+   * 乱序 end 不抛错、也不会把上下文改回已结束的 span。
    */
   startSpan(
     traceId: string | null | undefined,
@@ -103,27 +169,105 @@ export class TracingService {
     if (!this.enabled || !traceId || !OTEL_TRACE_ID_RE.test(traceId)) {
       return () => {};
     }
-    const spanId = randomHexId(8);
+    const previous = this.spanContext.getStore();
+    // 只有「同 traceId 且仍存活」的当前 span 才能当父；不同 trace 的上下文
+    // 只保留在 previous 里供 end 恢复，绝不错挂 parentSpanId。
+    const sameTraceParent =
+      previous && previous.traceId === traceId && !previous.ended
+        ? previous
+        : null;
+    const parentSpanId = sameTraceParent?.spanId ?? null;
+    const runtime = this.resolveOtelRuntime();
+    let otelSpan: OtelStartedSpan | null = null;
+    if (runtime) {
+      try {
+        otelSpan = runtime.startSpan({
+          traceId,
+          parentSpanId,
+          parentSampled: sameTraceParent?.sampled ?? false,
+          name,
+          attributes,
+        });
+      } catch (error) {
+        // 追踪永远不能打断主链：首次 OTel 失败即停用 runtime，后续仅日志。
+        this.otelRuntime = null;
+        this.logger.warn(
+          `[trace] OpenTelemetry span 创建失败，降级为仅日志：${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    const spanId = otelSpan?.spanId ?? randomHexId(8);
     const span: TraceSpan = {
       traceId,
       spanId,
-      parentSpanId: null, // 进程内跨异步上下文的父关系在本仓库跨度上不落库（日志行携带 traceId 已可关联），见任务缩水声明
+      parentSpanId,
       name,
       startedAt: Date.now(),
       attributes,
     };
+    const current: LocalSpanContext = {
+      traceId,
+      spanId,
+      previous,
+      sampled: otelSpan?.sampled ?? false,
+      ended: false,
+    };
+    // 审计建议的 enterWith 方案：保存 previous 并在 end 时恢复。
+    this.spanContext.enterWith(current);
     this.logger.log(
-      `[trace] start span=${spanId} trace=${traceId} name=${name}` +
+      `[trace] start span=${spanId} trace=${traceId} parent=${parentSpanId ?? "null"} name=${name}` +
         (attributes ? ` attrs=${JSON.stringify(attributes)}` : ""),
     );
+    let ended = false;
     return (error?: string) => {
+      if (ended) return;
+      ended = true;
+      current.ended = true;
       span.endedAt = Date.now();
       if (error) span.error = error;
       this.logger.log(
         `[trace] end span=${spanId} trace=${traceId} name=${name} durationMs=${span.endedAt - span.startedAt}` +
           (error ? ` error=${error}` : ""),
       );
+      if (otelSpan) {
+        try {
+          otelSpan.end(error);
+        } catch (otelError) {
+          this.logger.warn(
+            `[trace] OpenTelemetry span end 失败（已忽略）：${otelError instanceof Error ? otelError.message : String(otelError)}`,
+          );
+        }
+      }
+      // 只有本 span 仍是栈顶时才恢复：乱序结束外层时不能覆盖仍在进行的内层。
+      // 恢复链跳过已结束祖先（外层先 end 后，内层 end 不能把上下文恢复成
+      // 已结束的外层）。
+      if (this.spanContext.getStore() === current) {
+        let restore = current.previous;
+        while (restore?.ended) restore = restore.previous;
+        this.spanContext.enterWith(restore);
+      }
     };
+  }
+
+  /** Nest 关闭时先 flush 再 shutdown OTel；未初始化/未配 endpoint 时 no-op。 */
+  async onModuleDestroy(): Promise<void> {
+    const runtime = this.otelRuntime;
+    this.otelRuntime = null;
+    if (!runtime) return;
+    try {
+      await runtime.forceFlush();
+    } catch (error) {
+      this.logger.warn(
+        `[trace] OpenTelemetry forceFlush 失败（继续 shutdown）：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    try {
+      await runtime.shutdown();
+    } catch (error) {
+      this.logger.warn(
+        `[trace] OpenTelemetry shutdown 失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   /**

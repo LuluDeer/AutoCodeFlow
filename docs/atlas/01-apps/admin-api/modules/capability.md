@@ -1,6 +1,6 @@
 # capability 模块 — 能力注册、解析与治理
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/capability
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-22 · 对应代码: apps/admin-api/src/modules/capability
 
 ## 职责
 
@@ -13,7 +13,7 @@ modules/capability/
 ├── capability.module.ts               装配（含可选 SLA / 探测消费者）
 ├── capability.controller.ts           @Controller("capabilities")
 ├── capability.service.ts              CRUD / resolve / transfer / dump
-├── source-policy.ts                   来源类型白名单、自动更新与市场上架判定
+├── source-policy.ts                   来源类型白名单与自动更新判定
 ├── scope/scope-engine.ts              作用域求值与多层配置合并
 ├── scope/merge-rules.ts               合并规则
 ├── capability-generation.registry.ts  能力代际注册（generation 切换）
@@ -40,7 +40,8 @@ modules/capability/
 ## 关键机制
 
 - **多层合并**：`scope-engine.ts` + `merge-rules.ts` 把 managed 层与上层配置按键合并，`dumpConfig` 输出每层的来源，解析结果可解释。
-- **来源策略**：`source-policy.ts` 决定某来源类型能否自动更新、能否上架市场；不受支持的来源在写入时即拒绝。
+- **来源策略**：`source-policy.ts` 决定某来源类型能否自动更新（`canAutoUpdate`）；不受支持的来源在写入时即拒绝。
+- **能力启停**：`PATCH /capabilities/:id {enabled}` 是唯一启停写路径，对 builtin/folder 等所有合法来源有效；不存在 marketplace-only 启停资格 gate（R33 裁决；R34 删除未接线的旧资格判定与写口死代码，不新增后端资格字段）。
 - **代际切换**：`generation-swap.ts` 保证新代际整体生效，不做半套替换。
 - **SLA**：`sla-meter` 采集、`sla-assessment` 评估、`sla-alert.consumer` 消费告警；对应实体见 [capability](../../../03-data/entities/capability.md)。
 
