@@ -5,6 +5,10 @@ import { ConfigService } from "@nestjs/config";
 import { SystemConfigService } from "../../modules/config/config.service";
 import { verifyExecutorToken } from "../utils/verify-executor-token.util";
 import type { UsersService } from "../../modules/users/users.service";
+import {
+  checkSessionValidity,
+  resolveRefreshTokenLookup,
+} from "../../modules/auth/session-validity.util";
 
 /**
  * ARCH-002: /uploads 静态文件认证中间件。
@@ -15,10 +19,11 @@ import type { UsersService } from "../../modules/users/users.service";
  *
  * 1. 管理台用户 JWT（Authorization: Bearer <accessToken>）—— 与 JwtStrategy 同源密钥
  *    （jwt.secret），并同样要求 payload.type === "access"（SEC-001）。SEC-02 收口后：
- *    JWT 分支按 JwtStrategy 同源语义查库复核——用户存在、isActive、sessionVersion 与
- *    payload.ver 一致（登出/改密 bump、停用即时 401）；无 ver claim 的存量旧令牌按
- *    「跳过版本比对、到期自然失效」兼容。查库失败按 fail-closed 处理（401），不回落到
- *    令牌签名校验这一层。
+ *    JWT 分支与 JwtStrategy 共用同一份 session-validity 判定——用户存在、isActive、
+ *    sessionVersion 与 payload.ver 一致（登出/改密 bump、停用即时 401）；R37 F-C2 起
+ *    还校验 access 的 sid 对应 refresh_tokens 行仍未吊销（revokeSession /
+ *    revokeOtherSessions 即时生效）。无 ver / 无 sid claim 的存量旧令牌维持兼容。
+ *    查库失败按 fail-closed 处理（401），不回落到令牌签名校验这一层。
  * 2. executor shared token（Authorization: Bearer <EXECUTOR_SECRET 或系统配置中的
  *    executor.sharedToken>）—— 复用 verifyExecutorToken 单点校验，供 executor-node
  *    按 packageUrl 下载应用包时使用。
@@ -58,10 +63,13 @@ export function createUploadAuthMiddleware(
   usersService?: UsersService,
 ) {
   const logger = new Logger("UploadAuth");
+  // main.ts 的既有位置参数接线只传 UsersService——解析其已注入的 RefreshToken
+  // 仓库，供 checkSessionValidity 的 sid 吊销检查使用（见 session-validity.util）。
+  const refreshTokenLookup = resolveRefreshTokenLookup(usersService);
 
   /**
-   * 与 JwtStrategy.validate 同源的会话复核：用户存在、未停用、会话版本一致。
-   * 查库异常 / 接线缺失按 fail-closed 返回 false。
+   * 与 JwtStrategy.validate 共用的会话复核：用户存在、未停用、会话版本一致，
+   * 且（access + sid）对应 refresh 行未吊销。查库异常 / 接线缺失 fail-closed。
    */
   const isSessionActive = async (
     payload: AccessJwtPayload,
@@ -75,22 +83,22 @@ export function createUploadAuthMiddleware(
     const sub = payload.sub;
     if (typeof sub !== "number" || !Number.isInteger(sub)) return false;
 
-    let user: { isActive: boolean; sessionVersion: number } | null;
+    let failure: Awaited<ReturnType<typeof checkSessionValidity>>;
     try {
-      user = await usersService.findByIdOrNull(sub);
+      const user = await usersService.findByIdOrNull(sub);
+      if (!user) return false;
+      failure = await checkSessionValidity(
+        { ...payload, sub },
+        user,
+        refreshTokenLookup,
+      );
     } catch (err) {
       logger.warn(
         `UploadAuth: 会话复核查库失败 user #${sub}: ${err instanceof Error ? err.message : String(err)}`,
       );
       return false;
     }
-    if (!user || !user.isActive) return false;
-    // 存量旧令牌无 ver claim → 跳过比对（与 JwtStrategy 兼容语义一致）；
-    // 有 ver 则必须与库中当前 sessionVersion 一致，不一致 = 已登出/改密被撤销。
-    if (payload.ver !== undefined && payload.ver !== user.sessionVersion) {
-      return false;
-    }
-    return true;
+    return failure === null;
   };
 
   return async (

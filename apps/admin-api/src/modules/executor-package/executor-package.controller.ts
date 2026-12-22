@@ -69,6 +69,10 @@ import { UserRole } from "../users/entities/user.entity";
 import { UsersService } from "../users/users.service";
 import { WriteGuard } from "../../common/decorators/write-guard.decorator";
 import { ExecutorPushResultDto } from "./dto/executor-package-response.dto";
+import {
+  checkSessionValidity,
+  resolveRefreshTokenLookup,
+} from "../auth/session-validity.util";
 
 /**
  * 响应视图：实体暂无 changelog 列，但对外 DTO 已声明该可选字段。控制器在此
@@ -294,7 +298,7 @@ export class ExecutorPackageController {
   @Get(":id/download")
   @ApiOperation({
     description:
-      "接受执行器共享令牌，或属于当前启用管理员的未撤销 access JWT（role=ADMIN、账户启用、会话版本匹配）。JWT 通道与 jwt.strategy 同口径查用户库；登出、改密、停用或降权后立即失效。",
+      "接受执行器共享令牌，或属于当前启用管理员的未撤销 access JWT（role=ADMIN、账户启用、会话版本匹配、sid 对应会话未吊销）。JWT 通道与 jwt.strategy 共用同一份会话有效性判定；登出、改密、停用、降权或单会话吊销后立即失效。",
     summary: "下载执行器包文件",
   })
   @ApiParam({ name: "id", description: "包 ID" })
@@ -340,30 +344,34 @@ export class ExecutorPackageController {
     // Management channel: restore the class-level ADMIN semantics and the
     // jwt.strategy.validate() state checks inline — @Public()/@Roles() opt this
     // route out of both guards. A signed access token is not enough: role,
-    // isActive and sessionVersion are re-read from the DB so logout / password
-    // change / disable / demotion revoke access immediately. The machine
-    // shared-token channel above is untouched.
+    // isActive and sessionVersion are re-read from the DB, and (R37 F-C2) the
+    // access token's sid must still map to a non-revoked refresh_tokens row,
+    // so logout / password change / disable / demotion / revokeSession revoke
+    // access immediately. The machine shared-token channel above is untouched.
     if (!authorized && authHeader?.startsWith("Bearer ")) {
       try {
         const payload = jwt.verify(
           authHeader.slice("Bearer ".length),
           this.configService.get<string>("jwt.secret"),
           { ignoreExpiration: false },
-        ) as { type?: string; sub?: number; ver?: number } | string;
-        if (typeof payload === "object" && payload.type === "access") {
-          const user =
-            typeof payload.sub === "number"
-              ? await this.usersService.findByIdOrNull(payload.sub)
-              : null;
-          if (
-            user &&
-            user.isActive &&
-            user.role === UserRole.ADMIN &&
-            // Match jwt.strategy: a token with no `ver` claim stays valid
-            // (pre-revocation compatibility); a stale one is revoked.
-            (payload.ver === undefined || payload.ver === user.sessionVersion)
-          ) {
-            authorized = true;
+        ) as
+          { type?: string; sub?: number; ver?: number; sid?: string } | string;
+        if (
+          typeof payload === "object" &&
+          payload.type === "access" &&
+          typeof payload.sub === "number"
+        ) {
+          const sub = payload.sub;
+          const user = await this.usersService.findByIdOrNull(sub);
+          if (user && user.role === UserRole.ADMIN) {
+            // 与 jwt.strategy.validate 共用同一份判定（isActive → ver → sid
+            // 对应的 refresh 行未吊销）；无 sid / 无 ver 的存量令牌保持兼容。
+            const failure = await checkSessionValidity(
+              { sub, type: payload.type, sid: payload.sid, ver: payload.ver },
+              user,
+              resolveRefreshTokenLookup(this.usersService),
+            );
+            if (failure === null) authorized = true;
           }
         }
       } catch {
