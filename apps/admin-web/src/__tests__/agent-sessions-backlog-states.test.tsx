@@ -12,10 +12,17 @@
  * `StateError` 的「重试」调 `load()` ⇒ 再次抛同一个缓存错误，**一个请求都不发**，
  * 错误态永远不消失。按钮存在但无效。
  *
+ * R33 §7 追加 (e)(f)：积压视图下点「待接管 / 卡住」徽标必须退出 backlog ——
+ * `filterStatus` / `showStalled` 的 URL 补丁清 attention，页面改走普通服务端列表
+ * 请求（真带 status / stalled），`hasFilters` 与空态跟着真实筛选走。
+ *
  * 断言口径：
  *  (a) 端点读回之前：骨架在场，且不出现「没有匹配的会话」/「暂无 Agent 会话」；
  *  (b) 端点读回之后：骨架消失、行出现（反证骨架不是「一直显示」）；
- *  (c) 端点失败后点「重试」：真的重新请求，恢复后行出现（反证不是原地重抛）。
+ *  (c) 端点失败后点「重试」：真的重新请求，恢复后行出现（反证不是原地重抛）；
+ *  (d) 积压空态点「清除筛选」：attention 从 URL 消失；
+ *  (e) 积压点「待接管」：attention 消失，普通 list 收到 status=waiting_input；
+ *  (f) 积压点「卡住」：attention 消失，普通 list 收到 stalled=1，空态/清除与 hasFilters 一致。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
@@ -39,6 +46,8 @@ vi.mock('../api/agent', () => ({
     exportSession: vi.fn(),
     backloggedCount: vi.fn(),
     listPendingApprovals: vi.fn(),
+    pendingTakeoverCount: vi.fn(),
+    stalledCount: vi.fn(),
   },
   AGENT_SESSION_STATUSES: ['pending', 'running', 'waiting_input', 'succeeded', 'failed', 'aborted', 'budget_exceeded'],
 }));
@@ -97,6 +106,9 @@ beforeEach(() => {
   vi.mocked(agentApi.budget).mockReset().mockResolvedValue({
     maxSteps: 40, maxTokens: 1000, wallClockMs: 60000, maxToolCalls: 20,
   });
+  // (e)(f) 点的是两个计数徽标：读到非 0 才会渲染可点击的 jump 按钮。
+  vi.mocked(agentApi.pendingTakeoverCount).mockReset().mockResolvedValue(2);
+  vi.mocked(agentApi.stalledCount).mockReset().mockResolvedValue(3);
 });
 
 afterEach(() => {
@@ -191,5 +203,109 @@ describe('积压深链：空态的「清除筛选」必须真的离开积压视�
     expect(new URLSearchParams(lastSearch).get('attention')).toBeNull();
     expect(screen.queryByText(NO_MATCH_TEXT)).toBeNull();
     expect(screen.getByText(EMPTY_TEXT)).toBeTruthy();
+  });
+});
+
+describe('积压深链：状态筛选 / 卡住徽标必须退出积压并走普通列表', () => {
+  it('(e) backlog 下点「待接管」→ attention 消失，普通 list 收到 status=waiting_input，保留 kind', async () => {
+    vi.mocked(agentApi.backloggedCount).mockReset().mockResolvedValue({
+      sessionIds: ['backlog-1'], count: 1, probed: 1, truncated: false,
+    } as never);
+    vi.mocked(agentApi.list).mockReset().mockImplementation(async (params) => {
+      if (params?.status === 'waiting_input') return { items: [sessionOf('normal-1')], total: 1 };
+      return { items: [sessionOf('backlog-1')], total: 1 };
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/agent-sessions?attention=backlog&status=pending&page=1&kind=incident']}>
+        <AgentSessionsPage />
+        <SearchProbe />
+      </MemoryRouter>,
+    );
+
+    // 先确认真的进了积压视图：行来自 backlog 端点，补齐请求是 pageSize=100 的 pending 列表。
+    await screen.findByText('backlog-1');
+    expect(new URLSearchParams(lastSearch).get('attention')).toBe('backlog');
+    expect(screen.getByTestId('agent-attention-filter')).toBeTruthy();
+    expect(agentApi.list).toHaveBeenCalledWith({
+      kind: 'incident', status: 'pending', page: 1, pageSize: 100,
+    });
+
+    const pendingBadge = await screen.findByTestId('pending-takeover-jump');
+    const listCallsBeforeClick = vi.mocked(agentApi.list).mock.calls.length;
+    await act(async () => { pendingBadge.click(); });
+
+    // filterStatus('waiting_input') ⇒ attention 摘掉、status 写入、page 复位、互斥的 stalled 不残留。
+    await waitFor(() => expect(new URLSearchParams(lastSearch).get('attention')).toBeNull());
+    const q = new URLSearchParams(lastSearch);
+    expect([q.get('status'), q.get('stalled'), q.get('page'), q.get('kind')])
+      .toEqual(['waiting_input', null, null, 'incident']);
+    await waitFor(() => expect(screen.queryByTestId('agent-attention-filter')).toBeNull());
+
+    // 走普通列表请求（pageSize=20，不带 stalled），不再用 pageSize=100 的积压行补齐口径。
+    await waitFor(() => expect(vi.mocked(agentApi.list)).toHaveBeenLastCalledWith({
+      kind: 'incident', status: 'waiting_input', page: 1, pageSize: 20,
+    }));
+    expect(await screen.findByText('normal-1')).toBeTruthy();
+    expect(screen.queryByText('backlog-1')).toBeNull();
+    // 点击后不再发生 pageSize=100 的积压行补齐请求（只剩普通列表请求）。
+    const refillAfterClick = vi.mocked(agentApi.list).mock.calls
+      .slice(listCallsBeforeClick)
+      .filter(([p]) => p?.pageSize === 100);
+    expect(refillAfterClick).toEqual([]);
+    // hasFilters 与真实筛选一致：status 确实生效 ⇒ 清除筛选入口在。
+    expect(screen.getAllByText('清除筛选').length).toBeGreaterThan(0);
+  });
+
+  it('(f) backlog 下点「卡住」→ attention 消失，普通 list 收到 stalled=1，空态/清除与 hasFilters 一致', async () => {
+    vi.mocked(agentApi.backloggedCount).mockReset().mockResolvedValue({
+      sessionIds: ['backlog-1'], count: 1, probed: 1, truncated: false,
+    } as never);
+    vi.mocked(agentApi.list).mockReset().mockImplementation(async (params) => {
+      // 积压行补齐（pending + pageSize=100）返回那一条；普通列表（stalled/无筛选）按真实筛选回 0 条。
+      if (params?.status === 'pending' && params.pageSize === 100) {
+        return { items: [sessionOf('backlog-1')], total: 1 };
+      }
+      return { items: [], total: 0 };
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/agent-sessions?attention=backlog&status=pending&page=1&kind=incident']}>
+        <AgentSessionsPage />
+        <SearchProbe />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('backlog-1');
+    const stalledBadge = await screen.findByTestId('stalled-jump');
+    await act(async () => { stalledBadge.click(); });
+
+    // showStalled() ⇒ attention 摘掉、stalled=1 写入、status 清掉、page 复位。
+    await waitFor(() => expect(new URLSearchParams(lastSearch).get('attention')).toBeNull());
+    const q = new URLSearchParams(lastSearch);
+    expect([q.get('stalled'), q.get('status'), q.get('page'), q.get('kind')])
+      .toEqual(['1', null, null, 'incident']);
+    await waitFor(() => expect(screen.queryByTestId('agent-attention-filter')).toBeNull());
+
+    await waitFor(() => expect(vi.mocked(agentApi.list)).toHaveBeenLastCalledWith({
+      kind: 'incident', status: undefined, page: 1, pageSize: 20, stalled: 1,
+    }));
+    expect(await screen.findByText(NO_MATCH_TEXT)).toBeTruthy();
+    expect(screen.queryByText(EMPTY_TEXT)).toBeNull();
+    expect(screen.getAllByText('清除筛选').length).toBeGreaterThan(0);
+
+    // 再点「清除筛选」：stalled/kind 全清、无 attention 残留 ⇒ hasFilters=false，
+    // 空态回到真空态且清除入口消失（证明 hasFilters 跟的是真实筛选，不是悬挂的 attention）。
+    await act(async () => { screen.getAllByText('清除筛选')[0].click(); });
+    await waitFor(() => expect(new URLSearchParams(lastSearch).get('stalled')).toBeNull());
+    const cleared = new URLSearchParams(lastSearch);
+    expect([cleared.get('attention'), cleared.get('status'), cleared.get('kind'), cleared.get('page')])
+      .toEqual([null, null, null, null]);
+    await waitFor(() => expect(vi.mocked(agentApi.list)).toHaveBeenLastCalledWith({
+      kind: undefined, status: undefined, page: 1, pageSize: 20,
+    }));
+    expect(await screen.findByText(EMPTY_TEXT)).toBeTruthy();
+    expect(screen.queryByText(NO_MATCH_TEXT)).toBeNull();
+    expect(screen.queryByText('清除筛选')).toBeNull();
   });
 });
