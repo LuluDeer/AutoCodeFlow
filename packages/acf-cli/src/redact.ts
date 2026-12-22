@@ -10,6 +10,10 @@
  * R35 N3：`--json` 错误体的 `params` 是任意嵌套对象（可能来自后端响应或 SDK
  * 挂载的 err.params）。`redactErrorDetail` 把键级 `[redacted]` 与值级 URL
  * userinfo 打码合成同一趟遍历；环、深度与非 plain object 一律有界处理。
+ *
+ * R36 S1：错误文本（message / 递归字符串叶子）除 URL userinfo 外，还识别裸
+ * `Bearer <token>`（大小写不敏感，保留原前缀）与裸 JWT（三段 base64url，header
+ * 与 payload 均以 `eyJ` 开头）→ `[redacted]`。普通长词、版本号、路径不变。
  */
 
 /** 敏感键值的统一掩码（与 URL userinfo 的 `[redacted]` 同形）。 */
@@ -41,7 +45,8 @@ export const MAX_DEPTH = 12;
  */
 const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*:\/\/)([^\s/?#\[\],;]+)@/gi;
 
-export function redactUrlUserInfo(text: string): string {
+/** 只做 URL userinfo 打码（R34-N3 判据，逐字未改）。 */
+function redactUrlUserInfoOnly(text: string): string {
   if (!text.includes('@')) return text;
   return text.replace(
     URL_USERINFO_RE,
@@ -50,6 +55,49 @@ export function redactUrlUserInfo(text: string): string {
         ? whole
         : `${scheme}${REDACTED_USERINFO}@`,
   );
+}
+
+// ── R36 S1：错误文本里的裸 Bearer / JWT ─────────────────────────────────────
+
+/**
+ * `Bearer <token>`：大小写不敏感，保留原前缀（`Bearer ` 的大小写与空白）。
+ * token 字符集按 RFC 6750 的 b64token：`ALPHA / DIGIT / "-" / "." / "_" / "~" /
+ * "+" / "/"`，允许尾随 `=` 填充。`[` / `<` 不在字符集内，所以已经打码的
+ * `Bearer [redacted]` 与占位形态 `Bearer <token>` 不会再次命中（幂等）。
+ */
+const BEARER_TOKEN_RE = /(\bBearer[ \t]+)[A-Za-z0-9._~+/-]+=*/gi;
+
+/**
+ * 裸 JWT：三段 base64url，header 与 payload 均以 `eyJ` 开头（JSON `{"` 的
+ * base64url 前缀）。前后用 base64url 字符的 lookaround 锚定，避免把更长
+ * base64url 串的中间片段当成 JWT；第三段允许为空（alg:none 无签名 JWT 也是凭据）。
+ * 普通长词没有点、版本号（1.2.3）与路径不匹配 `eyJ…eyJ…` 形状，不会被误伤。
+ */
+const JWT_RE =
+  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*(?![A-Za-z0-9_-])/g;
+
+/**
+ * R36 S1：文本凭据统一打码（URL userinfo → 裸 Bearer → 裸 JWT）。
+ *
+ * 幂等：已打码的 `[redacted]` 不再命中任何一条规则。只做字符串替换，不 trim、
+ * 不折叠空白——调用方（formatApiError）随后仍走 sanitizeErrorText。
+ */
+export function redactCredentialText(text: string): string {
+  let out = redactUrlUserInfoOnly(text);
+  if (out.toLowerCase().includes('bearer')) {
+    out = out.replace(BEARER_TOKEN_RE, (_whole: string, prefix: string) => prefix + REDACTED);
+  }
+  if (out.includes('eyJ')) out = out.replace(JWT_RE, REDACTED);
+  return out;
+}
+
+/**
+ * 兼容导出（R34-N3 起的名字）：R36 起文本凭据统一由 `redactCredentialText`
+ * 承担，`formatApiError` 等既有调用点经由本函数同样获得裸 Bearer/JWT 打码；
+ * URL userinfo 的判据与输出逐字不变。
+ */
+export function redactUrlUserInfo(text: string): string {
+  return redactCredentialText(text);
 }
 
 // ── R35 N3：错误详情深度脱敏 ───────────────────────────────────────────────
@@ -224,8 +272,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 /**
  * R35 N3：错误详情（`--json` 的 `params`）深度脱敏纯函数。
  *
- * - plain object / array 递归；字符串叶子复用 `redactUrlUserInfo`，其它基本类型
- *   原样保留；
+ * - plain object / array 递归；字符串叶子复用 `redactCredentialText`（URL
+ *   userinfo + 裸 Bearer/JWT），其它基本类型原样保留；
  * - 敏感键名归一化后包含凭据词干 ⇒ 整值 `[redacted]`（不递归其内部）；
  *   正常字段（taskId / name / count / status / limit / message、token 计数与
  *   secret 名称/类型等元信息）逐字保留；
@@ -241,7 +289,7 @@ export function redactErrorDetail(
   seen = new WeakSet<object>(),
 ): unknown {
   if (depth > MAX_DEPTH) return DEPTH_LIMIT;
-  if (typeof value === 'string') return redactUrlUserInfo(value);
+  if (typeof value === 'string') return redactCredentialText(value);
   if (value === null || typeof value !== 'object') {
     return typeof value === 'function' ? UNSERIALIZABLE : value;
   }

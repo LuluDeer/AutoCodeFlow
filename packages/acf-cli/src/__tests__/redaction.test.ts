@@ -607,3 +607,195 @@ describe("redactErrorDetail：错误详情深度脱敏（R35 N3）", () => {
     }
   });
 });
+
+// ── R36 S1：非敏感键 / message 里的裸 Bearer 与 JWT ─────────────────────────
+
+const RAW_BEARER = "RAW_BEARER_TOKEN_123";
+const RAW_JWT =
+  "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJhZG1pbiJ9.c2lnbmF0dXJlLXJhdy1zZWNyZXQ";
+
+describe("R36 S1：错误文本里的裸 Bearer / JWT 打码", () => {
+  it("裸 Bearer：大小写不敏感、保留原前缀、token → [redacted]，已打码/占位形态幂等", async () => {
+    const { redactCredentialText, redactUrlUserInfo } = await import(
+      "../redact.js"
+    );
+
+    expect(
+      redactCredentialText(`upstream said Bearer ${RAW_BEARER} rejected`),
+    ).toBe("upstream said Bearer [redacted] rejected");
+    expect(redactCredentialText(`bearer ${RAW_BEARER}`)).toBe(
+      "bearer [redacted]",
+    );
+    expect(redactCredentialText(`BEARER   ${RAW_BEARER}`)).toBe(
+      "BEARER   [redacted]",
+    );
+    expect(redactCredentialText("Authorization: bearer abc.def-123_~+/==")).toBe(
+      "Authorization: bearer [redacted]",
+    );
+    expect(redactCredentialText("Bearer [redacted]")).toBe(
+      "Bearer [redacted]",
+    );
+    expect(redactCredentialText("Bearer <token>")).toBe("Bearer <token>");
+    // 兼容入口（formatApiError 仍经由它）同样获得文本凭据打码。
+    expect(redactUrlUserInfo(`Bearer ${RAW_BEARER}`)).toBe(
+      "Bearer [redacted]",
+    );
+  });
+
+  it("裸 JWT：三段 base64url 且 header/payload 以 eyJ 开头 → [redacted]；普通长词/版本号/路径不变", async () => {
+    const { redactCredentialText } = await import("../redact.js");
+
+    expect(redactCredentialText(`token=${RAW_JWT} end`)).toBe(
+      "token=[redacted] end",
+    );
+    expect(redactCredentialText(`(${RAW_JWT})`)).toBe("([redacted])");
+    expect(
+      redactCredentialText("eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0."),
+    ).toBe("[redacted]");
+    expect(redactCredentialText(`Bearer ${RAW_JWT}`)).toBe(
+      "Bearer [redacted]",
+    );
+    for (const safe of [
+      "averylongordinarywordwithoutspaces",
+      "version 1.2.3+456",
+      "/usr/local/bin/node",
+      "src/main/runtime-downloader.ts",
+      "abc.def.ghi",
+      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0", // 只有两段
+      "prefixeyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig", // 非 base64url 边界
+    ]) {
+      expect(redactCredentialText(safe), safe).toBe(safe);
+    }
+    expect(redactCredentialText("Bearer [redacted] / [redacted]")).toBe(
+      "Bearer [redacted] / [redacted]",
+    );
+  });
+
+  it("redactErrorDetail：message / 非敏感键字符串 / 数组 / 深层嵌套都打码，不修改入参", async () => {
+    const { redactErrorDetail } = await import("../redact.js");
+    const input = {
+      message: `upstream rejected Bearer ${RAW_BEARER} and ${RAW_JWT}`,
+      params: {
+        note: `retry with bearer ${RAW_BEARER}`,
+        items: [
+          RAW_JWT,
+          {
+            detail: `jwt=${RAW_JWT}`,
+            normal: "v1.2.3 /usr/local/bin/node",
+          },
+        ],
+        taskId: "t-1",
+        count: 2,
+      },
+      list: [`Bearer ${RAW_BEARER}`],
+    };
+    const snapshot = JSON.stringify(input);
+    const out = redactErrorDetail(input) as {
+      message: string;
+      params: {
+        note: string;
+        items: [string, { detail: string; normal: string }];
+        taskId: string;
+        count: number;
+      };
+      list: string[];
+    };
+
+    expect(out.message).toBe("upstream rejected Bearer [redacted] and [redacted]");
+    expect(out.params.note).toBe("retry with bearer [redacted]");
+    expect(out.params.items[0]).toBe(REDACTED);
+    expect(out.params.items[1].detail).toBe("jwt=[redacted]");
+    expect(out.params.items[1].normal).toBe("v1.2.3 /usr/local/bin/node");
+    expect(out.params.taskId).toBe("t-1");
+    expect(out.params.count).toBe(2);
+    expect(out.list).toEqual(["Bearer [redacted]"]);
+
+    const text = JSON.stringify(out);
+    expect(text).not.toContain(RAW_BEARER);
+    expect(text).not.toContain(RAW_JWT);
+    expect(JSON.stringify(input)).toBe(snapshot);
+    expect(input.params.note).toContain(RAW_BEARER);
+    expect(out).not.toBe(input);
+  });
+
+  it("formatApiError 人读：后端 message / 本地 Error 的裸 Bearer 与 JWT 都打码，仍为单行", async () => {
+    const { formatApiError } = await import("../client.js");
+    const out = formatApiError(
+      axiosError(
+        401,
+        `token rejected: bearer ${RAW_BEARER}; jwt ${RAW_JWT}\nnext line`,
+      ),
+    );
+    expect(out).toContain(
+      "Unauthorized (401): token rejected: bearer [redacted]; jwt [redacted] next line",
+    );
+    expect(out).not.toContain(RAW_BEARER);
+    expect(out).not.toContain(RAW_JWT);
+    expect(out).not.toMatch(/[\u0000-\u001f]/);
+
+    const local = formatApiError(new Error(`local Bearer ${RAW_BEARER}`));
+    expect(local).toBe("local Bearer [redacted]");
+  });
+
+  it("apiErrorToJson --json：message 与 params 叶子都打码；普通字段与 URL userinfo 语义保留", async () => {
+    const { apiErrorToJson } = await import("../ui.js");
+    const e = {
+      isAxiosError: true,
+      message: "Request failed with status code 401",
+      response: {
+        status: 401,
+        data: {
+          code: 401,
+          errorCode: "UNAUTHORIZED",
+          message: `Bearer ${RAW_BEARER} rejected; see https://u:p@h/x`,
+          params: {
+            note: `retry Bearer ${RAW_BEARER}`,
+            list: [RAW_JWT, { detail: RAW_JWT }],
+            docsUrl: "https://docs.example.com/guide?tab=1#intro",
+            version: "1.2.3",
+          },
+        },
+      },
+    };
+
+    const payload = apiErrorToJson("scope", e);
+    const line = JSON.stringify(payload);
+    expect(line).not.toContain(RAW_BEARER);
+    expect(line).not.toContain(RAW_JWT);
+    expect(line).not.toContain("u:p@h");
+    expect(payload.message).toBe(
+      "Bearer [redacted] rejected; see https://[redacted]@h/x",
+    );
+    expect(payload.params).toEqual({
+      note: "retry Bearer [redacted]",
+      list: [REDACTED, { detail: REDACTED }],
+      docsUrl: "https://docs.example.com/guide?tab=1#intro",
+      version: "1.2.3",
+    });
+    // 原始入参不被改写。
+    expect(e.response.data.params.note).toContain(RAW_BEARER);
+  });
+
+  it("emitUsageError 人读：本地用法错误里的 Bearer/JWT 也打码，普通文案不变", async () => {
+    const { emitUsageError } = await import("../ui.js");
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(((
+      code?: number,
+    ) => {
+      throw new Error(`process.exit(${code})`);
+    }) as never);
+    try {
+      expect(() =>
+        emitUsageError(`bad payload: Bearer ${RAW_BEARER} ${RAW_JWT}`),
+      ).toThrow(/process\.exit\(2\)/);
+      const out = errSpy.mock.calls.map((c) => c.join(" ")).join("\n");
+      expect(out).toContain("bad payload: Bearer [redacted] [redacted]");
+      expect(out).not.toContain(RAW_BEARER);
+      expect(out).not.toContain(RAW_JWT);
+      expect(out).toContain("--help");
+    } finally {
+      errSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
+  });
+});
