@@ -32,7 +32,12 @@ import {
 import { TaskTemplate } from "./entities/task-template.entity";
 import { WriteGuard } from "../../common/decorators/write-guard.decorator";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
-import { AuthUser } from "../../common/interfaces/auth-user.interface";
+import {
+  isApiKeyUser,
+  type RequestUser,
+} from "../../common/interfaces/auth-user.interface";
+import { AppError } from "../../common/errors/app-error";
+import { UserRole } from "../users/entities/user.entity";
 // D3-B-P2-2: 模板删除审计落证。
 import { AuditService } from "../audit/audit.service";
 import { SimpleOkResponseDto } from "../auth/dto/misc-response.dto";
@@ -66,6 +71,32 @@ export class TaskTemplateController {
     // D3-B-P2-2: 模板删除审计落证。
     private readonly audit: AuditService,
   ) {}
+
+  /**
+   * A10（R37）：主体归一唯一入口（对齐 artifacts.viewerUserId 口径）。
+   *
+   * API Key 主体只有 `userId/keyPrefix/apiKeyId/scope`，没有 `id/username/role`；
+   * 直接透传 `user.id` 会把 `createdBy` 落成 `user:undefined|` 孤儿键，且同名
+   * 用户可借 legacy 分支接管。这里以 `userId` 为权威数值 id，`role` 缺省即
+   * 非 ADMIN，审计用户名沿用 `api-key:<prefix>`（与 task.controller 同款）。
+   * id 非有限正整数时 fail-closed（400），绝不生成损坏属主键。
+   */
+  private resolveActor(user: RequestUser | undefined): {
+    id: number;
+    username: string;
+    role?: UserRole;
+  } {
+    if (!user) throw new AppError("INVALID_VALUE_FORMAT");
+    const rawId = isApiKeyUser(user) ? user.userId : user.id;
+    const id = Number(rawId);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new AppError("INVALID_VALUE_FORMAT");
+    }
+    if (isApiKeyUser(user)) {
+      return { id, username: `api-key:${user.keyPrefix ?? ""}` };
+    }
+    return { id, username: user.username ?? "", role: user.role };
+  }
 
   @Get()
   @ApiOperation({
@@ -123,15 +154,12 @@ export class TaskTemplateController {
   async update(
     @Param("id", ParseUuidShapePipe) id: string,
     @Body() dto: UpdateTaskTemplateDto,
-    @CurrentUser() user: AuthUser,
+    @CurrentUser() user: RequestUser,
   ): Promise<TaskTemplate> {
-    const updated = await this.svc.update(id, dto, {
-      id: user.id,
-      username: user.username,
-      role: user.role,
-    });
+    const actor = this.resolveActor(user);
+    const updated = await this.svc.update(id, dto, actor);
     await this.audit.log({
-      username: user.username,
+      username: actor.username,
       action: "task_template.update",
       resource: "task_template",
       resourceId: id,
@@ -158,12 +186,13 @@ export class TaskTemplateController {
   @ApiResponse({ status: 409, description: "模板 key 已存在" })
   create(
     @Body() dto: CreateTaskTemplateDto,
-    @CurrentUser() user: AuthUser,
+    @CurrentUser() user: RequestUser,
   ): Promise<TaskTemplate> {
+    const actor = this.resolveActor(user);
     // R39-A1：记录创建人**身份**（service 落成 `user:<id>|<username>` 属主键）。
     // 此前这里传 user.username，属主判定按可回收的 username 键 → 删号后同名
     // 新号继承删除权。
-    return this.svc.create(dto, { id: user.id, username: user.username });
+    return this.svc.create(dto, actor);
   }
 
   /**
@@ -216,16 +245,14 @@ export class TaskTemplateController {
   @ApiResponse({ status: 409, description: "模板 key 已存在（不复用既有行）" })
   async importTemplate(
     @Body() body: Record<string, unknown>,
-    @CurrentUser() user: AuthUser,
+    @CurrentUser() user: RequestUser,
   ): Promise<TaskTemplate> {
-    const imported = await this.svc.importManifest(body ?? {}, {
-      id: user.id,
-      username: user.username,
-    });
+    const actor = this.resolveActor(user);
+    const imported = await this.svc.importManifest(body ?? {}, actor);
     // 导入落证：与删除端点同款（action 字面量，域=task_template）。
     // detail 只放事实（版本 / 内容锚 / config 来源 / 落库 key），不放正文。
     await this.audit.log({
-      username: user.username,
+      username: actor.username,
       action: "task_template.import",
       resource: "task_template",
       resourceId: imported.template.id,
@@ -271,9 +298,10 @@ export class TaskTemplateController {
     // 第二轮审计（A1）：实例化此前不注入请求方，TaskService.create 拿不到
     // user → 落库 ownerUserId 恒 null，非 ADMIN 创建者对自己建的任务写面 403
     // （assertCanWrite 对 NULL 属主仅放行 ADMIN）。与同文件 create 端点同款。
-    @CurrentUser() user: AuthUser,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.svc.instantiate(id, body ?? {}, user);
+    const actor = this.resolveActor(user);
+    return this.svc.instantiate(id, body ?? {}, { id: actor.id });
   }
 
   @WriteGuard("task-template", { scope: "authenticated" })
@@ -291,18 +319,15 @@ export class TaskTemplateController {
   @ApiOkResponse({ type: SimpleOkResponseDto })
   async remove(
     @Param("id", ParseUuidShapePipe) id: string,
-    @CurrentUser() user: AuthUser,
+    @CurrentUser() user: RequestUser,
   ): Promise<{ ok: true }> {
+    const actor = this.resolveActor(user);
     // 属主或 ADMIN 才可删；NULL 历史行仅 ADMIN。
     // R39-A1：必须带上 user.id——属主判定按 id（历史行才回退比 username）。
-    await this.svc.remove(id, {
-      id: user.id,
-      username: user.username,
-      role: user.role,
-    });
+    await this.svc.remove(id, actor);
     // D3-B-P2-2: 删除落证。
     await this.audit.log({
-      username: user.username,
+      username: actor.username,
       action: "task_template.delete",
       resource: "task_template",
       resourceId: id,

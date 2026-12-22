@@ -7906,10 +7906,10 @@
             "x-i18n-en": "Decision action: grant/deny is restricted to ADMINs and subject to the four-eyes principle (the requester cannot approve their own request); withdraw allows only the creator to withdraw their own pending approval request"
           },
           "note": {
-            "description": "处置附言（可选；不参与服务端判定，仅供前端展示/排查，最长 500 字）",
+            "description": "处置附言（可选；不参与服务端判定。trim 后非空才落审计 detail.note，最长 500 字；缺失/纯空白不落）",
             "maxLength": 500,
             "type": "string",
-            "x-i18n-en": "Optional decision note (not used by server logic; for UI display and troubleshooting, max 500 chars)"
+            "x-i18n-en": "Optional decision note (not used by server logic; only non-blank after trim is recorded in audit detail.note, max 500 chars; omitted/blank is not recorded)"
           },
           "scope": {
             "description": "批准作用域（仅 decision=grant 有效）：once=只批准本次、不派生会话级免审；session=派生本会话同工具同参数的免审（仅白名单工具；缺省=session，与既有行为等价）。deny/withdraw 忽略本字段",
@@ -38040,7 +38040,7 @@
     },
     "/executor-packages/{id}/download": {
       "get": {
-        "description": "接受执行器共享令牌，或属于当前启用管理员的未撤销 access JWT（role=ADMIN、账户启用、会话版本匹配）。JWT 通道与 jwt.strategy 同口径查用户库；登出、改密、停用或降权后立即失效。",
+        "description": "接受执行器共享令牌，或属于当前启用管理员的未撤销 access JWT（role=ADMIN、账户启用、会话版本匹配、sid 对应会话未吊销）。JWT 通道与 jwt.strategy 共用同一份会话有效性判定；登出、改密、停用、降权或单会话吊销后立即失效。",
         "operationId": "ExecutorPackageController_download",
         "parameters": [
           {
@@ -38102,7 +38102,7 @@
           "Executor Package Management"
         ],
         "x-i18n-en": {
-          "description": "Accepts the executor shared token, or a non-revoked access JWT of the currently enabled administrator (role=ADMIN, account enabled, session version matching). The JWT channel checks the user store with the same semantics as jwt.strategy; it becomes invalid immediately after logout, password change, deactivation or demotion.",
+          "description": "Accepts the executor shared token, or a non-revoked access JWT belonging to the current enabled admin (role=ADMIN, active account, matching sessionVersion, and sid session not revoked). The JWT channel shares the same session-validity check as jwt.strategy; logout, password change, disable, demotion, or single-session revocation takes effect immediately.",
           "summary": "Download executor package file"
         }
       }

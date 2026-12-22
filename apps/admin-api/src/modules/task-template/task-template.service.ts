@@ -15,6 +15,7 @@ import {
   expandTemplateConfigIntoTaskDto,
   isTemplateOwner,
   suggestTemplateKey,
+  stripSecretMaterial,
   type TemplateOwnerRef,
 } from "./task-template.util";
 import {
@@ -51,7 +52,8 @@ export interface ImportedTaskTemplate {
  * （fail-closed），绝不回退到比名字。
  */
 export interface TemplateRequester extends TemplateOwnerRef {
-  role: UserRole;
+  // API Key 主体无 role（非 ADMIN）；仅 id 参与属主判定。
+  role?: UserRole;
 }
 
 /**
@@ -75,15 +77,30 @@ export class TaskTemplateService {
   // P3-1：任务模板为小表（官方模板 + 每用户少量自定义），全表 find 无需分页——
   // 刻意保持现状。
   async findAll(): Promise<TaskTemplate[]> {
-    return this.repo.find({
+    const rows = await this.repo.find({
       order: { isOfficial: "DESC", createdAt: "DESC" },
     });
+    const sanitized = rows.map((tpl) => this.sanitizeRead(tpl));
+    // 全部干净时返回原数组引用，保持既有「findAll 透传 repo.find」契约。
+    return sanitized.every((t, i) => t === rows[i]) ? rows : sanitized;
   }
 
   async findOne(id: string): Promise<TaskTemplate> {
+    return this.sanitizeRead(await this.requireRaw(id));
+  }
+
+  /** 写路径用原始实体（不经过读面脱敏，避免把掩码副本 save 回库）。 */
+  private async requireRaw(id: string): Promise<TaskTemplate> {
     const tpl = await this.repo.findOne({ where: { id } });
     if (!tpl) throw new AppError("TASK_TEMPLATE_NOT_FOUND");
     return tpl;
+  }
+
+  /** A7 读面收口：存量 config 中的 secret 形态键一律剔除，零明文出域。 */
+  private sanitizeRead(tpl: TaskTemplate): TaskTemplate {
+    const config = stripSecretMaterial(tpl.config);
+    if (config === tpl.config) return tpl;
+    return { ...tpl, config: config as Record<string, unknown> };
   }
 
   /** 供 task.service 展开用：按 uuid 取 config（不存在 404）。 */
@@ -294,7 +311,7 @@ export class TaskTemplateService {
     dto: UpdateTaskTemplateDto,
     requester: TemplateRequester,
   ): Promise<TaskTemplate> {
-    const tpl = await this.findOne(id);
+    const tpl = await this.requireRaw(id);
     this.assertMutable(tpl, requester);
 
     if (dto.config !== undefined) {
@@ -315,7 +332,7 @@ export class TaskTemplateService {
   }
 
   async remove(id: string, requester: TemplateRequester): Promise<void> {
-    const tpl = await this.findOne(id);
+    const tpl = await this.requireRaw(id);
     this.assertMutable(tpl, requester);
     await this.repo.delete({ id });
   }

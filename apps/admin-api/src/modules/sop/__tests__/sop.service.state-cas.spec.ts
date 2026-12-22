@@ -324,7 +324,7 @@ describe("R33-A2 状态机 · 进度心跳不得复活终态", () => {
 });
 
 describe("R33-A2 状态机 · maxRounds 触顶置 blocked 不得覆写终态", () => {
-  it("触顶时并发完成已落库 → completed 不得被改成 blocked", async () => {
+  it("触顶时并发完成已落库 → completed 不得被改成 blocked，且让位不落孤儿澄清/假升级", async () => {
     const h = harness({
       assignment: {
         status: "blocked",
@@ -336,13 +336,19 @@ describe("R33-A2 状态机 · maxRounds 触顶置 blocked 不得覆写终态", (
         h.assignmentRow.status = "completed";
       },
     });
-    await h.service.ingestClarification({
-      assignmentId: "a1",
-      executorId: "e1",
-      question: "第 5 轮了还能继续吗？",
+    await expect(
+      h.service.ingestClarification({
+        assignmentId: "a1",
+        executorId: "e1",
+        question: "第 5 轮了还能继续吗？",
+      }),
+    ).rejects.toMatchObject({
+      errorCode: "SOP_ASSIGNMENT_TERMINAL_CLARIFICATION",
     });
 
     expect(h.assignmentRow.status).toBe("completed");
+    expect(h.clarificationRows).toHaveLength(0);
+    expect(h.service["notifications"].notify).not.toHaveBeenCalled();
   });
 });
 

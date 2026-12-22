@@ -1,6 +1,7 @@
 import { plainToInstance } from "class-transformer";
 import { validate, type ValidationError } from "class-validator";
 import { CreateTaskDto } from "../task/dto/create-task.dto";
+import { assertNoSecretMaterial } from "../task/task-definition.util";
 // LANG-ERR-01：用户可见失败抛稳定码 + 参数（文案由前端按用户语言翻译）。
 import { AppError } from "../../common/errors/app-error";
 
@@ -60,7 +61,63 @@ export async function assertValidTaskTemplateConfig(
       });
     }
   }
+  // A7（R37, SEC-02）：CreateTaskDto 的 secrets 是合法字段，但模板是全站已认证
+  // 主体可读的共享面——绝不把凭据明文落进 task_templates.config。复用任务定义
+  // 导出的 /secret/i 红线 helper，拒绝任何 secret 形态键（含嵌套），并归一成
+  // 模板域的 400 错误码，避免泄漏导出域文案。
+  try {
+    assertNoSecretMaterial(config, "config");
+  } catch (err) {
+    // AppError 构造时会把原型改挂到 Nest 内置异常类，故不能用 instanceof AppError。
+    if (
+      err &&
+      typeof err === "object" &&
+      (err as { errorCode?: unknown }).errorCode === "TASK_EXPORT_SECRET_LEAK"
+    ) {
+      const path =
+        (err as { params?: { path?: unknown } | null }).params?.path ??
+        "config";
+      throw new AppError("TASK_TEMPLATE_CONFIG_INVALID", {
+        detail: `secret material forbidden (SEC-02): ${String(path)}`,
+      });
+    }
+    throw err;
+  }
   return config as Record<string, unknown>;
+}
+
+/**
+ * A7 读面纵深防御：从模板 config 中递归剔除任何 `/secret/i` 键。
+ *
+ * 写入侧已 fail-closed 拒绝新 secrets；本函数保护**存量** `task_templates.config`
+ * 中的历史明文不被 list/one/instantiate 回传（不回写数据库，待一次性清理迁移）。
+ */
+export function stripSecretMaterial(node: unknown): unknown {
+  if (Array.isArray(node)) {
+    let changed = false;
+    const out = node.map((item) => {
+      const next = stripSecretMaterial(item);
+      if (next !== item) changed = true;
+      return next;
+    });
+    return changed ? out : node;
+  }
+  if (node && typeof node === "object") {
+    let changed = false;
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(node)) {
+      if (/secret/i.test(key)) {
+        changed = true;
+        continue;
+      }
+      const next = stripSecretMaterial(value);
+      if (next !== value) changed = true;
+      out[key] = next;
+    }
+    // 无 secret 时原样返回引用，保持既有「读面透传实体」契约。
+    return changed ? out : node;
+  }
+  return node;
 }
 
 /**
@@ -161,6 +218,10 @@ export type ParsedTemplateOwner =
  * 截断——列宽 100，`user:`(5) + id(≤10) + `|`(1) 之后剩余空间才是展示段。
  */
 export function buildTemplateOwnerKey(owner: TemplateOwnerRef): string {
+  // A10（R37）：owner.id 非有限正整数时绝不产出 `user:undefined|` 这类损坏键。
+  if (!Number.isSafeInteger(owner?.id) || owner.id <= 0) {
+    throw new AppError("INVALID_VALUE_FORMAT");
+  }
   const base = `${TEMPLATE_OWNER_PREFIX}${owner.id}|`;
   const room = TEMPLATE_OWNER_KEY_MAX_LENGTH - base.length;
   const name = String(owner.username ?? "").slice(0, Math.max(room, 0));
@@ -195,10 +256,16 @@ export function isTemplateOwner(
   requester: TemplateOwnerRef,
 ): boolean {
   if (raw == null || raw === "") return false;
+  // A10（R37）：对非有限 id 一律 fail-closed，绝不回退到 legacy 的 username 比对。
+  if (!Number.isSafeInteger(requester?.id) || requester.id <= 0) return false;
   const parsed = parseTemplateOwnerKey(raw);
   if (parsed.kind === "keyed") {
-    return typeof requester?.id === "number" && parsed.userId === requester.id;
+    return parsed.userId === requester.id;
   }
+  // 形如 `user:undefined|` 的损坏键不是合法 legacy username：旧 API Key 写入
+  // 会落成该字面量，若注册同名用户按 legacy 分支比对即越权接管。只有 ADMIN
+  // （assertMutable）可管理这类行。
+  if (raw.startsWith(TEMPLATE_OWNER_PREFIX)) return false;
   return parsed.username === requester?.username;
 }
 
