@@ -265,40 +265,74 @@ const data = loadTs('data.ts');
   eq(searchQueries.length, 0, '空查询不查索引');
 
   const inputOf = (t) => findFirst(t, (node) => node.type === 'input');
+  const localMs = cc.LOCAL_TRANSCRIPT_DEBOUNCE_MS;
+  eq(localMs, 120, 'R33：本地正文检索防抖 120ms');
   inputOf(tree).props.onChange({ target: { value: 'needle' } });
   tree = runner.render(() => cc.default(props));
   runner.flush();
   eq(indexBuilds, 1, '同 sessions 引用下按键不重建索引');
+  eq(searchQueries.length, 0, 'R33：防抖窗口内不扫索引（旧实现每键全扫）');
+  ok(!groupByTitle(tree, '正文匹配'), 'R33：防抖窗口内不展示旧 query 的本地命中');
+  eq(remoteCalls, [], '远端请求仍在 200ms 防抖窗口内未发');
+
+  await sleep(localMs + 30);
+  tree = runner.render(() => cc.default(props));
+  runner.flush();
   eq(searchQueries.at(-1), 'needle', '按小写 query 查预建索引');
+  eq(searchQueries.length, 1, 'R33：一次停顿只扫一次索引');
   eq(legacyCalls, 0, 'CommandCenter 不再调用每键重扫的 searchTranscript');
   let group = groupByTitle(tree, '正文匹配');
-  ok(Boolean(group), '本地索引命中立即可见');
+  ok(Boolean(group), '本地索引命中在防抖后可见');
   eq(group.props.items.map((item) => item.id), ['transcript:s1', 'transcript:s2', 'transcript:s3'],
     '索引命中按会话顺序');
   eq(remoteCalls, [], '远端请求仍在 200ms 防抖窗口内未发');
 
   const queriesAfterFirst = searchQueries.length;
   tree = runner.render(() => cc.default(props));
-  eq(searchQueries.length, queriesAfterFirst, '同 query 重渲染复用 memo 结果');
+  eq(searchQueries.length, queriesAfterFirst, '同 query 重渲染复用 memo/缓存结果');
   eq(indexBuilds, 1, '重渲染不重建索引');
 
-  await sleep(260);
+  await sleep(120);
   tree = runner.render(() => cc.default(props));
   eq(remoteCalls, ['needle'], '200ms 防抖后只发一次远端请求');
   group = groupByTitle(tree, '正文匹配');
   eq(group.props.items.map((item) => item.id),
     ['transcript:remote-1', 'transcript:s1', 'transcript:s2', 'transcript:s3'], '远端优先合并本地索引命中');
 
+  // R33：连续键入（needle2 → uppercase）窗口内只扫最后停下的 query，中间 query 不扫描。
+  inputOf(tree).props.onChange({ target: { value: 'needle2' } });
+  tree = runner.render(() => cc.default(props));
+  runner.flush();
   inputOf(tree).props.onChange({ target: { value: 'uppercase' } });
   tree = runner.render(() => cc.default(props));
   runner.flush();
+  eq(searchQueries.length, queriesAfterFirst, 'R33：连续键入窗口内不扫描任何中间 query');
+  ok(!groupByTitle(tree, '正文匹配'), 'R33：旧 query 的命中不冒充新 query（过期结果丢弃）');
+  eq(remoteCalls, ['needle'], '换 query 后远端仍在防抖窗口内');
+
+  await sleep(localMs + 30);
+  tree = runner.render(() => cc.default(props));
+  runner.flush();
+  eq(searchQueries.at(-1), 'uppercase', 'R33：防抖后只扫最后停下的 query');
+  eq(searchQueries.length, queriesAfterFirst + 1, 'R33：连续键入只产生一次索引扫描');
   group = groupByTitle(tree, '正文匹配');
   eq(group.props.items.map((item) => item.id), ['transcript:s2'], '新 query 只命中对应会话');
   eq(indexBuilds, 1, '换 query 仍不重建索引');
   eq(remoteCalls, ['needle'], '换 query 后远端仍在防抖窗口内');
-  await sleep(260);
+  await sleep(120);
   tree = runner.render(() => cc.default(props));
   eq(remoteCalls, ['needle', 'uppercase'], '新 query 防抖后发一次');
+
+  // R33：回到检索过的 query → 命中命中缓存（不重扫），结果立即出现。
+  const queriesBeforeCacheHit = searchQueries.length;
+  inputOf(tree).props.onChange({ target: { value: 'needle' } });
+  tree = runner.render(() => cc.default(props));
+  runner.flush();
+  tree = runner.render(() => cc.default(props));
+  eq(searchQueries.length, queriesBeforeCacheHit, 'R33：已检索过的 query 命中缓存不重扫');
+  group = groupByTitle(tree, '正文匹配');
+  ok(Boolean(group) && group.props.items.some((item) => item.id === 'transcript:s1'),
+    'R33：缓存命中结果立即可见');
 
   const nextSessions = [
     ...sessions,
@@ -308,6 +342,11 @@ const data = loadTs('data.ts');
   tree = runner.render(() => cc.default({ ...props, sessions: nextSessions }));
   runner.flush();
   eq(indexBuilds, 2, 'sessions 引用变化时重建索引一次');
+  eq(searchQueries.length, queriesBeforeCacheHit, 'R33：新 index 防抖窗口内不扫');
+  await sleep(localMs + 30);
+  tree = runner.render(() => cc.default({ ...props, sessions: nextSessions }));
+  runner.flush();
+  eq(searchQueries.length, queriesBeforeCacheHit + 1, 'R33：sessions 变化后缓存失效，按新索引重扫一次');
   group = groupByTitle(tree, '正文匹配');
   ok(group.props.items.some((item) => item.id === 'transcript:s4'), '新 sessions 的索引命中新会话');
 
@@ -323,6 +362,19 @@ const data = loadTs('data.ts');
     eq(state.hits, first.hits, '关闭时 hits 引用稳定');
     state = hookRunner.render(() => useSessionSearch(false, 'needle'));
     eq(state.hits, first.hits, '未激活时 hits 与空数组同引用');
+  }
+  // R33：本地检索未激活/空 query 时同样复用空数组引用。
+  {
+    const hookRunner = makeHookRunner();
+    const { useLocalTranscriptSearch } = loadTs('CommandCenter.tsx', { ...ccDeps, react: hookRunner.React });
+    const emptyIndex = data.buildTranscriptIndex([]);
+    let hits = hookRunner.render(() => useLocalTranscriptSearch(false, '', emptyIndex));
+    hookRunner.flush();
+    const firstHits = hits;
+    hits = hookRunner.render(() => useLocalTranscriptSearch(false, 'needle', emptyIndex));
+    eq(hits, firstHits, 'R33：未激活时 hits 与空数组同引用');
+    hits = hookRunner.render(() => useLocalTranscriptSearch(true, '   ', emptyIndex));
+    eq(hits, firstHits, 'R33：空 query 时 hits 与空数组同引用');
   }
 }
 

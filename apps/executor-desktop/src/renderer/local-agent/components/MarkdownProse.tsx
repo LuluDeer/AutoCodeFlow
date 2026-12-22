@@ -258,6 +258,90 @@ function parseBlocks(raw: string): MarkdownBlock[] {
   return blocks;
 }
 
+/**
+ * R33：解析结果按正文文本缓存。旧实现每次渲染（对话区每键入都会重渲染）都重新
+ * 走一遍正则分割 + 行扫描；正文未变时直接复用上次的 blocks（LRU，超长文本不入缓存）。
+ */
+const MARKDOWN_CACHE_LIMIT = 32;
+const MAX_CACHED_MARKDOWN_TEXT = 200_000;
+
+interface MarkdownCacheStats {
+  parseCount: number;
+  parseHits: number;
+  tokenizeCount: number;
+  tokenizeHits: number;
+}
+const markdownCacheStats: MarkdownCacheStats = {
+  parseCount: 0, parseHits: 0, tokenizeCount: 0, tokenizeHits: 0,
+};
+
+function createLruCache<Key, Value>(limit: number) {
+  const entries = new Map<Key, Value>();
+  return {
+    get(key: Key): Value | undefined {
+      if (!entries.has(key)) return undefined;
+      const value = entries.get(key) as Value;
+      entries.delete(key);
+      entries.set(key, value);
+      return value;
+    },
+    set(key: Key, value: Value): void {
+      if (entries.has(key)) entries.delete(key);
+      entries.set(key, value);
+      while (entries.size > limit) {
+        const oldest = entries.keys().next().value;
+        if (oldest === undefined) break;
+        entries.delete(oldest);
+      }
+    },
+    clear(): void { entries.clear(); },
+  };
+}
+
+const blockCache = createLruCache<string, MarkdownBlock[]>(MARKDOWN_CACHE_LIMIT);
+const inlineCache = createLruCache<string, InlineToken[]>(MARKDOWN_CACHE_LIMIT * 4);
+
+function parseBlocksCached(raw: string): MarkdownBlock[] {
+  const text = typeof raw === 'string' ? raw : '';
+  if (text === '') return [];
+  const cached = blockCache.get(text);
+  if (cached !== undefined) {
+    markdownCacheStats.parseHits += 1;
+    return cached;
+  }
+  markdownCacheStats.parseCount += 1;
+  const blocks = parseBlocks(text);
+  if (text.length <= MAX_CACHED_MARKDOWN_TEXT) blockCache.set(text, blocks);
+  return blocks;
+}
+
+function tokenizeInlineCached(text: string): InlineToken[] {
+  const cached = inlineCache.get(text);
+  if (cached !== undefined) {
+    markdownCacheStats.tokenizeHits += 1;
+    return cached;
+  }
+  markdownCacheStats.tokenizeCount += 1;
+  const tokens = tokenizeInlineMarkdown(text);
+  if (text.length <= MAX_CACHED_MARKDOWN_TEXT) inlineCache.set(text, tokens);
+  return tokens;
+}
+
+/** selftest/诊断用：解析与行内分词次数（缓存命中不计入 count）。 */
+export function markdownProseCacheStats(): MarkdownCacheStats {
+  return { ...markdownCacheStats };
+}
+
+/** 清空解析缓存（LRU 之外的手动出口；selftest 用它把计数从零开始）。 */
+export function clearMarkdownProseCaches(): void {
+  blockCache.clear();
+  inlineCache.clear();
+  markdownCacheStats.parseCount = 0;
+  markdownCacheStats.parseHits = 0;
+  markdownCacheStats.tokenizeCount = 0;
+  markdownCacheStats.tokenizeHits = 0;
+}
+
 function tokenizeInlineMarkdown(text: string): InlineToken[] {
   const tokens: InlineToken[] = [];
   const pushText = (value: string): void => {
@@ -382,7 +466,7 @@ function renderHighlightedText(
 }
 
 function renderInline(text: string, keyPrefix: string, findState: MarkdownFindState | null = null): React.ReactNode[] {
-  const tokens = tokenizeInlineMarkdown(text);
+  const tokens = tokenizeInlineCached(text);
   return tokens.map((token, idx) => {
     const key = `${keyPrefix}-${idx}`;
     if (token.type === 'code') {
@@ -437,7 +521,7 @@ export function MarkdownProse({
   find?: MarkdownProseFindOptions | null;
 }): React.JSX.Element {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const blocks = parseBlocks(text);
+  const blocks = parseBlocksCached(text);
   const contextFind = MarkdownProseFindContext ? React.useContext(MarkdownProseFindContext) : null;
   const effectiveFind = find ?? contextFind;
   const findState: MarkdownFindState | null = effectiveFind && typeof effectiveFind.query === 'string' && effectiveFind.query.trim() !== ''

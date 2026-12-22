@@ -7,6 +7,7 @@ import {
   matchesQuery, mergeTranscriptHits, pushHistory, readHistory, recentChangedFiles, removeHistory,
   scopeFromQuery, searchTranscriptIndex, sessionFileEntries,
 } from './data';
+import type { TranscriptIndex } from './data';
 import { EmptyState, PaletteGroup, TranscriptSearchNotice } from './PaletteRow';
 import { openHistoryDeepLink } from './history-deep-link';
 import {
@@ -183,6 +184,64 @@ export function useSessionSearch(open: boolean, query: string): {
   };
 }
 
+/** R33：本地正文检索防抖窗口（ms）。R32 已把索引预建一次，但每次按键仍扫全量索引。 */
+export const LOCAL_TRANSCRIPT_DEBOUNCE_MS = 120;
+const LOCAL_TRANSCRIPT_CACHE_LIMIT = 24;
+
+interface LocalTranscriptSnapshot {
+  query: string;
+  hits: TranscriptHit[];
+}
+
+/**
+ * R33：本地正文检索「防抖 + 命中缓存」。
+ * · 输入后 120ms 内不扫描索引；连续键入只在停下的最后一次 query 上扫一遍（过期定时器被清理）；
+ * · 同一 index 下按 query 缓存命中（LRU 上限 24），删字/重试/重渲染不重扫；
+ * · 结果带 query 标识，旧 query 的命中不会冒充新 query（过期结果丢弃）；
+ * · sessions 变化（新 index 引用）即整体失效，不会回放旧索引的命中。
+ */
+export function useLocalTranscriptSearch(
+  open: boolean,
+  query: string,
+  index: TranscriptIndex,
+): TranscriptHit[] {
+  const clean = typeof query === 'string' ? query.trim().toLowerCase() : '';
+  const active = open && clean !== '';
+  const [snapshot, setSnapshot] = useState<LocalTranscriptSnapshot>({
+    query: '', hits: EMPTY_TRANSCRIPT_HITS,
+  });
+  const cacheRef = useRef<{ index: TranscriptIndex; entries: Map<string, TranscriptHit[]> }>({
+    index, entries: new Map(),
+  });
+  if (cacheRef.current.index !== index) {
+    // sessions 变化 → 旧索引下的命中全部作废。
+    cacheRef.current = { index, entries: new Map() };
+  }
+  useEffect(() => {
+    if (!active) return undefined;
+    const cache = cacheRef.current.entries;
+    const cached = cache.get(clean);
+    if (cached !== undefined) {
+      setSnapshot((prev) => (prev.query === clean ? prev : { query: clean, hits: cached }));
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      const hits = searchTranscriptIndex(index, clean);
+      const entries = cacheRef.current.entries;
+      entries.set(clean, hits);
+      while (entries.size > LOCAL_TRANSCRIPT_CACHE_LIMIT) {
+        const oldest = entries.keys().next().value;
+        if (oldest === undefined) break;
+        entries.delete(oldest);
+      }
+      setSnapshot({ query: clean, hits });
+    }, LOCAL_TRANSCRIPT_DEBOUNCE_MS);
+    return () => { clearTimeout(timer); };
+  }, [active, clean, index]);
+  if (!active || snapshot.query !== clean) return EMPTY_TRANSCRIPT_HITS;
+  return snapshot.hits;
+}
+
 /** 结果区渲染：正文检索状态行 + 工作区文件失败提示 + 空态/分组，移出主组件控制函数体量。 */
 function renderCommandResults({
   transcriptActive,
@@ -276,11 +335,10 @@ export default function CommandCenter({
   const q = query.toLowerCase();
   // R32：会话变化时一次性建好小写正文索引（collectText + toLowerCase 只跑一次），
   // 每次按键只做 includes 匹配；命中与合并结果按依赖 memo，渲染间引用稳定。
+  // R33：本地命中扫描再按 120ms 防抖 + query 级缓存（useLocalTranscriptSearch），
+  // 连续键入不再每键全索引扫描；远端 200ms 防抖与键盘导航不变。
   const transcriptIndex = useMemo(() => buildTranscriptIndex(sessions), [sessions]);
-  const localTranscriptHits = useMemo(
-    () => (q ? searchTranscriptIndex(transcriptIndex, q) : []),
-    [transcriptIndex, q],
-  );
+  const localTranscriptHits = useLocalTranscriptSearch(open, query, transcriptIndex);
   const transcriptHits = useMemo(
     () => (q ? mergeTranscriptHits(remoteHits, localTranscriptHits) : []),
     [q, remoteHits, localTranscriptHits],

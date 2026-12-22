@@ -435,6 +435,12 @@ const ccLocalApi = {
 
   inputOf(tree).props.onChange({ target: { value: 'needle' } });
   tree = runner.render(cc.default, props);
+  // R33：本地正文检索 120ms 防抖——窗口内不扫索引、不出分组；flush 后等待防抖再恢复 query 渲染。
+  ok(!groupsOf(tree).some((group) => group.props.title === '正文匹配'), 'R33：本地检索防抖窗口内不出分组');
+  runner.flush();
+  await sleep(150);
+  inputOf(tree).props.onChange({ target: { value: 'needle' } });
+  tree = runner.render(cc.default, props);
   const transcriptGroup = groupsOf(tree).find((group) => group.props.title === '正文匹配');
   ok(Boolean(transcriptGroup), '正文检索分组出现');
   emitted.length = 0;
@@ -454,12 +460,16 @@ const ccLocalApi = {
     'needle', 'R26 片段高亮词与真实查询词一致');
 
   const longNeedle = 'z'.repeat(120);
-  const longTree = (() => {
+  const longTree = await (async () => {
     const longProps = {
       ...props,
       sessions: [{ id: 'long-1', title: 'Long', workspaceRoot: '/w', status: 'idle', transcript: [longNeedle] }],
     };
     let rendered = runner.render(cc.default, longProps);
+    inputOf(rendered).props.onChange({ target: { value: longNeedle } });
+    rendered = runner.render(cc.default, longProps);
+    runner.flush();
+    await sleep(150);
     inputOf(rendered).props.onChange({ target: { value: longNeedle } });
     rendered = runner.render(cc.default, longProps);
     emitted.length = 0;

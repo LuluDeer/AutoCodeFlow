@@ -6,7 +6,7 @@
  * 文件上下文与连接解锁再切到 useWorkspaceFileContext，保证单函数体 ≤300 行（size-caps）。
  * 所有 IPC 仍走 local-agent/api.ts；缺桥方法按 typeof 守卫降级，错误落页内错误条。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { ipcErrorMessage } from '../../ipc-error';
 import { requestTabSwitch } from '../../tab-switch';
@@ -337,6 +337,108 @@ function wbStoreWrite(key: string, value: string): void {
   } catch { /* 隐私模式/禁用存储：视图状态降级为不持久化 */ }
 }
 
+/**
+ * R33：composer 草稿外部存储。
+ * 旧实现把 message 放在 controller 顶层 useState：每键入一次 setState → 整个工作台页面重渲染
+ * （SessionRail / Inspector / ConversationPane / turnGroups 全部重算）。改为独立可订阅存储：
+ * controller 顶层不再随每键更新，只有订阅草稿的 composer（ConversationPane）重渲染；
+ * canSend 仍随「草稿是否非空」翻转更新（useSyncExternalStore 布尔快照），口径与旧实现一致。
+ */
+export interface ComposerDraftStore {
+  get(): string;
+  set(next: string): void;
+  subscribe(listener: () => void): () => void;
+}
+
+export function createComposerDraftStore(initial = ''): ComposerDraftStore {
+  let value = typeof initial === 'string' ? initial : '';
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    set(next: string): void {
+      const text = typeof next === 'string' ? next : '';
+      if (text === value) return;
+      value = text;
+      for (const listener of [...listeners]) listener();
+    },
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
+/** controller 与 ConversationPane 共享的当前工作台草稿（单工作台页面实例，生命周期同旧 controller state）。 */
+const composerDraftStore = createComposerDraftStore('');
+
+export function getComposerDraftStore(): ComposerDraftStore {
+  return composerDraftStore;
+}
+
+/**
+ * ConversationPane 的草稿订阅：真 React 走 useSyncExternalStore，只有订阅者随输入重渲染。
+ * 旧 selftest 的极简 React stub 没有该 API（或注入的 controller stub 没有本导出）→ 退回 props 快照。
+ */
+export function useComposerDraft(fallback: string): string {
+  const useExternalStore = useSyncExternalStore as unknown as
+    | ((
+      subscribe: (listener: () => void) => () => void,
+      getSnapshot: () => string,
+      getServerSnapshot?: () => string,
+    ) => string)
+    | undefined;
+  if (typeof useExternalStore === 'function') {
+    return useExternalStore(composerDraftStore.subscribe, composerDraftStore.get, composerDraftStore.get);
+  }
+  return fallback;
+}
+
+/** R33：草稿落盘去抖窗口（ms）。每键同步 setItem 改成尾沿批写；切会话/卸载/pagehide 立即 flush。 */
+export const DRAFT_WRITE_DEBOUNCE_MS = 300;
+
+export interface ComposerDraftWriter {
+  schedule(key: string, value: string): void;
+  flush(): void;
+}
+
+type DraftTimerHandle = ReturnType<typeof setTimeout>;
+
+/**
+ * 可注入 timer 的草稿批写器：始终只保留最后一次待写值；
+ * 待写过程中 key 变化（切会话）先落旧 key，再排队新 key，绝不把草稿写到别的会话下。
+ */
+export function createComposerDraftWriter(
+  write: (key: string, value: string) => void,
+  delayMs: number = DRAFT_WRITE_DEBOUNCE_MS,
+  setTimer: (fn: () => void, ms: number) => DraftTimerHandle = ((fn, ms) => setTimeout(fn, ms)),
+  clearTimer: (handle: DraftTimerHandle) => void = (handle) => clearTimeout(handle),
+): ComposerDraftWriter {
+  let timer: DraftTimerHandle | null = null;
+  let pending: { key: string; value: string } | null = null;
+  const flush = (): void => {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+    if (!pending) return;
+    const { key, value } = pending;
+    pending = null;
+    write(key, value);
+  };
+  return {
+    schedule(key: string, value: string): void {
+      if (pending && pending.key !== key) flush();
+      pending = { key, value };
+      if (timer !== null) clearTimer(timer);
+      timer = setTimer(() => {
+        timer = null;
+        flush();
+      }, delayMs);
+    },
+    flush,
+  };
+}
+
 type DrawerState = 'none' | 'rail' | 'inspector';
 
 /** 把已见 session id 并入集合；纯函数，避免在工作台 hook 内堆行数。 */
@@ -474,7 +576,26 @@ export function useLocalWorkbenchController(active: boolean) {
   const [model, setModel] = useState(() => wbStoreRead(WB_STORE.model));
   /** 新会话草稿的权限模式；会话创建成功后通过 setSessionPermissionMode 落盘。 */
   const [draftPermissionMode, setDraftPermissionMode] = useState<SessionPermissionMode>('guarded');
-  const [message, setMessage] = useState(() => wbStoreRead(WB_STORE.draft(wbStoreRead(WB_STORE.selected))));
+  /**
+   * R33：草稿文本不再放在顶层 state（旧实现每键 setMessage → 整页重渲染）。
+   * 外部 store 承载文本，ConversationPane 订阅；controller 只订阅「是否非空」的布尔快照。
+   */
+  const draftStore = getComposerDraftStore();
+  const draftStoreBoundRef = useRef(false);
+  if (!draftStoreBoundRef.current) {
+    draftStoreBoundRef.current = true;
+    draftStore.set(wbStoreRead(WB_STORE.draft(wbStoreRead(WB_STORE.selected))));
+  }
+  const draftWriterRef = useRef<ComposerDraftWriter | null>(null);
+  if (!draftWriterRef.current) {
+    draftWriterRef.current = createComposerDraftWriter((key, value) => wbStoreWrite(key, value));
+  }
+  /** 草稿（正文或暂存附件）是否可发送；仅在空↔非空翻转时触发 controller 重渲染。 */
+  const hasDraftPayload = useSyncExternalStore(
+    draftStore.subscribe,
+    () => Boolean(resolveComposerText(draftStore.get(), readStagedAttachments())),
+    () => false,
+  );
   const [listError, setListError] = useState<string | null>(null);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -589,6 +710,16 @@ export function useLocalWorkbenchController(active: boolean) {
     setShowDeletedState(next);
   };
 
+  /**
+   * R33：草稿写入入口（保持既有调用面）。更新外部 store 只通知订阅者，
+   * 落盘走 300ms 去抖批写；controller 顶层不 setState，输入不再重渲染整页。
+   */
+  const setMessage = useCallback((value: string): void => {
+    const next = typeof value === 'string' ? value : '';
+    draftStore.set(next);
+    draftWriterRef.current?.schedule(WB_STORE.draft(selectedRef.current ?? ''), next);
+  }, [draftStore]);
+
   const fileCtx = useWorkspaceFileContext(active, selectedId);
   conversationFileBridge = {
     workspaceFiles: fileCtx.workspaceFiles,
@@ -604,8 +735,10 @@ export function useLocalWorkbenchController(active: boolean) {
   const selectedProvider = models.find((p) => p.id === model) ?? null;
   const activeSession = detail && detail.id === selectedId ? detail : null;
   // 对话区与 Inspector 共用全部审批（pending 在前、decided 在后）；待处理卡由消费方自行过滤。
-  const approvals = allApprovals(activeSession);
-  const steps = sortSteps(activeSession?.steps ?? []);
+  // R33：按 activeSession 引用缓存——旧实现每次渲染都新建数组，ConversationPane 的
+  // turnGroups memo（依赖 steps/approvals）在每次键入时整体失效 → O(S²) 重算。
+  const approvals = useMemo(() => allApprovals(activeSession), [activeSession]);
+  const steps = useMemo(() => sortSteps(activeSession?.steps ?? []), [activeSession]);
   const bridgeOk = useMemo(() => api.isLocalAgentBridgeAvailable(), []);
   const relayHint = isRelayModel(model) && !fileCtx.relayReady
     ? lt('localWb2.model.relayDisabled')
@@ -613,9 +746,12 @@ export function useLocalWorkbenchController(active: boolean) {
   const execOff = codeExecutionOff(execConfig);
   const sessionViews = sessions as api.LocalSessionView[];
   /** 唯一事实源：先按 showDeleted 过滤，再按 query 过滤；UI 不再二次过滤。 */
-  const visibleSessions = api.filterSessionsByQuery(
-    sessionViews.filter((item) => showDeleted || !item.deletedAt),
-    query,
+  const visibleSessions = useMemo(
+    () => api.filterSessionsByQuery(
+      sessionViews.filter((item) => showDeleted || !item.deletedAt),
+      query,
+    ),
+    [sessions, showDeleted, query],
   );
   const guide: FirstRunGuide = {
     providerDone: models.length > 0 || fileCtx.relayReady,
@@ -629,10 +765,12 @@ export function useLocalWorkbenchController(active: boolean) {
     detailVersionRef.current += 1;
     // 切会话不携带上一会话的暂存附件；composer hook 经订阅同步清空 chip。
     if (selectedRef.current !== id) clearStagedAttachments();
+    // R33：切会话前把上一会话防抖中的最后一份草稿 flush 掉，再载入目标会话（不丢最后值）。
+    draftWriterRef.current?.flush();
     selectedRef.current = id;
     setSelectedId(id);
     wbStoreWrite(WB_STORE.selected, id ?? '');
-    setMessage(id ? wbStoreRead(WB_STORE.draft(id)) : '');
+    draftStore.set(id ? wbStoreRead(WB_STORE.draft(id)) : '');
     // 切会话 / 加载 / 刷新：重置「活跃→succeeded」观察基线，丢弃旧会话在途队列回包。
     queueRuntimeRef.current?.resetForSession(id);
   }
@@ -799,8 +937,17 @@ export function useLocalWorkbenchController(active: boolean) {
   useEffect(() => {
     wbStoreWrite(WB_STORE.workspace, workspace);
     wbStoreWrite(WB_STORE.model, model);
-    wbStoreWrite(WB_STORE.draft(selectedRef.current ?? ''), message);
-  }, [workspace, model, message]);
+  }, [workspace, model]);
+
+  // R33：草稿落盘改为去抖批写（见 setMessage）。切会话在 choose() 里 flush；
+  // 卸载 / 页面隐藏时同样 flush，保证最后一份草稿不丢。
+  useEffect(() => () => { draftWriterRef.current?.flush(); }, []);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    const flush = (): void => { draftWriterRef.current?.flush(); };
+    window.addEventListener('pagehide', flush);
+    return () => { window.removeEventListener('pagehide', flush); };
+  }, []);
 
   // busy 期间观察到的「活跃→succeeded」先挂起，busy 释放后再真正发出队首。
   useEffect(() => {
@@ -966,6 +1113,8 @@ export function useLocalWorkbenchController(active: boolean) {
   ): Promise<boolean> {
     const id = selectedId;
     const stagedAttachments = readStagedAttachments();
+    // R33：草稿正文从外部 store 读取当前值（同步写，发送瞬间取到最新键入）。
+    const message = draftStore.get();
     const text = typeof overrideText === 'string'
       ? resolveComposerText(overrideText, stagedAttachments)
       : resolveComposerText(message, stagedAttachments);
@@ -1433,10 +1582,7 @@ export function useLocalWorkbenchController(active: boolean) {
     }
     : null;
 
-  const canSend = Boolean(
-    activeSession && resolveComposerText(message, readStagedAttachments())
-      && !busy && queueSendingId === null,
-  );
+  const canSend = Boolean(activeSession && hasDraftPayload && !busy && queueSendingId === null);
   const canCancel = Boolean(activeSession && isActiveStatus(activeSession.status) && !busy);
   const canCreate = Boolean(
     goal.trim() && workspace.trim() && model && !busy &&
@@ -1468,7 +1614,8 @@ export function useLocalWorkbenchController(active: boolean) {
     : null;
 
   return {
-    sessions, visibleSessions, query, showDeleted, bootstrapLoading, selectedId, detail, providers, goal, workspace, model, message,
+    sessions, visibleSessions, query, showDeleted, bootstrapLoading, selectedId, detail, providers, goal, workspace, model,
+    message: draftStore.get(),
     recentWorkspaces,
     listError, providerError, detailError, actionError, actionMissing, busy, actingKey, drawer,
     confirmDeleteId, expanded, models, selectedProvider, activeSession, approvals,
