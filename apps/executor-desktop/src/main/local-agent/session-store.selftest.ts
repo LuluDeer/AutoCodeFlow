@@ -24,6 +24,74 @@ function makeSession(id: string, overrides: Partial<LocalSession> = {}): LocalSe
   };
 }
 
+interface IoCounters {
+  reads: number;
+  writes: number;
+  renames: number;
+  readBytes: number;
+  writeBytes: number;
+  sessionReads: number;
+  sessionWrites: number;
+  indexReads: number;
+  indexWrites: number;
+}
+
+/**
+ * 给 node:fs 模块对象打点（store 的 __importStar getter 读同一对象），只统计会话/index。
+ * 用于确定性回归断言：读次数、写次数、字节数，而不是计时抖动。
+ */
+function measureStoreIo(): { io: IoCounters; restore: () => void } {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const nativeFs = require('node:fs') as typeof fs;
+  const mutable = nativeFs as unknown as Record<string, unknown>;
+  const originalRead = nativeFs.readFileSync;
+  const originalWrite = nativeFs.writeFileSync;
+  const originalRename = nativeFs.renameSync;
+  const io: IoCounters = {
+    reads: 0, writes: 0, renames: 0, readBytes: 0, writeBytes: 0,
+    sessionReads: 0, sessionWrites: 0, indexReads: 0, indexWrites: 0,
+  };
+  const classify = (file: unknown): 'session' | 'index' | null => {
+    const name = String(file);
+    if (name.includes('index.json')) return 'index';
+    // 读写目标两类：正式文件 <id>.json 与 tmp 文件 <id>.json.<pid>.<uuid>.tmp。
+    if (name.endsWith('.json') || name.includes('.json.')) return 'session';
+    return null;
+  };
+  mutable.readFileSync = function (file: unknown, ...rest: unknown[]): unknown {
+    const out = (originalRead as unknown as (...a: unknown[]) => unknown).apply(nativeFs, [file, ...rest]);
+    const bytes = Buffer.isBuffer(out) ? out.length : Buffer.byteLength(String(out));
+    io.reads += 1;
+    io.readBytes += bytes;
+    const kind = classify(file);
+    if (kind === 'session') io.sessionReads += 1;
+    else if (kind === 'index') io.indexReads += 1;
+    return out;
+  };
+  mutable.writeFileSync = function (file: unknown, data: unknown, ...rest: unknown[]): unknown {
+    const out = (originalWrite as unknown as (...a: unknown[]) => unknown).apply(nativeFs, [file, data, ...rest]);
+    const bytes = Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data));
+    io.writes += 1;
+    io.writeBytes += bytes;
+    const kind = classify(file);
+    if (kind === 'session') io.sessionWrites += 1;
+    else if (kind === 'index') io.indexWrites += 1;
+    return out;
+  };
+  mutable.renameSync = function (...args: unknown[]): unknown {
+    io.renames += 1;
+    return (originalRename as unknown as (...a: unknown[]) => unknown).apply(nativeFs, args);
+  };
+  return {
+    io,
+    restore: () => {
+      mutable.readFileSync = originalRead;
+      mutable.writeFileSync = originalWrite;
+      mutable.renameSync = originalRename;
+    },
+  };
+}
+
 async function main(): Promise<void> {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'local-store-selftest-'));
   try {
@@ -252,6 +320,118 @@ async function main(): Promise<void> {
     assert.equal(fs.existsSync(path.join(store.getSessionsDir(), `${blockedId}.json`)), false, 'index 失败不得落盘会话文件');
     fs.rmSync(indexPath, { recursive: true, force: true });
     assert.equal(fs.readdirSync(store.getSessionsDir()).some((f) => f.endsWith('.tmp')), false, '不留半写临时文件');
+
+    // 10. R33 性能回归：runner 热路径单次 CAS 读改写 + 未变 index 合并写（确定性计数，不看计时）。
+    {
+      const perfId = randomUUID();
+      const seedSteps = Array.from({ length: 200 }, (_, i) => ({
+        seq: i + 1,
+        stepId: `seed-${i}`,
+        kind: 'tool' as const,
+        summary: `seed step ${i}`,
+        detail: 'd'.repeat(512),
+        timestamp: new Date().toISOString(),
+      }));
+      await store.save(makeSession(perfId, { status: 'running', steps: seedSteps }));
+      const metered = measureStoreIo();
+      try {
+        for (let i = 0; i < 50; i += 1) {
+          const result = await store.compareAndMutate(perfId, 0, (s) => {
+            const seq = s.steps.reduce((max, step) => Math.max(max, step.seq), 0) + 1;
+            s.steps.push({
+              seq, stepId: `new-${i}`, kind: 'system', summary: `step ${i}`,
+              timestamp: new Date().toISOString(),
+            });
+            s.updatedAt = new Date().toISOString();
+            s.runEpoch = 0;
+          });
+          assert.ok(result && !result.stale);
+        }
+        // 旧 get()+compareAndSave() 每步：2 次会话读、2 次 index 读、1 次会话写、1 次 index 写；
+        // 现在：单次入队 CAS 读 1 次会话 + 1 次 index，仅 updatedAt 变化时跳过整份 index 写。
+        assert.equal(metered.io.sessionReads, 50, '每次 compareAndMutate 只读一遍完整会话');
+        assert.equal(metered.io.sessionWrites, 50, '每步仍各原子落盘一次（崩溃安全不降级）');
+        assert.equal(metered.io.indexReads, 50, 'index 每次只读一遍（回滚快照复用同一份）');
+        assert.equal(metered.io.indexWrites, 0, '仅 updatedAt 变化不重写整份 index');
+        assert.ok(metered.io.renames >= 50, '会话仍走 tmp+rename 原子写');
+      } finally {
+        metered.restore();
+      }
+      const afterLoop = await store.get(perfId);
+      assert.equal(afterLoop?.steps.length, 250);
+      assert.deepEqual(afterLoop!.steps.map((s) => s.seq), Array.from({ length: 250 }, (_, i) => i + 1));
+      assert.equal(new Set(afterLoop!.steps.map((s) => s.stepId)).size, 250, '追加不丢不重');
+      assert.equal(afterLoop!.steps[0]!.stepId, 'seed-0');
+      assert.equal(afterLoop!.steps[249]!.stepId, 'new-49');
+      const listed = (await store.list()).find((s) => s.id === perfId);
+      assert.equal(listed?.steps.length, 250, 'list() 读面与会话文件一致（index 元数据滞后不影响）');
+      assert.equal(listed?.updatedAt, afterLoop!.updatedAt);
+
+      // epoch 失配：不 mutate、不落盘，返回最新落盘会话。
+      const stale = await store.compareAndMutate(perfId, 7, (s) => { s.steps.pop(); });
+      assert.equal(stale?.stale, true);
+      assert.equal(stale?.saved.steps.length, 250);
+      assert.equal((await store.get(perfId))?.steps.length, 250, 'stale CAS 不落盘');
+      assert.equal(await store.compareAndMutate(randomUUID(), 0, () => undefined), null,
+        '不存在的会话返回 null，不新建文件');
+
+      // 语义字段变化（状态迁移）仍刷新 index 条目。
+      const transition = measureStoreIo();
+      try {
+        const moved = await store.compareAndMutate(perfId, 0, (s) => { s.status = 'succeeded'; });
+        assert.equal(moved?.stale, false);
+        assert.equal(moved?.saved.status, 'succeeded');
+        assert.equal(transition.io.indexWrites, 1, '状态迁移必须刷新 index');
+      } finally {
+        transition.restore();
+      }
+      const entries = JSON.parse(fs.readFileSync(indexPath, 'utf8')).entries as Array<{
+        id: string; status: string; title: string; updatedAt: string;
+      }>;
+      assert.equal(entries.find((e) => e.id === perfId)?.status, 'succeeded');
+      assert.equal(entries.find((e) => e.id === perfId)?.title, 'demo');
+
+      // 软删/恢复仍按 index 的 deletedAt 生效；list 排除、恢复后回来。
+      assert.equal(await store.softDelete(perfId), true);
+      assert.equal((await store.list()).some((s) => s.id === perfId), false);
+      assert.ok((await store.listIncludingDeleted()).find((s) => s.id === perfId)?.deletedAt);
+      assert.ok(await store.restore(perfId));
+      assert.equal((await store.list()).some((s) => s.id === perfId), true);
+    }
+
+    // 10b. index 缺失/损坏时 compareAndMutate 仍按磁盘重建 index，不把其它会话抹掉。
+    {
+      const keepId = randomUUID();
+      const targetId = randomUUID();
+      await store.save(makeSession(keepId));
+      await store.save(makeSession(targetId));
+      fs.rmSync(indexPath, { force: true });
+      const result = await store.compareAndMutate(targetId, 0, (s) => { s.status = 'succeeded'; });
+      assert.equal(result?.stale, false);
+      assert.ok(fs.existsSync(indexPath), 'index 缺失时下一次写入必须重建');
+      const rebuilt = JSON.parse(fs.readFileSync(indexPath, 'utf8')).entries as Array<{ id: string; status: string }>;
+      assert.ok(rebuilt.some((e) => e.id === keepId), 'index 缺失时按磁盘重建，不抹掉其它会话');
+      assert.equal(rebuilt.find((e) => e.id === targetId)?.status, 'succeeded');
+    }
+
+    // 10c. 并发 CAS 追加不丢步：读改写整段在一个队列任务内完成（旧 get+compareAndSave 可交错丢写）。
+    {
+      const raceId = randomUUID();
+      await store.save(makeSession(raceId, { status: 'running' }));
+      await Promise.all(Array.from({ length: 20 }, (_, i) =>
+        store.compareAndMutate(raceId, 0, (s) => {
+          const seq = s.steps.reduce((max, step) => Math.max(max, step.seq), 0) + 1;
+          s.steps.push({
+            seq, stepId: `race-${i}`, kind: 'system', summary: `race ${i}`,
+            timestamp: new Date().toISOString(),
+          });
+        }),
+      ));
+      const raced = await store.get(raceId);
+      assert.equal(raced?.steps.length, 20, '并发 compareAndMutate 不丢步');
+      assert.deepEqual(raced!.steps.map((s) => s.seq), Array.from({ length: 20 }, (_, i) => i + 1));
+      assert.equal(new Set(raced!.steps.map((s) => s.stepId)).size, 20);
+    }
 
     console.log('local-agent/session-store selftest ok');
   } finally {

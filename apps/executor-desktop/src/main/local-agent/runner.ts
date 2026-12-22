@@ -47,6 +47,48 @@ export type LocalApprovalDecision = 'granted' | 'denied';
 /** 工具步骤的统一标识：审批规则与 UI 徽章都按这个 tool 字段匹配。 */
 export const LOCAL_TOOL_TRIAL = 'local.trialRun';
 
+/**
+ * step 事件合并窗口：每步 persist 都把整份 session 经 IPC 广播出去是 O(N²) 的另一半。
+ * 一个窗口内只保留最新快照；非 step 事件与运行退出前同步 flush，状态迁移/终态不合并。
+ */
+export const STEP_EVENT_COALESCE_MS = 50;
+
+/** step 事件默认调度：定时器不必阻止进程退出；flush 时取消未触发的定时器。 */
+function scheduleStepFlush(fn: () => void, ms: number): { cancel: () => void } {
+  const timer = setTimeout(fn, ms);
+  (timer as { unref?: () => void }).unref?.();
+  return { cancel: () => clearTimeout(timer) };
+}
+
+/**
+ * step 事件合并器：窗口内只保留最新快照，定时器到点或显式 flush 时派发一次。
+ * 调度函数可注入，自检用假定时器断言合并/刷新，不依赖真实时钟。
+ */
+export function createStepEventCoalescer(
+  dispatch: (session: LocalSession) => void,
+  windowMs: number = STEP_EVENT_COALESCE_MS,
+  schedule: (fn: () => void, ms: number) => { cancel: () => void } = scheduleStepFlush,
+): { push: (session: LocalSession) => void; flush: () => void } {
+  let pending: LocalSession | null = null;
+  let handle: { cancel: () => void } | null = null;
+  const flush = (): void => {
+    if (handle) { handle.cancel(); handle = null; }
+    if (!pending) return;
+    const next = pending;
+    pending = null;
+    dispatch(next);
+  };
+  const push = (session: LocalSession): void => {
+    pending = session;
+    if (handle) return;
+    handle = schedule(() => {
+      handle = null;
+      flush();
+    }, windowMs);
+  };
+  return { push, flush };
+}
+
 const TOOL_SECRET_RE = /(sk-|ghp_|github_pat_|eyJ)[A-Za-z0-9._~+/=-]{8,}/gi;
 const TOOL_FIELD_RE = /\b(Bearer|api[_-]?key|token|secret|password|authorization|credential|path|file|workspace|cwd)\s*[:=]?\s*[^\s,;}]+/gi;
 
@@ -628,20 +670,43 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
   let session = await deps.store.get(sessionId);
   if (!session) throw new Error('会话不存在');
 
-  const emit = (type: LocalRunnerEventType, next: LocalSession): void => {
+  const emitNow = (type: LocalRunnerEventType, next: LocalSession): void => {
     deps.hooks?.onEvent?.(type, next);
+  };
+  // 高频 step 事件合并为窗口内最新一条：IPC 只传最终快照。审批/状态迁移/终态是
+  // 非 step 事件，先 flush 再原样同步广播，保证 attention 与最终结果不丢。
+  const stepEvents = createStepEventCoalescer((next) => emitNow('step', next));
+  const emit = (type: LocalRunnerEventType, next: LocalSession): void => {
+    if (type !== 'step') {
+      stepEvents.flush();
+      emitNow(type, next);
+      return;
+    }
+    stepEvents.push(next);
   };
   const expectedEpoch = deps.runEpoch ?? (session.runEpoch ?? 0);
   const persist = async (
     type: LocalRunnerEventType,
     mutate: (s: LocalSession) => void,
   ): Promise<LocalSession> => {
+    const apply = (current: LocalSession): void => {
+      mutate(current);
+      current.runEpoch = expectedEpoch;
+      current.updatedAt = timestamp();
+    };
+    // 单次入队 CAS：旧路径 get()+compareAndSave() 会把整份会话读/归一两次。
+    if (typeof deps.store.compareAndMutate === 'function') {
+      const result = await deps.store.compareAndMutate(sessionId, expectedEpoch, apply);
+      if (!result) throw new Error('会话不存在');
+      if (result.stale) return result.saved;
+      session = result.saved;
+      emit(type, result.saved);
+      return result.saved;
+    }
     const current = await deps.store.get(sessionId);
     if (!current) throw new Error('会话不存在');
     if ((current.runEpoch ?? 0) !== expectedEpoch) return current;
-    mutate(current);
-    current.runEpoch = expectedEpoch;
-    current.updatedAt = timestamp();
+    apply(current);
     // 内存替身/旧 store 可能没有 CAS；有 epoch 校验兜底时退回普通 save。
     const result = typeof deps.store.compareAndSave === 'function'
       ? await deps.store.compareAndSave(current, expectedEpoch)
@@ -980,6 +1045,9 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
       s.lastFailure = classifyLocalFailure(err, { signal, steps: s.steps, cancelled });
       writeConclusion(s, status, error, writtenFiles, timestamp());
     });
+  } finally {
+    // 无论成功、stale 早退还是抛错，退出前都把窗口内最后一条 step 快照交给订阅方。
+    stepEvents.flush();
   }
 }
 

@@ -17,8 +17,10 @@ import {
   LOCAL_FAILURE_HINTS,
   LOCAL_TOOL_TRIAL,
   LocalApprovalGate,
+  STEP_EVENT_COALESCE_MS,
   buildLocalSop,
   classifyLocalFailure,
+  createStepEventCoalescer,
   runLocalSession,
 } from './runner';
 import { buildConclusion } from './conclusion';
@@ -624,6 +626,90 @@ function failureClassifyCases(): void {
   assert.equal(isRetryableRelayError('本地模型返回内容为空（非 chat.completions 响应）'), false);
 }
 
+/** R33 性能：step 广播按窗口合并（只发最新快照）；非 step 事件与终态先同步 flush，结果不丢。 */
+async function coalescerCases(
+  base: string,
+  store: LocalSessionStore,
+  make: (workspaceRoot: string) => Promise<LocalSession>,
+): Promise<void> {
+  // C1. 假定时器（确定性，不依赖真实时钟）：窗口内多次 push 只广播最新一条。
+  {
+    const dispatched: string[] = [];
+    let scheduled: (() => void) | null = null;
+    let scheduledMs = -1;
+    let cancelled = 0;
+    const sess = (id: string): LocalSession => ({ id } as LocalSession);
+    const coalescer = createStepEventCoalescer(
+      (s) => dispatched.push(s.id),
+      STEP_EVENT_COALESCE_MS,
+      (fn, ms) => {
+        scheduledMs = ms;
+        scheduled = fn;
+        return { cancel: () => { cancelled += 1; scheduled = null; } };
+      },
+    );
+    coalescer.push(sess('s1'));
+    assert.equal(scheduledMs, STEP_EVENT_COALESCE_MS);
+    assert.equal(dispatched.length, 0, '窗口未到不广播');
+    coalescer.push(sess('s2'));
+    coalescer.push(sess('s3'));
+    assert.equal(dispatched.length, 0, '窗口内多次 push 不重复广播');
+    const fire = scheduled as (() => void) | null;
+    assert.ok(fire, '应已安排窗口刷新');
+    scheduled = null;
+    fire!();
+    assert.deepEqual(dispatched, ['s3'], '窗口到点只广播最新快照');
+    coalescer.push(sess('s4'));
+    assert.ok(scheduled, '窗口结束后新事件重新调度');
+    coalescer.flush();
+    assert.deepEqual(dispatched, ['s3', 's4'], 'flush 同步广播并取消挂起定时器');
+    assert.equal(cancelled, 1);
+    coalescer.flush();
+    assert.equal(dispatched.length, 2, '空 flush 不重复广播');
+  }
+
+  // C2. 真跑一轮：done 是最后一条且携带完整步骤；中间 step 快照被合并、单调前进。
+  {
+    const ws = fs.mkdtempSync(path.join(base, 'ws-coalesce-'));
+    const s = await make(ws);
+    const events: Array<{ type: string; steps: number; status: string }> = [];
+    const final = await runLocalSession(s.id, {
+      store, llm: fakeLlm(), approvalRequired: false,
+      hooks: { onEvent: (type, session) => events.push({ type, steps: session.steps.length, status: session.status }) },
+    });
+    assert.equal(final.status, 'succeeded', final.error ?? '');
+    const last = events[events.length - 1]!;
+    assert.equal(last.type, 'done', 'done 必须是最后一条（先 flush 挂起的 step 快照）');
+    assert.equal(last.steps, final.steps.length, '最终快照包含全部步骤，保证最终可见');
+    const stepEvents = events.filter((e) => e.type === 'step');
+    assert.ok(stepEvents.length >= 1, '非终态期间 step 进度仍会广播');
+    for (let i = 1; i < stepEvents.length; i += 1) {
+      assert.ok(stepEvents[i]!.steps >= stepEvents[i - 1]!.steps, '合并后的 step 快照单调前进');
+      assert.notEqual(stepEvents[i]!.steps, stepEvents[i - 1]!.steps, '相邻 step 广播不重复同一快照');
+    }
+  }
+
+  // C3. 审批路径：approval 事件不被延迟（等待审批时已广播）；终态 done 仍是最后一条。
+  {
+    const ws = fs.mkdtempSync(path.join(base, 'ws-coalesce-approval-'));
+    const s = await make(ws);
+    const gate = new LocalApprovalGate();
+    const events: string[] = [];
+    const running = runLocalSession(s.id, {
+      store, llm: fakeLlm(), gate,
+      hooks: { onEvent: (type) => events.push(type) },
+    });
+    await waitUntil(async () => (await store.get(s.id))?.status === 'waiting_approval', '合并窗口审批等待');
+    assert.ok(events.includes('approval'), '等待审批时 approval 事件已同步广播，不被 step 窗口拖延');
+    const pending = await store.get(s.id);
+    assert.equal(gate.decide(s.id, pending!.approvals[0].key, 'granted'), true);
+    const final = await running;
+    assert.equal(final.status, 'succeeded', final.error ?? '');
+    assert.equal(events[events.length - 1], 'done', '终态 done 最后一条');
+    assert.ok(events.includes('step'), '审批前的 step 快照已先 flush');
+  }
+}
+
 async function main(): Promise<void> {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'local-runner-selftest-'));
   try {
@@ -648,6 +734,9 @@ async function main(): Promise<void> {
       for (const kind of ['plan', 'tool', 'trial', 'verify']) {
         assert.ok(final.steps.some((x) => x.kind === kind), `缺少步骤 ${kind}`);
       }
+      // R33：get+compareAndSave 的读改写交错会让 runtime 链上的 file 步被后写覆盖；
+      // 单次入队 CAS 后运行期事件步骤也必须完整保留。
+      assert.ok(final.steps.some((x) => x.kind === 'file'), '运行期 file 事件步骤不得被并发写覆盖丢失');
     }
 
     // 2. 审批等待 → grant → 恢复完成
@@ -843,6 +932,7 @@ async function main(): Promise<void> {
     await preflightToolCases(base);
     await preflightChangeCases(base);
     await diffStepCases(base, store, make);
+    await coalescerCases(base, store, make);
 
     console.log('local-agent/runner selftest ok');
   } finally {

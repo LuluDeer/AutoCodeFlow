@@ -71,6 +71,14 @@ interface IndexEntry {
   deletedAt?: string;
 }
 
+interface IndexWritePlan {
+  entries: IndexEntry[];
+  /** 写入前的 index 快照；null = index 缺失/损坏（失败回滚时 unlink）。 */
+  previous: IndexEntry[] | null;
+  /** 仅 updatedAt 抖动时可跳过整份 index 写（id 集合/软删/状态/标题没变）。 */
+  write: boolean;
+}
+
 function defaultUserDataDir(): string {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -465,33 +473,24 @@ export class LocalSessionStore {
   private writeSessionPairUnlocked(
     file: string,
     value: unknown,
-    entries: IndexEntry[],
+    plan: IndexWritePlan,
   ): void {
-    const previous = this.readIndexBytes();
     try {
-      this.atomicWrite(this.indexPath, { version: 1, entries });
+      if (plan.write) this.atomicWrite(this.indexPath, { version: 1, entries: plan.entries });
       this.atomicWrite(file, value);
     } catch (error) {
-      try {
-        if (previous === null) fs.unlinkSync(this.indexPath);
-        else this.atomicWrite(this.indexPath, { version: 1, entries: previous });
-      } catch { /* 回滚尽力而为；原错误才是根因 */ }
+      if (plan.write) {
+        try {
+          if (plan.previous === null) fs.unlinkSync(this.indexPath);
+          else this.atomicWrite(this.indexPath, { version: 1, entries: plan.previous });
+        } catch { /* 回滚尽力而为；原错误才是根因 */ }
+      }
       const code = error instanceof Error && error.message
         ? error.message.slice(0, 160)
         : '未知写入错误';
       const wrapped = new Error(`会话写入失败，请重试：${code}`);
       wrapped.name = 'SessionWriteError';
       throw wrapped;
-    }
-  }
-
-  /** 旧 index 字节快照（回滚用）；不存在或损坏返回 null。 */
-  private readIndexBytes(): IndexEntry[] | null {
-    try {
-      const entries = this.readIndex();
-      return entries.length > 0 ? entries : null;
-    } catch {
-      return null;
     }
   }
 
@@ -506,16 +505,28 @@ export class LocalSessionStore {
     };
   }
 
-  /** 用给定会话替换/加入 index 条目，其余条目原样保留。 */
-  private entriesWithUnlocked(session: LocalSessionReadRow): IndexEntry[] {
-    let entries = this.readIndex();
-    if (entries.length === 0) {
-      // index 缺失/损坏时不能把其它会话从 index 抹掉：按磁盘重建条目。
-      entries = this.buildIndexEntriesUnlocked();
-    }
-    entries = entries.filter((entry) => entry.id !== session.id);
-    entries.push(this.indexEntryOf(session));
-    return entries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  /**
+   * 读一次 index，算出替换/加入该会话后的条目与回滚快照。
+   *
+   * 合并写：runner 每步 persist 只改 updatedAt（id 集合/软删/状态/标题都没变）时不重写
+   * 整份 index —— list()/get() 的读面以会话文件为准逐行读盘，可观察结果不变；状态迁移、
+   * 标题变更、软删/恢复或 index 缺失时仍照旧落盘并保留失败回滚。
+   */
+  private planIndexWriteUnlocked(session: LocalSessionReadRow): IndexWritePlan {
+    const read = this.readIndex();
+    const previous = read.length > 0 ? read : null;
+    // index 缺失/损坏时不能把其它会话从 index 抹掉：按磁盘重建条目。
+    const entries = previous === null ? this.buildIndexEntriesUnlocked() : read.slice();
+    const existing = entries.find((entry) => entry.id === session.id);
+    const next = entries.filter((entry) => entry.id !== session.id);
+    next.push(this.indexEntryOf(session));
+    next.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const write = previous === null
+      || existing === undefined
+      || existing.status !== session.status
+      || existing.title !== session.title
+      || (existing.deletedAt ?? '') !== (session.deletedAt ?? '');
+    return { entries: next, previous, write };
   }
 
   /** 扫描 sessions 目录构造 index 条目（不写盘），供 writeIndexUnlocked 复用。 */
@@ -617,7 +628,7 @@ export class LocalSessionStore {
       this.writeSessionPairUnlocked(
         this.sessionFile(normalized.id),
         normalized,
-        this.entriesWithUnlocked(normalized),
+        this.planIndexWriteUnlocked(normalized),
       );
       return normalized;
     });
@@ -636,7 +647,7 @@ export class LocalSessionStore {
         this.writeSessionPairUnlocked(
           this.sessionFile(normalized.id),
           normalized,
-          this.entriesWithUnlocked(normalized),
+          this.planIndexWriteUnlocked(normalized),
         );
         return { saved: normalized, stale: false };
       }
@@ -647,7 +658,35 @@ export class LocalSessionStore {
       this.writeSessionPairUnlocked(
         this.sessionFile(normalized.id),
         normalized,
-        this.entriesWithUnlocked(normalized),
+        this.planIndexWriteUnlocked(normalized),
+      );
+      return { saved: normalized, stale: false };
+    });
+  }
+
+  /**
+   * 单次入队的 CAS 读改写：一次读盘 → epoch 校验 → mutate → 归一 → 落盘。
+   *
+   * 与调用方 `get()` + mutate + `compareAndSave()` 语义一致，但省掉第二轮整份读盘与
+   * 归一 —— runner 每步 persist 的热路径，原先每步会读两遍完整会话。会话不存在返回
+   * null；epoch 失配返回 { stale: true, saved: 最新落盘会话 }。
+   */
+  async compareAndMutate(
+    id: string,
+    expectedEpoch: number,
+    mutate: (session: LocalSession) => void,
+  ): Promise<{ saved: LocalSession; stale: boolean } | null> {
+    const requestedEpoch = Number.isFinite(expectedEpoch) ? Math.floor(expectedEpoch) : 0;
+    return this.enqueue(() => {
+      const current = this.readSessionFile(id);
+      if (!current) return null;
+      if ((current.runEpoch ?? 0) !== requestedEpoch) return { saved: current, stale: true };
+      mutate(current);
+      const normalized = normalizeLocalSession(current);
+      this.writeSessionPairUnlocked(
+        this.sessionFile(id),
+        normalized,
+        this.planIndexWriteUnlocked(normalized),
       );
       return { saved: normalized, stale: false };
     });
@@ -663,7 +702,7 @@ export class LocalSessionStore {
       this.writeSessionPairUnlocked(
         this.sessionFile(id),
         normalized,
-        this.entriesWithUnlocked(normalized),
+        this.planIndexWriteUnlocked(normalized),
       );
       return normalized;
     });
@@ -732,14 +771,15 @@ export class LocalSessionStore {
       current.updatedAt = deletedAt;
       if (current.readError) {
         // 坏文件保留原样供修复；仅用 index 条目承载软删状态。
-        this.atomicWrite(this.indexPath, { version: 1, entries: this.entriesWithUnlocked(current) });
+        const plan = this.planIndexWriteUnlocked(current);
+        this.atomicWrite(this.indexPath, { version: 1, entries: plan.entries });
         return true;
       }
       const normalized = normalizeLocalSession(current);
       this.writeSessionPairUnlocked(
         this.sessionFile(id),
         normalized,
-        this.entriesWithUnlocked(normalized),
+        this.planIndexWriteUnlocked(normalized),
       );
       return true;
     });
@@ -758,14 +798,15 @@ export class LocalSessionStore {
       delete current.deletedAt;
       current.updatedAt = (at || new Date().toISOString()).slice(0, 64);
       if (current.readError) {
-        this.atomicWrite(this.indexPath, { version: 1, entries: this.entriesWithUnlocked(current) });
+        const plan = this.planIndexWriteUnlocked(current);
+        this.atomicWrite(this.indexPath, { version: 1, entries: plan.entries });
         return current;
       }
       const normalized = normalizeLocalSession(current);
       this.writeSessionPairUnlocked(
         this.sessionFile(id),
         normalized,
-        this.entriesWithUnlocked(normalized),
+        this.planIndexWriteUnlocked(normalized),
       );
       return normalized;
     });
