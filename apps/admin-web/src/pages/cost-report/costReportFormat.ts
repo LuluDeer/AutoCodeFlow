@@ -93,6 +93,27 @@ export function draftToFilter(
 }
 
 /**
+ * scope 下钻时需要同步清理的精确 ID 过滤（后端 `buildFilterSql` 把
+ * `scope` / `scope_id` / `work_item_id` 作为独立 AND 条件，不自动归一）。
+ *
+ * · 下钻到 `run`：run 事件的 `work_item_id` 恒为 null，且未限定 scope 的
+ *   `scopeId` 可能是工作项 UUID ⇒ 两个精确 ID 一律清空；
+ * · 下钻到 `work_item`：若此前已下钻到别的 scope，旧 `scopeId` 属于旧层级
+ *   ⇒ 清空；此前未选 scope 时保留 `scopeId`（与「清除下钻」只撤销 scope 的
+ *   既有口径一致），`workItemId` 则对 work_item 事件始终合法，保留。
+ */
+export function scopeDrilldownResetIds(
+  prevScope: CostEventScope | undefined,
+  nextScope: CostEventScope,
+): { clearScopeId: boolean; clearWorkItemId: boolean } {
+  if (nextScope === 'run') return { clearScopeId: true, clearWorkItemId: true };
+  return {
+    clearScopeId: prevScope !== undefined && prevScope !== nextScope,
+    clearWorkItemId: false,
+  };
+}
+
+/**
  * 草稿窗口的前端预校验（纯函数，便于单测）。
  *
  * 后端对同样的两种情形返回 400 `VALIDATION_FAILED`（时间窗解析在

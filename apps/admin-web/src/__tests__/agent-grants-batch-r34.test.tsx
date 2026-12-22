@@ -20,6 +20,7 @@ import {
 import { message } from '../utils/toast';
 import { Modal as confirmModal } from '../utils/modal';
 import { setLanguage } from '../i18n';
+import { grantRevokeBlockReason } from '../pages/agent-grants/shared';
 
 vi.mock('../api/agent', () => ({
   agentApi: {
@@ -472,5 +473,51 @@ describe('R34 · AgentGrants 批量撤销', () => {
     expect(api.revokeSessionGrant).toHaveBeenNthCalledWith(2, 'sess-m2', 'aprs-m2', undefined);
     await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(selectedCount()).toBe('0'));
+  });
+});
+
+describe('R37 W3 · 选中项到期后点批量撤销：明确本地化提示并清选择，不静默', () => {
+  it('grantRevokeBlockReason 按注入时钟判定到期', () => {
+    const now = Date.parse('2026-12-10T12:00:00.000Z');
+    const row = itemOf({
+      approvalKey: 'aprs-expiring',
+      expiresAt: new Date(now + 5000).toISOString(),
+    });
+    expect(grantRevokeBlockReason(row, now)).toBeNull();
+    expect(grantRevokeBlockReason(row, now + 5001)).toBe('expired');
+  });
+
+  it('选中后跨过 expiresAt（未 reload）：点批量撤销给警告 + 清选择，不发确认也不发撤销请求', async () => {
+    let now = Date.parse('2026-12-10T12:00:00.000Z');
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      api.getAgentGrantInventory.mockResolvedValue(responseOf([
+        itemOf({
+          approvalKey: 'aprs-expiring',
+          toolName: 'bash',
+          expiresAt: new Date(now + 5000).toISOString(),
+        }),
+      ]));
+      api.revokeSessionGrant.mockResolvedValue(revokeOk());
+      renderPage();
+      await screen.findByText('bash');
+
+      expect(rowCheckbox(0).disabled).toBe(false);
+      fireEvent.click(rowCheckbox(0));
+      expect(selectedCount()).toBe('1');
+
+      // 不 reload，仅时钟推进越过 expiresAt ⇒ 选择集漂移（仍为 1，实际可撤销为 0）。
+      now += 10_000;
+      const confirmSpy = vi.spyOn(confirmModal, 'confirm');
+      fireEvent.click(screen.getByTestId('grant-batch-revoke'));
+
+      await waitFor(() => expect(message.warning).toHaveBeenCalledTimes(1));
+      expect(String((message.warning as ReturnType<typeof vi.fn>).mock.calls[0][0])).toContain('均已过期');
+      expect(selectedCount()).toBe('0');
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(api.revokeSessionGrant).not.toHaveBeenCalled();
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

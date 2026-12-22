@@ -274,6 +274,7 @@ export default {
   'agents.grantBatch.confirmTitle': '批量撤销 {{count}} 项免审授权？',
   'agents.grantBatch.failureLine': '{{tool}}（{{key}}）：{{reason}}',
   'agents.grantBatch.invert': '反选',
+  'agents.grantBatch.noneRevocable': '所选 {{count}} 项免审授权均已过期或不可撤销，已清除选择，请刷新后重试',
   'agents.grantBatch.resultCounts': '成功 {{success}} 项，失败 {{failed}} 项',
   'agents.grantBatch.resultTitle': '批量撤销结果',
   'agents.grantBatch.retryBody': '仅重试上次失败的 {{count}} 项，已成功的项不会重复撤销。',

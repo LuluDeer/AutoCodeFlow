@@ -203,13 +203,23 @@ export function useGrantBatchRevoke({
     });
   }, [runBatch, t]);
 
+  /**
+   * 选择集不随 Date.now() 自动裁剪：若选中项在页面上跨过 expiresAt，
+   * targets 可能为空（而按钮仍可点）。此处显式提示并清选择，绝不静默返回。
+   */
   const askRevokeSelected = useCallback(() => {
     const targets = itemsRef.current.filter(
       (row) => selectedKeys.has(row.approvalKey) && grantRevokeBlockReason(row) === null,
     );
-    if (targets.length === 0) return;
+    if (targets.length === 0) {
+      if (selectedKeys.size > 0) {
+        message.warning(t('agents.grantBatch.noneRevocable', { count: selectedKeys.size }));
+        clearSelection();
+      }
+      return;
+    }
     openConfirm(targets, false);
-  }, [openConfirm, selectedKeys]);
+  }, [clearSelection, openConfirm, selectedKeys, t]);
 
   const askRetryFailed = useCallback(() => {
     const failed = result?.failed ?? [];
