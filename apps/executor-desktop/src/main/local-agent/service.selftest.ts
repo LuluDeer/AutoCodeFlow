@@ -15,6 +15,7 @@ import { LocalSessionStore, normalizeLocalSession } from './session-store';
 import { searchSessionList } from './session-search';
 import { LocalWorkbenchService, startStaleReconcile, type LocalAgentEvent } from './service';
 import { applyUnreadTransition, snapshotUnreadState } from './session-unread';
+import { PREFLIGHT_TAG } from './tool-preflight';
 import type { LocalProviderConfig, LocalSession, LocalStep } from './types';
 import type { LlmClient } from '../agent/runtime';
 import {
@@ -429,6 +430,215 @@ async function verifyUnreadWriteChain(base: string, llm: LlmClient): Promise<voi
   assert.equal(applyUnreadTransition(legacyBefore, legacyAfter), true, '无 stepId 的旧 assistant 按内容指纹判新');
 }
 
+/** R37：追发注入文案（marker 断言 prompt 是否真的消费，正文形状对齐 view-model 的勾选注入）。 */
+function injectedContext(marker: string): string {
+  return [
+    '参考工作区文件：ctx.txt（已注入 20 字符）',
+    '<workspace-file path="ctx.txt">',
+    marker,
+    '</workspace-file>',
+  ].join('\n');
+}
+
+/** R37 首轮故意失败的方案：同一 run 必须先失败、诊断 retry，才会出现第 2 轮 plan。 */
+const FAIL_PLAN = JSON.stringify({
+  files: [{ path: 'main.js', content: 'process.exit(3);\n' }],
+  entry: { interpreter: 'node', path: 'main.js' },
+  notes: 'R37 first round fails',
+});
+
+/**
+ * R37 ①④：waiting_approval 追发不得注入当前 run。批准后当前 run 直接 trial+verify 收尾，
+ * 没有下一轮 plan 消费注入；必须由续跑入口开新一轮，用 pending 注入 + 已落盘 user step
+ * 生成 plan。两次追发只能续跑一次，注入正文只出现一次。
+ */
+async function verifyWaitingApprovalFollowUp(base: string): Promise<void> {
+  const root = fs.mkdtempSync(path.join(base, 'ws-pending-followup-'));
+  const ws = fs.mkdtempSync(path.join(root, 'ws-'));
+  const store = new LocalSessionStore(root);
+  const prompts: string[] = [];
+  const llm: LlmClient = {
+    chat: async ({ messages }) => {
+      prompts.push(messages.map((m) => String(m.content)).join('\n'));
+      return { ok: true, content: PLAN };
+    },
+  };
+  const svc = new LocalWorkbenchService({
+    store, configStore: memoryConfig(), llmFactory: () => llm, approvalRequired: true,
+  });
+  const created = await svc.createSession({ goal: '等待审批时追发', workspaceRoot: ws, model: 'fake-model' });
+  await waitUntil(async () => (await store.get(created.id))?.status === 'waiting_approval', 'R37 等待审批');
+  const marker = 'R37-PENDING-MARKER-A';
+  const before = prompts.length;
+  const first = await svc.sendMessage({ id: created.id, message: '等待审批时追发的第一条' });
+  const second = await svc.sendMessage({
+    id: created.id,
+    message: '等待审批时追发的第二条',
+    injectedMessages: [injectedContext(marker)],
+  });
+  assert.equal(first.status, 'waiting_approval', '追发普通消息不得改变待审批态');
+  assert.equal(second.status, 'waiting_approval', '追发注入消息不得改变待审批态');
+  assert.ok(second.steps.some((s) => s.kind === 'user' && s.detail === '等待审批时追发的第一条'));
+  assert.ok(second.steps.some((s) => s.kind === 'user' && s.detail === '等待审批时追发的第二条'));
+  assert.equal(prompts.slice(before).some((p) => p.includes(marker)), false,
+    '等待审批时不得把注入内容提前塞给当前 run');
+  const pending = second.approvals.find((a) => a.status === 'pending');
+  assert.ok(pending, '等待审批必须仍有 pending 审批单');
+  await svc.decideApproval({ id: created.id, key: pending!.key, decision: 'grant', scope: 'session' });
+  await waitUntil(async () => {
+    const row = await store.get(created.id);
+    return row?.status === 'succeeded' && row.steps.filter((s) => s.kind === 'plan').length === 2;
+  }, 'R37 批准后自动续跑新一轮');
+  const final = (await store.get(created.id))!;
+  const consumed = prompts.filter((p) => p.includes(marker) && p.includes('请产出（或修正）实现方案'));
+  assert.equal(consumed.length, 1, '注入正文必须且只能被一次续跑 plan 消费');
+  assert.ok(consumed[0].includes('【第 1 轮】'), '续跑是新 run 的第 1 轮 plan');
+  assert.equal(consumed[0].split('等待审批时追发的第一条').length - 1, 1, '第一条追发只出现一次');
+  assert.equal(consumed[0].split('等待审批时追发的第二条').length - 1, 1, '第二条追发只出现一次');
+  assert.equal(consumed[0].split(marker).length - 1, 1, '注入正文只出现一次');
+  assert.equal(final.steps.filter((s) => s.kind === 'plan').length, 2,
+    '两次追发只能续跑一轮（幂等）');
+  await sleep(200);
+  const settled = (await store.get(created.id))!;
+  assert.equal(settled.status, 'succeeded');
+  assert.equal(settled.steps.filter((s) => s.kind === 'plan').length, 2,
+    '续跑收尾后不得再起新一轮');
+}
+
+/**
+ * R37 ②：运行中追发仍走既有注入，由同一 run 的下一轮 plan 消费（不得改走 pending）。
+ * 首轮方案故意试跑失败，诊断 retry 后第 2 轮 plan 才会 flushInjected。
+ */
+async function verifyRunningFollowUpInjection(base: string): Promise<void> {
+  const root = fs.mkdtempSync(path.join(base, 'ws-running-followup-'));
+  const ws = fs.mkdtempSync(path.join(root, 'ws-'));
+  const store = new LocalSessionStore(root);
+  const prompts: string[] = [];
+  let planCalls = 0;
+  let releasePlan!: () => void;
+  const release = new Promise<void>((resolve) => { releasePlan = resolve; });
+  let planStarted!: () => void;
+  const started = new Promise<void>((resolve) => { planStarted = resolve; });
+  const llm: LlmClient = {
+    chat: async ({ messages }) => {
+      const system = messages.find((m) => m.role === 'system');
+      if (typeof system?.content === 'string' && system.content.includes(PREFLIGHT_TAG)) {
+        return { ok: true, content: JSON.stringify({ tool: 'done' }) };
+      }
+      const prompt = messages
+        .filter((m) => m.role !== 'system')
+        .map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? '')))
+        .join('\n');
+      prompts.push(prompt);
+      if (prompt.includes('试跑未通过')) return { ok: true, content: JSON.stringify({ action: 'retry' }) };
+      if (!prompt.includes('请产出（或修正）实现方案')) return { ok: true, content: PLAN };
+      planCalls += 1;
+      if (planCalls === 1) {
+        planStarted();
+        await release;
+        return { ok: true, content: FAIL_PLAN };
+      }
+      return { ok: true, content: PLAN };
+    },
+  };
+  const svc = new LocalWorkbenchService({
+    store, configStore: memoryConfig(), llmFactory: () => llm, approvalRequired: false,
+  });
+  const created = await svc.createSession({ goal: '运行中追发', workspaceRoot: ws, model: 'fake-model' });
+  await started;
+  const marker = 'R37-RUNNING-MARKER-B';
+  const sent = await svc.sendMessage({
+    id: created.id,
+    message: '运行中追发的消息',
+    injectedMessages: [injectedContext(marker)],
+  });
+  assert.equal(sent.status, 'running', '运行中追发仍走当前 run 注入');
+  releasePlan();
+  await waitUntil(async () => (await store.get(created.id))?.status === 'succeeded',
+    'R37 运行中追发后跑完');
+  const final = (await store.get(created.id))!;
+  assert.equal(final.steps.filter((s) => s.kind === 'plan').length, 2, '同一 run 两轮 plan');
+  const consumed = prompts.filter((p) => p.includes(marker));
+  assert.equal(consumed.length, 1, '注入正文必须由下一轮 plan 消费且只一次');
+  assert.ok(consumed[0].includes('【第 2 轮】'), 'running 追发由当前 run 的第 2 轮 plan 消费');
+  assert.equal(consumed[0].split('运行中追发的消息').length - 1, 1, '追发消息正文只出现一次');
+}
+
+/** R37 ③：取消/软删是用户显式终止——pending 续跑必须作废，run 收尾后不得起死回生。 */
+async function verifyCancelAndSoftDeleteNoResurrect(base: string): Promise<void> {
+  {
+    const root = fs.mkdtempSync(path.join(base, 'ws-cancel-followup-'));
+    const ws = fs.mkdtempSync(path.join(root, 'ws-'));
+    const store = new LocalSessionStore(root);
+    const prompts: string[] = [];
+    const llm: LlmClient = {
+      chat: async ({ messages }) => {
+        prompts.push(messages.map((m) => String(m.content)).join('\n'));
+        return { ok: true, content: PLAN };
+      },
+    };
+    const svc = new LocalWorkbenchService({
+      store, configStore: memoryConfig(), llmFactory: () => llm, approvalRequired: true,
+    });
+    const created = await svc.createSession({ goal: '等待审批后取消', workspaceRoot: ws, model: 'fake-model' });
+    await waitUntil(async () => (await store.get(created.id))?.status === 'waiting_approval',
+      'R37 取消前等待审批');
+    const marker = 'R37-CANCEL-MARKER-C';
+    await svc.sendMessage({
+      id: created.id, message: '取消前的追发', injectedMessages: [injectedContext(marker)],
+    });
+    await svc.cancel(created.id);
+    await svc.waitForRun(created.id).catch(() => undefined);
+    await waitUntil(async () => (await store.get(created.id))?.status === 'cancelled', 'R37 取消收敛');
+    await sleep(150);
+    const after = (await store.get(created.id))!;
+    assert.equal(after.status, 'cancelled');
+    assert.equal(after.steps.filter((s) => s.kind === 'plan').length, 1, '取消后不得续跑');
+    assert.equal(prompts.some((p) => p.includes(marker)), false, '取消后注入正文不得进 prompt');
+  }
+  {
+    const root = fs.mkdtempSync(path.join(base, 'ws-softdelete-followup-'));
+    const ws = fs.mkdtempSync(path.join(root, 'ws-'));
+    const store = new LocalSessionStore(root);
+    const prompts: string[] = [];
+    const llm: LlmClient = {
+      chat: async ({ messages }) => {
+        prompts.push(messages.map((m) => String(m.content)).join('\n'));
+        return { ok: true, content: PLAN };
+      },
+    };
+    const svc = new LocalWorkbenchService({
+      store, configStore: memoryConfig(), llmFactory: () => llm, approvalRequired: true,
+    });
+    const created = await svc.createSession({ goal: '等待审批后软删', workspaceRoot: ws, model: 'fake-model' });
+    await waitUntil(async () => (await store.get(created.id))?.status === 'waiting_approval',
+      'R37 软删前等待审批');
+    const marker = 'R37-SOFT-DELETE-MARKER-D';
+    await svc.sendMessage({
+      id: created.id, message: '软删前的追发', injectedMessages: [injectedContext(marker)],
+    });
+    await svc.softDeleteSession(created.id);
+    await svc.waitForRun(created.id).catch(() => undefined);
+    await waitUntil(async () => {
+      const row = await store.get(created.id);
+      return row?.status === 'cancelled' && Boolean(row.deletedAt);
+    }, 'R37 软删收敛');
+    await sleep(150);
+    const after = (await store.get(created.id))!;
+    assert.ok(after.deletedAt, '软删标记必须保留');
+    assert.equal(after.status, 'cancelled');
+    assert.equal(after.steps.filter((s) => s.kind === 'plan').length, 1, '软删后不得续跑');
+    assert.equal(prompts.some((p) => p.includes(marker)), false, '软删后注入正文不得进 prompt');
+  }
+}
+
+/** R37 追发可靠性总入口：waiting_approval 续跑 / running 注入 / 取消软删不复活。 */
+async function verifyFollowUpReliability(base: string): Promise<void> {
+  await verifyWaitingApprovalFollowUp(base);
+  await verifyRunningFollowUpInjection(base);
+  await verifyCancelAndSoftDeleteNoResurrect(base);
+}
+
 async function main(): Promise<void> {
   installServiceSelftestStorageStub();
 
@@ -719,6 +929,7 @@ async function main(): Promise<void> {
     await verifySessionThoughtLevel(base);
     // 16. R34 P2-11：unreadAt 写入链（真 store + 真 service）。
     await verifyUnreadWriteChain(base, llm);
+    await verifyFollowUpReliability(base);
 
     console.log('local-agent/service selftest ok');
   } finally {

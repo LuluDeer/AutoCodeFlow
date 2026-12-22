@@ -100,6 +100,13 @@ test.describe('取消后落盘一致性', () => {
       const win = await statusReady;
       await win.waitForLoadState('domcontentloaded');
       await expect(win.locator('.app')).toHaveCount(1, { timeout: 15_000 });
+      // Windows runner 的 DPI/默认窗口常比 macOS 窄：窄窗下 Inspector 会走 drawer 模式
+      // 并把主面板置为 inert（LocalWorkbench 的 railPanel.inert），后续点 wb-send 会
+      // 一直报 "element is inert"。钉到宽窗让 Inspector 走 docked 三栏，断言真实按钮。
+      await app.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        if (win) win.setSize(1440, 900);
+      });
 
       const perm = await win.evaluate((c) => window.electronAPI.saveConfig({
         ...c, agentPermissionProfile: 'standard', agentCodeExecution: 'sandbox',
