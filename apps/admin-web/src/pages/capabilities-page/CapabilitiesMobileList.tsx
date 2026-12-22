@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import type { Capability } from '../../api/capabilities';
 import PageSkeleton from '../../components/PageSkeleton';
 import { formatAttestation, governanceText } from './governance-r31';
+import CapabilitiesToggleAction from './CapabilitiesToggleAction';
 import {
   guidanceOptions,
   kindOptions,
@@ -27,9 +28,10 @@ interface CapabilitiesMobileListProps {
   isLoading: boolean;
   error: Error | null;
   admin: boolean;
-  busyId: string | null;
+  pendingToggleIds: ReadonlySet<string>;
+  toggleErrors: Readonly<Record<string, string>>;
   onEdit: (cap: Capability) => void;
-  onToggle: (cap: Capability) => void;
+  onToggle: (cap: Capability) => void | Promise<void>;
   onRemove: (cap: Capability) => void;
   onTransfer: (cap: Capability) => void;
 }
@@ -51,7 +53,8 @@ export default function CapabilitiesMobileList({
   isLoading,
   error,
   admin,
-  busyId,
+  pendingToggleIds,
+  toggleErrors,
   onEdit,
   onToggle,
   onRemove,
@@ -179,23 +182,13 @@ export default function CapabilitiesMobileList({
                   >
                     {t('capabilities.transfer')}
                   </Button>
-                  <Popconfirm
-                    title={cap.enabled
-                      ? t('capabilities.toggle.confirmDisable', { key: cap.key })
-                      : t('capabilities.toggle.confirmEnable', { key: cap.key })}
-                    okText={t('capabilities.toggle.confirmOk')}
-                    cancelText={t('capabilities.cancel')}
-                    onConfirm={() => onToggle(cap)}
-                  >
-                    <Button
-                      type="link"
-                      size="small"
-                      loading={busyId === cap.id}
-                      data-testid={`cap-mobile-toggle-${cap.key}`}
-                    >
-                      {cap.enabled ? t('capabilities.toggle.disable') : t('capabilities.toggle.enable')}
-                    </Button>
-                  </Popconfirm>
+                  <CapabilitiesToggleAction
+                    cap={cap}
+                    pending={pendingToggleIds.has(cap.id)}
+                    error={toggleErrors[cap.id] ?? null}
+                    onToggle={onToggle}
+                    testId={`cap-mobile-toggle-${cap.key}`}
+                  />
                   <Popconfirm
                     title={t('capabilities.delete.confirm')}
                     okText={t('capabilities.delete.confirmOk')}

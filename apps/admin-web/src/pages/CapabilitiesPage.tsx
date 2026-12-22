@@ -24,7 +24,7 @@ import {
   type ResolveLayer,
 } from '../api/capabilities';
 import { message } from '../utils/toast';
-import { showApiError } from '../utils/error';
+import { getErrMsg, showApiError } from '../utils/error';
 import { isAdminUser, useAuthStore } from '../store/auth';
 import { useTranslation } from 'react-i18next';
 import PageHeader from '../components/PageHeader';
@@ -42,6 +42,7 @@ import {
 } from './capabilities-page/governance-r31';
 import CapabilitiesMobileList from './capabilities-page/CapabilitiesMobileList';
 import CapabilitiesDumpMobileList from './capabilities-page/CapabilitiesDumpMobileList';
+import TransferDiffPreview from './capabilities-page/TransferDiffPreview';
 import {
   DECISION_COLOR,
   decisionLabel,
@@ -66,11 +67,12 @@ interface CapabilityTableCardProps {
   isFetching: boolean;
   error: Error | null;
   admin: boolean;
-  busyId: string | null;
+  pendingToggleIds: ReadonlySet<string>;
+  toggleErrors: Readonly<Record<string, string>>;
   onRefresh: () => void;
   onCreate: () => void;
   onEdit: (cap: Capability) => void;
-  onToggle: (cap: Capability) => void;
+  onToggle: (cap: Capability) => void | Promise<void>;
   onRemove: (cap: Capability) => void;
   onTransfer: (cap: Capability) => void;
 }
@@ -82,7 +84,8 @@ function CapabilityTableCard({
   isFetching,
   error,
   admin,
-  busyId,
+  pendingToggleIds,
+  toggleErrors,
   onRefresh,
   onCreate,
   onEdit,
@@ -102,7 +105,8 @@ function CapabilityTableCard({
     admin,
     isCompactTable,
     isNarrowTable,
-    busyId,
+    pendingToggleIds,
+    toggleErrors,
     onEdit,
     onToggle,
     onRemove,
@@ -146,7 +150,8 @@ function CapabilityTableCard({
               isLoading={isLoading}
               error={error}
               admin={admin}
-              busyId={busyId}
+              pendingToggleIds={pendingToggleIds}
+              toggleErrors={toggleErrors}
               onEdit={onEdit}
               onToggle={onToggle}
               onRemove={onRemove}
@@ -639,6 +644,10 @@ export default function CapabilitiesPage() {
   const savingRef = useRef(false);
   const transferBusyRef = useRef(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // R33：启停逐行在途（同步 ref 防同拍连点）+ 最近一次失败原因（行内持续可见到下一次重试）。
+  const pendingToggleIdsRef = useRef<Set<string>>(new Set());
+  const [pendingToggleIds, setPendingToggleIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [toggleErrors, setToggleErrors] = useState<Record<string, string>>({});
   const [transferTarget, setTransferTarget] = useState<Capability | null>(null);
   const [transferOwner, setTransferOwner] = useState('');
   const [transferBacker, setTransferBacker] = useState('');
@@ -780,28 +789,39 @@ export default function CapabilitiesPage() {
   }
 
   async function toggleEnabled(cap: Capability) {
-    setBusyId(cap.id);
+    if (pendingToggleIdsRef.current.has(cap.id)) return;
+    pendingToggleIdsRef.current.add(cap.id);
+    setPendingToggleIds(new Set(pendingToggleIdsRef.current));
+    setToggleErrors((prev) => {
+      if (prev[cap.id] === undefined) return prev;
+      const next = { ...prev };
+      delete next[cap.id];
+      return next;
+    });
     try {
+      // 不乐观改状态：先等后端 PATCH 成功，再提示并按服务端列表刷新。
       await capabilitiesApi.update(cap.id, { enabled: !cap.enabled });
       message.success(cap.enabled ? t('capabilities.toggle.disabled') : t('capabilities.toggle.enabled'));
       void refetch();
     } catch (err) {
       showApiError(err, t('capabilities.toggle.failed'));
+      setToggleErrors((prev) => ({
+        ...prev,
+        [cap.id]: getErrMsg(err, t('capabilities.toggle.failed')),
+      }));
     } finally {
-      setBusyId(null);
+      pendingToggleIdsRef.current.delete(cap.id);
+      setPendingToggleIds(new Set(pendingToggleIdsRef.current));
     }
   }
 
   async function removeCap(cap: Capability) {
-    setBusyId(cap.id);
     try {
       await capabilitiesApi.remove(cap.id);
       message.success(t('capabilities.remove.success'));
       void refetch();
     } catch (err) {
       showApiError(err, t('capabilities.remove.failed'));
-    } finally {
-      setBusyId(null);
     }
   }
 
@@ -826,11 +846,12 @@ export default function CapabilitiesPage() {
         isFetching={isFetching}
         error={error}
         admin={admin}
-        busyId={busyId}
+        pendingToggleIds={pendingToggleIds}
+        toggleErrors={toggleErrors}
         onRefresh={() => void refetch()}
         onCreate={openCreate}
         onEdit={openEdit}
-        onToggle={(cap) => void toggleEnabled(cap)}
+        onToggle={toggleEnabled}
         onRemove={(cap) => void removeCap(cap)}
         onTransfer={openTransfer}
       />
@@ -856,6 +877,13 @@ export default function CapabilitiesPage() {
         onOk={() => submitTransfer()}
         data-testid="capability-transfer-modal"
       >
+        {transferTarget ? (
+          <TransferDiffPreview
+            target={transferTarget}
+            owner={transferOwner}
+            backer={transferBacker}
+          />
+        ) : null}
         <Form layout="vertical">
           <Form.Item label={t('capabilities.transfer.owner')} required>
             <Input

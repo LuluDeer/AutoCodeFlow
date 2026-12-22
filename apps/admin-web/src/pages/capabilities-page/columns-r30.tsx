@@ -13,6 +13,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import type { Capability, CapabilityAttestation } from '../../api/capabilities';
 import { formatAttestation, governanceText } from './governance-r31';
+import CapabilitiesToggleAction from './CapabilitiesToggleAction';
 import {
   guidanceOptions,
   kindOptions,
@@ -27,9 +28,10 @@ export interface BuildCapabilityColumnsArgs {
   admin: boolean;
   isCompactTable: boolean;
   isNarrowTable: boolean;
-  busyId: string | null;
+  pendingToggleIds: ReadonlySet<string>;
+  toggleErrors: Readonly<Record<string, string>>;
   onEdit: (cap: Capability) => void;
-  onToggle: (cap: Capability) => void;
+  onToggle: (cap: Capability) => void | Promise<void>;
   onRemove: (cap: Capability) => void;
   onTransfer: (cap: Capability) => void;
 }
@@ -40,7 +42,8 @@ export function buildCapabilityColumns({
   admin,
   isCompactTable,
   isNarrowTable,
-  busyId,
+  pendingToggleIds,
+  toggleErrors,
   onEdit,
   onToggle,
   onRemove,
@@ -171,22 +174,13 @@ export function buildCapabilityColumns({
                 >
                   {t('capabilities.transfer')}
                 </Button>
-                <Popconfirm
-                  title={row.enabled
-                    ? t('capabilities.toggle.confirmDisable', { key: row.key })
-                    : t('capabilities.toggle.confirmEnable', { key: row.key })}
-                  okText={t('capabilities.toggle.confirmOk')}
-                  cancelText={t('capabilities.cancel')}
-                  onConfirm={() => onToggle(row)}
-                >
-                  <Button
-                    type="link"
-                    size="small"
-                    loading={busyId === row.id}
-                  >
-                    {row.enabled ? t('capabilities.toggle.disable') : t('capabilities.toggle.enable')}
-                  </Button>
-                </Popconfirm>
+                <CapabilitiesToggleAction
+                  cap={row}
+                  pending={pendingToggleIds.has(row.id)}
+                  error={toggleErrors[row.id] ?? null}
+                  onToggle={onToggle}
+                  testId={`cap-toggle-${row.key}`}
+                />
                 <Popconfirm
                   title={t('capabilities.delete.confirm')}
                   okText={t('capabilities.delete.confirmOk')}
