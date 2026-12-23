@@ -38,6 +38,34 @@
 - 升级独立工作台窗口为员工模块：改动最小、今天可跑通，但本质仍是加载中台 Web，离线不可用、双登录态、体验割裂，不构成客户端新功能模块。
 - 维持现状只补 EmployeeSessionPanel（加列表下拉）：治标不治本，员工仍埋在执行器 console 里，业务人员不可发现，会话对话面仍缺失。
 
+## 动机
+
+业务人员是数字员工的主要使用者，但客户端内没有员工功能区：选员工、对话、审批、看结果被迫在 Web 外窗与 console 手填 UUID 之间拼凑，且普通 USER 在会话面被 ADMIN-only 接口挡住（403）。中台治理资产（grant、审批、配额、审计）已齐备，缺的只是客户端原生使用面与会话归属级放行——不补，数字员工在客户端就是「零件都有、主链未通」。
+
+## 影响面
+
+- 桌面 IA：`AppMode` 扩为三模式（`apps/executor-desktop/src/renderer/components/shell/ModeSwitch.tsx:18`），ModeSwitch 改展开式胶囊，employee Tab/快捷键/命令面板/深链随行。
+- 桌面数据层：新增 employee-desk 操作与字面量 IPC 注册（`apps/executor-desktop/src/main/acf-console/employee-ipc.ts:64`），复用 acf-console 登录态，不新开凭证面。
+- 中台接口：复用既有 employee-desk 控制器（`apps/admin-api/src/modules/employee/employee-desk.controller.ts:72`）；agent 会话面新增归属级 USER 放行，非本人与不存在同形 404（`apps/admin-api/src/modules/agent/runtime/agent-session-ownership.ts:61`）。
+- 不影响：executor-node/python 执行协议、SOP/编排内核、本地 agent 会话体系。
+
+## 回滚
+
+一期为纯增量：回滚即下线第三模式入口与 employee IPC 注册，后端归属放行可独立保留（对 ADMIN 行为无变化、对 USER 只放宽本人会话）。无 schema 变更、无数据迁移，回滚不涉及数据修复；已开员工会话仍可在 Web 工作台继续。
+
+## 分步计划
+
+1. 一期（本 ADR）：第三模式原生使用面 + 会话归属 USER 放行，随 desktop-v1.13.0 出货。
+2. 二期后端：记忆只读面、会话产物列表、主动汇报触发器。
+3. 二期干活面：本地能力分级进会话工具循环、派活到 personal 执行器与产物回流，另行 ADR 裁决通道。
+4. 对外互操作（A2A 入站适配）在员工链路打通后另行立项。
+
+## 明确不做
+
+- 不把通用业务工作台（ADR-042 所指）复刻进桌面壳；不做员工管理面（创建/授权/配额治理）进客户端。
+- 不混排本地 agent 与员工会话；不扶正独立 Web 外窗为员工模块。
+- 一期不做本地执行与产物回流，不新开登录态，不放宽 ADR-044 治理边界。
+
 ## 关联
 
 - 计划项：digital-employee-program C1–C4 后续；client-employee-*-v1 契约
