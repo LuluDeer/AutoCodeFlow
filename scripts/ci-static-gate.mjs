@@ -21,11 +21,11 @@ import { isMainEntry } from "./lib/script-entry.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKFLOW = ".github/workflows/ci.yml";
-const ID_RE = /^static-g-[0-9]+$/;
+const ID_RE = /^static-g-[0-9]+b?$/;
 
 export function registeredGuardCount(root = ROOT) {
   const yml = readFileSync(join(root, WORKFLOW), "utf8");
-  return (yml.match(/^        id: (static-g-[0-9]+)$/gm) ?? []).length;
+  return (yml.match(/^        id: (static-g-[0-9]+b?)$/gm) ?? []).length;
 }
 
 export function inspect(raw, expected) {
@@ -40,6 +40,9 @@ export function inspect(raw, expected) {
   }
   if (steps === null || typeof steps !== "object" || Array.isArray(steps)) {
     return { error: "STATIC_GUARD_OUTCOMES 不是对象 —— 结构红" };
+  }
+  if (!Number.isInteger(expected) || expected <= 0) {
+    return { error: `期望守卫数非法（${expected}）—— 0 条登记会让聚合门空过，结构红` };
   }
   const entries = Object.entries(steps).filter(([id]) => ID_RE.test(id));
   if (entries.length !== expected) {
