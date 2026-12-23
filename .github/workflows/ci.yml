@@ -70,6 +70,107 @@ permissions:
 #    push 不受影响；需要复验时在 PR 上 re-run 或走 workflow_dispatch。
 
 jobs:
+  # ── 改动面筛选（2026-12-23：按路径裁剪包级 job，避免「改 1 个 lockfile 跑全量 50 job」）──
+  # 原则：**fail-open**。scripts/、workflows、根 package*.json 变动 ⇒ 所有分类为 true；
+  # 非 PR/push（workflow_dispatch/schedule）⇒ 所有分类为 true；diff 拿不到 ⇒ 所有分类为 true。
+  # 只有「PR/push 且 diff 可解析、且不涉及全局面」时才按目录裁剪。
+  # 与 check-*-wired 守卫的关系：本 job 只改 `if`，不删除任何 `run:` 文本 ⇒ 接线判据不受影响；
+  # check-admin-web-e2e-wired 对含 needs.* 的条件按「可能在 push 执行」保守处理（不会假红）。
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      api: ${{ steps.diff.outputs.api }}
+      web: ${{ steps.diff.outputs.web }}
+      node: ${{ steps.diff.outputs.node }}
+      cli: ${{ steps.diff.outputs.cli }}
+      mcp: ${{ steps.diff.outputs.mcp }}
+      node-sdk: ${{ steps.diff.outputs['node-sdk'] }}
+      python: ${{ steps.diff.outputs.python }}
+      py-packages: ${{ steps.diff.outputs['py-packages'] }}
+      registry: ${{ steps.diff.outputs.registry }}
+      desktop: ${{ steps.diff.outputs.desktop }}
+      docs: ${{ steps.diff.outputs.docs }}
+      deps: ${{ steps.diff.outputs.deps }}
+      deps-py: ${{ steps.diff.outputs['deps-py'] }}
+      images: ${{ steps.diff.outputs.images }}
+      e2e: ${{ steps.diff.outputs.e2e }}
+      selftests: ${{ steps.diff.outputs.selftests }}
+      guards: ${{ steps.diff.outputs.guards }}
+      scripts: ${{ steps.diff.outputs.scripts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # HEAD^ 是 PR 的 base / push 的上一提交；浅克隆拿不到父提交。
+          fetch-depth: 0
+      - id: diff
+        shell: bash
+        run: |
+          set -euo pipefail
+          all_true() {
+            for k in api web node cli mcp node-sdk python py-packages registry desktop docs deps deps-py images e2e selftests guards scripts; do
+              echo "$k=true" >> "$GITHUB_OUTPUT"
+            done
+          }
+          if [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ github.event_name }}" != "push" ]; then
+            all_true; exit 0
+          fi
+          # PR 的 checkout 是 merge commit：HEAD^1 = base tip ⇒ 本 PR 的净改动。
+          # push 用事件里的 before（一次推送可能含多个提交，只 diff HEAD^ 会漏掉前面的提交）；
+          # before 不可用（新分支/force push/对象缺失）时退回 first-parent diff。
+          files=""
+          if [ "${{ github.event_name }}" = "push" ]; then
+            before='${{ github.event.before }}'
+            if [ -n "$before" ] && [ "$before" != "0000000000000000000000000000000000000000" ] \
+              && git cat-file -e "$before^{commit}" 2>/dev/null; then
+              files=$(git diff --name-only "$before" HEAD)
+            fi
+          fi
+          if [ -z "$files" ]; then
+            files=$(git diff --name-only HEAD^1 HEAD 2>/dev/null || git diff --name-only HEAD^ HEAD 2>/dev/null || true)
+          fi
+          if [ -z "$files" ]; then
+            all_true; exit 0
+          fi
+          has() { printf '%s\n' "$files" | grep -Eq "$1"; }
+          global=false
+          has '^(scripts/|\.github/workflows/|Makefile$|package\.json$|package-lock\.json$)' && global=true
+          set_cat() {
+            local k="$1"; shift
+            if [ "$global" = "true" ]; then echo "$k=true" >> "$GITHUB_OUTPUT"; return; fi
+            local v=false
+            for pat in "$@"; do
+              if printf '%s\n' "$files" | grep -Eq "$pat"; then v=true; break; fi
+            done
+            echo "$k=$v" >> "$GITHUB_OUTPUT"
+          }
+          set_cat api '^apps/admin-api/' '^packages/(contract-fixtures|executor-protocol)/'
+          set_cat web '^apps/admin-web/' '^packages/(contract-fixtures|executor-protocol)/'
+          set_cat node '^apps/executor-node/' '^packages/(contract-fixtures|executor-protocol)/'
+          set_cat cli '^packages/acf-cli/'
+          set_cat mcp '^packages/mcp-server/'
+          set_cat node-sdk '^packages/autocodeflow-node-sdk/'
+          set_cat python '^apps/executor-python/'
+          set_cat py-packages '^packages/(autoflow-sdk|autocodeflow-db|autocodeflow-http|autocodeflow-notify|autocodeflow-ai)/'
+          set_cat registry '^apps/registry-pypi/'
+          set_cat desktop '^apps/executor-desktop/' '^apps/executor-node/' '^packages/(contract-fixtures|executor-protocol)/'
+          set_cat docs '^docs/' '^packages/docs-site/' '^README'
+          set_cat deps '(^|/)package\.json$' '(^|/)package-lock\.json$'
+          set_cat deps-py '(^|/)requirements.*\.txt$' '(^|/)pyproject\.toml$' '(^|/)uv\.lock$'
+          set_cat guards '^scripts/'
+          set_cat scripts '^scripts/'
+          set_cat images '^apps/admin-api/' '^apps/executor-node/' '^apps/executor-python/'
+          set_cat e2e '^apps/admin-api/' '^apps/executor-node/' '^apps/executor-python/' '^apps/admin-web/' '^apps/executor-desktop/'
+          # selftests 只看源码面：纯 package(-lock).json 依赖 bump 不需要重跑 12 分钟的自检大套件。
+          selftests=false
+          if [ "$global" = "true" ]; then
+            selftests=true
+          elif printf '%s\n' "$files" | grep -Eq '^(apps|packages)/' \
+            && printf '%s\n' "$files" | grep -Evq '/(package(-lock)?\.json|README[^/]*)$'; then
+            selftests=true
+          fi
+          echo "selftests=$selftests" >> "$GITHUB_OUTPUT"
+
   # ── 分支拓扑守卫（2026-11-24）：防「develop 被自动删分支配置误删」──────────
   # 背景：项目是 develop-centric（CONTRIBUTING.md §二 / docs/development.md 352），
   # develop 是长期集成分支、定期合 main。仓库却开了 delete_branch_on_merge=true，
@@ -102,6 +203,7 @@ jobs:
 
   # ── BUG-20：ARM64 / multi-arch 镜像构建闸（只 build，不 push，不跑 e2e）────
   docker-multiarch-build:
+    needs: changes
     # R22 根治（2026-09-13）：QEMU 模拟 arm64 是本 job 反复卡死/45min 超时的
     # 根源（admin-api 依赖树最大，QEMU 下 npm ci 慢到像挂死，已发生 5+ 次）。
     # 改用 GitHub **原生 arm64 runner**（ubuntu-24.04-arm，public repo 免费）
@@ -110,7 +212,7 @@ jobs:
     # 双架构可构建，发布形态见 release/部署文档）。
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
-    if: (github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+    if: (needs.changes.outputs.images == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     strategy:
       fail-fast: false
       matrix:
@@ -155,10 +257,11 @@ jobs:
   #                            users_email_key 竞态）
   # 三者并行启动；总墙钟 = max(单片 ~8min, 覆盖率 ~20min, e2e ~5min)。
   admin-api-test:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs.api == 'true') && (github.event_name != 'schedule')
     strategy:
       fail-fast: false
       matrix:
@@ -269,9 +372,10 @@ jobs:
   # 全量套件已在 admin-api-test 实跑 4 遍（分片），coverage 再跑第 5 遍纯属重复。
   # 收窄触发：PR 只跑分片门；develop push 与 schedule（每日迁移演练）跑 coverage。
   admin-api-coverage:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    if: github.event_name == 'schedule' || github.ref == 'refs/heads/develop'
+    if: (needs.changes.outputs.api == 'true') && (github.event_name == 'schedule' || github.ref == 'refs/heads/develop')
     services:
       postgres:
         image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
@@ -351,9 +455,10 @@ jobs:
 
   # 迁移链 + e2e 保持单一串行 job（并行时 admin seed 存在 users_email_key 竞态）。
   admin-api-e2e:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    if: (github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+    if: (needs.changes.outputs.api == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     services:
       postgres:
         image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
@@ -469,8 +574,9 @@ jobs:
   # ── 迁移链验证：空库全链 + 幂等二跑守卫 ────────────────────
   # 第五轮教训：全新 DB 迁移链曾断裂 3 处，迁移类改动必须有 CI 兜底。
   admin-api-migrations:
+    needs: changes
     runs-on: ubuntu-24.04
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]') }}
+    if: (needs.changes.outputs.api == 'true') && (!(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     # 15 → 30：nightly schedule 的 QA-08 「revert ALL migrations」逐条 npm run
     # migration:revert（每条独立 ts-node 进程 ~4s），当前 203 条 ≈ 13.5 分钟，
     # 叠加上游迁移/幂等/drift/单步 revert 与末尾全量 re-run 总时长 ~18 分钟——
@@ -623,10 +729,11 @@ jobs:
   #    已以 non-breaking audit fix 清偿并入库）。
   # npm audit 仅需 lockfile 解析依赖树，无需 npm ci。
   npm-audit:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs.deps == 'true') && (github.event_name != 'schedule')
     strategy:
       fail-fast: false
       matrix:
@@ -688,9 +795,10 @@ jobs:
   # requirements.txt 为输入解析依赖树并比对 OSV 数据库；发现已知漏洞即红。
   # 不加 --no-deps：直接钉锁外的传递依赖（anyio/pydantic 等）同样在审计面内。
   pip-audit:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs['deps-py'] == 'true') && (github.event_name != 'schedule')
     strategy:
       fail-fast: false
       matrix:
@@ -709,10 +817,11 @@ jobs:
             || { echo "::error::${{ matrix.project }}: 依赖树存在已知漏洞（pip-audit）— 升级钉锁版本并同步 requirements.txt"; exit 1; }
 
   executor-node-test:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs.node == 'true') && (github.event_name != 'schedule')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -741,10 +850,11 @@ jobs:
         working-directory: apps/executor-node
 
   acf-cli-test:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs.cli == 'true') && (github.event_name != 'schedule')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -774,10 +884,11 @@ jobs:
         working-directory: packages/acf-cli
 
   mcp-server-test:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs.mcp == 'true') && (github.event_name != 'schedule')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -805,10 +916,11 @@ jobs:
       - run: node scripts/mcp-tools-probe.cjs --check
 
   autocodeflow-node-sdk-test:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs['node-sdk'] == 'true') && (github.event_name != 'schedule')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -827,10 +939,11 @@ jobs:
         working-directory: packages/autocodeflow-node-sdk
 
   admin-web-build:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs.web == 'true') && (github.event_name != 'schedule')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -967,11 +1080,11 @@ jobs:
     #   ⚠️ 3× 是**假设值**（本任务不触发远端 CI，无 CI 侧实测）：首次真跑后按日志里
     #   分片 step 的实际 duration 收严（预期可降到 5 min）。
     timeout-minutes: 9
-    needs: admin-web-build
+    needs: [admin-web-build, changes]
     # PR 只跑分片门；develop push / 手动触发由 admin-web-coverage 的全量一遍承担
     # （与 ci.yml 里 admin-api 的「PR 只跑分片门，develop push 跑 coverage」同口径）。
     # schedule 仍由 admin-web-build 的 QA-08 旁路带走（build 不跑 ⇒ 本 job 也不跑）。
-    if: github.event_name == 'pull_request'
+    if: (needs.changes.outputs.web == 'true') && (github.event_name == 'pull_request')
     strategy:
       fail-fast: false
       matrix:
@@ -1024,8 +1137,8 @@ jobs:
     # run 49799868444 为 14m07s，run 49813840172 跑到 20m00s 仅完成 505/590 文件被
     # 截断（conclusion=cancelled）。放宽上限，避免整轮被单 job 噪声拖红。
     timeout-minutes: 30
-    needs: admin-web-build
-    if: github.event_name != 'pull_request' && github.event_name != 'schedule'
+    needs: [admin-web-build, changes]
+    if: (needs.changes.outputs.web == 'true') && (github.event_name != 'pull_request' && github.event_name != 'schedule')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -1053,8 +1166,8 @@ jobs:
   admin-web-lighthouse:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    needs: admin-web-build
-    if: (github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+    needs: [admin-web-build, changes]
+    if: (needs.changes.outputs.web == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -1092,10 +1205,11 @@ jobs:
   # 但主测试 job 们可能因缓存/局部路径绕过感知。此处集中对所有 npm 包
   # 一次性 dry-run 守卫：零安装产物、秒级、任何 lock↔manifest 失配即红。
   lockfile-integrity:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs.deps == 'true') && (github.event_name != 'schedule')
     strategy:
       fail-fast: false
       matrix:
@@ -1154,6 +1268,9 @@ jobs:
 
   # ARCH-29：迁移时间戳唯一性 + 认领板分配表注册校验（撞号/漏登拦截）
   check-migrations:
+    # 仅补 needs：本 job 仍全事件执行（静态守卫覆盖面不能按路径裁剪）；needs 只用于
+    # 读取 changes 输出，给 276s 的 check-guard-liveness 自检做「脚本未改动则跳过」。
+    needs: changes
     runs-on: ubuntu-24.04
     # 5 → 10：本 job 里 `check:ssrf-parity` 的三端探针要真跑 admin-api / executor-node
     # 的 TS 实现（经各自 node_modules 的 ts-node/register），故必须装这两个包的
@@ -1175,6 +1292,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
+          # 本 job 要装 admin-api / executor-node 两棵依赖（5 分钟级守卫的固定开销），
+          # 此前漏配 cache ⇒ 每次全量下载；补上与其他 job 同款的 npm 缓存。
+          cache: 'npm'
+          cache-dependency-path: |
+            apps/admin-api/package-lock.json
+            apps/executor-node/package-lock.json
       - name: Admin-api manifest/lock TypeScript parity
         # run 46136854131：manifest=^5.9.3 与 lock 根 ^6.0.3 漂移 ⇒ npm ci ERESOLVE
         # （@nestjs/schematics@12.0.17 peer typescript@^6.0.0）。零依赖、装依赖前先跑。
@@ -2255,8 +2378,17 @@ jobs:
         id: static-g-90
         continue-on-error: true
         run: |
-          node scripts/check-guard-liveness.mjs --selftest
+          # 自检（276s，PR 关键路径最大单项）只验证「守卫判据本身」：只有 scripts/ 或
+          # guard-selftest 判据库改动时才可能失效。scripts/ 未改动时跳过自检、主跑仍执行
+          # —— 这是**去冗余**而不是放开门禁：自检输入不含本 PR 的业务代码，且 develop push /
+          # schedule / 任何 scripts 改动都会重新跑它。
+          if [ "${{ needs.changes.outputs.scripts }}" = "true" ]; then
+            node scripts/check-guard-liveness.mjs --selftest
+          else
+            echo "::notice::scripts/ 未改动 —— 跳过 check-guard-liveness 自检（主跑仍执行）"
+          fi
           node scripts/check-guard-liveness.mjs
+
 
       - name: Live spec skip-gate wiring guard (LIVE-SPECS-WIRED)
         id: static-g-91
@@ -2531,6 +2663,8 @@ jobs:
   # ③ openapi 产物塌方时两侧同时变空 → 「全部命中」。另有 --root fixture 下的
   # 事实源缺失（openapi / tools.ts / commands 目录）结构红。
   consumer-routes:
+    if: needs.changes.outputs.api == 'true'
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -2596,9 +2730,10 @@ jobs:
   # 会自建 admin-api/executor-node——故先装两处依赖。control-plane-pull 同型
   # （脚本内 npx tsc 自建两端 + 自拉 PG/Redis 容器），复用同一份依赖安装。
   selftests:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    if: (github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+    if: (needs.changes.outputs.selftests == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -2732,10 +2867,11 @@ jobs:
 
   # ── Python services & packages ────────────────────────────
   executor-python-test:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs.python == 'true') && (github.event_name != 'schedule')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -2759,6 +2895,7 @@ jobs:
   # 全量 585 例在 ubuntu 已覆盖，这里跑平台敏感面（解释器探测 + zip 安全
   # + zip 通道 + 版本化 venv），避免重复花费昂贵的 macOS runner 分钟。
   executor-python-test-macos:
+    needs: changes
     # macOS arm64（macos-latest）hosted runner 容量受限时，排队 15 分钟拿不到
     # runner 直接 cancelled（"The job was not acquired by Runner of type
     # hosted even after multiple attempts"；2026-12-16 run 49825945975 attempt
@@ -2767,7 +2904,7 @@ jobs:
     # 规避 arm64 队列；macos-latest 容量恢复后可再评估切回。
     runs-on: macos-15-intel
     timeout-minutes: 20
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs.python == 'true') && (github.event_name != 'schedule')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -2784,10 +2921,11 @@ jobs:
         working-directory: apps/executor-python
 
   autoflow-sdk-python-test:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs['py-packages'] == 'true') && (github.event_name != 'schedule')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -2801,10 +2939,11 @@ jobs:
         working-directory: packages/autoflow-sdk
 
   python-packages-test:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs['py-packages'] == 'true') && (github.event_name != 'schedule')
     strategy:
       matrix:
         package: [autocodeflow-http, autocodeflow-notify, autocodeflow-db, autocodeflow-ai]
@@ -2822,10 +2961,11 @@ jobs:
         working-directory: packages/${{ matrix.package }}
 
   registry-pypi-test:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs.registry == 'true') && (github.event_name != 'schedule')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -2849,10 +2989,11 @@ jobs:
   # ncc 0.44 字节确定性已验证（禁网可跑、输出目录/OS 不影响产物），故跨 OS 可比对。
   # npm ci --ignore-scripts 跳过 electron 二进制下载，只取 @vercel/ncc。
   desktop-bundle-drift:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs.desktop == 'true') && (github.event_name != 'schedule')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -2958,10 +3099,11 @@ jobs:
   # 这些用例正是本轮修复的对象（POSIX 假设、taskkill 树杀、SIGBREAK、
   # glue .cmd、行尾守卫），此 job 防止兼容修复在后续迭代中回退。
   windows-node-tests:
+    needs: changes
     runs-on: windows-latest
     timeout-minutes: 20
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: ((needs.changes.outputs.node == 'true' || needs.changes.outputs.cli == 'true' || needs.changes.outputs.mcp == 'true' || needs.changes.outputs['node-sdk'] == 'true')) && (github.event_name != 'schedule')
     strategy:
       fail-fast: false
       matrix:
@@ -3007,6 +3149,8 @@ jobs:
         run: node scripts/bug07-windows-selftest.mjs
 
   windows-admin-web:
+    if: needs.changes.outputs.web == 'true'
+    needs: changes
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -3036,9 +3180,10 @@ jobs:
   # 防抖要点（详见脚本头注）：每次全新库消除种子残留、登录/全局节流放大
   # 防级联 429（W-22 同根）、回调密钥两端显式同值、执行器注册 online 显式等待。
   e2e-full:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    if: (github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+    if: (needs.changes.outputs.e2e == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     services:
       postgres:
         image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
@@ -3150,9 +3295,10 @@ jobs:
   # PG Client 与真后端会连到两个不同的库，造数不可见 ⇒ 假红/假绿。
   # autoflow_ttfv_e2e 含 e2e，同样过 spec 的库名守卫。
   north-star-real-e2e:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    if: (github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+    if: (needs.changes.outputs.e2e == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     services:
       postgres:
         image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
@@ -3273,11 +3419,12 @@ jobs:
   # R17 起家时只跑 ux-r16 一份；R18 把 11 份「其实不需要后端」的存量 spec 一并接入
   # （另 2 份离线 spec 的断言已被页面改版打穿，仍留 manual 登记表待重写）。
   admin-web-browser-e2e:
+    needs: changes
     runs-on: ubuntu-24.04
     # 超时依据：冷装 Chromium 约 6 min（586MB）+ npm ci ≈ 2 min + 一次 build/preview ≈ 2 min
     # + 96 例（其中 dark-parity 52 例为截图/样式取证）在 2 vCPU 上实测口径的 2× 余量。
     timeout-minutes: 35
-    if: (github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+    if: (needs.changes.outputs.web == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -3335,9 +3482,10 @@ jobs:
   #   · browser-real  = 真浏览器 + 真 admin-api dist + 真 PG/Redis（最高级别）。
   # 两类都跑同一组 UX 用户路径断言，禁止用低级别结果冒充高级别结论。
   admin-web-e2e-authoritative:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    if: (github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+    if: (needs.changes.outputs.web == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     strategy:
       fail-fast: false
       matrix:
@@ -3439,7 +3587,8 @@ jobs:
   # 门控 pull_request / workflow_dispatch：拖慢 + windows 服务/下载 flaky 面
   # 不进每次 develop push（拍板选项 A）。
   e2e-full-windows:
-    if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+    needs: changes
+    if: (needs.changes.outputs.e2e == 'true') && ((github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -3562,6 +3711,8 @@ jobs:
   # 注：desktop-linux-bundle 里的同名步骤保留——它验证的是「打包环境里也能跑」，
   # 与本 job 的「主干每次跑」互补，不是重复。
   desktop-selftests:
+    if: needs.changes.outputs.desktop == 'true'
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -3648,7 +3799,8 @@ jobs:
   # publish 步骤，无需 GH_TOKEN（electron-builder.yml publish 段只影响
   # 打包生成的 app-update.yml 与发布上传，不阻塞出包）。
   desktop-linux-bundle:
-    if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+    needs: changes
+    if: (needs.changes.outputs.desktop == 'true') && ((github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -3721,7 +3873,8 @@ jobs:
   # src/main/uv-paths.ts、executor-node/interpreters.ts 的解析约定一致。
   # 只跑 PR / 手动：需要联网下载 uv（约 20MB），不适合每次 push。
   desktop-uv-bundle-gate:
-    if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+    needs: changes
+    if: (needs.changes.outputs.desktop == 'true') && ((github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     strategy:
       fail-fast: false
       matrix:
@@ -3811,7 +3964,8 @@ jobs:
   # electron-builder 打包成功即 dmg/zip 结构完整（builder 自身校验）。
   # 只跑 PR / 手动（与 desktop-linux-bundle 同姿态，GUI 无关、打包重）。
   desktop-macos-bundle:
-    if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+    needs: changes
+    if: (needs.changes.outputs.desktop == 'true') && ((github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     runs-on: macos-latest
     timeout-minutes: 40
     env:
@@ -3879,7 +4033,8 @@ jobs:
   # 不放宽断言），不再以
   # "可能偶发"为由整体不跑。
   desktop-e2e-smoke:
-    if: (github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+    needs: changes
+    if: (needs.changes.outputs.desktop == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -3928,10 +4083,11 @@ jobs:
   # 部署在独立 workflow docs-site-deploy.yml（仅 main push / 手动，P0-3），
   # 本 job 只做验证，所有分支形态都跑。
   docs-site-build:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: (needs.changes.outputs.docs == 'true') && (github.event_name != 'schedule')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -3956,10 +4112,11 @@ jobs:
   # 生成链需要 DB+Redis（export e2e 走完整 AppModule bootstrap），故挂
   # service 容器，形态对齐 admin-api-test。
   api-types-drift:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # QA-08：每日迁移演练轮旁路主套件（schedule 触发时仅跑迁移演练相关 job）
-    if: github.event_name != 'schedule'
+    if: ((needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true')) && (github.event_name != 'schedule')
     services:
       postgres:
         image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
