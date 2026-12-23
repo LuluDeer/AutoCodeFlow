@@ -335,6 +335,7 @@ describe("MemoryService 审计（切片 A）", () => {
         memoryId: "mem-1",
         sensitivity: "internal",
         contentLength: 6,
+        tags: undefined,
       },
     });
     const payload = auditLog.mock.calls[0][0] as {
@@ -345,6 +346,7 @@ describe("MemoryService 审计（切片 A）", () => {
       "employeeId",
       "memoryId",
       "sensitivity",
+      "tags",
     ]);
     expect(payload.detail).not.toHaveProperty("content");
     expect(payload.detail).not.toHaveProperty("ownerUserId");
@@ -482,11 +484,12 @@ describe("契约：MemoryController 路由与当前用户来源", () => {
     expect(src).toMatch(/@Delete\("memories\/:id"\)/);
   });
 
-  it("七个 handler 全部用 @CurrentUser()，ownerUserId 只取 user.id", () => {
+  it("十个 handler 全部用 @CurrentUser()，ownerUserId 只取 user.id", () => {
     const src = controllerSource();
     const currentUserUses = [...src.matchAll(/@CurrentUser\(\)/g)].length;
-    // private 三端点 + Phase 2 role/task 四端点；所有归属键只来自 JWT。
-    expect(currentUserUses).toBe(7);
+    // private 三端点 + Phase 2 role/task 四端点 + R40-S3 PATCH/经验三端点；
+    // 所有归属键只来自 JWT。
+    expect(currentUserUses).toBe(10);
     expect(src).toMatch(/ownerUserId:\s*user\.id/);
     // 不允许从 body/query 读 ownerUserId。
     expect(src).not.toMatch(/dto\.ownerUserId|query\.ownerUserId/);

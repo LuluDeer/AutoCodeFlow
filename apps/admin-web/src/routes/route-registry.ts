@@ -48,49 +48,370 @@ export interface RouteDescriptor {
 
 /** 全站页面注册表。顺序即命令面板/侧栏的默认展示顺序（分组由消费方决定）。 */
 export const ROUTES: readonly RouteDescriptor[] = [
-  { path: '/workbench', labelKey: 'nav.workbench', descriptionKey: 'palette.pageNav.workbenchDesc', sidebar: true, palette: true, adminOnly: false },
-  { path: '/client-employees', labelKey: 'nav.clientEmployees', descriptionKey: 'palette.pageNav.clientEmployeesDesc', sidebar: true, palette: true, adminOnly: false },
-  { path: '/dashboard', labelKey: 'nav.dashboard', descriptionKey: 'palette.pageNav.dashboardDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
-  { path: '/tasks', labelKey: 'nav.tasks', descriptionKey: 'palette.pageNav.tasksDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
-  { path: '/task-templates', labelKey: 'nav.taskTemplates', descriptionKey: 'palette.pageNav.taskTemplatesDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
-  { path: '/artifacts', labelKey: 'nav.artifacts', descriptionKey: 'palette.pageNav.artifactsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
-  { path: '/executions', labelKey: 'nav.executions', descriptionKey: 'palette.pageNav.executionsDesc', sidebar: true, palette: true, adminOnly: false },
+  {
+    path: '/workbench',
+    labelKey: 'nav.workbench',
+    descriptionKey: 'palette.pageNav.workbenchDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
+  {
+    path: '/client-employees',
+    labelKey: 'nav.clientEmployees',
+    descriptionKey: 'palette.pageNav.clientEmployeesDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
+  {
+    path: '/dashboard',
+    labelKey: 'nav.dashboard',
+    descriptionKey: 'palette.pageNav.dashboardDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+    shellVisible: ['admin'],
+  },
+  {
+    path: '/tasks',
+    labelKey: 'nav.tasks',
+    descriptionKey: 'palette.pageNav.tasksDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+    shellVisible: ['admin'],
+  },
+  {
+    path: '/task-templates',
+    labelKey: 'nav.taskTemplates',
+    descriptionKey: 'palette.pageNav.taskTemplatesDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+    shellVisible: ['admin'],
+  },
+  {
+    path: '/artifacts',
+    labelKey: 'nav.artifacts',
+    descriptionKey: 'palette.pageNav.artifactsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+    shellVisible: ['admin'],
+  },
+  {
+    path: '/executions',
+    labelKey: 'nav.executions',
+    descriptionKey: 'palette.pageNav.executionsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
   // UX-AUDIT：/inbox 对业务人员开放（只读），此前仅命令面板可见且误标 adminOnly，
   // 侧栏无入口 ⇒ ApprovalQueueCard 把用户引到「找不到」的页面。现在统一为全角色可见。
-  { path: '/inbox', labelKey: 'inbox.title', descriptionKey: 'inbox.description', sidebar: true, palette: true, adminOnly: false },
-  { path: '/executors', labelKey: 'nav.executors', descriptionKey: 'palette.pageNav.executorsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
-  { path: '/nodes', labelKey: 'nav.nodes', descriptionKey: 'palette.pageNav.nodesDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/executor-packages', labelKey: 'nav.executorPackages', descriptionKey: 'palette.pageNav.executorPackagesDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/applications', labelKey: 'nav.applications', descriptionKey: 'palette.pageNav.applicationsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
-  { path: '/employees', labelKey: 'nav.employees', descriptionKey: 'palette.pageNav.employeesDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/employees/:id', labelKey: 'nav.employeesDetail', descriptionKey: 'palette.pageNav.employeesDesc', sidebar: false, palette: false, adminOnly: true },
+  {
+    path: '/inbox',
+    labelKey: 'inbox.title',
+    descriptionKey: 'inbox.description',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
+  // R40 企业高频页面（侧栏/命令面板与 router.tsx 同步登记；label/description 都在预载 shell 单元）
+  {
+    path: '/employee-goals',
+    labelKey: 'nav.employeeGoals',
+    descriptionKey: 'palette.pageNav.employeeGoalsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
+  {
+    path: '/employee-delegations',
+    labelKey: 'nav.employeeDelegations',
+    descriptionKey: 'palette.pageNav.employeeDelegationsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
+  {
+    path: '/knowledge-base',
+    labelKey: 'nav.knowledgeBase',
+    descriptionKey: 'palette.pageNav.knowledgeBaseDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
+  {
+    path: '/skill-hub',
+    labelKey: 'nav.skillHub',
+    descriptionKey: 'palette.pageNav.skillHubDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
+  {
+    path: '/me/credentials',
+    labelKey: 'nav.myCredentials',
+    descriptionKey: 'palette.pageNav.myCredentialsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
+  {
+    path: '/employee-digests',
+    labelKey: 'nav.employeeDigests',
+    descriptionKey: 'palette.pageNav.employeeDigestsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
+  {
+    path: '/approval-center',
+    labelKey: 'nav.approvalCenter',
+    descriptionKey: 'palette.pageNav.approvalCenterDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/mcp-servers',
+    labelKey: 'nav.mcpServers',
+    descriptionKey: 'palette.pageNav.mcpServersDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/a2a-callbacks',
+    labelKey: 'nav.a2aCallbacks',
+    descriptionKey: 'palette.pageNav.a2aCallbacksDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/executors',
+    labelKey: 'nav.executors',
+    descriptionKey: 'palette.pageNav.executorsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+    shellVisible: ['admin'],
+  },
+  {
+    path: '/nodes',
+    labelKey: 'nav.nodes',
+    descriptionKey: 'palette.pageNav.nodesDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/executor-packages',
+    labelKey: 'nav.executorPackages',
+    descriptionKey: 'palette.pageNav.executorPackagesDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/applications',
+    labelKey: 'nav.applications',
+    descriptionKey: 'palette.pageNav.applicationsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+    shellVisible: ['admin'],
+  },
+  {
+    path: '/employees',
+    labelKey: 'nav.employees',
+    descriptionKey: 'palette.pageNav.employeesDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/employees/:id',
+    labelKey: 'nav.employeesDetail',
+    descriptionKey: 'palette.pageNav.employeesDesc',
+    sidebar: false,
+    palette: false,
+    adminOnly: true,
+  },
   // P4-C 编排图可视化：列表为 ADMIN 侧栏入口；详情与 run 页为深链（命令面板不给出非法 :id）。
-  { path: '/orchestration-graphs', labelKey: 'nav.orchestrationGraphs', descriptionKey: 'palette.pageNav.orchestrationGraphsDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/orchestration-graphs/:id', labelKey: 'nav.orchestrationGraphs', descriptionKey: 'palette.pageNav.orchestrationGraphsDesc', sidebar: false, palette: false, adminOnly: true },
-  { path: '/orchestration-runs/:id', labelKey: 'nav.orchestrationGraphs', descriptionKey: 'palette.pageNav.orchestrationGraphsDesc', sidebar: false, palette: false, adminOnly: true },
+  {
+    path: '/orchestration-graphs',
+    labelKey: 'nav.orchestrationGraphs',
+    descriptionKey: 'palette.pageNav.orchestrationGraphsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/orchestration-graphs/:id',
+    labelKey: 'nav.orchestrationGraphs',
+    descriptionKey: 'palette.pageNav.orchestrationGraphsDesc',
+    sidebar: false,
+    palette: false,
+    adminOnly: true,
+  },
+  {
+    path: '/orchestration-runs/:id',
+    labelKey: 'nav.orchestrationGraphs',
+    descriptionKey: 'palette.pageNav.orchestrationGraphsDesc',
+    sidebar: false,
+    palette: false,
+    adminOnly: true,
+  },
   // P1 S4 待裁决视图：ADMIN-only，与员工详情同域；通过员工详情角标/深链进入。
-  { path: '/employee-decisions', labelKey: 'nav.employeeDecisions', descriptionKey: 'palette.pageNav.employeeDecisionsDesc', sidebar: true, palette: true, adminOnly: true },
+  {
+    path: '/employee-decisions',
+    labelKey: 'nav.employeeDecisions',
+    descriptionKey: 'palette.pageNav.employeeDecisionsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
   // Phase 2 配额层管理：ADMIN-only，与员工管理同域（侧栏资源组 + 命令面板可达）。
-  { path: '/employee-quota-layers', labelKey: 'nav.employeeQuotaLayers', descriptionKey: 'palette.pageNav.employeeQuotaLayersDesc', sidebar: true, palette: true, adminOnly: true },
+  {
+    path: '/employee-quota-layers',
+    labelKey: 'nav.employeeQuotaLayers',
+    descriptionKey: 'palette.pageNav.employeeQuotaLayersDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
   // P3-C / D-39 成本可见：ADMIN-only 只读报表，与员工域同组（侧栏资源组 + 命令面板可达）。
-  { path: '/employee-cost-report', labelKey: 'nav.employeeCostReport', descriptionKey: 'palette.pageNav.employeeCostReportDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/registry', labelKey: 'nav.registry', descriptionKey: 'palette.pageNav.registryDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
-  { path: '/users', labelKey: 'nav.users', descriptionKey: 'palette.pageNav.usersDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/projects', labelKey: 'nav.projects', descriptionKey: 'palette.pageNav.projectsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
-  { path: '/audit', labelKey: 'nav.audit', descriptionKey: 'palette.pageNav.auditDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/capabilities', labelKey: 'nav.capabilities', descriptionKey: 'palette.pageNav.capabilitiesDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/activation-stats', labelKey: 'nav.activationStats', descriptionKey: 'palette.pageNav.activationStatsDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/notifications', labelKey: 'nav.notifications', descriptionKey: 'palette.pageNav.notificationsDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/settings', labelKey: 'nav.settings', descriptionKey: 'palette.pageNav.settingsDesc', sidebar: true, palette: true, adminOnly: false },
-  { path: '/sops', labelKey: 'nav.sops', descriptionKey: 'palette.pageNav.sopsDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/agent-sessions', labelKey: 'nav.agents', descriptionKey: 'palette.pageNav.agentsDesc', sidebar: true, palette: true, adminOnly: true },
-  { path: '/agent-grants', labelKey: 'nav.agentGrants', descriptionKey: 'palette.pageNav.agentGrantsDesc', sidebar: true, palette: true, adminOnly: true },
+  {
+    path: '/employee-cost-report',
+    labelKey: 'nav.employeeCostReport',
+    descriptionKey: 'palette.pageNav.employeeCostReportDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/registry',
+    labelKey: 'nav.registry',
+    descriptionKey: 'palette.pageNav.registryDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+    shellVisible: ['admin'],
+  },
+  {
+    path: '/users',
+    labelKey: 'nav.users',
+    descriptionKey: 'palette.pageNav.usersDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/projects',
+    labelKey: 'nav.projects',
+    descriptionKey: 'palette.pageNav.projectsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+    shellVisible: ['admin'],
+  },
+  {
+    path: '/audit',
+    labelKey: 'nav.audit',
+    descriptionKey: 'palette.pageNav.auditDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/capabilities',
+    labelKey: 'nav.capabilities',
+    descriptionKey: 'palette.pageNav.capabilitiesDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/activation-stats',
+    labelKey: 'nav.activationStats',
+    descriptionKey: 'palette.pageNav.activationStatsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/notifications',
+    labelKey: 'nav.notifications',
+    descriptionKey: 'palette.pageNav.notificationsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/settings',
+    labelKey: 'nav.settings',
+    descriptionKey: 'palette.pageNav.settingsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
+  {
+    path: '/sops',
+    labelKey: 'nav.sops',
+    descriptionKey: 'palette.pageNav.sopsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/agent-sessions',
+    labelKey: 'nav.agents',
+    descriptionKey: 'palette.pageNav.agentsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
+    path: '/agent-grants',
+    labelKey: 'nav.agentGrants',
+    descriptionKey: 'palette.pageNav.agentGrantsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
   // 以下页面已上线但属于深链/向导页：面板显式标记 shellVisible: [] —— ADMIN 可达，
   // 侧栏不渲染重复入口；USER 由 adminOnly 直接挡在门外。
-  { path: '/sops/from-video', labelKey: 'nav.fromVideo', descriptionKey: 'palette.pageNav.fromVideoDesc', sidebar: false, palette: true, adminOnly: true, shellVisible: [] },
-  { path: '/executors/install', labelKey: 'nav.executorInstall', descriptionKey: 'palette.pageNav.executorInstallDesc', sidebar: false, palette: true, adminOnly: true, shellVisible: [] },
+  {
+    path: '/sops/from-video',
+    labelKey: 'nav.fromVideo',
+    descriptionKey: 'palette.pageNav.fromVideoDesc',
+    sidebar: false,
+    palette: true,
+    adminOnly: true,
+    shellVisible: [],
+  },
+  {
+    path: '/executors/install',
+    labelKey: 'nav.executorInstall',
+    descriptionKey: 'palette.pageNav.executorInstallDesc',
+    sidebar: false,
+    palette: true,
+    adminOnly: true,
+    shellVisible: [],
+  },
   // 动态段用 router.tsx 的 path 模式登记；palette=false（命令面板无法给出合法的 :id）。
-  { path: '/tasks/:id/edit', labelKey: 'nav.taskEdit', descriptionKey: 'palette.pageNav.taskEditDesc', sidebar: false, palette: false, adminOnly: false },
+  {
+    path: '/tasks/:id/edit',
+    labelKey: 'nav.taskEdit',
+    descriptionKey: 'palette.pageNav.taskEditDesc',
+    sidebar: false,
+    palette: false,
+    adminOnly: false,
+  },
 ];
 
 /** 路径 → 描述符，便于按路径查角色门槛。 */
@@ -110,9 +431,11 @@ export function isKnownRoute(path: string): boolean {
 
 /** 角色可见集合：侧栏与命令面板共用的唯一入口。 */
 function roleVisibleRoutes(isAdmin: boolean): readonly RouteDescriptor[] {
-  return ROUTES.filter((route) => route.roles
-    ? route.roles.includes(isAdmin ? 'admin' : 'user')
-    : (isAdmin || !route.adminOnly));
+  return ROUTES.filter((route) =>
+    route.roles
+      ? route.roles.includes(isAdmin ? 'admin' : 'user')
+      : isAdmin || !route.adminOnly,
+  );
 }
 
 /** 侧栏可见性：省略 shellVisible 时沿用 sidebar；显式数组按角色判定。 */
@@ -131,8 +454,9 @@ export function menuRoutes(isAdmin: boolean): readonly RouteDescriptor[] {
 
 /** 命令面板可导航的路由：与侧栏共享角色可见集合，杜绝 USER 跳进 ADMIN 死路。 */
 export function paletteRoutes(isAdmin: boolean): readonly RouteDescriptor[] {
-  return roleVisibleRoutes(isAdmin).filter((route) =>
-    route.palette && (isAdmin || shellVisibleFor(route, false)));
+  return roleVisibleRoutes(isAdmin).filter(
+    (route) => route.palette && (isAdmin || shellVisibleFor(route, false)),
+  );
 }
 
 /** admin-only 路径集合（供仍在按 key 过滤的旧代码/测试对齐，避免再写死一份）。 */
@@ -155,18 +479,72 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
   paths: readonly string[];
 }> = [
   // 执行中心：总览（待审批/失败/运行中/最近执行）→ 待办 → 执行记录 → 任务 → 产物 → 会话。
-  { key: 'g-adm-exec', labelKey: 'nav.group.execution', paths: ['/dashboard', '/inbox', '/executions', '/tasks', '/artifacts', '/orchestration-graphs', '/agent-sessions', '/agent-grants'] },
+  {
+    key: 'g-adm-exec',
+    labelKey: 'nav.group.execution',
+    paths: [
+      '/dashboard',
+      '/inbox',
+      '/executions',
+      '/tasks',
+      '/artifacts',
+      '/orchestration-graphs',
+      '/agent-sessions',
+      '/agent-grants',
+      '/approval-center',
+      '/employee-digests',
+    ],
+  },
   // SOP 主线：SOP 定义与任务模板同域，模板不再是「自动化」下的孤立项。
-  { key: 'g-adm-sop', labelKey: 'nav.group.sop', paths: ['/sops', '/task-templates'] },
+  {
+    key: 'g-adm-sop',
+    labelKey: 'nav.group.sop',
+    paths: ['/sops', '/task-templates', '/knowledge-base'],
+  },
   // 资源：能跑 SOP 的机器/注册能力与已部署应用。
-  { key: 'g-adm-res', labelKey: 'nav.group.resources', paths: ['/executors', '/nodes', '/client-employees', '/registry', '/applications', '/employees', '/employee-decisions', '/employee-quota-layers', '/employee-cost-report', '/executor-packages'] },
+  {
+    key: 'g-adm-res',
+    labelKey: 'nav.group.resources',
+    paths: [
+      '/executors',
+      '/nodes',
+      '/client-employees',
+      '/registry',
+      '/applications',
+      '/employees',
+      '/employee-decisions',
+      '/employee-quota-layers',
+      '/employee-cost-report',
+      '/executor-packages',
+      '/employee-goals',
+      '/employee-delegations',
+    ],
+  },
   // 系统：管理与治理面（原「治理」并入此处，不再单独占一级）。
-  { key: 'g-adm-sys', labelKey: 'nav.group.system', paths: ['/settings', '/users', '/notifications', '/audit', '/projects', '/capabilities', '/activation-stats'] },
+  {
+    key: 'g-adm-sys',
+    labelKey: 'nav.group.system',
+    paths: [
+      '/settings',
+      '/users',
+      '/notifications',
+      '/audit',
+      '/projects',
+      '/capabilities',
+      '/skill-hub',
+      '/activation-stats',
+      '/me/credentials',
+      '/mcp-servers',
+      '/a2a-callbacks',
+    ],
+  },
 ];
 
 /** 按角色返回真正渲染在侧栏的路由集合。 */
 export function shellMenuRoutes(isAdmin: boolean): readonly RouteDescriptor[] {
-  return roleVisibleRoutes(isAdmin).filter((route) => shellVisibleFor(route, isAdmin));
+  return roleVisibleRoutes(isAdmin).filter((route) =>
+    shellVisibleFor(route, isAdmin),
+  );
 }
 
 /**

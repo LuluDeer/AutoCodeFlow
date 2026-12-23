@@ -1158,11 +1158,11 @@
     "apps/admin-web/src/pages/UserManagementPage.tsx": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 659,
-      "why": "2026-11-04 实测 functionLines=669 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。",
+      "maxLines": 687,
+      "why": "R40-S11 接入离职交接报告抽屉入口与 UnitBoundary（同时新建/编辑弹窗已外提 UserCreateEditModal），实测非注释行 687、函数体 714，在此如实登记。",
       "ceiling": {
-        "nonCommentLines": 659,
-        "functionLines": 669,
+        "nonCommentLines": 687,
+        "functionLines": 714,
         "ctorParams": 0,
         "exports": 1,
         "branchDensity": 10.3

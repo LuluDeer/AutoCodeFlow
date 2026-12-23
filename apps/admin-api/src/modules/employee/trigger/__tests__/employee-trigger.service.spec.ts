@@ -5,6 +5,7 @@ import { EmployeeVersion } from "../../entities/employee-version.entity";
 import { EmployeeTrigger } from "../../entities/employee-trigger.entity";
 import { EmployeeTriggerService } from "../employee-trigger.service";
 import { EmployeeRunService } from "../employee-run.service";
+import { EmployeeTriggerRunService } from "../employee-trigger-run.service";
 import { SchedulerService } from "../../../scheduler/scheduler.service";
 
 /**
@@ -124,6 +125,7 @@ describe("EmployeeTriggerService", () => {
   let employeeRepo: any;
   let triggerRepo: any;
   let runService: { execute: jest.Mock };
+  let triggerRuns: Record<string, jest.Mock>;
   let scheduler: { getStats: jest.Mock };
 
   beforeEach(async () => {
@@ -133,6 +135,16 @@ describe("EmployeeTriggerService", () => {
     employeeRepo = repos.employeeRepo;
     triggerRepo = repos.triggerRepo;
     runService = { execute: jest.fn(async () => ({ status: "ran" as const })) };
+    triggerRuns = {
+      startRun: jest.fn(async () => ({ id: "run-1" })),
+      finishRun: jest.fn(async () => undefined),
+      recordAttempt: jest.fn(async () => undefined),
+      registerSuccess: jest.fn(async () => undefined),
+      registerFailure: jest.fn(async () => undefined),
+      sanitizeError: jest.fn((err: unknown) =>
+        err instanceof Error ? err.message : String(err),
+      ),
+    };
     scheduler = { getStats: jest.fn(() => ({ isLeader: true })) };
     employees.push({ id: "emp-1", status: "published" } as Employee);
 
@@ -148,6 +160,7 @@ describe("EmployeeTriggerService", () => {
           useValue: employeeRepo,
         },
         { provide: EmployeeRunService, useValue: runService },
+        { provide: EmployeeTriggerRunService, useValue: triggerRuns },
         { provide: SchedulerService, useValue: scheduler },
       ],
     }).compile();

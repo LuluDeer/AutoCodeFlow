@@ -21,7 +21,16 @@ import {
   SearchOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
-import { Button, Drawer, Input, Modal as AntModal, Select, Tabs, Tag, Typography } from 'antd';
+import {
+  Button,
+  Drawer,
+  Input,
+  Modal as AntModal,
+  Select,
+  Tabs,
+  Tag,
+  Typography,
+} from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { EmployeeDeskItem } from '../../api/employee-desk';
 import {
@@ -36,6 +45,8 @@ import {
 } from '../../api/memories';
 import StateError from '../StateError';
 import EmployeeTaskBoardPanel from './EmployeeTaskBoardPanel';
+import AggregatedMemorySection from './memory-hub/AggregatedMemorySection';
+import ExperienceHub from './memory-hub/ExperienceHub';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { message } from '../../utils/toast';
 import { Modal } from '../../utils/modal';
@@ -48,7 +59,7 @@ const MAX_REASON_LENGTH = 500;
 
 type LoadState = 'loading' | 'ready' | 'error';
 type Sensitivity = NonNullable<CreateMemoryDto['sensitivity']>;
-type MemoryTab = 'private' | 'team' | 'taskBoard';
+type MemoryTab = 'private' | 'team' | 'aggregate' | 'experience' | 'taskBoard';
 
 export interface EmployeeMemoryDrawerProps {
   employee: EmployeeDeskItem | null;
@@ -57,7 +68,10 @@ export interface EmployeeMemoryDrawerProps {
 }
 
 /** 敏感级 → 词条。逐分支字面量调用，避免动态 t(key) 触发 i18n 缺键守卫。 */
-function sensitivityLabel(t: (key: string) => string, value: Sensitivity): string {
+function sensitivityLabel(
+  t: (key: string) => string,
+  value: Sensitivity,
+): string {
   switch (value) {
     case 'public':
       return t('workbench.memory.sensitivity.public');
@@ -119,7 +133,9 @@ function EmployeeMemoryForm({
         onChange={(event) => onContentChange(event.target.value)}
         data-testid="employee-memory-content"
       />
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
+      <div
+        style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}
+      >
         <Select<Sensitivity>
           aria-label={t('workbench.memory.sensitivityLabel')}
           value={sensitivity}
@@ -127,9 +143,18 @@ function EmployeeMemoryForm({
           style={{ width: 120 }}
           data-testid="employee-memory-sensitivity"
           options={[
-            { value: 'public', label: t('workbench.memory.sensitivity.public') },
-            { value: 'internal', label: t('workbench.memory.sensitivity.internal') },
-            { value: 'sensitive', label: t('workbench.memory.sensitivity.sensitive') },
+            {
+              value: 'public',
+              label: t('workbench.memory.sensitivity.public'),
+            },
+            {
+              value: 'internal',
+              label: t('workbench.memory.sensitivity.internal'),
+            },
+            {
+              value: 'sensitive',
+              label: t('workbench.memory.sensitivity.sensitive'),
+            },
           ]}
         />
         <Button
@@ -139,7 +164,9 @@ function EmployeeMemoryForm({
           data-testid="employee-memory-submit"
           onClick={onSubmit}
         >
-          {submitting ? t('workbench.memory.adding') : t('workbench.memory.add')}
+          {submitting
+            ? t('workbench.memory.adding')
+            : t('workbench.memory.add')}
         </Button>
       </div>
     </section>
@@ -151,12 +178,22 @@ function EmployeeMemoryEmpty({ searching }: { searching: boolean }) {
   const { t } = useTranslation();
   return (
     <div
-      data-testid={searching ? 'employee-memory-empty-search' : 'employee-memory-empty'}
-      style={{ padding: '32px 8px', textAlign: 'center', color: 'var(--text-secondary, #888)' }}
+      data-testid={
+        searching ? 'employee-memory-empty-search' : 'employee-memory-empty'
+      }
+      style={{
+        padding: '32px 8px',
+        textAlign: 'center',
+        color: 'var(--text-secondary, #888)',
+      }}
     >
-      <BookOutlined style={{ fontSize: 28, display: 'block', marginBottom: 8 }} />
+      <BookOutlined
+        style={{ fontSize: 28, display: 'block', marginBottom: 8 }}
+      />
       <div style={{ fontSize: 14, marginBottom: 4 }}>
-        {searching ? t('workbench.memory.emptySearch') : t('workbench.memory.empty')}
+        {searching
+          ? t('workbench.memory.emptySearch')
+          : t('workbench.memory.empty')}
       </div>
       <div style={{ fontSize: 12 }}>{t('workbench.memory.onlyMine')}</div>
     </div>
@@ -193,7 +230,11 @@ function EmployeeMemoryList({
 
   if (state === 'loading') {
     return (
-      <div role="status" data-testid="employee-memory-loading" style={{ padding: 24 }}>
+      <div
+        role="status"
+        data-testid="employee-memory-loading"
+        style={{ padding: 24 }}
+      >
         {t('workbench.memory.loading')}
       </div>
     );
@@ -201,7 +242,11 @@ function EmployeeMemoryList({
   if (state === 'error') {
     return (
       <div data-testid="employee-memory-error">
-        <StateError error={error} title={t('workbench.memory.error')} onRetry={onRetry} />
+        <StateError
+          error={error}
+          title={t('workbench.memory.error')}
+          onRetry={onRetry}
+        />
       </div>
     );
   }
@@ -218,7 +263,10 @@ function EmployeeMemoryList({
           <li
             key={memory.id}
             data-testid="employee-memory-item"
-            style={{ padding: '10px 0', borderBottom: '1px solid var(--border-color, #f0f0f0)' }}
+            style={{
+              padding: '10px 0',
+              borderBottom: '1px solid var(--border-color, #f0f0f0)',
+            }}
           >
             <div
               title={memory.content}
@@ -234,7 +282,14 @@ function EmployeeMemoryList({
             >
               {memory.content}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
               <Tag color={sensitivityColor(memory.sensitivity)}>
                 {sensitivityLabel(t, memory.sensitivity)}
               </Tag>
@@ -298,7 +353,9 @@ function PrivateMemoriesTab({ employeeId }: { employeeId: string }) {
   const [content, setContent] = useState('');
   const [sensitivity, setSensitivity] = useState<Sensitivity>('internal');
   const [submitting, setSubmitting] = useState(false);
-  const [promoteTarget, setPromoteTarget] = useState<MemoryResponseDto | null>(null);
+  const [promoteTarget, setPromoteTarget] = useState<MemoryResponseDto | null>(
+    null,
+  );
   const [promoteReason, setPromoteReason] = useState('');
   const [promoting, setPromoting] = useState(false);
   const seqRef = useRef(0);
@@ -426,7 +483,11 @@ function PrivateMemoriesTab({ employeeId }: { employeeId: string }) {
     if (!promoteTarget || promoting) return;
     const reason = promoteReason.trim();
     setPromoting(true);
-    void requestMemoryPromotion(employeeId, promoteTarget.id, reason ? { reason } : {})
+    void requestMemoryPromotion(
+      employeeId,
+      promoteTarget.id,
+      reason ? { reason } : {},
+    )
       .then(() => {
         message.success(t('workbench.memory.promoteSuccess'));
         setPromoteTarget(null);
@@ -444,7 +505,14 @@ function PrivateMemoriesTab({ employeeId }: { employeeId: string }) {
         {t('workbench.memory.desc')}
       </Typography.Paragraph>
 
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+      <div
+        style={{
+          display: 'flex',
+          gap: 8,
+          alignItems: 'center',
+          marginBottom: 8,
+        }}
+      >
         <Input
           data-testid="employee-memory-search"
           aria-label={t('workbench.memory.searchPlaceholder')}
@@ -563,15 +631,27 @@ function TeamMemoryEmpty({ noGrant }: { noGrant: boolean }) {
   const { t } = useTranslation();
   return (
     <div
-      data-testid={noGrant ? 'employee-memory-team-no-grant' : 'employee-memory-team-empty'}
-      style={{ padding: '32px 8px', textAlign: 'center', color: 'var(--text-secondary, #888)' }}
+      data-testid={
+        noGrant ? 'employee-memory-team-no-grant' : 'employee-memory-team-empty'
+      }
+      style={{
+        padding: '32px 8px',
+        textAlign: 'center',
+        color: 'var(--text-secondary, #888)',
+      }}
     >
-      <TeamOutlined style={{ fontSize: 28, display: 'block', marginBottom: 8 }} />
+      <TeamOutlined
+        style={{ fontSize: 28, display: 'block', marginBottom: 8 }}
+      />
       <div style={{ fontSize: 14, marginBottom: 4 }}>
-        {noGrant ? t('workbench.memory.teamNoGrant') : t('workbench.memory.teamEmpty')}
+        {noGrant
+          ? t('workbench.memory.teamNoGrant')
+          : t('workbench.memory.teamEmpty')}
       </div>
       <div style={{ fontSize: 12 }}>
-        {noGrant ? t('workbench.memory.teamNoGrantDesc') : t('workbench.memory.teamEmptyDesc')}
+        {noGrant
+          ? t('workbench.memory.teamNoGrantDesc')
+          : t('workbench.memory.teamEmptyDesc')}
       </div>
     </div>
   );
@@ -603,7 +683,11 @@ function TeamMemoryList({
 
   if (state === 'loading') {
     return (
-      <div role="status" data-testid="employee-memory-team-loading" style={{ padding: 24 }}>
+      <div
+        role="status"
+        data-testid="employee-memory-team-loading"
+        style={{ padding: 24 }}
+      >
         {t('workbench.memory.teamLoading')}
       </div>
     );
@@ -611,7 +695,11 @@ function TeamMemoryList({
   if (state === 'error') {
     return (
       <div data-testid="employee-memory-team-error">
-        <StateError error={error} title={t('workbench.memory.teamError')} onRetry={onRetry} />
+        <StateError
+          error={error}
+          title={t('workbench.memory.teamError')}
+          onRetry={onRetry}
+        />
       </div>
     );
   }
@@ -627,7 +715,10 @@ function TeamMemoryList({
           <li
             key={memory.id}
             data-testid="employee-memory-team-item"
-            style={{ padding: '10px 0', borderBottom: '1px solid var(--border-color, #f0f0f0)' }}
+            style={{
+              padding: '10px 0',
+              borderBottom: '1px solid var(--border-color, #f0f0f0)',
+            }}
           >
             <div
               title={memory.content}
@@ -643,7 +734,14 @@ function TeamMemoryList({
             >
               {memory.content}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
               <Tag color={sensitivityColor(memory.sensitivity)}>
                 {sensitivityLabel(t, memory.sensitivity)}
               </Tag>
@@ -692,7 +790,10 @@ function TeamMemoriesTab({ employeeId }: { employeeId: string }) {
         setLoadError(null);
         setNoGrant(false);
       }
-      return listTeamMemories(employeeId, { page: targetPage, pageSize: PAGE_SIZE })
+      return listTeamMemories(employeeId, {
+        page: targetPage,
+        pageSize: PAGE_SIZE,
+      })
         .then((result) => {
           if (seq !== seqRef.current) return;
           const rows = result.data ?? [];
@@ -735,7 +836,10 @@ function TeamMemoriesTab({ employeeId }: { employeeId: string }) {
       <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
         {t('workbench.memory.teamDesc')}
       </Typography.Paragraph>
-      <Typography.Text type="secondary" data-testid="employee-memory-team-total">
+      <Typography.Text
+        type="secondary"
+        data-testid="employee-memory-team-total"
+      >
         {t('workbench.memory.teamTotal', { count: total })}
       </Typography.Text>
       <TeamMemoryList
@@ -789,7 +893,9 @@ export default function EmployeeMemoryDrawer({
                       {t('workbench.memory.privateTab')}
                     </span>
                   ),
-                  children: <PrivateMemoriesTab employeeId={employee.employeeId} />,
+                  children: (
+                    <PrivateMemoriesTab employeeId={employee.employeeId} />
+                  ),
                 },
                 {
                   key: 'team',
@@ -798,7 +904,31 @@ export default function EmployeeMemoryDrawer({
                       {t('workbench.memory.teamTab')}
                     </span>
                   ),
-                  children: <TeamMemoriesTab employeeId={employee.employeeId} />,
+                  children: (
+                    <TeamMemoriesTab employeeId={employee.employeeId} />
+                  ),
+                },
+                {
+                  // R40-S3：四域聚合视图（私人/团队/角色/任务分组，仅私人域可编辑/删除）。
+                  key: 'aggregate',
+                  label: (
+                    <span data-testid="employee-memory-tab-aggregate">
+                      {t('memoryHub.tab.aggregate')}
+                    </span>
+                  ),
+                  children: (
+                    <AggregatedMemorySection employeeId={employee.employeeId} />
+                  ),
+                },
+                {
+                  // R40-S3：经验条目检索与手动沉淀。
+                  key: 'experience',
+                  label: (
+                    <span data-testid="employee-memory-tab-experience">
+                      {t('memoryHub.tab.experience')}
+                    </span>
+                  ),
+                  children: <ExperienceHub employeeId={employee.employeeId} />,
                 },
                 {
                   // R358：工作事实是独立子资源（/task-board），与私人/团队记忆无耦合；
@@ -809,7 +939,9 @@ export default function EmployeeMemoryDrawer({
                       {t('workbench.taskBoard.tab')}
                     </span>
                   ),
-                  children: <EmployeeTaskBoardPanel employeeId={employee.employeeId} />,
+                  children: (
+                    <EmployeeTaskBoardPanel employeeId={employee.employeeId} />
+                  ),
                 },
               ]}
             />

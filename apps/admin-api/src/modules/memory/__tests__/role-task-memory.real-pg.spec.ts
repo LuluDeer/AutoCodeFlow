@@ -2,7 +2,7 @@
  * Phase 2 · role / task 两域记忆——**真实 PG 进程内集成**（AGENTS §4.4 第 3 级）。
  *
  * 被测对象：MemoryController / MemoryService 的 4 个新端点 + 真实迁移
- * 209/211/212/215/217 落出的 employee / employee_grant / agent_thread / memory 表。
+ * 209/211/212/215/217/260 落出的 employee / employee_grant / agent_thread / memory 表。
  *
  * ## 隔离手段
  * `autoflow_test` 是全仓 e2e 共用库；本 spec 建独立 schema `r2mem_<runId>`，
@@ -34,8 +34,10 @@ import { AddDigitalEmployeePhase1Tables1790000000211 } from "../../../migrations
 import { CreateAuditAction1790000000212 } from "../../../migrations/1790000000212-CreateAuditAction";
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../../../migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { AddThreadSystemPrincipal1790000000217 } from "../../../migrations/1790000000217-AddThreadSystemPrincipal";
+import { AddMemoryEpisodeKind1790000000260 } from "../../../migrations/1790000000260-AddMemoryEpisodeKind";
 import { Memory } from "../../../modules/memory/entities/memory.entity";
 import { MemoryModule } from "../../../modules/memory/memory.module";
+import { MemoryEpisodeListener } from "../../../modules/memory/episode.listener";
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../common/guards/roles.guard";
 import { WriteGuardEnforcementInterceptor } from "../../../common/guards/write-guard-enforcement.interceptor";
@@ -72,7 +74,8 @@ const DB = {
   port: Number(dbValue("DB_PORT") ?? 5432),
   username: dbValue("DB_USERNAME") ?? "autoflow",
   password: dbValue("DB_PASSWORD") ?? "",
-  database: process.env.E2E_DB_DATABASE ?? "autoflow_test",
+  database:
+    process.env.E2E_DB_DATABASE ?? process.env.DB_DATABASE ?? "autoflow_test",
 };
 
 const RUN = randomUUID().slice(0, 8);
@@ -240,8 +243,13 @@ async function countRows(employeeId: string, scope?: string): Promise<number> {
 }
 
 beforeAll(async () => {
-  if (!/_test$/.test(DB.database)) {
-    throw new Error(`本 spec 只允许连 *_test 库（实际 ${DB.database}）`);
+  // 允许面：e2e 共用库 *_test 与本批 r40 隔离草稿库 autoflow_r40_<letter>；
+  // 主开发库 autoflow / autoflow_r40 不在允许面内。
+  const allowedDb = /(?:_test$|^autoflow_r40_[a-z]$)/;
+  if (!allowedDb.test(DB.database)) {
+    throw new Error(
+      `本 spec 只允许连 *_test / autoflow_r40_* 草稿库（实际 ${DB.database}）`,
+    );
   }
   admin = await new DataSource({
     type: "postgres",
@@ -288,6 +296,8 @@ beforeAll(async () => {
   // principal_kind 判别列：grant 在 215、thread 在 217，本服务两处都查。
   await new AddEmployeeGrantSystemPrincipal1790000000215().up(qr);
   await new AddThreadSystemPrincipal1790000000217().up(qr);
+  // R40-S3：memory 的 kind/outcome/source_type/source_id/tags/updated_at 列。
+  await new AddMemoryEpisodeKind1790000000260().up(qr);
 
   await qr.query(
     `INSERT INTO "users" ("id", "username")
@@ -320,6 +330,10 @@ beforeAll(async () => {
   })
     .overrideGuard(JwtAuthGuard)
     .useValue(jwtGuard)
+    // standalone 装配不带 DomainEventModule；本 spec 不触发工作项终态事件，
+    // 把挂总线的 listener 覆写为空实现，绕开其 DomainEventBus 依赖。
+    .overrideProvider(MemoryEpisodeListener)
+    .useValue({ onModuleInit(): void {} })
     .compile();
 
   app = moduleRef.createNestApplication();

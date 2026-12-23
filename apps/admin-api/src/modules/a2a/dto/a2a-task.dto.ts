@@ -6,6 +6,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  IsUrl,
   Max,
   MaxLength,
   Min,
@@ -104,6 +105,27 @@ export class A2aCreateTaskRequestDto {
   @Min(A2A_LIMITS.slaMinMs)
   @Max(A2A_LIMITS.slaMaxMs)
   slaMs?: number;
+
+  @ApiPropertyOptional({
+    maxLength: 500,
+    description:
+      "出站回调地址（可选，http/https）；任务进入终态时向该地址签名投递事件；不传则本轮零行为变化",
+  })
+  @IsOptional()
+  @IsUrl({ require_tld: false })
+  @MaxLength(500)
+  callbackUrl?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 200,
+    description:
+      "回调 HMAC 签名密钥（可选）；不传则由平台生成随机 24 字节密钥，密文落库，明文不回传",
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  callbackSecret?: string;
 }
 
 /** 句柄内部映射（排查用；对外承诺**不含**这些字段的语义）。 */

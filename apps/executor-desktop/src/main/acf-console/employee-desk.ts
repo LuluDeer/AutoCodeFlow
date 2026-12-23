@@ -29,6 +29,9 @@ const MAX_APPROVAL_KEY = 200;
 const MAX_PAGE = 10_000;
 const MAX_PAGE_SIZE = 100;
 
+/** 记忆域封闭值域（与后端 EmployeeDeskMemoriesQueryDto.scope 同源）。 */
+const MEMORY_SCOPES = new Set(['private', 'team', 'role', 'task']);
+
 export interface EmployeePageInput {
   page?: number;
   pageSize?: number;
@@ -200,6 +203,45 @@ export async function getEmployeeTaskBoard(
   const id = uuidSegment(employeeId);
   if (!id) return badParam('employeeId');
   return call(deps, `/api/employee-desk/${id}/task-board${pageQuery(input)}`);
+}
+
+/**
+ * GET /api/employee-desk/sessions/:sessionId/artifacts —— 本人员工会话产物（只读）。
+ * 后端路由不带 employeeId 段（归属由 sessionId 反查 + 当前用户鉴权）。
+ */
+export async function listSessionArtifacts(
+  sessionId: string,
+  input: EmployeePageInput = {},
+  deps: EmployeeDeskDeps = {},
+): Promise<AcfResult<unknown>> {
+  const id = uuidSegment(sessionId);
+  if (!id) return badParam('sessionId');
+  return call(deps, `/api/employee-desk/sessions/${id}/artifacts${pageQuery(input)}`);
+}
+
+/**
+ * GET /api/employee-desk/:employeeId/memories —— 本人可见四域记忆聚合（只读）。
+ * scope 省略=四域聚合；传入则按后端封闭值域收窄，非法枚举直接 badParam 零请求。
+ */
+export async function listEmployeeMemories(
+  employeeId: string,
+  input: EmployeePageInput & { scope?: string },
+  deps: EmployeeDeskDeps = {},
+): Promise<AcfResult<unknown>> {
+  const id = uuidSegment(employeeId);
+  if (!id) return badParam('employeeId');
+  const rawScope = input?.scope;
+  let scopeParam = '';
+  if (rawScope !== undefined) {
+    if (typeof rawScope !== 'string' || !MEMORY_SCOPES.has(rawScope)) return badParam('scope');
+    scopeParam = `scope=${encodeURIComponent(rawScope)}`;
+  }
+  const qs = pageQuery(input);
+  const sep = qs ? '&' : '?';
+  return call(
+    deps,
+    `/api/employee-desk/${id}/memories${qs}${scopeParam ? `${sep}${scopeParam}` : ''}`,
+  );
 }
 
 /** GET /api/agent/sessions/:id —— 会话详情（session/steps/toolCalls/children），轮询用。 */

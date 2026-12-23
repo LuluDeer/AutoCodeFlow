@@ -4,6 +4,7 @@ import { BullModule } from "@nestjs/bullmq";
 import { Employee } from "./entities/employee.entity";
 import { EmployeeVersion } from "./entities/employee-version.entity";
 import { EmployeeTrigger } from "./entities/employee-trigger.entity";
+import { EmployeeTriggerRun } from "./entities/employee-trigger-run.entity";
 import { EmployeeGrant } from "./entities/employee-grant.entity";
 import { EmployeeGrantRequest } from "./entities/employee-grant-request.entity";
 import { EmployeeFavorite } from "./entities/employee-favorite.entity";
@@ -17,6 +18,8 @@ import { EmployeeService } from "./employee.service";
 import { EmployeeVersionService } from "./employee-version.service";
 import { EmployeeTriggerService } from "./trigger/employee-trigger.service";
 import { EmployeeRunService } from "./trigger/employee-run.service";
+import { EmployeeTriggerRunService } from "./trigger/employee-trigger-run.service";
+import { EmployeeTriggerRunController } from "./trigger/employee-trigger-run.controller";
 import { EmployeeController } from "./employee.controller";
 import { EmployeeGrantController } from "./employee-grant.controller";
 import { EmployeeGrantService } from "./employee-grant.service";
@@ -74,6 +77,7 @@ import { WorkItemService } from "./objects/work-item.service";
       Employee,
       EmployeeVersion,
       EmployeeTrigger,
+      EmployeeTriggerRun,
       EmployeeGrant,
       EmployeeGrantRequest,
       EmployeeFavorite,
@@ -108,6 +112,7 @@ import { WorkItemService } from "./objects/work-item.service";
     BusinessObjectController,
     WorkItemController,
     EmployeeProactiveController,
+    EmployeeTriggerRunController,
   ],
   providers: [
     EmployeeService,
@@ -123,6 +128,7 @@ import { WorkItemService } from "./objects/work-item.service";
     EmployeeEvaluationService,
     EmployeeTriggerService,
     EmployeeRunService,
+    EmployeeTriggerRunService,
     EmployeeDeskService,
     EmployeeDeskReadService,
     EmployeeCloneService,
@@ -147,6 +153,7 @@ import { WorkItemService } from "./objects/work-item.service";
     EmployeeTriggerControlService,
     EmployeeTriggerService,
     EmployeeRunService,
+    EmployeeTriggerRunService,
     EmployeeDeskService,
     EmployeeCloneService,
     EmployeeDecisionService,

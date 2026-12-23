@@ -13,14 +13,18 @@ import {
   normalizeAccessRequest,
   normalizeDirectoryEmployee,
   normalizeEmployee,
+  normalizeEmployeeMemory,
   normalizePaged,
   normalizePendingApprovals,
+  normalizeSessionArtifact,
   normalizeSessionDetail,
   normalizeSessionItem,
   normalizeTaskBoardItem,
   startedSessionId,
   type AccessRequestView,
   type DirectoryEmployeeView,
+  type EmployeeArtifactView,
+  type EmployeeMemoryView,
   type EmployeeSessionItemView,
   type EmployeeView,
   type PagedView,
@@ -131,6 +135,26 @@ export async function getTaskBoard(employeeId: string): Promise<PagedView<TaskBo
   return paged(
     await callData('employeeTaskBoard', [{ employeeId, page: 1, pageSize: 50 }]),
     normalizeTaskBoardItem,
+  );
+}
+
+/** 本人员工会话的云端产物（只读；无既有下载桥，列表给路径 + 复制）。 */
+export async function listSessionArtifacts(
+  sessionId: string,
+): Promise<PagedView<EmployeeArtifactView>> {
+  return paged(
+    await callData('employeeSessionArtifacts', [{ sessionId, page: 1, pageSize: 50 }]),
+    normalizeSessionArtifact,
+  );
+}
+
+/** 本人可见的员工四域记忆聚合（只读；scope 省略由后端返回四域聚合）。 */
+export async function listEmployeeMemories(
+  employeeId: string,
+): Promise<PagedView<EmployeeMemoryView>> {
+  return paged(
+    await callData('employeeMemories', [{ employeeId, page: 1, pageSize: 50 }]),
+    normalizeEmployeeMemory,
   );
 }
 

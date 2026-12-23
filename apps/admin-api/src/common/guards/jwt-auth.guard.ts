@@ -57,6 +57,14 @@ export const JWT_ONLY_API_KEY_PATHS: readonly string[] = [
   // 都是**账号本体**语义，`acf_` 凭据不该具备，哪怕是别人的泄漏串。
   "me/credentials",
   "me/authorizations",
+  // R40：以「人」或「管理面身份」为语义的新写面/读面，不向 acf_ API Key 开放。
+  "employee-goals",
+  "employee-delegations",
+  "mcp-servers",
+  "a2a-callbacks",
+  "approval-center",
+  "me/favorite-capabilities",
+  "me/skill-hub/review-summary",
 ];
 
 /** Extract the raw bearer credential from the Authorization header. */

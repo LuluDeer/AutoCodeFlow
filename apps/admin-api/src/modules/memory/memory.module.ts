@@ -1,6 +1,8 @@
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
+import { MemoryEpisodeListener } from "./episode.listener";
+import { MemoryEpisodeService } from "./episode.service";
 import { Memory } from "./entities/memory.entity";
 import { MemoryController } from "./memory.controller";
 import { MemoryPromotionController } from "./memory-promotion.controller";
@@ -28,7 +30,12 @@ import { MemoryService } from "./memory.service";
 @Module({
   imports: [TypeOrmModule.forFeature([Memory])],
   controllers: [MemoryController, MemoryPromotionController],
-  providers: [MemoryService, MemoryPromotionService],
-  exports: [MemoryService, MemoryPromotionService],
+  providers: [
+    MemoryService,
+    MemoryPromotionService,
+    MemoryEpisodeService,
+    MemoryEpisodeListener,
+  ],
+  exports: [MemoryService, MemoryPromotionService, MemoryEpisodeService],
 })
 export class MemoryModule {}

@@ -103,6 +103,9 @@ import {
 } from "./tools/sop-clarify.port";
 import { AgentTriggerService } from "./trigger/agent-trigger.service";
 import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
+// R40-W2：入站 MCP 客户端模块（导出 McpClientService；单向依赖——本模块 import
+// 它，它不回指本模块）。桥接 handler 经 ModuleRef 惰性解析。
+import { McpClientModule } from "../mcp-client/mcp-client.module";
 
 /**
  * P3（agent-and-deployment）：中台 Agent 运行时 + 工具集 + 边界闸门。
@@ -154,6 +157,8 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     // 下方 ModuleRef 惰性解析适配器提供，工具层只见 SOP_CLARIFY_PORT。
     // R300-A：只取 AuditService（无环，见顶部 import 注释）；审计写入失败不影响撤销结果。
     AuditModule,
+    // R40-W2：入站 MCP 客户端（list_mcp_tools / call_mcp_tool 桥接执行体）。
+    McpClientModule,
   ],
   controllers: [
     AgentController,
@@ -261,6 +266,8 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     AgentApiClient,
     // W1-S2：workbench / 实时交互面消费（ModuleRef 惰性代理按类 token 解析）。
     AgentEventStreamService,
+    // R40 统一审批中心：批量决策须经底层 grant/deny（保留 CAS / once 派生 / 事件）。
+    AgentApprovalsService,
   ],
 })
 export class AgentModule implements OnModuleInit {

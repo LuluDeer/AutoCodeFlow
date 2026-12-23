@@ -3,12 +3,18 @@ import { hashApiKey } from "../../api-keys/api-key.util";
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   APP_ACCESS_TOKEN_PREFIX,
+  APP_REFRESH_TOKEN_PREFIX,
+  REFRESH_TOKEN_TTL_DAYS_MAX,
+  REFRESH_TOKEN_TTL_DAYS_MIN,
   accessTokenHashOf,
   buildRedirectUrl,
   checkPkce,
   generateAccessToken,
+  generateRefreshToken,
   isAccessTokenRejected,
   isPkceRejected,
+  parseRefreshTtlDays,
+  refreshTokenHashOf,
   verifyPkceS256,
 } from "../app-authorization-token.util";
 
@@ -108,6 +114,40 @@ describe("不透明访问令牌", () => {
     if (!shape.ok) throw new Error("unreachable");
     expect(shape.hash).toBe(token.hash);
     expect(ACCESS_TOKEN_TTL_SECONDS).toBe(900);
+  });
+});
+
+describe("刷新令牌（R40-S10）", () => {
+  it("签发的令牌以 rt_ 开头、43+ 位，哈希即 sha256 明文（库里只存它）", () => {
+    const token = generateRefreshToken();
+    expect(token.plaintext.startsWith(APP_REFRESH_TOKEN_PREFIX)).toBe(true);
+    expect(token.plaintext).toHaveLength(APP_REFRESH_TOKEN_PREFIX.length + 43);
+    expect(token.hash).toBe(hashApiKey(token.plaintext));
+    expect(token.hash).not.toContain(token.plaintext);
+    const shape = refreshTokenHashOf(token.plaintext);
+    expect(shape.ok).toBe(true);
+    if (!shape.ok) throw new Error("unreachable");
+    expect(shape.hash).toBe(token.hash);
+  });
+
+  it("形态闸：aca_/acf_/空串不产生刷新令牌查询哈希", () => {
+    const access = refreshTokenHashOf("aca_" + "a".repeat(43));
+    expect(access.ok).toBe(false);
+    const apiKey = refreshTokenHashOf("acf_" + "a".repeat(64));
+    expect(apiKey.ok).toBe(false);
+    const empty = refreshTokenHashOf(undefined);
+    if (!isAccessTokenRejected(empty)) throw new Error("unreachable");
+    expect(empty.reason).toBe("not_a_string");
+  });
+
+  it("parseRefreshTtlDays：缺省/非法回落 7；越界限幅到 1..30", () => {
+    expect(parseRefreshTtlDays(undefined)).toBe(7);
+    expect(parseRefreshTtlDays("")).toBe(7);
+    expect(parseRefreshTtlDays("abc")).toBe(7);
+    expect(parseRefreshTtlDays("3")).toBe(3);
+    expect(parseRefreshTtlDays("0")).toBe(REFRESH_TOKEN_TTL_DAYS_MIN);
+    expect(parseRefreshTtlDays("-5")).toBe(REFRESH_TOKEN_TTL_DAYS_MIN);
+    expect(parseRefreshTtlDays("99")).toBe(REFRESH_TOKEN_TTL_DAYS_MAX);
   });
 });
 

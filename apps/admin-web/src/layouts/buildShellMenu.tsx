@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import {
   AppstoreOutlined,
+  ApiOutlined,
+  BookOutlined,
   AuditOutlined,
   BellOutlined,
   ClusterOutlined,
@@ -9,11 +11,17 @@ import {
   DesktopOutlined,
   FileTextOutlined,
   FolderOpenOutlined,
+  FlagOutlined,
   HistoryOutlined,
+  KeyOutlined,
+  LinkOutlined,
   MailOutlined,
+  ProfileOutlined,
+  ShoppingOutlined,
   RobotOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
+  SwapOutlined,
   TeamOutlined,
   ThunderboltOutlined,
   UserOutlined,
@@ -62,6 +70,15 @@ const ROUTE_ICON: Readonly<Record<string, ReactNode>> = {
   '/agent-sessions': <RobotOutlined />,
   '/agent-grants': <SafetyCertificateOutlined />,
   '/workbench': <AppstoreOutlined />,
+  '/employee-goals': <FlagOutlined />,
+  '/employee-delegations': <SwapOutlined />,
+  '/knowledge-base': <BookOutlined />,
+  '/skill-hub': <ShoppingOutlined />,
+  '/me/credentials': <KeyOutlined />,
+  '/employee-digests': <ProfileOutlined />,
+  '/approval-center': <AuditOutlined />,
+  '/mcp-servers': <ApiOutlined />,
+  '/a2a-callbacks': <LinkOutlined />,
 };
 
 /** 一级域图标：域本身用业务图标，叶子沿用 ROUTE_ICON。 */
@@ -89,7 +106,9 @@ export function buildShellMenu(
   }
 
   const byPath = new Map(routes.map((route) => [route.path, route]));
-  const groupedPaths = new Set(ADMIN_SHELL_GROUPS.flatMap((group) => group.paths));
+  const groupedPaths = new Set(
+    ADMIN_SHELL_GROUPS.flatMap((group) => group.paths),
+  );
   const items: MenuEntry[] = [];
   // 非分组入口（/workbench）先渲染，保证工作台处于侧栏第一位。
   for (const route of routes) {

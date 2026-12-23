@@ -10,6 +10,7 @@ import { AuditService } from "../audit/audit.service";
 import { Employee } from "./entities/employee.entity";
 import { EmployeeTrigger } from "./entities/employee-trigger.entity";
 import { EmployeeRunService } from "./trigger/employee-run.service";
+import { EmployeeTriggerRunService } from "./trigger/employee-trigger-run.service";
 import {
   EmployeeTriggerDto,
   EmployeeTriggerRunNowResponseDto,
@@ -57,6 +58,7 @@ export class EmployeeTriggerControlService {
     @InjectRepository(Employee)
     private readonly employeeRepo: Repository<Employee>,
     private readonly runService: EmployeeRunService,
+    private readonly triggerRuns: EmployeeTriggerRunService,
     @Optional()
     private readonly audit: AuditService | null = null,
   ) {}
@@ -123,7 +125,14 @@ export class EmployeeTriggerControlService {
 
     const result = await this.triggerRepo.update(
       { id: trigger.id, employeeId, enabled: false },
-      { enabled: true, nextRunAt },
+      {
+        enabled: true,
+        nextRunAt,
+        // R40-S2：人工恢复即清熔断记账（成功 run 归 0 同口径），暂停原因一并清空。
+        consecutiveFailures: 0,
+        lastFailureAt: null,
+        autoPausedReason: null,
+      },
     );
     if (!result.affected) {
       // 并发启用：另一请求已写入，按幂等返回当前行（不重复写审计）。
@@ -134,6 +143,9 @@ export class EmployeeTriggerControlService {
 
     trigger.enabled = true;
     trigger.nextRunAt = nextRunAt;
+    trigger.consecutiveFailures = 0;
+    trigger.lastFailureAt = null;
+    trigger.autoPausedReason = null;
     await this.writeAudit(actor, TRIGGER_ENABLE_ACTION, employeeId, {
       employeeId,
       triggerId: trigger.id,
@@ -155,19 +167,112 @@ export class EmployeeTriggerControlService {
     actor?: AuthUser | null,
   ): Promise<EmployeeTriggerRunNowResponseDto> {
     const trigger = await this.requireTrigger(employeeId, triggerId);
-    const result = await this.runService.execute(trigger);
+    // R40-S2：手动尝试也落值守运行记录；留痕/记账全程 fail-open。
+    const runId = await this.safeStartRun(trigger);
+    try {
+      const result = await this.runService.execute(trigger);
 
-    const detail: Record<string, unknown> = {
-      employeeId,
-      triggerId: trigger.id,
-      status: result.status,
-    };
-    if (result.sessionId) detail.sessionId = result.sessionId;
-    await this.writeAudit(actor, TRIGGER_RUN_ACTION, employeeId, detail);
+      if (result.status === "ran") {
+        await this.safeFinishRun(runId, {
+          status: "succeeded",
+          resultRef: result.sessionId ?? null,
+          endedAt: new Date(),
+        });
+        await this.safeRegisterSuccess(trigger);
+      } else {
+        await this.safeFinishRun(runId, {
+          status: "skipped",
+          skipReason: result.skipReason ?? "not_published",
+          endedAt: new Date(),
+        });
+      }
 
-    return result.status === "ran" && result.sessionId
-      ? { status: "ran", sessionId: result.sessionId }
-      : { status: "skipped" };
+      const detail: Record<string, unknown> = {
+        employeeId,
+        triggerId: trigger.id,
+        status: result.status,
+      };
+      if (result.sessionId) detail.sessionId = result.sessionId;
+      await this.writeAudit(actor, TRIGGER_RUN_ACTION, employeeId, detail);
+
+      return result.status === "ran" && result.sessionId
+        ? { status: "ran", sessionId: result.sessionId }
+        : { status: "skipped" };
+    } catch (err) {
+      const errorSummary = this.triggerRuns.sanitizeError(err);
+      await this.safeFinishRun(runId, {
+        status: "failed",
+        errorSummary,
+        endedAt: new Date(),
+      });
+      await this.safeRegisterFailure(trigger, errorSummary);
+      throw err;
+    }
+  }
+
+  // ── R40-S2 值守留痕：全部 fail-open，失败只 warn，不回滚 run-now 主链 ──────
+
+  private async safeStartRun(trigger: EmployeeTrigger): Promise<string | null> {
+    try {
+      const run = await this.triggerRuns.startRun({
+        triggerId: trigger.id,
+        employeeId: trigger.employeeId,
+        source: "manual",
+      });
+      return run.id;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `employee trigger ${trigger.id} run record start failed: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+      return null;
+    }
+  }
+
+  private async safeFinishRun(
+    runId: string | null,
+    patch: {
+      status: "succeeded" | "failed" | "skipped";
+      skipReason?: string | null;
+      resultRef?: string | null;
+      errorSummary?: string | null;
+      endedAt: Date;
+    },
+  ): Promise<void> {
+    if (runId == null) return;
+    try {
+      await this.triggerRuns.finishRun(runId, patch);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `employee trigger run ${runId} record finish failed: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+  }
+
+  private async safeRegisterSuccess(trigger: EmployeeTrigger): Promise<void> {
+    try {
+      await this.triggerRuns.registerSuccess(trigger);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `employee trigger ${trigger.id} success accounting failed: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+  }
+
+  private async safeRegisterFailure(
+    trigger: EmployeeTrigger,
+    errorSummary: string,
+  ): Promise<void> {
+    try {
+      await this.triggerRuns.registerFailure(trigger, errorSummary);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `employee trigger ${trigger.id} failure accounting failed: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
   }
 
   /** 员工存在性先于 trigger 查询：两段 404 语义不同（顺序即契约）。 */

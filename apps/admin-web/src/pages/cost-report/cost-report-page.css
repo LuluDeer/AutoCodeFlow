@@ -16,7 +16,10 @@
 
 .cost-filter-fields {
   display: grid;
-  grid-template-columns: 176px minmax(220px, 1fr) minmax(220px, 1fr) minmax(260px, 1fr);
+  grid-template-columns: 176px minmax(220px, 1fr) minmax(220px, 1fr) minmax(
+      260px,
+      1fr
+    );
   gap: 12px 8px;
   align-items: center;
 }
@@ -72,12 +75,12 @@
 
 /* 错误块：与全站卡片 6px 圆角、16/18 内距对齐（StateError 自带内联 24/8，
    这里在成本页作用域内收紧，避免错误块比正常卡片更"厚"）。 */
-.cost-report-page [data-testid='state-error'] {
+.cost-report-page [data-testid="state-error"] {
   padding: 16px 18px !important;
   border-radius: var(--cx-radius-sm, 6px) !important;
 }
 
-.cost-report-page [data-testid='state-error'] .ant-space {
+.cost-report-page [data-testid="state-error"] .ant-space {
   margin-top: 12px;
 }
 

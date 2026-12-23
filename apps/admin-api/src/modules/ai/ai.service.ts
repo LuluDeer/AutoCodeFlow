@@ -79,6 +79,7 @@ import {
   type RouteResolution,
 } from "./ai-route";
 import { parseProviderModelVariant } from "./provider-ref";
+import { AiFallbackService } from "./ai-fallback.service";
 
 // ═══════════════════════════════════════════════════════════════════
 // P1（agent-and-deployment）：多模态消息契约
@@ -231,6 +232,8 @@ export class AiService {
   constructor(
     private config: ConfigService,
     private systemConfig: SystemConfigService,
+    // R40-S12：备选链编排（@Optional 保持既有单测替身不补依赖也能装配）
+    @Optional() private readonly fallback?: AiFallbackService,
     // ADR-044：出域 deny 审计（末尾 @Optional，缺席时 fail-open 不崩）
     @Optional() private readonly audit?: AuditService | null,
   ) {
@@ -733,6 +736,39 @@ export class AiService {
     return resolved;
   }
 
+  /**
+   * R40-S12：按给定覆盖解析一条备选路由（复用注册表 / deny / 模型名单 /
+   * 能力闸判据）。非法候选返回 null——候选链只跳过，不抛整链失败。
+   *
+   * 与 `routeFor` 的判据保持一致：enabled / managed deny / 能力闸 / 缺密钥 /
+   * model 黑白名单 / openai 传输面；不读 `ai.routes.*` 配置覆盖（备选用自己的
+   * provider/model）。
+   */
+  private async resolveRouteOverride(
+    purpose: AiPurpose,
+    override: RouteOverride,
+  ): Promise<ResolvedRoute | null> {
+    const [{ entries, keys }, globalProvider, deniedProviderIds] =
+      await Promise.all([
+        this.loadProviders(),
+        this.getAiConfig("provider", "disabled"),
+        this.loadDeniedProviders(),
+      ]);
+    const resolved = resolveAiRoute({
+      purpose,
+      globalProvider,
+      providers: entries,
+      keys,
+      override,
+      deniedProviderIds,
+    });
+    if (resolved.status === "error") return null;
+    if (resolved.route.transport !== "openai") return null;
+    const entry = entries.find((p) => p.id === resolved.route.provider);
+    if (!entry || !isModelAllowed(entry, resolved.route.model)) return null;
+    return resolved.route;
+  }
+
   /** 供设置页显示：注册表条目 + 每个条目是否已配密钥（永不回传密钥值）。 */
   async listProviderViews(): Promise<{
     providers: Array<AiProviderEntry & ProviderViewWithDeny>;
@@ -1051,7 +1087,17 @@ export class AiService {
       return emptyResponse();
     }
 
-    return this.callCompatible(route, req);
+    // R40-S12：非流式候选链（主用 → 有序备选）；确定性错误原样上抛，
+    // retryable 错误才切候选并记冷却。编排逻辑在 AiFallbackService。
+    if (!this.fallback) {
+      return this.callCompatible(route, req);
+    }
+    return this.fallback.chainNonFallback<MultimodalResponse>({
+      purpose,
+      primaryRoute: route,
+      resolve: (override) => this.resolveRouteOverride(purpose, override),
+      invoke: (candidate) => this.callCompatible(candidate, req),
+    });
   }
 
   /**

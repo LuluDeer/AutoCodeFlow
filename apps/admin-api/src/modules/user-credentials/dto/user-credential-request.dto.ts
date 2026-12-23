@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Transform } from "class-transformer";
+import { PageQueryDto } from "../../../common/dto/pagination.dto";
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -20,6 +21,29 @@ import {
   GRANT_SUBJECT_KINDS,
   type GrantSubjectKind,
 } from "../entities/credential-grant.entity";
+
+/** 我的凭据列表可选过滤条件（服务端 SQL 过滤，替代前端只过滤当前页）。 */
+export class ListUserCredentialsQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({
+    description: "凭据形态过滤",
+    enum: [...CREDENTIAL_KINDS],
+  })
+  @IsOptional()
+  @IsIn(CREDENTIAL_KINDS)
+  kind?: CredentialKind;
+
+  @ApiPropertyOptional({
+    description:
+      "状态过滤：active 未撤销未过期 / revoked 已撤销 / expired 已过期",
+    enum: ["active", "revoked", "expired"],
+  })
+  @IsOptional()
+  @IsIn(["active", "revoked", "expired"])
+  status?: "active" | "revoked" | "expired";
+}
+
+/** 凭据授权记录分页查询。 */
+export class ListCredentialGrantsQueryDto extends PageQueryDto {}
 
 /**
  * 创建凭据的请求体。

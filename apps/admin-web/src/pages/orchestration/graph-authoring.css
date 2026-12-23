@@ -72,7 +72,8 @@
 .acf-orch-authoring-form__notice {
   margin: 0;
   padding: var(--acf-space-2) var(--acf-space-3);
-  border-left: 3px solid var(--acf-color-warning, var(--acf-color-border-strong));
+  border-left: 3px solid
+    var(--acf-color-warning, var(--acf-color-border-strong));
   color: var(--acf-color-text-secondary);
   font-size: var(--acf-font-sm);
 }

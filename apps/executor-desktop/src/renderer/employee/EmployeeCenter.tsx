@@ -3,12 +3,13 @@
  * 未开会话时是招呼 + 派活输入（Enter 发送、Shift+Enter 换行），
  * 已开会话交给 SessionPane。数据与动作在 useEmployeeDesk。
  */
-import React from 'react';
-import { RefreshCw, Users } from 'lucide-react';
+import React, { useState } from 'react';
+import { Brain, RefreshCw, Users } from 'lucide-react';
 import { WorkbenchEmptyState } from '@autocodeflow/workbench-ui';
 import { Button, Spinner, Textarea, cn } from '../ui';
 import type { EmployeeSessionItemView, EmployeeView } from './model';
 import EmployeeAvatar from './Avatar';
+import EmployeeMemoriesDialog from './EmployeeMemoriesDialog';
 import SessionPane, { sessionStatusText } from './SessionPane';
 import { InlineError, activityLine, type LoadState } from './shared';
 import { tEmployee } from './texts';
@@ -42,6 +43,7 @@ export default function EmployeeCenter({
   onStartDraft,
   onSessionStatus,
 }: EmployeeCenterProps): React.JSX.Element {
+  const [memoriesOpen, setMemoriesOpen] = useState(false);
   return (
     <section className="flex min-h-0 min-w-0 flex-col">
       {!selected ? (
@@ -68,6 +70,15 @@ export default function EmployeeCenter({
             <Button type="button" variant="ghost" size="xs" onClick={onRefresh}>
               <RefreshCw className="size-3" aria-hidden="true" />
               {tEmployee('employee.action.refresh')}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => setMemoriesOpen(true)}
+            >
+              <Brain className="size-3" aria-hidden="true" />
+              {tEmployee('employee.memories.open')}
             </Button>
             <Button type="button" variant="secondary" size="xs" onClick={onNewSession}>
               {tEmployee('employee.center.newSession')}
@@ -115,6 +126,7 @@ export default function EmployeeCenter({
               key={openSessionId}
               active={active}
               sessionId={openSessionId}
+              employeeId={selected.employeeId}
               employeeName={selected.name}
               employeeAvatar={selected.avatar}
               onStatusChange={onSessionStatus}
@@ -165,6 +177,12 @@ export default function EmployeeCenter({
               </div>
             </div>
           )}
+          <EmployeeMemoriesDialog
+            employeeId={selected.employeeId}
+            employeeName={selected.name}
+            open={memoriesOpen}
+            onOpenChange={setMemoriesOpen}
+          />
         </>
       )}
     </section>

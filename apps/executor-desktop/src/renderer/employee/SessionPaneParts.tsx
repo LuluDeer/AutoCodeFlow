@@ -3,13 +3,19 @@
  * 消息列表（含工具调用折叠/运行指示）、审批卡区、输入区（含 steer）。
  * 纯渲染 + 回调转发，状态与轮询仍归 SessionPane，行为/UI 不变。
  */
-import React from 'react';
-import { Check, ChevronRight, Send, Wrench, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, ChevronRight, Copy, FileText, History, Send, Wrench, X } from 'lucide-react';
 import { formatLocaleDateTime } from '../i18n';
-import { Button, Input, Textarea } from '../ui';
+import { Button, Input, Popover, PopoverContent, PopoverTrigger, Textarea } from '../ui';
 import * as api from './api';
 import EmployeeAvatar from './Avatar';
-import type { PendingApprovalView, SessionDetailView } from './model';
+import {
+  formatArtifactSize,
+  type EmployeeArtifactView,
+  type PendingApprovalView,
+  type SessionDetailView,
+} from './model';
+import { clearPromptHistoryEntry, pushPromptHistoryEntry, readPromptHistory } from './promptHistory';
 import { tEmployee } from './texts';
 
 /** SessionPane 的动作执行器：busy 闸 + 成功后 refresh + 错误落 state。 */
@@ -283,8 +289,141 @@ export function SessionApprovalSection({
   );
 }
 
+async function copyToClipboard(text: string): Promise<boolean> {
+  if (!text || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface SessionArtifactsSectionProps {
+  sessionId: string;
+  active: boolean;
+}
+
+/** 会话云端产物区块（R40-S9）：进入/切换会话时拉取，手动刷新；无下载桥，给路径 + 复制。 */
+export function SessionArtifactsSection({
+  sessionId,
+  active,
+}: SessionArtifactsSectionProps): React.JSX.Element {
+  const [items, setItems] = useState<EmployeeArtifactView[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const load = React.useCallback(async (): Promise<void> => {
+    setLoading(true);
+    setError(null);
+    try {
+      const page = await api.listSessionArtifacts(sessionId);
+      setItems(page.items);
+    } catch (err) {
+      setError(api.employeeErrorMessage(err));
+      setItems(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!active) return undefined;
+    void load();
+  }, [active, load]);
+
+  const onCopy = async (artifact: EmployeeArtifactView): Promise<void> => {
+    const target = artifact.downloadUrl || artifact.executionId;
+    if (await copyToClipboard(target)) {
+      setCopiedId(artifact.id);
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === artifact.id ? null : prev));
+      }, 1500);
+    }
+  };
+
+  return (
+    <section aria-label={tEmployee('employee.artifacts.title')} className="mx-auto w-full max-w-3xl space-y-2">
+      <div className="flex items-center justify-between">
+        <h4 className="text-ui-xs font-semibold text-fg-secondary">
+          {tEmployee('employee.artifacts.title')}
+          {items && items.length > 0 ? <span className="ml-1 tabular-nums text-fg-subtle">{items.length}</span> : null}
+        </h4>
+        {items && items.length > 0 ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={loading}
+            onClick={() => void load()}
+          >
+            {tEmployee('employee.action.refresh')}
+          </Button>
+        ) : null}
+      </div>
+
+      {error ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-lg border border-danger/30 bg-danger-soft/50 px-3 py-2 text-ui-xs text-fg-primary"
+        >
+          <span className="min-w-0">{error}</span>
+          <Button type="button" variant="ghost" size="xs" onClick={() => void load()}>
+            {tEmployee('employee.action.retry')}
+          </Button>
+        </div>
+      ) : loading && items === null ? (
+        <p className="flex items-center gap-2 text-ui-xs text-fg-muted">
+          <span className="size-1.5 animate-pulse rounded-full bg-accent" aria-hidden="true" />
+          {tEmployee('employee.action.loading')}
+        </p>
+      ) : !items || items.length === 0 ? (
+        <p className="text-ui-xs text-fg-muted">{tEmployee('employee.artifacts.empty')}</p>
+      ) : (
+        <ul className="space-y-1.5">
+          {items.map((artifact) => (
+            <li
+              key={artifact.id}
+              className="flex flex-wrap items-center gap-2 rounded-card border border-border-subtle bg-card/60 px-3 py-2"
+            >
+              <FileText className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-ui-sm text-fg-primary" title={artifact.name}>
+                  {artifact.name}
+                </div>
+                <div className="flex flex-wrap gap-x-2 text-ui-xs text-fg-subtle">
+                  <span className="tabular-nums">{formatArtifactSize(artifact.sizeBytes)}</span>
+                  <span className="truncate font-mono">{artifact.contentType}</span>
+                  {artifact.executionId ? (
+                    <span className="font-mono">
+                      {tEmployee('employee.artifacts.execution')} {artifact.executionId.slice(0, 8)}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => void onCopy(artifact)}
+              >
+                <Copy className="size-3" aria-hidden="true" />
+                {copiedId === artifact.id
+                  ? tEmployee('employee.artifacts.copied')
+                  : tEmployee('employee.artifacts.copyPath')}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export interface SessionComposerProps {
   sessionId: string;
+  employeeId: string;
   employeeName?: string;
   terminal: boolean;
   busy: string | null;
@@ -297,6 +436,7 @@ export interface SessionComposerProps {
 
 export function SessionComposer({
   sessionId,
+  employeeId,
   employeeName,
   terminal,
   busy,
@@ -308,20 +448,88 @@ export function SessionComposer({
 }: SessionComposerProps): React.JSX.Element {
   const setDraft = onDraftChange;
   const setSteerDraft = onSteerDraftChange;
+  const [history, setHistory] = useState<string[]>(() => readPromptHistory(employeeId));
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  useEffect(() => {
+    setHistory(readPromptHistory(employeeId));
+  }, [employeeId]);
+
+  const send = async (): Promise<void> => {
+    const text = draft.trim();
+    if (!text || busy !== null) return;
+    const ok = await run('send', () => api.sendMessage(sessionId, text));
+    if (ok) {
+      setHistory(pushPromptHistoryEntry(employeeId, text));
+      setDraft('');
+    }
+  };
+
   return (
     <div className="shrink-0 space-y-2 border-t border-border-subtle px-4 py-3"><div className="mx-auto w-full max-w-3xl space-y-2">
       <div className="flex items-end gap-2">
+        <Popover open={historyOpen} onOpenChange={setHistoryOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              title={tEmployee('employee.history.button')}
+              aria-label={tEmployee('employee.history.button')}
+            >
+              <History className="size-3.5" aria-hidden="true" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-72">
+            {history.length === 0 ? (
+              <p className="px-2 py-3 text-ui-xs text-fg-muted">{tEmployee('employee.history.empty')}</p>
+            ) : (
+              <>
+                <ul className="max-h-48 overflow-y-auto">
+                  {history.map((item) => (
+                    <li key={item}>
+                      <button
+                        type="button"
+                        className="w-full truncate rounded-sm px-2 py-1.5 text-left text-ui-xs text-fg-primary hover:bg-subtle"
+                        onClick={() => {
+                          setDraft(item);
+                          setHistoryOpen(false);
+                        }}
+                      >
+                        {item}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-1 flex justify-end border-t border-border-subtle pt-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => {
+                      clearPromptHistoryEntry(employeeId);
+                      setHistory([]);
+                    }}
+                  >
+                    {tEmployee('employee.history.clear')}
+                  </Button>
+                </div>
+              </>
+            )}
+          </PopoverContent>
+        </Popover>
         <Textarea
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
+            if (e.key === 'ArrowUp' && draft.trim() === '' && history.length > 0) {
+              e.preventDefault();
+              setDraft(history[0]);
+              return;
+            }
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
-              if (draft.trim() && busy === null) {
-                void run('send', () => api.sendMessage(sessionId, draft.trim())).then((ok) => {
-                  if (ok) setDraft('');
-                });
-              }
+              void send();
             }
           }}
           placeholder={employeeName ? tEmployee('employee.composer.for', employeeName) : tEmployee('employee.composer.placeholder')}
@@ -334,11 +542,7 @@ export function SessionComposer({
           variant="primary"
           size="sm"
           disabled={busy !== null || !draft.trim()}
-          onClick={() =>
-            void run('send', () => api.sendMessage(sessionId, draft.trim())).then((ok) => {
-              if (ok) setDraft('');
-            })
-          }
+          onClick={() => void send()}
         >
           <Send className="size-3.5" aria-hidden="true" />
           {tEmployee('employee.composer.send')}

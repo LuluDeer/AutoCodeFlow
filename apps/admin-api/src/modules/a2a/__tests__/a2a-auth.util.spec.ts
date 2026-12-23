@@ -18,6 +18,8 @@ function principal(): A2aPrincipal {
     keyPrefix: "acf_1234",
     scope: "readonly",
     words: ["a2a:task:create"],
+    principalKind: "user",
+    agentRef: null,
   };
 }
 

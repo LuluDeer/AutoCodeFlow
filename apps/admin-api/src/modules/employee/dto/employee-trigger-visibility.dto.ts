@@ -31,6 +31,18 @@ export class EmployeeTriggerDto {
 
   @ApiPropertyOptional({ nullable: true })
   lastRunAt: Date | null;
+
+  @ApiProperty({ description: "连续失败次数（R40-S2 熔断计数）" })
+  consecutiveFailures: number;
+
+  @ApiPropertyOptional({ nullable: true, description: "最近一次失败时刻" })
+  lastFailureAt: Date | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "自动暂停原因（人工停用为 null）",
+  })
+  autoPausedReason: string | null;
 }
 
 /**
@@ -45,6 +57,9 @@ export function toEmployeeTriggerDto(row: {
   enabled: boolean;
   nextRunAt: Date | null;
   lastRunAt: Date | null;
+  consecutiveFailures?: number;
+  lastFailureAt?: Date | null;
+  autoPausedReason?: string | null;
 }): EmployeeTriggerDto {
   return {
     id: row.id,
@@ -54,6 +69,9 @@ export function toEmployeeTriggerDto(row: {
     enabled: row.enabled !== false,
     nextRunAt: row.nextRunAt ?? null,
     lastRunAt: row.lastRunAt ?? null,
+    consecutiveFailures: row.consecutiveFailures ?? 0,
+    lastFailureAt: row.lastFailureAt ?? null,
+    autoPausedReason: row.autoPausedReason ?? null,
   };
 }
 

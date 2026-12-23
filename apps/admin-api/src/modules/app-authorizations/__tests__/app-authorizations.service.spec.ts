@@ -145,6 +145,7 @@ async function expectCode(
 function build(auth: Row[] = [], codes: Row[] = [], client: Row = clientRow()) {
   const repo = fakeRepo(auth);
   const codeRepo = fakeRepo(codes);
+  const refreshRepo = fakeRepo([]);
   const clientRepo = fakeRepo([client]);
   const clients = {
     verifySecret: async (clientId: string, secret: string) =>
@@ -155,10 +156,11 @@ function build(auth: Row[] = [], codes: Row[] = [], client: Row = clientRow()) {
     repo as never,
     codeRepo as never,
     clientRepo as never,
+    refreshRepo as never,
     clients as never,
     audit as never,
   );
-  return { svc, repo, codeRepo, clientRepo, clients, audit };
+  return { svc, repo, codeRepo, refreshRepo, clientRepo, clients, audit };
 }
 
 const consentQuery = (over: Row = {}) => ({

@@ -16,9 +16,11 @@ import {
   getEmployeeSessionDetail,
   getEmployeeTaskBoard,
   listEmployeeDirectory,
+  listEmployeeMemories,
   listEmployeeSessions,
   listMyAccessRequests,
   listMyEmployees,
+  listSessionArtifacts,
   sendEmployeeSessionMessage,
   setEmployeeFavorite,
   steerEmployeeSession,
@@ -75,6 +77,21 @@ async function run(): Promise<void> {
         'GET /api/employee-desk/access-requests',
         `GET /api/employee-desk/${EMPLOYEE_ID}/sessions?pageSize=20`,
         `GET /api/employee-desk/${EMPLOYEE_ID}/task-board`,
+      ],
+    );
+  });
+
+  await check('产物/记忆只读面：路径、scope 枚举与分页拼接', async () => {
+    const { deps, calls } = harness();
+    await listSessionArtifacts(SESSION_ID, { pageSize: 20 }, deps);
+    await listEmployeeMemories(EMPLOYEE_ID, { scope: 'team' }, deps);
+    await listEmployeeMemories(EMPLOYEE_ID, {}, deps);
+    assert.deepEqual(
+      calls.map((c) => `${c.method} ${c.path}`),
+      [
+        `GET /api/employee-desk/sessions/${SESSION_ID}/artifacts?pageSize=20`,
+        `GET /api/employee-desk/${EMPLOYEE_ID}/memories?scope=team`,
+        `GET /api/employee-desk/${EMPLOYEE_ID}/memories`,
       ],
     );
   });
@@ -168,6 +185,9 @@ async function run(): Promise<void> {
       ),
       await decideEmployeeApprovalByPhrase(SESSION_ID, 'k', 'x'.repeat(65), deps),
       await getEmployeeSessionDetail('not-a-uuid!', deps),
+      await listSessionArtifacts('../etc', {}, deps),
+      await listEmployeeMemories(EMPLOYEE_ID, { scope: 'bogus' }, deps),
+      await listEmployeeMemories('not-a-uuid!', {}, deps),
     ];
     assert.ok(results.every((r) => !r.ok), '全部应 badParam');
     assert.equal(calls.length, 0, '非法入参不得发出任何请求');

@@ -1,0 +1,211 @@
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import {
+  IsIn,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from "class-validator";
+
+import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
+import { PageQueryDto } from "../../../common/dto/pagination.dto";
+import {
+  DELEGATION_STATUSES,
+  type DelegationStatus,
+} from "../entities/employee-delegation.entity";
+
+/** 列表视角：sent=我发起的，received=交给我有 grant 的员工，all=并集。 */
+export type DelegationBox = "sent" | "received" | "all";
+export const DELEGATION_BOXES = ["sent", "received", "all"] as const;
+
+/** POST /api/employee-delegations 发起委派。 */
+export class CreateDelegationDto {
+  @ApiProperty({ format: "uuid", description: "委派方员工 id" })
+  @IsUuidShape()
+  fromEmployeeId: string;
+
+  @ApiProperty({ format: "uuid", description: "接收方员工 id" })
+  @IsUuidShape()
+  toEmployeeId: string;
+
+  @ApiProperty({ maxLength: 200, description: "委派标题" })
+  @IsString()
+  @MaxLength(200)
+  title: string;
+
+  @ApiProperty({
+    maxLength: 4000,
+    description: "交接上下文 / 背景说明（必填）",
+  })
+  @IsString()
+  @MaxLength(4000)
+  handoffNote: string;
+
+  @ApiPropertyOptional({ maxLength: 2000, description: "期望产出（可空）" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  expectedOutcome?: string | null;
+
+  @ApiPropertyOptional({
+    format: "date-time",
+    description: "期望截止时间（可空）",
+  })
+  @IsOptional()
+  @IsISO8601()
+  dueAt?: string | null;
+}
+
+/** GET /api/employee-delegations 查询参数。 */
+export class ListDelegationQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({ enum: DELEGATION_BOXES, default: "all" })
+  @IsOptional()
+  @IsIn(DELEGATION_BOXES)
+  box?: DelegationBox = "all";
+
+  @ApiPropertyOptional({ format: "uuid" })
+  @IsOptional()
+  @IsUuidShape()
+  fromEmployeeId?: string;
+
+  @ApiPropertyOptional({ format: "uuid" })
+  @IsOptional()
+  @IsUuidShape()
+  toEmployeeId?: string;
+
+  @ApiPropertyOptional({ enum: DELEGATION_STATUSES })
+  @IsOptional()
+  @IsIn(DELEGATION_STATUSES)
+  status?: DelegationStatus;
+}
+
+/**
+ * 裁决请求体：reject 用 `reason`（必填）；complete 用 `note`（完成说明，可空）。
+ * 单 DTO 承载两类写动作，服务层按动作分别校验必填。
+ */
+export class DelegationDecisionDto {
+  @ApiPropertyOptional({
+    maxLength: 2000,
+    description: "拒绝原因（reject 必填）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  reason?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 2000,
+    description: "完成说明（complete 可空）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  note?: string;
+}
+
+/** 事件时间线条目。 */
+export class DelegationEventDto {
+  @ApiProperty({ format: "uuid" })
+  id: string;
+
+  @ApiProperty({ enum: ["propose", "accept", "reject", "complete", "cancel"] })
+  action: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  actorUserId: number | null;
+
+  @ApiPropertyOptional({ nullable: true, description: "迁移前状态" })
+  fromStatus: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: "迁移后状态" })
+  toStatus: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  note: string | null;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  createdAt: Date;
+}
+
+/** 委派单行（列表 / 详情共用）。 */
+export class DelegationResponseDto {
+  @ApiProperty({ format: "uuid" })
+  id: string;
+
+  @ApiProperty({ format: "uuid" })
+  fromEmployeeId: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "委派方员工名称（关联缺失 → null）",
+  })
+  fromEmployeeName: string | null;
+
+  @ApiProperty({ format: "uuid" })
+  toEmployeeId: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "接收方员工名称（关联缺失 → null）",
+  })
+  toEmployeeName: string | null;
+
+  @ApiProperty({ description: "发起人 users.id" })
+  fromUserId: number;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "发起人用户名（关联缺失 → null）",
+  })
+  fromUsername: string | null;
+
+  @ApiProperty() title: string;
+
+  @ApiProperty() handoffNote: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  expectedOutcome: string | null;
+
+  @ApiProperty({ enum: DELEGATION_STATUSES })
+  status: DelegationStatus;
+
+  @ApiPropertyOptional({ format: "uuid", nullable: true })
+  workItemId: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  decidedByUserId: number | null;
+
+  @ApiPropertyOptional({ type: String, format: "date-time", nullable: true })
+  decidedAt: Date | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  rejectReason: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  returnReason: string | null;
+
+  @ApiPropertyOptional({ type: String, format: "date-time", nullable: true })
+  dueAt: Date | null;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  createdAt: Date;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  updatedAt: Date;
+}
+
+/** GET /api/employee-delegations 分页信封。 */
+export class DelegationListDto {
+  @ApiProperty({ type: [DelegationResponseDto] })
+  data: DelegationResponseDto[];
+
+  @ApiProperty() total: number;
+  @ApiProperty() page: number;
+  @ApiProperty() pageSize: number;
+}
+
+/** GET /api/employee-delegations/:id 详情：委派单 + 最近 50 条事件。 */
+export class DelegationDetailDto extends DelegationResponseDto {
+  @ApiProperty({ type: [DelegationEventDto] })
+  events: DelegationEventDto[];
+}

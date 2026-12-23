@@ -41,7 +41,9 @@ const { Text } = Typography;
 const PAGE_SIZE = 20;
 
 /** 状态 → 徽标语气（三态覆盖，穷尽 switch 由 tsc 兜底）。 */
-function statusPill(status: ProactiveReportStatus): 'success' | 'warning' | 'info' {
+function statusPill(
+  status: ProactiveReportStatus,
+): 'success' | 'warning' | 'info' {
   switch (status) {
     case 'sent':
       return 'success';
@@ -53,7 +55,10 @@ function statusPill(status: ProactiveReportStatus): 'success' | 'warning' | 'inf
 }
 
 /** 状态 → 文案。字面量键走 switch，禁止 `t(\`inbox.proactive.status.\${status}\`)` 拼键。 */
-function statusLabel(t: ReturnType<typeof useTranslation>['t'], status: ProactiveReportStatus): string {
+function statusLabel(
+  t: ReturnType<typeof useTranslation>['t'],
+  status: ProactiveReportStatus,
+): string {
   switch (status) {
     case 'sent':
       return t('inbox.proactive.status.sent');
@@ -89,7 +94,8 @@ function ReportRow({
   const expandable = canExpandReport(row.status);
   // 抑制行整行降为次级墨色（qp-row--readonly 是收件箱既有的只读行修饰类），
   // 扫读时与「已经通知到你」的已发送行分开。
-  const className = row.status === 'sent' ? 'qp-row' : 'qp-row qp-row--readonly';
+  const className =
+    row.status === 'sent' ? 'qp-row' : 'qp-row qp-row--readonly';
   return (
     <div
       className={className}
@@ -102,12 +108,16 @@ function ReportRow({
           <span className={`cx-pill cx-pill--${statusPill(row.status)}`}>
             {statusLabel(t, row.status)}
           </span>
-          <span className="qp-row-time">{formatRelativeTime(row.createdAt, t)}</span>
+          <span className="qp-row-time">
+            {formatRelativeTime(row.createdAt, t)}
+          </span>
         </div>
         {row.status !== 'sent' && (
           <p className="qp-row-sub">
             {row.suppressReason
-              ? t('inbox.proactive.suppressReason', { reason: row.suppressReason })
+              ? t('inbox.proactive.suppressReason', {
+                  reason: row.suppressReason,
+                })
               : t('inbox.proactive.suppressReasonUnknown')}
           </p>
         )}
@@ -121,10 +131,14 @@ function ReportRow({
             aria-expanded={expanded}
             onClick={() => onToggle(row.id)}
           >
-            {expanded ? t('inbox.proactive.collapse') : t('inbox.proactive.expand')}
+            {expanded
+              ? t('inbox.proactive.collapse')
+              : t('inbox.proactive.expand')}
           </Button>
         ) : (
-          <Text className="qp-row-time">{t('inbox.proactive.notExpandable')}</Text>
+          <Text className="qp-row-time">
+            {t('inbox.proactive.notExpandable')}
+          </Text>
         )}
       </div>
     </div>
@@ -151,10 +165,15 @@ export default function ProactiveReportsPanel() {
   const [employeeId, setEmployeeId] = useState('');
 
   const [page, setPage] = useState(1);
+  const [status, setStatus] = useState<ProactiveReportStatus | undefined>(
+    undefined,
+  );
   const [reports, setReports] = useState<ProactiveReportPage | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
-  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
 
   // 静音三态：known=false 是「读不到」，不是「未静音」。
   const [muted, setMuted] = useState(false);
@@ -186,13 +205,21 @@ export default function ProactiveReportsPanel() {
   }, [pickerRetry]);
 
   const loadReports = useCallback(
-    async (id: string, nextPage: number) => {
+    async (
+      id: string,
+      nextPage: number,
+      nextStatus?: ProactiveReportStatus,
+    ) => {
       if (!id) return;
       const seq = guard.next();
       setLoading(true);
       setLoadError(null);
       try {
-        const result = await listProactiveReports(id, { page: nextPage, pageSize: PAGE_SIZE });
+        const result = await listProactiveReports(id, {
+          page: nextPage,
+          pageSize: PAGE_SIZE,
+          status: nextStatus,
+        });
         if (!guard.isLatest(seq)) return;
         setReports(result);
       } catch (err) {
@@ -208,8 +235,8 @@ export default function ProactiveReportsPanel() {
 
   useEffect(() => {
     if (!employeeId) return;
-    void loadReports(employeeId, page);
-  }, [employeeId, page, loadReports]);
+    void loadReports(employeeId, page, status);
+  }, [employeeId, page, status, loadReports]);
 
   // 静音开关随员工变化重读；读失败保留「状态未知」而不是画成未静音。
   useEffect(() => {
@@ -270,6 +297,12 @@ export default function ProactiveReportsPanel() {
     setExpandedIds(new Set());
   }, []);
 
+  const selectStatus = useCallback((value?: ProactiveReportStatus) => {
+    setStatus(value);
+    setPage(1);
+    setExpandedIds(new Set());
+  }, []);
+
   const retry = useCallback(() => {
     if (employeeId) void loadReports(employeeId, page);
   }, [employeeId, loadReports, page]);
@@ -297,7 +330,9 @@ export default function ProactiveReportsPanel() {
             </Button>
           </Space>
         ) : pickerLoading ? (
-          <p className="cx-empty-desc">{t('inbox.proactive.loadingEmployees')}</p>
+          <p className="cx-empty-desc">
+            {t('inbox.proactive.loadingEmployees')}
+          </p>
         ) : employees.length === 0 ? (
           <p className="cx-empty-desc">{t('inbox.proactive.noEmployee')}</p>
         ) : (
@@ -311,9 +346,35 @@ export default function ProactiveReportsPanel() {
                   data-testid="inbox-proactive-employee"
                   value={employeeId || undefined}
                   filterOption={(input, option) =>
-                    String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-                  options={employees.map((item) => ({ value: item.id, label: item.name }))}
+                    String(option?.label ?? '')
+                      .toLowerCase()
+                      .includes(input.toLowerCase())
+                  }
+                  options={employees.map((item) => ({
+                    value: item.id,
+                    label: item.name,
+                  }))}
                   onChange={selectEmployee}
+                />
+                <Select
+                  allowClear
+                  style={{ minWidth: 160 }}
+                  aria-label={t('inbox.proactive.selectStatus')}
+                  data-testid="inbox-proactive-status"
+                  placeholder={t('inbox.proactive.status.all')}
+                  value={status}
+                  options={[
+                    { value: 'sent', label: statusLabel(t, 'sent') },
+                    {
+                      value: 'suppressed_rate_limited',
+                      label: statusLabel(t, 'suppressed_rate_limited'),
+                    },
+                    {
+                      value: 'suppressed_muted',
+                      label: statusLabel(t, 'suppressed_muted'),
+                    },
+                  ]}
+                  onChange={selectStatus}
                 />
                 <span className="cx-toolbar-spacer" />
                 <Space size={8} data-testid="inbox-proactive-mute">
@@ -332,7 +393,9 @@ export default function ProactiveReportsPanel() {
             {loadError ? (
               <Space wrap>
                 <Text type="danger">{t('inbox.proactive.loadFailed')}</Text>
-                <Button size="small" onClick={retry}>{t('inbox.action.refresh')}</Button>
+                <Button size="small" onClick={retry}>
+                  {t('inbox.action.refresh')}
+                </Button>
               </Space>
             ) : loading && !reports ? (
               <p className="cx-empty-desc">{t('inbox.proactive.loading')}</p>

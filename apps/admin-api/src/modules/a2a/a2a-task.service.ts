@@ -26,6 +26,7 @@ import {
 } from "./a2a-idempotency.util";
 import { deriveA2aState, type A2aStateView } from "./a2a-state.util";
 import { A2aEmployeeAccessService } from "./a2a-employee-access.service";
+import { A2aCallbackService } from "./a2a-callback.service";
 import type { A2aPrincipal } from "./a2a-auth.util";
 import { A2aTask } from "./entities/a2a-task.entity";
 import type {
@@ -82,6 +83,7 @@ export class A2aTaskService {
     private readonly stream: AgentEventStreamService,
     private readonly agentSessions: AgentSessionService,
     @Optional() private readonly users?: UsersService,
+    @Optional() private readonly callback?: A2aCallbackService,
   ) {}
 
   /**
@@ -143,6 +145,10 @@ export class A2aTaskService {
     });
     if (handle.replayed) return this.toCreateResponse(handle.row, true);
 
+    if (dto.callbackUrl) {
+      await this.registerCallback(handle.row.id, dto, principal);
+    }
+
     await this.dispatch(handle.row, objective, dto.inputs ?? null, principal);
     const fresh = await this.requireHandle(handle.row.id, principal);
     return this.toCreateResponse(fresh, false);
@@ -188,6 +194,9 @@ export class A2aTaskService {
     await this.cancelWorkItem(row, dto.reason ?? null);
     const fresh = await this.requireHandle(row.id, principal);
     const after = await this.deriveView(fresh);
+    if (after.terminal) {
+      this.callback?.reportTaskEvent(fresh.id, after.state);
+    }
     return {
       taskId: fresh.id,
       state: after.state,
@@ -296,6 +305,32 @@ export class A2aTaskService {
   }
 
   /**
+   * 任务创建时登记出站回调（best-effort：登记失败只 warn，不阻断受理主流程）。
+   */
+  private async registerCallback(
+    taskId: string,
+    dto: A2aCreateTaskRequestDto,
+    principal: A2aPrincipal,
+  ): Promise<void> {
+    if (!this.callback || !dto.callbackUrl) return;
+    try {
+      await this.callback.registerForTask({
+        taskId,
+        callbackUrl: dto.callbackUrl,
+        secret: dto.callbackSecret,
+        createdByApiKeyId: principal.apiKeyId,
+        createdByUserId: principal.userId,
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `a2a callback registration skipped for task ${taskId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  /**
    * 派发：复用员工工位会话（含授权/配额/线程/入队/审计）。
    *
    * 失败处置：写 `failure_code`（派生状态即变 `failed`），并在状态机允许时把工作项
@@ -333,6 +368,7 @@ export class A2aTaskService {
         failureCode: `dispatch_failed:${code}`,
       });
       await this.tryTransition(row.workItemId, "cancelled");
+      this.callback?.reportTaskEvent(row.id, "failed");
       throw err;
     }
   }

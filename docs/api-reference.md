@@ -1660,11 +1660,16 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 522 个操作，覆盖 451 个路径。
+共 583 个操作，覆盖 495 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
 | GET | `/.well-known/agent-card.json` | A2A 协作卡（标准发现端点，无鉴权） |
+| GET | `/a2a-callbacks` | 分页查询 A2A 回调配置（脱敏，不下发 secret） |
+| POST | `/a2a-callbacks` | 为指定任务创建/绑定回调配置（secret 明文一次性返回） |
+| GET | `/a2a-callbacks/deliveries` | 分页查询回调投递账本（可按 taskId / status 过滤） |
+| POST | `/a2a-callbacks/deliveries/{id}/redeliver` | 手动重投一条账本记录（重置 pending 并立即异步投递） |
+| POST | `/a2a-callbacks/test` | 向指定 URL 发一条 test.ping 连通性测试（不落账本） |
 | GET | `/a2a/agent-card.json` | A2A 协作卡（别名路径，无鉴权） |
 | GET | `/a2a/agents/{employeeId}/card` | 员工能力卡（只列已发布 ∧ 我有授权的员工，能力为 E ∩ G） |
 | POST | `/a2a/tasks` | 受理一次委派（202 + 任务句柄；同幂等键重放不新建行） |
@@ -1713,6 +1718,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PUT | `/agent/trigger-config` | 设置定时环境巡检开关（写入中台系统配置） |
 | GET | `/ai/config` | 获取当前 AI 配置 |
 | POST | `/ai/config` | 将 AI 配置保存到系统配置存储 |
+| GET | `/ai/fallbacks` | 获取各用途备选链 + 各 provider 当前冷却状态 |
+| PUT | `/ai/fallbacks` | 保存某用途的有序备选 provider 链（空数组 = 清空） |
 | POST | `/ai/media` | 上传视频（视频转 SOP 的输入；ADMIN） |
 | GET | `/ai/media/{mediaId}/{fileName}` | 按签名直链取视频字节（模型侧；无需 JWT） |
 | GET | `/ai/providers` | 模型接入注册表 + 各用途当前指向 |
@@ -1771,6 +1778,12 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/applications/{id}/versions` | 获取应用版本历史 |
 | POST | `/applications/upload` | 上传应用包（zip） |
 | POST | `/applications/webhook` | 版本发布 Webhook |
+| POST | `/approval-center/batch-decision` | 批量批准 / 拒绝（逐条走底层 service，可部分成功） |
+| GET | `/approval-center/items` | 跨源待办统一列表（数据库层 UNION ALL 排序分页） |
+| GET | `/approval-center/sla-rules` | SLA 催办规则列表 |
+| POST | `/approval-center/sla-rules` | 新建 SLA 催办规则 |
+| DELETE | `/approval-center/sla-rules/{id}` | 删除 SLA 催办规则 |
+| PATCH | `/approval-center/sla-rules/{id}` | 更新 SLA 催办规则 |
 | GET | `/artifacts` | 分页查询执行产物索引（按归属收窄） |
 | GET | `/audit` | 分页查询审计日志（仅管理员） |
 | GET | `/audit-actions` | 分页查询求值审计（仅管理员） |
@@ -1849,6 +1862,13 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/employee-decisions/{id}` | 裁决详情（含 options / evidence / SLA） |
 | POST | `/employee-decisions/{id}/override` | 人工覆盖：旧裁决 superseded + 新行 decided_by=human |
 | POST | `/employee-decisions/{id}/resolve` | 裁决：主脑建议优先，fail-closed 时按请求体人工收敛 |
+| GET | `/employee-delegations` | 委派列表（sent/received/all 视角 + 状态/员工筛选，分页） |
+| POST | `/employee-delegations` | 发起内部委派（选择源员工与目标员工，附交接说明） |
+| GET | `/employee-delegations/{id}` | 委派详情 + 最近 50 条事件时间线 |
+| POST | `/employee-delegations/{id}/accept` | 接收委派（pending → accepted；接受后创建工作项） |
+| POST | `/employee-delegations/{id}/cancel` | 撤回委派（仅 pending；发起人或 ADMIN） |
+| POST | `/employee-delegations/{id}/complete` | 标记委派完成（accepted → completed；不回写工作项状态） |
+| POST | `/employee-delegations/{id}/reject` | 拒绝委派（pending → rejected，必填原因） |
 | GET | `/employee-desk` | 我的可用员工列表 |
 | POST | `/employee-desk/{employeeId}/access-requests` | 申请开通员工授权 |
 | DELETE | `/employee-desk/{employeeId}/favorite` | 取消收藏员工（幂等） |
@@ -1867,6 +1887,24 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employee-desk/local-file-access/{requestId}/decision` | 记录个人桌面节点上的本地文件访问决定 |
 | POST | `/employee-desk/local-file-access/sessions/{sessionId}` | 为本人的员工会话申请单次本地文件访问 |
 | GET | `/employee-desk/sessions/{sessionId}/artifacts` | 本人员工会话的产物列表（只读） |
+| GET | `/employee-digests` | 周期汇总分页列表（按员工 / 周期类型过滤） |
+| GET | `/employee-digests/{id}` | 汇总详情（不可见 / 不存在统一 404） |
+| GET | `/employee-digests/accessible-employees` | 当前用户可访问的员工（汇总 / 订阅选择器用） |
+| POST | `/employee-digests/generate` | 手动立即生成一条日报 / 周报（同周期幂等更新） |
+| POST | `/employee-digests/subscriptions` | 新建汇总订阅计划 |
+| DELETE | `/employee-digests/subscriptions/{id}` | 删除订阅计划（创建者本人或 ADMIN） |
+| PATCH | `/employee-digests/subscriptions/{id}` | 更新订阅计划（启停 / 推送时间 / 周几 / 通知开关） |
+| GET | `/employee-digests/subscriptions/list` | 订阅计划列表（USER 仅自己创建的） |
+| GET | `/employee-goals` | 目标分页列表（按员工 / 状态过滤，SQL 分页） |
+| POST | `/employee-goals` | 为指定员工创建目标 |
+| GET | `/employee-goals/{id}` | 目标详情（含里程碑 + 收口建议提示） |
+| PATCH | `/employee-goals/{id}` | 更新目标基本信息（标题 / 说明 / 优先级 / 截止 / 小结） |
+| POST | `/employee-goals/{id}/milestones` | 为目标新增里程碑 |
+| POST | `/employee-goals/{id}/transition` | 状态流转（pause / resume / markWaitingUser / complete / cancel，CAS） |
+| GET | `/employee-goals/accessible-employees` | 当前用户可访问的员工（目标选择器用） |
+| DELETE | `/employee-goals/milestones/{milestoneId}` | 删除里程碑 |
+| PATCH | `/employee-goals/milestones/{milestoneId}` | 更新里程碑（标题 / 状态 / 备注 / 截止 / 顺序） |
+| POST | `/employee-goals/milestones/{milestoneId}/toggle` | 勾选 / 取消勾选里程碑（自动重算目标进度） |
 | GET | `/employee-grant-requests` | 员工授权申请队列（status 过滤，requestedAt 倒序） |
 | POST | `/employee-grant-requests/{id}/approve` | 批准授权申请（幂等复用既有 active grant） |
 | POST | `/employee-grant-requests/{id}/reject` | 拒绝授权申请（仅 pending 可拒） |
@@ -1885,6 +1923,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/employee-session-archives` | 归档列表（仅本人；ADMIN 可全量，按 employeeId 过滤） |
 | POST | `/employee-session-archives` | 归档一个数字员工会话线程（一个线程只归档一次） |
 | GET | `/employee-session-archives/{id}` | 归档详情（仅 owner / ADMIN，其他 404） |
+| GET | `/employee-trigger-runs/{id}` | 触发运行记录单条详情 |
 | GET | `/employee-work-items` | 工作项列表（employeeId / cloneId / state / businessObjectId） |
 | POST | `/employee-work-items` | 创建工作项（dedupeKey 命中返回既有行：200 + deduped=true；否则 201） |
 | GET | `/employee-work-items/{id}` | 工作项详情 |
@@ -1896,6 +1935,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employees` | 创建员工 |
 | GET | `/employees/{employeeId}/clones` | 某员工的分身列表（owner / 状态 / 最近活跃） |
 | POST | `/employees/{employeeId}/clones` | 为业务人员创建分身（幂等，已存在返回现有行） |
+| GET | `/employees/{employeeId}/triggers/{triggerId}/runs` | 触发器值守运行记录列表（分页 + 状态筛选，按开始时间倒序） |
 | GET | `/employees/{id}` | 获取员工详情（含当前版本快照） |
 | PATCH | `/employees/{id}` | 改名 / 改岗位 / 换头像 |
 | POST | `/employees/{id}/archive` | 归档员工 |
@@ -1993,17 +2033,37 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/im-identity/webhook/{platform}` | IM 平台 webhook 入站：验签→challenge 回显→方案卡预览（机器入站，验签即身份） |
 | GET | `/installations` | 列出安装行（缺省为我自己的个人安装；ADMIN 不传作用域时可见全部） |
 | DELETE | `/installations/{id}` | 卸载安装（软删：写卸载时刻，重装可成功） |
+| GET | `/kb-docs` | 知识文档分页列表（关键词 / 目录 / 标签 / 可见范围过滤） |
+| POST | `/kb-docs` | 新建知识文档（project 可见需为该项目成员或 ADMIN） |
+| GET | `/kb-docs/{id}` | 知识文档详情（不可见与不存在统一 404） |
+| PATCH | `/kb-docs/{id}` | 编辑知识文档（乐观锁 version 冲突返回 409） |
+| POST | `/kb-docs/{id}/archive` | 软归档知识文档（owner 或 ADMIN） |
+| POST | `/kb-docs/{id}/restore/{version}` | 恢复到指定历史版本（生成新快照，不改写历史） |
+| GET | `/kb-docs/{id}/versions` | 历史版本快照列表（版本号倒序） |
+| GET | `/kb-docs/{id}/versions/{version}` | 历史版本快照详情 |
+| GET | `/mcp-servers` | 列出 MCP 服务器（分页，按状态/名称过滤） |
+| POST | `/mcp-servers` | 登记 MCP 服务器 |
+| DELETE | `/mcp-servers/{id}` | 删除 MCP 服务器并清理对应 secret |
+| GET | `/mcp-servers/{id}` | MCP 服务器详情（脱敏读面） |
+| PATCH | `/mcp-servers/{id}` | 更新 MCP 服务器（URL / 名称 / 开关 / Token / 静态头） |
+| POST | `/mcp-servers/{id}/connect` | 测试连接并刷新工具清单缓存 |
+| POST | `/mcp-servers/{id}/invoke` | 管理员手动试调工具 |
 | GET | `/me/authorizations` | 我在授权谁：应用名 + 范围 + 同意/最近使用/撤销时刻（分页） |
 | DELETE | `/me/authorizations/{id}` | 撤销我对某个应用的授权（终态；只能撤自己的，别人的与不存在的都 404） |
 | GET | `/me/credentials` | 列出我的凭据（掩码 + 版本 / 刷新状态 / 到期 / 最近使用） |
 | POST | `/me/credentials` | 新建我的凭据（写入即加密，回显只有掩码） |
+| GET | `/me/credentials/{id}/grants` | 列出某份我的凭据的授权记录（含已撤销历史，SQL 分页） |
 | POST | `/me/credentials/{id}/grants` | 把凭据授给某个主体（allow 主机白名单逐项校验，任一项不合格整请求拒） |
 | DELETE | `/me/credentials/{id}/grants/{grantId}` | 撤销一条授权（终态 revokedAt；重复撤销幂等） |
 | POST | `/me/credentials/{id}/revoke` | 撤销凭据（终态；审计写失败则请求失败） |
 | POST | `/me/credentials/{id}/rotate` | 轮换凭据（version+1、refreshState 回 none；已撤销的行同形报错） |
 | GET | `/me/favorite-capabilities` | 列出我收藏的能力（市场页签的「收藏」列表） |
 | GET | `/me/installations` | 列出我自己的安装（市场页签的「已装」列表） |
+| GET | `/me/skill-hub/review-summary` | 批量评价摘要（技能大厅卡片按 key 合并评分均值/人数） |
 | DELETE | `/memories/{id}` | 删除自己的私人记忆（非本人统一 404） |
+| PATCH | `/memories/{id}` | 修改本人私人记忆（非本人 / 非 private 统一 404） |
+| GET | `/memory/experiences` | 经验条目分页检索（ADMIN 或 active grant；q/outcome/tags 可选收窄） |
+| POST | `/memory/experiences` | 手动沉淀一条经验条目（ADMIN 或 active grant） |
 | GET | `/metrics` | Prometheus 指标端点 |
 | GET | `/metrics/executors` | - |
 | GET | `/metrics/failures` | - |
@@ -2035,7 +2095,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/oauth/authorize` | 同意页数据：应用名 + 中文可解释范围 + 风险提示（只读，不落行） |
 | POST | `/oauth/authorize` | 同意或拒绝：allow 签发一次性授权码并返回回跳地址，deny 只带回 error |
 | POST | `/oauth/revoke` | 撤销一条授权（终态：清空令牌并写 revokedAt；幂等 204） |
-| POST | `/oauth/token` | 授权码换不透明访问令牌（PKCE S256；码一次性；只回 15 分钟令牌） |
+| POST | `/oauth/token` | 令牌端点：授权码换不透明访问令牌（PKCE S256；码一次性），或刷新令牌轮换（一次一换 + 重放族吊销） |
 | GET | `/orchestration-graphs` | 图定义列表（稳定分页 created_at DESC,id DESC） |
 | POST | `/orchestration-graphs` | 创建编排图（dedupeKey 命中则原样返回既有图） |
 | GET | `/orchestration-graphs/{id}` | 图定义 + 节点/边（可视化读模型） |
@@ -2169,6 +2229,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/users/{id}` | 获取用户详情 |
 | PATCH | `/users/{id}` | 更新用户 |
 | POST | `/users/{id}/offboard` | 离职处理（停用账号、撤销员工授权、个人节点脱管、关闭线程） |
+| GET | `/users/{id}/offboarding-reports` | 查询某用户最近的离职资产回收交接报告（最近 20 条，倒序） |
 | POST | `/users/import` | 批量导入用户 |
 | POST | `/webhooks/tasks/{taskId}` | 通过入站 Webhook 触发任务 |
 | POST | `/workbench/chat-sessions` | 发起工作台对话会话（prompt-first，无需先提交 SOP） |

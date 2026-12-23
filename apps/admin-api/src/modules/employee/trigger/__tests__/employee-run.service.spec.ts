@@ -45,6 +45,9 @@ describe("EmployeeRunService", () => {
     timezone: "Asia/Shanghai",
     params: { goal: "巡检日报" },
     enabled: true,
+    consecutiveFailures: 0,
+    lastFailureAt: null,
+    autoPausedReason: null,
     nextRunAt: new Date(),
     lastRunAt: null,
     createdAt: new Date(),
@@ -230,7 +233,10 @@ describe("EmployeeRunService", () => {
 
     const result = await service.execute(trigger);
 
-    expect(result).toEqual({ status: "skipped" });
+    expect(result).toEqual({
+      status: "skipped",
+      skipReason: "version_not_published",
+    });
     expect(sessions.create).not.toHaveBeenCalled();
     expect(queue.add).not.toHaveBeenCalled();
     expect(audit.log).not.toHaveBeenCalled();
@@ -245,7 +251,10 @@ describe("EmployeeRunService", () => {
 
     const result = await service.execute(trigger);
 
-    expect(result).toEqual({ status: "skipped" });
+    expect(result).toEqual({
+      status: "skipped",
+      skipReason: "employee_not_published",
+    });
     expect(sessions.create).not.toHaveBeenCalled();
     expect(queue.add).not.toHaveBeenCalled();
     expect(audit.log).not.toHaveBeenCalled();
@@ -260,7 +269,10 @@ describe("EmployeeRunService", () => {
 
     const result = await service.execute(trigger);
 
-    expect(result).toEqual({ status: "skipped" });
+    expect(result).toEqual({
+      status: "skipped",
+      skipReason: "employee_not_published",
+    });
     expect(sessions.create).not.toHaveBeenCalled();
     expect(queue.add).not.toHaveBeenCalled();
     expect(audit.log).not.toHaveBeenCalled();

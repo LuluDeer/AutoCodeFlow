@@ -131,6 +131,12 @@ import { UserCredentialsModule } from "./modules/user-credentials/user-credentia
 import { CapabilitySocialModule } from "./modules/capability-social/capability-social.module";
 // R38 MARKET-P0-4：能力安装/订阅语义（装到用户/项目/员工，与启停分离）。
 import { CapabilityInstallationModule } from "./modules/capability-installation/capability-installation.module";
+import { EmployeeGoalModule } from "./modules/employee-goal/employee-goal.module";
+import { EmployeeDelegationModule } from "./modules/employee-delegation/employee-delegation.module";
+import { KnowledgeBaseModule } from "./modules/knowledge-base/knowledge-base.module";
+import { McpClientModule } from "./modules/mcp-client/mcp-client.module";
+import { EmployeeDigestModule } from "./modules/employee-digest/employee-digest.module";
+import { ApprovalCenterModule } from "./modules/approval-center/approval-center.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 // N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
@@ -166,6 +172,24 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
       ignoreEnvFile: shouldSkipEnvFile(),
       // INFRA-04: Add configuration schema validation
       validationSchema: Joi.object({
+        OAUTH_REFRESH_TTL_DAYS: Joi.number()
+          .integer()
+          .min(1)
+          .max(30)
+          .default(7),
+        A2A_CALLBACK_ALLOW_PRIVATE: Joi.string()
+          .valid("true", "false")
+          .default("false"),
+        EMPLOYEE_TRIGGER_FAILURE_THRESHOLD: Joi.number()
+          .integer()
+          .min(1)
+          .max(20)
+          .default(3),
+        AI_FALLBACK_COOLDOWN_SECONDS: Joi.number()
+          .integer()
+          .min(10)
+          .max(600)
+          .default(60),
         // Application
         NODE_ENV: Joi.string()
           .valid("development", "production", "test")
@@ -955,6 +979,12 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     NodeModule,
     MemoryModule,
     OrchestrationModule,
+    EmployeeGoalModule,
+    EmployeeDelegationModule,
+    KnowledgeBaseModule,
+    McpClientModule,
+    EmployeeDigestModule,
+    ApprovalCenterModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

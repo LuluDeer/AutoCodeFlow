@@ -27,6 +27,8 @@ import { showApiError, isFormValidationError } from '../../utils/error';
 // Security 三个同目录子页同一形态，「读失败」不再伪装成「空」。
 import StateError from '../../components/StateError';
 import AiProvidersMobileList from './AiProvidersMobileList';
+import AiFallbackChainPanel from './ai-fallback/AiFallbackChainPanel';
+import UnitBoundary from '../../i18n/UnitBoundary';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useListTableCompact } from '../task-list/useListTableCompact';
 import {
@@ -96,10 +98,21 @@ export default function AiProvidersSettings() {
   const openEditor = (row?: AiProviderView) => {
     // 只改状态，不碰 form：此刻 Modal 内的 <Form> 还没挂载（见 FormPrefill）。
     // 编辑态 apiKey 固定为掩码 ***：读面只有 hasApiKey，保存时 ***/空 = 不修改密钥。
-    setEditing(row ? { ...row, apiKey: '***' } : {
-      id: '', label: '', baseUrl: '', model: '',
-      maxTokens: 4096, timeoutMs: 60000, supportsVideo: false, enabled: true, apiKey: '',
-    });
+    setEditing(
+      row
+        ? { ...row, apiKey: '***' }
+        : {
+            id: '',
+            label: '',
+            baseUrl: '',
+            model: '',
+            maxTokens: 4096,
+            timeoutMs: 60000,
+            supportsVideo: false,
+            enabled: true,
+            apiKey: '',
+          },
+    );
   };
 
   const save = async () => {
@@ -166,7 +179,10 @@ export default function AiProvidersSettings() {
         onChange={(v) => void assign(purpose, v)}
         options={[
           { value: '', label: t('aiProviders.routes.followGlobal') },
-          ...options.map((p) => ({ value: p.id, label: `${p.label || p.id} · ${p.model}` })),
+          ...options.map((p) => ({
+            value: p.id,
+            label: `${p.label || p.id} · ${p.model}`,
+          })),
         ]}
       />
     </Col>
@@ -195,11 +211,7 @@ export default function AiProvidersSettings() {
       {loadError ? (
         // WEB-5：读失败 = 错误态，不是空态。空表与分配区在此分支里**不渲染**
         //（否则「暂无数据」会被读成「还没接入模型」）。
-        <StateError
-          error={loadError}
-          title={t('aiProviders.loadFailed')}
-          onRetry={() => void load()}
-        />
+        <StateError error={loadError} title={t('aiProviders.loadFailed')} onRetry={() => void load()} />
       ) : (
         <>
           {(data?.errors?.length ?? 0) > 0 && (
@@ -233,14 +245,16 @@ export default function AiProvidersSettings() {
 
           <Divider />
           <Typography.Title level={5}>{t('aiProviders.routes.title')}</Typography.Title>
-          <Typography.Paragraph type="secondary">
-            {t('aiProviders.routes.description')}
-          </Typography.Paragraph>
+          <Typography.Paragraph type="secondary">{t('aiProviders.routes.description')}</Typography.Paragraph>
           <Row gutter={16}>
             {routeSelect('analysis', filterProvidersForPurpose('analysis', providers))}
             {routeSelect('agent', filterProvidersForPurpose('agent', providers))}
             {routeSelect('video', filterProvidersForPurpose('video', providers))}
           </Row>
+
+          <UnitBoundary unit="aiFallback">
+            <AiFallbackChainPanel providers={providers} routes={routes ?? {}} />
+          </UnitBoundary>
         </>
       )}
 
@@ -253,7 +267,9 @@ export default function AiProvidersSettings() {
         cancelText={t('aiProviders.cancel')}
         confirmLoading={saving}
         destroyOnHidden
-        styles={{ body: { maxHeight: 'calc(100dvh - 240px)', overflowY: 'auto' } }}
+        styles={{
+          body: { maxHeight: 'calc(100dvh - 240px)', overflowY: 'auto' },
+        }}
       >
         <Form form={form} layout="vertical" preserve={false}>
           {/* 挂载后回填：Form 已连接、字段已注册（见 FormPrefill 注释） */}
@@ -261,7 +277,13 @@ export default function AiProvidersSettings() {
           <Form.Item
             name="id"
             label={t('aiProviders.field.id')}
-            rules={[{ required: true }, { pattern: /^[a-z0-9][a-z0-9._-]{0,63}$/, message: t('aiProviders.field.id') }]}
+            rules={[
+              { required: true },
+              {
+                pattern: /^[a-z0-9][a-z0-9._-]{0,63}$/,
+                message: t('aiProviders.field.id'),
+              },
+            ]}
           >
             <Input placeholder="qwen-vl" disabled={!!editing?.id} />
           </Form.Item>
@@ -271,18 +293,20 @@ export default function AiProvidersSettings() {
           <Form.Item
             name="baseUrl"
             label={t('aiProviders.field.baseUrl')}
-            rules={[{ required: true }, { pattern: /^https?:\/\//i, message: t('aiProviders.field.baseUrl') }]}
+            rules={[
+              { required: true },
+              {
+                pattern: /^https?:\/\//i,
+                message: t('aiProviders.field.baseUrl'),
+              },
+            ]}
           >
             <Input placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" />
           </Form.Item>
           <Form.Item name="model" label={t('aiProviders.field.model')} rules={[{ required: true }]}>
             <Input placeholder="qwen-vl-max" />
           </Form.Item>
-          <Form.Item
-            name="apiKey"
-            label={t('aiProviders.field.apiKey')}
-            extra={t('aiProviders.keyKeepHint')}
-          >
+          <Form.Item name="apiKey" label={t('aiProviders.field.apiKey')} extra={t('aiProviders.keyKeepHint')}>
             <Input.Password placeholder="sk-..." autoComplete="new-password" />
           </Form.Item>
           <Space size={16} wrap>
@@ -294,11 +318,7 @@ export default function AiProvidersSettings() {
             </Form.Item>
           </Space>
           <Space size={24} wrap>
-            <Form.Item
-              name="supportsVideo"
-              label={t('aiProviders.field.supportsVideo')}
-              valuePropName="checked"
-            >
+            <Form.Item name="supportsVideo" label={t('aiProviders.field.supportsVideo')} valuePropName="checked">
               <Switch />
             </Form.Item>
             <Form.Item name="enabled" label={t('aiProviders.field.enabled')} valuePropName="checked">
@@ -327,10 +347,15 @@ export default function AiProvidersSettings() {
  * 放进 Form 子树后：它挂载 ⇒ Form 已连接、字段已注册，`setFieldsValue`
  * 才会稳定落到输入框上（StrictMode 下重挂载也会再执行一次）。
  */
-function FormPrefill({ form, values }: {
+function FormPrefill({
+  form,
+  values,
+}: {
   form: FormInstance<SaveAiProviderPayload>;
   values: Partial<SaveAiProviderPayload> | null;
 }) {
-  useEffect(() => { if (values) form.setFieldsValue(values); }, [form, values]);
+  useEffect(() => {
+    if (values) form.setFieldsValue(values);
+  }, [form, values]);
   return null;
 }

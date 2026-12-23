@@ -9,6 +9,30 @@
   ],
   "changes": [],
   "fragments": {
+    "a2a-callback-codes": {
+      "codes": [
+        {
+          "code": "A2A_CALLBACK_DELIVERY_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "A2A_CALLBACK_EVENTS_INVALID",
+          "status": 400
+        },
+        {
+          "code": "A2A_CALLBACK_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "A2A_CALLBACK_TASK_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "A2A_CALLBACK_URL_REJECTED",
+          "status": 400
+        }
+      ]
+    },
     "a2a": {
       "codes": [
         {
@@ -21,6 +45,26 @@
         },
         {
           "code": "A2A_UNSUPPORTED_PROTOCOL_VERSION",
+          "status": 400
+        }
+      ]
+    },
+    "ai-fallback-codes": {
+      "codes": [
+        {
+          "code": "AI_FALLBACK_ENTRY_MALFORMED",
+          "status": 400
+        },
+        {
+          "code": "AI_FALLBACK_INVALID_PROVIDER",
+          "status": 400
+        },
+        {
+          "code": "AI_FALLBACK_INVALID_PURPOSE",
+          "status": 400
+        },
+        {
+          "code": "AI_FALLBACK_TOO_MANY",
           "status": 400
         }
       ]
@@ -825,6 +869,34 @@
         }
       ]
     },
+    "approval-center-codes": {
+      "codes": [
+        {
+          "code": "APPROVAL_CENTER_BATCH_EMPTY",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_CENTER_BATCH_TOO_MANY",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_CENTER_INVALID_DECISION",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_CENTER_INVALID_SOURCE",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_CENTER_RULE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "APPROVAL_CENTER_UNSUPPORTED_SOURCE",
+          "status": 400
+        }
+      ]
+    },
     "auth": {
       "codes": [
         {
@@ -1326,6 +1398,58 @@
         {
           "code": "VALIDATION_FAILED_NO_DETAIL",
           "status": 400
+        }
+      ]
+    },
+    "delegation-codes": {
+      "codes": [
+        {
+          "code": "DELEGATION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "DELEGATION_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "DELEGATION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "DELEGATION_REASON_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "DELEGATION_SAME_EMPLOYEE",
+          "status": 400
+        }
+      ]
+    },
+    "employee-digest-codes": {
+      "codes": [
+        {
+          "code": "EMPLOYEE_DIGEST_EMPLOYEE_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DIGEST_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "EMPLOYEE_DIGEST_INVALID_PERIOD",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DIGEST_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_SUBSCRIPTION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "EMPLOYEE_SUBSCRIPTION_NOT_FOUND",
+          "status": 404
         }
       ]
     },
@@ -1901,6 +2025,157 @@
         }
       ]
     },
+    "goal-codes": {
+      "codes": [
+        {
+          "code": "GOAL_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "GOAL_INVALID_STATE_TRANSITION",
+          "status": 409
+        },
+        {
+          "code": "GOAL_MILESTONE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "GOAL_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "GOAL_VERSION_CONFLICT",
+          "status": 409
+        }
+      ]
+    },
+    "kb-doc-codes": {
+      "codes": [
+        {
+          "code": "KB_DOC_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "KB_DOC_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "KB_DOC_NOT_PROJECT_MEMBER",
+          "status": 403
+        },
+        {
+          "code": "KB_DOC_PROJECT_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "KB_DOC_RESTORE_VERSION_MISSING",
+          "status": 404
+        },
+        {
+          "code": "KB_DOC_VERSION_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "KB_DOC_VERSION_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "mcp-client-codes": {
+      "codes": [
+        {
+          "code": "MCP_CLIENT_CREDENTIALS_IN_URL",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_DISABLED",
+          "status": 409
+        },
+        {
+          "code": "MCP_CLIENT_HEADER_INVALID",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_HOST_DENIED",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_HOST_MISSING",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_HOST_UNRESOLVABLE",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_NAME_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "MCP_CLIENT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "MCP_CLIENT_PAYLOAD_TOO_LARGE",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_PROTOCOL_ERROR",
+          "status": 502
+        },
+        {
+          "code": "MCP_CLIENT_PROTOCOL_NOT_HTTP",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_RESOLVED_TO_BLOCKED",
+          "status": 400
+        },
+        {
+          "code": "MCP_CLIENT_TIMEOUT",
+          "status": 504
+        },
+        {
+          "code": "MCP_CLIENT_TOOL_ERROR",
+          "status": 502
+        },
+        {
+          "code": "MCP_CLIENT_TOOL_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "MCP_CLIENT_UNREACHABLE",
+          "status": 502
+        },
+        {
+          "code": "MCP_CLIENT_URL_INVALID",
+          "status": 400
+        }
+      ]
+    },
+    "memory-episode-codes": {
+      "codes": [
+        {
+          "code": "MEMORY_EPISODE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "MEMORY_EXPERIENCE_FORBIDDEN",
+          "status": 403
+        }
+      ]
+    },
+    "oauth-refresh-codes": {
+      "codes": [
+        {
+          "code": "OAUTH_REFRESH_INVALID_GRANT",
+          "status": 400
+        }
+      ]
+    },
+    "offboarding-codes": {
+      "codes": []
+    },
     "project": {
       "codes": [
         {
@@ -1936,6 +2211,9 @@
           "status": 503
         }
       ]
+    },
+    "skill-hub-codes": {
+      "codes": []
     },
     "task": {
       "codes": [
@@ -2254,6 +2532,14 @@
         {
           "code": "TASK_WEBHOOK_PARAMS_TOO_LARGE",
           "status": 400
+        }
+      ]
+    },
+    "trigger-run-codes": {
+      "codes": [
+        {
+          "code": "TRIGGER_RUN_NOT_FOUND",
+          "status": 404
         }
       ]
     },

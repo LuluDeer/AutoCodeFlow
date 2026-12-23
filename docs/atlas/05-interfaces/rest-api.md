@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-23 · 对应代码: apps/admin-api/src/modules/*（**84** 个 controller 文件，**60** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-23 · 对应代码: apps/admin-api/src/modules/*（**94** 个 controller 文件，**68** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 522 个操作 / 451 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -530,3 +530,17 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 
 - [README.md](README.md)（鉴权速查、OpenAPI 链）· [mcp-tools.md](mcp-tools.md) · [cli.md](cli.md) · [sdks.md](sdks.md)
 - 手册全文：`docs/api-reference.md`；模块细节：[../01-apps/admin-api/modules/](../01-apps/admin-api/README.md)
+
+## R40 企业协同与平台治理新域（2026-12-23 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/employee-goals` | JWT（后端按员工 grant/创建者收窄） | 员工目标与里程碑 CRUD、状态流转 CAS、进度重算（详见 `employee-goal.md`） |
+| `/employee-delegations` | JWT（两端员工 grant 收窄） | 跨员工内部委派发起、接受/拒绝/完成/撤回与事件时间线 |
+| `/kb-docs` | JWT（ACL SQL 收窄） | 团队知识库文档 CRUD、乐观锁、版本快照与恢复 |
+| `/mcp-servers` | JWT+ADMIN | 外部 MCP 服务器登记、握手刷工具缓存、试调工具 |
+| `/ai/fallbacks` | JWT+ADMIN | 各用途 LLM Provider 有序备选链保存/查询与 provider 冷却状态 |
+| `/employee-digests` | JWT（grant 与订阅创建者收窄） | 员工日报/周报生成、查询与订阅计划 CRUD |
+| `/approval-center` | JWT+ADMIN | 跨源统一待办 UNION ALL 分页、批量决策、SLA 催办规则 CRUD |
+| `/a2a-callbacks` | JWT+ADMIN | A2A 出站回调配置管理、投递账本查询/手动重投/test.ping |
+

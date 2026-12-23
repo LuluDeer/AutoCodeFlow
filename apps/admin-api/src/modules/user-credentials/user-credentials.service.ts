@@ -217,15 +217,32 @@ export class UserCredentialsService {
     actor: CredentialActor,
     page?: number,
     pageSize?: number,
+    filter?: {
+      kind?: CredentialKind;
+      status?: "active" | "revoked" | "expired";
+    },
   ): Promise<PaginatedEnvelope<UserCredentialView>> {
     const pageNo = clampPage(page);
     const size = clampPageSize(pageSize);
     // payloadEnc 是 select:false 的密文列，读面要键名做掩码，故显式 addSelect
     // ——不写就是「掩码永远只有空对象」这种静默降级。
-    const [rows, total] = await this.repo
+    const qb = this.repo
       .createQueryBuilder("c")
       .addSelect("c.payloadEnc")
-      .where("c.userId = :userId", { userId: actor.userId })
+      .where("c.userId = :userId", { userId: actor.userId });
+    if (filter?.kind) qb.andWhere("c.kind = :kind", { kind: filter.kind });
+    if (filter?.status === "revoked") qb.andWhere("c.revokedAt IS NOT NULL");
+    if (filter?.status === "active") {
+      qb.andWhere("c.revokedAt IS NULL").andWhere(
+        "(c.expiresAt IS NULL OR c.expiresAt > CURRENT_TIMESTAMP)",
+      );
+    }
+    if (filter?.status === "expired") {
+      qb.andWhere(
+        "c.expiresAt IS NOT NULL AND c.expiresAt <= CURRENT_TIMESTAMP",
+      );
+    }
+    const [rows, total] = await qb
       .orderBy("c.createdAt", "DESC")
       .addOrderBy("c.id", "DESC")
       .skip((pageNo - 1) * size)
@@ -388,6 +405,33 @@ export class UserCredentialsService {
       actor,
     );
     return this.toGrantView(saved);
+  }
+
+  /** 列出某份本人凭据的授权记录（SQL 分页；credentialId 默认 select:false 需显式选）。 */
+  async listGrants(
+    actor: CredentialActor,
+    credentialId: string,
+    page?: number,
+    pageSize?: number,
+  ): Promise<PaginatedEnvelope<CredentialGrantView>> {
+    await this.loadOwned(actor.userId, credentialId);
+    const pageNo = clampPage(page);
+    const size = clampPageSize(pageSize);
+    const [rows, total] = await this.grantRepo
+      .createQueryBuilder("g")
+      .addSelect("g.credentialId")
+      .where("g.credentialId = :credentialId", { credentialId })
+      .orderBy("g.createdAt", "DESC")
+      .addOrderBy("g.id", "DESC")
+      .skip((pageNo - 1) * size)
+      .take(size)
+      .getManyAndCount();
+    return paginate(
+      rows.map((row) => this.toGrantView(row)),
+      total,
+      pageNo,
+      size,
+    );
   }
 
   /** 撤销一条授权（终态 `revokedAt`；重复撤销幂等）。 */

@@ -42,6 +42,8 @@ import {
   CapabilityReviewViewDto,
   PaginatedReviewListDto,
 } from "./dto/review-view.dto";
+import { ReviewSummaryBatchDto } from "./dto/review-summary-batch.dto";
+import { ReviewSummaryQueryDto } from "./dto/review-summary-query.dto";
 import { UpsertReviewDto } from "./dto/upsert-review.dto";
 
 /**
@@ -187,5 +189,23 @@ export class MyCapabilityFavoriteController {
       query.page,
       query.pageSize,
     );
+  }
+
+  @Get("skill-hub/review-summary")
+  @ApiOperation({
+    summary: "批量评价摘要（技能大厅卡片按 key 合并评分均值/人数）",
+  })
+  @ApiOkResponse({
+    type: ReviewSummaryBatchDto,
+    description: "可见能力的评价摘要；不可见能力不返回条目",
+  })
+  reviewSummary(
+    @Query() query: ReviewSummaryQueryDto,
+    @CurrentUser() user?: RequestUser,
+  ): Promise<ReviewSummaryBatchDto> {
+    const keys = query.keys ? query.keys.split(",") : [];
+    return this.svc
+      .reviewSummaryByKeys(keys, viewerOfRequest(user))
+      .then((items) => ({ items }));
   }
 }

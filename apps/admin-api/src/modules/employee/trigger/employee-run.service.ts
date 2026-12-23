@@ -76,12 +76,17 @@ export class EmployeeRunService {
   /**
    * 执行一条触发器。
    *
-   * @returns `status=ran` 会话已建并入队；`status=skipped` 版本非 published，未发起执行。
+   * @returns `status=ran` 会话已建并入队；`status=skipped` 员工/版本非 published，
+   *   未发起执行，`skipReason` 标明跳过原因。
    */
   async execute(
     trigger: EmployeeTrigger,
     missedMeta?: MissedPeriodsMeta,
-  ): Promise<{ status: "ran" | "skipped"; sessionId?: string }> {
+  ): Promise<{
+    status: "ran" | "skipped";
+    sessionId?: string;
+    skipReason?: string;
+  }> {
     const employee = await this.employeeRepo.findOne({
       where: { id: trigger.employeeId },
     });
@@ -106,7 +111,7 @@ export class EmployeeRunService {
         `employee trigger ${trigger.id} skip: employee ${employee.id} ` +
           `status=${employee.status} (not published)`,
       );
-      return { status: "skipped" };
+      return { status: "skipped", skipReason: "employee_not_published" };
     }
 
     // 必须 published；deprecated 跳过并记 warn（不发起执行）。
@@ -115,7 +120,7 @@ export class EmployeeRunService {
         `employee trigger ${trigger.id} skip: version ${version.id} ` +
           `status=${version.status} (not published)`,
       );
-      return { status: "skipped" };
+      return { status: "skipped", skipReason: "version_not_published" };
     }
 
     // 能力 key 全部存在（fail-closed）：任一不存在即本次执行失败，不建会话。

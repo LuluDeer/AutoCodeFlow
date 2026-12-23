@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
-import { In, IsNull, type Repository } from "typeorm";
+import { In, IsNull, type EntityManager, type Repository } from "typeorm";
 
+import { getEnvVar } from "../../config/env";
 import {
   paginate,
   type PaginatedEnvelope,
@@ -33,16 +36,23 @@ import {
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   AUTHORIZATION_CODE_TTL_SECONDS,
+  ONE_DAY_SECONDS,
+  REFRESH_FAMILY_TTL_DAYS,
   accessTokenHashOf,
   buildRedirectUrl,
   checkPkce,
+  fingerprintOf,
   generateAccessToken,
   generateAuthorizationCode,
+  generateRefreshToken,
   isAccessTokenRejected,
   isPkceRejected,
+  parseRefreshTtlDays,
+  refreshTokenHashOf,
   verifyPkceS256,
 } from "./app-authorization-token.util";
 import { AppAuthorizationCode } from "./entities/app-authorization-code.entity";
+import { AppRefreshToken } from "./entities/app-refresh-token.entity";
 import {
   AppAuthorization,
   type AppAuthorizationView,
@@ -95,6 +105,8 @@ export interface TokenRequestInput {
   clientSecret: string;
   codeVerifier: string;
   redirectUri: string;
+  /** `grant_type=refresh_token` 时提交的刷新令牌明文（授权码模式不用）。 */
+  refreshToken?: string;
 }
 
 /** 令牌响应（RFC 6749 §5.1 的字段名，OAuth 客户端直接消费）。 */
@@ -103,6 +115,10 @@ export interface TokenResponse {
   token_type: "Bearer";
   expires_in: number;
   scope: string;
+  /** 刷新令牌明文（只在本次响应出现；库内只存 sha256）。 */
+  refresh_token: string;
+  /** 刷新令牌有效秒数（TTL 天 × 86400）。 */
+  refresh_expires_in: number;
 }
 
 /** `POST /api/oauth/revoke` 的入参（客户端凭据面）。 */
@@ -110,6 +126,13 @@ export interface RevokeRequestInput {
   clientId: string;
   clientSecret: string;
   authorizationId: string;
+}
+
+/** 事务边界内的三个仓储（真栈走 `manager.transaction`；内存替身退回裸仓储）。 */
+interface TxRepos {
+  auth: Repository<AppAuthorization>;
+  codes: Repository<AppAuthorizationCode>;
+  refresh: Repository<AppRefreshToken>;
 }
 
 /**
@@ -177,10 +200,11 @@ function scopeRejectReason(check: {
  *
  * ## 审计
  *
- * 四个动作：`authorization.grant` / `authorization.deny` /
- * `authorization.token.issue` / `authorization.revoke`。`detail` 里**永不出现**
- * 授权码明文、访问令牌明文与 `code_verifier`（与 `apikey.*` 只记 `keyPrefix` 的既有
- * 纪律一致）。
+ * 动作：`authorization.grant` / `authorization.deny` /
+ * `authorization.token.issue`（含刷新轮换签发）/ `authorization.revoke` /
+ * `authorization.refresh.replay`（重放族吊销）。`detail` 里**永不出现**
+ * 授权码明文、访问/刷新令牌明文与 `code_verifier`；令牌标识只记前 8 位指纹
+ * （与 `apikey.*` 只记 `keyPrefix` 的既有纪律一致）。
  */
 @Injectable()
 export class AppAuthorizationsService {
@@ -193,10 +217,56 @@ export class AppAuthorizationsService {
     private readonly codeRepo: Repository<AppAuthorizationCode>,
     @InjectRepository(AppClient)
     private readonly clientRepo: Repository<AppClient>,
+    @InjectRepository(AppRefreshToken)
+    private readonly refreshRepo: Repository<AppRefreshToken>,
     private readonly clients: AppClientsService,
     @Optional()
     private readonly audit: AuditService | null = null,
+    // ARCH-27：TTL 配置经 ConfigService 读取；配置节尚未在 configuration.ts 注册前，
+    // 回落 getEnvVar 读顶层 env（@Optional：裸装配/无 ConfigModule 时回落默认 7 天）。
+    @Optional()
+    private readonly configService?: ConfigService | null,
   ) {}
+
+  /**
+   * 事务边界：真仓储走 `manager.transaction`；极简内存替身没有它则退回无事务路径
+   * （与 capability-version.service 同款取舍，单测只证明分支语义，事务性留给真 PG）。
+   *
+   * 注意：重放族吊销**刻意不放在这里面**——一旦在事务内 throw，整族吊销会随回滚
+   * 一起消失（见 `revokeRefreshFamily` 的调用点）。
+   */
+  private async withTx<T>(work: (tx: TxRepos) => Promise<T>): Promise<T> {
+    const manager: EntityManager | undefined = this.repo.manager;
+    if (!manager || typeof manager.transaction !== "function") {
+      return work({
+        auth: this.repo,
+        codes: this.codeRepo,
+        refresh: this.refreshRepo,
+      });
+    }
+    return manager.transaction((em) =>
+      work({
+        auth: em.getRepository(AppAuthorization),
+        codes: em.getRepository(AppAuthorizationCode),
+        refresh: em.getRepository(AppRefreshToken),
+      }),
+    );
+  }
+
+  /**
+   * 生效的刷新令牌 TTL（天）：配置节 `oauth.refreshTtlDays` → 顶层 env
+   * `OAUTH_REFRESH_TTL_DAYS` → 默认 7；限幅 1..30，非法回落默认档。
+   *
+   * 配置节注册进 configuration.ts + Joi 属 lead 侧接线；在此之前 ConfigService
+   * 取不到时由 `getEnvVar` 兜底（与 metrics guard 同款降级）。
+   */
+  private refreshTtlDays(): number {
+    const raw =
+      this.configService?.get<string | number>("oauth.refreshTtlDays") ??
+      this.configService?.get<string | number>("OAUTH_REFRESH_TTL_DAYS") ??
+      getEnvVar("OAUTH_REFRESH_TTL_DAYS");
+    return parseRefreshTtlDays(typeof raw === "number" ? String(raw) : raw);
+  }
 
   // ─── 同意面（JWT）─────────────────────────────────────────────────────────
 
@@ -303,6 +373,8 @@ export class AppAuthorizationsService {
       fingerprint,
       now,
     );
+    // 再次同意是一份新授权：旧同意行下的刷新令牌家族一并作废（与清空令牌列同口径）。
+    await this.revokeRefreshTokensForAuthorization(authorizationId, now);
     const code = generateAuthorizationCode();
     // adr-026-exempt: 创建路径 INSERT（授权码是纯新增的一次性信封，无前置状态可覆盖）。
     await this.codeRepo.insert({
@@ -403,18 +475,44 @@ export class AppAuthorizationsService {
       throw new AppError(ErrorCode.OAUTH_AUTHORIZATION_REVOKED);
     }
     const token = generateAccessToken();
+    const refresh = generateRefreshToken();
     const expiresAt = new Date(now.getTime() + ACCESS_TOKEN_TTL_SECONDS * 1000);
-    // 条件更新（`revokedAt IS NULL`）：签发与撤销并发时，"先撤后签"必须签不进去。
-    const issued = await this.repo.update(
-      { id: authorization.id, revokedAt: IsNull() },
-      {
-        accessTokenHash: token.hash,
-        accessTokenExpiresAt: expiresAt,
-        lastUsedAt: now,
-        updatedAt: now,
-      },
+    const ttlDays = this.refreshTtlDays();
+    const refreshExpiresAt = new Date(
+      now.getTime() + ttlDays * ONE_DAY_SECONDS * 1000,
     );
-    if (!issued.affected) {
+    const familyExpiresAt = new Date(
+      now.getTime() + REFRESH_FAMILY_TTL_DAYS * ONE_DAY_SECONDS * 1000,
+    );
+    // 同一事务内写访问令牌列 + 刷新令牌行：任一步失败整体回滚，不返回半套令牌。
+    const issued = await this.withTx(async (tx) => {
+      // 条件更新（`revokedAt IS NULL`）：签发与撤销并发时，"先撤后签"必须签不进去。
+      const authIssue = await tx.auth.update(
+        { id: authorization.id, revokedAt: IsNull() },
+        {
+          accessTokenHash: token.hash,
+          accessTokenExpiresAt: expiresAt,
+          lastUsedAt: now,
+          updatedAt: now,
+        },
+      );
+      if (!authIssue.affected) return null;
+      await tx.refresh.insert({
+        authorizationId: authorization.id,
+        clientId: client.clientId,
+        tokenHash: refresh.hash,
+        familyId: randomUUID(),
+        version: 1,
+        issuedAt: now,
+        expiresAt: refreshExpiresAt,
+        familyExpiresAt,
+        rotatedAt: null,
+        revokedAt: null,
+        replacedByHash: null,
+      });
+      return { refreshFingerprint: fingerprintOf(refresh.hash) };
+    });
+    if (!issued) {
       throw new AppError(ErrorCode.OAUTH_AUTHORIZATION_REVOKED);
     }
     await this.auditAuthorization({
@@ -427,6 +525,7 @@ export class AppAuthorizationsService {
         initiator: "app_client",
         scopes: code.scopes,
         accessTokenExpiresAt: expiresAt.toISOString(),
+        refreshTokenFingerprint: issued.refreshFingerprint,
       },
     });
     return {
@@ -434,7 +533,170 @@ export class AppAuthorizationsService {
       token_type: "Bearer",
       expires_in: ACCESS_TOKEN_TTL_SECONDS,
       scope: (code.scopes ?? []).join(" "),
+      refresh_token: refresh.plaintext,
+      refresh_expires_in: ttlDays * ONE_DAY_SECONDS,
     };
+  }
+
+  /**
+   * 刷新令牌轮换（`grant_type=refresh_token`，RFC 6749 §6）。
+   *
+   * 校验与处置顺序（事务内完成读取 + 条件抢占；重放族吊销在事务外落库）：
+   *   ① 客户端凭据（复用 `authenticateClient`，与授权码兑换同一比对入口）；
+   *   ② 形态闸（前缀/长度）→ 按 sha256 定位行，查不到统一 invalid_grant；
+   *   ③ 客户端绑定一致 / 未撤销 / 本把未过期 / 家族未超绝对上限 / 同意行未撤销；
+   *   ④ `rotatedAt IS NOT NULL` ⇒ 已被消费过的旧令牌再次提交，按**重放**处置；
+   *   ⑤ 条件更新抢占旧行（`rotatedAt IS NULL AND revokedAt IS NULL`，命中 0 行
+   *      = 并发另一请求已抢先消费，同样按重放处置）；
+   *   ⑥ 同事务插入后继刷新令牌（沿用 `familyId` / `familyExpiresAt`），并刷新
+   *      同意行的访问令牌哈希——旧访问令牌随之自然失效（不透明令牌按哈希查行）。
+   *
+   * 对外口径：所有失败原因归一为 `OAUTH_REFRESH_INVALID_GRANT`（400），细分原因
+   * 只进服务端日志，不进响应体（不做令牌状态探针）。
+   */
+  async refreshToken(input: TokenRequestInput): Promise<TokenResponse> {
+    const client = await this.authenticateClient(
+      input.clientId,
+      input.clientSecret,
+    );
+    const shape = refreshTokenHashOf(input.refreshToken);
+    if (isAccessTokenRejected(shape)) {
+      this.logger.warn(
+        `refresh token rejected by shape: reason=${shape.reason}`,
+      );
+      throw new AppError(ErrorCode.OAUTH_REFRESH_INVALID_GRANT);
+    }
+    const now = new Date();
+    const outcome = await this.withTx(async (tx) => {
+      const row = await tx.refresh.findOne({
+        where: { tokenHash: shape.hash },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (!row) return { kind: "invalid" as const, reason: "unknown" };
+      if (row.clientId !== client.clientId) {
+        return { kind: "invalid" as const, reason: "client_mismatch" };
+      }
+      // 已被消费过的旧令牌再次提交 = 重放（判定依据是 `rotatedAt`，先于 `revokedAt`：
+      // 正常轮换的旧行两者都非空；并发抢占失败也落到这条分支）。
+      if (row.rotatedAt) {
+        return { kind: "replay" as const, row };
+      }
+      if (row.revokedAt) return { kind: "invalid" as const, reason: "revoked" };
+      if (row.expiresAt.getTime() <= now.getTime()) {
+        return { kind: "invalid" as const, reason: "expired" };
+      }
+      if (row.familyExpiresAt.getTime() <= now.getTime()) {
+        return { kind: "invalid" as const, reason: "family_expired" };
+      }
+      const auth = await tx.auth.findOne({
+        where: { id: row.authorizationId },
+      });
+      if (!auth || auth.revokedAt) {
+        return {
+          kind: "invalid" as const,
+          reason: "authorization_revoked",
+        };
+      }
+      const newAccess = generateAccessToken();
+      const newRefresh = generateRefreshToken();
+      const claim = await tx.refresh.update(
+        { id: row.id, rotatedAt: IsNull(), revokedAt: IsNull() },
+        {
+          rotatedAt: now,
+          revokedAt: now,
+          replacedByHash: newRefresh.hash,
+        },
+      );
+      if (!claim.affected) return { kind: "replay" as const, row };
+      const accessExpiresAt = new Date(
+        now.getTime() + ACCESS_TOKEN_TTL_SECONDS * 1000,
+      );
+      const authIssue = await tx.auth.update(
+        { id: auth.id, revokedAt: IsNull() },
+        {
+          accessTokenHash: newAccess.hash,
+          accessTokenExpiresAt: accessExpiresAt,
+          lastUsedAt: now,
+          updatedAt: now,
+        },
+      );
+      if (!authIssue.affected) {
+        return {
+          kind: "invalid" as const,
+          reason: "authorization_revoked",
+        };
+      }
+      const ttlDays = this.refreshTtlDays();
+      await tx.refresh.insert({
+        authorizationId: auth.id,
+        clientId: client.clientId,
+        tokenHash: newRefresh.hash,
+        familyId: row.familyId,
+        version: row.version + 1,
+        issuedAt: now,
+        expiresAt: new Date(now.getTime() + ttlDays * ONE_DAY_SECONDS * 1000),
+        familyExpiresAt: row.familyExpiresAt,
+        rotatedAt: null,
+        revokedAt: null,
+        replacedByHash: null,
+      });
+      const response: TokenResponse = {
+        access_token: newAccess.plaintext,
+        token_type: "Bearer",
+        expires_in: ACCESS_TOKEN_TTL_SECONDS,
+        scope: (auth.scopes ?? []).join(" "),
+        refresh_token: newRefresh.plaintext,
+        refresh_expires_in: ttlDays * ONE_DAY_SECONDS,
+      };
+      return {
+        kind: "ok" as const,
+        response,
+        audit: {
+          authorizationId: auth.id,
+          appClientId: client.id,
+          scopes: auth.scopes,
+          accessExpiresAt,
+          refreshFingerprint: fingerprintOf(newRefresh.hash),
+        },
+      };
+    });
+
+    if (outcome.kind === "ok") {
+      await this.auditAuthorization({
+        action: "authorization.token.issue",
+        actor: { userId: 0 },
+        authorizationId: outcome.audit.authorizationId,
+        appClientId: outcome.audit.appClientId,
+        clientId: client.clientId,
+        detail: {
+          initiator: "refresh",
+          scopes: outcome.audit.scopes,
+          accessTokenExpiresAt: outcome.audit.accessExpiresAt.toISOString(),
+          refreshTokenFingerprint: outcome.audit.refreshFingerprint,
+        },
+      });
+      return outcome.response;
+    }
+
+    if (outcome.kind === "replay") {
+      // 关键陷阱：整族吊销必须在事务**外**落库——若在事务内 throw，吊销会随
+      // 回滚一起消失，泄露的旧令牌家族反而继续有效。先提交吊销，再抛 invalid_grant。
+      await this.revokeRefreshFamily(
+        outcome.row.familyId,
+        outcome.row.authorizationId,
+        now,
+        client,
+      );
+      this.logger.warn(
+        `refresh token replay: family=${outcome.row.familyId} authorization=${outcome.row.authorizationId}`,
+      );
+      throw new AppError(ErrorCode.OAUTH_REFRESH_INVALID_GRANT);
+    }
+
+    this.logger.warn(
+      `refresh token invalid: reason=${outcome.reason} client=${client.clientId}`,
+    );
+    throw new AppError(ErrorCode.OAUTH_REFRESH_INVALID_GRANT);
   }
 
   /**
@@ -463,6 +725,11 @@ export class AppAuthorizationsService {
       },
     );
     if (!result.affected) return;
+    // 同意行撤销 ⇒ 其下全部未撤销刷新令牌一并吊销（条件更新，幂等）。
+    await this.revokeRefreshTokensForAuthorization(
+      String(input.authorizationId),
+      now,
+    );
     await this.auditAuthorization({
       action: "authorization.revoke",
       actor: { userId: 0 },
@@ -524,6 +791,8 @@ export class AppAuthorizationsService {
       // 并发撤销已由对方完成：按幂等返回，不重复落审计。
       return;
     }
+    // 同意行撤销 ⇒ 其下全部未撤销刷新令牌一并吊销（条件更新，幂等）。
+    await this.revokeRefreshTokensForAuthorization(id, now);
     await this.auditAuthorization({
       action: "authorization.revoke",
       actor: { userId },
@@ -669,6 +938,57 @@ export class AppAuthorizationsService {
       });
       return row ? row.id : "";
     }
+  }
+
+  /**
+   * 重放处置：整族吊销未撤销刷新令牌，并连带撤销同意行（安全优先：重放视为泄露，
+   * 用户须重新授权才能恢复）。
+   *
+   * 刻意在调用方事务**之外**执行：若在事务内 throw，整族吊销会随回滚一起消失，
+   * 泄露的旧令牌家族反而继续有效。这里只做条件更新 + 审计，失败不外抛打断主链。
+   */
+  private async revokeRefreshFamily(
+    familyId: string,
+    authorizationId: string,
+    now: Date,
+    client: AppClient,
+  ): Promise<void> {
+    await this.refreshRepo.update(
+      { familyId, revokedAt: IsNull() },
+      { revokedAt: now },
+    );
+    const authRevoked = await this.repo.update(
+      { id: authorizationId, revokedAt: IsNull() },
+      {
+        revokedAt: now,
+        accessTokenHash: null,
+        accessTokenExpiresAt: null,
+        updatedAt: now,
+      },
+    );
+    await this.auditAuthorization({
+      action: "authorization.refresh.replay",
+      actor: { userId: 0 },
+      authorizationId,
+      appClientId: client.id,
+      clientId: client.clientId,
+      detail: {
+        familyId,
+        initiator: "app_client",
+        authorizationRevoked: authRevoked.affected > 0,
+      },
+    });
+  }
+
+  /** 撤销同意行时联动吊销其下全部未撤销刷新令牌（条件更新，不覆盖已终态行）。 */
+  private async revokeRefreshTokensForAuthorization(
+    authorizationId: string,
+    now: Date,
+  ): Promise<void> {
+    await this.refreshRepo.update(
+      { authorizationId, revokedAt: IsNull() },
+      { revokedAt: now },
+    );
   }
 
   /**

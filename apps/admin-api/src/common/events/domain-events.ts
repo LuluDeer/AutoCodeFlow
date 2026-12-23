@@ -158,6 +158,12 @@ export const DOMAIN_EVENTS = {
    * 事件量最大的一条（高并发图下每个节点一次）：发布点必须复用既有
    * MAX_EVENT_SUBSCRIPTIONS 与逐订阅兜底的 outbox，**不得**为它另开队列。
    */
+  /**
+   * R40-S3: 工作项进入**终态**（done / failed / cancelled）落库后发布。
+   * 订阅方（memory 域）据此沉淀一条情景记忆；主链对「谁在监听、成败」无感，
+   * listener 失败不回灌工作项状态流转。
+   */
+  WORK_ITEM_TERMINAL: "work_item.terminal",
   ORCH_NODE_RUN_COMPLETED: "orchestration.node.run.completed",
   /**
    * A2A P0-2：整张编排图**收束**（全部节点终态、写 graph.end）后发布。
@@ -402,4 +408,17 @@ export interface OrchestrationRunFinishedEventPayload extends AgentOrchestration
   state: string;
   /** run 终态落库时刻（ISO）。 */
   finishedAt: string;
+}
+
+/**
+ * R40-S3: work_item.terminal 载荷（全原始类型，common 层不 import 实体）。
+ * `state` 与 WorkItemState 字面值逐字一致；终态集合 done / failed / cancelled。
+ */
+export interface WorkItemTerminalEventPayload {
+  workItemId: string;
+  employeeId: string;
+  /** 工作项终态字面值（done / failed / cancelled）。 */
+  state: string;
+  /** 终态落库时刻（ISO）。 */
+  occurredAt: string;
 }

@@ -4,7 +4,8 @@
  * 基线条目已达 99 绝对上界，未新增基线条目；增长来自 99cc518c3 的删除防重复提交守卫。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Card,
+import {
+  Card,
   Typography,
   Tag,
   Space,
@@ -13,12 +14,22 @@ import { Card,
   Popconfirm,
   Tooltip,
   Input,
-  theme } from 'antd';
+  theme,
+} from 'antd';
 import { message } from '../utils/toast';
 import {
-  CopyOutlined, DeleteOutlined, FileTextOutlined,
-  ApiOutlined, FieldTimeOutlined, CodeOutlined,
-  EyeOutlined, EditOutlined, DownloadOutlined, ImportOutlined, SearchOutlined, ReloadOutlined,
+  CopyOutlined,
+  DeleteOutlined,
+  FileTextOutlined,
+  ApiOutlined,
+  FieldTimeOutlined,
+  CodeOutlined,
+  EyeOutlined,
+  EditOutlined,
+  DownloadOutlined,
+  ImportOutlined,
+  SearchOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -49,7 +60,12 @@ const TRIGGER_LABEL = (t: TFn): Record<string, string> => ({
   api: t('templates.trigger.api'),
 });
 const CATEGORY_COLOR: Record<string, string> = {
-  备份: 'blue', 巡检: 'green', 同步: 'purple', 清理: 'orange', 通知: 'cyan', 报表: 'geekblue',
+  备份: 'blue',
+  巡检: 'green',
+  同步: 'purple',
+  清理: 'orange',
+  通知: 'cyan',
+  报表: 'geekblue',
 };
 
 /**
@@ -91,18 +107,32 @@ function configSummary(config: Record<string, unknown>, t: TFn): string[] {
   const trigger = config.triggerType as string | undefined;
   if (trigger) {
     let label = TRIGGER_LABEL(t)[trigger] || trigger;
-    if (trigger === 'cron' && config.cronExpression) label += t('templates.config.cron', { expr: String(config.cronExpression) });
-    if (trigger === 'fixed_rate' && config.fixedRate) label += t('templates.config.fixedRate', { rate: String(config.fixedRate) });
+    if (trigger === 'cron' && config.cronExpression)
+      label += t('templates.config.cron', {
+        expr: String(config.cronExpression),
+      });
+    if (trigger === 'fixed_rate' && config.fixedRate)
+      label += t('templates.config.fixedRate', {
+        rate: String(config.fixedRate),
+      });
     bits.push(label);
   }
   if (config.runtime) {
     // 「开箱即跑」模板带内联脚本（glueSource），没有 entrypoint——继续渲染
     // `runtime · —` 会让用户以为模板缺入口文件。有 glueSource 时显示 glue。
-    const hasGlue = typeof config.glueSource === 'string' && config.glueSource.trim().length > 0;
-    bits.push(`${config.runtime} · ${hasGlue ? t('templates.config.glue') : (config.entrypoint ?? '—')}`);
+    const hasGlue =
+      typeof config.glueSource === 'string' &&
+      config.glueSource.trim().length > 0;
+    bits.push(
+      `${config.runtime} · ${hasGlue ? t('templates.config.glue') : (config.entrypoint ?? '—')}`,
+    );
   }
-  if (config.timeoutSeconds) bits.push(t('templates.config.timeout', { seconds: String(config.timeoutSeconds) }));
-  if (config.maxRetry != null) bits.push(t('templates.config.retry', { count: String(config.maxRetry) }));
+  if (config.timeoutSeconds)
+    bits.push(
+      t('templates.config.timeout', { seconds: String(config.timeoutSeconds) }),
+    );
+  if (config.maxRetry != null)
+    bits.push(t('templates.config.retry', { count: String(config.maxRetry) }));
   return bits;
 }
 
@@ -112,7 +142,10 @@ function configSummary(config: Record<string, unknown>, t: TFn): string[] {
  * 新键 `user:<id>|<name>` 只认 id（删号后同名新号不继承）；legacy 裸 username
  * 精确比对；createdBy 为空一律非属主，仅 ADMIN 可管。
  */
-function canManageTemplate(tpl: TaskTemplate, user: AuthUser | null | undefined): boolean {
+function canManageTemplate(
+  tpl: TaskTemplate,
+  user: AuthUser | null | undefined,
+): boolean {
   if (tpl.isOfficial) return false;
   if (isAdminUser(user)) return true;
   // 身份尚未 hydration（user 缺席）且旧载荷连 createdBy 字段都没有时，保留旧的
@@ -149,7 +182,12 @@ export default function TaskTemplatesPage() {
   const [usingTpl, setUsingTpl] = useState<TaskTemplate | null>(null);
 
   // FEAT-17: useRequest 换 useTaskTemplates（模板删除后 refresh 走 refetch）。
-  const { data: templates, isLoading: loading, error, refetch } = useTaskTemplates();
+  const {
+    data: templates,
+    isLoading: loading,
+    error,
+    refetch,
+  } = useTaskTemplates();
   const refresh = () => void refetch();
   // P2：模板列表不再只能靠手动刷新；60s 轮询让别的标签页新建的模板可见。
   useEffect(() => {
@@ -178,7 +216,9 @@ export default function TaskTemplatesPage() {
         tpl.description ?? '',
         tpl.category ?? '',
         JSON.stringify(tpl.config ?? {}),
-      ].join(' ').toLowerCase();
+      ]
+        .join(' ')
+        .toLowerCase();
       return hay.includes(kw);
     });
   }, [templates, keyword]);
@@ -211,14 +251,15 @@ export default function TaskTemplatesPage() {
     }
   };
 
-
   // UI-08：首屏加载（卡片页形态）以骨架屏替代裸 Spin
   if (loading) {
     return (
       <div className="cx-page cx-list-page">
         <PageHeader
           title={t('templates.title')}
-          description={<span className="qp-page-desc">{t('templates.description')}</span>}
+          description={
+            <span className="qp-page-desc">{t('templates.description')}</span>
+          }
         />
         <PageSkeleton variant="cards" rows={4} />
       </div>
@@ -231,13 +272,18 @@ export default function TaskTemplatesPage() {
           QUEUE-PAGES-V5：描述同样收窄限行（与 /sops 同族，两页页头必须同形）。 */}
       <PageHeader
         title={t('templates.title')}
-        description={<span className="qp-page-desc">{t('templates.description')}</span>}
+        description={
+          <span className="qp-page-desc">{t('templates.description')}</span>
+        }
         extra={
           <Space>
             <Button icon={<ReloadOutlined aria-hidden />} onClick={refresh}>
               {t('taskDetail.refresh')}
             </Button>
-            <Button icon={<ImportOutlined aria-hidden />} onClick={() => setImportOpen(true)}>
+            <Button
+              icon={<ImportOutlined aria-hidden />}
+              onClick={() => setImportOpen(true)}
+            >
               {t('templates.import')}
             </Button>
           </Space>
@@ -255,7 +301,10 @@ export default function TaskTemplatesPage() {
       )}
 
       {!error && (!templates || templates.length === 0) && (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('templates.empty')} />
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={t('templates.empty')}
+        />
       )}
 
       {!error && (
@@ -278,16 +327,24 @@ export default function TaskTemplatesPage() {
               />
               <span className="cx-toolbar-spacer" />
               <span className="cx-toolbar-note">
-                {t('execList.count', { filtered: filteredTemplates.length, total: templates?.length ?? 0 })}
+                {t('execList.count', {
+                  filtered: filteredTemplates.length,
+                  total: templates?.length ?? 0,
+                })}
               </span>
             </div>
           </div>
         </div>
       )}
 
-      {!error && (templates?.length ?? 0) > 0 && filteredTemplates.length === 0 && (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('templates.searchNoResult')} />
-      )}
+      {!error &&
+        (templates?.length ?? 0) > 0 &&
+        filteredTemplates.length === 0 && (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={t('templates.searchNoResult')}
+          />
+        )}
 
       {/*
        * QUEUE-PAGES-V5：antd `Row/Col` 换成 `qp-tpl-grid`（auto-fill minmax(260px,1fr)）。
@@ -304,107 +361,155 @@ export default function TaskTemplatesPage() {
         {filteredTemplates.map((tpl) => {
           const summaryBits = configSummary(tpl.config, t);
           return (
-          <div key={tpl.id}>
-            <Card
-              style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
-              styles={{ body: { flex: 1, display: 'flex', flexDirection: 'column' } }}
-              title={
-                // UI 打磨：模板名过长时（title 为 Space 节点，antd 默认省略号
-                // 不生效）用 Text ellipsis+tooltip 收口，卡片等高避免换行锯齿
-                <Space style={{ maxWidth: '100%' }} size={6}>
-                  {/* 图标按钮 a11y：随文字的装饰图标对读屏器隐藏（aria-hidden） */}
-                  <FileTextOutlined aria-hidden style={{ color: token.colorPrimary, flexShrink: 0 }} />
-                  <Text ellipsis={{ tooltip: tpl.name }} style={{ maxWidth: '100%' }}>{tpl.name}</Text>
-                </Space>
-              }
-              extra={
-                tpl.isOfficial
-                  ? <Tag color="gold">{t('templates.official')}</Tag>
-                  : <Tag>{t('templates.custom')}</Tag>
-              }
-            >
-              <Paragraph
-                type="secondary"
-                ellipsis={{ rows: 2, tooltip: tpl.description || t('templates.noDesc') }}
-                style={{ minHeight: 44, marginBottom: 8 }}
+            <div key={tpl.id}>
+              <Card
+                style={{
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                }}
+                styles={{
+                  body: { flex: 1, display: 'flex', flexDirection: 'column' },
+                }}
+                title={
+                  // UI 打磨：模板名过长时（title 为 Space 节点，antd 默认省略号
+                  // 不生效）用 Text ellipsis+tooltip 收口，卡片等高避免换行锯齿
+                  <Space style={{ maxWidth: '100%' }} size={6}>
+                    {/* 图标按钮 a11y：随文字的装饰图标对读屏器隐藏（aria-hidden） */}
+                    <FileTextOutlined
+                      aria-hidden
+                      style={{ color: token.colorPrimary, flexShrink: 0 }}
+                    />
+                    <Text
+                      ellipsis={{ tooltip: tpl.name }}
+                      style={{ maxWidth: '100%' }}
+                    >
+                      {tpl.name}
+                    </Text>
+                  </Space>
+                }
+                extra={
+                  tpl.isOfficial ? (
+                    <Tag color="gold">{t('templates.official')}</Tag>
+                  ) : (
+                    <Tag>{t('templates.custom')}</Tag>
+                  )
+                }
               >
-                {tpl.description || t('templates.noDesc')}
-              </Paragraph>
-              <Space size={4} wrap style={{ marginBottom: 8 }}>
-                {tpl.category && (
-                  // UX-10：此前直接渲染 {tpl.category}（中文种子值），英文界面
-                  // 下与相邻已翻译的触发方式标签中英混排。
-                  <Tag color={CATEGORY_COLOR[tpl.category] || 'default'}>
-                    {categoryLabel(tpl.category, t)}
+                <Paragraph
+                  type="secondary"
+                  ellipsis={{
+                    rows: 2,
+                    tooltip: tpl.description || t('templates.noDesc'),
+                  }}
+                  style={{ minHeight: 44, marginBottom: 8 }}
+                >
+                  {tpl.description || t('templates.noDesc')}
+                </Paragraph>
+                <Space size={4} wrap style={{ marginBottom: 8 }}>
+                  {tpl.category && (
+                    // UX-10：此前直接渲染 {tpl.category}（中文种子值），英文界面
+                    // 下与相邻已翻译的触发方式标签中英混排。
+                    <Tag color={CATEGORY_COLOR[tpl.category] || 'default'}>
+                      {categoryLabel(tpl.category, t)}
+                    </Tag>
+                  )}
+                  <Tag icon={<ApiOutlined aria-hidden />}>
+                    {TRIGGER_LABEL(t)[tpl.config.triggerType as string] ??
+                      tpl.config.triggerType ??
+                      '—'}
                   </Tag>
-                )}
-                <Tag icon={<ApiOutlined aria-hidden />}>{TRIGGER_LABEL(t)[tpl.config.triggerType as string] ?? (tpl.config.triggerType ?? '—')}</Tag>
-                {tpl.config.runtime ? <Tag icon={<CodeOutlined aria-hidden />}>{String(tpl.config.runtime)}</Tag> : null}
-              </Space>
-              <div>
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  <FieldTimeOutlined aria-hidden />{' '}
-                  {summaryBits.length > 0
-                    ? summaryBits.map((bit, idx) => (
-                        <span key={idx} style={{ whiteSpace: 'nowrap' }}>
-                          {idx > 0 ? t('common.listSep.space') : ''}{bit}
-                        </span>
-                      ))
-                    : '—'}
-                </Text>
-              </div>
-              {/* 操作行：不用 Card 等分 actions——窄卡片(xl=6, 约 241px)下 5 个 link 按钮
+                  {tpl.config.runtime ? (
+                    <Tag icon={<CodeOutlined aria-hidden />}>
+                      {String(tpl.config.runtime)}
+                    </Tag>
+                  ) : null}
+                </Space>
+                <div>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    <FieldTimeOutlined aria-hidden />{' '}
+                    {summaryBits.length > 0
+                      ? summaryBits.map((bit, idx) => (
+                          <span key={idx} style={{ whiteSpace: 'nowrap' }}>
+                            {idx > 0 ? t('common.listSep.space') : ''}
+                            {bit}
+                          </span>
+                        ))
+                      : '—'}
+                  </Text>
+                </div>
+                {/* 操作行：不用 Card 等分 actions——窄卡片(xl=6, 约 241px)下 5 个 link 按钮
                   被 antd 压进等宽 li,文字 nowrap 溢出相邻按钮形成横向重叠。改为 body 内
                   flex-wrap 自绘行 + marginTop: 'auto' 让同行卡片底部操作栏严格水平对齐。 */}
-              <div style={{ marginTop: 'auto', paddingTop: 8, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                <Button
-                  type="link" size="small" icon={<CopyOutlined aria-hidden />}
-                  onClick={() => setUsingTpl(tpl)}
+                <div
+                  style={{
+                    marginTop: 'auto',
+                    paddingTop: 8,
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 4,
+                  }}
                 >
-                  {t('templates.use')}
-                </Button>
-                <Button
-                  type="link" size="small" icon={<EyeOutlined aria-hidden />}
-                  onClick={() => setPreviewTpl(tpl)}
-                >
-                  {t('templates.preview')}
-                </Button>
-                <Button
-                  type="link" size="small" icon={<DownloadOutlined aria-hidden />}
-                  onClick={() => handleExport(tpl)}
-                >
-                  {t('templates.export')}
-                </Button>
-                {canManageTemplate(tpl, user) && (
                   <Button
-                    type="link" size="small" icon={<EditOutlined aria-hidden />}
-                    onClick={() => setEditingTpl(tpl)}
+                    type="link"
+                    size="small"
+                    icon={<CopyOutlined aria-hidden />}
+                    onClick={() => setUsingTpl(tpl)}
                   >
-                    {t('templates.edit')}
+                    {t('templates.use')}
                   </Button>
-                )}
-                {canManageTemplate(tpl, user) && (
-                  <Popconfirm
-                    title={t('templates.deleteConfirm')} okText={t('templates.deleteOk')} cancelText={t('templates.cancel')}
-                    okButtonProps={{ danger: true }}
-                    onConfirm={() => handleDelete(tpl.id)}
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<EyeOutlined aria-hidden />}
+                    onClick={() => setPreviewTpl(tpl)}
                   >
-                    {/* UI-09 图标按钮 a11y：删除按钮是 icon-only——antd 不会把
+                    {t('templates.preview')}
+                  </Button>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<DownloadOutlined aria-hidden />}
+                    onClick={() => handleExport(tpl)}
+                  >
+                    {t('templates.export')}
+                  </Button>
+                  {canManageTemplate(tpl, user) && (
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<EditOutlined aria-hidden />}
+                      onClick={() => setEditingTpl(tpl)}
+                    >
+                      {t('templates.edit')}
+                    </Button>
+                  )}
+                  {canManageTemplate(tpl, user) && (
+                    <Popconfirm
+                      title={t('templates.deleteConfirm')}
+                      okText={t('templates.deleteOk')}
+                      cancelText={t('templates.cancel')}
+                      okButtonProps={{ danger: true }}
+                      onConfirm={() => handleDelete(tpl.id)}
+                    >
+                      {/* UI-09 图标按钮 a11y：删除按钮是 icon-only——antd 不会把
                         Tooltip 转成 aria-label，必须显式补 aria-label（可访问名
                         不再依赖图标的 aria-label="delete"）；图标本身纯装饰。 */}
-                    <Tooltip title={t('templates.delete')}>
-                      <Button
-                        type="text" size="small" danger
-                        icon={<DeleteOutlined aria-hidden />}
-                        aria-label={t('templates.delete')}
-                        loading={deletingId === tpl.id}
-                      />
-                    </Tooltip>
-                  </Popconfirm>
-                )}
-              </div>
-            </Card>
-          </div>
+                      <Tooltip title={t('templates.delete')}>
+                        <Button
+                          type="text"
+                          size="small"
+                          danger
+                          icon={<DeleteOutlined aria-hidden />}
+                          aria-label={t('templates.delete')}
+                          loading={deletingId === tpl.id}
+                        />
+                      </Tooltip>
+                    </Popconfirm>
+                  )}
+                </div>
+              </Card>
+            </div>
           );
         })}
       </div>

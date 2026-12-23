@@ -63,6 +63,9 @@ import { EmployeeLeaseService } from "../../employee/lease/employee-lease.servic
 // NodeService 经 ModuleRef 惰性解析，AgentModule 不 import NodeModule。
 import { dispatchToMyNode } from "./dispatch-to-my-node";
 import { NodeService } from "../../node/node.service";
+// R40-W2：入站 MCP 客户端服务（ModuleRef 惰性解析；AgentModule 单向 import
+// McpClientModule，McpClientModule 不反向依赖 AgentModule ⇒ 无环）。
+import { McpClientService } from "../../mcp-client/mcp-client.service";
 
 /**
  * 逃生门：Agent 侧部署是否强制要求人工审批。
@@ -163,6 +166,8 @@ export class ToolBinderService implements OnModuleInit {
     this.bindDecisionTools();
     // ADR-055：员工会话派活到本人 personal 执行器（仅 employee_chat）。
     this.bindDispatchTools();
+    // R40-W2：入站 MCP 桥接（list_mcp_tools / call_mcp_tool）。
+    this.bindMcpClientTools();
     // 剩余声明工具的收口绑定（此前「声明了却没人 register」的那一批）
     this.bindRemainingTools();
     this.logger.log(
@@ -1232,6 +1237,35 @@ export class ToolBinderService implements OnModuleInit {
             }),
           ),
       });
+    });
+  }
+
+  /**
+   * R40-W2：入站 MCP 桥接（`list_mcp_tools` / `call_mcp_tool`）。
+   *
+   * 服务经 ModuleRef 惰性解析（与 NodeService / EmployeeDecisionService 同姿态）：
+   * AgentModule 单向 import McpClientModule，McpClientModule 不反向依赖 AgentModule。
+   * 参数形状闸在 handler 入口做：serverId/toolName 必须是字符串，arguments 归一成对象。
+   */
+  private bindMcpClientTools(): void {
+    this.api.register("list_mcp_tools", async (args) => {
+      const mcp = this.resolveAdjacent(McpClientService, "list_mcp_tools");
+      const serverId =
+        typeof args.serverId === "string" ? args.serverId : undefined;
+      return mcp.listAgentTools(serverId);
+    });
+    this.api.register("call_mcp_tool", async (args) => {
+      const mcp = this.resolveAdjacent(McpClientService, "call_mcp_tool");
+      const raw = args as Record<string, unknown>;
+      const serverId = typeof raw.serverId === "string" ? raw.serverId : "";
+      const toolName = typeof raw.toolName === "string" ? raw.toolName : "";
+      const toolArgs =
+        raw.arguments &&
+        typeof raw.arguments === "object" &&
+        !Array.isArray(raw.arguments)
+          ? (raw.arguments as Record<string, unknown>)
+          : {};
+      return mcp.callAgentTool(serverId, toolName, toolArgs);
     });
   }
 

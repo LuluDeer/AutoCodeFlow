@@ -6,18 +6,36 @@
  * 死信 replay（成功删行 + 失败保留文案）/ 纯函数 failureStats。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
+import {
+  render,
+  screen,
+  cleanup,
+  fireEvent,
+  waitFor,
+  act,
+  within,
+} from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useAuthStore } from '../store/auth';
-import EventSubscriptionsSettings, { subscriptionFailureStats, isValidWebhookUrl, WEBHOOK_URL_MAX_LENGTH } from '../pages/settings/EventSubscriptionsSettings';
-import { eventSubscriptionsApi, EVENT_TYPE_OPTIONS, EventSubscription, EventSubscriptionDeadLetter } from '../api/event-subscriptions';
+import EventSubscriptionsSettings, {
+  subscriptionFailureStats,
+  isValidWebhookUrl,
+  WEBHOOK_URL_MAX_LENGTH,
+} from '../pages/settings/EventSubscriptionsSettings';
+import {
+  eventSubscriptionsApi,
+  EVENT_TYPE_OPTIONS,
+  EventSubscription,
+  EventSubscriptionDeadLetter,
+} from '../api/event-subscriptions';
 import { Modal as confirmModal } from '../utils/modal';
 import { Form } from 'antd';
 import i18n from '../i18n';
 
 vi.mock('../api/event-subscriptions', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../api/event-subscriptions')>();
+  const actual =
+    await importOriginal<typeof import('../api/event-subscriptions')>();
   return {
     ...actual,
     eventSubscriptionsApi: {
@@ -32,8 +50,16 @@ vi.mock('../api/event-subscriptions', async (importOriginal) => {
 });
 
 vi.mock('react-router-dom', async () => {
-  const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
-  return { ...actual, Link: (p: { to: string; children: React.ReactNode }) => <a href={p.to}>{p.children}</a> };
+  const actual =
+    await vi.importActual<typeof import('react-router-dom')>(
+      'react-router-dom',
+    );
+  return {
+    ...actual,
+    Link: (p: { to: string; children: React.ReactNode }) => (
+      <a href={p.to}>{p.children}</a>
+    ),
+  };
 });
 
 const mocked = vi.mocked(eventSubscriptionsApi);
@@ -49,9 +75,13 @@ if (!g.ResizeObserver) {
 }
 if (!window.matchMedia) {
   window.matchMedia = ((q: string) => ({
-    matches: false, media: q, onchange: null,
-    addListener: () => {}, removeListener: () => {},
-    addEventListener: () => {}, removeEventListener: () => {},
+    matches: false,
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
@@ -60,9 +90,12 @@ if (!window.matchMedia) {
 function stubMatchMedia(isMobile: boolean) {
   window.matchMedia = ((q: string) => ({
     matches: isMobile && q.includes('max-width: 768px'),
-    media: q, onchange: null,
-    addListener: () => {}, removeListener: () => {},
-    addEventListener: () => {}, removeEventListener: () => {},
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
@@ -82,7 +115,9 @@ const subRow = (over: Partial<EventSubscription> = {}): EventSubscription => ({
   ...over,
 });
 
-const deadLetterRow = (over: Partial<EventSubscriptionDeadLetter> = {}): EventSubscriptionDeadLetter => ({
+const deadLetterRow = (
+  over: Partial<EventSubscriptionDeadLetter> = {},
+): EventSubscriptionDeadLetter => ({
   id: 'd1111111-1111-4111-8111-111111111111',
   subscriptionId: 'e1111111-1111-4111-8111-111111111111',
   eventType: 'execution.failed',
@@ -109,9 +144,14 @@ async function confirmDialog(titleText: string) {
   await waitFor(() => {
     expect(screen.queryAllByText(titleText).length).toBeGreaterThanOrEqual(1);
   });
-  const holders = Array.from(document.body.querySelectorAll('.ant-modal-confirm, .ant-popover')) as HTMLElement[];
-  const layer = holders.length > 0 ? holders[holders.length - 1] : document.body;
-  const layerBtns = Array.from(layer.querySelectorAll('button')) as HTMLButtonElement[];
+  const holders = Array.from(
+    document.body.querySelectorAll('.ant-modal-confirm, .ant-popover'),
+  ) as HTMLElement[];
+  const layer =
+    holders.length > 0 ? holders[holders.length - 1] : document.body;
+  const layerBtns = Array.from(
+    layer.querySelectorAll('button'),
+  ) as HTMLButtonElement[];
   const okBtn = layerBtns[layerBtns.length - 1];
   expect(okBtn).toBeTruthy();
   await act(async () => {
@@ -121,7 +161,9 @@ async function confirmDialog(titleText: string) {
 
 /** antd v6 多选 Select：mousedown 展开下拉后点选项（api-keys-deep 先例） */
 async function selectEventOption(label: string) {
-  await waitFor(() => expect(document.body.querySelector('.ant-select')).toBeTruthy());
+  await waitFor(() =>
+    expect(document.body.querySelector('.ant-select')).toBeTruthy(),
+  );
   await act(async () => {
     fireEvent.mouseDown(document.body.querySelector('.ant-select')!);
   });
@@ -135,7 +177,10 @@ beforeEach(() => {
   stubMatchMedia(false);
   vi.clearAllMocks();
   mocked.list.mockResolvedValue([subRow()]);
-  mocked.listDeadLetters.mockResolvedValue({ data: [deadLetterRow()], total: 1 });
+  mocked.listDeadLetters.mockResolvedValue({
+    data: [deadLetterRow()],
+    total: 1,
+  });
   // SUB-SCOPE-01：新建订阅已收紧为 ADMIN-only，前端据此渲染入口。既有用例默认
   // 以 ADMIN 身份跑（它们验证的是创建/回显流程本身）；非管理员分支另有用例。
   useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
@@ -151,32 +196,58 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
     renderPage();
 
     expect(await screen.findByTestId('sub-mobile-list')).toBeTruthy();
-    const subCard = await screen.findByTestId('sub-mobile-card-e1111111-1111-4111-8111-111111111111');
+    const subCard = await screen.findByTestId(
+      'sub-mobile-card-e1111111-1111-4111-8111-111111111111',
+    );
     expect(subCard.textContent).toContain('https://ci.example.com/hooks');
     expect(subCard.textContent).toContain('启用');
-    expect(within(subCard).getByTestId('sub-enabled-e1111111-1111-4111-8111-111111111111')).toBeTruthy();
-    expect(within(subCard).getByTestId('sub-edit-e1111111-1111-4111-8111-111111111111')).toBeTruthy();
+    expect(
+      within(subCard).getByTestId(
+        'sub-enabled-e1111111-1111-4111-8111-111111111111',
+      ),
+    ).toBeTruthy();
+    expect(
+      within(subCard).getByTestId(
+        'sub-edit-e1111111-1111-4111-8111-111111111111',
+      ),
+    ).toBeTruthy();
     // 桌面订阅表与死信表都不渲染（无 .ant-table 内滚）。
     expect(screen.queryByTestId('sub-table')).toBeNull();
     expect(screen.queryByTestId('dead-letter-table')).toBeNull();
 
     expect(await screen.findByTestId('dead-letter-mobile-list')).toBeTruthy();
-    const dlCard = await screen.findByTestId('dead-letter-mobile-card-d1111111-1111-4111-8111-111111111111');
+    const dlCard = await screen.findByTestId(
+      'dead-letter-mobile-card-d1111111-1111-4111-8111-111111111111',
+    );
     expect(dlCard.textContent).toContain('connect ECONNREFUSED');
-    expect(within(dlCard).getByTestId('dead-letter-replay-d1111111-1111-4111-8111-111111111111')).toBeTruthy();
+    expect(
+      within(dlCard).getByTestId(
+        'dead-letter-replay-d1111111-1111-4111-8111-111111111111',
+      ),
+    ).toBeTruthy();
   });
 
   it('渲染订阅列表：事件类型 Tag / URL / secret 恒脱敏提示 / 投递状态', async () => {
     renderPage();
-    await waitFor(() => expect(screen.getByText('https://ci.example.com/hooks')).toBeTruthy());
-    expect(screen.getAllByText('execution.failed').length).toBeGreaterThanOrEqual(1);
+    await waitFor(() =>
+      expect(screen.getByText('https://ci.example.com/hooks')).toBeTruthy(),
+    );
+    expect(
+      screen.getAllByText('execution.failed').length,
+    ).toBeGreaterThanOrEqual(1);
     // 失败统计：健康订阅显示「正常」
-    await waitFor(() => expect(screen.getAllByText('正常').length).toBeGreaterThanOrEqual(1));
+    await waitFor(() =>
+      expect(screen.getAllByText('正常').length).toBeGreaterThanOrEqual(1),
+    );
   });
 
   it('失败统计列：连续失败订阅显示红色统计与失败摘要 Tooltip', async () => {
     mocked.list.mockResolvedValue([
-      subRow({ consecutiveFailures: 3, lastFailureError: 'connect timeout after 10s', lastFailureAt: '2026-09-08T02:00:00Z' }),
+      subRow({
+        consecutiveFailures: 3,
+        lastFailureError: 'connect timeout after 10s',
+        lastFailureAt: '2026-09-08T02:00:00Z',
+      }),
     ]);
     renderPage();
     await waitFor(() => expect(screen.getByText('连续失败 3 次')).toBeTruthy());
@@ -193,19 +264,25 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
     // 非法 URL：校验错误经 .ant-form-item-explain-error 呈现（文本跨元素拆分，
     // api-keys-deep 先例）；校验 reject 已被 submitSwallowingRejection 吞掉。
     const swallowed: unknown[] = [];
-    const onRejection = (reason: unknown) => { swallowed.push(reason); };
+    const onRejection = (reason: unknown) => {
+      swallowed.push(reason);
+    };
     process.on('unhandledRejection', onRejection);
     await act(async () => {
       fireEvent.click(screen.getByText('创 建'));
     });
     await waitFor(() => {
-      expect(document.body.querySelector('.ant-form-item-explain-error')).toBeTruthy();
+      expect(
+        document.body.querySelector('.ant-form-item-explain-error'),
+      ).toBeTruthy();
     });
     expect(mocked.create).not.toHaveBeenCalled();
     await new Promise((r) => setTimeout(r, 0));
     process.removeListener('unhandledRejection', onRejection);
 
-    fireEvent.change(urlInput, { target: { value: 'https://ci.example.com/hooks' } });
+    fireEvent.change(urlInput, {
+      target: { value: 'https://ci.example.com/hooks' },
+    });
     await selectEventOption('执行失败（execution.failed）');
     await act(async () => {
       fireEvent.click(screen.getByText('创 建'));
@@ -225,12 +302,16 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
     });
     renderPage();
     fireEvent.click(await screen.findByTestId('sub-create'));
-    fireEvent.change(await screen.findByTestId('sub-url-input'), { target: { value: 'https://ci.example.com/hooks' } });
+    fireEvent.change(await screen.findByTestId('sub-url-input'), {
+      target: { value: 'https://ci.example.com/hooks' },
+    });
     await selectEventOption('执行失败（execution.failed）');
     await act(async () => {
       fireEvent.click(screen.getByText('创 建'));
     });
-    await waitFor(() => expect(screen.getByTestId('generated-secret')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByTestId('generated-secret')).toBeTruthy(),
+    );
     expect(screen.getByTestId('generated-secret').textContent).toBe(generated);
     expect(screen.getByText(/仅此一次显示/)).toBeTruthy();
     expect(screen.getByText('复制密钥')).toBeTruthy();
@@ -238,10 +319,18 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
 
   it('编辑订阅：secret 留空 = 不提交 secret 字段（保持现有密钥语义）', async () => {
     renderPage();
-    await waitFor(() => expect(screen.getByTestId('sub-edit-e1111111-1111-4111-8111-111111111111')).toBeTruthy());
-    fireEvent.click(screen.getByTestId('sub-edit-e1111111-1111-4111-8111-111111111111'));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('sub-edit-e1111111-1111-4111-8111-111111111111'),
+      ).toBeTruthy(),
+    );
+    fireEvent.click(
+      screen.getByTestId('sub-edit-e1111111-1111-4111-8111-111111111111'),
+    );
     const urlInput = await screen.findByTestId('sub-url-input');
-    expect((urlInput as HTMLInputElement).value).toBe('https://ci.example.com/hooks');
+    expect((urlInput as HTMLInputElement).value).toBe(
+      'https://ci.example.com/hooks',
+    );
     fireEvent.click(screen.getByText('保 存'));
     await waitFor(() => expect(mocked.update).toHaveBeenCalledTimes(1));
     const [id, payload] = mocked.update.mock.calls[0];
@@ -252,7 +341,9 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
 
   it('enabled 开关切换调用 update({ enabled })', async () => {
     renderPage();
-    const sw = await screen.findByTestId('sub-enabled-e1111111-1111-4111-8111-111111111111');
+    const sw = await screen.findByTestId(
+      'sub-enabled-e1111111-1111-4111-8111-111111111111',
+    );
     fireEvent.click(sw.querySelector('button') ?? sw);
     await waitFor(() => expect(mocked.update).toHaveBeenCalled());
     expect(mocked.update.mock.calls[0][1].enabled).toBe(false);
@@ -261,16 +352,30 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
   it('删除确认：Popconfirm 确认后调 remove 并提示死信级联', async () => {
     mocked.remove.mockResolvedValue({ ok: true });
     renderPage();
-    fireEvent.click(await screen.findByTestId('sub-delete-e1111111-1111-4111-8111-111111111111'));
-    await waitFor(() => expect(screen.getByText(/关联死信级联删除/)).toBeTruthy());
+    fireEvent.click(
+      await screen.findByTestId(
+        'sub-delete-e1111111-1111-4111-8111-111111111111',
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/关联死信级联删除/)).toBeTruthy(),
+    );
     await confirmDialog('确认删除该订阅？');
-    await waitFor(() => expect(mocked.remove).toHaveBeenCalledWith('e1111111-1111-4111-8111-111111111111'));
+    await waitFor(() =>
+      expect(mocked.remove).toHaveBeenCalledWith(
+        'e1111111-1111-4111-8111-111111111111',
+      ),
+    );
   });
 
   it('死信列表段渲染：事件/失败原因/尝试次数 + 重放按钮', async () => {
     renderPage();
-    await waitFor(() => expect(screen.getByText('https://ci.example.com/hooks')).toBeTruthy());
-    await waitFor(() => expect(screen.getByTestId('dead-letter-table')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByText('https://ci.example.com/hooks')).toBeTruthy(),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('dead-letter-table')).toBeTruthy(),
+    );
     // NETOPT-E P2-2: 页面 queryFn 已接 AbortSignal（listDeadLetters 第 4 参）。
     expect(mocked.listDeadLetters).toHaveBeenCalledWith(
       'e1111111-1111-4111-8111-111111111111',
@@ -278,8 +383,14 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
       20,
       expect.anything(),
     );
-    expect(screen.getAllByText('connect ECONNREFUSED').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByTestId('dead-letter-replay-d1111111-1111-4111-8111-111111111111')).toBeTruthy();
+    expect(
+      screen.getAllByText('connect ECONNREFUSED').length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getByTestId(
+        'dead-letter-replay-d1111111-1111-4111-8111-111111111111',
+      ),
+    ).toBeTruthy();
   });
 
   it('死信 payload 安全截断（audit-truncation 反证）：敏感字段不进入 DOM/title/全文 tooltip', async () => {
@@ -328,7 +439,9 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
     });
     renderPage();
     const table = await screen.findByTestId('dead-letter-table');
-    await waitFor(() => expect(table.textContent).toContain('execution.failed'));
+    await waitFor(() =>
+      expect(table.textContent).toContain('execution.failed'),
+    );
     // 缺失 payload 以安全占位呈现（不再把 undefined 当字符串渲染）
     expect(table.textContent).not.toContain('JSON.stringify');
     expect(document.body.textContent).not.toContain('TypeError');
@@ -340,18 +453,27 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
     // Invalid URL TypeError ⇒ 事件订阅整页挂载失败。
     mocked.list.mockResolvedValue([
       subRow(),
-      subRow({ id: '33333333-3333-4333-8333-333333333333', url: 'not-a-valid-url' }),
+      subRow({
+        id: '33333333-3333-4333-8333-333333333333',
+        url: 'not-a-valid-url',
+      }),
     ]);
     renderPage();
-    await waitFor(() => expect(screen.getByTestId('dead-letter-table')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByTestId('dead-letter-table')).toBeTruthy(),
+    );
     // 畸形 URL 原样落到按钮文案（safe host 兜底），页面仍可用
-    expect(screen.getAllByText('not-a-valid-url').length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getAllByText('not-a-valid-url').length,
+    ).toBeGreaterThanOrEqual(1);
   });
 
   it('死信 replay：确认后调 replay；ok=true 提示成功并刷新死信', async () => {
     mocked.replayDeadLetter.mockResolvedValue({ ok: true });
     renderPage();
-    const replayBtn = await screen.findByTestId('dead-letter-replay-d1111111-1111-4111-8111-111111111111');
+    const replayBtn = await screen.findByTestId(
+      'dead-letter-replay-d1111111-1111-4111-8111-111111111111',
+    );
     await waitFor(() => expect(replayBtn).toBeTruthy());
     fireEvent.click(replayBtn);
     await confirmDialog('确认重放该死信？');
@@ -365,22 +487,35 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
   });
 
   it('死信 replay 失败：ok=false 展示 error 且提示死信保留', async () => {
-    mocked.replayDeadLetter.mockResolvedValue({ ok: false, error: 'target unreachable' });
+    mocked.replayDeadLetter.mockResolvedValue({
+      ok: false,
+      error: 'target unreachable',
+    });
     renderPage();
-    const replayBtn = await screen.findByTestId('dead-letter-replay-d1111111-1111-4111-8111-111111111111');
+    const replayBtn = await screen.findByTestId(
+      'dead-letter-replay-d1111111-1111-4111-8111-111111111111',
+    );
     await waitFor(() => expect(replayBtn).toBeTruthy());
     fireEvent.click(replayBtn);
     await confirmDialog('确认重放该死信？');
-    await waitFor(() => expect(screen.getByText(/重放失败：target unreachable/)).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByText(/重放失败：target unreachable/)).toBeTruthy(),
+    );
     // 死信保留可再次重放——重放按钮仍在
-    expect(screen.getByTestId('dead-letter-replay-d1111111-1111-4111-8111-111111111111')).toBeTruthy();
+    expect(
+      screen.getByTestId(
+        'dead-letter-replay-d1111111-1111-4111-8111-111111111111',
+      ),
+    ).toBeTruthy();
   });
 
   // ── UI-15：请求级失败（reject）反馈断言——此前仅覆盖 ok=false 业务失败 ──
   it('死信 replay 请求 reject → 兜底 toast（UI-15 onError 补齐）', async () => {
     mocked.replayDeadLetter.mockRejectedValue(new Error('network reset'));
     renderPage();
-    const replayBtn = await screen.findByTestId('dead-letter-replay-d1111111-1111-4111-8111-111111111111');
+    const replayBtn = await screen.findByTestId(
+      'dead-letter-replay-d1111111-1111-4111-8111-111111111111',
+    );
     await waitFor(() => expect(replayBtn).toBeTruthy());
     fireEvent.click(replayBtn);
     await confirmDialog('确认重放该死信？');
@@ -398,23 +533,40 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
   it('A11Y：死信 replay 在途时按钮暴露 aria-busy，请求结束后复位', async () => {
     let resolveReplay!: (value: { ok: boolean }) => void;
     mocked.replayDeadLetter.mockImplementation(
-      () => new Promise<{ ok: boolean }>((resolve) => { resolveReplay = resolve; }),
+      () =>
+        new Promise<{ ok: boolean }>((resolve) => {
+          resolveReplay = resolve;
+        }),
     );
     // 直接触发确认回调：antd 静态 Modal.confirm 的 body holder 会跨用例残留，
     // 点 DOM 会误中点旧 onOk；spy 掉 confirm 只针对本用例的回调，消除串扰。
-    const confirmSpy = vi.spyOn(confirmModal, 'confirm').mockImplementation((props) => {
-      void (props.onOk as (() => void) | undefined)?.();
-      return { destroy() {}, update() {} } as unknown as ReturnType<typeof confirmModal.confirm>;
-    });
+    const confirmSpy = vi
+      .spyOn(confirmModal, 'confirm')
+      .mockImplementation((props) => {
+        void (props.onOk as (() => void) | undefined)?.();
+        return { destroy() {}, update() {} } as unknown as ReturnType<
+          typeof confirmModal.confirm
+        >;
+      });
     try {
       renderPage();
-      const replayBtn = await screen.findByTestId('dead-letter-replay-d1111111-1111-4111-8111-111111111111');
+      const replayBtn = await screen.findByTestId(
+        'dead-letter-replay-d1111111-1111-4111-8111-111111111111',
+      );
       expect(replayBtn.getAttribute('aria-busy')).toBe('false');
-      await act(async () => { fireEvent.click(replayBtn); });
+      await act(async () => {
+        fireEvent.click(replayBtn);
+      });
       // 请求在途：spinner/disabled 之外必须有 AT 可读的 busy 语义
-      await waitFor(() => expect(replayBtn.getAttribute('aria-busy')).toBe('true'));
-      await act(async () => { resolveReplay({ ok: true }); });
-      await waitFor(() => expect(replayBtn.getAttribute('aria-busy')).toBe('false'));
+      await waitFor(() =>
+        expect(replayBtn.getAttribute('aria-busy')).toBe('true'),
+      );
+      await act(async () => {
+        resolveReplay({ ok: true });
+      });
+      await waitFor(() =>
+        expect(replayBtn.getAttribute('aria-busy')).toBe('false'),
+      );
     } finally {
       confirmSpy.mockRestore();
     }
@@ -422,18 +574,30 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
 
   it('删除订阅请求 reject → 错误 toast（UI-15）', async () => {
     mocked.remove.mockRejectedValue(
-      Object.assign(new Error('bad'), { response: { data: { message: '订阅正在投递中' } } }),
+      Object.assign(new Error('bad'), {
+        response: { data: { message: '订阅正在投递中' } },
+      }),
     );
     renderPage();
-    fireEvent.click(await screen.findByTestId('sub-delete-e1111111-1111-4111-8111-111111111111'));
+    fireEvent.click(
+      await screen.findByTestId(
+        'sub-delete-e1111111-1111-4111-8111-111111111111',
+      ),
+    );
     // 前一用例成功 toast「订阅已删除（关联死信级联删除）」在 message holder 中
     // 残留 → getByText 多命中报错，改 getAllByText 容忍（notification-silences 先例）
-    await waitFor(() => expect(screen.getAllByText(/关联死信级联删除/).length).toBeGreaterThanOrEqual(1));
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(/关联死信级联删除/).length,
+      ).toBeGreaterThanOrEqual(1),
+    );
     await confirmDialog('确认删除该订阅？');
     await waitFor(() => expect(mocked.remove).toHaveBeenCalled());
     // onError toast 文案 = getErrMsg 取 response.data.message
     await waitFor(() => {
-      expect(screen.getAllByText('订阅正在投递中').length).toBeGreaterThanOrEqual(1);
+      expect(
+        screen.getAllByText('订阅正在投递中').length,
+      ).toBeGreaterThanOrEqual(1);
     });
   });
 
@@ -441,7 +605,9 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
   // 读不出操作名；对照 components/ArtifactsList.tsx:82 的 aria-label 范式）。
   it('ENG E-P2-F1：图标删除按钮带 aria-label', async () => {
     renderPage();
-    const del = await screen.findByTestId('sub-delete-e1111111-1111-4111-8111-111111111111');
+    const del = await screen.findByTestId(
+      'sub-delete-e1111111-1111-4111-8111-111111111111',
+    );
     expect(del.getAttribute('aria-label')).toBeTruthy();
   });
   it('无订阅时死信段不渲染', async () => {
@@ -454,7 +620,8 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
   it('subscriptionFailureStats 纯函数：健康 vs 连续失败', () => {
     // i18n 化后纯函数需注入 t；此用例关心健康/失败判定与插值，用最小 stub
     const t = ((k: string, opts?: Record<string, unknown>): string => {
-      if (k === 'eventSub.stats.failures') return `连续失败 ${String(opts?.count ?? 0)} 次`;
+      if (k === 'eventSub.stats.failures')
+        return `连续失败 ${String(opts?.count ?? 0)} 次`;
       if (k === 'eventSub.stats.healthy') return '正常';
       return k;
     }) as unknown as import('i18next').TFunction;
@@ -462,7 +629,11 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
     expect(ok.label).toBe('正常');
     expect(ok.color).toBe('green');
     const bad = subscriptionFailureStats(
-      subRow({ consecutiveFailures: 2, lastFailureError: 'boom', lastFailureAt: '2026-09-08T02:00:00Z' }),
+      subRow({
+        consecutiveFailures: 2,
+        lastFailureError: 'boom',
+        lastFailureAt: '2026-09-08T02:00:00Z',
+      }),
       t,
     );
     expect(bad.label).toBe('连续失败 2 次');
@@ -472,7 +643,9 @@ describe('FEAT-15 EventSubscriptionsSettings', () => {
 
   // ── F-9（UIAUDIT P3-2）：URL 形状闸门对齐后端 @IsUrl + 2048 上限 ──────────
   it('F-9 isValidWebhookUrl：合法 http(s) 通过，@IsUrl 必拒的串不再放行', () => {
-    expect(isValidWebhookUrl('https://ci.example.com/hooks/autoflow')).toBe(true);
+    expect(isValidWebhookUrl('https://ci.example.com/hooks/autoflow')).toBe(
+      true,
+    );
     expect(isValidWebhookUrl('http://192.168.1.10:8080/hook')).toBe(true);
     // 空值 / 非 http(s) 协议 / 纯空白
     expect(isValidWebhookUrl('')).toBe(false);
@@ -511,7 +684,9 @@ describe('SUB-SCOPE-01 非管理员：可读不可建', () => {
 
   it('非管理员不渲染可点击的「新建」入口，改为禁用 + 说明', async () => {
     renderPage();
-    await waitFor(() => expect(screen.getByText('https://ci.example.com/hooks')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByText('https://ci.example.com/hooks')).toBeTruthy(),
+    );
 
     // 可点击的入口不在了
     expect(screen.queryByTestId('sub-create')).toBeNull();
@@ -522,7 +697,9 @@ describe('SUB-SCOPE-01 非管理员：可读不可建', () => {
 
   it('非管理员点不到新建 Modal（入口已禁用）', async () => {
     renderPage();
-    await waitFor(() => expect(screen.getByText('https://ci.example.com/hooks')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByText('https://ci.example.com/hooks')).toBeTruthy(),
+    );
     fireEvent.click(screen.getByTestId('sub-create-disabled'));
     // 表单未打开
     expect(screen.queryByTestId('sub-url-input')).toBeNull();
@@ -530,14 +707,20 @@ describe('SUB-SCOPE-01 非管理员：可读不可建', () => {
 
   it('读面不受影响：仍能看到订阅列表与死信入口', async () => {
     renderPage();
-    await waitFor(() => expect(screen.getByText('https://ci.example.com/hooks')).toBeTruthy());
-    expect(screen.getAllByText('execution.failed').length).toBeGreaterThanOrEqual(1);
+    await waitFor(() =>
+      expect(screen.getByText('https://ci.example.com/hooks')).toBeTruthy(),
+    );
+    expect(
+      screen.getAllByText('execution.failed').length,
+    ).toBeGreaterThanOrEqual(1);
   });
 
   it('自有订阅仍可编辑（PATCH 是 ADMIN 或属主，未收紧）', async () => {
     mocked.list.mockResolvedValue([subRow({ userId: 2 })]);
     renderPage();
-    const editBtn = await screen.findByTestId('sub-edit-e1111111-1111-4111-8111-111111111111');
+    const editBtn = await screen.findByTestId(
+      'sub-edit-e1111111-1111-4111-8111-111111111111',
+    );
     expect(editBtn).toBeTruthy();
     fireEvent.click(editBtn);
     // 编辑 Modal 能打开
@@ -551,10 +734,19 @@ describe('事件订阅写控件属主可见性', () => {
 
   function expectWriteControls(id: string, deadId: string, enabled: boolean) {
     const sw = screen.getByTestId(`sub-enabled-${id}`) as HTMLButtonElement;
-    expect(sw.disabled || sw.classList.contains('ant-switch-disabled')).toBe(!enabled);
-    expect((screen.getByTestId(`sub-edit-${id}`) as HTMLButtonElement).disabled).toBe(!enabled);
-    expect((screen.getByTestId(`sub-delete-${id}`) as HTMLButtonElement).disabled).toBe(!enabled);
-    expect((screen.getByTestId(`dead-letter-replay-${deadId}`) as HTMLButtonElement).disabled).toBe(!enabled);
+    expect(sw.disabled || sw.classList.contains('ant-switch-disabled')).toBe(
+      !enabled,
+    );
+    expect(
+      (screen.getByTestId(`sub-edit-${id}`) as HTMLButtonElement).disabled,
+    ).toBe(!enabled);
+    expect(
+      (screen.getByTestId(`sub-delete-${id}`) as HTMLButtonElement).disabled,
+    ).toBe(!enabled);
+    expect(
+      (screen.getByTestId(`dead-letter-replay-${deadId}`) as HTMLButtonElement)
+        .disabled,
+    ).toBe(!enabled);
   }
 
   it('普通用户 + 系统级订阅（userId=null）：启停/编辑/删除/replay 均禁用，仅保留只读展示', async () => {
@@ -565,7 +757,9 @@ describe('事件订阅写控件属主可见性', () => {
       total: 1,
     });
     renderPage();
-    await waitFor(() => expect(screen.getByTestId(`sub-enabled-${systemSubId}`)).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByTestId(`sub-enabled-${systemSubId}`)).toBeTruthy(),
+    );
     await screen.findByTestId(`dead-letter-replay-${systemDeadId}`);
     expectWriteControls(systemSubId, systemDeadId, false);
     // 只读展示仍在：URL/事件类型照常可见。
@@ -581,7 +775,9 @@ describe('事件订阅写控件属主可见性', () => {
       total: 1,
     });
     renderPage();
-    await waitFor(() => expect(screen.getByTestId(`sub-enabled-${systemSubId}`)).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByTestId(`sub-enabled-${systemSubId}`)).toBeTruthy(),
+    );
     await screen.findByTestId(`dead-letter-replay-${systemDeadId}`);
     expectWriteControls(systemSubId, systemDeadId, true);
   });
@@ -594,7 +790,9 @@ describe('事件订阅写控件属主可见性', () => {
       total: 1,
     });
     renderPage();
-    await waitFor(() => expect(screen.getByTestId(`sub-enabled-${systemSubId}`)).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByTestId(`sub-enabled-${systemSubId}`)).toBeTruthy(),
+    );
     await screen.findByTestId(`dead-letter-replay-${systemDeadId}`);
     expectWriteControls(systemSubId, systemDeadId, true);
     expect(screen.getByTestId('sub-create')).toBeTruthy();
@@ -602,7 +800,7 @@ describe('事件订阅写控件属主可见性', () => {
 });
 
 describe('事件类型选项目录（前后端一致性反证）', () => {
-  it('选项列表为 6 项且含新增的 execution.killed / executor.online（改回 4 项即红）', () => {
+  it('选项列表为 10 项且含 execution.killed / executor.online（目录与后端事件词表同步）', () => {
     expect(EVENT_TYPE_OPTIONS.map((o) => o.value)).toEqual([
       'execution.completed',
       'execution.failed',
@@ -610,14 +808,26 @@ describe('事件类型选项目录（前后端一致性反证）', () => {
       'executor.offline',
       'executor.online',
       'deployment.completed',
+      'agent.session.finished',
+      'agent.session.escalated',
+      'orchestration.node.run.completed',
+      'orchestration.run.finished',
     ]);
   });
 
   it('新增事件在 zh/en 字典均有词条（非裸 value 兜底）', () => {
-    expect(i18n.t('eventSub.eventType.executionKilled', { lng: 'zh' })).toBe('执行终止（execution.killed）');
-    expect(i18n.t('eventSub.eventType.executorOnline', { lng: 'zh' })).toBe('执行器上线（executor.online）');
-    expect(i18n.t('eventSub.eventType.executionKilled', { lng: 'en' })).toBe('Execution killed (execution.killed)');
-    expect(i18n.t('eventSub.eventType.executorOnline', { lng: 'en' })).toBe('Executor online (executor.online)');
+    expect(i18n.t('eventSub.eventType.executionKilled', { lng: 'zh' })).toBe(
+      '执行终止（execution.killed）',
+    );
+    expect(i18n.t('eventSub.eventType.executorOnline', { lng: 'zh' })).toBe(
+      '执行器上线（executor.online）',
+    );
+    expect(i18n.t('eventSub.eventType.executionKilled', { lng: 'en' })).toBe(
+      'Execution killed (execution.killed)',
+    );
+    expect(i18n.t('eventSub.eventType.executorOnline', { lng: 'en' })).toBe(
+      'Executor online (executor.online)',
+    );
   });
 
   it('切到 en 后，新建表单下拉里新事件标签为英文', async () => {
@@ -625,12 +835,18 @@ describe('事件类型选项目录（前后端一致性反证）', () => {
     try {
       renderPage();
       fireEvent.click(await screen.findByTestId('sub-create'));
-      await waitFor(() => expect(document.body.querySelector('.ant-select')).toBeTruthy());
+      await waitFor(() =>
+        expect(document.body.querySelector('.ant-select')).toBeTruthy(),
+      );
       await act(async () => {
         fireEvent.mouseDown(document.body.querySelector('.ant-select')!);
       });
-      expect(await screen.findByText('Execution killed (execution.killed)')).toBeTruthy();
-      expect(await screen.findByText('Executor online (executor.online)')).toBeTruthy();
+      expect(
+        await screen.findByText('Execution killed (execution.killed)'),
+      ).toBeTruthy();
+      expect(
+        await screen.findByText('Executor online (executor.online)'),
+      ).toBeTruthy();
     } finally {
       await i18n.changeLanguage('zh');
     }
@@ -652,15 +868,19 @@ describe('事件订阅提交幂等（FORM-IDEM 反证）', () => {
       reject: (err: unknown) => void;
     }> = [];
     const mockUseForm = (...args: unknown[]) => {
-      const pair = originalUseForm(...(args as Parameters<typeof Form.useForm>));
+      const pair = originalUseForm(
+        ...(args as Parameters<typeof Form.useForm>),
+      );
       const instance = pair[0] as unknown as Record<string, unknown>;
       instance.validateFields = () =>
-        new Promise((resolve, reject) => { pending.push({ resolve, reject }); });
+        new Promise((resolve, reject) => {
+          pending.push({ resolve, reject });
+        });
       return pair;
     };
-    const spy = vi.spyOn(Form, 'useForm').mockImplementation(
-      mockUseForm as unknown as typeof Form.useForm,
-    );
+    const spy = vi
+      .spyOn(Form, 'useForm')
+      .mockImplementation(mockUseForm as unknown as typeof Form.useForm);
     return { pending, spy };
   }
 
@@ -687,7 +907,9 @@ describe('事件订阅提交幂等（FORM-IDEM 反证）', () => {
 
       // 放行校验但以表单校验错误 reject ⇒ handleOk 提前 return（不发 create），
       // Modal 保持打开（onSuccess 未调用）⇒ 控制组复用同一实例验证 finally 解锁。
-      const validationError = { errorFields: [{ name: ['url'], errors: ['invalid'] }] };
+      const validationError = {
+        errorFields: [{ name: ['url'], errors: ['invalid'] }],
+      };
       await act(async () => {
         pending.splice(0).forEach((p) => p.reject(validationError));
       });

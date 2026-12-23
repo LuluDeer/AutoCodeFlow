@@ -425,6 +425,17 @@ export interface AcfConsoleBridge {
     page?: number;
     pageSize?: number;
   }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionArtifacts: (input: {
+    sessionId: string;
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeMemories: (input: {
+    employeeId: string;
+    scope?: 'private' | 'team' | 'role' | 'task';
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
   employeeSessionDetail: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
   employeeSendMessage: (input: {
     sessionId: string;

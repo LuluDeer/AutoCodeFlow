@@ -1,6 +1,9 @@
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
-import type { ApiKeyScope } from "../api-keys/entities/api-key.entity";
+import type {
+  ApiKeyPrincipalKind,
+  ApiKeyScope,
+} from "../api-keys/entities/api-key.entity";
 import {
   A2A_SUPPORTED_PROTOCOL_VERSIONS,
   A2A_VERSION_HEADER,
@@ -38,6 +41,13 @@ export interface A2aPrincipal {
   scope: ApiKeyScope;
   /** `api_keys.scopes` 解析出的词表。 */
   words: readonly string[];
+  /**
+   * 调用方主体类别（`api_keys.principal_kind`，R38 P0-4）：`user` / `system` / `agent`。
+   * 归因到具体 agent 时配合 `agentRef`；旧调用方恒为 `user`。
+   */
+  principalKind: ApiKeyPrincipalKind;
+  /** 外部集成方标识（仅 `principalKind=agent` 非空；`user`/`system` 为 null）。 */
+  agentRef: string | null;
 }
 
 /** request 上的字段名（导出供测试与 controller 共用，避免两处字符串漂移）。 */

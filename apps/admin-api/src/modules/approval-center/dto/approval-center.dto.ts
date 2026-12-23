@@ -1,0 +1,347 @@
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { Type } from "class-transformer";
+import {
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from "class-validator";
+import {
+  APPROVAL_CENTER_SOURCES,
+  APPROVAL_DECISIONS,
+  APPROVAL_RULE_SOURCES,
+  BATCH_DECISION_MAX_ITEMS,
+  LIST_PAGE_SIZE_MAX,
+  type ApprovalDecision,
+  type ApprovalCenterSource,
+} from "../approval-center.constants";
+
+// ── 查询 DTO ──────────────────────────────────────────────────────────────
+
+/** GET /approval-center/items 查询参数。 */
+export class ListApprovalItemsQueryDto {
+  @ApiPropertyOptional({
+    enum: APPROVAL_CENTER_SOURCES,
+    description: "按来源过滤；缺省 `all`（全部来源）",
+  })
+  @IsOptional()
+  @IsIn([...APPROVAL_CENTER_SOURCES, "all"])
+  source?: string;
+
+  @ApiPropertyOptional({
+    description: "关键词（模糊匹配标题 / 摘要，后端转义 % _）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  keyword?: string;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    description: "只返回已等待至少多少分钟的待办（可选）",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10080)
+  minAgeMinutes?: number;
+
+  @ApiPropertyOptional({ default: 1, maximum: 10000 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  page = 1;
+
+  @ApiPropertyOptional({ default: 20, maximum: LIST_PAGE_SIZE_MAX })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(LIST_PAGE_SIZE_MAX)
+  pageSize = 20;
+}
+
+// ── 批量处置 DTO ───────────────────────────────────────────────────────────
+
+/** 批量处置中的单条目标。 */
+export class BatchDecisionItemDto {
+  @ApiProperty({ enum: APPROVAL_CENTER_SOURCES, description: "待办来源" })
+  @IsIn([...APPROVAL_CENTER_SOURCES])
+  source: ApprovalCenterSource;
+
+  @ApiProperty({
+    description:
+      "决策键：agent_approval = approvalKey；employee_grant_request = 申请 id",
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  id: string;
+}
+
+/** POST /approval-center/batch-decision 请求体。 */
+export class BatchDecisionDto {
+  @ApiProperty({
+    type: [BatchDecisionItemDto],
+    description: "待处置条目（去重后 ≤50）",
+  })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => BatchDecisionItemDto)
+  items: BatchDecisionItemDto[];
+
+  @ApiProperty({
+    enum: APPROVAL_DECISIONS,
+    description: "决策动作：批准 / 拒绝",
+  })
+  @IsIn([...APPROVAL_DECISIONS])
+  decision: ApprovalDecision;
+
+  @ApiPropertyOptional({
+    maxLength: 500,
+    description: "拒绝 / 批准备注（透传底层 service）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
+
+// ── SLA 规则 DTO ───────────────────────────────────────────────────────────
+
+/** POST /approval-center/sla-rules 请求体。 */
+export class CreateSlaRuleDto {
+  @ApiProperty({ maxLength: 100, description: "规则名称（trim 后非空）" })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  name: string;
+
+  @ApiProperty({ enum: APPROVAL_RULE_SOURCES, description: "适用来源" })
+  @IsIn([...APPROVAL_RULE_SOURCES])
+  source: string;
+
+  @ApiProperty({
+    minimum: 1,
+    maximum: 10080,
+    description: "首次催办阈值（分钟）",
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10080)
+  minAgeMinutes: number;
+
+  @ApiProperty({
+    minimum: 0,
+    maximum: 43200,
+    description: "重复催办间隔（分钟）；0 = 只催一次",
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(43200)
+  remindAgainMinutes: number;
+
+  @ApiPropertyOptional({ default: true, description: "是否启用" })
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+}
+
+/** PATCH /approval-center/sla-rules/:id 请求体（全部字段可选）。 */
+export class UpdateSlaRuleDto {
+  @ApiPropertyOptional({ maxLength: 100, description: "规则名称" })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  name?: string;
+
+  @ApiPropertyOptional({ enum: APPROVAL_RULE_SOURCES, description: "适用来源" })
+  @IsOptional()
+  @IsIn([...APPROVAL_RULE_SOURCES])
+  source?: string;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 10080,
+    description: "首次催办阈值（分钟）",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10080)
+  minAgeMinutes?: number;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    maximum: 43200,
+    description: "重复催办间隔（分钟）；0 = 只催一次",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(43200)
+  remindAgainMinutes?: number;
+
+  @ApiPropertyOptional({ description: "是否启用" })
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+}
+
+// ── 响应 DTO ───────────────────────────────────────────────────────────────
+
+/** 统一待办列表单条。 */
+export class ApprovalItemDto {
+  @ApiProperty({ enum: APPROVAL_CENTER_SOURCES, description: "待办来源" })
+  source: ApprovalCenterSource;
+
+  @ApiProperty({
+    description:
+      "决策键（批量处置用）：agent_approval = approvalKey；其余 = 行 id",
+  })
+  id: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "底层表行 uuid（审计追溯，可空）",
+  })
+  entityId: string | null;
+
+  @ApiProperty({ description: "标题（工具名 / 员工名）" })
+  title: string;
+
+  @ApiPropertyOptional({ nullable: true, description: "摘要（≤200 字，可空）" })
+  summary: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: "发起人标识（可空）" })
+  requesterId: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "目标员工 id（仅员工授权申请）",
+  })
+  employeeId: string | null;
+
+  @ApiProperty({
+    type: String,
+    format: "date-time",
+    description: "待办创建时间",
+  })
+  createdAt: Date;
+
+  @ApiPropertyOptional({ nullable: true, description: "过期时间（可空）" })
+  expiresAt: Date | null;
+
+  @ApiProperty({ description: "累计被催办次数" })
+  escalationCount: number;
+
+  @ApiProperty({ description: "已等待秒数" })
+  ageSeconds: number;
+
+  @ApiPropertyOptional({ description: "跳转原页面路由（只读来源处置入口）" })
+  originPath?: string;
+}
+
+/** GET /approval-center/items 响应信封。 */
+export class ApprovalItemListDto {
+  @ApiProperty({ type: [ApprovalItemDto] })
+  items: ApprovalItemDto[];
+
+  @ApiProperty({ description: "总数（数据库层 COUNT）" })
+  total: number;
+
+  @ApiProperty()
+  page: number;
+
+  @ApiProperty()
+  pageSize: number;
+}
+
+/** 批量处置单条结果。 */
+export class BatchDecisionItemResultDto {
+  @ApiProperty({ enum: APPROVAL_CENTER_SOURCES, description: "待办来源" })
+  source: ApprovalCenterSource;
+
+  @ApiProperty({ description: "决策键" })
+  id: string;
+
+  @ApiProperty({ description: "该条目是否处置成功" })
+  ok: boolean;
+
+  @ApiPropertyOptional({
+    description: "失败错误码（源自底层 service / 中心校验）",
+  })
+  errorCode?: string;
+
+  @ApiPropertyOptional({ description: "失败原因（可读文案）" })
+  message?: string;
+}
+
+/** POST /approval-center/batch-decision 响应。 */
+export class BatchDecisionResultDto {
+  @ApiProperty({ description: "去重后总条目数" })
+  total: number;
+
+  @ApiProperty({ description: "成功条数" })
+  succeeded: number;
+
+  @ApiProperty({ description: "失败条数" })
+  failed: number;
+
+  @ApiProperty({ type: [BatchDecisionItemResultDto] })
+  results: BatchDecisionItemResultDto[];
+}
+
+/** SLA 规则视图。 */
+export class SlaRuleDto {
+  @ApiProperty({ description: "规则 id（uuid）" })
+  id: string;
+
+  @ApiProperty({ description: "规则名称" })
+  name: string;
+
+  @ApiProperty({ description: "适用来源（all 或单一来源）" })
+  source: string;
+
+  @ApiProperty({ description: "首次催办阈值（分钟）" })
+  minAgeMinutes: number;
+
+  @ApiProperty({ description: "重复催办间隔（分钟）；0 = 只催一次" })
+  remindAgainMinutes: number;
+
+  @ApiProperty({ description: "是否启用" })
+  enabled: boolean;
+
+  @ApiPropertyOptional({ nullable: true, description: "创建人标识" })
+  createdByUserId: string | null;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  createdAt: Date;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  updatedAt: Date;
+}
+
+/** GET /approval-center/sla-rules 响应信封。 */
+export class SlaRuleListDto {
+  @ApiProperty({ type: [SlaRuleDto] })
+  items: SlaRuleDto[];
+}
+
+/** 批量条数上限导出给 DTO / 前端提示共用。 */
+export { BATCH_DECISION_MAX_ITEMS };

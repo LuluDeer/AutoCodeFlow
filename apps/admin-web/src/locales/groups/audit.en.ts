@@ -12,11 +12,13 @@ export default {
   'audit.action.apikey_used': 'Use API key',
   'audit.action.appclient_create': 'Register app client',
   'audit.action.appclient_revoke': 'Revoke app client',
-  'audit.action.appclient_update_redirect_uris': 'Change app client redirect allowlist',
+  'audit.action.appclient_update_redirect_uris':
+    'Change app client redirect allowlist',
   'audit.action.application_create': 'Create application',
   'audit.action.application_delete': 'Delete application',
   'audit.action.application_deploy': 'Deploy application',
-  'audit.action.application_remove_fanout': 'Application deleted (with cleanup)',
+  'audit.action.application_remove_fanout':
+    'Application deleted (with cleanup)',
   'audit.action.application_update': 'Update application',
   'audit.action.artifact_download': 'Artifact downloaded',
   'audit.action.auth_login': 'Log in',
@@ -31,7 +33,8 @@ export default {
   'audit.action.capability_degraded': 'Capability invocation degraded',
   'audit.action.capability_delete': 'Delete capability',
   'audit.action.capability_install': 'Install capability',
-  'audit.action.capability_marketplace_toggle_failed': 'Capability marketplace toggle rejected',
+  'audit.action.capability_marketplace_toggle_failed':
+    'Capability marketplace toggle rejected',
   'audit.action.capability_provider_denied': 'Model provider egress denied',
   'audit.action.capability_sla_breach': 'Capability review SLA breach',
   'audit.action.capability_transfer': 'Transfer capability ownership',
@@ -55,9 +58,11 @@ export default {
   'audit.action.employee_grant_batch_revoke': 'Batch-revoke employee grants',
   'audit.action.employee_grant_expire': 'Expire employee grants',
   'audit.action.employee_grant_request_create': 'Request employee grant',
-  'audit.action.employee_grant_request_approve': 'Approve employee grant request',
+  'audit.action.employee_grant_request_approve':
+    'Approve employee grant request',
   'audit.action.employee_grant_request_reject': 'Reject employee grant request',
-  'audit.action.employee_grant_request_cancel': 'Withdraw employee grant request',
+  'audit.action.employee_grant_request_cancel':
+    'Withdraw employee grant request',
   'audit.action.employee_memory_create': 'Create employee private memory',
   'audit.action.employee_memory_delete': 'Delete employee private memory',
   'audit.action.employee_memory_promote': 'Approve memory promotion',
@@ -66,7 +71,8 @@ export default {
   'audit.action.employee_run': 'Trigger digital employee run',
   'audit.action.node_executor_bind': 'Bind node executor',
   'audit.action.node_executor_unbind': 'Unbind node executor',
-  'audit.action.node_dispatch_denied': 'Deny task dispatch to another user personal node',
+  'audit.action.node_dispatch_denied':
+    'Deny task dispatch to another user personal node',
   'audit.action.employee_session_start': 'Start employee session',
   'audit.action.decision_raise': 'Raise employee decision',
   'audit.action.decision_resolve': 'Resolve employee decision',
@@ -88,12 +94,15 @@ export default {
   'audit.action.member_revoke': 'Revoke project membership',
   'audit.action.member_update': 'Update project member',
   'audit.action.notification_channel_update': 'Update notification channel',
-  'audit.action.notification_channel_disable_offline_target': 'Disable channel with offline target',
+  'audit.action.notification_channel_disable_offline_target':
+    'Disable channel with offline target',
   'audit.action.notification_silence_create': 'Create silence rule',
   'audit.action.notification_silence_delete': 'Delete silence rule',
   'audit.action.notification_silenced': 'Alert suppressed by silence rule',
-  'audit.action.orchestration_escalation_disposition': 'Dispose orchestration escalation',
-  'audit.action.orchestration_intervention': 'Orchestration manual intervention',
+  'audit.action.orchestration_escalation_disposition':
+    'Dispose orchestration escalation',
+  'audit.action.orchestration_intervention':
+    'Orchestration manual intervention',
   'audit.action.project_create': 'Create project',
   'audit.action.project_delete': 'Delete project',
   'audit.action.project_update': 'Update project',
@@ -109,17 +118,22 @@ export default {
   'audit.action.sop_deprecate': 'SOP archived',
   'audit.action.sop_draft': 'SOP draft saved',
   'audit.action.sop_publish': 'SOP published',
-  'audit.action.sop_publish_approval_request_failed': 'Release approval request failed (after plan submission)',
-  'audit.action.sop_publish_approval_request_retried': 'Release approval request re-initiated',
-  'audit.action.sop_publish_release_failed': 'SOP release not executed (after four-eyes approval)',
-  'audit.action.sop_publish_release_succeeded': 'SOP release executed by system',
+  'audit.action.sop_publish_approval_request_failed':
+    'Release approval request failed (after plan submission)',
+  'audit.action.sop_publish_approval_request_retried':
+    'Release approval request re-initiated',
+  'audit.action.sop_publish_release_failed':
+    'SOP release not executed (after four-eyes approval)',
+  'audit.action.sop_publish_release_succeeded':
+    'SOP release executed by system',
   'audit.action.sop_reply': 'SOP clarification replied',
   'audit.action.sop_restore': 'SOP restored',
   'audit.action.sop_timeout_stalled': 'SOP timed out (stalled)',
   'audit.action.sop_timeout_unclaimed': 'SOP timed out (unclaimed)',
   'audit.action.sop_update': 'SOP updated',
   'audit.action.subscription_create': 'Create event subscription',
-  'audit.action.subscription_deadLetter_delete': 'Delete subscription dead-letter',
+  'audit.action.subscription_deadLetter_delete':
+    'Delete subscription dead-letter',
   'audit.action.subscription_delete': 'Delete event subscription',
   'audit.action.subscription_update': 'Update event subscription',
   'audit.action.task_analyzeExecution': 'AI analyze execution',
@@ -154,16 +168,19 @@ export default {
   'audit.action.user_offboard': 'Offboard employee',
   'audit.action.user_update': 'Update user',
   'audit.action.view': 'View',
-  'audit.action.workbench_convert_to_sop': 'Convert workbench session to SOP draft',
+  'audit.action.workbench_convert_to_sop':
+    'Convert workbench session to SOP draft',
   'audit.action.workbench_approval_decided': 'Workbench approval decision note',
-  'audit.action.workbench_rewind': 'Rewind workbench session (invalidate in-flight writes)',
+  'audit.action.workbench_rewind':
+    'Rewind workbench session (invalidate in-flight writes)',
   'audit.col.action': 'Action',
   'audit.col.detail': 'Detail',
   'audit.col.operator': 'Operator',
   'audit.col.resource': 'Resource',
   'audit.col.resourceId': 'Resource ID',
   'audit.col.time': 'Time',
-  'audit.description': 'Audit trail: full records of logins, configuration changes, and task/application management.',
+  'audit.description':
+    'Audit trail: full records of logins, configuration changes, and task/application management.',
   'audit.empty': 'No audit records',
   'audit.error.title': 'Failed to load audit logs',
   'audit.export.ok': 'Audit logs exported as CSV',
@@ -189,25 +206,35 @@ export default {
   'audit.range.1d': 'Last 1 day',
   'audit.range.30d': 'Last 30 days',
   'audit.range.7d': 'Last 7 days',
-  'audit.range.timeHint': 'Filter by audit time: the start date is fully included; the end date itself is excluded (picking 10-24 means through 10-23 23:59:59.999)',
+  'audit.range.timeHint':
+    'Filter by audit time: the start date is fully included; the end date itself is excluded (picking 10-24 means through 10-23 23:59:59.999)',
   'audit.reinitApproval.button': 'Restart approval',
-  'audit.reinitApproval.confirm': 'Restart approval for SOP {{sopId}}? A new approval request will be created and still requires supervisor approval.',
+  'audit.reinitApproval.confirm':
+    'Restart approval for SOP {{sopId}}? A new approval request will be created and still requires supervisor approval.',
   'audit.reinitApproval.failed': 'Failed to restart approval',
-  'audit.reinitApproval.noPermission': 'Permission denied: only administrators can restart approvals',
-  'audit.reinitApproval.success': 'Approval restarted; the supervisor can now see the release card in the inbox.',
+  'audit.reinitApproval.noPermission':
+    'Permission denied: only administrators can restart approvals',
+  'audit.reinitApproval.success':
+    'Approval restarted; the supervisor can now see the release card in the inbox.',
   'audit.resourceId.openHint': '{{id}} (Open detail)',
   'audit.result.failure': 'Failure',
   'audit.result.success': 'Success',
   'audit.retryRelease.button': 'Retry publish',
-  'audit.retryRelease.confirm': 'Retry publishing approval {{approvalKey}}? Publishing will be attempted again immediately (reason: {{reason}}).',
+  'audit.retryRelease.confirm':
+    'Retry publishing approval {{approvalKey}}? Publishing will be attempted again immediately (reason: {{reason}}).',
   'audit.retryRelease.failed': 'Failed to retry publish',
-  'audit.retryRelease.notPublished': 'Not published — check approval/configuration ({{reason}}).',
+  'audit.retryRelease.notPublished':
+    'Not published — check approval/configuration ({{reason}}).',
   'audit.retryRelease.published': 'Publish retried successfully.',
   'audit.stablePaging': 'Stable paging',
-  'audit.stablePaging.aria': 'Stable paging (cursor pagination; deep pages unaffected by data changes)',
-  'audit.stablePaging.hint': 'Switches to cursor pagination: deep pages stay stable, but only Previous/Next are available — there is no page jumping. Turn it off to return to numbered pages.',
-  'audit.action.agent_session_grant_revoke': 'Revoke session-level approval grant',
-  'audit.action.agent_session_grant_export': 'Export session-level approval grants',
+  'audit.stablePaging.aria':
+    'Stable paging (cursor pagination; deep pages unaffected by data changes)',
+  'audit.stablePaging.hint':
+    'Switches to cursor pagination: deep pages stay stable, but only Previous/Next are available — there is no page jumping. Turn it off to return to numbered pages.',
+  'audit.action.agent_session_grant_revoke':
+    'Revoke session-level approval grant',
+  'audit.action.agent_session_grant_export':
+    'Export session-level approval grants',
   // R39: app authorization / user credentials / capability versions and reviews.
   'audit.action.apikey_set_principal': 'Set API key principal',
   'audit.action.authorization_grant': 'App authorization granted',
@@ -225,4 +252,26 @@ export default {
   'audit.action.capability_version_rollback': 'Roll back capability version',
   'audit.title': 'Audit Logs',
   'audit.total': '{{count}} in total',
+  'audit.action.ai_fallback_saved': 'Save model fallback chain',
+  'audit.action.approval_center_batch_decision': 'Batch approval decision',
+  'audit.action.authorization_refresh_replay':
+    'Revoke token family on refresh replay',
+  'audit.action.employee_memory_episode': 'Record episodic memory',
+  'audit.action.employee_memory_experience': 'Curate employee experience',
+  'audit.action.employee_memory_update': 'Update private memory',
+  'audit.action.employee_goal_create': 'Create employee goal',
+  'audit.action.employee_goal_milestone_add': 'Add goal milestone',
+  'audit.action.employee_goal_milestone_remove': 'Remove goal milestone',
+  'audit.action.employee_goal_milestone_toggle': 'Toggle goal milestone',
+  'audit.action.employee_goal_milestone_update': 'Update goal milestone',
+  'audit.action.employee_goal_update': 'Update employee goal',
+  'audit.action.kb_doc_create': 'Create knowledge doc',
+  'audit.action.kb_doc_update': 'Update knowledge doc',
+  'audit.action.kb_doc_archive': 'Archive knowledge doc',
+  'audit.action.kb_doc_restore': 'Restore knowledge doc version',
+  'audit.action.employee_delegation_propose': 'Propose delegation',
+  'audit.action.employee_delegation_accept': 'Accept delegation',
+  'audit.action.employee_delegation_reject': 'Reject delegation',
+  'audit.action.employee_delegation_complete': 'Complete delegation',
+  'audit.action.employee_delegation_cancel': 'Cancel delegation',
 } as const;

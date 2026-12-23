@@ -120,6 +120,8 @@ export class A2aAuthGuard implements CanActivate {
       keyPrefix: apiKey.keyPrefix,
       scope: apiKey.scope,
       words,
+      principalKind: apiKey.principalKind,
+      agentRef: apiKey.agentRef ?? null,
     };
     req[A2A_PRINCIPAL_REQUEST_KEY] = principal;
     return true;

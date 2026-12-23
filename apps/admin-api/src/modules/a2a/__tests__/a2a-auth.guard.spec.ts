@@ -48,6 +48,8 @@ const VALID_ROW = {
   keyPrefix: "acf_aaaa",
   scope: "readonly",
   scopes: "a2a:task:create a2a:task:read",
+  principalKind: "user",
+  agentRef: null,
 };
 
 describe("a2a-auth.guard", () => {
@@ -117,6 +119,8 @@ describe("a2a-auth.guard", () => {
       keyPrefix: "acf_aaaa",
       scope: "readonly",
       words: ["a2a:task:create", "a2a:task:read"],
+      principalKind: "user",
+      agentRef: null,
     });
   });
 

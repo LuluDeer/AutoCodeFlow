@@ -76,6 +76,34 @@ export class EmployeeTrigger {
   @Column({ name: "last_run_at", type: "timestamptz", nullable: true })
   lastRunAt: Date | null;
 
+  /**
+   * 连续失败次数（R40-S2 熔断计数）：失败原子 +1，成功 run 归 0，人工 enable 清零。
+   * 列名 camelCase 与迁移 1790000000259 DDL 逐字一致。
+   */
+  @Column({
+    name: "consecutiveFailures",
+    type: "int",
+    default: 0,
+  })
+  consecutiveFailures: number;
+
+  /** 最近一次失败时刻（R40-S2）；无失败行为 NULL。 */
+  @Column({
+    name: "lastFailureAt",
+    type: "timestamptz",
+    nullable: true,
+  })
+  lastFailureAt: Date | null;
+
+  /** 自动暂停原因（达到失败阈值自动停用写入；人工 enable 清空）；人工停用为 NULL。 */
+  @Column({
+    name: "autoPausedReason",
+    type: "varchar",
+    length: 200,
+    nullable: true,
+  })
+  autoPausedReason: string | null;
+
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;
 

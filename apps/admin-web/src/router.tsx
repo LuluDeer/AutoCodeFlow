@@ -44,7 +44,10 @@ type RoutePageModule = { default: ComponentType };
  * 单元 loader 与页面 importer **同一拍**启动，两头都到才提交首帧。所以这里
  * 的 RouteI18nGate 在热路径上只会命中 `units.every(isUnitLoaded) === true`。
  */
-const gatedPage = (units: readonly I18nUnit[], pageImporter: () => Promise<RoutePageModule>) => {
+const gatedPage = (
+  units: readonly I18nUnit[],
+  pageImporter: () => Promise<RoutePageModule>,
+) => {
   const Page = lazy(() => loadPageWithUnits(pageImporter, units));
   return (
     <Suspense fallback={<PageFallback />}>
@@ -87,60 +90,128 @@ export const router = createBrowserRouter(
     },
     {
       path: '/',
-      element: <PrivateRoute>{gatedPage(AUTH_SHELL_UNITS, () => import('./layouts/MainLayout'))}</PrivateRoute>,
+      element: (
+        <PrivateRoute>
+          {gatedPage(AUTH_SHELL_UNITS, () => import('./layouts/MainLayout'))}
+        </PrivateRoute>
+      ),
       errorElement: <RouteErrorBoundary />,
       children: [
         { index: true, element: <RoleHomeRedirect /> },
-        { path: '*', element: gatedPage(['notFound'], () => import('./pages/NotFoundPage')) },
-        { path: 'dashboard', element: gatedPage(['dashboard'], () => import('./pages/DashboardPage')) },
-        { path: 'tasks', element: gatedPage(['taskList'], () => import('./pages/TaskListPage')) },
+        {
+          path: '*',
+          element: gatedPage(['notFound'], () => import('./pages/NotFoundPage')),
+        },
+        {
+          path: 'dashboard',
+          element: gatedPage(['dashboard'], () => import('./pages/DashboardPage')),
+        },
+        {
+          path: 'tasks',
+          element: gatedPage(['taskList'], () => import('./pages/TaskListPage')),
+        },
         // P4-C 编排图可视化（ADMIN）：列表 + 图详情 + run 深链（人工接管入口骨架）。
         {
           path: 'orchestration-graphs',
-          element: <RequireAdmin>{gatedPage(['orchestration'], () => import('./pages/orchestration/OrchestrationGraphsPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['orchestration'], () => import('./pages/orchestration/OrchestrationGraphsPage'))}
+            </RequireAdmin>
+          ),
         },
         {
           path: 'orchestration-graphs/:id',
-          element: <RequireAdmin>{gatedPage(['orchestration'], () => import('./pages/orchestration/OrchestrationGraphDetailPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['orchestration'], () => import('./pages/orchestration/OrchestrationGraphDetailPage'))}
+            </RequireAdmin>
+          ),
         },
         {
           path: 'orchestration-runs/:id',
-          element: <RequireAdmin>{gatedPage(['orchestration'], () => import('./pages/orchestration/OrchestrationRunPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['orchestration'], () => import('./pages/orchestration/OrchestrationRunPage'))}
+            </RequireAdmin>
+          ),
         },
         // CORE-03: 任务模板（从模板一键克隆 config 生成任务草稿）
-        { path: 'task-templates', element: gatedPage(['taskTemplates'], () => import('./pages/TaskTemplatesPage')) },
-        { path: 'tasks/new', element: gatedPage(['taskForm'], () => import('./pages/TaskFormPage')) },
-        { path: 'tasks/:id', element: gatedPage(['taskDetail', 'executions'], () => import('./pages/TaskDetailPage')) },
-        { path: 'tasks/:id/edit', element: gatedPage(['taskForm'], () => import('./pages/TaskFormPage')) },
+        {
+          path: 'task-templates',
+          element: gatedPage(['taskTemplates'], () => import('./pages/TaskTemplatesPage')),
+        },
+        {
+          path: 'tasks/new',
+          element: gatedPage(['taskForm'], () => import('./pages/TaskFormPage')),
+        },
+        {
+          path: 'tasks/:id',
+          element: gatedPage(['taskDetail', 'executions'], () => import('./pages/TaskDetailPage')),
+        },
+        {
+          path: 'tasks/:id/edit',
+          element: gatedPage(['taskForm'], () => import('./pages/TaskFormPage')),
+        },
         {
           path: 'tasks/:taskId/executions/:execId',
           element: gatedPage(['execDetail'], () => import('./pages/ExecutionDetailPage')),
         },
-        { path: 'executions', element: gatedPage(['executions'], () => import('./pages/ExecutionsPage')) },
+        {
+          path: 'executions',
+          element: gatedPage(['executions'], () => import('./pages/ExecutionsPage')),
+        },
         // P1-3：产物库——业务人员可见"我的交付物"（ADR-044 白名单内自主）；
         // 数据面由后端按 ownerUserId/项目角色过滤，管理页门控不动。
-        { path: 'artifacts', element: gatedPage(['artifacts'], () => import('./pages/ArtifactsPage')) },
-        { path: 'executors', element: gatedPage(['executorList'], () => import('./pages/ExecutorListPage')) },
+        {
+          path: 'artifacts',
+          element: gatedPage(['artifacts'], () => import('./pages/ArtifactsPage')),
+        },
+        {
+          path: 'executors',
+          element: gatedPage(['executorList'], () => import('./pages/ExecutorListPage')),
+        },
         // R5 RBAC: 安装向导依赖 ADMIN-only 的 install-cmd / executor-shared-token
         {
           path: 'executors/install',
           element: (
-            <RequireAdmin>{gatedPage(['executorInstall'], () => import('./pages/ExecutorInstallWizardPage'))}</RequireAdmin>
+            <RequireAdmin>
+              {gatedPage(['executorInstall'], () => import('./pages/ExecutorInstallWizardPage'))}
+            </RequireAdmin>
           ),
         },
-        { path: 'executors/:id', element: gatedPage(['executorDetail'], () => import('./pages/ExecutorDetailPage')) },
+        {
+          path: 'executors/:id',
+          element: gatedPage(['executorDetail'], () => import('./pages/ExecutorDetailPage')),
+        },
         // 节点管理（ADMIN）：GET /nodes 与 orphan/revoke 均为 ADMIN-only，整页门控。
         {
           path: 'nodes',
-          element: <RequireAdmin>{gatedPage(['nodes'], () => import('./pages/NodeManagementPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['nodes'], () => import('./pages/NodeManagementPage'))}
+            </RequireAdmin>
+          ),
         },
-        { path: 'client-employees', element: gatedPage(['nodes'], () => import('./pages/ClientEmployeesPage')) },
+        {
+          path: 'client-employees',
+          element: gatedPage(['nodes'], () => import('./pages/ClientEmployeesPage')),
+        },
         {
           path: 'users',
-          element: <RequireAdmin>{gatedPage(['users'], () => import('./pages/UserManagementPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['users', 'offboarding'], () => import('./pages/UserManagementPage'))}
+            </RequireAdmin>
+          ),
         },
-        { path: 'registry', element: gatedPage(['registry'], () => import('./pages/RegistryPage')) },
-        { path: 'settings', element: gatedPage(['settings'], () => import('./pages/settings/index')) },
+        {
+          path: 'registry',
+          element: gatedPage(['registry'], () => import('./pages/RegistryPage')),
+        },
+        {
+          path: 'settings',
+          element: gatedPage(['settings', 'aiFallback'], () => import('./pages/settings/index')),
+        },
         // R6 RBAC: 通知渠道配置（GET/PATCH /notification/channels）收紧为 ADMIN-only，
         // 页面整体为渠道配置表单，路由级门控（同 /audit 模式）
         {
@@ -151,76 +222,144 @@ export const router = createBrowserRouter(
             </RequireAdmin>
           ),
         },
-        { path: 'audit', element: <RequireAdmin>{gatedPage(['audit'], () => import('./pages/audit/index'))}</RequireAdmin> },
+        {
+          path: 'audit',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['audit'], () => import('./pages/audit/index'))}
+            </RequireAdmin>
+          ),
+        },
         // P3 中台管控：能力注册表（CRUD / resolve / dump），与管理面一致整页 ADMIN-only
         {
           path: 'capabilities',
-          element: <RequireAdmin>{gatedPage(['capabilities'], () => import('./pages/CapabilitiesPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['capabilities'], () => import('./pages/CapabilitiesPage'))}
+            </RequireAdmin>
+          ),
         },
         // 能力用量看板：stats 端点为 ADMIN-only，路由门控同 /capabilities
         {
           path: 'activation-stats',
           element: (
-            <RequireAdmin>{gatedPage(['activationStats'], () => import('./pages/ActivationStatsPage'))}</RequireAdmin>
+            <RequireAdmin>
+              {gatedPage(['activationStats'], () => import('./pages/ActivationStatsPage'))}
+            </RequireAdmin>
           ),
         },
-        { path: 'applications', element: gatedPage(['applicationList'], () => import('./pages/ApplicationListPage')) },
+        {
+          path: 'applications',
+          element: gatedPage(['applicationList'], () => import('./pages/ApplicationListPage')),
+        },
         // 数字员工：管理面功能（创建/版本/发布均 ADMIN-only），路由级门控同 /users、/audit。
         {
           path: 'employees',
-          element: <RequireAdmin>{gatedPage(['employeeList'], () => import('./pages/EmployeeListPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['employeeList'], () => import('./pages/EmployeeListPage'))}
+            </RequireAdmin>
+          ),
         },
         {
           path: 'employees/:id',
           // 编辑器经 api/capabilities 引用 capabilities.* 词条（invalidJsonObject 等），
           // gate 必须同拍装载 capabilities 单元，否则冷进详情页会闪 raw key。
-          element: <RequireAdmin>{gatedPage(['employeeDetail', 'capabilities'], () => import('./pages/EmployeeDetailPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['employeeDetail', 'capabilities', 'triggerRuns'], () => import('./pages/EmployeeDetailPage'))}
+            </RequireAdmin>
+          ),
         },
         // P1 S4 待裁决视图：ADMIN-only；复用 employeeDetail 词条单元，避免新建 i18n 路由单元。
         {
           path: 'employee-decisions',
-          element: <RequireAdmin>{gatedPage(['employeeDetail'], () => import('./pages/employee-decisions/EmployeeDecisionsPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['employeeDetail'], () => import('./pages/employee-decisions/EmployeeDecisionsPage'))}
+            </RequireAdmin>
+          ),
         },
         // Phase 2 配额层管理：页面文案全部落在静态 shell 单元，沿用员工页的 ADMIN 门控；
         // 不新建 i18n 路由单元，避免为一组管理页词条多拉一个 chunk。
         {
           path: 'employee-quota-layers',
-          element: <RequireAdmin>{gatedPage([], () => import('./pages/EmployeeQuotaLayersPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage([], () => import('./pages/EmployeeQuotaLayersPage'))}
+            </RequireAdmin>
+          ),
         },
         // P3-C / D-39 成本可见：ADMIN-only 只读报表页。词条在独立单元 `costReport`，
         // 由 gatedPage 与页面 chunk 合并装载（不占首屏 shell 单元）。
         {
           path: 'employee-cost-report',
-          element: <RequireAdmin>{gatedPage(['costReport'], () => import('./pages/EmployeeCostReportPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['costReport'], () => import('./pages/EmployeeCostReportPage'))}
+            </RequireAdmin>
+          ),
         },
-        { path: 'projects', element: gatedPage(['projects'], () => import('./pages/ProjectsPage')) },
+        {
+          path: 'projects',
+          element: gatedPage(['projects'], () => import('./pages/ProjectsPage')),
+        },
         // P1-2：项目详情统计。置于静态 `projects` 之后；`projects/:id` 单段动态，
         // 与 `projects/me/roles`（两段）不冲突。
-        { path: 'projects/:id', element: gatedPage(['projectDetail'], () => import('./pages/ProjectDetailPage')) },
+        {
+          path: 'projects/:id',
+          element: gatedPage(['projectDetail'], () => import('./pages/ProjectDetailPage')),
+        },
         {
           path: 'applications/:id',
           element: gatedPage(['applicationDetail'], () => import('./pages/ApplicationDetailPage')),
         },
         {
           path: 'executor-packages',
-          element: <RequireAdmin>{gatedPage(['executorPackages'], () => import('./pages/ExecutorPackagesPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['executorPackages'], () => import('./pages/ExecutorPackagesPage'))}
+            </RequireAdmin>
+          ),
         },
-        { path: 'sops', element: <RequireAdmin>{gatedPage(['sops'], () => import('./pages/SopsPage'))}</RequireAdmin> },
+        {
+          path: 'sops',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['sops'], () => import('./pages/SopsPage'))}
+            </RequireAdmin>
+          ),
+        },
         // 工作台：业务人员的自然语言入口（ADR-044 白名单内自主）；commit 只落 draft、
         // 发布/rewind 仍 ADMIN，数据面由后端主体与五道闸收窄。
-        { path: 'workbench', element: gatedPage(['workbench'], () => import('./pages/WorkbenchPage')) },
+        {
+          path: 'workbench',
+          element: gatedPage(['workbench', 'memoryHub', 'workbenchPrefs'], () => import('./pages/WorkbenchPage')),
+        },
         {
           path: 'sops/from-video',
-          element: <RequireAdmin>{gatedPage(['sopFromVideo'], () => import('./pages/SopFromVideoPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['sopFromVideo'], () => import('./pages/SopFromVideoPage'))}
+            </RequireAdmin>
+          ),
         },
         {
           path: 'agent-sessions',
-          element: <RequireAdmin>{gatedPage(['agentSessions'], () => import('./pages/AgentSessionsPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['agentSessions'], () => import('./pages/AgentSessionsPage'))}
+            </RequireAdmin>
+          ),
         },
         // R310：全局免审授权盘点（只读；ADMIN-only，词条门与会话页同属 agentSessions 单元）。
         {
           path: 'agent-grants',
-          element: <RequireAdmin>{gatedPage(['agentSessions'], () => import('./pages/AgentGrantsPage'))}</RequireAdmin>,
+          element: (
+            <RequireAdmin>
+              {gatedPage(['agentSessions'], () => import('./pages/AgentGrantsPage'))}
+            </RequireAdmin>
+          ),
         },
         // R39：第三方应用授权。同意页由第三方应用拉起（/oauth/authorize?client_id=…），
         // 「我的授权」是员工自助撤销入口。两页都在**已登录身份**下工作（授权、撤销都
@@ -236,7 +375,87 @@ export const router = createBrowserRouter(
         },
         // P1-4：待办收件箱——业务人员只读"待我审批/待我处理"；后端按会话归属过滤，
         // 写动作（approve/deny/resume）仍 ADMIN，InboxPage.canWrite 隐藏按钮。
-        { path: 'inbox', element: gatedPage(['inbox'], () => import('./pages/InboxPage')) },
+        {
+          path: 'inbox',
+          element: gatedPage(['inbox'], () => import('./pages/InboxPage')),
+        },
+        // R40 企业高频纵切：目标/委派/知识库/技能大厅/简报/我的凭据由后端按 grant 与归属收窄，
+        // 不对 USER 加前端 RequireAdmin；MCP / A2A 回调 / 审批中心与后端 ADMIN 守卫一致。
+        {
+          path: 'employee-goals',
+          element: gatedPage(['employeeGoals'], () => import('./pages/employee-goals/EmployeeGoalsPage').then((m) => ({
+              default: m.EmployeeGoalsPage,
+            })),
+          ),
+        },
+        {
+          path: 'employee-delegations',
+          element: gatedPage(['delegations'], () => import('./pages/employee-delegations/EmployeeDelegationsPage').then(
+              (m) => ({ default: m.EmployeeDelegationsPage }),
+            ),
+          ),
+        },
+        {
+          path: 'knowledge-base',
+          element: gatedPage(['knowledgeBase'], () => import('./pages/knowledge-base/KnowledgeBasePage').then((m) => ({
+              default: m.KnowledgeBasePage,
+            })),
+          ),
+        },
+        {
+          path: 'skill-hub',
+          element: gatedPage(['skillHub'], () => import('./pages/skill-hub/SkillHubPage').then((m) => ({
+              default: m.SkillHubPage,
+            })),
+          ),
+        },
+        {
+          path: 'me/credentials',
+          element: gatedPage(['myCredentials'], () => import('./pages/my-credentials/MyCredentialsPage').then((m) => ({
+              default: m.MyCredentialsPage,
+            })),
+          ),
+        },
+        {
+          path: 'employee-digests',
+          element: gatedPage(['employeeDigests'], () => import('./pages/employee-digests/EmployeeDigestsPage').then(
+              (m) => ({ default: m.EmployeeDigestsPage }),
+            ),
+          ),
+        },
+        {
+          path: 'mcp-servers',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['mcpServers'], () => import('./pages/mcp-servers/McpServersPage').then((m) => ({
+                  default: m.McpServersPage,
+                })),
+              )}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'a2a-callbacks',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['a2aCallbacks'], () => import('./pages/a2a-callbacks/A2aCallbacksPage').then((m) => ({
+                  default: m.A2aCallbacksPage,
+                })),
+              )}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'approval-center',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['approvalCenter'], () => import('./pages/approval-center/ApprovalCenterPage').then(
+                  (m) => ({ default: m.ApprovalCenterPage }),
+                ),
+              )}
+            </RequireAdmin>
+          ),
+        },
       ],
     },
   ],
@@ -244,5 +463,5 @@ export const router = createBrowserRouter(
     future: {
       v7_relativeSplatPath: true,
     },
-  }
+  },
 );

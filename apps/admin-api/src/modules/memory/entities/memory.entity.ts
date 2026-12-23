@@ -3,6 +3,7 @@ import {
   PrimaryGeneratedColumn,
   Column,
   CreateDateColumn,
+  UpdateDateColumn,
 } from "typeorm";
 
 /**
@@ -13,6 +14,20 @@ export type MemoryScope = "role" | "team" | "private" | "task";
 
 /** 敏感级（与迁移 `chk_memory_sensitivity` 同值域）。 */
 export type MemorySensitivity = "public" | "internal" | "sensitive";
+
+/**
+ * 记忆种类（R40-S3）：
+ * - `fact`：既有事实/偏好条目（存量与新增私人记忆的缺省值）；
+ * - `episode`：工作项终态自动沉淀的情景记录；
+ * - `experience`：人工沉淀的可复用经验条目。
+ */
+export type MemoryKind = "fact" | "episode" | "experience";
+
+/** 经验 / 情景结果（与迁移 `chk_memory_outcome` 同值域）。 */
+export type MemoryOutcome = "succeeded" | "failed" | "cancelled";
+
+/** 记忆来源类型（episode 自动来自工作项；experience 人工补录）。 */
+export type MemorySourceType = "work_item" | "goal" | "manual";
 
 /**
  * `memory` 表：员工 × 使用者四域记忆（Phase 1 仅 private 域接线）。
@@ -69,6 +84,29 @@ export class Memory {
   @Column({ name: "ttl_at", type: "timestamptz", nullable: true })
   ttlAt: Date | null;
 
+  /** 记忆种类，缺省 `fact`；存量行由迁移默认值收口，不回填。 */
+  @Column({ name: "kind", type: "varchar", length: 16, default: "fact" })
+  kind: MemoryKind;
+
+  /** 终态结果（episode / experience 可选）；普通事实记忆恒 NULL。 */
+  @Column({ name: "outcome", type: "varchar", length: 16, nullable: true })
+  outcome: MemoryOutcome | null;
+
+  /** 来源实体类型（如 `work_item` / `manual`）；无来源引用时 NULL。 */
+  @Column({ name: "source_type", type: "varchar", length: 32, nullable: true })
+  sourceType: MemorySourceType | null;
+
+  /** 来源实体 id（与 `sourceType` 配对）；episode 幂等去重键的一部分。 */
+  @Column({ name: "source_id", type: "varchar", length: 64, nullable: true })
+  sourceId: string | null;
+
+  /** 逗号分隔标签（解析口径：trim 后按 `,` 切分、丢弃空串）；不做 JSON。 */
+  @Column({ name: "tags", type: "text", nullable: true })
+  tags: string | null;
+
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;
+
+  @UpdateDateColumn({ name: "updated_at", type: "timestamptz" })
+  updatedAt: Date;
 }

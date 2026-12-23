@@ -1,0 +1,142 @@
+/**
+ * R40-W2：订阅计划 Tab 面板（订阅列表 + 启停 / 通知开关 + 编辑 / 删除）。
+ * 状态与回调由父页面通过 props 传入；面板只负责展示与交互编排。
+ */
+import { useTranslation } from 'react-i18next';
+import {
+  Button,
+  Empty,
+  Popconfirm,
+  Space,
+  Switch,
+  Table,
+  Tag,
+  Typography,
+} from 'antd';
+
+import type { Subscription } from './types';
+import { periodTypeLabel, weekdayLabel } from './labels';
+import LoadingState from '../../components/LoadingState';
+import StateError from '../../components/StateError';
+
+const { Text } = Typography;
+
+interface SubscriptionListPanelProps {
+  subs: Subscription[];
+  loading: boolean;
+  error: string | null;
+  employeeName: (id: string) => string;
+  onOpenModal: (sub: Subscription | null) => void;
+  onToggleNotify: (sub: Subscription, next: boolean) => void;
+  onToggleEnabled: (sub: Subscription, next: boolean) => void;
+  onRemove: (sub: Subscription) => void;
+  onRetry: () => void;
+}
+
+export function SubscriptionListPanel({
+  subs,
+  loading,
+  error,
+  employeeName,
+  onOpenModal,
+  onToggleNotify,
+  onToggleEnabled,
+  onRemove,
+  onRetry,
+}: SubscriptionListPanelProps) {
+  const { t } = useTranslation();
+
+  const subColumns = [
+    {
+      title: t('employeeDigests.column.employee'),
+      dataIndex: 'employeeId',
+      render: (id: string) => employeeName(id),
+    },
+    {
+      title: t('employeeDigests.column.periodType'),
+      dataIndex: 'periodType',
+      render: (type: Subscription['periodType']) => (
+        <Tag>{periodTypeLabel(t, type)}</Tag>
+      ),
+    },
+    {
+      title: t('employeeDigests.column.pushTime'),
+      render: (_: unknown, row: Subscription) => (
+        <Space size={4}>
+          <Text>
+            {String(row.hour).padStart(2, '0')}:
+            {String(row.minute).padStart(2, '0')}
+          </Text>
+          {row.periodType === 'weekly' && (
+            <Text type="secondary">· {weekdayLabel(t, row.weekday)}</Text>
+          )}
+        </Space>
+      ),
+    },
+    {
+      title: t('employeeDigests.column.notify'),
+      dataIndex: 'notifyEnabled',
+      render: (value: boolean, row: Subscription) => (
+        <Switch
+          checked={value}
+          onChange={(next) => onToggleNotify(row, next)}
+        />
+      ),
+    },
+    {
+      title: t('employeeDigests.column.enabled'),
+      dataIndex: 'enabled',
+      render: (value: boolean, row: Subscription) => (
+        <Switch
+          checked={value}
+          onChange={(next) => onToggleEnabled(row, next)}
+        />
+      ),
+    },
+    {
+      title: t('employeeDigests.column.lastLabel'),
+      dataIndex: 'lastDeliveredPeriodLabel',
+      render: (value: string | null) =>
+        value ?? <Text type="secondary">—</Text>,
+    },
+    {
+      title: t('employeeDigests.column.actions'),
+      render: (_: unknown, row: Subscription) => (
+        <Space size={4}>
+          <Button type="link" size="small" onClick={() => onOpenModal(row)}>
+            {t('employeeDigests.action.edit')}
+          </Button>
+          <Popconfirm
+            title={t('employeeDigests.subscription.deleteConfirm')}
+            onConfirm={() => onRemove(row)}
+          >
+            <Button type="link" size="small" danger>
+              {t('employeeDigests.action.delete')}
+            </Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ];
+
+  if (loading) {
+    return <LoadingState tip={t('employeeDigests.state.loading')} />;
+  }
+  if (error) {
+    return <StateError error={error} onRetry={onRetry} />;
+  }
+
+  return (
+    <Table
+      rowKey="id"
+      columns={subColumns}
+      dataSource={subs}
+      pagination={false}
+      locale={{
+        emptyText: (
+          <Empty description={t('employeeDigests.subscription.empty')} />
+        ),
+      }}
+    />
+  );
+}

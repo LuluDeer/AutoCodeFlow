@@ -28,6 +28,7 @@ import { DISPATCH_TO_MY_NODE_SPEC } from "./dispatch-to-my-node";
 /**
  * 工具定义（喂给 LLM 的 function-calling schema + 本地执行信息）。
  */
+import { MCP_META_TOOL_SPECS } from "./mcp-meta-tools";
 export interface AgentToolSpec {
   name: string;
   description: string;
@@ -157,11 +158,8 @@ const pagination = {
   },
 } as const;
 
-const uuid = (desc: string) => ({
-  type: "string",
-  format: "uuid",
-  description: desc,
-});
+// prettier-ignore
+const uuid = (desc: string) => ({ type: "string", format: "uuid", description: desc });
 
 const str = (desc: string) => ({ type: "string", description: desc });
 
@@ -1477,6 +1475,7 @@ export const AGENT_INTERNAL_TOOL_SPECS: readonly AgentToolSpec[] = [
     effectBound: "call",
     resourceKind: "none",
   },
+  ...MCP_META_TOOL_SPECS,
 ];
 
 /** 闸门与 LLM 可见的全集：收编工具 + 内部工具（设计文档 10 §调整2）。 */

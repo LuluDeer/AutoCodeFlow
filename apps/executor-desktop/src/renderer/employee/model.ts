@@ -353,3 +353,101 @@ export function isTerminalStatus(status: string): boolean {
 export function shouldPollDetail(active: boolean, status: string | null): boolean {
   return active && status !== null && !isTerminalStatus(status);
 }
+
+// ── R40-S9：会话产物回流 + 四域记忆人话面 ──────────────────────────────────
+
+/** 记忆域封闭值域（与后端 EmployeeDeskMemoryItemDto.scope 同源）。 */
+export const MEMORY_SCOPE_VALUES = ['private', 'team', 'role', 'task'] as const;
+export type MemoryScope = (typeof MEMORY_SCOPE_VALUES)[number];
+
+/** 敏感级封闭值域（与后端 EmployeeDeskMemoryItemDto.sensitivity 同源）。 */
+const MEMORY_SENSITIVITY_VALUES = ['public', 'internal', 'sensitive'] as const;
+export type MemorySensitivity = (typeof MEMORY_SENSITIVITY_VALUES)[number];
+
+export interface EmployeeArtifactView {
+  id: string;
+  executionId: string;
+  name: string;
+  sizeBytes: number;
+  contentType: string;
+  createdAt: string | null;
+  downloadUrl: string;
+}
+
+export interface EmployeeMemoryView {
+  id: string;
+  employeeId: string;
+  scope: MemoryScope;
+  content: string;
+  sensitivity: MemorySensitivity;
+  createdAt: string | null;
+  updatedAt: string | null;
+  ttlAt: string | null;
+}
+
+/** 产物行归一：缺 id/name 整行丢弃；size 非数字回落 0。 */
+export function normalizeSessionArtifact(row: Record<string, unknown>): EmployeeArtifactView | null {
+  const id = str(row.id);
+  const name = str(row.name);
+  if (!id || !name) return null;
+  return {
+    id,
+    executionId: str(row.executionId) ?? '',
+    name,
+    sizeBytes: num(row.size) ?? 0,
+    contentType: str(row.contentType) ?? 'application/octet-stream',
+    createdAt: str(row.createdAt),
+    downloadUrl: str(row.downloadUrl) ?? '',
+  };
+}
+
+/** 记忆行归一：scope 不在封闭值域内整行丢弃（坏形状不塞进任何分组）。 */
+export function normalizeEmployeeMemory(row: Record<string, unknown>): EmployeeMemoryView | null {
+  const id = str(row.id);
+  const content = str(row.content);
+  const scopeRaw = str(row.scope);
+  if (!id || !content || !scopeRaw) return null;
+  const scope = (MEMORY_SCOPE_VALUES as readonly string[]).includes(scopeRaw)
+    ? (scopeRaw as MemoryScope)
+    : null;
+  if (!scope) return null;
+  const rawSensitivity = str(row.sensitivity);
+  const sensitivity = (MEMORY_SENSITIVITY_VALUES as readonly string[]).includes(rawSensitivity ?? '')
+    ? (rawSensitivity as MemorySensitivity)
+    : 'internal';
+  return {
+    id,
+    employeeId: str(row.employeeId) ?? '',
+    scope,
+    content,
+    sensitivity,
+    createdAt: str(row.createdAt),
+    updatedAt: str(row.updatedAt),
+    ttlAt: str(row.ttlAt),
+  };
+}
+
+/** 字节数 → 人话大小：<1KB 按 B，<1MB 按 KB（1 位小数），否则 MB（1 位小数）。 */
+export function formatArtifactSize(bytes: number): string {
+  const n = typeof bytes === 'number' && Number.isFinite(bytes) && bytes >= 0 ? bytes : 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// ── 提示词历史（本地、按员工隔离）─────────────────────────────────────────
+
+export const PROMPT_HISTORY_LIMIT = 30;
+export const PROMPT_HISTORY_MAX_LEN = 2_000;
+
+/**
+ * 历史入栈：同内容去重置顶，超长截断到 2000 字，上限 30 条。
+ * 空文本原样返回；非数组 prev 按空数组处理。纯函数，无 localStorage 副作用。
+ */
+export function pushPromptHistory(prev: string[], prompt: string): string[] {
+  const text = typeof prompt === 'string' ? prompt.trim() : '';
+  if (!text) return Array.isArray(prev) ? [...prev] : [];
+  const clipped = text.length > PROMPT_HISTORY_MAX_LEN ? text.slice(0, PROMPT_HISTORY_MAX_LEN) : text;
+  const rest = (Array.isArray(prev) ? prev : []).filter((item) => item !== clipped);
+  return [clipped, ...rest].slice(0, PROMPT_HISTORY_LIMIT);
+}

@@ -162,10 +162,10 @@ export const MEMORY_SEARCH_COUNT_SQL = `
 export const MEMORY_INSERT_SQL = `
   INSERT INTO "memory"
     ("employee_id", "scope", "owner_user_id", "team_id", "thread_id",
-     "content", "sensitivity")
-  VALUES ($1, 'private', $2, NULL, NULL, $3, $4)
+     "content", "sensitivity", "tags")
+  VALUES ($1, 'private', $2, NULL, NULL, $3, $4, $5)
   RETURNING "id", "employee_id" AS "employeeId", "scope", "content",
-            "sensitivity", "created_at" AS "createdAt"
+            "sensitivity", "tags", "created_at" AS "createdAt"
 `;
 
 /**
@@ -177,6 +177,17 @@ export const MEMORY_DELETE_SQL = `
   DELETE FROM "memory"
    WHERE "id" = $1 AND "owner_user_id" = $2 AND "scope" = 'private'
    RETURNING "id", "employee_id" AS "employeeId", "sensitivity"
+`;
+
+/**
+ * 私人记忆条件 UPDATE：`id + owner_user_id + scope='private'` 三谓词在 SQL WHERE。
+ * 可更新字段由 service 按 patch 是否提供动态拼 SET（未提供的字段保留原值）；
+ * RETURNING 投影新列，供 controller 返回与审计使用。
+ */
+export const MEMORY_UPDATE_RETURNING = `
+  RETURNING "id", "employee_id" AS "employeeId", "scope", "content",
+            "sensitivity", "tags", "kind", "outcome",
+            "created_at" AS "createdAt", "updated_at" AS "updatedAt"
 `;
 
 /* ───────────────────────── role 域（岗位共享只读）───────────────────────── */
@@ -342,6 +353,36 @@ export function escapeLikePattern(input: string): string {
   return input.replace(/\\/g, "\\\\").replace(/[%_]/g, "\\$&");
 }
 
+/**
+ * 标签串归一化（R40-S3）：统一逗号分隔口径。
+ * 入参 undefined → undefined（调用方表示「不改」）；其余按 `,` 切分、逐项 trim、
+ * 丢弃空串后重新 join；全部为空 → NULL。
+ */
+export function normalizeTags(
+  input: string | undefined,
+): string | undefined | null {
+  if (input === undefined) return undefined;
+  const parts = input
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  return parts.length === 0 ? null : parts.join(",");
+}
+
+/** 私人记忆 PATCH 的返回行（含新增 kind/tags/outcome/updatedAt 投影）。 */
+export interface PrivateMemoryUpdateRow {
+  id: string;
+  employeeId: string;
+  scope: string;
+  content: string;
+  sensitivity: MemorySensitivity;
+  tags: string | null;
+  kind: string;
+  outcome: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 function isMemorySensitivity(value: unknown): value is MemorySensitivity {
   return (
     typeof value === "string" &&
@@ -452,6 +493,7 @@ export class MemoryService {
       ownerUserId: number;
       content: string;
       sensitivity?: MemorySensitivity;
+      tags?: string;
     },
     actor?: { id?: number; username?: string } | null,
   ): Promise<PrivateMemoryRow> {
@@ -480,6 +522,7 @@ export class MemoryService {
         detail: "sensitivity 仅接受 public/internal/sensitive",
       });
     }
+    const tags = normalizeTags(input.tags);
 
     // 写入前校验 employee 存在（repository/DataSource 均可；这里用 repo.manager.query）。
     const employees = (await this.repo.manager.query(
@@ -497,6 +540,7 @@ export class MemoryService {
       input.ownerUserId,
       content,
       sensitivity,
+      tags,
     ])) as PrivateMemoryRow[];
     const row = rows[0];
     // 审计只记元数据：正文 content / 关键词 / ownerUserId 一律不进 detail。
@@ -511,6 +555,7 @@ export class MemoryService {
         memoryId: row.id,
         sensitivity: row.sensitivity,
         contentLength: content.length,
+        tags,
       },
     });
     return row;
@@ -919,6 +964,97 @@ export class MemoryService {
         sensitivity: deleted.sensitivity,
       },
     });
+  }
+
+  /**
+   * 修改本人 private 记忆（R40-S3）。
+   *
+   * 条件 UPDATE 谓词固定 `id + owner_user_id + scope='private'`；0 行（不存在 / 别人的 /
+   * 非 private）统一 404 `MEMORY_EPISODE_NOT_FOUND`，不区分三种原因。team / role 域
+   * 不开放普通用户旁路 PATCH（团队记忆的变更仍走既有升格审批端点）。
+   */
+  async updatePrivate(
+    id: string,
+    ownerUserId: number,
+    patch: {
+      content?: string;
+      sensitivity?: MemorySensitivity;
+      tags?: string;
+    },
+    actor?: { id?: number; username?: string } | null,
+  ): Promise<PrivateMemoryUpdateRow> {
+    const content =
+      patch.content !== undefined ? patch.content.trim() : undefined;
+    if (content !== undefined && !content) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "content 不能为空",
+      });
+    }
+    if (content !== undefined && content.length > MEMORY_CONTENT_MAX_LENGTH) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: `content 长度不能超过 ${MEMORY_CONTENT_MAX_LENGTH}`,
+      });
+    }
+    const tags = normalizeTags(patch.tags);
+    if (
+      patch.sensitivity !== undefined &&
+      !isMemorySensitivity(patch.sensitivity)
+    ) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "sensitivity 仅接受 public/internal/sensitive",
+      });
+    }
+
+    const setParts: string[] = [];
+    const params: unknown[] = [id, ownerUserId];
+    let idx = 3;
+    if (content !== undefined) {
+      setParts.push(`"content" = $${idx++}`);
+      params.push(content);
+    }
+    if (patch.sensitivity !== undefined) {
+      setParts.push(`"sensitivity" = $${idx++}`);
+      params.push(patch.sensitivity);
+    }
+    if (tags !== undefined) {
+      setParts.push(`"tags" = $${idx++}`);
+      params.push(tags);
+    }
+    if (setParts.length === 0) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "至少提供一个可更新字段",
+      });
+    }
+    setParts.push(`"updated_at" = now()`);
+
+    const sql = `UPDATE "memory" SET ${setParts.join(", ")}
+       WHERE "id" = $1 AND "owner_user_id" = $2 AND "scope" = 'private'
+       ${MEMORY_UPDATE_RETURNING}`;
+    // PG 对 UPDATE/DELETE 返回 `[rows, rowCount]` 二元组（与 deletePrivate 同特例），
+    // 这里兼容裸 rows 形态，避免把 tuple 当数组判空。
+    const result = (await this.repo.manager.query(sql, params)) as
+      PrivateMemoryUpdateRow[] | [PrivateMemoryUpdateRow[], number];
+    const rows = Array.isArray(result[0]) ? result[0] : result;
+    if (rows.length === 0) {
+      throw new AppError(ErrorCode.MEMORY_EPISODE_NOT_FOUND, { id });
+    }
+    recordOwnershipAssertion("memory", "write");
+    const row = rows[0] as PrivateMemoryUpdateRow;
+    await this.writeMemoryAudit({
+      action: "employee.memory.update",
+      resource: "employee",
+      resourceId: row.employeeId,
+      userId: actor?.id,
+      username: actor?.username,
+      detail: {
+        employeeId: row.employeeId,
+        memoryId: row.id,
+        sensitivity: row.sensitivity,
+        contentLength: row.content.length,
+        tags: row.tags,
+      },
+    });
+    return row;
   }
 
   /**

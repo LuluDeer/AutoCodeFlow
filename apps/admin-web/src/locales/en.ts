@@ -12,6 +12,20 @@
 // 不要再写回本文件（本文件只做合并）。历史片段文件（diagfail.* / diagoffline.* /
 // diaginbox.* / diagwb.* / resourcepages.*）的词条已并入各单元；若在片段文件里新增键，
 // __tests__/first-paint-no-unused-vendor.test.ts 的「片段键 ⊆ 单元键」守卫会点名。
+import employeeGoals from './groups/employeeGoals.en';
+import triggerRuns from './groups/triggerRuns.en';
+import memoryHub from './groups/memoryHub.en';
+import delegations from './groups/delegations.en';
+import knowledgeBase from './groups/knowledgeBase.en';
+import myCredentials from './groups/myCredentials.en';
+import skillHub from './groups/skillHub.en';
+import workbenchPrefs from './groups/workbenchPrefs.en';
+import offboarding from './groups/offboarding.en';
+import aiFallback from './groups/aiFallback.en';
+import mcpServers from './groups/mcpServers.en';
+import a2aCallbacks from './groups/a2aCallbacks.en';
+import employeeDigests from './groups/employeeDigests.en';
+import approvalCenter from './groups/approvalCenter.en';
 import shell from './groups/shell.en';
 import shared from './groups/shared.en';
 import rest from './groups/rest.en';
@@ -92,4 +106,18 @@ export default {
   ...orchestration,
   ...costReport,
   ...appAuthz,
+  ...employeeGoals,
+  ...triggerRuns,
+  ...memoryHub,
+  ...delegations,
+  ...knowledgeBase,
+  ...myCredentials,
+  ...skillHub,
+  ...workbenchPrefs,
+  ...offboarding,
+  ...aiFallback,
+  ...mcpServers,
+  ...a2aCallbacks,
+  ...employeeDigests,
+  ...approvalCenter,
 } as const;

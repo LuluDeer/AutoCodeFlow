@@ -29,17 +29,39 @@ export type ResourceOptionGroup = {
 type Translate = (key: string) => string;
 
 /** 按域分组、组内字母序。resources 数组的字符串字面量是守卫的扫描对象，勿改成模板。 */
-export const AUDIT_RESOURCE_GROUPS: readonly { labelKey: string; resources: readonly string[] }[] = [
-  { labelKey: 'audit.group.task', resources: ['task', 'task_execution', 'task_template'] },
-  { labelKey: 'audit.group.application', resources: ['application', 'app_deployment', 'artifact'] },
-  { labelKey: 'audit.group.employee', resources: ['employee', 'employee_grant_request', 'employee_decision'] },
-  { labelKey: 'audit.group.sop', resources: ['sop', 'sop_assignment', 'sop_clarification'] },
+export const AUDIT_RESOURCE_GROUPS: readonly {
+  labelKey: string;
+  resources: readonly string[];
+}[] = [
+  {
+    labelKey: 'audit.group.task',
+    resources: ['task', 'task_execution', 'task_template'],
+  },
+  {
+    labelKey: 'audit.group.application',
+    resources: ['application', 'app_deployment', 'artifact'],
+  },
+  {
+    labelKey: 'audit.group.employee',
+    resources: [
+      'employee',
+      'employee_goal',
+      'employee_grant_request',
+      'employee_decision',
+      'kb-doc',
+    ],
+  },
+  {
+    labelKey: 'audit.group.sop',
+    resources: ['sop', 'sop_assignment', 'sop_clarification'],
+  },
   {
     labelKey: 'audit.group.auth',
     // R39：app_authorization（OAuth 授权关系）与 credential / user_credential
     // （用户级凭据库及其下发授权）都是「谁能以我的身份做什么」，与既有 auth 域同组。
     resources: [
       'agent_approval',
+      'approval_center',
       'api_key',
       'app_authorization',
       'app_client',
@@ -61,9 +83,28 @@ export const AUDIT_RESOURCE_GROUPS: readonly { labelKey: string; resources: read
       'notification_silence',
     ],
   },
-  { labelKey: 'audit.group.eventSubscription', resources: ['event_subscription', 'event_subscription_dead_letter'] },
-  { labelKey: 'audit.group.configExecutor', resources: ['config', 'executor', 'node', 'capability', 'capability-installation', 'workbench', 'ai_provider', 'im_identity'] },
-  { labelKey: 'audit.group.registry', resources: ['registry', 'registry-package'] },
+  {
+    labelKey: 'audit.group.eventSubscription',
+    resources: ['event_subscription', 'event_subscription_dead_letter'],
+  },
+  {
+    labelKey: 'audit.group.configExecutor',
+    resources: [
+      'config',
+      'executor',
+      'node',
+      'capability',
+      'capability-installation',
+      'workbench',
+      'ai_provider',
+      'ai_fallback',
+      'im_identity',
+    ],
+  },
+  {
+    labelKey: 'audit.group.registry',
+    resources: ['registry', 'registry-package'],
+  },
 ];
 
 /** antd `<Select options>` 的分组形状（label=翻译后的域名，options=该域的 resource token）。 */
@@ -82,7 +123,10 @@ const KNOWN_AUDIT_RESOURCES = new Set<string>(
  * 审计列表资源类型展示名：对已收录的 25 项，按 `audit.resource.` 前缀拼接 token
  * 组成 key 交给 t() 翻译，输出中英文；未知 token 原样回退（保留可检索性，不抹成"未知资源"）。
  */
-export function formatAuditResource(v: string | null | undefined, t: Translate): string {
+export function formatAuditResource(
+  v: string | null | undefined,
+  t: Translate,
+): string {
   if (!v) return '—';
   if (!KNOWN_AUDIT_RESOURCES.has(v)) return v;
   const key = `audit.resource.${v}`;

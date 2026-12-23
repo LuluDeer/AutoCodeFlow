@@ -38,9 +38,11 @@ import {
  *
  * ## 状态码
  *
- * · 兑换成功 = 200（`{ access_token, token_type, expires_in, scope }`）；
+ * · 兑换/轮换成功 = 200（`{ access_token, token_type, expires_in, scope,
+ *   refresh_token, refresh_expires_in }`）；
  * · 撤销 = 204（RFC 7009 要求幂等且不透露授权是否存在）；
  * · 凭据错 = 401 `OAUTH_CLIENT_UNAUTHORIZED`；码/校验错 = 400 `OAUTH_INVALID_GRANT`；
+ * · 刷新兑换失败 = 400 `OAUTH_REFRESH_INVALID_GRANT`（原因不外露）；
  * · 授权已撤销 = 409 `OAUTH_AUTHORIZATION_REVOKED`。
  */
 @ApiTags("App Authorization")
@@ -54,28 +56,35 @@ export class OAuthTokenController {
   @WriteGuard("app-authorization-token", {
     scope: "token",
     reason:
-      "OAuth 令牌端点的调用方是第三方服务端进程：凭据是 client_id/client_secret（+ 一次性 code + PKCE verifier），不是平台会话；授权在 service 内按客户端凭据 + 码一次性 + S256 逐项校验",
+      "OAuth 令牌端点的调用方是第三方服务端进程：凭据是 client_id/client_secret（授权码模式另加一次性 code + PKCE verifier，刷新模式另加 refresh_token），不是平台会话；授权在 service 内按客户端凭据 + 码一次性/S256 或刷新令牌轮换逐项校验",
   })
   @ApiOperation({
-    summary: "授权码换不透明访问令牌（PKCE S256；码一次性；只回 15 分钟令牌）",
+    summary:
+      "令牌端点：授权码换不透明访问令牌（PKCE S256；码一次性），或刷新令牌轮换（一次一换 + 重放族吊销）",
     description:
-      "校验顺序：client 凭据 → 码存在且属于该客户端 → 条件消费（consumedAt IS NULL，命中 0 行即 invalid_grant）" +
-      " → 未过期 → redirect_uri 逐字节相等 → PKCE S256 → 同意行未撤销。",
+      "authorization_code：client 凭据 → 码存在且属于该客户端 → 条件消费（consumedAt IS NULL，命中 0 行即 invalid_grant）" +
+      " → 未过期 → redirect_uri 逐字节相等 → PKCE S256 → 同意行未撤销。" +
+      " refresh_token：client 凭据 → 按哈希定位刷新令牌 → 绑定/未撤销/未过期/家族未超上限/同意行未撤销 → 条件抢占旧行 → 插入后继令牌并轮换访问令牌；旧令牌重放触发整族吊销。",
   })
   @ApiOkResponse({ type: OAuthTokenResponseDto })
   @ApiUnauthorizedResponse({ description: "OAUTH_CLIENT_UNAUTHORIZED" })
   @ApiBadRequestResponse({
-    description: "OAUTH_INVALID_GRANT / OAUTH_REDIRECT_URI_MISMATCH",
+    description:
+      "OAUTH_INVALID_GRANT / OAUTH_REDIRECT_URI_MISMATCH / OAUTH_REFRESH_INVALID_GRANT",
   })
   token(@Body() dto: OAuthTokenRequestDto): Promise<OAuthTokenResponseDto> {
-    return this.svc.exchangeCode({
-      grantType: dto.grant_type,
-      code: dto.code,
+    const base = {
       clientId: dto.client_id,
       clientSecret: dto.client_secret,
-      codeVerifier: dto.code_verifier,
-      redirectUri: dto.redirect_uri,
-    });
+      code: dto.code ?? "",
+      codeVerifier: dto.code_verifier ?? "",
+      redirectUri: dto.redirect_uri ?? "",
+      refreshToken: dto.refresh_token ?? "",
+    };
+    if (dto.grant_type === "refresh_token") {
+      return this.svc.refreshToken({ ...base, grantType: dto.grant_type });
+    }
+    return this.svc.exchangeCode({ ...base, grantType: dto.grant_type });
   }
 
   @Post("revoke")

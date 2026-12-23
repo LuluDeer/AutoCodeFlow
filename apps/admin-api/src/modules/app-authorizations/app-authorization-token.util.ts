@@ -32,6 +32,25 @@ export const ACCESS_TOKEN_TTL_SECONDS = 900;
 /** 授权码有效期（秒）：5 分钟（RFC 6749 §4.1.2 的建议上限）。 */
 export const AUTHORIZATION_CODE_TTL_SECONDS = 300;
 
+/** 刷新令牌的明文前缀（ACF App Authorization Refresh）。 */
+export const APP_REFRESH_TOKEN_PREFIX = "rt_";
+
+/** 刷新令牌默认有效期（天）：env `OAUTH_REFRESH_TTL_DAYS` 未配置/非法时回落。 */
+export const REFRESH_TOKEN_TTL_DAYS_DEFAULT = 7;
+
+/** 刷新令牌 TTL 允许区间（天）：下限 1、上限 30，越界按限幅收敛。 */
+export const REFRESH_TOKEN_TTL_DAYS_MIN = 1;
+export const REFRESH_TOKEN_TTL_DAYS_MAX = 30;
+
+/** 刷新令牌家族绝对寿命（天）：首次签发 = now + 30 天，轮换沿用不后延。 */
+export const REFRESH_FAMILY_TTL_DAYS = 30;
+
+/** 一天的秒数（刷新令牌 `expires_in` 换算用）。 */
+export const ONE_DAY_SECONDS = 86_400;
+
+/** 审计/日志里使用的哈希指纹长度（前 8 位；绝不记哈希全值或明文）。 */
+export const TOKEN_FINGERPRINT_LEN = 8;
+
 /** PKCE 摘要/校验串的合法长度与字符集（RFC 7636 §4.2 的 unreserved 集合）。 */
 export const PKCE_PATTERN = /^[A-Za-z0-9\-._~]{43,128}$/;
 
@@ -55,6 +74,34 @@ export function generateAuthorizationCode(): GeneratedSecret {
 export function generateAccessToken(): GeneratedSecret {
   const plaintext = APP_ACCESS_TOKEN_PREFIX + base64url(randomBytes(32));
   return { plaintext, hash: hashApiKey(plaintext) };
+}
+
+/** 不透明刷新令牌：`rt_` + 32 随机字节 base64url（与访问令牌同一生成口径）。 */
+export function generateRefreshToken(): GeneratedSecret {
+  const plaintext = APP_REFRESH_TOKEN_PREFIX + base64url(randomBytes(32));
+  return { plaintext, hash: hashApiKey(plaintext) };
+}
+
+/**
+ * 解析刷新令牌 TTL（天）：读 env `OAUTH_REFRESH_TTL_DAYS`，限幅
+ * `[1, 30]`；缺省 / 非整数 / 越界一律回落默认 7 天（fail-closed 到最短合法档）。
+ *
+ * 纯函数，便于单测；env 读取在调用边界完成（入参 `raw`）。
+ */
+export function parseRefreshTtlDays(raw: string | undefined): number {
+  const trimmed = (raw ?? "").trim();
+  if (trimmed === "") return REFRESH_TOKEN_TTL_DAYS_DEFAULT;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isInteger(parsed)) return REFRESH_TOKEN_TTL_DAYS_DEFAULT;
+  return Math.min(
+    REFRESH_TOKEN_TTL_DAYS_MAX,
+    Math.max(REFRESH_TOKEN_TTL_DAYS_MIN, parsed),
+  );
+}
+
+/** 取哈希前 N 位作审计/日志指纹（不记哈希全值，更不记明文）。 */
+export function fingerprintOf(hash: string): string {
+  return hash.slice(0, TOKEN_FINGERPRINT_LEN);
 }
 
 export type AccessTokenShapeReason =
@@ -94,6 +141,24 @@ export function accessTokenHashOf(token: unknown): AccessTokenShape {
   }
   // 前缀 + 43 字符 base64url = 47；留一点余量挡掉明显伪造成长串的输入。
   if (token.length < 47 || token.length > 128) {
+    return { ok: false, reason: "bad_length" };
+  }
+  return { ok: true, hash: hashApiKey(token) };
+}
+
+/**
+ * 校验刷新令牌的**形态**并给出查询用的哈希。
+ *
+ * 与访问令牌同口径：形态闸放在 DB 查询之前——`aca_`/`acf_`/JWT/空串都必须
+ * 在这里就退出，不产生一次按哈希的查询。
+ */
+export function refreshTokenHashOf(token: unknown): AccessTokenShape {
+  if (typeof token !== "string") return { ok: false, reason: "not_a_string" };
+  if (!token.startsWith(APP_REFRESH_TOKEN_PREFIX)) {
+    return { ok: false, reason: "missing_prefix" };
+  }
+  // 前缀 + 43 字符 base64url = 46；留余量挡掉明显伪造成长串的输入。
+  if (token.length < 46 || token.length > 128) {
     return { ok: false, reason: "bad_length" };
   }
   return { ok: true, hash: hashApiKey(token) };

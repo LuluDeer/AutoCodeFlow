@@ -152,6 +152,82 @@ test('轮询判据：active 且非终态才轮询', () => {
   check(model.shouldPollDetail(true, null) === false, '无状态不应轮询');
 });
 
+test('会话产物归一：字段对齐 EmployeeDeskSessionArtifactItemDto', () => {
+  const page = model.normalizePaged(
+    {
+      data: [
+        {
+          id: 'a1',
+          executionId: 'e1',
+          name: '报告.pdf',
+          size: 2048,
+          contentType: 'application/pdf',
+          createdAt: '2026-12-24T10:00:00Z',
+          downloadUrl: '/api/tasks/executions/e1/artifacts/报告.pdf',
+        },
+        { id: 'a2', name: null },
+      ],
+      total: 2,
+    },
+    model.normalizeSessionArtifact,
+  );
+  check(page.items.length === 1, '坏行未丢弃');
+  const a = page.items[0];
+  check(a.sizeBytes === 2048 && a.executionId === 'e1', '产物字段映射错');
+  check(a.downloadUrl.startsWith('/api/'), 'downloadUrl 应保留');
+  check(a.contentType === 'application/pdf', 'contentType 丢失');
+});
+
+test('记忆归一：四域保留、敏感级回落、非封闭 scope 丢弃', () => {
+  const m = model.normalizeEmployeeMemory({
+    id: 'm1',
+    employeeId: 'emp1',
+    scope: 'team',
+    content: '记得客户偏好',
+    sensitivity: 'sensitive',
+    createdAt: '2026-12-24T10:00:00Z',
+    updatedAt: '2026-12-24T10:00:00Z',
+    ttlAt: null,
+  });
+  check(m.scope === 'team' && m.sensitivity === 'sensitive' && m.ttlAt === null, '记忆字段映射错');
+  check(
+    model.normalizeEmployeeMemory({ id: 'x', content: 'x', scope: 'public' }) === null,
+    '非封闭 scope 应丢弃',
+  );
+  const fallback = model.normalizeEmployeeMemory({
+    id: 'y',
+    employeeId: 'e',
+    scope: 'role',
+    content: 'c',
+    sensitivity: 'bogus',
+  });
+  check(fallback.sensitivity === 'internal', '未知敏感级应回落 internal');
+});
+
+test('产物大小格式化：B/KB/MB', () => {
+  check(model.formatArtifactSize(0) === '0 B', '0 B 错');
+  check(model.formatArtifactSize(1023) === '1023 B', '不足 1KB 应按 B');
+  check(model.formatArtifactSize(1024) === '1.0 KB', '1KB 格式化错');
+  check(model.formatArtifactSize(1536) === '1.5 KB', 'KB 小数错');
+  check(model.formatArtifactSize(2 * 1024 * 1024) === '2.0 MB', 'MB 格式化错');
+  check(model.formatArtifactSize(-5) === '0 B', '负数应回落 0 B');
+});
+
+test('提示词历史：去重置顶、上限 30、截断 2000、空文本不改历史', () => {
+  let h = model.pushPromptHistory([], '  先查订单 ');
+  check(h.length === 1 && h[0] === '先查订单', 'trim 后入栈');
+  h = model.pushPromptHistory(h, '再改报表');
+  h = model.pushPromptHistory(h, '先查订单');
+  check(h[0] === '先查订单' && h.length === 2, '重复未去重置顶');
+  const many = Array.from({ length: 35 }, (_, i) => `提示 ${i}`);
+  h = model.pushPromptHistory(many, '新提示');
+  check(h.length === 30, '超过上限未截断到 30');
+  check(h[0] === '新提示', '最新未置顶');
+  h = model.pushPromptHistory([], 'x'.repeat(2500));
+  check(h[0].length === 2000, '超长未截断到 2000 字');
+  check(model.pushPromptHistory(['a'], '   ').length === 1, '空文本不应改写历史');
+});
+
 test('组件护栏：非 active 不发请求、术语不暴露、Enter 发送', () => {
   // 模块已拆分（组装/左/中/右栏/数据流 hook/共享件），护栏扫拆分后的全部源码。
   const moduleSrc = [
@@ -160,6 +236,7 @@ test('组件护栏：非 active 不发请求、术语不暴露、Enter 发送', 
     'DiscoverPanel.tsx',
     'EmployeeCenter.tsx',
     'EmployeeDrawer.tsx',
+    'EmployeeMemoriesDialog.tsx',
     'useEmployeeDesk.ts',
     'shared.tsx',
   ]
@@ -179,6 +256,11 @@ test('组件护栏：非 active 不发请求、术语不暴露、Enter 发送', 
   check(moduleSrc.includes('employee.detail.following'), '右栏应为「正在跟进」人话标题');
   check(moduleSrc.includes('EmployeeAvatar'), '同事头像组件未接入');
   check(paneSrc.includes('employeeName'), '会话面应带员工身份（头像/署名）');
+  // R40-S9 护栏：产物区块接会话产物桥；记忆 Dialog 切换员工清旧数据；历史按员工隔离
+  check(paneSrc.includes('listSessionArtifacts'), '会话面应挂载云端产物区块');
+  check(paneSrc.includes('readPromptHistory') && paneSrc.includes('pushPromptHistoryEntry'), '输入区应接提示词历史');
+  check(moduleSrc.includes('EmployeeMemoriesDialog'), '中栏应挂载记忆 Dialog');
+  check(moduleSrc.includes('setData(null)'), '记忆面切换员工应清理旧数据防串号');
 });
 
 console.log(`employee selftest: ${passed} passed`);

@@ -7,7 +7,9 @@
   gap: var(--acf-space-6);
 }
 
-.cockpit-page { padding: var(--acf-space-6); }
+.cockpit-page {
+  padding: var(--acf-space-6);
+}
 
 .cockpit-main {
   flex: 1 1 auto;
@@ -17,14 +19,22 @@
 @media (max-width: 1024px) {
   /* D1/D2：横向 tab（≤1024）与 Select（≤768）都放在主区上方。
      并排会把 1024 主区压到约 430px，组织树等面板无法可达。 */
-  .cockpit-layout { flex-direction: column; gap: var(--acf-space-4); }
-  .cockpit-main { width: 100%; min-width: 0; }
+  .cockpit-layout {
+    flex-direction: column;
+    gap: var(--acf-space-4);
+  }
+  .cockpit-main {
+    width: 100%;
+    min-width: 0;
+  }
 }
 
 @media (max-width: 768px) {
   /* 375 实测：壳层已有 12px 内边距，驾驶舱再吃 24px 会让主区只剩 303px。
      收到 12px 后主区 327px ≥ 验收阈值 375×0.85。 */
-  .cockpit-page { padding: var(--acf-space-3); }
+  .cockpit-page {
+    padding: var(--acf-space-3);
+  }
 
   /* D3：antd v6 的 Select 不再渲染 .ant-select-selector，全局 min-height 规则
      打不到根节点；这里直接钉在 Select 触发区本身，≥44px 触控目标。 */

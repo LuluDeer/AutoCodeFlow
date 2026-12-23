@@ -3,6 +3,20 @@
 // 改词条请改 `src/locales/groups/<unit>.{zh,en}.ts` 后重跑 `npm run i18n:units`；不要直接改本文件。
 
 export type I18nUnit =
+  | 'employeeGoals'
+  | 'triggerRuns'
+  | 'memoryHub'
+  | 'delegations'
+  | 'knowledgeBase'
+  | 'myCredentials'
+  | 'skillHub'
+  | 'workbenchPrefs'
+  | 'offboarding'
+  | 'aiFallback'
+  | 'mcpServers'
+  | 'a2aCallbacks'
+  | 'employeeDigests'
+  | 'approvalCenter'
   | 'shell'
   | 'shared'
   | 'rest'
@@ -47,6 +61,20 @@ export type I18nUnitBundle = { zh: Record<string, string>; en: Record<string, st
 
 /** 懒加载单元 → 双语 bundle 加载器（Vite 据此为每个单元产出一个独立 chunk）。 */
 export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18nUnitBundle>> = {
+  employeeGoals: () => import('../locales/groups/bundle/employeeGoals'),
+  triggerRuns: () => import('../locales/groups/bundle/triggerRuns'),
+  memoryHub: () => import('../locales/groups/bundle/memoryHub'),
+  delegations: () => import('../locales/groups/bundle/delegations'),
+  knowledgeBase: () => import('../locales/groups/bundle/knowledgeBase'),
+  myCredentials: () => import('../locales/groups/bundle/myCredentials'),
+  skillHub: () => import('../locales/groups/bundle/skillHub'),
+  workbenchPrefs: () => import('../locales/groups/bundle/workbenchPrefs'),
+  offboarding: () => import('../locales/groups/bundle/offboarding'),
+  aiFallback: () => import('../locales/groups/bundle/aiFallback'),
+  mcpServers: () => import('../locales/groups/bundle/mcpServers'),
+  a2aCallbacks: () => import('../locales/groups/bundle/a2aCallbacks'),
+  employeeDigests: () => import('../locales/groups/bundle/employeeDigests'),
+  approvalCenter: () => import('../locales/groups/bundle/approvalCenter'),
   shared: () => import('../locales/groups/bundle/shared'),
   rest: () => import('../locales/groups/bundle/rest'),
   sso: () => import('../locales/groups/bundle/sso'),

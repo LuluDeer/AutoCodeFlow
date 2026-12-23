@@ -2718,6 +2718,47 @@ contextBridge.exposeInMainWorld('electronAPI', {
         (data) => data,
       );
     },
+    employeeSessionArtifacts: (input: { sessionId: string; page?: number; pageSize?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionArtifacts', {
+            sessionId: asString(value.sessionId, 120),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeMemories: (input: {
+      employeeId: string;
+      scope?: 'private' | 'team' | 'role' | 'task';
+      page?: number;
+      pageSize?: number;
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeMemories', {
+            employeeId: asString(value.employeeId, 120),
+            ...(value.scope === 'private' || value.scope === 'team' || value.scope === 'role'
+            || value.scope === 'task'
+              ? { scope: value.scope }
+              : {}),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
     employeeSessionDetail: (input: { sessionId: string }) => {
       const value = acfInput(input);
       return invokeAcfConsole(

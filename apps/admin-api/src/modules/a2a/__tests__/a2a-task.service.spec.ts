@@ -24,6 +24,8 @@ function principal(): A2aPrincipal {
     apiKeyId: 11,
     userId: 42,
     keyPrefix: "acf_abcd",
+    principalKind: "user" as const,
+    agentRef: null,
     scope: "readonly",
     words: ["a2a:task:create", "a2a:task:read", "a2a:task:cancel"],
   };

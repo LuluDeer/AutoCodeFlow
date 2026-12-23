@@ -23,7 +23,13 @@
  * utils/agent-label.ts 哲学；词表以 src/api/config.ts DTO 为准）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
+import {
+  render,
+  screen,
+  cleanup,
+  fireEvent,
+  within,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import SettingsPage from '../pages/settings';
@@ -37,7 +43,10 @@ import { configApi, type SystemConfig } from '../api/config';
 import { aiApi } from '../api/ai';
 import { apiKeysApi, type ApiKeyView } from '../api/api-keys';
 import { eventSubscriptionsApi } from '../api/event-subscriptions';
-import type { EventSubscription, EventSubscriptionDeadLetter } from '../api/event-subscriptions';
+import type {
+  EventSubscription,
+  EventSubscriptionDeadLetter,
+} from '../api/event-subscriptions';
 import { authApi, type AuthSession } from '../api/auth';
 import { registryApi } from '../api/registry';
 import { client } from '../api/client';
@@ -69,7 +78,8 @@ vi.mock('../api/api-keys', () => ({
 }));
 // EVENT_TYPE_OPTIONS 是模块级常量（订阅表事件类型 Tag 渲染依赖），保留原实现
 vi.mock('../api/event-subscriptions', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../api/event-subscriptions')>();
+  const actual =
+    await importOriginal<typeof import('../api/event-subscriptions')>();
   return {
     ...actual,
     eventSubscriptionsApi: {
@@ -93,11 +103,21 @@ vi.mock('../api/auth', () => ({
   },
 }));
 vi.mock('../api/registry', () => ({
-  registryApi: { listPypiPackages: vi.fn(), listNpmPackages: vi.fn(), uploadPypiPackage: vi.fn() },
+  registryApi: {
+    listPypiPackages: vi.fn(),
+    listNpmPackages: vi.fn(),
+    uploadPypiPackage: vi.fn(),
+  },
 }));
 // NotificationSettingsPage 直接消费 client（notificationApi + silencesApi 内部同走 client）
 vi.mock('../api/client', () => ({
-  client: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() },
+  client: {
+    get: vi.fn(),
+    post: vi.fn(),
+    patch: vi.fn(),
+    put: vi.fn(),
+    delete: vi.fn(),
+  },
 }));
 
 // jsdom 缺失 antd 依赖的浏览器 API（对齐既有页面测试先例）
@@ -148,15 +168,27 @@ vi.setConfig({ testTimeout: 20_000 });
 // ───────────────────────── 夹具 ─────────────────────────
 const configRows: SystemConfig[] = [
   {
-    id: 1, key: 'runtime.mode', value: 'safe', description: '运行模式说明',
-    valueType: 'json', isSecret: false, tag: 'core',
-    createdAt: '2026-09-01T00:00:00Z', updatedAt: '2026-09-02T00:00:00Z',
+    id: 1,
+    key: 'runtime.mode',
+    value: 'safe',
+    description: '运行模式说明',
+    valueType: 'json',
+    isSecret: false,
+    tag: 'core',
+    createdAt: '2026-09-01T00:00:00Z',
+    updatedAt: '2026-09-02T00:00:00Z',
   },
   {
     // 未知枚举值：后端新增取值而词表未跟 → 回退原始 token（不渲染成 i18n 键名）
-    id: 2, key: 'legacy.entry', value: '1', description: null,
-    valueType: 'weird' as SystemConfig['valueType'], isSecret: false, tag: null,
-    createdAt: '2026-09-01T00:00:00Z', updatedAt: '2026-09-02T00:00:00Z',
+    id: 2,
+    key: 'legacy.entry',
+    value: '1',
+    description: null,
+    valueType: 'weird' as SystemConfig['valueType'],
+    isSecret: false,
+    tag: null,
+    createdAt: '2026-09-01T00:00:00Z',
+    updatedAt: '2026-09-02T00:00:00Z',
   },
 ];
 
@@ -171,6 +203,8 @@ function keyRow(overrides: Partial<ApiKeyView> = {}): ApiKeyView {
     lastUsedAt: '2026-09-08T10:00:00Z',
     createdAt: '2026-09-01T00:00:00Z',
     ...overrides,
+    principalKind: overrides.principalKind ?? 'user',
+    agentRef: overrides.agentRef ?? null,
   };
 }
 
@@ -196,8 +230,22 @@ const deadLetter = {
 } as unknown as EventSubscriptionDeadLetter;
 
 const sessions: AuthSession[] = [
-  { id: 1, createdAt: '2026-09-08T08:00:00Z', expiresAt: '2026-10-08T08:00:00Z', userAgent: 'Mozilla/5.0 (X11; Linux) Firefox/128.0', ip: '10.0.0.1', current: true },
-  { id: 2, createdAt: '2026-09-07T08:00:00Z', expiresAt: '2026-10-07T08:00:00Z', userAgent: 'curl/8.0', ip: '10.0.0.2', current: false },
+  {
+    id: 1,
+    createdAt: '2026-09-08T08:00:00Z',
+    expiresAt: '2026-10-08T08:00:00Z',
+    userAgent: 'Mozilla/5.0 (X11; Linux) Firefox/128.0',
+    ip: '10.0.0.1',
+    current: true,
+  },
+  {
+    id: 2,
+    createdAt: '2026-09-07T08:00:00Z',
+    expiresAt: '2026-10-07T08:00:00Z',
+    userAgent: 'curl/8.0',
+    ip: '10.0.0.2',
+    current: false,
+  },
 ];
 
 const NOW = Date.now();
@@ -218,7 +266,13 @@ const silenceRow = {
 
 const channelsFixture = [
   // config 带 titleTemplate → 渠道模板面板默认展开（InfoCircle 触发器可断言）
-  { key: 'email', name: '邮件', enabled: true, config: { titleTemplate: 'T' }, description: 'SMTP 邮件通知' },
+  {
+    key: 'email',
+    name: '邮件',
+    enabled: true,
+    config: { titleTemplate: 'T' },
+    description: 'SMTP 邮件通知',
+  },
 ];
 
 beforeEach(() => {
@@ -226,16 +280,28 @@ beforeEach(() => {
   stubMatchMedia(true);
 
   vi.mocked(configApi.findAll).mockResolvedValue(configRows);
-  vi.mocked(configApi.getExecutorToken).mockResolvedValue({ hasToken: true, token: 'x'.repeat(40) });
-  vi.mocked(aiApi.getConfig).mockResolvedValue({ provider: 'disabled' } as never);
+  vi.mocked(configApi.getExecutorToken).mockResolvedValue({
+    hasToken: true,
+    token: 'x'.repeat(40),
+  });
+  vi.mocked(aiApi.getConfig).mockResolvedValue({
+    provider: 'disabled',
+  } as never);
 
   vi.mocked(apiKeysApi.list).mockResolvedValue([
     keyRow(),
-    keyRow({ id: 2, name: 'old-key', scope: 'readonly', revokedAt: '2026-09-01T00:00:00Z' }),
+    keyRow({
+      id: 2,
+      name: 'old-key',
+      scope: 'readonly',
+      revokedAt: '2026-09-01T00:00:00Z',
+    }),
   ]);
 
   vi.mocked(eventSubscriptionsApi.list).mockResolvedValue([subscription]);
-  vi.mocked(eventSubscriptionsApi.listDeadLetters).mockResolvedValue({ data: [deadLetter] } as never);
+  vi.mocked(eventSubscriptionsApi.listDeadLetters).mockResolvedValue({
+    data: [deadLetter],
+  } as never);
 
   vi.mocked(authApi.listSessions).mockResolvedValue(sessions);
 
@@ -245,12 +311,16 @@ beforeEach(() => {
   ] as never);
 
   vi.mocked(client.get).mockImplementation(((url: string) => {
-    if (url === '/notification/channels') return Promise.resolve(channelsFixture);
-    if (url.startsWith('/notification/silences')) return Promise.resolve([silenceRow]);
+    if (url === '/notification/channels')
+      return Promise.resolve(channelsFixture);
+    if (url.startsWith('/notification/silences'))
+      return Promise.resolve([silenceRow]);
     return Promise.resolve([]);
   }) as typeof client.get);
 
-  useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } as never });
+  useAuthStore.setState({
+    user: { id: 1, username: 'root', role: 'admin' } as never,
+  });
 });
 
 afterEach(() => {
@@ -271,19 +341,23 @@ describe('UI-09 R3 settings 系统配置 375px 产物', () => {
       { title: '值', dataIndex: 'value', key: 'value' },
     ];
     // 反证：修复前 `rows.map(row => <Card key={row.id}>)` 读 null.id ⇒ 抛错白屏。
-    expect(() => render(
-      <ConfigMobileList
-        rows={[null, ...configRows] as never}
-        columns={columns as never}
-        loading={false}
-        emptyText="无配置"
-      />,
-    )).not.toThrow();
+    expect(() =>
+      render(
+        <ConfigMobileList
+          rows={[null, ...configRows] as never}
+          columns={columns as never}
+          loading={false}
+          emptyText="无配置"
+        />,
+      ),
+    ).not.toThrow();
     const list = screen.getByTestId('system-config-mobile-list');
     expect(within(list).getByText('runtime.mode')).toBeTruthy();
     // 畸形元素不产生空卡片，有效行数量与原始行数一致
-    expect(list.querySelectorAll('[data-testid^="system-config-mobile-card-"]').length)
-      .toBe(configRows.length);
+    expect(
+      list.querySelectorAll('[data-testid^="system-config-mobile-card-"]')
+        .length,
+    ).toBe(configRows.length);
   });
 
   it('移动端：系统配置改渲染卡片列表（不再走桌面表 / ui09-hide-mobile）', async () => {
@@ -316,24 +390,36 @@ describe('UI-09 R3 settings 系统配置 375px 产物', () => {
     stubMatchMedia(false);
     renderPage(<SettingsPage />, '/settings?tab=config');
     expect(await screen.findByText('runtime.mode')).toBeTruthy();
-    const table = document.querySelector('.ant-table table') as HTMLTableElement;
+    const table = document.querySelector(
+      '.ant-table table',
+    ) as HTMLTableElement;
     expect(table).toBeTruthy();
     // scroll.x 落为 <table> 内联宽度 → 横滚容器存在，窄屏不再依赖祖先 overflow
     // （820 = 定宽列 220+180+80+100+120=700 + 说明列弹性下限 120）
     expect(table.style.width).toBe('820px');
     const ths = Array.from(table.querySelectorAll('thead th')) as HTMLElement[];
-    const cols = Array.from(table.querySelectorAll('colgroup col')) as HTMLElement[];
+    const cols = Array.from(
+      table.querySelectorAll('colgroup col'),
+    ) as HTMLElement[];
     expect(ths.length).toBe(cols.length);
 
     // 值列必须声明 width ≥180——它曾是全表唯二无宽度列，被挤压即重蹈裁剪覆辙
-    const valueThIndex = ths.findIndex((th) => th.textContent === i18n.t('sysSettings.config.col.value'));
+    const valueThIndex = ths.findIndex(
+      (th) => th.textContent === i18n.t('sysSettings.config.col.value'),
+    );
     expect(valueThIndex).toBeGreaterThan(-1);
-    expect(parseFloat(cols[valueThIndex].style.width)).toBeGreaterThanOrEqual(180);
+    expect(parseFloat(cols[valueThIndex].style.width)).toBeGreaterThanOrEqual(
+      180,
+    );
 
     // 唯一无宽度列 = 说明列（吃剩余空间），且 scroll.x 为其保底 ≥120
-    const widthless = cols.filter((c) => !/^[\d.]+px$/.test(c.style.width.trim()));
+    const widthless = cols.filter(
+      (c) => !/^[\d.]+px$/.test(c.style.width.trim()),
+    );
     expect(widthless.length).toBe(1);
-    const descThIndex = ths.findIndex((th) => th.textContent === i18n.t('sysSettings.config.col.desc'));
+    const descThIndex = ths.findIndex(
+      (th) => th.textContent === i18n.t('sysSettings.config.col.desc'),
+    );
     expect(descThIndex).toBeGreaterThan(-1);
     expect(cols.indexOf(widthless[0])).toBe(descThIndex);
     expect(parseFloat(table.style.width)).toBeGreaterThanOrEqual(700 + 120);
@@ -400,22 +486,29 @@ describe('UI-09 R3 ApiKeysSettings 375px 产物', () => {
     } as never);
     renderPage(<ApiKeysSettings />);
     fireEvent.click(await screen.findByTestId('apikey-create'));
-    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), { target: { value: 'new-key' } });
+    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), {
+      target: { value: 'new-key' },
+    });
     // 2026-10-23：`/创\s*建/` 现在会同时匹配「创建」（Modal 确认键）与
     // 「API Key 已创建」（成功弹窗标题）——后者是本轮新增的一次性明文回显。
     // 用 Modal footer 内的按钮定位，避免多义匹配。
     const createBtn = Array.from(
       document.querySelectorAll('.ant-modal-footer button'),
-    ).find((b) => /创\s*建/.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
+    ).find((b) => /创\s*建/.test(b.textContent ?? '')) as
+      HTMLButtonElement | undefined;
     expect(createBtn).toBeTruthy();
     fireEvent.click(createBtn!);
     const copyBtn = await screen.findByRole('button', { name: /复制密钥/ });
     // 可访问名来自按钮文字（非图标 aria-label）
     expect((copyBtn.textContent ?? '').replace(/\s/g, '')).toBe('复制密钥');
-    const copyIcon = document.querySelector('.ant-modal .anticon-copy') as HTMLElement | null;
+    const copyIcon = document.querySelector(
+      '.ant-modal .anticon-copy',
+    ) as HTMLElement | null;
     expect(copyIcon).not.toBeNull();
     expect(copyIcon!.getAttribute('aria-hidden')).toBe('true');
-    const warnIcon = document.querySelector('.ant-modal .anticon-warning') as HTMLElement | null;
+    const warnIcon = document.querySelector(
+      '.ant-modal .anticon-warning',
+    ) as HTMLElement | null;
     expect(warnIcon).not.toBeNull();
     expect(warnIcon!.getAttribute('aria-hidden')).toBe('true');
   });
@@ -445,7 +538,9 @@ describe('UI-09 R3 ApiKeysSettings 375px 产物', () => {
 describe('UI-09 R3 EventSubscriptionsSettings 375px 产物', () => {
   it('移动端：订阅与死信改渲染卡片列表（不再依赖 ui09-hide-mobile）', async () => {
     renderPage(<EventSubscriptionsSettings />);
-    expect(await screen.findByText('https://ci.example.com/hooks')).toBeTruthy();
+    expect(
+      await screen.findByText('https://ci.example.com/hooks'),
+    ).toBeTruthy();
     // 死信查询独立于订阅列表，等骨架屏落为卡片再断言
     await screen.findByText('boom');
     expect(screen.getByTestId('sub-mobile-list')).toBeTruthy();
@@ -461,7 +556,9 @@ describe('UI-09 R3 EventSubscriptionsSettings 375px 产物', () => {
     renderPage(<EventSubscriptionsSettings />);
     const replay = await screen.findByTestId('dead-letter-replay-dl-1');
     expect((replay.textContent ?? '').replace(/\s/g, '')).toBe('重放');
-    const bolt = document.querySelector('.anticon-thunderbolt') as HTMLElement | null;
+    const bolt = document.querySelector(
+      '.anticon-thunderbolt',
+    ) as HTMLElement | null;
     expect(bolt).not.toBeNull();
     expect(bolt!.getAttribute('aria-hidden')).toBe('true');
     const del = await screen.findByTestId('sub-delete-sub-1');
@@ -505,7 +602,13 @@ describe('UI-09 R3 SecuritySettings 375px 产物', () => {
   it('a11y：设备/刷新等装饰图标 aria-hidden', async () => {
     renderPage(<SecuritySettings />);
     await screen.findByText('Firefox · Linux');
-    for (const sel of ['.anticon-desktop', '.anticon-reload', '.anticon-user', '.anticon-lock', '.anticon-safety']) {
+    for (const sel of [
+      '.anticon-desktop',
+      '.anticon-reload',
+      '.anticon-user',
+      '.anticon-lock',
+      '.anticon-safety',
+    ]) {
       const icon = document.querySelector(sel) as HTMLElement | null;
       expect(icon).not.toBeNull();
       expect(icon!.getAttribute('aria-hidden')).toBe('true');
@@ -537,10 +640,14 @@ describe('UI-09 R3 NotificationSettingsPage 静默规则 375px 产物', () => {
     await screen.findByText('消息模板（可选）');
     // 页面级/静默面板的 Alert 图标（.ant-alert 内）不归本页治理；只断言
     // 模板面板标题（卡头）与字段标签（Form label）两处触发图标
-    const titleIcon = document.querySelector('.ant-card-head .anticon-info-circle') as HTMLElement | null;
+    const titleIcon = document.querySelector(
+      '.ant-card-head .anticon-info-circle',
+    ) as HTMLElement | null;
     expect(titleIcon).not.toBeNull();
     expect(titleIcon!.getAttribute('aria-hidden')).toBe('true');
-    const labelIcon = document.querySelector('.ant-form-item-label .anticon-info-circle') as HTMLElement | null;
+    const labelIcon = document.querySelector(
+      '.ant-form-item-label .anticon-info-circle',
+    ) as HTMLElement | null;
     expect(labelIcon).not.toBeNull();
     expect(labelIcon!.getAttribute('aria-hidden')).toBe('true');
   });
@@ -560,7 +667,9 @@ describe('UI-09 R3 RegistryPage 375px 产物', () => {
     expect(await screen.findByText('demo-pkg')).toBeTruthy();
     const copyButtons = document.querySelectorAll('button.ant-typography-copy');
     expect(copyButtons.length).toBe(2);
-    copyButtons.forEach((b) => expect(b.getAttribute('aria-label')).toBe('复制命令'));
+    copyButtons.forEach((b) =>
+      expect(b.getAttribute('aria-label')).toBe('复制命令'),
+    );
     for (const sel of ['.anticon-upload', '.anticon-reload']) {
       const icon = document.querySelector(sel) as HTMLElement | null;
       expect(icon).not.toBeNull();
@@ -583,7 +692,9 @@ describe('UI-09 R3 RegistryPage 375px 产物', () => {
     // PyPI(2) + npm 安装列/npm 提示卡(2)，共 4 个可复制入口全部可读
     const copyButtons = document.querySelectorAll('button.ant-typography-copy');
     expect(copyButtons.length).toBeGreaterThanOrEqual(4);
-    copyButtons.forEach((b) => expect(b.getAttribute('aria-label')).toBe('复制命令'));
+    copyButtons.forEach((b) =>
+      expect(b.getAttribute('aria-label')).toBe('复制命令'),
+    );
   });
 
   it('桌面端回归：npm 描述列内容仍在 DOM', async () => {

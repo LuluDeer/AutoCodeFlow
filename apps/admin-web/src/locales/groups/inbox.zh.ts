@@ -4,9 +4,11 @@
 
 export default {
   'agents.unnamedSession': '（未命名会话）',
-  'dashboard.createFirstHint': '业务用户请从工作台描述需求；管理员也可直接创建任务。',
+  'dashboard.createFirstHint':
+    '业务用户请从工作台描述需求；管理员也可直接创建任务。',
   'diaginbox.action.viewEvents': '查看会话事件',
-  'diaginbox.stall.hint': '该审批已点过批准，但工具调用未真正执行；点开查看会话事件时间线核对上下文。',
+  'diaginbox.stall.hint':
+    '该审批已点过批准，但工具调用未真正执行；点开查看会话事件时间线核对上下文。',
   'diaginbox.stall.missing': '审批记录缺失',
   'diaginbox.stall.not_granted': '授权未生效',
   'diaginbox.stall.policy_changed': '策略变更，需重新审批',
@@ -20,20 +22,25 @@ export default {
   'inbox.action.viewDetail': '查看详情',
   'inbox.action.viewSession': '查看会话',
   'inbox.approvalState': '审批单当前状态：{{status}}',
-  'inbox.approvalsIncomplete': '部分会话的审批单读取失败，下方仅列出已读到的审批单。',
+  'inbox.approvalsIncomplete':
+    '部分会话的审批单读取失败，下方仅列出已读到的审批单。',
   'inbox.approveConfirm.title': '批准部署请求「{{title}}」？',
   'inbox.denyConfirm.title': '拒绝会话「{{title}}」的 {{tool}} 调用？',
-  'inbox.empty.description': '所有审批、接管与积压队列都已清空；有新待办时会出现在这里。',
-  'inbox.empty.pendingBeyondRows': '有 {{n}} 条只计入总数、未在下方列出（本次未能装配出对应条目）。',
+  'inbox.empty.description':
+    '所有审批、接管与积压队列都已清空；有新待办时会出现在这里。',
+  'inbox.empty.pendingBeyondRows':
+    '有 {{n}} 条只计入总数、未在下方列出（本次未能装配出对应条目）。',
   'inbox.empty.section': '本类暂无待办',
-  'inbox.empty.unknownSection': '本节暂无条目，总数也尚未确认，不能据此认为「没有待办」。',
+  'inbox.empty.unknownSection':
+    '本节暂无条目，总数也尚未确认，不能据此认为「没有待办」。',
   'inbox.failed.analysisFailed': 'AI 复盘失败：{{message}}',
   'inbox.failed.analysisSkipped': 'AI 复盘未运行（模型未接入）',
   'inbox.failed.executorOffline': '执行器 {{address}} 离线',
   'inbox.failed.executorOfflineWithApp': '执行器 {{address}} 离线（{{app}}）',
   'inbox.failed.incidentCause': '事件原因：{{message}}',
   'inbox.failed.noReason': '会话未记录失败原因',
-  'inbox.failed.pendingBeyondRows': '有 {{n}} 条失败会话只计入总数、未在下方列出（预算耗尽等）。',
+  'inbox.failed.pendingBeyondRows':
+    '有 {{n}} 条失败会话只计入总数、未在下方列出（预算耗尽等）。',
   'inbox.filter.actionable': '需处理',
   'inbox.filter.all': '全部',
   'inbox.filter.empty': '当前筛选下没有可显示的小节',
@@ -47,7 +54,8 @@ export default {
   'inbox.noTimeInfo': '无时间信息',
   'inbox.partialErrorHint': '部分待办读取失败；请点击对应类别的重试按钮。',
   'inbox.proactive.collapse': '收起正文',
-  'inbox.proactive.description': '数字员工每天与异常时会主动汇报；被频率上限或静音抑制的记录同样在这里，可按原因查。',
+  'inbox.proactive.description':
+    '数字员工每天与异常时会主动汇报；被频率上限或静音抑制的记录同样在这里，可按原因查。',
   'inbox.proactive.empty': '该员工还没有主动汇报记录',
   'inbox.proactive.employeesFailed': '员工列表读取失败，无法选择员工',
   'inbox.proactive.expand': '展开正文',
@@ -64,6 +72,8 @@ export default {
   'inbox.proactive.status.muted': '已静音抑制',
   'inbox.proactive.status.rateLimited': '被限流抑制',
   'inbox.proactive.status.sent': '已发送',
+  'inbox.proactive.status.all': '全部状态',
+  'inbox.proactive.selectStatus': '按状态筛选',
   'inbox.proactive.suppressReason': '抑制原因：{{reason}}',
   'inbox.proactive.suppressReasonUnknown': '抑制原因未记录',
   'inbox.proactive.title': '数字员工主动汇报',
@@ -72,8 +82,10 @@ export default {
   'inbox.publish.bumpPatch': '修订版本',
   'inbox.publish.cardHash': '方案卡 {{hash}}',
   'inbox.publish.contentHash': '内容指纹 {{hash}}',
-  'inbox.publish.fourEyes': '批准即表示同意发布；实际发布由系统代理（agent:tool-call）执行；主管不得批准自己提交的发布。',
-  'inbox.publish.previewUnavailable': '被批对象摘要不可用（旧审批单，或本次调用没有可展示的参数）；请到审批页核对原文。',
+  'inbox.publish.fourEyes':
+    '批准即表示同意发布；实际发布由系统代理（agent:tool-call）执行；主管不得批准自己提交的发布。',
+  'inbox.publish.previewUnavailable':
+    '被批对象摘要不可用（旧审批单，或本次调用没有可展示的参数）；请到审批页核对原文。',
   'inbox.publish.previewWithSummary': '被批对象：{{summary}}',
   'inbox.publish.review': '去审批页核对参数',
   'inbox.publish.sopId': 'SOP {{sopId}}',
@@ -100,11 +112,13 @@ export default {
   'inbox.section.stalled': '卡住会话',
   'inbox.selfApprovalHint': '第二人规则：不能审批自己提交的请求',
   'inbox.sop.noQuestion': '执行器未记录问题原文',
-  'inbox.sop.pendingBeyondRows': '有 {{n}} 条待答复的 SOP 澄清只计入总数、未在下方列出（本次未能装配出对应行）。',
+  'inbox.sop.pendingBeyondRows':
+    '有 {{n}} 条待答复的 SOP 澄清只计入总数、未在下方列出（本次未能装配出对应行）。',
   'inbox.sop.round': '第 {{round}} 轮',
   'inbox.sop.unnamed': '（未命名 SOP）',
   'inbox.sopBlocked.blockedFor': '已阻塞 {{hours}} 小时',
-  'inbox.sopBlocked.pendingBeyondRows': '有 {{n}} 条阻塞工单只计入总数、未在下方列出（本次未能装配出对应行）。',
+  'inbox.sopBlocked.pendingBeyondRows':
+    '有 {{n}} 条阻塞工单只计入总数、未在下方列出（本次未能装配出对应行）。',
   'inbox.sopBlocked.round': '第 {{round}} 轮',
   'inbox.sopBlocked.roundUnknown': '第 — 轮',
   'inbox.sopBlocked.sinceUnknown': '进入阻塞的时刻未记录',

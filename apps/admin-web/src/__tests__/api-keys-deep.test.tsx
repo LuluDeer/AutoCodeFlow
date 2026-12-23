@@ -13,7 +13,14 @@
  * mock api 层（e24e49c 同文件先例）；QueryClientProvider 包裹。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import {
+  render,
+  screen,
+  cleanup,
+  fireEvent,
+  waitFor,
+  act,
+} from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import ApiKeysSettings from '../pages/settings/ApiKeysSettings';
@@ -41,9 +48,13 @@ if (!g.ResizeObserver) {
 }
 if (!window.matchMedia) {
   window.matchMedia = ((q: string) => ({
-    matches: false, media: q, onchange: null,
-    addListener: () => {}, removeListener: () => {},
-    addEventListener: () => {}, removeEventListener: () => {},
+    matches: false,
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
@@ -58,6 +69,8 @@ const keyRow = (over: Partial<ApiKeyView> = {}): ApiKeyView => ({
   lastUsedAt: null,
   createdAt: '2026-09-08T00:00:00Z',
   ...over,
+  principalKind: over.principalKind ?? 'user',
+  agentRef: over.agentRef ?? null,
 });
 
 function renderPage() {
@@ -78,8 +91,12 @@ const findBtn = (root: ParentNode, text: string): HTMLButtonElement | null =>
 
 /** Popconfirm 确认键：弹层最后一个按钮（既有先例） */
 async function confirmPopconfirm() {
-  const layer = (await screen.findByText(/立即收到 401/).then((el) => el.closest('.ant-popover'))) as HTMLElement;
-  const layerBtns = Array.from(layer.querySelectorAll('button')) as HTMLButtonElement[];
+  const layer = (await screen
+    .findByText(/立即收到 401/)
+    .then((el) => el.closest('.ant-popover'))) as HTMLElement;
+  const layerBtns = Array.from(
+    layer.querySelectorAll('button'),
+  ) as HTMLButtonElement[];
   const okBtn = layerBtns[layerBtns.length - 1];
   expect(okBtn).toBeTruthy();
   await act(async () => {
@@ -92,7 +109,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocked.list.mockResolvedValue([
     keyRow(),
-    keyRow({ id: 2, name: 'old-key', scope: 'readonly', expiresAt: '2020-01-01T00:00:00Z', lastUsedAt: '2026-09-08T08:00:00Z' }),
+    keyRow({
+      id: 2,
+      name: 'old-key',
+      scope: 'readonly',
+      expiresAt: '2020-01-01T00:00:00Z',
+      lastUsedAt: '2026-09-08T08:00:00Z',
+    }),
   ]);
 });
 
@@ -104,9 +127,13 @@ describe('ApiKeysSettings 创建表单校验（QA-03 第二阶段）', () => {
   it('名称缺省提交 → 必填校验拦截，不调 create', async () => {
     renderPage();
     fireEvent.click(await screen.findByTestId('apikey-create'));
-    await waitFor(() => expect(document.body.querySelector('.ant-modal-title')).toBeTruthy());
+    await waitFor(() =>
+      expect(document.body.querySelector('.ant-modal-title')).toBeTruthy(),
+    );
     const swallowed: unknown[] = [];
-    const onRejection = (reason: unknown) => { swallowed.push(reason); };
+    const onRejection = (reason: unknown) => {
+      swallowed.push(reason);
+    };
     process.on('unhandledRejection', onRejection);
     await act(async () => {
       fireEvent.click(findBtn(document.body, '创建')!);
@@ -120,16 +147,24 @@ describe('ApiKeysSettings 创建表单校验（QA-03 第二阶段）', () => {
   it('名称超 100 字符 → max 校验拦截，不调 create', async () => {
     renderPage();
     fireEvent.click(await screen.findByTestId('apikey-create'));
-    await waitFor(() => expect(document.body.querySelector('.ant-modal-title')).toBeTruthy());
-    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), { target: { value: 'x'.repeat(101) } });
+    await waitFor(() =>
+      expect(document.body.querySelector('.ant-modal-title')).toBeTruthy(),
+    );
+    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), {
+      target: { value: 'x'.repeat(101) },
+    });
     const swallowed: unknown[] = [];
-    const onRejection = (reason: unknown) => { swallowed.push(reason); };
+    const onRejection = (reason: unknown) => {
+      swallowed.push(reason);
+    };
     process.on('unhandledRejection', onRejection);
     await act(async () => {
       fireEvent.click(findBtn(document.body, '创建')!);
     });
     await waitFor(() => {
-      expect(document.body.querySelector('.ant-form-item-explain-error')).toBeTruthy();
+      expect(
+        document.body.querySelector('.ant-form-item-explain-error'),
+      ).toBeTruthy();
     });
     expect(mocked.create).not.toHaveBeenCalled();
     await new Promise((r) => setTimeout(r, 0));
@@ -139,8 +174,12 @@ describe('ApiKeysSettings 创建表单校验（QA-03 第二阶段）', () => {
   it('scope 三级选项渲染（中文映射），默认选中只读', async () => {
     renderPage();
     fireEvent.click(await screen.findByTestId('apikey-create'));
-    await waitFor(() => expect(document.body.querySelector('.ant-modal-title')).toBeTruthy());
-    await waitFor(() => expect(document.body.querySelector('.ant-select')).toBeTruthy());
+    await waitFor(() =>
+      expect(document.body.querySelector('.ant-modal-title')).toBeTruthy(),
+    );
+    await waitFor(() =>
+      expect(document.body.querySelector('.ant-select')).toBeTruthy(),
+    );
     await act(async () => {
       fireEvent.mouseDown(document.body.querySelector('.ant-select')!);
     });
@@ -149,32 +188,54 @@ describe('ApiKeysSettings 创建表单校验（QA-03 第二阶段）', () => {
   });
 
   it('合法提交（trigger scope + 有效期）→ create 收到精确 payload', async () => {
-    mocked.create.mockResolvedValue({ ...keyRow({ id: 3 }), plaintext: 'acf_ff'.padEnd(70, '0') });
+    mocked.create.mockResolvedValue({
+      ...keyRow({ id: 3 }),
+      plaintext: 'acf_ff'.padEnd(70, '0'),
+    });
     renderPage();
     fireEvent.click(await screen.findByTestId('apikey-create'));
-    await waitFor(() => expect(document.body.querySelector('.ant-modal-title')).toBeTruthy());
-    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), { target: { value: 'cd-pipeline' } });
+    await waitFor(() =>
+      expect(document.body.querySelector('.ant-modal-title')).toBeTruthy(),
+    );
+    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), {
+      target: { value: 'cd-pipeline' },
+    });
     // scope 默认 readonly → 切换 trigger（mousedown 展开下拉，再点选项）
-    await waitFor(() => expect(document.body.querySelector('.ant-select')).toBeTruthy());
+    await waitFor(() =>
+      expect(document.body.querySelector('.ant-select')).toBeTruthy(),
+    );
     await act(async () => {
       fireEvent.mouseDown(document.body.querySelector('.ant-select')!);
     });
     fireEvent.click(await screen.findByText('只读 + 任务触发（CI/CD 推荐）'));
-    fireEvent.change(screen.getByPlaceholderText('留空表示永不过期'), { target: { value: '90' } });
+    fireEvent.change(screen.getByPlaceholderText('留空表示永不过期'), {
+      target: { value: '90' },
+    });
     await act(async () => {
       fireEvent.click(findBtn(document.body, '创建')!);
     });
     await waitFor(() => {
-      expect(mocked.create).toHaveBeenCalledWith({ name: 'cd-pipeline', scope: 'trigger', expiresInDays: 90 });
+      expect(mocked.create).toHaveBeenCalledWith({
+        name: 'cd-pipeline',
+        scope: 'trigger',
+        expiresInDays: 90,
+      });
     });
   });
 
   it('有效期留空 → create payload 不带 expiresInDays（永不过期语义）', async () => {
-    mocked.create.mockResolvedValue({ ...keyRow({ id: 4, name: 'never' }), plaintext: 'acf_ee'.padEnd(70, '0') });
+    mocked.create.mockResolvedValue({
+      ...keyRow({ id: 4, name: 'never' }),
+      plaintext: 'acf_ee'.padEnd(70, '0'),
+    });
     renderPage();
     fireEvent.click(await screen.findByTestId('apikey-create'));
-    await waitFor(() => expect(document.body.querySelector('.ant-modal-title')).toBeTruthy());
-    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), { target: { value: 'never' } });
+    await waitFor(() =>
+      expect(document.body.querySelector('.ant-modal-title')).toBeTruthy(),
+    );
+    fireEvent.change(screen.getByPlaceholderText('如 ci-deploy'), {
+      target: { value: 'never' },
+    });
     await act(async () => {
       fireEvent.click(findBtn(document.body, '创建')!);
     });
@@ -188,7 +249,10 @@ describe('ApiKeysSettings 创建表单校验（QA-03 第二阶段）', () => {
 
 describe('ApiKeysSettings 吊销链路（QA-03 第二阶段）', () => {
   it('吊销 Popconfirm 确认 → revoke(id) 精确调用', async () => {
-    mocked.revoke.mockResolvedValue({ success: true, apiKey: keyRow({ revokedAt: '2026-09-08T09:00:00Z' }) });
+    mocked.revoke.mockResolvedValue({
+      success: true,
+      apiKey: keyRow({ revokedAt: '2026-09-08T09:00:00Z' }),
+    });
     renderPage();
     fireEvent.click(await screen.findByTestId('apikey-revoke-1'));
     await confirmPopconfirm();
@@ -199,7 +263,9 @@ describe('ApiKeysSettings 吊销链路（QA-03 第二阶段）', () => {
 
   it('吊销失败 → 错误 toast（UI-15：补 onError 后不再静默，文案取后端 message）', async () => {
     mocked.revoke.mockRejectedValue(
-      Object.assign(new Error('bad'), { response: { data: { message: '吊销事务冲突' } } }),
+      Object.assign(new Error('bad'), {
+        response: { data: { message: '吊销事务冲突' } },
+      }),
     );
     renderPage();
     fireEvent.click(await screen.findByTestId('apikey-revoke-1'));
@@ -248,7 +314,9 @@ describe('ApiKeysSettings 永久删除链路', () => {
   async function confirmByTitle(text: RegExp) {
     const el = await screen.findByText(text);
     const layer = el.closest('.ant-popover') as HTMLElement;
-    const btns = Array.from(layer.querySelectorAll('button')) as HTMLButtonElement[];
+    const btns = Array.from(
+      layer.querySelectorAll('button'),
+    ) as HTMLButtonElement[];
     await act(async () => {
       fireEvent.click(btns[btns.length - 1]);
     });
@@ -256,7 +324,9 @@ describe('ApiKeysSettings 永久删除链路', () => {
 
   it('活跃行只有吊销、没有删除（删除只对已失效行开放）', async () => {
     renderPage();
-    await waitFor(() => expect(screen.getByTestId('apikey-revoke-1')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByTestId('apikey-revoke-1')).toBeTruthy(),
+    );
     expect(screen.queryByTestId('apikey-delete-1')).toBeNull();
   });
 
@@ -292,6 +362,8 @@ describe('ApiKeysSettings 永久删除链路', () => {
     await waitFor(() => {
       expect(mocked.remove).toHaveBeenCalledWith(3);
     });
-    expect(await screen.findByText('仅已吊销或已过期的 Key 可删除')).toBeTruthy();
+    expect(
+      await screen.findByText('仅已吊销或已过期的 Key 可删除'),
+    ).toBeTruthy();
   });
 });

@@ -49,7 +49,10 @@
   width: 100%;
 }
 
-.sysset-token-card .ant-card-body > .ant-space.ant-space-vertical > .ant-space-item {
+.sysset-token-card
+  .ant-card-body
+  > .ant-space.ant-space-vertical
+  > .ant-space-item {
   width: 100%;
 }
 

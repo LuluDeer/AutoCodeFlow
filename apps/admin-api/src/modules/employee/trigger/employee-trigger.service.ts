@@ -11,6 +11,7 @@ import { Employee } from "../entities/employee.entity";
 import { EmployeeVersion } from "../entities/employee-version.entity";
 import { EmployeeTrigger } from "../entities/employee-trigger.entity";
 import { EmployeeRunService } from "./employee-run.service";
+import { EmployeeTriggerRunService } from "./employee-trigger-run.service";
 
 /** 单次扫描上限：积压时一轮最多拾取 50 条，防止打爆队列（任务书 §3.5）。 */
 const SCAN_LIMIT = 50;
@@ -39,6 +40,7 @@ export class EmployeeTriggerService {
     private readonly employeeRepo: Repository<Employee>,
     private readonly runService: EmployeeRunService,
     private readonly scheduler: SchedulerService,
+    private readonly triggerRuns: EmployeeTriggerRunService,
   ) {}
 
   /** 已跳过（员工非 published）触发器的去重集合：按 trigger id 只 warn 一次，避免每分钟刷屏。 */
@@ -138,6 +140,10 @@ export class EmployeeTriggerService {
 
       const employee = employeeById.get(trigger.employeeId);
       if (!employee || employee.status !== "published") {
+        const skipReason = employee
+          ? `employee_status_${employee.status}`
+          : "employee_missing";
+        await this.safeRecordSkipped(trigger, "cron", skipReason);
         this.warnSkippedNonPublished(trigger, employee?.status ?? "missing");
         await this.advanceNextRunAt(trigger);
         continue;
@@ -205,12 +211,30 @@ export class EmployeeTriggerService {
       );
     }
 
+    // R40-S2：先落 running 行；收口/记账全程 fail-open（留痕失败不阻断原触发）。
+    const runId = await this.safeStartRun(trigger, "cron");
     try {
       const result = await this.runService.execute(trigger, {
         missedPeriods: missed.missedPeriods,
         lastFiredAt: trigger.lastRunAt,
         firedForSlot: missed.firedForSlot,
       });
+
+      if (result.status === "ran") {
+        await this.safeFinishRun(runId, {
+          status: "succeeded",
+          resultRef: result.sessionId ?? null,
+          endedAt: new Date(),
+        });
+        await this.safeRegisterSuccess(trigger);
+      } else {
+        await this.safeFinishRun(runId, {
+          status: "skipped",
+          skipReason: result.skipReason ?? "not_published",
+          endedAt: new Date(),
+        });
+      }
+
       const nextRunAt = computeNextCronFirePoint(
         trigger.cronExpression,
         trigger.timezone,
@@ -231,6 +255,14 @@ export class EmployeeTriggerService {
         `employee trigger ${trigger.id} run failed (advancing to next fire point): ` +
           (err instanceof Error ? err.message : String(err)),
       );
+      const errorSummary = this.triggerRuns.sanitizeError(err);
+      await this.safeFinishRun(runId, {
+        status: "failed",
+        errorSummary,
+        endedAt: new Date(),
+      });
+      await this.safeRegisterFailure(trigger, errorSummary);
+
       const nextRunAt = computeNextCronFirePoint(
         trigger.cronExpression,
         trigger.timezone,
@@ -244,6 +276,95 @@ export class EmployeeTriggerService {
           `employee trigger ${trigger.id} failure-advance skipped: next_run_at changed concurrently`,
         );
       }
+    }
+  }
+
+  // ── R40-S2 值守留痕：全部 fail-open，失败只 warn，不回灌执行主链 ──────────
+
+  private async safeStartRun(
+    trigger: EmployeeTrigger,
+    source: "cron" | "manual" | "event",
+  ): Promise<string | null> {
+    try {
+      const run = await this.triggerRuns.startRun({
+        triggerId: trigger.id,
+        employeeId: trigger.employeeId,
+        source,
+      });
+      return run.id;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `employee trigger ${trigger.id} run record start failed: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+      return null;
+    }
+  }
+
+  private async safeRecordSkipped(
+    trigger: EmployeeTrigger,
+    source: "cron" | "manual" | "event",
+    skipReason: string,
+  ): Promise<void> {
+    try {
+      await this.triggerRuns.recordAttempt({
+        triggerId: trigger.id,
+        employeeId: trigger.employeeId,
+        source,
+        status: "skipped",
+        skipReason,
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `employee trigger ${trigger.id} skipped run record failed: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+  }
+
+  private async safeFinishRun(
+    runId: string | null,
+    patch: {
+      status: "succeeded" | "failed" | "skipped";
+      skipReason?: string | null;
+      resultRef?: string | null;
+      errorSummary?: string | null;
+      endedAt: Date;
+    },
+  ): Promise<void> {
+    if (runId == null) return;
+    try {
+      await this.triggerRuns.finishRun(runId, patch);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `employee trigger run ${runId} record finish failed: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+  }
+
+  private async safeRegisterSuccess(trigger: EmployeeTrigger): Promise<void> {
+    try {
+      await this.triggerRuns.registerSuccess(trigger);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `employee trigger ${trigger.id} success accounting failed: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+  }
+
+  private async safeRegisterFailure(
+    trigger: EmployeeTrigger,
+    errorSummary: string,
+  ): Promise<void> {
+    try {
+      await this.triggerRuns.registerFailure(trigger, errorSummary);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `employee trigger ${trigger.id} failure accounting failed: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
     }
   }
 

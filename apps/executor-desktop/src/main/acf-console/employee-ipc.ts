@@ -20,6 +20,8 @@ import {
   cancelAccessRequest,
   listEmployeeSessions,
   getEmployeeTaskBoard,
+  listSessionArtifacts,
+  listEmployeeMemories,
   getEmployeeSessionDetail,
   sendEmployeeSessionMessage,
   cancelEmployeeSession,
@@ -27,6 +29,9 @@ import {
   decideEmployeeApproval,
   decideEmployeeApprovalByPhrase,
 } from './employee-desk';
+
+/** 记忆域封闭值域（与后端 EmployeeDeskMemoriesQueryDto.scope 同源）。 */
+const MEMORY_SCOPE_VALUES = ['private', 'team', 'role', 'task'] as const;
 
 /** ipc.ts 注入的归一/包络工具（与非员工 channel 同一份实现）。 */
 export interface EmployeeIpcDeps {
@@ -133,6 +138,33 @@ export function registerEmployeeIpcHandlers(
     const employeeId = acfText(value.employeeId, 120);
     if (!employeeId) return { ok: false, error: 'invalid employee id' };
     return acfCall(() => getEmployeeTaskBoard(employeeId, acfPage(value)));
+  });
+
+  acfIpc.handle('acfConsole:employeeSessionArtifacts', async (_event, input: unknown) => {
+    const value = acfRecord(input);
+    const sessionId = acfText(value.sessionId, 120);
+    if (!sessionId) return { ok: false, error: 'invalid session id' };
+    return acfCall(() => listSessionArtifacts(sessionId, acfPage(value)));
+  });
+
+  acfIpc.handle('acfConsole:employeeMemories', async (_event, input: unknown) => {
+    const value = acfRecord(input);
+    const employeeId = acfText(value.employeeId, 120);
+    if (!employeeId) return { ok: false, error: 'invalid employee id' };
+    const rawScope = value.scope;
+    let scope: string | undefined;
+    if (rawScope !== undefined) {
+      if (
+        typeof rawScope !== 'string' ||
+        !MEMORY_SCOPE_VALUES.includes(rawScope as (typeof MEMORY_SCOPE_VALUES)[number])
+      ) {
+        return { ok: false, error: 'invalid memory scope' };
+      }
+      scope = rawScope;
+    }
+    return acfCall(() =>
+      listEmployeeMemories(employeeId, { ...acfPage(value), ...(scope ? { scope } : {}) }),
+    );
   });
 
   acfIpc.handle('acfConsole:employeeSessionDetail', async (_event, input: unknown) => {

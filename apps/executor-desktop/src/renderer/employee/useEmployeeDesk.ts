@@ -14,6 +14,7 @@ import type {
   TaskBoardItemView,
 } from './model';
 import { initialLoad, type LeftTab, type LoadState } from './shared';
+import { pushPromptHistoryEntry } from './promptHistory';
 import { tEmployee } from './texts';
 
 export type AuthState = 'unknown' | 'authed' | 'unauthed';
@@ -217,9 +218,11 @@ export function useEmployeeDesk(active: boolean) {
 
   const startDraft = async () => {
     if (!selected || !draft.trim() || busy) return;
+    const prompt = draft.trim();
     setBusy('start');
     try {
-      const sessionId = await api.startSession(selected.employeeId, draft.trim());
+      const sessionId = await api.startSession(selected.employeeId, prompt);
+      pushPromptHistoryEntry(selected.employeeId, prompt);
       setDraft('');
       setOpenSessionId(sessionId);
       await loadEmployeeSide(selected.employeeId);

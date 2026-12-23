@@ -102,6 +102,7 @@ function makeService(
     employeeRepo as never,
     businessObjects,
     dataSource as never,
+    { emit: jest.fn() } as never,
   );
   return { service, itemRepo, objectRepo, employeeRepo, dataSource };
 }

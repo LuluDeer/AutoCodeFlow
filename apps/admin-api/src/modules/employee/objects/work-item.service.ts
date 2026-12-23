@@ -5,6 +5,8 @@ import { DataSource, In, Repository } from "typeorm";
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
+import { DOMAIN_EVENTS } from "../../../common/events/domain-events";
+import { DomainEventBus } from "../../../common/services/domain-event-bus.service";
 import {
   isUniqueViolation,
   uniqueConstraintName,
@@ -40,6 +42,9 @@ import {
 } from "./work-item-state-machine";
 
 const MAX_EXTERNAL_REF_LENGTH = 128;
+
+/** 工作项终态集合（R40-S3：进入这些状态后发布 work_item.terminal）。 */
+const WORK_ITEM_TERMINAL_STATES = new Set(["done", "failed", "cancelled"]);
 
 /** 创建结果：`deduped=true` 表示命中既有行（controller 据此返回 200）。 */
 export interface CreateWorkItemResult {
@@ -87,6 +92,7 @@ export class WorkItemService {
     private readonly employees: Repository<Employee>,
     private readonly businessObjects: BusinessObjectService,
     private readonly dataSource: DataSource,
+    private readonly bus: DomainEventBus,
   ) {}
 
   async create(dto: CreateWorkItemDto): Promise<CreateWorkItemResult> {
@@ -306,6 +312,17 @@ export class WorkItemService {
       throw new AppError(ErrorCode.WORK_ITEM_STATE_INVALID, {
         from: current.state,
         to,
+      });
+    }
+
+    // R40-S3：终态落库后发布领域事件（fail-open，总线吞 listener 异常），
+    // memory 域据此沉淀情景记忆；不改变工作项主链语义。
+    if (WORK_ITEM_TERMINAL_STATES.has(to)) {
+      this.bus.emit(DOMAIN_EVENTS.WORK_ITEM_TERMINAL, {
+        workItemId: id,
+        employeeId: row.employeeId,
+        state: to,
+        occurredAt: new Date().toISOString(),
       });
     }
     return this.get(id);

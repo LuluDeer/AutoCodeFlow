@@ -10,6 +10,19 @@ import { WORKBENCH_CODES } from "./catalog/workbench";
 import { EMPLOYEE_CODES } from "./catalog/employee";
 import { A2A_CODES } from "./catalog/a2a";
 import { APP_CLIENT_CODES } from "./catalog/app-client";
+import { GOAL_CODES } from "./catalog/goal-codes";
+import { TRIGGER_RUN_CODES } from "./catalog/trigger-run-codes";
+import { MEMORY_EPISODE_CODES } from "./catalog/memory-episode-codes";
+import { DELEGATION_CODES } from "./catalog/delegation-codes";
+import { KB_DOC_CODES } from "./catalog/kb-doc-codes";
+import { SKILL_HUB_CODES } from "./catalog/skill-hub-codes";
+import { OAUTH_REFRESH_CODES } from "./catalog/oauth-refresh-codes";
+import { OFFBOARDING_CODES } from "./catalog/offboarding-codes";
+import { AI_FALLBACK_CODES } from "./catalog/ai-fallback-codes";
+import { MCP_CLIENT_CODES } from "./catalog/mcp-client-codes";
+import { A2A_CALLBACK_CODES } from "./catalog/a2a-callback-codes";
+import { EMPLOYEE_DIGEST_CODES } from "./catalog/employee-digest-codes";
+import { APPROVAL_CENTER_CODES } from "./catalog/approval-center-codes";
 
 /**
  * LANG-ERR-01：**错误码目录（合并点）**。
@@ -62,6 +75,19 @@ export const ERROR_CATALOG = {
   ...EMPLOYEE_CODES,
   ...A2A_CODES,
   ...APP_CLIENT_CODES,
+  ...GOAL_CODES,
+  ...TRIGGER_RUN_CODES,
+  ...MEMORY_EPISODE_CODES,
+  ...DELEGATION_CODES,
+  ...KB_DOC_CODES,
+  ...SKILL_HUB_CODES,
+  ...OAUTH_REFRESH_CODES,
+  ...OFFBOARDING_CODES,
+  ...AI_FALLBACK_CODES,
+  ...MCP_CLIENT_CODES,
+  ...A2A_CALLBACK_CODES,
+  ...EMPLOYEE_DIGEST_CODES,
+  ...APPROVAL_CENTER_CODES,
 } as const satisfies Record<string, ErrorCodeDef>;
 
 /** 全部错误码的联合类型——`AppError` 的入参用它，拼错码即**编译期**报错。 */

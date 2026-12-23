@@ -220,6 +220,7 @@ beforeAll(async () => {
     ds.getRepository(Employee),
     objects,
     ds,
+    { emit: jest.fn() } as never,
   );
   const created = await objects.create({
     objectType: "customer",

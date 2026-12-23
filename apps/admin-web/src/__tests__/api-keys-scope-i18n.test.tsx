@@ -13,7 +13,13 @@
  * `<Text>Scope：</Text>`，zh 用例立即红（找不到「权限范围：」）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
+import {
+  render,
+  screen,
+  cleanup,
+  fireEvent,
+  within,
+} from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import ApiKeysSettings from '../pages/settings/ApiKeysSettings';
@@ -44,9 +50,13 @@ if (!g.ResizeObserver) {
 }
 if (!window.matchMedia) {
   window.matchMedia = ((q: string) => ({
-    matches: false, media: q, onchange: null,
-    addListener: () => {}, removeListener: () => {},
-    addEventListener: () => {}, removeEventListener: () => {},
+    matches: false,
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
@@ -61,6 +71,8 @@ const keyRow = (over: Partial<ApiKeyView> = {}): ApiKeyView => ({
   lastUsedAt: null,
   createdAt: '2026-09-08T00:00:00Z',
   ...over,
+  principalKind: over.principalKind ?? 'user',
+  agentRef: over.agentRef ?? null,
 });
 
 function renderPage() {

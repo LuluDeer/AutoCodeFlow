@@ -1,0 +1,111 @@
+import {
+  Entity,
+  PrimaryGeneratedColumn,
+  Column,
+  CreateDateColumn,
+  UpdateDateColumn,
+  Index,
+} from "typeorm";
+
+/**
+ * R40-W2：入站 MCP 客户端登记的外部 MCP 服务器。
+ *
+ * 主仓既有出站面是 `packages/mcp-server`（把 ACF 工具暴露给外部 MCP 客户端）；
+ * 本实体是反方向：把**外部团队**的 MCP 服务器登记进来，中台 Agent 经两个静态
+ * 桥接工具（`list_mcp_tools` / `call_mcp_tool`）调用其工具。
+ *
+ * ## 安全不变量
+ *
+ * - 凭据（bearerToken）不落本表：存 `system_configs`（键 `mcp.client.<id>.token`，
+ *   `isSecret: true`），本表只留 `toolsCache` / `toolsHash` 等元数据。
+ * - `toolsCache` 是 `tools/list` 的缓存（name / description / inputSchema），
+ *   服务端在 connect 时刷新；Agent 侧 `call_mcp_tool` 先核对缓存里存在该工具。
+ * - URL 出站走既有 SSRF 闸（`common/utils/safe-http.util.ts` 的分类表）；
+ *   `allowPrivateNetwork` 只解锁私网/回环，云元数据段在任何开关状态下恒拒。
+ */
+
+/** 服务器连接状态（封闭枚举，varchar + CHECK，不用 PG enum——同 employee 系列）。 */
+export const MCP_CLIENT_STATUSES = [
+  "disconnected",
+  "connecting",
+  "connected",
+  "error",
+] as const;
+
+/** 连接状态类型。 */
+export type McpClientStatus = (typeof MCP_CLIENT_STATUSES)[number];
+
+/** `toolsCache` 里单条工具的缓存形状（与 MCP `tools/list` result 对齐）。 */
+export interface McpCachedTool {
+  /** 工具名（MCP server 内唯一）。 */
+  name: string;
+  /** 工具描述（可空）。 */
+  description: string | null;
+  /** JSON Schema 形态的参数表（LLM function-calling 用）。 */
+  inputSchema: Record<string, unknown>;
+}
+
+/**
+ * 一条缓存工具的上限保护：`toolsCache` 里的描述/schema 在落库前按此截断，
+ * 防止单个大 schema 把整表 jsonb 撑爆。截断在 service 层执行，实体只做形状声明。
+ */
+export const MCP_CACHED_TOOL_LIMIT = 200;
+
+@Entity("mcp_client_servers")
+@Index("idx_mcp_client_servers_status", ["status"])
+export class McpClientServer {
+  @PrimaryGeneratedColumn("uuid")
+  id: string;
+
+  /** 人类可读名（全局限唯一，DDL 约束 `uq_mcp_client_servers_name`）。 */
+  @Column({ type: "varchar", length: 100 })
+  name: string;
+
+  /** Streamable HTTP 端点（varchar 500；只接受 http/https，出站过 SSRF 闸）。 */
+  @Column({ type: "varchar", length: 500 })
+  url: string;
+
+  /** 是否启用；禁用服务器不参与 Agent 调用与自动刷新。 */
+  @Column({ type: "boolean", default: true })
+  enabled: boolean;
+
+  /**
+   * 是否允许目标落在私网/回环地址。仅 ADMIN 可开启；即使为 true，云元数据
+   * 地址段（169.254.0.0/16 及契约恒拒表）仍恒拒。
+   */
+  @Column({ type: "boolean", default: false })
+  allowPrivateNetwork: boolean;
+
+  @Column({ type: "varchar", length: 16, default: "disconnected" })
+  status: McpClientStatus;
+
+  /** 最近一次失败原因（脱敏截断 500 字；成功后清空）。 */
+  @Column({ type: "text", nullable: true })
+  lastError: string | null;
+
+  /** 最近一次成功握手时间。 */
+  @Column({ type: "timestamptz", nullable: true })
+  lastConnectedAt: Date | null;
+
+  /** 缓存里的工具数（冗余字段，便于列表不读 jsonb 即可展示）。 */
+  @Column({ type: "integer", default: 0 })
+  toolCount: number;
+
+  /** 工具集合指纹（工具名 + 描述 + schema 的 hash；用于判断缓存是否过期）。 */
+  @Column({ type: "varchar", length: 64, nullable: true })
+  toolsHash: string | null;
+
+  /** `tools/list` 结果缓存（jsonb，默认空数组）。 */
+  @Column({ type: "jsonb", default: () => "'[]'" })
+  toolsCache: McpCachedTool[];
+
+  /** 创建者（users.id，可空；只留痕，无外键）。 */
+  @Column({ type: "integer", nullable: true })
+  createdBy: number | null;
+
+  @CreateDateColumn({ type: "timestamptz" })
+  createdAt: Date;
+
+  @UpdateDateColumn({ type: "timestamptz" })
+  updatedAt: Date;
+}

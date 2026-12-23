@@ -73,6 +73,20 @@ jest.mock("../../../common/errors/app-error", () => ({
   },
 }));
 
+jest.mock("../../capability/dto/create-capability.dto", () => ({
+  CAPABILITY_KINDS: ["skill", "mcp", "agent", "provider", "template"],
+  CAPABILITY_VISIBILITIES: ["global", "project", "private"],
+}));
+
+jest.mock("../dto/upsert-review.dto", () => ({
+  REVIEW_RATING_MIN: 1,
+  REVIEW_RATING_MAX: 5,
+  REVIEW_COMMENT_MAX_LENGTH: 500,
+}));
+jest.mock("../dto/review-view.dto", () => ({}));
+jest.mock("../dto/favorite-view.dto", () => ({}));
+jest.mock("../dto/review-summary-batch.dto", () => ({}));
+
 jest.mock("../../audit/audit.service", () => ({
   AuditService: class AuditService {},
 }));
@@ -189,7 +203,11 @@ function makeReviewRepo(seed: Row[] = []) {
       async (args: { where: unknown; select?: Record<string, unknown> }) => {
         const matched = rows.filter((row) => matchWhere(row, args.where));
         return args.select
-          ? matched.map((row) => ({ rating: row.rating }))
+          ? matched.map((row) =>
+              Object.fromEntries(
+                Object.entries(row).filter(([key]) => args.select![key]),
+              ),
+            )
           : matched;
       },
     ),
@@ -204,9 +222,62 @@ function makeReviewRepo(seed: Row[] = []) {
 }
 
 /** 收藏表假仓储：`insert` 执行 UNIQUE (capabilityId, userId)，`delete` 幂等。 */
-function makeFavoriteRepo(seed: Row[] = []) {
+function makeFavoriteRepo(seed: Row[] = [], caps: Row[] = []) {
   const rows: Row[] = seed.map((row) => ({ ...row }));
   let seq = rows.length;
+
+  /** QB 替身：回放 where/andWhere 条件，按归属键 + 可见性在内存过滤（与 SQL 同口径）。 */
+  const makeQueryBuilder = () => {
+    const conditions: Array<{
+      cond: string;
+      params?: Record<string, unknown>;
+    }> = [];
+    const qb: Record<string, unknown> = {};
+    const chain = () => qb;
+    Object.assign(qb, {
+      innerJoin: chain,
+      where: (cond: string, params?: Record<string, unknown>) => {
+        conditions.push({ cond, params });
+        return qb;
+      },
+      andWhere: (cond: string, params?: Record<string, unknown>) => {
+        conditions.push({ cond, params });
+        return qb;
+      },
+      orderBy: chain,
+      addOrderBy: chain,
+      skip: chain,
+      take: chain,
+      getManyAndCount: async () => {
+        const params = conditions.reduce(
+          (acc, c) => ({ ...acc, ...(c.params ?? {}) }),
+          {} as Record<string, unknown>,
+        );
+        const viewer: CapabilityViewer = {};
+        if (typeof params.idPrefix === "string") {
+          const m = /^user:(\d+)\|/.exec(params.idPrefix);
+          if (m) viewer.id = Number(m[1]);
+        }
+        if (typeof params.username === "string")
+          viewer.username = params.username;
+        const matched = rows.filter((row) => row.userId === params.userId);
+        const visible = matched.filter((fav) => {
+          const cap = caps.find((c) => c.id === fav.capabilityId);
+          return (
+            !!cap && canViewCapability(cap as CapabilityVisibilityRow, viewer)
+          );
+        });
+        const sorted = [...visible].sort((a, b) => {
+          const at = (a.createdAt as Date).getTime();
+          const bt = (b.createdAt as Date).getTime();
+          return bt - at || String(b.id).localeCompare(String(a.id));
+        });
+        return [sorted, sorted.length];
+      },
+    });
+    return qb;
+  };
+
   return {
     rows,
     insert: jest.fn(async (input: Row) => {
@@ -232,6 +303,7 @@ function makeFavoriteRepo(seed: Row[] = []) {
         return bt - at || String(b.id).localeCompare(String(a.id));
       });
     }),
+    createQueryBuilder: jest.fn(makeQueryBuilder),
     delete: jest.fn(async (criteria: unknown) => {
       const before = rows.length;
       for (let i = rows.length - 1; i >= 0; i -= 1) {
@@ -318,8 +390,10 @@ function build(options: {
   users?: Row[];
 }) {
   const reviewRepo = makeReviewRepo(options.reviews ?? []);
-  const favoriteRepo = makeFavoriteRepo(options.favorites ?? []);
-  const capRepo = makeCapRepo(options.caps ?? [CAP_GLOBAL, CAP_PRIVATE_OTHER]);
+  const seedCaps = options.caps ??
+    options.capabilities ?? [CAP_GLOBAL, CAP_PRIVATE_OTHER];
+  const favoriteRepo = makeFavoriteRepo(options.favorites ?? [], seedCaps);
+  const capRepo = makeCapRepo(seedCaps);
   const userRepo = makeUserRepo(
     options.users ?? [
       { id: 7, username: "alice" },
@@ -565,5 +639,38 @@ describe("CapabilitySocialService · 收藏（R38 / P1-1）", () => {
     expect(favoriteRepo.insert).not.toHaveBeenCalled();
     expect(reviewRepo.rows).toHaveLength(0);
     expect(favoriteRepo.rows).toHaveLength(0);
+  });
+
+  it("批量摘要：只返回可见能力，平均分对全部评价行求值（与分页无关）", async () => {
+    const at = (h: number): Date => new Date(Date.UTC(2026, 11, 20, h, 0, 0));
+    const { svc } = build({
+      reviews: [
+        {
+          id: "r1",
+          capabilityId: "cap-1",
+          userId: 7,
+          rating: 5,
+          comment: null,
+          createdAt: at(2),
+          updatedAt: at(2),
+        },
+        {
+          id: "r2",
+          capabilityId: "cap-1",
+          userId: 8,
+          rating: 3,
+          comment: null,
+          createdAt: at(1),
+          updatedAt: at(1),
+        },
+      ],
+    });
+
+    const out = await svc.reviewSummaryByKeys(["browser", "hidden"], {
+      id: ALICE.userId,
+      username: ALICE.username,
+    });
+
+    expect(out).toEqual([{ key: "browser", count: 2, averageRating: 4 }]);
   });
 });

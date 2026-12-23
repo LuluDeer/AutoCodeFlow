@@ -16,6 +16,7 @@ import { uniqueConstraintName } from "../../common/utils/pg-unique-violation.uti
 import { AuditService } from "../audit/audit.service";
 import {
   canViewCapability,
+  visibilityScopeSql,
   type CapabilityViewer,
 } from "../capability/capability-visibility";
 import { CapabilityService } from "../capability/capability.service";
@@ -30,6 +31,7 @@ import {
   type CapabilityReviewSummaryDto,
   type CapabilityReviewViewDto,
 } from "./dto/review-view.dto";
+import { type CapabilityReviewSummaryItemDto } from "./dto/review-summary-batch.dto";
 import {
   REVIEW_COMMENT_MAX_LENGTH,
   REVIEW_RATING_MAX,
@@ -45,6 +47,8 @@ const REVIEW_UNIQUE_CONSTRAINT = "ux_capability_review_capability_user";
 const FAVORITE_UNIQUE_CONSTRAINT = "ux_capability_favorite_capability_user";
 /** 账号已删（外键 CASCADE 之后仍可能读到孤儿行）时的用户名回落。 */
 const ANONYMOUS_USER_NAME = "匿名";
+/** 批量摘要一次最多接受的 key 数（目录单页大小同量级，防御失控 IN 列表）。 */
+const REVIEW_SUMMARY_MAX_KEYS = 100;
 
 /**
  * 写面主体的归一形态。
@@ -231,6 +235,47 @@ export class CapabilitySocialService {
   }
 
   /**
+   * 批量评价摘要（技能大厅卡片用）：按 key 列表返回可见能力的 count / averageRating。
+   *
+   * 不可见能力不出现在结果里（不按存在性探测泄露）；0 条评价的能力也返回条目，
+   * `count=0 / averageRating=0`，前端不必再区分"没评过"与"没读到"。
+   */
+  async reviewSummaryByKeys(
+    keys: string[],
+    viewer?: CapabilityViewer | null,
+  ): Promise<CapabilityReviewSummaryItemDto[]> {
+    const unique = [
+      ...new Set(
+        keys.map((key) => key?.trim()).filter((key): key is string => !!key),
+      ),
+    ].slice(0, REVIEW_SUMMARY_MAX_KEYS);
+    if (unique.length === 0) return [];
+
+    const caps = await this.capRepo.find({ where: { key: In(unique) } });
+    const visible = caps.filter((cap) => canViewCapability(cap, viewer));
+    if (visible.length === 0) return [];
+
+    const reviews = await this.reviewRepo.find({
+      where: { capabilityId: In(visible.map((cap) => cap.id)) },
+      select: { capabilityId: true, rating: true },
+    });
+    const byCap = new Map<string, { count: number; sum: number }>();
+    for (const row of reviews) {
+      const entry = byCap.get(row.capabilityId) ?? { count: 0, sum: 0 };
+      entry.count += 1;
+      entry.sum += Number(row.rating ?? 0);
+      byCap.set(row.capabilityId, entry);
+    }
+    return visible.map((cap) => {
+      const entry = byCap.get(cap.id);
+      const count = entry?.count ?? 0;
+      const averageRating =
+        count === 0 ? 0 : Math.round((entry.sum / count) * 100) / 100;
+      return { key: cap.key, count, averageRating };
+    });
+  }
+
+  /**
    * 删除一条评价：**本人或 ADMIN**；其余情况一律 404。
    *
    * 区分"没有这条"与"不是你的"等于告诉调用者这条评价确实存在（谁都能按 id 探测），
@@ -298,10 +343,10 @@ export class CapabilitySocialService {
   /**
    * `GET /api/me/favorite-capabilities`：我的收藏。
    *
-   * 先取我的全部收藏行，再按 `canViewCapability` 过滤后**在内存里分页**：收藏是
-   * 个人书签（量级是"我点过几个星标"，不是全站能力数），而先 OFFSET 再过滤会让
-   * `total` 与 `items` 不同口径（"total 说 10、items 只回 6"）。一并解决的是
-   * 泄露问题：收藏后被改成 private 的能力**静默消失**，不告诉调用者它还存在。
+   * 可见性谓词与分页都下推到 SQL：`capability_favorite` inner join `capabilities`，
+   * 按 `visibilityScopeSql`（与目录列表同口径）过滤，`skip/take` + `getManyAndCount`
+   * 在库里完成分页；`total` 是可见收藏总数，与页内 items 同一口径。收藏后被改成
+   * private 的能力静默消失，不向读面泄露它还存在。
    */
   async listMyFavorites(
     actor: SocialActor,
@@ -310,35 +355,43 @@ export class CapabilitySocialService {
   ): Promise<PaginatedMyFavoriteListDto> {
     const currentPage = clampPage(page);
     const size = clampPageSize(pageSize);
-    const rows = await this.favoriteRepo.find({
-      where: { userId: actor.userId },
-      order: { createdAt: "DESC", id: "DESC" },
-    });
-    const caps =
-      rows.length === 0
-        ? []
-        : await this.capRepo.find({
-            where: {
-              id: In([...new Set(rows.map((row) => row.capabilityId))]),
-            },
-          });
-    const byId = new Map(caps.map((cap) => [cap.id, cap]));
     const viewer = viewerOfActor(actor);
-    const visible = rows.flatMap((row) => {
-      const cap = byId.get(row.capabilityId);
-      return cap && canViewCapability(cap, viewer) ? [{ row, cap }] : [];
+
+    const qb = this.favoriteRepo
+      .createQueryBuilder("fav")
+      .innerJoin(Capability, "cap", 'cap."id" = fav."capability_id"')
+      .where('fav."user_id" = :userId', { userId: actor.userId });
+
+    const scopeSql = visibilityScopeSql(viewer, "cap");
+    if (scopeSql) qb.andWhere(scopeSql.condition, scopeSql.params);
+
+    qb.orderBy("fav.createdAt", "DESC")
+      .addOrderBy("fav.id", "DESC")
+      .skip((currentPage - 1) * size)
+      .take(size);
+
+    const [favs, total] = await qb.getManyAndCount();
+    if (favs.length === 0) return { items: [], total };
+
+    const caps = await this.capRepo.find({
+      where: { id: In(favs.map((fav) => fav.capabilityId)) },
     });
-    const start = (currentPage - 1) * size;
-    return {
-      items: visible.slice(start, start + size).map(({ row, cap }) => ({
-        key: cap.key,
-        label: cap.label,
-        kind: cap.kind,
-        visibility: cap.visibility,
-        favoritedAt: row.createdAt,
-      })),
-      total: visible.length,
-    };
+    const byId = new Map(caps.map((cap) => [cap.id, cap]));
+    const items = favs.flatMap((fav) => {
+      const cap = byId.get(fav.capabilityId);
+      // join 谓词已按可见性过滤；缺席只可能是 CASCADE 竞态留下的孤儿行，静默跳过。
+      if (!cap) return [];
+      return [
+        {
+          key: cap.key,
+          label: cap.label,
+          kind: cap.kind,
+          visibility: cap.visibility,
+          favoritedAt: fav.createdAt,
+        },
+      ];
+    });
+    return { items, total };
   }
 
   // ---------------------------------------------------------------------------

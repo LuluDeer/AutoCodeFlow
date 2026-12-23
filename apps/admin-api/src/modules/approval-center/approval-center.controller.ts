@@ -1,0 +1,112 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from "@nestjs/common";
+import {
+  ApiBearerAuth,
+  ApiNoContentResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from "@nestjs/swagger";
+
+import { Roles } from "../../common/decorators/roles.decorator";
+import { CurrentUser } from "../../common/decorators/current-user.decorator";
+import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
+import { AuthUser } from "../../common/interfaces/auth-user.interface";
+import { UserRole } from "../users/entities/user.entity";
+import { ApprovalCenterService } from "./approval-center.service";
+import {
+  ApprovalItemListDto,
+  BatchDecisionDto,
+  BatchDecisionResultDto,
+  CreateSlaRuleDto,
+  ListApprovalItemsQueryDto,
+  SlaRuleDto,
+  SlaRuleListDto,
+  UpdateSlaRuleDto,
+} from "./dto/approval-center.dto";
+
+/**
+ * 统一审批中心（R40-W2）——`/approval-center`。
+ *
+ * ## 鉴权口径
+ *
+ * 两个底层审批管理面：员工授权申请全部 ADMIN-only；Agent 会话处置类级 ADMIN、
+ * 方法级放宽 ADMIN+USER 仅限本人会话。本中心聚合了跨他人待办的敏感摘要，按最严
+ * 口径整个控制器收口为 `@Roles(ADMIN)`（与 employee-grant-request 控制器同款：
+ * 角色门控即满足写面声明，不叠加 `@WriteGuard`）。
+ */
+@ApiTags("Approval Center")
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
+@Roles(UserRole.ADMIN)
+@Controller("approval-center")
+export class ApprovalCenterController {
+  constructor(private readonly approvalCenter: ApprovalCenterService) {}
+
+  @Get("items")
+  @ApiOperation({ summary: "跨源待办统一列表（数据库层 UNION ALL 排序分页）" })
+  @ApiOkResponse({ type: ApprovalItemListDto })
+  listItems(
+    @Query() query: ListApprovalItemsQueryDto,
+  ): Promise<ApprovalItemListDto> {
+    return this.approvalCenter.listItems(query);
+  }
+
+  @Post("batch-decision")
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "批量批准 / 拒绝（逐条走底层 service，可部分成功）",
+  })
+  @ApiOkResponse({ type: BatchDecisionResultDto })
+  batchDecision(
+    @Body() dto: BatchDecisionDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<BatchDecisionResultDto> {
+    return this.approvalCenter.batchDecide(user, dto);
+  }
+
+  @Get("sla-rules")
+  @ApiOperation({ summary: "SLA 催办规则列表" })
+  @ApiOkResponse({ type: SlaRuleListDto })
+  listRules(): Promise<SlaRuleListDto> {
+    return this.approvalCenter.listRules();
+  }
+
+  @Post("sla-rules")
+  @ApiOperation({ summary: "新建 SLA 催办规则" })
+  @ApiOkResponse({ type: SlaRuleDto })
+  createRule(
+    @Body() dto: CreateSlaRuleDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<SlaRuleDto> {
+    return this.approvalCenter.createRule(user, dto);
+  }
+
+  @Patch("sla-rules/:id")
+  @ApiOperation({ summary: "更新 SLA 催办规则" })
+  @ApiOkResponse({ type: SlaRuleDto })
+  updateRule(
+    @Param("id") id: string,
+    @Body() dto: UpdateSlaRuleDto,
+  ): Promise<SlaRuleDto> {
+    return this.approvalCenter.updateRule(id, dto);
+  }
+
+  @Delete("sla-rules/:id")
+  @HttpCode(204)
+  @ApiOperation({ summary: "删除 SLA 催办规则" })
+  @ApiNoContentResponse({ description: "删除成功" })
+  removeRule(@Param("id") id: string): Promise<void> {
+    return this.approvalCenter.deleteRule(id);
+  }
+}

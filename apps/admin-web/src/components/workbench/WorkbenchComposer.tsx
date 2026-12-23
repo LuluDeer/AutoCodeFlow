@@ -15,9 +15,33 @@
  * 两个同名 `workbench-composer-file` 输入框按「更多选项」展开态二选一挂载，
  * 任意时刻 DOM 中只有一个（单测按此取节点）。
  */
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
-import { Button, Input, Popconfirm, Popover, Space, Tag, Tooltip, Typography } from 'antd';
-import { DownOutlined, PaperClipOutlined, SendOutlined, SettingOutlined, StopOutlined, UpOutlined } from '@ant-design/icons';
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type Ref,
+} from 'react';
+import {
+  Button,
+  Input,
+  Popconfirm,
+  Popover,
+  Space,
+  Tag,
+  Tooltip,
+  Typography,
+} from 'antd';
+import {
+  DownOutlined,
+  PaperClipOutlined,
+  SendOutlined,
+  SettingOutlined,
+  StopOutlined,
+  UpOutlined,
+} from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import {
   getDesktopBridge,
@@ -26,6 +50,8 @@ import {
   type DesktopPickedFile,
 } from '../../api/desktop-bridge';
 import type { ComposerCadence } from '../../pages/workbench/types-public';
+import PromptLibraryPopover from './prompt-library/PromptLibraryPopover';
+import { recordPromptHistory } from './prompt-library/prompt-library';
 
 /**
  * Prompt-first composer: auto-growing textarea, Enter to send / Shift+Enter
@@ -39,7 +65,13 @@ import type { ComposerCadence } from '../../pages/workbench/types-public';
 
 const { Text } = Typography;
 
-const CADENCES: ComposerCadence[] = ['once', 'hourly', 'daily', 'weekly', 'monthly'];
+const CADENCES: ComposerCadence[] = [
+  'once',
+  'hourly',
+  'daily',
+  'weekly',
+  'monthly',
+];
 
 /**
  * AR-04（R374）：频次 chip 的点击盒下限 24×24。
@@ -108,7 +140,10 @@ function stageAttachments(items: ComposerAttachment[]): void {
   const staged = items.map((item) => ({ ...item, stagedAt }));
   memoryStaged = staged;
   try {
-    window.sessionStorage.setItem(STAGED_ATTACHMENTS_KEY, JSON.stringify(staged));
+    window.sessionStorage.setItem(
+      STAGED_ATTACHMENTS_KEY,
+      JSON.stringify(staged),
+    );
   } catch {
     // 配额不足时模块内存仍是本次会话内的真实暂存。
   }
@@ -116,15 +151,19 @@ function stageAttachments(items: ComposerAttachment[]): void {
 
 function isTextLike(file: { name: string; type?: string }): boolean {
   if (file.type?.startsWith('text/')) return true;
-  return /\.(txt|md|csv|json|log|ya?ml|tsx?|jsx?|html?|css|xml)$/i.test(file.name);
+  return /\.(txt|md|csv|json|log|ya?ml|tsx?|jsx?|html?|css|xml)$/i.test(
+    file.name,
+  );
 }
 
 function readFileContent(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(reader.error ?? new Error('file read failed'));
-    if (isTextLike({ name: file.name, type: file.type })) reader.readAsText(file);
+    reader.onerror = () =>
+      reject(reader.error ?? new Error('file read failed'));
+    if (isTextLike({ name: file.name, type: file.type }))
+      reader.readAsText(file);
     else reader.readAsDataURL(file);
   });
 }
@@ -138,7 +177,11 @@ function approximateBytes(content: string): number {
 }
 
 function isPlainTextContent(content: string): boolean {
-  return typeof content === 'string' && content.length > 0 && !content.trimStart().toLowerCase().startsWith('data:');
+  return (
+    typeof content === 'string' &&
+    content.length > 0 &&
+    !content.trimStart().toLowerCase().startsWith('data:')
+  );
 }
 
 /**
@@ -161,7 +204,8 @@ export function buildPromptWithTextAttachments(
   attachments: readonly ComposerAttachment[],
 ): PromptInjectionResult {
   const injectable = attachments.filter(isInjectableTextAttachment);
-  if (injectable.length === 0) return { prompt, injected: false, truncated: false }; // mutation-residue-ok: 无可注入附件时早退，未注入未截断就是真实语义
+  if (injectable.length === 0)
+    return { prompt, injected: false, truncated: false }; // mutation-residue-ok: 无可注入附件时早退，未注入未截断就是真实语义
 
   let merged = prompt;
   let injected = false;
@@ -173,26 +217,40 @@ export function buildPromptWithTextAttachments(
     }
     // 文件名里的换行会破坏段落标记，压成空格只影响本地拼接。
     const heading = `${TEXT_ATTACHMENT_HEADING}${item.name.replace(/[\r\n]+/g, ' ')}\n`;
-    const remaining = WORKBENCH_PROMPT_MAX_CHARS - merged.length - heading.length;
+    const remaining =
+      WORKBENCH_PROMPT_MAX_CHARS - merged.length - heading.length;
     if (remaining <= 0) {
       truncated = true;
       continue;
     }
-    merged += heading + (item.content.length <= remaining ? item.content : item.content.slice(0, remaining));
+    merged +=
+      heading +
+      (item.content.length <= remaining
+        ? item.content
+        : item.content.slice(0, remaining));
     injected = true;
     if (item.content.length > remaining) truncated = true;
   }
   return { prompt: merged, injected, truncated };
 }
 
-function cadenceLabel(t: (k: string) => string, cadence: ComposerCadence): string {
+function cadenceLabel(
+  t: (k: string) => string,
+  cadence: ComposerCadence,
+): string {
   switch (cadence) {
-    case 'once': return t('workbench.cadence.once');
-    case 'hourly': return t('workbench.cadence.hourly');
-    case 'daily': return t('workbench.cadence.daily');
-    case 'weekly': return t('workbench.cadence.weekly');
-    case 'monthly': return t('workbench.cadence.monthly');
-    default: return cadence;
+    case 'once':
+      return t('workbench.cadence.once');
+    case 'hourly':
+      return t('workbench.cadence.hourly');
+    case 'daily':
+      return t('workbench.cadence.daily');
+    case 'weekly':
+      return t('workbench.cadence.weekly');
+    case 'monthly':
+      return t('workbench.cadence.monthly');
+    default:
+      return cadence;
   }
 }
 
@@ -208,7 +266,11 @@ function useWideFooter(): boolean {
       : true;
   const [wide, setWide] = useState(read);
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    if (
+      typeof window === 'undefined' ||
+      typeof window.matchMedia !== 'function'
+    )
+      return undefined;
     const mql = window.matchMedia(query);
     const onChange = () => setWide(mql.matches);
     mql.addEventListener('change', onChange);
@@ -235,7 +297,11 @@ export interface WorkbenchComposerProps {
   textOnly?: boolean;
   onCancel: () => void;
   /** 跨切片契约：传入后停止按钮改为 Popconfirm，只有确认才真正取消。 */
-  cancelConfirmation?: { description: string; okText: string; cancelText: string };
+  cancelConfirmation?: {
+    description: string;
+    okText: string;
+    cancelText: string;
+  };
   running: boolean;
   sending: boolean;
   disabled?: boolean;
@@ -250,14 +316,27 @@ export interface WorkbenchComposerProps {
 }
 
 export default function WorkbenchComposer({
-  onSend, onDraftChange, textOnly = false, onCancel, cancelConfirmation, running, sending, disabled,
-  initialPrompt = '', initialCadence = 'once', seedToken = 0, hero = false, insertExampleRef,
+  onSend,
+  onDraftChange,
+  textOnly = false,
+  onCancel,
+  cancelConfirmation,
+  running,
+  sending,
+  disabled,
+  initialPrompt = '',
+  initialCadence = 'once',
+  seedToken = 0,
+  hero = false,
+  insertExampleRef,
 }: WorkbenchComposerProps) {
   const { t } = useTranslation();
   const [moreOpen, setMoreOpen] = useState(false);
   const [prompt, setPrompt] = useState(initialPrompt);
   const [cadence, setCadence] = useState<ComposerCadence>(initialCadence);
-  const [params, setParams] = useState<Array<{ key: string; value: string }>>([]);
+  const [params, setParams] = useState<Array<{ key: string; value: string }>>(
+    [],
+  );
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [textPreviews, setTextPreviews] = useState<DesktopPickedFile[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -268,17 +347,22 @@ export default function WorkbenchComposer({
   const lastSeedTokenRef = useRef(seedToken);
   const submittingRef = useRef(false);
 
-  useImperativeHandle(insertExampleRef, () => (example: string) => {
-    if (disabled || sending || running || textOnly || submittingRef.current) return;
-    if (!prompt || replaceableExample.current) {
-      setPrompt(example);
-      replaceableExample.current = true;
-    } else if (!prompt.trimEnd().endsWith(example)) {
-      const separator = prompt.endsWith('\n') ? '' : '\n';
-      setPrompt(prompt + separator + example);
-    }
-    inputRef.current?.focus({ cursor: 'end' });
-  }, [disabled, prompt, running, sending, textOnly]);
+  useImperativeHandle(
+    insertExampleRef,
+    () => (example: string) => {
+      if (disabled || sending || running || textOnly || submittingRef.current)
+        return;
+      if (!prompt || replaceableExample.current) {
+        setPrompt(example);
+        replaceableExample.current = true;
+      } else if (!prompt.trimEnd().endsWith(example)) {
+        const separator = prompt.endsWith('\n') ? '' : '\n';
+        setPrompt(prompt + separator + example);
+      }
+      inputRef.current?.focus({ cursor: 'end' });
+    },
+    [disabled, prompt, running, sending, textOnly],
+  );
 
   useEffect(() => {
     replaceableExample.current = false;
@@ -304,7 +388,11 @@ export default function WorkbenchComposer({
   const tooLong = trimmed.length > WORKBENCH_PROMPT_MAX_CHARS;
   const canSend = trimmed.length > 0 && !tooLong && !disabled && !sending;
   const attachmentNames = attachments.map((item) => item.name);
-  const dirty = prompt.length > 0 || attachments.length > 0 || params.some(({ key, value }) => key || value) || cadence !== initialCadence;
+  const dirty =
+    prompt.length > 0 ||
+    attachments.length > 0 ||
+    params.some(({ key, value }) => key || value) ||
+    cadence !== initialCadence;
   useLayoutEffect(() => {
     onDraftChange?.(dirty);
     return () => onDraftChange?.(false);
@@ -317,7 +405,10 @@ export default function WorkbenchComposer({
     let firstError: string | null = null;
     for (const item of incoming) {
       if (item.size > WORKBENCH_ATTACHMENT_MAX_BYTES) {
-        firstError ??= t('diagwb.attach.fileTooLarge', { name: item.name, max: '1 MB' });
+        firstError ??= t('diagwb.attach.fileTooLarge', {
+          name: item.name,
+          max: '1 MB',
+        });
         continue;
       }
       if (total + item.size > WORKBENCH_ATTACHMENT_TOTAL_BYTES) {
@@ -352,14 +443,21 @@ export default function WorkbenchComposer({
     // 纯文本且已注入时不再说「只提交文件名」；二进制/桌面预览仍只提交文件名，
     // 必须保留原有如实提示。预算不足（未注入或部分截断）只走截断提示，
     // 不能把「预算不足」误报成「接口不支持附件正文」。
-    const hasUnsupportedAttachment = !textOnly && attachments.length > 0
-      && attachments.some((item) => !isInjectableTextAttachment(item));
-    const nextNotice = !textOnly && attachments.length > 0
-      ? [
-        hasUnsupportedAttachment ? t('diagwb.attach.backendUnsupported') : null,
-        injection.truncated ? t('workbench.artifact.truncated') : null,
-      ].filter(Boolean).join(' ')
-      : null;
+    const hasUnsupportedAttachment =
+      !textOnly &&
+      attachments.length > 0 &&
+      attachments.some((item) => !isInjectableTextAttachment(item));
+    const nextNotice =
+      !textOnly && attachments.length > 0
+        ? [
+            hasUnsupportedAttachment
+              ? t('diagwb.attach.backendUnsupported')
+              : null,
+            injection.truncated ? t('workbench.artifact.truncated') : null,
+          ]
+            .filter(Boolean)
+            .join(' ')
+        : null;
     // 截断/不支持是发送前就已知的数据损失：在调用 onSend 之前设置，
     // 发送失败也保留提示；已完整注入时不显示提示。
     setAttachmentNotice(nextNotice || null);
@@ -378,13 +476,16 @@ export default function WorkbenchComposer({
       });
       stageAttachments(attachments);
     }
+    // R40-S8：发送文案最小挂钩记入本地历史（去重/截断/容错见 prompt-library 纯函数层）。
+    recordPromptHistory(draft.prompt);
     const result = onSend(draft);
     if (result === false) return;
     if (result) {
       const submittedSeed = lastSeedTokenRef.current;
       submittingRef.current = true;
       try {
-        if (!(await result) || submittedSeed !== lastSeedTokenRef.current) return;
+        if (!(await result) || submittedSeed !== lastSeedTokenRef.current)
+          return;
       } finally {
         submittingRef.current = false;
       }
@@ -401,32 +502,46 @@ export default function WorkbenchComposer({
     const picked = Array.from(files ?? []);
     if (picked.length === 0) return;
     const total = attachments.reduce((sum, item) => sum + item.size, 0);
-    const oversized = picked.find((file) => file.size > WORKBENCH_ATTACHMENT_MAX_BYTES);
+    const oversized = picked.find(
+      (file) => file.size > WORKBENCH_ATTACHMENT_MAX_BYTES,
+    );
     if (oversized) {
-      setAttachmentError(t('diagwb.attach.fileTooLarge', { name: oversized.name, max: '1 MB' }));
+      setAttachmentError(
+        t('diagwb.attach.fileTooLarge', { name: oversized.name, max: '1 MB' }),
+      );
       return;
     }
-    if (picked.some((file) => total + file.size > WORKBENCH_ATTACHMENT_TOTAL_BYTES)) {
+    if (
+      picked.some(
+        (file) => total + file.size > WORKBENCH_ATTACHMENT_TOTAL_BYTES,
+      )
+    ) {
       setAttachmentError(t('diagwb.attach.totalTooLarge', { max: '4 MB' }));
       return;
     }
     setAttachmentError(null);
     // 部分读取失败不该毁掉整批：读成功的照常挂载，失败项由既有错误位如实提示。
-    const settled = await Promise.allSettled(picked.map(async (file): Promise<ComposerAttachment> => ({
-      name: file.name,
-      size: file.size,
-      mimeType: file.type || 'application/octet-stream',
-      content: await readFileContent(file),
-      source: 'file' as const,
-    })));
-    const read = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+    const settled = await Promise.allSettled(
+      picked.map(async (file): Promise<ComposerAttachment> => ({
+        name: file.name,
+        size: file.size,
+        mimeType: file.type || 'application/octet-stream',
+        content: await readFileContent(file),
+        source: 'file' as const,
+      })),
+    );
+    const read = settled.flatMap((r) =>
+      r.status === 'fulfilled' ? [r.value] : [],
+    );
     const attached = acceptAttachments(read);
     if (attached && read.length < picked.length) {
       setAttachmentError(t('workbench.attach.pickFailed'));
     }
   };
 
-  const pickDesktopFiles = async (pickLocalFiles: NonNullable<DesktopBridge['pickLocalFiles']>) => {
+  const pickDesktopFiles = async (
+    pickLocalFiles: NonNullable<DesktopBridge['pickLocalFiles']>,
+  ) => {
     setAttachmentError(null);
     try {
       const picked = normalizePickedFiles(await pickLocalFiles());
@@ -442,7 +557,10 @@ export default function WorkbenchComposer({
         };
       });
       if (!acceptAttachments(asAttachments)) return;
-      setTextPreviews((prev) => [...prev, ...picked.filter((file) => file.textPreview)]);
+      setTextPreviews((prev) => [
+        ...prev,
+        ...picked.filter((file) => file.textPreview),
+      ]);
     } catch {
       setAttachmentError(t('workbench.attach.pickFailed'));
     }
@@ -458,6 +576,25 @@ export default function WorkbenchComposer({
     fileRef.current?.click();
   };
 
+  // R40-S8：常用语/历史填入草稿——优先插入光标处；无原生 textarea 引用时追加到末尾。
+  // 只改草稿，不自动发送。
+  const insertTextAtCursor = (text: string) => {
+    const node = inputRef.current?.resizableTextArea?.textArea;
+    if (node) {
+      const start = node.selectionStart ?? prompt.length;
+      const end = node.selectionEnd ?? prompt.length;
+      setPrompt(prompt.slice(0, start) + text + prompt.slice(end));
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        const pos = start + text.length;
+        node.setSelectionRange(pos, pos);
+      });
+    } else {
+      setPrompt(prompt + (prompt ? '\n' : '') + text);
+      inputRef.current?.focus({ cursor: 'end' });
+    }
+  };
+
   const kvEditor = (
     <div className="cxwb-kv-editor">
       {params.map((item, idx) => (
@@ -467,20 +604,34 @@ export default function WorkbenchComposer({
             aria-label={t('workbench.params.key')}
             placeholder={t('workbench.params.key')}
             value={item.key}
-            onChange={(e) => setParams((prev) => prev.map((p, i) => i === idx ? { ...p, key: e.target.value } : p))}
+            onChange={(e) =>
+              setParams((prev) =>
+                prev.map((p, i) =>
+                  i === idx ? { ...p, key: e.target.value } : p,
+                ),
+              )
+            }
           />
           <Input
             size="small"
             aria-label={t('workbench.params.value')}
             placeholder={t('workbench.params.value')}
             value={item.value}
-            onChange={(e) => setParams((prev) => prev.map((p, i) => i === idx ? { ...p, value: e.target.value } : p))}
+            onChange={(e) =>
+              setParams((prev) =>
+                prev.map((p, i) =>
+                  i === idx ? { ...p, value: e.target.value } : p,
+                ),
+              )
+            }
           />
           <Button
             type="text"
             size="small"
             danger
-            onClick={() => setParams((prev) => prev.filter((_, i) => i !== idx))}
+            onClick={() =>
+              setParams((prev) => prev.filter((_, i) => i !== idx))
+            }
             aria-label={t('workbench.params.remove')}
           >
             ×
@@ -527,12 +678,18 @@ export default function WorkbenchComposer({
         {stopButton()}
       </Popconfirm>
     </span>
-  ) : stopButton(onCancel);
+  ) : (
+    stopButton(onCancel)
+  );
 
   const wideFooter = useWideFooter();
 
   const cadenceGroup = (
-    <div className="cxwb-cadence" role="group" aria-label={t('workbench.field.cadence')}>
+    <div
+      className="cxwb-cadence"
+      role="group"
+      aria-label={t('workbench.field.cadence')}
+    >
       {CADENCES.map((value) => (
         <Button
           key={value}
@@ -598,7 +755,9 @@ export default function WorkbenchComposer({
             <Tag
               key={`${item.name}:${index}`}
               closable
-              onClose={() => setAttachments((prev) => prev.filter((_, i) => i !== index))}
+              onClose={() =>
+                setAttachments((prev) => prev.filter((_, i) => i !== index))
+              }
             >
               {item.name}
             </Tag>
@@ -614,20 +773,29 @@ export default function WorkbenchComposer({
               type="secondary"
               className="cxwb-composer-note cxwb-composer-preview"
             >
-              {t('workbench.attach.previewLabel', { name: file.name })}: {file.textPreview?.slice(0, 240)}
+              {t('workbench.attach.previewLabel', { name: file.name })}:{' '}
+              {file.textPreview?.slice(0, 240)}
             </Text>
           ))}
         </div>
       ) : null}
 
       {attachmentError ? (
-        <Text type="danger" className="cxwb-composer-note" data-testid="workbench-composer-attach-error">
+        <Text
+          type="danger"
+          className="cxwb-composer-note"
+          data-testid="workbench-composer-attach-error"
+        >
           {attachmentError}
         </Text>
       ) : null}
 
       {attachmentNotice ? (
-        <Text type="warning" className="cxwb-composer-note" data-testid="workbench-composer-attach-unsupported">
+        <Text
+          type="warning"
+          className="cxwb-composer-note"
+          data-testid="workbench-composer-attach-unsupported"
+        >
           {attachmentNotice}
         </Text>
       ) : null}
@@ -644,9 +812,19 @@ export default function WorkbenchComposer({
       ) : null}
 
       {moreOpen && !textOnly ? (
-        <div className="cxwb-composer-more" data-testid="workbench-composer-more-body">
-          <Popover content={kvEditor} title={t('workbench.params.title')} trigger="click" placement="topLeft">
-            <Button size="small" type="text" disabled={disabled}>{t('workbench.params.button')}</Button>
+        <div
+          className="cxwb-composer-more"
+          data-testid="workbench-composer-more-body"
+        >
+          <Popover
+            content={kvEditor}
+            title={t('workbench.params.title')}
+            trigger="click"
+            placement="topLeft"
+          >
+            <Button size="small" type="text" disabled={disabled}>
+              {t('workbench.params.button')}
+            </Button>
           </Popover>
           {hero && wideFooter ? null : cadenceGroup}
           {fileInput}
@@ -655,45 +833,68 @@ export default function WorkbenchComposer({
 
       <div className="cxwb-composer-foot">
         <div className="cxwb-composer-left">
-          {!textOnly ? <Button
-            type="text"
-            size="small"
-            className="cxwb-more-toggle"
-            onClick={() => setMoreOpen((v) => !v)}
-            aria-expanded={moreOpen}
-            aria-label={t('workbench.v2.moreOptions')}
-            data-testid="workbench-composer-more"
-            icon={<SettingOutlined aria-hidden />}
-          >
-            <span className="cxwb-more-label">{t('workbench.v2.moreOptions')}</span>
-            {moreOpen ? <UpOutlined aria-hidden /> : <DownOutlined aria-hidden />}
-          </Button> : null}
-          {!textOnly ? <Tooltip title={t('workbench.attach.hint')}>
+          {!textOnly ? (
             <Button
-              size="small"
               type="text"
-              className="cxwb-attach-btn"
-              icon={<PaperClipOutlined aria-hidden />}
-              aria-label={t('workbench.attach.button')}
-              disabled={disabled || running}
-              onClick={handleAttachClick}
+              size="small"
+              className="cxwb-more-toggle"
+              onClick={() => setMoreOpen((v) => !v)}
+              aria-expanded={moreOpen}
+              aria-label={t('workbench.v2.moreOptions')}
+              data-testid="workbench-composer-more"
+              icon={<SettingOutlined aria-hidden />}
             >
-              <span className="cxwb-attach-label">{t('workbench.attach.button')}</span>
+              <span className="cxwb-more-label">
+                {t('workbench.v2.moreOptions')}
+              </span>
+              {moreOpen ? (
+                <UpOutlined aria-hidden />
+              ) : (
+                <DownOutlined aria-hidden />
+              )}
             </Button>
-          </Tooltip> : null}
+          ) : null}
+          {!textOnly ? (
+            <Tooltip title={t('workbench.attach.hint')}>
+              <Button
+                size="small"
+                type="text"
+                className="cxwb-attach-btn"
+                icon={<PaperClipOutlined aria-hidden />}
+                aria-label={t('workbench.attach.button')}
+                disabled={disabled || running}
+                onClick={handleAttachClick}
+              >
+                <span className="cxwb-attach-label">
+                  {t('workbench.attach.button')}
+                </span>
+              </Button>
+            </Tooltip>
+          ) : null}
+          {!textOnly ? (
+            <PromptLibraryPopover onInsert={insertTextAtCursor} />
+          ) : null}
           {!textOnly && hero && wideFooter ? cadenceGroup : null}
         </div>
 
         <div className="cxwb-composer-right">
-          {running
-            ? <span className="cxwb-composer-hint cxwb-composer-hint--live">{t('console.wb.runningHint')}</span>
-            : trimmed && (sending || disabled)
-              ? (
-                <Text type="secondary" className="cxwb-composer-hint" data-testid="workbench-composer-disabled-hint">
-                  {t('workbench.composer.disabledHint')}
-                </Text>
-              )
-              : <span className="cxwb-composer-hint">{t('workbench.composer.enterHint')}</span>}
+          {running ? (
+            <span className="cxwb-composer-hint cxwb-composer-hint--live">
+              {t('console.wb.runningHint')}
+            </span>
+          ) : trimmed && (sending || disabled) ? (
+            <Text
+              type="secondary"
+              className="cxwb-composer-hint"
+              data-testid="workbench-composer-disabled-hint"
+            >
+              {t('workbench.composer.disabledHint')}
+            </Text>
+          ) : (
+            <span className="cxwb-composer-hint">
+              {t('workbench.composer.enterHint')}
+            </span>
+          )}
           {running ? guardedStopButton : null}
           <Button
             type="primary"

@@ -86,6 +86,17 @@ function makeService(state: FakeState) {
     }),
   };
 
+  // R40-S2：值守留痕 + 熔断记账（假实现，不落库；fail-open 路径由本服务自测覆盖）。
+  const triggerRuns: any = {
+    startRun: jest.fn(async () => ({ id: "run-1" })),
+    finishRun: jest.fn(async () => undefined),
+    registerSuccess: jest.fn(async () => undefined),
+    registerFailure: jest.fn(async () => undefined),
+    sanitizeError: jest.fn((err: unknown) =>
+      err instanceof Error ? err.message : String(err),
+    ),
+  };
+
   const audit: any = {
     log: jest.fn(async (payload: Record<string, unknown>) => {
       if (state.auditThrows) throw new Error("audit db down");
@@ -97,9 +108,10 @@ function makeService(state: FakeState) {
     triggerRepo,
     employeeRepo,
     runService,
+    triggerRuns,
     audit,
   );
-  return { service, employeeRepo, triggerRepo, runService, audit };
+  return { service, employeeRepo, triggerRepo, runService, triggerRuns, audit };
 }
 
 function baseState(): FakeState {
@@ -145,6 +157,9 @@ describe("EmployeeTriggerControlService（R352 · 停用/启用/立即运行）"
         enabled: false,
         nextRunAt: new Date(Date.UTC(2026, 11, 10, 1, 0, 0)),
         lastRunAt: new Date(Date.UTC(2026, 11, 9, 1, 0, 0)),
+        consecutiveFailures: 0,
+        lastFailureAt: null,
+        autoPausedReason: null,
       });
       expect(state.updates).toEqual([
         {
@@ -251,7 +266,13 @@ describe("EmployeeTriggerControlService（R352 · 停用/启用/立即运行）"
       expect(state.updates).toEqual([
         {
           criteria: { id: "trg-1", employeeId: "emp-1", enabled: false },
-          patch: { enabled: true, nextRunAt: expectedNext },
+          patch: {
+            enabled: true,
+            nextRunAt: expectedNext,
+            consecutiveFailures: 0,
+            lastFailureAt: null,
+            autoPausedReason: null,
+          },
         },
       ]);
       expect(audit.log).toHaveBeenCalledTimes(1);

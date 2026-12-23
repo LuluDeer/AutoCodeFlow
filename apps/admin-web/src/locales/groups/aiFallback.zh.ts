@@ -1,0 +1,25 @@
+// i18n 分组词条（zh）——单元 `aiFallback`。扁平 dotted key，与 en 键集合一致。
+export default {
+  'aiFallback.title': '模型备选链（Fallback）',
+  'aiFallback.description':
+    '主用模型限流（429）、5xx 或网关超时时，按下列顺序透明切换到备选端点；失败端点进入短时冷却，后续请求自动跳过。确定性业务错误（400/401/403/404/422）不会切换端点。',
+  'aiFallback.purposes.analysis': '分析',
+  'aiFallback.purposes.agent': 'Agent 推理',
+  'aiFallback.purposes.video': '视频理解',
+  'aiFallback.currentPrimary': '当前主用',
+  'aiFallback.followGlobal': '跟随全局',
+  'aiFallback.col.provider': '备选端点',
+  'aiFallback.col.model': '模型（可选）',
+  'aiFallback.col.enabled': '启用',
+  'aiFallback.col.actions': '操作',
+  'aiFallback.modelOptional': '缺省 = 条目模型',
+  'aiFallback.add': '新增备选',
+  'aiFallback.save': '保存',
+  'aiFallback.clear': '清空备选',
+  'aiFallback.refresh': '刷新状态',
+  'aiFallback.saved': '备选链已保存',
+  'aiFallback.empty': '暂无备选——主用失败时不切换',
+  'aiFallback.loadFailed': '备选链加载失败',
+  'aiFallback.health.title': '冷却状态',
+  'aiFallback.health.none': '暂无失败记录',
+};

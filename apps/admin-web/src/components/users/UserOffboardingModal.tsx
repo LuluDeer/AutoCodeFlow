@@ -24,6 +24,8 @@ export interface UserOffboardingModalProps {
   /** null = 关闭；非 null 即打开并展示该用户。 */
   user: User | null;
   onClose: () => void;
+  /** 离职办理成功后回调（R40-S11：页面据此自动打开交接报告抽屉）。 */
+  onOffboarded?: (user: User) => void;
 }
 
 export interface UserOffboardingTriggerProps {
@@ -67,7 +69,9 @@ export function UserOffboardingTrigger({
         disabled={!canOffboard}
         aria-label={t('users.offboard.trigger')}
         title={
-          isSelf ? t('users.offboard.selfForbidden') : t('users.offboard.trigger')
+          isSelf
+            ? t('users.offboard.selfForbidden')
+            : t('users.offboard.trigger')
         }
         icon={<MoreOutlined />}
         style={{ paddingInline: 0 }}
@@ -80,6 +84,7 @@ export function UserOffboardingTrigger({
 export default function UserOffboardingModal({
   user,
   onClose,
+  onOffboarded,
 }: UserOffboardingModalProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -109,6 +114,8 @@ export default function UserOffboardingModal({
       // 用户行状态（isActive/sessionVersion）已变，列表必须重取。
       queryClient.invalidateQueries({ queryKey: ['users'] });
       setReason('');
+      // R40-S11：成功后通知页面自动打开交接报告抽屉（失败不回调，保留弹窗可重试）。
+      onOffboarded?.(user);
       onClose();
     } catch (err) {
       // 失败不关窗：保留已填 reason，管理员可直接重试。

@@ -6,6 +6,7 @@ import { AppClientsModule } from "../app-clients/app-clients.module";
 import { AuditModule } from "../audit/audit.module";
 import { AppAuthorization } from "./entities/app-authorization.entity";
 import { AppAuthorizationCode } from "./entities/app-authorization-code.entity";
+import { AppRefreshToken } from "./entities/app-refresh-token.entity";
 import { AppAuthorizationsService } from "./app-authorizations.service";
 import { OAuthAuthorizeController } from "./oauth-authorize.controller";
 import { OAuthTokenController } from "./oauth-token.controller";
@@ -38,6 +39,7 @@ import { MyAuthorizationsController } from "./my-authorizations.controller";
     TypeOrmModule.forFeature([
       AppAuthorization,
       AppAuthorizationCode,
+      AppRefreshToken,
       AppClient,
     ]),
     AppClientsModule,

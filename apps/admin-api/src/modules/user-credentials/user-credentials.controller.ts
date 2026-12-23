@@ -23,7 +23,6 @@ import {
 } from "@nestjs/swagger";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { WriteGuard } from "../../common/decorators/write-guard.decorator";
-import { PageQueryDto } from "../../common/dto/pagination.dto";
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
@@ -35,10 +34,13 @@ import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import {
   CreateCredentialGrantDto,
   CreateUserCredentialDto,
+  ListCredentialGrantsQueryDto,
+  ListUserCredentialsQueryDto,
   RevokeUserCredentialDto,
   RotateUserCredentialDto,
 } from "./dto/user-credential-request.dto";
 import {
+  CredentialGrantPageDto,
   CredentialGrantViewDto,
   UserCredentialPageDto,
   UserCredentialViewDto,
@@ -137,11 +139,29 @@ export class UserCredentialsController {
     description: "API Key 主体不得查看人面凭据列表（API_KEY_JWT_ONLY_SURFACE）",
   })
   async list(
-    @Query() query: PageQueryDto,
+    @Query() query: ListUserCredentialsQueryDto,
     @CurrentUser() user?: RequestUser,
   ): Promise<UserCredentialPageDto> {
     const actor = credentialActor(user);
-    return this.svc.list(actor, query.page, query.pageSize);
+    return this.svc.list(actor, query.page, query.pageSize, {
+      kind: query.kind,
+      status: query.status,
+    });
+  }
+
+  @Get("credentials/:id/grants")
+  @ApiOperation({
+    summary: "列出某份我的凭据的授权记录（含已撤销历史，SQL 分页）",
+  })
+  @ApiParam({ name: "id", description: "凭据行 UUID" })
+  @ApiOkResponse({ type: CredentialGrantPageDto })
+  async listGrants(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Query() query: ListCredentialGrantsQueryDto,
+    @CurrentUser() user?: RequestUser,
+  ): Promise<CredentialGrantPageDto> {
+    const actor = credentialActor(user);
+    return this.svc.listGrants(actor, id, query.page, query.pageSize);
   }
 
   @Post("credentials/:id/rotate")

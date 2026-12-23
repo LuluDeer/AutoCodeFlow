@@ -4,15 +4,21 @@
  */
 import type { AuditLog } from '../../api/audit';
 
-export const RESULT_COLOR: Record<string, string> = { success: 'green', failure: 'red' };
+export const RESULT_COLOR: Record<string, string> = {
+  success: 'green',
+  failure: 'red',
+};
 
-export const RESULT_LABELS = (t: (k: string) => string): Record<string, string> => ({
+export const RESULT_LABELS = (
+  t: (k: string) => string,
+): Record<string, string> => ({
   success: t('audit.result.success'),
   failure: t('audit.result.failure'),
 });
 
 /** 表格与移动卡片共用同一份「用户名 → #userId」回退，避免两处分支漂移。 */
-export const operatorText = (r: AuditLog): string => r.username || (r.userId != null ? `#${r.userId}` : '');
+export const operatorText = (r: AuditLog): string =>
+  r.username || (r.userId != null ? `#${r.userId}` : '');
 
 /**
  * AUDIT-01：action 代码 → 本地化标签。键与 admin-api 全量审计写入点对齐；
@@ -20,8 +26,36 @@ export const operatorText = (r: AuditLog): string => r.username || (r.userId != 
  * 抹成"未知操作"。
  */
 export const ACTION_LABEL_KEYS: Record<string, string> = {
-  'auth.login': 'audit.action.auth_login', 'agent.session_grant.revoke': 'audit.action.agent_session_grant_revoke',
-  'auth.logout': 'audit.action.auth_logout', 'agent.session_grant.export': 'audit.action.agent_session_grant_export',
+  // R40 企业功能批：目标/知识库/记忆/凭据令牌/备选链/审批中心。
+  'employee-delegation.propose': 'audit.action.employee_delegation_propose',
+  'employee-delegation.accept': 'audit.action.employee_delegation_accept',
+  'employee-delegation.reject': 'audit.action.employee_delegation_reject',
+  'employee-delegation.complete': 'audit.action.employee_delegation_complete',
+  'employee-delegation.cancel': 'audit.action.employee_delegation_cancel',
+  'ai.fallback.saved': 'audit.action.ai_fallback_saved',
+  'approval_center.batch_decision':
+    'audit.action.approval_center_batch_decision',
+  'authorization.refresh.replay': 'audit.action.authorization_refresh_replay',
+  'employee.memory.episode': 'audit.action.employee_memory_episode',
+  'employee.memory.experience': 'audit.action.employee_memory_experience',
+  'employee.memory.update': 'audit.action.employee_memory_update',
+  'employee_goal.create': 'audit.action.employee_goal_create',
+  'employee_goal.milestone.add': 'audit.action.employee_goal_milestone_add',
+  'employee_goal.milestone.remove':
+    'audit.action.employee_goal_milestone_remove',
+  'employee_goal.milestone.toggle':
+    'audit.action.employee_goal_milestone_toggle',
+  'employee_goal.milestone.update':
+    'audit.action.employee_goal_milestone_update',
+  'employee_goal.update': 'audit.action.employee_goal_update',
+  'kb-doc.create': 'audit.action.kb_doc_create',
+  'kb-doc.update': 'audit.action.kb_doc_update',
+  'kb-doc.archive': 'audit.action.kb_doc_archive',
+  'kb-doc.restore': 'audit.action.kb_doc_restore',
+  'auth.login': 'audit.action.auth_login',
+  'agent.session_grant.revoke': 'audit.action.agent_session_grant_revoke',
+  'auth.logout': 'audit.action.auth_logout',
+  'agent.session_grant.export': 'audit.action.agent_session_grant_export',
   'auth.session.revoke': 'audit.action.auth_session_revoke',
   'auth.session.revoke_others': 'audit.action.auth_session_revoke_others',
   'auth.totp.challenge': 'audit.action.auth_totp_challenge',
@@ -29,14 +63,16 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'auth.totp.enable': 'audit.action.auth_totp_enable',
   'auth.totp.setup': 'audit.action.auth_totp_setup',
   'apikey.create': 'audit.action.apikey_create',
-  'apikey.revoke': 'audit.action.apikey_revoke', 'apikey.delete': 'audit.action.apikey_delete',
+  'apikey.revoke': 'audit.action.apikey_revoke',
+  'apikey.delete': 'audit.action.apikey_delete',
   'apikey.used': 'audit.action.apikey_used',
   'apikey.rotate': 'audit.action.apikey_rotate',
   'apikey.set_spend_limit': 'audit.action.apikey_set_spend_limit',
   'apikey.set_principal': 'audit.action.apikey_set_principal',
   'appclient.create': 'audit.action.appclient_create',
   'appclient.revoke': 'audit.action.appclient_revoke',
-  'appclient.update_redirect_uris': 'audit.action.appclient_update_redirect_uris',
+  'appclient.update_redirect_uris':
+    'audit.action.appclient_update_redirect_uris',
   'apikey.auth_failure': 'audit.action.apikey_auth_failure',
   // R39 AUTHZ / P0-3：应用授权（同意、拒绝、撤销、令牌签发）与用户级凭据库。
   // 这九个动作都是「账号本体」语义，读审计的人要能一眼分清是用户同意、平台撤销，
@@ -63,8 +99,11 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'executor.rotate_token': 'audit.action.executor_rotate_token',
   'executor.delete': 'audit.action.executor_delete',
   'executor.install_cmd_viewed': 'audit.action.executor_install_cmd_viewed',
-  'decision.raise': 'audit.action.decision_raise', 'decision.resolve': 'audit.action.decision_resolve', 'decision.override': 'audit.action.decision_override',
-  'employee.archive': 'audit.action.employee_archive', 'employee.create': 'audit.action.employee_create',
+  'decision.raise': 'audit.action.decision_raise',
+  'decision.resolve': 'audit.action.decision_resolve',
+  'decision.override': 'audit.action.decision_override',
+  'employee.archive': 'audit.action.employee_archive',
+  'employee.create': 'audit.action.employee_create',
   'employee.grant.create': 'audit.action.employee_grant_create',
   'employee.grant.revoke': 'audit.action.employee_grant_revoke',
   'employee.grant.quota.updated': 'audit.action.employee_grant_quota_updated',
@@ -72,12 +111,24 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'employee.grant.batch_revoke': 'audit.action.employee_grant_batch_revoke',
   'employee.grant.expire': 'audit.action.employee_grant_expire',
   'employee.grant.request.create': 'audit.action.employee_grant_request_create',
-  'employee.grant.request.approve': 'audit.action.employee_grant_request_approve',
-  'employee.grant.request.reject': 'audit.action.employee_grant_request_reject', 'employee.grant.request.cancel': 'audit.action.employee_grant_request_cancel',
+  'employee.grant.request.approve':
+    'audit.action.employee_grant_request_approve',
+  'employee.grant.request.reject': 'audit.action.employee_grant_request_reject',
+  'employee.grant.request.cancel': 'audit.action.employee_grant_request_cancel',
   'employee.memory.create': 'audit.action.employee_memory_create',
-  'employee.memory.delete': 'audit.action.employee_memory_delete', 'employee.memory.promote': 'audit.action.employee_memory_promote', 'employee.memory.promote_reject': 'audit.action.employee_memory_promote_reject', 'employee.memory.promote_request': 'audit.action.employee_memory_promote_request',
-  'employee.run': 'audit.action.employee_run', 'employee.trigger.enable': 'audit.action.employee_trigger_enable',
-  'employee.session.start': 'audit.action.employee_session_start', 'employee.trigger.disable': 'audit.action.employee_trigger_disable', 'employee.trigger.run': 'audit.action.employee_trigger_run', 'employee.task_board.create': 'audit.action.employee_task_board_create', 'employee.task_board.update': 'audit.action.employee_task_board_update',
+  'employee.memory.delete': 'audit.action.employee_memory_delete',
+  'employee.memory.promote': 'audit.action.employee_memory_promote',
+  'employee.memory.promote_reject':
+    'audit.action.employee_memory_promote_reject',
+  'employee.memory.promote_request':
+    'audit.action.employee_memory_promote_request',
+  'employee.run': 'audit.action.employee_run',
+  'employee.trigger.enable': 'audit.action.employee_trigger_enable',
+  'employee.session.start': 'audit.action.employee_session_start',
+  'employee.trigger.disable': 'audit.action.employee_trigger_disable',
+  'employee.trigger.run': 'audit.action.employee_trigger_run',
+  'employee.task_board.create': 'audit.action.employee_task_board_create',
+  'employee.task_board.update': 'audit.action.employee_task_board_update',
   'employee.usage.export': 'audit.action.employee_usage_export',
   'node.executor.bind': 'audit.action.node_executor_bind',
   'node.executor.unbind': 'audit.action.node_executor_unbind',
@@ -105,7 +156,9 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'task_template.update': 'audit.action.task_template_update',
   'user.create': 'audit.action.user_create',
   'user.update': 'audit.action.user_update',
-  'user.delete': 'audit.action.user_delete', 'user.offboard': 'audit.action.user_offboard', 'user.import': 'audit.action.user_import',
+  'user.delete': 'audit.action.user_delete',
+  'user.offboard': 'audit.action.user_offboard',
+  'user.import': 'audit.action.user_import',
   'project.create': 'audit.action.project_create',
   'project.update': 'audit.action.project_update',
   'project.delete': 'audit.action.project_delete',
@@ -113,15 +166,18 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'member.update': 'audit.action.member_update',
   'member.revoke': 'audit.action.member_revoke',
   'notification.channel.update': 'audit.action.notification_channel_update',
-  'notification.channel.disable_offline_target': 'audit.action.notification_channel_disable_offline_target',
+  'notification.channel.disable_offline_target':
+    'audit.action.notification_channel_disable_offline_target',
   'notification.silence.create': 'audit.action.notification_silence_create',
-  'notification.silence.delete': 'audit.action.notification_silence_delete', 'notification.silenced': 'audit.action.notification_silenced',
+  'notification.silence.delete': 'audit.action.notification_silence_delete',
+  'notification.silenced': 'audit.action.notification_silenced',
   'registry.pypi.upload': 'audit.action.registry_pypi_upload',
   'registry.npm.list': 'audit.action.registry_npm_list',
   'subscription.create': 'audit.action.subscription_create',
   'subscription.update': 'audit.action.subscription_update',
   'subscription.delete': 'audit.action.subscription_delete',
-  'subscription.deadLetter.delete': 'audit.action.subscription_deadLetter_delete',
+  'subscription.deadLetter.delete':
+    'audit.action.subscription_deadLetter_delete',
   'application.remove.fanout': 'audit.action.application_remove_fanout',
   'artifact.download': 'audit.action.artifact_download',
   'config.create': 'audit.action.config_create',
@@ -133,7 +189,13 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'sop.clarify': 'audit.action.sop_clarify',
   'sop.complete': 'audit.action.sop_complete',
   'sop.draft': 'audit.action.sop_draft',
-  'sop.publish': 'audit.action.sop_publish', 'sop_publish.release_failed': 'audit.action.sop_publish_release_failed', 'sop_publish.release_succeeded': 'audit.action.sop_publish_release_succeeded', 'sop_publish.approval_request_failed': 'audit.action.sop_publish_approval_request_failed', 'sop_publish.approval_request_retried': 'audit.action.sop_publish_approval_request_retried',
+  'sop.publish': 'audit.action.sop_publish',
+  'sop_publish.release_failed': 'audit.action.sop_publish_release_failed',
+  'sop_publish.release_succeeded': 'audit.action.sop_publish_release_succeeded',
+  'sop_publish.approval_request_failed':
+    'audit.action.sop_publish_approval_request_failed',
+  'sop_publish.approval_request_retried':
+    'audit.action.sop_publish_approval_request_retried',
   'sop.deprecate': 'audit.action.sop_deprecate',
   'sop.assignment.cancel': 'audit.action.sop_assignment_cancel',
   'sop.restore': 'audit.action.sop_restore',
@@ -149,7 +211,8 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'task.webhook_disable': 'audit.action.task_webhook_disable',
   'capability.create': 'audit.action.capability_create',
   'capability.degraded': 'audit.action.capability_degraded',
-  'capability.marketplace.toggle_failed': 'audit.action.capability_marketplace_toggle_failed',
+  'capability.marketplace.toggle_failed':
+    'audit.action.capability_marketplace_toggle_failed',
   'capability.install': 'audit.action.capability_install',
   'capability.uninstall': 'audit.action.capability_uninstall',
   'capability.sla_breach': 'audit.action.capability_sla_breach',
@@ -166,7 +229,8 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'workbench.convert_to_sop': 'audit.action.workbench_convert_to_sop',
   'workbench.approval_decided': 'audit.action.workbench_approval_decided',
   'orchestration.intervention': 'audit.action.orchestration_intervention',
-  'orchestration.escalation_disposition': 'audit.action.orchestration_escalation_disposition',
+  'orchestration.escalation_disposition':
+    'audit.action.orchestration_escalation_disposition',
   'im_identity.bind': 'audit.action.im_identity_bind',
 };
 

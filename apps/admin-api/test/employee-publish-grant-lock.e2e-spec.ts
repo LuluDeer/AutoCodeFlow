@@ -389,6 +389,8 @@ beforeAll(async () => {
     employeeRepo,
     { execute: jest.fn(async () => ({ status: "ran" as const })) } as never,
     { getStats: jest.fn(() => ({ isLeader: true })) } as never,
+    // triggerRuns 不参与 syncTriggers 路径
+    {} as never,
   );
 
   grantService = new EmployeeGrantService(grantRepo, employeeRepo, ds, null);

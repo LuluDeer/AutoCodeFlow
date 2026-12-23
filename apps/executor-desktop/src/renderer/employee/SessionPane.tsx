@@ -18,6 +18,7 @@ import {
 import { tEmployee, type EmployeeTextKey } from './texts';
 import {
   SessionApprovalSection,
+  SessionArtifactsSection,
   SessionComposer,
   SessionMessageList,
 } from './SessionPaneParts';
@@ -41,6 +42,7 @@ function statusTone(status: string): 'success' | 'warning' | 'danger' | 'info' |
 export interface SessionPaneProps {
   active: boolean;
   sessionId: string;
+  employeeId: string;
   employeeName?: string;
   employeeAvatar?: string | null;
   /** 会话状态变化回调（父级刷新历史列表状态徽标）。 */
@@ -50,6 +52,7 @@ export interface SessionPaneProps {
 export default function SessionPane({
   active,
   sessionId,
+  employeeId,
   employeeName,
   employeeAvatar,
   onStatusChange,
@@ -196,6 +199,7 @@ export default function SessionPane({
           employeeName={employeeName}
           employeeAvatar={employeeAvatar}
         />
+        <SessionArtifactsSection sessionId={sessionId} active={active} />
         {detail?.session.summary ? (
           <div className="mx-auto w-full max-w-3xl rounded-card border border-success/30 bg-success-soft/30 px-4 py-3">
             <div className="mb-1 text-ui-xs font-medium text-fg-secondary">
@@ -224,6 +228,7 @@ export default function SessionPane({
 
       <SessionComposer
         sessionId={sessionId}
+        employeeId={employeeId}
         employeeName={employeeName}
         terminal={terminal}
         busy={busy}

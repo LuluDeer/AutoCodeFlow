@@ -16,6 +16,9 @@ import { AiSopSession } from "./entities/ai-sop-session.entity";
 import { AiSopSessionService } from "./ai-sop-session.service";
 import { AiSopSessionController } from "./ai-sop-session.controller";
 import { AiMediaRetentionService } from "./ai-media-retention.service";
+import { AiFallbackController } from "./ai-fallback.controller";
+import { AiFallbackService } from "./ai-fallback.service";
+import { AiProviderHealthService } from "./ai-provider-health";
 
 @Module({
   imports: [
@@ -29,6 +32,7 @@ import { AiMediaRetentionService } from "./ai-media-retention.service";
     AiMediaController,
     AiSopDraftController,
     AiSopSessionController,
+    AiFallbackController,
   ],
   providers: [
     AiService,
@@ -37,6 +41,8 @@ import { AiMediaRetentionService } from "./ai-media-retention.service";
     AiSopDraftService,
     AiSopSessionService,
     AiMediaRetentionService,
+    AiFallbackService,
+    AiProviderHealthService,
   ],
   exports: [
     AiService,

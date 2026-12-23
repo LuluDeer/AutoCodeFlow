@@ -162,3 +162,24 @@ export class CredentialGrantViewDto {
   @ApiProperty({ description: "创建时刻", type: String, format: "date-time" })
   createdAt: Date;
 }
+
+/** 授权记录分页信封（与全仓 `paginate` 同形）。 */
+export class CredentialGrantPageDto {
+  @ApiProperty({ type: [CredentialGrantViewDto] })
+  list: CredentialGrantViewDto[];
+
+  @ApiProperty({ type: [CredentialGrantViewDto] })
+  items: CredentialGrantViewDto[];
+
+  @ApiProperty({ description: "授权总行数（含已撤销历史）" })
+  total: number;
+
+  @ApiProperty({ description: "当前页（1 基）" })
+  page: number;
+
+  @ApiProperty({ description: "每页行数" })
+  pageSize: number;
+
+  @ApiProperty({ description: "总页数" })
+  totalPages: number;
+}

@@ -4,9 +4,11 @@
 
 export default {
   'agents.unnamedSession': '(Untitled session)',
-  'dashboard.createFirstHint': 'Business users can describe a goal in the Workbench; admins may also create a task directly.',
+  'dashboard.createFirstHint':
+    'Business users can describe a goal in the Workbench; admins may also create a task directly.',
   'diaginbox.action.viewEvents': 'View session events',
-  'diaginbox.stall.hint': 'This approval was granted, but the tool call never ran; open the session event timeline to check the context.',
+  'diaginbox.stall.hint':
+    'This approval was granted, but the tool call never ran; open the session event timeline to check the context.',
   'diaginbox.stall.missing': 'Approval record missing',
   'diaginbox.stall.not_granted': 'Grant not effective',
   'diaginbox.stall.policy_changed': 'Policy changed — re-approval required',
@@ -20,36 +22,46 @@ export default {
   'inbox.action.viewDetail': 'View detail',
   'inbox.action.viewSession': 'View session',
   'inbox.approvalState': 'Current approval status: {{status}}',
-  'inbox.approvalsIncomplete': 'Approvals could not be read for some sessions. Only known approvals are listed.',
+  'inbox.approvalsIncomplete':
+    'Approvals could not be read for some sessions. Only known approvals are listed.',
   'inbox.approveConfirm.title': 'Approve deployment request "{{title}}"?',
   'inbox.denyConfirm.title': 'Deny the {{tool}} call in session "{{title}}"?',
-  'inbox.empty.description': 'All approvals, takeovers and backlog queues are clear. New items will appear here.',
-  'inbox.empty.pendingBeyondRows': '{{n}} item(s) are counted in the total but not listed below (the rows could not be assembled this time).',
+  'inbox.empty.description':
+    'All approvals, takeovers and backlog queues are clear. New items will appear here.',
+  'inbox.empty.pendingBeyondRows':
+    '{{n}} item(s) are counted in the total but not listed below (the rows could not be assembled this time).',
   'inbox.empty.section': 'No items in this category',
-  'inbox.empty.unknownSection': 'No items were returned for this section. The total is unknown, so there may still be work to do.',
+  'inbox.empty.unknownSection':
+    'No items were returned for this section. The total is unknown, so there may still be work to do.',
   'inbox.failed.analysisFailed': 'AI review failed: {{message}}',
   'inbox.failed.analysisSkipped': 'AI review did not run (no model route)',
   'inbox.failed.executorOffline': 'Executor {{address}} is offline',
-  'inbox.failed.executorOfflineWithApp': 'Executor {{address}} is offline ({{app}})',
+  'inbox.failed.executorOfflineWithApp':
+    'Executor {{address}} is offline ({{app}})',
   'inbox.failed.incidentCause': 'Incident cause: {{message}}',
   'inbox.failed.noReason': 'No failure reason recorded for this session',
-  'inbox.failed.pendingBeyondRows': '{{n}} failed session(s) are counted in the total but not listed below (budget exhausted, etc.).',
+  'inbox.failed.pendingBeyondRows':
+    '{{n}} failed session(s) are counted in the total but not listed below (budget exhausted, etc.).',
   'inbox.filter.actionable': 'Actionable',
   'inbox.filter.all': 'All',
   'inbox.filter.empty': 'No sections match the current filters',
   'inbox.filter.readonly': 'Read-only',
   'inbox.filter.viewFullInbox': 'View full inbox',
-  'inbox.inspectProgress': 'Open the session to see when its last step was recorded',
+  'inbox.inspectProgress':
+    'Open the session to see when its last step was recorded',
   'inbox.group.collapse': 'Collapse',
   'inbox.group.expand': 'Expand',
   'inbox.loadFailed': 'Failed to load this category',
   'inbox.mobile.loadMore': 'Load more',
   'inbox.noTimeInfo': 'No time info',
-  'inbox.partialErrorHint': 'Some inbox items could not be read. Use Retry in the affected category.',
+  'inbox.partialErrorHint':
+    'Some inbox items could not be read. Use Retry in the affected category.',
   'inbox.proactive.collapse': 'Hide full text',
-  'inbox.proactive.description': 'Digital employees report daily and on incidents; records suppressed by the rate limit or by mute are listed here too, with the reason.',
+  'inbox.proactive.description':
+    'Digital employees report daily and on incidents; records suppressed by the rate limit or by mute are listed here too, with the reason.',
   'inbox.proactive.empty': 'This employee has no proactive reports yet',
-  'inbox.proactive.employeesFailed': 'Employee list could not be read, so no employee can be selected',
+  'inbox.proactive.employeesFailed':
+    'Employee list could not be read, so no employee can be selected',
   'inbox.proactive.expand': 'Show full text',
   'inbox.proactive.loadFailed': 'Proactive reports could not be read',
   'inbox.proactive.loading': 'Loading reports...',
@@ -64,6 +76,8 @@ export default {
   'inbox.proactive.status.muted': 'Suppressed by mute',
   'inbox.proactive.status.rateLimited': 'Suppressed by rate limit',
   'inbox.proactive.status.sent': 'Sent',
+  'inbox.proactive.status.all': 'All statuses',
+  'inbox.proactive.selectStatus': 'Filter by status',
   'inbox.proactive.suppressReason': 'Suppression reason: {{reason}}',
   'inbox.proactive.suppressReasonUnknown': 'Suppression reason not recorded',
   'inbox.proactive.title': 'Digital employee proactive reports',
@@ -72,8 +86,10 @@ export default {
   'inbox.publish.bumpPatch': 'patch release',
   'inbox.publish.cardHash': 'plan card {{hash}}',
   'inbox.publish.contentHash': 'content fingerprint {{hash}}',
-  'inbox.publish.fourEyes': 'Approving means you agree to publish; the system agent (agent:tool-call) performs the publish; a supervisor cannot approve a publish they submitted.',
-  'inbox.publish.previewUnavailable': 'Target summary unavailable (legacy approval, or this call carried no displayable arguments); check the original on the approval page.',
+  'inbox.publish.fourEyes':
+    'Approving means you agree to publish; the system agent (agent:tool-call) performs the publish; a supervisor cannot approve a publish they submitted.',
+  'inbox.publish.previewUnavailable':
+    'Target summary unavailable (legacy approval, or this call carried no displayable arguments); check the original on the approval page.',
   'inbox.publish.previewWithSummary': 'Target: {{summary}}',
   'inbox.publish.review': 'Review parameters on the approval page',
   'inbox.publish.sopId': 'SOP {{sopId}}',
@@ -87,7 +103,8 @@ export default {
   'inbox.rejectConfirm.reasonPlaceholder': 'e.g. Change review not completed',
   'inbox.rejectConfirm.title': 'Reject deployment request',
   'inbox.resumeConfirm.title': 'Resume session "{{title}}"?',
-  'inbox.resumeNotQueued': 'The session was not re-enqueued. Check the session details.',
+  'inbox.resumeNotQueued':
+    'The session was not re-enqueued. Check the session details.',
   'inbox.section.agentApprovals': 'Agent approval requests',
   'inbox.section.agentFailures': 'Failed agent sessions',
   'inbox.section.agentWaiting': 'Waiting for input',
@@ -96,18 +113,23 @@ export default {
   'inbox.section.queueStall': 'Queue stall',
   'inbox.section.recentFailures': 'Recent failures',
   'inbox.section.sopBlocked': 'Blocked assignments',
-  'inbox.section.sopClarifications': 'SOP clarifications awaiting a human reply',
+  'inbox.section.sopClarifications':
+    'SOP clarifications awaiting a human reply',
   'inbox.section.stalled': 'Stalled sessions',
-  'inbox.selfApprovalHint': 'Second-approver rule: you cannot approve your own request',
+  'inbox.selfApprovalHint':
+    'Second-approver rule: you cannot approve your own request',
   'inbox.sop.noQuestion': 'No question text recorded by the executor',
-  'inbox.sop.pendingBeyondRows': '{{n}} SOP clarification(s) awaiting a reply are counted in the total but not listed below (the rows could not be assembled this time).',
+  'inbox.sop.pendingBeyondRows':
+    '{{n}} SOP clarification(s) awaiting a reply are counted in the total but not listed below (the rows could not be assembled this time).',
   'inbox.sop.round': 'round {{round}}',
   'inbox.sop.unnamed': '(unnamed SOP)',
   'inbox.sopBlocked.blockedFor': 'blocked for {{hours}}h',
-  'inbox.sopBlocked.pendingBeyondRows': '{{n}} blocked assignment(s) are counted in the total but not listed below (the rows could not be assembled this time).',
+  'inbox.sopBlocked.pendingBeyondRows':
+    '{{n}} blocked assignment(s) are counted in the total but not listed below (the rows could not be assembled this time).',
   'inbox.sopBlocked.round': 'round {{round}}',
   'inbox.sopBlocked.roundUnknown': 'round —',
-  'inbox.sopBlocked.sinceUnknown': 'The time it entered blocked was not recorded',
+  'inbox.sopBlocked.sinceUnknown':
+    'The time it entered blocked was not recorded',
   'inbox.sopBlocked.unnamed': '(unnamed SOP)',
   'inbox.subtitle.requester': 'Requested by: {{name}}',
   'inbox.success.approved': 'Approved',

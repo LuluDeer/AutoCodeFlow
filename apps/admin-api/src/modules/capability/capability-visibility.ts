@@ -115,6 +115,49 @@ export function visibleScopeWhere(
   return rows;
 }
 
+/**
+ * QueryBuilder 可见性谓词片段（与 `visibleScopeWhere` 同一口径，供 join 读面用）。
+ *
+ * 与 FindOptionsWhere 版本平行存在的原因：QB 原生 where 表达式不解析 Like/In 操作符
+ * 对象，join 场景下需要一段可直接拼进 `AND (...)` 的 SQL 片段。两边规则必须保持同构：
+ * 改可见性口径时两处一起改，真值表测试钉住 `canViewCapability` 单行判定。
+ *
+ * @returns `null` = ADMIN，不加谓词（不收窄）；否则返回条件片段与命名参数。
+ */
+export interface VisibilityScopeSql {
+  condition: string;
+  params: Record<string, unknown>;
+}
+
+export function visibilityScopeSql(
+  viewer?: CapabilityViewer | null,
+  alias = "cap",
+): VisibilityScopeSql | null {
+  if (isAdminViewer(viewer)) return null;
+  const params: Record<string, unknown> = {};
+  const ownerOr: string[] = [];
+  if (viewer?.id !== undefined) {
+    params.idPrefix = `user:${viewer.id}|%`;
+    ownerOr.push(
+      `${alias}."createdBy" LIKE :idPrefix`,
+      `${alias}."owner" LIKE :idPrefix`,
+    );
+  }
+  if (viewer?.username) {
+    params.username = viewer.username;
+    ownerOr.push(
+      `${alias}."createdBy" = :username`,
+      `${alias}."owner" = :username`,
+    );
+  }
+  // 无属主可匹配（无 id、无 username）⇒ private 行一律不可见（fail-closed）。
+  const privateMatch = ownerOr.length ? `(${ownerOr.join(" OR ")})` : "FALSE";
+  return {
+    condition: `(${alias}."visibility" = '${GLOBAL}' OR (${alias}."visibility" = '${PRIVATE}' AND ${privateMatch}))`,
+    params,
+  };
+}
+
 /** `GET /capabilities` 的过滤条件（DTO 已做形态校验，这里只做语义消费）。 */
 export interface CapabilityListFilter {
   kind?: string;
