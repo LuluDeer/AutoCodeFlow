@@ -274,6 +274,7 @@ export default {
   'agents.grantBatch.confirmTitle': 'Revoke {{count}} standing grant(s)?',
   'agents.grantBatch.failureLine': '{{tool}} ({{key}}): {{reason}}',
   'agents.grantBatch.invert': 'Invert selection',
+  'agents.grantBatch.noneRevocable': 'All {{count}} selected standing grant(s) have expired or cannot be revoked. Selection cleared; refresh and try again.',
   'agents.grantBatch.resultCounts': '{{success}} succeeded, {{failed}} failed',
   'agents.grantBatch.resultTitle': 'Batch revoke result',
   'agents.grantBatch.retryBody': 'Only the {{count}} item(s) that failed in the last run are retried; successful revocations are not repeated.',

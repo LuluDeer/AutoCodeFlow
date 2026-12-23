@@ -183,6 +183,7 @@ import {
   type FingerprintObserveContext,
 } from "./executor-fingerprint.util";
 // E-4（2026-10-26 执行器域审计）：register 身份键入站校验（宽严依据见 util 头注）。
+import { assertValidExecutorMetadata } from "./executor-metadata-validate.util";
 // SEC-02: 任务级 secrets 派发解密（落库加密在 TaskService 写路径）
 import { SecretsCryptoService } from "../../common/secrets/secrets-crypto.service";
 // FEAT-07: executor.offline 出站事件（总线 @Global；Optional 注入先例 task.service）
@@ -5002,6 +5003,9 @@ export class ExecutorService implements OnModuleInit {
       maxConcurrentTasks?: number | null;
     },
   ): Promise<Executor> {
+    // R37-A4：PATCH 元数据与 register 同口径（simple-array 禁逗号、字节上限、
+    // 禁控制字符/引号），先于任何 DB 读/写；非法 400 且零写入。
+    assertValidExecutorMetadata(data);
     const executor = await this.findOne(id);
     // R51-A1（ADR-026 规则 4）：这里此前是「findOne 快照 → 就地改 4 个字段 → 整行
     // `save()`」。整行 save 的 diff 会把**快照里过期的其余列**判成"改动"写回：并发

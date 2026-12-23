@@ -1109,6 +1109,7 @@
   "处置结论：allow=允许 / deny=拒绝": "Decision: allow = approve / deny = reject",
   "处置设备关联申请": "Handle a device association request",
   "处置附言（可选；不参与服务端判定，仅供前端展示/排查，最长 500 字）": "Optional decision note (not used by server logic; for UI display and troubleshooting, max 500 chars)",
+  "处置附言（可选；不参与服务端判定。trim 后非空才落审计 detail.note，最长 500 字；缺失/纯空白不落）": "Optional decision note (not used by server logic; only non-blank after trim is recorded in audit detail.note, max 500 chars; omitted/blank is not recorded)",
   "复核会话 id": "Review session id",
   "外部系统 ID（同类型内唯一，≤128 字符）": "External system ID (unique within the same type, up to 128 characters)",
   "大模型建议的执行步骤列表": "List of AI-suggested execution steps",
@@ -2948,5 +2949,6 @@
   "CSV 附件（UTF-8 BOM；表头中文；公式注入已转义；超限有截断标记；X-Result-Truncated / X-Result-Limit 响应头）": "CSV attachment (UTF-8 BOM; Chinese header; formula injection escaped; truncation marker when the cap is exceeded; X-Result-Truncated / X-Result-Limit response headers)",
   "参数非法（VALIDATION_FAILED）：过滤参数非法（与列表同一套时间窗口径）；limit 非 1..10000 的整数": "Invalid parameters (VALIDATION_FAILED): invalid filter parameters (same time-window rules as the list); limit is not an integer in 1..10000",
   "是否支持显式 scope=session 的会话级同参免审（按工具名服务端白名单判定；非白名单工具显式 session 会被拒绝）": "Whether explicit scope=session same-argument session-level auto-approval is supported (determined server-side by tool-name allowlist; explicit session for non-allowlisted tools is rejected)",
-  "批准作用域（仅 decision=grant 有效）：once=只批准本次、不派生会话级免审；session=派生本会话同工具同参数的免审（仅白名单工具；缺省=session，与既有行为等价）。deny/withdraw 忽略本字段": "Approval scope (only meaningful when decision=grant): once=approve this request only and do not derive a session-level auto-approval; session=derive same-tool same-arguments auto-approval for this session (allowlisted tools only; default=session, identical to prior behavior). deny/withdraw ignore this field"
+  "批准作用域（仅 decision=grant 有效）：once=只批准本次、不派生会话级免审；session=派生本会话同工具同参数的免审（仅白名单工具；缺省=session，与既有行为等价）。deny/withdraw 忽略本字段": "Approval scope (only meaningful when decision=grant): once=approve this request only and do not derive a session-level auto-approval; session=derive same-tool same-arguments auto-approval for this session (allowlisted tools only; default=session, identical to prior behavior). deny/withdraw ignore this field",
+  "接受执行器共享令牌，或属于当前启用管理员的未撤销 access JWT（role=ADMIN、账户启用、会话版本匹配、sid 对应会话未吊销）。JWT 通道与 jwt.strategy 共用同一份会话有效性判定；登出、改密、停用、降权或单会话吊销后立即失效。": "Accepts the executor shared token, or a non-revoked access JWT belonging to the current enabled admin (role=ADMIN, active account, matching sessionVersion, and sid session not revoked). The JWT channel shares the same session-validity check as jwt.strategy; logout, password change, disable, demotion, or single-session revocation takes effect immediately."
 }

@@ -7,6 +7,7 @@
  *  ② 在途列表 / 保存 / 删除响应按 scope + 序号作废，A 的迟到响应不覆盖 B；
  *  ③ 保存 / 删除失败是 error（role=alert + 危险 tone + 可重试），不再是成功绿 status；
  *  ④ 成功仍是 role=status 绿色，且不带重试按钮。
+ * R37 D2：⑤ list 失败时不得同时渲染「暂无配置」空态与新增入口（假空态）。
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -383,6 +384,40 @@ function item(id, name = id) {
 
   const none = renderSection(null);
   ok(!none.includes('settings-ext-notice'), '无提示时不渲染提示条');
+
+  // R37 D2：错误态只保留错误条与重试；假空态（含新增按钮）一律不渲染。
+  const listFailed = renderSection(null, { items: [], error: 'settings.ext.failed', canAdd: true });
+  ok(listFailed.includes('role="alert"'), 'list 失败渲染红色错误条');
+  ok(listFailed.includes('settings.ext.retry'), '错误条保留重试入口');
+  ok(!listFailed.includes('settings.ext.empty'), 'list 失败不得显示「暂无配置」空态');
+  ok(!listFailed.includes('settings.ext.add'), 'list 失败不得显示新增按钮（工具栏与空态均无）');
+  const trulyEmpty = renderSection(null, { items: [], error: null, canAdd: true });
+  ok(trulyEmpty.includes('settings.ext.empty') && trulyEmpty.includes('settings.ext.add'),
+    '正向对照：真空态仍显示空态文案与新增按钮');
+  ok(!trulyEmpty.includes('role="alert"'), '正向对照：真空态不显示错误条');
+}
+
+// ⑦ R37 D2：真实 hook 的 list 失败态 → error 非空、items 为空、reload 成功后恢复。
+{
+  handlers = {
+    listMcpServers: async () => ({ ok: false, error: 'settings_unavailable' }),
+    saveMcpServer: async () => ({ ok: true }),
+    deleteMcpServer: async () => ({ ok: true }),
+  };
+  const { render } = mount(scopeA);
+  await tick(); await tick();
+  let manager = render();
+  eq(manager.error, 'settings.ext.failed', 'list 失败设 error 文案');
+  eq(manager.items.length, 0, 'list 失败 items 为空');
+  eq(manager.loading, false, 'list 失败 loading 归零');
+  eq(manager.canAdd, true, 'bridge 仍在，canAdd 仍为真（由渲染层按 error 隐藏入口）');
+
+  handlers.listMcpServers = async () => ({ ok: true, data: [item('mcp-recovered')] });
+  await manager.reload();
+  await tick();
+  manager = render();
+  eq(manager.error, null, '重试成功后清掉 error');
+  eq(manager.items.map((entry) => entry.id), ['mcp-recovered'], '重试成功后恢复列表');
 }
 
 console.log(`RESOURCE MANAGER SELFTEST: ${checks} checks passed`);

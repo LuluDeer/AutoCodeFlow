@@ -392,12 +392,15 @@ export function check({ root = process.cwd() } = {}) {
     }
     return n;
   };
+  // P-02：`node <path>` 只认「命令起点 / && || ; 之后」的真实 node 调用，
+  // 不认 echo 等字符串里的路径子串（否则三个 `echo node …` 就能让判据假绿）。
+  const NODE_SELFTEST_CMD_RE =
+    /(?:^|&&|\|\||;)\s*node\s+([^\s&|;]*\.selftest\.mjs)(?![\w.-])/g;
+  const rendererEntryRels = RENDERER_ENTRY_RELS.map((rel) => toRendererRel(rel));
   const scriptEntryRels = typeof testRenderer === "string"
-    ? [...testRenderer.matchAll(/node\s+([^\s&|;]*\.selftest\.mjs)/g)].map((m) => toRendererRel(m[1]))
+    ? [...testRenderer.matchAll(NODE_SELFTEST_CMD_RE)].map((m) => toRendererRel(m[1]))
     : [];
-  const entryRels = scriptEntryRels.length > 0
-    ? scriptEntryRels
-    : RENDERER_ENTRY_RELS.map((rel) => toRendererRel(rel));
+  const entryRels = scriptEntryRels.length > 0 ? scriptEntryRels : rendererEntryRels;
 
   // 入口文件缺失 → 结构红（不是「都接好了」）。
   for (const rel of entryRels) {
@@ -418,11 +421,15 @@ export function check({ root = process.cwd() } = {}) {
   if (rendererNoSource.length > 0) {
     problems.push({ kind: "renderer-no-source", items: rendererNoSource });
   }
-  // test:renderer 必须真的执行每个显式入口根（缺一个就走不到对应闭包）。
-  const entryNotRun = RENDERER_ENTRY_RELS.map((rel) => toRendererRel(rel)).filter((rel) => {
-    if (typeof testRenderer !== "string") return false;
-    return !testRenderer.includes(rel);
-  });
+  // test:renderer 必须真的用 `node` 执行每个显式入口根（echo 路径不算，缺一个就走不到对应闭包）。
+  const escapeEntryRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const nodeEntryRe = (rel) =>
+    new RegExp(
+      `(?:^|&&|\\|\\||;)\\s*node\\s+(?:[^\\s&|;]*\\/)?${escapeEntryRe(rel)}(?![\\w.-])`,
+    );
+  const entryNotRun = rendererEntryRels.filter(
+    (rel) => !(typeof testRenderer === "string" && nodeEntryRe(rel).test(testRenderer)),
+  );
   if (entryNotRun.length > 0) {
     problems.push({ kind: "renderer-entry-not-run", items: entryNotRun });
   }
@@ -826,6 +833,24 @@ export function selftest() {
     },
   );
 
+  // ㉕ P-02 反证：三个入口路径只出现在 echo 里（子串判断会全绿），逐入口 node 命令判据必须红。
+  subprocess(
+    "㉕ 【反证·echo 假绿】test:renderer 只 echo 三个入口路径（没真跑 node）→ 红并点名 renderer-entry-not-run",
+    desktopTree({
+      pkg: desktopPkg({
+        testRenderer:
+          "echo node src/renderer/ui/ui.selftest.mjs && " +
+          "echo node src/renderer/renderer.selftest.mjs && " +
+          "echo node src/renderer/local-agent/local-agent.selftest.mjs",
+      }),
+    }),
+    {
+      code: 1,
+      contains: ["renderer-entry-not-run", "没有执行入口"],
+      absent: ["全部被入口加载"],
+    },
+  );
+
   const failed = reportCases(cases, { title: "check-desktop-selftests-wired selftest" });
   if (failed > 0) process.exit(1);
 }
@@ -883,7 +908,7 @@ if (isMain) {
           for (const f of p.items) console.error("  · src/renderer/" + f);
           console.error("  修法：删掉入口里失效的 import，或补回源文件。");
         } else if (p.kind === "renderer-entry-not-run") {
-          console.error("✖ `test:renderer` 没有执行入口：" + p.items.map((f) => "src/renderer/" + f).join(", "));
+          console.error("✖ `test:renderer` 没有执行入口（renderer-entry-not-run）：" + p.items.map((f) => "src/renderer/" + f).join(", "));
           console.error("  修法：test:renderer 必须依次 `node` 三个入口（ui / renderer / local-agent 的 .selftest.mjs）。");
         } else if (p.kind === "no-push-job") {
           console.error("✖ 没有任何**随 push 运行**的 CI job 执行 `npm run test:main`。");

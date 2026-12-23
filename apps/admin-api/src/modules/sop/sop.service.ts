@@ -37,7 +37,6 @@ import {
   parseFrontMatterYaml,
   validateFrontMatter,
   sopContentHash,
-  resolveMaxRounds,
   SOP_CLARIFICATION_QUESTION_MAX,
 } from "./sop-frontmatter";
 // S6 §6-1：正文供应链扫描（发布前的内容层闸门）。规则与取舍见该文件头注，
@@ -66,6 +65,16 @@ import { ErrorCode } from "../../common/errors/error-codes";
 import { guardedCron } from "../../common/utils/cron-guard.util";
 // 不可信文本脱敏：规则与通知/AI/Agent 同一份（common/utils 唯一实现）。
 import { sanitizeSecrets } from "../../common/utils/sanitize-secrets.util";
+// R37 A1/A2/A3：状态机闸、行锁事务与触顶 CAS 拆到同模块 helper，守住文件体量基线。
+import {
+  assertSopPublishable,
+  claimMaxRoundsEscalation,
+  throwPublishConflict,
+} from "./sop-state-guards.util";
+import {
+  createAssignmentWithSopLock,
+  deprecateSopWithLock,
+} from "./sop-write-lock.util";
 
 /**
  * P5/P6（agent-and-deployment）：SOP 协议业务（设计文档 04 + 11）。
@@ -418,6 +427,7 @@ export class SopService {
     input: PublishSopInput,
   ): Promise<{ sop: Sop; version: SopVersion }> {
     const sop = await this.requireSop(input.sopId);
+    assertSopPublishable(sop);
     if (!sop.frontMatterJson || !sop.bodyMarkdown) {
       throw new AppError(ErrorCode.SOP_CONTENT_MISSING);
     }
@@ -487,17 +497,18 @@ export class SopService {
     // 并发发布虽然已被 versions 的 (sopId, version) 唯一索引挡住，但「从哪个版本前移」
     // 这件事也应该由 DB 判定——否则两个不同 bump 的并发发布可能各自算出不同的下一版号、
     // 都插入成功，最后主表被后写者覆盖成与最新版本行不一致的值。
+    // R37-A2：状态谓词并入 CAS——读快照到落版本之间若被并发 deprecate，
+    // 本次发布必须让位（409），不得把归档态静默改回 published。
     const published = await this.sops.update(
       {
         id: sop.id,
         currentVersion: sop.currentVersion ?? IsNull(),
+        status: Not("deprecated"),
       },
       { currentVersion: nextVersion, status: "published" },
     );
     if (!published.affected) {
-      // 行在「读快照 → 落版本 → 写主表」之间被并发删除：版本行已插入，但主表没了。
-      // 如实报 404，而不是让调用方以为发布成功。
-      throw new AppError(ErrorCode.SOP_NOT_FOUND, { id: sop.id });
+      await throwPublishConflict(this.sops, sop.id, sop.slug);
     }
     sop.currentVersion = nextVersion;
     sop.status = "published";
@@ -567,34 +578,10 @@ export class SopService {
     audit?: SopAuditContext;
     actor?: string;
   }): Promise<Sop> {
-    const sop = await this.requireSop(input.sopId);
-    if (sop.status === "deprecated") {
-      throw new AppError(ErrorCode.SOP_ALREADY_DEPRECATED, { slug: sop.slug });
-    }
-    // 未结束的指派 = assigned / in_progress / blocked / stalled（completed /
-    // failed / cancelled 是终态）。用 COUNT 而不是取全量——指派可能很多。
-    const activeAssignments = await this.assignments.count({
-      where: {
-        sopId: sop.id,
-        status: In(["assigned", "in_progress", "blocked", "stalled"]),
-      },
-    });
-    if (activeAssignments > 0) {
-      throw new AppError(ErrorCode.SOP_ARCHIVE_HAS_ACTIVE_ASSIGNMENTS, {
-        slug: sop.slug,
-        count: activeAssignments,
-      });
-    }
-    // 条件写：以「当前不是 deprecated」为谓词，并发归档只有一个能成功
-    // （另一个 affected=0 → 如实 409，而不是两次都返回成功）。
-    const updated = await this.sops.update(
-      { id: sop.id, status: Not("deprecated") },
-      { status: "deprecated" },
+    const sop = await deprecateSopWithLock(
+      { sops: this.sops, assignments: this.assignments },
+      input.sopId,
     );
-    if (!updated.affected) {
-      throw new AppError(ErrorCode.SOP_ALREADY_DEPRECATED, { slug: sop.slug });
-    }
-    sop.status = "deprecated";
     await this.safeAudit({
       userId: input.audit?.userId ?? null,
       username: input.audit?.username ?? null,
@@ -700,33 +687,16 @@ export class SopService {
     /** R41-A1：审计上下文。 */
     audit?: SopAuditContext;
   }): Promise<SopAssignment> {
-    const sop = await this.requireSop(input.sopId);
-    const version = input.version ?? sop.currentVersion;
-    if (!version) throw new AppError(ErrorCode.SOP_NOT_PUBLISHED);
-    const v = await this.versions.findOne({
-      where: { sopId: sop.id, version },
-    });
-    if (!v)
-      throw new AppError(ErrorCode.SOP_VERSION_NOT_FOUND, {
-        slug: sop.slug,
-        version,
-      });
-
-    const fm = v.frontMatterJson as unknown as SopFrontMatter;
-    const capabilities = await this.executors.getAgentCapabilities(
-      input.executorId,
+    const { savedAssignment, sop, version } = await createAssignmentWithSopLock(
+      {
+        sops: this.sops,
+        versions: this.versions,
+        assignments: this.assignments,
+      },
+      this.executors,
+      (capabilities, fm) => this.requireSopCapabilities(capabilities, fm),
+      input,
     );
-    this.requireSopCapabilities(capabilities, fm);
-    const assignment = this.assignments.create({
-      sopId: sop.id,
-      sopVersion: version,
-      targetExecutorId: input.executorId,
-      status: "assigned",
-      maxRounds: resolveMaxRounds(fm),
-      parentSessionId: input.parentSessionId ?? null,
-      assignedBy: input.assignedBy,
-    });
-    const savedAssignment = await this.assignments.save(assignment);
     // R41-A1：指派 / 重派（重派 = 再建一张指派行）留痕——「把哪张单指派给
     // 了谁」是 SOP 流程的核心追责点。resource 用 sop_assignment：resourceId
     // 可直接在审计页反查这张工单（sop 行只有资源 id，答不出目标机器）。
@@ -1122,6 +1092,12 @@ export class SopService {
     let round = 0;
     for (let retry = 0; ; retry++) {
       if (snapshot.clarificationRound >= snapshot.maxRounds) {
+        await claimMaxRoundsEscalation(
+          this.assignments,
+          a,
+          snapshot,
+          input.targetAgentSessionId,
+        );
         const row = this.clarifications.create({
           clientClarificationId: input.clientClarificationId ?? null,
           assignmentId: a.id,
@@ -1133,17 +1109,6 @@ export class SopService {
           answer: null,
         });
         const saved = await this.clarifications.save(row);
-        // R33-A2 前置状态条件：`snapshot` 是循环重读的快照，与这次落库之间
-        // 执行器可能已回报完成/失败。无条件 update({id}) 会把终态改成 blocked
-        // （交付已完成却被记成"等人工"，随后失联扫描也不会再覆盖它）。
-        await this.assignments.update(
-          { id: a.id, status: In(["assigned", "in_progress", "blocked"]) },
-          {
-            status: "blocked",
-            targetAgentSessionId:
-              input.targetAgentSessionId ?? snapshot.targetAgentSessionId,
-          },
-        );
         await this.notifyEscalation(a, saved, "maxRounds 触顶");
         // R41-A1：触顶升级也是一次澄清落库（escalated=true），同样留痕。
         await this.auditClarificationIngested({

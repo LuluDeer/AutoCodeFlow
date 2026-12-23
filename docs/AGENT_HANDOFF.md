@@ -13,6 +13,18 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-22 · R37 发布冲刺：R36 遗留清零 + 21 条新审计缺陷 + CI 全绿攻坚）
+
+- **依据 / 计划**：唯一台账 [2026-12-22-r37-release-sprint.md](plan/rounds/2026-12-22-r37-release-sprint.md)（已接 `rounds/README.md`）；本机证据 `artifacts/verification/r37/`（`AUDIT-{WEB,DESKTOP,API,PLATFORM,RELEASE}.md` 等，不入库）。基线 `develop@d202d25fd`（R36 收口 + 并入 origin/develop 的 7 个依赖 bump）。
+- **编排**：L1 lead → 3 个 R36 残余 owner + 5 个只读审计 owner → 10 个 nextfix owner（web 3 / desktop 3 / api 4 / platform 4 / sop 3 等按写域互斥）；全局并发 ≤30；深度未刻意凑层。期间 push protection 拦截一个 selftest 假 Slack token 字面量，重写该提交并重放本地未推送提交（仅 1 行，运行时语义不变），未走 bypass。
+- **R36 遗留清零**：C2 会话吊销后 access 仍可用 → `session-validity.util.ts` 共享判定（JwtStrategy / `/uploads` Bearer / executor-package download 三处对齐，按 sid 查 refresh 未吊销）；C3 capability-activation 写面归属端口 + 主体归一 + 禁自报 result；C4 TOTP 审计 4 个新 action + login 成功语义；RT-03 node/python 双端「Windows 归一化键」判重（抽 `findExecutionKeyCollision` 纯函数压回体量基线）。
+- **新一轮审计（5 路，21 条新发现）**：web 3（W1 成本下钻假空态 P2、W2/W3 P3）、desktop 3（D1 watcher 迟到回调 P2、D2 假空态 P2、D3 git-worktree TOCTOU P2）、api 10（2×P1：deprecated SOP 派新单、task-template 明文 secrets；8×P2）、platform 5（P2×3：release-please 漏广播 workbench-ui、守卫假绿、两个 selftest 未接线；P3×2）、release 6 个 CI 红因。均同轮派 owner 修复，未留到下一轮。
+- **首轮 develop CI（run 51078945669）7 红逐条收口**：`desktop-bundle-drift`（source-digest 回填；字节哈希待 CI 复核）、`check-migrations`（docs 裸路径指向 gitignored dist 产物）、`windows-node-tests`（4 suite/7 test 的 fs automock 与路径分隔符）、`api-types-drift`（2 条 API-I18N 缺失 + openapi/api-types 重导）、`north-star-real-e2e`（R33 状态归一「待运行」）、`admin-web-browser-e2e`（R31 只读复制按钮）、`admin-web-coverage`（测试读本机未入库 artifact）。另续期 17 条 `review_by=2026-12-22` 体量基线，避免 12-23 UTC 结构红；`workbench-ui` 登记进 release-please 广播面。
+- **集成修正（lead）**：`check-size-caps` 三处越界用纯 helper 抽取降回基线（未改基线/未加 ALLOW）；STC-113 specLine 漂移同步；`execute.ts` 未用 import 清理；变异残留理由注释；测试 artifact 依赖改读受控 locale 单元。
+- **验证与发布（最高：真 Chromium + 真 admin-api dist + 真 PG 临时库 + 隔离 Redis DB13 的 ux:real）**：`make check` **19/19 PASS**；`npm run test:guards:repo` **157/157 段 / 20 批 / 447.4s exit0**；`check:coverage-floor` exit0（4 端）；全量 admin-api **884 suites / 13136 passed（216 skipped）**、admin-web **5418 passed / 1 skipped**、executor-node **102 suites / 2617 passed**、executor-python 全量 **89.73%**、acf-cli **569**、mcp-server **509**；真后端 `ux:real` 1 passed（api=131、pageErrors=0、consoleWarnings=0、唯一窄豁免 t-1001 400）。**develop CI run 51133230000 最终 success**（63 success / 7 skipped；desktop-e2e-smoke 更新新 IA 选择器 + 修复真竞态后 pass；admin-web-coverage 一次 flaky 重跑转绿）。
+- **发布结果（2026-12-23 03:3x）**：main 快进至 `d6ddf7f82`（release-please `chore: release main`），GitHub Release **v2.7.0**（prerelease，保护桌面自动更新源）+ `autocodeflow-{ai,db,http,notify}-v0.4.0`；`release.yml` run 51149672110 审批后全绿；npm `@autocodeflow/sdk` / `@autocodeflow/cli` / `autocodeflow-mcp-server` 与 PyPI `autoflow-sdk` 均已核验 **2.7.0**；`/releases/latest` 仍为 `desktop-v1.12.4`（14 assets）。
+- **边界/残余**：全部新修复最高到单测/内存替身与静态守卫（SOP/PG 行锁、A6 多副本锁未跑真 PG 并发）；task-template 存量明文 secrets 仅读面遮蔽、需一次性迁移；A2 并发版本行未与 CAS 同事务；D3 仍非 openat 原子；P04 极简容器无 tzdata 时合法 TZ 会被跳过（方向安全）；`round22 ②` 窄窗历史详情抽屉用例随 HistoryPageV2 移除 modal drawer 而显式 skip 退役；未跑 Linux runner 全量 selftests 与真 Electron 点击路径；**桌面端 1.12.4 未同轮发版**（desktop 目录自 desktop-v1.12.4 后已有大量工作台重设计提交，下一轮单独 bump 并打 `desktop-v1.13.0`）。
+
 ## 本次交接（2026-12-22 · R36 安全深化与真后端扩测：OTLP TLS + 第三轮深审计 + 真 e2e 扩断言）
 
 - **依据 / 计划**：唯一台账 [2026-12-22-r36-parallel-sprint.md](plan/rounds/2026-12-22-r36-parallel-sprint.md)（已接 `rounds/README.md`）；本机证据 `artifacts/verification/r36/`（SECURITY-R36、platform-otlp-tls/REPORT、REAL-E2E-R36、COVERAGE-R36、AUDIT-CONTROL、AUDIT-RUNTIME、NEXTFIX-R36、NEXTFIX-C1 等，不入库）。基线 `develop@862c89d86`（R35 已收口）。
@@ -618,7 +630,7 @@
 - **本轮实际修复**：§7.0-A 候选 `contract-switch-semantics-count`。`packages/executor-protocol/protocol.json:3356` 的 `switch.semantics`「其余五类」→「其余六类」（`categories.order` 7 项去掉 `allowedUnderPrivateNetwork=[privateIPv4]` 余 6 类）；`scripts/generate-executor-protocol.mjs` 新增导出零依赖纯函数 `validateSwitchSemantics`，解析中文数字与括号内类别集合，与事实源严格比对（缺字段 / 解析失败 / 数量不符 / 名字不符一律 throw），落盘前调用 fail-closed；10 处活注释同步（admin-api 6 + scripts 4）；2 份生成物经 `npm run gen:protocol` 重生成，两次字节哈希一致（node `659fe795…` / python `5e108dc7…`）。未改版本号、类别顺序、`$comment` 或运行时放行逻辑。
 - **验证（一级独立复核）**：红演示亲跑——临时把契约改回「五类」后跑生成器 **exit 1**，报文精确点名「声明 5 类但期望集合有 6 类」并列出 6 名，恢复后文件原样。`make check` **exit 0**（7/7：codegraph sync + admin-api tsc×2 + executor-node tsc + eslint×2 + 4 suites 131 tests）。`check-protocol-three-way` selftest **36/36** + 主跑 **exit 0**（三向 33 + 逐格 14 + 向量 15）；`check-protocol-breaking` selftest **25/25** + 主跑 exit 0（5 条变更全 compatible、breaking 0 / 需人审 0）；`check-guards-wired` exit 0（132 守卫全接线）；`check-query-param-required` 回归 exit 0。
 - **验收级别（AGENTS.md §4.4）**：最高到**级别 1–2（静态守卫 + 单测/内存替身）**。`check-protocol-three-way` 含 node/python/admin 三侧真子进程，但未跑真 PG/Redis + 真 Nest 全栈、未跑浏览器真机，**不声称级别 3/4**。
-- **边界与残留**：`scripts/protocol-breaking-baseline.json:3092,3540` 与 docs ADR/归档按历史证据链刻意保留旧文案；`apps/executor-node/dist/generated/protocol.schemas.js` 是 gitignored 本地构建产物，仍含旧文案（下次构建更新）；未跑全量守卫链（仅针对性守卫）；本轮未跑真机 / 真后端集成。
+- **边界与残留**：`scripts/protocol-breaking-baseline.json:3092,3540` 与 docs ADR/归档按历史证据链刻意保留旧文案；`executor-node` 的 gitignored 本地构建产物 `protocol.schemas.js` 仍含旧文案（下次构建更新）；未跑全量守卫链（仅针对性守卫）；本轮未跑真机 / 真后端集成。
 
 ## 本次交接（2026-12-17 · CI 偶发红：orchestration-transport reconciler 用例租约竞态）
 

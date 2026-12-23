@@ -13,6 +13,9 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  scopeDrilldownResetIds,
+} from '../cost-report/costReportFormat';
 import EmployeeCostReportPage from '../EmployeeCostReportPage';
 import { CostScopeTable } from '../cost-report/CostSummarySection';
 import { client } from '../../api/client';
@@ -308,5 +311,124 @@ describe('R31 CostScopeTable 纯展示边界', () => {
     expect(screen.queryByTestId('cost-scope-select-budget_allocation')).toBeNull();
     fireEvent.click(screen.getByText(/budget_allocation/));
     expect(onSelectScope).not.toHaveBeenCalled();
+  });
+});
+
+describe('R37 W1 · scope 下钻同步清理矛盾 ID 过滤（后端 buildFilterSql 独立 AND）', () => {
+  const originalCreate = (URL as unknown as Record<string, unknown>).createObjectURL;
+  const originalRevoke = (URL as unknown as Record<string, unknown>).revokeObjectURL;
+
+  beforeEach(() => {
+    vi.mocked(client.get).mockImplementation(((url: string) => {
+      if (url === '/employee-cost-events/summary') return Promise.resolve(SUMMARY);
+      if (url === '/employee-cost-events/export') {
+        return Promise.resolve(new Blob(['id,scope\n'], { type: 'text/csv' }));
+      }
+      return Promise.resolve(LIST);
+    }) as never);
+    (URL as unknown as Record<string, unknown>).createObjectURL = vi.fn(() => 'blob:drilldown');
+    (URL as unknown as Record<string, unknown>).revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    if (originalCreate === undefined) delete (URL as unknown as Record<string, unknown>).createObjectURL;
+    else (URL as unknown as Record<string, unknown>).createObjectURL = originalCreate;
+    if (originalRevoke === undefined) delete (URL as unknown as Record<string, unknown>).revokeObjectURL;
+    else (URL as unknown as Record<string, unknown>).revokeObjectURL = originalRevoke;
+  });
+
+  it('scopeDrilldownResetIds：下钻 run 必清 scopeId/workItemId；work_item 仅清跨 scope 旧 scopeId', () => {
+    expect(scopeDrilldownResetIds('work_item', 'run')).toEqual({
+      clearScopeId: true, clearWorkItemId: true,
+    });
+    expect(scopeDrilldownResetIds(undefined, 'run')).toEqual({
+      clearScopeId: true, clearWorkItemId: true,
+    });
+    expect(scopeDrilldownResetIds('run', 'work_item')).toEqual({
+      clearScopeId: true, clearWorkItemId: false,
+    });
+    expect(scopeDrilldownResetIds(undefined, 'work_item')).toEqual({
+      clearScopeId: false, clearWorkItemId: false,
+    });
+    expect(scopeDrilldownResetIds('work_item', 'work_item')).toEqual({
+      clearScopeId: false, clearWorkItemId: false,
+    });
+  });
+
+  it('work_item + scopeId/workItemId 已生效后下钻 run：列表/汇总/CSV 导出都不带旧 ID，草稿同步清空', async () => {
+    renderPage();
+    await waitFor(() => expect(client.get).toHaveBeenCalledTimes(2));
+
+    typeInto('cost-filter-scopeId', WORK_ITEM);
+    typeInto('cost-filter-workItemId', WORK_ITEM);
+    fireEvent.click(screen.getByTestId('cost-filter-apply'));
+    await waitFor(() => expect(client.get).toHaveBeenCalledTimes(4));
+    expect(getCallParams('/employee-cost-events')).toEqual({
+      scopeId: WORK_ITEM, workItemId: WORK_ITEM, page: 1, pageSize: 20,
+    });
+
+    // 先在 work_item 层下钻（此时 scopeId 与 scope 一致，合法），再切到 run。
+    fireEvent.click(await screen.findByTestId('cost-scope-select-work_item'));
+    await waitFor(() =>
+      expect(getCallParams('/employee-cost-events')).toEqual({
+        scope: 'work_item', scopeId: WORK_ITEM, workItemId: WORK_ITEM, page: 1, pageSize: 20,
+      }),
+    );
+
+    fireEvent.click(screen.getByTestId('cost-scope-select-run'));
+    await waitFor(() =>
+      expect(getCallParams('/employee-cost-events')).toEqual({
+        scope: 'run', page: 1, pageSize: 20,
+      }),
+    );
+    expect(getCallParams('/employee-cost-events/summary')).toEqual({ scope: 'run' });
+    expect(getCallParams('/employee-cost-events')).not.toHaveProperty('scopeId');
+    expect(getCallParams('/employee-cost-events')).not.toHaveProperty('workItemId');
+    expect(getCallParams('/employee-cost-events/summary')).not.toHaveProperty('scopeId');
+    expect(getCallParams('/employee-cost-events/summary')).not.toHaveProperty('workItemId');
+
+    // 草稿态与已生效 filter 同步归一：输入框均清空，避免点「查询」又把矛盾 ID 带回来。
+    const scopeIdHost = screen.getByTestId('cost-filter-scopeId');
+    const workItemIdHost = screen.getByTestId('cost-filter-workItemId');
+    expect(((scopeIdHost.querySelector('input') ?? scopeIdHost) as HTMLInputElement).value).toBe('');
+    expect(((workItemIdHost.querySelector('input') ?? workItemIdHost) as HTMLInputElement).value).toBe('');
+
+    // CSV 导出继承同一归一后的 filter，不再导出空文件。
+    fireEvent.click(screen.getByTestId('cost-export-button'));
+    await waitFor(() =>
+      expect(getCallParams('/employee-cost-events/export')).toEqual({ scope: 'run' }),
+    );
+    expect(getCallParams('/employee-cost-events/export')).not.toHaveProperty('scopeId');
+    expect(getCallParams('/employee-cost-events/export')).not.toHaveProperty('workItemId');
+
+    // 重复点击已选中的 run 不再发请求。
+    const before = vi.mocked(client.get).mock.calls.length;
+    fireEvent.click(screen.getByTestId('cost-scope-select-run'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(vi.mocked(client.get).mock.calls.length).toBe(before);
+  });
+
+  it('无 scope 下钻 work_item 保留一致 scopeId；随后切到 run 才清空', async () => {
+    renderPage();
+    await waitFor(() => expect(client.get).toHaveBeenCalledTimes(2));
+
+    typeInto('cost-filter-scopeId', WORK_ITEM);
+    fireEvent.click(screen.getByTestId('cost-filter-apply'));
+    await waitFor(() => expect(client.get).toHaveBeenCalledTimes(4));
+
+    fireEvent.click(await screen.findByTestId('cost-scope-select-work_item'));
+    await waitFor(() =>
+      expect(getCallParams('/employee-cost-events')).toEqual({
+        scope: 'work_item', scopeId: WORK_ITEM, page: 1, pageSize: 20,
+      }),
+    );
+    fireEvent.click(screen.getByTestId('cost-scope-select-run'));
+    await waitFor(() =>
+      expect(getCallParams('/employee-cost-events')).toEqual({
+        scope: 'run', page: 1, pageSize: 20,
+      }),
+    );
+    expect(getCallParams('/employee-cost-events/summary')).toEqual({ scope: 'run' });
   });
 });

@@ -36,6 +36,7 @@ import type {
   LocalProviderView,
   LocalSession,
   LocalSessionSummary,
+  LocalSessionStatus,
   SessionPermissionMode,
   WorkspaceFileEntry,
 } from '../types';
@@ -453,6 +454,13 @@ function withKnownSessionIds(
 
 /** PERF-04：事件回填缓存上限。Map 迭代序=插入序，超出即淘汰最旧条目。 */
 export const EVENT_SESSION_CACHE_LIMIT = 50;
+/** R37：终态快照缓存上限（只存摘要，防长会话无限记账）。 */
+export const TERMINAL_SESSION_CACHE_LIMIT = 200;
+
+/** 与 view-model.ts:isTerminalStatus 同判据（本地会话终态集合）；内联以免破坏既有 selftest 依赖替身。 */
+function isTerminalLocalStatus(status: LocalSessionStatus | undefined): boolean {
+  return status === 'succeeded' || status === 'failed' || status === 'cancelled';
+}
 
 /**
  * 写入事件回填缓存（LRU）。这里只保留列表摘要所需字段：steps/approvals 清空，
@@ -474,11 +482,45 @@ export function rememberEventSession(
   }
 }
 
+/**
+ * R37：终态门——迟到的 step/approval 事件携带旧 run 的 `status: 'running'` 时，
+ * 只接收 steps/approvals 等明细，不把 UI 状态与失败元数据回写为非终态。
+ * 同一终态的重复确认原样放行；终态后更新的 `status` 事件（如「重新发起」）允许开新一轮。
+ */
+export function reconcileTerminalEventSession(
+  known: LocalSessionSummary | null | undefined,
+  incoming: LocalSession,
+  eventType: LocalAgentEvent['type'],
+): LocalSession {
+  if (!known || !isTerminalLocalStatus(known.status) || isTerminalLocalStatus(incoming.status)) return incoming;
+  const knownAt = Date.parse(known.updatedAt);
+  const incomingAt = Date.parse(incoming.updatedAt);
+  const newer = !Number.isFinite(knownAt) || !Number.isFinite(incomingAt) || incomingAt >= knownAt;
+  if (eventType === 'status' && newer) return incoming;
+  const guarded: LocalSession = { ...incoming, status: known.status };
+  if (known.error !== undefined) guarded.error = known.error;
+  else delete guarded.error;
+  if (known.lastFailure) guarded.lastFailure = known.lastFailure;
+  else delete guarded.lastFailure;
+  return guarded;
+}
+
+/** 同步终态快照缓存：终态记住摘要，非终态（新一轮）清除旧终态，供后续事件判定。 */
+export function updateTerminalSessionCache(
+  cache: Map<string, LocalSession>,
+  session: LocalSession,
+  limit = TERMINAL_SESSION_CACHE_LIMIT,
+): void {
+  if (isTerminalLocalStatus(session.status)) rememberEventSession(cache, session.id, session, limit);
+  else cache.delete(session.id);
+}
+
 /** 删除会话时同步清掉「已见」「自动选中」与事件缓存，避免后续事件误判。 */
 function forgetSessionId(
   knownRef: { current: Set<string> },
   autoRef: { current: string | null },
   eventSessionsRef: { current: Map<string, LocalSession> },
+  terminalSessionsRef: { current: Map<string, LocalSession> },
   id: string,
 ): void {
   const next = new Set(knownRef.current);
@@ -486,6 +528,7 @@ function forgetSessionId(
   knownRef.current = next;
   if (autoRef.current === id) autoRef.current = null;
   eventSessionsRef.current.delete(id);
+  terminalSessionsRef.current.delete(id);
 }
 
 /**
@@ -535,34 +578,43 @@ export function applyLocalAgentEvent(
   writeDetail: (session: LocalSession | null) => void,
   setEverHadSessions: Dispatch<SetStateAction<boolean>>,
   setDrawer: Dispatch<SetStateAction<DrawerState>>,
+  terminalSessionsRef: { current: Map<string, LocalSession> } = eventSessionsRef,
 ): void {
   const unreadClear = unreadClearForSelectedEvent(event, selectedRef.current);
   if (unreadClear) void api.markSessionRead(unreadClear.id, unreadClear.onlyAt).catch(() => undefined);
+  const knownTerminal = terminalSessionsRef.current.get(event.sessionId)
+    ?? terminalSessionsRef.current.get(event.session.id);
+  const session = reconcileTerminalEventSession(knownTerminal, event.session, event.type);
   const shouldAutoSelect = isUnseenSessionId(event.sessionId, knownIdsRef.current);
   setEverHadSessions(true);
   knownIdsRef.current = withKnownSessionIds(knownIdsRef.current, [
-    { id: event.sessionId }, event.session,
+    { id: event.sessionId }, session,
   ]);
   // 事件里明确带 deletedAt 且当前不显示已删项时，不让它进列表、不自动选中。
-  if (!includeDeletedRef.current && event.session.deletedAt) {
+  if (!includeDeletedRef.current && session.deletedAt) {
     eventSessionsRef.current.delete(event.sessionId);
+    terminalSessionsRef.current.delete(event.sessionId);
     setSessions((prev) => prev.filter((item) => item.id !== event.sessionId));
     if (event.sessionId === selectedRef.current) writeDetail(null);
     return;
   }
-  rememberEventSession(eventSessionsRef.current, event.sessionId, event.session);
-  if (event.session.id !== event.sessionId) {
-    rememberEventSession(eventSessionsRef.current, event.session.id, event.session);
+  rememberEventSession(eventSessionsRef.current, event.sessionId, session);
+  if (session.id !== event.sessionId) {
+    rememberEventSession(eventSessionsRef.current, session.id, session);
   }
-  setSessions((prev) => mergeSessionIntoList(prev, event.session));
+  updateTerminalSessionCache(terminalSessionsRef.current, session);
+  setSessions((prev) => mergeSessionIntoList(
+    prev,
+    reconcileTerminalEventSession(prev.find((item) => item.id === session.id), session, event.type),
+  ));
   if (!shouldAutoSelect) {
-    if (event.sessionId === selectedRef.current) writeDetail(event.session);
+    if (event.sessionId === selectedRef.current) writeDetail(session);
     return;
   }
   // 不碰侧栏 DOM：窗口尺寸/滚动位置都不会让新会话详情漏渲染。
   autoSelectedIdRef.current = event.sessionId;
   choose(event.sessionId);
-  writeDetail(event.session);
+  writeDetail(session);
   setDrawer('none');
 }
 
@@ -685,6 +737,8 @@ export function useLocalWorkbenchController(active: boolean) {
   const createInFlightRef = useRef(false);
   /** 事件先到、列表后到时用于回填尚未出现在 listSessions 结果里的会话。 */
   const eventSessionsRef = useRef<Map<string, LocalSession>>(new Map());
+  /** R37：终态快照（有界 LRU），用于挡住迟到 step 事件把 UI 从 cancelled 覆写回 running。 */
+  const terminalSessionsRef = useRef<Map<string, LocalSession>>(new Map());
   /** D13 队列运行时：单实例；回调经 ref 读最新选中会话 / busy，避免陈旧闭包。 */
   const queueRuntimeRef = useRef<MessageQueueRuntime | null>(null);
   const busyRef = useRef(false);
@@ -701,6 +755,7 @@ export function useLocalWorkbenchController(active: boolean) {
         setEverHadSessions(true);
         knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
         rememberEventSession(eventSessionsRef.current, session.id, session);
+        updateTerminalSessionCache(terminalSessionsRef.current, session);
         writeDetail(session);
       },
       onSendError: (message, retry) => { fail(message, 'send', retry); },
@@ -810,6 +865,7 @@ export function useLocalWorkbenchController(active: boolean) {
         setEverHadSessions(true);
         knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
         rememberEventSession(eventSessionsRef.current, session.id, session);
+        updateTerminalSessionCache(terminalSessionsRef.current, session);
       }
     } catch (err) {
       if (version !== detailVersionRef.current || selectedRef.current !== id) return;
@@ -946,6 +1002,7 @@ export function useLocalWorkbenchController(active: boolean) {
         writeDetail,
         setEverHadSessions,
         setDrawer,
+        terminalSessionsRef,
       );
     });
   }, [active]);
@@ -992,6 +1049,7 @@ export function useLocalWorkbenchController(active: boolean) {
       setEverHadSessions(true);
       knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
       rememberEventSession(eventSessionsRef.current, session.id, session);
+      updateTerminalSessionCache(terminalSessionsRef.current, session);
       onSuccess(session);
       return true;
     } catch (err) {
@@ -1267,6 +1325,7 @@ export function useLocalWorkbenchController(active: boolean) {
       setEverHadSessions(true);
       knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
       rememberEventSession(eventSessionsRef.current, session.id, session);
+      updateTerminalSessionCache(terminalSessionsRef.current, session);
       writeDetail(session);
       // DK-01：审批按钮随状态刷新卸载，成功后把焦点还给 composer/会话区。
       focusWorkbenchConversation();
@@ -1297,7 +1356,7 @@ export function useLocalWorkbenchController(active: boolean) {
       // 彻底删除才丢队列/paused；软删项仍可恢复，队列必须原样保留。
       if (target?.deletedAt) queueRuntimeRef.current?.forgetSession(id);
       // 必须在 bootstrap 前清掉痕迹，否则 bootstrap 仍会按旧的 autoSelectedId 选到已删会话。
-      forgetSessionId(knownSessionIdsRef, autoSelectedIdRef, eventSessionsRef, id);
+      forgetSessionId(knownSessionIdsRef, autoSelectedIdRef, eventSessionsRef, terminalSessionsRef, id);
       await bootstrap();
       setConfirmDeleteId(null);
     } catch (err) {

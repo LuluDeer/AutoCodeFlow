@@ -27,6 +27,7 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Generator, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import create_engine, Engine
 from sqlalchemy.engine import make_url
@@ -112,6 +113,30 @@ def _is_valid_iana_timezone(value: object) -> bool:
     return all(part not in ("", ".", "..") for part in value.split("/"))
 
 
+def _is_existing_iana_timezone(value: object) -> bool:
+    """Validate an IANA timezone **name** before handing it to PostgreSQL (P-04).
+
+    Shape-only validation let typos such as ``Asia/Shangai`` or POSIX-style
+    ``UTC+8`` reach ``-c TimeZone=...`` in libpq ``options``, turning a host
+    ``TZ`` that Node's ``Intl`` silently ignored into a connection-time
+    ``FATAL: invalid value for parameter "TimeZone"``. ``ZoneInfo`` checks the
+    same system/tzdata zone database PostgreSQL uses; unknown names are
+    skipped with a warning (matching Node's ``undefined`` → no injection).
+    """
+    if not _is_valid_iana_timezone(value):
+        return False
+    try:
+        ZoneInfo(value)  # type: ignore[arg-type]
+    except (ZoneInfoNotFoundError, ValueError, OSError, KeyError):
+        logger.warning(
+            "Ignoring unknown IANA timezone %r for PostgreSQL TimeZone pinning; "
+            "check TZ / AUTOFLOW_DB_SESSION_TIMEZONE",
+            value,
+        )
+        return False
+    return True
+
+
 def _timezone_from_zoneinfo_path(path: str) -> Optional[str]:
     """Extract ``Area/Location`` from a zoneinfo file path, if it is one."""
     marker = "/zoneinfo/"
@@ -123,7 +148,7 @@ def _timezone_from_zoneinfo_path(path: str) -> Optional[str]:
         if candidate.startswith(distro_prefix):
             candidate = candidate[len(distro_prefix):]
             break
-    return candidate if _is_valid_iana_timezone(candidate) else None
+    return candidate if _is_existing_iana_timezone(candidate) else None
 
 
 def _timezone_from_tz_env(value: str) -> Optional[str]:
@@ -142,7 +167,7 @@ def _timezone_from_tz_env(value: str) -> Optional[str]:
         except OSError:
             return None
         return _timezone_from_zoneinfo_path(resolved)
-    return value if _is_valid_iana_timezone(value) else None
+    return value if _is_existing_iana_timezone(value) else None
 
 
 def _timezone_from_localtime(path: str) -> Optional[str]:
@@ -159,7 +184,7 @@ def _timezone_from_etc_timezone(path: str) -> Optional[str]:
                 candidate = line.strip()
                 if not candidate or candidate.startswith("#"):
                     continue
-                return candidate if _is_valid_iana_timezone(candidate) else None
+                return candidate if _is_existing_iana_timezone(candidate) else None
     except (OSError, UnicodeError):
         return None
     return None
@@ -171,9 +196,10 @@ def resolve_process_timezone() -> Optional[str]:
     Resolution order:
 
     1. ``TZ`` environment variable when present (authoritative): accepts an
-       IANA name (``Asia/Shanghai``), an optional leading ``:``, a zoneinfo
-       path (``/usr/share/zoneinfo/Asia/Shanghai``), and treats ``TZ=""`` as
-       UTC. An invalid ``TZ`` yields ``None`` — never an unvalidated string.
+       existing IANA name (``Asia/Shanghai``), an optional leading ``:``, a
+       zoneinfo path (``/usr/share/zoneinfo/Asia/Shanghai``), and treats
+       ``TZ=""`` as UTC. An unknown/malformed ``TZ`` yields ``None`` — never
+       an unvalidated string (P-04).
     2. ``/etc/localtime`` symlink target when it points into a zoneinfo tree.
     3. ``/etc/timezone`` (Debian/Ubuntu) first non-empty, non-comment line.
     4. ``None`` when no reliable clue exists.
@@ -243,9 +269,9 @@ class DatabaseConfig:
         - ``application_name``: optional string of at most 64 printable ASCII
           characters (what libpq/PG can carry safely and displayably).
         - ``session_timezone``: ``None`` = auto-resolve the process timezone;
-          ``""`` = opt out; any other value must be an IANA-shaped ASCII name
-          (no whitespace/control characters, so it cannot inject extra libpq
-          options).
+          ``""`` = opt out; any other value must be an existing IANA timezone
+          name (shape-checked and ``zoneinfo.ZoneInfo``-verified, so it can
+          neither inject extra libpq options nor trigger PG's TimeZone FATAL).
         """
         statement_timeout = self.statement_timeout_ms
         if isinstance(statement_timeout, bool) or not isinstance(
@@ -324,7 +350,7 @@ class DatabaseConfig:
                     "session_timezone must be a string or None, "
                     f"got {session_timezone!r}"
                 )
-            if session_timezone != "" and not _is_valid_iana_timezone(
+            if session_timezone != "" and not _is_existing_iana_timezone(
                 session_timezone
             ):
                 raise ValueError(
@@ -425,7 +451,7 @@ class DatabaseConfig:
         session_timezone = self.session_timezone
         if session_timezone is None:
             session_timezone = resolve_process_timezone()
-        if session_timezone and _is_valid_iana_timezone(session_timezone):
+        if session_timezone and _is_existing_iana_timezone(session_timezone):
             options.append(
                 f"{PG_SESSION_TIMEZONE_OPTION_PREFIX}{session_timezone}"
             )

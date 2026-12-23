@@ -99,10 +99,27 @@ const mockFs = fs as jest.Mocked<typeof fs>;
  */
 const diskFiles = new Map<string, Buffer>();
 
+// R37-A5：createReadStream 替身外提，避免 stubFsDisk 因补 mkdir 桩后
+// 越过 check-size-caps 的 42 行函数体基线（纯 setup 搬迁，语义逐字不变）。
+const stubCreateReadStream = () => {
+  (fs as any).createReadStream = jest.fn((p: string) => {
+    const content = diskFiles.get(p);
+    if (!content) {
+      return Readable.from(
+        (async function* () {
+          throw new Error(`ENOENT: ${p}`);
+        })(),
+      );
+    }
+    return Readable.from([content]);
+  });
+};
+
 const stubFsDisk = () => {
   // jest.mock("fs") automock does not materialize the lazy `promises` getter
   // — install a full stub object for the promise API surface the service uses.
   (fs as any).promises = {
+    mkdir: jest.fn(async () => undefined),
     open: jest.fn(async (p: string) => ({
       read: async (buf: Buffer) => {
         const content = diskFiles.get(p) ?? Buffer.alloc(0);
@@ -129,17 +146,7 @@ const stubFsDisk = () => {
       diskFiles.set(to, diskFiles.get(from) ?? Buffer.alloc(0));
     }),
   };
-  (fs as any).createReadStream = jest.fn((p: string) => {
-    const content = diskFiles.get(p);
-    if (!content) {
-      return Readable.from(
-        (async function* () {
-          throw new Error(`ENOENT: ${p}`);
-        })(),
-      );
-    }
-    return Readable.from([content]);
-  });
+  stubCreateReadStream();
 };
 
 describe("ExecutorPackageService", () => {

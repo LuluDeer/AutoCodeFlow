@@ -136,8 +136,13 @@ def _truncate_to_utf16_units(value: str, max_units: int = LOGS_MAX_LENGTH) -> st
     admin validator.js ``isLength`` currently discounts surrogate pairs, so
     this is a conservative defensive cap rather than a reproduction of a 400.
     """
-    # Fast path: every code point is at most 2 UTF-16 code units.
-    if len(value.encode("utf-16-le", "surrogatepass")) <= max_units * 2:
+    # P-05: O(1) cheap fast path — 2 * len(value) is an upper bound on the
+    # UTF-16 code-unit count, so short strings need no loop at all. Beware:
+    # `len(value) <= max_units` alone is UNSAFE (512k astral chars already
+    # occupy 1,024,000 UTF-16 units). Never encode the whole string here:
+    # a multi-MB summary used to allocate a ~2x temporary bytes buffer before
+    # discarding everything past the cap.
+    if len(value) * 2 <= max_units:
         return value
     used = 0
     for index, char in enumerate(value):

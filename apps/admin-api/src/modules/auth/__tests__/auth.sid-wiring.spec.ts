@@ -51,7 +51,14 @@ describe("A-2 sid 断链接线（validate → controller → service）", () => 
     };
     configService = { get: jest.fn().mockReturnValue("secret") };
     refreshTokenRepo = {
-      findOne: jest.fn(),
+      // R37 F-C2：access 带 sid 时 validate 会查未吊销的 refresh 行。
+      // 默认夹具：当前会话 SESSION_JTI 的 refresh 行有效；其它 sid 查不到。
+      findOne: jest.fn(async (opts: any) => {
+        const w = opts?.where ?? {};
+        return w.jti === SESSION_JTI && w.userId === 1 && w.revoked === false
+          ? { id: 12, jti: SESSION_JTI, userId: 1, revoked: false }
+          : null;
+      }),
       save: jest.fn(),
       update: jest.fn().mockResolvedValue({ affected: 1 }),
       delete: jest.fn(),
@@ -62,6 +69,7 @@ describe("A-2 sid 断链接线（validate → controller → service）", () => 
     strategy = new JwtStrategy(
       configService as unknown as ConfigService,
       usersService as unknown as UsersService,
+      refreshTokenRepo as never,
     );
     const authService = new AuthService(
       usersService as unknown as UsersService,
@@ -197,5 +205,126 @@ describe("A-2 sid 断链接线（validate → controller → service）", () => 
         ver: 0,
       }),
     ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  // ─── R37 F-C2（R36 AUDIT-CONTROL C2）：撤销会话 → access 立即失效 ────────
+  describe("C2: revokeSession / revokeOtherSessions 后 access 立即失效", () => {
+    type Row = { id: number; jti: string; userId: number; revoked: boolean };
+
+    /** 用内存行模拟 refresh_tokens：validate 的 findOne 与 revoke 的 update 同源。 */
+    const useStatefulRefreshRows = (): Row[] => {
+      const rows: Row[] = [
+        { id: 11, jti: OTHER_JTI, userId: 1, revoked: false },
+        { id: 12, jti: SESSION_JTI, userId: 1, revoked: false },
+      ];
+      refreshTokenRepo.findOne.mockImplementation(async (opts: any) => {
+        const w = opts?.where ?? {};
+        return (
+          rows.find(
+            (r) =>
+              r.jti === w.jti &&
+              r.userId === w.userId &&
+              (w.revoked === undefined || r.revoked === w.revoked),
+          ) ?? null
+        );
+      });
+      refreshTokenRepo.update.mockImplementation(async (criteria: any) => {
+        let affected = 0;
+        for (const r of rows) {
+          if (
+            (criteria.id === undefined || r.id === criteria.id) &&
+            (criteria.userId === undefined || r.userId === criteria.userId) &&
+            (criteria.revoked === undefined || r.revoked === criteria.revoked)
+          ) {
+            r.revoked = true;
+            affected += 1;
+          }
+        }
+        return { affected };
+      });
+      refreshTokenRepo.createQueryBuilder.mockImplementation(() => {
+        let currentSid: string | null = null;
+        const qb = {
+          update: jest.fn().mockReturnThis(),
+          set: jest.fn().mockReturnThis(),
+          where: jest.fn((_sql: string, params: any) => {
+            currentSid = params?.sid ?? null;
+            return qb;
+          }),
+          execute: jest.fn(async () => {
+            let affected = 0;
+            for (const r of rows) {
+              if (r.userId === 1 && !r.revoked && r.jti !== currentSid) {
+                r.revoked = true;
+                affected += 1;
+              }
+            }
+            return { affected };
+          }),
+        };
+        return qb;
+      });
+      return rows;
+    };
+
+    const accessPayload = (sid: string) => ({
+      sub: 1,
+      username: "alice",
+      type: "access",
+      sid,
+      ver: 0,
+    });
+
+    it("revokeSession 后该会话 access 401，另一会话 access 仍通过", async () => {
+      const rows = useStatefulRefreshRows();
+      await expect(
+        strategy.validate(REQ, accessPayload(SESSION_JTI)),
+      ).resolves.toMatchObject({ sid: SESSION_JTI });
+      await expect(
+        strategy.validate(REQ, accessPayload(OTHER_JTI)),
+      ).resolves.toMatchObject({ sid: OTHER_JTI });
+
+      const principal = await strategy.validate(
+        REQ,
+        accessPayload(SESSION_JTI),
+      );
+      await controller.revokeSession(
+        12,
+        principal as never,
+        makeReq(principal),
+      );
+
+      await expect(
+        strategy.validate(REQ, accessPayload(SESSION_JTI)),
+      ).rejects.toMatchObject({ errorCode: "SESSION_REVOKED", status: 401 });
+      await expect(
+        strategy.validate(REQ, accessPayload(OTHER_JTI)),
+      ).resolves.toMatchObject({ id: 1, sid: OTHER_JTI });
+      expect(rows.find((r) => r.id === 12)?.revoked).toBe(true);
+      expect(rows.find((r) => r.id === 11)?.revoked).toBe(false);
+    });
+
+    it("revokeOtherSessions 后其他设备 access 401，当前会话 access 仍通过", async () => {
+      const rows = useStatefulRefreshRows();
+      const principal = await strategy.validate(
+        REQ,
+        accessPayload(SESSION_JTI),
+      );
+
+      const result = await controller.revokeOtherSessions(
+        principal as never,
+        makeReq(principal),
+      );
+
+      expect(result).toEqual({ revoked: 1 });
+      await expect(
+        strategy.validate(REQ, accessPayload(SESSION_JTI)),
+      ).resolves.toMatchObject({ id: 1, sid: SESSION_JTI });
+      await expect(
+        strategy.validate(REQ, accessPayload(OTHER_JTI)),
+      ).rejects.toMatchObject({ errorCode: "SESSION_REVOKED", status: 401 });
+      expect(rows.find((r) => r.id === 11)?.revoked).toBe(true);
+      expect(rows.find((r) => r.id === 12)?.revoked).toBe(false);
+    });
   });
 });

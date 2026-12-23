@@ -13,6 +13,7 @@ const http = require('http');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { ensureWorkbench } = require('./ia-navigation');
 
 const APP_ENTRY = path.join(__dirname, '..', 'dist', 'main', 'index.js');
 const ELECTRON_BIN = require('electron');
@@ -60,7 +61,7 @@ test.describe('离线工作台完整旅程', () => {
     try {
       app = await electron.launch({
         executablePath: ELECTRON_BIN,
-        args: ['--lang=zh-CN', APP_ENTRY],
+        args: ['--no-sandbox', '--lang=zh-CN', APP_ENTRY],
         env: {
           ...process.env,
           LANG: 'zh_CN.UTF-8',
@@ -99,9 +100,8 @@ test.describe('离线工作台完整旅程', () => {
       const providers = await win.evaluate(() => window.electronAPI.getProviders());
       expect(providers.data.some((p) => p.id === 'journey-stub')).toBe(true);
 
-      // ③ 切到工作台 tab，真 UI 新建会话
-      await win.locator('#workbench-tab').click();
-      await expect(win.locator('#workbench-panel')).toBeVisible();
+      // ③ 切到工作台（R33 IA 默认即工作台；否则经命令中心导航），真 UI 新建会话
+      await ensureWorkbench(win);
       const panel = win.locator('#workbench-panel');
       const goalInput = panel.locator('textarea').first();
       await expect(goalInput).toBeVisible({ timeout: 5_000 });
@@ -156,11 +156,16 @@ test.describe('离线工作台完整旅程', () => {
       await expect(
         win.locator('#workbench-panel .wb-conversation .localwb-step.is-conclusion'),
       ).toHaveCount(1, { timeout: 15_000 });
+      // R29–R33 结论行不再渲染 .localwb-step-kind 文案标签，改钉结论专属
+      // data-testid="conclusion-copy" 与结论业务内容（不依赖中文 UI 标签）。
       await expect(
-        win.locator('#workbench-panel .wb-conversation .localwb-step.is-conclusion .localwb-step-kind'),
-      ).toHaveText('结论');
-      const timelineText = await win.locator('#workbench-panel').textContent();
-      expect(timelineText).toContain('结论');
+        win.locator('#workbench-panel .wb-conversation .localwb-step.is-conclusion [data-testid="conclusion-copy"]'),
+      ).toHaveCount(1);
+      const conclusionText = await win.locator(
+        '#workbench-panel .wb-conversation .localwb-step.is-conclusion',
+      ).textContent();
+      expect(conclusionText).toContain('已完成');
+      expect(conclusionText).toContain('main.js');
       expect(stub.calls.length).toBeGreaterThanOrEqual(2); // 预检 + 规划至少各一次
       await win.screenshot({ path: path.join(__dirname, '..', 'test-results', 'offline-journey.png') });
     } finally {

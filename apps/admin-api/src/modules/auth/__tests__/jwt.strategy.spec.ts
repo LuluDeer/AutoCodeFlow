@@ -179,11 +179,13 @@ describe("jwt.strategy — validate 会话版本（WIKI-AUTH-REVOC）", () => {
     const configService = {
       get: jest.fn().mockReturnValue("unit-test-secret"),
     };
+    const refreshTokenRepo = { findOne: jest.fn() };
     const strategy = new JwtStrategy(
       configService as never,
       usersService as never,
+      refreshTokenRepo as never,
     );
-    return { strategy, usersService };
+    return { strategy, usersService, refreshTokenRepo };
   };
 
   const activeUser = (sessionVersion: number) => ({
@@ -451,11 +453,13 @@ describe("jwt.strategy — validate 透传 sid（A-2）", () => {
     const configService = {
       get: jest.fn().mockReturnValue("unit-test-secret"),
     };
+    const refreshTokenRepo = { findOne: jest.fn() };
     const strategy = new JwtStrategy(
       configService as never,
       usersService as never,
+      refreshTokenRepo as never,
     );
-    return { strategy, usersService };
+    return { strategy, usersService, refreshTokenRepo };
   };
 
   const activeUser = {
@@ -466,8 +470,9 @@ describe("jwt.strategy — validate 透传 sid（A-2）", () => {
   };
 
   it("payload.sid → 返回主体带 sid（req.user.sid 生效）", async () => {
-    const { strategy, usersService } = buildStrategy();
+    const { strategy, usersService, refreshTokenRepo } = buildStrategy();
     usersService.findByIdOrNull.mockResolvedValue({ ...activeUser } as never);
+    refreshTokenRepo.findOne.mockResolvedValue({ id: 12 } as never);
 
     const principal = await strategy.validate(REQ, {
       sub: 1,
@@ -477,10 +482,15 @@ describe("jwt.strategy — validate 透传 sid（A-2）", () => {
       ver: 2,
     });
     expect(principal).toMatchObject({ id: 1, sid: "jti-session-1" });
+    // R37 F-C2：access + sid 必须命中一条未吊销的 refresh 行（jti/userId/revoked 三条件）。
+    expect(refreshTokenRepo.findOne).toHaveBeenCalledWith({
+      where: { jti: "jti-session-1", userId: 1, revoked: false },
+      select: { id: true },
+    });
   });
 
   it("无 sid claim（存量旧令牌 / sse_ticket）→ sid 为 undefined，其余校验不变", async () => {
-    const { strategy, usersService } = buildStrategy();
+    const { strategy, usersService, refreshTokenRepo } = buildStrategy();
     usersService.findByIdOrNull.mockResolvedValue({ ...activeUser } as never);
 
     const principal = await strategy.validate(STREAM_REQ, {
@@ -491,6 +501,149 @@ describe("jwt.strategy — validate 透传 sid（A-2）", () => {
     });
     expect(principal).toMatchObject({ id: 1 });
     expect((principal as { sid?: string }).sid).toBeUndefined();
+    expect(refreshTokenRepo.findOne).not.toHaveBeenCalled();
+  });
+});
+
+// ─── R37 F-C2（R36 AUDIT-CONTROL C2）：access 的 sid ↔ refresh_tokens.jti ──
+// revokeSession / revokeOtherSessions 只把 refresh_tokens.revoked 置 true、不
+// bump sessionVersion ⇒ validate 必须按 sid 查「未吊销的 refresh 行」。
+describe("jwt.strategy — 会话吊销 sid 校验（C2）", () => {
+  const buildStrategy = () => {
+    const usersService = {
+      findById: jest.fn(),
+      findByIdOrNull: jest.fn(),
+    };
+    const configService = {
+      get: jest.fn().mockReturnValue("unit-test-secret"),
+    };
+    const refreshTokenRepo = { findOne: jest.fn() };
+    const strategy = new JwtStrategy(
+      configService as never,
+      usersService as never,
+      refreshTokenRepo as never,
+    );
+    return { strategy, usersService, refreshTokenRepo };
+  };
+
+  const activeUser = {
+    id: 1,
+    username: "alice",
+    isActive: true,
+    sessionVersion: 2,
+  };
+  const access = (sid?: string) => ({
+    sub: 1,
+    username: "alice",
+    type: "access",
+    ...(sid !== undefined ? { sid } : {}),
+    ver: 2,
+  });
+
+  it("未吊销 sid 的 access → 放行，并按 {jti,userId,revoked:false} 查 refresh 行", async () => {
+    const { strategy, usersService, refreshTokenRepo } = buildStrategy();
+    usersService.findByIdOrNull.mockResolvedValue({ ...activeUser } as never);
+    refreshTokenRepo.findOne.mockResolvedValue({ id: 7 } as never);
+
+    const principal = await strategy.validate(REQ, access("sid-active"));
+
+    expect(principal).toMatchObject({ id: 1, sid: "sid-active" });
+    expect(refreshTokenRepo.findOne).toHaveBeenCalledWith({
+      where: { jti: "sid-active", userId: 1, revoked: false },
+      select: { id: true },
+    });
+  });
+
+  it("sid 对应 refresh 行已吊销（findOne 无命中）→ 401 SESSION_REVOKED", async () => {
+    const { strategy, usersService, refreshTokenRepo } = buildStrategy();
+    usersService.findByIdOrNull.mockResolvedValue({ ...activeUser } as never);
+    refreshTokenRepo.findOne.mockResolvedValue(null);
+
+    await expect(
+      strategy.validate(REQ, access("sid-revoked")),
+    ).rejects.toMatchObject({
+      errorCode: "SESSION_REVOKED",
+      status: 401,
+    });
+    await expect(strategy.validate(REQ, access("sid-revoked"))).rejects.toThrow(
+      new UnauthorizedException("会话已被吊销"),
+    );
+  });
+
+  it("吊销只影响被撤销的 sid：同用户另一枚未吊销 sid 的 access 仍通过", async () => {
+    const { strategy, usersService, refreshTokenRepo } = buildStrategy();
+    usersService.findByIdOrNull.mockResolvedValue({ ...activeUser } as never);
+    refreshTokenRepo.findOne.mockImplementation(async (opts: any) =>
+      opts?.where?.jti === "sid-alive" ? { id: 8 } : null,
+    );
+
+    await expect(
+      strategy.validate(REQ, access("sid-revoked")),
+    ).rejects.toMatchObject({ errorCode: "SESSION_REVOKED" });
+    await expect(
+      strategy.validate(REQ, access("sid-alive")),
+    ).resolves.toMatchObject({ id: 1, sid: "sid-alive" });
+  });
+
+  it("sid 必须属于 payload.sub：同 jti 挂在他人 userId 下查不到 → 401", async () => {
+    const { strategy, usersService, refreshTokenRepo } = buildStrategy();
+    usersService.findByIdOrNull.mockResolvedValue({
+      ...activeUser,
+      id: 2,
+      username: "bob",
+    } as never);
+    // 仓库里这条 jti 属于 user 1；user 2 的 access 不能借它通过。
+    refreshTokenRepo.findOne.mockImplementation(async (opts: any) =>
+      opts?.where?.userId === 1 ? { id: 9 } : null,
+    );
+
+    await expect(
+      strategy.validate(REQ, {
+        ...access("sid-of-user-1"),
+        sub: 2,
+        username: "bob",
+      }),
+    ).rejects.toMatchObject({ errorCode: "SESSION_REVOKED" });
+    expect(refreshTokenRepo.findOne).toHaveBeenCalledWith({
+      where: { jti: "sid-of-user-1", userId: 2, revoked: false },
+      select: { id: true },
+    });
+  });
+
+  it("无 sid 的存量旧 access → 不查 refresh 行，兼容放行", async () => {
+    const { strategy, usersService, refreshTokenRepo } = buildStrategy();
+    usersService.findByIdOrNull.mockResolvedValue({ ...activeUser } as never);
+
+    await expect(strategy.validate(REQ, access())).resolves.toMatchObject({
+      id: 1,
+    });
+    expect(refreshTokenRepo.findOne).not.toHaveBeenCalled();
+  });
+
+  it("sse_ticket 不走 refresh 行校验（即使带 sid 也不查）", async () => {
+    const { strategy, usersService, refreshTokenRepo } = buildStrategy();
+    usersService.findByIdOrNull.mockResolvedValue({ ...activeUser } as never);
+
+    await expect(
+      strategy.validate(STREAM_REQ, {
+        sub: 1,
+        username: "alice",
+        type: "sse_ticket",
+        sid: "sid-must-be-ignored",
+        ver: 2,
+      }),
+    ).resolves.toMatchObject({ id: 1 });
+    expect(refreshTokenRepo.findOne).not.toHaveBeenCalled();
+  });
+
+  it("ver 失配仍先于 sid 查库拒绝（不多查一次 refresh 行）", async () => {
+    const { strategy, usersService, refreshTokenRepo } = buildStrategy();
+    usersService.findByIdOrNull.mockResolvedValue({ ...activeUser } as never);
+
+    await expect(
+      strategy.validate(REQ, { ...access("sid-any"), ver: 1 }),
+    ).rejects.toMatchObject({ errorCode: "SESSION_REVOKED" });
+    expect(refreshTokenRepo.findOne).not.toHaveBeenCalled();
   });
 });
 
@@ -504,6 +657,7 @@ describe("jwt.strategy — clockTolerance（A-11）", () => {
     const strategy = new JwtStrategy(
       configService as never,
       usersService as never,
+      { findOne: jest.fn() } as never,
     );
     // passport-jwt 把 jsonWebTokenOptions 并进 _verifOpts（assign 第一参）
     const verifOpts = (strategy as unknown as { _verifOpts?: unknown })

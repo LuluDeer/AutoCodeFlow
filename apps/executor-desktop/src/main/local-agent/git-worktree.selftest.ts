@@ -22,6 +22,7 @@ import { GitWriteError } from './git-write';
 import {
   buildGitWorktreeAuditStep,
   defaultGitWorktreeRunGit,
+  GIT_WORKTREE_DIR,
   GIT_WORKTREE_TIMEOUT_MS,
   gitWorktreeFromIpc,
   parseGitWorktreeRequest,
@@ -372,7 +373,10 @@ async function testInjectedArgs(base: string): Promise<void> {
   const state = makeState();
 
   // create：断言 git worktree add <dir> -b <branch> 的 argv/cwd/timeout。
-  const okRunGit: GitWorktreeRunGit = () => ({ stdout: '', stderr: '', code: 0 });
+  const okRunGit: GitWorktreeRunGit = (cwd, args) => {
+    if (args[1] === 'add') fs.mkdirSync(path.join(cwd, GIT_WORKTREE_DIR, 'fake-x'), { recursive: false });
+    return { stdout: '', stderr: '', code: 0 };
+  };
   const createRes = await gitWorktreeFromIpc(
     { sessionId: 's', action: 'create', name: 'fake-x', branch: 'feature/fake' },
     makeFakeDeps(root, state, okRunGit),
@@ -968,6 +972,34 @@ async function testDefaultRunner(base: string): Promise<void> {
   assert.equal(missing, undefined, '正常命令不得失败');
 }
 
+// ── ⑨ R37 D3：`.worktrees` 父目录 TOCTOU 软链反证 ────────────────────────────
+
+async function testParentSymlinkRace(base: string): Promise<void> {
+  const outside = path.join(base, 'race-outside'); fs.mkdirSync(outside, { recursive: true });
+  for (const [name, parentSwap, pattern] of [
+    ['race-parent', true, /worktree 根目录不可用|worktree 目录越界/],
+    ['race-leaf', false, /worktree 目录越界/],
+  ] as const) {
+    const parent = path.join(base, name, GIT_WORKTREE_DIR); const target = path.join(outside, name);
+    fs.mkdirSync(parent, { recursive: true }); fs.mkdirSync(target, { recursive: true });
+    const state = makeState(); const runGit: GitWorktreeRunGit = (_cwd, args) => {
+      if (args[1] === 'add') {
+        if (parentSwap) {
+          fs.rmSync(parent, { recursive: true, force: true }); fs.symlinkSync(outside, parent, 'dir');
+        } else fs.symlinkSync(outside, path.join(parent, name), 'dir');
+      } else if (args[1] === 'remove') fs.rmSync(parentSwap ? target : path.join(parent, name), { recursive: true, force: true });
+      else throw new Error(`不应执行 git ${args.join(' ')}`);
+      return { stdout: '', stderr: '', code: 0 };
+    };
+    await expectReject(`R37 D3 ${name}`,
+      () => gitWorktreeFromIpc({ sessionId: 's', action: 'create', name, branch: `feature/${name}` },
+        makeFakeDeps(path.join(base, name), state, runGit)), pattern);
+    assert.equal(fs.existsSync(target), !parentSwap, '仅清理越界 worktree，不误删外部目标');
+    assert.ok(state.gitCalls.some((call) => call.args[1] === 'remove'), '越界失败后触发 git 清理');
+    assert.equal(state.audits.length, 0, '越界失败不得写审计');
+  }
+}
+
 async function main(): Promise<void> {
   testValidateWorktreeName();
   testParsePorcelain();
@@ -980,6 +1012,7 @@ async function main(): Promise<void> {
     await testErrorSanitization(base);
     await testRealGit(base);
     await testDefaultRunner(base);
+    await testParentSymlinkRace(base);
     console.log(
       'git-worktree selftest passed: name slug whitelist/reserved + worktreeDirFor containment/symlink escape'
         + ' + porcelain parse (bare/detached/locked/prunable/external redaction)'

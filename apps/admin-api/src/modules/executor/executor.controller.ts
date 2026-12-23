@@ -101,6 +101,9 @@ import { ExecutorCommandResultDto } from "./dto/executor-command-result.dto";
 // F-53（UIAUDIT P2-2）：rotate-token / DELETE 的人操作面可选 reason class DTO
 // （机器协议内联体仍是 PK-19 有意豁免，见各端点头注）。
 import { ExecutorActionReasonDto } from "./dto/executor-action-reason.dto";
+// R37-A4：PATCH :id 换运行时 class DTO，使全局 whitelist +
+// forbidNonWhitelisted 生效（与 rotate-token/DELETE 的 F-53 同款收口）。
+import { ExecutorUpdateDto } from "./dto/executor-update.dto";
 import { verifyExecutorToken } from "../../common/utils/verify-executor-token.util";
 import {
   assertAndPinExecutorUrl,
@@ -1382,17 +1385,10 @@ export class ExecutorController extends ExecutorBindingApiBase {
     // E-5：运行时可能是 ApiKeyUser（JwtAuthGuard 的 acf_ 分支）——类型放宽到
     // 联合，判定收敛在 assertCanManageMetadata（isApiKeyUser 显式 403）。
     @CurrentUser() user: AuthUser | ApiKeyUser,
-    @Body()
-    body: {
-      groupName?: string | null;
-      tags?: string[] | null;
-      description?: string | null;
-      maxConcurrentTasks?: number | null;
-    },
+    @Body() body: ExecutorUpdateDto,
   ) {
-    // F-2 family: pick only the metadata fields — the inline type does not
-    // strip extra runtime properties, and service.update must never receive
-    // arbitrary entity columns (tokenHash, version, status, ...) from the wire.
+    // F-2 family: 显式挑选四个元数据列——DTO 白名单是第一层，这里保证
+    // service.update 永远收不到任意实体列（tokenHash / version / status ...）。
     const executor = await this.svc.findOne(id);
     await this.assertCanManageMetadata(executor, user);
     return this.svc.update(id, {

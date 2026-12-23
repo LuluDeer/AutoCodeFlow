@@ -827,7 +827,8 @@ dc6480ddbf857556cdd6bec6099be4b7298c9f0aea2383510b081a2a1328b341  index.js
 # 2026-12-16（审计圆次 1–4 的 executor-node 源改动 + 本轮 glob/semver 依赖升级）：
 #   79 个 bundle 输入文件，按 ADR-005 同 commit 重打并回填 ①②（本机 macOS arm64 /
 #   node 26.14.0 / ncc 0.45.0，bundle 4795kB，sha256 c25417d5…）。
-source-digest: 306183ab057395b72331517e8991b90ad796117faf3e4aa6c40fabe2b1561c2a
-2c26586c678ad2e08538d7bf81e9fa919a4103b768225fb0f26133ecdc4bb5c0  index.js
+source-digest: 067e8e815669312721bdcc205e154a2e4204b6eccd361ef11bade485a0f5cae6
+25316344f28b7656bc77f029ea6c5889bd6eef754a9491d71e4c48dd2d4e3170  index.js
 
 # 2026-12-22（R31 桌面端成熟度轮）：按本轮源改动重打并回填 ① 源码语义摘要与 ② 产物字节哈希（c25417d50b15… → 2c26586c678a…）。
+# 2026-12-22（R37）：按 CI run 51091097881 的 desktop-bundle-drift 实测回填 ② 字节哈希（2c26586c… → 25316344…）；① source-digest 067e8e81… 已由 digest:regen 同批回填。

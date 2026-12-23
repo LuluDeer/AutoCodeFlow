@@ -3462,8 +3462,7 @@ export class TaskService implements OnModuleInit {
         this.execRepo,
         {
           warn: (message) => this.logger.warn(message),
-          releaseSlot: (address) =>
-            releaseExecutorSlotByAddress(this.dataSource, address),
+          releaseSlot: (address) => this.releaseExecutorSlot(address),
           notifyKill: (executionId, address, executorId) =>
             // P2-3: 透传被覆盖行的行身份（pull 同址多行时按行寻路 kill）。
             this.executorService.notifyExecutorKill(

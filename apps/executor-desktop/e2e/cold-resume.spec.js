@@ -7,6 +7,7 @@ const http = require('http');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { ensureWorkbench } = require('./ia-navigation');
 
 const APP_ENTRY = path.join(__dirname, '..', 'dist', 'main', 'index.js');
 const ELECTRON_BIN = require('electron');
@@ -126,7 +127,7 @@ test.describe('冷恢复一致性', () => {
       // ① 首启：向导 + standard/sandbox + stub provider + 真 IPC 建会话 + 真跑完。
       app = await electron.launch({
         executablePath: ELECTRON_BIN,
-        args: ['--lang=zh-CN', APP_ENTRY],
+        args: ['--no-sandbox', '--lang=zh-CN', APP_ENTRY],
         env: {
           ...process.env,
           LANG: 'zh_CN.UTF-8',
@@ -157,8 +158,7 @@ test.describe('冷恢复一致性', () => {
       }), `http://127.0.0.1:${stub.port}/v1`);
       expect(saved.ok).toBe(true);
 
-      await win.locator('#workbench-tab').click();
-      await expect(win.locator('#workbench-panel')).toBeVisible();
+      await ensureWorkbench(win);
       const created = await win.evaluate(({ goal, workspaceRoot }) => window.electronAPI.createSession({
         goal, workspaceRoot, model: 'cold-stub',
       }), { goal: GOAL, workspaceRoot: workspace });
@@ -183,7 +183,7 @@ test.describe('冷恢复一致性', () => {
       // 所以用 ACF_FORCE_WIZARD=1 走向导保存链把状态窗带起来（同一 userData）。
       app = await electron.launch({
         executablePath: ELECTRON_BIN,
-        args: ['--lang=zh-CN', APP_ENTRY],
+        args: ['--no-sandbox', '--lang=zh-CN', APP_ENTRY],
         env: {
           ...process.env,
           LANG: 'zh_CN.UTF-8',
@@ -203,8 +203,7 @@ test.describe('冷恢复一致性', () => {
       win = await statusReadyAgain;
       await win.waitForLoadState('domcontentloaded');
       await expect(win.locator('.app')).toHaveCount(1, { timeout: 30_000 });
-      await win.locator('#workbench-tab').click();
-      await expect(win.locator('#workbench-panel')).toBeVisible();
+      await ensureWorkbench(win);
       const providers = await win.evaluate(() => window.electronAPI.getProviders());
       expect(providers.data.some((p) => p.id === 'cold-stub')).toBe(true);
       await expect(win.locator('.wb-session-row.is-active')).toHaveCount(1, { timeout: 15_000 });
@@ -255,7 +254,7 @@ test.describe('冷恢复一致性', () => {
     try {
       app = await electron.launch({
         executablePath: ELECTRON_BIN,
-        args: ['--lang=zh-CN', APP_ENTRY],
+        args: ['--no-sandbox', '--lang=zh-CN', APP_ENTRY],
         env: {
           ...process.env,
           LANG: 'zh_CN.UTF-8',
@@ -275,8 +274,7 @@ test.describe('冷恢复一致性', () => {
       let win = await statusReady;
       await win.waitForLoadState('domcontentloaded');
       await expect(win.locator('.app')).toHaveCount(1, { timeout: 15_000 });
-      await win.locator('#workbench-tab').click();
-      await expect(win.locator('#workbench-panel')).toBeVisible();
+      await ensureWorkbench(win);
       const created = await win.evaluate((workspaceRoot) => window.electronAPI.createSession({
         goal: '桥接 queued 投影回归', workspaceRoot, model: 'bridge-queued',
       }), workspace);
@@ -299,7 +297,7 @@ test.describe('冷恢复一致性', () => {
 
       app = await electron.launch({
         executablePath: ELECTRON_BIN,
-        args: ['--lang=zh-CN', APP_ENTRY],
+        args: ['--no-sandbox', '--lang=zh-CN', APP_ENTRY],
         env: {
           ...process.env,
           LANG: 'zh_CN.UTF-8',
@@ -319,8 +317,7 @@ test.describe('冷恢复一致性', () => {
       win = await statusReadyAgain;
       await win.waitForLoadState('domcontentloaded');
       await expect(win.locator('.app')).toHaveCount(1, { timeout: 30_000 });
-      await win.locator('#workbench-tab').click();
-      await expect(win.locator('#workbench-panel')).toBeVisible();
+      await ensureWorkbench(win);
 
       // 详情路径：getSession → projectLocalSession → projectLocalSessionSummary。
       const detailEnvelope = await win.evaluate((id) => window.electronAPI.getSession(id), sessionId);

@@ -2,7 +2,7 @@
 
 <p><a href="#english"><b>English</b></a> · <a href="#中文"><b>中文</b></a></p>
 
-> **Package**: `autoflow-sdk` (import: `autoflow_sdk`) · **Version**: `2.6.0` <!-- x-release-please-version --> · **License**: `MIT` · **Runtime**: Python ≥ 3.10
+> **Package**: `autoflow-sdk` (import: `autoflow_sdk`) · **Version**: `2.7.0` <!-- x-release-please-version --> · **License**: `MIT` · **Runtime**: Python ≥ 3.10
 
 ## English
 

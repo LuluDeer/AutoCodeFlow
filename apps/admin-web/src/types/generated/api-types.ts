@@ -3869,7 +3869,7 @@ export interface paths {
         };
         /**
          * 下载执行器包文件
-         * @description 接受执行器共享令牌，或属于当前启用管理员的未撤销 access JWT（role=ADMIN、账户启用、会话版本匹配）。JWT 通道与 jwt.strategy 同口径查用户库；登出、改密、停用或降权后立即失效。
+         * @description 接受执行器共享令牌，或属于当前启用管理员的未撤销 access JWT（role=ADMIN、账户启用、会话版本匹配、sid 对应会话未吊销）。JWT 通道与 jwt.strategy 共用同一份会话有效性判定；登出、改密、停用、降权或单会话吊销后立即失效。
          */
         get: operations["ExecutorPackageController_download"];
         put?: never;
@@ -10443,7 +10443,7 @@ export interface components {
              * @enum {string}
              */
             decision: "grant" | "deny" | "withdraw";
-            /** @description 处置附言（可选；不参与服务端判定，仅供前端展示/排查，最长 500 字） */
+            /** @description 处置附言（可选；不参与服务端判定。trim 后非空才落审计 detail.note，最长 500 字；缺失/纯空白不落） */
             note?: string;
             /**
              * @description 批准作用域（仅 decision=grant 有效）：once=只批准本次、不派生会话级免审；session=派生本会话同工具同参数的免审（仅白名单工具；缺省=session，与既有行为等价）。deny/withdraw 忽略本字段

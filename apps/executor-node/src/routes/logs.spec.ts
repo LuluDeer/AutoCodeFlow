@@ -23,6 +23,10 @@ import { getPinnedLogFilePath } from '../file-logger';
 import { LogsResponseSchema } from '../generated/protocol.schemas';
 
 const mockFs = fs as jest.Mocked<typeof fs>;
+// 路由用 path.resolve(path.join(config.workDir, 'logs')) 生成 logsBase：Windows 上
+// 会带盘符（如 D:\tmp\test-workdir\logs）。夹具必须用同样的 path.resolve 才能
+// 与实现一致（POSIX 上两者等价）。
+const LOGS_BASE = path.resolve('/tmp/test-workdir/logs');
 const mockPinnedLogFilePath = getPinnedLogFilePath as jest.MockedFunction<
   typeof getPinnedLogFilePath
 >;
@@ -252,7 +256,7 @@ describe('GET /api/logs/:executionId', () => {
       fs.constants.O_RDONLY |
       (typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0);
     expect(mockFs.openSync).toHaveBeenCalledWith(
-      path.join('/tmp/test-workdir/logs', 'exec-fd-fallback.log'),
+      path.resolve(LOGS_BASE, 'exec-fd-fallback.log'),
       expectedFlags,
     );
     // fstatSync automock 默认 undefined → 必须回落**同一 fd** 的 readline（不是按路径重开）。
@@ -322,9 +326,9 @@ describe('GET /api/logs/:executionId', () => {
   // 能看出真实目标已逃出 logsBase。以下三条旧实现分别返回 200 / 200 / 200。
   // -------------------------------------------------------------------------
   it('rejects a dated-directory symlink that resolves outside logsBase', async () => {
-    const base = '/tmp/test-workdir/logs';
+    const base = LOGS_BASE;
     const candidate = path.join(base, '2026-01-01', 'exec-symlink.log');
-    const outside = '/tmp/outside/exec-symlink.log';
+    const outside = path.resolve('/tmp/outside/exec-symlink.log');
     (mockFs.existsSync as jest.Mock).mockImplementation((p: fs.PathLike) =>
       [base, candidate].includes(String(p)),
     );
@@ -348,8 +352,8 @@ describe('GET /api/logs/:executionId', () => {
   });
 
   it('rejects a pinned log path that resolves outside logsBase', async () => {
-    const base = '/tmp/test-workdir/logs';
-    const pinned = '/tmp/outside/pinned.log';
+    const base = LOGS_BASE;
+    const pinned = path.resolve('/tmp/outside/pinned.log');
     (mockFs.existsSync as jest.Mock).mockImplementation((p: fs.PathLike) =>
       [base, pinned].includes(String(p)),
     );
@@ -372,9 +376,9 @@ describe('GET /api/logs/:executionId', () => {
   });
 
   it('rejects a flat log path that resolves outside logsBase', async () => {
-    const base = '/tmp/test-workdir/logs';
+    const base = LOGS_BASE;
     const direct = path.join(base, 'exec-flat.log');
-    const outside = '/tmp/outside/exec-flat.log';
+    const outside = path.resolve('/tmp/outside/exec-flat.log');
     (mockFs.existsSync as jest.Mock).mockImplementation((p: fs.PathLike) =>
       [base, direct].includes(String(p)),
     );
@@ -396,7 +400,7 @@ describe('GET /api/logs/:executionId', () => {
   });
 
   it('still serves a pinned path that resolves inside logsBase (no over-blocking)', async () => {
-    const base = '/tmp/test-workdir/logs';
+    const base = LOGS_BASE;
     const pinned = path.join(base, '2026-01-01', 'exec-pinned-ok.log');
     (mockFs.existsSync as jest.Mock).mockImplementation((p: fs.PathLike) =>
       [base, pinned].includes(String(p)),

@@ -38,6 +38,7 @@ jest.mock('../admin-client', () => ({
 import { updatePackageRouter } from './update-package';
 import { logger } from '../logger';
 import * as downloadLib from '../lib/download';
+import { mockDownloadDestFs, resetDownloadDestFsMock } from './download-dest-fs-automock.helper';
 
 const mockFs = fs as jest.Mocked<typeof fs>;
 const _mockCp = childProcess as jest.Mocked<typeof childProcess>;
@@ -367,6 +368,7 @@ describe('POST /api/update-package — download behaviour', () => {
   afterEach(() => {
     for (const spy of guardSpies) spy.mockRestore();
     guardSpies = [];
+    resetDownloadDestFsMock(mockFs, true);
   });
 
   beforeEach(() => {
@@ -397,6 +399,7 @@ describe('POST /api/update-package — download behaviour', () => {
       actualFs.renameSync(from, to);
       return undefined;
     }) as never);
+    mockDownloadDestFs(mockFs);
   });
 
   function listen(server: http.Server): Promise<number> {

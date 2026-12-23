@@ -17,9 +17,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { Modal } from 'antd';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
 import i18n from '../i18n';
+import zhAgentSessions from '../locales/groups/agentSessions.zh';
+import enAgentSessions from '../locales/groups/agentSessions.en';
 import AgentSessionsPage from '../pages/AgentSessionsPage';
 import { agentApi } from '../api/agent';
 import type { AgentSession } from '../api/agent';
@@ -37,6 +37,11 @@ import {
   selectAllSelectableIds,
   selectionFromKeys,
 } from '../pages/agent-sessions/sessionBatch';
+import {
+  isPendingApprovalSnapshotComplete,
+  pendingApprovalIdsFromResponse,
+} from '../pages/agent-sessions/pendingApprovals';
+import type { AgentPendingApprovalsResponse } from '../api/agent';
 
 vi.mock('../api/agent', () => ({
   agentApi: {
@@ -89,39 +94,28 @@ if (!window.matchMedia) {
   })) as unknown as typeof window.matchMedia;
 }
 
-// 新 key 尚未进 locales（由 L2 统一合并）：从交付的 locale 清单读 zh/en 并注册，
-// 既验证 JSON 可解析、键齐，也让断言走真实词条（不写死中文界面串）。
-/** 从 cwd 向上找交付的 locale 清单（vitest 的 import.meta.url 是 http，不是 file）。 */
-function findLocaleAdditions(): string {
-  let dir = process.cwd();
-  for (let i = 0; i < 6; i += 1) {
-    const candidate = resolve(dir, 'artifacts/verification/r34/locale-additions-sessions.json');
-    if (existsSync(candidate)) return candidate;
-    dir = dirname(dir);
-  }
-  throw new Error('locale-additions-sessions.json not found');
-}
+// i18n 分组词条直接读受版本控制的 locales 单元（此前读本机未入库的
+// artifacts/verification/r34/locale-additions-sessions.json，CI 干净 checkout 必红）。
+// 断言走真实词条，不写死界面文案。
+const localeAdditions = zhAgentSessions as Record<string, string>;
+const localeAdditionsEn = enAgentSessions as Record<string, string>;
 
-const localeAdditions = JSON.parse(
-  readFileSync(findLocaleAdditions(), 'utf8'),
-) as Record<string, { zh: string; en: string }>;
-
-function nestLocale(lang: 'zh' | 'en'): Record<string, unknown> {
+function nestLocale(flat: Record<string, string>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(localeAdditions)) {
+  for (const [key, value] of Object.entries(flat)) {
     const parts = key.split('.');
     let node = out;
     for (const part of parts.slice(0, -1)) {
       if (typeof node[part] !== 'object' || node[part] === null) node[part] = {};
       node = node[part] as Record<string, unknown>;
     }
-    node[parts[parts.length - 1]] = value[lang];
+    node[parts[parts.length - 1]] = value;
   }
   return out;
 }
 
-i18n.addResourceBundle('zh', 'translation', nestLocale('zh'), true, true);
-i18n.addResourceBundle('en', 'translation', nestLocale('en'), true, true);
+i18n.addResourceBundle('zh', 'translation', nestLocale(localeAdditions), true, true);
+i18n.addResourceBundle('en', 'translation', nestLocale(localeAdditionsEn), true, true);
 
 const sessionOf = (id: string, status: string): AgentSession => ({
   id,
@@ -767,5 +761,64 @@ describe('R34-C2 sessionBatch 纯逻辑', () => {
     expect(peak).toBeLessThanOrEqual(BATCH_CONCURRENCY);
     expect(peak).toBeGreaterThan(1);
     expect(out).toEqual([2, 4, 6, 8, 10, 12, 14]);
+  });
+});
+
+describe('R37 W2 · 待审批快照截断时 fail-closed，不把前 200 条当全集', () => {
+  const complete = (items: Array<{ sessionId: string }>): AgentPendingApprovalsResponse => ({
+    items,
+    total: items.length,
+    sessionTotal: items.length,
+    returned: items.length,
+    truncated: false,
+    degraded: false,
+  } as never);
+
+  it('pendingApprovalIdsFromResponse：截断 / total 大于 items / degraded / total 未知 ⇒ null', () => {
+    expect(pendingApprovalIdsFromResponse(complete([{ sessionId: 's-p' }]))).toEqual(new Set(['s-p']));
+    expect(pendingApprovalIdsFromResponse(complete([]))).toEqual(new Set());
+    expect(isPendingApprovalSnapshotComplete(complete([]))).toBe(true);
+
+    const truncated = {
+      ...complete([{ sessionId: 's-p' }]),
+      total: 250,
+      sessionTotal: 210,
+      truncated: true,
+    } as AgentPendingApprovalsResponse;
+    expect(isPendingApprovalSnapshotComplete(truncated)).toBe(false);
+    expect(pendingApprovalIdsFromResponse(truncated)).toBeNull();
+    // 即使 truncated 字段谎报 false，total > items.length 也必须判未知。
+    expect(pendingApprovalIdsFromResponse({ ...truncated, truncated: false })).toBeNull();
+    expect(pendingApprovalIdsFromResponse({ ...complete([]), degraded: true })).toBeNull();
+    expect(pendingApprovalIdsFromResponse({ ...complete([]), total: null })).toBeNull();
+    expect(pendingApprovalIdsFromResponse(null)).toBeNull();
+  });
+
+  it('截断响应下：可恢复数为 0、批量恢复按钮 disabled、failed 行 checkbox 带「未知」原因，不发 resume', async () => {
+    vi.mocked(agentApi.list).mockResolvedValue({
+      items: [sessionOf('s-w', 'waiting_input'), sessionOf('s-f', 'failed')],
+      total: 2,
+    });
+    vi.mocked(agentApi.listPendingApprovals).mockResolvedValue({
+      items: [{ sessionId: 's-p' }],
+      total: 250,
+      sessionTotal: 210,
+      returned: 1,
+      truncated: true,
+      degraded: false,
+    } as never);
+    vi.mocked(agentApi.resume).mockReset().mockResolvedValue({ ok: true });
+
+    renderPage();
+    await screen.findByText('session-s-w');
+    await waitFor(() => expect(agentApi.listPendingApprovals).toHaveBeenCalled());
+
+    // 落在前 200 条之外的 s-w / s-f 不得被标成「可恢复」。
+    expect(rowCheckboxTitle('s-f')).toContain('待审批状态未知，不能批量恢复');
+    fireEvent.click(rowCheckbox('s-w'));
+    await waitFor(() => expect(eligibilityText()).toContain('可取消 1 · 可恢复 0'));
+    expect((screen.getByTestId('session-batch-resume') as HTMLButtonElement).disabled).toBe(true);
+    expect(batchResumeEligible({ id: 's-w', status: 'waiting_input' }, null)).toBe(false);
+    expect(agentApi.resume).not.toHaveBeenCalled();
   });
 });

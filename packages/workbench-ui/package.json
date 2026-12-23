@@ -1,6 +1,6 @@
 {
   "name": "@autocodeflow/workbench-ui",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "private": true,
   "type": "module",
   "description": "AutoCodeFlow shared desktop-first, web-compatible Agent Workbench UI foundation (design tokens and core primitives).",

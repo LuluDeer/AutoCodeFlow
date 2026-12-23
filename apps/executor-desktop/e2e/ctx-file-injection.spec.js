@@ -82,7 +82,7 @@ test.describe('工作区文件注入真机链路', () => {
 
       app = await electron.launch({
         executablePath: ELECTRON_BIN,
-        args: ['--lang=zh-CN', APP_ENTRY],
+        args: ['--no-sandbox', '--lang=zh-CN', APP_ENTRY],
         env: {
           ...process.env,
           LANG: 'zh_CN.UTF-8', LC_ALL: 'zh_CN.UTF-8',
@@ -150,13 +150,26 @@ test.describe('工作区文件注入真机链路', () => {
       }), { id: sessionId, msg: injectedMessage });
       expect(sent.ok).toBe(true);
 
-      // ⑥ 等 runner 至少向 stub 发一次规划请求并捕获含正文的 system prompt
+      // ⑥ 首轮 plan 后进入 waiting_approval（standard 档执行需用户批准）；批准后
+      //    runner 才会走下一轮 plan，flushInjected 也才把注入内容拼进 prompt。
+      //    这里模拟真实用户点「批准」，再等 stub 收到含正文的规划请求。
       const deadline = Date.now() + 60_000;
       let sawBody = false;
+      let granted = 0;
       while (Date.now() < deadline) {
         if (stub.prompts.some((p) => p.includes('CONTEXT-MARKER-ZXQK'))) {
           sawBody = true;
           break;
+        }
+        const envelope = await win.evaluate((id) => window.electronAPI.getSession(id), sessionId);
+        const pending = envelope.ok
+          ? (envelope.data.approvals ?? []).filter((a) => a.status === 'pending')
+          : [];
+        for (const approval of pending) {
+          const decided = await win.evaluate(({ id, key }) => window.electronAPI.decideApproval({
+            id, key, decision: 'grant', scope: 'session',
+          }), { id: sessionId, key: approval.key });
+          if (decided.ok) granted += 1;
         }
         await new Promise((r) => setTimeout(r, 400));
       }

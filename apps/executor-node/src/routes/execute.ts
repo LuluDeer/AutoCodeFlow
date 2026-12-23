@@ -7,6 +7,7 @@ import {
   SAFE_EXECUTION_ID_KEY_PATTERN,
   deriveExecutionTaskId,
 } from '../path-safety';
+import { findExecutionKeyCollision } from './execution-key-collision';
 import { logger, runWithTrace } from '../logger';
 import {
   getRunningCountArray,
@@ -622,11 +623,9 @@ export function acceptExecution(
     if (paramKeyCollisions.length > 0) {
       return reject(400, describeParamEnvKeyCollisions(paramKeyCollisions));
     }
-    // 重复领取守卫：同一 execution 仍在运行（含排队）时不得二次领取——
-    // 二次 Atomics.add 与首个并发路径叠加会失真/双释放。
-    if (liveExecutions.has(executionId)) {
-      return reject(400, `执行 ${executionId} 已在本执行器上活跃`);
-    }
+    // 重复领取守卫（含 RT-03 归一化键碰撞）：判定下沉到独立纯函数。
+    const collision = findExecutionKeyCollision(liveExecutions, executionId, body.task);
+    if (collision) return reject(400, collision);
 
     const workDir = path.join(config.workDir, executionId);
     const guardError = validateExecutionWorkDir(workDir, config.workDir);

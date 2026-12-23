@@ -38,6 +38,7 @@ import {
 import {
   draftToFilter,
   EMPTY_FILTER_DRAFT,
+  scopeDrilldownResetIds,
   type CostFilterDraft,
   validateDraftWindow,
 } from './cost-report/costReportFormat';
@@ -138,14 +139,39 @@ export default function EmployeeCostReportPage() {
   /**
    * 汇总「按层级」行 → 下钻：把该行真实存在的 scope 同时回填草稿与已生效过滤，
    * 立刻重拉列表 + 汇总（页码回到 1）。行上只有 scope（没有 scopeId），
-   * 因此不触碰 scopeId / 其它过滤字段，也不伪造 id。
+   * 因此绝不伪造 id；但若此前已生效的 scopeId / workItemId 与新 scope 矛盾，
+   * 必须同步清掉（draft 与 filter 一起归一），否则后端独立的
+   * `scope AND scope_id AND work_item_id` 会产生假空态（导出 CSV 同样为空）。
    * 点击已选中的 scope 时返回原状态，避免无意义的重拉。
    */
   const handleScopeDrilldown = useCallback((scope: CostEventScope) => {
-    setDraft((prev) => (prev.scope === scope ? prev : { ...prev, scope }));
-    setFilter((prev) => (prev.scope === scope ? prev : { ...prev, scope }));
+    const reset = scopeDrilldownResetIds(filter.scope, scope);
+    setDraft((prev) => {
+      if (
+        prev.scope === scope &&
+        (!reset.clearScopeId || !prev.scopeId) &&
+        (!reset.clearWorkItemId || !prev.workItemId)
+      ) return prev;
+      return {
+        ...prev,
+        scope,
+        ...(reset.clearScopeId ? { scopeId: '' } : {}),
+        ...(reset.clearWorkItemId ? { workItemId: '' } : {}),
+      };
+    });
+    setFilter((prev) => {
+      if (
+        prev.scope === scope &&
+        (!reset.clearScopeId || !prev.scopeId) &&
+        (!reset.clearWorkItemId || !prev.workItemId)
+      ) return prev;
+      const next = { ...prev, scope };
+      if (reset.clearScopeId) delete next.scopeId;
+      if (reset.clearWorkItemId) delete next.workItemId;
+      return next;
+    });
     setPage(1);
-  }, []);
+  }, [filter.scope]);
 
   /** 只撤销 scope 下钻，保留其余已生效过滤；全量清空仍走筛选条的「重置」。 */
   const handleScopeDrilldownClear = useCallback(() => {

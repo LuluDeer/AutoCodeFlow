@@ -310,7 +310,7 @@ describe("R41-A1 · 每个写动作各落一条审计（action / resource / reso
 
   it("sop.assign · 指派/重派（resource=sop_assignment，答得出派给了哪台机器）", async () => {
     const h = harness({
-      sop: { currentVersion: "1.0.0" },
+      sop: { currentVersion: "1.0.0", status: "published" },
       version: VERSION_ROW,
     });
     const saved = await h.service.assign({

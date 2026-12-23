@@ -8,7 +8,6 @@ import {
   SESSION_PERMISSION_MODES,
   type LocalProviderConfig,
   type LocalSession,
-  type LocalStep,
   type SessionPermissionMode,
 } from './types';
 import { LocalSessionStore, resolveSubsessionOrigin, type LocalSessionRecord } from './session-store';
@@ -53,11 +52,15 @@ import { normalizeSearchQuery, searchSessionsFromStore, type LocalSessionSearchH
 import {
   applyQueueMetadata,
   armAndStartRun,
+  appendUserStep,
   classifySendTarget,
+  continueDeferredFollowUp as runDeferredFollowUp,
+  nowIso,
   prepareRecoveredSession,
   QueuedRunState,
   selectRecoveryCandidates,
   stillRecoverable,
+  summary,
 } from './r29-queued';
 
 export { buildSessionExport } from './service-parts';
@@ -79,10 +82,6 @@ export interface LocalWorkbenchServiceDeps {
   approvalRequired?: boolean; now?: () => string;
   /** 中台连接参数；齐全时 llmFor 直接走 relay（连接即解锁）。 */
   relayDeps?: RelayLlmDeps;
-}
-
-function nowIso(): string {
-  return new Date().toISOString();
 }
 
 function errText(err: unknown): string {
@@ -121,10 +120,6 @@ function createDefaultConfigStore(): LocalServiceConfigStore {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const mod = require('../config-store') as typeof import('../config-store');
   return new mod.ConfigStore() as unknown as LocalServiceConfigStore;
-}
-
-function summary(session: LocalSession): LocalSession {
-  return { ...session, steps: [], approvals: [] };
 }
 
 export class LocalWorkbenchService {
@@ -297,6 +292,8 @@ export class LocalWorkbenchService {
   async softDeleteSession(id: string): Promise<{ deleted: boolean }> {
     const queued = this.removeQueuedRun(id);
     queued?.resolve(queued.session);
+    // 等待审批时追发的续跑标记必须随软删一起清：run 收尾后不得再起死回生。
+    this.queuedRuns.clearFollowUp(id);
     this.controllers.get(id)?.abort();
     this.gate.cancelAll(id);
     const deleted = await this.store.softDelete(id, this.now());
@@ -445,7 +442,7 @@ export class LocalWorkbenchService {
     if (index < 0) return null;
     const [entry] = this.resumeQueue.splice(index, 1);
     this.runs.delete(id);
-    this.queuedRuns.clearPending(id);
+    this.queuedRuns.clearFollowUp(id);
     return entry;
   }
 
@@ -575,10 +572,28 @@ export class LocalWorkbenchService {
         this.runs.delete(id);
         this.activeRunSlots.delete(id);
         this.pumpResumeQueue();
+        // 等待审批期间追发的消息不注入当前 run（它可能获批后直接收尾），
+        // 必须在本轮真正结束后由续跑入口开新一轮消费，否则静默丢失。
+        void this.continueDeferredFollowUp(id);
       }
     })();
     this.runs.set(id, task);
     return task;
+  }
+
+  /**
+   * 等待审批追发的续跑入口：当前 run 收尾后，用 pending 注入 + 已落盘 user step 开新一轮。
+   * 状态判定在 r29-queued（守 service 体量上限），这里只做接线。
+   */
+  private async continueDeferredFollowUp(id: string): Promise<void> {
+    await runDeferredFollowUp({
+      id, queued: this.queuedRuns,
+      isBusy: () => isLocalRunActive(id) || this.activeRunSlots.has(id) || this.runs.has(id) || this.resumeQueue.some((item) => item.id === id),
+      load: () => this.store.get(id),
+      llmFor: (session) => this.llmFor(session.model, session.thoughtLevel),
+      persist: (sid, mutate, type, expectedEpoch) => this.persist(sid, mutate, type, expectedEpoch),
+      start: (session, llm) => { void this.startRun(id, llm, session, []).catch(() => undefined); },
+    });
   }
 
   /** 创建会话并发起首轮；返回当前快照（通常 running / waiting_approval）。 */
@@ -847,7 +862,7 @@ export class LocalWorkbenchService {
       }, 'step');
       // 落盘后分流：已起跑→注入；起跑中→挂 pending；仍排队→并入队列项（保持 queued/位置/总数）。
       if (this.queuedRuns.routeFollowUp({
-        id: input.id, message, extras: injectedMessages, live: target.live, handle,
+        id: input.id, message, extras: injectedMessages, live: target.live, defer: target.defer, handle,
         queue: this.resumeQueue, handles: this.handles, activeRunSlots: this.activeRunSlots,
       })) return saved;
       let llm: LlmClient;
@@ -870,6 +885,8 @@ export class LocalWorkbenchService {
   async cancel(id: string): Promise<LocalSession> {
     if (reconcilePending) await reconcilePending;
     const queued = this.removeQueuedRun(id);
+    // 取消是用户显式终止：等待审批时挂起的续跑也必须一起作废。
+    this.queuedRuns.clearFollowUp(id);
     this.controllers.get(id)?.abort();
     this.gate.cancelAll(id);
     const saved = await this.persist(id, (s) => {
@@ -948,6 +965,7 @@ export class LocalWorkbenchService {
   async deleteSession(id: string): Promise<{ deleted: boolean }> {
     const queued = this.removeQueuedRun(id);
     queued?.resolve(queued.session);
+    this.queuedRuns.clearFollowUp(id);
     this.controllers.get(id)?.abort();
     this.gate.cancelAll(id);
     const deleted = await this.store.delete(id);
@@ -981,19 +999,6 @@ export class LocalWorkbenchService {
       return s;
     });
   }
-}
-
-function appendUserStep(session: LocalSession, message: string, timestamp: string): void {
-  const seq = session.steps.reduce((max, s) => Math.max(max, s.seq), 0) + 1;
-  const step: LocalStep = {
-    seq,
-    stepId: randomUUID(),
-    kind: 'user',
-    summary: message.slice(0, 300),
-    detail: message,
-    timestamp,
-  };
-  session.steps.push(step);
 }
 
 // ── 桥接单例：方法级惰性初始化，import 本模块不会产生 Electron/ConfigStore 副作用 ──

@@ -2,7 +2,7 @@
 
 <p><a href="#english"><b>English</b></a> · <a href="#中文"><b>中文</b></a></p>
 
-> **Package**: `@autocodeflow/sdk` · **Version**: `2.6.0` <!-- x-release-please-version --> · **License**: `MIT` · **Runtime**: Node.js `>= 20`
+> **Package**: `@autocodeflow/sdk` · **Version**: `2.7.0` <!-- x-release-please-version --> · **License**: `MIT` · **Runtime**: Node.js `>= 20`
 
 ## English
 

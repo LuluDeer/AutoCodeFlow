@@ -368,11 +368,36 @@ export class ExecutorPackageService implements OnModuleInit {
       // Calculate SHA-256 checksum (streamed from disk)
       const checksum = await this.hashFileSha256(tmpPath);
 
-      // Construct unique filename: <name>-<version>-<first8checksum>.<ext>
+      // R37-A5：basename 仍是 <name>-<version>-<first8checksum>.<ext>，但每次
+      // 上传落入独立的随机目录 <UPLOAD_DIR>/<uuid>/<basename>。
+      // 此前 safeName = name.replace(/[^a-zA-Z0-9_-]/g, "_") 是多对一映射
+      // （foo.bar / foo_bar 同内容 ⇒ checksum 前 8 位相同），覆盖式 rename
+      // 让两行共享同一 filePath，删 A 即 unlink 掉 B 在 ACTIVE 包的文件 →
+      // 下载/推送 404。行唯一目录段把「元数据 → 磁盘文件」恢复成一对一；
+      // 下载 / 删除 / manifest（push 的 downloadUrl + checksum）一律以行中
+      // filePath 为准，故三处语义天然一致。
       const safeName = createDto.name.replace(/[^a-zA-Z0-9_-]/g, "_");
       const safeVersion = createDto.version.replace(/[^a-zA-Z0-9._-]/g, "_");
       const filename = `${safeName}-${safeVersion}-${checksum.slice(0, 8)}${effectiveExt}`;
-      const filePath = path.join(UPLOAD_DIR, filename);
+      const filePath = path.join(UPLOAD_DIR, crypto.randomUUID(), filename);
+      await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+
+      // rename 在 POSIX 上会静默覆盖既有文件：先用 'wx' 排他创建占位文件
+      // （原子 claim），EEXIST 即拒绝覆盖、映射成 409，绝不破坏另一 ACTIVE 包。
+      let claim: fs.promises.FileHandle;
+      try {
+        claim = await fs.promises.open(filePath, "wx");
+        await claim.close();
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+          throw new AppError("EXECUTOR_PACKAGE_EXISTS", {
+            name: createDto.name,
+            version: createDto.version,
+            type: createDto.type,
+          });
+        }
+        throw err;
+      }
 
       // R9: the upload already lives on disk — move it into place. rename is
       // atomic on the same volume (temp dir is inside UPLOAD_DIR); fall back

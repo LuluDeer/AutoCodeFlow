@@ -2,6 +2,23 @@
 
 所有对外可见的变更记录在本文件。格式参照 Keep a Changelog；版本遵循语义化版本。
 
+## [0.4.0](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-db-v0.3.5...autocodeflow-db-v0.4.0) (2026-12-22)
+
+
+### Features
+
+* **platform:** 时区/告警/回连/脱敏与构建摘要收口 ([7378b81](https://github.com/LuluDeer/AutoCodeFlow/commit/7378b815207696c55f06dae09f82928747f9c63e))
+
+
+### Bug Fixes
+
+* **platform:** 守卫假绿/死 selftest、Python TZ 与 SDK 截断内存 ([4ff97a6](https://github.com/LuluDeer/AutoCodeFlow/commit/4ff97a68488fa9f482aa45b379751bf372be3ac0))
+
+
+### Documentation
+
+* 重构规范化 README 与核心文档、升级对外双语并更新 v2.6.0 品牌图与真栈截图 ([7de6a30](https://github.com/LuluDeer/AutoCodeFlow/commit/7de6a3010cc203f74b65443c4479a5e5ed1576c9))
+
 ## [Unreleased]
 
 ### Bug Fixes
