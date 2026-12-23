@@ -520,8 +520,15 @@ describe("R203-A1 全路由鉴权矩阵（route-authz-matrix）", () => {
     expect(bucket("DELETE")).toBeGreaterThanOrEqual(14);
     expect(bucket("PUT")).toBeGreaterThanOrEqual(4);
 
-    // 发现逻辑自洽：每个 *.controller.ts 至少贡献一个 @Controller 类。
-    expect(CONTROLLERS.length).toBe(CONTROLLER_FILES.length);
+    // 发现逻辑自洽：每个 *.controller.ts **至少**贡献一个 @Controller 类
+    // （反向的等号不成立：一个文件可声明多个控制器，如
+    // capability-installation.controller.ts 的 /installations 与 /me；
+    // 钉等号会把合法新增误判成扫描器失效，而少扫才是真正的风险）。
+    const filesWithController = new Set(CONTROLLERS.map((c) => c.file));
+    expect(CONTROLLER_FILES.filter((f) => !filesWithController.has(f))).toEqual(
+      [],
+    );
+    expect(CONTROLLERS.length).toBeGreaterThanOrEqual(CONTROLLER_FILES.length);
   });
 
   it("分类完备：每条路由都落进一个具名鉴权形态，且形态计数守恒", () => {

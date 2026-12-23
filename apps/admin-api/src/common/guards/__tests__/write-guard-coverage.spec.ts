@@ -59,16 +59,16 @@ const CONTROLLER_FILES = collectControllerFiles(SRC_ROOT_FOR_CONTROLLERS);
  * 与全路由矩阵 spec（route-authz-matrix.spec.ts）用同一发现逻辑——两处都
  * 「扫不到东西就红」，而不是各自维护一份手写清单。
  */
-const CONTROLLERS: ReadonlyArray<readonly [string, ControllerCtor]> =
+const CONTROLLERS: ReadonlyArray<readonly [string, ControllerCtor, string]> =
   CONTROLLER_FILES.flatMap((file) => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require(file) as Record<string, unknown>;
-    const found: Array<readonly [string, ControllerCtor]> = [];
+    const found: Array<readonly [string, ControllerCtor, string]> = [];
     for (const key of Object.keys(mod)) {
       const candidate = mod[key];
       if (typeof candidate !== "function") continue;
       if (Reflect.getMetadata(PATH_METADATA, candidate) === undefined) continue;
-      found.push([key, candidate as ControllerCtor] as const);
+      found.push([key, candidate as ControllerCtor, file] as const);
     }
     return found;
   });
@@ -389,10 +389,16 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
   it("扫描面非空——控制器清单与装饰器常量键正确接线（防扫描器静默失效）", () => {
     // 扫描器一旦因为元数据键写错/控制器漏登记而「扫不到东西」，本 spec 会
     // 变成永真断言——先钉住规模下界。
-    // R203-A1：控制器改为磁盘发现后，同步钉住「发现到的控制器数」与
-    // 「磁盘上的控制器文件数」相等——发现逻辑失效时立刻红，而不是静默少扫。
+    // R203-A1：控制器改为磁盘发现后，钉住「**每个**控制器文件至少贡献一个
+    // @Controller 类」——某个文件发现不到附件时立刻红，而不是静默少扫。
+    // 反方向不钉等号：一个文件可以声明多个控制器（capability-installation.controller.ts
+    // 同时挂 /installations 与 /me），等号会把「合法新增」误判成扫描器失效。
     expect(CONTROLLER_FILES.length).toBeGreaterThanOrEqual(30);
-    expect(CONTROLLERS.length).toBe(CONTROLLER_FILES.length);
+    expect(CONTROLLERS.length).toBeGreaterThanOrEqual(CONTROLLER_FILES.length);
+    const filesWithController = new Set(CONTROLLERS.map(([, , file]) => file));
+    expect(CONTROLLER_FILES.filter((f) => !filesWithController.has(f))).toEqual(
+      [],
+    );
     expect(endpoints.length).toBeGreaterThanOrEqual(120);
     // 抽样确认元数据键确实能读出（POST /tasks/:id/kill 为已知写端点）
     const kill = endpoints.find((e) => e.id === "TaskController.killExecution");
