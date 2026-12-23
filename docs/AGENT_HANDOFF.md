@@ -13,6 +13,13 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-23 · 执行器线第一批：员工派活到 personal 节点 ADR-055 纵切）
+
+- **依据**：ADR-054 二期「打通干活面」；本批新增 [ADR-055](adr/adr-055-employee-dispatch-to-personal-node.md) 裁决通道选型（会话内受治理工具 + 既有 pinned 派发，不新造执行通道）并落地首批纵切。基线 `develop@d25cc19`，分支 `feat/executor-local-capability`。
+- **交付**：新工具 `dispatch_to_my_node`（仅 employee_chat 白名单、能力键 `node.dispatch`、逐工具人工闸、任务/节点双归属收窄、控制参数硬拒绝），派发走 `TaskService.trigger` 既有路径（D-11 前置闸内部再验）；修复 `task_executions.agentSessionId` 列无写入点（`toExecutionTriggerColumns` 统一写列），会话→执行→产物可回流。桌面侧零改动。本地能力目录级授权只交探查结论（ADR-055 决策 5），未实现。
+- **验证（最高：单测/内存替身 + 静态守卫）**：dispatch 归属 spec（拒绝路径 trigger 零调用、放行恰一次）、触发谱系 spec、gate-inventory/registry/capability-map/declaration-binding 共 8 suites 全绿；admin-api `tsc --noEmit` 绿；改动文件 eslint 绿；`check-size-caps` 全量通过（tool-registry 基线 1249→1252 重签，规格本体在 dispatch-to-my-node.ts）。未做真 PG/真执行器端到端与 make check 全量（本机无 CodeGraph）。
+- **残余/后续**：管理员需登记能力键 `node.dispatch` 并纳入员工发布版本才可用（fail-closed）；能力策略配 ask 会与逐工具闸双审批，推荐配 allow；会话详情挂产物列表读面与中台线二期协调；真机验收须断言派发→本机执行→产物回会话与跨用户 403 审计行。
+
 ## 本次交接（2026-12-22 · R37 发布冲刺：R36 遗留清零 + 21 条新审计缺陷 + CI 全绿攻坚）
 
 - **依据 / 计划**：唯一台账 [2026-12-22-r37-release-sprint.md](plan/rounds/2026-12-22-r37-release-sprint.md)（已接 `rounds/README.md`）；本机证据 `artifacts/verification/r37/`（`AUDIT-{WEB,DESKTOP,API,PLATFORM,RELEASE}.md` 等，不入库）。基线 `develop@d202d25fd`（R36 收口 + 并入 origin/develop 的 7 个依赖 bump）。
