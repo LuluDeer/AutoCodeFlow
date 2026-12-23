@@ -31,6 +31,7 @@ import { EmployeeTriggerVisibilityService } from "./employee-trigger-visibility.
 import { EmployeeTriggerControlService } from "./employee-trigger-control.service";
 import { EmployeeDeskController } from "./employee-desk.controller";
 import { EmployeeDeskService } from "./employee-desk.service";
+import { EmployeeDeskReadService } from "./employee-desk-read.service";
 import { EmployeeCloneController } from "./employee-clone.controller";
 import { EmployeeCloneService } from "./employee-clone.service";
 import { EmployeeDecisionController } from "./decision/employee-decision.controller";
@@ -114,6 +115,7 @@ import { WorkItemService } from "./objects/work-item.service";
     EmployeeTriggerService,
     EmployeeRunService,
     EmployeeDeskService,
+    EmployeeDeskReadService,
     EmployeeCloneService,
     EmployeeDecisionService,
     BrainDecisionService,
