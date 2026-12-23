@@ -8,6 +8,11 @@ import { TaskLogger } from './logger';
  * apps/admin-api/src/modules/task/dto/execution-callback.dto.ts).
  */
 export const ERROR_MESSAGE_MAX_LENGTH = 4096;
+/**
+ * Callback `logs` cap, measured in UTF-16 code units (JavaScript
+ * `String.length`). Truncation never splits a surrogate pair, so a summary may
+ * end slightly shorter than this budget.
+ */
 export const LOGS_MAX_LENGTH = 512_000;
 
 /**
@@ -31,6 +36,8 @@ function stringifyError(error: unknown): string {
 
 /**
  * Truncate a string to at most `maxCodePoints` Unicode code points.
+ * Used for `errorMessage`; the callback `logs` field uses the UTF-16
+ * code-unit budget via `truncateByCodeUnits` below.
  *
  * Admin-api's `@MaxLength` (validator.js `isLength`) and Python's `len()` both
  * count **code points**, while JavaScript's `String.prototype.slice()` counts
@@ -52,6 +59,29 @@ function truncateByCodePoints(value: string, maxCodePoints: number): string {
     count += 1;
   }
   return out;
+}
+
+/**
+ * Truncate a string to at most `maxCodeUnits` UTF-16 code units without
+ * splitting a surrogate pair.
+ *
+ * The callback `logs` budget is the JavaScript `String.length` budget
+ * (512,000 UTF-16 code units): 512,000 astral characters (e.g. emoji) are
+ * 1,024,000 code units, twice the cap. The repo's installed validator.js
+ * `isLength` currently discounts surrogate pairs, so this is a conservative
+ * defensive cap — logs may come out shorter for astral characters, but a
+ * surrogate pair is never cut in half (which JSON would round-trip as U+FFFD).
+ *
+ * Fast path: strings whose code-unit length is already within the cap are
+ * returned untouched. Otherwise slice at the unit boundary; if that lands on a
+ * high surrogate (the first half of a pair), drop it so the result ends on a
+ * whole code point. At most one code unit below the cap.
+ */
+function truncateByCodeUnits(value: string, maxCodeUnits: number): string {
+  if (value.length <= maxCodeUnits) return value;
+  const out = value.slice(0, maxCodeUnits);
+  const last = out.charCodeAt(out.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? out.slice(0, -1) : out;
 }
 
 /** Options for `TaskContext.reportSuccess()` (ECO-01, mirrors the python SDK's
@@ -463,7 +493,7 @@ export class TaskContext {
       status: 'success',
       ...this.callbackAddressField(),
     };
-    if (summary) item.logs = truncateByCodePoints(summary, LOGS_MAX_LENGTH);
+    if (summary) item.logs = truncateByCodeUnits(summary, LOGS_MAX_LENGTH);
     if (durationMs !== undefined) item.durationMs = durationMs;
     return this.http.post('/api/executions/callback', [item]);
   }
@@ -495,7 +525,7 @@ export class TaskContext {
       failureReason,
       ...this.callbackAddressField(),
     };
-    if (summary) item.logs = truncateByCodePoints(summary, LOGS_MAX_LENGTH);
+    if (summary) item.logs = truncateByCodeUnits(summary, LOGS_MAX_LENGTH);
     if (durationMs !== undefined) item.durationMs = durationMs;
     return this.http.post('/api/executions/callback', [item]);
   }

@@ -833,6 +833,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
       // 不靠返回值（它不返回），改为写入后重读状态判定本次是否真的赢了。
       await this.sessions.finish(sessionId, "aborted", {
         errorMessage: `已被 ${redactForStorage(actor)} 人工中止`,
+        abortedBy: actor,
       });
     }
     try {
@@ -847,6 +848,25 @@ export class AgentEventStreamService implements OnModuleDestroy {
     this.emitter.emit(abortChannel(sessionId));
     this.relay({ sessionId, abort: true });
     const fresh = await this.sessions.findById(sessionId);
+    // R33 P1：中止收口的幂等重放。finish(aborted) 命中时已经收口过；这里再跑
+    // 一次是为了覆盖「原本已 aborted」或「上次收口失败」留下的 pending 幽灵单
+    // （历史数据 / 旁路失败）。条件写保证重复命中 0 行，不改变已 granted/denied
+    // 的审批；任何异常只 warn，不影响本次 abort 的结果与广播。
+    if (fresh?.status === "aborted") {
+      try {
+        await this.sessions.settleApprovalsForAbortedSession?.(
+          sessionId,
+          actor,
+        );
+      } catch (err: unknown) {
+        this.logger.warn(
+          `abort approval cleanup failed (bypass — session already aborted): ` +
+            `session=${sessionId} — ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+        );
+      }
+    }
     // attempted 防止「原本已 aborted」被算成本次成功；fresh 状态确认并发赢家。
     const aborted = attempted && fresh?.status === "aborted";
     return {

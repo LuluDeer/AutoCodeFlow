@@ -59,7 +59,12 @@ describe("ExecutorPackageController download HTTP contract", () => {
   const systemConfig = { findOne: jest.fn() };
   // P1 鉴权修复：管理 JWT 通道内联复用 UsersService（与 jwt.strategy 同口径）。
   const findByIdOrNull = jest.fn<any, any>();
-  const usersService = { findByIdOrNull };
+  // R37 F-C2：内联 ADMIN JWT 分支从 UsersService 解析 refresh 仓库查 sid 吊销。
+  const refreshFindOne = jest.fn<any, any>();
+  const usersService = {
+    findByIdOrNull,
+    refreshTokenRepository: { findOne: refreshFindOne },
+  };
   const adminUser = () => ({
     id: 1,
     username: "admin",
@@ -121,6 +126,7 @@ describe("ExecutorPackageController download HTTP contract", () => {
     jest.clearAllMocks();
     systemConfig.findOne.mockResolvedValue({ value: "db-token" });
     findByIdOrNull.mockResolvedValue(adminUser());
+    refreshFindOne.mockResolvedValue({ id: 12 });
     openPackageFile.mockResolvedValue(streamPayload());
     service.update.mockResolvedValue(pkg);
   });
@@ -193,6 +199,76 @@ describe("ExecutorPackageController download HTTP contract", () => {
         expiresIn: "15m",
       }),
     );
+  });
+
+  // R37 F-C2：download 的内联 JWT 分支与 jwt.strategy 共用 sid 吊销判定。
+  it("rejects an admin access JWT whose sid maps to a revoked refresh row", async () => {
+    refreshFindOne.mockResolvedValueOnce(null);
+    const response = await request(app.getHttpServer())
+      .get(path)
+      .set(
+        "Authorization",
+        `Bearer ${jwt.sign(
+          {
+            sub: 1,
+            username: "admin",
+            type: "access",
+            ver: 7,
+            sid: "sid-revoked",
+          },
+          secret,
+          { expiresIn: "15m" },
+        )}`,
+      )
+      .expect(401);
+    expect(response.body.message).toBe(
+      "未授权：下载执行器包需要有效的 access JWT 或执行器令牌",
+    );
+    expect(openPackageFile).not.toHaveBeenCalled();
+    expect(refreshFindOne).toHaveBeenCalledWith({
+      where: { jti: "sid-revoked", userId: 1, revoked: false },
+      select: { id: true },
+    });
+  });
+
+  it("allows a non-revoked sid; legacy tokens without sid skip the refresh lookup", async () => {
+    await request(app.getHttpServer())
+      .get(path)
+      .set(
+        "Authorization",
+        `Bearer ${jwt.sign(
+          {
+            sub: 1,
+            username: "admin",
+            type: "access",
+            ver: 7,
+            sid: "sid-live",
+          },
+          secret,
+          { expiresIn: "15m" },
+        )}`,
+      )
+      .expect(200);
+    expect(refreshFindOne).toHaveBeenCalledWith({
+      where: { jti: "sid-live", userId: 1, revoked: false },
+      select: { id: true },
+    });
+
+    refreshFindOne.mockClear();
+    // 每次下载消费一个独立 Readable（beforeEach 的那条已被上一请求读空）。
+    openPackageFile.mockResolvedValue(streamPayload());
+    await request(app.getHttpServer())
+      .get(path)
+      .set(
+        "Authorization",
+        `Bearer ${jwt.sign(
+          { sub: 1, username: "admin", type: "access", ver: 7 },
+          secret,
+          { expiresIn: "15m" },
+        )}`,
+      )
+      .expect(200);
+    expect(refreshFindOne).not.toHaveBeenCalled();
   });
 
   it("rejects a disabled admin access JWT", async () => {

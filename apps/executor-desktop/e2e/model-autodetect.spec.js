@@ -10,13 +10,15 @@
 // - src/renderer/pages/config/LocalModelSection.tsx：桥优先、缺桥降级，
 //   点「使用」走 api.saveProvider() 并刷新列表。
 // 配置分区已有稳定 data-testid（config-local-model-section / config-local-model-probe /
-// config-probe-candidate-<id> / config-probe-use-<id>），定位走锚点；进入分区的导航 tab
-// 仍用 #config-tab / #config-panel。
+// config-probe-candidate-<id> / config-probe-use-<id>），定位走锚点；R29–R33 后
+// 设置是独立工作区，经命令中心 cc-entry-nav-config 进入 #config-panel，再按
+// SettingsNav 的固定 VIEWS 顺序选 models 分区。
 const { test, expect, _electron: electron } = require('@playwright/test');
 const http = require('http');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { switchToTab } = require('./ia-navigation');
 
 const APP_ENTRY = path.join(__dirname, '..', 'dist', 'main', 'index.js');
 const ELECTRON_BIN = require('electron');
@@ -99,7 +101,7 @@ function writeNoProbeFixtures() {
 async function launchMain(userData, entry = APP_ENTRY) {
   const app = await electron.launch({
     executablePath: ELECTRON_BIN,
-    args: ['--lang=zh-CN', entry],
+    args: ['--no-sandbox', '--lang=zh-CN', entry],
     env: {
       ...process.env,
       LANG: 'zh_CN.UTF-8',
@@ -123,12 +125,12 @@ async function launchMain(userData, entry = APP_ENTRY) {
 }
 
 async function openLocalModelSection(win) {
-  await win.locator('#config-tab').click();
+  await switchToTab(win, 'config');
   const config = win.locator('#config-panel');
   await expect(config).toBeVisible({ timeout: 15_000 });
-  await config.getByRole('button', { name: /本地模型|Local models/ }).first().click();
-  await expect(config).toContainText(/自动探测|Auto-detect/, { timeout: 15_000 });
-  // 新增稳定锚点断言：分区根节点可见（替代靠文案猜分区）。
+  // SettingsNav 的 VIEWS 顺序固定（general/appearance/shortcuts/models/...），
+  // models 为第 4 项；无 testid 时按稳定结构定位，避免写死中文文案。
+  await config.locator('#settings-nav .cfg-nav-item').nth(3).click();
   await expect(config.getByTestId('config-local-model-section')).toBeVisible({ timeout: 15_000 });
   return config;
 }

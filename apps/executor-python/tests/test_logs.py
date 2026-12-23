@@ -15,6 +15,40 @@ def test_path_traversal_returns_400(auth_client):
     assert response.status_code == 400
 
 
+def test_logs_rejects_sibling_directory_sharing_work_dir_prefix(
+    auth_client, tmp_path, monkeypatch
+):
+    """N5：`work_dir=/x/tasks` 时不得放行 `/x/tasks-evil/...` 的兄弟前缀目录。
+
+    复现路径：`work_dir/<id>` 预置成指向兄弟目录的软链，日志真实落在
+    `<work_dir>-evil/<id>.log`。旧判定 `str(log_file).startswith(str(base))`
+    对 `/x/tasks-evil/...` 恒真（缺 os.sep），修复后 `Path.is_relative_to`
+    必须以 400 拒绝，且绝不能读到兄弟目录里的内容。
+    """
+    from config import settings
+
+    work_dir = tmp_path / 'tasks'
+    sibling = tmp_path / 'tasks-evil'
+    work_dir.mkdir()
+    sibling.mkdir()
+
+    execution_id = 'exec-sibling-prefix'
+    (sibling / f'{execution_id}.log').write_text(
+        'TOP SECRET OUTSIDE\n', encoding='utf-8'
+    )
+    try:
+        (work_dir / execution_id).symlink_to(sibling, target_is_directory=True)
+    except OSError as exc:  # Windows / 受限文件系统无法建软链
+        pytest.skip(f'symlink unavailable: {exc}')
+
+    monkeypatch.setattr(settings, 'work_dir', str(work_dir))
+
+    response = auth_client.get(f'/api/logs/{execution_id}')
+
+    assert response.status_code == 400
+    assert 'TOP SECRET OUTSIDE' not in response.text
+
+
 def _write_log(tmp_path, monkeypatch, execution_id: str, lines: list[str]) -> None:
     from config import settings
 
@@ -214,3 +248,50 @@ def test_log_line_splitting_contract_vectors(auth_client, tmp_path, monkeypatch)
         )
         assert body['totalLines'] == len(expected)
         assert body['hasMore'] is False
+
+
+# ---------------------------------------------------------------------------
+# S4（R35）：resolve 闸门之后的 TOCTOU —— 打开时 O_NOFOLLOW 拒绝末级软链
+# ---------------------------------------------------------------------------
+
+
+def test_logs_rejects_final_symlink_swapped_after_resolve(
+    auth_client, tmp_path, monkeypatch
+):
+    """模拟「Path.resolve 校验通过后、打开前目标被换成软链」的真实竞态。
+
+    Path.resolve 只对日志文件返回未解析的词法路径（=校验时看到的路径），
+    实际文件已是通向 base 外部的软链。旧实现按路径 open 会读到外部内容；
+    现在 os.open(O_NOFOLLOW) 得到 ELOOP → 路由 404，响应绝不带外部内容。
+    """
+    import os
+    from pathlib import Path
+    from config import settings
+
+    work_dir = tmp_path / 'tasks'
+    work_dir.mkdir()
+    execution_id = 'exec-swap-after-resolve'
+    exec_dir = work_dir / execution_id
+    exec_dir.mkdir()
+    outside = tmp_path / 'outside-secret.log'
+    outside.write_text('TOP SECRET OUTSIDE\n', encoding='utf-8')
+    link = exec_dir / f'{execution_id}.log'
+    try:
+        link.symlink_to(outside)
+    except OSError as exc:  # Windows / 受限文件系统
+        pytest.skip(f'symlink unavailable: {exc}')
+
+    monkeypatch.setattr(settings, 'work_dir', str(work_dir))
+    real_resolve = Path.resolve
+
+    def fake_resolve(self, *args, **kwargs):
+        if self.name == f'{execution_id}.log':
+            return Path(os.path.abspath(str(self)))
+        return real_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'resolve', fake_resolve)
+
+    response = auth_client.get(f'/api/logs/{execution_id}')
+
+    assert response.status_code == 404
+    assert 'TOP SECRET OUTSIDE' not in response.text

@@ -311,6 +311,53 @@ export function artifactsDirFor(workDir: string): string {
 }
 
 /**
+ * RT-01：以 O_NOFOLLOW 原子打开产物文件并 fstat 复核（isFile）。
+ *
+ * 旧实现 `stat` / `createReadStream(path)` 全程跟随符号链接：`artifacts/leak.txt`
+ * 指向 workDir 外即可被哈希并上传。这里把「校验」与「打开」合成一步：
+ *   · POSIX：`O_RDONLY | O_NOFOLLOW`（末级是 symlink 时内核返回 ELOOP），
+ *     open 后 `fstat` 必须仍是普通文件；
+ *   · Windows 无 O_NOFOLLOW：先 lstat 预检（已是 symlink 直接拒绝），open 后
+ *     fstat 比对 dev/ino。该分支只能缩小、不能消除竞态窗口（平台残余边界）。
+ * 调用方用该 fd 做 fstat 复核后立即 close；实际读流自身再带 O_NOFOLLOW 打开。
+ */
+interface OpenedArtifact {
+  handle: fs.promises.FileHandle;
+  stat: fs.Stats;
+}
+
+async function openArtifactNoFollow(absPath: string): Promise<OpenedArtifact> {
+  const constants = fs.constants as typeof fs.constants | undefined;
+  const noFollow = typeof constants?.O_NOFOLLOW === 'number' ? constants.O_NOFOLLOW : 0;
+  const flags = (typeof constants?.O_RDONLY === 'number' ? constants.O_RDONLY : 0) | noFollow;
+
+  let before: fs.Stats | undefined;
+  if (noFollow === 0) {
+    before = await fs.promises.lstat(absPath);
+    if (before.isSymbolicLink() || !before.isFile()) {
+      throw Object.assign(new Error(`artifacts: 非普通文件 ${absPath}`), { code: 'EINVAL' });
+    }
+  }
+
+  const handle = await fs.promises.open(absPath, flags);
+  try {
+    const st = await handle.stat();
+    if (!st.isFile()) {
+      throw Object.assign(new Error(`artifacts: 非普通文件 ${absPath}`), { code: 'EINVAL' });
+    }
+    if (noFollow === 0 && before && (before.dev !== st.dev || before.ino !== st.ino)) {
+      throw Object.assign(new Error(`artifacts: 打开期间文件被替换 ${absPath}`), {
+        code: 'EINVAL',
+      });
+    }
+    return { handle, stat: st };
+  } catch (err) {
+    await handle.close().catch(() => undefined);
+    throw err;
+  }
+}
+
+/**
  * 异步流式 sha256（发现 3）。
  *
  * 旧实现 `openSync` + `readSync` 循环 + `digest` 是**整段同步**的：20×100MB=2GB
@@ -320,11 +367,24 @@ export function artifactsDirFor(workDir: string): string {
  *
  * 现在每次 `for await` 都让出事件循环（底层是 libuv 的异步 read），内存上限只有一个
  * chunk 大小；哈希算法与输出（hex 小写）与旧实现逐字一致。
+ *
+ * RT-01：读流自身以 O_NOFOLLOW 打开（不再跟随末级软链）。注意 Node 的
+ * fs.createReadStream 即使 autoClose:false 也会在 destroy 时关闭传入的 fd，
+ * 所以这里用路径 + flags 让流拥有自己的 fd，不与 FileHandle 双重 close。
  */
+function noFollowReadFlags(): number {
+  const constants = fs.constants as typeof fs.constants | undefined;
+  const noFollow = typeof constants?.O_NOFOLLOW === 'number' ? constants.O_NOFOLLOW : 0;
+  return (typeof constants?.O_RDONLY === 'number' ? constants.O_RDONLY : 0) | noFollow;
+}
+
 async function sha256OfFile(file: string, signal?: AbortSignal): Promise<string> {
   throwIfAborted(signal);
   const h = crypto.createHash('sha256');
-  const stream = fs.createReadStream(file, { highWaterMark: HASH_CHUNK });
+  const stream = fs.createReadStream(file, {
+    flags: noFollowReadFlags() as unknown as string,
+    highWaterMark: HASH_CHUNK,
+  });
   // R258：停机要**立即**停下哈希，而不是等下一个 1MiB chunk 自然到达。
   // destroy 无 error ⇒ for-await 结束，再由下一行 throwIfAborted 转成明确 abort。
   const onAbort = (): void => {
@@ -343,7 +403,7 @@ async function sha256OfFile(file: string, signal?: AbortSignal): Promise<string>
     throwIfAborted(signal);
   } finally {
     signal?.removeEventListener('abort', onAbort);
-    // 提前 return / 抛错（读取中文件被删、abort）时释放 fd；正常读完时 destroy 是 no-op。
+    // 提前 return / 抛错（读取中文件被删、abort）时停止读取并释放流自己的 fd。
     stream.destroy();
   }
   return h.digest('hex');
@@ -363,10 +423,14 @@ export async function collectArtifacts(
   throwIfAborted(signal);
   const dir = artifactsDirFor(workDir);
   let entries: string[];
+  let dirStat: fs.Stats;
   try {
-    const st = await fs.promises.stat(dir);
+    // RT-01：必须直接 lstat artifacts 根 —— stat 会跟随「整个 artifacts 目录是
+    // symlink」到 workDir 外。symlink 或任何非目录一律拒绝（返回 []）。
+    const st = await fs.promises.lstat(dir);
     throwIfAborted(signal);
-    if (!st.isDirectory()) return [];
+    if (st.isSymbolicLink() || !st.isDirectory()) return [];
+    dirStat = st;
     // 排序是 MAX_ARTIFACT_COUNT 截断的确定性来源：异步化不得改变顺序。
     entries = (await fs.promises.readdir(dir)).sort();
     throwIfAborted(signal);
@@ -393,7 +457,8 @@ export async function collectArtifacts(
     }
     const abs = path.join(dir, name);
     try {
-      const st = await fs.promises.stat(abs);
+      // RT-01：lstat 不跟随末级软链；symlink 的 isFile() 为 false，自然跳过、不告警。
+      const st = await fs.promises.lstat(abs);
       throwIfAborted(signal);
       if (!st.isFile()) continue;
       if (st.size > MAX_ARTIFACT_SIZE) {
@@ -404,7 +469,31 @@ export async function collectArtifacts(
         logger.warn(`artifacts: 跳过非法文件名 ${JSON.stringify(name)}`);
         continue;
       }
-      items.push({ name, size: st.size, sha256: await sha256OfFile(abs, signal), absPath: abs });
+      // RT-01：lstat 通过后仍可能被换成 symlink —— 以 O_NOFOLLOW 打开并用
+      // fstat 复核 isFile / size，复核后立即 close；随后的哈希流自己也带
+      // O_NOFOLLOW（软链被换入时内核 ELOOP，读不到 workDir 外）。
+      const opened = await openArtifactNoFollow(abs);
+      const fst = opened.stat;
+      await opened.handle.close().catch(() => undefined);
+      throwIfAborted(signal);
+      if (fst.size > MAX_ARTIFACT_SIZE) {
+        logger.warn(`artifacts: 跳过超限文件 ${sanitizeLogText(name)} (${fst.size} bytes)`);
+        continue;
+      }
+      // 打开后复核 artifacts 根身份：根在扫描窗口内被换成 symlink 时拒绝（缩小
+      // lstat 根 → open 文件之间父目录被替换的窗口；非原子，见残余说明）。
+      const dirNow = await fs.promises.lstat(dir);
+      if (
+        dirNow.isSymbolicLink() ||
+        !dirNow.isDirectory() ||
+        dirNow.dev !== dirStat.dev ||
+        dirNow.ino !== dirStat.ino
+      ) {
+        continue;
+      }
+      throwIfAborted(signal);
+      const sha256 = await sha256OfFile(abs, signal);
+      items.push({ name, size: fst.size, sha256, absPath: abs });
     } catch (err) {
       // abort 不是「单文件失败，跳过继续」——必须让整个收集立即停下。
       if (signal?.aborted || isArtifactGatherAbortedError(err)) {
@@ -448,7 +537,10 @@ function multipartStream(
       `Content-Type: application/octet-stream\r\n\r\n`,
   );
   const footer = Buffer.from(`\r\n--${boundary}--\r\n`);
-  const file = fs.createReadStream(filePath);
+  // RT-01：上传阶段同样 O_NOFOLLOW 打开（软链在收集后被换入 → ELOOP，上传失败）。
+  const file = fs.createReadStream(filePath, {
+    flags: noFollowReadFlags() as unknown as string,
+  });
   // R258：停机 abort 时立刻 destroy 源文件流 —— fetch 收到 abort 后会取消
   // body，即使某些运行时没有及时 cancel，这里也不会继续读文件。
   const onAbort = (): void => {

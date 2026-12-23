@@ -97,6 +97,7 @@ describe("AgentNodeCompletionService", () => {
       expect(budget.release).toHaveBeenCalledWith(
         db.nodeRun.budgetAllocationId,
         "5.0000",
+        expect.anything(),
       );
       expect(budget.settle).not.toHaveBeenCalled();
     });

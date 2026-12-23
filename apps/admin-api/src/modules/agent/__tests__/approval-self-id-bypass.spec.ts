@@ -24,6 +24,15 @@ const FP = computeApprovalPolicyFingerprint({
   allowDangerous: false,
   executableSourceGate: true,
 });
+/** 与 configWith() 的 env 默认值同值的 DB 策略快照（phrase 指纹只读快照）。 */
+const DEFAULT_SNAPSHOT = {
+  policy: {
+    writeRequiresApproval: false,
+    dangerousRequiresApproval: true,
+    allowDangerous: false,
+  },
+  executableSourceGate: true,
+};
 
 const configWith = (block: boolean): ApprovalSelfConfigReader => ({
   get: <T = unknown>(key: string): T | undefined => {
@@ -81,12 +90,17 @@ function harness(
     hasPendingForSession: jest.fn(async () => false),
   };
   const queue = { add: jest.fn(async () => ({ id: "job-1" })) };
+  const policySnapshot = {
+    getSnapshot: jest.fn(() => DEFAULT_SNAPSHOT),
+  };
   const ctl = new AgentController(
     sessions as never,
     {} as never,
     approvals as never,
     queue as never,
     configWith(block) as never,
+    ...Array(15).fill(null),
+    policySnapshot as never,
   );
   return { ctl, sessions, approvals, queue, session, approval };
 }

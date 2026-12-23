@@ -18,6 +18,8 @@ import {
 import { windowBackground } from './theme-colors';
 // T1：通知点击的可选深链载荷。主进程侧只认白名单字段，不把 meta 原文过桥。
 import { normalizeHistoryNotificationLink } from './notifier-rules';
+// R31：acf:// 系统深链的白名单 detail（与 renderer TabSwitchDetail 同形）。
+import type { TabSwitchDetailLike } from './deeplink';
 import { resolveUiLanguage } from './ui-language';
 import {
   CLOSE_TIP_MARKER_FILE,
@@ -647,16 +649,40 @@ export class WindowManager {
    * switch-tab；preload 的 SWITCH_TAB_VALUES 已与渲染层 TAB_WHITELIST 对齐，
    * 不会再把 workbench 静默归一成空串。
    */
-  openWorkbenchTab(): void {
+  openWorkbenchTab(sessionId?: string): void {
     const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
     if (isNew) {
       this.pendingInitialTab = 'workbench';
       this.pendingDeepLink = null; // 非历史入口不得复用上一次未消费的深链
+      // R24：新窗把会话定位载荷暂存，did-finish-load 后随 switch-tab 补发；
+      // 无 sessionId 时保持旧行为（pendingDeepLink 仍为 null）。
+      if (sessionId) this.pendingDeepLink = { tab: 'workbench', workbenchSessionId: sessionId };
     }
     this.focusOrOpenStatus();
     const win = this.statusWindow;
     if (!win) return;
-    if (!isNew) sendTabWhenReady(win, 'workbench');
+    if (!isNew) {
+      // R24：已有窗立即带上会话定位；无 sessionId 时载荷逐字节仍是 'workbench'。
+      if (sessionId) sendTabWhenReady(win, { tab: 'workbench', workbenchSessionId: sessionId });
+      else sendTabWhenReady(win, 'workbench');
+    }
+  }
+
+  /**
+   * R31：系统深链（acf://）路由到对应页签。与 openHistory/openWorkbenchTab
+   * 同形态：已有窗立即发 switch-tab；新窗把目标页签写入入口 hash，并把
+   * 白名单 detail 暂存 pendingDeepLink，did-finish-load 后由 openStatus 补发。
+   */
+  openDeepLink(detail: TabSwitchDetailLike): void {
+    const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
+    if (isNew) {
+      this.pendingInitialTab = detail.tab;
+      this.pendingDeepLink = detail;
+    }
+    this.focusOrOpenStatus();
+    const win = this.statusWindow;
+    if (!win) return;
+    if (!isNew) sendTabWhenReady(win, detail);
   }
 
   openStatus(): void {

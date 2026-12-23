@@ -9,10 +9,12 @@
  * 新审批自动跟到底、滚动离心判定、终态结论卡、重试入口。
  */
 import { useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Alert, Button, Collapse, Typography } from 'antd';
 import {
   ArrowDownOutlined,
   BulbOutlined,
+  CopyOutlined,
   LoadingOutlined,
   RobotOutlined,
   SettingOutlined,
@@ -22,9 +24,13 @@ import {
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import MarkdownView from '../MarkdownView';
+import { copyText } from '../../utils/clipboard';
+import { message } from '../../utils/toast';
 import { clip, formatTime, statusTone, stripActorPrefix } from '../../pages/workbench/format';
 import { isTerminalStatus } from '../../pages/workbench/session-status';
-import { approvalStatusLabel, sessionStatusLabel, toolStatusLabel } from './statusLabel';
+import { approvalDisplay, approvalTone, sessionStatusLabel, toolStatusLabel } from './statusLabel';
+import ApprovalNoteField from './ApprovalNoteField';
+import { isApprovalNoteTooLong, normalizeApprovalNote } from './approvalNote';
 
 import type {
   WorkbenchApprovalDecision,
@@ -50,10 +56,113 @@ const { Text } = Typography;
  */
 const MAX_RENDERED_TOOL_CALLS = 50;
 
+/** 阶段 3：折叠头活动摘要认的「失败」态（进行中 / 未知都不算失败）。 */
+const FAILED_TOOL_STATUSES = new Set(['failed', 'error', 'timeout', 'denied', 'circuit_open']);
+
 export type WorkbenchApprovalAction = WorkbenchApprovalDecision | 'grant-session';
 
-type ApprovalWithCall = WorkbenchApprovalItem & { callId?: string | null };
+/**
+ * R34：审批卡显式裁决回调。第三参是提交时已 trim 的可选附言（空附言不传第三参）。
+ * 返回 true 才视为成功（卡片据此清空附言）；旧测试替身返回 false/undefined 时保留附言。
+ */
+export type WorkbenchApprovalDecide = (
+  key: string,
+  decision: WorkbenchApprovalAction,
+  note?: string,
+) => void | Promise<boolean | void>;
+
+/** 兼容旧快照/旧测试夹具的宽松形状：新契约字段已进 WorkbenchApprovalItem。 */
+type ApprovalWithCall = WorkbenchApprovalItem;
 type ToolCallWithRaw = WorkbenchToolCall & { callId?: string | null; argsRaw?: unknown };
+type ApprovalCommand = { text: string; truncated: boolean };
+const COMMAND_PREVIEW_LIMIT = 200;
+
+/**
+ * R31 · 审批参数预览（后端已脱敏、≤2KB）：
+ *   · 新单是 JSON 信封 `{ truncated, omittedBytes?, args }`。后端 previewEnvelope
+ *     把已经是 JSON 字符串的 argsJson 再放进 args → 真实信封的 args 是「字符串」，
+ *     所以先对外层 args 再 JSON.parse 一次，得到对象/数组后格式化成可读文本；
+ *     第二次解析失败（如 args 被截成半个 JSON）则原样展示字符串，不丢片段；
+ *   · 兼容旧夹具的 `args` 直接是对象形状（照常格式化）；
+ *   · 解析失败 / 非信封 → 原样展示（不猜参数、不把它当命令）；
+ *   · 旧单 preview 为 null → 完全沿用 argsDigest 旧路径，不显示「无参数」。
+ * truncated=true 只表示「后端已截断」：界面必须提示，并展示 omittedBytes（仅有限
+ * 非负数）；不能当完整命令展示/复制。
+ * 展示裁到 APPROVAL_PREVIEW_LIMIT 加省略号；复制的是解析后的完整预览文本。
+ */
+export interface ApprovalPreviewText {
+  /** 解析后的完整可读预览（复制用，不裁切）。 */
+  copyText: string;
+  /** 界面展示文本（超长时带省略号）。 */
+  text: string;
+  /** 后端信封声明参数已截断。 */
+  truncated: boolean;
+  /** 后端信封声明的已省略字节数（只保留有限非负数）。 */
+  omittedBytes?: number;
+}
+const APPROVAL_PREVIEW_LIMIT = 600;
+
+function previewValueText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value === undefined) return '';
+  if (value === null) return 'null';
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  try { return JSON.stringify(value) ?? String(value); } catch { return String(value); }
+}
+
+function previewArgsText(args: unknown): string {
+  if (args !== null && typeof args === 'object' && !Array.isArray(args)) {
+    return Object.entries(args as Record<string, unknown>)
+      .map(([key, value]) => `${key}: ${previewValueText(value)}`)
+      .join('\n');
+  }
+  if (Array.isArray(args)) {
+    try { return JSON.stringify(args, null, 2) ?? previewValueText(args); } catch { return previewValueText(args); }
+  }
+  return previewValueText(args);
+}
+
+/** 真实信封的 args 是 argsJson 二次转义后的字符串：解析成功得到对象/数组再格式化，失败原样展示。 */
+function previewArgsFromEnvelope(args: unknown): string {
+  if (typeof args === 'string') {
+    try {
+      const inner: unknown = JSON.parse(args);
+      if (inner !== null && typeof inner === 'object') return previewArgsText(inner);
+    } catch {
+      // 被截断的 args 不是完整 JSON：原样展示已返回的片段。
+    }
+    return args;
+  }
+  return previewArgsText(args);
+}
+
+// eslint-disable-next-line react-refresh/only-export-components -- R31: pure parser exported for boundary tests
+export function parseApprovalPreview(raw: string | null | undefined): ApprovalPreviewText | null {
+  if (typeof raw !== 'string') return null;
+  const source = raw.trim();
+  if (!source) return null;
+  let envelope: Record<string, unknown> | null = null;
+  try {
+    const parsed: unknown = JSON.parse(source);
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) && 'args' in parsed) {
+      envelope = parsed as Record<string, unknown>;
+    }
+  } catch {
+    envelope = null;
+  }
+  const copyText = envelope ? previewArgsFromEnvelope(envelope.args) : source;
+  if (!copyText) return null;
+  const omittedRaw = envelope?.omittedBytes;
+  const omittedBytes = typeof omittedRaw === 'number' && Number.isFinite(omittedRaw) && omittedRaw >= 0
+    ? omittedRaw
+    : undefined;
+  return {
+    copyText,
+    text: clip(copyText, APPROVAL_PREVIEW_LIMIT),
+    truncated: envelope?.truncated === true,
+    ...(omittedBytes === undefined ? {} : { omittedBytes }),
+  };
+}
 
 function stepRoleLabel(t: (k: string) => string, role: string): string {
   switch (role) {
@@ -92,11 +201,11 @@ function pillClass(tone: string): string {
 function approvalCommandOf(
   approval: WorkbenchApprovalItem,
   toolCalls: readonly WorkbenchToolCall[],
-): string | null {
+): ApprovalCommand | null {
   const callId = (approval as ApprovalWithCall).callId;
   if (!callId) return null;
   const call = toolCalls.find((item) => (item as ToolCallWithRaw).callId === callId);
-  if (!call) return null;
+  if (!call || call.toolName !== approval.toolName) return null;
   let args: unknown = (call as ToolCallWithRaw).argsRaw;
   if (typeof args === 'string') {
     try { args = JSON.parse(args); } catch { return null; }
@@ -106,8 +215,10 @@ function approvalCommandOf(
   const command = typeof raw.command === 'string' ? raw.command : null;
   const text = typeof raw.text === 'string' ? raw.text : null;
   const candidate = call.toolName === 'terminal_send' ? (text ?? command) : (command ?? text);
-  if (!candidate || !candidate.trim()) return null;
-  return clip(candidate.trim(), 200);
+  const value = candidate?.trim();
+  if (!value) return null;
+  // 只允许复制已展示的完整命令。常规会话只下发参数摘要，不能从同名调用的预览猜命令。
+  return { text: clip(value, COMMAND_PREVIEW_LIMIT), truncated: value.length > COMMAND_PREVIEW_LIMIT };
 }
 
 function toolDuration(call: WorkbenchToolCall): string | null {
@@ -117,6 +228,25 @@ function toolDuration(call: WorkbenchToolCall): string | null {
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
   const ms = end - start;
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+/**
+ * 阶段 3 · 活动折叠摘要：折叠默认收起，用户此前只看得到「工具调用（N）」，
+ * 看不到里面有没有失败、整体多久。两值都只从已有 toolCalls 事实推导，缺时间
+ * 就不给耗时（不伪造 0）。
+ */
+function toolActivityDurationMs(calls: readonly WorkbenchToolCall[]): number | null {
+  let total = 0;
+  let seen = 0;
+  for (const call of calls) {
+    if (!call.createdAt || !call.stateChangedAt) continue;
+    const start = new Date(call.createdAt).getTime();
+    const end = new Date(call.stateChangedAt).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
+    total += end - start;
+    seen += 1;
+  }
+  return seen > 0 ? total : null;
 }
 
 /**
@@ -138,6 +268,7 @@ function StepCard({ step }: { step: WorkbenchStep }) {
     <div
       data-testid="workbench-step"
       data-role={step.role}
+      data-step-seq={step.seq}
       className={`cxwb-msg${modifier}`}
     >
       <span className="cxwb-msg-avatar" aria-hidden="true">{roleIcon(step.role)}</span>
@@ -200,6 +331,90 @@ function ToolCard({ call }: { call: WorkbenchToolCall }) {
   );
 }
 
+function ApprovalDecisionButtons({
+  item,
+  acting,
+  onDecide,
+}: {
+  item: WorkbenchApprovalItem;
+  acting: boolean;
+  onDecide: (decision: WorkbenchApprovalAction) => void;
+}) {
+  const { t } = useTranslation();
+  // R32：fail-closed —— 只有后端明确投影 true 才暴露 grant-session（旧夹具/未投影不猜值）。
+  const sessionEligible = item.sessionGrantEligible === true;
+  return (
+    <div className="cxwb-approval-decisions">
+      <Button
+        size="small"
+        danger
+        loading={acting}
+        data-testid="workbench-approval-decision-deny"
+        onClick={() => onDecide('deny')}
+      >
+        {t('workbench.approval.deny')}
+      </Button>
+      {sessionEligible ? (
+        <Button
+          size="small"
+          loading={acting}
+          title={t('workbench.approval.grantSessionHint')}
+          aria-description={t('workbench.approval.grantSessionHint')}
+          data-testid="workbench-approval-decision-grant-session"
+          onClick={() => onDecide('grant-session')}
+        >
+          {/* R33：按钮文案只承诺「同参免审」——后端派生就是同会话+同工具+同 argsDigest。 */}
+          {t('workbench.approval.grantSessionSameArgs')}
+        </Button>
+      ) : null}
+      <Button
+        size="small"
+        type="primary"
+        className="wb2-cta-token"
+        loading={acting}
+        title={t('workbench.approval.grant')}
+        data-testid="workbench-approval-decision-grant-once"
+        onClick={() => onDecide('grant')}
+      >
+        {t('workbench.approval.grantOnce')}
+      </Button>
+    </div>
+  );
+}
+
+function ApprovalCopy({ value, kind }: { value: string; kind: 'command' | 'digest' | 'preview' }) {
+  const { t } = useTranslation();
+  const label = kind === 'command'
+    ? t('workbench.approval.copyCommand')
+    : kind === 'preview'
+      ? t('workbench.approval.previewCopy')
+      : t('workbench.approval.copyDigest');
+  const copied = kind === 'command'
+    ? t('workbench.approval.commandCopied')
+    : kind === 'preview'
+      ? t('workbench.approval.previewCopied')
+      : t('workbench.approval.digestCopied');
+  const copy = async () => {
+    if (await copyText(value)) {
+      message.success(copied);
+    } else {
+      message.error(t('workbench.approval.copyFailed'));
+    }
+  };
+  return (
+    <Button
+      className="cxwb-approval-copy"
+      data-testid={kind === 'preview' ? 'workbench-approval-preview-copy' : 'workbench-approval-copy'}
+      type="text"
+      size="small"
+      title={label}
+      aria-label={label}
+      icon={<CopyOutlined aria-hidden />}
+      onClick={copy}
+    />
+  );
+}
+
 function ApprovalCard({
   item,
   command,
@@ -207,82 +422,174 @@ function ApprovalCard({
   onDecide,
 }: {
   item: WorkbenchApprovalItem;
-  command: string | null;
+  command: ApprovalCommand | null;
   acting: boolean;
-  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
+  onDecide: WorkbenchApprovalDecide;
 }) {
   const { t } = useTranslation();
-  const showDigest = Boolean(item.argsDigest);
+  const pending = item.status === 'pending';
+  const digest = item.argsDigest?.trim();
+  const preview = parseApprovalPreview((item as ApprovalWithCall).preview);
+  const { status, actor, outcome } = approvalDisplay(t, item);
+  const tone = approvalTone(outcome);
+  // R34：每张卡自己的受控附言草稿。仅 pending 且可裁决/可撤回时显示输入。
+  // 显式动作成功（onDecide 返回 true）才清空；失败或旧替身（false/undefined）保留可重试。
+  const [note, setNote] = useState('');
+  const showNote = pending && (item.canDecide || item.canWithdraw);
+  const decide = (decision: WorkbenchApprovalAction): void => {
+    const trimmed = normalizeApprovalNote(note);
+    if (trimmed && isApprovalNoteTooLong(trimmed)) return;
+    // 空附言保持两参调用：既有调用方/测试对 onDecide 的参数个数敏感。
+    const result: unknown = trimmed
+      ? onDecide(item.approvalKey, decision, trimmed)
+      : onDecide(item.approvalKey, decision);
+    const submitted = note;
+    const settle = (applied: boolean | void): void => {
+      if (applied === true) setNote((current) => (current === submitted ? '' : current));
+    };
+    if (result && typeof (result as { then?: unknown }).then === 'function') {
+      void Promise.resolve(result as Promise<boolean | void>).then(settle).catch(() => {
+        // 失败已由 useWorkbenchSession 写入 actionError；附言保留，用户可直接重试。
+      });
+      return;
+    }
+    if (result === true) settle(true);
+  };
+
+  /**
+   * 审批卡键盘快捷键（第 12 轮，交互改进；结构参照 R8 审批卡、R9 审批裁决语义）：
+   * 卡片根节点聚焦后，Enter / Y = 仅本次允许（主操作），N = 拒绝。
+   * 护栏：输入框 / select / 文本域 / contenteditable 内按键不拦截；中文输入法
+   * 组合态（isComposing）不裁决；决策按钮自身聚焦时交给原生 click，不重复触发。
+   * 不绑定 Esc——抽屉关闭沿用既有契约。
+   */
+  const onCardKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (!pending || acting || item.canDecide === false) return;
+    const native = event.nativeEvent;
+    if (native.isComposing) return;
+    const target = event.target as HTMLElement | null;
+    // 输入类控件与按钮/链接等交互元素交给原生行为（Enter 激活按钮走 click），
+    // 不冒泡到卡片快捷键——否则聚焦「拒绝」按 Enter 会被这里吞成 grant。
+    if (target && (target.isContentEditable
+      || target.closest('button, a, [role="button"], input, textarea, select, [contenteditable="true"]') !== null)) {
+      return;
+    }
+    const decision: WorkbenchApprovalAction | null =
+      event.key === 'Enter' || event.key === 'y' || event.key === 'Y' ? 'grant'
+      : event.key === 'n' || event.key === 'N' ? 'deny'
+      : null;
+    if (!decision) return;
+    event.preventDefault();
+    event.stopPropagation();
+    decide(decision);
+  };
+
   return (
     <div
       data-testid="workbench-approval-card"
       data-approval-key={item.approvalKey}
+      data-approval-outcome={outcome}
       tabIndex={-1}
-      className="cxwb-approval"
+      role="group"
+      aria-label={item.toolName}
+      onKeyDown={onCardKeyDown}
+      className={pending ? 'cxwb-approval is-pending' : 'cxwb-approval is-resolved'}
     >
       <div className="cxwb-approval-head">
         <span className="cxwb-approval-title">{item.toolName}</span>
-        <span className={item.status === 'pending' ? 'cx-pill cx-pill--warning' : pillClass(statusTone(item.status))}>
-          {approvalStatusLabel(t, item.status)}
-        </span>
+        {pending ? <span className={pillClass(tone)}>{status}</span> : (
+          <span className="cxwb-approval-receipt" role="status">
+            {actor ? <span>{actor}</span> : null}
+            <span className={pillClass(tone)}>{status}</span>
+          </span>
+        )}
       </div>
-      {command ? (
-        <Text data-testid="workbench-approval-command" className="cxwb-approval-command">
-          {t('workbench.approval.willRun', { command })}
-        </Text>
-      ) : null}
-      {item.reason ? (
-        <Text className="cxwb-approval-reason" style={{ overflowWrap: 'anywhere' }}>{item.reason}</Text>
-      ) : null}
-      <div className="cxwb-msg-fold">
-        <Collapse
-          ghost
-          items={[{
-            key: 'digest',
-            label: <Text type="secondary" className="cxwb-msg-time">{t('workbench.approval.digest')}</Text>,
-            children: (
-              <dl className="cxwb-approval-digest-body">
-                <dt>{t('workbench.tool.args')}</dt>
-                <dd>{showDigest ? item.argsDigest : t('workbench.approval.noDigest')}</dd>
-              </dl>
-            ),
-          }]}
-        />
-      </div>
-      {item.status === 'pending' ? (
-        <div className="cxwb-approval-actions" role="group">
-          {item.canDecide ? (
-            <>
-              <Button size="small" type="primary" className="wb2-cta-token" loading={acting} title={t('workbench.approval.grant')} onClick={() => onDecide(item.approvalKey, 'grant')}>
-                {t('workbench.approval.grantOnce')}
-              </Button>
-              <Button size="small" loading={acting} onClick={() => onDecide(item.approvalKey, 'grant-session')}>
-                {t('workbench.approval.grantSession')}
-              </Button>
-              <Button size="small" danger loading={acting} onClick={() => onDecide(item.approvalKey, 'deny')}>
-                {t('workbench.approval.deny')}
-              </Button>
-            </>
-          ) : null}
-          {item.canWithdraw ? (
-            <Button size="small" loading={acting} onClick={() => onDecide(item.approvalKey, 'withdraw')}>
-              {t('workbench.approval.withdraw')}
-            </Button>
-          ) : null}
-          {!item.canDecide && !item.canWithdraw ? (
-            <Text type="secondary" className="cxwb-approval-meta">{t('workbench.approval.noAction')}</Text>
-          ) : null}
-          {item.reviewUrl ? (
-            <Button size="small" type="link" href={item.reviewUrl} target="_blank" rel="noreferrer">
-              {t('workbench.approval.review')}
-            </Button>
-          ) : null}
+      {item.reason ? <div className="cxwb-approval-reason">{item.reason}</div> : null}
+      {preview ? (
+        <div className="cxwb-approval-data" style={{ display: 'block' }}>
+          <div className="cxwb-approval-preview-head" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="cxwb-approval-meta">{t('workbench.approval.preview')}</span>
+            {preview.truncated ? (
+              <span className="cxwb-approval-meta" data-testid="workbench-approval-preview-truncated">
+                {t('workbench.approval.previewTruncated')}
+              </span>
+            ) : null}
+            {preview.truncated && preview.omittedBytes !== undefined ? (
+              <span className="cxwb-approval-meta" data-testid="workbench-approval-preview-omitted">
+                {`${preview.omittedBytes} B`}
+              </span>
+            ) : null}
+          </div>
+          <pre
+            data-testid="workbench-approval-preview"
+            className="cxwb-approval-digest cxwb-approval-preview"
+            style={{ margin: 0, whiteSpace: 'pre-wrap', userSelect: 'text' }}
+          >
+            {preview.text}
+          </pre>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <ApprovalCopy kind="preview" value={preview.copyText} />
+          </div>
         </div>
-      ) : (
-        <Text type="secondary" className="cxwb-approval-meta">
-          {item.decidedBy ? t('workbench.approval.decidedBy', { user: item.decidedBy }) : null}
-        </Text>
-      )}
+      ) : command ? (
+        <div className="cxwb-approval-data">
+          <code data-testid="workbench-approval-command" className="cxwb-approval-command">
+            {pending && !command.truncated
+              ? t('workbench.approval.willRun', { command: command.text })
+              : command.text}
+          </code>
+          {command.truncated ? <span className="cxwb-approval-meta">{t('workbench.approval.truncated')}</span> : null}
+          {pending && !command.truncated ? <ApprovalCopy kind="command" value={command.text} /> : null}
+        </div>
+      ) : null}
+      {preview ? (
+        digest ? (
+          <details className="cxwb-approval-meta">
+            <summary>{t('workbench.approval.digest')}</summary>
+            <code className="cxwb-approval-digest">{digest}</code>
+            <ApprovalCopy kind="digest" value={digest} />
+          </details>
+        ) : null
+      ) : digest && pending ? (
+        <div className="cxwb-approval-data">
+          <span className="cxwb-approval-meta">{t('workbench.approval.digest')}</span>
+          <code className="cxwb-approval-digest">{digest}</code>
+          <ApprovalCopy kind="digest" value={digest} />
+        </div>
+      ) : digest ? (
+        <details className="cxwb-approval-meta">
+          <summary>{t('workbench.approval.digest')}</summary>
+          <code className="cxwb-approval-digest">{digest}</code>
+        </details>
+      ) : null}
+      {showNote ? <ApprovalNoteField value={note} onChange={setNote} disabled={acting} /> : null}
+      {pending ? (
+        <div className="cxwb-approval-actions" role="group" aria-label={status}>
+          {item.reviewUrl || item.canWithdraw || !item.canDecide ? (
+            <div className="cxwb-approval-secondary">
+              {item.reviewUrl ? (
+                <Button size="small" type="link" href={item.reviewUrl} target="_blank" rel="noreferrer">
+                  {t('workbench.approval.review')}
+                </Button>
+              ) : null}
+              {!item.canDecide && !item.canWithdraw ? (
+                <span className="cxwb-approval-meta">{t('workbench.approval.noAction')}</span>
+              ) : null}
+              {item.canWithdraw ? (
+                <Button
+                  size="small"
+                  loading={acting}
+                  data-testid="workbench-approval-decision-withdraw"
+                  onClick={() => decide('withdraw')}
+                >
+                  {t('workbench.approval.withdraw')}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          {item.canDecide ? <ApprovalDecisionButtons item={item} acting={acting} onDecide={decide} /> : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -319,7 +626,7 @@ export interface WorkbenchTimelineProps {
   sessionAutoGrant?: boolean;
   onDisableAutoGrant?: () => void;
   hideError?: boolean;
-  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
+  onDecide: WorkbenchApprovalDecide;
   onRetry: (text: string) => void;
 }
 
@@ -357,15 +664,15 @@ export default function WorkbenchTimeline({
   const processSteps = detail.steps.filter((s) => s.role !== 'user' && s.role !== 'assistant');
   const renderedToolCalls = detail.toolCalls.slice(-MAX_RENDERED_TOOL_CALLS);
   const hiddenToolCalls = detail.toolCalls.length - renderedToolCalls.length;
+  const failedToolCalls = detail.toolCalls.filter((call) => FAILED_TOOL_STATUSES.has(call.status)).length;
+  const activityDurationMs = toolActivityDurationMs(detail.toolCalls);
   const lastUserStep = userSteps[userSteps.length - 1];
   const lastUserText = stripActorPrefix('user', lastUserStep?.content || lastUserStep?.contentPreview || '');
+  // 多轮会话：历史 user 步不能只留最后一条；和可见 assistant 步一起按 seq 还原顺序。
+  const conversationSteps = [...userSteps, ...visibleAssistantSteps].sort((a, b) => a.seq - b.seq);
   const conclusionText = typeof detail.conclusion === 'string'
     ? detail.conclusion
     : detail.conclusion ? JSON.stringify(detail.conclusion) : '';
-  /** 需要人在主时间线里处置的审批数：决定是否给「下一步」引导行。 */
-  const pendingForUser = detail.approvalItems.filter(
-    (item) => item.status === 'pending' && (item.canDecide || item.canWithdraw),
-  ).length;
   const contentKey = [
     detail.steps.length,
     detail.toolCalls.length,
@@ -460,8 +767,9 @@ export default function WorkbenchTimeline({
           ) : null}
 
           <div className="cxwb-timeline-group">{t('workbench.v2.conversation')}</div>
-          {lastUserStep ? <StepCard step={lastUserStep} /> : null}
-          {visibleAssistantSteps.length > 0 ? visibleAssistantSteps.map((step) => <StepCard key={step.seq} step={step} />) : null}
+          {conversationSteps.map((step) => (
+            <StepCard key={`${step.role}-${step.seq}`} step={step} />
+          ))}
           {liveDraft ? (
             <div className="cxwb-msg cxwb-msg--assistant cxwb-live-draft" data-testid="workbench-live-draft">
               <div className="cxwb-msg-main">
@@ -500,17 +808,12 @@ export default function WorkbenchTimeline({
           ) : null}
 
           <ApprovalList
+            key={detail.sessionId}
             items={detail.approvalItems}
             toolCalls={detail.toolCalls}
             actingKey={actingKey}
             onDecide={onDecide}
           />
-          {pendingForUser > 0 ? (
-            <div className="cxwb-timeline-next" data-testid="workbench-timeline-next-action">
-              <span className="cxwb-timeline-next-dot" aria-hidden="true" />
-              {t('console.wb.dockHint')}
-            </div>
-          ) : null}
 
           {processSteps.length > 0 || detail.toolCalls.length > 0 ? (
             <div className="cxwb-msg-fold cxwb-process-fold">
@@ -532,6 +835,16 @@ export default function WorkbenchTimeline({
                           <span data-testid="workbench-tool-calls-truncated"> +{hiddenToolCalls}</span>
                         ) : null}
                       </Text>
+                      {detail.toolCalls.length > 0 ? (
+                        <Text type="secondary" className="cxwb-msg-time" data-testid="workbench-timeline-activity-summary">
+                          {t('workbench.timeline.failed', { count: failedToolCalls })}
+                          {activityDurationMs !== null
+                            ? ` · ${t('workbench.timeline.duration', {
+                              duration: activityDurationMs < 1000 ? `${activityDurationMs} ms` : `${(activityDurationMs / 1000).toFixed(1)} s`,
+                            })}`
+                            : null}
+                        </Text>
+                      ) : null}
                     </span>
                   ),
                   children: (
@@ -571,33 +884,37 @@ export function ApprovalList({
   items: WorkbenchApprovalItem[];
   toolCalls?: readonly WorkbenchToolCall[];
   actingKey: string | null;
-  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
+  onDecide: WorkbenchApprovalDecide;
 }) {
   const { t } = useTranslation();
   if (items.length === 0) return null;
+  // 默认贴底，待审批在历史回执之后，避免窄屏首屏被已决卡挤占。
+  const pending = items.filter((item) => item.status === 'pending');
+  const receipts = items.filter((item) => item.status !== 'pending');
+  const canAct = pending.some((item) => item.canDecide || item.canWithdraw);
   return (
-    <div className="wb-ux-approval-list">
-      <Collapse
-        ghost
-        defaultActiveKey={['items']}
-        items={[{
-          key: 'items',
-          label: <span className="cxwb-section-title">{t('workbench.inspector.approvals', { count: items.length })}</span>,
-          children: (
-            <div className="cxwb-approval-list">
-              {items.map((item) => (
-                <ApprovalCard
-                  key={item.approvalKey}
-                  item={item}
-                  command={approvalCommandOf(item, toolCalls)}
-                  acting={actingKey === item.approvalKey}
-                  onDecide={onDecide}
-                />
-              ))}
-            </div>
-          ),
-        }]}
-      />
-    </div>
+    <details className="wb-ux-approval-list" open>
+      <summary className="cxwb-approval-summary">
+        <span className="cxwb-section-title">{t('workbench.inspector.approvals', { count: items.length })}</span>
+        {pending.length > 0 ? (
+          <span data-testid={canAct ? 'workbench-timeline-next-action' : undefined}>
+            <span className="cx-pill cx-pill--warning" data-testid="workbench-approval-pending-count" aria-live="polite">
+              {t('workbench.approval.pendingCount', { count: pending.length })}
+            </span>
+          </span>
+        ) : null}
+      </summary>
+      <div className="cxwb-approval-list">
+        {[...receipts, ...pending].map((item) => (
+          <ApprovalCard
+            key={item.approvalKey}
+            item={item}
+            command={approvalCommandOf(item, toolCalls)}
+            acting={actingKey === item.approvalKey}
+            onDecide={onDecide}
+          />
+        ))}
+      </div>
+    </details>
   );
 }

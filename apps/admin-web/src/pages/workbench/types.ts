@@ -23,6 +23,10 @@ export interface WorkbenchStep {
 
 export interface WorkbenchToolCall {
   id?: string;
+  /** 模型给出的工具调用 id（旧行可能为 null）。 */
+  callId?: string | null;
+  /** 关联的审批业务键。 */
+  approvalId?: string | null;
   toolName: string;
   status: string;
   argsPreview?: string | null;
@@ -38,11 +42,19 @@ export interface WorkbenchApprovalItem {
   status: string;
   reason?: string | null;
   argsDigest?: string | null;
+  /** 人类可读的参数预览（写入侧已脱敏并截断）。 */
+  preview?: string | null;
+  /** 审批单关联的工具调用 id（唯一匹配时才给出）。 */
+  callId?: string | null;
   decidedBy?: string | null;
+  /** 审批处置时间（未处置为 null）。 */
+  decidedAt?: string | null;
   createdAt?: string | null;
   canDecide?: boolean;
   canWithdraw?: boolean;
   reviewUrl?: string | null;
+  /** R32：后端白名单投影。仅 true 才支持会话级免审；false/缺省（未投影）不展示入口。 */
+  sessionGrantEligible?: boolean;
 }
 
 export interface WorkbenchArtifact {
@@ -54,11 +66,28 @@ export interface WorkbenchArtifact {
   previewUrl?: string | null;
 }
 
+/**
+ * R9 阶段 2：上下文用量可选旁路（provider total / context window）。
+ * R31 起后端读回契约已声明 `usage`（WorkbenchSessionUsageDto；window 可为 null）；
+ * 前端只保留有限非负数，缺失/非法值归一为 null。缺省时由 ContextUsage 显示
+ * 「—」，不得补默认值或伪造百分比。
+ */
+export interface WorkbenchContextUsage {
+  total?: number | null;
+  window?: number | null;
+  cache?: number | null;
+  input?: number | null;
+  output?: number | null;
+  reasoning?: number | null;
+}
+
 export interface WorkbenchSessionDetail {
   sessionId: string;
   title?: string | null;
   kind: string;
   status: string;
+  /** 发起人（user:<id>）。 */
+  createdBy?: string | null;
   phase?: string;
   conclusion?: unknown;
   errorMessage?: string | null;
@@ -72,6 +101,7 @@ export interface WorkbenchSessionDetail {
   approvals?: Record<string, number>;
   approvalItems: WorkbenchApprovalItem[];
   artifacts: WorkbenchArtifact[];
+  usage?: WorkbenchContextUsage | null;
 }
 
 export interface WorkbenchSessionListItem {
@@ -80,6 +110,7 @@ export interface WorkbenchSessionListItem {
   kind?: string | null;
   status: string;
   createdAt?: string | null;
+  updatedAt?: string | null;
   sopId?: string | null;
 }
 

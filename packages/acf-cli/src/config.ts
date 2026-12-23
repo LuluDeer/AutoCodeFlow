@@ -19,6 +19,7 @@
 import Conf from 'conf';
 import * as fs from 'fs';
 import chalk from 'chalk';
+import { redactUrlUserInfo } from './redact.js';
 
 interface AcfConfig {
   apiUrl: string;
@@ -221,7 +222,10 @@ export function clearAuth(): void {
  */
 export function showConfig(opts: { json?: boolean } = {}): void {
   const snapshot = {
-    apiUrl: getApiUrl(),
+    // R34-N3: `ACF_API_URL` 允许内嵌 `user:pass@`；`config show` 是人读/排障
+    // 出口，绝不能把 URL 里的口令打到终端或 CI 日志。人读与 `--json` 同一
+    // snapshot，脱敏一次即两处同时生效。
+    apiUrl: redactUrlUserInfo(getApiUrl()),
     apiKey: getApiKey() ? '[set]' : '[not set]',
     token: getToken() ? '[set]' : '[not set]',
     refreshToken: getRefreshToken() ? '[set]' : '[not set]',

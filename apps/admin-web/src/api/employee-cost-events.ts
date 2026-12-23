@@ -69,3 +69,93 @@ export function getCostSummary(
     ...(signal ? { signal } : {}),
   });
 }
+
+/** 导出文件名兜底：响应头缺失 / 反代吞掉 Content-Disposition 时使用。 */
+const COST_EXPORT_DEFAULT_FILENAME = 'employee-cost-events.csv';
+
+/**
+ * 读响应头。共享 `client` 的响应拦截器把 AxiosResponse 拆成 data，
+ * 头只在 per-request `transformResponse` 里还能看到（与 employees 导出同源）。
+ */
+function readResponseHeader(headers: unknown, name: string): string | undefined {
+  if (!headers || typeof headers !== 'object') return undefined;
+  const rec = headers as Record<string, unknown> & { get?: (n: string) => unknown };
+  if (typeof rec.get === 'function') {
+    const viaGet = rec.get(name);
+    if (typeof viaGet === 'string' && viaGet) return viaGet;
+  }
+  const lower = name.toLowerCase();
+  for (const key of Object.keys(rec)) {
+    if (key.toLowerCase() === lower) {
+      const value = rec[key];
+      if (typeof value === 'string' && value) return value;
+    }
+  }
+  return undefined;
+}
+
+/** Content-Disposition → 文件名（缺省/非法回落固定文件名，绝不拼用户输入）。 */
+function parseExportFilename(disposition: string | undefined): string {
+  if (!disposition) return COST_EXPORT_DEFAULT_FILENAME;
+  const utf8 = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(disposition);
+  if (utf8) {
+    try {
+      const decoded = decodeURIComponent(utf8[1].trim().replace(/^"|"$/g, ''));
+      if (decoded) return decoded;
+    } catch {
+      /* 非法百分号编码 → 回落下面普通 filename / 默认名 */
+    }
+  }
+  const plain =
+    /filename\s*=\s*"([^"]+)"/i.exec(disposition) ??
+    /filename\s*=\s*([^;]+)/i.exec(disposition);
+  const name = plain?.[1]?.trim();
+  return name || COST_EXPORT_DEFAULT_FILENAME;
+}
+
+/**
+ * GET /employee-cost-events/export（ADMIN-only，text/csv; charset=utf-8）。
+ *
+ * 过滤参数与列表 / 汇总同一套（scope / scopeId / workItemId / from / to，
+ * 不含 page / pageSize）；`limit` 不传时由后端用缺省值（10000，上限 10000）。
+ * 响应头 `X-Result-Truncated` / `X-Result-Limit` 在 transformResponse 里抓；
+ * 头缺失 / 反代吞头时 `truncated=false`、`limit=null`，不谎报截断。
+ * `X-Audit-Recorded` 未暴露给浏览器（CORS），前端不读取、也不据此提示。
+ */
+export async function exportCostEvents(
+  filter: NonNullable<
+    operations['EmployeeCostEventController_summary']['parameters']['query']
+  > = {},
+  limit?: number,
+): Promise<{
+  blob: Blob;
+  truncated: boolean;
+  limit: number | null;
+  filename: string;
+}> {
+  let truncatedHeader: string | undefined;
+  let limitHeader: string | undefined;
+  let dispositionHeader: string | undefined;
+  const params: Record<string, unknown> = { ...filter };
+  if (limit !== undefined) params.limit = limit;
+  const blob = await client.get<Blob>('/employee-cost-events/export', {
+    params,
+    responseType: 'blob',
+    skipGlobalToast: true,
+    transformResponse: [
+      (data: unknown, headers: unknown) => {
+        truncatedHeader = readResponseHeader(headers, 'x-result-truncated');
+        limitHeader = readResponseHeader(headers, 'x-result-limit');
+        dispositionHeader = readResponseHeader(headers, 'content-disposition');
+        return data;
+      },
+    ],
+  });
+  const parsedLimit = limitHeader === undefined ? Number.NaN : Number(limitHeader);
+  return {
+    blob,
+    truncated: truncatedHeader === '1',
+    limit: Number.isFinite(parsedLimit) ? parsedLimit : null,
+    filename: parseExportFilename(dispositionHeader),
+  };
+}

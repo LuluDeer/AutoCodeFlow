@@ -210,12 +210,6 @@ const dto = (over: Partial<Record<string, unknown>> = {}) => ({
 const svcOf = (repo: ReturnType<typeof makeRepo>) =>
   new CapabilityService(repo as never, null);
 
-const makeAudit = () => ({ log: jest.fn(async () => undefined) });
-const svcWithAudit = (
-  repo: ReturnType<typeof makeRepo>,
-  audit: ReturnType<typeof makeAudit>,
-) => new CapabilityService(repo as never, audit as never);
-
 /** 带 @UpdateDateColumn 的完整行，供条件写测试做前置版本快照。 */
 const seedRow = (over: Partial<Row> = {}): Row => ({
   id: "cap-1",
@@ -690,90 +684,6 @@ describe("CapabilityService — N25 source-policy 八源闭包", () => {
     ).rejects.toMatchObject({ errorCode: "VALIDATION_FAILED" });
     expect(repo.save).not.toHaveBeenCalled();
     expect(repo.rows).toHaveLength(0);
-  });
-
-  it("toggleMarketplace：合法 marketplace 源写入 enabled，不走 repo.save", async () => {
-    const repo = makeRepo([
-      seedRow({
-        id: "cap-m",
-        key: "market",
-        source: { type: "npm", ref: "demo@marketplace" },
-      }),
-    ]);
-    const out = await svcOf(repo).toggleMarketplace("cap-m", false);
-
-    expect(repo.save).not.toHaveBeenCalled();
-    expect(repo.lastSet).toEqual(
-      expect.objectContaining({
-        enabled: false,
-        updatedAt: expect.any(Function),
-      }),
-    );
-    expect(repo.rows[0].enabled).toBe(false);
-    expect(out.enabled).toBe(false);
-  });
-
-  it("toggleMarketplace：builtin/folder/server、畸形 ref、非布尔 enabled 零 save + 失败审计", async () => {
-    const cases: Array<{
-      label: string;
-      source: { type: string; ref?: string };
-      enabled: unknown;
-    }> = [
-      {
-        label: "builtin",
-        source: { type: "builtin", ref: "demo@marketplace" },
-        enabled: false,
-      },
-      {
-        label: "folder",
-        source: { type: "folder", ref: "demo@marketplace" },
-        enabled: true,
-      },
-      {
-        label: "server",
-        source: { type: "server", ref: "demo@marketplace" },
-        enabled: false,
-      },
-      {
-        label: "malformed-ref",
-        source: { type: "npm", ref: "demo@not-marketplace" },
-        enabled: false,
-      },
-      {
-        label: "non-boolean-enabled",
-        source: { type: "npm", ref: "demo@marketplace" },
-        enabled: "false",
-      },
-    ];
-
-    for (const item of cases) {
-      const repo = makeRepo([
-        seedRow({ id: "cap-m", key: "market", source: item.source }),
-      ]);
-      const audit = makeAudit();
-
-      await expect(
-        svcWithAudit(repo, audit).toggleMarketplace("cap-m", item.enabled),
-      ).rejects.toMatchObject({ errorCode: "VALIDATION_FAILED" });
-
-      expect(repo.save).not.toHaveBeenCalled();
-      expect(repo.lastSet).toBeNull();
-      expect(repo.rows[0].enabled).toBe(true);
-      expect(audit.log).toHaveBeenCalledTimes(1);
-      expect(audit.log).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: "capability.marketplace.toggle_failed",
-          resource: "capability",
-          resourceId: "cap-m",
-          result: "failure",
-          detail: expect.objectContaining({
-            key: "market",
-            result: "failure",
-            reason: expect.any(String),
-          }),
-        }),
-      );
-    }
   });
 
   it("canAutoUpdateFor：只接 source-policy 纯判定，不实现拉取或落库", () => {

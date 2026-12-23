@@ -1,6 +1,6 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { EntityManager, Repository } from "typeorm";
 import {
   ProjectMember,
   ProjectRole,
@@ -10,6 +10,9 @@ import {
 import { DEFAULT_PROJECT_ID, Project } from "./project.entity";
 // R32-A5（轴1/轴3）：成员授予前校验目标用户存在（project_members.userId 无 FK）。
 import { UsersService } from "../users/users.service";
+// R33-C1：「有效 admin」= role='admin' 且 users.isActive=true。需要联查 users
+// 表时直接用实体（事务 manager 上的仓储），不新增 users↔project 构造注入。
+import { User } from "../users/entities/user.entity";
 // LANG-ERR-01（后端错误码化）：用户面抛出统一走 AppError（带稳定码，前端按
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上，故既有按异常类
 // 断言的 spec 不受影响。
@@ -67,6 +70,21 @@ function isForeignKeyViolation(e: unknown): boolean {
     { code?: unknown; driverError?: { code?: unknown } } | null | undefined;
   const code = err?.code ?? err?.driverError?.code;
   return code === "23503";
+}
+
+/**
+ * R32-C1：项目 admin 行锁的运行时判据（真 TypeORM repo 必提供，内存替身通常没有）。
+ * 有 manager.transaction 才走「锁 → 计数 → 写」的原子路径；否则退回无锁 count 检查。
+ */
+function hasTransactionalRepo(
+  repo: Repository<ProjectMember>,
+): repo is Repository<ProjectMember> & { manager: EntityManager } {
+  const manager = (repo as { manager?: EntityManager }).manager;
+  return (
+    !!manager &&
+    typeof (manager as { transaction?: unknown }).transaction === "function" &&
+    typeof (manager as { getRepository?: unknown }).getRepository === "function"
+  );
 }
 
 export interface ProjectMemberView {
@@ -257,35 +275,60 @@ export class ProjectAccessService {
     // （@Optional 极简装配）时跳过预检，由下方 23503 兜底归因。预检与插入
     // 之间仍夹着「项目被并发删除」的 TOCTOU 窗口——那是 catch 层的职责。
     await this.assertProjectExists(projectId);
-    // R58（ADR-026 规则 4）：先**条件 UPDATE**，再按需插入——不再 `findOne → 改字段 → 整行 save`。
-    //
-    // 那条旧路径有一个真实的复活窗口：并发的 removeMember 在 findOne 与 save 之间删掉这一行时，
-    // save 会把这个「已不存在的成员」按旧快照写回去（授权行复活，且审计表记的是移除）。
-    // UPDATE 天然不会复活已删行；affected===0 才走插入，插入撞唯一索引说明别人先建了 → 回退成更新。
-    const updated = await this.repo.update({ projectId, userId }, { role });
-    if (updated.affected) {
-      const row = await this.repo.findOne({ where: { projectId, userId } });
-      if (row) return this.toEnrichedView(row);
-      throw new AppError(ErrorCode.PROJECT_NOT_MEMBER, { userId, projectId });
-    }
-    try {
-      const row = this.repo.create({ projectId, userId, role });
-      return this.toEnrichedView(await this.repo.save(row));
-    } catch (err) {
-      // P2-2 第二层：预检（或 @Optional 仓储缺席跳过预检）与 INSERT 之间项目
-      // 被并发删除 → INSERT 撞 fk_project_members_project（23503）。归因为
-      // 点名 404，不让它冒成 500；同时避免把 23503 当「并发重复插入」去走
-      // 下面的重试收敛（重试同样撞 FK，只会把原始错误再抛一遍）。
-      if (isForeignKeyViolation(err)) {
-        throw new AppError(ErrorCode.PROJECT_NOT_FOUND, { id: projectId });
+    return this.withMemberWriteLock(projectId, async (repo) => {
+      // R32-C1：addMember 对已存在成员是 upsert（改角色）。旧角色是 admin 而
+      // 新角色不是 admin 时，与 updateMember 同口径拒绝「最后一个 admin 降级」。
+      // 先读旧行（不写），非 admin 目标零额外语义。
+      const existing = await repo.findOne({ where: { projectId, userId } });
+      await this.assertNotLastAdmin(repo, projectId, existing, role);
+      // R58（ADR-026 规则 4）：先**条件 UPDATE**，再按需插入——不再 `findOne → 改字段 → 整行 save`。
+      //
+      // 那条旧路径有一个真实的复活窗口：并发的 removeMember 在 findOne 与 save 之间删掉这一行时，
+      // save 会把这个「已不存在的成员」按旧快照写回去（授权行复活，且审计表记的是移除）。
+      // UPDATE 天然不会复活已删行；affected===0 才走插入，插入撞唯一索引说明别人先建了 → 回退成更新。
+      const updated = await repo.update({ projectId, userId }, { role });
+      if (updated.affected) {
+        const row = await repo.findOne({ where: { projectId, userId } });
+        if (row) return this.toEnrichedView(row);
+        throw new AppError(ErrorCode.PROJECT_NOT_MEMBER, { userId, projectId });
       }
-      // 并发 addMember：另一个请求刚插入了同一 (projectId, userId) —— 退化成更新（幂等收敛）。
-      const retried = await this.repo.update({ projectId, userId }, { role });
-      if (!retried.affected) throw err;
-      const row = await this.repo.findOne({ where: { projectId, userId } });
-      if (!row) throw err;
-      return this.toEnrichedView(row);
-    }
+      try {
+        // 事务内 INSERT 撞唯一键会让整条事务进入 aborted 状态，后续重试 UPDATE
+        // 会直接 25P02；有真 manager.query 时先包一层 SAVEPOINT，冲突时回滚到
+        // 保存点（保留此前拿到的 admin 行锁），再走既有的「退化成更新」收敛。
+        const hasSavepoint = typeof repo.manager?.query === "function";
+        if (hasSavepoint)
+          await repo.manager.query("SAVEPOINT project_add_member");
+        try {
+          const row = repo.create({ projectId, userId, role });
+          return this.toEnrichedView(await repo.save(row));
+        } catch (err) {
+          if (hasSavepoint) {
+            await repo.manager.query(
+              "ROLLBACK TO SAVEPOINT project_add_member",
+            );
+          }
+          throw err;
+        }
+      } catch (err) {
+        // P2-2 第二层：预检（或 @Optional 仓储缺席跳过预检）与 INSERT 之间项目
+        // 被并发删除 → INSERT 撞 fk_project_members_project（23503）。归因为
+        // 点名 404，不让它冒成 500；同时避免把 23503 当「并发重复插入」去走
+        // 下面的重试收敛（重试同样撞 FK，只会把原始错误再抛一遍）。
+        if (isForeignKeyViolation(err)) {
+          throw new AppError(ErrorCode.PROJECT_NOT_FOUND, { id: projectId });
+        }
+        // 并发 addMember：另一个请求刚插入了同一 (projectId, userId) —— 退化成更新（幂等收敛）。
+        // 这条并发插入的行仍可能是 admin，收敛写入前重做一次不变式检查。
+        const concurrent = await repo.findOne({ where: { projectId, userId } });
+        await this.assertNotLastAdmin(repo, projectId, concurrent, role);
+        const retried = await repo.update({ projectId, userId }, { role });
+        if (!retried.affected) throw err;
+        const row = await repo.findOne({ where: { projectId, userId } });
+        if (!row) throw err;
+        return this.toEnrichedView(row);
+      }
+    });
   }
 
   /**
@@ -308,18 +351,26 @@ export class ProjectAccessService {
     role: ProjectRole,
   ): Promise<ProjectMemberView> {
     this.assertRole(role);
-    // R58：条件 UPDATE —— affected===0 就是「这条成员关系不存在」。
-    // 旧实现 `findOne → row.role = role → save(row)` 同样有复活窗口：
-    // 并发的 removeMember 删掉行之后，save 会按旧快照把它写回去。
-    const updated = await this.repo.update({ projectId, userId }, { role });
-    if (!updated.affected) {
-      throw new AppError(ErrorCode.PROJECT_NOT_MEMBER, { userId, projectId });
-    }
-    const row = await this.repo.findOne({ where: { projectId, userId } });
-    if (!row) {
-      throw new AppError(ErrorCode.PROJECT_NOT_MEMBER, { userId, projectId });
-    }
-    return this.toEnrichedView(row);
+    return this.withMemberWriteLock(projectId, async (repo) => {
+      // 先读旧角色再写：只对「当前 admin → 非 admin」做最后 admin 检查。
+      const existing = await repo.findOne({ where: { projectId, userId } });
+      if (!existing) {
+        throw new AppError(ErrorCode.PROJECT_NOT_MEMBER, { userId, projectId });
+      }
+      await this.assertNotLastAdmin(repo, projectId, existing, role);
+      // R58：条件 UPDATE —— affected===0 就是「这条成员关系已被并发删除」。
+      // 旧实现 `findOne → row.role = role → save(row)` 同样有复活窗口：
+      // 并发的 removeMember 删掉行之后，save 会按旧快照把它写回去。
+      const updated = await repo.update({ projectId, userId }, { role });
+      if (!updated.affected) {
+        throw new AppError(ErrorCode.PROJECT_NOT_MEMBER, { userId, projectId });
+      }
+      const row = await repo.findOne({ where: { projectId, userId } });
+      if (!row) {
+        throw new AppError(ErrorCode.PROJECT_NOT_MEMBER, { userId, projectId });
+      }
+      return this.toEnrichedView(row);
+    });
   }
 
   /**
@@ -340,12 +391,112 @@ export class ProjectAccessService {
     projectId: string,
     userId: number,
   ): Promise<{ deleted: boolean }> {
-    const row = await this.repo.findOne({ where: { projectId, userId } });
-    if (!row) {
-      throw new AppError(ErrorCode.PROJECT_NOT_MEMBER, { userId, projectId });
+    return this.withMemberWriteLock(projectId, async (repo) => {
+      const row = await repo.findOne({ where: { projectId, userId } });
+      if (!row) {
+        throw new AppError(ErrorCode.PROJECT_NOT_MEMBER, { userId, projectId });
+      }
+      await this.assertNotLastAdmin(repo, projectId, row, null);
+      await repo.delete({ projectId, userId });
+      return { deleted: true };
+    });
+  }
+
+  /**
+   * R32-C1：项目「至少一名 admin」不变式的实现层。
+   *
+   * 并发口径：真仓储（`repo.manager.transaction`）里先 `SELECT ... FOR UPDATE`
+   * 锁住该项目全部 admin 行，再在同一事务里读目标行、计数、写；两个并发请求
+   * 在锁上串行化，后到者重查时看到已提交的降级/删除，计数=1 即被拒。
+   * 极简内存替身没有 manager.transaction，退回**无锁** count 检查——单测只证明
+   * 分支逻辑，不证明并发安全（并发由真 PG e2e 证明）。
+   */
+  private async withMemberWriteLock<T>(
+    projectId: string,
+    work: (repo: Repository<ProjectMember>) => Promise<T>,
+  ): Promise<T> {
+    if (!hasTransactionalRepo(this.repo)) return work(this.repo);
+    return this.repo.manager.transaction(async (manager) => {
+      const repo = manager.getRepository(ProjectMember);
+      await repo
+        .createQueryBuilder("m")
+        .setLock("pessimistic_write")
+        .where("m.projectId = :projectId", { projectId })
+        .andWhere("m.role = :role", { role: "admin" })
+        .orderBy("m.id", "ASC")
+        .getMany();
+      return work(repo);
+    });
+  }
+
+  /** R32-C1：目标当前是 admin 且本次动作会移除/降级它时，检查是否最后一名。 */
+  private async assertNotLastAdmin(
+    repo: Repository<ProjectMember>,
+    projectId: string,
+    target: ProjectMember | null,
+    nextRole: ProjectRole | null,
+  ): Promise<void> {
+    if (!target || target.role !== "admin" || nextRole === "admin") return;
+    // R33-C1：有效 admin 必须是启用账号（role='admin' 且 users.isActive=true）。
+    // 目标账号已停用/已不存在时本来就不是有效 admin，移除/降级这行成员关系不会
+    // 减少有效 admin —— 不触发守卫（否则离职后残留的 admin 成员行永远清不掉）。
+    if (!(await this.isTargetActiveAdminUser(repo, target.userId))) return;
+    const admins = await this.countProjectAdmins(repo, projectId);
+    if (admins <= 1) {
+      throw new AppError(ErrorCode.PROJECT_LAST_ADMIN, {
+        userId: target.userId,
+        projectId,
+      });
     }
-    await this.repo.delete({ projectId, userId });
-    return { deleted: true };
+  }
+
+  /**
+   * R33-C1：目标账号当前是否启用（账号不存在也算「不启用」，残留成员行不是
+   * 有效 admin）。
+   *
+   * 在 withMemberWriteLock 的事务仓储上，`repo.manager` 就是该事务的
+   * EntityManager —— 直接 `manager.getRepository(User)` 在**同一事务**里读
+   * users，不新增 UsersService / users 仓储的构造注入（避免 users↔project 构造期
+   * 依赖，也避免 UsersService 查询落到池里的另一条连接、脱离本事务）。
+   * 极简内存替身没有 manager（仅单测装配）时按旧语义当作启用。
+   */
+  private async isTargetActiveAdminUser(
+    repo: Repository<ProjectMember>,
+    userId: number,
+  ): Promise<boolean> {
+    const manager = (repo as { manager?: EntityManager }).manager;
+    if (!manager || typeof manager.getRepository !== "function") return true;
+    const row = await manager.getRepository(User).findOne({
+      where: { id: userId },
+      select: { id: true, isActive: true },
+    });
+    return row?.isActive === true;
+  }
+
+  private async countProjectAdmins(
+    repo: Repository<ProjectMember>,
+    projectId: string,
+  ): Promise<number> {
+    // R33-C1：有效 admin = role='admin' 且 users.isActive=true（users 行不存在
+    // 也不算）。在 withMemberWriteLock 的事务仓储上 innerJoin users：与上面的
+    // admin 行 FOR UPDATE 同一事务、同一 queryRunner；锁后计数才能看到并发路径
+    // 已提交的成员/账号状态（例如离职把账号置 isActive=false、或并发降级 admin）。
+    // 不新增 UsersService 构造注入：直接联查 User 实体。
+    const builder = (repo as { createQueryBuilder?: unknown })
+      .createQueryBuilder;
+    if (typeof builder === "function") {
+      return repo
+        .createQueryBuilder("m")
+        .innerJoin(User, "u", "u.id = m.userId")
+        .where("m.projectId = :projectId", { projectId })
+        .andWhere("m.role = :role", { role: "admin" })
+        .andWhere("u.isActive = true")
+        .getCount();
+    }
+    // 极简内存替身没有 QueryBuilder：退回 find（只在旧单测装配走这里；真仓储
+    // 恒有 QueryBuilder）。
+    const rows = await repo.find({ where: { projectId, role: "admin" } });
+    return Array.isArray(rows) ? rows.length : 0;
   }
 
   /**

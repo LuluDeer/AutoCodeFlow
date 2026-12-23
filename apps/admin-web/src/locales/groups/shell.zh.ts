@@ -298,6 +298,7 @@ export default {
   "quotaLayers.saved": "配额层已保存",
   "quotaLayers.saveFail": "保存配额层失败",
   "quotaLayers.deleteFail": "删除配额层失败",
+  "quotaLayers.description": "按用户、员工、节点层级覆盖执行配额：日上限、30 天上限与活跃上限。",
   "quotaLayers.scope.employee": "员工",
   "quotaLayers.scope.node": "节点",
   "quotaLayers.scope.user": "用户",
@@ -389,6 +390,10 @@ export default {
   "workbench.approval.status.expired": "已过期",
   "workbench.approval.status.granted": "已批准",
   "workbench.approval.status.pending": "待审批",
+  "workbench.approval.status.revoked": "已撤销",
+  "workbench.approval.status.withdrawn": "已撤回",
+  "workbench.approval.decidedBy": "处置人：{{user}}",
+  "workbench.approval.withdrawnBy": "撤回人：用户 #{{id}}",
   // v2：配额越界文案经 utils/error.ts（shell 静态图）解析，必须在 shell 单元，否则首帧闪 raw key。
   "workbench.employees.quota.dailyRuns": "今日次数已用完，请稍后或联系管理员",
   "workbench.employees.quota.monthlyRuns":

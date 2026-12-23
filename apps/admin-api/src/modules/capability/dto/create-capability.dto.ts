@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from "@nestjs/swagger";
+import { CapabilityAttestationDto } from "./capability-view.dto";
 import {
   IsBoolean,
   IsIn,
@@ -174,6 +175,7 @@ export class CreateCapabilityDto {
   versionPin?: string;
 
   @ApiPropertyOptional({
+    type: CapabilityAttestationDto,
     example: {
       signer: "user:42|alice",
       at: "2026-11-26T00:00:00Z",

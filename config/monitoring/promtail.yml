@@ -23,3 +23,28 @@ scrape_configs:
         target_label: 'container'
       - source_labels: ['__meta_docker_container_log_stream']
         target_label: 'stream'
+    # F8（R34）：仅对 executor-node / executor-python 两个容器做 JSON 解析。
+    # match 之外（admin-api、nginx、postgres、loki 等）完全不进 json stage——
+    # 全局 json 会把非 JSON 日志解析坏/打错。selector 依赖上面 relabel 生成的
+    # container 标签（compose 容器名形如 autocodeflow-executor-node-1）。
+    pipeline_stages:
+      - match:
+          selector: '{container=~".*executor-(node|python).*"}'
+          stages:
+            # promtail 3.0.0 的 json stage 必须显式给 expressions：`json: {}` 虽能
+            # 过 -check-syntax，启动建 pipeline 时却报 “JMES expression is
+            # required”。drop_malformed 保持默认 false：偶发非 JSON 行原样透传，
+            # 不让整条日志消失。traceId 只放解析字段，绝不提为 label（高基数）。
+            - json:
+                expressions:
+                  level: level
+                  traceId: traceId
+            # executor-python logging 的级别是大写（INFO/WARNING/…），winston 是
+            # 小写 warn；统一小写并把 WARNING 折成 warn，level label 两侧同值域且低基数。
+            - template:
+                source: level
+                template: '{{ if eq .Value "WARNING" }}warn{{ else }}{{ .Value | ToLower }}{{ end }}'
+            # 只把归一化后的 level 提为 Loki label。traceId 不在这里；查询时用
+            # Loki 侧 `| json | traceId="..."` 从原始 JSON 行过滤即可。
+            - labels:
+                level:

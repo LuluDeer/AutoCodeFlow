@@ -323,3 +323,69 @@ def test_real_route_does_not_rescan_whole_file(tmp_path, monkeypatch, auth_clien
     # 反证点：若路由回退成整文件扫描，这里会是 ≈size。
     assert meter.bytes < size / 20
     assert any(start > 0 for start in meter.starts)
+
+
+# ---------------------------------------------------------------------------
+# S4（R35）：打开时的 O_NOFOLLOW —— resolve 之后被换成末级软链仍被拒
+# ---------------------------------------------------------------------------
+
+
+def test_page_log_lines_refuses_symlink_target_with_o_nofollow(tmp_path, work):
+    """直接对软链路径调用：O_NOFOLLOW 的 open 必须 ELOOP，绝不能读到目标内容。"""
+    import errno
+
+    outside = tmp_path / 'outside.log'
+    outside.write_text('TOP SECRET OUTSIDE\n', encoding='utf-8')
+    link = tmp_path / 'link.log'
+    try:
+        link.symlink_to(outside)
+    except OSError as exc:  # Windows / 受限文件系统
+        pytest.skip(f'symlink unavailable: {exc}')
+
+    with pytest.raises(OSError) as excinfo:
+        lpi.page_log_lines(link, 0, 10)
+
+    assert excinfo.value.errno == errno.ELOOP
+
+
+def test_page_log_lines_reads_from_the_opened_fd_after_path_is_swapped(
+    tmp_path, work, monkeypatch
+):
+    """fd 级 pin：open 后把路径换成指向外部的软链，读到的仍是原 fd 的内容。
+
+    若实现按路径重开（旧实现开两次），第二次 open 会被 O_NOFOLLOW 以 ELOOP
+    拒绝，本用例即红；单次 open + 全程用同一 fd 才能通过。
+    """
+    path = _write(tmp_path, 'pinned.log', 'alpha\nbeta\n')
+    outside = tmp_path / 'outside.log'
+    outside.write_text('TOP SECRET OUTSIDE\n', encoding='utf-8')
+    real_open = lpi._open
+    swapped = {'done': False}
+
+    def swap_after_open(target, mode='r', *args, **kwargs):
+        fh = real_open(target, mode, *args, **kwargs)
+        if not swapped['done']:
+            swapped['done'] = True
+            os.unlink(path)
+            os.symlink(outside, path)
+        return fh
+
+    monkeypatch.setattr(lpi, '_open', swap_after_open)
+
+    lines, total, has_more = lpi.page_log_lines(path, 0, 10)
+
+    assert swapped['done'] is True
+    assert (lines, total, has_more) == (['alpha', 'beta'], 2, False)
+    assert os.path.islink(path)  # 路径确实已被换成了指向外部的软链
+
+
+def test_page_log_lines_degrades_when_platform_has_no_o_nofollow(
+    tmp_path, work, monkeypatch
+):
+    """无 os.O_NOFOLLOW（Windows）时按 0 降级：正常文件仍可读（不崩）。"""
+    path = _write(tmp_path, 'no-nofollow.log', 'a\nb\n')
+    monkeypatch.delattr(os, 'O_NOFOLLOW', raising=False)
+
+    lines, total, has_more = lpi.page_log_lines(path, 0, 10)
+
+    assert (lines, total, has_more) == (['a', 'b'], 2, False)

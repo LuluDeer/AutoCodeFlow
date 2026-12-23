@@ -2,7 +2,7 @@
 
 <p><a href="#english"><b>English</b></a> · <a href="#中文"><b>中文</b></a></p>
 
-> **Package**: `autoflow-sdk` (import: `autoflow_sdk`) · **Version**: `2.6.0` <!-- x-release-please-version --> · **License**: `MIT` · **Runtime**: Python ≥ 3.10
+> **Package**: `autoflow-sdk` (import: `autoflow_sdk`) · **Version**: `2.7.0` <!-- x-release-please-version --> · **License**: `MIT` · **Runtime**: Python ≥ 3.10
 
 ## English
 
@@ -88,17 +88,20 @@ if ctx.callback.enabled:
 ```
 
 - `CallbackClient.report()` uses a 10-second default timeout and performs bounded retries on transient network errors (up to 3 attempts with exponential backoff and jitter).
-- `HttpClient` / `AsyncHttpClient` **do not perform automatic retries**, leaving retry decisions to task code; response bodies are bounded by `DEFAULT_MAX_RESPONSE_BYTES` and raise `ResponseTooLargeError` if exceeded:
+- `CallbackClient.report()` accepts **1–100** items per batch; an empty batch or more than 100 items raises `ValueError` locally before any HTTP request (matching admin's `EXECUTION_CALLBACK_BATCH_EMPTY` / `EXECUTION_CALLBACK_BATCH_TOO_LARGE`).
+- `report_success()` / `report_failure()` truncate the optional `summary` (`logs`) to `LOGS_MAX_LENGTH = 512000` **UTF-16 code units** (JavaScript `String.length`). Truncation never splits a surrogate pair, so logs may be slightly shorter than the cap.
+- `HttpClient` / `AsyncHttpClient` **do not perform automatic retries**, leaving retry decisions to task code; response bodies are bounded by `DEFAULT_MAX_RESPONSE_BYTES` and raise `ResponseTooLargeError` if exceeded.
+- `HttpClient` lazily creates **one** `httpx.Client` per instance and reuses its keep-alive connection pool across requests. Close it with a context manager (`with HttpClient(...) as http:`) or an explicit `http.close()`. `close()` is idempotent, and a later request lazily rebuilds the pool; relying on `__del__` alone defers release to the garbage collector.
 
 ```python
 from autoflow_sdk import AsyncHttpClient, HttpClient
 
-http = HttpClient(
+with HttpClient(
     base_url="http://admin-api:3105",
     timeout=30.0,
     headers={"Authorization": f"Bearer {token}"},
-)
-resp = http.get("/api/tasks")
+) as http:
+    resp = http.get("/api/tasks")
 
 async def call_api(token: str):
     async with AsyncHttpClient(
@@ -225,17 +228,20 @@ if ctx.callback.enabled:
 ```
 
 - `CallbackClient.report()` 默认超时 10 秒，遇瞬态网络故障自动进行有界重试（最多 3 次尝试，指数退避加抖动）。
-- `HttpClient` / `AsyncHttpClient` **不做自动重试**，重试决策交由任务代码控制；响应体默认受 `DEFAULT_MAX_RESPONSE_BYTES` 有界保护，超限抛出 `ResponseTooLargeError`：
+- `CallbackClient.report()` 每批接受 **1–100** 条；空批次或超过 100 条会在任何 HTTP 请求前本地抛出 `ValueError`（对应 admin 的 `EXECUTION_CALLBACK_BATCH_EMPTY` / `EXECUTION_CALLBACK_BATCH_TOO_LARGE`）。
+- `report_success()` / `report_failure()` 将可选 `summary`（`logs`）截断到 `LOGS_MAX_LENGTH = 512000` 个 **UTF-16 code unit**（JavaScript `String.length` 口径）；截断不拆代理对，日志可能略短于上限。
+- `HttpClient` / `AsyncHttpClient` **不做自动重试**，重试决策交由任务代码控制；响应体默认受 `DEFAULT_MAX_RESPONSE_BYTES` 有界保护，超限抛出 `ResponseTooLargeError`。
+- `HttpClient` 每个实例**懒初始化一个** `httpx.Client`，跨请求复用其 keep-alive 连接池；用完通过上下文管理器（`with HttpClient(...) as http:`）或显式 `http.close()` 关闭。`close()` 幂等，关闭后再次请求会按需重建连接池；仅依赖 `__del__` 会把连接池释放推迟到 GC。
 
 ```python
 from autoflow_sdk import AsyncHttpClient, HttpClient
 
-http = HttpClient(
+with HttpClient(
     base_url="http://admin-api:3105",
     timeout=30.0,
     headers={"Authorization": f"Bearer {token}"},
-)
-resp = http.get("/api/tasks")
+) as http:
+    resp = http.get("/api/tasks")
 
 async def call_api(token: str):
     async with AsyncHttpClient(

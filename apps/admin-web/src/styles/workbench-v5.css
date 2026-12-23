@@ -18,7 +18,7 @@
   min-height: 0;
 }
 
-/* 页头：与全站 PageHeader 同尺度（26px / 600 / 1.2 / -0.022em），
+/* 页头：与全站 PageHeader 同尺度（20px / 600 / 1.2 / -0.022em），
    分隔线交给页容器统一画（本页用 .cxwb-top 的底边，不再叠 .acf-page-divider）。 */
 .cxwb-top {
   padding-bottom: 12px;
@@ -26,7 +26,7 @@
 }
 
 .cxwb-title {
-  font-size: 26px;
+  font-size: 20px;
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.022em;
@@ -44,7 +44,7 @@
 
 @media (max-width: 819px) {
   .cxwb-title {
-    font-size: 22px;
+    font-size: 20px;
     line-height: 1.24;
   }
 }
@@ -113,9 +113,21 @@
   min-height: 0;
 }
 
-/* 桌面常驻两栏时，顶条上的两个抽屉开关没有意义。 */
+/* 顶栏抽屉只在对应栏实际收起时可操作。 */
+.cxwb-top .cxwb-toggle[hidden] {
+  display: none !important;
+}
+
 @media (min-width: 1280px) {
-  .cxwb-toggle {
+  /* 试点宽屏三栏宽度令牌：只覆盖 workbench 壳层，不改 console-v4 默认列。 */
+  .wb-ux-shell.v4-workspace {
+    grid-template-columns:
+      clamp(248px, 20vw, 288px)
+      minmax(0, 1fr)
+      clamp(312px, 24vw, 360px);
+  }
+
+  .cxwb-center-tools .cxwb-toggle {
     display: none !important;
   }
 }
@@ -141,7 +153,7 @@
 
 /* DOM 分支优先于断点：isMobile / useMediaFlag 已在 React 侧决策过。 */
 .cxwb-body.v4-workspace--two {
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: clamp(248px, 20vw, 288px) minmax(0, 1fr);
 }
 
 .cxwb-body.v4-workspace--one {
@@ -279,6 +291,7 @@
 
 .cxwb-center {
   overflow: hidden;
+  container-type: inline-size;
 }
 
 .cxwb-center-body {
@@ -297,6 +310,13 @@
 /* hero 在高度富余时垂直居中；内容超高时 auto 外边距自动归零，仍可滚动。 */
 .cxwb-center-empty > .cxwb-hero {
   margin-block: auto;
+}
+
+/* 空态没有上方消息流，输入框和示例共用同一条对齐线。 */
+.cxwb-center-empty .cxwb-composer-dock--empty {
+  position: static;
+  padding: 0;
+  border-top: 0;
 }
 
 .cxwb-center-tools {
@@ -332,13 +352,11 @@
 }
 
 .cxwb-suggest-label {
-  margin-bottom: 8px;
+  margin-bottom: 10px;
   color: var(--cx-ink-3);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.5;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-weight: 500;
 }
 
 .cxwb-suggest-block {
@@ -455,35 +473,6 @@
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.5;
-}
-
-.cxwb-approval-reason {
-  color: var(--cx-ink-2);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.cxwb-approval-meta {
-  color: var(--cx-ink-3);
-  font-size: 11px;
-}
-
-.cxwb-approval-digest-body {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px;
-  margin: 0;
-  font-size: 11.5px;
-}
-
-.cxwb-approval-digest-body dt {
-  color: var(--cx-ink-3);
-}
-
-.cxwb-approval-digest-body dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-  color: var(--cx-ink-2);
 }
 
 /* ── Composer ─────────────────────────────────────────────────────────── */
@@ -767,7 +756,7 @@
 
 .cxwb-fold-body > .cxwb-msg { padding: 0; }
 
-.cxwb-process-fold { margin-top: 10px; }
+.cxwb-process-fold { flex: none; }
 
 .cxwb-center-loading {
   display: flex;
@@ -777,10 +766,146 @@
   color: var(--cx-ink-3);
 }
 
+.cxwb-timeline .wb-ux-approval-list {
+  display: block;
+  flex: none;
+  margin: 0;
+}
+
+.cxwb-approval-summary,
+.cxwb-approval-meta summary {
+  padding: 5px 2px;
+  color: var(--cx-ink-2);
+  cursor: pointer;
+}
+
+.cxwb-approval-summary .cxwb-section-title {
+  margin-inline-end: 8px;
+  font-weight: 600;
+}
+
 .cxwb-approval-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  margin-top: 4px;
+}
+
+.cxwb-approval-list .cxwb-approval {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius);
+  background: var(--cx-surface);
+  overflow-wrap: anywhere;
+}
+
+.cxwb-approval.is-pending {
+  border-inline-start: 3px solid var(--cx-warn);
+  box-shadow: var(--cx-shadow-card);
+}
+
+.cxwb-approval.is-resolved {
+  gap: 4px;
+  padding: 7px 12px;
+  border-radius: var(--cx-radius-sm);
+  background: var(--cx-surface-2);
+}
+
+.cxwb-approval.is-resolved .cxwb-approval-title {
+  color: var(--cx-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.cxwb-approval-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--cx-ink-3);
+  font-size: 12px;
+}
+
+.cxwb-approval-reason {
+  color: var(--cx-ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cxwb-approval-data {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px 3px 9px;
+  background: var(--cx-surface-2);
+  border-radius: var(--cx-radius-sm);
+}
+
+.cxwb-approval-meta {
+  color: var(--cx-ink-3);
+  font-size: 12px;
+}
+
+.cxwb-approval-data .cxwb-approval-command,
+.cxwb-approval-digest {
+  flex: 1;
+  min-width: 0;
+  max-height: 7em;
+  overflow: auto;
+  color: var(--cx-ink-2);
+  font: 12px/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.cxwb-approval-copy.ant-btn {
+  flex: none;
+  width: 32px;
+  min-height: 32px;
+  color: var(--cx-ink-2);
+}
+
+.cxwb-approval .cxwb-approval-actions {
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+
+.cxwb-approval-secondary,
+.cxwb-approval-decisions {
+  display: flex;
+  min-width: 0;
+  gap: 6px;
+}
+
+.cxwb-approval-secondary {
+  flex-wrap: wrap;
+  align-items: center;
+  margin-inline-end: auto;
+}
+
+.cxwb-approval-actions .ant-btn {
+  min-height: 32px;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+}
+
+.cxwb-approval-actions .ant-btn-link {
+  padding-inline: 0;
+}
+
+@media (max-width: 819px) {
+  .cxwb-approval-actions .ant-btn,
+  .cxwb-approval-copy.ant-btn { min-height: 36px; }
+}
+
+.cxwb-approval:focus,
+.wb-ux-approval-list summary:focus-visible {
+  outline: 2px solid var(--wb-focus);
+  outline-offset: -2px;
 }
 
 .cxwb-msg--tool .cxwb-msg-avatar {
@@ -847,8 +972,6 @@
 /* ── Composer 补充：紧凑形态、KV 编辑器、频率 chips ─────────────────────── */
 
 .cxwb-composer:not(.cxwb-composer--hero) textarea.ant-input { min-height: 54px; }
-
-.cxwb-composer--hero textarea.ant-input { min-height: 96px; }
 
 /* hero 宽度受限：静态 Enter 提示会让底栏折行，把按钮挤到第二行；
    禁用态提示带 data-testid，必须继续可见（选择器排除它）。 */
@@ -1072,10 +1195,14 @@
 .cxwb-session-time { font-size: 11px; line-height: 1.5; }
 
 @media (prefers-reduced-motion: reduce) {
-  .cxwb-session,
-  .cxwb-suggest-item,
-  .cxwb-composer {
+  .cxwb,
+  .cxwb *,
+  .wb-ux-drawer *,
+  .wb-ux-approval-list * {
     transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -1314,12 +1441,13 @@
   padding: 2px 0 6px;
 }
 
-/* ── 3. 空态：Composer 是重心，起步卡 1 大 3 小 ──────────────────────── */
+/* ── 3. 空态：目标输入与可编辑示例 ─────────────────────────────────── */
 
 .cxwb-hero {
-  gap: 20px;
-  max-width: 760px;
-  padding: 32px 24px 24px;
+  gap: 24px;
+  max-width: 792px;
+  padding: 32px 24px;
+  flex: none;
 }
 
 .cxwb-hero-head {
@@ -1327,14 +1455,14 @@
 }
 
 .cxwb-hero-title {
-  font-size: 25px;
+  font-size: 26px;
   letter-spacing: -0.025em;
 }
 
 .cxwb-hero-desc {
   max-width: 560px;
   color: var(--cx-ink-2);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.6;
 }
 
@@ -1344,44 +1472,29 @@
   box-shadow: var(--cx-shadow-card);
 }
 
-.cxwb-composer--hero:focus-within {
+.cxwb-composer-dock .cxwb-composer--hero:focus-within {
   border-color: var(--cx-accent);
   box-shadow: 0 0 0 3px var(--cx-accent-soft), var(--cx-shadow-card);
 }
 
 .cxwb-composer--hero textarea.ant-input {
-  min-height: 84px;
-  font-size: 14px;
+  min-height: 96px;
+  font-size: 15px;
 }
 
-.cxwb-suggest-block {
-  gap: 0;
-}
-
-.cxwb-suggest-label {
-  margin-bottom: 10px;
-  color: var(--cx-ink-3);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-/* 1 大 3 小：首卡整行（信息密度最高的「总结进展」），其余三张改成整行罗列。
-   中栏在 1440 只有 ~558px，三列并排会把「拆解步骤清单」截成「拆…」；
-   整行罗列既保留了一句收益描述，也不会出现跨列空洞。 */
+/* 按编辑区实际宽度放两列或一列，避免被常驻导航和会话栏压窄。 */
 .cxwb-suggest {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 292px), 1fr));
+  gap: 10px;
 }
 
 .cxwb-suggest-item {
-  grid-template-columns: 22px minmax(0, 1fr) 12px;
+  grid-template-columns: 30px minmax(0, 1fr);
   grid-template-rows: auto;
-  column-gap: 9px;
+  column-gap: 12px;
   row-gap: 0;
   align-items: center;
-  padding: 8px 12px;
+  padding: 14px;
   border-radius: var(--cx-radius);
   background: var(--cx-surface);
   transition: border-color var(--motion-fast) var(--motion-easing),
@@ -1389,39 +1502,28 @@
     background var(--motion-fast) var(--motion-easing);
 }
 
-.cxwb-suggest-item--lead {
-  grid-column: 1 / -1;
-  padding: 13px 15px;
-  border-color: var(--cx-accent-line);
-  background: var(--cx-accent-soft);
-}
-
-.cxwb-suggest-item:hover {
+.cxwb-suggest-item:hover:not(:disabled),
+.cxwb-suggest-item:focus-visible {
   border-color: var(--cx-accent-line);
   background: var(--cx-surface-2);
   box-shadow: var(--cx-shadow-hover);
   transform: none;
 }
 
-.cxwb-suggest-item--lead:hover {
-  background: var(--cx-accent-soft);
-  box-shadow: var(--cx-shadow-hover);
+.cxwb-suggest-item:disabled {
+  cursor: default;
+  opacity: 0.65;
+  transform: none;
+  box-shadow: none;
+  border-color: var(--cx-border);
 }
 
 .cxwb-suggest-icon {
   grid-row: span 1;
-  width: 26px;
-  height: 26px;
-  border-radius: var(--cx-radius-sm);
-  background: var(--cx-surface-3);
-  color: var(--cx-ink-2);
-  font-size: 13px;
-}
-
-.cxwb-suggest-item--lead .cxwb-suggest-icon {
   width: 30px;
   height: 30px;
-  background: var(--cx-surface);
+  border-radius: var(--cx-radius-sm);
+  background: var(--cx-accent-soft);
   color: var(--cx-accent-ink);
   font-size: 15px;
 }
@@ -1429,34 +1531,24 @@
 .cxwb-suggest-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 
 .cxwb-suggest-title-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
   min-width: 0;
 }
 
 .cxwb-suggest-title {
-  overflow: hidden;
   color: var(--cx-ink);
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cxwb-suggest-item--lead .cxwb-suggest-title {
-  font-size: 13.5px;
-}
-
-.cxwb-suggest-item--lead .cxwb-suggest-icon {
-  width: 28px;
-  height: 28px;
+  overflow-wrap: anywhere;
 }
 
 /* 归属标签：这条起步属于哪一类产出（对话 / 起草 SOP / 计划 / 复盘）。
@@ -1473,41 +1565,12 @@
   white-space: nowrap;
 }
 
-.cxwb-suggest-item--lead .cxwb-suggest-tag {
-  background: var(--cx-surface);
-  color: var(--cx-accent-ink);
-}
-
 .cxwb-suggest-desc {
   display: block;
-  overflow: hidden;
-  color: var(--cx-ink-3);
-  font-size: 11.5px;
-  line-height: 1.45;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cxwb-suggest-item--lead .cxwb-suggest-desc {
   color: var(--cx-ink-2);
-}
-
-.cxwb-suggest-go {
-  color: var(--cx-ink-3);
-  font-size: 13px;
-  opacity: 0;
-  transition: opacity var(--motion-fast) var(--motion-easing),
-    transform var(--motion-fast) var(--motion-easing);
-}
-
-.cxwb-suggest-item:hover .cxwb-suggest-go,
-.cxwb-suggest-item:focus-visible .cxwb-suggest-go {
-  opacity: 1;
-  transform: translateX(1px);
-}
-
-.cxwb-suggest-item--lead .cxwb-suggest-go {
-  color: var(--cx-accent-ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 /* ── 4. 时间线：用户 / Agent / 工具三种密度 ──────────────────────────── */
@@ -1614,29 +1677,6 @@
 .cxwb-msg--tool .cxwb-msg-avatar {
   background: var(--cx-surface-3);
   color: var(--cx-ink-3);
-}
-
-/* 「下一步」引导行：只在有待处置审批时出现，指明动作就在这段对话里。 */
-.cxwb-timeline-next {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-  padding: 8px 11px;
-  border: 1px dashed var(--cx-warn-line);
-  border-radius: var(--cx-radius-sm);
-  background: var(--cx-surface-2);
-  color: var(--cx-ink-2);
-  font-size: 11.5px;
-  line-height: 1.5;
-}
-
-.cxwb-timeline-next-dot {
-  width: 6px;
-  height: 6px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: var(--cx-warn);
 }
 
 .cxwb-timeline-group {
@@ -1852,6 +1892,30 @@
   font-family: var(--font-mono);
 }
 
+/* 窄栏先留出标题和完整待批数，编号和阶段可在检查面板查看。
+   R30：1024 两栏时中栏约 492px，旧 460px 阈值下「检查面板」文字钮仍被右缘裁掉；
+   抬到 560px，让 492 档先收成图标钮并隐藏编号/阶段 chip。 */
+@container (max-width: 560px) {
+  .cxwb-center-meta .cxwb-meta-chip--id,
+  .cxwb-center-meta .cxwb-meta-chip--phase {
+    display: none;
+  }
+
+  .cxwb-center-meta {
+    flex: none;
+  }
+
+  .cxwb-center-tools .cxwb-toggle-label {
+    display: none;
+  }
+
+  .cxwb-center-tools .cxwb-toggle.ant-btn {
+    width: 36px;
+    min-height: 34px;
+    padding: 0;
+  }
+}
+
 /* ── 6. 检查面板：零状态一段、行可跳转、产物直链 ────────────────────── */
 
 .cxwb-inspector-zero {
@@ -1947,7 +2011,7 @@
 }
 
 .cxwb-inspector-row:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
+  outline: 2px solid var(--wb-focus);
   outline-offset: 1px;
 }
 
@@ -2138,29 +2202,19 @@
     padding: 8px 10px 10px;
   }
 
-  .cxwb-suggest-desc {
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-  }
-
   .cxwb-suggest-item {
-    align-items: flex-start;
-  }
-
-  .cxwb-suggest-go {
-    display: none;
+    padding: 9px 10px;
+    column-gap: 8px;
   }
 
   .cxwb-msg--user .cxwb-msg-body {
     max-width: 100%;
   }
 
-  /* 手机上频率组与发送同行的唯一办法：频率只留当前值 + 下拉语义，
-     五个 chip 全留会把发送挤到第二行（实测 390px 下 foot 54px→38px）。 */
-  .cxwb-cadence {
-    display: none;
+  /* 手机频率只在更多选项中渲染。短屏和英文标签可换行。 */
+  .cxwb-composer-more .cxwb-cadence {
+    flex-wrap: wrap;
+    row-gap: 4px;
   }
 }
 
@@ -2392,4 +2446,932 @@
     gap: 4px;
     padding: 4px 4px 4px 8px;
   }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   第 12 轮视觉精修（A 会话栏 / B 对话流 / C 按钮体系 / D Inspector）
+   —— 仅工作台作用域（.cxwb-*），不改 testid/role/aria，不覆盖全局 antd 皮肤。
+   结构思路取自 R7（主流 Chat 壳会话行：标题单行 + meta 弱化 + 选中态用底色/边框，
+   行内操作 hover 才出现）、R8（审批卡：中性纸面带细边框，标题/副标题/命令块/
+   dl 元信息分层，动作行右对齐，拒绝=ghost，主操作=实心）。只借结构，不搬数值/文案。
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ── A. 会话栏：紧凑单行、去左侧色条、轻 badge ─────────────────────────── */
+
+/* 行高压到 29px：标题单行截断，meta 行弱化；栅格用 minmax(0,1fr)+auto，
+   长标题 + badge + 时间不重叠、不溢出（flex/grid 兜底，不靠绝对定位叠放）。 */
+.cxwb-session {
+  min-height: 29px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 11px;
+}
+
+/* 去掉左侧粗色条（R7 选中态用底色/细边/字重，不靠 rail）。 */
+.cxwb-session::before { display: none; }
+
+.cxwb-session-main { gap: 1px; min-width: 0; }
+
+.cxwb-session .cxwb-session-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.cxwb-session-sub {
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.cxwb-session-status,
+.cxwb-session-time {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 选中态：浅底 + 细边 + 字重，不再整块高饱和，也不再用左轨。 */
+.cxwb-session[aria-current='true'],
+.cxwb-session--active {
+  background: var(--cx-surface-2);
+  border-color: var(--cx-border-strong);
+}
+
+.cxwb-session[aria-current='true'] .cxwb-session-title,
+.cxwb-session--active .cxwb-session-title {
+  font-weight: 600;
+  color: var(--cx-ink);
+}
+
+/* badge 轻量化：小尺寸 warn-soft 芯片，不占宽 pill；长文本截断。 */
+.cxwb-session > .cxwb-badge {
+  margin-top: 0;
+  min-width: 14px;
+  height: 16px;
+  padding: 0 5px;
+  align-self: center;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 筛选：单行不换行，控件高 26px、字号 11.5px。 */
+.cxwb-filter-row { flex-wrap: nowrap; }
+
+.cxwb-filter-row > .ant-select {
+  height: 26px;
+  min-width: 0;
+}
+
+.cxwb-filter-row .ant-select .ant-select-selection-item { font-size: 11.5px; }
+
+.cxwb-search.ant-input-affix-wrapper { height: 30px; }
+
+/* ── B. 对话流：中性表面、去彩色条、层级与折叠条紧凑 ─────────────────────── */
+
+/* 回合间距收紧；用户气泡右对齐保留，助手回复左侧轻量排版。 */
+.cxwb-msg {
+  gap: 8px;
+  padding: 10px 0;
+}
+
+.cxwb-msg-main { gap: 4px; }
+
+.cxwb-msg-body { font-size: 13px; line-height: 1.6; }
+
+/* 工具调用 / 活动 / 执行过程折叠条：22px 紧凑行 + chevron，12px 弱化色，hover 高亮。 */
+.cxwb-msg-fold {
+  margin-top: 4px;
+  border: none;
+  border-radius: var(--cx-radius-sm);
+  background: transparent;
+}
+
+.cxwb-msg-fold:hover { background: var(--cx-surface-2); }
+
+.cxwb-msg-fold .ant-collapse-header {
+  min-height: 22px;
+  padding: 3px 10px !important;
+  font-size: 12px;
+}
+
+.cxwb-msg-fold .cxwb-fold-label { flex-wrap: nowrap; }
+
+.cxwb-msg-fold .cxwb-fold-label > * { min-width: 0; }
+
+.cxwb-msg-fold .ant-collapse-content-box { padding: 2px 10px 8px !important; }
+
+/* 审批卡：中性表面 + 细边框；去掉 pending 左侧 warning 轨（R8 用图标/字重表达语义）。 */
+.cxwb-approval-list .cxwb-approval {
+  padding: 10px 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+  background: var(--cx-surface);
+}
+
+.cxwb-approval.is-pending {
+  border-inline-start: 1px solid var(--cx-border);
+  box-shadow: none;
+}
+
+.cxwb-approval.is-resolved {
+  padding: 6px 10px;
+  border-radius: var(--cx-radius-sm);
+}
+
+.cxwb-approval-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cxwb-approval-title { font-size: 13px; font-weight: 600; }
+
+.cxwb-approval-reason { font-size: 12.5px; line-height: 1.5; }
+
+/* 命令块：field 浅底 mono 12px；元信息一行 11px 弱化。 */
+.cxwb-approval-data {
+  gap: 8px;
+  padding: 4px 8px 4px 10px;
+}
+
+.cxwb-approval-data .cxwb-approval-command,
+.cxwb-approval-digest { font-size: 12px; }
+
+.cxwb-approval-meta { font-size: 11px; }
+
+/* 动作行：右对齐；拒绝=ghost 无边框，会话级授权=默认 ghost，仅本次=实心主按钮。
+   主按钮 28–30px；次级操作不描成整行 1px 大按钮。 */
+.cxwb-approval-actions .ant-btn {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  border-radius: var(--cx-radius-sm);
+  white-space: nowrap;
+}
+
+.cxwb-approval-decisions { gap: 6px; }
+
+.cxwb-approval-actions .ant-btn-dangerous {
+  background: transparent;
+  border-color: transparent;
+}
+
+.cxwb-approval-actions .ant-btn-dangerous:hover {
+  background: var(--cx-danger-soft);
+  border-color: transparent;
+}
+
+/* 已决回执：role=status，图标 + 12px 弱化文本，不再铺全宽描边卡片。 */
+.cxwb-approval.is-resolved .cxwb-approval-receipt {
+  gap: 6px;
+  font-size: 12px;
+}
+
+/* ── C. 顶栏 / 按钮体系：统一尺寸、圆角、ghost 分级 ─────────────────────── */
+
+/* 顶栏主 CTA：30px、圆角 8、字号 12.5，不做大色块。 */
+.cxwb-top .ant-btn-primary.wb2-primary {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--cx-radius-sm);
+  font-size: 12.5px;
+}
+
+/* 顶栏切换钮：28px 中性 ghost。 */
+.cxwb-top .cxwb-toggle.ant-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--cx-radius-sm);
+  font-size: 12px;
+}
+
+/* 会话栏底部新建钮：降级为紧凑次级（保留既有 testid/可达性），不再与顶栏
+   主 CTA 争视觉重量；描边收到 1px 细边，hover 浅底。 */
+.cxwb-rail-foot .cxwb-rail-cta.ant-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+  background: var(--cx-surface);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.cxwb-rail-foot .cxwb-rail-cta.ant-btn:hover {
+  background: var(--cx-surface-2);
+  border-color: var(--cx-border-strong);
+}
+
+/* 作用域内按钮统一：26–30px 高、圆角 6–8、12–13px；次级 ghost/无边框。 */
+.cxwb .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.ant-btn-link) {
+  border-radius: var(--cx-radius-sm);
+}
+
+/* ── D. Inspector：页签单行、行内动作收成图标钮 ─────────────────────────── */
+
+.cxwb-inspector-tabs .ant-tabs-nav-wrap { overflow: hidden; }
+
+.cxwb-inspector-tabs .ant-tabs-nav-list {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.cxwb-inspector-tabs .ant-tabs-tab {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 产物行动作：保持 type=text 图标钮，不描整行边框。 */
+.cxwb-artifact .ant-btn.ant-btn-text {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--cx-radius-sm);
+}
+
+/* 用量条克制：不铺高饱和满色。 */
+.cxwb-context-usage-bar { border-radius: 999px; }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   第 13 轮 · 结构级改版（对齐 R9 工作台 neutral-first / surface 层次 / 紧凑控件；
+   R10/R7 侧栏分组与居中对话流；R8 审批卡层级）。
+   作用域 `.cxwb-*`：不动全局 token、不删既有 testid/role/aria。
+   主操作在作用域内走动作蓝；绿色只保留成功 / 已批准终态。
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ── 0. 作用域令牌 ────────────────────────────────────────────────────── */
+.cxwb {
+  --wb-primary: #175cd3;
+  --wb-primary-hover: #155eab;
+  --wb-primary-active: #0f4f9e;
+  --wb-primary-soft: var(--cx-info-soft);
+  --wb-primary-line: var(--cx-info-line);
+  --wb-radius: 8px;
+  --wb-col-max: 800px;
+}
+
+/* ── 1. 顶栏：slim 单行，标题+状态左，少量图标操作右 ─────────────────── */
+.cxwb-top {
+  min-height: 48px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--cx-border);
+}
+
+.cxwb-title {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.cxwb-meta {
+  color: var(--cx-ink-3);
+  font-size: 12px;
+}
+
+.cxwb-top .cxwb-toggle,
+.cxwb-top .ant-btn {
+  height: 28px;
+  min-height: 28px;
+  border-radius: var(--wb-radius);
+  font-size: 12.5px;
+  gap: 6px;
+}
+
+/* 作用域内主操作映射动作蓝：index.css 的 `.ant-btn-primary` 规则带 5 个 :not 伪类，
+   特异性高于单类选择器；这里镜像其选择器结构并在 `.cxwb` 下后置压过。
+   全局 --color-cta* 与对比守卫保持不动。白字对比 5.99:1（≥4.5 AA）。
+   禁用 / 加载态沿用 composer 既有中性面，不被蓝色覆盖。 */
+.cxwb .ant-btn-primary:not(.ant-btn-background-ghost):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-dangerous):not(.ant-btn-color-dangerous) {
+  background: var(--wb-primary) !important;
+  border-color: var(--wb-primary) !important;
+  color: #fff !important;
+}
+
+.cxwb .ant-btn-primary:not(.ant-btn-background-ghost):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-dangerous):not(.ant-btn-color-dangerous):hover {
+  background: var(--wb-primary-hover) !important;
+  border-color: var(--wb-primary-hover) !important;
+}
+
+.cxwb .ant-btn-primary:not(.ant-btn-background-ghost):not(:disabled):not(.ant-btn-disabled):not(.ant-btn-dangerous):not(.ant-btn-color-dangerous):active {
+  background: var(--wb-primary-active) !important;
+  border-color: var(--wb-primary-active) !important;
+}
+
+/* ── 2. 居中对话列：限宽居中，左右留白充分 ──────────────────────────── */
+.cxwb-center-body > .cxwb-center-head,
+.cxwb-center-body > .cxwb-center-scroll,
+.cxwb-center-body > .cxwb-composer-dock {
+  width: 100%;
+  max-width: var(--wb-col-max);
+  margin-inline: auto;
+}
+
+.cxwb-center-scroll.v4-col-scroll {
+  padding: 14px 20px 0;
+}
+
+/* ── 3. Composer：R9 式浮动输入面 ────────────────────────────────────── */
+.cxwb-composer-dock {
+  border-top: 0;
+  padding: 10px 20px 16px;
+  background: transparent;
+}
+
+.cxwb-composer-dock .cxwb-composer {
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 18px;
+  background: var(--cx-surface);
+  box-shadow: var(--cx-shadow-card);
+}
+
+.cxwb-composer:focus-within {
+  border-color: var(--wb-primary);
+  box-shadow: 0 0 0 3px var(--wb-primary-soft);
+}
+
+.cxwb-composer-foot {
+  padding: 6px 10px 8px;
+}
+
+/* ── 4. 会话栏：安静分组列表 ──────────────────────────────────────────── */
+.cxwb-rail-head {
+  min-height: 44px;
+}
+
+.cxwb-session {
+  position: relative;
+  min-height: 30px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--wb-radius);
+  background: transparent;
+}
+
+/* 去掉左侧粗色条：选中态只用浅底 + 细边 + 字重表达。 */
+.cxwb-session::before {
+  display: none;
+}
+
+.cxwb-session:hover {
+  background: var(--cx-surface-2);
+  border-color: var(--cx-border);
+}
+
+.cxwb-session[aria-current='true'],
+.cxwb-session--active {
+  background: var(--cx-surface-2);
+  border-color: var(--cx-border-strong);
+}
+
+.cxwb-session-main {
+  gap: 2px;
+  min-width: 0;
+}
+
+.cxwb-session-title {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxwb-session[aria-current='true'] .cxwb-session-title {
+  font-weight: 600;
+}
+
+.cxwb-session-sub {
+  font-size: 11px;
+}
+
+/* badge 轻量化：小芯片，不占宽 pill。 */
+.cxwb-session > .cxwb-badge {
+  flex: 0 0 auto;
+  min-width: 14px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* 非空态会话栏底部新建入口：降级为紧凑 ghost（与顶栏全局主 CTA 去重）；
+   节点与 testid `workbench-new-session` 保留，可达性不弱化。空态入口由
+   `workbench-rail-empty-new` 承担，不在此降级。 */
+.cxwb-rail-foot .cxwb-rail-cta.ant-btn {
+  height: 28px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cx-ink-2);
+  font-weight: 500;
+}
+
+.cxwb-rail-foot .cxwb-rail-cta.ant-btn:hover {
+  border-color: transparent;
+  background: var(--cx-surface-2);
+  color: var(--cx-ink);
+}
+
+/* 筛选单行不换行：控件 26px / 11.5px，收进一行。 */
+.cxwb-filter-panel {
+  background: transparent;
+}
+
+.cxwb-filter-row {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.cxwb-filter-row .ant-select {
+  height: 26px;
+  font-size: 11.5px;
+}
+
+.cxwb-filter-row .ant-select .ant-select-selector {
+  min-height: 26px;
+}
+
+/* ── 5. 时间线 / 审批卡 ─────────────────────────────────────────────── */
+
+/* 工具 / 活动 / 折叠摘要：紧凑 inline 行，弱化色，hover 高亮。 */
+.cxwb-msg--compact {
+  padding: 6px 0;
+  border-top: 1px dashed var(--cx-border);
+}
+
+/* 审批卡：中性表面 + 细边框，去所有左侧彩色条；语义由标题字重 + 状态 pill。 */
+.cxwb-approval-list .cxwb-approval {
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius);
+  background: var(--cx-surface);
+}
+
+.cxwb-approval.is-pending {
+  border-inline-start: 0;
+  box-shadow: none;
+}
+
+.cxwb-approval-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cxwb-approval-reason {
+  font-size: 12.5px;
+}
+
+.cxwb-approval-data {
+  gap: 8px;
+}
+
+.cxwb-approval-meta {
+  font-size: 11px;
+}
+
+/* 动作行右对齐：Deny ghost 无边框；会话级 ghost；仅本次实心主按钮 28–30px。 */
+.cxwb-approval .cxwb-approval-actions {
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.cxwb-approval-actions .ant-btn {
+  min-height: 28px;
+  height: 28px;
+  border-radius: var(--wb-radius);
+  font-size: 12.5px;
+}
+
+.cxwb-approval-decisions .ant-btn-dangerous {
+  border: 1px solid transparent;
+  background: transparent;
+}
+
+.cxwb-approval-decisions .ant-btn-dangerous:hover:not(:disabled) {
+  background: var(--cx-danger-soft);
+}
+
+/* ── 6. Inspector：页签单行；行内动作收为图标钮 ──────────────────────── */
+.cxwb-inspector-tabs .ant-tabs-nav,
+.cxwb-inspector-tabs .ant-tabs-nav-wrap,
+.cxwb-inspector-tabs .ant-tabs-nav-list {
+  flex-wrap: nowrap;
+}
+
+.cxwb-inspector-tabs .ant-tabs-tab {
+  flex: 0 0 auto;
+}
+
+.cxwb-artifact .ant-btn.ant-btn-text {
+  width: 26px;
+  height: 26px;
+}
+
+/* ── 7. 空态：居中标题 + 输入面 + 少量建议 chip ──────────────────────── */
+.cxwb-hero {
+  max-width: var(--wb-col-max);
+  gap: 20px;
+  align-items: center;
+  text-align: center;
+}
+
+.cxwb-hero-head {
+  align-items: center;
+}
+
+.cxwb-hero-desc {
+  max-width: 560px;
+  margin-inline: auto;
+}
+
+.cxwb-hero-title {
+  font-size: 24px;
+}
+
+.cxwb-suggest {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 8px;
+}
+
+.cxwb-suggest-item {
+  padding: 10px 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--wb-radius);
+  background: var(--cx-surface);
+  box-shadow: none;
+}
+
+.cxwb-suggest-item:hover:not(:disabled),
+.cxwb-suggest-item:focus-visible {
+  border-color: var(--cx-border-strong);
+  background: var(--cx-surface-2);
+  box-shadow: none;
+}
+
+.cxwb-suggest-icon {
+  width: 26px;
+  height: 26px;
+  font-size: 13px;
+  background: var(--cx-surface-3);
+  color: var(--cx-ink-2);
+}
+
+/* ── 8. 控件尺度收口：6–8px 圆角、12.5px 字号、14px 图标 ──────────────── */
+.cxwb .ant-btn {
+  border-radius: var(--wb-radius);
+  font-size: 12.5px;
+}
+
+.cxwb .ant-btn .anticon {
+  font-size: 14px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   第 13 轮修复 · L4 独立验收回填（2026-12-18）
+   P1-1 窄屏控件收敛 28–30px；P2-2 会话行紧凑单行；P2-1 会话栏底部入口图标化；
+   P2-3 复制钮 / Inspector 行字号；P2-4 周期选中 chip 改动作蓝；
+   P2-6 作用域 focus-visible 对齐动作蓝（不动全局 --color-focus-ring / a11y 守卫）。
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ── 焦点环：作用域内动作蓝；亮面 #175cd3（vs 白 5.99:1），暗面 #3b73d6（vs #151920 3.87:1），
+   均 ≥3:1。全局 --color-focus-ring 与对比守卫未改。 ── */
+.cxwb {
+  --wb-focus: #175cd3;
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  .cxwb {
+    --wb-focus: #3b73d6;
+  }
+}
+
+.cxwb-session:focus-visible,
+.cxwb-approval:focus,
+.cxwb-approval:focus-visible,
+.cxwb-suggest-item:focus-visible,
+.cxwb-toggle:focus-visible,
+.cxwb-center-tools .cxwb-toggle:focus-visible,
+.cxwb :focus-visible {
+  outline-color: var(--wb-focus);
+}
+
+/* antd 按钮焦点：清掉组件默认绿环，统一蓝色 halo（只在 .cxwb 作用域内）。 */
+.cxwb .ant-btn:focus-visible,
+.cxwb .cxwb-toggle:focus-visible {
+  outline: 2px solid var(--wb-focus);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-focus) 18%, transparent);
+}
+
+/* ── P2-2 会话栏安静单行：标题截断 + 右侧弱化状态/时间，不重叠不溢出 ── */
+.cxwb-session {
+  min-height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+}
+
+.cxwb-session-main {
+  flex: 1 1 auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cxwb-session-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cxwb-session-sub {
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── P2-1 会话栏底部新建入口：紧凑图标钮（testid / title / aria-label 全称保留） ── */
+.cxwb-rail-foot .cxwb-rail-cta.ant-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cx-ink-2);
+  font-weight: 500;
+}
+
+.cxwb-rail-foot .cxwb-rail-cta.ant-btn:hover {
+  border-color: transparent;
+  background: var(--cx-surface-2);
+  color: var(--cx-ink);
+}
+
+.cxwb-rail-cta-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ── P1-1 / P2-3 窄屏控件收敛：检查面板开关、审批动作、复制钮 28–30px ── */
+.cxwb-center-tools .cxwb-toggle.ant-btn {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+}
+
+.cxwb-approval-actions .ant-btn,
+.cxwb-approval-copy.ant-btn {
+  height: 28px;
+  min-height: 28px;
+}
+
+.cxwb-approval-copy.ant-btn {
+  width: 28px;
+}
+
+.cxwb-composer-foot .ant-btn-primary,
+.cxwb-composer-foot .cxwb-stop-btn.ant-btn {
+  height: 28px;
+  min-height: 28px;
+}
+
+/* 覆盖既有 ≤819px 把审批 / 复制钮抬到 36px 的规则。 */
+@media (max-width: 819px) {
+  .cxwb-approval-actions .ant-btn,
+  .cxwb-approval-copy.ant-btn {
+    height: 28px;
+    min-height: 28px;
+  }
+}
+
+/* ── P2-4 周期选中 chip：动作蓝软底，不再用成功绿 ── */
+.cxwb-chip-btn.ant-btn[aria-pressed='true'] {
+  border-color: var(--wb-primary-line);
+  background: var(--wb-primary-soft);
+  color: var(--wb-primary);
+  font-weight: 600;
+}
+
+/* ── P2-3 Inspector 行字号 12.5–13px ── */
+.cxwb-fact,
+.cxwb-artifact-name {
+  font-size: 12.5px;
+}
+
+.cxwb-fact-value,
+.cxwb-artifact-meta {
+  font-size: 12.5px;
+}
+
+/* ── 收尾：执行过程折叠条窄屏单行（390 不退化多行卡；图标/chevron + 主标签 + 计数，nowrap + ellipsis） ── */
+.cxwb-msg-fold .ant-collapse-header {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cxwb-msg-fold .ant-collapse-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.cxwb-msg-fold .cxwb-fold-label {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  gap: 6px;
+}
+
+.cxwb-msg-fold .cxwb-fold-label > * {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 窄屏（≤460px，390 档）：失败/耗时摘要在窄屏隐藏，标题 + 工具计数 + chevron 保持真单行；
+   宽栏该摘要仍在折叠头展示（见 workbench-timeline-activity-summary 测试）。 */
+@media (max-width: 460px) {
+  .cxwb-process-fold .cxwb-fold-label [data-testid='workbench-timeline-activity-summary'] {
+    display: none;
+  }
+}
+
+/* ── Phase 5 双端同源工作台底座：消费 @autocodeflow/workbench-ui 语义表面与动态字阶 ── */
+
+.wb-ux-page {
+  color: var(--text-primary);
+}
+
+.cxwb {
+  gap: 10px;
+}
+
+.cxwb-top {
+  padding: 10px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--wb-radius-lg);
+  background: var(--surface-header);
+}
+
+.cxwb-title {
+  color: var(--text-primary);
+  font-size: var(--ui-text-lg);
+  line-height: var(--wb-leading-tight);
+}
+
+.cxwb-meta {
+  color: var(--text-muted);
+  font-size: var(--ui-text-sm);
+  line-height: var(--wb-leading-control);
+}
+
+.cxwb-live {
+  background: var(--surface-card);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.cxwb-live--idle {
+  color: var(--text-muted);
+}
+
+/* 冷静高密度表面分层：侧栏 / 检查栏用 --surface-sidebar，主对话区用 --surface-panel，
+   卡片与输入区用 --surface-card，去除重阴影依赖，与桌面端保持统一层次。 */
+.cxwb-panel {
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--wb-radius-lg);
+  box-shadow: none;
+}
+
+.cxwb-panel.cxwb-rail,
+.cxwb-panel.cxwb-inspector {
+  background: var(--surface-sidebar);
+}
+
+.cxwb-panel.cxwb-center {
+  background: var(--surface-panel);
+}
+
+.cxwb-rail-head,
+.cxwb-rail-foot,
+.cxwb-center-head {
+  border-color: var(--border-subtle);
+}
+
+.cxwb-rail-title {
+  color: var(--text-primary);
+  font-size: var(--ui-text-sm);
+}
+
+.cxwb-rail-count {
+  color: var(--text-muted);
+  font-size: var(--ui-text-xs);
+}
+
+.cxwb-center-title {
+  color: var(--text-primary);
+  font-size: var(--ui-text-base);
+}
+
+.cxwb-session {
+  color: var(--text-secondary);
+}
+
+.cxwb-session:hover {
+  background: var(--surface-menu-hover);
+  border-color: var(--border-subtle);
+}
+
+.cxwb-session[aria-current='true'] {
+  background: var(--surface-card-selected);
+  border-color: var(--border-default);
+}
+
+.cxwb-session-title {
+  color: var(--text-primary);
+  font-size: var(--ui-text-caption);
+}
+
+.cxwb-session-sub {
+  color: var(--text-muted);
+  font-size: var(--ui-text-xs);
+}
+
+.cxwb-filter-panel,
+.cxwb-approval-list .cxwb-approval,
+.cxwb-suggest-item,
+.cxwb-composer,
+.cxwb-agent {
+  background: var(--surface-card);
+  border-color: var(--border-subtle);
+}
+
+.cxwb-search.ant-input-affix-wrapper {
+  background: var(--surface-input);
+  border-color: var(--border-subtle);
+}
+
+.cxwb-search.ant-input-affix-wrapper:hover {
+  border-color: var(--border-default);
+}
+
+.cxwb-search.ant-input-affix-wrapper-focused {
+  background: var(--surface-input-focused);
+}
+
+/* 可拖拽分栏栅格：与 ResizableHandle 8px 轨道精确对齐，保留 data-layout 三/两/单栏分支。 */
+.cxwb-body.v4-workspace[data-layout='three'],
+.wb-ux-shell.v4-workspace[data-layout='three'] {
+  grid-template-columns:
+    var(--wb-rail-width, 264px)
+    8px
+    minmax(0, 1fr)
+    8px
+    var(--wb-inspector-width, 320px);
+  gap: 0;
+}
+
+.cxwb-body.v4-workspace[data-layout='two'],
+.wb-ux-shell.v4-workspace[data-layout='two'] {
+  grid-template-columns:
+    var(--wb-rail-width, 264px)
+    8px
+    minmax(0, 1fr);
+  gap: 0;
+}
+
+.cxwb-body.v4-workspace[data-layout='one'],
+.wb-ux-shell.v4-workspace[data-layout='one'] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.cxwb-body.v4-workspace > .wb-resize-handle[data-orientation='vertical'] {
+  margin-inline: 0;
+  width: 8px;
+  justify-self: center;
 }

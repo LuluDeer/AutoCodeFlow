@@ -20,7 +20,7 @@
  *   ⑥ 狐狸必须占住**产品形象位**：README 首图内嵌它、中台侧边栏标志位与
  *      登录页 / 404 / 空态都用 `<BrandFox>`（2026-11-02 用户要求）。
  *      这类回退完全静默——图照样出、页面照样渲染，只是形象又变回一个通用几何；
- *   ⑦ **桌面执行器渲染层**的品牌位同样是狐狸（顶栏 / 向导品牌位 / 向导 hero），
+ *   ⑦ **桌面执行器渲染层**的品牌位同样是狐狸（壳层侧栏品牌头 / 向导品牌位 / 向导 hero），
  *      且该 PNG 由 `build-fox-assets.py` 产出、与安装包图标同源。托盘三态**刻意不换**
  *      —— 那是状态语汇（形状恒定、颜色表状态），不是产品形象。
  *
@@ -86,7 +86,9 @@ export const FOX_BANNER_SVGS = [
 export const FOX_SIDEBAR = "apps/admin-web/src/layouts/MainLayout.tsx";
 /**
  * 桌面执行器渲染层的品牌位（2026-11-02，用户要求「客户端页面的图标也换狐狸」）。
- * 三处：顶栏 titlebar-mark、向导品牌位 wizard-brand-icon、向导 hero wizard-hero-glyph。
+ * 2026-12-22：应用壳层重构后，原 App.tsx 顶栏品牌位迁到壳层侧栏品牌头
+ * （components/shell/Sidebar.tsx 的 `<img src={foxImg}>`），Wizard 品牌位不变；
+ * 其余向导 hero / 工作台会话栏等形象位沿用同一张 acf-fox.png。
  * 资源由 build-fox-assets.py 产（`apps/executor-desktop/src/renderer/assets/acf-fox.png`），
  * 与安装包三件套（icon.png/ico/icns）、中台 favicon **同源同一次构建**。
  * 托盘三态（tray-*.png）**刻意不换**——那是状态语汇，不是产品形象。
@@ -101,7 +103,7 @@ export const DESKTOP_FOX_PNG = "apps/executor-desktop/src/renderer/assets/acf-fo
 export const FOX_README_ICON = "docs/assets/acf-fox-96.png";
 export const FOX_README_FILES = ["README.md", "README.en.md", "README.zh.md"];
 export const DESKTOP_RENDERER = [
-  "apps/executor-desktop/src/renderer/App.tsx",
+  "apps/executor-desktop/src/renderer/components/shell/Sidebar.tsx",
   "apps/executor-desktop/src/renderer/pages/Wizard.tsx",
 ];
 export const FOX_PAGES = [

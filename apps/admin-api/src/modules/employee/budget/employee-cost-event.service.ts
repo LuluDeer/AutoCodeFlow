@@ -7,11 +7,18 @@ import {
 } from "../employee-usage-window.util";
 import { amountRuToNumber } from "./budget.util";
 import {
+  csvTruncationMarker,
+  toCsvRow,
+} from "../../../common/utils/csv-export.util";
+import {
+  COST_EVENT_EXPORT_DEFAULT_LIMIT,
+  COST_EVENT_EXPORT_MAX_LIMIT,
   COST_EVENT_DEFAULT_PAGE_SIZE,
   COST_EVENT_MAX_PAGE,
   COST_EVENT_MAX_PAGE_SIZE,
   type CostEventScope,
   type EmployeeCostEventDayTotalDto,
+  type EmployeeCostEventExportQueryDto,
   type EmployeeCostEventListDto,
   type EmployeeCostEventListQueryDto,
   type EmployeeCostEventScopeTotalDto,
@@ -82,6 +89,46 @@ interface SummaryRow {
   count: string | null;
   byScope: ScopeTotalRow[] | null;
   byDay: DayTotalRow[] | null;
+}
+
+/** CSV 导出的固定列序（中文表头，与列表投影字段同口径）。 */
+export const COST_EVENT_EXPORT_CSV_HEADER = [
+  "记账ID",
+  "记账时间",
+  "记账层级",
+  "层级对象ID",
+  "工作项ID",
+  "金额（RU）",
+] as const;
+
+/**
+ * CSV 导出结果：文本 + 机器可读元数据（响应头 / 审计共用同一次截断判定）。
+ * `amountRu` 用 SQL 的 `amount_ru::text` 原串，不经 Number 转换，避免精度漂移。
+ */
+export interface EmployeeCostEventExportCsvResult {
+  csv: string;
+  rowCount: number;
+  limit: number;
+  truncated: boolean;
+  from: string;
+  to: string;
+}
+
+/** 一行 → CSV 文本行（不含换行符）；每格都走 `toCsvRow` → `escapeCsvCell`。 */
+function eventToCsvRow(row: CostEventRow): string {
+  return toCsvRow([
+    row.id,
+    toIsoString(row.createdAt),
+    row.scope,
+    row.scopeId,
+    row.workItemId ?? "",
+    row.amountRu,
+  ]);
+}
+
+/** 表头行（同样走转义——口径统一，不特殊化表头）。 */
+function costEventCsvHeaderRow(): string {
+  return toCsvRow(COST_EVENT_EXPORT_CSV_HEADER);
 }
 
 /**
@@ -185,6 +232,27 @@ function listSql(
      WHERE ${clause}
      ORDER BY "created_at" DESC, "id" DESC
      LIMIT $${limitParam}::int OFFSET $${offsetParam}::int
+  `;
+}
+
+/**
+ * 导出：过滤 + 排序（新的在前）+ 上界 `limit + 1`。
+ *
+ * 不取 `count(*) OVER ()`、不带 OFFSET —— 多拉一行只为判截断；`amount_ru::text`
+ * 保持 numeric 的原始十进制文本（不经 float）。
+ */
+function exportSql(clause: string, limitParam: number): string {
+  return `
+    SELECT "id",
+           "scope",
+           "scope_id" AS "scopeId",
+           "work_item_id" AS "workItemId",
+           "amount_ru"::text AS "amountRu",
+           "created_at" AS "createdAt"
+      FROM "employee_cost_event"
+     WHERE ${clause}
+     ORDER BY "created_at" DESC, "id" DESC
+     LIMIT $${limitParam}::int
   `;
 }
 
@@ -302,6 +370,48 @@ export class EmployeeCostEventService {
       count: Number(row?.count ?? 0),
       byScope: (row?.byScope ?? []).map(toScopeTotal),
       byDay: (row?.byDay ?? []).map(toDayTotal),
+      from: window.from.toISOString(),
+      to: window.to.toISOString(),
+    };
+  }
+
+  /**
+   * `GET /employee-cost-events/export`：把与列表同一过滤条件的事件导出为 CSV。
+   *
+   * 复用 `parseUsageWindow` + `buildFilterSql`（同一套时间窗与谓词，$1=from、
+   * $2=to，后续按 scope/scopeId/workItemId 依次追加）；SQL 取 `limit + 1` 行判
+   * 是否截断，超过只保留前 `limit` 行并在 CSV 末尾追加有痕截断标记。每个单元格
+   * 都走 `toCsvRow` → `escapeCsvCell`（公式注入防护 + RFC 4180 包裹）。
+   */
+  async exportCsv(
+    query: EmployeeCostEventExportQueryDto = {},
+  ): Promise<EmployeeCostEventExportCsvResult> {
+    const window = parseUsageWindow(query?.from, query?.to);
+    const { clause, params } = buildFilterSql(query ?? {}, window);
+    const limit = clampInt(
+      query?.limit,
+      COST_EVENT_EXPORT_DEFAULT_LIMIT,
+      1,
+      COST_EVENT_EXPORT_MAX_LIMIT,
+    );
+    const rows = (await this.dataSource.query(
+      exportSql(clause, params.length + 1),
+      [...params, limit + 1],
+    )) as CostEventRow[] | undefined;
+
+    const fetched = rows ?? [];
+    const truncated = fetched.length > limit;
+    const visible = truncated ? fetched.slice(0, limit) : fetched;
+    const lines = [
+      costEventCsvHeaderRow(),
+      ...visible.map(eventToCsvRow),
+      ...(truncated ? [csvTruncationMarker(limit)] : []),
+    ];
+    return {
+      csv: `\uFEFF${lines.join("\n")}\n`,
+      rowCount: visible.length,
+      limit,
+      truncated,
       from: window.from.toISOString(),
       to: window.to.toISOString(),
     };

@@ -227,7 +227,8 @@ async function setDate(page: Page, testId: string, value: string): Promise<void>
   await input.click();
   await input.fill(value);
   await input.press('Enter');
-  await page.getByTestId('employee-cost-report-page').locator('h4').first().click();
+  // 页头已统一走 PageHeader（Title level=1），旧的 h4 锚点在干净 checkout 上恒不存在。
+  await page.getByTestId('employee-cost-report-page').locator('h1').first().click();
   await expect(input).toHaveValue(value);
 }
 
@@ -549,7 +550,8 @@ test('R16-C6 en 界面：成本页关键标签无 CJK 泄漏', async ({ page }) 
   await page.goto(stack!.webUrl + '/employee-cost-report');
   await expect(page.getByTestId('employee-cost-report-page')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('cost-event-table')).toBeVisible({ timeout: 30_000 });
-  const title = await page.getByTestId('employee-cost-report-page').locator('h4').first().innerText();
+  // 同上：标题语义是 PageHeader 的 h1，不是旧 Typography.Title level=4 的 h4。
+  const title = await page.getByTestId('employee-cost-report-page').locator('h1').first().innerText();
   const applyText = (await page.getByTestId('cost-filter-apply').innerText()).replace(/\s+/g, ' ').trim();
   const resetText = (await page.getByTestId('cost-filter-reset').innerText()).replace(/\s+/g, ' ').trim();
   record(ev, 'en 界面：标题 = Cost visibility，按钮 = Search / Reset（不回落中文）', title.includes('Cost visibility') && applyText.includes('Search') && resetText.includes('Reset'), {

@@ -1,11 +1,9 @@
 /**
  * 会话详情 · 产物 Tab（R385 WB-01）。
- *
- * 只读清单：聚合 steps[].writtenFiles 与 toolPart.writtenFiles（旧桥/异常载荷兼容），
- * 按路径去重并截断到 50 条；每项只提供「定位」入口，不做勾选/上下文注入。
  */
 import React from 'react';
-import Icon from '../../components/Icon';
+import { Eye, FileText } from 'lucide-react';
+import { Button, cn } from '../../ui';
 import { lt } from '../texts';
 import { tResult } from '../texts-result';
 import type { LocalSession, LocalStep } from '../types';
@@ -13,7 +11,6 @@ import type { LocalSession, LocalStep } from '../types';
 const MAX_ARTIFACTS = 50;
 type ArtifactsFeedback = { tone: 'ok' | 'error'; text: string } | null;
 
-/** 与 preload writtenFiles 白名单同口径：只收相对路径，拒绝绝对路径 / 盘符 / 协议 / .. 段。 */
 function artifactPathOf(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const value = raw.trim();
@@ -24,7 +21,6 @@ function artifactPathOf(raw: unknown): string {
   return value;
 }
 
-/** 产物聚合：step 与 toolPart 两层 writtenFiles 去重，保持首次出现顺序，最多 50 条。 */
 export function aggregateArtifacts(steps: readonly LocalStep[]): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
@@ -62,40 +58,50 @@ export default function SessionInspectorArtifacts({
 }: SessionInspectorArtifactsProps): React.JSX.Element {
   const artifacts = aggregateArtifacts(activeSession.steps);
   return (
-    <section className="wb-inspector-block" data-testid="inspector-artifacts">
-      <h3>
-        {lt('localWb4.inspector.artifacts.title')}
-        <span className="wb-inspector-count" data-testid="inspector-artifacts-count">
+    <section className="space-y-3 text-xs" data-testid="inspector-artifacts">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">{lt('localWb4.inspector.artifacts.title')}</h3>
+        <span className="text-xs font-medium text-fg-muted tabular-nums" data-testid="inspector-artifacts-count">
           {lt('localWb4.inspector.artifacts.count', artifacts.length)}
         </span>
-      </h3>
+      </div>
       {artifacts.length === 0 ? (
-        <p className="wb-state-card is-inline" data-testid="inspector-artifacts-empty">
+        <p className="py-2 text-xs text-fg-muted" data-testid="inspector-artifacts-empty">
           {lt('localWb4.inspector.artifacts.empty')}
         </p>
       ) : (
-        <ul className="wb-artifact-list" data-testid="inspector-artifact-list">
+        <ul className="divide-y divide-border-subtle/70" data-testid="inspector-artifact-list">
           {artifacts.map((path) => (
-            <li key={path} className="wb-artifact-row" data-path={path} data-testid="inspector-artifact-row">
-              <span className="wb-artifact-path" title={path}>{path}</span>
-              <button
+            <li
+              key={path}
+              className="group flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+              data-path={path}
+              data-testid="inspector-artifact-row"
+            >
+              <span className="flex min-w-0 items-center gap-2 font-mono text-xs text-fg-primary" title={path}>
+                <FileText className="size-3.5 shrink-0 text-fg-muted" />
+                <span className="truncate">{path}</span>
+              </span>
+              <Button
                 type="button"
-                className="btn btn-xs btn-outline"
+                variant="ghost"
+                size="xs"
+                className="shrink-0 text-fg-muted hover:text-fg-primary"
                 data-testid="inspector-artifact-locate"
                 disabled={!revealReady}
                 title={revealReady ? undefined : tResult('result.files.noBridge')}
                 onClick={() => onReveal(path)}
               >
-                <Icon name="eye" className="icon-xs" />
+                <Eye className="size-3" />
                 {lt('localWb4.inspector.artifacts.locate')}
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
       )}
       {revealFeedback ? (
         <p
-          className={`wb-feedback is-${revealFeedback.tone}`}
+          className={cn('text-xs', revealFeedback.tone === 'error' ? 'text-danger' : 'text-success')}
           role={revealFeedback.tone === 'error' ? 'alert' : 'status'}
           data-testid="inspector-artifacts-feedback"
         >

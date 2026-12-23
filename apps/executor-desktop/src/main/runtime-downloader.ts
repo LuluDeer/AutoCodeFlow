@@ -40,17 +40,66 @@
  * 中断、流读取抛 AbortError、临时文件被删、返回 `cancelled` / `timeout`。
  * 两者之外没有「卡住不返回」的路径——reader.read() 挂在 signal 上。
  *
+ * ## 重定向策略与残余威胁（R35 加固）
+ *
+ * 原先 `fetch(url, { redirect: 'follow' })` 只校验初始 URL 的 http(s) 语法，没有显式的
+ * 协议 / 主机 / 地址 / 跳数策略：302 到回环、私网、link-local / 云 metadata 等
+ * http(s) 目标会被 undici 自动跟随（file:/data: 由 undici 拒绝，自循环约 20 跳后
+ * 才抛错，均非本模块的策略）。现在改为 `redirect: 'manual'` 自己逐跳跟随
+ * （默认上限 RUNTIME_DOWNLOAD_DEFAULT_MAX_REDIRECTS=5）：
+ *
+ *   · 只跟随 301/302/303/307/308；每跳 Location 用 `new URL(loc, current)` 解析
+ *     （支持相对地址），只允许 http:/https:，且拒绝内嵌凭据的 URL。
+ *   · **同源**（scheme+host+port 与初始 URL 相同）允许——既有 127.0.0.1 自检 stub 的
+ *     同源跳转不受影响。**跨域**必须是公网地址：拒绝 localhost / *.localhost 等本地
+ *     主机名、回环（127/8、::1）、私网（10/8、172.16/12、192.168/16、fc00::/7）、
+ *     link-local / 云 metadata（169.254/16 含 169.254.169.254、fe80::/10）、未指定、
+ *     多播、文档/保留等地址。普通主机名用 node:dns/promises.lookup(all:true) 解析后
+ *     **逐个**地址检查；解析失败、无结果、任一地址非公网 ⇒ 拒绝（fail-closed）。
+ *   · 放宽默认边界只能由调用方显式注入 `redirectPolicy`：`allowedRedirectOrigins`
+ *     （精确 origin 白名单）、`allowPrivateRedirects`（自托管镜像）、`resolveHost`
+ *     （自检）。**默认绝不放宽**；这些开关也不会放行非 http(s) 协议。
+ *   · 每跳 3xx 响应体立即 cancel()（不读完、不泄漏连接）；同一个 AbortController
+ *     （总 timeout + 调用方 signal）覆盖所有跳与 DNS 等待。当前不发送任何自定义
+ *     请求头（没有 Authorization/Cookie 可被跨域转发；将来加头必须仅限同源）。
+ *   · **R36：禁止 https → http 降级**。`new URL(location, current)` 解析后若当前跳
+ *     是 https 而目标是 http，一律 `config` 拒绝（message 含「重定向」，不带 Location
+ *     原文/凭据）；相对与协议相对 Location 继承当前 https scheme，不会误报。http
+ *     初始 → https 的升级允许，http 初始的同源 stub 路径保持。该拒绝不受
+ *     allowedRedirectOrigins / allowPrivateRedirects 放宽。
+ *   · 重定向策略拒绝统一 `reason: 'config'`（不可重试），message 一律含「重定向」。
+ *   · 完整性语义不变：跳转后的最终响应仍走同一套流式 sha256 / sizeBytes 校验，
+ *     通过才 rename；失败不碰既有可用文件、不留 .part。
+ *
+ * ### 残余威胁（本模块不解决，调用方/后续必须知道）
+ *
+ *   · **初始 URL SSRF**：初始 URL 来自 manifest（可信配置）。这里只校验 http/https
+ *     语法，没有对初始 URL 做私网/DNS 检查——信任边界是 manifest 的签发方。
+ *   · **DNS rebinding / DNS 结果与连接 TOCTOU**：公网检查是一次独立 lookup；真正
+ *     建连时 fetch/undici 会再解析一次。攻击者控制的域名可以在两次解析之间把
+ *     A/AAAA 从公网切到 127.0.0.1（或轮转返回混合地址）。要彻底封死需在连接层固定
+ *     已校验 IP（自定义 dispatcher / lookup 钩子），本模块未做。
+ *   · **重定向后 content-length**：Content-Length 只用于进度总量，不参与信任判定；
+ *     最终以实际读到的字节数 + sha256 + 清单 sizeBytes 为准。
+ *   · 同源跳转不再查地址：若初始 URL 本身指向私网（manifest 被信任为配置），同源
+ *     跳转仍可用——与「初始 URL SSRF」是同一个信任前提。
+ *
  * 纯 Node 模块（**不 import electron**），因此能在 `npm run test:main` 的裸 Node
  * 进程里被自检（同 path-domain.ts / uv-paths.ts 的组织理由）。
  */
 
 import { createHash, randomBytes } from 'node:crypto';
+import { lookup as dnsLookup } from 'node:dns/promises';
 import * as fs from 'node:fs';
 import { mkdir, open, rename, stat, unlink } from 'node:fs/promises';
+import { BlockList, isIP } from 'node:net';
 import * as path from 'node:path';
 
 /** 单次下载的总时长上限（含建连与传输）。 */
 export const RUNTIME_DOWNLOAD_DEFAULT_TIMEOUT_MS = 10 * 60_000;
+
+/** 单次下载最多跟随的重定向次数（每一跳都是一次真实 HTTP 请求）。 */
+export const RUNTIME_DOWNLOAD_DEFAULT_MAX_REDIRECTS = 5;
 
 /**
  * 失败分类。调用方（T3）据此决定 UI 文案与是否重试：`config` 是**不可重试**的
@@ -101,6 +150,23 @@ export type RuntimeDownloadResult =
     }
   | { ok: false; reason: RuntimeDownloadFailure; message: string };
 
+/**
+ * 重定向策略（R35 加固）。默认：最多 5 跳；同源可跟随；跨域必须解析到公网地址。
+ *
+ * ⚠️ `allowedRedirectOrigins` / `allowPrivateRedirects` 会**显式**放宽默认安全边界，
+ * 只应由自检或运维明确配置的自托管镜像使用；不要把用户输入直接传进来。
+ */
+export interface RuntimeDownloadRedirectPolicy {
+  /** 最多跟随几次重定向（默认 RUNTIME_DOWNLOAD_DEFAULT_MAX_REDIRECTS=5）。0=禁止重定向。非法值回退默认。 */
+  readonly maxRedirects?: number;
+  /** 精确匹配的跨域 origin 白名单（如 https://mirror.example.com）。命中即放行（不再做 DNS/私网检查）。 */
+  readonly allowedRedirectOrigins?: readonly string[];
+  /** 显式允许跨域重定向到私网/回环/link-local 目标（自托管镜像）。默认 false；不会放行非 http(s) 协议。 */
+  readonly allowPrivateRedirects?: boolean;
+  /** 可注入 DNS 解析器（仅自检）。返回解析到的 IP 列表；默认 node:dns/promises.lookup(all:true)。 */
+  readonly resolveHost?: (hostname: string) => Promise<readonly string[]>;
+}
+
 export interface RuntimeDownloadRequest {
   /** Electron app.getPath('userData')。 */
   userDataDir: string;
@@ -116,6 +182,8 @@ export interface RuntimeDownloadRequest {
   signal?: AbortSignal;
   /** 进度回调（已收字节，总字节；总字节未知时为 null）。 */
   onProgress?: (received: number, total: number | null) => void;
+  /** 重定向策略（默认安全；仅自检/自托管镜像显式注入）。 */
+  redirectPolicy?: RuntimeDownloadRedirectPolicy;
 }
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
@@ -287,6 +355,267 @@ async function removeDirIfEmpty(dir: string): Promise<void> {
   }
 }
 
+/** 会被 fetch 自动跟随的状态码（我们用 redirect:'manual' 自己处理）。 */
+function isRedirectStatus(status: number): boolean {
+  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
+}
+
+/** 非公网 IPv4 段（IANA special-purpose registry 的保守子集）。 */
+const NON_PUBLIC_IPV4_CIDRS: ReadonlyArray<readonly [string, number]> = [
+  ['0.0.0.0', 8], // 未指定 / this network
+  ['10.0.0.0', 8], // RFC1918
+  ['100.64.0.0', 10], // CGNAT 共享地址
+  ['127.0.0.0', 8], // loopback
+  ['169.254.0.0', 16], // link-local，含 169.254.169.254 云 metadata
+  ['172.16.0.0', 12], // RFC1918
+  ['192.0.0.0', 24], // IETF protocol assignments
+  ['192.0.2.0', 24], // TEST-NET-1
+  ['192.88.99.0', 24], // 6to4 relay（deprecated）
+  ['192.168.0.0', 16], // RFC1918
+  ['198.18.0.0', 15], // benchmarking
+  ['198.51.100.0', 24], // TEST-NET-2
+  ['203.0.113.0', 24], // TEST-NET-3
+  ['224.0.0.0', 4], // multicast
+  ['240.0.0.0', 4], // reserved，含 255.255.255.255 广播
+];
+
+const NON_PUBLIC_IPV6_CIDRS: ReadonlyArray<readonly [string, number]> = [
+  ['::', 96], // 未指定 / loopback（::、::1）及 IPv4-compatible
+  ['64:ff9b::', 96], // NAT64
+  ['64:ff9b:1::', 48], // local-use NAT64
+  ['100::', 64], // discard-only
+  ['::ffff:0:0:0', 96], // IPv4-translated（可内嵌私网 IPv4；保守整段拒绝）
+  ['2001::', 23], // IETF protocol assignments（含 Teredo / benchmarking / ORCHID）
+  ['2001:db8::', 32], // documentation
+  ['2002::', 16], // 6to4
+  ['fc00::', 7], // unique local
+  ['fe80::', 10], // link-local
+  ['fec0::', 10], // site-local（deprecated）
+  ['ff00::', 8], // multicast
+  ['3fff::', 20], // documentation（RFC 9637）
+];
+
+let nonPublicAddressList: BlockList | undefined;
+
+function getNonPublicAddressList(): BlockList {
+  if (!nonPublicAddressList) {
+    const list = new BlockList();
+    for (const [addr, prefix] of NON_PUBLIC_IPV4_CIDRS) list.addSubnet(addr, prefix, 'ipv4');
+    for (const [addr, prefix] of NON_PUBLIC_IPV6_CIDRS) list.addSubnet(addr, prefix, 'ipv6');
+    nonPublicAddressList = list;
+  }
+  return nonPublicAddressList;
+}
+
+/**
+ * 公网地址判定（IPv4 / IPv6；IPv4-mapped IPv6 按内嵌 IPv4 处理，由 BlockList 完成）。
+ * 无法解析的地址一律按非公网处理（fail-closed）。
+ */
+export function isPublicIpAddress(address: string): boolean {
+  if (typeof address !== 'string') return false;
+  const bare = address.includes('%') ? address.slice(0, address.indexOf('%')) : address;
+  const family = isIP(bare);
+  if (family === 0) return false;
+  try {
+    return !getNonPublicAddressList().check(bare, family === 4 ? 'ipv4' : 'ipv6');
+  } catch {
+    return false;
+  }
+}
+
+interface NormalizedRedirectPolicy {
+  readonly maxRedirects: number;
+  readonly allowPrivateRedirects: boolean;
+  readonly allowedOrigins: ReadonlySet<string>;
+  readonly resolveHost: (hostname: string) => Promise<readonly string[]>;
+}
+
+async function defaultResolveHost(hostname: string): Promise<readonly string[]> {
+  const rows = await dnsLookup(hostname, { all: true, verbatim: true });
+  return rows.map((row) => row.address);
+}
+
+function normalizeRedirectPolicy(policy: RuntimeDownloadRedirectPolicy | undefined): NormalizedRedirectPolicy {
+  const rawMax = policy?.maxRedirects;
+  const maxRedirects =
+    typeof rawMax === 'number' && Number.isInteger(rawMax) && rawMax >= 0
+      ? rawMax
+      : RUNTIME_DOWNLOAD_DEFAULT_MAX_REDIRECTS;
+  const allowedOrigins = new Set<string>();
+  for (const candidate of policy?.allowedRedirectOrigins ?? []) {
+    if (typeof candidate !== 'string') continue;
+    try {
+      const parsed = new URL(candidate.trim());
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') allowedOrigins.add(parsed.origin);
+    } catch {
+      /* 非法白名单条目忽略：忽略不会放宽默认边界 */
+    }
+  }
+  return {
+    maxRedirects,
+    allowPrivateRedirects: policy?.allowPrivateRedirects === true,
+    allowedOrigins,
+    resolveHost: policy?.resolveHost ?? defaultResolveHost,
+  };
+}
+
+const LOCAL_HOSTNAME_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'];
+
+function isLocalOnlyHostname(hostname: string): boolean {
+  const bare = hostname.toLowerCase().replace(/\.+$/, '');
+  if (bare === 'localhost' || bare === 'localhost.localdomain') return true;
+  return LOCAL_HOSTNAME_SUFFIXES.some((suffix) => bare.endsWith(suffix));
+}
+
+/** 让 DNS 等待也能被同一个 AbortSignal（总 timeout / 调用方取消）打断。 */
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error('aborted'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason ?? new Error('aborted'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+function nonPublicRedirectMessage(address: string): string {
+  return (
+    '重定向被拒绝：跨域目标地址 ' +
+    address +
+    ' 不是公网地址（回环/私网/link-local/metadata/未指定/多播/保留地址均拒绝）'
+  );
+}
+
+type RedirectTargetCheck = { ok: true } | { ok: false; message: string };
+
+/** 跨域重定向目标检查（同源不经过这里；白名单 / allowPrivateRedirects 是显式放宽）。 */
+async function checkCrossOriginRedirectTarget(
+  target: URL,
+  policy: NormalizedRedirectPolicy,
+  signal: AbortSignal,
+): Promise<RedirectTargetCheck> {
+  if (policy.allowedOrigins.has(target.origin) || policy.allowPrivateRedirects) return { ok: true };
+  const bracketed = target.hostname;
+  const bare = (bracketed.startsWith('[') && bracketed.endsWith(']') ? bracketed.slice(1, -1) : bracketed)
+    .toLowerCase()
+    .replace(/\.+$/, '');
+  if (!bare) {
+    return { ok: false, message: '重定向被拒绝：跨域目标主机名为空' };
+  }
+  if (isLocalOnlyHostname(bare)) {
+    return { ok: false, message: '重定向被拒绝：跨域目标主机 ' + bare + ' 是本地/内网保留主机名' };
+  }
+  if (isIP(bare) !== 0) {
+    if (!isPublicIpAddress(bare)) return { ok: false, message: nonPublicRedirectMessage(bare) };
+    return { ok: true };
+  }
+  let addresses: readonly string[];
+  try {
+    addresses = await abortable(policy.resolveHost(bare), signal);
+  } catch (err) {
+    if (signal.aborted) throw err;
+    return { ok: false, message: '重定向被拒绝：跨域目标主机 ' + bare + ' 的 DNS 解析失败：' + errText(err) };
+  }
+  if (!Array.isArray(addresses) || addresses.length === 0) {
+    return {
+      ok: false,
+      message: '重定向被拒绝：跨域目标主机 ' + bare + ' 的 DNS 解析没有返回地址（fail-closed）',
+    };
+  }
+  for (const address of addresses) {
+    if (typeof address !== 'string' || !isPublicIpAddress(address)) {
+      return {
+        ok: false,
+        message:
+          '重定向被拒绝：跨域目标主机 ' +
+          bare +
+          ' 解析到非公网地址 ' +
+          String(address) +
+          '（回环/私网/link-local/metadata/未指定/多播/保留地址均拒绝）',
+      };
+    }
+  }
+  return { ok: true };
+}
+
+type RuntimeFetchOutcome = { ok: true; response: Response } | { ok: false; message: string };
+
+async function discardResponseBody(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel();
+  } catch {
+    /* 已关闭 / 已中断：没有连接可泄漏 */
+  }
+}
+
+/**
+ * 用 redirect:'manual' 逐跳跟随。返回最终（非重定向）响应，或策略拒绝的 message。
+ * fetch/abort 抛出的异常原样上抛，由外层 catch 统一分类为 timeout / cancelled / network。
+ */
+async function fetchWithRedirectPolicy(
+  fetchImpl: typeof fetch,
+  initialUrl: string,
+  signal: AbortSignal,
+  policy: NormalizedRedirectPolicy,
+): Promise<RuntimeFetchOutcome> {
+  const initial = new URL(initialUrl);
+  let current = initial;
+  let redirects = 0;
+  for (;;) {
+    // 不传任何自定义头：跨域跳转时没有 Authorization/Cookie 等敏感头可被转发。
+    // 若将来要加请求头，必须只对 initial.origin 携带，跨域一律不带。
+    const response = await fetchImpl(current.toString(), { signal, redirect: 'manual' });
+    if (!isRedirectStatus(response.status)) return { ok: true, response };
+    const location = response.headers.get('location');
+    await discardResponseBody(response);
+    if (location === null || location.trim() === '') {
+      return { ok: false, message: '重定向被拒绝：HTTP ' + String(response.status) + ' 响应缺少 Location' };
+    }
+    if (redirects >= policy.maxRedirects) {
+      return {
+        ok: false,
+        message: '重定向被拒绝：超过最大重定向次数 ' + String(policy.maxRedirects) + ' 跳',
+      };
+    }
+    let next: URL;
+    try {
+      next = new URL(location, current);
+    } catch {
+      return { ok: false, message: '重定向被拒绝：Location 不是合法 URL' };
+    }
+    if (next.protocol !== 'http:' && next.protocol !== 'https:') {
+      return { ok: false, message: '重定向被拒绝：不支持的协议 ' + next.protocol + '（只允许 http/https）' };
+    }
+    if (next.username !== '' || next.password !== '') {
+      return { ok: false, message: '重定向被拒绝：目标 URL 内嵌凭据' };
+    }
+    // R36 S2：https → http 降级一律拒绝（不受 allowedRedirectOrigins /
+    // allowPrivateRedirects 放宽）。必须在 new URL(location, current) 之后判：
+    // 相对 / 协议相对 Location 继承当前 https scheme，不会误报；http 初始 → https
+    // 升级允许，http 初始的同源路径保持原语义。message 不带 Location 原文/凭据。
+    if (current.protocol === 'https:' && next.protocol === 'http:') {
+      return {
+        ok: false,
+        message: '重定向被拒绝：禁止从 https 降级到 http（目标主机 ' + next.hostname + '）',
+      };
+    }
+    if (next.origin !== initial.origin) {
+      const targetCheck = await checkCrossOriginRedirectTarget(next, policy, signal);
+      if (!targetCheck.ok) return targetCheck;
+    }
+    redirects += 1;
+    current = next;
+  }
+}
+
 /**
  * 下载单个运行时文件到 '<userData>/runtime/<runtime>/<revision>/<fileName>'。
  *
@@ -353,6 +682,7 @@ export async function downloadRuntimeFile(
       ? req.timeoutMs
       : RUNTIME_DOWNLOAD_DEFAULT_TIMEOUT_MS;
   const fetchImpl = req.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const redirectPolicy = normalizeRedirectPolicy(req.redirectPolicy);
 
   const suffix = randomBytes(6).toString('hex');
   const tmp = path.join(dir, '.' + entry.name + '.' + String(process.pid) + '.' + suffix + '.part');
@@ -381,8 +711,14 @@ export async function downloadRuntimeFile(
       return { ok: false, reason: 'disk', message: '创建运行时目录失败：' + errText(err) };
     }
 
-    const res = await fetchImpl(url, { signal: controller.signal, redirect: 'follow' });
+    const fetched = await fetchWithRedirectPolicy(fetchImpl, url, controller.signal, redirectPolicy);
+    if (!fetched.ok) {
+      // 重定向策略拒绝：不可重试的源/配置问题（message 已含「重定向」）。
+      return { ok: false, reason: 'config', message: fetched.message };
+    }
+    const res = fetched.response;
     if (!res.ok) {
+      await discardResponseBody(res);
       return { ok: false, reason: 'network', message: '下载失败：HTTP ' + String(res.status) };
     }
     if (!res.body) {

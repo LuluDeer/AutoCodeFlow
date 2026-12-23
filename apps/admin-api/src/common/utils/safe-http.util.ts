@@ -137,7 +137,7 @@ export async function assertAndPinHttpUrl(
 
   // R66（ADR-032 收口）：webhook 面姿态与契约**逐类同构**。
   // 契约 `networkPolicy.switch.semantics`：「开关开启 ⇒ 放行 privateIPv4；
-  // 其余五类（loopback / linkLocal / cgnat / unspecified / multicast /
+  // 其余六类（loopback / linkLocal / cgnat / unspecified / multicast /
   // reserved）一律仍拒」。⇒ 开关的**唯一**效果是解锁 `private-lan`。
   //
   // 修复前 webhook 面在开关开启时还放行 `loopback` 与 `restricted`

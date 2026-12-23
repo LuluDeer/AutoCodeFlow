@@ -1,7 +1,14 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { createHash } from "node:crypto";
-import { In, IsNull, LessThan, MoreThan, Repository } from "typeorm";
+import {
+  In,
+  IsNull,
+  LessThan,
+  MoreThan,
+  Repository,
+  type FindOptionsWhere,
+} from "typeorm";
 import { AppError } from "../../../common/errors/app-error";
 import {
   AgentApproval,
@@ -39,6 +46,15 @@ export const AGENT_APPROVAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
  * 与 `sweepStaleRunning` 的 `take: 1000` 同款纪律：扫描类操作必须有界。
  */
 export const EXPIRE_STALE_PENDING_SCAN_CAP = 1000;
+
+/**
+ * R303 批量撤销的有界 keyset 分页参数。
+ *
+ * 每页取 PAGE_SIZE 条参与撤销，另取 1 条 lookahead 判断“是否还有下一页”；
+ * MAX_PAGES 封顶扫描次数，硬上限 = 1000 条已处理授权。
+ */
+export const SESSION_GRANT_REVOKE_PAGE_SIZE = 100;
+export const SESSION_GRANT_REVOKE_MAX_PAGES = 10;
 
 /**
  * **N3（R8 缩窄版）：进入「策略指纹」的策略项**。
@@ -545,17 +561,47 @@ export class AgentApprovalsService {
   async listActiveSessionGrants(
     sessionId: string,
     now: Date = new Date(),
+    cursor?: { expiresAt: Date; approvalKey: string } | null,
   ): Promise<AgentApproval[]> {
+    const base: FindOptionsWhere<AgentApproval> = {
+      sessionId,
+      scope: "session",
+      status: "granted",
+      revokedAt: IsNull(),
+    };
+    if (cursor === undefined) {
+      return this.approvals.find({
+        where: {
+          ...base,
+          expiresAt: MoreThan(now),
+        },
+        order: { expiresAt: "ASC" },
+        take: 100,
+      });
+    }
+    if (cursor === null) {
+      // 批量撤销的首页游标：沿用只读面的 `> now` 谓词，但多取一条 lookahead。
+      return this.approvals.find({
+        where: {
+          ...base,
+          expiresAt: MoreThan(now),
+        },
+        order: { expiresAt: "ASC", approvalKey: "ASC" },
+        take: SESSION_GRANT_REVOKE_PAGE_SIZE + 1,
+      });
+    }
+    // 严格 keyset：(expiresAt, approvalKey) 字典序递增，不用 offset/skip。
     return this.approvals.find({
-      where: {
-        sessionId,
-        scope: "session",
-        status: "granted",
-        expiresAt: MoreThan(now),
-        revokedAt: IsNull(),
-      },
-      order: { expiresAt: "ASC" },
-      take: 100,
+      where: [
+        { ...base, expiresAt: MoreThan(cursor.expiresAt) },
+        {
+          ...base,
+          expiresAt: cursor.expiresAt,
+          approvalKey: MoreThan(cursor.approvalKey),
+        },
+      ],
+      order: { expiresAt: "ASC", approvalKey: "ASC" },
+      take: SESSION_GRANT_REVOKE_PAGE_SIZE + 1,
     });
   }
 
@@ -667,49 +713,67 @@ export class AgentApprovalsService {
     currentFingerprint: string | null,
     revokedBy: string,
     now: Date = new Date(),
-  ): Promise<{ revoked: AgentApproval[]; skipped: string[] }> {
+  ): Promise<{
+    revoked: AgentApproval[];
+    skipped: string[];
+    truncated: boolean;
+  }> {
     const revoked: AgentApproval[] = [];
     const skipped: string[] = [];
     // 防御性兜层：unknown 不参与撤销判定，不查库、不撤任何行。
     if (currentFingerprint === null) {
-      return { revoked, skipped };
+      return { revoked, skipped, truncated: false };
     }
-    const rows = await this.listActiveSessionGrants(sessionId, now);
-    for (const row of rows) {
-      const { policyState } = classifyGrantPolicyState(
-        row.policyFingerprint,
-        currentFingerprint,
-      );
-      if (policyState !== "stale") continue;
-      try {
-        const updated = await this.revokeSessionGrant(
-          row.approvalKey,
-          revokedBy,
-          now,
+
+    let truncated = false;
+    let cursor: { expiresAt: Date; approvalKey: string } | null = null;
+    for (let page = 0; page < SESSION_GRANT_REVOKE_MAX_PAGES; page++) {
+      const rows = await this.listActiveSessionGrants(sessionId, now, cursor);
+      const pageRows = rows.slice(0, SESSION_GRANT_REVOKE_PAGE_SIZE);
+      for (const row of pageRows) {
+        const { policyState } = classifyGrantPolicyState(
+          row.policyFingerprint,
+          currentFingerprint,
         );
-        if (updated) {
-          revoked.push(updated);
-        } else {
-          // 条件写 0 行且回读不存在：并发方刚删掉该行（理论不可达），归 skipped。
-          skipped.push(row.approvalKey);
+        if (policyState !== "stale") continue;
+        try {
+          const updated = await this.revokeSessionGrant(
+            row.approvalKey,
+            revokedBy,
+            now,
+          );
+          if (updated) {
+            revoked.push(updated);
+          } else {
+            // 条件写 0 行且回读不存在：并发方刚删掉该行（理论不可达），归 skipped。
+            skipped.push(row.approvalKey);
+          }
+        } catch (err) {
+          // AppError 按状态码挂到 Nest 内置异常原型上（见 app-error.ts），instanceof
+          // AppError 不可靠；按稳定错误码判定，只收 409 ALREADY_DECIDED。
+          const code =
+            typeof err === "object" && err !== null && "errorCode" in err
+              ? (err as AppError).errorCode
+              : null;
+          if (code === "AGENT_APPROVAL_ALREADY_DECIDED") {
+            // 并发输家 / 已 revoked / once / 非 granted：本笔不撤，其余行继续。
+            skipped.push(row.approvalKey);
+            continue;
+          }
+          // DB 故障等其它异常不吞：上抛由上层 5xx 收口，已落库的撤销不回滚。
+          throw err;
         }
-      } catch (err) {
-        // AppError 按状态码挂到 Nest 内置异常原型上（见 app-error.ts），instanceof
-        // AppError 不可靠；按稳定错误码判定，只收 409 ALREADY_DECIDED。
-        const code =
-          typeof err === "object" && err !== null && "errorCode" in err
-            ? (err as AppError).errorCode
-            : null;
-        if (code === "AGENT_APPROVAL_ALREADY_DECIDED") {
-          // 并发输家 / 已 revoked / once / 非 granted：本笔不撤，其余行继续。
-          skipped.push(row.approvalKey);
-          continue;
-        }
-        // DB 故障等其它异常不吞：上抛由上层 5xx 收口，已落库的撤销不回滚。
-        throw err;
+      }
+      if (rows.length <= SESSION_GRANT_REVOKE_PAGE_SIZE) break;
+      const last = pageRows[pageRows.length - 1];
+      if (!last?.expiresAt) break;
+      cursor = { expiresAt: last.expiresAt, approvalKey: last.approvalKey };
+      if (page === SESSION_GRANT_REVOKE_MAX_PAGES - 1) {
+        // 最后一页仍有 lookahead 行：达到有界扫描上限，未检查的行保持不动。
+        truncated = true;
       }
     }
-    return { revoked, skipped };
+    return { revoked, skipped, truncated };
   }
 
   /**
@@ -1096,6 +1160,53 @@ export class AgentApprovalsService {
   }
 
   /**
+   * 会话被中止时收口本会话仍 pending 的审批单（`finish(..., "aborted")`
+   * 命中后由 `AgentSessionService` 调用）。
+   *
+   * 与 `expireStalePending` 的区别：不按 TTL，只按 sessionId。条件写钉住
+   * `status='pending'`：与人工 grant/deny 并发时由数据库行锁决出唯一赢家，
+   * 已 granted/denied/consumed 的单绝不会被覆盖。`decidedBy` 用系统 actor
+   * `system:session-aborted`（与 TTL 扫描的 `system:approval-ttl` 区分，审计
+   * 能看出是「会话被中止」而不是「没人处理超时」）。
+   *
+   * 返回真正命中的 approvalKey 列表，供调用方把关联的 awaiting_approval
+   * 台账行一并 settle。幂等：重复调用命中 0 行。
+   */
+  async expirePendingForSession(
+    sessionId: string,
+    decidedBy = "system:session-aborted",
+    now: Date = new Date(),
+  ): Promise<{ expired: number; approvalKeys: string[] }> {
+    const result = await this.approvals
+      .createQueryBuilder()
+      .update(AgentApproval)
+      .set({ status: "expired", decidedBy, decidedAt: now })
+      .where('"sessionId" = :sessionId', { sessionId })
+      .andWhere('"status" = :pending', { pending: "pending" })
+      .returning(["approvalKey"])
+      .execute();
+    const rows = (result.raw ?? []) as Array<{ approvalKey?: string }>;
+    const approvalKeys = rows
+      .map((row) => row.approvalKey)
+      .filter((key): key is string => typeof key === "string");
+    if (approvalKeys.length > 0) {
+      return { expired: approvalKeys.length, approvalKeys };
+    }
+    const affected = result.affected ?? 0;
+    if (affected === 0) return { expired: 0, approvalKeys: [] };
+    // 驱动不回 RETURNING 行时的降级：按本次写入的 actor 回读。可能包含更早
+    // 同一 actor 已收口的行；调用方 settle 只命中 awaiting_approval，重复为 0。
+    const fallback = await this.approvals.find({
+      where: { sessionId, status: "expired", decidedBy },
+      select: { approvalKey: true },
+    });
+    return {
+      expired: affected,
+      approvalKeys: fallback.map((row) => row.approvalKey),
+    };
+  }
+
+  /**
    * 把超过 TTL 的 pending 单标成 `expired`（维护扫描调用）。
    *
    * 条件写钉住 `status='pending'`：与人工批准/拒绝并发时先到者赢，没抢到的
@@ -1197,8 +1308,18 @@ export class AgentApprovalsService {
     return { expired, sessionIds: [...sessionIds] };
   }
 
-  /** 会话还有没有未处置的审批单（resume 前置校验用）。 */
-  async hasPendingForSession(sessionId: string): Promise<boolean> {
+  /**
+   * 会话还有没有未处置的审批单（resume 前置校验用）。
+   *
+   * 默认只看 pending（既有调用方语义不变）。`includeGranted=true` 时委托
+   * `hasPendingOrGrantedForSession`：把 granted 未 consume 的 once 单也算作
+   * 「还在等」（审批 TTL sweep 的跳过判据，与 30 天 sweep 同口径）。
+   */
+  async hasPendingForSession(
+    sessionId: string,
+    includeGranted = false,
+  ): Promise<boolean> {
+    if (includeGranted) return this.hasPendingOrGrantedForSession(sessionId);
     const pending = await this.approvals.find({
       where: { sessionId, status: "pending" },
       take: 1,
@@ -1235,10 +1356,18 @@ export class AgentApprovalsService {
    * `pending` 尚未被批准；`granted` 已批准但尚未被 consume——两者都意味着会话
    * 的等待尚未结束（R296 竞态会让 granted 单挂在 waiting_input 上），不能收敛。
    * `consumed` / `denied` / `expired` 都已终局，不拦。
+   *
+   * 只看 `scope:"once"`：会话级授权行（`scope:"session"`）是批准时系统派生的
+   * 内部免审实现，不代表有人正在处置；把它算进来会让 once 单已终局的
+   * waiting_input 会话被永久跳过。
    */
   async hasPendingOrGrantedForSession(sessionId: string): Promise<boolean> {
     const open = await this.approvals.find({
-      where: { sessionId, status: In(["pending", "granted"]) },
+      where: {
+        sessionId,
+        scope: "once",
+        status: In(["pending", "granted"]),
+      },
       take: 1,
     });
     return open.length > 0;

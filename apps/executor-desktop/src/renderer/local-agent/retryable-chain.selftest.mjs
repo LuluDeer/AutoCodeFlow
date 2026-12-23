@@ -41,7 +41,9 @@ function loadTsModule(file, deps = {}) {
 }
 
 const preloadView = loadTsModule(resolve(srcRoot, 'preload/local-app-control-view.ts'));
-const connApi = loadTsModule(resolve(here, 'connection-api.ts'));
+const connApi = loadTsModule(resolve(here, 'connection-api.ts'), {
+  './followup-texts': loadTsModule(resolve(here, 'followup-texts.ts'), { '../i18n': { getRendererLocale: () => 'zh' } }),
+});
 const connText = loadTsModule(resolve(here, 'texts-connect.ts'));
 
 /** 与 preload 的 safeLocalText 同口径的最小消毒替身（只验「截断 + 脱敏仍生效」）。 */

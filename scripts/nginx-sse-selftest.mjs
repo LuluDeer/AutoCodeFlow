@@ -47,6 +47,9 @@ const API_DIR = path.join(REPO_ROOT, 'apps', 'admin-api');
 const NGINX_CONF_SRC = path.join(REPO_ROOT, 'infra', 'nginx', 'default.conf');
 
 const DOCKER_MODE = process.env.NGINX_SKIP_DOCKER !== '1';
+// Docker Desktop（macOS/Windows）的 host 网络是 Linux VM 的网络命名空间，不是宿主。
+// 仅非 Linux 改走 bridge；Linux 保持原有 host 网络路径不变。
+const USE_HOST_NETWORK = process.platform === 'linux';
 const STAMP = Date.now();
 const PG_CONTAINER = `acf-nginx-pg-${STAMP}`;
 const REDIS_CONTAINER = `acf-nginx-redis-${STAMP}`;
@@ -134,6 +137,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = (cmd, args, opts = {}) =>
   spawnSync(cmd, args, { encoding: 'utf8', timeout: 300_000, ...opts });
 const hasCommand = (cmd) => run('sh', ['-c', `command -v ${cmd}`]).status === 0;
+
+/**
+ * Docker Desktop（macOS/Windows）的 bridge 容器访问宿主上的 admin-api，需要用
+ * host-gateway 的 IPv4 字面量作 upstream：变量 proxy_pass 遇到主机名会查询
+ * resolver，而本环境的 127.0.0.11:53 不提供解析；IP 字面量不走 DNS，也不改
+ * 被测 conf 的 resolver 语义。Linux 仍走原 host 网络路径（不调用本函数）。
+ */
+function resolveHostGatewayIPv4() {
+  const probe = run('docker', [
+    'run', '--rm', '--add-host', 'host.docker.internal:host-gateway',
+    '--entrypoint', 'getent', 'nginx:alpine', 'ahostsv4', 'host.docker.internal',
+  ]);
+  const ipv4 = (probe.stdout || '')
+    .split(/\s+/)
+    .find((token) => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(token));
+  if (probe.status !== 0 || !ipv4) {
+    throw new Error(`无法解析 Docker 宿主网关 IPv4: ${probe.stderr || probe.stdout || `exit ${probe.status}`}`);
+  }
+  return ipv4;
+}
 
 async function waitForHttp(url, timeoutMs = 90_000) {
   const deadline = Date.now() + timeoutMs;
@@ -434,9 +457,11 @@ async function main() {
   // 说明：只替换「上游地址」（compose 服务名 → 本机回环）与「监听端口」
   // （80 → 随机高端口，避开宿主已有 80 监听）。location/缓冲/超时/limit 等
   // 被验证的语义全部保持原件。
-  // 网络用 --network host：bridge 下 docker0 → 宿主回环的转发在部分环境
+  // Linux 用 --network host：bridge 下 docker0 → 宿主回环的转发在部分环境
   // 受防火墙/NAT 限制（实测 504），host 模式让"经 nginx 反代"这一被测语义
-  // 不受容器网络干扰。
+  // 不受容器网络干扰。Docker Desktop（macOS/Windows）的 host 模式是 Linux VM
+  // 的网络命名空间，容器内 127.0.0.1 不是宿主回环；该平台改用 bridge + 发布
+  // PROXY_PORT + 数值 host-gateway IPv4 上游（见 resolveHostGatewayIPv4）。
   //
   // DEP-HA-1 之后 conf 的上游不再是静态 `proxy_pass http://admin-api:3105`，
   // 而是「server 级 set 变量 + 运行时再解析」：
@@ -446,7 +471,8 @@ async function main() {
   // 换成 **IP 字面量** 是关键：nginx 对字面量不做 DNS 查询，因此不需要
   // resolver——而原件里的 `resolver 127.0.0.11` 是 Docker 内嵌 DNS，host 网络
   // 下不可达，若保留服务名会解析超时 → 502（本脚本首跑即撞到这一点）。
-  const upstreamAddr = `127.0.0.1:${API_PORT}`;
+  const upstreamHost = USE_HOST_NETWORK ? '127.0.0.1' : resolveHostGatewayIPv4();
+  const upstreamAddr = `${upstreamHost}:${API_PORT}`;
   const conf = readFileSync(NGINX_CONF_SRC, 'utf8')
     .replace(/admin-api:3105/g, upstreamAddr)
     .replace(/listen 80;/, `listen ${PROXY_PORT};`);
@@ -461,9 +487,12 @@ async function main() {
     `上游替换未生效（期望 set $admin_api_upstream ${upstreamAddr};）`,
   );
 
+  const nginxNetworkArgs = USE_HOST_NETWORK
+    ? ['--network', 'host']
+    : ['--publish', `${PROXY_PORT}:${PROXY_PORT}`, '--add-host', 'host.docker.internal:host-gateway'];
   const nginx = run('docker', [
     'run', '-d', '--name', NGINX_CONTAINER,
-    '--network', 'host',
+    ...nginxNetworkArgs,
     '-v', `${confPath}:/etc/nginx/conf.d/default.conf:ro`,
     'nginx:alpine',
   ]);

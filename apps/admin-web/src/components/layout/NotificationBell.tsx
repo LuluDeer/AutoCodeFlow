@@ -316,7 +316,8 @@ export default function NotificationBell() {
   const isAdmin = user?.role === "admin";
 
   const [open, setOpen] = useState(false);
-  const [unread, setUnread] = useState(0);
+  // null = 未知（首次尚未取到 / 读取失败且无上次已知值）；number = 已知计数（含 0）。
+  const [unread, setUnread] = useState<number | null>(null);
   const [listState, setListState] = useState<ListState>({ status: "idle" });
   const [busy, setBusy] = useState(false);
   const aliveRef = useRef(true);
@@ -328,7 +329,7 @@ export default function NotificationBell() {
     };
   }, []);
 
-  /** 读失败保留上次计数（不谎报 0），下次打开/操作再刷新。 */
+  /** 读失败保留上次已知计数；若从未取到则维持 null（铃上显示 unknown，不谎报 0）。 */
   const refreshUnread = useCallback(async () => {
     if (!token) {
       setUnread(0);
@@ -378,7 +379,7 @@ export default function NotificationBell() {
       try {
         const updated = await markNotificationRead(item.id);
         if (aliveRef.current) {
-          setUnread((u) => Math.max(0, u - 1));
+          setUnread((u) => (u === null ? null : Math.max(0, u - 1)));
           setListState((prev) =>
             prev.status === "ready"
               ? {
@@ -430,7 +431,7 @@ export default function NotificationBell() {
   }, [busy, token, refreshUnread]);
 
   const hasUnread =
-    unread > 0 ||
+    (unread ?? 0) > 0 ||
     (listState.status === "ready" && listState.items.some((n) => !n.readAt));
 
   const handleOpenInbox = () => {
@@ -480,7 +481,19 @@ export default function NotificationBell() {
           data-testid="notification-bell"
           style={{ display: "inline-flex" }}
         >
-          {unread > 0 ? (
+          {unread === null ? (
+            <span
+              data-testid="notification-unread-unknown"
+              title={`? · ${t("shell.notification.retry")}`}
+              aria-label={`? · ${t("shell.notification.retry")}`}
+              role="img"
+              style={{ display: "inline-flex" }}
+            >
+              <Badge count="?" size="small" color="default">
+                <BellOutlined style={{ fontSize: 16 }} />
+              </Badge>
+            </span>
+          ) : unread > 0 ? (
             <Badge
               count={unread}
               size="small"

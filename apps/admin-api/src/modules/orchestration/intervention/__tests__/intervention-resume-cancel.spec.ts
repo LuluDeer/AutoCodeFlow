@@ -56,6 +56,7 @@ function harness(over: Record<string, unknown> = {}) {
     children: [] as Array<Record<string, unknown>>,
     cancelRows: {} as Record<string, unknown[] | undefined>,
     writes: [] as Array<{ sql: string; params: unknown[] }>,
+    claimedSlices: [] as string[],
     ...over,
   } as any;
 
@@ -97,6 +98,12 @@ function harness(over: Record<string, unknown> = {}) {
       fn({
         query: jest.fn(async (sql: string, params?: unknown[]) => {
           state.writes.push({ sql, params: params ?? [] });
+          if (/forkBudgetReleased/.test(sql) && /jsonb_set/.test(sql)) {
+            const id = String(params?.[0]);
+            if (state.claimedSlices.includes(id)) return [];
+            state.claimedSlices.push(id);
+            return [{ id }];
+          }
           if (/INSERT INTO "orchestration_trace_span"/.test(sql)) return [];
           if (/INSERT INTO "orchestration_intervention"/.test(sql)) {
             if (state.duplicate.length === 0) {
@@ -396,7 +403,11 @@ describe("ADR-053 cancel（单测/内存替身）", () => {
       CHILD_1,
     ]);
     expect(budget.release).toHaveBeenCalledTimes(2);
-    expect(budget.release).toHaveBeenCalledWith(ALLOC, "1.0000");
+    expect(budget.release).toHaveBeenCalledWith(
+      ALLOC,
+      "1.0000",
+      expect.anything(),
+    );
     expect(leases.release).toHaveBeenCalledWith("lease-1", "7");
     expect(handle.releasedLeaseIds).toEqual(["lease-1", "lease-child-1"]);
     expect(handle.cancelledAgentRuns).toHaveLength(2);

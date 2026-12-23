@@ -95,6 +95,11 @@ export interface CapabilityFormValues {
   sourceType: CapabilitySourceType;
   sourceRef?: string;
   manifestText: string;
+  /** R31 治理字段：空串 = 未声明（新建省略；编辑时提交 null 清空）。 */
+  owner?: string;
+  backer?: string;
+  versionPin?: string;
+  attestationText?: string;
 }
 
 type OptionalObjectResult =

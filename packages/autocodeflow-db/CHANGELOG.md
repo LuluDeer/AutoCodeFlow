@@ -2,6 +2,29 @@
 
 所有对外可见的变更记录在本文件。格式参照 Keep a Changelog；版本遵循语义化版本。
 
+## [0.4.0](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-db-v0.3.5...autocodeflow-db-v0.4.0) (2026-12-22)
+
+
+### Features
+
+* **platform:** 时区/告警/回连/脱敏与构建摘要收口 ([7378b81](https://github.com/LuluDeer/AutoCodeFlow/commit/7378b815207696c55f06dae09f82928747f9c63e))
+
+
+### Bug Fixes
+
+* **platform:** 守卫假绿/死 selftest、Python TZ 与 SDK 截断内存 ([4ff97a6](https://github.com/LuluDeer/AutoCodeFlow/commit/4ff97a68488fa9f482aa45b379751bf372be3ac0))
+
+
+### Documentation
+
+* 重构规范化 README 与核心文档、升级对外双语并更新 v2.6.0 品牌图与真栈截图 ([7de6a30](https://github.com/LuluDeer/AutoCodeFlow/commit/7de6a3010cc203f74b65443c4479a5e5ed1576c9))
+
+## [Unreleased]
+
+### Bug Fixes
+
+* **autocodeflow-db:** PostgreSQL 连接默认经 libpq `options` 将会话 `TimeZone` 钉到进程当前 IANA 时区（与 `statement_timeout` 拼在同一 `options` 串，对齐 admin-api 同口径）；新增 `session_timezone` 显式覆盖/`""` opt-out 与 `AUTOFLOW_DB_SESSION_TIMEZONE` 环境变量入口。
+
 ## [0.3.5](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-db-v0.3.4...autocodeflow-db-v0.3.5) (2026-12-16)
 
 

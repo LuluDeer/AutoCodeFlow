@@ -34,6 +34,21 @@ describe("finalizeToolFailure（R67 搬出后的独立契约）", () => {
     expect(out.warnLog).toContain("session=s-1");
   });
 
+  it("写类超时的落库文案与 warn 日志都只含 safeMessage，不含原始凭据", () => {
+    const out = finalizeToolFailure({
+      ...base,
+      message: "timeout AUTOFLOW_TOKEN=sk-live-xxx",
+      safeMessage: "[REDACTED]",
+      isTimeout: true,
+      tier: "write",
+    });
+    expect(out.kind).toBe("unknown_timeout");
+    expect(out.patch.errorMessage).not.toContain("sk-live-xxx");
+    expect(out.patch.errorMessage).toContain("[REDACTED]");
+    expect(out.warnLog).not.toContain("sk-live-xxx");
+    expect(out.warnLog).toContain("[REDACTED]");
+  });
+
   it("危险类超时同样按「结果未知」处理（tier !== read）", () => {
     const out = finalizeToolFailure({
       ...base,

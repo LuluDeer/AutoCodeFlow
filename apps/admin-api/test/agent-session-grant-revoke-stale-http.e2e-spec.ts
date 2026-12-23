@@ -10,7 +10,8 @@
  *  · 前置复核：三条夹具行均 `scope='session'` / `status='granted'` / `expiresAt>now` /
  *    `revokedAt IS NULL`；
  *  · `POST /agent/sessions/:id/grants/revoke-stale`（无 body，ADMIN-only）：只撤 stale +
- *    NULL 指纹两行（`revokedCount=2 / skippedCount=0`），current 不动；响应顶层 6 键、
+ *    NULL 指纹两行（`revokedCount=2 / skippedCount=0`），current 不动；响应顶层 7 键
+ *    （R303 keyset 分页新增 additive 字段 `truncated`，本小批量场景恒为 false）、
  *    每行 4 键白名单，不出域 `argsDigest/preview/policyFingerprint`；
  *  · DB 副作用直查：被撤行翻 `revoked`、`revokedBy=admin`、`revokedAt` 非空；current
  *    行原样保持 `granted`；
@@ -20,6 +21,10 @@
  *    `detail.sessionId === sessionId`；
  *  · 幂等：重复调用 → `revokedCount=0 / skippedCount=0`，已撤行不再出现；
  *  · 鉴权：无 token → 401；低权 USER → 403。
+ *
+ * 本轮复验按 AGENTS §4.4 第 3 级执行（真 AppModule + 真 PG/Redis + supertest）；
+ * `truncated` 是 R303 keyset 分页的 additive 响应字段，顶层白名单必须随真栈契约同步，
+ * 且这两个小批量场景必须显式断言 `truncated === false`（不能只把键塞进数组）。
  *
  * R307-C 追加段（撤销原因 reason 真栈 e2e，同一 spec 内，夹具仍按 runId 隔离）：
  *  · 批量带 reason：`revokedCount=2 / skippedCount=0`，响应顶层与每行都不回显 reason；
@@ -359,7 +364,7 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
 
     const staleBody = staleRes.body?.data ?? staleRes.body;
 
-    // 键集白名单：响应顶层恰 6 键。
+    // 键集白名单：响应顶层恰 7 键（R303 keyset 分页新增 additive `truncated`）。
     const TOP_LEVEL_KEYS = [
       "revokedCount",
       "skippedCount",
@@ -367,8 +372,11 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
       "skipped",
       "auditRecorded",
       "auditFailures",
+      "truncated",
     ].sort();
     expect(Object.keys(staleBody).sort()).toEqual(TOP_LEVEL_KEYS);
+    // 小批量未触到 10 页硬上限：显式断言 additive 字段为 false。
+    expect(staleBody.truncated).toBe(false);
 
     expect(staleBody.revokedCount).toBe(2);
     expect(staleBody.skippedCount).toBe(0);
@@ -502,6 +510,7 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
     expect(againBody.skipped).toEqual([]);
     expect(againBody.auditRecorded).toBe(true);
     expect(againBody.auditFailures).toEqual([]);
+    expect(againBody.truncated).toBe(false);
     console.log(
       `[revoke-stale-http] idempotent body=${JSON.stringify(againBody)}`,
     );
@@ -604,6 +613,7 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
     expect(body.auditFailures).toEqual([]);
 
     // 响应不回显 reason：顶层键 / 每行键集 / 序列化串三处都不含 reason。
+    // 顶层 7 键：R303 additive `truncated` 在本小批量场景同样恒 false。
     const TOP_KEYS = [
       "revokedCount",
       "skippedCount",
@@ -611,8 +621,10 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
       "skipped",
       "auditRecorded",
       "auditFailures",
+      "truncated",
     ].sort();
     expect(Object.keys(body).sort()).toEqual(TOP_KEYS);
+    expect(body.truncated).toBe(false);
     expect(Object.keys(body)).not.toContain("reason");
     const ROW_KEYS = [
       "approvalKey",

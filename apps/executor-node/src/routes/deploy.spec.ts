@@ -6,7 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as childProcess from 'child_process';
 import { EventEmitter } from 'events';
-import type { AddressInfo } from 'net';
+import { mockDownloadDestFs, resetDownloadDestFsMock } from './download-dest-fs-automock.helper';
 
 jest.mock('fs');
 jest.mock('child_process');
@@ -527,23 +527,21 @@ describe('downloadPackage authentication', () => {
   // `networkPolicy.addresses.loopback.allowedUnderPrivateNetwork = false`
   // （开关开启也不放行 loopback）落地后真实闸会拒掉夹具 URL。故在此把闸打桩，
   // 闸自身由 `lib/ssrf-guard.spec.ts` / `lib/ssrf-deny-parity.spec.ts` 覆盖。
-  let guardSpies: jest.SpyInstance[] = [];
   beforeEach(() => {
     const guard = require('../lib/ssrf-guard') as typeof import('../lib/ssrf-guard');
-    guardSpies = [
-      jest.spyOn(guard, 'assertSafeHttpUrl').mockImplementation(() => {}),
-      jest.spyOn(guard, 'assertSafeDnsResolution').mockResolvedValue([]),
-    ];
+    jest.spyOn(guard, 'assertSafeHttpUrl').mockImplementation(() => {});
+    jest.spyOn(guard, 'assertSafeDnsResolution').mockResolvedValue([]);
+    mockDownloadDestFs(mockFs);
   });
   afterEach(() => {
-    for (const spy of guardSpies) spy.mockRestore();
-    guardSpies = [];
+    jest.restoreAllMocks();
+    resetDownloadDestFsMock(mockFs);
   });
 
   function listen(server: http.Server): Promise<number> {
     return new Promise((resolve) =>
       server.listen(0, '127.0.0.1', () => {
-        resolve((server.address() as AddressInfo).port);
+        resolve((server.address() as import('net').AddressInfo).port);
       }),
     );
   }

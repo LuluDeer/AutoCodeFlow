@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createLucideStub, createUiStub } from './selftest-ui-stub.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rendererRoot = resolve(here, '..');
@@ -54,7 +55,9 @@ globalThis.window = {
 const tabSwitch = loadTsModule(resolve(rendererRoot, 'tab-switch.ts'));
 const vm = loadTsModule(resolve(acfRoot, 'view-model.ts'));
 const connText = loadTsModule(resolve(here, 'texts-connect.ts'));
-const connApi = loadTsModule(resolve(here, 'connection-api.ts'));
+const connApi = loadTsModule(resolve(here, 'connection-api.ts'), {
+  './followup-texts': loadTsModule(resolve(here, 'followup-texts.ts'), { '../i18n': { getRendererLocale: () => 'zh' } }),
+});
 const acfApiStub = {
   isAcfConsoleBridgeAvailable: () => true,
   getSession: async () => null,
@@ -62,6 +65,8 @@ const acfApiStub = {
 };
 const panel = loadTsModule(resolve(here, 'components/ConnectionPanel.tsx'), {
   react: { ...React, default: React },
+  '../../ui': createUiStub(React.createElement),
+  'lucide-react': createLucideStub(React.createElement),
   '../connection-api': connApi,
   '../texts-connect': connText,
   '../../tab-switch': tabSwitch,
@@ -82,6 +87,8 @@ const sopPanel = loadTsModule(resolve(acfRoot, 'components/SopPanel.tsx'), {
   '../view-model': vm,
   './shared': sharedStub,
   '../texts-gate': { tGate: (key) => key, setGateLocale: () => {} },
+  '../../ui': createUiStub(React.createElement),
+  'lucide-react': createLucideStub(React.createElement),
 });
 
 let passed = 0;

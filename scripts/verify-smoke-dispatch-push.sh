@@ -31,7 +31,7 @@
 #   ⚠️ R05（2026-11-05）语义修正：B4/B5 的取样地址从 **loopback** 改成**私网 IP**。
 #      契约（`packages/executor-protocol/protocol.json`）写的是
 #      `loopback.allowedUnderPrivateNetwork=false` + `switch.semantics`「开关开启 ⇒ 放行
-#      privateIPv4；其余五类一律仍拒」⇒ **loopback 在两种开关状态下都拒**，用 loopback
+#      privateIPv4；其余六类一律仍拒」⇒ **loopback 在两种开关状态下都拒**，用 loopback
 #      根本测不出开关效果；旧实现却把 loopback 放进解锁组（`grid:loopback@on:admin`）⇒
 #      旧脚本以「运行时实测」为准写成 loopback 是对的**归因**、错的**期望**。
 #

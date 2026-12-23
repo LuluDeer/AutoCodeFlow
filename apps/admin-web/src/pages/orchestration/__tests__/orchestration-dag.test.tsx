@@ -70,8 +70,10 @@ describe('P4-C 图详情 DAG 视图', () => {
     renderDetail();
 
     const dag = await screen.findByTestId('orch-dag');
-    const employee = await within(dag).findByRole('button', { name: /employee-a/, description: '已入队' });
-    expect(employee.textContent).toContain('已入队');
+    // R33 聚合：单 attempt 的 queued 也属于「全排队/未开始」，DAG 上折叠为 pending；
+    // 抽屉里的节点实例仍显示精确状态「已入队」。
+    const employee = await within(dag).findByRole('button', { name: /employee-a/, description: '待运行' });
+    expect(employee.textContent).toContain('待运行');
     expect(employee.textContent).not.toContain('queued');
     expect(within(dag).getByRole('button', { name: /approval-1/ }).hasAttribute('aria-describedby')).toBe(false);
     fireEvent.click(employee);
@@ -83,7 +85,7 @@ describe('P4-C 图详情 DAG 视图', () => {
     expect(screen.queryByTestId('orch-escalation-age')).toBeNull();
 
     await act(async () => { await i18n.changeLanguage('en'); });
-    expect(employee.textContent).toContain('Queued');
+    expect(employee.textContent).toContain('Pending');
     expect(drawer.textContent).toContain('Checkpoint 2');
     expect(within(drawer).getByText('SLA duration').nextElementSibling?.textContent).toBe('1m 2s');
     expect(drawer.textContent).toContain(`SLA due ${formatDateTime(queued.slaAt)}`);

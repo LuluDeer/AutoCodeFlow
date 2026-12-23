@@ -88,12 +88,24 @@ function harness(
         : undefined,
     ),
   };
+  const policySnapshot = {
+    getSnapshot: jest.fn(() => ({
+      policy: {
+        writeRequiresApproval: false,
+        dangerousRequiresApproval: true,
+        allowDangerous: false,
+      },
+      executableSourceGate: true,
+    })),
+  };
   const ctl = new AgentController(
     sessions as never,
     { resolveBudget: jest.fn() } as never,
     approvals as unknown as AgentApprovalsService,
     queue as never,
     config as never,
+    ...Array(15).fill(null),
+    policySnapshot as never,
   );
   return { ctl, approval, approvals, sessions, queue };
 }

@@ -212,6 +212,13 @@ describe('Round13-A：项目写后必须失效详情/统计键（跨页 stale ca
     fireEvent.click((await screen.findAllByRole('button', { name: /成员/ }))[0]);
     await screen.findByText('#7');
     fireEvent.click(await screen.findByRole('button', { name: /移除/ }));
+    // R32：移除先弹 Popconfirm；确认键是气泡按钮容器里最后一个（文案「移除」）。
+    const ok = await waitFor(() => {
+      const btns = document.querySelectorAll('.ant-popconfirm-buttons button');
+      expect(btns.length).toBeGreaterThan(0);
+      return btns[btns.length - 1] as HTMLButtonElement;
+    });
+    fireEvent.click(ok);
     await waitFor(() => expect(projectsApi.removeMember).toHaveBeenCalledTimes(1));
 
     await waitFor(() =>

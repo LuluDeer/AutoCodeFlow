@@ -3,11 +3,9 @@
 审计对象：packages/autocodeflow-http/autocodeflow_http/client.py
 
 轴 1（重试/退避上限）：_WaitWithRetryAfter 对服务器 Retry-After 取
-max(backoff, parsed)，**没有上限**：服务端/代理回 Retry-After: 3600 时
-客户端会真睡一小时（RetryConfig.max_wait_sec 只约束自身指数退避），
-任务的执行预算被单次退避吃穿。这里要求提供一个可选的、显式的上限开关
-（默认 None 保持"无条件尊重服务端"的既有行为，该行为已被
-test_retry_after_header_influences_wait 钉死，不破坏）。
+max(backoff, parsed)。R134-A1 加了可选上限开关（当时默认 None 保持
+"无条件尊重服务端"的既有行为）；F5 起 RetryConfig 默认 300s，服务端/代理
+回 Retry-After: 3600 不再能让客户端真睡一小时；显式 None 仍保留旧语义。
 
 注（2026-10-26 更新，P3-5）：「熔断态抛裸 RuntimeError、调用方无法与编程错误
 区分」的发现已修复——现抛 ``CircuitBreakerOpenError``（RuntimeError 子类，
@@ -30,9 +28,12 @@ BASE = "http://api.example.com"
 class TestRetryAfterHasABound:
     """轴 1：服务器指定的等待时间必须有可配置上限。"""
 
-    def test_retry_config_default_keeps_server_directive(self):
-        """默认 None = 继续无条件尊重 Retry-After（既有契约，不改）。"""
-        assert RetryConfig().max_retry_after_sec is None
+    def test_retry_config_default_is_finite_300s(self):
+        """F5: 默认 300s 封顶，而不是无上限的 None。"""
+        from autocodeflow_http.client import DEFAULT_MAX_RETRY_AFTER_SEC
+
+        assert DEFAULT_MAX_RETRY_AFTER_SEC == 300.0
+        assert RetryConfig().max_retry_after_sec == 300.0
 
     @pytest.mark.asyncio
     async def test_retry_after_wait_is_capped(self, respx_mock):
@@ -63,7 +64,7 @@ class TestRetryAfterHasABound:
 
     @pytest.mark.asyncio
     async def test_unconfigured_client_still_honours_retry_after(self, respx_mock):
-        """回归护栏：默认 None 时逐秒尊重服务端指令（不引入隐形上限）。"""
+        """回归护栏：默认 300s 封顶下，小值仍逐秒尊重服务端指令。"""
         route = respx_mock.get(BASE + "/data").mock(
             side_effect=[
                 httpx.Response(429, headers={"Retry-After": "0.2"}),

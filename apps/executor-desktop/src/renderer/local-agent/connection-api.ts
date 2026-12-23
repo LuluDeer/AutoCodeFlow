@@ -9,6 +9,8 @@
  * `unknown` 只由渲染层归一化产生（桥返回了形状不合法的状态）；主进程从不返回它。
  * texts-connect 不为它提供文案，面板对它显示 connectionUnknownLabel()。
  */
+import { followupLocale, tFollow, tFollowForLocale } from './followup-texts';
+
 export type ConnectionState =
   | 'unconfigured'
   | 'connecting'
@@ -124,7 +126,7 @@ export function hasLocalAppsBridge(api?: ConnectionApi): boolean {
 export function connectionApi(): ConnectionApi {
   const api = bridge();
   if (!api || !hasConnectionBridge()) {
-    throw new Error('中台连接桥不可用：请更新执行器桌面端');
+    throw new Error(tFollow('followup.conn.bridgeMissing'));
   }
   return api as ConnectionApi;
 }
@@ -190,10 +192,8 @@ export function setConnStatusLocale(locale: ConnStatusLocale | null): void {
 
 /** 未知态文案（state 不合法时显示，绝不渲染孤立的分隔符）。 */
 export function connectionUnknownLabel(): string {
-  const english = statusLocale
-    ? statusLocale === 'en'
-    : typeof navigator !== 'undefined' && typeof navigator.language === 'string' && /^en\b/i.test(navigator.language);
-  return english ? 'Unknown' : '未知';
+  const locale: ConnStatusLocale = statusLocale ?? followupLocale();
+  return tFollowForLocale(locale, 'followup.conn.unknownState');
 }
 
 /**
@@ -233,22 +233,22 @@ function unknownStatus(message = ''): ConnectionStatus {
 export async function getConnectionStatus(api?: ConnectionApi): Promise<ConnectionStatus> {
   const target = api ?? connectionApi();
   return normalizeConnectionStatus(
-    await call<unknown>(() => target.getConnectionStatus(), '连接状态读取失败'),
+    await call<unknown>(() => target.getConnectionStatus(), tFollow('followup.conn.statusReadFailed')),
   );
 }
 
 export async function probeConnection(api?: ConnectionApi): Promise<ConnectionStatus> {
   const target = api ?? connectionApi();
   return normalizeConnectionStatus(
-    await call<unknown>(() => target.probeConnection(), '中台探活失败'),
+    await call<unknown>(() => target.probeConnection(), tFollow('followup.conn.probeFailed')),
   );
 }
 
 export async function listLocalPrograms(api?: ConnectionApi): Promise<LocalProgram[]> {
   const target = api ?? connectionApi();
-  const raw = await call<unknown>(() => target.listLocalPrograms(), '本机程序列表读取失败');
+  const raw = await call<unknown>(() => target.listLocalPrograms(), tFollow('followup.conn.programListReadFailed'));
   if (!Array.isArray(raw)) {
-    throw new Error('中台程序列表响应不是数组，已拒绝展示');
+    throw new Error(tFollow('followup.conn.programListNotArray'));
   }
   return raw.slice(0, 100)
     .map((item): LocalProgram | null => {
@@ -284,7 +284,7 @@ function isDeployedListPayload(raw: unknown): boolean {
 
 /** 把 apps:list（经 preload 投影）归一成可渲染的安全字段；失败形状直接抛错。 */
 export function normalizeDeployedApps(raw: unknown): LocalDeployedApp[] {
-  if (!isDeployedListPayload(raw)) throw new Error('本机部署程序列表响应非法');
+  if (!isDeployedListPayload(raw)) throw new Error(tFollow('followup.conn.deployedListInvalid'));
   const rows = rowsOf(raw, ['items', 'list', 'apps', 'deployedApps']);
   return rows.slice(0, 200)
     .map((item): LocalDeployedApp | null => {
@@ -312,15 +312,15 @@ export async function listDeployedApps(api?: ConnectionApi): Promise<LocalDeploy
   const target = api ?? connectionApi();
   const fn = target.localAgentListDeployedApps;
   if (typeof fn !== 'function') {
-    throw new Error('本机部署程序桥不可用：请更新执行器桌面端');
+    throw new Error(tFollow('followup.conn.deployedBridgeMissing'));
   }
-  const raw = await call<unknown>(() => fn.call(target), '本机部署程序列表读取失败');
+  const raw = await call<unknown>(() => fn.call(target), tFollow('followup.conn.deployedListReadFailed'));
   return normalizeDeployedApps(raw);
 }
 
 export function normalizeRunningApps(raw: unknown): LocalRunningMap {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error('本机运行态响应非法');
+    throw new Error(tFollow('followup.conn.runningInvalid'));
   }
   const rec = raw as Record<string, unknown>;
   const out: LocalRunningMap = {};
@@ -344,8 +344,8 @@ export function normalizeRunningApps(raw: unknown): LocalRunningMap {
 export async function getRunningApps(api?: ConnectionApi): Promise<LocalRunningMap> {
   const target = api ?? connectionApi();
   const fn = target.localAgentGetRunningApps;
-  if (typeof fn !== 'function') throw new Error('本机运行态桥不可用：请更新执行器桌面端');
-  const raw = await call<unknown>(() => fn.call(target), '本机运行态读取失败');
+  if (typeof fn !== 'function') throw new Error(tFollow('followup.conn.runningBridgeMissing'));
+  const raw = await call<unknown>(() => fn.call(target), tFollow('followup.conn.runningReadFailed'));
   return normalizeRunningApps(raw);
 }
 
@@ -355,7 +355,7 @@ export async function getExecutorStatus(api?: ConnectionApi): Promise<boolean | 
   const fn = target?.localAgentGetExecutorStatus;
   if (typeof fn !== 'function') return null;
   try {
-    const raw = await call<unknown>(() => fn.call(target as ConnectionApi), 'executor 状态读取失败');
+    const raw = await call<unknown>(() => fn.call(target as ConnectionApi), tFollow('followup.conn.executorStatusReadFailed'));
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     return (raw as Record<string, unknown>).running === true;
   } catch {
@@ -389,17 +389,17 @@ export async function readLocalAppLog(
   fromLine = 0,
 ): Promise<LocalAppLog> {
   const fn = api.localAgentReadAppLog;
-  if (typeof fn !== 'function') throw new Error('本机日志桥不可用：请更新执行器桌面端');
+  if (typeof fn !== 'function') throw new Error(tFollow('followup.conn.logBridgeMissing'));
   const raw = await call<unknown>(
     () => fn.call(api, { appId, releaseKey, fromLine }),
-    '本机程序日志读取失败',
+    tFollow('followup.conn.logReadFailed'),
   );
   return normalizeAppLog(raw);
 }
 
 function normalizeControlResult(raw: unknown): LocalAppControlResult {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error('本机程序启停响应非法');
+    throw new Error(tFollow('followup.conn.controlInvalid'));
   }
   const rec = raw as Record<string, unknown>;
   return {
@@ -420,7 +420,7 @@ function normalizeControlResult(raw: unknown): LocalAppControlResult {
  */
 function controlResultOf(raw: unknown, fallback: string): LocalAppControlResult {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error('本机程序启停响应非法');
+    throw new Error(tFollow('followup.conn.controlInvalid'));
   }
   const env = raw as { ok?: unknown; data?: unknown; error?: unknown; retryable?: unknown };
   if (env.ok === false) {
@@ -457,8 +457,8 @@ export async function startLocalApp(
   releaseKey: string,
 ): Promise<LocalAppControlResult> {
   const fn = api.localAgentStartApp;
-  if (typeof fn !== 'function') throw new Error('本机程序启动桥不可用');
-  return controlResultOf(await fn.call(api, appId, releaseKey), '启动失败');
+  if (typeof fn !== 'function') throw new Error(tFollow('followup.conn.startBridgeMissing'));
+  return controlResultOf(await fn.call(api, appId, releaseKey), tFollow('followup.conn.startFailed'));
 }
 
 export async function stopLocalApp(
@@ -467,8 +467,8 @@ export async function stopLocalApp(
   releaseKey: string,
 ): Promise<LocalAppControlResult> {
   const fn = api.localAgentStopApp;
-  if (typeof fn !== 'function') throw new Error('本机程序停止桥不可用');
-  return controlResultOf(await fn.call(api, appId, releaseKey), '停止失败');
+  if (typeof fn !== 'function') throw new Error(tFollow('followup.conn.stopBridgeMissing'));
+  return controlResultOf(await fn.call(api, appId, releaseKey), tFollow('followup.conn.stopFailed'));
 }
 
 export async function copyText(text: string): Promise<{ ok: boolean; error?: string }> {
@@ -478,7 +478,7 @@ export async function copyText(text: string): Promise<{ ok: boolean; error?: str
       electronAPI?: { writeClipboardText?: (value: string) => Promise<unknown> };
     }).electronAPI;
   const fn = api?.writeClipboardText;
-  if (typeof fn !== 'function') return { ok: false, error: '复制桥不可用' };
+  if (typeof fn !== 'function') return { ok: false, error: tFollow('followup.conn.copyBridgeMissing') };
   try {
     const raw = await fn.call(api, text.slice(0, 4096));
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false };
@@ -488,7 +488,7 @@ export async function copyText(text: string): Promise<{ ok: boolean; error?: str
       ...(typeof rec.error === 'string' ? { error: boundedText(rec.error, 120) } : {}),
     };
   } catch (err) {
-    return { ok: false, error: errorMessage(err, '复制失败') };
+    return { ok: false, error: errorMessage(err, tFollow('followup.conn.copyFailed')) };
   }
 }
 

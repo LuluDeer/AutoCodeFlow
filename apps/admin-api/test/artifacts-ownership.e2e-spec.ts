@@ -4,7 +4,10 @@ import { DataSource } from "typeorm";
 import { createTestApp } from "./helpers/app.helper";
 import { ArtifactsService } from "../src/modules/artifacts/artifacts.service";
 import { UserRole } from "../src/modules/users/entities/user.entity";
-import type { AuthUser } from "../src/common/interfaces/auth-user.interface";
+import type {
+  ApiKeyUser,
+  AuthUser,
+} from "../src/common/interfaces/auth-user.interface";
 
 /**
  * AGENTS §4.4 第 3 级：真 PG + 真 Nest + 真 service。
@@ -31,6 +34,14 @@ describe("Artifacts ownership (real PG e2e)", () => {
       username: `e2e-u${id}`,
       role: isAdmin ? UserRole.ADMIN : UserRole.USER,
     }) as AuthUser;
+  const apiKeyViewer = (userId: number): ApiKeyUser =>
+    ({
+      type: "apiKey",
+      userId,
+      keyPrefix: "acf_e2e",
+      apiKeyId: 0,
+      scope: "readonly",
+    }) as ApiKeyUser;
 
   beforeAll(async () => {
     const dbName = process.env.DB_DATABASE ?? "";
@@ -109,5 +120,26 @@ describe("Artifacts ownership (real PG e2e)", () => {
     expect(adminIds).toContain(taskIds[2]);
 
     // 写面不因本切片放宽：role=user 直调 phrase/approve 端点 403 由 agent 单测覆盖。
+  });
+
+  it("C1：readonly API Key 只读其归属用户的产物（不能跨用户）；缺 userId fail-closed", async () => {
+    const q = {
+      page: 1,
+      pageSize: 50,
+      q: `report-${runId}`,
+    } as never;
+
+    const key = await svc.listArtifactRows(q, apiKeyViewer(u1Id));
+    const keyIds = (key.items as Array<{ taskId: string }>).map(
+      (r) => r.taskId,
+    );
+    expect(keyIds).toContain(taskIds[0]);
+    expect(keyIds).not.toContain(taskIds[1]);
+    expect(keyIds).not.toContain(taskIds[2]);
+    expect(key.total).toBe(1);
+
+    await expect(
+      svc.listArtifactRows(q, { type: "apiKey" } as never),
+    ).rejects.toMatchObject({ errorCode: "TASK_NOT_OWNER" });
   });
 });

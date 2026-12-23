@@ -10,6 +10,10 @@ import { PassportStrategy } from "@nestjs/passport";
 import { ExtractJwt, Strategy } from "passport-jwt";
 import type { Request } from "express";
 import { UsersService } from "../../users/users.service";
+import { InjectRepository } from "@nestjs/typeorm";
+import { Repository } from "typeorm";
+import { RefreshToken } from "../entities/refresh-token.entity";
+import { checkSessionValidity } from "../session-validity.util";
 
 export interface JwtPayload {
   sub: number;
@@ -149,6 +153,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
     configService: ConfigService,
     private usersService: UsersService,
+    @InjectRepository(RefreshToken)
+    private readonly refreshTokenRepo: Repository<RefreshToken>,
   ) {
     super({
       jwtFromRequest: extractJwtFromRequest,
@@ -188,19 +194,23 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     // 401 而**不是** 404：向"持有看似有效令牌"的调用方区分「用户不存在」与
     // 「令牌无效」会构成存在性预言机（见 catalog 里 TOKEN_USER_NOT_FOUND 的说明）。
     if (!user) throw new AppError("TOKEN_USER_NOT_FOUND");
-    // S1: reject disabled accounts even when their JWT is still valid
-    // （用 ACCOUNT_INACTIVE 而非 ACCOUNT_DISABLED：本条路径旧实现是
-    //   `UnauthorizedException("Account is disabled")` = **401**，与登录链一致；
-    //   而 ACCOUNT_DISABLED 是 403（另一条语义，见 catalog 注释）。状态码属对外
-    //   契约，spec 明文断言 401，故不能为了「文案一样」换码。）
-    if (!user.isActive) throw new AppError("ACCOUNT_INACTIVE");
-    // WIKI-AUTH-REVOC: 会话版本比对——payload.ver 是签发时刻快照，库中
-    // sessionVersion 在 logout / 改密时原子 +1，不一致即「令牌签发后该用户
-    // 的会话已被撤销」。存量旧令牌无 ver claim（undefined）→ 跳过比对，
-    // 维持「到期自然失效」的兼容语义（部署前签发的令牌零破坏）。
-    if (payload.ver !== undefined && payload.ver !== user.sessionVersion) {
-      throw new AppError("SESSION_REVOKED");
-    }
+    // S1 / WIKI-AUTH-REVOC / R37 F-C2：共享会话有效性判定（isActive →
+    // sessionVersion 快照 → access 的 sid 对应 refresh_tokens 行仍未吊销）。
+    // 三处 JWT 入口共用 session-validity.util，口径不再各写一份：
+    //   · 停用账号 → ACCOUNT_INACTIVE（401，与登录链一致）；
+    //   · ver 失配（logout / 改密 bump）→ SESSION_REVOKED；
+    //   · revokeSession / revokeOtherSessions 只把 refresh_tokens.revoked 置
+    //     true 而不 bump ver → 按 { jti: sid, userId: sub, revoked: false }
+    //     查不到同样 SESSION_REVOKED；
+    //   · sse_ticket 无 sid 且 type 不是 access、存量旧 access 无 sid →
+    //     不查 refresh 行，维持原兼容语义；
+    //   · 不做缓存：吊销必须即时生效（每请求多一次 jti 唯一索引查询）。
+    const sessionFailure = await checkSessionValidity(
+      payload,
+      user,
+      this.refreshTokenRepo,
+    );
+    if (sessionFailure) throw new AppError(sessionFailure);
     // A-2（R3-A 审计）: sid 随 validate 返回值进入 req.user——此前只 return
     // user（User 实体，无 sid 属性），auth.controller 的 sidOf(req) 恒 null：
     // GET /auth/sessions 的 current 标记永远落空，POST

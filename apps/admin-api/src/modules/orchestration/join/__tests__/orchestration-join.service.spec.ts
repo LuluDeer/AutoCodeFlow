@@ -1,4 +1,5 @@
 import { ErrorCode } from "../../../../common/errors/error-codes";
+import { SELECT_ORPHAN_NODE_SLICES_SQL } from "../../sweep/orchestration-budget-reclaim.util";
 import {
   OrchestrationJoinService,
   evaluateJoinStrategy,
@@ -82,6 +83,21 @@ function makeHarness(over: Record<string, unknown> = {}) {
       if (/FROM "orchestration_trace_span"/.test(sql)) return state.spans;
       if (/FROM "merge_decision"/.test(sql)) return state.merges;
       if (/forkParentNodeRunId/.test(sql)) return state.branches;
+      if (sql === SELECT_ORPHAN_NODE_SLICES_SQL) {
+        return state.branches
+          .filter(
+            (row: any) =>
+              row.state === "cancelled" &&
+              row.input_snapshot?.forkBudgetRu &&
+              row.input_snapshot?.forkBudgetReleased === undefined,
+          )
+          .slice(0, Number(params?.[1] ?? 1))
+          .map((row: any) => ({
+            node_run_id: row.id,
+            allocation_id: row.budget_allocation_id,
+            fork_budget_ru: row.input_snapshot.forkBudgetRu,
+          }));
+      }
       return [];
     }),
     transaction: jest.fn(async (fn: (manager: unknown) => Promise<unknown>) =>
@@ -89,6 +105,25 @@ function makeHarness(over: Record<string, unknown> = {}) {
         query: jest.fn(async (sql: string, params?: unknown[]) => {
           state.inserts.push(sql);
           state.txQueries.push({ sql, params });
+          if (
+            sql.includes("'forkBudgetReleased'") &&
+            sql.includes("jsonb_set")
+          ) {
+            const branch = state.branches.find(
+              (row: any) => row.id === params?.[0],
+            );
+            if (
+              !branch ||
+              branch.input_snapshot?.forkBudgetReleased !== undefined
+            ) {
+              return [];
+            }
+            branch.input_snapshot = {
+              ...(branch.input_snapshot ?? {}),
+              forkBudgetReleased: true,
+            };
+            return [{ id: branch.id }];
+          }
           if (sql.includes('FROM "orchestration_run"')) {
             return [{ state: "running" }];
           }
@@ -345,6 +380,47 @@ describe("P4-B fork/join service（单测/内存替身）", () => {
         "b-queued",
         "b-running",
       ]);
+    });
+
+    it("any 取消分支：fork 切片同源认领后 marker 落库，sweep 候选为零（不二次 release）", async () => {
+      const { service, state, budget, fakeDs } = makeHarness();
+      state.parent.join_policy = "any";
+      state.node.join_policy = "any";
+      state.branches = [
+        {
+          id: "b-win",
+          state: "succeeded",
+          result: {},
+          input_snapshot: {},
+          budget_allocation_id: null,
+        },
+        {
+          id: "b-loser",
+          state: "running",
+          result: {},
+          input_snapshot: { forkBudgetRu: "1.0000" },
+          budget_allocation_id: ALLOC,
+        },
+      ];
+
+      const handle = await service.reportResult(PARENT, {}, "idem-fork-claim");
+
+      expect(handle.cancelledNodeRunIds).toEqual(["b-loser"]);
+      expect(budget.release).toHaveBeenCalledWith(
+        ALLOC,
+        "1.0000",
+        expect.anything(),
+      );
+      expect(
+        state.branches.find((row: any) => row.id === "b-loser").input_snapshot
+          .forkBudgetReleased,
+      ).toBe(true);
+      const sweepCandidates = await fakeDs.query(
+        SELECT_ORPHAN_NODE_SLICES_SQL,
+        [new Date(), 200],
+      );
+      expect(sweepCandidates).toEqual([]);
+      expect(budget.release).toHaveBeenCalledTimes(1);
     });
 
     it("all 存在 escalated 分支：判定 failed 但不自动取消人工态（旧判据会误取消）", async () => {

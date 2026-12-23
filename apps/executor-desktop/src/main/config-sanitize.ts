@@ -100,6 +100,9 @@ export const BOOLEAN_FIELDS: readonly string[] = [
   // P7b：Agent 总开关。同 pullMode 纪律——`'false'` 强转会把它变成 true，
   // 等于用户没开 Agent 却被偷偷开了（ADR-022 信任模型变更的入口，更不能错）。
   'agentEnabled',
+  // R14：Git 写操作开关。默认 true（见 config-store defaults）；非布尔丢弃
+  // 而非强转（`'false'` 是真值串，强转会变成 true）。
+  'gitWriteEnabled',
 ];
 
 /**

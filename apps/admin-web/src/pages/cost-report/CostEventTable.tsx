@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 
 import type { CostEvent, CostEventScope } from '../../api/employee-cost-events';
 import { formatDateTime } from '../../utils/timeFormat';
+// R30：<1440 收掉 workItemId（1024 首屏保住金额 RU），<1024 再收 scope 标签。
+import { useListTableCompact, useListTableNarrow } from '../task-list/useListTableCompact';
 import { formatAmountRu, scopeTagColor } from './costReportFormat';
 
 /**
@@ -38,6 +40,7 @@ function useCostEventColumns(): ColumnsType<CostEvent> {
       dataIndex: 'scopeId',
       key: 'scopeId',
       ellipsis: true,
+      minWidth: 140,
       render: (value: string) => <Typography.Text copyable>{value}</Typography.Text>,
     },
     {
@@ -45,6 +48,7 @@ function useCostEventColumns(): ColumnsType<CostEvent> {
       dataIndex: 'workItemId',
       key: 'workItemId',
       ellipsis: true,
+      minWidth: 140,
       render: (value: string | null) =>
         value ? <Typography.Text copyable>{value}</Typography.Text> : '—',
     },
@@ -71,16 +75,39 @@ export default function CostEventTable({
   loading,
   emptyNode,
 }: CostEventTableProps) {
-  const columns = useCostEventColumns();
+  const isCompactTable = useListTableCompact();
+  const isNarrowTable = useListTableNarrow();
+  const allColumns = useCostEventColumns();
+  // R30：<1440 隐藏 workItemId（金额列不再被推到屏外），<1024 再收 scope；
+  // ≥1440 五列全量恢复。scroll.x 由可见列声明宽/下限现算。
+  const columns = isCompactTable
+    ? allColumns.filter((column) => {
+        const key = String(column.key);
+        if (key === 'workItemId') return false;
+        if (key === 'scope') return !isNarrowTable;
+        return true;
+      })
+    : allColumns;
+  const scrollX = columns.reduce(
+    (sum, column) =>
+      sum +
+      (typeof column.width === 'number'
+        ? column.width
+        : typeof column.minWidth === 'number'
+          ? column.minWidth
+          : 0),
+    0,
+  );
   return (
     <Table<CostEvent>
+      rootClassName="cx-table-scroll"
       rowKey={(row) => row.id}
       columns={columns}
       dataSource={rows}
       loading={loading}
       locale={{ emptyText: emptyNode }}
       pagination={false}
-      scroll={{ x: 900 }}
+      scroll={{ x: scrollX }}
       size="middle"
       data-testid="cost-event-table"
     />

@@ -1,14 +1,18 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import Icon from './Icon';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  RefreshCw,
+  XCircle,
+} from 'lucide-react';
+import { Badge, Button, Card, StatusDot, cn, type StatusTone } from '../ui';
 import { createCfgTexts, formatLocaleDateTime, resolveRendererLocale } from '../i18n';
 // P3-2：IPC reject 错误消息剥 Electron 包装前缀（用户可读化）。
 import { ipcErrorMessage } from '../ipc-error';
-// PLAN-EXECUTOR-DESKTOP-UX 5.1：面板的**判定逻辑**全部在 main/health-panel.ts
-// 的纯函数里（行顺序、状态优先级、路径脱敏、畸形载荷降级都由
-// health-panel.selftest.ts 钉住）。渲染层只做两件事：
-//   ① 把主进程投影回来的三段数据喂给 buildHealthPanel()；
-//   ② 把机器可读的 row（id/state/valueKey/args）按 hand-written 双语表查值。
-// 渲染层**不探 /health、不 statfs、不 spawn uv**——那会形成第二套真值源。
+// PLAN-EXECUTOR-DESKTOP-UX 5.1：面板的判定逻辑全部在 main/health-panel.ts 的纯函数里。
 import {
   buildHealthPanel,
   type HealthPanelReport,
@@ -46,72 +50,141 @@ function api(): HealthApi {
   return (window.electronAPI ?? {}) as HealthApi;
 }
 
-/** 状态 → 图标名（沿用既有 Icon 集合，不引图标库）。 */
-const STATE_ICON: Record<HealthRowState, 'check-circle' | 'warning' | 'close' | 'clock'> = {
-  ok: 'check-circle',
+const STATE_TONE: Record<HealthRowState, StatusTone> = {
+  ok: 'success',
   warn: 'warning',
-  bad: 'close',
-  unknown: 'clock',
+  bad: 'danger',
+  unknown: 'neutral',
 };
 
-/** 行标题：`health.row.<id>` 键 + 值/说明的查表插值。 */
-function HealthRowView({ row }: { row: HealthRow }) {
-  // 值：valueKey 是「health.value.* 的后缀」；缺失时不渲染值区（只留状态）。
+/** 严重度排序：异常/告警置顶，未知次之，正常沉底；同级别保持原顺序。 */
+const SEVERITY_RANK: Record<HealthRowState, number> = { bad: 0, warn: 1, unknown: 2, ok: 3 };
+
+function StateIcon({ state }: { state: HealthRowState }) {
+  switch (state) {
+    case 'ok':
+      return <CheckCircle2 className="size-3.5 shrink-0 text-success" aria-hidden="true" />;
+    case 'warn':
+      return <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />;
+    case 'bad':
+      return <XCircle className="size-3.5 shrink-0 text-danger" aria-hidden="true" />;
+    default:
+      return <Clock className="size-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />;
+  }
+}
+
+/** 行标题：`health.row.<id>` 键 + 值/说明的查表插值。compact 下压成单行：名称 + 右侧状态徽标，值收次级小字、说明进悬停提示。 */
+function HealthRowView({ row, compact }: { row: HealthRow; compact: boolean }) {
   const value = row.valueKey
     ? t(`health.value.${row.valueKey}`, ...row.args)
     : '';
   const detail = row.detailKey
     ? t(`health.detail.${row.detailKey}`, ...row.detailArgs)
     : '';
-  // CF-01：值缺失时显示「—」而不是留白；detail（如端口）仍可单独显示，
-  // 空数据态每一行都要能看出「这项没取到」，而不是像被渲染坏了。
+
+  if (compact) {
+    return (
+      <li
+        className="flex items-center gap-2.5 px-4 py-1.5 text-xs transition-colors hover:bg-subtle/40"
+        data-health-row={row.id}
+        title={detail || undefined}
+      >
+        <StateIcon state={row.state} />
+        <div className="min-w-0 flex-1 flex items-center gap-2">
+          <span className="font-medium text-fg-secondary truncate">
+            {t(`health.row.${row.id}`)}
+          </span>
+          <span className="hidden sm:inline font-mono text-[11px] text-fg-subtle truncate">
+            {value || '—'}
+          </span>
+        </div>
+        <Badge tone={STATE_TONE[row.state]} size="sm" className="shrink-0">
+          {t(`health.state.${row.state}`)}
+        </Badge>
+      </li>
+    );
+  }
+
   const missing = !value;
+
   return (
-    <li className={`health-row is-${row.state}`} data-health-row={row.id}>
-      <span className="health-row-icon" aria-hidden="true">
-        <Icon name={STATE_ICON[row.state]} className="icon-xs" />
-      </span>
-      <span className="health-row-label">{t(`health.row.${row.id}`)}</span>
-      {value && <span className="health-row-value" title={value}>{value}</span>}
-      {detail && <span className="health-row-detail" title={detail}>{detail}</span>}
-      {missing && <span className="health-row-value is-empty" title="—">—</span>}
-      {/* 状态既由色/图标表达，也必须有文字——色觉障碍用户不能靠颜色读状态 */}
-      <span className="health-row-state">{t(`health.state.${row.state}`)}</span>
+    <li
+      className="flex items-start gap-2.5 px-4 py-2.5 text-xs transition-colors hover:bg-subtle/40"
+      data-health-row={row.id}
+    >
+      <div className="pt-0.5 shrink-0">
+        <StateIcon state={row.state} />
+      </div>
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="font-medium text-fg-secondary">
+            {t(`health.row.${row.id}`)}
+          </span>
+          <span
+            className={cn(
+              'shrink-0 text-xs font-medium',
+              row.state === 'ok' && 'text-success',
+              row.state === 'warn' && 'text-warning',
+              row.state === 'bad' && 'text-danger',
+              row.state === 'unknown' && 'text-fg-subtle',
+            )}
+          >
+            {t(`health.state.${row.state}`)}
+          </span>
+        </div>
+        <div className="min-w-0">
+          {value ? (
+            <div className="font-mono text-xs text-fg-primary break-all leading-relaxed">
+              {value}
+            </div>
+          ) : null}
+          {detail ? (
+            <div className="text-xs text-fg-muted break-words leading-relaxed">
+              {detail}
+            </div>
+          ) : null}
+          {missing ? (
+            <span className="font-mono text-xs text-fg-subtle">—</span>
+          ) : null}
+        </div>
+      </div>
     </li>
   );
 }
 
 /**
  * 健康检查面板（§5.1）。
- *
- * 数据链路（三条**既有**通道，零新增采集）：
- *   · `getHealthPanel()`   → 主进程 diagnostics:health-panel（内部就是
- *                            collectDiagnosticInputs + buildDiagnosticReport，
- *                            只投影 runtime/health/workDir 三段）
- *   · `getPythonEnvStatus()` → 既有配置页诊断块的同一份载荷
- *   · `testConnection(url)`  → 既有「测试连接」，用已保存的 adminApiUrl
- *
- * 失败态：桌面端**没有 toast 体系**，因此错误必须落在页内（cfg-save-error
- * 同型错误行，role="alert"），且刷新按钮不得永久禁用（try/catch/finally）。
- * 旧版 preload 缺通道时降级为「不支持」提示，不白屏、不同步抛。
+ * 保留三条既有通道：getHealthPanel / getPythonEnvStatus / testConnection。
  */
-export default function HealthPanelCard({ apiUrl }: { apiUrl: string }) {
+export default function HealthPanelCard({
+  apiUrl,
+  compact = false,
+  collapsible = false,
+  defaultExpanded = true,
+}: {
+  apiUrl: string;
+  compact?: boolean;
+  collapsible?: boolean;
+  defaultExpanded?: boolean;
+}) {
   const [rows, setRows] = useState<HealthRow[] | null>(null);
   const [summary, setSummary] = useState<ReturnType<typeof buildHealthPanel>['summary'] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const supported = typeof api().getHealthPanel === 'function';
+
+  const sortedRows = useMemo(
+    () => (rows ? [...rows].sort((a, b) => SEVERITY_RANK[a.state] - SEVERITY_RANK[b.state]) : null),
+    [rows],
+  );
 
   const refresh = useCallback(async () => {
     if (loading) return;
     setLoading(true);
     setLoadError(null);
     try {
-      // 三条通道并行：任何一条失败都只降级对应的那几行（unknown），
-      // 不让整块面板失败——诊断不能因为一个可选项挂掉。
-      // 把可选通道提到局部常量：`typeof api().testConnection === 'function'` 的守卫
-      // 只覆盖到三元表达式的判断处，隔一次 `api()` 重读后就收窄不到调用点。
       const testConnection = api().testConnection;
       const [panelRes, pyEnv, conn] = await Promise.all([
         api().getHealthPanel!(),
@@ -123,20 +196,17 @@ export default function HealthPanelCard({ apiUrl }: { apiUrl: string }) {
           : Promise.resolve(null),
       ]);
       if (!panelRes || panelRes.ok !== true || !panelRes.report) {
-        // 主进程明确失败：页内可见，且不覆盖上一次成功的行（保留可比对的旧值）
         setLoadError(t('health.error', panelRes?.error ?? ''));
         return;
       }
-      // 主进程返回的是三段投影（不是整份报告）——这里喂给同一个纯函数，
-      // 由它决定行顺序与状态优先级（与 selftest 断言的是同一段代码）。
-      // 缺段时传 null（CF-01：旧实现用空对象占位，会让 `health &&` 这类检查
-      // 误以为"该段已取到"，从而把 undefined 渲染成「端口 undefined」）。
       const built = buildHealthPanel(
-        { sections: {
-          runtime: panelRes.report.runtime ?? null,
-          health: panelRes.report.health ?? null,
-          workDir: panelRes.report.workDir ?? null,
-        } },
+        {
+          sections: {
+            runtime: panelRes.report.runtime ?? null,
+            health: panelRes.report.health ?? null,
+            workDir: panelRes.report.workDir ?? null,
+          },
+        },
         pyEnv,
         conn,
       );
@@ -146,7 +216,6 @@ export default function HealthPanelCard({ apiUrl }: { apiUrl: string }) {
     } catch (err) {
       setLoadError(t('health.error', ipcErrorMessage(err)));
     } finally {
-      // reject 后按钮必须能再点（本仓反复出现的缺陷形态：永久 disabled）
       setLoading(false);
     }
   }, [apiUrl, loading]);
@@ -154,59 +223,126 @@ export default function HealthPanelCard({ apiUrl }: { apiUrl: string }) {
   useEffect(() => {
     if (!supported) return;
     void refresh();
-    // 只在挂载/换中台地址时自动跑一次；后续由用户点刷新（面板不轮询——
-    // 它是要人读的一览，不是实时仪表，避免每 10s 一次 statfs 写入探测）。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supported, apiUrl]);
 
   if (!supported) {
     return (
-      <div className="cfg-save-error" role="alert">
-        <Icon name="warning" className="icon-xs" /> {t('health.unsupported')}
+      <div
+        role="alert"
+        className="flex items-center gap-2 rounded-xl border border-warning/30 bg-warning-soft px-4 py-3 text-xs text-warning"
+      >
+        <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+        <span>{t('health.unsupported')}</span>
       </div>
     );
   }
 
-  const overall = summary?.overall ?? 'unknown';
+  const overall: HealthRowState = summary?.overall ?? 'unknown';
+  const showBody = !collapsible || expanded;
 
   return (
-    <div className="health-panel" role="region" aria-label={t('health.title')}>
-      <div className="health-panel-head">
-        <div className="health-panel-title">
-          <Icon name="activity" className="icon-xs" /> {t('health.title')}
-          <span className={`health-badge is-${overall}`}>{t(`health.overall.${overall}`)}</span>
+    <Card
+      role="region"
+      aria-label={t('health.title')}
+      className="overflow-hidden"
+    >
+      <div
+        className={cn(
+          'flex items-center justify-between gap-3 px-4',
+          compact ? 'py-2.5' : 'py-3',
+          showBody && 'border-b border-border-subtle',
+        )}
+      >
+        <div className="min-w-0 flex items-center gap-2 flex-wrap">
+          {collapsible ? (
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              aria-expanded={expanded}
+              className="inline-flex items-center gap-2 text-left cursor-pointer group"
+            >
+              <ChevronDown
+                className={cn(
+                  'size-3.5 text-fg-muted transition-transform shrink-0',
+                  !expanded && '-rotate-90',
+                )}
+                aria-hidden="true"
+              />
+              <Activity className="size-3.5 text-fg-muted shrink-0" aria-hidden="true" />
+              <h3 className="text-xs font-semibold text-fg-primary tracking-tight group-hover:text-accent transition-colors">
+                {t('health.title')}
+              </h3>
+            </button>
+          ) : (
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <Activity className="size-4 text-fg-muted shrink-0" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-fg-primary tracking-tight">
+                  {t('health.title')}
+                </h3>
+              </div>
+              {!compact && (
+                <p className="mt-0.5 text-xs text-fg-muted">
+                  {t('health.subtitle')}
+                </p>
+              )}
+            </div>
+          )}
+          <Badge tone={STATE_TONE[overall]} size="sm" className="gap-1.5 shrink-0">
+            <StatusDot tone={STATE_TONE[overall]} className="size-1.5" />
+            {t(`health.overall.${overall}`)}
+          </Badge>
         </div>
-        <button
+        <Button
           type="button"
-          className="btn btn-sm"
+          variant={compact ? 'ghost' : 'secondary'}
+          size={compact ? 'xs' : 'sm'}
           onClick={() => void refresh()}
           disabled={loading}
+          className="shrink-0"
         >
-          <Icon name="refresh" className={loading ? 'icon-spin' : undefined} />
+          <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} aria-hidden="true" />
           {loading ? t('health.refreshing') : t('health.refresh')}
-        </button>
+        </Button>
       </div>
-      <p className="health-panel-hint">{t('health.subtitle')}</p>
-      {loadError && (
-        <div className="cfg-save-error" role="alert">
-          <Icon name="warning" className="icon-xs" /> {loadError}
+
+      {showBody && loadError && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 border-b border-danger/20 bg-danger-soft px-4 py-2.5 text-xs text-danger"
+        >
+          <XCircle className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 break-words">{loadError}</span>
         </div>
       )}
-      {summary && (
-        <div className="health-summary">
-          {t('health.summary', summary.ok, summary.warn, summary.bad, summary.unknown)}
+
+      {showBody && summary && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-subtle/30 px-4 py-2 text-xs text-fg-muted">
+          <span>{t('health.summary', summary.ok, summary.warn, summary.bad, summary.unknown)}</span>
           {checkedAt && (
-            <span className="health-summary-time">
-              {t('health.loadedAt', formatLocaleDateTime(checkedAt, { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}
+            <span className="font-mono tabular-nums text-fg-subtle">
+              {t(
+                'health.loadedAt',
+                formatLocaleDateTime(checkedAt, { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+              )}
             </span>
           )}
         </div>
       )}
-      {rows && rows.length > 0 && (
-        <ul className="health-rows">
-          {rows.map((row) => <HealthRowView key={row.id} row={row} />)}
+
+      {showBody && sortedRows && sortedRows.length > 0 && (
+        <ul
+          className={cn(
+            'divide-y divide-border-subtle',
+            compact && 'max-h-[12.5rem] overflow-y-auto',
+          )}
+        >
+          {sortedRows.map((row) => (
+            <HealthRowView key={row.id} row={row} compact={compact} />
+          ))}
         </ul>
       )}
-    </div>
+    </Card>
   );
 }

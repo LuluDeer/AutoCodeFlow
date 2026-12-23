@@ -68,7 +68,13 @@ export function sanitizeValue(
         out[k] = "[REDACTED]";
         continue;
       }
-      out[k] = sanitizeValue(v, depth + 1, opts);
+      // 模型可控的键名本身也可能是密钥原文（未知参数键名进 DENY 文案后
+      // 会随落库 args 一起持久化）。凭据词键名在上面已原样保留（审批预览要
+      // 看见改的是哪个变量），其余键名与值套同一口径的脱敏器。
+      // 两个不同键收敛到同一占位符时按 Object.entries 顺序后者覆盖前者——
+      // 顺序确定，不抛错。
+      const safeKey = sanitizeString(k, opts.preserveDigests);
+      out[safeKey] = sanitizeValue(v, depth + 1, opts);
     }
     return out;
   }

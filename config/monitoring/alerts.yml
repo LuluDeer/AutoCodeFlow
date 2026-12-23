@@ -49,6 +49,27 @@ groups:
           description: '所有 admin-api target 已 5 分钟未产出 autoflow_* series。排查：进程挂死（docker compose ps + admin-api 日志）；端点被 METRICS_PROMETHEUS_ENABLED=false 关闭；抓取 401（/api/metrics 需 Bearer JWT，按 docs/observability/README.md 第 1 节配反向代理注入或 credentials_file 刷新）。'
           runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_metrics_target_down"
 
+      # 单实例 admin-api 指标失联（R34 F7，per-instance 补位）：上面的 absent 是
+      # 全局兜底，只在「全部 target 都没有 series」时响；dns_sd 多副本下单个副本
+      # 失联时 absent 不响，只落 InstanceDown 的 warning。本条把单副本指标失联
+      # 提升到 critical，并覆盖两种形态：
+      #   ① up{job="admin-api"} == 0：该 target 抓取失败（进程/网络/超时/401/404）；
+      #   ② up == 1 但该 instance 没有 autoflow_scheduler_ticks_total series：
+      #      抓取成功却缺应用指标（端点/渲染/抓取配置异常）。
+      # 只判 series 是否存在，不用 tick 速率：tick 仅 leader 递增，follower 的
+      # 计数为 0 但 doRender 每次都会 reset+inc 出 0 值基线 series，速率==0 会
+      # 把 follower 误报成停摆。for: 5m 容忍启动/滚动升级（dns_sd 刷新）的短窗；
+      # 结果 label 来自 up，每个 admin-api target 至多一条，不引入高基数。
+      - alert: AUTOFLOW_METRICS_INSTANCE_DOWN
+        expr: (up{job="admin-api"} == 0) or (up{job="admin-api"} == 1 unless on(instance) autoflow_scheduler_ticks_total)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'admin-api 单实例指标失联（instance={{ $labels.instance }}）'
+          description: 'admin-api 实例 {{ $labels.instance }} 已连续 5 分钟无可用指标：up=0（抓取失败：进程/网络/超时/401/404）或 up=1 但没有 autoflow_scheduler_ticks_total series（端点未产出应用指标）。全局 absent 只在所有 target 都没 series 时响，InstanceDown 只是 warning——本条把单副本指标失联提升为 critical。先 docker compose ps 与 admin-api 日志定位该副本；核对 /api/metrics 的 Bearer 凭据、METRICS_PROMETHEUS_ENABLED 与 scrape 配置（job=admin-api）。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_metrics_instance_down"
+
       # ── 调度活性 ──────────────────────────────────────────────────
       # 调度停摆（集群级）。tick 计数器仅 leader 实例递增（scheduler.service.ts
       # 的 isLeader 门），单实例 rate==0 不能区分 follower 与真停摆——必须对

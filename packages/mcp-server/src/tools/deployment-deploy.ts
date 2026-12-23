@@ -34,6 +34,7 @@ import {
   RFC_UUID_ID,
   UUID_PATH_ID,
   deploymentEnvWithinLimits,
+  rejectRedactionSentinel,
   textWithin,
 } from "./shared";
 import type { ApiCall } from "./shared";
@@ -123,6 +124,10 @@ export function registerDeploymentDeployTools(
           startCommand,
         }).filter(([, v]) => v !== undefined),
       );
+      // R35-Q1（F3 覆盖缺口）：env 覆盖会原样进部署体、落成应用环境；哨兵必须在
+      // POST 之前拒绝（本工具此前没有任何写面守卫）。
+      const blocked = rejectRedactionSentinel(body, "deploy_application");
+      if (blocked) return blocked;
       const data = await call<Record<string, unknown>>(
         "POST",
         `/app-deployments/applications/${applicationId}/deploy`,
@@ -217,6 +222,19 @@ export function registerDeploymentDeployTools(
         .describe("Startup command override (max 2000 chars)"),
     }, { destructiveHint: true },
     async ({ appName, executorId, runMode, env, startCommand }) => {
+      // R35-Q1（F3 覆盖缺口）：先建 body 并拒绝哨兵，再 resolve app —— 哨兵载荷
+      // 不产生任何 HTTP（连 GET /applications 都不发）。
+      const effectiveRunMode = runMode ?? "scheduled";
+      const body = Object.fromEntries(
+        Object.entries({
+          executorId,
+          runMode: effectiveRunMode,
+          env,
+          startCommand,
+        }).filter(([, v]) => v !== undefined),
+      );
+      const blocked = rejectRedactionSentinel(body, "deploy_app");
+      if (blocked) return blocked;
       const apps = await call<
         | Array<{ id?: string; name?: string; version?: string }>
         | { list?: Array<{ id?: string; name?: string; version?: string }> }
@@ -244,15 +262,6 @@ export function registerDeploymentDeployTools(
             "Re-run list_applications and retry with an exact application name.",
         });
       }
-      const effectiveRunMode = runMode ?? "scheduled";
-      const body = Object.fromEntries(
-        Object.entries({
-          executorId,
-          runMode: effectiveRunMode,
-          env,
-          startCommand,
-        }).filter(([, v]) => v !== undefined),
-      );
       const data = await call<Record<string, unknown>>(
         "POST",
         `/app-deployments/applications/${app.id}/deploy`,

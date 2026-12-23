@@ -9,7 +9,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { LocalSessionStore } from './session-store';
 import { LocalWorkbenchService } from './service';
-import { previewRewind } from './revert';
+import {
+  previewRewind, rewindToCheckpointFromIpc, type RewindInput, type RewindReply,
+} from './revert';
+import { resolveIpcWorkspaceRootFromSources } from './workspace-root-policy';
 import { setSafeStorageLoader, type SafeStorageLike } from '../token-crypto';
 import type { LlmClient } from '../agent/runtime';
 
@@ -90,6 +93,161 @@ function assertUnchanged(dir: string, before: Map<string, string>, where: string
   assert.deepEqual([...after.keys()].sort(), [...before.keys()].sort(), `${where}: 文件集合不变`);
   for (const [rel, bytes] of before) {
     assert.equal(after.get(rel), bytes, `${where}: ${rel} 字节不变`);
+  }
+}
+
+/** 与生产同形的可信闸：只接受命中 trusted 列表的 session.workspaceRoot。 */
+function trustedRootGate(store: Store, trusted: string[]) {
+  return (sessionId: string): Promise<string> =>
+    resolveIpcWorkspaceRootFromSources({ sessionId }, {
+      getSession: (id) => store.get(id),
+      getRecentWorkspaces: () => trusted,
+      getTrustedSessionRoots: () => trusted,
+    });
+}
+
+/** R34：IPC 入口闸 → service 二次读一致性（正向 + TOCTOU 反证 + 等价路径）。 */
+async function ipcRewindSelftest(root: string): Promise<void> {
+  // ⑤ 正向：真可信闸 → wrapper → 真 service，payload 带已核验 root，文件回退。
+  {
+    const base = fs.mkdtempSync(path.join(root, 'ipc-ok-'));
+    const { ws, store, service } = makeService(base);
+    const session = await makeSession(service, ws);
+    const targetId = session.steps[0].stepId!;
+    fs.writeFileSync(path.join(ws, 'ipc-target.txt'), 'HEADER\nA\n', 'utf8');
+    await injectChanges(store, session.id, [
+      { stepId: 'ipc-e1', path: 'ipc-target.txt', before: 'HEADER\n', after: 'HEADER\nA\n' },
+    ]);
+    const calls: RewindInput[] = [];
+    const result = await rewindToCheckpointFromIpc(
+      { id: session.id, targetStepId: targetId, scope: 'workspace' },
+      {
+        resolveWorkspaceRoot: trustedRootGate(store, [ws]),
+        rewind: async (payload: RewindInput): Promise<RewindReply> => {
+          calls.push(payload);
+          return service.rewindToCheckpoint(payload);
+        },
+      },
+    );
+    assert.equal(result.ok, true, `⑤ IPC→service 正向失败: ${JSON.stringify(result)}`);
+    if (result.ok) {
+      assert.equal(result.strategy, 'revert', '⑤ 策略');
+      assert.equal(result.restoredCount, 1, '⑤ restored 数量');
+      assert.equal(result.restored[0]?.path, 'ipc-target.txt', '⑤ restored 路径');
+    }
+    assert.equal(calls.length, 1, '⑤ rewind 只调用一次');
+    assert.equal(path.resolve(calls[0].workspaceRoot ?? ''), path.resolve(ws), '⑤ payload 带已核验 root');
+    assert.equal(fs.readFileSync(path.join(ws, 'ipc-target.txt'), 'utf8'), 'HEADER\n', '⑤ 文件内容回退');
+  }
+
+  // ⑥ TOCTOU（workspace）：闸返回 A，进入 service 前把 session.workspaceRoot 改成不可信 B。
+  {
+    const base = fs.mkdtempSync(path.join(root, 'ipc-toctou-ws-'));
+    const { ws, store, service } = makeService(base);
+    const untrusted = fs.mkdtempSync(path.join(root, 'ipc-untrusted-'));
+    const session = await makeSession(service, ws);
+    const targetId = session.steps[0].stepId!;
+    const after = 'HEADER\nA\n';
+    fs.writeFileSync(path.join(ws, 'race.txt'), after, 'utf8');
+    fs.writeFileSync(path.join(untrusted, 'race.txt'), after, 'utf8');
+    const past = new Date(1_000_000_000_000);
+    fs.utimesSync(path.join(ws, 'race.txt'), past, past);
+    fs.utimesSync(path.join(untrusted, 'race.txt'), past, past);
+    await injectChanges(store, session.id, [
+      { stepId: 'race-e1', path: 'race.txt', before: 'HEADER\n', after },
+    ]);
+    const beforeA = snapshot(ws);
+    const beforeB = snapshot(untrusted);
+    const mtimeA = fs.statSync(path.join(ws, 'race.txt')).mtimeMs;
+    const mtimeB = fs.statSync(path.join(untrusted, 'race.txt')).mtimeMs;
+    const sessionsBefore = (await store.list()).map((s) => s.id).sort();
+    const calls: RewindInput[] = [];
+    const result = await rewindToCheckpointFromIpc(
+      { id: session.id, targetStepId: targetId, scope: 'workspace' },
+      {
+        resolveWorkspaceRoot: trustedRootGate(store, [ws]),
+        rewind: async (payload: RewindInput): Promise<RewindReply> => {
+          calls.push(payload);
+          await store.update(session.id, (s) => { s.workspaceRoot = untrusted; });
+          return service.rewindToCheckpoint(payload);
+        },
+      },
+    );
+    assert.equal(result.ok, false, '⑥ 根漂移必须 fail-closed');
+    if (!result.ok) assert.equal(result.failed[0]?.reason, 'invalid_input', '⑥ 失败码');
+    assert.equal(path.resolve(calls[0]?.workspaceRoot ?? ''), path.resolve(ws), '⑥ 入口闸拿到的 root 是 A');
+    assert.equal((await store.get(session.id))?.workspaceRoot, untrusted, '⑥ 会话 root 已漂移到 B');
+    assertUnchanged(ws, beforeA, '⑥ 漂移后 A 零写入');
+    assertUnchanged(untrusted, beforeB, '⑥ 漂移后 B 零写入');
+    assert.equal(fs.statSync(path.join(ws, 'race.txt')).mtimeMs, mtimeA, '⑥ A mtime 不变');
+    assert.equal(fs.statSync(path.join(untrusted, 'race.txt')).mtimeMs, mtimeB, '⑥ B mtime 不变');
+    assert.deepEqual((await store.list()).map((s) => s.id).sort(), sessionsBefore, '⑥ 不新建会话');
+  }
+
+  // ⑦ TOCTOU（conversation）：同样拒绝且不 fork（会话数不变）。
+  {
+    const base = fs.mkdtempSync(path.join(root, 'ipc-toctou-conv-'));
+    const { ws, store, service } = makeService(base);
+    const untrusted = fs.mkdtempSync(path.join(root, 'ipc-untrusted-conv-'));
+    const session = await makeSession(service, ws);
+    const targetId = session.steps[0].stepId!;
+    const sessionsBefore = (await store.list()).map((s) => s.id).sort();
+    const stepsBefore = (await store.get(session.id))!.steps.length;
+    const result = await rewindToCheckpointFromIpc(
+      { id: session.id, targetStepId: targetId, scope: 'conversation' },
+      {
+        resolveWorkspaceRoot: trustedRootGate(store, [ws]),
+        rewind: async (payload: RewindInput): Promise<RewindReply> => {
+          await store.update(session.id, (s) => { s.workspaceRoot = untrusted; });
+          return service.rewindToCheckpoint(payload);
+        },
+      },
+    );
+    assert.equal(result.ok, false, '⑦ conversation 根漂移必须 fail-closed');
+    if (!result.ok) assert.equal(result.failed[0]?.reason, 'invalid_input', '⑦ 失败码');
+    assert.deepEqual((await store.list()).map((s) => s.id).sort(), sessionsBefore, '⑦ 不 fork（会话数不变）');
+    assert.equal((await store.get(session.id))!.steps.length, stepsBefore, '⑦ 原会话步骤不变');
+  }
+
+  // ⑧ 等价写法：session.workspaceRoot=A，payload root 为带尾分隔符的 A → path.resolve 后一致，接受。
+  {
+    const base = fs.mkdtempSync(path.join(root, 'ipc-equivalent-'));
+    const { ws, store, service } = makeService(base);
+    const session = await makeSession(service, ws);
+    const targetId = session.steps[0].stepId!;
+    fs.writeFileSync(path.join(ws, 'equiv.txt'), 'HEADER\nA\n', 'utf8');
+    await injectChanges(store, session.id, [
+      { stepId: 'equiv-e1', path: 'equiv.txt', before: 'HEADER\n', after: 'HEADER\nA\n' },
+    ]);
+    const equivalent = `${ws}${path.sep}`;
+    assert.notEqual(equivalent, ws, '⑧ 等价写法字面量必须不同');
+    assert.equal(path.resolve(equivalent), path.resolve(ws), '⑧ path.resolve 后同根');
+    const result = await service.rewindToCheckpoint({
+      id: session.id, targetStepId: targetId, scope: 'workspace', workspaceRoot: equivalent,
+    });
+    assert.equal(result.ok, true, `⑧ 等价路径应接受: ${JSON.stringify(result)}`);
+    assert.equal(fs.readFileSync(path.join(ws, 'equiv.txt'), 'utf8'), 'HEADER\n', '⑧ 等价路径正常回退');
+  }
+
+  // ⑨ 入口闸返回空 / 非字符串 / 抛错 → invalid_input，绝不调用 service。
+  {
+    const seen: RewindInput[] = [];
+    const rewind = async (payload: RewindInput): Promise<RewindReply> => {
+      seen.push(payload);
+      return { ok: true, strategy: 'revert', scope: payload.scope, sessionId: payload.id, restored: [], restoredCount: 0 };
+    };
+    const input = { id: 's', targetStepId: 't', scope: 'workspace' as const };
+    for (const value of ['', '   ', 42, null, undefined]) {
+      const result = await rewindToCheckpointFromIpc(input, {
+        resolveWorkspaceRoot: () => value as unknown as string, rewind,
+      });
+      assert.deepEqual(result, { ok: false, failed: [{ reason: 'invalid_input' }] }, `⑨ 非法 root 应拒绝: ${String(value)}`);
+    }
+    const thrown = await rewindToCheckpointFromIpc(input, {
+      resolveWorkspaceRoot: () => { throw new Error('untrusted'); }, rewind,
+    });
+    assert.deepEqual(thrown, { ok: false, failed: [{ reason: 'invalid_input' }] }, '⑨ 闸异常应拒绝');
+    assert.equal(seen.length, 0, '⑨ 被拒时不得进入 service');
   }
 }
 
@@ -221,7 +379,9 @@ async function main(): Promise<void> {
       if (!result.ok) assert.equal(result.failed[0].reason, 'invalid_input', '④ 错误码');
     }
 
-    console.log('rewind-selftest ok', JSON.stringify({ cases: 4 }));
+    await ipcRewindSelftest(root);
+
+    console.log('rewind-selftest ok', JSON.stringify({ cases: 9 }));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -12,6 +12,7 @@ import {
   setRefreshToken,
   clearAuth,
 } from "./config.js";
+import { redactUrlUserInfo } from "./redact.js";
 
 let _client: AxiosInstance | null = null;
 
@@ -330,11 +331,48 @@ export function classifyApiError(e: unknown): ApiErrorClass {
  * Render any thrown error as a single readable line, distinguishing
  * 401 (not authenticated) from 403 (authenticated but not allowed) and
  * surfacing the backend message instead of axios' generic text.
+ *
+ * R34-N3: 错误面是终端输出，必须按 mcp-server 的同款两道防线收口：
+ *  - URL userinfo 打码（`ACF_API_URL` 可能内嵌 `user:pass@`，网络错误分支会
+ *    把它回显出来）；
+ *  - ANSI CSI/OSC 与 C0/C1 控制字符折叠成空格、换行折叠为单行（后端 message
+ *    可被用来做终端转义 / 伪造错误行）。
+ * 先打码再清洗：避免 userinfo 里的控制字符先把 URL 结构打断、导致口令漏打码。
  */
 export function formatApiError(e: unknown): string {
   // R31-E1: 有稳定码且归类得出来时，在既有文案后追加「[码] — 一句话处置」；
   // 未知码 / 无码逐字节保持原输出（appendErrorCodeHint 原样返回 base）。
-  return appendErrorCodeHint(formatApiErrorBase(e), e);
+  return sanitizeErrorText(
+    redactUrlUserInfo(appendErrorCodeHint(formatApiErrorBase(e), e)),
+  );
+}
+
+/**
+ * 人读错误行的最大长度。mcp-server 的 `sanitizeErrorText` 默认 256 字符是
+ * 给模型上下文的；CLI 一行错误还要容纳 401 的完整下一步指引与后端
+ * class-validator 的 message[]，取 2000 既保留可操作性，又给异常响应体封顶。
+ */
+const CLI_ERROR_MAX_LENGTH = 2000;
+
+/**
+ * 与 `packages/mcp-server/src/error-hints.ts` 的 `sanitizeErrorText` 同语义：
+ * CSI/OSC 整段替换为空格（只删 ESC 会残留 `[31m`）、其余 C0/C1 控制字符
+ * （含 NUL/BEL/TAB/ESC/DEL，以及 U+2028/U+2029）折叠为空格、连续空格压成
+ * 一个、首尾 trim、长度封顶。换行**刻意不保留**——保留换行等于允许后端
+ * message 伪造新的 `cause:` / `API error (…)` 行（日志注入）。
+ */
+function sanitizeErrorText(
+  value: string,
+  maxLength: number = CLI_ERROR_MAX_LENGTH,
+): string {
+  return value
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, " ") // CSI: \x1b[31m / \x1b[0m …
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, " ") // OSC: \x1b]…\x07
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
+    .replace(/ {2,}/g, " ")
+    .trim()
+    .slice(0, maxLength)
+    .trimEnd();
 }
 
 /** 既有的人读文案（按 HTTP 状态分派）。错误码提示由 formatApiError 追加。 */

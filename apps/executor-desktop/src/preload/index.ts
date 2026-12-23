@@ -55,6 +55,8 @@ function normalizeSwitchTabPayload(raw: unknown): string | {
   historyExecutionId?: string;
   historyTaskQuery?: string;
   historyStatusFilter?: string;
+  executorId?: string;
+  workbenchSessionId?: string;
 } {
   const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
   const tab = typeof raw === 'string' ? raw : obj?.tab;
@@ -65,12 +67,18 @@ function normalizeSwitchTabPayload(raw: unknown): string | {
     historyExecutionId?: string;
     historyTaskQuery?: string;
     historyStatusFilter?: string;
+    executorId?: string;
+    workbenchSessionId?: string;
   } = { tab };
   const id = switchTabField(obj, 'historyExecutionId');
   const query = switchTabField(obj, 'historyTaskQuery');
   const status = obj.historyStatusFilter;
+  const executorId = switchTabField(obj, 'executorId');
+  const workbenchSessionId = switchTabField(obj, 'workbenchSessionId');
   if (id) payload.historyExecutionId = id;
   if (query) payload.historyTaskQuery = query;
+  if (executorId) payload.executorId = executorId;
+  if (workbenchSessionId) payload.workbenchSessionId = workbenchSessionId;
   if (SWITCH_TAB_FILTERS.includes(String(status))) payload.historyStatusFilter = String(status);
   return Object.keys(payload).length > 1 ? payload : tab;
 }
@@ -85,6 +93,7 @@ type LocalAgentResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: string; retryable?: true };
 type LocalSessionStatus = 'idle' | 'running' | 'waiting_approval' | 'queued' | 'succeeded' | 'failed' | 'cancelled';
+type SessionPermissionMode = 'guarded' | 'plan' | 'full_access';
 type LocalStepKind = 'user' | 'assistant' | 'plan' | 'tool' | 'trial' | 'file' | 'verify' | 'system';
 type LocalAgentEventType = 'step' | 'status' | 'approval' | 'error' | 'done';
 
@@ -94,6 +103,8 @@ interface LocalSessionSummaryView {
   goal: string;
   workspaceRoot: string; // 仅 basename；绝对路径只在 pickWorkspace 成功回传
   workspaceHash?: string; // FNV-1a 短 hash，renderer 区分同名目录用
+  parentId?: string; // 派生来源父会话 id（旧数据缺省）
+  originStepId?: string; // 派生来源步骤 stepId（旧数据缺省）
   resumeState?: string; // 冷恢复排队态
   resumeQueuePosition?: number;
   resumeQueueTotal?: number;
@@ -102,6 +113,13 @@ interface LocalSessionSummaryView {
   updatedAt: string;
   deletedAt?: string;
   model: string;
+  permissionMode?: SessionPermissionMode;
+  thoughtLevel?: string;
+  unreadAt?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  groupId?: string | null;
+  order?: number;
   error?: string;
   lastFailure?: LocalFailureView;
 }
@@ -178,22 +196,54 @@ interface LocalSessionExportView {
   approvals: LocalApprovalView[];
   conclusion?: { summary: string; detail?: string; timestamp: string };
 }
+interface LocalModelConfigView {
+  contextWindow?: number;
+  maxTokens?: number;
+  temperature?: number;
+  reasoningEffort?: string;
+  thinkingBudget?: number;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
+  supportsJsonSchema?: boolean;
+  supportsWebSearch?: boolean;
+}
 interface LocalProviderView {
   id: string;
   label: string;
   model: string;
+  models?: string[];
+  modelConfigs?: Record<string, LocalModelConfigView>;
+  apiFormat?: 'openai-completions' | 'openai-responses' | 'anthropic-messages';
   baseUrlMasked: string;
   apiKeyMasked: boolean;
   apiKeyPlaintext: boolean;
+  contextWindow?: number;
+  temperature?: number;
+  maxTokens?: number;
+  reasoningEffort?: string;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
+  timeoutMs?: number;
+  headers?: Record<string, string>;
   enabled: boolean;
 }
 type LocalProviderConfigLike = {
   kind: 'openai-compatible';
+  label?: string;
   baseUrl: string;
   apiKey?: string;
   model: string;
+  models?: string[];
+  modelConfigs?: Record<string, LocalModelConfigView>;
+  apiFormat?: 'openai-completions' | 'openai-responses' | 'anthropic-messages';
+  contextWindow?: number;
   temperature?: number;
   maxTokens?: number;
+  reasoningEffort?: string;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
+  timeoutMs?: number;
+  headers?: Record<string, string>;
 };
 interface LocalAgentEventView {
   sessionId: string;
@@ -204,6 +254,10 @@ interface LocalAgentEventView {
 const LOCAL_AGENT_STATUSES: readonly LocalSessionStatus[] = [
   'idle', 'running', 'waiting_approval', 'queued', 'succeeded', 'failed', 'cancelled',
 ];
+const LOCAL_SESSION_PERMISSION_MODES: readonly SessionPermissionMode[] = [
+  'guarded', 'plan', 'full_access',
+];
+const SESSION_THOUGHT_LEVEL_RE = /^[A-Za-z0-9._-]{1,32}$/;
 const LOCAL_AGENT_STEP_KINDS: readonly LocalStepKind[] = [
   'user', 'assistant', 'plan', 'tool', 'trial', 'file', 'verify', 'system',
 ];
@@ -219,6 +273,8 @@ const LOCAL_FAILURE_STAGES: readonly LocalFailureView['stage'][] = [
 ];
 const LOCAL_SECRET_TOKEN_RE = /(sk-|ghp_|github_pat_|eyJ)[A-Za-z0-9._~+/=-]{8,}/gi;
 const LOCAL_SECRET_FIELD_RE = /\b(Bearer|api[_-]?key|token|secret|password|authorization|credential|path|file|workspace|cwd)\s*[:=]?\s*[^\s,;}]+/gi;
+/** 路径专用字段脱敏：只在真的出现 `key=value` 赋值时抹值，不把 path/file 等合法目录名当字段。 */
+const PATH_SECRET_FIELD_RE = /\b(Bearer|api[_-]?key|token|secret|password|authorization|credential)\s*[:=]\s*[^\s,;}]+/gi;
 
 function isLocalRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -335,6 +391,30 @@ function projectLocalStepUsage(raw: unknown): LocalStepUsageView | undefined {
   return Object.keys(usage).length > 0 ? usage : undefined;
 }
 
+/**
+ * 工作区相对路径白名单投影（writtenFiles / change.path 共用）：只收相对路径，
+ * 有界 200 字符；拒收绝对路径、盘符、URL、`..` 段与控制字符。
+ * 路径按「路径」消毒而不是按自由文本：只抹令牌与绝对路径片段，不套用
+ * `path/file/token/...` 字段名关键词替换（否则 src/file/guide.ts 会被截断）。
+ */
+function projectRelativePath(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const value = raw.trim();
+  if (!value || value.length > 200) return '';
+  if (/[\u0000-\u001f\u007f]/.test(value)) return '';
+  if (value.startsWith('/') || value.startsWith('\\')) return '';
+  if (/^[A-Za-z]:/.test(value) || value.includes('://')) return '';
+  if (value.split(/[\\/]+/).some((segment) => segment === '..')) return '';
+  const withoutSecrets = value
+    .replace(LOCAL_SECRET_TOKEN_RE, '[redacted]')
+    .replace(PATH_SECRET_FIELD_RE, '$1=[redacted]');
+  return withoutSecrets.split(/(\s+)/).map((part) => {
+    if (part.startsWith('/')) return '[path]';
+    if (part.length >= 3 && part[1] === ':' && (part[2] === '/' || part[2] === '\\')) return '[path]';
+    return part;
+  }).join('');
+}
+
 /** writtenFiles 白名单投影：只收相对路径，脱敏、去重、最多 50 条。 */
 function projectWrittenFiles(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
@@ -342,13 +422,7 @@ function projectWrittenFiles(raw: unknown): string[] | undefined {
   const seen = new Set<string>();
   for (const item of raw) {
     if (files.length >= 50) break;
-    if (typeof item !== 'string') continue;
-    const value = item.trim();
-    if (!value || value.length > MAX_STRING_ARG) continue;
-    if (value.startsWith('/') || value.startsWith('\\')) continue;
-    if (/^[A-Za-z]:/.test(value) || value.includes('://')) continue;
-    if (value.split(/[\\/]+/).some((segment) => segment === '..')) continue;
-    const safe = safeLocalText(value, 200);
+    const safe = projectRelativePath(item);
     if (!safe || seen.has(safe)) continue;
     seen.add(safe);
     files.push(safe);
@@ -403,7 +477,7 @@ function projectLocalStep(raw: unknown): LocalStepView | null {
       const ch = p.change;
       if (ch && typeof ch === 'object' && !Array.isArray(ch)) {
         const c = ch as Record<string, unknown>;
-        const path = safeLocalText(c.path, 200);
+        const path = projectRelativePath(c.path);
         const before = projectChangeFragment(c.before);
         const after = projectChangeFragment(c.after);
         // path 非空仍是前提；before/after 允许空串（新建/删除），空串不能被当缺字段丢掉。
@@ -455,10 +529,18 @@ function projectLocalFailure(raw: unknown): LocalFailureView | undefined {
   return view;
 }
 
+/** R27：会话思考档位只放行有界字符白名单；脏值按缺失处理，'off' 是合法值。 */
+function projectThoughtLevel(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const level = raw.trim();
+  return SESSION_THOUGHT_LEVEL_RE.test(level) ? level : undefined;
+}
+
 function projectLocalSessionSummary(raw: unknown): LocalSessionSummaryView | null {
   if (!isLocalRecord(raw)) return null;
   const id = boundedText(raw.id);
   if (!id) return null;
+  const thoughtLevel = projectThoughtLevel(raw.thoughtLevel);
   const summary: LocalSessionSummaryView = {
     id,
     title: safeLocalText(raw.title, 256),
@@ -468,6 +550,24 @@ function projectLocalSessionSummary(raw: unknown): LocalSessionSummaryView | nul
     createdAt: boundedText(raw.createdAt, 64),
     updatedAt: boundedText(raw.updatedAt, 64),
     model: safeLocalText(raw.model, 256),
+    ...(typeof raw.permissionMode === 'string'
+      && (LOCAL_SESSION_PERMISSION_MODES as readonly string[]).includes(raw.permissionMode)
+      ? { permissionMode: raw.permissionMode as SessionPermissionMode }
+      : {}),
+    ...(thoughtLevel ? { thoughtLevel } : {}),
+    ...(raw.unreadAt === null
+      ? { unreadAt: null }
+      : typeof raw.unreadAt === 'string' && raw.unreadAt
+        ? { unreadAt: boundedText(raw.unreadAt, 64) }
+        : {}),
+    ...(raw.pinned === true ? { pinned: true } : {}),
+    ...(raw.archived === true ? { archived: true } : {}),
+    ...(typeof raw.groupId === 'string' && raw.groupId
+      ? { groupId: boundedText(raw.groupId, 128) }
+      : raw.groupId === null ? { groupId: null } : {}),
+    ...(typeof raw.order === 'number' && Number.isFinite(raw.order)
+      ? { order: Math.max(-1_000_000, Math.min(1_000_000, Math.trunc(raw.order))) }
+      : {}),
     ...(workspaceHash(raw.workspaceRoot) ? { workspaceHash: workspaceHash(raw.workspaceRoot) } : {}),
     ...(typeof raw.resumeState === 'string' ? { resumeState: raw.resumeState.slice(0, 32) } : {}),
     ...(typeof raw.resumeQueuePosition === 'number' && Number.isFinite(raw.resumeQueuePosition)
@@ -479,6 +579,10 @@ function projectLocalSessionSummary(raw: unknown): LocalSessionSummaryView | nul
   if (error) summary.error = error;
   const failure = projectLocalFailure(raw.lastFailure);
   if (failure) summary.lastFailure = failure;
+  const parentId = boundedText(raw.parentId, 128);
+  if (parentId) summary.parentId = parentId;
+  const originStepId = boundedText(raw.originStepId, 128);
+  if (originStepId) summary.originStepId = originStepId;
   const deletedAt = boundedText(raw.deletedAt, 64);
   if (deletedAt) summary.deletedAt = deletedAt;
   return summary;
@@ -497,6 +601,30 @@ function projectLocalSession(raw: unknown): LocalSessionView | null {
       ? source.approvals.map(projectLocalApproval).filter((approval): approval is LocalApprovalView => approval !== null)
       : [],
   };
+}
+
+interface LocalSessionSearchHitView {
+  sessionId: string;
+  title: string;
+  snippet: string;
+}
+
+/** 正文检索命中白名单投影：只回 id/标题/160 码点以内的脱敏片段。 */
+function projectLocalSearchHits(raw: unknown): LocalSessionSearchHitView[] {
+  if (!Array.isArray(raw)) return [];
+  const hits: LocalSessionSearchHitView[] = [];
+  for (const item of raw.slice(0, 20)) {
+    if (!isLocalRecord(item)) continue;
+    const sessionId = boundedText(item.sessionId, 128);
+    if (!sessionId) continue;
+    const snippet = sanitizeLocalText(String(item.snippet ?? '').slice(0, 2_048));
+    hits.push({
+      sessionId,
+      title: safeLocalText(item.title, 256),
+      snippet: localTextClip(snippet, 160).text,
+    });
+  }
+  return hits;
 }
 
 /**
@@ -558,7 +686,7 @@ function projectLocalProvider(raw: unknown): LocalProviderView | null {
   const model = safeLocalText(raw.model, 256);
   if (!id || !label || !model) return null;
   const explicitMask = safeLocalText(raw.baseUrlMasked, 512);
-  return {
+  const out: LocalProviderView = {
     id,
     label,
     model,
@@ -568,6 +696,54 @@ function projectLocalProvider(raw: unknown): LocalProviderView | null {
     apiKeyPlaintext: raw.apiKeyPlaintext === true,
     enabled: raw.enabled === true,
   };
+  if (Array.isArray(raw.models)) {
+    const models = raw.models
+      .map((m) => safeLocalText(m, 200))
+      .filter((m): m is string => Boolean(m))
+      .slice(0, 64);
+    if (models.length > 0) out.models = models;
+  }
+  if (raw.apiFormat === 'openai-completions' || raw.apiFormat === 'openai-responses' || raw.apiFormat === 'anthropic-messages') {
+    out.apiFormat = raw.apiFormat;
+  }
+  if (typeof raw.contextWindow === 'number' && Number.isFinite(raw.contextWindow)) out.contextWindow = raw.contextWindow;
+  if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)) out.temperature = raw.temperature;
+  if (typeof raw.maxTokens === 'number' && Number.isFinite(raw.maxTokens)) out.maxTokens = raw.maxTokens;
+  if (isLocalRecord(raw.modelConfigs)) {
+    const modelConfigs: Record<string, LocalModelConfigView> = {};
+    for (const [mKey, mRaw] of Object.entries(raw.modelConfigs)) {
+      const idKey = safeLocalText(mKey, 200);
+      if (!idKey || !isLocalRecord(mRaw)) continue;
+      modelConfigs[idKey] = {
+        ...(typeof mRaw.contextWindow === 'number' && Number.isFinite(mRaw.contextWindow) ? { contextWindow: mRaw.contextWindow } : {}),
+        ...(typeof mRaw.maxTokens === 'number' && Number.isFinite(mRaw.maxTokens) ? { maxTokens: mRaw.maxTokens } : {}),
+        ...(typeof mRaw.temperature === 'number' && Number.isFinite(mRaw.temperature) ? { temperature: mRaw.temperature } : {}),
+        ...(typeof mRaw.reasoningEffort === 'string' && safeLocalText(mRaw.reasoningEffort, 32) ? { reasoningEffort: safeLocalText(mRaw.reasoningEffort, 32) } : {}),
+        ...(typeof mRaw.thinkingBudget === 'number' && Number.isFinite(mRaw.thinkingBudget) ? { thinkingBudget: mRaw.thinkingBudget } : {}),
+        ...(typeof mRaw.supportsVision === 'boolean' ? { supportsVision: mRaw.supportsVision } : {}),
+        ...(typeof mRaw.supportsTools === 'boolean' ? { supportsTools: mRaw.supportsTools } : {}),
+        ...(typeof mRaw.supportsJsonSchema === 'boolean' ? { supportsJsonSchema: mRaw.supportsJsonSchema } : {}),
+        ...(typeof mRaw.supportsWebSearch === 'boolean' ? { supportsWebSearch: mRaw.supportsWebSearch } : {}),
+      };
+    }
+    if (Object.keys(modelConfigs).length > 0) out.modelConfigs = modelConfigs;
+  }
+  if (typeof raw.reasoningEffort === 'string' && safeLocalText(raw.reasoningEffort, 32)) {
+    out.reasoningEffort = safeLocalText(raw.reasoningEffort, 32);
+  }
+  if (typeof raw.supportsVision === 'boolean') out.supportsVision = raw.supportsVision;
+  if (typeof raw.supportsTools === 'boolean') out.supportsTools = raw.supportsTools;
+  if (typeof raw.timeoutMs === 'number' && Number.isFinite(raw.timeoutMs)) out.timeoutMs = raw.timeoutMs;
+  if (isLocalRecord(raw.headers)) {
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw.headers)) {
+      const key = safeLocalText(k, 128);
+      const val = safeLocalText(v, 1024);
+      if (key && val) headers[key] = val;
+    }
+    if (Object.keys(headers).length > 0) out.headers = headers;
+  }
+  return out;
 }
 
 function projectLocalAgentEvent(raw: unknown): LocalAgentEventView | null {
@@ -589,9 +765,49 @@ function localAgentProviderConfigInput(value: unknown): Record<string, unknown> 
     baseUrl: asString(cfg.baseUrl, MAX_STRING_ARG),
     model: asString(cfg.model, 256),
   };
+  if (typeof cfg.label === 'string' && cfg.label.length <= 128) out.label = cfg.label;
   if (typeof cfg.apiKey === 'string' && cfg.apiKey.length <= MAX_STRING_ARG) out.apiKey = cfg.apiKey;
+  if (Array.isArray(cfg.models)) {
+    out.models = cfg.models.filter((m): m is string => typeof m === 'string').map((m) => m.slice(0, 200)).slice(0, 64);
+  }
+  if (cfg.apiFormat === 'openai-completions' || cfg.apiFormat === 'openai-responses' || cfg.apiFormat === 'anthropic-messages') {
+    out.apiFormat = cfg.apiFormat;
+  }
+  if (typeof cfg.contextWindow === 'number' && Number.isFinite(cfg.contextWindow)) out.contextWindow = cfg.contextWindow;
   if (typeof cfg.temperature === 'number' && Number.isFinite(cfg.temperature)) out.temperature = cfg.temperature;
   if (typeof cfg.maxTokens === 'number' && Number.isFinite(cfg.maxTokens)) out.maxTokens = cfg.maxTokens;
+  if (isLocalRecord(cfg.modelConfigs)) {
+    const modelConfigs: Record<string, LocalModelConfigView> = {};
+    for (const [mKey, mRaw] of Object.entries(cfg.modelConfigs)) {
+      const idKey = asString(mKey, 200);
+      if (!idKey || !isLocalRecord(mRaw)) continue;
+      modelConfigs[idKey] = {
+        ...(typeof mRaw.contextWindow === 'number' && Number.isFinite(mRaw.contextWindow) ? { contextWindow: mRaw.contextWindow } : {}),
+        ...(typeof mRaw.maxTokens === 'number' && Number.isFinite(mRaw.maxTokens) ? { maxTokens: mRaw.maxTokens } : {}),
+        ...(typeof mRaw.temperature === 'number' && Number.isFinite(mRaw.temperature) ? { temperature: mRaw.temperature } : {}),
+        ...(typeof mRaw.reasoningEffort === 'string' && mRaw.reasoningEffort.trim() ? { reasoningEffort: asString(mRaw.reasoningEffort, 32) } : {}),
+        ...(typeof mRaw.thinkingBudget === 'number' && Number.isFinite(mRaw.thinkingBudget) ? { thinkingBudget: mRaw.thinkingBudget } : {}),
+        ...(typeof mRaw.supportsVision === 'boolean' ? { supportsVision: mRaw.supportsVision } : {}),
+        ...(typeof mRaw.supportsTools === 'boolean' ? { supportsTools: mRaw.supportsTools } : {}),
+        ...(typeof mRaw.supportsJsonSchema === 'boolean' ? { supportsJsonSchema: mRaw.supportsJsonSchema } : {}),
+        ...(typeof mRaw.supportsWebSearch === 'boolean' ? { supportsWebSearch: mRaw.supportsWebSearch } : {}),
+      };
+    }
+    if (Object.keys(modelConfigs).length > 0) out.modelConfigs = modelConfigs;
+  }
+  if (typeof cfg.reasoningEffort === 'string' && cfg.reasoningEffort.trim()) {
+    out.reasoningEffort = asString(cfg.reasoningEffort, 32);
+  }
+  if (typeof cfg.supportsVision === 'boolean') out.supportsVision = cfg.supportsVision;
+  if (typeof cfg.supportsTools === 'boolean') out.supportsTools = cfg.supportsTools;
+  if (typeof cfg.timeoutMs === 'number' && Number.isFinite(cfg.timeoutMs)) out.timeoutMs = cfg.timeoutMs;
+  if (isLocalRecord(cfg.headers)) {
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(cfg.headers)) {
+      if (typeof v === 'string' && k.length <= 128 && v.length <= 1024) headers[k] = v;
+    }
+    if (Object.keys(headers).length > 0) out.headers = headers;
+  }
   return out;
 }
 
@@ -613,6 +829,35 @@ async function invokeLocalAgent<T>(
     return { ok: true, data: project(res.data) };
   } catch {
     return { ok: false, error: 'local_agent_failed' };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// S9-BRIDGE：设置资源白名单桥。channel 在下方具名方法逐字绑定，helper 只做
+// 信封归一 / 字段收敛；主进程仍是 kind / target / 字段的权威校验点。
+// ─────────────────────────────────────────────────────────────────────────────
+type SettingsBridgeResult<T> = { ok: true; data: T } | { ok: false; error: string };
+
+function settingsPayload(value: unknown): Record<string, unknown> {
+  if (!isLocalRecord(value)) return {};
+  const out: Record<string, unknown> = {};
+  for (const key of ['id', 'name', 'description', 'enabled', 'config', 'source', 'trusted', 'status', 'error']) {
+    if (key in value) out[key] = value[key];
+  }
+  return out;
+}
+
+async function invokeSettings<T>(invoke: () => Promise<unknown>): Promise<SettingsBridgeResult<T>> {
+  try {
+    const res: unknown = await invoke();
+    if (!isLocalRecord(res)) return { ok: false, error: 'settings_failed' };
+    if (res.ok === false) {
+      return { ok: false, error: boundedText(res.error, 240) || 'settings_failed' };
+    }
+    if (res.ok === true) return { ok: true, data: res.data as T };
+    return { ok: false, error: 'settings_failed' };
+  } catch {
+    return { ok: false, error: 'settings_failed' };
   }
 }
 
@@ -704,6 +949,7 @@ async function invokeAcfConsole<T>(
 // ─────────────────────────────────────────────────────────────────────────────
 const WORKSPACE_FILE_MAX = 200;
 const WORKSPACE_PATH_MAX = 4096;
+const GIT_DIFF_MAX_BRIDGE_BYTES = 512 * 1024;
 const WORKSPACE_CONTENT_MAX = 2 * 1024 * 1024;
 
 /** DL-18：列表仍是字符串数组，附 truncated/total 可枚举元信息（可跨 structuredClone）。 */
@@ -740,6 +986,57 @@ function projectWorkspaceFileList(raw: unknown): WorkspaceFileListView {
   return files;
 }
 
+const WORKSPACE_DIR_MAX = 200;
+const WORKSPACE_DIR_IGNORED = new Set(['node_modules', '.git', 'dist', 'build']);
+
+interface WorkspaceDirEntryView {
+  name: string;
+  path: string;
+  type: 'file' | 'dir';
+  size?: number;
+}
+
+interface WorkspaceDirListingView {
+  entries: WorkspaceDirEntryView[];
+  truncated: boolean;
+  total: number;
+}
+
+/**
+ * R29：目录懒加载投影。只放行「相对路径 + 单段 name + 非保留目录」的条目，
+ * 绝对路径 / `..` / 反斜杠 / 符号链接（主进程已跳）一律丢弃；单层 ≤200 项。
+ */
+function projectWorkspaceDirListing(raw: unknown): WorkspaceDirListingView {
+  if (!isLocalRecord(raw)) return { entries: [], truncated: false, total: 0 };  // mutation-residue-ok: 空目录早退：零条目零总量且未截断，属正常返回形状
+  const source = Array.isArray(raw.entries) ? raw.entries : [];
+  const entries: WorkspaceDirEntryView[] = [];
+  const seen = new Set<string>();
+  for (const item of source) {
+    if (!isLocalRecord(item)) continue;
+    const rawPath = typeof item.path === 'string' ? item.path : '';
+    const name = typeof item.name === 'string' ? item.name : '';
+    const type = item.type === 'dir' ? 'dir' : item.type === 'file' ? 'file' : null;
+    if (!type || !rawPath || rawPath.length > WORKSPACE_PATH_MAX || !name || name.length > 255) continue;
+    if (rawPath.startsWith('/') || rawPath.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(rawPath)) continue;
+    if (rawPath.includes('\\') || rawPath.includes('\u0000') || name.includes('/') || name.includes('\\')) continue;
+    const parts = rawPath.split('/');
+    if (parts.some((part) => !part || part === '.' || part === '..' || WORKSPACE_DIR_IGNORED.has(part))) continue;
+    if (parts[parts.length - 1] !== name || seen.has(rawPath)) continue;
+    seen.add(rawPath);
+    const entry: WorkspaceDirEntryView = { name, path: rawPath, type };
+    if (type === 'file' && typeof item.size === 'number' && Number.isFinite(item.size) && item.size >= 0) {
+      entry.size = Math.trunc(item.size);
+    }
+    entries.push(entry);
+    if (entries.length >= WORKSPACE_DIR_MAX) break;
+  }
+  const totalRaw = typeof raw.total === 'number' && Number.isFinite(raw.total) && raw.total >= 0
+    ? Math.trunc(raw.total)
+    : entries.length;
+  const total = Math.max(totalRaw, entries.length);
+  return { entries, truncated: raw.truncated === true || total > entries.length, total };  // mutation-residue-ok: 截断派生比较 total 与已列数，方向未翻转，非变异体
+}
+
 function projectWorkspaceFile(raw: unknown): { path: string; content: string; size: number } {
   if (!isLocalRecord(raw)) return { path: '', content: '', size: 0 };
   const relPath =
@@ -750,6 +1047,209 @@ function projectWorkspaceFile(raw: unknown): { path: string; content: string; si
       ? raw.size
       : content.length;
   return { path: relPath, content, size };
+}
+
+interface WorkspaceGitFileEntryView {
+  path: string;
+  status: string;
+  staged: boolean;
+}
+
+interface WorkspaceGitStatusView {
+  isGitRepo: boolean;
+  branch: string;
+  dirtyCount: number;
+  ahead?: number;
+  behind?: number;
+  upstream?: string;
+  branches?: string[];
+  remotes?: string[];
+  /** R14：Git 写操作是否开启（主进程从 ConfigStore 合并；缺字段按旧桥兼容）。 */
+  writesEnabled?: boolean;
+  entries: WorkspaceGitFileEntryView[];
+}
+
+/** 上游目标白名单：只让 origin/main 这类安全 upstream 过桥。 */
+function projectGitUpstreamTarget(value: unknown): string {
+  const text = boundedText(value, 512);
+  if (!text || /\s/.test(text) || /[\u0000-\u001f\u007f]/.test(text) || text.includes('..')) return '';
+  const slash = text.indexOf('/');
+  if (slash <= 0 || slash === text.length - 1) return '';
+  if (text.startsWith('-') || text.slice(slash + 1).startsWith('-')) return '';
+  return text;
+}
+
+/** switchBranch 目标白名单：本地分支名同主进程形状闸（单段名也合法，不要求含 `/`）。 */
+function projectGitWriteBranchTarget(value: unknown): string {
+  const text = boundedText(value, 200).trim();
+  if (!text) return '';
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(text)) return '';
+  if (text.startsWith('-') || text.startsWith('refs/') || text.includes('..')) return '';
+  if (text.split('/').some((segment) => !segment || segment === '.' || segment === '..')) return '';
+  return text;
+}
+
+/** push 显式 remote 白名单：与 main 进程同形状；只收安全 remote 名，不收 URL/凭据。 */
+function projectGitWriteRemoteTarget(value: unknown): string {
+  const text = boundedText(value, 200).trim();
+  if (!text) return '';
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(text)) return '';
+  if (text.startsWith('-') || text.includes('..')) return '';
+  return text;
+}
+
+function projectWorkspaceGitStatus(raw: unknown): WorkspaceGitStatusView {
+  if (!isLocalRecord(raw) || raw.isGitRepo !== true) {
+    return { isGitRepo: false, branch: '', dirtyCount: 0, entries: [] };
+  }
+  const branch = boundedText(raw.branch, 200);
+  const entries: WorkspaceGitFileEntryView[] = [];
+  if (Array.isArray(raw.entries)) {
+    for (const item of raw.entries) {
+      if (entries.length >= WORKSPACE_FILE_MAX) break;
+      if (!isLocalRecord(item)) continue;
+      const entryPath = typeof item.path === 'string' ? item.path.trim() : '';
+      if (
+        !entryPath
+        || entryPath.length > WORKSPACE_PATH_MAX
+        || entryPath.startsWith('/')
+        || entryPath.startsWith('\\')
+        || /^[A-Za-z]:[\\/]/.test(entryPath)
+        || entryPath.split(/[\\/]+/).some((seg) => seg === '..')
+      ) {
+        continue;
+      }
+      const status = boundedText(item.status, 4);
+      if (!status) continue;
+      entries.push({
+        path: entryPath,
+        status,
+        staged: item.staged === true,
+      });
+    }
+  }
+  const dirtyCount = typeof raw.dirtyCount === 'number' && Number.isFinite(raw.dirtyCount) && raw.dirtyCount >= 0
+    ? Math.trunc(raw.dirtyCount)
+    : entries.length;
+  const out: WorkspaceGitStatusView = {
+    isGitRepo: true,
+    branch,
+    dirtyCount,
+    entries,
+  };
+  if (typeof raw.ahead === 'number' && Number.isFinite(raw.ahead) && raw.ahead >= 0) {
+    out.ahead = Math.trunc(raw.ahead);
+  }
+  if (typeof raw.behind === 'number' && Number.isFinite(raw.behind) && raw.behind >= 0) {
+    out.behind = Math.trunc(raw.behind);
+  }
+  if (typeof raw.writesEnabled === 'boolean') out.writesEnabled = raw.writesEnabled;
+  const upstream = projectGitUpstreamTarget(raw.upstream);
+  if (upstream) out.upstream = upstream;
+  if (Array.isArray(raw.branches)) {
+    const branches: string[] = [];
+    for (const item of raw.branches) {
+      if (branches.length >= WORKSPACE_FILE_MAX) break;
+      const branch = projectGitWriteBranchTarget(item);
+      if (branch && !branches.includes(branch)) branches.push(branch);
+    }
+    out.branches = branches;
+  }
+  if (Array.isArray(raw.remotes)) {
+    const remotes: string[] = [];
+    for (const item of raw.remotes) {
+      if (remotes.length >= WORKSPACE_FILE_MAX) break;
+      const remote = projectGitWriteRemoteTarget(item);
+      if (remote && !remotes.includes(remote)) remotes.push(remote);
+    }
+    out.remotes = remotes;
+  }
+  return out;
+}
+
+type GitWriteActionView = 'stage' | 'unstage' | 'commit' | 'push' | 'switchBranch';
+
+interface GitWriteResultView {
+  action: GitWriteActionView;
+  paths?: string[];
+  commit?: string;
+  target?: string;
+  summary: string;
+  auditStepId: string;
+  auditOk: boolean;
+}
+
+function isGitWriteActionView(value: unknown): value is GitWriteActionView {
+  return value === 'stage' || value === 'unstage' || value === 'commit' || value === 'push' || value === 'switchBranch';
+}
+
+/** R9/R10/R12 Git 写回执字段白名单：只回 action/paths/commit/target/summary/auditStepId/auditOk。 */
+function projectGitWriteResult(raw: unknown): GitWriteResultView {
+  if (!isLocalRecord(raw) || !isGitWriteActionView(raw.action)) {
+    throw new Error('invalid git write result');
+  }
+  const paths = Array.isArray(raw.paths)
+    ? raw.paths
+      .filter((item): item is string =>
+        typeof item === 'string'
+        && item.length > 0
+        && item.length <= WORKSPACE_PATH_MAX
+        && !item.startsWith('/')
+        && !item.includes('\\')
+        && !item.includes('\u0000'))
+      .slice(0, 100)
+    : [];
+  const commit = typeof raw.commit === 'string' ? raw.commit.replace(/[^0-9a-f]/gi, '').slice(0, 64) : '';
+  const target = raw.action === 'switchBranch'
+    ? projectGitWriteBranchTarget(raw.target)
+    : projectGitUpstreamTarget(raw.target);
+  return {
+    action: raw.action,
+    ...(paths.length > 0 ? { paths } : {}),
+    ...(commit ? { commit } : {}),
+    ...((raw.action === 'push' || raw.action === 'switchBranch') && target ? { target } : {}),
+    summary: typeof raw.summary === 'string' ? safeLocalText(raw.summary, 240) : '',
+    auditStepId: typeof raw.auditStepId === 'string' ? raw.auditStepId.slice(0, 128) : '',
+    auditOk: raw.auditOk === true,
+  };
+}
+
+/** R31：Git worktree 回执字段白名单（list / create / remove 两种形状）。 */
+function projectGitWorktreeResult(raw: unknown): Record<string, unknown> {
+  if (!isLocalRecord(raw)) throw new Error('invalid git worktree result');
+  const action = raw.action;
+  if (action !== 'list' && action !== 'create' && action !== 'remove') {
+    throw new Error('invalid git worktree result');
+  }
+  const summary = typeof raw.summary === 'string' ? safeLocalText(raw.summary, 240) : '';
+  if (action === 'list') {
+    const worktrees: Array<Record<string, unknown>> = [];
+    if (Array.isArray(raw.worktrees)) {
+      for (const item of raw.worktrees.slice(0, 200)) {
+        if (!isLocalRecord(item)) continue;
+        const entryPath = boundedText(item.path, WORKSPACE_PATH_MAX);
+        if (!entryPath) continue;
+        worktrees.push({
+          path: entryPath,
+          branch: boundedText(item.branch, 200),
+          head: boundedText(item.head, 64),
+          bare: item.bare === true,
+          detached: item.detached === true,
+        });
+      }
+    }
+    return { action, worktrees, summary };
+  }
+  const branch = boundedText(raw.branch, 200);
+  return {
+    action,
+    name: boundedText(raw.name, 64),
+    path: boundedText(raw.path, WORKSPACE_PATH_MAX),
+    ...(branch ? { branch } : {}),
+    summary,
+    auditStepId: typeof raw.auditStepId === 'string' ? raw.auditStepId.slice(0, 128) : '',
+    auditOk: raw.auditOk === true,
+  };
 }
 
 // 中台连接状态/本机程序：字段白名单投影。凭据字段在此处被结构性丢弃。
@@ -1190,18 +1690,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ? data.map(projectLocalSessionSummary).filter((session): session is LocalSessionSummaryView => session !== null)
         : [],
   ),
+  searchSessions: (query: string) => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:searchSessions', asString(query, 200)),
+    (data) => projectLocalSearchHits(data),
+  ),
   getSession: (id: string) =>
     invokeLocalAgent(
       () => ipcRenderer.invoke('localAgent:getSession', asString(id)),
       (data) => (data === null ? null : projectLocalSession(data)),
     ),
-  createSession: (input: { goal: string; workspaceRoot: string; model: string }) => {
+  createSession: (input: {
+    goal: string;
+    workspaceRoot: string;
+    model: string;
+    parentId?: string;
+    originStepId?: string;
+  }) => {
     const value = localAgentInput(input);
     return invokeLocalAgent(
       () => ipcRenderer.invoke('localAgent:createSession', {
         goal: asString(value.goal, MAX_CLIPBOARD_ARG),
         workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG),
         model: asString(value.model, 256),
+        ...(typeof value.parentId === 'string' ? { parentId: asString(value.parentId, 128) } : {}),
+        ...(typeof value.originStepId === 'string'
+          ? { originStepId: asString(value.originStepId, MAX_STRING_ARG) }
+          : {}),
       }),
       (data) => projectLocalSession(data),
     );
@@ -1271,6 +1785,67 @@ contextBridge.exposeInMainWorld('electronAPI', {
       (data) => (data === null ? null : projectLocalSession(data)),
     );
   },
+  setSessionPermissionMode: (input: { id: string; permissionMode: SessionPermissionMode }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:setPermissionMode', {
+        id: asString(value.id),
+        permissionMode: asString(value.permissionMode, 32),
+      }),
+      (data) => projectLocalSession(data),
+    );
+  },
+  setSessionThoughtLevel: (id: string, thoughtLevel?: string) => {
+    // 超长/非字符串不能经 asString 折成空串（那会变成「清除覆盖」的静默成功）。
+    if (thoughtLevel !== undefined && (typeof thoughtLevel !== 'string' || thoughtLevel.length > 32)) {
+      return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+    }
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:setSessionThoughtLevel', {
+        id: asString(id),
+        thoughtLevel: thoughtLevel ?? '',
+      }),
+      (data) => projectLocalSession(data),
+    );
+  },
+  markSessionRead: (id: string, onlyAt?: string | null) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:markSessionRead', {
+        id: asString(id),
+        ...(onlyAt === null || onlyAt === undefined ? {} : { onlyAt: asString(onlyAt, 64) }),
+      }),
+      (data) => projectLocalSession(data),
+    ),
+  setSessionPinned: (id: string, pinned: boolean) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:setSessionPinned', {
+        id: asString(id), pinned: pinned === true,
+      }),
+      (data) => projectLocalSession(data),
+    ),
+  setSessionArchived: (id: string, archived: boolean) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:setSessionArchived', {
+        id: asString(id), archived: archived === true,
+      }),
+      (data) => projectLocalSession(data),
+    ),
+  setSessionGroup: (id: string, groupId: string | null) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:setSessionGroup', {
+        id: asString(id),
+        ...(groupId === null || groupId === undefined ? {} : { groupId: asString(groupId, 128) }),
+      }),
+      (data) => projectLocalSession(data),
+    ),
+  reorderSession: (id: string, beforeId: string | null) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:reorderSession', {
+        id: asString(id),
+        ...(beforeId === null || beforeId === undefined ? {} : { beforeId: asString(beforeId, 128) }),
+      }),
+      (data) => projectLocalSession(data),
+    ),
   softDeleteSession: (id: string) =>
     invokeLocalAgent(
       () => ipcRenderer.invoke('localAgent:softDeleteSession', asString(id)),
@@ -1291,11 +1866,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
       () => ipcRenderer.invoke('localAgent:exportSession', asString(id)),
       (data) => (data === null ? null : projectLocalSessionExport(data)),
     ),
-  forkSession: (input: { id: string; targetStepId: string }) => {
+  forkSession: (input: { id: string; targetStepId: string; messageOverride?: string }) => {
     const value = localAgentInput(input);
+    // 仅非空 string 才附带 messageOverride；缺省/空串保持旧 payload 形状（编辑语义由 service 校验）。
+    const messageOverride = typeof value.messageOverride === 'string' && value.messageOverride.length > 0
+      ? value.messageOverride
+      : undefined;
     return invokeLocalAgent(
       () => ipcRenderer.invoke('localAgent:forkSession', {
         id: asString(value.id), targetStepId: asString(value.targetStepId),
+        ...(messageOverride !== undefined ? { messageOverride } : {}),
       }),
       (data) => (data === null ? null : projectLocalSession(data)),
     );
@@ -1360,6 +1940,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
         id: asString(value.id), config: localAgentProviderConfigInput(value.config),
       }),
       (data) => ({ saved: isLocalRecord(data) && data.saved === true }),
+    );
+  },
+  testProvider: (input: { id?: string; baseUrl?: string; apiKey?: string; apiFormat?: string; headers?: Record<string, string> }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:testProvider', {
+        id: typeof value.id === 'string' ? asString(value.id, 128) : undefined,
+        baseUrl: typeof value.baseUrl === 'string' ? asString(value.baseUrl, MAX_STRING_ARG) : undefined,
+        apiKey: typeof value.apiKey === 'string' ? asString(value.apiKey, MAX_STRING_ARG) : undefined,
+        apiFormat: typeof value.apiFormat === 'string' ? asString(value.apiFormat, 64) : undefined,
+        headers: isLocalRecord(value.headers) ? value.headers : undefined,
+      }),
+      (data) => ({
+        ok: isLocalRecord(data) && data.ok === true,
+        latencyMs: isLocalRecord(data) && typeof data.latencyMs === 'number' ? data.latencyMs : 0,
+        message: isLocalRecord(data) && typeof data.message === 'string' ? safeLocalText(data.message, 512) : '',
+        models: isLocalRecord(data) && Array.isArray(data.models)
+          ? data.models.map((m) => safeLocalText(m, 200)).filter((m): m is string => Boolean(m)).slice(0, 64)
+          : undefined,
+      }),
     );
   },
   pickWorkspace: () => invokeLocalAgent(
@@ -1439,33 +2039,130 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('localAgent:event', handler);
   },
 
+  /**
+   * R26-B：工作区文件变化旁路信号。payload 严格只有 {sessionId}；
+   * 缺通道的旧 preload 不会调用这里，渲染层 typeof 守卫静默降级。
+   */
+  onWorkspaceFilesChanged: (cb: (event: { sessionId: string }) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
+      // 字段白名单：只取有界的 sessionId；path / filename / root 等一律不过桥。
+      const sessionId = isLocalRecord(raw) ? boundedText(raw.sessionId) : '';
+      if (sessionId) cb({ sessionId });
+    };
+    ipcRenderer.on('localAgent:workspaceFilesChanged', handler);
+    return () => ipcRenderer.removeListener('localAgent:workspaceFilesChanged', handler);
+  },
+
+  // 终端 PTY：只传 sessionId + 白名单输入；cwd/env/token 绝不进 renderer。
+  createTerminalSession: (input: { sessionId: string; workspaceRoot: string }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:createTerminalSession', {
+        sessionId: asString(value.sessionId, 256),
+        workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG),
+      }),
+      (data) => {
+        if (!isLocalRecord(data)) return { ok: false, error: 'invalid_input' };
+        return {
+          ok: data.ok === true,
+          ...(typeof data.sessionId === 'string'
+            ? { sessionId: boundedText(data.sessionId, 256) }
+            : {}),
+          ...(typeof data.error === 'string' ? { error: safeLocalText(data.error, 240) } : {}),
+        };
+      },
+    );
+  },
+  writeTerminal: (sessionId: string, data: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:writeTerminal', {
+        sessionId: asString(sessionId, 256),
+        data: asString(data, 64 * 1024),
+      }),
+      (raw) => {
+        if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
+        return { ok: raw.written === true };
+      },
+    ),
+  resizeTerminal: (sessionId: string, cols: number, rows: number) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:resizeTerminal', {
+        sessionId: asString(sessionId, 256),
+        cols: Number(cols), rows: Number(rows),
+      }),
+      (raw) => {
+        if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
+        return { ok: raw.resized === true };
+      },
+    ),
+  killTerminal: (sessionId: string) =>
+    invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:killTerminal', asString(sessionId, 256)),
+      (raw) => {
+        if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
+        return { ok: raw.killed === true };
+      },
+    ),
+  onTerminalData: (cb: (payload: { sessionId: string; data: string }) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
+      if (!isLocalRecord(raw)) return;
+      const sessionId = boundedText(raw.sessionId, 256);
+      const data = typeof raw.data === 'string' ? raw.data.slice(0, 64 * 1024) : '';
+      if (sessionId && data) cb({ sessionId, data });
+    };
+    ipcRenderer.on('localAgent:terminalData', handler);
+    return () => ipcRenderer.removeListener('localAgent:terminalData', handler);
+  },
+
   // C-CORE 文件上下文：只回有界相对路径 / 有界内容，绝对路径与主进程 size 不进 renderer。
   listWorkspaceFiles: (
-    input: string | { sessionId?: string; root?: string; workspaceRoot?: string },
+    input: { sessionId: string; root?: string; workspaceRoot?: string; showHidden?: boolean },
   ) => {
-    // C-CORE 的 IPC 多形状兼容：字符串直接当 root；对象则原样透传白名单键，
-    // 让 C-UI 的 {sessionId} 也能从会话记录取权威 root。
-    const root = typeof input === 'string' ? asString(input, MAX_STRING_ARG) : undefined;
+    // R34 P2-8：旧 string=workspaceRoot 契约已删除（主进程在 resolve/walk 前即拒 string）。
+    // 只透传白名单键：sessionId 必填，root/workspaceRoot 仍由主进程与 session root 比对。
     const value = localAgentInput(input);
     return invokeLocalAgent(
       () =>
-        ipcRenderer.invoke(
-          'localAgent:listWorkspaceFiles',
-          root !== undefined
-            ? root
-            : {
-                ...(typeof value.sessionId === 'string'
-                  ? { sessionId: asString(value.sessionId, 256) }
-                  : {}),
-                ...(typeof value.root === 'string'
-                  ? { root: asString(value.root, MAX_STRING_ARG) }
-                  : {}),
-                ...(typeof value.workspaceRoot === 'string'
-                  ? { workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG) }
-                  : {}),
-              },
-        ),
+        ipcRenderer.invoke('localAgent:listWorkspaceFiles', {
+          ...(typeof value.sessionId === 'string'
+            ? { sessionId: asString(value.sessionId, 256) }
+            : {}),
+          ...(typeof value.root === 'string'
+            ? { root: asString(value.root, MAX_STRING_ARG) }
+            : {}),
+          ...(typeof value.workspaceRoot === 'string'
+            ? { workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG) }
+            : {}),
+          // R20：白名单只透传严格布尔 true；缺省/false 不发该键，旧契约不变。
+          ...(value.showHidden === true ? { showHidden: true } : {}),
+        }),
       (data) => projectWorkspaceFileList(data),
+    );
+  },
+  /**
+   * R29：按目录懒加载（只读）。relDir 为空串 = 根目录；单层 ≤200 项、只回相对路径。
+   * 旧 renderer 不调用此方法；缺桥的新 renderer 会退回 listWorkspaceFiles 全量。
+   */
+  listWorkspaceDir: (input: {
+    sessionId?: string;
+    relDir?: string;
+    root?: string;
+    workspaceRoot?: string;
+    showHidden?: boolean;
+  }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () =>
+        ipcRenderer.invoke('localAgent:listWorkspaceDir', {
+          ...(typeof value.sessionId === 'string' ? { sessionId: asString(value.sessionId, 256) } : {}),
+          relDir: asString(typeof value.relDir === 'string' ? value.relDir : '', WORKSPACE_PATH_MAX),
+          ...(typeof value.root === 'string' ? { root: asString(value.root, MAX_STRING_ARG) } : {}),
+          ...(typeof value.workspaceRoot === 'string'
+            ? { workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG) }
+            : {}),
+          ...(value.showHidden === true ? { showHidden: true } : {}),
+        }),
+      (data) => projectWorkspaceDirListing(data),
     );
   },
   readWorkspaceFile: (input: {
@@ -1498,6 +2195,152 @@ contextBridge.exposeInMainWorld('electronAPI', {
       (data) => projectWorkspaceFile(data),
     );
   },
+  getWorkspaceGitStatus: (input: { workspaceRoot?: string; sessionId?: string }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () =>
+        ipcRenderer.invoke('localAgent:getWorkspaceGitStatus', {
+          ...(typeof value.workspaceRoot === 'string'
+            ? { workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG) }
+            : {}),
+          ...(typeof value.sessionId === 'string'
+            ? { sessionId: asString(value.sessionId, 256) }
+            : {}),
+        }),
+      (data) => projectWorkspaceGitStatus(data),
+    );
+  },
+  /** 单文件 diff 只读桥：只传 sessionId + 相对路径，不泄漏 root/env/token。 */
+  getWorkspaceGitDiff: (input: { sessionId: string; path: string; staged?: boolean }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () =>
+        ipcRenderer.invoke('localAgent:getWorkspaceGitDiff', {
+          sessionId: asString(value.sessionId, 256),
+          path: asString(value.path, WORKSPACE_PATH_MAX),
+          ...(value.staged === true ? { staged: true } : {}),
+        }),
+      (data) => {
+        if (!isLocalRecord(data) || typeof data.path !== 'string' || typeof data.diff !== 'string') {
+          return { ok: false, error: 'invalid_input' };
+        }
+        return {
+          ok: true,
+          data: {
+            path: safeLocalText(data.path, WORKSPACE_PATH_MAX),
+            diff: data.diff.length <= GIT_DIFF_MAX_BRIDGE_BYTES ? data.diff : '',
+            ...(data.truncated === true ? { truncated: true } : {}),
+            ...(typeof data.totalLines === 'number' && Number.isFinite(data.totalLines)
+              ? { totalLines: Math.max(0, Math.trunc(data.totalLines)) }
+              : {}),
+          },
+        };
+      },
+    );
+  },
+  /** R9/R10/R12 Git 写操作：push/switchBranch 只透传最小字段；不接受自报 root。 */
+  gitWrite: (input: {
+    sessionId: string;
+    action: 'stage' | 'unstage' | 'commit' | 'push' | 'switchBranch';
+    paths?: string[];
+    message?: string;
+    branch?: string;
+    remote?: string;
+  }) => {
+    const value = localAgentInput(input);
+    if (!isGitWriteActionView(value.action)) {
+      return Promise.resolve({ ok: false as const, error: 'invalid_action' });
+    }
+    const sessionId = asString(value.sessionId, 256).trim();
+    if (!sessionId) return Promise.resolve({ ok: false as const, error: 'invalid_session' });
+    const payload: Record<string, unknown> = { sessionId, action: value.action };
+    if (value.action === 'push') {
+      const extra = Object.keys(value).find((key) => (
+        key !== 'sessionId' && key !== 'action' && key !== 'remote' && key !== 'branch'
+      ));
+      if (extra) return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+      const hasRemote = value.remote !== undefined;
+      const hasBranch = value.branch !== undefined;
+      if (hasRemote !== hasBranch) return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+      if (hasRemote) {
+        const remote = projectGitWriteRemoteTarget(value.remote);
+        const branch = projectGitWriteBranchTarget(value.branch);
+        if (!remote || !branch) return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+        payload.remote = remote;
+        payload.branch = branch;
+      }
+    } else if (value.action === 'switchBranch') {
+      const extra = Object.keys(value).find((key) => key !== 'sessionId' && key !== 'action' && key !== 'branch');
+      if (extra) return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+      const branch = projectGitWriteBranchTarget(value.branch);
+      if (!branch) return Promise.resolve({ ok: false as const, error: 'invalid_branch' });
+      payload.branch = branch;
+    } else if (value.action === 'commit') {
+      if (typeof value.message !== 'string') {
+        return Promise.resolve({ ok: false as const, error: 'invalid_message' });
+      }
+      const message = value.message.trim();
+      if (!message || Array.from(message).length > 200) {
+        return Promise.resolve({ ok: false as const, error: 'invalid_message' });
+      }
+      payload.message = value.message;
+    } else {
+      if (!Array.isArray(value.paths) || value.paths.length === 0 || value.paths.length > 100) {
+        return Promise.resolve({ ok: false as const, error: 'invalid_paths' });
+      }
+      const paths: string[] = [];
+      for (const raw of value.paths) {
+        if (typeof raw !== 'string' || raw.length === 0 || raw.length > WORKSPACE_PATH_MAX) {
+          return Promise.resolve({ ok: false as const, error: 'invalid_paths' });
+        }
+        paths.push(raw);
+      }
+      payload.paths = paths;
+    }
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:gitWrite', payload),
+      (data) => projectGitWriteResult(data),
+    );
+  },
+  /** R31：Git worktree（list / create / remove）。只透传白名单字段，不接受自报 root。 */
+  gitWorktree: (input: {
+    sessionId: string;
+    action: 'list' | 'create' | 'remove';
+    name?: string;
+    branch?: string;
+    path?: string;
+  }) => {
+    const value = localAgentInput(input);
+    const action = value.action;
+    if (action !== 'list' && action !== 'create' && action !== 'remove') {
+      return Promise.resolve({ ok: false as const, error: 'invalid_action' });
+    }
+    const sessionId = asString(value.sessionId, 256).trim();
+    if (!sessionId) return Promise.resolve({ ok: false as const, error: 'invalid_session' });
+    const payload: Record<string, unknown> = { sessionId, action };
+    if (action === 'list') {
+      const extra = Object.keys(value).find((key) => key !== 'sessionId' && key !== 'action');
+      if (extra) return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+    } else if (action === 'create') {
+      const extra = Object.keys(value).find((key) => (
+        key !== 'sessionId' && key !== 'action' && key !== 'name' && key !== 'branch'
+      ));
+      if (extra) return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+      payload.name = asString(value.name, 64);
+      payload.branch = asString(value.branch, 200);
+    } else {
+      const extra = Object.keys(value).find((key) => (
+        key !== 'sessionId' && key !== 'action' && key !== 'name' && key !== 'path'
+      ));
+      if (extra) return Promise.resolve({ ok: false as const, error: 'invalid_input' });
+      if (typeof value.name === 'string') payload.name = asString(value.name, 64);
+      if (typeof value.path === 'string') payload.path = asString(value.path, WORKSPACE_PATH_MAX);
+    }
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:gitWorktree', payload),
+      (data) => projectGitWorktreeResult(data),
+    );
+  },
   // 结果可用性：文件项「打开所在目录」。只传 sessionId + 相对路径；
   // 权威 workspaceRoot / containment / shell.openPath 全在主进程，失败回稳定错误码。
   revealWorkspacePath: (input: { sessionId: string; relPath: string }) => {
@@ -1514,9 +2357,45 @@ contextBridge.exposeInMainWorld('electronAPI', {
       },
     );
   },
+  /** R31：用系统默认应用打开工作区普通文件；只传 sessionId + 相对路径。 */
+  openWorkspaceFileExternal: (input: { sessionId: string; relPath: string }) => {
+    const value = localAgentInput(input);
+    return invokeLocalAgent(
+      () => ipcRenderer.invoke('localAgent:openWorkspaceFileExternal', {
+        sessionId: asString(value.sessionId, 256),
+        relPath: asString(value.relPath ?? value.path, WORKSPACE_PATH_MAX),
+      }),
+      (data) => {
+        if (!isLocalRecord(data)) return { opened: false, error: 'invalid_input' };
+        if (data.opened === true) return { opened: true };
+        return {
+          opened: false,
+          error: typeof data.error === 'string' ? data.error.slice(0, 64) : 'invalid_input',
+        };
+      },
+    );
+  },
 
   readRecentWorkspaces: () => invokeLocalAgent(
     () => ipcRenderer.invoke('localAgent:readRecentWorkspaces'),
+    (data) => (Array.isArray(data)
+      ? data.filter((p): p is string => typeof p === 'string' && p.length <= MAX_STRING_ARG).slice(0, 10)
+      : []),
+  ),
+  openWorkspaceFolder: (input: { workspaceRoot: string }) => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:openWorkspaceFolder', {
+      workspaceRoot: asString(input?.workspaceRoot, MAX_STRING_ARG),
+    }),
+    (data) => {
+      if (!isLocalRecord(data)) return { ok: false, error: 'invalid_input' };
+      if (data.ok === true) return { ok: true };
+      return { ok: false, error: typeof data.error === 'string' ? data.error.slice(0, 64) : 'open_failed' };
+    },
+  ),
+  removeRecentWorkspace: (input: { workspaceRoot: string }) => invokeLocalAgent(
+    () => ipcRenderer.invoke('localAgent:removeRecentWorkspace', {
+      workspaceRoot: asString(input?.workspaceRoot, MAX_STRING_ARG),
+    }),
     (data) => (Array.isArray(data)
       ? data.filter((p): p is string => typeof p === 'string' && p.length <= MAX_STRING_ARG).slice(0, 10)
       : []),
@@ -1722,4 +2601,66 @@ contextBridge.exposeInMainWorld('electronAPI', {
       );
     },
   },
+
+  // ── S9-BRIDGE：设置资源（S9 UI BridgeMethod 一一对应；target 为可选尾参）──
+  listSettingsTargets: () =>
+    invokeSettings(() => ipcRenderer.invoke('settings:listTargets')),
+  listMcpServers: (target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke('settings:list', 'mcp', boundedText(target, 512))),
+  saveMcpServer: (payload?: unknown, target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke(
+      'settings:save', 'mcp', settingsPayload(payload), boundedText(target, 512),
+    )),
+  deleteMcpServer: (id?: string, target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke(
+      'settings:delete', 'mcp', boundedText(id, 2_000), boundedText(target, 512),
+    )),
+  listPlugins: (target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke('settings:list', 'plugins', boundedText(target, 512))),
+  setPluginEnabled: (id?: string, enabled?: boolean, target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke(
+      'settings:setEnabled', 'plugins', boundedText(id, 2_000), enabled === true, boundedText(target, 512),
+    )),
+  listSkills: (target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke('settings:list', 'skills', boundedText(target, 512))),
+  saveSkill: (payload?: unknown, target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke(
+      'settings:save', 'skills', settingsPayload(payload), boundedText(target, 512),
+    )),
+  deleteSkill: (id?: string, target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke(
+      'settings:delete', 'skills', boundedText(id, 2_000), boundedText(target, 512),
+    )),
+  listCommands: (target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke('settings:list', 'commands', boundedText(target, 512))),
+  saveCommand: (payload?: unknown, target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke(
+      'settings:save', 'commands', settingsPayload(payload), boundedText(target, 512),
+    )),
+  deleteCommand: (id?: string, target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke(
+      'settings:delete', 'commands', boundedText(id, 2_000), boundedText(target, 512),
+    )),
+  listHooks: (target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke('settings:list', 'hooks', boundedText(target, 512))),
+  saveHook: (payload?: unknown, target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke(
+      'settings:save', 'hooks', settingsPayload(payload), boundedText(target, 512),
+    )),
+  deleteHook: (id?: string, target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke(
+      'settings:delete', 'hooks', boundedText(id, 2_000), boundedText(target, 512),
+    )),
+  /** 工作区 hook 信任的真实事实源（替代 UI 的 localStorage 占位）。 */
+  listHookTrust: (target?: string) =>
+    invokeSettings(() => ipcRenderer.invoke('settings:listHookTrust', boundedText(target, 512))),
+  setHookTrust: (target?: string, id?: string, trusted?: boolean) =>
+    invokeSettings(() => ipcRenderer.invoke(
+      'settings:setHookTrust', boundedText(target, 512), boundedText(id, 2_000), trusted === true,
+    )),
+  /** R31：本地数据占用扫描（只读）与明确缓存目录清理（仅 caches）。 */
+  getStorageUsage: () =>
+    invokeSettings(() => ipcRenderer.invoke('settings:storageUsage')),
+  clearStorageCache: () =>
+    invokeSettings(() => ipcRenderer.invoke('settings:clearCache')),
 });

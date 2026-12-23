@@ -27,6 +27,7 @@ const budgetModule = loadTs('context-budget.ts', () => { throw new Error('未注
 const vm = loadTs('view-model.ts', (spec) => {
   if (spec === './types') return { RELAY_MODEL_ID: '__relay__' };
   if (spec === './context-budget') return budgetModule;
+  if (spec === './followup-texts') return { tFollow: (key) => key };
   throw new Error(`未注入依赖 ${spec}`);
 });
 

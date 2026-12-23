@@ -32,6 +32,7 @@ export function searchFieldKeysOf(
  */
 export const FIELD_SEARCH_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   themeMode: ['主题', '外观', '深色', '浅色', 'theme', 'appearance', 'dark', 'light'],
+  uiLanguage: ['语言', '界面语言', 'language', 'locale', '中文', 'english'],
   autoLaunch: ['开机启动', '开机自启', '自启动', '随系统启动', 'launch at login', 'startup'],
   autoStartExecutor: ['开机启动', '自动运行', '自启动', 'auto run', 'startup'],
   adminApiUrl: ['api 地址', '中台地址', '平台地址', 'admin api'],

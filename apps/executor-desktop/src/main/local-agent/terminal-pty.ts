@@ -1,0 +1,177 @@
+/**
+ * 本地工作台终端 PTY：Node child_process + shell，无任何 Electron 依赖。
+ *
+ * 安全边界：
+ * - cwd 固定为创建时主进程校验过的 workspaceRoot，后续请求只认 sessionId；
+ * - 参数数组传给 spawn，绝不拼接 shell 串；
+ * - 只继承一份最小环境，且只把 \u001b]0;title\u0007 这类数据输出给 renderer；
+ * - 最多 4 个活跃 session，退出/杀进程即清理并广播。
+ */
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import * as os from 'node:os';
+import { normalize as pathNormalize, resolve as pathResolve } from 'node:path';
+import type { TerminalDataPayload, TerminalSessionResult } from './types';
+
+const MAX_SESSIONS = 4;
+const MAX_WRITE_BYTES = 64 * 1024;
+const MAX_DATA_PAYLOAD = 64 * 1024;
+
+interface TerminalEntry {
+  sessionId: string;
+  workspaceRoot: string;
+  child: ChildProcessWithoutNullStreams;
+}
+
+const active = new Map<string, TerminalEntry>();
+const dataSubscribers = new Set<(payload: TerminalDataPayload) => void>();
+
+function workspaceKey(raw: string): string {
+  const normalized = pathNormalize(pathResolve(raw));
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+function safeShell(): { command: string; args: string[] } {
+  const configured = process.env.ACF_TERMINAL_SHELL;
+  if (configured && configured.length <= 512 && !/[\r\n\0]/.test(configured)) {
+    return { command: configured, args: ['-l'] };
+  }
+  if (process.platform === 'win32') {
+    return { command: process.env.ComSpec || 'cmd.exe', args: ['/Q', '/K'] };
+  }
+  return { command: process.env.SHELL || '/bin/sh', args: ['-l'] };
+}
+
+/** 最小环境：不把主进程 token/凭据/完整 env 暴露给 shell 或 renderer。 */
+function safeEnv(): NodeJS.ProcessEnv {
+  return {
+    HOME: os.homedir(),
+    USER: process.env.USER ?? '',
+    LOGNAME: process.env.LOGNAME ?? process.env.USER ?? '',
+    SHELL: process.env.SHELL ?? '/bin/sh',
+    TERM: 'xterm-256color',
+    PATH: process.env.PATH ?? '',
+    LANG: process.env.LANG ?? 'en_US.UTF-8',
+  };
+}
+
+function broadcast(sessionId: string, data: string): void {
+  if (!data) return;
+  const payload: TerminalDataPayload = { sessionId, data };
+  for (const cb of [...dataSubscribers]) {
+    try { cb(payload); } catch { /* 订阅方异常不影响 PTY */ }
+  }
+}
+
+function cleanup(entry: TerminalEntry): void {
+  if (active.get(entry.sessionId) !== entry) return;
+  active.delete(entry.sessionId);
+}
+
+function attach(entry: TerminalEntry): void {
+  const { child, sessionId } = entry;
+  child.stdout.on('data', (chunk: Buffer | string) => {
+    const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    if (text.length > MAX_DATA_PAYLOAD) {
+      for (let i = 0; i < text.length; i += MAX_DATA_PAYLOAD) {
+        broadcast(sessionId, text.slice(i, i + MAX_DATA_PAYLOAD));
+      }
+      return;
+    }
+    broadcast(sessionId, text);
+  });
+  child.stderr.on('data', (chunk: Buffer | string) => {
+    const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    broadcast(sessionId, text.length > MAX_DATA_PAYLOAD ? text.slice(0, MAX_DATA_PAYLOAD) : text);
+  });
+  const onExit = (): void => {
+    cleanup(entry);
+    broadcast(sessionId, '\r\n[terminal process exited]\r\n');
+  };
+  child.once('exit', onExit);
+  child.once('error', (error: Error) => {
+    cleanup(entry);
+    broadcast(sessionId, `\r\n[terminal error: ${String(error.message).slice(0, 200)}]\r\n`);
+  });
+}
+
+/** 创建会话：workspaceRoot 必须由调用方（IPC 层）按 sessionId 归属校验后传入。 */
+export function createTerminalSession(input: {
+  sessionId: string;
+  workspaceRoot: string;
+}): TerminalSessionResult {
+  const sessionId = typeof input?.sessionId === 'string' ? input.sessionId.trim() : '';
+  const workspaceRoot = typeof input?.workspaceRoot === 'string' ? input.workspaceRoot.trim() : '';
+  if (!sessionId || !workspaceRoot) return { ok: false, error: 'invalid_input' };
+  if (active.has(sessionId)) return { ok: true, sessionId };
+  if (active.size >= MAX_SESSIONS) return { ok: false, error: 'too_many_sessions' };
+
+  const shell = safeShell();
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    child = spawn(shell.command, shell.args, {
+      cwd: pathResolve(workspaceRoot),
+      env: safeEnv(),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      detached: false,
+    });
+  } catch {
+    return { ok: false, error: 'spawn_failed' };
+  }
+  const entry: TerminalEntry = { sessionId, workspaceRoot: workspaceKey(workspaceRoot), child };
+  active.set(sessionId, entry);
+  attach(entry);
+  return { ok: true, sessionId };
+}
+
+export function writeTerminal(sessionId: string, data: string): boolean {
+  const entry = active.get(sessionId);
+  if (!entry || typeof data !== 'string') return false;
+  const payload = Buffer.from(data, 'utf8');
+  if (payload.length === 0 || payload.length > MAX_WRITE_BYTES) return false;
+  if (!entry.child.stdin.write(payload)) entry.child.stdin.write('');
+  return true;
+}
+
+export function resizeTerminal(sessionId: string, cols: number, rows: number): boolean {
+  const entry = active.get(sessionId);
+  if (!entry) return false;
+  if (!Number.isFinite(cols) || !Number.isFinite(rows)) return false;
+  const width = Math.max(1, Math.min(500, Math.trunc(cols)));
+  const height = Math.max(1, Math.min(500, Math.trunc(rows)));
+  try {
+    // Node 的 socket 没有 SIGWINCH；用 ANSI 同步终端尺寸，PTY 前端据此调整。
+    entry.child.stdin.write(`\u001b[8;${height};${width}t`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function killTerminal(sessionId: string): boolean {
+  const entry = active.get(sessionId);
+  if (!entry) return false;
+  cleanup(entry);
+  try { entry.child.kill('SIGTERM'); } catch { /* 已退出 */ }
+  setTimeout(() => {
+    if (!entry.child.killed) {
+      try { entry.child.kill('SIGKILL'); } catch { /* 已退出 */ }
+    }
+  }, 1000).unref?.();
+  return true;
+}
+
+export function onTerminalData(cb: (payload: TerminalDataPayload) => void): () => void {
+  if (typeof cb !== 'function') return () => undefined;
+  dataSubscribers.add(cb);
+  return () => { dataSubscribers.delete(cb); };
+}
+
+export function activeTerminalCount(): number {
+  return active.size;
+}
+
+/** selftest 用：清空所有活跃会话，不影响真实 UI。 */
+export function disposeAllTerminals(): void {
+  for (const id of [...active.keys()]) killTerminal(id);
+}

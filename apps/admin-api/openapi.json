@@ -1832,6 +1832,11 @@
             "description": "本次批量跳过的授权数",
             "type": "number",
             "x-i18n-en": "Number of grants skipped in this batch"
+          },
+          "truncated": {
+            "description": "true 表示本次扫描达到有界上限，可能仍有未检查授权；HTTP 仍返回 200，但结果不代表全部 stale 授权均已撤销",
+            "type": "boolean",
+            "x-i18n-en": "true means the bounded scan limit was reached and unchecked grants may remain; HTTP still returns 200, but the result does not guarantee that all stale grants were revoked"
           }
         },
         "required": [
@@ -1840,7 +1845,8 @@
           "revoked",
           "skipped",
           "auditRecorded",
-          "auditFailures"
+          "auditFailures",
+          "truncated"
         ],
         "type": "object"
       },
@@ -5124,6 +5130,30 @@
         },
         "type": "object"
       },
+      "CapabilityAttestationDto": {
+        "properties": {
+          "at": {
+            "description": "发布背书签署时间（ISO 8601）",
+            "type": "string",
+            "x-i18n-en": "Attestation signed-at timestamp (ISO 8601)"
+          },
+          "scope": {
+            "description": "发布背书作用域",
+            "type": "string",
+            "x-i18n-en": "Attestation scope"
+          },
+          "signer": {
+            "description": "发布背书签署人身份键（user:<id>|<username>）",
+            "example": "user:42|alice",
+            "type": "string",
+            "x-i18n-en": "Attestation signer identity key (user:<id>|<username>)"
+          }
+        },
+        "required": [
+          "signer"
+        ],
+        "type": "object"
+      },
       "CapabilityDumpResponseDto": {
         "properties": {
           "degradationHint": {
@@ -5209,6 +5239,23 @@
       },
       "CapabilityViewDto": {
         "properties": {
+          "attestation": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CapabilityAttestationDto"
+              }
+            ],
+            "description": "N16 发布背书声明：封闭键 {signer, at?, scope?}，signer 非空",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "N16 publication attestation: closed key set {signer, at?, scope?}, signer must be non-empty"
+          },
+          "backer": {
+            "description": "N16 部门/角色背书（非个人）；NULL = 未声明",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "N16 department/role endorsement (not an individual); NULL = not declared"
+          },
           "createdAt": {
             "description": "创建时间（ISO 8601）",
             "format": "date-time",
@@ -5262,6 +5309,12 @@
             "type": "object",
             "x-i18n-en": "Capability declaration (closed key set; executable fields are forbidden)"
           },
+          "owner": {
+            "description": "N16 发布者身份键；NULL = 未声明",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "N16 publisher identity key; NULL = not declared"
+          },
           "scope": {
             "description": "作用域：{ mode: managed | supervised | self_service, guidance: L1 | L2 | L3 }",
             "example": {
@@ -5290,6 +5343,12 @@
             "example": "1.0.0",
             "type": "string",
             "x-i18n-en": "Semantic version"
+          },
+          "versionPin": {
+            "description": "N16 钉死版本：语义化版本或 40/64 位 hex hash",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "N16 pinned version: semantic version or 40/64-character hex hash"
           },
           "visibility": {
             "description": "可见范围：global | project | private",
@@ -6263,13 +6322,17 @@
       "CreateCapabilityDto": {
         "properties": {
           "attestation": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CapabilityAttestationDto"
+              }
+            ],
             "description": "N16 发布背书声明：封闭键 {signer, at?, scope?}，signer 非空",
             "example": {
               "at": "2026-11-26T00:00:00Z",
               "scope": "global",
               "signer": "user:42|alice"
             },
-            "type": "object",
             "x-i18n-en": "N16 publication attestation: closed key set {signer, at?, scope?}, signer must be non-empty"
           },
           "backer": {
@@ -7843,10 +7906,19 @@
             "x-i18n-en": "Decision action: grant/deny is restricted to ADMINs and subject to the four-eyes principle (the requester cannot approve their own request); withdraw allows only the creator to withdraw their own pending approval request"
           },
           "note": {
-            "description": "处置附言（可选；不参与服务端判定，仅供前端展示/排查，最长 500 字）",
+            "description": "处置附言（可选；不参与服务端判定。trim 后非空才落审计 detail.note，最长 500 字；缺失/纯空白不落）",
             "maxLength": 500,
             "type": "string",
-            "x-i18n-en": "Optional decision note (not used by server logic; for UI display and troubleshooting, max 500 chars)"
+            "x-i18n-en": "Optional decision note (not used by server logic; only non-blank after trim is recorded in audit detail.note, max 500 chars; omitted/blank is not recorded)"
+          },
+          "scope": {
+            "description": "批准作用域（仅 decision=grant 有效）：once=只批准本次、不派生会话级免审；session=派生本会话同工具同参数的免审（仅白名单工具；缺省=session，与既有行为等价）。deny/withdraw 忽略本字段",
+            "enum": [
+              "once",
+              "session"
+            ],
+            "type": "string",
+            "x-i18n-en": "Approval scope (only meaningful when decision=grant): once=approve this request only and do not derive a session-level auto-approval; session=derive same-tool same-arguments auto-approval for this session (allowlisted tools only; default=session, identical to prior behavior). deny/withdraw ignore this field"
           }
         },
         "required": [
@@ -22534,13 +22606,17 @@
       "UpdateCapabilityDto": {
         "properties": {
           "attestation": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CapabilityAttestationDto"
+              }
+            ],
             "description": "N16 发布背书声明：封闭键 {signer, at?, scope?}，signer 非空",
             "example": {
               "at": "2026-11-26T00:00:00Z",
               "scope": "global",
               "signer": "user:42|alice"
             },
-            "type": "object",
             "x-i18n-en": "N16 publication attestation: closed key set {signer, at?, scope?}, signer must be non-empty"
           },
           "backer": {
@@ -24223,6 +24299,12 @@
             "type": "string",
             "x-i18n-en": "Summary (hash) of the approval arguments"
           },
+          "callId": {
+            "description": "审批单关联的工具调用 id（按 approvalId=approvalKey 恰好唯一匹配时才给出，否则 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Tool call id associated with the approval (returned only when approvalId=approvalKey matches exactly one row; otherwise null)"
+          },
           "canDecide": {
             "description": "当前管理员是否可批准/拒绝",
             "type": "boolean",
@@ -24237,9 +24319,21 @@
             "nullable": true,
             "type": "object"
           },
+          "decidedAt": {
+            "description": "审批处置时间（未处置为 null）",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "Time the approval was decided (null when undecided)"
+          },
           "decidedBy": {
             "nullable": true,
             "type": "string"
+          },
+          "preview": {
+            "description": "人类可读的参数预览（**写入侧已脱敏 + 已截断**，本端点只透出，不新增序列化面）；null = 旧单无预览或本次调用无参数",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Human-readable argument preview (**redacted and truncated at write time**; this endpoint only exposes it and adds no new serialization surface); null = legacy row without a preview, or this call had no arguments"
           },
           "reason": {
             "nullable": true,
@@ -24248,6 +24342,11 @@
           "reviewUrl": {
             "nullable": true,
             "type": "string"
+          },
+          "sessionGrantEligible": {
+            "description": "是否支持显式 scope=session 的会话级同参免审（按工具名服务端白名单判定；非白名单工具显式 session 会被拒绝）",
+            "type": "boolean",
+            "x-i18n-en": "Whether explicit scope=session same-argument session-level auto-approval is supported (determined server-side by tool-name allowlist; explicit session for non-allowlisted tools is rejected)"
           },
           "status": {
             "type": "string"
@@ -24480,6 +24579,17 @@
             "type": "object",
             "x-i18n-en": "Update time"
           },
+          "usage": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkbenchSessionUsageDto"
+              }
+            ],
+            "description": "最近一条 assistant 步骤的 token 用量（window 恒为 null，不伪造 provider 窗口）",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "Token usage of the latest assistant step (window is always null; no provider window is fabricated)"
+          },
           "waitingFor": {
             "description": "等待外部输入的说明",
             "nullable": true,
@@ -24508,6 +24618,12 @@
             "nullable": true,
             "type": "object"
           },
+          "kind": {
+            "description": "会话类型（chat/plan/sop_authoring）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Session kind (chat/plan/sop_authoring)"
+          },
           "sessionId": {
             "format": "uuid",
             "type": "string"
@@ -24522,6 +24638,12 @@
           "title": {
             "nullable": true,
             "type": "string"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "Update time"
           }
         },
         "required": [
@@ -24590,11 +24712,23 @@
       },
       "WorkbenchSessionToolCallDto": {
         "properties": {
+          "approvalId": {
+            "description": "关联的审批业务键；历史 UUID 原样保留",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Approval business key; legacy UUID values are preserved unchanged"
+          },
           "argsPreview": {
             "description": "调用参数预览",
             "nullable": true,
             "type": "string",
             "x-i18n-en": "Preview of call arguments"
+          },
+          "callId": {
+            "description": "模型给出的工具调用 id（旧行可能为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Tool call id from the model (may be null for legacy rows)"
           },
           "createdAt": {
             "nullable": true,
@@ -24626,6 +24760,51 @@
         "required": [
           "toolName",
           "status"
+        ],
+        "type": "object"
+      },
+      "WorkbenchSessionUsageDto": {
+        "properties": {
+          "cache": {
+            "description": "缓存命中 token 数（当前未落库，恒为 null）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Cache-hit token count (not persisted yet; always null)"
+          },
+          "input": {
+            "description": "最近一条 assistant 步骤的输入 token 数",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Input token count of the latest assistant step"
+          },
+          "output": {
+            "description": "最近一条 assistant 步骤的输出 token 数（不可得为 null）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Output token count of the latest assistant step (null when unavailable)"
+          },
+          "reasoning": {
+            "description": "推理 token 数（当前未落库，恒为 null）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Reasoning token count (not persisted yet; always null)"
+          },
+          "total": {
+            "description": "最近一条 assistant 步骤的输入 token 数（无可用 token 时为 null）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Input token count of the latest assistant step (null when no token usage is available)"
+          },
+          "window": {
+            "description": "模型上下文窗口（admin-api 暂无真实来源，恒为 null）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Model context window (no real source in admin-api yet; always null)"
+          }
+        },
+        "required": [
+          "total",
+          "window"
         ],
         "type": "object"
       }
@@ -32359,6 +32538,111 @@
         }
       }
     },
+    "/employee-cost-events/export": {
+      "get": {
+        "operationId": "EmployeeCostEventController_exportCsv",
+        "parameters": [
+          {
+            "description": "记账层级（work_item / run）；缺省不过滤",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "enum": [
+                "work_item",
+                "run"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Ledger level (work_item / run); no filter when omitted"
+          },
+          {
+            "description": "该层级对象的 id（工作项 id 或 run id）；缺省不过滤",
+            "in": "query",
+            "name": "scopeId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "ID of the object at that level (work item id or run id); no filter when omitted"
+          },
+          {
+            "description": "工作项 id（冗余列，仅 work_item 事件有值）；缺省不过滤",
+            "in": "query",
+            "name": "workItemId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Work item id (redundant column, only set on work_item events); no filter when omitted"
+          },
+          {
+            "description": "窗口起点（ISO 8601 时刻或 YYYY-MM-DD，含）；缺省 = to 往前 30 天",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Window start (ISO 8601 instant or YYYY-MM-DD, inclusive); defaults to 30 days before to"
+          },
+          {
+            "description": "窗口终点（ISO 8601 时刻或 YYYY-MM-DD，含；字面日期落到当天 23:59:59.999）；缺省 = 现在",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Window end (ISO 8601 instant or YYYY-MM-DD, inclusive; a date-only value falls on 23:59:59.999 of that day); defaults to now"
+          },
+          {
+            "description": "导出行数上限（默认 10000，上限 10000；超出有痕截断）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10000,
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Export row cap (default 10000, maximum 10000; rows above the cap are truncated with a visible marker)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "CSV 附件（UTF-8 BOM；表头中文；公式注入已转义；超限有截断标记；X-Result-Truncated / X-Result-Limit 响应头）",
+            "x-i18n-en": "CSV attachment (UTF-8 BOM; Chinese header; formula injection escaped; truncation marker when the cap is exceeded; X-Result-Truncated / X-Result-Limit response headers)"
+          },
+          "400": {
+            "description": "参数非法（VALIDATION_FAILED）：过滤参数非法（与列表同一套时间窗口径）；limit 非 1..10000 的整数",
+            "x-i18n-en": "Invalid parameters (VALIDATION_FAILED): invalid filter parameters (same time-window rules as the list); limit is not an integer in 1..10000"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "导出成本事件 CSV（与列表同一过滤条件，默认上限 10000 行，有痕截断）",
+        "tags": [
+          "EmployeeCostEvents"
+        ],
+        "x-i18n-en": {
+          "summary": "Export cost events as CSV (same filters as the list; default and maximum 10000 rows; visible truncation marker)"
+        }
+      }
+    },
     "/employee-cost-events/summary": {
       "get": {
         "operationId": "EmployeeCostEventController_summary",
@@ -37756,7 +38040,7 @@
     },
     "/executor-packages/{id}/download": {
       "get": {
-        "description": "接受执行器共享令牌，或属于当前启用管理员的未撤销 access JWT（role=ADMIN、账户启用、会话版本匹配）。JWT 通道与 jwt.strategy 同口径查用户库；登出、改密、停用或降权后立即失效。",
+        "description": "接受执行器共享令牌，或属于当前启用管理员的未撤销 access JWT（role=ADMIN、账户启用、会话版本匹配、sid 对应会话未吊销）。JWT 通道与 jwt.strategy 共用同一份会话有效性判定；登出、改密、停用、降权或单会话吊销后立即失效。",
         "operationId": "ExecutorPackageController_download",
         "parameters": [
           {
@@ -37818,7 +38102,7 @@
           "Executor Package Management"
         ],
         "x-i18n-en": {
-          "description": "Accepts the executor shared token, or a non-revoked access JWT of the currently enabled administrator (role=ADMIN, account enabled, session version matching). The JWT channel checks the user store with the same semantics as jwt.strategy; it becomes invalid immediately after logout, password change, deactivation or demotion.",
+          "description": "Accepts the executor shared token, or a non-revoked access JWT belonging to the current enabled admin (role=ADMIN, active account, matching sessionVersion, and sid session not revoked). The JWT channel shares the same session-validity check as jwt.strategy; logout, password change, disable, demotion, or single-session revocation takes effect immediately.",
           "summary": "Download executor package file"
         }
       }

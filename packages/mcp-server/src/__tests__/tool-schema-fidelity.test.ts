@@ -722,4 +722,127 @@ describe("写面拒绝脱敏哨兵回传（F3）", () => {
     await invoke(tools, "update_task", { taskId, params: { TIMEOUT: 30 } });
     expect(bodyOf(call)).toEqual({ params: { TIMEOUT: 30 } });
   });
+
+  // ---- R35-Q1：F3 守卫此前漏掉的 5 个写入口 --------------------------------
+  const applicationId = "11111111-1111-4111-8111-111111111111";
+  const retryTaskId = "33333333-3333-4333-8333-333333333333";
+  const executionId = "55555555-5555-4555-8555-555555555555";
+
+  const sentinelCases: Array<[string, Record<string, unknown>, string]> = [
+    [
+      "create_task_from_template",
+      {
+        template: "health_check",
+        name: "from-template",
+        overrides: { params: { API_KEY: "[redacted]" } },
+      },
+      "$.params.API_KEY",
+    ],
+    [
+      "create_application",
+      {
+        name: "app",
+        version: "1.0.0",
+        runtime: "node",
+        env: { API_KEY: "[redacted]" },
+      },
+      "$.env.API_KEY",
+    ],
+    [
+      "deploy_application",
+      { applicationId, env: { API_KEY: "[redacted]" } },
+      "$.env.API_KEY",
+    ],
+    [
+      "deploy_app",
+      { appName: "app", env: { API_KEY: "[redacted]" } },
+      "$.env.API_KEY",
+    ],
+    [
+      "retry_execution",
+      {
+        taskId: retryTaskId,
+        executionId,
+        params: { API_KEY: "[redacted]" },
+      },
+      "$.params.API_KEY",
+    ],
+  ];
+
+  it.each(sentinelCases)(
+    "%s：嵌套 [redacted] → isError + 零 HTTP（POST 前拒绝）",
+    async (name, args, field) => {
+      const res = await invoke(tools, name, args);
+      expect(res.isError).toBe(true);
+      const payload = JSON.parse(res.content[0].text);
+      expect(payload.error).toBe("REDACTION_SENTINEL_IN_PAYLOAD");
+      expect(payload.field).toBe(field);
+      expect(call).not.toHaveBeenCalled();
+    },
+  );
+
+  it("create_task_from_template：正常 overrides + ****** 保留值原样进 POST", async () => {
+    call.mockResolvedValueOnce([{ id: applicationId, key: "health_check" }]);
+    await invoke(tools, "create_task_from_template", {
+      template: "health_check",
+      name: "from-template",
+      overrides: { params: { API_KEY: "real-key", DB_PASSWORD: "******" } },
+    });
+    expect(call.mock.calls.map((c) => c[0])).toEqual(["GET", "POST"]);
+    expect(bodyOf(call, 1)).toMatchObject({
+      name: "from-template",
+      params: { API_KEY: "real-key", DB_PASSWORD: "******" },
+    });
+  });
+
+  it("create_application：正常 env（含 ****** 保留值）原样进 POST", async () => {
+    await invoke(tools, "create_application", {
+      name: "app",
+      version: "1.0.0",
+      runtime: "node",
+      env: { API_KEY: "real-key", DB_PASSWORD: "******" },
+    });
+    expect(call.mock.calls[0][0]).toBe("POST");
+    expect(bodyOf(call)).toMatchObject({
+      env: { API_KEY: "real-key", DB_PASSWORD: "******" },
+    });
+  });
+
+  it("deploy_application：正常 env 原样进 POST body", async () => {
+    await invoke(tools, "deploy_application", {
+      applicationId,
+      env: { API_KEY: "real-key" },
+    });
+    expect(call.mock.calls[0][0]).toBe("POST");
+    expect(bodyOf(call)).toEqual({
+      runMode: "scheduled",
+      env: { API_KEY: "real-key" },
+    });
+  });
+
+  it("deploy_app：正常 env 原样进 POST body（先解析 app 再部署）", async () => {
+    call.mockResolvedValueOnce([{ id: applicationId, name: "app" }]);
+    await invoke(tools, "deploy_app", {
+      appName: "app",
+      env: { API_KEY: "real-key" },
+    });
+    expect(call.mock.calls.map((c) => c[0])).toEqual(["GET", "POST"]);
+    expect(bodyOf(call, 1)).toEqual({
+      runMode: "scheduled",
+      env: { API_KEY: "real-key" },
+    });
+  });
+
+  it("retry_execution：正常 params 原样进 trigger body（****** 也不误伤）", async () => {
+    await invoke(tools, "retry_execution", {
+      taskId: retryTaskId,
+      executionId,
+      params: { API_KEY: "real-key", DB_PASSWORD: "******" },
+    });
+    expect(call.mock.calls[0][0]).toBe("POST");
+    expect(call.mock.calls[0][1]).toBe(`/tasks/${retryTaskId}/trigger`);
+    expect(bodyOf(call)).toEqual({
+      params: { API_KEY: "real-key", DB_PASSWORD: "******" },
+    });
+  });
 });

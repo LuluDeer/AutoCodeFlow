@@ -42,6 +42,14 @@ function harness(options: {
   sessionId?: string;
   approval?: Partial<AgentApproval> | null;
   config?: Record<string, unknown>;
+  snapshot?: {
+    policy: {
+      writeRequiresApproval: boolean;
+      dangerousRequiresApproval: boolean;
+      allowDangerous: boolean;
+    };
+    executableSourceGate: boolean;
+  } | null;
   decideByPhrase?: (...args: unknown[]) => Promise<unknown>;
 }) {
   const sessions = {
@@ -56,14 +64,31 @@ function harness(options: {
   const config = {
     get: jest.fn((key: string) => options.config?.[key]),
   };
+  const policySnapshot = {
+    getSnapshot: jest.fn(() =>
+      options.snapshot === undefined
+        ? {
+            policy: {
+              writeRequiresApproval: DEFAULT_POLICY.writeRequiresApproval,
+              dangerousRequiresApproval:
+                DEFAULT_POLICY.dangerousRequiresApproval,
+              allowDangerous: DEFAULT_POLICY.allowDangerous,
+            },
+            executableSourceGate: DEFAULT_POLICY.executableSourceGate,
+          }
+        : options.snapshot,
+    ),
+  };
   const ctl = new AgentController(
     sessions as never,
     { resolveBudget: jest.fn() } as never,
     approvals as unknown as AgentApprovalsService,
     { add: jest.fn() } as never,
     config as never,
+    ...Array(15).fill(null),
+    policySnapshot as never,
   );
-  return { ctl, approvals, sessions, config };
+  return { ctl, approvals, sessions, config, policySnapshot };
 }
 
 const pending = {
@@ -145,10 +170,17 @@ describe("N17 · decideApprovalByPhrase 路由装配（ADMIN-only）", () => {
     expect(fingerprint).not.toBe("0".repeat(64));
   });
 
-  it("策略收紧后指纹随之变化——证明指纹来自 ConfigService 当前值，不是常量", async () => {
+  it("策略收紧后指纹随之变化——证明指纹来自当前策略快照，不是常量", async () => {
     const h = harness({
       approval: pending,
-      config: { "agent.policy.writeRequiresApproval": true },
+      snapshot: {
+        policy: {
+          writeRequiresApproval: true,
+          dangerousRequiresApproval: DEFAULT_POLICY.dangerousRequiresApproval,
+          allowDangerous: DEFAULT_POLICY.allowDangerous,
+        },
+        executableSourceGate: DEFAULT_POLICY.executableSourceGate,
+      },
     });
     await h.ctl.decideApprovalByPhrase(
       SESSION,
@@ -198,20 +230,12 @@ describe("N17 · decideApprovalByPhrase 路由装配（ADMIN-only）", () => {
     expect(h.approvals.decideByPhrase).not.toHaveBeenCalled();
   });
 
-  it("策略快照读取抛错 ⇒ AppError + 中文 detail，不裸抛、不回退旧指纹", async () => {
-    const h = harness({
-      approval: pending,
-      config: Object.defineProperty({}, "agent.policy.allowDangerous", {
-        get() {
-          throw new Error("config backend down");
-        },
-      }),
-    });
+  it("策略快照缺席 ⇒ 503 DEPENDENCY_UNAVAILABLE，不继续调 service、不回退旧指纹", async () => {
+    const h = harness({ approval: pending, snapshot: null });
     await expect(
       h.ctl.decideApprovalByPhrase(SESSION, KEY, { phrase: "allow" }, admin),
     ).rejects.toMatchObject({
-      errorCode: "VALIDATION_FAILED",
-      message: expect.stringContaining("无法读取当前审批策略快照"),
+      errorCode: "DEPENDENCY_UNAVAILABLE",
     });
     expect(h.approvals.decideByPhrase).not.toHaveBeenCalled();
   });

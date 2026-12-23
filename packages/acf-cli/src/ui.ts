@@ -15,6 +15,7 @@ import chalk, { type ChalkInstance } from 'chalk';
 import { writeSync } from 'node:fs';
 import { classifyApiError, formatApiError } from './client.js';
 import { classifyErrorCode, extractApiErrorInfo } from './error-code.js';
+import { redactCredentialText, redactErrorDetail } from './redact.js';
 
 /**
  * CLI 退出码表（README.md「Exit codes」为同一张表的人读版，两处必须同步改）：
@@ -429,9 +430,17 @@ export function apiErrorToJson(
   if (info.status !== undefined) payload['code'] = info.status;
   if (info.errorCode !== undefined) payload['errorCode'] = info.errorCode;
   if (category !== null) payload['category'] = category;
-  if (info.params !== undefined) payload['params'] = info.params;
-  payload['message'] =
-    info.message ?? (e instanceof Error ? e.message : String(e));
+  // R35 N3：params 可能来自后端 response.data.params 或 err.params，任意嵌套的
+  // headers/query/数组都可能带凭据。--json 错误体只输出深度脱敏后的新结构。
+  if (info.params !== undefined) payload['params'] = redactErrorDetail(info.params);
+  // R34-N3：`--json` 保留后端 message 的原始文本形态（换行/ANSI 由
+  // JSON.stringify 转义成 `\n` / `\u001b`，不会产生终端转义）。
+  // R36 S1：message 走文本凭据统一打码（URL userinfo + 裸 Bearer/JWT），
+  // 与人读 formatApiError 同一入口——机读面的 message 也会被 `jq -r` /
+  // 日志采集器原样落盘，凭据不能随形状一起保留。
+  payload['message'] = redactCredentialText(
+    info.message ?? (e instanceof Error ? e.message : String(e)),
+  );
   // `exitCode` 默认与进程真实退出码同源；异步收尾路径若显式决定用别的码
   //（例如 SSE 断流固定 4 = 网络类），用 opts.exitCode 覆盖以保证两者一致。
   payload['exitCode'] = opts.exitCode ?? exitCodeFor(e);
@@ -498,13 +507,16 @@ export function emitError(
  * （stdout 保持空白），退出码仍是 2；人读模式逐字节不变。
  */
 export function emitUsageError(message: string): never {
+  // R36 S1：本地用法错误也可能回显用户输入（参数 / payload 片段），人读与
+  // --json 都走同一文本凭据打码；普通文案逐字不变。
+  const safeMessage = redactCredentialText(message);
   if (isJsonInvocation()) {
     writeStderrSyncLine(
-      JSON.stringify(apiErrorToJson('Usage error', new UsageError(message))),
+      JSON.stringify(apiErrorToJson('Usage error', new UsageError(safeMessage))),
     );
     process.exit(EXIT_CODES.USAGE);
   }
-  console.error(chalk.red(`✗ ${message}`));
+  console.error(chalk.red(`✗ ${safeMessage}`));
   console.error(chalk.gray("Run the command with '--help' to see usage and examples."));
   process.exit(EXIT_CODES.USAGE);
 }

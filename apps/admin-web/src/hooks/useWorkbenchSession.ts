@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as workbenchApiModule from '../api/workbench';
-import type { CommitResult } from '../api/workbench';
+import type { CommitResult, WorkbenchApprovalScope } from '../api/workbench';
 import type { WorkbenchSessionView } from '../components/workbench/WorkbenchSessionPanel';
 import type { WorkbenchStreamStatus } from '../pages/workbench/stream';
 import { useWorkbenchLiveSession } from './workbench/useWorkbenchLiveSession';
@@ -23,6 +23,7 @@ import { useDetailErrorState } from './workbench/detail-error';
 import { stripActorPrefix } from '../pages/workbench/format';
 import type {
   WorkbenchApprovalDecision,
+  WorkbenchContextUsage,
   WorkbenchCreateChatInput,
   WorkbenchMessageMode,
   WorkbenchSessionDetail,
@@ -89,8 +90,8 @@ export interface UseWorkbenchSessionResult {
   decideApproval: (
     approvalKey: string,
     decision: WorkbenchApprovalDecision,
-    note?: string,
-  ) => Promise<void>;
+    options?: { note?: string; scope?: WorkbenchApprovalScope },
+  ) => Promise<boolean | void>;
   restore: (id: string) => void;
   reloadSessions: () => void;
   reset: () => void;
@@ -240,14 +241,33 @@ function asIso(value: unknown): string | null {
   return null;
 }
 
-type SessionSnapshot = Awaited<ReturnType<NonNullable<typeof getWorkbenchSession>>>;
+export type SessionSnapshot = Awaited<ReturnType<NonNullable<typeof getWorkbenchSession>>>;
 
-function normalizeDetail(sessionId: string, raw: SessionSnapshot): WorkbenchSessionDetail {
+/** 用量形状归一：有限非负数保留，其余（缺失/NaN/负数/非数字）一律 null，六个键不丢。 */
+function normalizeUsage(value: unknown): WorkbenchContextUsage | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const count = (key: keyof WorkbenchContextUsage): number | null => {
+    const n = raw[key];
+    return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  return {
+    total: count('total'),
+    window: count('window'),
+    cache: count('cache'),
+    input: count('input'),
+    output: count('output'),
+    reasoning: count('reasoning'),
+  };
+}
+
+export function normalizeDetail(sessionId: string, raw: SessionSnapshot): WorkbenchSessionDetail {
   return {
     sessionId,
     title: raw.title ?? null,
     kind: raw.kind ?? 'chat',
     status: raw.status ?? 'pending',
+    createdBy: raw.createdBy ?? null,
     conclusion: raw.conclusion,
     errorMessage: raw.errorMessage ?? null,
     waitingFor: raw.waitingFor ?? null,
@@ -264,9 +284,15 @@ function normalizeDetail(sessionId: string, raw: SessionSnapshot): WorkbenchSess
     toolCallCount: raw.toolCallCount,
     toolCalls: (raw.toolCalls ?? []).map((c) => {
       // Generated schema does not declare `id` yet, but the API may send one.
-      const call = c as typeof c & { id?: string };
+      const call = c as typeof c & {
+        id?: string;
+        callId?: string | null;
+        approvalId?: string | null;
+      };
       return {
         id: call.id,
+        callId: call.callId ?? null,
+        approvalId: call.approvalId ?? null,
         toolName: call.toolName,
         status: call.status,
         argsPreview: call.argsPreview ?? null,
@@ -277,18 +303,32 @@ function normalizeDetail(sessionId: string, raw: SessionSnapshot): WorkbenchSess
       };
     }),
     approvals: (raw as { approvals?: Record<string, number> }).approvals ?? {},
-    approvalItems: (raw.approvalItems ?? []).map((a) => ({
-      approvalKey: a.approvalKey,
-      toolName: a.toolName,
-      status: a.status,
-      reason: a.reason ?? null,
-      argsDigest: a.argsDigest ?? null,
-      decidedBy: a.decidedBy ?? null,
-      createdAt: asIso(a.createdAt),
-      canDecide: a.canDecide ?? false,
-      canWithdraw: a.canWithdraw ?? false,
-      reviewUrl: a.reviewUrl ?? null,
-    })),
+    approvalItems: (raw.approvalItems ?? []).map((a) => {
+      const item = a as typeof a & {
+        preview?: string | null;
+        callId?: string | null;
+        decidedAt?: unknown;
+        sessionGrantEligible?: boolean;
+      };
+      return {
+        approvalKey: item.approvalKey,
+        toolName: item.toolName,
+        status: item.status,
+        reason: item.reason ?? null,
+        argsDigest: item.argsDigest ?? null,
+        preview: item.preview ?? null,
+        callId: item.callId ?? null,
+        decidedBy: item.decidedBy ?? null,
+        decidedAt: asIso(item.decidedAt),
+        createdAt: asIso(item.createdAt),
+        canDecide: item.canDecide ?? false,
+        canWithdraw: item.canWithdraw ?? false,
+        reviewUrl: item.reviewUrl ?? null,
+        ...(typeof item.sessionGrantEligible === 'boolean'
+          ? { sessionGrantEligible: item.sessionGrantEligible }
+          : {}),
+      };
+    }),
     artifacts: (raw.artifacts ?? []).map((a) => ({
       id: a.id,
       name: a.name,
@@ -297,6 +337,8 @@ function normalizeDetail(sessionId: string, raw: SessionSnapshot): WorkbenchSess
       downloadUrl: a.downloadUrl ?? null,
       previewUrl: a.previewUrl ?? null,
     })),
+    // R31：契约已声明 usage；不重建对象就会把它丢掉，且必须把非数字值归一为 null。
+    usage: normalizeUsage(raw.usage),
   };
 }
 
@@ -345,6 +387,28 @@ function errorCode(err: unknown): number | undefined {
   return obj?.__status ?? obj?.status ?? obj?.response?.status;
 }
 
+export function mergeSessionPage(current: WorkbenchSessionListItem[], incoming: WorkbenchSessionListItem[]) {
+  const indexById = new Map(current.map((item, index) => [item.sessionId, index]));
+  const merged = [...current];
+  for (const item of incoming) {
+    const existingIndex = indexById.get(item.sessionId);
+    if (existingIndex === undefined) {
+      indexById.set(item.sessionId, merged.length);
+      merged.push(item);
+      continue;
+    }
+    // 同 id 以首项（已展示顺序/标题）为准，但新字段 kind/updatedAt 用后到项的非空值，
+    // 否则续页重复行带来的最新分类/更新时间会被直接丢掉。
+    const existing = merged[existingIndex];
+    const kind = item.kind ?? existing.kind;
+    const updatedAt = item.updatedAt ?? existing.updatedAt;
+    if (kind !== existing.kind || updatedAt !== existing.updatedAt) {
+      merged[existingIndex] = { ...existing, kind, updatedAt };
+    }
+  }
+  return merged;
+}
+
 /**
  * @param getAnchor Returns the (sopId, goal, cardHash) needed by the legacy
  * draft-session flow; null when no draft anchor exists.
@@ -379,6 +443,7 @@ export function useWorkbenchSession(
   const sessionListRequestRef = useRef(0);
   const loadMoreRequestRef = useRef(0);
   const detailRef = useRef<WorkbenchSessionDetail | null>(null);
+  const detailGenerationRef = useRef(0);
   const lastSeqRef = useRef(0);
 
   useEffect(() => {
@@ -387,6 +452,8 @@ export function useWorkbenchSession(
   }, []);
 
   const setDetail = useCallback((next: WorkbenchSessionDetail | null) => {
+    // A → B → A 仍是两次打开，同一会话的流式更新则保留当前请求。
+    if (detailRef.current?.sessionId !== next?.sessionId) detailGenerationRef.current += 1;
     detailRef.current = next;
     setDetailState(next);
     setSession(next ? projectToView(next) : null);
@@ -415,7 +482,7 @@ export function useWorkbenchSession(
       try {
         const list = await listWorkbenchSessions({ page: 1, pageSize: SESSION_PAGE_SIZE });
         if (!alive || !mountedRef.current || requestId !== sessionListRequestRef.current) return;
-        const items = list.items as WorkbenchSessionListItem[];
+        const items = mergeSessionPage([], list.items as WorkbenchSessionListItem[]);
         const total = typeof list.total === 'number' ? list.total : items.length;
         totalRef.current = total;
         commitSessions(items);
@@ -444,18 +511,19 @@ export function useWorkbenchSession(
       try {
         const list = await listWorkbenchSessions({ page: nextPage, pageSize: SESSION_PAGE_SIZE });
         if (!mountedRef.current || requestId !== loadMoreRequestRef.current) return;
-        const items = list.items as WorkbenchSessionListItem[];
-        const total = typeof list.total === 'number' ? list.total : sessionsRef.current.length + items.length;
-        const seen = new Set(sessionsRef.current.map((item) => item.sessionId));
-        const merged = [
-          ...sessionsRef.current,
-          ...items.filter((item) => !seen.has(item.sessionId)),
-        ];
-        pageRef.current = nextPage;
+        const previous = sessionsRef.current;
+        const merged = mergeSessionPage(previous, list.items as WorkbenchSessionListItem[]);
+        const total = typeof list.total === 'number' ? list.total : merged.length;
         totalRef.current = total;
-        commitSessions(merged);
         setSessionsTotal(total);
         setHasMoreSessions(merged.length < total);
+        // 空页或重复页不能跳过，否则搜索会一直续拉，手工重试也会漏掉当前页。
+        if (merged.length === previous.length && merged.length < total) {
+          setSessionsError(t('diagwb.session.loadMoreFail'));
+          return;
+        }
+        pageRef.current = nextPage;
+        commitSessions(merged);
         setSessionsState('ready');
       } catch {
         if (!mountedRef.current || requestId !== loadMoreRequestRef.current) return;
@@ -579,11 +647,12 @@ export function useWorkbenchSession(
   const refreshActive = useCallback(async () => {
     const activeId = detailRef.current?.sessionId;
     if (!activeId || typeof getWorkbenchSession !== 'function') return;
+    const generation = detailGenerationRef.current;
     try {
       const raw = await getWorkbenchSession(activeId);
       // A fast session switch must not let the old snapshot overwrite the new
       // session's timeline (restore() clears detailRef on purpose).
-      if (detailRef.current?.sessionId !== activeId) return;
+      if (!mountedRef.current || generation !== detailGenerationRef.current) return;
       setDetail(normalizeDetail(activeId, raw));
     } catch {
       // SSE will deliver the authoritative state; avoid a duplicate error toast.
@@ -621,12 +690,22 @@ export function useWorkbenchSession(
   const decideApproval = useCallback(async (
     approvalKey: string,
     decision: WorkbenchApprovalDecision,
-    note?: string,
+    options?: { note?: string; scope?: WorkbenchApprovalScope },
   ) => {
-    if (!detailRef.current || typeof decideWorkbenchApproval !== 'function') return;
+    const activeId = detailRef.current?.sessionId;
+    if (!activeId || typeof decideWorkbenchApproval !== 'function') return;
+    const generation = detailGenerationRef.current;
+    const isCurrent = () => mountedRef.current && generation === detailGenerationRef.current;
     setActionError(null);
     try {
-      const result = await decideWorkbenchApproval(detailRef.current.sessionId, approvalKey, { decision, note });
+      // R34：附言 trim 后非空才把 note 键放进 body（空串/纯空白不发送、不写审计）。
+      const note = options?.note?.trim();
+      const input = { decision, ...(note ? { note } : {}) };
+      // R32：只有显式传入 scope 才走四参调用；无 scope 时与旧调用完全一致。
+      const result = options?.scope
+        ? await decideWorkbenchApproval(activeId, approvalKey, input, { scope: options.scope })
+        : await decideWorkbenchApproval(activeId, approvalKey, input);
+      if (!isCurrent()) return;
       // applied=false ⇒ 后端回 ok:false（审批单不存在/会话不匹配/已处置）。
       // 不刷新成假成功：如实把失败写进 actionError（见 sendMessage 的同类处理）。
       if (result && result.ok === false) {
@@ -634,11 +713,14 @@ export function useWorkbenchSession(
         const reason = typeof backendReason === 'string' ? backendReason.trim() : '';
         // 后端 reason 原样展示；无 reason 时复用既有审批失败文案，不改 locales。
         setActionError(reason || t('agents.approval.decideFailed', { key: approvalKey }));
-        return;
+        return false;
       }
       await refreshActive();
+      if (isCurrent()) return true;
     } catch (err: unknown) {
+      if (!isCurrent()) return;
       setActionError(actionErrorText(err));
+      return false;
     }
   }, [actionErrorText, refreshActive, t]);
 

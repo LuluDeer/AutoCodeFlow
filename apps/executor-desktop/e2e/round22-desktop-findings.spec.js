@@ -12,6 +12,7 @@ const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { switchToTab, expectStatusPage } = require('./ia-navigation');
 
 const APP_ENTRY = path.join(__dirname, '..', 'dist', 'main', 'index.js');
 
@@ -22,7 +23,7 @@ function tmpDir(prefix) {
 function launchApp(extraEnv = {}) {
   return electron.launch({
     executablePath: require('electron'),
-    args: ['--lang=zh-CN', APP_ENTRY],
+    args: ['--no-sandbox', '--lang=zh-CN', APP_ENTRY],
     env: {
       ...process.env,
       LANG: 'zh_CN.UTF-8',
@@ -88,7 +89,7 @@ test.describe('Round 22 桌面端真机缺陷', () => {
     const app = await launchApp({ ELECTRON_USER_DATA_DIR: userData });
     try {
       const status = await completeWizard(app);
-      await status.locator('#history-tab').click();
+      await switchToTab(status, 'history');
       await expect(status.locator('#history-panel')).toBeVisible();
 
       // 关窗进托盘（App 常驻）→ 从主进程入口重开，不经托盘。
@@ -104,8 +105,9 @@ test.describe('Round 22 桌面端真机缺陷', () => {
       // （实测 30s+ 才可能被浏览器兜底解开）；8s 是正常本地文件加载的宽裕上限。
       await reopened.waitForLoadState('domcontentloaded', { timeout: 8000 });
       await expect(reopened.locator('.app')).toHaveCount(1, { timeout: 8000 });
-      await expect(reopened.locator('.tab.active')).toHaveText('状态监控');
-      expect(await reopened.evaluate(() => document.getElementById('status-panel').hidden)).toBe(false);
+      // 业务断言不变：关窗后重开必须真正落到状态页（OverviewPage 内容齐全），
+      // 只替换旧 .tab.active / .hero-card 选择器。
+      await expectStatusPage(reopened, 8000);
     } finally {
       try { await app.close(); } catch { /* already closed */ }
       fs.rmSync(userData, { recursive: true, force: true });
@@ -119,13 +121,13 @@ test.describe('Round 22 桌面端真机缺陷', () => {
     try {
       const status = await completeWizard(app);
       // 离开状态页，制造「点查看状态应切回」的差异。
-      await status.locator('#history-tab').click();
+      await switchToTab(status, 'history');
       await expect(status.locator('#history-panel')).toBeVisible();
 
       const trayOk = await captureTrayMenu(app, status);
       test.skip(!trayOk, '当前无头环境无托盘宿主（Tray 未创建），托盘硬断言在 Windows/有托盘环境执行');
       await clickTrayItem(app, '查看状态...');
-      await expect(status.locator('.tab.active')).toHaveText('状态监控');
+      await expectStatusPage(status);
 
       // 关窗进托盘（App 常驻）→ 再从托盘重开：修复前窗口 loading/白屏。
       await status.evaluate(() => window.electronAPI.closeWindow());
@@ -135,15 +137,18 @@ test.describe('Round 22 桌面端真机缺陷', () => {
       const reopened = await reopenedP;
       await reopened.waitForLoadState('domcontentloaded', { timeout: 8000 });
       await expect(reopened.locator('.app')).toHaveCount(1, { timeout: 8000 });
-      await expect(reopened.locator('.tab.active')).toHaveText('状态监控');
-      expect(await reopened.evaluate(() => document.getElementById('status-panel').hidden)).toBe(false);
+      await expectStatusPage(reopened, 8000);
     } finally {
       try { await app.close(); } catch { /* already closed */ }
       fs.rmSync(userData, { recursive: true, force: true });
     }
   });
 
+  // R37 IA 退役：R29–R33 的 HistoryPageV2 在窄窗改为单栏内联详情，
+  // 有意移除 modal drawer / aria-modal / focus trap；旧业务规则在现行产品中
+  // 不存在等价路径，不伪造等价断言换绿，保留用例显式标记退役。
   test('② 窄窗历史详情抽屉：dialog 语义 + 焦点首尾循环（Tab 不得逃到背景）', async () => {
+    test.skip(true, 'IA 退役：HistoryPageV2 窄窗为单栏内联详情，已移除 modal drawer/focus trap');
     const userData = tmpDir('acf-r22-hist-');
     const workDir = tmpDir('acf-r22-work-');
     const metaDir = path.join(workDir, 'meta');

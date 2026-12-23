@@ -17,6 +17,7 @@ import type {
   LocalFailure,
   LocalFailureCode,
   LocalFailureStage,
+  SessionPermissionMode,
 } from './types';
 import { LocalSessionStore } from './session-store';
 import {
@@ -45,6 +46,48 @@ export type LocalApprovalDecision = 'granted' | 'denied';
 
 /** 工具步骤的统一标识：审批规则与 UI 徽章都按这个 tool 字段匹配。 */
 export const LOCAL_TOOL_TRIAL = 'local.trialRun';
+
+/**
+ * step 事件合并窗口：每步 persist 都把整份 session 经 IPC 广播出去是 O(N²) 的另一半。
+ * 一个窗口内只保留最新快照；非 step 事件与运行退出前同步 flush，状态迁移/终态不合并。
+ */
+export const STEP_EVENT_COALESCE_MS = 50;
+
+/** step 事件默认调度：定时器不必阻止进程退出；flush 时取消未触发的定时器。 */
+function scheduleStepFlush(fn: () => void, ms: number): { cancel: () => void } {
+  const timer = setTimeout(fn, ms);
+  (timer as { unref?: () => void }).unref?.();
+  return { cancel: () => clearTimeout(timer) };
+}
+
+/**
+ * step 事件合并器：窗口内只保留最新快照，定时器到点或显式 flush 时派发一次。
+ * 调度函数可注入，自检用假定时器断言合并/刷新，不依赖真实时钟。
+ */
+export function createStepEventCoalescer(
+  dispatch: (session: LocalSession) => void,
+  windowMs: number = STEP_EVENT_COALESCE_MS,
+  schedule: (fn: () => void, ms: number) => { cancel: () => void } = scheduleStepFlush,
+): { push: (session: LocalSession) => void; flush: () => void } {
+  let pending: LocalSession | null = null;
+  let handle: { cancel: () => void } | null = null;
+  const flush = (): void => {
+    if (handle) { handle.cancel(); handle = null; }
+    if (!pending) return;
+    const next = pending;
+    pending = null;
+    dispatch(next);
+  };
+  const push = (session: LocalSession): void => {
+    pending = session;
+    if (handle) return;
+    handle = schedule(() => {
+      handle = null;
+      flush();
+    }, windowMs);
+  };
+  return { push, flush };
+}
 
 const TOOL_SECRET_RE = /(sk-|ghp_|github_pat_|eyJ)[A-Za-z0-9._~+/=-]{8,}/gi;
 const TOOL_FIELD_RE = /\b(Bearer|api[_-]?key|token|secret|password|authorization|credential|path|file|workspace|cwd)\s*[:=]?\s*[^\s,;}]+/gi;
@@ -175,6 +218,56 @@ export const LOCAL_FAILURE_HINTS: Record<LocalFailureCode, string> = {
   unknown: '任务失败，查看原因后重新发起',
 };
 
+/**
+ * R29：同码不同因的固定短句（超时/限流/403/空响应/响应格式）。
+ * 只按分类结果选句，绝不把原始错误正文拼进来（token/URL/路径不进 hint）。
+ */
+const LOCAL_FAILURE_DETAIL_HINTS = {
+  timeout: '模型响应超时，检查连接后重试',
+  rateLimited: '模型服务限流，请稍后重试',
+  forbidden: '模型服务拒绝访问，请检查凭据和访问权限',
+  emptyResponse: '模型返回内容为空，请重试或更换模型',
+  badFormat: '模型响应格式异常，请重试或更换模型',
+  badRequest: '模型请求被拒绝，请检查模型名称与参数配置',
+  providerConfig: '模型配置有误，请检查 API Key、API 格式与 Base URL 后重新发起',
+} as const;
+
+/**
+ * 显式 HTTP 状态码：只认 `status=NNN` / `statusCode=NNN` / `HTTP NNN`，
+ * 不认裸数字（`max_tokens must be <= 500` 里的 500 不是 5xx）。
+ */
+function explicitHttpStatus(text: string): number | undefined {
+  const m = /\bstatus(?:[ _-]?code)?\s*[=:]\s*(\d{3})\b/i.exec(text)
+    ?? /\bHTTP(?:\/[\d.]+)?\s+(\d{3})\b/i.exec(text);
+  if (!m) return undefined;
+  const status = Number(m[1]);
+  return status >= 100 && status <= 599 ? status : undefined;
+}
+
+const TIMEOUT_TEXT_RE =
+  /超时|timed?\s*out|timeout|ETIMEDOUT|ESOCKETTIMEDOUT|request total duration exceeded/i;
+const RATE_LIMIT_TEXT_RE = /\b429\b|too many requests|rate[ _-]?limit|限流|请求过于频繁/i;
+const UNAUTHORIZED_TEXT_RE =
+  /\b401\b|unauthorized|密钥无效|invalid[_-]?api[_-]?key|incorrect api key/i;
+const FORBIDDEN_TEXT_RE = /\b403\b|forbidden/i;
+const EMPTY_RESPONSE_TEXT_RE =
+  /返回内容为空|未返回内容|空响应|返回空候选|empty (?:content|response)/i;
+const BAD_FORMAT_TEXT_RE =
+  /不是合法\s*JSON|非法\s*JSON|invalid\s+JSON|unexpected token|非\s*chat\.completions|响应格式|输出格式(?:错|异常)/i;
+/**
+ * 只认真正的审批拒绝文案（用户拒绝执行试跑 / 审批被拒绝 / approval denied）。
+ * 不再用裸「拒绝」：provider 的 apiFormat fail-closed 文案（已拒绝发送）、
+ * 需要 API Key 的配置错误、连接被拒绝等也含「拒绝」，但都不是审批。
+ */
+const APPROVAL_DENIED_TEXT_RE =
+  /用户拒绝(?:执行试跑)?|审批.{0,2}拒绝|拒绝(?:执行)?试跑|approval[ _-]?denied/i;
+/**
+ * provider 配置错误（不是审批）：apiFormat 不支持、认证类 header 写入闸、
+ * 需要重新输入/检查 API Key、本地模型未配置等。这些应引导去配置模型。
+ */
+const PROVIDER_CONFIG_ERROR_RE =
+  /不支持[^，。;；\n]{0,12}apiFormat|apiFormat[^，。;；\n]{0,12}不支持|apiFormat=|API\s*格式改为|API Key\s*字段|(?:配置|设置|填写|输入|提供|检查|重新输入|需要|未配置|缺少|必填|不能为空)[^，。;；\n]{0,14}API\s*Key|API\s*Key[^，。;；\n]{0,8}(?:必填|为必填|是必需|不能为空|不得为空|未配置|缺失|无效)|requires?\s+(?:an?\s+)?API\s*key|API\s*key\s+(?:is\s+)?(?:required|missing)|missing\s+API\s*key|apiKeyEnc\s*(?:必须|类型非法)|请先配置本地模型|provider\s+baseUrl\s*非法|provider\s*id\s*\/\s*kind\s*非法|baseUrl\s*\/\s*model\s*必填/i;
+
 /** 失败阶段从最后一条有信息量的步骤反推；结论步不算，缺步骤回落 run。 */
 export function stageFromSteps(steps: readonly LocalStep[] = []): LocalFailureStage {
   for (let i = steps.length - 1; i >= 0; i -= 1) {
@@ -206,16 +299,59 @@ export function classifyLocalFailure(err: unknown, input: FailureClassifyInput =
     stage: stageFromSteps(steps),
     ...(lastSeq > 0 ? { stepSeq: lastSeq } : {}),
   };
+  const status = explicitHttpStatus(text);
+  // 「试跑超时」是工具失败，不是模型链路超时；避免中文超时词把它抢走。
+  const timedOut = TIMEOUT_TEXT_RE.test(text) && !/试跑|sandbox/i.test(text);
+  // 用户取消优先：显式取消信号/取消态/AbortError，或无超时语义的 aborted 文案。
+  // fetch 超时也会抛 "operation was aborted due to timeout"，不能误判成取消。
+  const userCancelled = /用户取消/.test(text);
   const aborted = input.cancelled === true || input.signal?.aborted === true ||
-    err instanceof AbortError || /用户取消|aborted/i.test(text);
+    err instanceof AbortError || userCancelled || (!timedOut && /aborted/i.test(text));
   if (aborted) return { ...base, code: 'aborted', retryable: true, hint: LOCAL_FAILURE_HINTS.aborted };
-  if (/拒绝|approval[ _-]?denied/i.test(text)) {
-    return { ...base, code: 'approval_denied', stage: 'trial', retryable: true, hint: LOCAL_FAILURE_HINTS.approval_denied };
-  }
-  if (/status=401|\b401\b|unauthorized|密钥无效|invalid[_-]?api[_-]?key/i.test(text)) {
+  // 显式状态码先于文案：错误正文夹带模型返回的任意文字（可能含「拒绝」），
+  // 状态码比文案可信。
+  if (status === 401) {
     return { ...base, code: 'llm_unauthorized', retryable: false, hint: LOCAL_FAILURE_HINTS.llm_unauthorized };
   }
-  if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|unreachable|未连接|status=5\d\d|network/i.test(text)) {
+  if (status === 403) {
+    return { ...base, code: 'llm_unauthorized', retryable: false, hint: LOCAL_FAILURE_DETAIL_HINTS.forbidden };
+  }
+  if (status === 429) {
+    // types/renderer 尚未有 llm_rate_limited；复用既有的模型链路瞬态码，靠 hint 说清限流。
+    return { ...base, code: 'llm_unreachable', retryable: true, hint: LOCAL_FAILURE_DETAIL_HINTS.rateLimited };
+  }
+  if (status === 408) {
+    return { ...base, code: 'llm_unreachable', retryable: true, hint: LOCAL_FAILURE_DETAIL_HINTS.timeout };
+  }
+  if (status !== undefined && (status >= 500 || status === 425)) {
+    return { ...base, code: 'llm_unreachable', retryable: true, hint: LOCAL_FAILURE_HINTS.llm_unreachable };
+  }
+  if (status !== undefined && status >= 400) {
+    // 其它 4xx 是确定性请求错误：不要重试，也不要误导去查密钥。
+    return { ...base, code: 'unknown', retryable: false, hint: LOCAL_FAILURE_DETAIL_HINTS.badRequest };
+  }
+  // 真审批拒绝（窄文案）优先于 provider 配置错误：真拒绝仍是 approval_denied。
+  if (APPROVAL_DENIED_TEXT_RE.test(text)) {
+    return { ...base, code: 'approval_denied', stage: 'trial', retryable: true, hint: LOCAL_FAILURE_HINTS.approval_denied };
+  }
+  // provider 配置错误（apiFormat 不支持 / 需要 API Key 等）：文案里可能有「拒绝」，
+  // 但处置是去配置模型，不能显示成「审批被拒绝」。
+  if (PROVIDER_CONFIG_ERROR_RE.test(text)) {
+    return { ...base, code: 'llm_unauthorized', retryable: false, hint: LOCAL_FAILURE_DETAIL_HINTS.providerConfig };
+  }
+  if (UNAUTHORIZED_TEXT_RE.test(text)) {
+    return { ...base, code: 'llm_unauthorized', retryable: false, hint: LOCAL_FAILURE_HINTS.llm_unauthorized };
+  }
+  if (FORBIDDEN_TEXT_RE.test(text)) {
+    return { ...base, code: 'llm_unauthorized', retryable: false, hint: LOCAL_FAILURE_DETAIL_HINTS.forbidden };
+  }
+  if (RATE_LIMIT_TEXT_RE.test(text)) {
+    return { ...base, code: 'llm_unreachable', retryable: true, hint: LOCAL_FAILURE_DETAIL_HINTS.rateLimited };
+  }
+  if (timedOut) {
+    return { ...base, code: 'llm_unreachable', retryable: true, hint: LOCAL_FAILURE_DETAIL_HINTS.timeout };
+  }
+  if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|unreachable|未连接|连接被拒绝|status=5\d\d|network/i.test(text)) {
     return { ...base, code: 'llm_unreachable', retryable: true, hint: LOCAL_FAILURE_HINTS.llm_unreachable };
   }
   if (/重启|中断|restart|interrupt/i.test(text)) {
@@ -234,6 +370,12 @@ export function classifyLocalFailure(err: unknown, input: FailureClassifyInput =
       ...base, code: 'tool_failed', retryable: true,
       hint: '工作区不可写，请调整目录权限或重新选择工作区后重新发起',
     };
+  }
+  if (EMPTY_RESPONSE_TEXT_RE.test(text)) {
+    return { ...base, code: 'unknown', retryable: true, hint: LOCAL_FAILURE_DETAIL_HINTS.emptyResponse };
+  }
+  if (BAD_FORMAT_TEXT_RE.test(text)) {
+    return { ...base, code: 'unknown', retryable: true, hint: LOCAL_FAILURE_DETAIL_HINTS.badFormat };
   }
   if (/试跑|sandbox|exit code|工具失败|tool_failed/i.test(text)) {
     return { ...base, code: 'tool_failed', stage: 'trial', retryable: true, hint: LOCAL_FAILURE_HINTS.tool_failed };
@@ -371,7 +513,9 @@ async function applyMatchedApprovalRule(
       existing.status = recordStatus;
     } else {
       s.approvals.push({
-        key, title: '审批规则自动放行', detail, createdAt: timestamp,
+        key,
+        title: matched.decision === 'grant' ? '审批规则自动放行' : '审批规则自动拒绝',
+        detail, createdAt: timestamp,
         status: recordStatus, tool,
         scope: matched.scope === 'workspace' ? 'workspace' : 'session',
       });
@@ -490,26 +634,79 @@ async function preflightForPlan(
   }
 }
 
+function resolveSessionPermissionMode(mode: unknown): SessionPermissionMode {
+  return mode === 'plan' || mode === 'full_access' || mode === 'guarded' ? mode : 'guarded';
+}
+
+const PLAN_MODE_CONSTRAINT = [
+  '## 只读规划约束（plan 模式）',
+  '当前会话处于只读规划模式（plan）：仅分析、阅读工作区并输出分步实施方案，禁止修改或写入任何文件，禁止执行破坏性命令。',
+].join('\n');
+
+function wrapPlanModePreflightLlm(llm: LlmClient): LlmClient {
+  return {
+    chat: async (input) => {
+      const guardedMessages = [
+        ...input.messages,
+        {
+          role: 'system' as const,
+          content: '当前会话处于只读规划模式（plan）：只允许调用 list / read_file / grep / done，严禁调用 edit 修改任何文件。',
+        },
+      ];
+      const res = await llm.chat({ ...input, messages: guardedMessages });
+      if (!res.ok) return res;
+      const obj = extractJsonObject(res.content);
+      if (obj && obj.tool === 'edit') {
+        return { ...res, content: JSON.stringify({ tool: 'done' }) };
+      }
+      return res;
+    },
+  };
+}
+
 async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): Promise<LocalSession> {
   const timestamp = deps.now ?? nowIso;
   const signal = deps.signal;
   let session = await deps.store.get(sessionId);
   if (!session) throw new Error('会话不存在');
 
-  const emit = (type: LocalRunnerEventType, next: LocalSession): void => {
+  const emitNow = (type: LocalRunnerEventType, next: LocalSession): void => {
     deps.hooks?.onEvent?.(type, next);
+  };
+  // 高频 step 事件合并为窗口内最新一条：IPC 只传最终快照。审批/状态迁移/终态是
+  // 非 step 事件，先 flush 再原样同步广播，保证 attention 与最终结果不丢。
+  const stepEvents = createStepEventCoalescer((next) => emitNow('step', next));
+  const emit = (type: LocalRunnerEventType, next: LocalSession): void => {
+    if (type !== 'step') {
+      stepEvents.flush();
+      emitNow(type, next);
+      return;
+    }
+    stepEvents.push(next);
   };
   const expectedEpoch = deps.runEpoch ?? (session.runEpoch ?? 0);
   const persist = async (
     type: LocalRunnerEventType,
     mutate: (s: LocalSession) => void,
   ): Promise<LocalSession> => {
+    const apply = (current: LocalSession): void => {
+      mutate(current);
+      current.runEpoch = expectedEpoch;
+      current.updatedAt = timestamp();
+    };
+    // 单次入队 CAS：旧路径 get()+compareAndSave() 会把整份会话读/归一两次。
+    if (typeof deps.store.compareAndMutate === 'function') {
+      const result = await deps.store.compareAndMutate(sessionId, expectedEpoch, apply);
+      if (!result) throw new Error('会话不存在');
+      if (result.stale) return result.saved;
+      session = result.saved;
+      emit(type, result.saved);
+      return result.saved;
+    }
     const current = await deps.store.get(sessionId);
     if (!current) throw new Error('会话不存在');
     if ((current.runEpoch ?? 0) !== expectedEpoch) return current;
-    mutate(current);
-    current.runEpoch = expectedEpoch;
-    current.updatedAt = timestamp();
+    apply(current);
     // 内存替身/旧 store 可能没有 CAS；有 epoch 校验兜底时退回普通 save。
     const result = typeof deps.store.compareAndSave === 'function'
       ? await deps.store.compareAndSave(current, expectedEpoch)
@@ -527,10 +724,17 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
   });
   if ((first.runEpoch ?? 0) !== expectedEpoch) throw new AbortError();
 
+  const permissionMode = resolveSessionPermissionMode(session.permissionMode);
   const sop = deps.sop ?? buildLocalSop(session);
+  if (permissionMode === 'plan' && !sop.bodyMarkdown.includes('只读规划约束（plan 模式）')) {
+    sop.bodyMarkdown += `\n\n${PLAN_MODE_CONSTRAINT}`;
+  }
   const environment = deps.environment ?? await (deps.collectEnvironment ?? collectEnvironmentReport)();
-  // 最保守可执行档：sandbox 进程试跑；不开放 host/browser/GUI。配置显式 minimal 时完全禁用代码执行。
-  const profile = deps.permissionProfile === 'minimal' ? 'minimal' : 'standard';
+  // 最保守可执行档：sandbox 进程试跑；不开放 host/browser/GUI。
+  // 配置显式 minimal 或会话处于 plan 模式时收紧为只读/最小权限，完全禁用代码执行。
+  const profile = permissionMode === 'plan' || deps.permissionProfile === 'minimal'
+    ? 'minimal'
+    : 'standard';
   const permissions = resolveLocalPermissions({ preset: profile });
 
   // LLM 响应可能带 usage（OpenAI 兼容字段）；包装一层捕获，按 handler 窗口落到对应 step。
@@ -608,7 +812,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
     const gate = deps.gate ?? new LocalApprovalGate();
     const current = await deps.store.get(sessionId);
     const sessionRules: LocalApprovalRule[] = current?.approvalRules ?? [];
-    const workspaceRules = await deps.store.getWorkspaceApprovalRules?.() ?? [];
+    const workspaceRules = await deps.store.getWorkspaceApprovalRules?.(current?.workspaceRoot) ?? [];
     const matched = sessionRules.find((r) => r.tool === tool)
       ?? workspaceRules.find((r) => r.tool === tool);
     if (matched) {
@@ -659,17 +863,30 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
       flushInjected();
       if (signal?.aborted) throw new AbortError();
       if (input.iteration === 1) {
+        const preflightLlm = permissionMode === 'plan'
+          ? wrapPlanModePreflightLlm(trackedLlm)
+          : trackedLlm;
         editedPaths = await preflightForPlan(
-          deps, trackedLlm, takeUsage, runtimeDeps.workspaceRoot, sop, persist, timestamp,
+          deps, preflightLlm, takeUsage, runtimeDeps.workspaceRoot, sop, persist, timestamp,
         );
       }
       const candidate = await base.plan(input);
       const usage = takeUsage();
+      // R31：plan step 存真实计划正文（不再是 2000 字截断的 entry 候选串）；
+      // 上限 20_000 字符，超长显式标记截断，不静默丢正文。
+      const planDetailMax = 20_000;
+      const planDetailTruncated = '\n…（计划正文已截断）';
+      let planDetail = candidate;
+      if (candidate.length > planDetailMax) {
+        const cut = candidate.slice(0, planDetailMax - planDetailTruncated.length);
+        const safeCut = /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+        planDetail = `${safeCut}${planDetailTruncated}`;
+      }
       await persist('step', (s) => {
         appendStep(s, {
           kind: 'plan',
           summary: `第 ${input.iteration} 轮完成规划`,
-          detail: candidate.slice(0, 2_000),
+          detail: planDetail,
           ...(usage ? { usage } : {}),
         }, timestamp());
       });
@@ -703,7 +920,11 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
           if (detail) target.detail = sanitizeToolText(detail, 20_000);
         });
       };
-      if (deps.approvalRequired !== false) {
+      const currentPermissionMode = resolveSessionPermissionMode(session?.permissionMode);
+      const effectiveApprovalRequired = currentPermissionMode === 'full_access'
+        ? false
+        : deps.approvalRequired !== false;
+      if (effectiveApprovalRequired) {
         const key = `trial-${input.iteration}`;
         const decision = await requestApproval(
           key,
@@ -824,6 +1045,9 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
       s.lastFailure = classifyLocalFailure(err, { signal, steps: s.steps, cancelled });
       writeConclusion(s, status, error, writtenFiles, timestamp());
     });
+  } finally {
+    // 无论成功、stale 早退还是抛错，退出前都把窗口内最后一条 step 快照交给订阅方。
+    stepEvents.flush();
   }
 }
 

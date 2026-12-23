@@ -13,7 +13,7 @@
 | 运行 | `uvicorn main:app --host 0.0.0.0 --port 8003` | Dockerfile CMD |
 | 基础镜像 | `python:3.12-slim` | Dockerfile |
 | 存储 | `PACKAGES_DIR` env（缺省 `<repo>/apps/registry-pypi/packages`；容器内 `VOLUME /data/packages`） | main.py |
-| 凭据 | `REGISTRY_USER` / `REGISTRY_PASS`（缺省 `autoflow`/`autoflow123`，启动时打 stderr 告警不退出） | main.py |
+| 凭据 | `REGISTRY_USER` / `REGISTRY_PASS`（**必须自行设置强口令**；空、内置默认对 `autoflow`/`autoflow123` 与常见占位弱口令均拒绝启动，`ALLOW_DEFAULT_CREDS=1` 仅对本地空密码/内置默认对豁免） | main.py |
 | compose | 服务名 `registry-pypi`，端口默认 `127.0.0.1:8003:8003`（loopback-only，executor 走内网服务名） | docker-compose.yml |
 | 测试 | `pytest`（tests/test_registry.py，TestClient + 每用例隔离 PACKAGES_DIR） | requirements-dev.txt |
 
@@ -75,7 +75,7 @@ compose 默认注入：executor-python `PYPI_REGISTRY_URL=http://registry-pypi:8
 ## 健康检查与本地开发
 
 - 健康端点：`GET /health`（免认证）→ `{"status":"ok","service":"pypi-registry"}`；**P3-3 起 503 = 存储不可写探针失败**（`pypi_data` 卷只读/属主漂移/写满时返回 `{"status":"unavailable",...}`，compose healthcheck 非 2xx 即 unhealthy）；compose 侧服务名 `registry-pypi`。
-- 本地开发：`pip install -r requirements.txt && uvicorn main:app --port 8003`（`PACKAGES_DIR` 不设时用仓库内 `apps/registry-pypi/packages`；缺省/弱凭据**拒绝启动**——E-10 fail-closed，未配 `REGISTRY_PASS` 或仍用内置默认弱口令即退出，仅 `ALLOW_DEFAULT_CREDS=1` 逃生阀放行本地开发）。
+- 本地开发：`pip install -r requirements.txt && uvicorn main:app --port 8003`（`PACKAGES_DIR` 不设时用仓库内 `apps/registry-pypi/packages`；缺省/弱凭据**拒绝启动**——E-10/R33 fail-closed，未配 `REGISTRY_PASS`、空口令、内置默认弱口令或命中弱口令黑名单即退出，仅 `ALLOW_DEFAULT_CREDS=1` 逃生阀对空密码/内置默认对放行本地开发）。
 - 数据备份：备份 `PACKAGES_DIR` 目录即可（wheel 与 `.sha256` sidecar 同目录存放，无数据库）。
 - 常见故障：
   - **pip/uv 安装 401** → 索引与下载也要求 Basic（S9），客户端需带 `REGISTRY_USER/PASS` 或改部署姿态；

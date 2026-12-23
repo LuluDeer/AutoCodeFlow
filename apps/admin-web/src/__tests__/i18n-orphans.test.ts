@@ -95,7 +95,7 @@ const BASELINE_PATH = resolve(__dirname, 'i18n-orphans-baseline.json');
  * 后一条被 dashboard-positioning.test.tsx 的 zh/en 对齐断言钉住，不能随组件一起删。
  * 后续仍只准下调，新增孤儿必须先改字典消费方再收紧基线。
  */
-const ORPHAN_BASELINE_MAX = 65; // 由生成器跑出真实值后填定（只准下调）
+const ORPHAN_BASELINE_MAX = 64; // 由生成器跑出真实值后填定（只准下调）；R30：inbox.group.approvals 接入分组标题 65→64
 
 // ── 采集面 ──────────────────────────────────────────────────────────────
 

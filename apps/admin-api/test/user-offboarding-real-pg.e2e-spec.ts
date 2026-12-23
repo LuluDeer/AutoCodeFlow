@@ -433,6 +433,20 @@ beforeAll(async () => {
   for (const migration of migrations) {
     await migration.up(qr);
   }
+  // R33-C1：offboard 现在会先读 project_members 做「项目最后有效 admin」守卫。
+  // 本 spec 的迁移清单不含 CreateProjectMembers（它 FK 到 projects），补一份
+  // 列/唯一键同构的最小表；本 spec 的用户都不是项目 admin，守卫零命中。
+  await qr.query(`
+    CREATE TABLE "project_members" (
+      "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+      "projectId" uuid NOT NULL,
+      "userId" integer NOT NULL,
+      "role" varchar(16) NOT NULL,
+      "createdAt" timestamptz NOT NULL DEFAULT now(),
+      CONSTRAINT "pk_project_members" PRIMARY KEY ("id"),
+      CONSTRAINT "uq_project_members_project_user" UNIQUE ("projectId", "userId")
+    )
+  `);
 
   const passwordHash = await bcrypt.hash(PASSWORD, 10);
   await seedUser(USER.target, "offb-target", { password: passwordHash });

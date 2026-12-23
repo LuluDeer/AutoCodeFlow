@@ -1,63 +1,57 @@
 import React, { useEffect, useRef, useState } from 'react';
-import StatusWindow from './pages/StatusWindow';
-import ConfigPage from './pages/ConfigPage';
-import HistoryPage from './pages/HistoryPage';
-import AppsPage from './pages/AppsPage';
-import LocalWorkbench from './pages/LocalWorkbench';
-import AcfConsole from './pages/AcfConsole';
-import Icon from './components/Icon';
+import { TooltipProvider } from './ui';
+import { ToastProvider } from './components/feedback/ToastProvider';
 import { subscribeLocalWorkbenchOpen } from './local-agent/events';
+import { drainPendingWorkbenchFocus, requestWorkbenchFocus } from './local-agent/workbench-focus-pending';
 import {
   WORKBENCH_FOCUS_SESSION_EVENT,
   useWorkbenchAttention,
-  type WorkbenchAttentionBadge,
-  type WorkbenchFocusSessionDetail,
 } from './local-agent/useWorkbenchAttention';
-// L-UI 新增样式：在 main.tsx 的基础样式之后加载，localwb-* 可稳定覆盖遗留规则。
-import './styles/local-workbench.css';
-// P1：全屏日志查看器开合计数 —— 查看器本体 portal 到 document.body，
-// 背景根节点在本文件按计数加/除 inert，实现浏览器原生的焦点/交互圈闭。
+import { useTabSelector } from './local-agent/attention-tab-selector';
 import { subscribeLogViewerCount } from './components/LogViewer';
-// BRAND（2026-11-02）：品牌位图片由品牌流水线生成（见 build-fox-assets.py），
-// 打包进渲染层后是 file:// 下可用的本地资源（CSP img-src 'self' 已放行）。
-import foxImg from './assets/acf-fox.png';
 import { TAB_SWITCH_EVENT, normalizeTabSwitchDetail } from './tab-switch';
-// V4-5（I-07 门面四件第一件）：Tab 标题 / titlebar / 关窗提示 / 加载占位走
-// 双语表（zh 值与原硬编码逐字一致，zh 系统渲染零变化）。
+import { forwardLegacyHistoryOpen } from './components/command-center/history-deep-link';
 import { createCfgTexts, resolveRendererLocale } from './i18n';
+import {
+  commitThemeMode,
+  nextThemeMode,
+  readBootTheme,
+  readStoredModeOrFallback,
+  subscribeThemeModeChanged,
+  type ThemeMode,
+} from './theme/theme-mode';
+import {
+  NAV_ITEMS,
+  NARROW_SIDEBAR_MAX,
+  SIDEBAR_WIDTH,
+  TAB_ORDER,
+  clampSidebarWidth,
+  createSidebarWidthPersister,
+  readStoredSidebarWidth,
+  writeStoredSidebarWidth,
+  type NavItem,
+  type Tab,
+} from './components/shell/nav';
+import type { ShellChromeValue } from './components/shell/ShellChromeContext';
+import { resolveGlobalShortcut } from './shortcuts/workbench-shortcuts';
+import {
+  loadShortcutBindings,
+  SHORTCUT_CHANGED_EVENT,
+  type ShortcutBindings,
+} from './shortcuts/shortcut-preferences';
+import { AppWindowShell } from './app-window-parts';
+import {
+  useAppWindowDaemonStatus,
+  useAppWindowPaletteEffects,
+  useAppWindowPersistenceEffects,
+  type PaletteSession,
+} from './use-app-window-state';
 
-/** 壳层文案：模块级解析一次 locale（与各页面同口径）。i18n-DESK-01：设置页可选
- *   「界面语言」（zh/en/auto，默认中文），main.tsx 启动时先把它灌进 i18n 的
- *   模块级设置，**然后**才动态 import 本模块——故这里求值时设置已就位；
- *   'auto'/未设置回落 navigator.language。语言不热切换：改语言后由设置页在保存
- *   成功时 reload 窗口，本模块随之重新求值。 */
 const shellT = createCfgTexts(resolveRendererLocale(() => navigator.language));
 
-type Tab = 'status' | 'workbench' | 'config' | 'history' | 'apps' | 'console';
-
-/**
- * Tab 顺序——roving tabindex 与 ←/→ 循环导航共用同一事实源。
- * V4-1（I-02）：状态 → 本地工作台 → 历史 → 应用 → 配置（低频配置靠边，
- * 排障主路径前移）；Round2 新增第六 tab「中台操作台」排在 config 前。
- * Ctrl+1..6 与 tooltip 文案随本数组自动跟随。
- * localStorage 持久化的是 tab key 而非位次，旧值无损。
- */
-const TAB_ORDER: Tab[] = ['status', 'workbench', 'history', 'apps', 'console', 'config'];
-
-/** Tab 持久化键：重开窗口记住上次停留的 Tab（与既有 localStorage 惯例一致）。 */
 const TAB_STORAGE_KEY = 'autoflow-executor-tab';
-
-/**
- * C-04：主窗 X 首次关闭提示的一次性标记（key 只看存在与否，值恒 '1'）。
- * 主窗 X 实际是隐藏进托盘（window-all-closed 为 no-op、app 常驻），首次
- * 点击必须教育一次，否则不懂托盘的用户会以为已退出。
- */
 const CLOSE_TIP_STORAGE_KEY = 'acf-close-tip-shown';
 
-/**
- * 是否已提示过关闭行为。读失败（隐私模式等 localStorage 不可用）当作
- * 已提示处理——降级为「不提示直接关」，宁可少打扰也不要每次关闭都拦一下。
- */
 function readCloseTipShown(): boolean {
   try {
     return window.localStorage.getItem(CLOSE_TIP_STORAGE_KEY) === '1';
@@ -66,13 +60,6 @@ function readCloseTipShown(): boolean {
   }
 }
 
-/**
- * 落一次性标记；返回是否写成功。
- *
- * TR-07：主进程的 close 教育读同一个 localStorage 键来避免重复弹框。写失败
- * 时不能只弹渲染层气泡（主进程读不到 → 关闭时再弹一次原生框），此时直接
- * 把本次关闭交给主进程做唯一一次教育（见 requestClose）。
- */
 function markCloseTipShown(): boolean {
   try {
     window.localStorage.setItem(CLOSE_TIP_STORAGE_KEY, '1');
@@ -82,165 +69,355 @@ function markCloseTipShown(): boolean {
   }
 }
 
-interface TabMeta {
-  key: Tab;
-  id: string;
-  panel: string;
-  label: string;
-}
-
-const TABS: TabMeta[] = [
-  { key: 'status', id: 'status-tab', panel: 'status-panel', label: shellT('shell.tab.status') },
-  { key: 'workbench', id: 'workbench-tab', panel: 'workbench-panel', label: shellT('shell.tab.workbench') },
-  { key: 'history', id: 'history-tab', panel: 'history-panel', label: shellT('shell.tab.history') },
-  { key: 'apps', id: 'apps-tab', panel: 'apps-panel', label: shellT('shell.tab.apps') },
-  { key: 'console', id: 'console-tab', panel: 'console-panel', label: shellT('shell.tab.console') },
-  { key: 'config', id: 'config-tab', panel: 'config-panel', label: shellT('shell.tab.config') },
-];
-
-function TabIcon({ kind }: { kind: Tab }) {
-  // 收口到公共 Icon 组件（与页内图标同一套 24 viewBox 线条语言）
-  const map: Record<Tab, Parameters<typeof Icon>[0]['name']> = {
-    status: 'activity',
-    workbench: 'bot',
-    history: 'clock',
-    apps: 'box',
-    console: 'shield',
-    config: 'gear',
-  };
-  return <Icon name={map[kind]} className="tab-icon" />;
-}
-
-/**
- * 读取持久化的上次 Tab；非法/缺失值回落 workbench（不得渲染未知 Tab）。
- * ONE-LINE-START：全新 userData 没有历史 Tab，第一眼就是单输入框 + 内联引导；
- * 老用户已有的 localStorage 值照旧生效，零迁移。
- */
 function readInitialTab(): Tab {
-  // R22：托盘新建主窗时主进程用 hash 指定初始页签（switch-tab 会早于本组件
-  // 的 onSwitchTab 订阅而丢失）。只认 TAB_ORDER 白名单；`#main`（常规重开）
-  // 不在白名单 → 继续走 localStorage，保持"记住上次页签"的既有行为。
   try {
     const hashTab = window.location.hash.replace('#', '');
     if ((TAB_ORDER as string[]).includes(hashTab)) return hashTab as Tab;
   } catch {
-    /* location 不可用：回落 localStorage */
+    /* ignore */
   }
   try {
     const v = window.localStorage.getItem(TAB_STORAGE_KEY);
     if (v && (TAB_ORDER as string[]).includes(v)) return v as Tab;
   } catch {
-    /* localStorage 不可用（隐私模式等）时静默回落默认 */
+    /* ignore */
   }
   return 'workbench';
 }
 
-// F-21（DEEP_REVIEW 0ef3bbe）：React.lazy 必须在模块顶层创建，避免每次 App 渲染
-// 生成新组件类型导致 Wizard 子树在 StrictMode 双渲染或未来加 state 时反复重挂、输入丢失。
-// 动态 import 本身仍保留代码分割（避免与 ConfigPage 等形成循环依赖）。
+/** 当前主题模式：与 main.tsx / theme-init.ts 同源（storage 优先，缺键回落 bootTheme）。 */
+function readCurrentThemeMode(): ThemeMode {
+  let storage: Storage | null = null;
+  try {
+    storage = window.localStorage;
+  } catch {
+    storage = null;
+  }
+  let bootTheme: ThemeMode = 'system';
+  try {
+    bootTheme = readBootTheme(window.electronAPI);
+  } catch {
+    bootTheme = 'system';
+  }
+  return readStoredModeOrFallback(storage, bootTheme);
+}
+
 const Wizard = React.lazy(() => import('./pages/Wizard'));
 
 export default function App() {
-  // 根据 URL hash 判断是 wizard 还是主窗口
-  const hash = window.location.hash.replace('#', '');
+  const [hash, setHash] = useState(() => window.location.hash.replace('#', ''));
+
+  useEffect(() => {
+    const onHashChange = () => setHash(window.location.hash.replace('#', ''));
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   if (hash === 'wizard') {
     return (
-        // chunk 加载瞬间闪一句英文 Loading 会造成混语观感——占位文案走双语表
-        // （zh 值「加载中...」与原硬编码逐字一致，见 UX走查⑤ 守卫）。
-        <React.Suspense fallback={<div className="app-loading" role="status" aria-live="polite">{shellT('shell.loading')}</div>}>
-        <Wizard />
-      </React.Suspense>
+      <ToastProvider>
+      <TooltipProvider delayDuration={300}>
+        <React.Suspense
+          fallback={
+            <div
+              className="flex h-full w-full items-center justify-center bg-app text-xs text-fg-muted"
+              role="status"
+              aria-live="polite"
+            >
+              {shellT('shell.loading')}
+            </div>
+          }
+        >
+          <Wizard />
+        </React.Suspense>
+      </TooltipProvider>
+      </ToastProvider>
     );
   }
 
-  return <MainWindow />;
+  return (
+    <ToastProvider>
+      <TooltipProvider delayDuration={300}>
+      <MainWindow />
+      </TooltipProvider>
+    </ToastProvider>
+  );
 }
 
-/**
- * P1 背景圈闭：全屏日志查看器打开期间给背景根节点加 inert——原生屏蔽整个
- * 子树（Tab 不能越过覆盖层进入状态页/历史页控件，读屏也不会读到被遮挡内容）。
- * 查看器经 portal 挂在 document.body，不在本节点内，不会被连带屏蔽。
- * 从 MainWindow 原样提取（纯重构），仅改为 hook 返回 ref。
- */
 function useLogViewerInert(): React.RefObject<HTMLDivElement | null> {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => subscribeLogViewerCount((count) => {
-    const el = ref.current;
-    if (!el) return;
-    if (count > 0) el.setAttribute('inert', '');
-    else el.removeAttribute('inert');
-  }), []);
+  useEffect(
+    () =>
+      subscribeLogViewerCount((count) => {
+        const el = ref.current;
+        if (!el) return;
+        if (count > 0) el.setAttribute('inert', '');
+        else el.removeAttribute('inert');
+      }),
+    [],
+  );
   return ref;
 }
 
-/**
- * REG-01：Tab 选择器。角标与目标会话用 ref 读取最新值——它会被空依赖的
- * Ctrl+1..6 键盘 effect 长期持有，不能用首次渲染的闭包快照。
- * 切到工作台且角标 > 0 时派发 focus 事件，角标清零交给 LocalWorkbench 选中回调。
- */
-function useTabSelector(
-  setTab: (tab: Tab) => void,
-  badge: WorkbenchAttentionBadge,
-  firstNeedSessionId: string | null,
-): (next: Tab, focus?: boolean) => void {
-  const badgeRef = useRef(badge);
-  badgeRef.current = badge;
-  const firstNeedSessionIdRef = useRef(firstNeedSessionId);
-  firstNeedSessionIdRef.current = firstNeedSessionId;
-  return (next: Tab, focus = false): void => {
-    setTab(next);
-    if (next === 'workbench') {
-      const badgeCount = badgeRef.current.count;
-      const sessionId = firstNeedSessionIdRef.current;
-      if (badgeCount > 0 && sessionId) {
-        window.requestAnimationFrame(() => {
-          try {
-            window.dispatchEvent(new CustomEvent<WorkbenchFocusSessionDetail>(
-              WORKBENCH_FOCUS_SESSION_EVENT,
-              { detail: { sessionId } },
-            ));
-          } catch {
-            /* CustomEvent 不可用（极端环境）：保留角标，不阻断 Tab 切换 */
-          }
-        });
-      }
-    }
-    if (focus) {
-      const meta = TABS.find((t) => t.key === next);
-      if (meta) document.getElementById(meta.id)?.focus();
-    }
-  };
+/** 工作台入口与跨页深链（原 MainWindow 327-366 行，文本锚点保留在 App.tsx）。 */
+function useAppWindowNavigationEffects(setTab: (tab: Tab) => void): void {
+  useEffect(() => subscribeLocalWorkbenchOpen(() => setTab('workbench')), []);
+
+  // 执行器总览等页面的跨页跳转（不直接 import 其它页面，避免循环依赖）。
+  useEffect(() => {
+    const toLogs = (): void => setTab('logs');
+    // 旧事件兼容：detail 里的 executionId 必须转成白名单深链，不能只切 tab。
+    const toHistory = (event: Event): void => {
+      forwardLegacyHistoryOpen((event as CustomEvent<unknown>).detail, setTab);
+    };
+    const toFocus = (event: Event): void => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      const sessionId = typeof detail === 'string'
+        ? detail
+        : detail && typeof detail === 'object' && typeof (detail as { sessionId?: unknown }).sessionId === 'string'
+          ? (detail as { sessionId: string }).sessionId
+          : null;
+      if (!sessionId) return;
+      setTab('workbench');
+      window.dispatchEvent(new CustomEvent(WORKBENCH_FOCUS_SESSION_EVENT, {
+        detail: { sessionId, ...(detail && typeof detail === 'object' ? (detail as Record<string, unknown>) : {}) },
+      }));
+    };
+    const toOpenFile = (event: Event): void => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      const path = typeof detail === 'string' ? detail : (detail as { path?: unknown })?.path;
+      if (typeof path !== 'string') return;
+      setTab('workbench');
+      window.dispatchEvent(new CustomEvent('acf:wb-open-workspace-file', { detail: { path } }));
+    };
+    window.addEventListener('acf:open-executor-logs', toLogs);
+    window.addEventListener('acf:open-executor-history', toHistory);
+    window.addEventListener('acf:focus-session', toFocus);
+    window.addEventListener('acf:open-workspace-file', toOpenFile);
+    return () => {
+      window.removeEventListener('acf:open-executor-logs', toLogs);
+      window.removeEventListener('acf:open-executor-history', toHistory);
+      window.removeEventListener('acf:focus-session', toFocus);
+      window.removeEventListener('acf:open-workspace-file', toOpenFile);
+    };
+  }, []);
 }
 
-function MainWindow() {
-  // 初始态从 localStorage 恢复（重开窗口记住上次 Tab），而非恒为 status。
-  const [tab, setTab] = useState<Tab>(readInitialTab);
-  const [maximized, setMaximized] = useState(false);
-  // C-04：主窗 X 首次关闭的一次性托盘驻留气泡（显隐仅由 state 控制；
-  // 「是否提示过」以 localStorage 标记为准，见 readCloseTipShown）。
-  const [showCloseTip, setShowCloseTip] = useState(false);
+type GlobalShortcutStateRef = React.RefObject<{
+  tab: Tab;
+  autoCollapsed: boolean;
+  selectTab: (next: Tab, focus?: boolean) => void;
+}>;
 
-  // GAP-01（R4-S1）：跨 Tab 角标逻辑原样提取到 useWorkbenchAttention（纯重构，行为不变）。
-  // REG-01：额外提供 firstNeedSessionId / markSeen——角标点击直达待处理会话，
-  // 会话真正选中后才由 LocalWorkbench 回调 markSeen 清零。
+/** 全局快捷键（原 MainWindow 416-472 行，源码钉子要求的文本保留在 App.tsx）。 */
+function useAppWindowGlobalShortcuts(
+  globalShortcutStateRef: GlobalShortcutStateRef,
+  shortcutBindingsRef: React.RefObject<ShortcutBindings>,
+  setPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>,
+  setManualOverride: React.Dispatch<React.SetStateAction<boolean | null>>,
+): void {
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      const action = resolveGlobalShortcut({
+        key: e.key,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        isComposing: e.isComposing,
+        keyCode: e.keyCode,
+        targetTag: target?.tagName,
+        editable: target?.isContentEditable === true,
+      }, shortcutBindingsRef.current);
+      if (!action) return;
+      e.preventDefault();
+
+      const current = globalShortcutStateRef.current;
+      switch (action) {
+        case 'command-palette':
+          setPaletteOpen((prev) => !prev);
+          break;
+        case 'toggle-sidebar':
+          // 工作台的会话栏是 LocalWorkbench 的 SessionRail（自带 wb-sidebar-toggle），
+          // App 的 manualOverride 只管非工作台的外壳侧栏。
+          if (current.tab === 'workbench') {
+            document.querySelector<HTMLElement>('[data-testid="wb-sidebar-toggle"]')?.click();
+          } else {
+            setManualOverride((prev) => (prev === null ? !current.autoCollapsed : !prev));
+          }
+          break;
+        case 'toggle-terminal':
+          if (current.tab === 'workbench') {
+            document.querySelector<HTMLElement>('[data-testid="wb-terminal-toggle"]')?.click();
+          }
+          break;
+        case 'open-settings':
+          current.selectTab('config');
+          break;
+        case 'new-session':
+          // 与命令面板的 onNewWorkbenchSession 完全一致：先切页签，再在下一帧点新建按钮。
+          current.selectTab('workbench');
+          requestAnimationFrame(() => {
+            document.querySelector<HTMLButtonElement>('[data-testid="wb-new-session"]')?.click();
+          });
+          break;
+        default: {
+          const idx = Number(action.slice(-1)) - 1;
+          const next = TAB_ORDER[idx];
+          if (next) current.selectTab(next, true);
+          break;
+        }
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
+}
+
+function useAppTabSwitchListener(setTab: (tab: Tab) => void): void {
+  useEffect(() => {
+    const onSwitch = (e: Event) => {
+      const detail = normalizeTabSwitchDetail((e as CustomEvent).detail);
+      if (!detail) return;
+      setTab(detail.tab);
+      if (detail.tab === 'workbench' && detail.workbenchSessionId) {
+        // R24：入队后等 React 提交 workbench 面板、shell 监听注册完成再补发；
+        // 冷启动（switch-tab 早于挂载）与热路径都走这一条缓冲，事件不会丢。
+        requestWorkbenchFocus(detail.workbenchSessionId);
+        // 双帧：第 1 帧让 React 提交 workbench 面板，第 2 帧确保 shell 的
+        // passive effect（WORKBENCH_FOCUS_SESSION_EVENT 监听）已注册。
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            drainPendingWorkbenchFocus();
+          });
+        });
+      }
+    };
+    window.addEventListener(TAB_SWITCH_EVENT, onSwitch);
+    return () => window.removeEventListener(TAB_SWITCH_EVENT, onSwitch);
+  }, []);
+}
+
+// 工作台已独立为顶部模式切换，执行器侧栏不再重复放一个「工作台」入口。
+const mainNavGroups: { key: NavItem['group']; items: NavItem[] }[] = [
+  { key: 'runtime', items: NAV_ITEMS.filter((i) => i.group === 'runtime') },
+  { key: 'resource', items: NAV_ITEMS.filter((i) => i.group === 'resource') },
+  { key: 'platform', items: NAV_ITEMS.filter((i) => i.group === 'platform') },
+];
+const systemNavItems = NAV_ITEMS.filter((i) => i.group === 'system');
+
+function MainWindow() {
+  const [tab, setTab] = useState<Tab>(readInitialTab);
+  // null = 跟随断点（窄窗自动收成图标轨）；用户手动展开/收起后写入显式覆盖。
+  const [manualOverride, setManualOverride] = useState<boolean | null>(null);
+  const [narrow, setNarrow] = useState<boolean>(() => window.innerWidth <= NARROW_SIDEBAR_MAX);
+  const [maximized, setMaximized] = useState(false);
+  const [showCloseTip, setShowCloseTip] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  // 侧栏宽度两种模式共用一份状态 + 同一个持久化键：切换模式不会横向跳动。
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => readStoredSidebarWidth());
+  // 宽度以 ref 为权威值：拖动期 rAF 已把 mousemove 合并成每帧一次 onResize，
+  // 这里不再用带副作用的 setState updater，落盘交给去抖器在拖动结束后做。
+  const sidebarWidthRef = useRef(sidebarWidth);
+  const sidebarPersisterRef = useRef<ReturnType<typeof createSidebarWidthPersister> | null>(null);
+  if (sidebarPersisterRef.current === null) sidebarPersisterRef.current = createSidebarWidthPersister();
+  const sidebarDraggingRef = useRef(false);
+  const [paletteSessions, setPaletteSessions] = useState<PaletteSession[]>([]);
+  const [daemonOnline, setDaemonOnline] = useState<boolean | null>(null);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(readCurrentThemeMode);
+
+  // 窄窗（≤1100px）自动收成图标轨；manualOverride 为 null 时跟随自动规则，用户手动点击 sidebar-toggle 后覆盖。
+  const autoCollapsed = narrow;
+  const collapsed = manualOverride ?? autoCollapsed;
+
+  useEffect(() => {
+    const mq = window.matchMedia(`(max-width: ${NARROW_SIDEBAR_MAX}px)`);
+    const onChange = () => setNarrow(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // 设置页切主题后写 localStorage + <html> 属性并广播同窗事件；这里以事件为主，
+  // 属性变化 / storage 兜底回读，保证侧栏、命令中心与 App 的 themeMode 同步
+  //（light→system 且系统为 light 时解析值不变、属性不变，必须靠事件刷新标签）。
+  useEffect(() => {
+    const syncFromStorage = () => {
+      setThemeMode(readCurrentThemeMode());
+    };
+    const unsubscribeThemeMode = subscribeThemeModeChanged((mode) => setThemeMode(mode));
+    const observer = new MutationObserver(syncFromStorage);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'color-scheme'],
+    });
+    window.addEventListener('storage', syncFromStorage);
+    return () => {
+      unsubscribeThemeMode();
+      observer.disconnect();
+      window.removeEventListener('storage', syncFromStorage);
+    };
+  }, []);
+
+  // 拖动侧栏分隔条（含工作台会话栏/设置导航）期间只去抖落盘；mouseup 捕获阶段
+  // 先于 ResizableHandle 的 finishDrag 执行：先 flush 已提交的帧，finishDrag 再
+  // 同步提交本帧尾差并走到即时写盘分支，最终宽度不会丢。
+  useEffect(() => {
+    const isSeparatorTarget = (target: EventTarget | null): boolean => (
+      target instanceof Element && target.closest('[role="separator"][data-orientation]') !== null
+    );
+    const onMouseDown = (event: MouseEvent): void => {
+      if (isSeparatorTarget(event.target)) sidebarDraggingRef.current = true;
+    };
+    const finishSidebarDrag = (): void => {
+      if (!sidebarDraggingRef.current) return;
+      sidebarDraggingRef.current = false;
+      sidebarPersisterRef.current?.flush();
+    };
+    window.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('mouseup', finishSidebarDrag, true);
+    window.addEventListener('blur', finishSidebarDrag);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown, true);
+      window.removeEventListener('mouseup', finishSidebarDrag, true);
+      window.removeEventListener('blur', finishSidebarDrag);
+    };
+  }, []);
+
+  // 卸载时把尚未落盘的最终宽度写出，避免拖完立刻关窗丢宽度。
+  useEffect(() => () => {
+    sidebarPersisterRef.current?.flush();
+  }, []);
+
   const { badge: workbenchBadge, firstNeedSessionId, markSeen } = useWorkbenchAttention(tab);
   const selectTab = useTabSelector(setTab, workbenchBadge, firstNeedSessionId);
   const appRootRef = useLogViewerInert();
+  // 全局 listener 只注册一次，但必须读到当前 tab / 断点 / selectTab，避免闭包拿到旧值。
+  const globalShortcutStateRef = useRef({ tab, autoCollapsed, selectTab });
+  globalShortcutStateRef.current = { tab, autoCollapsed, selectTab };
+  // 快捷键绑定单独放 ref：设置页改键后立即生效，无需重注册全局 listener。
+  const shortcutBindingsRef = useRef<ShortcutBindings>(loadShortcutBindings());
 
   useEffect(() => {
-    const api = window.electronAPI;
-    let mounted = true;
-    if (typeof api?.getWindowState === 'function') {
-      void api.getWindowState()
-        .then((state: { maximized?: boolean }) => { if (mounted) setMaximized(state?.maximized === true); })
-        .catch(() => {});
-    }
-    const off = typeof api?.onWindowMaximizeChange === 'function'
-      ? api.onWindowMaximizeChange((value: boolean) => setMaximized(value))
-      : null;
-    return () => { mounted = false; if (typeof off === 'function') off(); };
+    const sync = () => {
+      shortcutBindingsRef.current = loadShortcutBindings();
+    };
+    sync();
+    window.addEventListener('storage', sync);
+    window.addEventListener(SHORTCUT_CHANGED_EVENT, sync);
+    return () => {
+      window.removeEventListener('storage', sync);
+      window.removeEventListener(SHORTCUT_CHANGED_EVENT, sync);
+    };
   }, []);
+
+  useAppWindowPersistenceEffects({ tab, collapsed, setMaximized });
+  useAppWindowNavigationEffects(setTab);
+  useAppWindowPaletteEffects({ paletteOpen, setPaletteSessions });
+  useAppWindowGlobalShortcuts(globalShortcutStateRef, shortcutBindingsRef, setPaletteOpen, setManualOverride);
+  useAppWindowDaemonStatus(setDaemonOnline);
+  useAppTabSwitchListener(setTab);
 
   function toggleMaximize() {
     const action = window.electronAPI?.toggleMaximizeWindow;
@@ -250,99 +427,47 @@ function MainWindow() {
       .catch(() => {});
   }
 
-  /**
-   * 主窗关闭按钮统一入口（C-04）。X 的真实语义是隐藏进托盘（app 常驻）：
-   * 首次点击拦截本次关闭、弹一次性气泡并同时落 localStorage 标记——这样
-   * 气泡出现期间用户改点最小化/再点 X 等任何离开路径都视为已教育，直接
-   * 放行且此后不再提示。已标记则行为与从前一致（直接关闭）。
-   */
   function requestClose() {
     if (readCloseTipShown()) {
       window.electronAPI?.closeWindow?.();
       return;
     }
     if (!markCloseTipShown()) {
-      // 标记写不进去：渲染层气泡与主进程标记会失配，交给主进程 close 教育兜底。
       window.electronAPI?.closeWindow?.();
       return;
     }
     setShowCloseTip(true);
   }
 
-  /** 「知道了」：收起气泡并执行本次被拦截的关闭。 */
   function confirmClose() {
     setShowCloseTip(false);
     window.electronAPI?.closeWindow?.();
   }
 
-  // 持久化：每次切换即落盘；读取在 readInitialTab 已做合法性校验。
-  useEffect(() => {
+  function cycleTheme() {
+    const next = nextThemeMode(themeMode);
+    setThemeMode(next);
+    let storage: Storage | null = null;
     try {
-      window.localStorage.setItem(TAB_STORAGE_KEY, tab);
+      storage = window.localStorage;
     } catch {
-      /* 持久化失败不阻断切换 */
+      storage = null;
     }
-  }, [tab]);
+    commitThemeMode(next, {
+      storage,
+      prefersDark: window.matchMedia('(prefers-color-scheme: dark)').matches,
+      root: document.documentElement,
+      applyResolvedTheme: (resolved) => window.electronAPI?.applyTheme?.(resolved),
+      saveThemeMode: (mode) => window.electronAPI?.saveTheme?.(mode),
+    });
+  }
 
-  // Listen for main-process tab-switch requests (tray menu / T1 任务通知点击)
-  useEffect(() => {
-    const api = window.electronAPI;
-    if (typeof api?.onSwitchTab === 'function') {
-      // 主进程/桥已归一一次，这里再按同一白名单收一次：非法 tab 不切。
-      // T1/T3：对象载荷转成 DOM CustomEvent（全局唯一 Tab 事件流），HistoryPage
-      // 的同一监听据此落到具体执行；纯字符串形态仍走同路径，不新增 IPC。
-      const unsub = api.onSwitchTab((payload: unknown) => {
-        const detail = normalizeTabSwitchDetail(payload);
-        if (!detail) return;
-        window.dispatchEvent(new CustomEvent(TAB_SWITCH_EVENT, { detail }));
-      });
-      return () => unsub?.();
-    }
-  }, []);
-
-  // 本地工作台专用打开请求（状态页入口走这条，不经 tab-switch 白名单）。
-  useEffect(() => subscribeLocalWorkbenchOpen(() => setTab('workbench')), []);
-
-  // Ctrl+1..6（Cmd 同）直达对应 Tab：长期多任务使用的键盘动线；数字越界忽略。
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
-      const idx = Number(e.key) - 1;
-      if (!Number.isInteger(idx) || idx < 0 || idx >= TAB_ORDER.length) return;
-      e.preventDefault();
-      // 焦点跟随到新 Tab，否则旧按钮变 tabIndex=-1 后键盘焦点悬空（roving tabindex 约定）。
-      // selectTab 只依赖 setTab 与常量 TABS，首次渲染的闭包即可安全复用。
-      selectTab(TAB_ORDER[idx], true);
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, []);
-
-  // 页内跨 Tab 跳转（应用页「无应用日志」→ 历史页看执行日志）。
-  // 与托盘路径同款白名单校验：detail 非法时忽略，不切（否则所有面板被隐藏）。
-  // V4 后续优化：detail 支持对象形态 { tab, historyStatusFilter }（过滤字段由
-  // HistoryPage 自行监听同一事件消费），纯字符串形态保持兼容。
-  useEffect(() => {
-    const onSwitch = (e: Event) => {
-      const detail = normalizeTabSwitchDetail((e as CustomEvent).detail);
-      if (detail) setTab(detail.tab);
-    };
-    window.addEventListener(TAB_SWITCH_EVENT, onSwitch);
-    return () => window.removeEventListener(TAB_SWITCH_EVENT, onSwitch);
-  }, []);
-
-  /**
-   * Roving tabindex 键盘导航（WAI-ARIA Tabs 模式）：
-   * ←/→ 在 Tab 间循环切换并把焦点跟随到新 Tab；Home/End 跳到首/末。
-   * 焦点只停在「当前选中 Tab」上（tabIndex 0），其余为 -1——Tab 键进入 tablist
-   * 直接落在当前 Tab，再用方向键穿梭，符合读屏/键盘用户预期。
-   */
-  const onTabListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+  const onNavKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const idx = TAB_ORDER.indexOf(tab);
     let next: Tab | null = null;
-    if (e.key === 'ArrowRight') {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
       next = TAB_ORDER[(idx + 1) % TAB_ORDER.length];
-    } else if (e.key === 'ArrowLeft') {
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
       next = TAB_ORDER[(idx - 1 + TAB_ORDER.length) % TAB_ORDER.length];
     } else if (e.key === 'Home') {
       next = TAB_ORDER[0];
@@ -355,147 +480,103 @@ function MainWindow() {
     }
   };
 
-  /**
-   * 顶栏双击最大化（V4-1 顶栏合并）：双击空白区（brand/tabs 间隙）切换最大化，
-   * 双击命中按钮（tab/窗控）不触发——否则快速双击 tab 会被当成标题栏双击。
-   */
-  function handleTopbarDoubleClick(e: React.MouseEvent) {
-    if ((e.target as HTMLElement).closest('button')) return;
+  function handleTitlebarDoubleClick(e: React.MouseEvent) {
+    if ((e.target as HTMLElement).closest('button, [role="tab"]')) return;
     toggleMaximize();
   }
 
+  function persistSidebarWidthNow(value: number): void {
+    sidebarPersisterRef.current?.cancel();
+    writeStoredSidebarWidth(value);
+  }
+
+  function changeSidebarWidth(next: number): void {
+    const clamped = clampSidebarWidth(next);
+    sidebarWidthRef.current = clamped;
+    setSidebarWidth(clamped);
+    persistSidebarWidthNow(clamped);
+  }
+
+  function resizeSidebarWidth(delta: number): void {
+    const next = clampSidebarWidth(sidebarWidthRef.current + delta);
+    sidebarWidthRef.current = next;
+    // 更新值只做纯计算；localStorage 不再出现在 setState updater 内。
+    setSidebarWidth(next);
+    if (sidebarDraggingRef.current) {
+      // 拖动期：rAF 已合并 mousemove，持久化再去抖，mouseup 时 flush。
+      sidebarPersisterRef.current?.schedule(next);
+    } else {
+      // 键盘方向键/Home、双击与按钮调宽：不经过拖动，仍然即时写盘。
+      persistSidebarWidthNow(next);
+    }
+  }
+
+  function resetSidebarWidth(): void {
+    changeSidebarWidth(SIDEBAR_WIDTH);
+  }
+
+  const activeNav = NAV_ITEMS.find((i) => i.key === tab);
+  const isWorkbench = tab === 'workbench';
+  // 设置是独立设置工作区（自带左侧设置导航），不再叠在全局执行器侧栏后面。
+  const isSettings = tab === 'config';
+
+  const chromeValue: ShellChromeValue = {
+    tab,
+    onSelectTab: selectTab,
+    daemonOnline,
+    themeMode,
+    onCycleTheme: cycleTheme,
+    onOpenPalette: () => setPaletteOpen(true),
+    maximized,
+    showCloseTip,
+    onMinimize: () => window.electronAPI?.minimizeWindow?.(),
+    onToggleMaximize: toggleMaximize,
+    onRequestClose: requestClose,
+    onConfirmClose: confirmClose,
+    onTitlebarDoubleClick: handleTitlebarDoubleClick,
+  };
+
   return (
-    <div className="app" ref={appRootRef}>
-      {/* 单行顶栏（≥900px）：brand + tabs + 窗控同排，纵向 90px→48px 让给日志工作区；
-          窄窗（<900px）CSS 折行回两行。拖拽区 = brand 与 tabs 容器空白（按钮 no-drag）；
-          双击空白区切换最大化（Windows 标题栏惯例，无边框下自行补上） */}
-      <div className="topbar" onDoubleClick={handleTopbarDoubleClick}>
-        <div className="topbar-brand">
-          {/* BRAND（2026-11-02）：顶栏标志位从闪电换成**狐狸**。
-              与中台侧边栏同一条判据：狐狸是产品形象（人看得见的地方），六边形 +
-              箭头是状态语汇（托盘三态仍用它，本次刻意不动）。它不是图标语义，是
-              「这是哪个产品」——所以 aria-hidden 保持装饰、alt 走空。
-              资源来自 scripts/brand/build-fox-assets.py（与安装包图标同源）。 */}
-          <img
-            className="titlebar-mark"
-            src={foxImg}
-            alt=""
-            aria-hidden="true"
-            draggable={false}
-          />
-          <span className="titlebar-title">AutoCodeFlow</span>
-          <span className="titlebar-edition" aria-hidden="true">{shellT('shell.edition')}</span>
-        </div>
-        <div className="topbar-tabs">
-          {/* Tab 导航：roving tabindex + ←/→/Home/End 键盘穿梭 */}
-          <div
-            className="tabs"
-            role="tablist"
-            aria-label={shellT('shell.tablistAria')}
-            onKeyDown={onTabListKeyDown}
-          >
-            {TABS.map((meta, idx) => {
-              const active = tab === meta.key;
-              return (
-                <React.Fragment key={meta.key}>
-                  {/* R3/WB-03：视觉分组——工作台（默认落地页）之后加一道轻分隔，
-                      把「状态监控 + 工作台」与「记录 / 管理」两组区分开。
-                      纯装饰 aria-hidden 节点：不进 tablist 的 tab 序列，
-                      不改变 TAB_ORDER / roving tabindex / 持久化键。 */}
-                  {meta.key === 'history' && (
-                    <span className="tab-divider" aria-hidden="true" />
-                  )}
-                  <button
-                    type="button"
-                    className={`tab${active ? ' active' : ''}`}
-                    onClick={() => selectTab(meta.key)}
-                    role="tab"
-                    aria-selected={active}
-                    aria-controls={meta.panel}
-                    id={meta.id}
-                    // P3-12①：快捷键提示走词条（zh 全角/en 半角括号，双语表
-                    // shell.tabTooltip 承接），不再模板字符串硬拼全角括号。
-                    title={shellT('shell.tabTooltip', meta.label, idx + 1)}
-                    // GAP-01：角标同时进可访问名，不只靠视觉数字。
-                    aria-label={
-                      meta.key === 'workbench' && workbenchBadge.count > 0
-                        ? shellT('shell.tabPendingAria', meta.label, workbenchBadge.count)
-                        : undefined
-                    }
-                    // roving tabindex：仅当前选中 Tab 可被 Tab 键聚焦
-                    tabIndex={active ? 0 : -1}
-                  >
-                    <TabIcon kind={meta.key} />
-                    {meta.label}
-                    {meta.key === 'workbench' && workbenchBadge.count > 0 && (
-                      <span
-                        className={`tab-badge${workbenchBadge.failed ? ' is-error' : ''}`}
-                        data-testid="workbench-tab-badge"
-                        aria-hidden="true"
-                      >
-                        {workbenchBadge.count > 99 ? '99+' : workbenchBadge.count}
-                      </span>
-                    )}
-                  </button>
-                </React.Fragment>
-              );
-            })}
-          </div>
-        </div>
-        <div className="topbar-controls">
-          <button
-            className="titlebar-btn"
-            onClick={() => window.electronAPI?.minimizeWindow?.()}
-            title={shellT('shell.winMinTitle')}
-            aria-label={shellT('shell.winMinAria')}
-          >
-            <svg className="titlebar-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" focusable="false"><path d="M5 12h14" /></svg>
-          </button>
-          <button
-            className="titlebar-btn"
-            onClick={toggleMaximize}
-            title={maximized ? shellT('shell.winRestoreTitle') : shellT('shell.winMaxTitle')}
-            aria-label={maximized ? shellT('shell.winRestoreAria') : shellT('shell.winMaxAria')}
-          >
-            <svg className="titlebar-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true" focusable="false">
-              {maximized ? <><path d="M8 7V4h11v11h-3" /><rect x="5" y="9" width="11" height="11" rx="1" /></> : <rect x="5" y="5" width="14" height="14" rx="1" />}
-            </svg>
-          </button>
-          <button
-            className="titlebar-btn titlebar-btn-close"
-            onClick={requestClose}
-            title={shellT('shell.winCloseTitle')}
-            aria-label={shellT('shell.winCloseAria')}
-          >
-            <svg className="titlebar-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18" /></svg>
-          </button>
-        </div>
-      </div>
-
-      {/* C-04：首次点 X 的一次性托盘驻留提示（非打断式：status + aria-live=polite；
-          标记在气泡出现时已落盘，气泡期间再点 X / 最小化均直接放行）。
-          V4-1（G-04）：文案改实——X 的语义是窗口关闭 + 应用驻留托盘（下次打开
-          重建窗口），不是「最小化」，首次教育必须说准。 */}
-      {showCloseTip && (
-        <div className="close-tip" role="status" aria-live="polite">
-          <p className="close-tip-line">{shellT('shell.closeTipLine1')}</p>
-          <p className="close-tip-line">{shellT('shell.closeTipLine2')}</p>
-          <button type="button" className="btn btn-sm btn-primary" onClick={confirmClose}>
-            {shellT('shell.closeTipGotIt')}
-          </button>
-        </div>
-      )}
-
-      {/* 内容区 — 所有页面常驻 DOM，用 display 控制显隐，避免切 tab 时重新挂载导致闪烁。
-          面板 DOM 序随六 Tab 顺序（状态→本地工作台→历史→应用→中台操作→配置），显隐由 hidden 控制。 */}
-      <main className="main-content">
-        <div id="status-panel" role="tabpanel" aria-labelledby="status-tab" hidden={tab !== 'status'} className={tab === 'status' ? 'tab-panel is-active' : 'tab-panel'}><StatusWindow active={tab === 'status'} /></div>
-        <div id="workbench-panel" role="tabpanel" aria-labelledby="workbench-tab" hidden={tab !== 'workbench'} className={tab === 'workbench' ? 'tab-panel is-active' : 'tab-panel'}><LocalWorkbench active={tab === 'workbench'} onFocusSessionSeen={markSeen} /></div>
-        <div id="history-panel" role="tabpanel" aria-labelledby="history-tab" hidden={tab !== 'history'} className={tab === 'history' ? 'tab-panel is-active' : 'tab-panel'}><HistoryPage active={tab === 'history'} /></div>
-        <div id="apps-panel" role="tabpanel" aria-labelledby="apps-tab" hidden={tab !== 'apps'} className={tab === 'apps' ? 'tab-panel is-active' : 'tab-panel'}><AppsPage /></div>
-        <div id="console-panel" role="tabpanel" aria-labelledby="console-tab" hidden={tab !== 'console'} className={tab === 'console' ? 'tab-panel is-active' : 'tab-panel'}><AcfConsole active={tab === 'console'} /></div>
-        <div id="config-panel" role="tabpanel" aria-labelledby="config-tab" hidden={tab !== 'config'} className={tab === 'config' ? 'tab-panel is-active' : 'tab-panel'}><ConfigPage /></div>
-      </main>
-    </div>
+    <AppWindowShell
+      appRootRef={appRootRef}
+      chromeValue={chromeValue}
+      tab={tab}
+      collapsed={collapsed}
+      sidebarWidth={sidebarWidth}
+      mainNavGroups={mainNavGroups}
+      systemNavItems={systemNavItems}
+      activeNav={activeNav}
+      isWorkbench={isWorkbench}
+      isSettings={isSettings}
+      workbenchBadge={workbenchBadge}
+      daemonOnline={daemonOnline}
+      themeMode={themeMode}
+      selectTab={selectTab}
+      markSeen={markSeen}
+      onNavKeyDown={onNavKeyDown}
+      onCycleTheme={cycleTheme}
+      onToggleSidebar={() => setManualOverride(!collapsed)}
+      onTitlebarDoubleClick={handleTitlebarDoubleClick}
+      onResizeSidebarWidth={resizeSidebarWidth}
+      onResetSidebarWidth={resetSidebarWidth}
+      paletteOpen={paletteOpen}
+      onPaletteOpenChange={setPaletteOpen}
+      paletteSessions={paletteSessions}
+      onOpenSession={(sessionId) => {
+        setTab('workbench');
+        window.dispatchEvent(new CustomEvent(WORKBENCH_FOCUS_SESSION_EVENT, { detail: { sessionId } }));
+      }}
+      onOpenFile={(path) => {
+        setTab('workbench');
+        window.dispatchEvent(new CustomEvent('acf:wb-open-workspace-file', { detail: { path } }));
+      }}
+      onSelectTab={(next) => selectTab(next)}
+      onNewWorkbenchSession={() => {
+        selectTab('workbench');
+        requestAnimationFrame(() => {
+          document.querySelector<HTMLButtonElement>('[data-testid="wb-new-session"]')?.click();
+        });
+      }}
+    />
   );
 }

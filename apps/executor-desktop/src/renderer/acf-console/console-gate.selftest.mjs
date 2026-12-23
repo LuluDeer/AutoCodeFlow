@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createUiStub, createLucideStub } from '../local-agent/selftest-ui-stub.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const acfRoot = here;
@@ -44,25 +45,31 @@ globalThis.window = {
 
 const textStub = (key, ...args) =>
   key.replace(/\{(\d+)\}/g, (_m, i) => String(args[Number(i)] ?? ''));
-const i18nStub = { createCfgTexts: () => textStub, resolveRendererLocale: () => 'zh' };
+const i18nStub = {
+  createCfgTexts: () => textStub,
+  resolveRendererLocale: () => 'zh',
+  formatLocaleDateTime: (value, options = {}) => new Date(value).toLocaleString('zh-CN', { hour12: false, ...options }),
+};
 const tabSwitchStub = { TAB_SWITCH_EVENT: 'acf:tab-switch', normalizeTabSwitchDetail: () => null };
 const connTextStub = { tConn: textStub };
 const ipcStub = { ipcErrorMessage: (err) => (err instanceof Error ? err.message : String(err)) };
+const uiStub = createUiStub(React.createElement);
+const lucideStub = createLucideStub(React.createElement);
 
 const vm = loadTsModule(resolve(acfRoot, 'view-model.ts'));
-const gateTexts = loadTsModule(resolve(acfRoot, 'texts-gate.ts'));
+const gateTexts = loadTsModule(resolve(acfRoot, 'texts-gate.ts'), { '../i18n': i18nStub });
 const shared = loadTsModule(resolve(acfRoot, 'components/shared.tsx'), {
-  react: reactStub, '../../i18n': i18nStub,
+  react: reactStub, '../../i18n': i18nStub, '../../ui': uiStub, 'lucide-react': lucideStub,
 });
 const approvals = loadTsModule(resolve(acfRoot, 'components/ApprovalsPanel.tsx'), {
-  react: reactStub, '../view-model': vm, '../texts-gate': gateTexts, './shared': shared,
+  react: reactStub, '../view-model': vm, '../texts-gate': gateTexts, './shared': shared, '../../ui': uiStub, 'lucide-react': lucideStub, '../../i18n': i18nStub,
 });
 const sop = loadTsModule(resolve(acfRoot, 'components/SopPanel.tsx'), {
-  react: reactStub, '../view-model': vm, '../texts-gate': gateTexts, './shared': shared,
+  react: reactStub, '../view-model': vm, '../texts-gate': gateTexts, './shared': shared, '../../ui': uiStub, 'lucide-react': lucideStub,
 });
 const readOnly = loadTsModule(resolve(acfRoot, 'components/ReadOnlyPanel.tsx'), {
   react: reactStub, '../view-model': vm, '../../tab-switch': tabSwitchStub,
-  '../../local-agent/texts-connect': connTextStub, '../texts-gate': gateTexts, './shared': shared,
+  '../../local-agent/texts-connect': connTextStub, '../texts-gate': gateTexts, './shared': shared, '../../ui': uiStub, 'lucide-react': lucideStub,
 });
 const api = loadTsModule(resolve(acfRoot, 'api.ts'), {
   '../ipc-error': ipcStub, '../i18n': { createCfgTexts: () => (key) => key, resolveRendererLocale: () => 'zh' }, './view-model': vm,

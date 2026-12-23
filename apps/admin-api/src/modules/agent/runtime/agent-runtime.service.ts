@@ -471,6 +471,8 @@ export interface AgentToolExecutor {
   }>;
 }
 
+type Batch = { content: string; truncated: boolean; needsApproval?: boolean };
+
 @Injectable()
 export class AgentRuntimeService {
   private readonly logger = new Logger(AgentRuntimeService.name);
@@ -1270,11 +1272,10 @@ export class AgentRuntimeService {
         const allReadOnly =
           res.toolCalls.length > 1 &&
           res.toolCalls.every(
-            (c) =>
-              (tierByName.get(c.function?.name ?? "unknown") ?? "read") ===
-              "read",
+            (c) => tierByName.get(c.function?.name ?? "unknown") === "read",
           ) &&
           !(deadlineAt !== null && Date.now() >= deadlineAt);
+        let waitingForApproval = false;
         if (allReadOnly) {
           const results = await this.executeReadOnlyBatch(
             fresh,
@@ -1287,53 +1288,52 @@ export class AgentRuntimeService {
               res.toolCalls[i],
               results[i].content,
             );
+            if (results[i].needsApproval) waitingForApproval = true;
           }
-          continue;
-        }
+        } else {
+          for (const call of res.toolCalls) {
+            const wallClockExpired =
+              deadlineAt !== null && Date.now() >= deadlineAt;
+            if (waitingForApproval || wallClockExpired) {
+              const toolName = call.function?.name ?? "unknown";
+              const reason = waitingForApproval ? "approval" : "wall_clock";
+              // 记 denied：它确实没执行，且 denied 不计入速率预算（不会被
+              // "等审批"这件与它无关的事拖累配额）。A3：这条口径由
+              // AgentSessionService.recordToolCall 落地——denied 行只落审计、
+              // 不累加 totalToolCalls，与 countPriorCalls 排除 denied 对齐。
+              await this.sessionService.recordToolCall({
+                sessionId,
+                stepId: step.id,
+                toolCallId: call.id,
+                toolName,
+                tier: tierByName.get(toolName) ?? "read",
+                status: "denied",
+                errorMessage: `skipped: ${reason}`,
+              });
+              messages = this.pushToolResult(
+                messages,
+                call,
+                NOT_EXECUTED_TEXT[reason],
+              );
+              continue;
+            }
 
-        let waitingForApproval = false;
-        for (const call of res.toolCalls) {
-          const wallClockExpired =
-            deadlineAt !== null && Date.now() >= deadlineAt;
-          if (waitingForApproval || wallClockExpired) {
-            const toolName = call.function?.name ?? "unknown";
-            const reason = waitingForApproval ? "approval" : "wall_clock";
-            // 记 denied：它确实没执行，且 denied 不计入速率预算（不会被
-            // "等审批"这件与它无关的事拖累配额）。A3：这条口径由
-            // AgentSessionService.recordToolCall 落地——denied 行只落审计、
-            // 不累加 totalToolCalls，与 countPriorCalls 排除 denied 对齐。
-            await this.sessionService.recordToolCall({
+            // 一批里的每个工具执行前都复查信号：长批次中途 cancel 立即停手。
+            const abortedBeforeTool = await this.stopOnAbort(
               sessionId,
-              stepId: step.id,
-              toolCallId: call.id,
-              toolName,
-              tier: tierByName.get(toolName) ?? "read",
-              status: "denied",
-              errorMessage: `skipped: ${reason}`,
-            });
-            messages = this.pushToolResult(
-              messages,
-              call,
-              NOT_EXECUTED_TEXT[reason],
+              abortBinding.signal,
+              usage.steps + 1,
             );
-            continue;
+            if (abortedBeforeTool) return abortedBeforeTool;
+
+            const result = await this.executeToolCallGuarded(
+              fresh,
+              call,
+              step.id,
+            );
+            messages = this.pushToolResult(messages, call, result.content);
+            if (result.needsApproval) waitingForApproval = true;
           }
-
-          // 一批里的每个工具执行前都复查信号：长批次中途 cancel 立即停手。
-          const abortedBeforeTool = await this.stopOnAbort(
-            sessionId,
-            abortBinding.signal,
-            usage.steps + 1,
-          );
-          if (abortedBeforeTool) return abortedBeforeTool;
-
-          const result = await this.executeToolCallGuarded(
-            fresh,
-            call,
-            step.id,
-          );
-          messages = this.pushToolResult(messages, call, result.content);
-          if (result.needsApproval) waitingForApproval = true;
         }
         if (waitingForApproval) {
           this.logger.log(
@@ -1443,18 +1443,16 @@ export class AgentRuntimeService {
   /**
    * 并行执行一整批**只读**工具调用（有界并发，结果保持原始调用顺序）。
    *
-   * 前置条件由调用方保证：整批都是 read tier 且墙钟未过期。只读调用没有
-   * 副作用、不需要审批，因此可以安全并行；单行失败由 executeToolCallGuarded
-   * 收敛为说明性结果，不影响同批其它调用。
+   * 前置条件由调用方保证：整批在暴露侧分类为 read tier 且墙钟未过期。
+   * 只读调用无副作用，可安全并行；执行侧仍可能回 needsApproval（分类源不同），
+   * 由调用方收束为 waiting_input；单行失败由 executeToolCallGuarded 收敛为说明性结果。
    */
   private async executeReadOnlyBatch(
     session: AgentSession,
     calls: ToolCall[],
     stepId: string | null,
-  ): Promise<Array<{ content: string; truncated: boolean }>> {
-    const results = new Array<{ content: string; truncated: boolean }>(
-      calls.length,
-    );
+  ): Promise<Batch[]> {
+    const results = new Array<Batch>(calls.length);
     let cursor = 0;
     const workers = Array.from(
       { length: Math.min(READ_TOOL_CONCURRENCY, calls.length) },

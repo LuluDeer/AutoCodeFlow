@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import Icon from '../../components/Icon';
+import { Eye, EyeOff } from 'lucide-react';
+import { Button, Field, Input } from '../../ui';
 import { createCfgTexts, resolveRendererLocale } from '../../i18n';
 import { lt } from '../../local-agent/texts';
 
@@ -13,7 +14,8 @@ const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
  * 本身没有可揭示的内容，输入新值后眼睛按钮恢复可用。
  */
 export function ExecutorTokenField({
-  value, onChange,
+  value,
+  onChange,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -22,35 +24,44 @@ export function ExecutorTokenField({
   const tokenMasked = value === '******';
 
   return (
-    <div className="field">
-      <label className="label" htmlFor="wizard-executor-token">{t('wizard.machine.tokenLabel')}</label>
-      <div className="input-group">
-        <input
+    <Field
+      label={t('wizard.machine.tokenLabel')}
+      htmlFor="wizard-executor-token"
+      hint={
+        tokenMasked ? (
+          <span id="wizard-executor-token-hint">{lt('localWb3.wizardFix.tokenMaskHint')}</span>
+        ) : undefined
+      }
+    >
+      <div className="flex items-center gap-2">
+        <Input
           id="wizard-executor-token"
           aria-label={t('wizard.machine.tokenLabel')}
-          className="input"
+          className="input flex-1"
           type={showToken ? 'text' : 'password'}
           aria-describedby={tokenMasked ? 'wizard-executor-token-hint' : undefined}
           placeholder={t('wizard.machine.tokenPlaceholder')}
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
-        <button
+        <Button
           type="button"
-          className="btn wizard-eye-btn"
+          variant="secondary"
+          size="icon"
           onClick={() => setShowToken((v) => !v)}
           disabled={tokenMasked}
           aria-label={showToken ? t('wizard.machine.hideToken') : t('wizard.machine.showToken')}
-          title={tokenMasked ? lt('localWb3.wizardFix.tokenMaskHint') : showToken ? t('wizard.machine.hideToken') : t('wizard.machine.showToken')}
+          title={
+            tokenMasked
+              ? lt('localWb3.wizardFix.tokenMaskHint')
+              : showToken
+                ? t('wizard.machine.hideToken')
+                : t('wizard.machine.showToken')
+          }
         >
-          <Icon name={showToken ? 'eye-off' : 'eye'} className="icon-xs" />
-        </button>
+          {showToken ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+        </Button>
       </div>
-      {tokenMasked && (
-        <span className="hint" id="wizard-executor-token-hint">
-          {lt('localWb3.wizardFix.tokenMaskHint')}
-        </span>
-      )}
-    </div>
+    </Field>
   );
 }

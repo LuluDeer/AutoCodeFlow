@@ -11,6 +11,10 @@ const mockAuthService = () => ({
   login: jest.fn(),
   refreshToken: jest.fn(),
   revokeAllForUser: jest.fn(),
+  totpVerifyLogin: jest.fn(),
+  totpSetup: jest.fn(),
+  totpEnable: jest.fn(),
+  totpDisable: jest.fn(),
 });
 
 const mockAuditService = () => ({
@@ -251,6 +255,225 @@ describe("AuthController", () => {
     it("returns the current user directly", () => {
       const result = controller.getProfile(adminUser);
       expect(result).toBe(adminUser);
+    });
+  });
+
+  // ─── R37 F-C4（R36 AUDIT-CONTROL C4）：TOTP 流程审计与 login 成功语义 ─────
+  describe("TOTP 审计（F-C4）", () => {
+    const totpDto = {
+      username: "admin",
+      password: "super-secret",
+      code: "123456",
+    } as any;
+
+    it("login 只过密码（totpRequired）→ challenge 审计，不写 auth.login success", async () => {
+      authSvc.login.mockResolvedValue({ totpRequired: true });
+
+      const result = await controller.login(totpDto, mockReq);
+
+      expect(result).toEqual({ totpRequired: true });
+      expect(auditSvc.log).toHaveBeenCalledTimes(1);
+      const payload = auditSvc.log.mock.calls[0][0] as Record<string, any>;
+      expect(payload).toMatchObject({
+        username: "admin",
+        action: "auth.totp.challenge",
+        resource: "auth",
+        ip: "192.168.1.1",
+      });
+      expect(payload.detail).toMatchObject({
+        stage: "password_only",
+        totpRequired: true,
+      });
+      expect(
+        auditSvc.log.mock.calls.some((c) => c[0].action === "auth.login"),
+      ).toBe(false);
+      expect(JSON.stringify(payload)).not.toContain("super-secret");
+    });
+
+    it("totp/verify 成功 → 1 条 auth.login 成功审计（不落密码/验证码）", async () => {
+      const tokens = { accessToken: "at", refreshToken: "rt" };
+      authSvc.totpVerifyLogin.mockResolvedValue(tokens);
+
+      const result = await controller.totpVerifyLogin(totpDto, mockReq);
+
+      expect(result).toEqual(tokens);
+      expect(auditSvc.log).toHaveBeenCalledTimes(1);
+      const payload = auditSvc.log.mock.calls[0][0] as Record<string, any>;
+      expect(payload).toMatchObject({
+        username: "admin",
+        action: "auth.login",
+        resource: "auth",
+        ip: "192.168.1.1",
+      });
+      expect(payload.result).toBeUndefined();
+      expect(payload.detail).toMatchObject({ stage: "totp_verify" });
+      expect(JSON.stringify(payload)).not.toContain("super-secret");
+      expect(JSON.stringify(payload)).not.toContain("123456");
+    });
+
+    it("totp/verify 失败 → 1 条 auth.login failure（errorCode），不落凭据", async () => {
+      authSvc.totpVerifyLogin.mockRejectedValue(
+        new AppError("INVALID_TOTP_CODE"),
+      );
+
+      await expect(
+        controller.totpVerifyLogin(totpDto, mockReq),
+      ).rejects.toMatchObject({ errorCode: "INVALID_TOTP_CODE" });
+
+      expect(auditSvc.log).toHaveBeenCalledTimes(1);
+      const payload = auditSvc.log.mock.calls[0][0] as Record<string, any>;
+      expect(payload).toMatchObject({
+        action: "auth.login",
+        result: "failure",
+        detail: expect.objectContaining({
+          errorCode: "INVALID_TOTP_CODE",
+          stage: "totp_verify",
+        }),
+      });
+      expect(JSON.stringify(payload)).not.toContain("super-secret");
+      expect(JSON.stringify(payload)).not.toContain("123456");
+    });
+
+    it("totp/verify 非业务异常（无 errorCode）→ 不写失败审计，原样上抛", async () => {
+      authSvc.totpVerifyLogin.mockRejectedValue(new Error("db down"));
+      await expect(
+        controller.totpVerifyLogin(totpDto, mockReq),
+      ).rejects.toThrow("db down");
+      expect(auditSvc.log).not.toHaveBeenCalled();
+    });
+
+    it("totp/verify 成功时审计故障 → best-effort，不掩盖 token 结果", async () => {
+      authSvc.totpVerifyLogin.mockResolvedValue({ accessToken: "at" });
+      auditSvc.log.mockRejectedValue(new Error("audit DB down"));
+      await expect(
+        controller.totpVerifyLogin(totpDto, mockReq),
+      ).resolves.toEqual({ accessToken: "at" });
+    });
+
+    it("totp/setup 成功 → 1 条 auth.totp.setup（不含 secret/otpauthUrl）", async () => {
+      const result = {
+        secret: "JBSWY3DPEHPK3PXP",
+        otpauthUrl: "otpauth://totp/AutoCodeFlow:admin?secret=JBSWY3DPEHPK3PXP",
+      };
+      authSvc.totpSetup.mockResolvedValue(result);
+
+      await expect(controller.totpSetup(adminUser, mockReq)).resolves.toEqual(
+        result,
+      );
+      expect(auditSvc.log).toHaveBeenCalledTimes(1);
+      const payload = auditSvc.log.mock.calls[0][0] as Record<string, any>;
+      expect(payload).toMatchObject({
+        userId: 1,
+        username: "admin",
+        action: "auth.totp.setup",
+        resource: "auth",
+      });
+      expect(payload.result).toBeUndefined();
+      expect(JSON.stringify(payload)).not.toContain("JBSWY3DPEHPK3PXP");
+      expect(JSON.stringify(payload)).not.toContain("otpauth");
+    });
+
+    it("totp/setup 失败（业务错误码）→ auth.totp.setup failure", async () => {
+      authSvc.totpSetup.mockRejectedValue(
+        new AppError("TOTP_SETUP_ALREADY_ENABLED"),
+      );
+      await expect(
+        controller.totpSetup(adminUser, mockReq),
+      ).rejects.toMatchObject({ errorCode: "TOTP_SETUP_ALREADY_ENABLED" });
+      expect(auditSvc.log).toHaveBeenCalledTimes(1);
+      expect(auditSvc.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "auth.totp.setup",
+          result: "failure",
+          detail: expect.objectContaining({
+            errorCode: "TOTP_SETUP_ALREADY_ENABLED",
+          }),
+        }),
+      );
+    });
+
+    it("totp/enable 成功/失败各 1 条审计，验证码不落库", async () => {
+      authSvc.totpEnable.mockResolvedValueOnce({ enabled: true });
+      await expect(
+        controller.totpEnable(adminUser, { code: "123456" } as any, mockReq),
+      ).resolves.toEqual({ enabled: true });
+      expect(auditSvc.log).toHaveBeenCalledTimes(1);
+      expect(auditSvc.log).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "auth.totp.enable", userId: 1 }),
+      );
+      expect(JSON.stringify(auditSvc.log.mock.calls[0][0])).not.toContain(
+        "123456",
+      );
+
+      auditSvc.log.mockClear();
+      authSvc.totpEnable.mockRejectedValueOnce(
+        new AppError("TOTP_ENABLE_CODE_INVALID"),
+      );
+      await expect(
+        controller.totpEnable(adminUser, { code: "654321" } as any, mockReq),
+      ).rejects.toMatchObject({ errorCode: "TOTP_ENABLE_CODE_INVALID" });
+      expect(auditSvc.log).toHaveBeenCalledTimes(1);
+      expect(auditSvc.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "auth.totp.enable",
+          result: "failure",
+          detail: expect.objectContaining({
+            errorCode: "TOTP_ENABLE_CODE_INVALID",
+          }),
+        }),
+      );
+      expect(JSON.stringify(auditSvc.log.mock.calls[0][0])).not.toContain(
+        "654321",
+      );
+    });
+
+    it("totp/disable 成功/失败各 1 条审计，密码不落库", async () => {
+      authSvc.totpDisable.mockResolvedValueOnce({ disabled: true });
+      await expect(
+        controller.totpDisable(
+          adminUser,
+          { password: "super-secret" } as any,
+          mockReq,
+        ),
+      ).resolves.toEqual({ disabled: true });
+      expect(auditSvc.log).toHaveBeenCalledTimes(1);
+      expect(auditSvc.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "auth.totp.disable",
+          userId: 1,
+          detail: expect.objectContaining({ disabled: true }),
+        }),
+      );
+      expect(JSON.stringify(auditSvc.log.mock.calls[0][0])).not.toContain(
+        "super-secret",
+      );
+
+      auditSvc.log.mockClear();
+      authSvc.totpDisable.mockRejectedValueOnce(
+        new AppError("TOTP_DISABLE_CONFIRMATION_REQUIRED"),
+      );
+      await expect(
+        controller.totpDisable(
+          adminUser,
+          { password: "wrong-password" } as any,
+          mockReq,
+        ),
+      ).rejects.toMatchObject({
+        errorCode: "TOTP_DISABLE_CONFIRMATION_REQUIRED",
+      });
+      expect(auditSvc.log).toHaveBeenCalledTimes(1);
+      expect(auditSvc.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "auth.totp.disable",
+          result: "failure",
+          detail: expect.objectContaining({
+            errorCode: "TOTP_DISABLE_CONFIRMATION_REQUIRED",
+          }),
+        }),
+      );
+      expect(JSON.stringify(auditSvc.log.mock.calls[0][0])).not.toContain(
+        "wrong-password",
+      );
     });
   });
 

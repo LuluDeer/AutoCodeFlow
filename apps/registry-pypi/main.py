@@ -76,18 +76,96 @@ _DEFAULT_PASS = "autoflow123"
 _using_default = (
     REGISTRY_USER == _DEFAULT_USER and REGISTRY_PASS == _DEFAULT_PASS
 )
-if not REGISTRY_PASS or _using_default:
+
+# R33（AUDIT-PLATFORM F2）：E-10 的判据只认内置那一对 autoflow/autoflow123，
+# 而仓库 .env.example 曾把 admin/change_me 当样例外发——照抄即可启动一个
+# 接受上传的私有仓。这里把「已公开样例 + 常见占位弱口令」也纳入 fail-closed：
+# 只拒「归一后命中弱词 / 弱词（或用户名）后只跟纯数字 / 与用户名相同」的
+# 口令，不设长度或字符集复杂度门槛，随机长串等强口令不会被误伤。
+# ALLOW_DEFAULT_CREDS=1 仅保留 E-10 既有的内置默认对/空密码本地豁免，
+# **不能**绕过这份黑名单（否则新增守卫形同虚设）。
+_WEAK_PASSWORD_VALUES = frozenset({
+    # 内置默认 + 仓库发布过的样例（admin/change_me）与 change_me 系列占位
+    "autoflow", "autoflow123", "admin", "change_me", "changeme", "changeit",
+    # 常见通用弱口令/占位
+    "administrator", "root", "guest", "user", "test", "demo", "default",
+    "password", "passwd", "pass", "pwd", "secret", "letmein", "welcome",
+    "pypi", "registry", "pypi123", "registry123",
+    "123456", "12345678", "123456789", "1234567890", "111111", "000000",
+    "qwerty", "qwerty123", "abc123", "password123", "passw0rd", "p@ssw0rd",
+    "admin123", "admin@123", "admin123456",
+})
+_WEAK_PASSWORD_CORES = frozenset(
+    re.sub(r"[^a-z0-9]", "", value) for value in _WEAK_PASSWORD_VALUES
+)
+# change_me… 系列（如 change_me_to_a_random_secret_32chars）无论尾巴是什么
+# 都是占位；同样适用于 changeit…。
+_WEAK_PASSWORD_PREFIXES = ("changeme", "changeit")
+
+
+def _normalize_cred(value: str) -> str:
+    """弱口令比较用归一：小写并去掉符号/空白（Change_Me! → changeme）。"""
+    return re.sub(r"[^a-z0-9]", "", value.lower())
+
+
+def _weak_credential_reason(user: str, password: str) -> str | None:
+    """命中弱口令黑名单时返回类别（**绝不包含口令本身**），否则 None。"""
+    if not password.strip():
+        return "is empty"
+    normalized_pass = _normalize_cred(password)
+    if not normalized_pass:
+        return "contains no letters or digits"
+    normalized_user = _normalize_cred(user)
+    if normalized_pass in _WEAK_PASSWORD_CORES:
+        return "is a well-known weak or placeholder value"
+    if normalized_pass.startswith(_WEAK_PASSWORD_PREFIXES):
+        return "is a well-known placeholder value"
+    if normalized_user and normalized_pass == normalized_user:
+        return "is identical to REGISTRY_USER"
+    # admin123 / autoflow2026! / password-123：弱词（或用户名）后只跟纯数字。
+    stem = normalized_pass.rstrip("0123456789")
+    if stem != normalized_pass and (
+            stem in _WEAK_PASSWORD_CORES
+            or (normalized_user and stem == normalized_user)):
+        return "is a weak value with only a numeric suffix added"
+    return None
+
+
+if not REGISTRY_PASS.strip() or _using_default:
     if os.getenv("ALLOW_DEFAULT_CREDS", "") == "1":
         print(
-            "[AutoFlow] WARNING: Using default/empty credentials. "
-            "Set REGISTRY_USER and REGISTRY_PASS env vars in production.",
+            "[AutoFlow] WARNING: ALLOW_DEFAULT_CREDS=1 allows empty or built-in "
+            "default credentials for local development only. Set REGISTRY_USER "
+            "and REGISTRY_PASS to a strong, unique credential before exposing "
+            "this registry.",
             file=sys.stderr,
         )
     else:
         print(
-            "[AutoFlow] FATAL: REGISTRY_PASS is not configured or still uses the "
-            "built-in default. Set REGISTRY_PASS (and REGISTRY_USER) in the "
-            "environment. Set ALLOW_DEFAULT_CREDS=1 to override (development only).",
+            "[AutoFlow] FATAL: REGISTRY_PASS is empty or still uses the built-in "
+            "default weak credentials. Set REGISTRY_USER and REGISTRY_PASS to a "
+            "strong, unique credential (for example, generate one with "
+            "`openssl rand -hex 24`). ALLOW_DEFAULT_CREDS=1 only permits the "
+            "built-in default/empty local-dev case.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+else:
+    _weak_reason = _weak_credential_reason(REGISTRY_USER, REGISTRY_PASS)
+    if _weak_reason:
+        print(
+            f"[AutoFlow] FATAL: refusing to start: REGISTRY_PASS {_weak_reason}. "
+            "Set REGISTRY_USER and REGISTRY_PASS to a strong, unique credential "
+            "(for example, generate one with `openssl rand -hex 24`). "
+            "ALLOW_DEFAULT_CREDS=1 does not override this weak-credential check.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    if not REGISTRY_USER.strip():
+        print(
+            "[AutoFlow] FATAL: REGISTRY_USER is empty. Set REGISTRY_USER and "
+            "REGISTRY_PASS to a strong, unique credential (for example, generate "
+            "one with `openssl rand -hex 24`).",
             file=sys.stderr,
         )
         sys.exit(1)

@@ -240,6 +240,86 @@ export function isSameOrigin(a: string, b: string): boolean {
 }
 
 /**
+ * R35 / Q3（P2）：下载目标的**末级符号链接**必须拒绝跟随。
+ *
+ * `fs.createWriteStream(dest)` 默认 flags 是 `w`（O_WRONLY|O_CREAT|O_TRUNC），
+ * 对已存在的末级 symlink 会跟随写入链接目标。deploy 的 zipPath、
+ * update-package 的 tmpFile、pkg-cache 的 dest 都落在同 UID 任务可写的共享
+ * 目录里：预置一个链接即可把下载内容写到执行器用户的任意可写文件（例如
+ * `~/.ssh/authorized_keys`、执行器 `.env`）。
+ *
+ * 修法与 zip-safety 的写入口径一致：**先 open 再建流**。POSIX 上用
+ * O_NOFOLLOW 让内核在 open(2) 这一层拒绝末级符号链接，随后
+ * `createWriteStream(dest, { fd })` 复用该 fd，不再有第二次"按路径打开"的
+ * 窗口；普通已存在文件仍按 O_TRUNC 覆盖，不存在则按 O_CREAT 新建（与旧
+ * `createWriteStream` 语义一致）。
+ *
+ * `fs.constants.O_NOFOLLOW` 在 Windows 上是 undefined（不是 0）。直接把它做
+ * 位运算会得到 NaN 并让 open 抛 RangeError，故先 typeof 探测；无该常量的平台
+ * 退化为"lstat 预检 + open 后 fstat 比对 dev/ino"（与 zip-safety 的 fallback
+ * 同源）。fallback 的 open **不带 O_TRUNC**：若竞态在 lstat 与 open 之间换入
+ * 链接，O_TRUNC 会在 fstat 发现不一致之前就把 victim 截断；确认打开的确是
+ * 预检过的同一普通文件后再 ftruncate，覆盖语义不变。
+ */
+const DEST_WRITE_FLAGS =
+  fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC;
+const DEST_WRITE_FLAGS_NO_TRUNC = fs.constants.O_WRONLY | fs.constants.O_CREAT;
+const PLATFORM_NO_FOLLOW_FLAG: number | undefined =
+  typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : undefined;
+
+function isSymlinkOpenErrno(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null | undefined)?.code;
+  return code === 'ELOOP' || code === 'EMLINK';
+}
+
+function symlinkDestError(dest: string, reason: string): Error {
+  const err = new Error(`下载目标 ${dest} 是末级符号链接，拒绝跟随写入（${reason}）`);
+  (err as NodeJS.ErrnoException).code = 'ELOOP';
+  return err;
+}
+
+function openDownloadDestStream(dest: string): fs.WriteStream {
+  if (PLATFORM_NO_FOLLOW_FLAG !== undefined) {
+    let fd: number;
+    try {
+      fd = fs.openSync(dest, DEST_WRITE_FLAGS | PLATFORM_NO_FOLLOW_FLAG);
+    } catch (err) {
+      if (isSymlinkOpenErrno(err)) throw symlinkDestError(dest, 'O_NOFOLLOW');
+      throw err;
+    }
+    return fs.createWriteStream(dest, { fd });
+  }
+
+  // Windows fallback（无原子 O_NOFOLLOW）：预检 + 打开后快照比对，详见上注。
+  const before = fs.lstatSync(dest, { throwIfNoEntry: false });
+  if (before?.isSymbolicLink()) throw symlinkDestError(dest, 'lstat 预检');
+  const fd = fs.openSync(dest, DEST_WRITE_FLAGS_NO_TRUNC);
+  try {
+    const opened = fs.fstatSync(fd);
+    const after = before ?? fs.lstatSync(dest, { throwIfNoEntry: false });
+    if (
+      !opened.isFile() ||
+      !after ||
+      after.isSymbolicLink() ||
+      !after.isFile() ||
+      after.dev !== opened.dev ||
+      after.ino !== opened.ino
+    ) {
+      throw symlinkDestError(dest, '打开后 dev/ino 复核不一致');
+    }
+    fs.ftruncateSync(fd, 0);
+  } catch (err) {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      // 不掩盖原始失败（尤其是符号链接拒绝）。
+    }
+    throw err;
+  }
+  return fs.createWriteStream(dest, { fd });
+}
+
+/**
  * 带重试的下载入口（对外导出的仍是 downloadFile 这个名字，调用方零改动）。
  *
  * 只对**连接期**失败重试（见 isRetryableDownloadError）：这类失败发生在响应体
@@ -306,6 +386,17 @@ function downloadFileOnce(url: string, dest: string, options: DownloadFileOption
       });
 
     function startDownload(pinned: SsrfResolvedAddress[]): void {
+    let file: fs.WriteStream;
+    try {
+      // R35 / Q3：先以 O_NOFOLLOW 打开 fd，再以该 fd 建流（见
+      // openDownloadDestStream）。打开失败（拒绝符号链接 / 父目录不存在 /
+      // 权限…）在发起任何 HTTP 请求之前就 reject——不经过 fail()，因为此时
+      // 既没有文件流也没有请求需要清理。
+      file = openDownloadDestStream(dest);
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
     // Overall deadline: req.setTimeout is a socket-idle timeout and a
     // slow-drip server resets it forever, so run an absolute timer too.
     const deadline = setTimeout(() => {
@@ -315,7 +406,6 @@ function downloadFileOnce(url: string, dest: string, options: DownloadFileOption
     let settled = false;
     // eslint-disable-next-line @typescript-eslint/no-require-imports -- dynamic protocol selection, ESM import cannot be conditional
     const proto = url.startsWith('https') ? require('https') : require('http');
-    const file = fs.createWriteStream(dest);
     // 类型上不声明 undefined 联合：proto.get 同步返回 ClientRequest，回调与
     // 同步续段（req.on/setTimeout）执行时必已赋值；`| undefined` 会让 strict
     // 下所有闭包引用报 TS18048（批次 D 全量编译暴露的真实构建阻断）。
@@ -339,14 +429,11 @@ function downloadFileOnce(url: string, dest: string, options: DownloadFileOption
       removePartialFile(file, dest);
       reject(err);
     };
-    // The stream can already fail on OPEN (ENOENT: parent dir vanished under
-    // us, EACCES/EDQUOT…). The response-callback registration of this same
-    // handler below is too late for that early error — with no listener, the
-    // 'error' event escapes as an unhandled exception (observed: an
-    // update-package test whose temp dir was cleaned while a follow-up
-    // download's createWriteStream was still opening, crashing whatever test
-    // shared the worker next). fail() is settled-guarded, so the second
-    // registration stays harmless.
+    // 写流建好之后的写入期错误（EDQUOT/ENOSPC/EIO…）仍走 fail()。open 阶段
+    // 的错误已在上方同步拒绝；这里的监听器仍必须尽早注册——否则 'error'
+    // 会以 unhandled exception 逃逸（历史事故：update-package 的临时目录被
+    // 清掉后，createWriteStream 的异步 open 错误打挂了同 worker 的无辜用例）。
+    // fail() 有 settled 守卫，下方重复注册同一处理器保持无害。
     file.on('error', fail);
 
     const headers: Record<string, string> = {};

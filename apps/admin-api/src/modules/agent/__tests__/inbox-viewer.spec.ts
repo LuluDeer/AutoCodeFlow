@@ -212,11 +212,24 @@ function phraseHarness() {
       return rows[0];
     }),
   };
+  const policySnapshot = {
+    getSnapshot: jest.fn(() => ({
+      policy: {
+        writeRequiresApproval: false,
+        dangerousRequiresApproval: true,
+        allowDangerous: false,
+      },
+      executableSourceGate: true,
+    })),
+  };
   const ctl = new AgentController(
     { requireById: jest.fn(async () => ({ id: S1 })) } as never,
     {} as never,
     approvals as never,
     {} as never,
+    null as never,
+    ...Array(15).fill(null),
+    policySnapshot as never,
   );
   return { ctl, approvals, rows };
 }

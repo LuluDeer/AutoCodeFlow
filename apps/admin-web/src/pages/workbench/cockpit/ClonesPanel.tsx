@@ -69,7 +69,8 @@ export default function ClonesPanel({
   const nav = useNavigate();
   const { token } = theme.useToken();
   const isMobile = useIsMobile();
-  const guard = useRaceGuard();
+  const employeesGuard = useRaceGuard();
+  const clonesGuard = useRaceGuard();
 
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [employeeError, setEmployeeError] = useState<unknown>(null);
@@ -82,16 +83,16 @@ export default function ClonesPanel({
   const [busyClone, setBusyClone] = useState<string | null>(null);
 
   const loadEmployees = useCallback(async () => {
-    const seq = guard.next();
+    const seq = employeesGuard.next();
     try {
       const page = await employeesApi.list({ page: 1, pageSize: 100 });
-      if (!guard.isLatest(seq)) return;
+      if (!employeesGuard.isLatest(seq)) return;
       setEmployees(page.items);
       setEmployeeError(null);
     } catch (err: unknown) {
-      if (guard.isLatest(seq)) setEmployeeError(err);
+      if (employeesGuard.isLatest(seq)) setEmployeeError(err);
     }
-  }, [guard]);
+  }, [employeesGuard]);
 
   const loadClones = useCallback(async () => {
     if (!employeeId) {
@@ -102,26 +103,26 @@ export default function ClonesPanel({
       setLoading(false);
       return;
     }
-    const seq = guard.next();
+    const seq = clonesGuard.next();
     setLoading(true);
     try {
       const [cloneRows, decisionPage] = await Promise.all([
         client.get<EmployeeCloneRow[]>(`/employees/${encodeURIComponent(employeeId)}/clones`),
         listEmployeeDecisions({ employeeId, status: 'proposed', page: 1, pageSize: 100 }),
       ]);
-      if (!guard.isLatest(seq)) return;
+      if (!clonesGuard.isLatest(seq)) return;
       setClones(cloneRows ?? []);
       setDecisions(decisionPage.items);
       setError(null);
       setStale(false);
     } catch (err: unknown) {
-      if (!guard.isLatest(seq)) return;
+      if (!clonesGuard.isLatest(seq)) return;
       setStale((clones?.length ?? 0) > 0);
       setError(err);
     } finally {
-      if (guard.isLatest(seq)) setLoading(false);
+      if (clonesGuard.isLatest(seq)) setLoading(false);
     }
-  }, [clones?.length, employeeId, guard]);
+  }, [clones?.length, clonesGuard, employeeId]);
 
   useEffect(() => { void loadEmployees(); }, [refreshKey, loadEmployees]);
   useEffect(() => { void loadClones(); }, [refreshKey, loadClones]);

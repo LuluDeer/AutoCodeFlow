@@ -469,12 +469,19 @@ async function waitForAwaitCheckpoint(
 }
 
 /**
- * 等节点终态提交后旁路释放的租约行消失。
+ * 等节点终态提交后旁路副作用（applyBudget → releaseLease）全部收口。
  *
  * 节点完成事务先提交 `orchestration_node_run.state='succeeded'`，再在事务外
- * 依次结算预算并释放租约（`agent-node-completion.service.ts` commit →
+ * 依次结算预算、释放租约（`agent-node-completion.service.ts` commit →
  * applyBudget → releaseLease，各自独立 try/catch）；测试轮询到 node succeeded
- * 的那一刻 releaseLease 可能尚未跑完，直接单查会偶发读到残留行（CI 实测竞态）。
+ * 的那一刻这两步可能尚未跑完。`releaseLease` 是这条链的最后一步，且它按
+ * holder 重新查当前 active 租约再删除（`SELECT_ACTIVE_LEASE_SQL` →
+ * `leases.release`）：若测试在它跑完前重置状态并重新 `leases.acquire`，
+ * 在途的 releaseLease 会把刚拿到的租约删掉，reconciler 的 `resolveFence`
+ * 随即 lease_missing（归入 failed 而非 reconciled，CI 实测 entry undefined）。
+ *
+ * 因此凡是要在终态后**回滚行/重新拿租约**的用例，都必须先等这里返回；
+ * 顺带也保证预算结算已落库，预算断言不再读到旧值。
  */
 async function waitForLeaseReleased(
   leaseId: string,
@@ -624,6 +631,8 @@ describe("T1 · 成功回写", () => {
     const bound = await boundSession(f);
     await waitForSessionStatus(bound.sessionId, ["succeeded"]);
     await waitForNodeState(f.nodeRunId, "succeeded");
+    // 等终态后的旁路副作用（applyBudget → releaseLease）跑完再读预算。
+    await waitForLeaseReleased(f.leaseId);
 
     const [agentRun] = await q<{
       state: string;
@@ -676,8 +685,6 @@ describe("T1 · 成功回写", () => {
     expect(Number(budget.settled)).toBeGreaterThanOrEqual(0.1);
     expect(Number(budget.settled)).toBeLessThan(0.2);
     expect(Number(budget.reserved)).toBeCloseTo(0, 4);
-
-    await waitForLeaseReleased(f.leaseId);
   }, 120_000);
 });
 
@@ -789,6 +796,8 @@ describe("T1 · 失败回写", () => {
     const bound = await boundSession(f);
     await waitForSessionStatus(bound.sessionId, FINAL_SESSION_STATUSES, 60_000);
     await waitForNodeState(f.nodeRunId, "failed");
+    // 等终态后的旁路副作用（applyBudget → releaseLease）跑完再读预算。
+    await waitForLeaseReleased(f.leaseId);
 
     const [agentRun] = await q<{ state: string; errorCode: string | null }>(
       `SELECT "state","error_code" AS "errorCode" FROM "agent_run" WHERE "id" = $1`,
@@ -811,8 +820,6 @@ describe("T1 · 失败回写", () => {
     );
     expect(Number(budget.reserved)).toBeCloseTo(0, 4);
     expect(Number(budget.settled)).toBeCloseTo(0, 4);
-
-    await waitForLeaseReleased(f.leaseId);
   }, 120_000);
 });
 
@@ -828,6 +835,7 @@ describe("T1 · fencing 与并发", () => {
       const b = await boundSession(f);
       await waitForSessionStatus(b.sessionId, ["succeeded"]);
       await waitForNodeState(f.nodeRunId, "succeeded");
+      await waitForLeaseReleased(f.leaseId);
       return b;
     })();
     expect(bound.sessionId).toBeTruthy();
@@ -844,8 +852,8 @@ describe("T1 · fencing 与并发", () => {
       [f.agentRunId],
     );
     const oldToken = f.fencingToken;
-    // 完成路径释放租约是异步收口；先显式回收（已释放时 release 幂等成功），
-    // 否则 acquire 会按「同 holder 未过期」续租回原 token，旧 token 就不是旧 token。
+    // 旁路释放已在上方 waitForLeaseReleased 收口；再显式 release 一次作幂等兜底，
+    // 确保此时没有「同 holder 未过期」的旧租约，acquire 才会新建行并换发更大的 token。
     await leases.release(f.leaseId, oldToken);
     const fresh = await leases.acquire(
       `node:${f.nodeRunId}`,
@@ -910,6 +918,10 @@ describe("T1 · fencing 与并发", () => {
     await transport.dispatchAgentNode(portInput(f));
     const bound = await boundSession(f);
     await waitForSessionStatus(bound.sessionId, ["succeeded"]);
+    // 等钩子把终态收口（finalize + applyBudget + releaseLease）全部跑完，再回滚重置；
+    // 否则在途的 releaseLease 会把下面重新 acquire 的租约删掉（CI 实测竞态）。
+    await waitForNodeState(f.nodeRunId, "succeeded");
+    await waitForLeaseReleased(f.leaseId);
     // 钩子已经收敛过一次；把节点与 agent_run 回滚成 running 制造并发窗口
     await q(
       `UPDATE "orchestration_node_run"
@@ -983,6 +995,9 @@ describe("T1 · reconciler 兜底", () => {
     const bound = await boundSession(f);
     await waitForSessionStatus(bound.sessionId, ["succeeded"]);
     await waitForNodeState(f.nodeRunId, "succeeded");
+    // 等钩子的终态副作用（applyBudget → releaseLease）收口再重置并重新拿租约；
+    // 否则在途 releaseLease 可能删掉下面 acquire 的新租约，reconcile 落入 failed。
+    await waitForLeaseReleased(f.leaseId);
 
     // 造出「会话已终态但节点仍 running」：回到 running 并清掉终态痕迹，
     // 并把会话直接改成 succeeded（**不经过** finish ⇒ 钩子不会被触发）

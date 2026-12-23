@@ -4,7 +4,7 @@ layout: home
 hero:
   name: AutoCodeFlow SDK
   text: 双语言任务开发工具包
-  tagline: 自托管自动化与数字员工平台的双语言 SDK——Node.js 与 Python 共用同一套回调契约、能力矩阵与发布节奏（lockstep 2.6.0）  # x-release-please-version
+  tagline: 自托管自动化与数字员工平台的双语言 SDK——Node.js 与 Python 共用同一套回调契约、能力矩阵与发布节奏（lockstep 2.7.0）  # x-release-please-version
   actions:
     - theme: brand
       text: 快速开始（5 分钟）

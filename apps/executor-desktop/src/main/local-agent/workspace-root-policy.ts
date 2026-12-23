@@ -15,6 +15,7 @@
  *     白名单，也绝不当工作区根。白名单是主闸，黑名单只是防御纵深。
  */
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 
 /**
@@ -114,13 +115,16 @@ export function resolveNoSessionWorkspaceRoot(
 export interface TrustedWorkspaceRootSources {
   /** ConfigStore.getRecentWorkspaces：pickWorkspace 成功后的持久化列表。 */
   getRecentWorkspaces: () => string[];
-  /** 会话存储：已有会话记录里的 workspaceRoot（含软删，恢复后仍可信）。 */
-  listSessions: (options?: { includeDeleted?: boolean }) => Promise<ReadonlyArray<{ workspaceRoot?: unknown }>>;
+  /**
+   * 已经过主进程信任闸的会话 root（createSession 校验通过后登记，跨重启持久化）。
+   * **绝不**直接读任意 session.workspaceRoot：那会让 renderer 自报的脏 root 自证信任。
+   */
+  getTrustedSessionRoots?: () => Promise<ReadonlyArray<unknown>> | ReadonlyArray<unknown>;
 }
 
 /**
- * 汇总现有持久化里的可信 root。单个来源失败不阻断另一个；两者都失败时返回空表，
- * 上层据此 fail-closed（绝不因为配置坏了就退回「接受任意路径」）。
+ * 汇总真实可信 root：只有用户 pick 落盘的最近工作区 + 主进程登记的已验证会话 root。
+ * 单个来源失败不阻断另一个；两者都失败时返回空表，上层据此 fail-closed。
  */
 export async function collectTrustedWorkspaceRoots(
   sources: TrustedWorkspaceRootSources,
@@ -134,19 +138,195 @@ export async function collectTrustedWorkspaceRoots(
       }
     }
   } catch {
-    // 配置读取失败：会话记录仍可提供可信来源。
+    // 配置读取失败：已登记会话 root 仍可提供可信来源。
   }
   try {
-    const sessions = await sources.listSessions({ includeDeleted: true });
-    if (Array.isArray(sessions)) {
-      for (const session of sessions) {
-        if (typeof session?.workspaceRoot === 'string' && session.workspaceRoot.trim()) {
-          roots.push(session.workspaceRoot);
-        }
+    const registered = await sources.getTrustedSessionRoots?.();
+    if (Array.isArray(registered)) {
+      for (const root of registered) {
+        if (typeof root === 'string' && root.trim()) roots.push(root);
       }
     }
   } catch {
-    // 会话列表读取失败：recentWorkspaces 仍可提供可信来源；都失败即空表 fail-closed。
+    // 登记簿读取失败：recentWorkspaces 仍可提供可信来源；都失败即空表 fail-closed。
   }
   return roots;
+}
+
+/**
+ * 持久化信任登记簿：只记录 pick/createSession 已过闸的 root；读取失败按空表。
+ * 主进程是唯一写入口；renderer 无法写入，也不能从这里自证信任。
+ */
+export interface WorkspaceTrustRegistry {
+  read: () => string[];
+  remember: (root: string) => void;
+}
+
+export function createFileWorkspaceTrustRegistry(
+  filePath: string,
+  onError?: (message: string) => void,
+): WorkspaceTrustRegistry {
+  const read = (): string[] => {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
+      const roots = parsed && typeof parsed === 'object' && Array.isArray((parsed as { roots?: unknown }).roots)
+        ? (parsed as { roots: unknown[] }).roots
+        : [];
+      return roots.filter((root): root is string => typeof root === 'string' && !!root.trim())
+        .map((root) => path.resolve(root.trim()));
+    } catch {
+      return [];
+    }
+  };
+  return {
+    read,
+    remember(root: string): void {
+      if (!path.isAbsolute(root)) return;
+      const next = Array.from(new Set([...read(), path.resolve(root)])).slice(-200);
+      try {
+        fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        fs.writeFileSync(filePath, `${JSON.stringify({ version: 1, roots: next }, null, 2)}\n`, 'utf8');
+      } catch (err) {
+        onError?.(`localAgent trusted root registry write failed: ${String(err).slice(0, 120)}`);
+      }
+    },
+  };
+}
+
+/**
+ * E2E 测试专用注入：仅当 Playwright 以隔离 userData + 强制向导启动，且 root 落在
+ * os.tmpdir() 内。生产不设这两个变量；即便误设，也拿不到用户目录/系统目录。
+ */
+export function e2eTrustedWorkspaceRootFor(
+  rawRoot: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  if (!env.ELECTRON_USER_DATA_DIR || env.ACF_FORCE_WIZARD !== '1') return [];
+  if (typeof rawRoot !== 'string' || !path.isAbsolute(rawRoot.trim())) return [];
+  const resolved = path.resolve(rawRoot.trim());
+  const rel = path.relative(path.resolve(os.tmpdir()), resolved);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return [];
+  return [resolved];
+}
+
+export interface IpcTrustedRootCollection {
+  getRecentWorkspaces: () => string[];
+  getRegisteredRoots: () => Promise<ReadonlyArray<unknown>> | ReadonlyArray<unknown>;
+  rawRoot?: unknown;
+  allowE2e?: boolean;
+}
+
+/** IPC 侧可信 root 汇总：只有 pick/recent/已登记 root；E2E 注入仅 createSession。 */
+export async function collectIpcTrustedWorkspaceRoots(
+  options: IpcTrustedRootCollection,
+): Promise<string[]> {
+  const roots = await collectTrustedWorkspaceRoots({
+    getRecentWorkspaces: options.getRecentWorkspaces,
+    getTrustedSessionRoots: options.getRegisteredRoots,
+  });
+  return options.allowE2e
+    ? [...roots, ...e2eTrustedWorkspaceRootFor(options.rawRoot)]
+    : roots;
+}
+
+/**
+ * 信任闸统一解析：绝对路径 + 无 `..` 穿越 + 非系统根 + 必须精确命中可信 root。
+ * `label` 只用于错误文案定位，不回显路径（错误由 IPC 层统一脱敏）。
+ */
+function resolveTrustedRoot(
+  rawRoot: unknown,
+  trustedRoots: ReadonlyArray<unknown>,
+  label: 'workspaceRoot' | 'session workspaceRoot',
+): string {
+  if (typeof rawRoot !== 'string' || !rawRoot.trim()) throw new Error(`invalid ${label}`);
+  const raw = rawRoot.trim();
+  if (raw.includes('\0')) throw new Error(`invalid ${label}`);
+  if (!path.isAbsolute(raw)) throw new Error(`${label} must be absolute`);
+  // `trusted/../secret` 必须拒绝；同一目录的 `root/sub/..` 也没有安全收益，一律拒绝穿越写法。
+  if (raw.replace(/\\/g, '/').split('/').includes('..')) {
+    throw new Error(`${label} path traversal is not allowed`);
+  }
+  const resolved = path.resolve(raw);
+  if (isSystemRootPath(resolved) || isSystemRootPath(canonicalWorkspacePath(resolved))) {
+    throw new Error(`${label} is a protected system directory`);
+  }
+  if (!isTrustedWorkspaceRoot(resolved, trustedRoots)) {
+    throw new Error(`${label} is not in the trusted list`);
+  }
+  return resolved;
+}
+
+/** createSession 入口：renderer 自报 root 只能「命中」可信 root，不能自己成为信任依据。 */
+export function resolveCreateSessionWorkspaceRoot(
+  rawRoot: unknown,
+  trustedRoots: ReadonlyArray<unknown>,
+): string {
+  return resolveTrustedRoot(rawRoot, trustedRoots, 'workspaceRoot');
+}
+
+/** 存量会话分支：session.workspaceRoot 也必须过同一信任闸，脏历史不被无条件信任。 */
+export function resolveTrustedSessionWorkspaceRoot(
+  rawRoot: unknown,
+  trustedRoots: ReadonlyArray<unknown>,
+): string {
+  return resolveTrustedRoot(rawRoot, trustedRoots, 'session workspaceRoot');
+}
+
+export interface IpcWorkspaceRootResolutionDeps {
+  getSession: (id: string) => Promise<{ workspaceRoot?: string } | null>;
+  getRecentWorkspaces: () => string[];
+  getTrustedSessionRoots?: () => Promise<ReadonlyArray<unknown>> | ReadonlyArray<unknown>;
+}
+
+function inputRecord(value: unknown): Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid input');
+  return value as Record<string, unknown>;
+}
+
+/** IPC workspaceRoot 解析真源：会话记录也必须命中可信 root 列表。 */
+export async function resolveIpcWorkspaceRootFromSources(
+  value: unknown,
+  deps: IpcWorkspaceRootResolutionDeps,
+): Promise<string> {
+  const input = typeof value === 'string' ? { workspaceRoot: value } : inputRecord(value);
+  const sessionId = typeof input.sessionId === 'string' && input.sessionId ? input.sessionId : '';
+  const rawRoot = [input.workspaceRoot, input.root]
+    .find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+  const trustedRootsFor = (raw: unknown, allowE2e = false) => collectIpcTrustedWorkspaceRoots({
+    getRecentWorkspaces: deps.getRecentWorkspaces,
+    getRegisteredRoots: deps.getTrustedSessionRoots ?? (() => []),
+    rawRoot: raw,
+    allowE2e,
+  });
+  if (sessionId) {
+    const session = await deps.getSession(sessionId);
+    if (!session?.workspaceRoot) throw new Error('invalid session');
+    if (rawRoot && path.resolve(rawRoot) !== path.resolve(session.workspaceRoot)) {
+      throw new Error('workspaceRoot mismatch');
+    }
+    return resolveTrustedSessionWorkspaceRoot(session.workspaceRoot, await trustedRootsFor(session.workspaceRoot));
+  }
+  if (!rawRoot) throw new Error('invalid workspaceRoot');
+  return resolveNoSessionWorkspaceRoot(rawRoot, await trustedRootsFor(rawRoot));
+}
+
+/** createSession 真源：renderer 自报 root 只能命中可信 root；子会话继承可信父 root。 */
+export async function resolveCreateSessionWorkspaceRootFromSources(
+  value: unknown,
+  deps: IpcWorkspaceRootResolutionDeps,
+): Promise<string> {
+  const input = inputRecord(value);
+  const parentId = typeof input.parentId === 'string' && input.parentId.trim() ? input.parentId.trim() : '';
+  if (parentId) return resolveIpcWorkspaceRootFromSources({ sessionId: parentId }, deps);
+  const raw = input.workspaceRoot;
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 1024 * 1024) {
+    throw new Error('invalid workspaceRoot');
+  }
+  const trusted = await collectIpcTrustedWorkspaceRoots({
+    getRecentWorkspaces: deps.getRecentWorkspaces,
+    getRegisteredRoots: deps.getTrustedSessionRoots ?? (() => []),
+    rawRoot: raw,
+    allowE2e: true,
+  });
+  return resolveCreateSessionWorkspaceRoot(raw, trusted);
 }

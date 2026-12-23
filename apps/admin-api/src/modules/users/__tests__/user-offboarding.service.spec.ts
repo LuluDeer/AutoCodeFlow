@@ -3,15 +3,18 @@ import { User, UserRole } from "../entities/user.entity";
 import { EmployeeGrant } from "../../employee/entities/employee-grant.entity";
 import { AgentThread } from "../../employee/entities/agent-thread.entity";
 import { Node } from "../../node/entities/node.entity";
+import { ProjectMember } from "../../project/entities/project-member.entity";
 
 type MockRepo = {
   findOne: jest.Mock;
+  find: jest.Mock;
   createQueryBuilder: jest.Mock;
   manager: { transaction: jest.Mock };
 };
 
 const makeRepo = (): MockRepo => ({
   findOne: jest.fn(),
+  find: jest.fn().mockResolvedValue([]),
   createQueryBuilder: jest.fn(),
   manager: { transaction: jest.fn() },
 });
@@ -44,6 +47,7 @@ describe("UserOffboardingService", () => {
   let grantRepo: MockRepo;
   let nodeRepo: MockRepo;
   let threadRepo: MockRepo;
+  let projectMemberRepo: MockRepo;
   let manager: { getRepository: jest.Mock };
   let audit: { log: jest.Mock };
   let service: UserOffboardingService;
@@ -53,12 +57,14 @@ describe("UserOffboardingService", () => {
     grantRepo = makeRepo();
     nodeRepo = makeRepo();
     threadRepo = makeRepo();
+    projectMemberRepo = makeRepo();
     manager = {
       getRepository: jest.fn((entity: unknown) => {
         if (entity === User) return usersRepo;
         if (entity === EmployeeGrant) return grantRepo;
         if (entity === Node) return nodeRepo;
         if (entity === AgentThread) return threadRepo;
+        if (entity === ProjectMember) return projectMemberRepo;
         throw new Error("unexpected entity");
       }),
     };
@@ -253,6 +259,149 @@ describe("UserOffboardingService", () => {
       nodesOrphaned: 0,
       threadsClosed: 0,
     });
+  });
+
+  it("R33-C1: rejects offboarding the last active project admin with 409 and zero writes", async () => {
+    const target = { id: 7, role: UserRole.USER, isActive: true };
+    usersRepo.findOne.mockResolvedValue(target);
+    projectMemberRepo.find.mockResolvedValue([
+      { projectId: "p1", userId: 7, role: "admin" },
+    ]);
+    const lockQb: any = {
+      setLock: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      getMany: jest
+        .fn()
+        .mockResolvedValue([{ projectId: "p1", userId: 7, role: "admin" }]),
+    };
+    projectMemberRepo.createQueryBuilder.mockReturnValue(lockQb);
+    usersRepo.find.mockResolvedValue([{ id: 7, isActive: true }]);
+
+    const err = await service.offboard(7, adminActor).catch((e) => e);
+
+    expect(err.errorCode).toBe("PROJECT_LAST_ADMIN");
+    expect(err.getStatus()).toBe(409);
+    expect(err.params).toEqual({ userId: 7, projectId: "p1" });
+    expect(lockQb.setLock).toHaveBeenCalledWith("pessimistic_write");
+    expect(lockQb.orderBy).toHaveBeenCalledWith("m.id", "ASC");
+    expect(usersRepo.createQueryBuilder).not.toHaveBeenCalled();
+    expect(grantRepo.createQueryBuilder).not.toHaveBeenCalled();
+    expect(nodeRepo.createQueryBuilder).not.toHaveBeenCalled();
+    expect(threadRepo.createQueryBuilder).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("R33-C1: allows offboarding a project admin when another active admin remains", async () => {
+    const target = { id: 7, role: UserRole.USER, isActive: true };
+    usersRepo.findOne.mockResolvedValue(target);
+    projectMemberRepo.find.mockResolvedValue([
+      { projectId: "p1", userId: 7, role: "admin" },
+    ]);
+    projectMemberRepo.createQueryBuilder.mockReturnValue({
+      setLock: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([
+        { projectId: "p1", userId: 7, role: "admin" },
+        { projectId: "p1", userId: 8, role: "admin" },
+      ]),
+    });
+    usersRepo.find.mockResolvedValue([
+      { id: 7, isActive: true },
+      { id: 8, isActive: true },
+    ]);
+    const userQb = makeUpdateQb(["7"]);
+    usersRepo.createQueryBuilder.mockReturnValue(userQb);
+    grantRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
+    nodeRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
+    threadRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
+
+    await expect(service.offboard(7, adminActor)).resolves.toEqual({
+      userId: 7,
+      deactivated: true,
+      grantsRevoked: 0,
+      nodesOrphaned: 0,
+      threadsClosed: 0,
+    });
+    expect(usersRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
+  });
+
+  it("R33-C1: an inactive co-admin does not count as a usable admin (409)", async () => {
+    const target = { id: 7, role: UserRole.USER, isActive: true };
+    usersRepo.findOne.mockResolvedValue(target);
+    projectMemberRepo.find.mockResolvedValue([
+      { projectId: "p1", userId: 7, role: "admin" },
+    ]);
+    projectMemberRepo.createQueryBuilder.mockReturnValue({
+      setLock: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([
+        { projectId: "p1", userId: 7, role: "admin" },
+        { projectId: "p1", userId: 8, role: "admin" },
+      ]),
+    });
+    // 8 的 admin 行还在，但账号已停用（isActive=false），users.find 只返回 7。
+    usersRepo.find.mockResolvedValue([{ id: 7, isActive: true }]);
+
+    const err = await service.offboard(7, adminActor).catch((e) => e);
+    expect(err.errorCode).toBe("PROJECT_LAST_ADMIN");
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("R33-C1: an already-inactive target skips the project guard (idempotent offboard)", async () => {
+    usersRepo.findOne.mockResolvedValue({
+      id: 5,
+      role: UserRole.USER,
+      isActive: false,
+    });
+    grantRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
+    nodeRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
+    threadRepo.createQueryBuilder.mockReturnValue(makeUpdateQb());
+
+    const result = await service.offboard(5, adminActor);
+
+    expect(result.deactivated).toBe(false);
+    expect(projectMemberRepo.find).not.toHaveBeenCalled();
+    expect(projectMemberRepo.createQueryBuilder).not.toHaveBeenCalled();
+  });
+
+  it("R33-C1: stale pre-lock isActive:false but locked target is active → guard still rejects (409)", async () => {
+    usersRepo.findOne
+      .mockResolvedValueOnce({
+        id: 7,
+        role: UserRole.USER,
+        isActive: false,
+      })
+      .mockResolvedValueOnce({
+        id: 7,
+        role: UserRole.USER,
+        isActive: true,
+      });
+    projectMemberRepo.find.mockResolvedValue([
+      { projectId: "p1", userId: 7, role: "admin" },
+    ]);
+    projectMemberRepo.createQueryBuilder.mockReturnValue({
+      setLock: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      getMany: jest
+        .fn()
+        .mockResolvedValue([{ projectId: "p1", userId: 7, role: "admin" }]),
+    });
+    usersRepo.find.mockResolvedValue([{ id: 7, isActive: true }]);
+
+    const err = await service.offboard(7, adminActor).catch((e) => e);
+
+    expect(err.errorCode).toBe("PROJECT_LAST_ADMIN");
+    expect(err.getStatus()).toBe(409);
+    expect(usersRepo.createQueryBuilder).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
   });
 
   it("returns 404 USER_ID_NOT_FOUND for a missing target with zero side effects", async () => {

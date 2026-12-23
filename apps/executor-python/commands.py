@@ -185,7 +185,12 @@ def parse_control_command(raw: Any) -> dict[str, Any] | None:
         return None
     command_id = raw.get('commandId')
     command_type = raw.get('type')
-    if not isinstance(command_id, str) or not command_id:
+    # R35-Q5：commandId 必须与 node 生成的 ControlCommandSchema 同形状
+    # （``^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$``，即同文件 ``_COMMAND_ID_RE`` 的
+    # fullmatch）——此前只判「非空 str」，畸形 id 会在 python 执行成功、回执却
+    # 被 admin ``@IsUUID()`` 400 整条丢弃，两端对同一载荷的结论分叉。
+    # 与 reject_unsupported_control_command 同口径；**不**收紧到 UUID。
+    if not isinstance(command_id, str) or _COMMAND_ID_RE.fullmatch(command_id) is None:
         return None
     if not is_control_command_type(command_type):
         return None

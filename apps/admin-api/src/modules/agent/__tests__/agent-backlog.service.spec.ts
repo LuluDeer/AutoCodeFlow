@@ -14,6 +14,7 @@ import {
   AgentBacklogService,
   BACKLOG_PROBE_LIMIT,
 } from "../runtime/agent-backlog.service";
+import { backlogReenqueueJobId } from "../runtime/agent-job-options";
 
 /** 造一个 pending 会话行列表。 */
 const pendingRows = (n: number, offset = 0) =>
@@ -169,6 +170,20 @@ describe("R202 · 积压对账（接线层）", () => {
     expect(getJob).toHaveBeenCalledWith("s0");
   });
 
+  it("⑦b ★ P1：自动补 job 在途时不判积压（独立 jobId 已加入已知键）", async () => {
+    // 首跑 retained failed job 不能遮住后来的自动补 job；旧实现不查这个键 ⇒ 误报。
+    const { svc } = makeService({
+      pending: [{ id: "s0" }, { id: "s1" }],
+      jobStates: {
+        s0: "failed",
+        [backlogReenqueueJobId("s0")]: "waiting",
+        s1: "failed",
+      },
+    });
+    const report = await svc.findBacklogged();
+    expect(report.sessionIds).toEqual(["s1"]);
+  });
+
   it("新恢复键的查询挂住同样受总预算约束，即使它是最后一条也标明截断", async () => {
     jest.useFakeTimers();
     try {
@@ -232,11 +247,12 @@ describe("R202 · 积压对账（接线层）", () => {
     expect(report.sessionIds).toEqual(["s0"]);
     expect(getDeduplicationJobId).toHaveBeenCalledTimes(1);
     expect(getDeduplicationJobId).toHaveBeenCalledWith("resume-s0-12");
-    expect(getJob).toHaveBeenCalledTimes(3);
+    expect(getJob).toHaveBeenCalledTimes(4);
     expect(getJob.mock.calls.map((c) => c[0])).toEqual([
       "s0",
       "resume-s0",
       "auto-resume-s0",
+      backlogReenqueueJobId("s0"),
     ]);
   });
 });

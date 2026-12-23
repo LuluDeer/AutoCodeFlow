@@ -1,14 +1,8 @@
-# 测试与覆盖率基线（文件名 `health-baseline.md`，与 `/api/health` 服务健康阈值无关）
+# 全仓健康基线（health baseline）
 
-> 最后更新：2026-12-05（由 `npm run health:snapshot` 生成，**不要手改数字**）
->
-> **命名说明（OBS-06，2026-12-16）**：本文件历史文件名沿用 `health-baseline.md`，
-> 但内容实际是**测试 / 覆盖率 / 静态度量基线**（四端全量 + 全链 + 度量，每一步记录真实
-> exit code），**不是**服务健康阈值基线。服务端 `/api/health/*` 的阈值口径与告警规则见文末
-> 「服务健康阈值对照」段，事实源在 `apps/admin-api/src/modules/health/health.service.ts`
-> 与 `config/monitoring/alerts.yml`，勿在本文件手填健康阈值数字。
+> 最后更新：2026-12-22（由 `npm run health:snapshot` 生成，**不要手改数字**）
 
-本文件是**可重复**的全仓测试基线：四端全量 + 全链 + 度量，**每一步都记录真实 exit code**。
+本文件是**可重复**的全仓健康基线：四端全量 + 全链 + 度量，**每一步都记录真实 exit code**。
 判据是「与上一次基线相比没有退步」，而不是「某个数字好看」。
 
 ## 用法
@@ -26,8 +20,8 @@ npm run health:snapshot -- --only=admin-api   # 只重跑命中 step（其余沿
 | admin-api 全量（默认环境，`npx jest --coverage`；完整 args 见 `scripts/coverage-snapshot.mjs` 的 `ENDS["admin-api"]`） | **0** | suitesPassed=473 / suitesTotal=473 / testsPassed=8077 / testsFailed=0 / testsSkipped=0 / testsTotal=8077 / coveragePct=93.04 | 164s |
 | admin-api 全量（`SELFTEST_SKIP_ENV_FILE=1`，夹具干净态） | **0** | suitesPassed=473 / suitesTotal=473 / testsPassed=8077 / testsFailed=0 / testsSkipped=0 / testsTotal=8077 | 120s |
 | admin-web 全量（`npx vitest run`） | **0** | passed=2394 / failed=0 / skipped=1 / total=2395 / coveragePct=84.91 | 774s |
-| executor-node 全量（`npm test -- --coverage`） | **0** | testsPassed=1866 / testsFailed=0 / testsSkipped=13 / testsTotal=1879 / coveragePct=92.15 | 18s |
-| executor-python 全量（`python3 -m pytest`） | **0** | passed=2552 / failed=0 / errors=0 / skipped=5 / total=2557 / coveragePct=89.27 | 163s |
+| executor-node 全量（`npm test -- --coverage`） | **0** | testsPassed=1866 / testsFailed=0 / testsSkipped=13 / testsTotal=1879 / coveragePct=92.13 | 18s |
+| executor-python 全量（`python3 -m pytest`） | **0** | passed=2871 / failed=0 / errors=0 / skipped=5 / total=2876 / coveragePct=89.69 | 247s |
 | 全链 `npm run test:guards:repo` | **0** | parsed=100 / executed=100 / diff=空 | 147s |
 
 > ⚠️ **本次只重跑「executor-python」**（`--only`）：其余 step **沿用上次基线**（`2026-12-05`）、未重跑，其 `coveragePct` 一并保留（不是被擦掉）。全量重建请跑 `npm run health:snapshot`。
@@ -40,11 +34,11 @@ npm run health:snapshot -- --only=admin-api   # 只重跑命中 step（其余沿
 
 | 指标 | 值 | 说明 |
 |---|---|---|
-| 守卫链段数（`test:guards:chain`：指针 `scripts/run-guards-chain.mjs` ⇒ 读 `scripts/guards-chain-steps.json` 的 `steps.length`） | **146** | 链的每一段都会被执行，矩阵入口逐条报告；**不要手改这个数**（它由链的事实源机械得出） |
+| 守卫链段数（`test:guards:chain`：指针 `scripts/run-guards-chain.mjs` ⇒ 读 `scripts/guards-chain-steps.json` 的 `steps.length`） | **157** | 链的每一段都会被执行，矩阵入口逐条报告；**不要手改这个数**（它由链的事实源机械得出） |
 | `scripts/env-switch-known-gaps.json` 条目数 | **0** | 约定缺口；**应为 0**（非 0 即有登记的技术债） |
 | blocked 条目数（PLAYBOOK 内「记 blocked」） | **0** | 已正式登记为阻塞的立项数 |
-| `source-size-baseline.json` 登记条目 | **98** | 体量棘轮逐文件登记数（`entries` 键下的条目，与 `check-size-caps.mjs` 同一个键） |
-| 迁移文件数（`apps/admin-api/src/migrations/*.ts`，不含 spec） | **161** | 由 `check:migrations` 守着注册表 |
+| `source-size-baseline.json` 登记条目 | **94** | 体量棘轮逐文件登记数（`entries` 键下的条目，与 `check-size-caps.mjs` 同一个键） |
+| 迁移文件数（`apps/admin-api/src/migrations/*.ts`，不含 spec） | **203** | 由 `check:migrations` 守着注册表 |
 
 ## 与上次基线对比
 
@@ -62,52 +56,18 @@ npm run health:snapshot -- --only=admin-api   # 只重跑命中 step（其余沿
 | admin-web 全量（`npx vitest run`） · exit | 0 | 0 | — |
 | executor-node 全量（`npm test -- --coverage`） · testsPassed | 1866 | 1866 | — |
 | executor-node 全量（`npm test -- --coverage`） · exit | 0 | 0 | — |
-| executor-python 全量（`python3 -m pytest`） · passed | 2538 | 2552 | +14 |
-| executor-python 全量（`python3 -m pytest`） · exit | 1 | 0 | −1 |
+| executor-python 全量（`python3 -m pytest`） · passed | 2552 | 2871 | +319 |
+| executor-python 全量（`python3 -m pytest`） · exit | 0 | 0 | — |
 | 全链 `npm run test:guards:repo` · parsed | 100 | 100 | — |
 | 全链 `npm run test:guards:repo` · exit | 0 | 0 | — |
-| 度量 · segments | 146 | 146 | — |
+| 度量 · segments | 146 | 157 | +11 |
 | 度量 · gaps | 0 | 0 | — |
 | 度量 · blocked | 0 | 0 | — |
-| 度量 · sizeEntries | 98 | 98 | — |
-| 度量 · migrations | 161 | 161 | — |
+| 度量 · sizeEntries | 98 | 94 | −4 |
+| 度量 · migrations | 161 | 203 | +42 |
 
 ## 已知限制
 
 - **admin-api 全量必须 `--maxWorkers=2`**：默认按 CPU 核数起 worker（本机 12），swap 已满时会被 SIGTERM（R28 实测）；
 - 本脚本**不在** `test:guards:chain` 里：全量 30–40 分钟，接进链会让「提交前跑一遍」不可用（链 13 分钟用途不同）；
 - 跑不动的一端写「未测」+ 原因，**不许**用历史数字冒充满血当前（R27 教训㊽）。
-
-## 服务健康阈值对照（2026-12-16 核实；事实源 `health.service.ts` / `alerts.yml`）
-
-> 本段是补登的服务健康口径，与上面的测试基线分开维护。阈值均可用配置键覆盖（未设置取默认值）；
-> 告警规则事实源为 `config/monitoring/alerts.yml`。
-
-### 健康端点（`apps/admin-api/src/modules/health/health.controller.ts`）
-
-| 端点 | 语义 |
-|---|---|
-| `GET /api/health` | 公开拨测（简化摘要，带拨测缓存窗口） |
-| `GET /api/health/live` | 存活探针（容器健康check 使用） |
-| `GET /api/health/ready` | 就绪探针 |
-| `GET /api/health/detailed` / `/services` / `/metrics` | 详细健康、分服务状态、度量视图 |
-
-### 阈值 ↔ 判定（`health.service.ts` 构造函数默认值）
-
-| 检查项 | 配置键 | 默认值 | 判定 |
-|---|---|---|---|
-| 执行器在线率 | `health.executorOnlineRatioMin` | `0.5` | 在线 / 注册总数 < 0.5 判不健康 |
-| 磁盘占用 | `health.diskUsageDegradedPercent` / `health.diskUsageUnhealthyPercent` | `85` / `95` | ≥85 degraded，≥95 unhealthy |
-| 堆占用 | `health.heapUsedDegradedPercent` / `health.heapUsedUnhealthyPercent` | `85` / `95` | ≥85 degraded，≥95 unhealthy |
-| 队列延迟 / 等待 | `health.queueDelayedMax` / `health.queueWaitingMax` | `500` / `1000` | 超过即告警级 |
-
-### 告警规则（`config/monitoring/alerts.yml`，Prometheus 规则）
-
-| 规则 | 触发条件 | 级别 | 持续 |
-|---|---|---|---|
-| `InstanceDown` | `up{job="autocodeflow-admin-api"} == 0` | warning | 5m |
-| `AUTOFLOW_METRICS_TARGET_DOWN` | `up{job=...}` 缺失（absent） | critical | 5m |
-| `AUTOFLOW_SCHEDULER_DOWN` | 调度器处理速率 `sum(rate(...)) == 0` | warning | 5m |
-
-> 残余缺口（OBS-02）：磁盘 / 堆 / 执行器满载三态目前没有机器可读的导出面；上表规则与阈值
-> 的完整对齐需在补齐导出面后复核。

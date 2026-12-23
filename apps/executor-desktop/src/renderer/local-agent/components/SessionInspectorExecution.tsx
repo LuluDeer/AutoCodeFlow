@@ -1,19 +1,13 @@
 /**
  * 会话详情 · 执行 Tab（R385 WB-01）。
- *
- * 只读渐进展示 activeSession.steps（首屏 60 步，按需 +60），直接复用 shared.tsx 的 StepRow：
- * 不传 actions，因此没有 StepActionMenu / 撤销 / 重试等行内操作；工具输出
- * （2000 字符截断提示）、diff、状态徽标、时间与序号都由 StepRow 统一渲染。
- *
- * 该组件只在「执行」Tab 激活时由 SessionInspector 挂载，切走即卸载；
- * 200 步长会话不会在其他 Tab 预先渲染。
  */
 import React from 'react';
+import { Loader2 } from 'lucide-react';
 import { StepRow, t } from './shared';
+import { Badge, Button } from '../../ui';
 import { lt } from '../texts';
 import type { LocalSession, LocalStep } from '../types';
 
-/** PERF-03：执行 Tab 与对话区同口径渐进渲染——首屏 60 步，「显示更多」每次 +60。 */
 const EXECUTION_STEP_PAGE = 60;
 
 export interface ExecutionSummary {
@@ -22,7 +16,6 @@ export interface ExecutionSummary {
   failed: number;
 }
 
-/** 顶部汇总口径：步骤总数 / 工具调用次数 / 失败步数（toolPart.status=error）。 */
 export function executionSummaryOf(steps: readonly LocalStep[]): ExecutionSummary {
   const list = Array.isArray(steps) ? steps : [];
   return {
@@ -38,7 +31,6 @@ export interface SessionInspectorExecutionProps {
 
 export default function SessionInspectorExecution({ activeSession }: SessionInspectorExecutionProps): React.JSX.Element {
   const steps = Array.isArray(activeSession.steps) ? activeSession.steps : [];
-  // 会话切换时直接回到首屏 60 步，避免沿用上一个会话的展开游标。
   const [page, setPage] = React.useState<{ sessionId: string; count: number }>({
     sessionId: activeSession.id,
     count: EXECUTION_STEP_PAGE,
@@ -47,36 +39,54 @@ export default function SessionInspectorExecution({ activeSession }: SessionInsp
   const visibleSteps = steps.slice(0, visibleCount);
   const remaining = Math.max(0, steps.length - visibleSteps.length);
   const summary = executionSummaryOf(steps);
+
   return (
-    <section className="wb-inspector-block" data-testid="inspector-execution">
-      <h3>{lt('localWb4.inspector.execution.title')}</h3>
-      <p className="wb-exec-summary" data-testid="inspector-execution-summary">
-        <span data-testid="inspector-execution-total">{lt('localWb4.inspector.execution.total', summary.total)}</span>
-        <span data-testid="inspector-execution-tools">{lt('localWb4.inspector.execution.tools', summary.tools)}</span>
-        <span data-testid="inspector-execution-failed">{lt('localWb4.inspector.execution.failed', summary.failed)}</span>
-        {activeSession.status === 'running' ? (
-          <span className="wb-exec-running" data-testid="inspector-execution-running">
-            {lt('localWb4.inspector.execution.running')}
+    <section className="space-y-3 text-xs" data-testid="inspector-execution">
+      <div className="space-y-2 border-b border-border-subtle pb-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">{lt('localWb4.inspector.execution.title')}</h3>
+          {activeSession.status === 'running' ? (
+            <Badge tone="accent" size="sm" data-testid="inspector-execution-running">
+              <Loader2 className="size-3 animate-spin" />
+              {lt('localWb4.inspector.execution.running')}
+            </Badge>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted tabular-nums" data-testid="inspector-execution-summary">
+          <span data-testid="inspector-execution-total">
+            {lt('localWb4.inspector.execution.total', summary.total)}
           </span>
-        ) : null}
-      </p>
+          <span className="text-border-default select-none" aria-hidden="true">·</span>
+          <span data-testid="inspector-execution-tools">
+            {lt('localWb4.inspector.execution.tools', summary.tools)}
+          </span>
+          <span className="text-border-default select-none" aria-hidden="true">·</span>
+          <span className={summary.failed > 0 ? 'font-medium text-danger' : undefined} data-testid="inspector-execution-failed">
+            {lt('localWb4.inspector.execution.failed', summary.failed)}
+          </span>
+        </div>
+      </div>
+
       {steps.length === 0 ? (
-        <p className="wb-state-card is-inline" data-testid="inspector-execution-empty">
+        <p className="py-2 text-xs text-fg-muted" data-testid="inspector-execution-empty">
           {lt('localWb4.inspector.execution.empty')}
         </p>
       ) : (
-        <ol className="wb-exec-list" data-testid="inspector-execution-list">
+        <ol className="space-y-1" data-testid="inspector-execution-list">
           {visibleSteps.map((step) => (
-            <li key={step.stepId ?? `${step.seq}-${step.timestamp}`} className="wb-exec-item">
+            <li key={step.stepId ?? `${step.seq}-${step.timestamp}`}>
               <StepRow step={step} texts={t} sessionId={activeSession.id} />
             </li>
           ))}
         </ol>
       )}
+
       {remaining > 0 ? (
-        <button
+        <Button
           type="button"
-          className="btn btn-xs btn-outline wb-execution-more"
+          variant="ghost"
+          size="xs"
+          className="w-full text-fg-muted hover:text-fg-primary"
           data-testid="inspector-execution-show-more"
           onClick={() => setPage((current) => ({
             sessionId: activeSession.id,
@@ -84,7 +94,7 @@ export default function SessionInspectorExecution({ activeSession }: SessionInsp
           }))}
         >
           {lt('localWb4.execution.showMore', remaining)}
-        </button>
+        </Button>
       ) : null}
     </section>
   );

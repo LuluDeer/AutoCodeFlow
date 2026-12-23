@@ -22,6 +22,19 @@ export function autoResumeJobId(sessionId: string): string {
 }
 
 /**
+ * R216：积压**自动补入队**的独立 jobId 命名空间。
+ *
+ * 首跑 job 用 `session.id` 且保留终态 job；自动补若复用同 id，BullMQ 对
+ * retained `completed`/`failed` job 的 `add` 会**静默 no-op**（不抛错、不新建）
+ * ⇒ CAS 额度被吞掉，而会话下轮仍被判为积压 ⇒ 永久无人补。
+ * 换新前缀后两来源互不挡；积压判据显式探测此键，保证在途补跑 job 不算积压。
+ * 无冒号，遵循本文件开头的 BullMQ 校验纪律。
+ */
+export function backlogReenqueueJobId(sessionId: string): string {
+  return `backlog-reenqueue-${sessionId}`;
+}
+
+/**
  * R215 固定 jobId：只供对账识别升级前的 job。retained 终态无需删除。
  * 旧在途 job 没有步数凭据，升级时应先排空旧 worker/在途工作，再开放新恢复请求。
  */

@@ -41,6 +41,7 @@ function harness(required: string[] = []) {
     slug: "demo",
     title: "Demo",
     currentVersion: "1.0.0",
+    status: "published",
   };
   const version = {
     version: "1.0.0",

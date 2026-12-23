@@ -27,7 +27,8 @@ import { UI_LANGUAGE_DEFAULT, UI_LANGUAGE_VALUES, resolveUiLanguage } from './ui
 // 保存影响判据（渲染层与主进程共用同一份字段清单）
 import { restartRequiredFieldsDiffer } from './config-restart';
 // R396 / DL-02~04：读面投影断言本体在纯模块内（本文件有 size-caps 基线，不能增长）。
-import { runReadProjectionChecks } from './config-read-projection';
+import { runProviderReadProjectionChecks, runReadProjectionChecks } from './config-read-projection';
+import { runProviderFieldSecurityChecks } from './local-agent/r23-provider-fields';
 
 /** 最小化复刻 config-store.ts 的 defaults（只留被测字段，语义逐条一致）。 */
 const DEFAULTS = {
@@ -58,6 +59,7 @@ function applyPatch(store: any, patch: Record<string, unknown>): void {
 
 function main(): void {
   runReadProjectionChecks(); // R396 / DL-02~04：磁盘坏类型/密钥/用户视图不进 renderer
+  runProviderReadProjectionChecks(); runProviderFieldSecurityChecks(); // R23 读面消毒；R31 凭据头黑名单 + baseUrl 脱敏
   // ── 0. 保存影响：只有真正进子进程的字段才需要"会重启执行器"提示 ─────
   {
     const base: Record<string, unknown> = {
@@ -215,6 +217,10 @@ function main(): void {
         false,
         '合法 pullMode=false 必须透传（显式关闭是有效语义）',
       );
+      // R14：gitWriteEnabled 同走布尔白名单，不得强转；显式 false 透传。
+      assert.ok(!('gitWriteEnabled' in sanitizeConfigInput({ gitWriteEnabled: 'false' })), "gitWriteEnabled 'false' 必须丢弃");
+      assert.strictEqual(sanitizeConfigInput({ gitWriteEnabled: false }).gitWriteEnabled, false, '显式 false 必须透传');
+      assert.strictEqual(sanitizeConfigInput({ gitWriteEnabled: true }).gitWriteEnabled, true, 'true 必须透传');
 
       // 合法 workDir 必须保留
       assert.strictEqual(

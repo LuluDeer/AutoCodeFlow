@@ -36,6 +36,7 @@ import { useTranslation } from 'react-i18next';
 import { client } from '../api/client';
 import { parsePageResponse, type PageEnvelope } from '../api/pagination';
 import PageSkeleton, { shouldShowPageSkeleton } from '../components/PageSkeleton';
+import PageHeader from '../components/PageHeader';
 import StateError from '../components/StateError';
 import { isFormValidationError, showApiError } from '../utils/error';
 import { Modal as confirmModal } from '../utils/modal';
@@ -597,9 +598,7 @@ export default function EmployeeQuotaLayersPage() {
 
   return (
     <div className="cx-page cx-list-page quota-layers-page" data-testid="employee-quota-layers-page">
-      <Typography.Title level={4} style={{ marginTop: 0 }}>
-        {t('quotaLayers.title')}
-      </Typography.Title>
+      <PageHeader title={t('quotaLayers.title')} description={t('quotaLayers.description')} />
       <QuotaFilters
         scope={scope}
         scopeId={scopeId}

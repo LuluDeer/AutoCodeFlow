@@ -14,6 +14,7 @@ import {
   JSON_ERROR,
   TASK_NAME_MAX_LENGTH,
   UUID_SHAPE,
+  rejectRedactionSentinel,
   taskParamsWithinLimits,
   textWithin,
 } from "./shared";
@@ -67,6 +68,16 @@ export function registerTaskTemplateTools(server: McpServer, call: ApiCall): voi
         ),
     }, { destructiveHint: false },
     async ({ template, name, description, overrides }) => {
+      // R35-Q1（F3 覆盖缺口）：overrides 是 agent 从 get_task/list_task_templates
+      // 读到的字段原样回传最常见的入口（可含 params / secrets）。哨兵必须在
+      // **第一次 HTTP 之前**拒绝：否则 GET 也白跑，且 POST 会把字面量 [redacted]
+      // 写进任务参数（secrets 会覆盖真实密钥）。只拒 [redacted]；`******` 是
+      // 后端「保留原值」的合法约定，不受影响。
+      const blockedOverrides = rejectRedactionSentinel(
+        overrides ?? {},
+        "create_task_from_template",
+      );
+      if (blockedOverrides) return blockedOverrides;
       const rows = await call<
         Array<{ id?: string; key?: string; description?: string | null }>
       >("GET", "/task-templates");
@@ -95,6 +106,12 @@ export function registerTaskTemplateTools(server: McpServer, call: ApiCall): voi
         ...(overrides ?? {}),
         name,
       };
+      // 合并后的整体再判一次：模板 description（来自 API 响应）同样会进 body。
+      const blockedBody = rejectRedactionSentinel(
+        body,
+        "create_task_from_template",
+      );
+      if (blockedBody) return blockedBody;
       const data = await call<unknown>(
         "POST",
         `/task-templates/${tpl.id}/instantiate`,

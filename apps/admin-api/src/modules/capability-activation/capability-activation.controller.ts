@@ -19,7 +19,12 @@ import {
 } from "@nestjs/swagger";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { WriteGuard } from "../../common/decorators/write-guard.decorator";
-import { isApiKeyUser } from "../../common/interfaces/auth-user.interface";
+import {
+  isApiKeyUser,
+  type RequestUser,
+} from "../../common/interfaces/auth-user.interface";
+import { AppError } from "../../common/errors/app-error";
+import { ErrorCode } from "../../common/errors/error-codes";
 import { UserRole } from "../users/entities/user.entity";
 import {
   ActivationQueryDto,
@@ -38,6 +43,7 @@ import { PriceService } from "./price.service";
 import { SetPriceDto } from "./price.dto";
 import { TokenSamplePort } from "./token-sample.port";
 import type { TokenSampleView } from "./dto/token-sample.dto";
+import type { ActivationActor } from "./activation-ownership.port";
 
 // 既有单测的 @nestjs/common 替身只 mock 了路由装饰器，未导出 Req；缺位时降级
 // 为空装饰器，保持这些 spec 可加载。生产环境 NestReq 恒在，注入语义不变。
@@ -78,8 +84,9 @@ export class CapabilityActivationController {
   ) {}
 
   /**
-   * append-only 审计写入：JWT 登录即可（供 capability/workbench 调用方写入）；
-   * 无资源归属校验，也不收窄为 ADMIN-only。
+   * append-only 审计写入：JWT 会话 / API Key 均可（供 capability/workbench
+   * 调用方写入），但主体一律从 req.user 归一，body 自报的 userId/username、
+   * projectId/sessionId 归属与服务端可信字段均由 service.bindActor 校验（R37 C3）。
    */
   @Post()
   @WriteGuard("capability-activation", { scope: "authenticated" })
@@ -88,14 +95,32 @@ export class CapabilityActivationController {
     summary: "记录一次能力激活（JWT；供 capability/workbench 调用方写入）",
   })
   @ApiOkResponse({ type: ActivationLogViewDto })
-  record(
+  async record(
     @Body() dto: CreateActivationDto,
     @Req() req: Request,
   ): Promise<CapabilityActivationLog> {
+    const principal = req?.user as RequestUser | undefined;
+    if (!principal) {
+      throw new AppError(ErrorCode.INVALID_CREDENTIALS);
+    }
     // N19：API Key 主体（JwtAuthGuard 的 apiKey 分支）带真实 scope 进闸；
     // JWT 会话主体无 scope → undefined，service 跳过 scope 闸，行为逐字不变。
-    const scope = isApiKeyUser(req.user) ? req.user.scope : undefined;
-    return this.svc.record(dto, scope);
+    // C1/C3 主体归一：JWT 用 id/username/role，API Key 只有 userId（无 role）。
+    const actor: ActivationActor = isApiKeyUser(principal)
+      ? {
+          userId: principal.userId,
+          username: null,
+          isAdmin: false,
+          via: "apiKey",
+        }
+      : {
+          userId: principal.id,
+          username: principal.username ?? null,
+          isAdmin: principal.role === UserRole.ADMIN,
+          via: "jwt",
+        };
+    const scope = isApiKeyUser(principal) ? principal.scope : undefined;
+    return this.svc.record(dto, scope, actor);
   }
 
   /** 静态段必须在参数路由之前——本控制器无 @Get(":id")，天然安全。 */

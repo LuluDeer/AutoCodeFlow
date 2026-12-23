@@ -306,6 +306,7 @@ describe("P4-E 升级处置：三个动作的真实副作用", () => {
     expect(budget.release).toHaveBeenCalledWith(
       "88888888-8888-4888-8888-888888888888",
       "5.0000",
+      expect.anything(),
     );
 
     const params = interventionParams(state.writes);
@@ -326,7 +327,8 @@ describe("P4-E 升级处置：三个动作的真实副作用", () => {
       slaAt: SLA_AT,
       releasedLeaseIds: ["lease-old"],
     });
-    expect(fakeDs.transaction).toHaveBeenCalledTimes(1);
+    // 状态处置 1 次 + fork 切片同源认领 1 次（认领与退钱同事务）。
+    expect(fakeDs.transaction).toHaveBeenCalledTimes(2);
   });
 
   it("cancel：取消子树 + 释放预算预留 + 同事务取消 agent_run；不重新取租约", async () => {
@@ -367,6 +369,7 @@ describe("P4-E 升级处置：三个动作的真实副作用", () => {
     expect(budget.release).toHaveBeenCalledWith(
       "88888888-8888-4888-8888-888888888888",
       "5.0000",
+      expect.anything(),
     );
     // 下游不派发：取消不 acquire 新租约。
     expect(leases.acquire).not.toHaveBeenCalled();

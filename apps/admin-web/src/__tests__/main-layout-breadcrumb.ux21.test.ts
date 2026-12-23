@@ -7,6 +7,8 @@
  * 不自渲染时显示自动面包屑。本文件钉死这套分工，防止误改。
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { pageSelfRendersBreadcrumb } from '../layouts/MainLayout';
 
 describe('P1-21 面包屑分工：pageSelfRendersBreadcrumb', () => {
@@ -34,6 +36,20 @@ describe('P1-21 面包屑分工：pageSelfRendersBreadcrumb', () => {
   it('ExecutorDetailPage（/executors/:id）自渲染语义面包屑 → 头部隐藏；install 仍自渲染', () => {
     expect(pageSelfRendersBreadcrumb('/executors/exec-1')).toBe(true);
     expect(pageSelfRendersBreadcrumb('/executors/install')).toBe(true);
+  });
+
+  // R30/I11：员工详情页 PageHeader 自渲染「数字员工 / 员工名」面包屑，
+  // 顶栏不能再按 URL 段重复渲染（同时避免暴露裸 ID）。
+  it('EmployeeDetailPage（/employees/:id）自渲染语义面包屑 → 头部隐藏；列表页仍保留自动面包屑', () => {
+    expect(pageSelfRendersBreadcrumb('/employees/emp-1')).toBe(true);
+    expect(pageSelfRendersBreadcrumb('/employees/emp-1/')).toBe(true);
+    expect(pageSelfRendersBreadcrumb('/employees')).toBe(false);
+  });
+
+  it('员工详情不再用 body:has() 隐藏顶栏面包屑（DOM 只有页面自渲染的 1 个）', () => {
+    const css = readFileSync(resolve(__dirname, '../styles/detail-pages-v5.css'), 'utf-8');
+    expect(css).not.toContain('body:has(.cx-emp-detail-page) .header-breadcrumb');
+    expect(css).not.toMatch(/\.header-breadcrumb\s*\{\s*display:\s*none/);
   });
 
   it('末尾斜杠不影响判定', () => {

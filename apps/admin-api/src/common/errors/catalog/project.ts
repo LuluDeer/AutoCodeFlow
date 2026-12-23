@@ -121,4 +121,18 @@ export const PROJECT_CODES = {
     zh: "项目角色判定暂不可用，请稍后重试",
     en: "Project role check is temporarily unavailable. Please retry later.",
   },
+  /**
+   * R32：项目最后 admin 不变式（`ProjectAccessService.removeMember` /
+   * `updateMember` / `addMember` 的已存在成员 upsert 分支）。
+   *
+   * 每个项目至少要留一名 `role='admin'` 成员：目标当前是 admin、且本次动作
+   * 会移除或把它降为 viewer/editor 时，若锁内计数 admin ≤ 1 则拒绝且不写库。
+   * 不是 400：请求参数本身合法，是与当前成员状态冲突；也不同于
+   * `PROJECT_NOT_MEMBER`（404，目标行不存在）。
+   */
+  PROJECT_LAST_ADMIN: {
+    status: 409,
+    zh: "不能移除或降级项目最后一个管理员",
+    en: "Cannot remove or demote the last admin of a project",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

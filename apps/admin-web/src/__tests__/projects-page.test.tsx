@@ -330,6 +330,11 @@ describe('ProjectsPage（AUTH-02 后续）', () => {
     await screen.findByText('#7');
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
     fireEvent.click(await screen.findByRole('button', { name: /移除/ }));
+    // R32：移除改为 Popconfirm 二次确认——先点行内「移除」只开确认气泡，不调用；
+    // 确认气泡里的 danger 确认键（文案同为「移除」）才真正发 DELETE。
+    await waitFor(() => expect(document.querySelector('.ant-popconfirm')).not.toBeNull());
+    expect(projectsApi.removeMember).not.toHaveBeenCalled();
+    fireEvent.click(popOkButton());
     await waitFor(() => expect(projectsApi.removeMember).toHaveBeenCalledTimes(1));
     await waitFor(() =>
       expect(invalidateSpy).toHaveBeenCalledWith(

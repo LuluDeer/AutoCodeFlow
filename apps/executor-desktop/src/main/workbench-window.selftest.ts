@@ -404,6 +404,9 @@ function check(label: string, fn: () => void): void {
   const windowCode = codeOf(WINDOW_SRC);
   const ipcCode = codeOf(path.join(ROOT, 'src', 'main', 'ipc-handlers.ts'));
   const pageCode = codeOf(path.join(ROOT, 'src', 'renderer', 'pages', 'LocalWorkbench.tsx'));
+  // DL-21 失效横幅在早期拆分时搬到 LocalWorkbenchParts.tsx（主组件体量上限），
+  // 仍由 LocalWorkbench 条件渲染——两处一起钉住「订阅 → 条件渲染 → DOM」。
+  const partsCode = codeOf(path.join(ROOT, 'src', 'renderer', 'pages', 'LocalWorkbenchParts.tsx'));
 
   check('DL-21 主进程：config:save 收口广播 + 工作台白名单就地刷新', () => {
     assert.ok(ipcCode.includes("webContents.send('config:changed')"), '必须广播 config:changed');
@@ -414,7 +417,17 @@ function check(label: string, fn: () => void): void {
 
   check('DL-21 渲染层：只订阅重读、不回写，地址失效有可见提示', () => {
     assert.ok(pageCode.includes('onConfigChanged'), '必须订阅配置变更');
-    assert.ok(pageCode.includes('wb-config-changed'), '失效提示必须可达 DOM');
+    assert.ok(
+      /export function ConfigInvalidBanner\(\)/.test(partsCode) &&
+        partsCode.includes('data-testid="wb-config-changed"') &&
+        partsCode.includes('role="alert"'),
+      '失效提示必须可达 DOM（testid + role + 组件）',
+    );
+    assert.ok(
+      pageCode.includes('<ConfigInvalidBanner') &&
+        /configInvalid\s*\?\s*<ConfigInvalidBanner\s*\/>\s*:\s*null/.test(pageCode),
+      '页面必须在 configInvalid 时渲染失效横幅（订阅 → DOM 闭环）',
+    );
     assert.ok(!pageCode.includes('saveConfig'), '订阅方回写配置会造成递归保存');
   });
 }

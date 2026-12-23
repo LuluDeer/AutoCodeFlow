@@ -13,6 +13,8 @@ import { User, UserRole } from "./entities/user.entity";
 import { RefreshToken } from "../auth/entities/refresh-token.entity";
 // A-8: 删除用户时同事务清理其 project_members 行（该列无 FK，残留即幽灵成员）。
 import { ProjectMember } from "../project/entities/project-member.entity";
+// R33-C1: 删用户 / 停用账号不得抽走项目最后一名有效 admin（共享行锁守卫）。
+import { assertNotLastActiveProjectAdmin } from "./project-admin-invariant";
 // R32-A5: 删除用户时同事务回收其 api_keys 行（同样无 FK，残留即孤儿凭据）。
 import { ApiKey } from "../api-keys/entities/api-key.entity";
 // Phase 1 4b：删除用户前把其 personal 节点转 orphaned（见 remove() 内注释：
@@ -434,19 +436,48 @@ export class UsersService implements OnModuleInit {
     demotingAdmin: boolean,
   ) {
     const patch = this.buildUpdatePatch(updateUserDto);
+    // R33-C1：isActive:false 是 PATCH 停用账号的写面（离职另走
+    // UserOffboardingService.offboard）。停用与「降级平台 ADMIN」同款必须把
+    // 「锁 → 判定 → 写」放在同一事务里：否则并发的两次停用（或停用 + 删用户）
+    // 都能看到 count=2 而双双成功，项目最终 0 个有效 admin。
+    const deactivating = updateUserDto.isActive === false;
 
-    if (demotingAdmin) {
+    if (demotingAdmin || deactivating) {
       return this.usersRepository.manager.transaction(async (manager) => {
         const users = manager.getRepository(User);
         const target = await users.findOne({ where: { id } });
         if (!target) throw new AppError("USER_ID_NOT_FOUND", { id });
-        const admins = await users
-          .createQueryBuilder("u")
-          .setLock("pessimistic_write")
-          .where("u.role = :role", { role: UserRole.ADMIN })
-          .getMany();
-        if (admins.length <= 1) {
-          throw new AppError("USER_LAST_ADMIN_CANNOT_DEMOTE");
+        // R33-C1：守卫用的 isActive 必须取「拿到行锁后」的最新值——锁前那次
+        // findOne 若读到已停用会跳过守卫，而锁到时账号可能已被并发启用。
+        let targetIsActive = target.isActive;
+        if (demotingAdmin) {
+          const admins = await users
+            .createQueryBuilder("u")
+            .setLock("pessimistic_write")
+            .where("u.role = :role", { role: UserRole.ADMIN })
+            .getMany();
+          if (admins.length <= 1) {
+            throw new AppError("USER_LAST_ADMIN_CANNOT_DEMOTE");
+          }
+          targetIsActive =
+            admins.find((admin) => admin.id === id)?.isActive ?? targetIsActive;
+        }
+        if (deactivating && !demotingAdmin) {
+          // R33-C1 锁序：demotingAdmin 分支已由上方「全部平台 admin 行」的
+          // FOR UPDATE 覆盖目标行；其余停用先锁目标用户行，再锁项目 admin 行
+          // （与 remove / offboard 的 users → project_members 顺序一致，避免
+          // 与平台 admin 删除的锁序反转成环）。
+          const lockedTarget = await users.findOne({
+            where: { id },
+            lock: { mode: "pessimistic_write" },
+          });
+          if (!lockedTarget) throw new AppError("USER_ID_NOT_FOUND", { id });
+          targetIsActive = lockedTarget.isActive;
+        }
+        if (deactivating) {
+          // R33-C1: 目标用户是某项目唯一有效 admin 时拒绝停用（409
+          // PROJECT_LAST_ADMIN）。锁集合/顺序与 ProjectAccessService 一致。
+          await assertNotLastActiveProjectAdmin(manager, id, targetIsActive);
         }
         // R32-C3: 与事务外路径同款列级 UPDATE。事务内 findOne 到这条 UPDATE
         // 之间仍可能夹着已提交的并发写（行锁要等下面 FOR UPDATE 才拿到），整行
@@ -564,6 +595,8 @@ export class UsersService implements OnModuleInit {
       const users = manager.getRepository(User);
       const target = await users.findOne({ where: { id } });
       if (!target) throw new AppError("USER_ID_NOT_FOUND", { id });
+      // R33-C1：守卫用锁后读到的 isActive（理由同 update 的 targetIsActive）。
+      let targetIsActive = target.isActive;
       if (target.role === UserRole.ADMIN) {
         const admins = await users
           .createQueryBuilder("u")
@@ -573,7 +606,25 @@ export class UsersService implements OnModuleInit {
         if (admins.length <= 1) {
           throw new AppError("USER_LAST_ADMIN_CANNOT_DELETE");
         }
+        targetIsActive =
+          admins.find((admin) => admin.id === id)?.isActive ?? targetIsActive;
+      } else {
+        // R33-C1 锁序：users 行 → project_members 行。非平台 admin 没有上面的
+        // 全量 admin 行锁兜底；这里显式锁目标用户行，与 update(isActive:false)
+        // 的「先锁目标用户行、再锁项目 admin 行」保持同一顺序，避免并发
+        // 删用户 / 停用同一账号时互持对方需要的行锁而死锁。
+        const lockedTarget = await users.findOne({
+          where: { id },
+          lock: { mode: "pessimistic_write" },
+        });
+        if (!lockedTarget) throw new AppError("USER_ID_NOT_FOUND", { id });
+        targetIsActive = lockedTarget.isActive;
       }
+      // R33-C1: 删用户会连带清掉其全部 project_members 行（A-8）。若该用户是
+      // 某项目唯一「有效 admin」（role='admin' 且账号仍启用），这一删会让项目
+      // 失去最后一名可用管理员 → 409 PROJECT_LAST_ADMIN。与平台最后 ADMIN 守卫
+      // 同事务：锁项目 admin 行后再计数（锁序与 ProjectAccessService 一致）。
+      await assertNotLastActiveProjectAdmin(manager, id, targetIsActive);
       await manager.getRepository(RefreshToken).delete({ userId: id });
       // R32-A5（轴1）: api_keys.userId 同样无 FK——用户删除后残留的是**长期有效
       // 的凭据行**（永不过期的 key 也在其中）。认证面已由 R32-A4 的属主闸兜住

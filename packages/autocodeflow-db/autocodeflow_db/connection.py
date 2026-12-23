@@ -21,11 +21,13 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 import sys
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Generator, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import create_engine, Engine
 from sqlalchemy.engine import make_url
@@ -39,6 +41,24 @@ DEFAULT_POOL_RECYCLE_SECONDS = 1800
 
 #: PK-08: env var read by :meth:`DatabaseConfig.from_env`.
 DATABASE_URL_ENV = "DATABASE_URL"
+
+#: F6 (R34): PostgreSQL 会话时区 pin 的 libpq ``options`` 片段前缀。
+#: 与 admin-api ``pg-session-timezone.util.ts`` 同口径：钉的是**进程当前
+#: 生效的 IANA 时区**（不是硬编码 UTC），经 ``-c TimeZone=<tz>`` 传播。
+PG_SESSION_TIMEZONE_OPTION_PREFIX = "-c TimeZone="
+
+#: F6 (R34): env var read by :meth:`DatabaseConfig.from_env`.
+#: 未设置 = 自动解析进程时区；空/纯空白 = opt-out；非空 = 显式 IANA 时区。
+SESSION_TIMEZONE_ENV = "AUTOFLOW_DB_SESSION_TIMEZONE"
+
+#: Node ``IANA_SHAPE`` 的 Python 镜像：字母开头，只含 ASCII 字母数字与
+#: ``_ + - /``。这个字符集保证值只能是 libpq ``-c`` 的单个参数值，不能带
+#: 空格、引号、换行或 ``=`` 注入额外的 PG 参数。
+_IANA_SHAPE = re.compile(r"^[A-Za-z][A-Za-z0-9_+\-/]*$")
+
+#: 常见进程时区线索（测试可 monkeypatch）。
+_LOCALTIME_PATH = "/etc/localtime"
+_ETC_TIMEZONE_PATH = "/etc/timezone"
 
 #: R134-A1: 串行化 build() 的 check-then-set。此前两个线程首次并发调用
 #: 会各建一个 engine，输的一方永不 dispose（连接池泄漏），并且会暴露
@@ -84,6 +104,120 @@ def _redact_dsn(url: str) -> str:
         return "<invalid DSN>"
 
 
+def _is_valid_iana_timezone(value: object) -> bool:
+    """Validate an IANA-shaped timezone name (same shape gate as Node)."""
+    if not isinstance(value, str) or _IANA_SHAPE.fullmatch(value) is None:
+        return False
+    # Node's regex accepts ``Asia//Shanghai`` / ``Asia/../Shanghai``; no real
+    # zone has empty, "." or ".." path components, so reject those too.
+    return all(part not in ("", ".", "..") for part in value.split("/"))
+
+
+def _is_existing_iana_timezone(value: object) -> bool:
+    """Validate an IANA timezone **name** before handing it to PostgreSQL (P-04).
+
+    Shape-only validation let typos such as ``Asia/Shangai`` or POSIX-style
+    ``UTC+8`` reach ``-c TimeZone=...`` in libpq ``options``, turning a host
+    ``TZ`` that Node's ``Intl`` silently ignored into a connection-time
+    ``FATAL: invalid value for parameter "TimeZone"``. ``ZoneInfo`` checks the
+    same system/tzdata zone database PostgreSQL uses; unknown names are
+    skipped with a warning (matching Node's ``undefined`` → no injection).
+    """
+    if not _is_valid_iana_timezone(value):
+        return False
+    try:
+        ZoneInfo(value)  # type: ignore[arg-type]
+    except (ZoneInfoNotFoundError, ValueError, OSError, KeyError):
+        logger.warning(
+            "Ignoring unknown IANA timezone %r for PostgreSQL TimeZone pinning; "
+            "check TZ / AUTOFLOW_DB_SESSION_TIMEZONE",
+            value,
+        )
+        return False
+    return True
+
+
+def _timezone_from_zoneinfo_path(path: str) -> Optional[str]:
+    """Extract ``Area/Location`` from a zoneinfo file path, if it is one."""
+    marker = "/zoneinfo/"
+    index = path.rfind(marker)
+    if index < 0:
+        return None
+    candidate = path[index + len(marker):].strip()
+    for distro_prefix in ("posix/", "right/"):
+        if candidate.startswith(distro_prefix):
+            candidate = candidate[len(distro_prefix):]
+            break
+    return candidate if _is_existing_iana_timezone(candidate) else None
+
+
+def _timezone_from_tz_env(value: str) -> Optional[str]:
+    """Resolve one ``TZ`` value to an IANA-shaped name (None if unusable)."""
+    value = value.strip()
+    if value == "":
+        # POSIX: an empty TZ selects UTC (Python's time.tzname agrees).
+        return "UTC"
+    if value.startswith(":"):
+        value = value[1:].strip()
+        if value == "":
+            return None
+    if value.startswith("/") or "/zoneinfo/" in value:
+        try:
+            resolved = os.path.realpath(value)
+        except OSError:
+            return None
+        return _timezone_from_zoneinfo_path(resolved)
+    return value if _is_existing_iana_timezone(value) else None
+
+
+def _timezone_from_localtime(path: str) -> Optional[str]:
+    try:
+        return _timezone_from_zoneinfo_path(os.path.realpath(path))
+    except OSError:
+        return None
+
+
+def _timezone_from_etc_timezone(path: str) -> Optional[str]:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                candidate = line.strip()
+                if not candidate or candidate.startswith("#"):
+                    continue
+                return candidate if _is_existing_iana_timezone(candidate) else None
+    except (OSError, UnicodeError):
+        return None
+    return None
+
+
+def resolve_process_timezone() -> Optional[str]:
+    """Best-effort IANA timezone currently in effect for this process.
+
+    Resolution order:
+
+    1. ``TZ`` environment variable when present (authoritative): accepts an
+       existing IANA name (``Asia/Shanghai``), an optional leading ``:``, a
+       zoneinfo path (``/usr/share/zoneinfo/Asia/Shanghai``), and treats
+       ``TZ=""`` as UTC. An unknown/malformed ``TZ`` yields ``None`` — never
+       an unvalidated string (P-04).
+    2. ``/etc/localtime`` symlink target when it points into a zoneinfo tree.
+    3. ``/etc/timezone`` (Debian/Ubuntu) first non-empty, non-comment line.
+    4. ``None`` when no reliable clue exists.
+
+    Returning ``None`` means the caller does not inject a ``TimeZone`` option
+    (same as Node's ``resolveProcessTimeZone()`` returning ``undefined``);
+    PostgreSQL's server/session default then applies. Set ``TZ`` or pass an
+    explicit ``DatabaseConfig(session_timezone=...)`` for deterministic
+    pinning in minimal images that lack these clues.
+    """
+    tz_env = os.environ.get("TZ")
+    if tz_env is not None:
+        return _timezone_from_tz_env(tz_env)
+    return _timezone_from_localtime(_LOCALTIME_PATH) or _timezone_from_etc_timezone(
+        _ETC_TIMEZONE_PATH
+    )
+
+
 @dataclass
 class DatabaseConfig:
     """Database connection configuration."""
@@ -112,6 +246,13 @@ class DatabaseConfig:
     #: libpq ``application_name``（可选，≤64 个可打印 ASCII 字符）。用于 PG 侧
     #: ``pg_stat_activity`` 归因；None 不设置（保持 psycopg2 默认行为）。
     application_name: Optional[str] = None
+    #: F6（R34）: PostgreSQL 会话时区。``None``（默认）= 自动解析进程当前
+    #: IANA 时区（``TZ`` 环境变量优先，其次 ``/etc/localtime`` 链接、
+    #: ``/etc/timezone``；解析不到则不注入）；非空字符串 = 显式钉住该 IANA
+    #: 时区；空字符串 ``""`` = opt-out（不注入 TimeZone，其余参数照旧）。
+    #: 经 libpq ``options`` 的 ``-c TimeZone=<tz>`` 传播，与 statement_timeout
+    #: 拼在同一 ``options`` 串（空格分隔多个 ``-c``）。仅 postgresql 方言生效。
+    session_timezone: Optional[str] = None
 
     _engine: Optional[Engine] = field(default=None, init=False, repr=False)
     _session_factory: Optional[sessionmaker] = field(default=None, init=False, repr=False)
@@ -127,6 +268,10 @@ class DatabaseConfig:
           seconds, so the value is rounded up with a 1s floor when injected.
         - ``application_name``: optional string of at most 64 printable ASCII
           characters (what libpq/PG can carry safely and displayably).
+        - ``session_timezone``: ``None`` = auto-resolve the process timezone;
+          ``""`` = opt out; any other value must be an existing IANA timezone
+          name (shape-checked and ``zoneinfo.ZoneInfo``-verified, so it can
+          neither inject extra libpq options nor trigger PG's TimeZone FATAL).
         """
         statement_timeout = self.statement_timeout_ms
         if isinstance(statement_timeout, bool) or not isinstance(
@@ -198,6 +343,22 @@ class DatabaseConfig:
                     f"characters (0x20-0x7E), got {invalid!r}"
                 )
 
+        session_timezone = self.session_timezone
+        if session_timezone is not None:
+            if not isinstance(session_timezone, str):
+                raise ValueError(
+                    "session_timezone must be a string or None, "
+                    f"got {session_timezone!r}"
+                )
+            if session_timezone != "" and not _is_existing_iana_timezone(
+                session_timezone
+            ):
+                raise ValueError(
+                    "session_timezone must be an IANA timezone name "
+                    "(e.g. 'Asia/Shanghai', 'UTC'), an empty string to disable "
+                    f"pinning, or None for auto; got {session_timezone!r}"
+                )
+
     def __repr__(self) -> str:
         """Config repr with the DSN password redacted.
 
@@ -222,11 +383,20 @@ class DatabaseConfig:
         is kept — deliberately without any built-in credentials, so a missing
         ``DATABASE_URL`` fails fast at connect time instead of silently
         authenticating against a guessed account.
+
+        F6 (R34): ``AUTOFLOW_DB_SESSION_TIMEZONE`` is read when present —
+        unset = auto-resolve the process timezone (``session_timezone=None``);
+        empty/whitespace = opt out (``""``); otherwise the stripped value is
+        an explicit IANA timezone (validated by ``__post_init__``).
         """
         url = (os.environ.get(DATABASE_URL_ENV) or "").strip()
+        kwargs: dict[str, object] = {}
         if url:
-            return cls(url=url)
-        return cls()
+            kwargs["url"] = url
+        raw_session_timezone = os.environ.get(SESSION_TIMEZONE_ENV)
+        if raw_session_timezone is not None:
+            kwargs["session_timezone"] = raw_session_timezone.strip()
+        return cls(**kwargs)
 
     def build(self) -> tuple[Engine, sessionmaker]:
         # R134-A1: 双重检查 + 模块级锁——并发首次调用只建一个 engine。
@@ -260,17 +430,33 @@ class DatabaseConfig:
 
         2026-12-07 Python SDK 审计：``connect_timeout_sec`` 注入前向上取整为
         整数秒（psycopg2 只接受整数）且最小 1；``application_name`` 原样透传
-        （构造时已校验 ≤64 个可打印 ASCII）。两者为 None 时**不产生键**，
-        默认调用方的 connect_args 与历史输出逐字节一致。
+        （构造时已校验 ≤64 个可打印 ASCII）。两者为 None 时**不产生对应键**。
+
+        F6 (R34): 默认把会话 ``TimeZone`` 钉到进程当前时区（与 admin-api 的
+        ``pg-session-timezone.util.ts`` 同口径）。``session_timezone=None``
+        自动解析；显式非空字符串覆盖；``""`` opt-out。与 statement_timeout
+        共用同一个 libpq ``options`` 串，按「空格分隔多个 ``-c``」拼接：
+        ``-c statement_timeout=<ms> -c TimeZone=<tz>``。解析不到或（绕过构造
+        校验的）非法时区不注入 TimeZone，已有 statement_timeout 保持不变。
         """
         if not self.url.startswith("postgresql"):
             return {}
 
         connect_args: dict[str, object] = {}
+        options: list[str] = []
         if self.statement_timeout_ms and self.statement_timeout_ms > 0:
-            connect_args["options"] = (
+            options.append(
                 f"-c statement_timeout={int(self.statement_timeout_ms)}"
             )
+        session_timezone = self.session_timezone
+        if session_timezone is None:
+            session_timezone = resolve_process_timezone()
+        if session_timezone and _is_existing_iana_timezone(session_timezone):
+            options.append(
+                f"{PG_SESSION_TIMEZONE_OPTION_PREFIX}{session_timezone}"
+            )
+        if options:
+            connect_args["options"] = " ".join(options)
         if self.connect_timeout_sec is not None:
             connect_args["connect_timeout"] = max(
                 1, math.ceil(self.connect_timeout_sec)

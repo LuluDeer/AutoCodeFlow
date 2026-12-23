@@ -1,10 +1,11 @@
 /**
  * Console V5 —— 工作台主栏。
  *
- * 空态：eyebrow → h2 → 说明 → hero Composer → 起步卡 2×2（无绿色 hairline）。
+ * 空态：目标输入 → 可编辑的起步示例。示例先填入，确认发送时才创建会话。
  * 会话态：一行会话头（标题 + meta chips + 工作态 + 检查入口）→ 时间线（独立滚动）
  * → 底部 Composer dock。所有 data-testid / i18n key / onSend 语义逐字保留。
  */
+import { useRef } from 'react';
 import { Button, Spin } from 'antd';
 import {
   BulbOutlined,
@@ -16,11 +17,25 @@ import {
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import WorkbenchComposer, { type ComposerDraft } from '../../components/workbench/WorkbenchComposer';
-import WorkbenchTimeline, { type WorkbenchApprovalAction } from '../../components/workbench/WorkbenchTimeline';
+import WorkbenchTimeline, { type WorkbenchApprovalDecide } from '../../components/workbench/WorkbenchTimeline';
 import StateError from '../../components/StateError';
 import type { WorkbenchSessionDetail } from './types-public';
+import { clip } from './format';
 import type { EmployeeDeskItem } from '../../api/employee-desk';
 import EmployeeLocalFileAccess from './EmployeeLocalFileAccess';
+
+/**
+ * R31 · 会话发起人（`createdBy`）：后端存 `user:<username>` / `system:<...>` / null。
+ * 展示剥内部 `user:` 前缀（与 AgentGrants 同口径）；缺失（旧单/未知）不渲染 chip，
+ * 不伪造发起人。长度由调用处用 clip 截断，防撑爆会话头。
+ */
+function initiatorOf(createdBy: string | null | undefined): string | null {
+  const raw = createdBy?.trim();
+  if (!raw) return null;
+  const cleaned = raw.startsWith('user:') ? raw.slice('user:'.length) : raw;
+  const value = cleaned.trim();
+  return value || null;
+}
 
 export interface WorkbenchCenterProps {
   detail: WorkbenchSessionDetail | null;
@@ -47,7 +62,7 @@ export interface WorkbenchCenterProps {
   onDraftChange?: (dirty: boolean) => void;
   onCancel: () => void;
   cancelConfirmation?: { description: string; okText: string; cancelText: string };
-  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
+  onDecide: WorkbenchApprovalDecide;
   onRetry: (text: string) => void;
   onOpenInspector?: () => void;
   /** 员工会话草稿态（员工工位 v1）：null 表示通用态。 */
@@ -90,12 +105,9 @@ export default function WorkbenchCenter({
   onSend, onDraftChange, onCancel, cancelConfirmation, onDecide, onRetry, onOpenInspector,
   employeeDraft = null, onExitEmployee, employeeLinkStatus, employeeAccessBusy, employeeLinkMessage, onRetryEmployeeLink,
 }: WorkbenchCenterProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
-  /**
-   * 起步卡：标题 + 一句「能做到什么」的收益描述 + 归属标签。
-   * 收益描述与 `prompt` 分开——右键发出的长句不适合当副标题读。
-   */
+  const insertExample = useRef<(example: string) => void>(null);
   const quickStarts = [
     {
       key: 'summarize',
@@ -150,6 +162,7 @@ export default function WorkbenchCenter({
         initialCadence={starterCadence}
         seedToken={seedToken}
         hero={hero}
+        insertExampleRef={hero ? insertExample : undefined}
       />
     </div>
   );
@@ -182,7 +195,6 @@ export default function WorkbenchCenter({
           ) : null}
           {employeeLinkStatus ? <EmployeeLinkNotice status={employeeLinkStatus} message={employeeLinkMessage} onRetry={onRetryEmployeeLink} onExit={onExitEmployee} /> : (
           <div className="cxwb-hero-head">
-            <span className="cxwb-hero-eyebrow">{t('console.wb.eyebrow')}</span>
             <h2 className="cxwb-hero-title">{t('workbench.empty.title')}</h2>
             <p className="cxwb-hero-desc">{t('workbench.empty.desc')}</p>
           </div>)}
@@ -202,15 +214,11 @@ export default function WorkbenchCenter({
                 <button
                   key={item.key}
                   type="button"
-                  className={`cxwb-suggest-item${index === 0 ? ' cxwb-suggest-item--lead' : ''}`}
+                  className="cxwb-suggest-item"
                   data-testid={starterTestId(index, item.key)}
                   title={item.prompt}
-                  onClick={() => void onSend({
-                    prompt: item.prompt,
-                    cadence: 'once',
-                    params: {},
-                    attachmentNames: [],
-                  })}
+                  disabled={sending || running || employeeAccessBusy}
+                  onClick={() => insertExample.current?.(item.prompt)}
                 >
                   <span className="cxwb-suggest-icon" aria-hidden="true">{item.icon}</span>
                   <span className="cxwb-suggest-body">
@@ -220,7 +228,6 @@ export default function WorkbenchCenter({
                     </span>
                     <span className="cxwb-suggest-desc">{item.benefit}</span>
                   </span>
-                  <span className="cxwb-suggest-go" aria-hidden="true">→</span>
                 </button>
               ))}
             </div>
@@ -239,6 +246,8 @@ export default function WorkbenchCenter({
       ? t('workbench.session.detailUnavailable')
       : `${t('workbench.session.status.pending')} · ${sessionKey.slice(0, 8)}`);
   const pending = detail ? detail.approvalItems.filter((item) => item.status === 'pending').length : 0;
+  const initiator = initiatorOf(detail?.createdBy);
+  const initiatorSep = (i18n.language || 'zh').startsWith('en') ? ': ' : '：';
 
   return (
     <div className="cxwb-center-body wb-ux-center-session">
@@ -246,18 +255,30 @@ export default function WorkbenchCenter({
         <div className="cxwb-center-head-main">
           <h2 className="cxwb-center-title">{title}</h2>
           <div className="cxwb-center-meta">
-            <span className="cx-chip cxwb-meta-chip">
+            <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--id">
               {t('workbench.session.id', { id: sessionKey.slice(0, 8) })}
             </span>
             {detail?.phase ? (
-              <span className="cx-chip cxwb-meta-chip" title={`${t('workbench.inspector.phase')}: ${detail.phase}`}>
+              <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--phase" title={`${t('workbench.inspector.phase')}: ${detail.phase}`}>
                 <span className="cxwb-meta-chip-key">{t('workbench.inspector.phase')}</span>
                 <span className="cxwb-meta-chip-val">{detail.phase}</span>
               </span>
             ) : null}
+            {initiator ? (
+              /* 次要 chip：容器查询只隐藏 --id / --phase 两档；本切片无 CSS 写域，
+                 故复用 --phase 让它在窄栏一并让位（保留 --initiator 语义类）。 */
+              <span
+                className="cx-chip cxwb-meta-chip cxwb-meta-chip--initiator cxwb-meta-chip--phase"
+                data-testid="workbench-center-initiator"
+                title={`${t('workbench.session.initiator')}${initiatorSep}${initiator}`}
+              >
+                <span className="cxwb-meta-chip-key">{t('workbench.session.initiator')}{initiatorSep}</span>
+                <span className="cxwb-meta-chip-val">{clip(initiator, 40)}</span>
+              </span>
+            ) : null}
             {pending > 0 ? (
               <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--warn">
-                {t('workbench.v2.pendingApprovals')}: {pending}
+                {t('workbench.approval.pendingCount', { count: pending })}
               </span>
             ) : null}
           </div>
@@ -273,10 +294,13 @@ export default function WorkbenchCenter({
             <Button
               size="small"
               className="cxwb-toggle"
+              data-testid="workbench-center-inspector-toggle"
+              aria-label={t('workbench.layout.inspector')}
+              title={t('workbench.layout.inspector')}
               icon={<EyeOutlined aria-hidden />}
               onClick={onOpenInspector}
             >
-              {t('workbench.layout.inspector')}
+              <span className="cxwb-toggle-label">{t('workbench.layout.inspector')}</span>
             </Button>
           ) : null}
         </div>

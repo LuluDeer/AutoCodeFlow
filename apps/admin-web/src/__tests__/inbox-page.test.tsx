@@ -18,6 +18,9 @@ import { client } from '../api/client';
 import { message } from '../utils/toast';
 import { useAuthStore } from '../store/auth';
 import type { InboxSections, InboxItem, QueueStallSnapshot } from '../api/inbox';
+import { INBOX_GROUPS } from '../components/inbox/InboxGroups';
+import zh from '../locales/zh';
+import en from '../locales/en';
 
 // spy 保留真实聚合与第二人规则；纯页面测试可单独覆盖 loadInbox。
 vi.mock('../api/inbox', { spy: true });
@@ -278,6 +281,32 @@ describe('InboxPage 待办收件箱', () => {
     renderPage();
 
     expect(await screen.findByText('当前没有待你处理的事项')).toBeTruthy();
+  });
+
+  it('approvals 分组标题涵盖部署与 Agent 审批（不再只叫「Agent 审批单」）', async () => {
+    vi.mocked(loadInbox).mockResolvedValue(readySections({
+      deployments: [depItem()],
+      agentApprovals: [],
+    }));
+    renderPage();
+    const group = await screen.findByTestId('inbox-group-approvals');
+    const groupHeading = within(group).getByRole('heading', { level: 2 });
+    expect(groupHeading.textContent).toBe('待审批事项');
+    expect(groupHeading.textContent).not.toBe('Agent 审批单');
+    // 组内小节标题仍是精确的「部署审批」/「Agent 审批单」。
+    expect(group.textContent).toContain('部署审批');
+    expect(group.textContent).toContain('Agent 审批单');
+  });
+
+  it('approvals 分组标题键为分组级 key，zh/en 成对且不沿用小节标题', () => {
+    const group = INBOX_GROUPS.find((g) => g.key === 'approvals');
+    expect(group?.labelKey).toBe('inbox.group.approvals');
+    const zhDict = zh as unknown as Record<string, string>;
+    const enDict = en as unknown as Record<string, string>;
+    expect(zhDict[group!.labelKey]).toBe('待审批事项');
+    expect(enDict[group!.labelKey]).toBe('Pending approvals');
+    expect(zhDict[group!.labelKey]).not.toBe(zhDict['inbox.section.agentApprovals']);
+    expect(enDict[group!.labelKey]).not.toBe(enDict['inbox.section.agentApprovals']);
   });
 
   it('小节读失败：保留错误态与重试按钮，重试后重新装载', async () => {

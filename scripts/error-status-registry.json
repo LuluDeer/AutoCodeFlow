@@ -1820,6 +1820,10 @@
           "status": 400
         },
         {
+          "code": "PROJECT_LAST_ADMIN",
+          "status": 409
+        },
+        {
           "code": "PROJECT_NAME_EXISTS",
           "status": 409
         },

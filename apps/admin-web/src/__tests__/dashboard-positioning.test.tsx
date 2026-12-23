@@ -142,21 +142,25 @@ function isVisible(el: HTMLElement | null): boolean {
 }
 
 describe('Round4-P1: homepage positioning, workbench CTA and always-visible monitoring', () => {
-  it('1. zh header shows the execution-center title and four-step description', async () => {
+  it('1. zh header shows the sidebar-aligned dashboard title and four-step description', async () => {
     void setLanguage('zh');
     renderDashboard();
-    // IA-v2：可见页头标题是「执行中心」（不是 sr-only 兼容锚点上的旧业务标语）。
+    // R30/I11：页头 H1 与侧栏「执行总览」同源（nav.dashboard），不再借用分组名。
     const header = await screen.findByTestId('page-header');
-    expect(header.textContent).toContain(zhDict['nav.group.execution']);
+    expect(header.textContent).toContain(zhDict['nav.dashboard']);
+    expect(header.querySelectorAll('h1')).toHaveLength(1);
+    expect(header.querySelector('h1')?.textContent).toBe(zhDict['nav.dashboard']);
     expect(document.body.textContent).toContain(zhDict['dashboard.description']);
   });
 
-  it('2. en header shows the execution-center title and description', async () => {
+  it('2. en header shows the sidebar-aligned dashboard title and description', async () => {
     localStorage.setItem(STORAGE_KEY, 'en');
     void setLanguage('en');
     renderDashboard();
     const header = await screen.findByTestId('page-header');
-    expect(header.textContent).toContain(enDict['nav.group.execution']);
+    expect(header.textContent).toContain(enDict['nav.dashboard']);
+    expect(header.querySelectorAll('h1')).toHaveLength(1);
+    expect(header.querySelector('h1')?.textContent).toBe(enDict['nav.dashboard']);
     expect(document.body.textContent).toContain(enDict['dashboard.description']);
   });
 
@@ -256,10 +260,10 @@ describe('Round4-P1: homepage positioning, workbench CTA and always-visible moni
     expect(screen.getByTestId('scope-group-global')).toBeTruthy();
   });
 
-  it('9. zh/en 定位与执行中心关键文案 key 对齐且非空', () => {
+  it('9. zh/en 定位与执行总览关键文案 key 对齐且非空', () => {
     const keys = [
-      // 新 IA：执行中心页头 / 行动区 / 最近执行 / 运行监控
-      'nav.group.execution', 'dashboard.attention.title', 'dashboard.monitor.title',
+      // 新 IA：执行总览页头（与侧栏同源）/ 行动区 / 最近执行 / 运行监控
+      'nav.dashboard', 'nav.group.execution', 'dashboard.attention.title', 'dashboard.monitor.title',
       'taskList.lastRunAll', 'palette.viewFullList', 'dashboard.openWorkbench',
       // 兼容锚点（sr-only）仍在字典中，保留对齐校验
       'dashboard.title', 'dashboard.description', 'dashboard.cockpit.title',

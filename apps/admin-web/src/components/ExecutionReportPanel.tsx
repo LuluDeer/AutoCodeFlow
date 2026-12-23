@@ -64,6 +64,8 @@ export interface ExecutionReportPanelProps {
   chainLength?: number;
   /** B3-②：跳转重试链 Tab 回调（无回调则不渲染「查看重试链」入口） */
   onShowRetry?: () => void;
+  /** report 查询失败的就地重试回调（无回调则错误 Alert 不带按钮） */
+  onRetry?: () => void;
 }
 
 /** 当前时间线进度（Steps current）：终态=2，运行中=1，pending=0 */
@@ -79,6 +81,7 @@ export default function ExecutionReportPanel({
   loading,
   chainLength,
   onShowRetry,
+  onRetry,
 }: ExecutionReportPanelProps) {
   const { t } = useTranslation();
   // F-15（DEEP_REVIEW 0ef3bbe）：语义色/背景走 antd token，暗色主题自适应。
@@ -131,6 +134,11 @@ export default function ExecutionReportPanel({
             showIcon
             title={t('reportPanel.loadFail')}
             description={loadError}
+            action={onRetry ? (
+              <Button size="small" onClick={onRetry} data-testid="report-load-retry">
+                {t('stateError.retry')}
+              </Button>
+            ) : undefined}
             style={{ marginBottom: 12 }}
           />
         )}

@@ -18,6 +18,7 @@ const mod = { exports: {} };
 // 纯过滤函数不触碰 IPC / view-model；导入模块只需存在，不需要真实实现。
 const requireShim = (spec) => {
   if (spec === '../ipc-error' || spec === './view-model') return {};
+  if (spec === './workspace-dir-api') return {};
   throw new Error(`session-filter selftest 出现未预期依赖 ${spec}`);
 };
 new Function('exports', 'module', 'require', js)(mod.exports, mod, requireShim);

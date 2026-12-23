@@ -101,6 +101,7 @@ interface ConfigStoreLike {
   save(config: Record<string, unknown>): void;
   setLocalAgentProviders(providers: unknown[]): void;
   getLocalAgentProviders(): Array<Record<string, unknown>>;
+  getAllMasked(): Record<string, unknown>;
   setRaw(key: string, value: unknown): void;
   get(key: string): unknown;
 }
@@ -185,6 +186,11 @@ function loadConfigStoreModule(): ConfigStoreModule {
     }
     if (spec === './token-crypto') return { encryptToken, decryptToken, isValueEncrypted };
     if (spec === './personal-node/node-store') return loadPersonalNodeStoreModule(sourcePath);
+    // R23：config-store 新增纯函数消毒模块（只做字段有界化，无 Electron 依赖）。
+    // 用编译产物里的真实模块，避免复刻规则导致 shim 与生产漂移。
+    if (spec === './local-agent/r23-provider-fields') {
+      return require(path.join(path.dirname(process.argv[1] ?? __filename), 'local-agent', 'r23-provider-fields'));
+    }
     if (spec === './config-recovery') {
       return {
         createStoreToleratingCorruption: ({ createStore }: { createStore: () => unknown }) => ({
@@ -534,6 +540,79 @@ function configStoreWriteGateCases(): void {
       'sk-degraded-plain',
       '7g ADR-012 降级保留明文（无 keyring 离线机不会卡死）',
     );
+  }
+
+  // 7i. R30：认证类自定义 headers 视为凭据——写入拒绝、读面剔除、普通头保留。
+  {
+    setSafeStorageLoader(okAdapter);
+    const { cfg, store } = fresh();
+    const before = JSON.stringify(store.data);
+    assert.throws(
+      () => cfg.setLocalAgentProviders([providerRecord({ headers: { Authorization: 'Bearer sk-header-secret' } })]),
+      /请使用 API Key 字段/,
+      '7i 认证类 header 写入必须拒绝',
+    );
+    assert.equal(JSON.stringify(store.data), before, '7i 拒绝后 store 完全不变');
+    assert.throws(
+      () => cfg.save({ adminApiUrl: 'https://changed.example.com', localAgentProviders: [providerRecord({ headers: { 'x-api-key': 'sk-header-secret' } })] }),
+      /请使用 API Key 字段/,
+      '7i save() 预校验同样拒绝认证头',
+    );
+    assert.equal(store.get('adminApiUrl') === 'https://changed.example.com', false, '7i 拒绝时标量不落盘');
+
+    cfg.setLocalAgentProviders([providerRecord({ headers: { 'X-Tenant': 'acme' } })]);
+    assert.deepEqual(cfg.getLocalAgentProviders()[0].headers, { 'X-Tenant': 'acme' }, '7i 非认证头正常落盘');
+
+    // 历史数据：绕过写闸直接塞进 store，读面必须剔除认证头明文。
+    store.set('localAgentProviders', [providerRecord({
+      headers: { Authorization: 'Bearer sk-legacy-header-secret', 'X-Tenant': 'acme' },
+    })]);
+    const masked = cfg.getAllMasked() as { localAgentProviders: Array<Record<string, unknown>> };
+    assert.deepEqual(masked.localAgentProviders[0].headers, { 'X-Tenant': 'acme' }, '7i 读面剔除认证头');
+    assert.equal(JSON.stringify(masked).includes('sk-legacy-header-secret'), false, '7i 读面无认证头明文');
+  }
+
+  // 7j. R31/R33：config:get 读面（getAllMasked）对 baseUrl 内嵌凭据与 R31
+  //     新增认证头同源脱敏；普通 baseUrl / 非认证头逐字保留（不误伤）。
+  {
+    setSafeStorageLoader(okAdapter);
+    const { cfg, store } = fresh();
+    const envelope = encryptToken('sk-readface-secret')!;
+    store.set('localAgentProviders', [
+      providerRecord({
+        baseUrl: 'https://user:token@gateway.example/v1?api_key=query-secret',
+        apiKeyEnc: envelope,
+        headers: {
+          'X-Functions-Key': 'fn-key-secret',
+          'X-Client-Key': 'client-key-secret',
+          'X-OpenAI-Key': 'openai-key-secret',
+          'X-Trace-Id': 'trace-ok',
+          'X-Request-Id': 'request-ok',
+        },
+      }),
+      providerRecord({
+        id: 'p2',
+        baseUrl: 'https://api.example.com:8443/v2',
+        headers: { 'X-Api-Version': '2024-02-01' },
+      }),
+    ]);
+    const masked = cfg.getAllMasked() as { localAgentProviders: Array<Record<string, unknown>> };
+    assert.equal(masked.localAgentProviders[0].baseUrl, 'https://gateway.example/v1',
+      '7j 读面剥离 baseUrl userinfo/query 凭据');
+    assert.deepEqual(masked.localAgentProviders[0].headers, {
+      'X-Trace-Id': 'trace-ok', 'X-Request-Id': 'request-ok',
+    }, '7j 读面剔除认证头并保留非认证头');
+    assert.equal(masked.localAgentProviders[1].baseUrl, 'https://api.example.com:8443/v2',
+      '7j 普通 baseUrl 读面逐字不变');
+    const text = JSON.stringify(masked);
+    for (const leak of [
+      'user:token', 'query-secret', 'fn-key-secret', 'client-key-secret',
+      'openai-key-secret', 'sk-readface-secret',
+    ]) {
+      assert.equal(text.includes(leak), false, `7j 读面不得出现凭据 ${leak}`);
+    }
+    assert.ok(text.includes('trace-ok') && text.includes('request-ok'),
+      '7j 非认证头保留排障值');
   }
 
   setSafeStorageLoader(null);

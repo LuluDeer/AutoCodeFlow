@@ -117,8 +117,11 @@ test.describe('回退 scope 真机验收', () => {
       expect(saved.ok).toBe(true);
 
       // ③ 工作台建会话（workspace 走 IPC 传确定路径；回退动作全部走真 UI）。
-      await win.locator('#workbench-tab').click();
+      // 当前 IA 模式默认即工作台（无 #workbench-tab）；必要时用模式切换进入。
       const panel = win.locator('#workbench-panel');
+      if (!(await panel.isVisible().catch(() => false))) {
+        await win.locator('[data-testid="mode-switch-workbench"]').click();
+      }
       await expect(panel.locator('[data-testid="wb-timeline"]')).toBeVisible({ timeout: 15_000 });
       const created = await win.evaluate((ws) => window.electronAPI.createSession({
         goal: '回退 scope 验收', workspaceRoot: ws, model: 'rewind-stub',

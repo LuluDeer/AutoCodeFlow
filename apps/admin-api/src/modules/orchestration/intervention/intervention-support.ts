@@ -1,4 +1,5 @@
 import { Logger } from "@nestjs/common";
+import type { EntityManager } from "typeorm";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import type {
@@ -13,6 +14,7 @@ import {
   writeSpan,
 } from "../join/orchestration-shared.util";
 import { writeGraphEndIfComplete } from "../trace-writer.util";
+import { claimForkBudgetRelease } from "../sweep/fork-budget-release-claim.util";
 import type {
   InterventionActor,
   InterventionHandle,
@@ -42,9 +44,10 @@ import {
   type RunRow,
 } from "./intervention-sql.util";
 
-/** 事务管理器的最小面（本类只发 SQL，不碰实体仓储）。 */
+/** 事务宿主/管理器的最小面（本类只发 SQL，不碰实体仓储）。 */
 interface SqlRunner {
   query(sql: string, params?: unknown[]): Promise<unknown>;
+  transaction<T>(run: (manager: EntityManager) => Promise<T>): Promise<T>;
 }
 
 /**
@@ -144,8 +147,15 @@ export class InterventionSupport {
       const ru = forkBudgetRuOf(entry.row.input_snapshot);
       if (!entry.row.budget_allocation_id || ru === null) continue;
       try {
-        await this.budget.release(entry.row.budget_allocation_id, ru);
-        releasedRu.push(ru);
+        const outcome = await claimForkBudgetRelease(
+          { dataSource: this.dataSource, budget: this.budget },
+          {
+            nodeRunId: entry.row.id,
+            allocationId: entry.row.budget_allocation_id,
+            forkBudgetRu: ru,
+          },
+        );
+        if (outcome.released) releasedRu.push(ru);
       } catch {
         // 释放失败留给对账，不撤销已提交的取消。
       }
@@ -201,8 +211,15 @@ export class InterventionSupport {
     const sliceRu = forkBudgetRuOf(row.input_snapshot);
     if (sliceRu) {
       try {
-        await this.budget.release(allocationId, sliceRu);
-        releasedRu.push(sliceRu);
+        const outcome = await claimForkBudgetRelease(
+          { dataSource: this.dataSource, budget: this.budget },
+          {
+            nodeRunId: row.id,
+            allocationId,
+            forkBudgetRu: sliceRu,
+          },
+        );
+        if (outcome.released) releasedRu.push(sliceRu);
       } catch {
         // 释放失败留给对账，不撤销已提交的 takeover。
       }

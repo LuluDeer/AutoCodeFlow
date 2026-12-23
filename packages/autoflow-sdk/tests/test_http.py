@@ -1,4 +1,7 @@
 """Tests for autoflow_sdk.http HttpClient and AsyncHttpClient."""
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
 import pytest
 import httpx
 import respx
@@ -26,8 +29,11 @@ class TestTrustEnvPinned:
 
         monkeypatch.setattr(httpx.Client, "__init__", spy)
         c = HttpClient(base_url="http://api.test")
-        c._client()
+        # F10: 与 AsyncHttpClient 对齐为懒初始化——构造期不得建连接池。
+        assert captured == {}, "F10: HttpClient 不应在构造期建连接池"
+        c._get_client()
         assert captured.get("trust_env") is False
+        c.close()
 
     def test_async_client_pins_trust_env_false(self, monkeypatch):
         captured: dict = {}
@@ -83,6 +89,247 @@ class TestTrustEnvPinned:
             assert not pool.is_closed
         assert pool.is_closed
         assert c._client is None
+
+
+class TestHttpClientLifecycle:
+    """F10: 同步客户端实例级连接池复用 + close/上下文生命周期。
+
+    反证：退回「每请求 ``with httpx.Client(...)``」时，复用计数用例
+    （construction 次数 == 1）转红；删掉 close/__exit__ 时关闭用例转红。
+    """
+
+    @staticmethod
+    def _count_created(monkeypatch) -> list:
+        created: list = []
+        orig = httpx.Client.__init__
+
+        def spy(self, *a, **kw):
+            created.append(self)
+            return orig(self, *a, **kw)
+
+        monkeypatch.setattr(httpx.Client, "__init__", spy)
+        return created
+
+    @respx.mock
+    def test_two_requests_construct_one_client(self, monkeypatch):
+        created = self._count_created(monkeypatch)
+        respx.get("http://api.test/one").mock(
+            return_value=httpx.Response(200, json={"n": 1})
+        )
+        respx.get("http://api.test/two").mock(
+            return_value=httpx.Response(200, json={"n": 2})
+        )
+        c = HttpClient(base_url="http://api.test")
+        assert c._client is None, "构造期不得建连接池"
+
+        assert c.get("/one").json() == {"n": 1}
+        pool = c._client
+        assert c.get("/two").json() == {"n": 2}
+
+        assert c._client is pool, "同一实例的后续请求必须复用同一连接池"
+        assert len(created) == 1, "两次请求只能构造一个 httpx.Client"
+        c.close()
+
+    def test_close_is_idempotent(self):
+        c = HttpClient(base_url="http://api.test")
+        pool = c._get_client()
+        assert not pool.is_closed
+
+        c.close()
+        c.close()  # 幂等：重复 close 不得抛异常
+        c.close()
+
+        assert pool.is_closed
+        assert c._client is None
+
+    @respx.mock
+    def test_request_after_close_rebuilds_client(self, monkeypatch):
+        created = self._count_created(monkeypatch)
+        respx.get("http://api.test/one").mock(
+            return_value=httpx.Response(200, json={"n": 1})
+        )
+        respx.get("http://api.test/two").mock(
+            return_value=httpx.Response(200, json={"n": 2})
+        )
+        c = HttpClient(base_url="http://api.test")
+        c.get("/one")
+        first = c._client
+        c.close()
+        assert first.is_closed
+
+        # 关闭后仍可用：重建新池（与 AsyncHttpClient 的宽容语义一致）
+        assert c.get("/two").json() == {"n": 2}
+        second = c._client
+        assert second is not first
+        assert not second.is_closed
+        assert len(created) == 2
+        c.close()
+
+    def test_context_manager_returns_self_and_closes(self):
+        with HttpClient(base_url="http://api.test") as c:
+            assert isinstance(c, HttpClient)
+            pool = c._get_client()
+            assert not pool.is_closed
+        assert pool.is_closed
+        assert c._client is None
+
+    def test_context_manager_closes_on_exception(self):
+        pool = None
+        with pytest.raises(RuntimeError, match="boom"):
+            with HttpClient(base_url="http://api.test") as c:
+                pool = c._get_client()
+                raise RuntimeError("boom")
+        assert pool is not None and pool.is_closed
+        assert c._client is None
+
+    @respx.mock
+    def test_error_path_closes_response_but_keeps_pool(self, monkeypatch):
+        closed: list = []
+        orig_close = httpx.Response.close
+
+        def spy(response):
+            closed.append(response)
+            return orig_close(response)
+
+        monkeypatch.setattr(httpx.Response, "close", spy)
+        respx.get("http://api.test/err").mock(
+            return_value=httpx.Response(
+                500, json={"code": 500, "errorCode": "BOOM", "params": {"id": "1"}}
+            )
+        )
+        respx.get("http://api.test/ok").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        c = HttpClient(base_url="http://api.test")
+        with pytest.raises(HttpClientError) as excinfo:
+            c.get("/err")
+
+        err_resp = excinfo.value.response
+        assert err_resp in closed, "异常路径必须显式 close 响应以归还连接"
+        # close 只释放连接，不丢已读入内存的 body（错误码透出面不降级）
+        assert err_resp.json()["errorCode"] == "BOOM"
+        assert excinfo.value.error_code == "BOOM"
+        assert excinfo.value.params == {"id": "1"}
+
+        pool = c._client
+        assert pool is not None and not pool.is_closed, "错误响应不得关掉整个池"
+        assert c.get("/ok").json() == {"ok": True}
+        assert c._client is pool
+        c.close()
+
+    @respx.mock
+    def test_oversized_abort_keeps_pool_usable(self):
+        respx.get("http://api.test/big").mock(
+            return_value=httpx.Response(200, content=b"x" * 1000)
+        )
+        respx.get("http://api.test/ok").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        c = HttpClient(base_url="http://api.test", max_response_bytes=100)
+        with pytest.raises(ResponseTooLargeError, match="max_response_bytes=100"):
+            c.get("/big")
+
+        pool = c._client
+        assert pool is not None and not pool.is_closed, "超限中止不得关掉整个池"
+        assert c.get("/ok").json() == {"ok": True}
+        assert c._client is pool
+        c.close()
+
+    def test_construction_kwargs_pinned(self, monkeypatch):
+        """F10 不得在复用改造中丢失 base_url/timeout/headers/trust_env。"""
+        captured: dict = {}
+        orig = httpx.Client.__init__
+
+        def spy(self, *a, **kw):
+            captured.update(kw)
+            return orig(self, *a, **kw)
+
+        headers = {"X-Token": "abc"}
+        monkeypatch.setattr(httpx.Client, "__init__", spy)
+        c = HttpClient(
+            base_url="http://api.test/", timeout=12.5, headers=headers
+        )
+        assert captured == {}, "构造期不得建连接池（懒初始化）"
+        c._get_client()
+        assert captured["base_url"] == "http://api.test"
+        assert captured["timeout"] == 12.5
+        assert captured["headers"] == headers
+        assert captured["trust_env"] is False
+        c.close()
+
+    def test_concurrent_first_access_builds_one_client(self, monkeypatch):
+        """双检锁：8 个线程同时首次取 client，只能构造一个（否则泄漏池）。"""
+        created = self._count_created(monkeypatch)
+        c = HttpClient(base_url="http://api.test")
+        barrier = threading.Barrier(8)
+        results: list = []
+        errors: list = []
+
+        def worker():
+            try:
+                barrier.wait(timeout=5)
+                results.append(c._get_client())
+            except BaseException as exc:  # noqa: BLE001 - 汇总到主线程断言
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+
+        assert errors == []
+        assert len(results) == 8
+        assert len({id(client) for client in results}) == 1
+        assert len(created) == 1
+        c.close()
+
+    def test_local_keep_alive_server_reuses_connection(self):
+        """端到端佐证：同一实例两次 GET 复用同一条 TCP 连接（可选增强）。"""
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler 约定
+                body = b'{"ok": true}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):  # noqa: D401 - 静音测试日志
+                return
+
+        class CountingServer(HTTPServer):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.connection_count = 0
+                self._count_lock = threading.Lock()
+
+            def get_request(self):
+                conn, addr = super().get_request()
+                with self._count_lock:
+                    self.connection_count += 1
+                return conn, addr
+
+        try:
+            server = CountingServer(("127.0.0.1", 0), Handler)
+        except OSError as exc:  # pragma: no cover - 沙箱禁 bind 时跳过
+            pytest.skip(f"local listen unavailable: {exc}")
+
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            with HttpClient(base_url=base, timeout=5.0) as c:
+                assert c.get("/a").json() == {"ok": True}
+                assert c.get("/b").json() == {"ok": True}
+                assert server.connection_count == 1, "keep-alive 连接未被复用"
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
 
 
 class TestHttpClientInit:

@@ -6,7 +6,7 @@
  * → 底部唯一新建入口；列表为空时由空态提供唯一的新建按钮。
  *
  * 筛选（搜索 / 状态 / 类型）是纯前端 useMemo 过滤；`filterActive && hasMore`
- * 时自动翻页的既有语义逐字保留。既有 data-testid 全部保留。
+ * 时自动翻页，失败则保留已有结果、等待用户重试。
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Input, Select, Tooltip } from 'antd';
@@ -21,10 +21,27 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
+import { WorkbenchStatusDot } from '@autocodeflow/workbench-ui';
 import type { ComposerCadence, WorkbenchSessionListItem } from '../../pages/workbench/types-public';
 import { sessionFallbackTitle, statusTone } from '../../pages/workbench/format';
 import { formatDateTime, formatRelativeTime } from '../../utils/timeFormat';
 import WorkbenchEmployeeSection, { type WorkbenchEmployeeSectionProps } from './WorkbenchEmployeeSection';
+import SessionRailPreferencesPanel from './SessionRailPreferencesPanel';
+import {
+  loadSessionListPreferences,
+  saveSessionListPreferences,
+  sortSessionListItems,
+  type SessionListPreferences,
+  type SessionRowDensity,
+  type SessionSortMode,
+} from './session-list-preferences';
+import {
+  SESSION_KIND_FILTERS,
+  kindLabel,
+  sessionKindOf,
+  type SessionKindFilter,
+} from './session-rail-r31';
 // 状态文案只此一份（statusLabel.ts 的 sessionStatusLabel 是事实标准）。
 // C-12 D1：这里原先有一份私有副本，漂移出两处差异 —— ① 它独有 waiting_approval
 // 分支（已补回模块）；② 未知状态兜底直接回显英文原值 status（现统一为
@@ -48,17 +65,96 @@ const STARTERS: Starter[] = [
 
 const STATUS_FILTERS = ['all', 'running', 'waiting_input', 'succeeded', 'failed'] as const;
 type StatusFilter = (typeof STATUS_FILTERS)[number];
-const KIND_FILTERS = ['all', 'chat', 'sop_authoring', 'plan', 'employee_chat'] as const;
-type KindFilter = (typeof KIND_FILTERS)[number];
 
-function kindLabel(t: (k: string) => string, kind: string): string {
-  switch (kind) {
-    case 'chat': return t('workbench.kind.chat');
-    case 'sop_authoring': return t('workbench.kind.sop');
-    case 'plan': return t('workbench.kind.plan');
-    case 'employee_chat': return t('workbench.kind.employee');
-    default: return kind;
+// 行密度只做本地视图投影（内联样式；不改 workbench-v5.css）。
+// 舒适 = 不覆盖既有 CSS（默认外观）；紧凑 = 压掉上下留白，两档肉眼可辨。
+const COMPACT_ROW_STYLE = { padding: '2px 10px', minHeight: 0 };
+
+/**
+ * R33（AUDIT-UI §1.2）：statusTone 是 console-v5 的五值口径，共享原语
+ * WorkbenchStatusDot 是四值语义 tone，两套 token 不同名 → 必须显式映射。
+ * size=sm（6px）与 `.cxwb-dot` 在会话行/审批行的既有尺寸一致。
+ */
+function statusDotTone(
+  tone: ReturnType<typeof statusTone>,
+): 'success' | 'info' | 'warning' | 'danger' | 'neutral' {
+  switch (tone) {
+    case 'success': return 'success';
+    case 'processing': return 'info';
+    case 'warning': return 'warning';
+    case 'error': return 'danger';
+    default: return 'neutral';
   }
+}
+
+interface SessionRowContext {
+  activeId: string | null;
+  density: SessionRowDensity;
+  onRestore: (id: string) => void;
+  t: TFunction;
+}
+
+function SessionRailRow({
+  item, activeId, density, onRestore, t,
+}: SessionRowContext & { item: WorkbenchSessionListItem }) {
+  const tone = statusTone(item.status);
+  const active = item.sessionId === activeId;
+  const awaiting = item.status === 'waiting_approval';
+  const fullTitle = sessionFallbackTitle(item);
+  // 行时间与「最近更新」排序同源：updatedAt 优先，旧数据缺省回退 createdAt。
+  const rowTime = item.updatedAt ?? item.createdAt;
+  return (
+    <button
+      type="button"
+      data-testid="workbench-rail-session"
+      aria-current={active ? 'true' : undefined}
+      onClick={() => onRestore(item.sessionId)}
+      className={`cxwb-session${active ? ' cxwb-session--active' : ''}`}
+      title={fullTitle}
+      style={density === 'compact' ? COMPACT_ROW_STYLE : undefined}
+    >
+      <span className="cxwb-session-main">
+        <span className="cxwb-session-title" title={fullTitle}>{fullTitle}</span>
+        <span className="cxwb-session-sub">
+          <span className={`cxwb-session-state cxwb-session-state--${tone}`}>
+            <WorkbenchStatusDot tone={statusDotTone(tone)} size="sm" />
+            {kindLabel(t, sessionKindOf(item))}
+          </span>
+          {awaiting ? null : (
+            <span className="cxwb-session-status">{sessionStatusLabel(t, item.status)}</span>
+          )}
+          <span className="cxwb-session-time" title={formatDateTime(rowTime)}>
+            {formatRelativeTime(rowTime, t)}
+          </span>
+        </span>
+      </span>
+      {awaiting ? <span className="cxwb-badge">{t('workbench.approval.status.pending')}</span> : null}
+    </button>
+  );
+}
+
+function SessionRailGroup({
+  label, items, activeId, density, onRestore, t,
+}: SessionRowContext & { label: string; items: WorkbenchSessionListItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="cxwb-session-group">
+      <div className="cxwb-group-label">
+        <span>{label}</span>
+        <span className="cxwb-rail-count">{items.length}</span>
+      </div>
+      {items.map((item) => (
+        <SessionRailRow
+          key={item.sessionId}
+          item={item}
+          activeId={activeId}
+          density={density}
+          onRestore={onRestore}
+          t={t}
+        />
+      ))}
+    </div>
+  );
 }
 
 export interface WorkbenchSessionRailProps {
@@ -107,15 +203,17 @@ export default function WorkbenchSessionRail({
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
-  const [kind, setKind] = useState<KindFilter>('all');
+  const [kind, setKind] = useState<SessionKindFilter>('all');
   const [filterOpen, setFilterOpen] = useState(false);
   const [startersOpen, setStartersOpen] = useState(false);
+  // 本地视图偏好：初始值同步读 localStorage（坏值 / 不可用由 loader 安全回落默认）。
+  const [preferences, setPreferences] = useState<SessionListPreferences>(() => loadSessionListPreferences());
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return sessions.filter((item) => {
       if (status !== 'all' && item.status !== status) return false;
-      if (kind !== 'all' && (item.kind ?? '') !== kind) return false;
+      if (kind !== 'all' && sessionKindOf(item) !== kind) return false;
       if (!needle) return true;
       return (
         sessionFallbackTitle(item).toLowerCase().includes(needle)
@@ -124,68 +222,43 @@ export default function WorkbenchSessionRail({
     });
   }, [sessions, query, status, kind]);
 
+  // 排序是纯本地派生：`recent` 按 updatedAt ?? createdAt 倒序（缺失回退 createdAt）；
+  // 不改 sessions、不触发请求。
+  const ordered = useMemo(
+    () => sortSessionListItems(filtered, preferences.sort),
+    [filtered, preferences.sort],
+  );
+
   const filterActive = Boolean(query.trim()) || status !== 'all' || kind !== 'all';
+  const loadingFiltered = filterActive && hasMore && !error && Boolean(onLoadMore);
+  const pageFailed = state === 'ready' && hasMore && Boolean(error && onLoadMore);
   useEffect(() => {
-    if (!filterActive || !hasMore || loadingMore) return;
-    onLoadMore?.();
-  }, [filterActive, hasMore, loadingMore, onLoadMore]);
+    if (loadingFiltered && !loadingMore) onLoadMore?.();
+  }, [loadingFiltered, loadingMore, onLoadMore]);
 
   const isActiveStatus = (value: string) =>
     value === 'running' || value === 'waiting_input' || value === 'waiting_approval';
-  const activeItems = filtered.filter((item) => isActiveStatus(item.status));
-  const recentItems = filtered.filter((item) => !isActiveStatus(item.status));
+  const activeItems = ordered.filter((item) => isActiveStatus(item.status));
+  const recentItems = ordered.filter((item) => !isActiveStatus(item.status));
   const isEmpty = !error && filtered.length === 0;
   const count = initialError ? t('workbench.session.countUnknown') : total > 0 ? total : sessions.length;
 
   const clearFilters = () => { setQuery(''); setStatus('all'); setKind('all'); };
-
-  const sessionRow = (item: WorkbenchSessionListItem) => {
-    const tone = statusTone(item.status);
-    const active = item.sessionId === activeId;
-    const awaiting = item.status === 'waiting_approval';
-    const fullTitle = sessionFallbackTitle(item);
-    return (
-      <button
-        key={item.sessionId}
-        type="button"
-        data-testid="workbench-rail-session"
-        aria-current={active ? 'true' : undefined}
-        onClick={() => onRestore(item.sessionId)}
-        className={`cxwb-session${active ? ' cxwb-session--active' : ''}`}
-        title={fullTitle}
-      >
-        <span className="cxwb-session-main">
-          <span className="cxwb-session-title" title={fullTitle}>{fullTitle}</span>
-          <span className="cxwb-session-sub">
-            <span className={`cxwb-session-state cxwb-session-state--${tone}`}>
-              <span className={`cxwb-dot cxwb-dot--${tone}`} aria-hidden="true" />
-              {kindLabel(t, item.kind ?? 'chat')}
-            </span>
-            {awaiting ? null : (
-              <span className="cxwb-session-status">{sessionStatusLabel(t, item.status)}</span>
-            )}
-            <span className="cxwb-session-time" title={formatDateTime(item.createdAt)}>
-              {formatRelativeTime(item.createdAt, t)}
-            </span>
-          </span>
-        </span>
-        {awaiting ? <span className="cxwb-badge">{t('workbench.approval.status.pending')}</span> : null}
-      </button>
-    );
+  // 偏好是持久化的本地视图状态，不随「清除筛选」重置（只清搜索/状态/类型）。
+  const applyPreferences = (next: SessionListPreferences) => {
+    setPreferences(saveSessionListPreferences(next));
   };
-
-  const group = (label: string, items: WorkbenchSessionListItem[]) => items.length > 0 ? (
-    <div className="cxwb-session-group">
-      <div className="cxwb-group-label">
-        <span>{label}</span>
-        <span className="cxwb-rail-count">{items.length}</span>
-      </div>
-      {items.map(sessionRow)}
-    </div>
-  ) : null;
+  const changeSort = (sort: SessionSortMode) => applyPreferences({ ...preferences, sort });
+  const changeDensity = (density: SessionRowDensity) => applyPreferences({ ...preferences, density });
+  const rowContext: SessionRowContext = { activeId, density: preferences.density, onRestore, t };
 
   return (
-    <div className="cxwb-rail-body wb-ux-rail" data-testid="workbench-rail">
+    <div
+      className="cxwb-rail-body wb-ux-rail"
+      data-testid="workbench-rail"
+      data-rail-sort={preferences.sort}
+      data-rail-density={preferences.density}
+    >
       <div className="cxwb-rail-head">
         <div className="cxwb-rail-title-row">
           <span className="cxwb-rail-title">{t('console.wb.sessions')}</span>
@@ -243,16 +316,33 @@ export default function WorkbenchSessionRail({
                     label: value === 'all' ? t('workbench.filter.allStatus') : sessionStatusLabel(t, value),
                   }))}
                 />
-                <Select<KindFilter>
+                <Select<SessionKindFilter>
+                  data-testid="workbench-rail-kind"
                   value={kind}
                   onChange={setKind}
                   aria-label={t('workbench.session.filter.kind')}
-                  options={KIND_FILTERS.map((value) => ({
+                  options={SESSION_KIND_FILTERS.map((value) => ({
                     value,
                     label: value === 'all' ? t('workbench.filter.allKind') : kindLabel(t, value),
                   }))}
                 />
               </div>
+              <SessionRailPreferencesPanel
+                sort={preferences.sort}
+                density={preferences.density}
+                hasMore={hasMore}
+                loadedCount={sessions.length}
+                onSortChange={changeSort}
+                onDensityChange={changeDensity}
+              />
+            </div>
+          ) : null}
+          {pageFailed ? (
+            <div className="cxwb-rail-error" role="alert">
+              <span>{error}</span>
+              <Button data-testid="workbench-rail-retry" onClick={onLoadMore}>
+                {t('workbench.action.retry')}
+              </Button>
             </div>
           ) : null}
         </div> : null}
@@ -272,7 +362,7 @@ export default function WorkbenchSessionRail({
           onOpenDiscover={onOpenDiscover}
           onToggleFavorite={onToggleFavorite}
         />
-        {error ? (
+        {error && !pageFailed ? (
           <div className="cxwb-rail-error">
             <span>{error}</span>
             <Button size="small" data-testid="workbench-rail-retry" onClick={onReload}>
@@ -281,8 +371,8 @@ export default function WorkbenchSessionRail({
           </div>
         ) : isEmpty ? (
           <div className="cxwb-rail-empty">
-            {state === 'loading' ? (
-              <span className="cxwb-rail-empty-title">{t('workbench.session.loading')}</span>
+            {state === 'idle' || state === 'loading' || loadingFiltered ? (
+              <span className="cxwb-rail-empty-title" role="status">{t('workbench.session.loading')}</span>
             ) : filterActive ? (
               <>
                 <span className="cxwb-rail-empty-icon" aria-hidden="true"><InboxOutlined /></span>
@@ -343,10 +433,10 @@ export default function WorkbenchSessionRail({
               </div>
             ) : null}
 
-            {group(t('workbench.session.groupActive'), activeItems)}
-            {group(t('workbench.session.recent'), recentItems)}
+            <SessionRailGroup label={t('workbench.session.groupActive')} items={activeItems} {...rowContext} />
+            <SessionRailGroup label={t('workbench.session.recent')} items={recentItems} {...rowContext} />
 
-            {hasMore ? (
+            {hasMore && !error ? (
               <div className="cxwb-rail-more">
                 <span className="cxwb-rail-count">
                   {t('diagwb.session.loadedCount', { loaded: sessions.length, total })}
@@ -370,14 +460,16 @@ export default function WorkbenchSessionRail({
       {isEmpty && !filterActive ? null : (
         <div className="cxwb-rail-foot">
           <Button
-            type="default"
+            type="text"
             block
             className="cxwb-rail-cta"
             icon={<PlusOutlined aria-hidden />}
+            title={t('workbench.session.new')}
+            aria-label={t('workbench.session.new')}
             data-testid="workbench-new-session"
             onClick={onNew}
           >
-            {t('workbench.session.new')}
+            <span className="cxwb-rail-cta-label">{t('workbench.session.new')}</span>
           </Button>
         </div>
       )}

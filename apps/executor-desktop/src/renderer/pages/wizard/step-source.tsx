@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import Icon from '../../components/Icon';
+import { Check, CheckCircle2, ChevronLeft, ChevronRight, RefreshCw, X } from 'lucide-react';
+import { Badge, Button, cn } from '../../ui';
 import { createCfgTexts, resolveRendererLocale } from '../../i18n';
 
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
@@ -10,17 +11,30 @@ interface SourceProbeResult {
   detail: string;
 }
 
+/** 把后端/ mock 返回的任意形状归一成结构化条目；缺字段或形状异常返回 null。 */
+function toEntry(raw: unknown): SourceProbeResult | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const ok = typeof r.ok === 'boolean' ? r.ok : null;
+  const ms = typeof r.ms === 'number' ? r.ms : null;
+  const detail = typeof r.detail === 'string' ? r.detail : '';
+  if (ok === null) return null;
+  return { ok, ms: ms ?? 0, detail };
+}
+
+type SourceProbeMap = { official: SourceProbeResult | null; mirror: SourceProbeResult | null };
+
 /**
  * 解释器下载源（第 4 步）：把「官方源 vs 国内镜像」的选择交给用户。
- *
- * 背景（desktop v1.8.1 真机实证）：国内网络 GitHub 直连经常超时/重置，官方源
- * 首次下载 CPython 直接 download_failed；默认值仍保持官方源（通用产品的中性
- * 解），但进本步自动探测一轮——官方不可达而镜像可达时**自动改选镜像**（只改
- * 未保存的表单状态，用户可见可改，完成页也会如实展示所选）。探测失败不阻塞
- * 下一步：选择可以盲选，运行期真失败仍有 executor-node 的结构化报错兜底。
+ * 探测结果缺字段或异常时显示「探测不可用」，不阻断进入下一步。
  */
 export function StepSourceView({
-  value, onChange, onBack, onNext, mirrorSource, probe,
+  value,
+  onChange,
+  onBack,
+  onNext,
+  mirrorSource,
+  probe,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -29,26 +43,25 @@ export function StepSourceView({
   /** 镜像 base URL（Wizard.tsx 持有字面量，与 ipc-handlers 两侧一致）。 */
   mirrorSource: string;
   /** 探测 IPC（由 Wizard.tsx 注入，保持 testInterpreterSource 接线锚点）。 */
-  probe: () => Promise<{ official: SourceProbeResult; mirror: SourceProbeResult }>;
+  probe: () => Promise<unknown>;
 }) {
   const [probing, setProbing] = useState(false);
-  const [results, setResults] = useState<{ official: SourceProbeResult; mirror: SourceProbeResult } | null>(null);
+  const [results, setResults] = useState<SourceProbeMap | null>(null);
   const [autoSelected, setAutoSelected] = useState(false);
 
   async function runProbe() {
     setProbing(true);
     try {
-      const r = await probe();
-      setResults(r);
-      // 推荐逻辑（进页自动跑一轮，测试按钮可重跑）：官方源不可达且镜像可达、
-      // 且用户尚未手动改过选择（仍是默认官方）时，自动改选镜像。
-      if (r.official && !r.official.ok && r.mirror && r.mirror.ok && value === '') {
+      const raw = await probe();
+      const map = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+      const next: SourceProbeMap = { official: toEntry(map.official), mirror: toEntry(map.mirror) };
+      setResults(next);
+      if (next.official && !next.official.ok && next.mirror && next.mirror.ok && value === '') {
         onChange(mirrorSource);
         setAutoSelected(true);
       }
     } catch {
-      // IPC 失败静默回落：徽标不显示，按钮可重试，选择仍可手改。
-      setResults(null);
+      setResults({ official: null, mirror: null });
     } finally {
       setProbing(false);
     }
@@ -57,72 +70,136 @@ export function StepSourceView({
   // 仅挂载时自动探测一次（value/onChange 有意不入依赖，重跑走测试按钮）
   useEffect(() => {
     runProbe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function probeBadge(key: 'official' | 'mirror') {
     if (!results) {
-      return probing
-        ? <span className="hint">{t('wizard.source.testing')}</span>
-        : null;
+      return probing ? (
+        <span className="text-xs text-fg-muted">{t('wizard.source.testing')}</span>
+      ) : null;
     }
     const r = results[key];
+    if (!r) {
+      return (
+        <Badge tone="neutral" className="source-probe shrink-0">
+          {t('wizard.source.unavailable')}
+        </Badge>
+      );
+    }
     return (
-      <span className={`source-probe ${r.ok ? 'ok' : 'fail'}`}>
-        <Icon name={r.ok ? 'check' : 'close'} className="icon-xs" />
+      <Badge
+        tone={r.ok ? 'success' : 'danger'}
+        className={cn('source-probe shrink-0', r.ok ? 'ok' : 'fail')}
+      >
+        {r.ok ? <Check className="size-3" aria-hidden="true" /> : <X className="size-3" aria-hidden="true" />}
         {r.ok ? `${t('wizard.source.reachable')} · ${r.ms}ms` : `${t('wizard.source.unreachable')} · ${r.detail}`}
-      </span>
+      </Badge>
     );
   }
 
+  const selected = value === '' ? 'official' : 'mirror';
+
+  function selectOption(next: 'official' | 'mirror') {
+    onChange(next === 'official' ? '' : mirrorSource);
+    setAutoSelected(false);
+  }
+
   return (
-    <>
-      <h1 className="wizard-title" tabIndex={-1}>{t('wizard.source.title')}</h1>
-      <div className="wizard-subtitle">{t('wizard.source.subtitle')}</div>
-      <div className="wizard-body">
-        <div className="field">
-          <div className="wizard-source-options">
-            <label className={`wizard-source-option${value === '' ? ' selected' : ''}`}>
-              <input
-                type="radio"
-                name="interpreter-source"
-                checked={value === ''}
-                onChange={() => { onChange(''); setAutoSelected(false); }}
-              />
-              <span className="wizard-source-option-main">
-                <strong>{t('wizard.source.optionOfficial')}</strong>
-                <span>{t('wizard.source.optionOfficialDesc')}</span>
-              </span>
-              {probeBadge('official')}
-            </label>
-            <label className={`wizard-source-option${value !== '' ? ' selected' : ''}`}>
-              <input
-                type="radio"
-                name="interpreter-source"
-                checked={value !== ''}
-                onChange={() => { onChange(mirrorSource); setAutoSelected(false); }}
-              />
-              <span className="wizard-source-option-main">
-                <strong>{t('wizard.source.optionMirror')}</strong>
-                <span>{t('wizard.source.optionMirrorDesc')}</span>
-              </span>
-              {probeBadge('mirror')}
-            </label>
-          </div>
-          <button className="btn wizard-inline-button" onClick={runProbe} disabled={probing}>
-            {probing ? t('wizard.source.testing') : t('wizard.source.test')}
-          </button>
-          {autoSelected && (
-            <div className="test-result ok" role="status">
-              <Icon name="check" className="icon-xs" /> {t('wizard.source.autoSelected')}
-            </div>
-          )}
-          <span className="hint">{t('wizard.source.hint')}</span>
+    <div className="flex flex-col gap-6">
+      <div>
+        <h1 className="wizard-title text-xl font-semibold tracking-tight text-fg-primary outline-none" tabIndex={-1}>
+          {t('wizard.source.title')}
+        </h1>
+        <p className="wizard-subtitle mt-1.5 text-sm text-fg-muted leading-relaxed">
+          {t('wizard.source.subtitle')}
+        </p>
+      </div>
+
+      <div className="wizard-body flex flex-col gap-3.5">
+        <div role="radiogroup" aria-label={t('wizard.source.title')} className="wizard-source-options flex flex-col gap-2.5">
+          {(
+            [
+              {
+                key: 'official' as const,
+                title: t('wizard.source.optionOfficial'),
+                desc: t('wizard.source.optionOfficialDesc'),
+              },
+              {
+                key: 'mirror' as const,
+                title: t('wizard.source.optionMirror'),
+                desc: t('wizard.source.optionMirrorDesc'),
+              },
+            ] as const
+          ).map((opt) => {
+            const isSelected = selected === opt.key;
+            return (
+              <label
+                key={opt.key}
+                className={cn(
+                  'wizard-source-option flex cursor-pointer items-center gap-3.5 rounded-xl border px-4 py-3.5 transition-colors',
+                  isSelected
+                    ? 'selected border-accent bg-subtle/60 shadow-2xs'
+                    : 'border-border-subtle bg-surface hover:border-border-default hover:bg-subtle/40',
+                )}
+              >
+                <input
+                  type="radio"
+                  name="interpreter-source"
+                  value={opt.key}
+                  checked={isSelected}
+                  onChange={() => selectOption(opt.key)}
+                  className="sr-only"
+                />
+                <span
+                  className={cn(
+                    'flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors',
+                    isSelected ? 'border-accent bg-accent' : 'border-border-strong bg-surface',
+                  )}
+                  aria-hidden="true"
+                >
+                  {isSelected && <span className="size-1.5 rounded-full bg-accent-fg" />}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium text-fg-primary">{opt.title}</div>
+                  <div className="mt-0.5 text-xs text-fg-muted leading-relaxed">{opt.desc}</div>
+                </div>
+                {probeBadge(opt.key)}
+              </label>
+            );
+          })}
         </div>
+
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={runProbe} disabled={probing} loading={probing}>
+            {!probing && <RefreshCw className="size-3.5" aria-hidden="true" />}
+            {probing ? t('wizard.source.testing') : t('wizard.source.test')}
+          </Button>
+        </div>
+
+        {autoSelected && (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-lg border border-success/25 bg-success-soft/70 px-3 py-2 text-xs text-fg-primary"
+          >
+            <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden="true" />
+            <span>{t('wizard.source.autoSelected')}</span>
+          </div>
+        )}
+
+        <p className="text-xs text-fg-muted leading-relaxed">{t('wizard.source.hint')}</p>
       </div>
-      <div className="wizard-actions">
-        <button className="btn" onClick={onBack}><Icon name="chevron-right" className="icon-xs icon-flip-h" /> {t('wizard.back')}</button>
-        <button className="btn btn-primary" onClick={onNext}>{t('wizard.next')} <Icon name="chevron-right" className="icon-xs" /></button>
+
+      <div className="wizard-actions flex items-center justify-between gap-2 pt-4 border-t border-border-subtle">
+        <Button variant="secondary" onClick={onBack}>
+          <ChevronLeft className="size-4" aria-hidden="true" />
+          {t('wizard.back')}
+        </Button>
+        <Button variant="primary" onClick={onNext}>
+          {t('wizard.next')}
+          <ChevronRight className="size-4" aria-hidden="true" />
+        </Button>
       </div>
-    </>
+    </div>
   );
 }

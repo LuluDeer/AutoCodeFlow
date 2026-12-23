@@ -26,6 +26,8 @@ import {
 import StateError from '../../components/StateError';
 import PageSkeleton from '../../components/PageSkeleton';
 import { useRaceGuard } from '../../utils/raceGuard';
+// R30：<1440 收掉 dedupeKey/createdAt（1024 保住工作项/业务对象/状态/SLA），<1024 再收业务对象。
+import { useListTableCompact, useListTableNarrow } from '../task-list/useListTableCompact';
 import { formatDateTime } from '../../utils/timeFormat';
 import '../../i18n';
 
@@ -136,6 +138,8 @@ export default function EmployeeWorkItemsTab({
   employeeId,
 }: EmployeeWorkItemsTabProps) {
   const { t } = useTranslation();
+  const isCompactTable = useListTableCompact();
+  const isNarrowTable = useListTableNarrow();
   const raceGuard = useRaceGuard();
 
   const [page, setPage] = useState(1);
@@ -186,7 +190,7 @@ export default function EmployeeWorkItemsTab({
       title: t('empDetail.workItems.col.id'),
       dataIndex: 'id',
       key: 'id',
-      width: 240,
+      width: isCompactTable ? 195 : 240,
       render: (value: string, row: WorkItem) => {
         const summary = firstDisplayableString(row.acceptanceCriteria);
         return (
@@ -214,7 +218,7 @@ export default function EmployeeWorkItemsTab({
       title: t('empDetail.workItems.col.businessObject'),
       dataIndex: 'businessObjectId',
       key: 'businessObjectId',
-      width: 170,
+      width: isCompactTable ? 140 : 170,
       render: (value: string, row: WorkItem) => {
         const name = displayName(row.businessObjectName);
         return name ? (
@@ -232,7 +236,7 @@ export default function EmployeeWorkItemsTab({
       title: t('empDetail.workItems.col.state'),
       dataIndex: 'state',
       key: 'state',
-      width: 120,
+      width: isCompactTable ? 100 : 120,
       render: (value: WorkItemState) => (
         <Tag
           color={WORK_ITEM_STATE_TONES[value] ?? 'default'}
@@ -247,7 +251,7 @@ export default function EmployeeWorkItemsTab({
       title: t('empDetail.workItems.col.priority'),
       dataIndex: 'priority',
       key: 'priority',
-      width: 90,
+      width: isCompactTable ? 65 : 90,
       render: (value: number) => <Text strong>{value}</Text>,
     },
     {
@@ -274,7 +278,7 @@ export default function EmployeeWorkItemsTab({
       title: t('empDetail.workItems.col.sla'),
       dataIndex: 'slaAt',
       key: 'slaAt',
-      width: 220,
+      width: isCompactTable ? 190 : 220,
       render: (_: string | null | undefined, row: WorkItem) => {
         if (!row.slaAt) {
           return row.slaExpired ? (
@@ -307,6 +311,21 @@ export default function EmployeeWorkItemsTab({
       render: (value: string) => formatDateTime(value),
     },
   ];
+
+  // R30：<1440 只留 工作项/业务对象/状态/优先级/SLA（195+140+100+65+190=690
+  // ≤ 726 内容宽）；<1024 再收业务对象列（550）；≥1440 七列全量恢复（1220）。
+  const visibleColumns = isCompactTable
+    ? columns.filter((column) => {
+        const key = String(column.key);
+        if (key === 'dedupeKey' || key === 'createdAt') return false;
+        if (key === 'businessObjectId') return !isNarrowTable;
+        return true;
+      })
+    : columns;
+  const scrollX = visibleColumns.reduce(
+    (sum, column) => sum + (typeof column.width === 'number' ? column.width : 0),
+    0,
+  );
 
   return (
     <div className="emp-detail-tab-stack" data-testid="emp-tab-work-items">
@@ -347,12 +366,13 @@ export default function EmployeeWorkItemsTab({
         </div>
       ) : (
         <Table<WorkItem>
+          rootClassName="cx-table-scroll"
           rowKey="id"
           size="middle"
           loading={loading}
           dataSource={rows}
-          columns={columns}
-          scroll={{ x: 1220 }}
+          columns={visibleColumns}
+          scroll={{ x: scrollX }}
           pagination={{
             current: result.page ?? page,
             pageSize,

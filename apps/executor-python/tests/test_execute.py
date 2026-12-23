@@ -3255,12 +3255,12 @@ def test_reject_pulled_execution_callback_carries_failure_reason(monkeypatch):
     monkeypatch.setattr(execute_module, 'get_current_token', AsyncMock(return_value='tok'))
 
     asyncio.run(execute_module.reject_pulled_execution(
-        'exec-reject-1', 'no capacity', traceparent='trc-1'))
+        'exec-reject-1', 'no capacity', traceparent='00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'))
 
     assert captured['payload']['executionId'] == 'exec-reject-1'
     assert captured['payload']['status'] == 'failed'
     assert captured['payload']['failureReason'] == 'unknown'
-    assert captured['payload']['traceparent'] == 'trc-1'
+    assert captured['payload']['traceparent'] == '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'
     assert '执行器拒绝了拉取到的派发任务' in captured['payload']['errorMessage']
 
 

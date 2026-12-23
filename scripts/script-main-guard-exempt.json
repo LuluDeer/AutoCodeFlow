@@ -217,6 +217,10 @@
     {
       "path": "scripts/demo-employee-desk-seed.selftest.mjs",
       "why": "无 export 的可执行 selftest：只作为 CLI 直接执行，不可被 import 复用"
+    },
+    {
+      "path": "scripts/platform-logs-config.selftest.mjs",
+      "why": "R34 F8 配置断言 selftest：只作为 CLI 直接执行，不可被 import 复用"
     }
   ]
 }

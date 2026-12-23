@@ -58,8 +58,8 @@
  *      头注 —— 这处分叉的源码**读起来各自都自洽**（"private-lan 恒放行"在 executor
  *      姿态里是有注释的有意行为），只有跑起来才知道每格给的是 allow 还是 deny。
  *   ② 判据是**逐格**的：`networkPolicy.addresses` 里每个「地址类」× 开关两态 =
- *      一格（由**数据**推出，不是数文案里的"六类"——`switch.semantics` 那句
- *      "其余五类"后面其实列了六个名字，数文案就会把覆盖面写成假的）。
+ *      一格（由**数据**推出，不数文案里的数字——`switch.semantics` 现写
+ *      "其余六类"，但名字里的数字只是**声称**的覆盖面；数文案就会把覆盖面写成假的）。
  *      **每一格都要求 node / python / admin 三侧**都与契约一致。
  *   ③ 不一致**不直接判红**：必须先被 `scripts/protocol-four-way-allowlist.json`
  *      显式登记（`id/scope/why/owner/review_by/knownGapId`）。没登记 ⇒ 红；

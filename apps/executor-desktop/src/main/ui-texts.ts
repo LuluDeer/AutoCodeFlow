@@ -39,6 +39,10 @@ export const UI_TEXTS: Record<UiLocale, Record<string, string>> = {
     'notify.localApproval.title': '本地会话待审批',
     'notify.localApproval.body': '会话「{title}」正在等待你的审批，点击回到工作台处理',
     'notify.localApproval.bodyGeneric': '有本地会话正在等待你的审批，点击回到工作台处理',
+    // 本地会话成功终态（正文只带清洗后的会话标题）
+    'notify.localDone.title': '本地会话已完成',
+    'notify.localDone.body': '会话「{title}」已完成，点击回到工作台查看',
+    'notify.localDone.bodyGeneric': '有本地会话已完成，点击回到工作台查看',
     // R6：本地会话进入失败终态（正文只带清洗后的标题 + 可选失败原因摘要）
     'notify.localFailed.title': '任务失败',
     'notify.localFailed.body': '会话「{title}」执行失败：{reason}。点击回到工作台查看',
@@ -96,6 +100,10 @@ export const UI_TEXTS: Record<UiLocale, Record<string, string>> = {
     'notify.localApproval.title': 'Local session awaiting approval',
     'notify.localApproval.body': 'Session "{title}" is waiting for your approval. Click to open the workbench.',
     'notify.localApproval.bodyGeneric': 'A local session is waiting for your approval. Click to open the workbench.',
+    // Local session reached a successful terminal state (body only carries the sanitized session title)
+    'notify.localDone.title': 'Local session completed',
+    'notify.localDone.body': 'Session "{title}" has completed. Click to open the workbench.',
+    'notify.localDone.bodyGeneric': 'A local session has completed. Click to open the workbench.',
     // R6: local session reached failed (body only carries sanitized title + optional failure summary)
     'notify.localFailed.title': 'Task failed',
     'notify.localFailed.body': 'Session "{title}" failed: {reason}. Click to open the workbench.',

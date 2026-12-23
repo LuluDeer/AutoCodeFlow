@@ -1,5 +1,5 @@
 # 环境变量总表（以 .env.example 为准）
-> 所属: docs/atlas/06-infra · 最后核对: 2026-12-04 · 对应代码: .env.example（632 行）、apps/admin-api/src/config/configuration.ts（Joi 校验侧）、docker-compose.yml（注入侧）
+> 所属: docs/atlas/06-infra · 最后核对: 2026-12-22 · 对应代码: .env.example（632 行）、apps/admin-api/src/config/configuration.ts（Joi 校验侧）、docker-compose.yml（注入侧）
 
 ## 怎么用
 
@@ -71,7 +71,7 @@
 | `NPM_REGISTRY_URL` / `PYPI_REGISTRY_URL` | 空=官方源 | 私服地址（compose 内默认注入 `http://registry-npm:4873`、`http://registry-pypi:8003/simple/`） |
 | `NPM_REGISTRY_TOKEN` / `NPM_REGISTRY_USER` / `NPM_REGISTRY_PASS` | 空 | S5 私服服务账号；token 优先于 user/pass（`_authToken` 行 vs `_auth` Basic 行，二者配一即可）。compose 已把 USER/PASS 注入 admin-api 与 executor-node——executor-node 侧缺省回落 `REGISTRY_USER`/`REGISTRY_PASS`（同源凭据）；独立部署执行器需显式传入 |
 | `REGISTRY_UPLOAD_TIMEOUT_MS` | `60000` | registry 上传代理超时 |
-| `REGISTRY_USER` / `REGISTRY_PASS` | `admin` / change_me | registry-pypi 服务自身凭证（仅 Basic Auth；E-34 起无 `PYPI_API_KEY`） |
+| `REGISTRY_USER` / `REGISTRY_PASS` | 空（**必须自行设置强口令**） | registry-pypi 服务自身凭证（仅 Basic Auth；E-34 起无 `PYPI_API_KEY`）；`REGISTRY_PASS` 留空时 compose 的 `${REGISTRY_PASS:?}` 直接报错，`admin/change_me`、`changeme`、`password` 等已公开/占位弱口令会被拒绝启动 |
 
 ## AI 集成
 
@@ -105,6 +105,23 @@
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `INITIAL_ADMIN_PASSWORD` | `change_me_immediately` | 首启 seed admin 用户（compose 另有默认 `INITIAL_ADMIN_EMAIL=admin@autoflow.local`） |
+
+## 可观测性（OpenTelemetry）
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `OTEL_ENABLED` | `false` | 分布式追踪总开关。默认关闭 = 零开销零行为变化（不生成 traceId、不加载 SDK） |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | 空 | OTLP/HTTP collector 基址（自动补 `/v1/traces`）或完整 URL；只有 enabled 且非空才外发 |
+| `OTEL_TRACES_SAMPLER` | `parentbased_always_on` | `always_on` / `always_off` / `traceidratio` / `parentbased_always_on` / `parentbased_always_off` / `parentbased_traceidratio`；未知值告警后回落默认，不阻断启动 |
+| `OTEL_TRACES_SAMPLER_ARG` | 空（比例默认 1） | `traceidratio` 系采样比例 0~1 |
+| `OTEL_EXPORTER_OTLP_HEADERS` | 空 | OTLP/HTTP header（W3C `key=value,key2=value2`，值可 percent-encode）。**值是秘密**：只透传 exporter，绝不打印；默认空 = R34 行为 |
+| `OTEL_EXPORTER_OTLP_COMPRESSION` | 空（=none） | `none` / `gzip`；未知值告警后按 none 处理，不阻断启动 |
+| `OTEL_EXPORTER_OTLP_TIMEOUT_MS` | 空（SDK 默认 10000） | 单次 OTLP 导出超时（毫秒）；非法/≤0 忽略 |
+| `OTEL_SHUTDOWN_TIMEOUT_MS` | `5000` | forceFlush / shutdown 各自上限（毫秒），collector 不可达时停机有界 |
+| `OTEL_EXPORTER_OTLP_CERTIFICATE` | 空 | R36：OTLP/HTTPS 自定义 CA 文件路径（PEM）；不设 = Node 默认 CA 校验。读失败/非法告警（不含内容）并忽略；无跳过验证开关 |
+| `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` / `OTEL_EXPORTER_OTLP_CLIENT_KEY` | 空 | R36：mTLS 客户端证书/私钥文件路径（PEM）；**必须成对**，只配其一告警并忽略（不启用半套 mTLS） |
+
+默认关闭；默认无新增配置时与 R35 行为一致。header 值绝不进日志/错误/健康输出；TLS 材料只在 https endpoint 生效，告警不含任何 PEM/私钥内容。
 
 ## 常见坑
 

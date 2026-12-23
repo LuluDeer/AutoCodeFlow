@@ -69,6 +69,15 @@ export const BUNDLER_REL = "apps/executor-desktop/scripts/bundle-preload.cjs";
 export const CI_REL = ".github/workflows/ci.yml";
 export const RENDERER_SRC_REL = "apps/executor-desktop/src/renderer";
 export const RENDERER_ENTRY_REL = `${RENDERER_SRC_REL}/renderer.selftest.mjs`;
+/**
+ * `test:renderer` 实际依次执行的三个入口（顺序同 package.json）。
+ * 可达性按这三个根做传递闭包（静态/动态 import + for-of 数组），不再只盯单入口。
+ */
+export const RENDERER_ENTRY_RELS = [
+  `${RENDERER_SRC_REL}/ui/ui.selftest.mjs`,
+  `${RENDERER_SRC_REL}/renderer.selftest.mjs`,
+  `${RENDERER_SRC_REL}/local-agent/local-agent.selftest.mjs`,
+];
 
 /** 扫描面下界（2026-10-29 实测：src/main 下 48 个 *.selftest.ts、test:main 列 48 项）。只增不减。 */
 export const MIN_SELFTESTS = 20;
@@ -111,34 +120,34 @@ function walk(dir, out) {
   return out;
 }
 
-/** 递归收集 renderer 子树下的 `*.selftest.mjs`（入口自身除外），返回相对 renderer 根目录的 posix 短名。 */
+/** 递归收集 renderer 子树下的 `*.selftest.mjs`，返回相对 renderer 根目录的 posix 短名（含入口自身）。 */
 function walkRenderer(rootDir, dir, out) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isDirectory()) walkRenderer(rootDir, p, out);
     else if (e.name.endsWith(".selftest.mjs")) {
-      const rel = relative(rootDir, p).replace(/\\/g, "/");
-      if (rel !== "renderer.selftest.mjs") out.push(rel);
+      out.push(relative(rootDir, p).replace(/\\/g, "/"));
     }
   }
   return out;
 }
 
 /**
- * 从 renderer 入口源码里解析被接线的 selftest 说明符。
- * 两种形态都要认：① 直连 `await import('./x.selftest.mjs')` / 静态 `import ... from './x'`；
- * ② for 循环数组字面量 `for (const p of ['./a.mjs', './b.mjs']) await import(p)`。
- * 只收 `.selftest.mjs` 结尾的说明符 —— 入口里还 import 了大量 `.ts` 源文件，不算接线面。
+ * 从一份 selftest 源码里解析被接线的 selftest 说明符。
+ * 三种形态都要认：① 直连 `await import('./x.selftest.mjs')` / `import('./x.selftest.mjs')`；
+ * ② 静态 `import ... from './x.selftest.mjs'`；
+ * ③ for 循环数组字面量 `for (const p of ['./a.mjs', './b.mjs']) await import(p)`。
+ * 只收 `.selftest.mjs` 结尾的说明符 —— 入口里还 import 了大量 `.ts` 源文件与共享 helper，不算接线面。
  */
-export function parseRendererWired(entrySrc) {
+export function parseRendererWired(src) {
   const specs = new Set();
   const directRe = /(?:await\s+import|import)\(\s*['"]([^'"]+)['"]\s*\)/g;
   let m;
-  while ((m = directRe.exec(entrySrc))) specs.add(m[1]);
+  while ((m = directRe.exec(src))) specs.add(m[1]);
   const staticRe = /import\s+(?:[^'"]+?\s+from\s*)?['"]([^'"]+\.selftest\.mjs)['"]/g;
-  while ((m = staticRe.exec(entrySrc))) specs.add(m[1]);
+  while ((m = staticRe.exec(src))) specs.add(m[1]);
   const forRe = /for\s*\(\s*(?:const|let|var)\s+\w+\s+of\s*\[([^\]]*)\]/g;
-  while ((m = forRe.exec(entrySrc))) {
+  while ((m = forRe.exec(src))) {
     const strRe = /['"]([^'"]+)['"]/g;
     let s;
     while ((s = strRe.exec(m[1]))) specs.add(s[1]);
@@ -149,6 +158,68 @@ export function parseRendererWired(entrySrc) {
 /** 说明符归一为相对 renderer 目录的 posix 短名（剥 `./`、反斜杠转正斜杠）。 */
 export function normalizeRendererSpec(spec) {
   return String(spec).replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+/**
+ * 把说明符解析为相对 renderer 根的短名；裸说明符（npm 包 / 无扩展名 helper）返回 null。
+ * @param {string} importerRel 引用方相对 renderer 根的 posix 短名
+ * @param {string} spec import 说明符
+ */
+export function resolveRendererSpec(importerRel, spec) {
+  if (!String(spec).startsWith(".")) return null;
+  const s = normalizeRendererSpec(spec);
+  const dir = importerRel.includes("/") ? importerRel.slice(0, importerRel.lastIndexOf("/")) : "";
+  const parts = (dir ? `${dir}/${s}` : s).split("/");
+  const stack = [];
+  for (const seg of parts) {
+    if (seg === "." || seg === "") continue;
+    if (seg === "..") { stack.pop(); continue; }
+    stack.push(seg);
+  }
+  return stack.join("/");
+}
+
+/**
+ * 从入口根集合出发做传递闭包：跟随静态/动态 import 与 for-of 数组，
+ * 递归进入被接线的 selftest 文件。返回 `{ reachable, missing }`：
+ *   · reachable：闭包内全部 selftest 短名（含入口根）；
+ *   · missing：看似指向 `.selftest.mjs` 但目标文件不存在的边（接线漂移 → 红）。
+ */
+export function computeRendererReachable(rendererDir, entriesRel, allFiles) {
+  const allSet = new Set(allFiles);
+  const reachable = new Set();
+  const missing = [];
+  const queue = [];
+  for (const rel of entriesRel) {
+    const norm = normalizeRendererSpec(rel);
+    if (allSet.has(norm)) {
+      reachable.add(norm);
+      queue.push(norm);
+    }
+  }
+  while (queue.length > 0) {
+    const rel = queue.shift();
+    const fileAbs = join(rendererDir, rel);
+    let src;
+    try {
+      src = readFileSync(fileAbs, "utf8");
+    } catch {
+      continue;
+    }
+    for (const spec of parseRendererWired(src)) {
+      const target = resolveRendererSpec(rel, spec);
+      if (target === null) continue;
+      if (allSet.has(target)) {
+        if (!reachable.has(target)) {
+          reachable.add(target);
+          queue.push(target);
+        }
+      } else if (target.endsWith(".selftest.mjs")) {
+        missing.push(target);
+      }
+    }
+  }
+  return { reachable, missing };
 }
 
 /**
@@ -288,16 +359,15 @@ export function check({ root = process.cwd() } = {}) {
     }
   }
 
-  // ── ⑥ renderer 侧 selftest 接线（R-UX 实证）─────────────────────────────
-  // 背景：入口 `renderer.selftest.mjs` 尾部用「for 循环数组 + 4 条直连 await import」
-  // 加载 9 组 renderer 纯逻辑 selftest。此前本守卫只盯 src/main：新增 renderer
-  // selftest 忘记接线、或删掉某条 import，main 侧判据不会红，CI 照样绿。
+  // ── ⑥ renderer 侧 selftest 接线（R-UX 实证，传递闭包）─────────────────────
+  // 背景：`test:renderer` 依次跑 ui / renderer / local-agent 三个入口，入口之间与
+  // 入口内部又互相 import（composer→slash-apply 等）。可达性按三个根做传递闭包，
+  // 跟随静态/动态 import 与 for-of 数组；只盯单入口会把已被间接接线的 selftest 误判红。
   const testRenderer = pkg.scripts?.["test:renderer"];
   if (typeof testRenderer !== "string") {
     structure.push(`${PKG_REL} 里没有 \`test:renderer\` 脚本 —— renderer selftest 入口清单来源消失了（不是「都接好了」）。`);
   }
   const rendererDir = join(root, RENDERER_SRC_REL);
-  const entryAbs = join(root, RENDERER_ENTRY_REL);
   let rendererFiles = [];
   if (!existsSync(rendererDir)) {
     structure.push(`读不到目录 ${RENDERER_SRC_REL} —— renderer 扫描面为 0（不是「renderer selftest 都没了」）。`);
@@ -312,24 +382,56 @@ export function check({ root = process.cwd() } = {}) {
       );
     }
   }
-  let wiredSpecs = [];
-  if (!existsSync(entryAbs)) {
-    structure.push(`读不到 renderer 入口 ${RENDERER_ENTRY_REL} —— 无法核对 renderer selftest 接线（不是「都接好了」）。`);
-  } else if (rendererFiles.length > 0) {
-    wiredSpecs = parseRendererWired(readFileSync(entryAbs, "utf8")).map(normalizeRendererSpec);
+
+  // 入口根：优先从 test:renderer 脚本里解析 `node <*.selftest.mjs>`；解析不到再退回显式清单。
+  // 剥掉两种前缀：全仓相对路径（apps/executor-desktop/src/renderer/…）与脚本里的 src/renderer/…。
+  const toRendererRel = (rel) => {
+    let n = normalizeRendererSpec(rel);
+    for (const p of [`${RENDERER_SRC_REL}/`, "src/renderer/"]) {
+      if (n.startsWith(p)) { n = n.slice(p.length); break; }
+    }
+    return n;
+  };
+  // P-02：`node <path>` 只认「命令起点 / && || ; 之后」的真实 node 调用，
+  // 不认 echo 等字符串里的路径子串（否则三个 `echo node …` 就能让判据假绿）。
+  const NODE_SELFTEST_CMD_RE =
+    /(?:^|&&|\|\||;)\s*node\s+([^\s&|;]*\.selftest\.mjs)(?![\w.-])/g;
+  const rendererEntryRels = RENDERER_ENTRY_RELS.map((rel) => toRendererRel(rel));
+  const scriptEntryRels = typeof testRenderer === "string"
+    ? [...testRenderer.matchAll(NODE_SELFTEST_CMD_RE)].map((m) => toRendererRel(m[1]))
+    : [];
+  const entryRels = scriptEntryRels.length > 0 ? scriptEntryRels : rendererEntryRels;
+
+  // 入口文件缺失 → 结构红（不是「都接好了」）。
+  for (const rel of entryRels) {
+    if (!existsSync(join(rendererDir, rel))) {
+      structure.push(`读不到 renderer 入口 ${RENDERER_SRC_REL}/${rel} —— 无法核对 renderer selftest 接线（不是「都接好了」）。`);
+    }
   }
-  const rendererFileSet = new Set(rendererFiles);
-  const wiredSet = new Set(wiredSpecs);
-  const rendererNotWired = rendererFiles.filter((f) => !wiredSet.has(f)).sort();
-  const rendererNoSource = wiredSpecs.filter((w) => !rendererFileSet.has(w)).sort();
+  let rendererNotWired = [];
+  let rendererNoSource = [];
+  if (rendererFiles.length > 0 && structure.length === 0) {
+    const { reachable, missing } = computeRendererReachable(rendererDir, entryRels, rendererFiles);
+    rendererNotWired = rendererFiles.filter((f) => !reachable.has(f)).sort();
+    rendererNoSource = [...new Set(missing)].sort();
+  }
   if (rendererNotWired.length > 0) {
     problems.push({ kind: "renderer-not-wired", items: rendererNotWired });
   }
   if (rendererNoSource.length > 0) {
     problems.push({ kind: "renderer-no-source", items: rendererNoSource });
   }
-  if (typeof testRenderer === "string" && !/node\s+[^\s&|;]*renderer\.selftest\.mjs(?![\w.-])/.test(testRenderer)) {
-    problems.push({ kind: "renderer-entry-not-run", items: [] });
+  // test:renderer 必须真的用 `node` 执行每个显式入口根（echo 路径不算，缺一个就走不到对应闭包）。
+  const escapeEntryRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const nodeEntryRe = (rel) =>
+    new RegExp(
+      `(?:^|&&|\\|\\||;)\\s*node\\s+(?:[^\\s&|;]*\\/)?${escapeEntryRe(rel)}(?![\\w.-])`,
+    );
+  const entryNotRun = rendererEntryRels.filter(
+    (rel) => !(typeof testRenderer === "string" && nodeEntryRe(rel).test(testRenderer)),
+  );
+  if (entryNotRun.length > 0) {
+    problems.push({ kind: "renderer-entry-not-run", items: entryNotRun });
   }
 
   return { structure, problems, counts };
@@ -358,7 +460,7 @@ const BUNDLER = "// fixture：preload 自包含打包器\n";
 const desktopPkg = ({
   listed = CASES,
   buildMain = "tsc -p tsconfig.json && node scripts/bundle-preload.cjs",
-  testRenderer = "node src/renderer/renderer.selftest.mjs",
+  testRenderer = "node src/renderer/ui/ui.selftest.mjs && node src/renderer/renderer.selftest.mjs && node src/renderer/local-agent/local-agent.selftest.mjs",
 } = {}) => ({
   name: "fixture-desktop",
   private: true,
@@ -372,7 +474,7 @@ const desktopPkg = ({
 });
 
 // fixture renderer 事实源：9 组纯逻辑 selftest（前 5 个走 for 循环数组，后 4 个直连 import），
-// 与真实入口 renderer.selftest.mjs 尾部的接线形态同构。
+// 与真实入口尾部的接线形态同构。
 const RENDERER_ARRAY = [
   "pages/config/pure-logic.selftest.mjs",
   "pages/config/io-result.selftest.mjs",
@@ -388,11 +490,16 @@ const RENDERER_DIRECT = [
 ];
 const RENDERER_CASES = [...RENDERER_ARRAY, ...RENDERER_DIRECT];
 
-/** 按「数组 + 直连」两种形态拼 fixture 入口源码（反证用例可分别裁掉一边）。 */
-function rendererEntrySrc({ array = RENDERER_ARRAY, direct = RENDERER_DIRECT } = {}) {
+/** 按「数组 + 直连」两种形态拼 fixture 三个入口源码（反证用例可分别裁掉一边）。 */
+function rendererEntryFiles({ array = RENDERER_ARRAY, direct = RENDERER_DIRECT } = {}) {
   const arr = array.map((f) => `'./${f}'`).join(", ");
   const directLines = direct.map((f) => `await import('./${f}');`).join("\n");
-  return `for (const p of [${arr}]) await import(p);\n${directLines}\n`;
+  const mainSource = `for (const p of [${arr}]) await import(p);\n${directLines}\n`;
+  return {
+    [`${RENDERER_SRC_REL}/ui/ui.selftest.mjs`]: "",
+    [`${RENDERER_SRC_REL}/renderer.selftest.mjs`]: mainSource,
+    [`${RENDERER_SRC_REL}/local-agent/local-agent.selftest.mjs`]: "",
+  };
 }
 
 /** 一段最小 ci.yml：push job（desktop-selftests）+ PR 门控 job（desktop-linux-bundle）。 */
@@ -436,8 +543,8 @@ function desktopTree({
     [PKG_REL]: pkg ?? desktopPkg(),
     [CI_REL]: ci ?? ciYaml(),
     [BUNDLER_REL]: BUNDLER,
-    [RENDERER_ENTRY_REL]: rendererEntry ?? rendererEntrySrc(),
   };
+  Object.assign(files, rendererEntry ?? rendererEntryFiles());
   for (const f of selftests) files[`${SRC_REL}/${f}.ts`] = "export const ok = true;\n";
   for (const f of rendererSelftests) files[`${RENDERER_SRC_REL}/${f}`] = "export const ok = true;\n";
   for (const d of drop) delete files[d];
@@ -618,27 +725,27 @@ export function selftest() {
     { code: 1, contains: ["没有任何 `npm run typecheck:renderer`"], absent: ["脚本接线一致"] },
   );
 
-  // ── 判据⑥ 的用例：renderer 侧 selftest 接线 ──────────────────────────────
-  subprocess("⑰ 正例：renderer 9 组全部被入口加载、test:renderer 执行入口 → 绿", desktopTree(), {
+  // ── 判据⑥ 的用例：renderer 侧 selftest 接线（传递闭包）────────────────────
+  subprocess("⑰ 正例：renderer 9 组全部被入口闭包加载、test:renderer 执行入口 → 绿", desktopTree(), {
     code: 0,
     contains: [
       `${CASES.length} 个 main selftest 全部在 test:main 中且都有源文件`,
-      `${RENDERER_CASES.length} 个 selftest 全部被入口加载`,
+      `12 个 selftest 全部被入口加载`,
     ],
-    absent: ["结构错误", "没有被 renderer.selftest.mjs 接线", "没有源文件"],
+    absent: ["结构错误", "没有被任何入口闭包接线", "没有源文件"],
   });
 
   subprocess(
     "⑱ 【反证·直连 import】删掉 apps-helpers 那条直连 await import → 红并点名",
     desktopTree({
-      rendererEntry: rendererEntrySrc({
+      rendererEntry: rendererEntryFiles({
         direct: RENDERER_DIRECT.filter((f) => f !== "pages/apps/apps-helpers.selftest.mjs"),
       }),
     }),
     {
       code: 1,
       contains: [
-        "1 个 renderer selftest **没有被 renderer.selftest.mjs 接线**",
+        "1 个 renderer selftest **没有被任何入口闭包接线**",
         "src/renderer/pages/apps/apps-helpers.selftest.mjs",
       ],
       absent: ["全部被入口加载"],
@@ -648,7 +755,7 @@ export function selftest() {
   subprocess(
     "⑲ 【反证·for 数组】for 循环数组删掉 writer-layer 一项 → 红并点名",
     desktopTree({
-      rendererEntry: rendererEntrySrc({
+      rendererEntry: rendererEntryFiles({
         array: RENDERER_ARRAY.filter((f) => f !== "pages/config/writer-layer.selftest.mjs"),
       }),
     }),
@@ -672,11 +779,11 @@ export function selftest() {
   );
 
   subprocess(
-    "㉑ 【反证·入口未执行】test:renderer 不跑 renderer.selftest.mjs → 红",
+    "㉑ 【反证·入口未执行】test:renderer 不跑任何入口 → 红",
     desktopTree({ pkg: desktopPkg({ testRenderer: "echo renderer-selftest" }) }),
     {
       code: 1,
-      contains: ["test:renderer", "没有执行 renderer.selftest.mjs 入口"],
+      contains: ["test:renderer", "没有执行入口"],
       absent: ["全部被入口加载"],
     },
   );
@@ -684,7 +791,7 @@ export function selftest() {
   subprocess(
     "㉒ 【反证·接线无源】入口接线了一个不存在的 selftest → 红",
     desktopTree({
-      rendererEntry: rendererEntrySrc({
+      rendererEntry: rendererEntryFiles({
         direct: [...RENDERER_DIRECT, "pages/ghost/missing.selftest.mjs"],
       }),
     }),
@@ -702,6 +809,45 @@ export function selftest() {
       code: 1,
       contains: ["结构错误", `读不到 renderer 入口 ${RENDERER_ENTRY_REL}`],
       absent: ["脚本接线一致", "Error:", "\n    at "],
+    },
+  );
+
+  // ㉔ 【正例·传递闭包】renderer 入口间接 import local-agent 入口，后者再 import
+  // 深层 selftest —— 闭包必须沿两条边都跟到，不能只认单入口直连。
+  subprocess(
+    "㉔ 【正例·传递闭包】跨入口链式 import 仍算可达 → 绿",
+    desktopTree({
+      rendererSelftests: [...RENDERER_CASES, "pages/closure/deep.selftest.mjs"],
+      rendererEntry: {
+        [`${RENDERER_SRC_REL}/ui/ui.selftest.mjs`]: "",
+        [`${RENDERER_SRC_REL}/renderer.selftest.mjs`]:
+          rendererEntryFiles()[`${RENDERER_SRC_REL}/renderer.selftest.mjs`] +
+          "await import('./local-agent/local-agent.selftest.mjs');\n",
+        [`${RENDERER_SRC_REL}/local-agent/local-agent.selftest.mjs`]: "await import('../pages/closure/deep.selftest.mjs');\n",
+      },
+    }),
+    {
+      code: 0,
+      contains: ["全部被入口加载"],
+      absent: ["结构错误", "没有被任何入口闭包接线", "没有源文件"],
+    },
+  );
+
+  // ㉕ P-02 反证：三个入口路径只出现在 echo 里（子串判断会全绿），逐入口 node 命令判据必须红。
+  subprocess(
+    "㉕ 【反证·echo 假绿】test:renderer 只 echo 三个入口路径（没真跑 node）→ 红并点名 renderer-entry-not-run",
+    desktopTree({
+      pkg: desktopPkg({
+        testRenderer:
+          "echo node src/renderer/ui/ui.selftest.mjs && " +
+          "echo node src/renderer/renderer.selftest.mjs && " +
+          "echo node src/renderer/local-agent/local-agent.selftest.mjs",
+      }),
+    }),
+    {
+      code: 1,
+      contains: ["renderer-entry-not-run", "没有执行入口"],
+      absent: ["全部被入口加载"],
     },
   );
 
@@ -754,16 +900,16 @@ if (isMain) {
           console.error("  而且**不会有任何测试变红**（report 模式永远绿）。");
           console.error("  修法：改回 `npm run typecheck:renderer`。");
         } else if (p.kind === "renderer-not-wired") {
-          console.error("✖ " + p.items.length + " 个 renderer selftest **没有被 renderer.selftest.mjs 接线**：");
+          console.error("✖ " + p.items.length + " 个 renderer selftest **没有被任何入口闭包接线**：");
           for (const f of p.items) console.error("  · src/renderer/" + f);
-          console.error("  修法：在入口尾部的 for 循环数组或直连 await import 里补上对应说明符。");
+          console.error("  修法：在 ui / renderer / local-agent 入口的 for 循环数组或直连 await import 里补上对应说明符。");
         } else if (p.kind === "renderer-no-source") {
-          console.error("✖ renderer.selftest.mjs 接线了 " + p.items.length + " 个**没有源文件**的 renderer selftest：");
-          for (const f of p.items) console.error("  · " + f);
+          console.error("✖ 入口闭包接线了 " + p.items.length + " 个**没有源文件**的 renderer selftest：");
+          for (const f of p.items) console.error("  · src/renderer/" + f);
           console.error("  修法：删掉入口里失效的 import，或补回源文件。");
         } else if (p.kind === "renderer-entry-not-run") {
-          console.error("✖ `test:renderer` 没有执行 renderer.selftest.mjs 入口。");
-          console.error("  修法：test:renderer = \"node src/renderer/renderer.selftest.mjs\"。");
+          console.error("✖ `test:renderer` 没有执行入口（renderer-entry-not-run）：" + p.items.map((f) => "src/renderer/" + f).join(", "));
+          console.error("  修法：test:renderer 必须依次 `node` 三个入口（ui / renderer / local-agent 的 .selftest.mjs）。");
         } else if (p.kind === "no-push-job") {
           console.error("✖ 没有任何**随 push 运行**的 CI job 执行 `npm run test:main`。");
           console.error("  现状：test:main 只挂在 pull_request / workflow_dispatch / schedule 门控的 job 上，");

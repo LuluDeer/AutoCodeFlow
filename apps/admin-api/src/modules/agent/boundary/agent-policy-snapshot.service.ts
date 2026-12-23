@@ -107,6 +107,8 @@ export class AgentPolicySnapshotService
   private timer: ReturnType<typeof setInterval> | null = null;
   private unsubscribe: (() => void) | null = null;
   private refreshing: Promise<void> | null = null;
+  /** 在途刷新期间是否又收到刷新请求（失效/定时/手动）；消费一次清零。 */
+  private refreshPending = false;
 
   constructor(
     private readonly config: ConfigService,
@@ -128,7 +130,7 @@ export class AgentPolicySnapshotService
   }
 
   onModuleInit(): void {
-    // 先订阅再预热：预热窗口内发生的写也能触发一次后续刷新，不丢事件。
+    // 先订阅再预热：预热窗口内发生的写也会在在途分支排队，收尾后补刷一次，不丢事件。
     if (this.systemConfig) {
       this.unsubscribe = this.systemConfig.registerInvalidationListener(() => {
         void this.refresh();
@@ -149,15 +151,22 @@ export class AgentPolicySnapshotService
     }
     this.unsubscribe?.();
     this.unsubscribe = null;
+    // 销毁后不再补刷已排队的失效；在途 load 仍按其原语义完成。
+    this.refreshPending = false;
   }
 
   /**
    * 唯一刷新入口（预热 / 订阅 / 定时 / 测试共用）。并发调用合并成一次，
    * 避免连续广播把同一个 SELECT×4 放大。失败保留上一份好快照（最后已知安全值）。
+   * 在途期间到达的刷新请求不能丢：置 pending 位，本轮收尾后只补刷一次（有界合并），
+   * 且原 promise 等待补刷完成，await 调用方仍看到最终快照。
    */
   refresh(): Promise<void> {
-    if (this.refreshing) return this.refreshing;
-    const run = this.load()
+    if (this.refreshing) {
+      this.refreshPending = true;
+      return this.refreshing;
+    }
+    const run: Promise<void> = this.load()
       .then((next) => {
         this.snapshot = next;
       })
@@ -169,7 +178,12 @@ export class AgentPolicySnapshotService
         );
       })
       .finally(() => {
-        if (this.refreshing === run) this.refreshing = null;
+        if (this.refreshing !== run) return;
+        this.refreshing = null;
+        if (this.refreshPending) {
+          this.refreshPending = false;
+          return this.refresh();
+        }
       });
     this.refreshing = run;
     return run;

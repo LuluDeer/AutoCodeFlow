@@ -626,3 +626,18 @@ html[data-theme='dark'] .acf-orch-node--employee,
   font-size: var(--acf-font-sm);
 }
 .acf-orch-empty__mark { color: var(--acf-color-border-strong); font-size: var(--acf-font-2xl); }
+
+/* 空图起步：保留提示，同时给出可点击的「添加第一个节点」起点。 */
+.acf-orch-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--acf-space-2);
+  padding-bottom: var(--acf-space-4);
+}
+.acf-orch-empty-state .acf-orch-empty { padding-bottom: var(--acf-space-1); }
+.acf-orch-empty-state__hint {
+  margin: 0;
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+}

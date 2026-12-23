@@ -7,6 +7,7 @@ traceparent 头。admin 未开追踪时不带头——全部路径零行为变�
 """
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -208,3 +209,110 @@ def test_send_callback_with_retry_no_header_when_no_traceparent(monkeypatch):
     # 仍存在（它不属于追踪语义）。
     assert captured['headers'].get('traceparent') is None
     assert 'x-executor-address' in captured['headers']
+
+
+# ---------------------------------------------------------------------------
+# RT-02: W3C traceparent 格式闸（非法视同缺省，不 400；header 最后防线）
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('bad', [
+    VALID_TRACEPARENT + '\nX-Evil: 1',
+    VALID_TRACEPARENT + '\n',
+    VALID_TRACEPARENT + '00',
+    '00-00000000000000000000000000000000-00f067aa0ba902b7-01',
+    '00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01',
+    'ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
+    VALID_TRACEPARENT.upper(),
+    'not-a-traceparent',
+    '',
+])
+def test_is_valid_traceparent_rejects(bad):
+    from traceparent import is_valid_traceparent
+    assert is_valid_traceparent(bad) is False
+
+
+def test_is_valid_traceparent_accepts():
+    from traceparent import is_valid_traceparent
+    assert is_valid_traceparent(VALID_TRACEPARENT) is True
+    assert is_valid_traceparent('01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00') is True
+    assert is_valid_traceparent(None) is False
+    assert is_valid_traceparent(123) is False
+
+
+@pytest.mark.parametrize('bad', [
+    '00-00000000000000000000000000000000-00f067aa0ba902b7-01',
+    'ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
+    VALID_TRACEPARENT.upper(),
+    VALID_TRACEPARENT + '00',
+])
+def test_execute_invalid_traceparent_ignored_but_accepted(auth_client, monkeypatch, bad):
+    from routers import execute as execute_module
+    original_count = sched.running_count
+    sched.running_count = 0
+    monkeypatch.setattr(execute_module.asyncio, 'create_task', _noop_create_task())
+    execution_id = 'exec-trace-bad-' + str(abs(hash(bad)) % 100000)
+    try:
+        response = auth_client.post(
+            '/api/execute',
+            headers={'traceparent': bad},
+            json={
+                'executionId': execution_id,
+                'task': {'name': 'test', 'runtime': 'python', 'script': 'pass'},
+            },
+        )
+        entry = execute_module.get_live_execution(execution_id)
+    finally:
+        sched.running_count = original_count
+        if entry is not None:
+            execute_module.unregister_live_execution(execution_id)
+    assert response.status_code == 200
+    assert entry is not None
+    assert entry.traceparent is None
+
+
+def test_callback_batch_header_skips_invalid_traceparent(monkeypatch):
+    from routers import execute as execute_module
+
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+
+    async def fake_self_heal(client, method, url, *, token=None, headers=None, **kwargs):
+        captured['headers'] = headers
+        return FakeResponse()
+
+    monkeypatch.setattr(execute_module, 'request_with_self_heal', fake_self_heal)
+    monkeypatch.setattr(execute_module, 'get_current_token', AsyncMock(return_value='tok'))
+    ok = asyncio.run(execute_module._send_callback_batch_with_retry(
+        'http://admin:3105/api/executions/callback',
+        [
+            {'executionId': 'bad', 'status': 'success', 'traceparent': VALID_TRACEPARENT + '\nX-Evil: 1'},
+            {'executionId': 'good', 'status': 'success', 'traceparent': VALID_TRACEPARENT},
+        ],
+    ))
+    assert ok is True
+    assert captured['headers']['traceparent'] == VALID_TRACEPARENT
+    assert '\n' not in captured['headers']['traceparent']
+
+
+def test_callback_batch_header_omitted_when_all_invalid(monkeypatch):
+    from routers import execute as execute_module
+
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+
+    async def fake_self_heal(client, method, url, *, token=None, headers=None, **kwargs):
+        captured['headers'] = headers
+        return FakeResponse()
+
+    monkeypatch.setattr(execute_module, 'request_with_self_heal', fake_self_heal)
+    monkeypatch.setattr(execute_module, 'get_current_token', AsyncMock(return_value='tok'))
+    ok = asyncio.run(execute_module._send_callback_batch_with_retry(
+        'http://admin:3105/api/executions/callback',
+        [{'executionId': 'bad', 'status': 'success', 'traceparent': 'not-a-traceparent'}],
+    ))
+    assert ok is True
+    assert 'traceparent' not in captured['headers']
