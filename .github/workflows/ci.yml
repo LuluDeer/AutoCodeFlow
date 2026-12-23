@@ -458,8 +458,9 @@ jobs:
   # 改造前单 job 串行 13 步，develop push 实测 947s，其中 `E2E (auth/executors/
   # tasks/approvals)` 单独 683s（--runInBand 是为规避 admin seed 的 users_email_key
   # 竞态，不是用例必须串行）。现在：
-  # · 3 个分片各用**独立数据库 + 独立 runner**，`jest --shard=N/3 --runInBand`
-  #   在库内仍串行（保留 scale/seed 语义），跨片互不共享 DB ⇒ 竞态消失；
+  # · 3 个分片各用**独立 runner + 各自一份 PG/Redis service**（库名保持
+  #   autoflow_test，兼容 e2e spec 既有假设），`jest --shard=N/3 --runInBand`
+  #   在片内仍串行（保留 scale/seed 语义），跨片天然不共享 DB ⇒ 竞态消失；
   # · 其余真栈步骤（heartbeat/pg race、agent realtime、attemptseq、hardening、
   #   audit-verify）本就自建一次性库，收进一个并行 job。
   # 逐条 `npm run` / `bash scripts/...` 文本保留 ⇒ check-api-e2e-collected /
@@ -499,7 +500,7 @@ jobs:
       DB_PORT: 5432
       DB_USERNAME: autoflow
       DB_PASSWORD: test
-      DB_DATABASE: autoflow_e2e_shard_${{ matrix.shard }}
+      DB_DATABASE: autoflow_test
       REDIS_HOST: localhost
       REDIS_PORT: 6379
       JWT_SECRET: test-jwt-secret-32chars-long-here
@@ -525,13 +526,9 @@ jobs:
       # CI 报 Cannot find module 'express'）；与 selftests job 同款两处都装。
       - run: npm ci --no-audit --no-fund
         working-directory: apps/executor-node
-      # 每个 runner 的 PG 服务只建了 autoflow_test；分片库按 shard 号独立创建，
-      # 从根上消除跨片共享 DB 导致的 users_email_key 竞态。
-      - name: Create shard database
-        working-directory: apps/admin-api
-        # 不依赖 runner 是否预装 createdb：用 admin-api 已装的 pg 客户端建库。
-        run: |
-          node -e "const {Client}=require('pg');(async()=>{const c=new Client({host:'localhost',user:'autoflow',password:'test',database:'autoflow_test'});await c.connect();await c.query('CREATE DATABASE \"autoflow_e2e_shard_${{ matrix.shard }}\"');await c.end();})().catch(e=>{console.error(e);process.exit(1)})"
+      # 每个分片跑在**独立 runner** 上、各自带一份 PG/Redis service：库名仍是
+      # autoflow_test（e2e spec 的既有假设），跨片天然不共享 DB；片内仍
+      # --runInBand ⇒ admin seed 的 users_email_key 竞态不存在。
       - name: Apply migrations for e2e
         run: npm run migration:run
         working-directory: apps/admin-api
