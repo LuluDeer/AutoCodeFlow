@@ -141,6 +141,9 @@ import { WorkItemService } from "./objects/work-item.service";
     EmployeeDecisionService,
     BrainDecisionService,
     EmployeeTaskBoardService,
+    // R38 P0-1：A2A 入站委派复用工作项的冻结状态机（`WorkItemService.transition`
+    // 的条件写），不另写一套状态迁移。只追加导出，不改任何现有 provider 行为。
+    WorkItemService,
   ],
 })
 export class EmployeeModule {}

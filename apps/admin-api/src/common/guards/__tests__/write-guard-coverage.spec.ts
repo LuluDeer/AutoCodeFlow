@@ -648,6 +648,14 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         // FEAT-21：任务 webhook 入站触发——per-task secret HMAC（webhook-hmac.util），
         // 与 applications/alerts webhook 同一安全范式。
         "TaskWebhookController.trigger",
+        // R38 P0-1：A2A 入站委派机器面（外部 agent / CI / 业务系统派活）。
+        // 与 P4-E gate 面同一范式：@Public 给全局 JwtAuthGuard 让路，真正的
+        // 鉴权在 A2aAuthGuard——只接受 acf_ API Key（bearer），并按
+        // api_keys.scopes 的 a2a:task:create|read|cancel 词判定。刻意**不要求**
+        // manage 档（§5.2：manage 覆盖太多写工具，外部集成方不该被授予它）。
+        // 取消走既有会话中止（AgentEventStreamService.requestAbort），不新造。
+        "A2aTaskController.create",
+        "A2aTaskController.cancel",
       ].sort(),
     );
   });
