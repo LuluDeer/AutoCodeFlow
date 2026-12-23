@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 478 个操作，覆盖 413 个路径。
+共 480 个操作，覆盖 415 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1830,6 +1830,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employee-desk/{employeeId}/access-requests` | 申请开通员工授权 |
 | DELETE | `/employee-desk/{employeeId}/favorite` | 取消收藏员工（幂等） |
 | PUT | `/employee-desk/{employeeId}/favorite` | 收藏员工（幂等） |
+| GET | `/employee-desk/{employeeId}/memories` | 本人可见的员工记忆（四域聚合只读面，可按 scope 收窄） |
 | GET | `/employee-desk/{employeeId}/sessions` | 我的该员工会话历史 |
 | POST | `/employee-desk/{employeeId}/sessions` | 以员工身份发起会话 |
 | GET | `/employee-desk/{employeeId}/task-board` | 员工工作事实列表 |
@@ -1842,6 +1843,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employee-desk/local-file-access/{requestId}/bind` | 将本地文件访问申请绑定到个人桌面节点 |
 | POST | `/employee-desk/local-file-access/{requestId}/decision` | 记录个人桌面节点上的本地文件访问决定 |
 | POST | `/employee-desk/local-file-access/sessions/{sessionId}` | 为本人的员工会话申请单次本地文件访问 |
+| GET | `/employee-desk/sessions/{sessionId}/artifacts` | 本人员工会话的产物列表（只读） |
 | GET | `/employee-grant-requests` | 员工授权申请队列（status 过滤，requestedAt 倒序） |
 | POST | `/employee-grant-requests/{id}/approve` | 批准授权申请（幂等复用既有 active grant） |
 | POST | `/employee-grant-requests/{id}/reject` | 拒绝授权申请（仅 pending 可拒） |
