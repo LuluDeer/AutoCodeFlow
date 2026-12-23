@@ -47,6 +47,11 @@ export const JWT_ONLY_API_KEY_PATHS: readonly string[] = [
   "auth",
   "users",
   "config",
+  // P0-1（应用注册表）：注册/撤销接入客户端等于铸造或停用「平台的对外身份」。
+  // RolesGuard 虽然对 ApiKeyUser 恒拒（无 role 字段），但那是**字段缺失的副作用**
+  // 而非显式裁定（见本文件 SEC-KEY-CFG 的同一结论）；把它并进本表后，任何
+  // `acf_` 凭据打到这里直接 401，连作用域矩阵都不进。
+  "app-clients",
 ];
 
 /** Extract the raw bearer credential from the Authorization header. */
