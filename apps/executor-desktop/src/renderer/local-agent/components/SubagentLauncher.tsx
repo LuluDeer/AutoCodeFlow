@@ -103,24 +103,22 @@ export default function SubagentLauncher({
 
   if (!open) {
     return (
-      <div className="shrink-0 border-b border-border-subtle bg-subtle/25 px-5 py-1.5">
-        <button
-          ref={launchRef}
+      <button
+        ref={launchRef}
           type="button"
-          className="rounded-control px-1 text-ui-xs text-fg-secondary outline-none hover:text-fg-primary focus-visible:ring-1 focus-visible:ring-focus-ring"
-          data-testid="wb-subagent-launch"
-          aria-label={subagentsT('subagent.launchAria')}
-          onClick={() => { setError(null); setOpen(true); }}
-        >
-          {subagentsT('subagent.launch')}
-        </button>
-      </div>
+        className="shrink-0 whitespace-nowrap rounded-control px-1 text-ui-xs text-fg-secondary outline-none hover:text-fg-primary focus-visible:ring-1 focus-visible:ring-focus-ring cursor-pointer"
+        data-testid="wb-subagent-launch"
+        aria-label={subagentsT('subagent.launchAria')}
+        onClick={() => { setError(null); setOpen(true); }}
+      >
+        {subagentsT('subagent.launch')}
+      </button>
     );
   }
 
   return (
     <section
-      className="shrink-0 border-b border-border-subtle bg-subtle/25 px-5 py-2"
+      className="w-full rounded-lg border border-border-subtle bg-subtle/25 px-3 py-2"
       data-testid="wb-subagent-form"
       role="group"
       aria-label={subagentsT('subagent.title')}

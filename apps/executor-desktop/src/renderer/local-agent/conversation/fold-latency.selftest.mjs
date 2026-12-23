@@ -292,6 +292,10 @@ const approval = (key, createdAt, status = 'granted') => ({ key, title: 'a', det
   ok(paneSrc.includes('data-testid="wb-turn-activity-cancelled"'), '取消徽标有固定 testid');
   ok(paneSrc.includes('data-testid="wb-turn-activity-pending"'), '保留 wb-turn-activity-pending');
   ok(paneSrc.includes('unit.pendingApprovalCount > 0'), 'pending 计数条件独立于展开状态');
+  ok(paneSrc.includes('<StepGroupRow'), 'W4：组头呈现走 StepGroupRow 人话摘要');
+  ok(!paneSrc.includes('unit.kinds.map'), 'W4：组头不再拼 kind 列表');
+  ok(paneSrc.includes('open={activityExpanded}'), 'W4：StepGroupRow 受控于 foldDisclosureCache 展开态');
+  ok(paneSrc.includes('actionsForStep='), 'W4：回滚/分叉菜单经 actionsForStep 保留');
 
   const turnUnitsSrc = readFileSync(resolve(here, 'turn-units.ts'), 'utf8');
   ok(!turnUnitsSrc.includes("from './fold-latency'"), 'turn-units 不静态 import fold-latency（旧 selftest 依赖注入不破）');

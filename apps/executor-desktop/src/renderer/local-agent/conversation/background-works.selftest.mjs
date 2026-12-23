@@ -277,9 +277,10 @@ resetHooks();
   assert.match(paneSrc, /backgroundWorks\.items\.length > 0 \? \(\s*<BackgroundWorksPanel/, '空工作不挂载整块面板');
   assert.match(
     paneSrc,
-    /data-testid="wb-conversation-status-strip"[\s\S]*?<BackgroundWorksPanel[\s\S]*?className="wb-conversation-scroll/,
-    '面板必须插在状态条之后、滚动区之前',
+    /className="wb-conversation-scroll[\s\S]*?<ConversationFlowLine[\s\S]*?<BackgroundWorksPanel/,
+    'W2：面板收进对话流内展开区（滚动区之后、流内行之下）',
   );
+  assert.ok(!paneSrc.includes('wb-conversation-status-strip'), 'W2：顶部状态条横幅已移除');
   const pageSrc = readFileSync(resolve(root, '..', 'pages', 'LocalWorkbenchRender.tsx'), 'utf8');
   assert.match(pageSrc, /projectBackgroundWorks\(c\.sessions, c\.selectedId\)/, '组合层投影真实会话列表');
   assert.match(pageSrc, /onOpenBackgroundWork: c\.selectSession/, '打开入口调用现有 selectSession');

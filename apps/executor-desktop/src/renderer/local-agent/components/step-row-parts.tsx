@@ -6,6 +6,7 @@ import { Check, Copy, FileDiff } from 'lucide-react';
 import { cn } from '../../ui';
 import { lt } from '../texts';
 import { messageRenderT } from '../message-render-texts';
+import { tStepRow } from '../texts-step-row';
 import type { FormattedDiff } from '../view-model';
 import type { LocalStep, LocalToolPart } from '../types';
 
@@ -96,6 +97,38 @@ function toolOutputTruncatedText(max: number, shownText: string, totalChars?: nu
   return lt('localWb2.tool.outputTruncated', max, lines, totalChars ?? 0);
 }
 
+/** W3：开发者字段（工具名/路径/命令/耗时/token/增删行）只进展开详情层。 */
+export interface StepRowMeta {
+  toolName?: string;
+  target?: string;
+  durationLabel?: string | null;
+  usageLabel?: string | null;
+  changesLabel?: string | null;
+}
+
+function renderStepRowMeta(meta?: StepRowMeta): React.JSX.Element | null {
+  const rows: Array<[string, string]> = [];
+  if (meta?.toolName) rows.push([tStepRow('stepRow.meta.tool'), meta.toolName]);
+  if (meta?.target) rows.push([tStepRow('stepRow.meta.target'), meta.target]);
+  if (meta?.durationLabel) rows.push([tStepRow('stepRow.meta.duration'), meta.durationLabel]);
+  if (meta?.usageLabel) rows.push([tStepRow('stepRow.meta.usage'), meta.usageLabel]);
+  if (meta?.changesLabel) rows.push([tStepRow('stepRow.meta.changes'), meta.changesLabel]);
+  if (rows.length === 0) return null;
+  return (
+    <div data-testid="step-row-meta" className="rounded-md border border-border-subtle bg-app/85 px-2.5 py-1.5">
+      <p className="text-ui-xs font-medium text-fg-muted">{tStepRow('stepRow.meta.title')}</p>
+      <dl className="mt-1 space-y-0.5">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex min-w-0 items-baseline gap-2 text-ui-xs">
+            <dt className="w-10 shrink-0 text-fg-subtle">{label}</dt>
+            <dd className="min-w-0 flex-1 truncate font-mono text-fg-secondary" title={value}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 export function renderStepRowDetails({
   step,
   part,
@@ -110,6 +143,7 @@ export function renderStepRowDetails({
   unifiedDiff,
   diffBinary,
   texts,
+  meta,
 }: {
   step: LocalStep;
   part: LocalToolPart | null;
@@ -124,9 +158,11 @@ export function renderStepRowDetails({
   unifiedDiff: { lines: UnifiedDiffLine[]; added: number; removed: number } | null;
   diffBinary: boolean;
   texts: StepRowTexts;
+  meta?: StepRowMeta;
 }): React.JSX.Element {
   return (
     <div className="space-y-2 border-t border-border-subtle/75 bg-subtle/20 px-2.5 py-2">
+      {renderStepRowMeta(meta)}
       {isConclusion && hasDetail ? (
         <div className="overflow-hidden rounded-md border border-border-subtle bg-app/85">
           <div className="flex items-center justify-between gap-2 border-b border-border-subtle/80 bg-subtle/45 px-2.5 py-1">

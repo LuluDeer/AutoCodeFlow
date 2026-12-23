@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   ChevronRight,
   Copy,
-  FileDiff,
   FilePenLine,
   FileText,
   Search,
@@ -29,9 +28,11 @@ import {
 import { copyConclusionText, hasClipboardBridge } from '../api';
 import { lt } from '../texts';
 import { tResult } from '../texts-result';
-import { ctxNumber, tCtx } from '../texts-context';
+import { ctxNumber } from '../texts-context';
+import { tStepRow } from '../texts-step-row';
 import type { LocalStep } from '../types';
 import { renderStepRowDetails, buildUnifiedDiffLines } from './step-row-parts';
+import { humanStepTitle, stepGroupSummary, stepHumanStatus } from './step-row-human';
 
 type CfgText = (key: string, ...args: (string | number | boolean)[]) => string;
 export function ConclusionCopyButton({ step }: { step: LocalStep }): React.JSX.Element {
@@ -342,67 +343,51 @@ export function StepRow({
   // Whisper-quiet Claude-style collapsible thinking / plan row
   if (isPlan) return <PlanStepRow step={step} sessionId={sessionId} actions={actions} />;
 
-  // 高密度可折叠工具调用行（ToolCallBlock）
-  const { name: rowName, target: rowTarget } = splitToolRowTitle(step, diff?.path);
+  // W3 人话行：折叠态只说做了什么、成没成；路径/命令/耗时/token/增删行
+  // 全部降到展开详情的技术详情层（meta），不默认暴露。
+  const { target: rowTarget } = splitToolRowTitle(step, diff?.path);
   const durationLabel = formatStepDuration(step);
-  const statusIcon = part?.status === 'error'
-    ? <XCircle className="size-3.5 shrink-0 text-danger" aria-label={lt('localWb2.tool.error')} />
-    : part?.status === 'running'
+  const humanStatus = stepHumanStatus(step);
+  const rowTitle = humanStepTitle(step, diff?.path, rowTarget);
+  const statusWord = humanStatus === 'running'
+    ? { text: tStepRow('stepRow.status.running'), className: 'text-info' }
+    : humanStatus === 'error'
+      ? { text: tStepRow('stepRow.status.failed'), className: 'text-danger' }
+      : humanStatus === 'cancelled'
+        ? { text: tStepRow('stepRow.status.cancelled'), className: 'text-warning' }
+        : humanStatus === 'ok'
+          ? { text: tStepRow('stepRow.status.done'), className: 'text-fg-subtle' }
+          : null;
+  const statusIcon = humanStatus === 'error' || humanStatus === 'cancelled'
+    ? <XCircle className={cn('size-3.5 shrink-0', humanStatus === 'cancelled' ? 'text-warning' : 'text-danger')} aria-hidden="true" />
+    : humanStatus === 'running'
       ? (
-        <span
-          className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center"
-          aria-label={lt('localWb2.tool.running')}
-        >
-          <span className="h-2 w-2 rounded-full bg-info animate-pulse" aria-hidden="true" />
+        <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+          <span className="h-2 w-2 rounded-full bg-info animate-pulse" />
         </span>
       )
-      : part?.status === 'ok'
-        ? <Check className="size-3.5 shrink-0 text-success" aria-label={lt('localWb2.tool.ok')} />
+      : humanStatus === 'ok'
+        ? <Check className="size-3.5 shrink-0 text-success" aria-hidden="true" />
         : null;
 
   const rowHeaderContent = (
     <>
       {renderSemanticStepIcon(step)}
-      <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-        <span className={cn('text-ui-sm font-medium text-fg-primary', rowTarget ? 'shrink-0' : 'truncate')}>
-          {rowName}
+      <span data-testid="step-row-title" className="min-w-0 flex-1 truncate text-ui-sm text-fg-secondary" title={rowTitle}>
+        {rowTitle}
+      </span>
+      {statusWord ? (
+        <span data-testid="step-row-status" className={cn('flex shrink-0 items-center gap-1 text-ui-xs', statusWord.className)}>
+          {statusIcon}
+          {statusWord.text}
         </span>
-        {rowTarget ? (
-          <span className="min-w-0 flex-1 truncate font-mono text-ui-xs text-fg-muted" title={rowTarget}>
-            {rowTarget}
-          </span>
-        ) : null}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        {diff ? (
-          <span className="inline-flex shrink-0 items-center gap-1 font-mono text-ui-xs tabular-nums text-fg-muted">
-            <FileDiff className="size-3 text-fg-subtle" aria-hidden="true" />
-            {unifiedDiff ? (
-              <>
-                {unifiedDiff.added > 0 ? <span className="text-success">+{unifiedDiff.added}</span> : null}
-                {unifiedDiff.removed > 0 ? <span className="text-danger">-{unifiedDiff.removed}</span> : null}
-              </>
-            ) : null}
-          </span>
-        ) : null}
-        {durationLabel ? (
-          <span className="shrink-0 font-mono text-ui-xs text-fg-subtle tabular-nums">
-            {durationLabel}
-          </span>
-        ) : null}
-        {step.usage ? (
-          <span className="hidden sm:inline shrink-0 text-ui-xs text-fg-subtle tabular-nums" title={tCtx('ctx.usage.title')}>
-            {ctxNumber(step.usage.totalTokens)} tok
-          </span>
-        ) : null}
-        {statusIcon}
-        {canExpand ? (
-          <ChevronRight
-            className="size-3.5 shrink-0 text-fg-subtle transition-transform duration-150 group-open:rotate-90"
-            aria-hidden="true"
-          />
-        ) : null}
-      </div>
+      ) : null}
+      {canExpand ? (
+        <ChevronRight
+          className="size-3.5 shrink-0 text-fg-subtle transition-transform duration-150 group-open:rotate-90"
+          aria-hidden="true"
+        />
+      ) : null}
     </>
   );
 
@@ -417,7 +402,7 @@ export function StepRow({
     >
       <div className="flex items-start gap-1.5 min-w-0">
         {canExpand ? (
-          <details className="group min-w-0 flex-1 overflow-hidden rounded-lg border border-border-subtle/80 bg-card/70 transition-colors hover:bg-card open:bg-card">
+          <details className="group min-w-0 flex-1 overflow-hidden rounded-lg transition-colors hover:bg-subtle/50 open:bg-subtle/30">
             <summary className="flex min-w-0 cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 text-left select-none [&::-webkit-details-marker]:hidden">
               {rowHeaderContent}
             </summary>
@@ -436,10 +421,20 @@ export function StepRow({
               unifiedDiff,
               diffBinary,
               texts,
+              meta: {
+                toolName: step.toolName ?? part?.tool,
+                target: rowTarget || diff?.path,
+                durationLabel,
+                usageLabel: step.usage ? `${ctxNumber(step.usage.totalTokens)} tok` : null,
+                changesLabel: unifiedDiff
+                  ? [unifiedDiff.added > 0 ? `+${unifiedDiff.added}` : '', unifiedDiff.removed > 0 ? `-${unifiedDiff.removed}` : '']
+                    .filter(Boolean).join(' ') || null
+                  : null,
+              },
             })}
           </details>
         ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border-subtle/80 bg-card/70 px-2.5 py-1.5 text-left transition-colors hover:bg-card">
+          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-subtle/50">
             {rowHeaderContent}
           </div>
         )}
@@ -448,5 +443,135 @@ export function StepRow({
         {actions ? <div className="shrink-0 pt-0.5">{actions}</div> : null}
       </div>
     </article>
+  );
+}
+
+/**
+ * W3/W4 一组步骤的人话摘要折叠行：默认只一条（如「已完成 3 步 · 用时约 8 秒」，
+ * 失败/取消用人话状态，运行中脉冲点 + 一行），展开后每步一行人话 StepRow，
+ * 开发者字段再展开单步才见。单步时摘要直接用该步的人话标题（plan 超长摘要
+ * 与 PlanStepRow 同口径走 localWb2.tool.thinking 文案）。
+ *
+ * 开合两种口径：不传 open 时内部 state（defaultOpen 初值）；传 open 时受控，
+ * 点击只回调 onToggle、由调用方翻转（如对话流 foldDisclosureCache）。
+ * 折叠时不挂载 StepRow 列表（CV-14：折叠 0 行），展开才渲染。
+ * headerTestId/headerStepId/headerTitle/headerExtra/listId/listTestId/
+ * stepWrapperClassName 供对话流保留既有 testid 与定位语义，缺省走 step-group*。
+ * elapsedMs/failedCount/cancelledCount 供调用方传入已算好的组口径（与徽标同源）。
+ */
+export function StepGroupRow({
+  steps,
+  texts,
+  sessionId,
+  actionsForStep,
+  defaultOpen = false,
+  open,
+  onToggle,
+  headerTestId,
+  headerStepId,
+  headerTitle,
+  headerExtra,
+  listId,
+  listTestId,
+  stepWrapperClassName,
+  elapsedMs,
+  failedCount,
+  cancelledCount,
+}: {
+  steps: LocalStep[];
+  texts: CfgText;
+  sessionId?: string;
+  actionsForStep?: (step: LocalStep) => React.ReactNode;
+  defaultOpen?: boolean;
+  open?: boolean;
+  onToggle?: () => void;
+  headerTestId?: string;
+  headerStepId?: string;
+  headerTitle?: string;
+  headerExtra?: React.ReactNode;
+  listId?: string;
+  listTestId?: string;
+  stepWrapperClassName?: string;
+  elapsedMs?: number | null;
+  failedCount?: number;
+  cancelledCount?: number;
+}): React.JSX.Element | null {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
+  if (steps.length === 0) return null;
+  const expanded = open ?? uncontrolledOpen;
+  const summary = stepGroupSummary(steps, { elapsedMs, failedCount, cancelledCount });
+  const single = steps.length === 1 ? steps[0] : null;
+  const summaryText = single
+    ? (single.kind === 'plan'
+      ? (single.summary && single.summary.length <= 72 ? single.summary : lt('localWb2.tool.thinking'))
+      : humanStepTitle(single))
+    : summary.text;
+  const toneIcon = summary.tone === 'running'
+    ? (
+      <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+        <span className="h-2 w-2 rounded-full bg-info animate-pulse" />
+      </span>
+    )
+    : summary.tone === 'failed' || summary.tone === 'cancelled'
+      ? <XCircle className={cn('size-3.5 shrink-0', summary.tone === 'cancelled' ? 'text-warning' : 'text-danger')} aria-hidden="true" />
+      : <Check className="size-3.5 shrink-0 text-success" aria-hidden="true" />;
+  return (
+    <details
+      className="group min-w-0 flex-1 rounded-lg transition-colors hover:bg-subtle/50 open:bg-subtle/30"
+      data-testid="step-group"
+      data-tone={summary.tone}
+      open={expanded}
+    >
+      <summary
+        className={cn(
+          'flex min-w-0 cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 text-left select-none [&::-webkit-details-marker]:hidden',
+          headerTestId,
+        )}
+        data-testid={headerTestId}
+        data-step-id={headerStepId}
+        title={headerTitle}
+        aria-expanded={expanded}
+        aria-controls={expanded ? listId : undefined}
+        onClick={(event) => {
+          // 受控/懒挂载口径下开合只由 state 驱动，拦掉 details 原生翻转避免双翻。
+          event?.preventDefault?.();
+          event?.stopPropagation?.();
+          if (open === undefined) setUncontrolledOpen(!expanded);
+          onToggle?.();
+        }}
+      >
+        {toneIcon}
+        <span data-testid="step-group-summary" className="wb-turn-activity-text min-w-0 flex-1 truncate text-ui-sm text-fg-secondary">
+          {summaryText}
+        </span>
+        {headerExtra}
+        <ChevronRight
+          className="size-3.5 shrink-0 text-fg-subtle transition-transform duration-150 group-open:rotate-90"
+          aria-hidden="true"
+        />
+      </summary>
+      {expanded ? (
+        <div
+          className="mt-1 space-y-0.5 border-l-2 border-border-subtle pb-1 pl-2.5 pr-1"
+          id={listId}
+          data-testid={listTestId ?? 'step-group-list'}
+        >
+          {steps.map((step) => (
+            <div
+              key={step.stepId ?? `${step.seq}-${step.timestamp}`}
+              className={stepWrapperClassName}
+              data-step-id={step.stepId ?? ''}
+            >
+              <StepRow
+                step={step}
+                texts={texts}
+                sessionId={sessionId}
+                actions={actionsForStep ? actionsForStep(step) : undefined}
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </details>
   );
 }

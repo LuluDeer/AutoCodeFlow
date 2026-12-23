@@ -33,6 +33,16 @@
 - **交付**：新工具 `dispatch_to_my_node`（仅 employee_chat 白名单、能力键 `node.dispatch`、逐工具人工闸、任务/节点双归属收窄、控制参数硬拒绝），派发走 `TaskService.trigger` 既有路径（D-11 前置闸内部再验）；修复 `task_executions.agentSessionId` 列无写入点（`toExecutionTriggerColumns` 统一写列），会话→执行→产物可回流。桌面侧零改动。本地能力目录级授权只交探查结论（ADR-055 决策 5），未实现。
 - **验证（最高：单测/内存替身 + 静态守卫）**：dispatch 归属 spec（拒绝路径 trigger 零调用、放行恰一次）、触发谱系 spec、gate-inventory/registry/capability-map/declaration-binding 共 8 suites 全绿；admin-api `tsc --noEmit` 绿；改动文件 eslint 绿；`check-size-caps` 全量通过（tool-registry 基线 1249→1252 重签，规格本体在 dispatch-to-my-node.ts）。未做真 PG/真执行器端到端与 make check 全量（本机无 CodeGraph）。
 - **残余/后续**：管理员需登记能力键 `node.dispatch` 并纳入员工发布版本才可用（fail-closed）；能力策略配 ask 会与逐工具闸双审批，推荐配 allow；会话详情挂产物列表读面与中台线二期协调；真机验收须断言派发→本机执行→产物回会话与跨用户 403 审计行。
+## 本次交接（2026-12-23 · 工作台对话页重构第一批：信息层级原则 + 横幅收敛 + 消息排版 + 步骤人话化）
+
+- **依据**：工作台对话页设计审计（S1 三项）与用户对主流 agent 对话产品信息层级的要求；基线 `develop@d25cc19`，分支 `feat/workbench-conversation-redesign`。审批卡合并（审计切片 4，高风险）本批未做，留后续。
+- **DESIGN.md**：`packages/workbench-ui/DESIGN.md` 新增 §2 信息层级原则（对话流唯一主角/默认只显示做了什么成没成下一步/提示三级同屏同级≤1/审批标题即问题/徽标预算/技术控件不进业务对话面），含适用面与两条硬例外（需决策与失败不得隐藏、hover 操作键盘可达）。
+- **横幅收敛**：ConversationPane 上方五层常驻横幅删除，状态收进对话流内一行轻提示+展开区（新 `ConversationFlowChrome.tsx`）；待审批定位/后台任务/子 agent 入口保留可达；配额 ≥80% 才一行轻提示（阈值口径不变）；提示分级门控同屏同级≤1，成功 4s transient，错误就地带下一步、rootCause 进折叠详情。
+- **消息排版**：助手消息去永久 chrome（图标框/姓名/时间/操作常驻行与正文缩进），正文全宽约 15px/1.75，操作 hover/focus-within 悬浮显形，结论卡同规。
+- **步骤人话化**：新 `step-row-human.ts` 人话派生 + `StepGroupRow` 组摘要折叠行接入 turn-activity 组头（「已完成 N 步 · 用时约 X」），路径/命令/token/耗时降为展开技术详情层；既有 testid/定位/回滚行为保留。
+- **验证（最高：单测/内存替身 + 静态守卫）**：`typecheck:renderer`、`test:renderer` 全链、改动 eslint、`check:i18n`（37 表/1491 键成对）、`check-size-caps` 全量均通过；新增 flow-chrome selftest 47 checks，断言只更新未删测试。**未做**真 Electron 点击与截图级视觉验收（本机无浏览器二进制），悬浮操作层覆盖正文首行、触屏无 hover 两点需真机截图复核；对话列 720px 限宽未改（审计建议 760 待定）。
+- **残余/后续**：审批卡双实现合并、输入区瘦身、会话栏/顶栏减负、空态派活示例；发布搭 desktop-v1.13.0 同车。
+- **CI 红处置（PR #256）**：`e2e-full` 15s 失败（同日 #254 亦 99s 早期失败、成功区间 381–610s）且其 legacy spec 不触桌面渲染层，判 infra/早期步骤失败、非本 PR；`desktop-e2e-smoke` 282s 失败（成功区间 222–295s）跑到 spec 阶段，逐项核对被删 testid/class/文案与 e2e 断言无交集（`wb-conversation-status-strip` 删除无 e2e 引用，其余 testid 均迁移保留），唯一可致红路径是消息反馈按钮进入 hover 显形层（`pointer-events-none` 直到 group-hover）后 e2e 直接 click 的 hit-test，已同步 `round29-conversation.spec.js` 先 hover 消息本体。失败 spec 名无日志权限未取得，此判断为静态审查 + 时长对照，未真跑 Electron 验证。
 
 ## 本次交接（2026-12-22 · R37 发布冲刺：R36 遗留清零 + 21 条新审计缺陷 + CI 全绿攻坚）
 

@@ -7,7 +7,6 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
-  Bot,
   Check,
   ChevronRight,
   Clock,
@@ -428,34 +427,31 @@ export function ConversationReceiptCard({
     });
   }
 
+  // W1（DESIGN.md 第 2 节）：结论卡与助手消息同规——去图标框/姓名/时间常驻行与
+  // 正文缩进，元信息与操作进 hover / focus-within 层；已复制/已反馈常驻显形。
+  const chromePinned = copied || currentFeedback !== null;
   return (
-    <div className="wb-msg is-assistant group/msg space-y-1.5" data-testid="wb-msg-receipt">
-      <div className="flex items-center justify-between gap-2 text-ui-xs text-fg-muted">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-subtle text-fg-secondary"
-            aria-hidden="true"
-          >
-            <Bot className="size-3" />
-          </span>
-          <span className="font-medium text-fg-secondary">{lt('localWb4.conversation.agent')}</span>
-          <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />
-          {time ? (
-            <>
-              <span className="text-border-strong" aria-hidden="true">·</span>
-              <time className="text-ui-xs text-fg-subtle tabular-nums" dateTime={time}>
-                {formatClock(time)}
-              </time>
-            </>
-          ) : null}
-        </div>
+    <div className="wb-msg is-assistant group/msg relative" data-testid="wb-msg-receipt">
+      <span className="sr-only">{lt('localWb4.conversation.agent')}</span>
+      <div
+        data-testid="wb-msg-actions"
+        className={cn(
+          'absolute -top-3 right-0 z-10 flex items-center gap-0.5 rounded-lg border border-border-subtle bg-popover px-1 py-0.5 shadow-sm transition-opacity',
+          chromePinned
+            ? 'opacity-100'
+            : 'pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100',
+        )}
+      >
+        {time ? (
+          <time className="px-1 text-ui-xs text-fg-subtle tabular-nums" dateTime={time}>
+            {formatClock(time)}
+          </time>
+        ) : null}
         <button
           type="button"
           className={cn(
-            'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-ui-xs font-medium transition-all cursor-pointer',
-            copied
-              ? 'opacity-100 text-success'
-              : 'opacity-0 text-fg-muted hover:bg-subtle hover:text-fg-primary group-hover/msg:opacity-100 focus-visible:opacity-100',
+            'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-ui-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+            copied ? 'text-success' : 'text-fg-muted hover:bg-subtle hover:text-fg-primary',
           )}
           onClick={handleCopySummary}
           title={copied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copyMessage')}
@@ -473,7 +469,7 @@ export function ConversationReceiptCard({
               aria-pressed={currentFeedback === 'up'}
               onClick={() => handleReceiptFeedback('up')}
               className={cn(
-                'inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer',
+                'inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
                 currentFeedback === 'up' ? 'bg-accent-soft text-accent' : 'text-fg-muted hover:bg-subtle',
               )}
             >
@@ -487,7 +483,7 @@ export function ConversationReceiptCard({
               aria-pressed={currentFeedback === 'down'}
               onClick={() => handleReceiptFeedback('down')}
               className={cn(
-                'inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer',
+                'inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
                 currentFeedback === 'down' ? 'bg-accent-soft text-accent' : 'text-fg-muted hover:bg-subtle',
               )}
             >
@@ -501,9 +497,11 @@ export function ConversationReceiptCard({
           {feedbackState.notice}
         </span>
       ) : null}
-      <div className="min-w-0 pl-7">
+      <div className="min-w-0">
         <div className="rounded-xl border border-border-subtle bg-card/70 px-4 py-3 space-y-2.5">
-          <MarkdownProse text={summary} testId="wb-receipt-summary" />
+          <div className="[&_p]:text-[calc(var(--ui-font-size)_+_1px)] [&_p]:leading-[1.75] [&_li]:text-[calc(var(--ui-font-size)_+_1px)] [&_li]:leading-[1.75]">
+            <MarkdownProse text={summary} testId="wb-receipt-summary" />
+          </div>
           {(files.length > 0 || showDetailsAction) ? (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle/70 pt-2 text-ui-xs">
               {files.length > 0 ? (

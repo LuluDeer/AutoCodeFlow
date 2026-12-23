@@ -111,6 +111,7 @@ export {
   ConclusionCopyButton,
   ToolOutputCopyButton,
   StepRow,
+  StepGroupRow,
   looksBinaryText,
   clipPreviewText,
   formatFileSize,

@@ -11,11 +11,14 @@ import { conversationStatusOf } from '../conversation/status-strip';
 import { conversationStatusT } from '../conversation-status-texts';
 import QuotaBanner from './QuotaBanner';
 import {
-  AlertCircle,
+  ConversationFlowLine,
+  flowExpandSummaryOf,
+  flowNoticePlan,
+  useFlowSuccessTransient,
+} from './ConversationFlowChrome';
+import {
   ArrowDown,
-  Check,
   ChevronRight,
-  Clock,
   Copy,
   Eye,
   FileText,
@@ -23,11 +26,9 @@ import {
   Paperclip,
   RotateCcw,
   Shield,
-  Sparkles,
-  Wrench,
   X,
 } from 'lucide-react';
-import { Badge, Button, IconButton, StatusDot, cn } from '../../ui';
+import { Badge, Button, IconButton, cn } from '../../ui';
 import SelectionQuoteToolbar from './SelectionQuoteToolbar';
 import {
   appendQuoteToDraft,
@@ -51,7 +52,7 @@ import { messageQueueT } from '../message-queue-texts';
 import type { ConversationMessageQueue } from '../conversation/message-queue';
 import BackgroundWorksPanel from './BackgroundWorksPanel';
 import type { BackgroundWorksView } from '../conversation/background-works';
-import type { SubagentSessionRef } from '../conversation/subagents';
+import { countActiveSubagents, type SubagentSessionRef } from '../conversation/subagents';
 import SubagentLauncher from './SubagentLauncher';
 import {
   appendWorkspaceFileMentions,
@@ -104,7 +105,6 @@ import {
   conclusionCopyText,
   deriveRunStage,
   failureCardOf,
-  failureRootCauseExcerpt,
   formatClock,
   formatRunElapsed,
   isActiveStatus,
@@ -113,7 +113,6 @@ import {
   redactResultText,
   resumeQueueHint,
   stallHintOf,
-  stepKindLabelKey,
   messageViewOf,
   visibleMessageText,
   decisionDeepLink,
@@ -121,6 +120,7 @@ import {
 import { useNowTicker } from '../../time-tick';
 import {
   StepRow,
+  StepGroupRow,
   StepActionMenu,
   RewindScopePicker,
   RewindFeedback,
@@ -587,6 +587,19 @@ export default function ConversationPane({
     stage: deriveRunStage({ status: activeSession.status, steps, updatedAt: activeSession.updatedAt }),
     t: conversationStatusT,
   });
+  // W2 提示分级：同屏同级 ≤1（error/warn 各取最高优先级一条，被压下的状态类
+  // 提示在操作错误消退后自然浮现）；成功提示走下方 transient 自动消退。
+  const noticePlan = flowNoticePlan({
+    actionError: Boolean(error), forkError: Boolean(forkError),
+    rewindError: Boolean(rewindResult && !rewindResult.ok), failure: Boolean(failureCard),
+    detailError: Boolean(detailError), stall: Boolean(stall) && !failureCard,
+    interrupted: notice === 'interrupted' && !failureCard && !stall,
+  });
+  const flowExpandSummary = flowExpandSummaryOf({
+    backgroundCount: backgroundWorks?.items.length ?? 0,
+    subsessionCount: subsessions?.length ?? 0,
+    activeSubsessionCount: countActiveSubagents(subsessions),
+  });
   const conclusionStep = [...steps].reverse().find((step) => isConclusionStep(step)) ?? null;
   const resultActionsVisible = activeSession.status === 'succeeded' && !pendingApproval;
   const copyBridgeReady = typeof api.hasClipboardBridge === 'function' && api.hasClipboardBridge();
@@ -640,6 +653,15 @@ export default function ConversationPane({
     : { truncated: false, total: 0, shown: 0 };
   const actionErrorSnapshot = error && typeof getActionErrorSnapshot === 'function' ? getActionErrorSnapshot() : null;
   const recoveryPlan = error && actionErrorSnapshot?.info.message === error ? actionErrorSnapshot.plan : null;
+
+  // W2 成功提示 transient：复制成功 / fork 已创建 / 审批回执 / rewind 成功到时自动
+  // 消退（不建全局 toast）；错误类提示不自动消退，等用户处理。
+  useFlowSuccessTransient([
+    { token: copyFeedback?.tone === 'ok' ? copyFeedback : null, clear: () => setCopyFeedback(null) },
+    { token: forkCreated, clear: () => setForkCreated(false) },
+    { token: receipt, clear: () => setReceipt(null) },
+    { token: rewindResult?.ok ? rewindResult : null, clear: () => setRewindResult(null) },
+  ]);
 
   // Auto-grow composer textarea
   usePaneEffect(() => {
@@ -1431,63 +1453,6 @@ export default function ConversationPane({
           </IconButton>
         </div>
       ) : null}
-      {statusStrip.visible ? (
-        <div
-          className="wb-conversation-status-strip flex shrink-0 items-center gap-3 overflow-hidden border-b border-border-subtle bg-subtle/35 px-5 py-1.5 text-ui-xs text-fg-muted"
-          data-testid="wb-conversation-status-strip"
-          role="group"
-          aria-label={conversationStatusT('conversationStatus.aria')}
-        >
-          <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5" data-testid="wb-conversation-status-stage">
-            <StatusDot tone={statusStrip.stageTone} />
-            <span className="whitespace-nowrap font-medium text-fg-secondary">{statusStrip.stageLabel}</span>
-          </span>
-          {statusStrip.goal ? (
-            <span className="min-w-0 flex-1 truncate text-fg-muted" data-testid="wb-conversation-status-goal">
-              <span className="mr-1 text-fg-subtle">{conversationStatusT('conversationStatus.goalLabel')}</span>
-              <span className="text-fg-secondary">{statusStrip.goal}</span>
-            </span>
-          ) : <span className="min-w-0 flex-1" />}
-          <span className="shrink-0 whitespace-nowrap tabular-nums" data-testid="wb-conversation-status-changes">
-            {conversationStatusT('conversationStatus.changes', statusStrip.changedFiles)}
-          </span>
-          {statusStrip.pendingApprovals > 0 ? (
-            <span
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-warning tabular-nums"
-              data-testid="wb-conversation-status-approvals"
-            >
-              <Shield className="size-3" aria-hidden="true" />
-              {conversationStatusT('conversationStatus.approvals', statusStrip.pendingApprovals)}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-      <QuotaBanner usageTotal={usageTotal} contextWindow={contextWindow} />
-      <SubagentLauncher
-        parentId={activeSession.id}
-        steps={steps}
-        busy={busy}
-        bridgeReady={backgroundWorksBridgeReady}
-        onCreated={handleSubagentCreated}
-      />
-      {backgroundWorks && backgroundWorks.items.length > 0 ? (
-        <BackgroundWorksPanel
-          works={backgroundWorks}
-          busy={backgroundWorksBusy}
-          bridgeReady={backgroundWorksBridgeReady}
-          onOpen={onOpenBackgroundWork ?? (() => undefined)}
-          onCancel={onCancelBackgroundWork ?? (() => undefined)}
-        />
-      ) : null}
-      {subagentActivityStripRuntime && subsessions && subsessions.length > 0 ? (
-        <subagentActivityStripRuntime.SubagentActivityStrip
-          subsessions={subsessions}
-          busy={backgroundWorksBusy}
-          bridgeReady={backgroundWorksBridgeReady}
-          onOpen={onOpenSubsession}
-          onCancel={onCancelSubsession}
-        />
-      ) : null}
       <div
         className="wb-conversation-scroll min-h-0 flex-1 overflow-y-auto focus:outline-none"
         ref={scrollRef}
@@ -1504,19 +1469,39 @@ export default function ConversationPane({
           data-testid="wb-conversation"
           tabIndex={-1}
         >
-          {queueHint ? (
-            <div
-              className="flex items-center gap-2 rounded-xl border border-info/30 bg-info-soft/35 px-3.5 py-2 text-xs text-fg-primary tabular-nums"
-              data-testid="wb-queue-hint"
-              role="status"
-              aria-live="polite"
-            >
-              <Clock className="size-3.5 text-info shrink-0" />
-              <span>{t(`localWb.status.${activeSession.status}`)} · {queueHint.text}</span>
-            </div>
-          ) : null}
+          <ConversationFlowLine
+            status={statusStrip}
+            approvalsTitle={lt('localWb4.composer.jumpApproval')}
+            queueText={queueHint ? `${t(`localWb.status.${activeSession.status}`)} · ${queueHint.text}` : null}
+            inlineEntries={(
+              <>
+                <QuotaBanner usageTotal={usageTotal} contextWindow={contextWindow} />
+                <SubagentLauncher parentId={activeSession.id} steps={steps} busy={busy}
+                  bridgeReady={backgroundWorksBridgeReady} onCreated={handleSubagentCreated} />
+              </>
+            )}
+            expandSummary={flowExpandSummary}
+            expandLabel={lt('runtimeDock.expand')}
+            collapseLabel={lt('runtimeDock.collapse')}
+            expandable={(
+              <>
+                {backgroundWorks && backgroundWorks.items.length > 0 ? (
+                  <BackgroundWorksPanel works={backgroundWorks} busy={backgroundWorksBusy}
+                    bridgeReady={backgroundWorksBridgeReady}
+                    onOpen={onOpenBackgroundWork ?? (() => undefined)}
+                    onCancel={onCancelBackgroundWork ?? (() => undefined)} />
+                ) : null}
+                {subagentActivityStripRuntime && subsessions && subsessions.length > 0 ? (
+                  <subagentActivityStripRuntime.SubagentActivityStrip subsessions={subsessions}
+                    busy={backgroundWorksBusy} bridgeReady={backgroundWorksBridgeReady}
+                    onOpen={onOpenSubsession} onCancel={onCancelSubsession} />
+                ) : null}
+              </>
+            )}
+            onLocateApprovals={jumpToApprovals}
+          />
 
-          {error ? (
+          {noticePlan.error === 'actionError' && error ? (
             recoveryPlan ? (
               <ConversationNotice
                 tone="error"
@@ -1552,25 +1537,28 @@ export default function ConversationPane({
             )
           ) : null}
 
-          {detailError ? (
+          {noticePlan.warn === 'detailError' && detailError ? (
             <ConversationNotice
               tone="warn"
               title={lt('localWb4.notice.detail')}
-              description={detailError}
+              technical={detailError}
               ctaLabel={t('localWb.action.retry')}
               onCta={onRetryDetail}
             />
           ) : null}
 
-          {failureCard ? (
+          {noticePlan.error === 'failure' && failureCard ? (
             <div className="space-y-1.5" data-testid="wb-failure-actions">
               <ConversationNotice
               tone="error"
               title={lt('localWb4.notice.failed')}
-              description={failureRootCauseExcerpt(failureCard.hint) || tDiag(failureCard.hintKey)}
+              description={tDiag(failureCard.hintKey)}
               technical={[
                 `${tDiag(failureCard.stageKey)} · ${tDiag('diag.failure.steps', failureCard.stepCount)}`,
                 `${tDiag('diag.failure.root')}: ${failureCard.rootCause ? redactResultText(failureCard.rootCause, 600) : '—'}`,
+                failureCard.hint && failureCard.hint !== failureCard.rootCause
+                  ? `${tDiag('diag.failure.original')}: ${redactResultText(failureCard.hint, 600)}`
+                  : '',
               ].filter(Boolean).join('\n')}
               ctaLabel={failureCard.cta
                 ? tDiag(failureCard.cta === 'config' ? 'diag.failure.gotoConfig' : 'diag.failure.relaunch')
@@ -1609,7 +1597,7 @@ export default function ConversationPane({
                 </div>
               ) : null}
             </div>
-          ) : stall ? (
+          ) : noticePlan.warn === 'stall' && stall ? (
             <ConversationNotice
               tone="warn"
               title={lt('localWb4.notice.stalled')}
@@ -1618,11 +1606,16 @@ export default function ConversationPane({
               onCta={onCancel}
               testId="stall-card"
             />
-          ) : notice === 'interrupted' ? (
-            <ConversationNotice tone="warn" title={lt('localWb2.recovery.interrupted')} />
+          ) : noticePlan.warn === 'interrupted' ? (
+            <ConversationNotice
+              tone="warn"
+              title={lt('localWb2.recovery.interrupted')}
+              ctaLabel={tDiag('diag.failure.relaunch')}
+              onCta={onRelaunch}
+            />
           ) : null}
 
-          {forkError ? (
+          {noticePlan.error === 'forkError' && forkError ? (
             <ConversationNotice
               tone="error"
               title={forkError}
@@ -1642,7 +1635,9 @@ export default function ConversationPane({
             />
           ) : null}
 
-          <RewindFeedback result={rewindResult} />
+          <RewindFeedback
+            result={rewindResult?.ok || noticePlan.error === 'rewindError' ? rewindResult : null}
+          />
 
           {planSteps.length > 0 ? (
             <TodoPanel
@@ -1760,7 +1755,9 @@ export default function ConversationPane({
                   return withFindScope(messageNode);
                 }
 
-                // Minimal inline collapsible tool/thinking group (Claude / Cursor style)
+                // W4：组头呈现统一走 StepGroupRow 人话摘要（单步=该步人话标题，
+                // 多步=「已完成 N 步 · 用时约 X」/失败/取消/运行中一行）；展开状态
+                // 仍由 foldDisclosureCache 受控，徽标/待审批/回滚菜单行为不变。
                 const activityKey = `${group.key}:activity-${unitIndex}`;
                 const groupHasPending = activeSession.status === 'waiting_approval'
                   && group.approvals.some((item) => item.status === 'pending');
@@ -1770,20 +1767,11 @@ export default function ConversationPane({
                 const activityExpanded = foldDisclosureCache.get(activeSession.id, activityKey) ?? defaultActivityExpanded;
                 const hasError = unit.failedCount > 0;
                 const hasCancelled = unit.cancelledCount > 0;
-                const isPlanOnly = unit.kinds.length === 1 && unit.kinds[0] === 'plan';
 
                 const toggleActivity = (): void => {
                   foldDisclosureCache.set(activeSession.id, activityKey, !activityExpanded);
                   setFoldDisclosureVersion((value) => value + 1);
                 };
-
-                // R29：单步工具行只认这一步真实的 toolPart.status，不能借会话 running 兜底，
-                // 否则历史已完成的单步工具会在会话仍运行时一直转圈、不显示成功勾。
-                const stepRunning = singleStep?.toolPart?.status === 'running';
-                const errorStep = hasError ? unit.steps.find((s) => s.toolPart?.status === 'error') : null;
-                const errorExcerpt = errorStep?.toolPart?.output
-                  ? redactResultText(errorStep.toolPart.output, 90)
-                  : '';
 
                 return (
                   <div
@@ -1791,131 +1779,56 @@ export default function ConversationPane({
                     className="wb-turn-activity pl-8"
                     data-testid="wb-turn-activity"
                   >
-                    <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
-                      {singleStep ? (
-                        <button
-                          type="button"
-                          className="wb-turn-activity-step wb-turn-activity-single inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-sm text-fg-muted transition-colors hover:bg-subtle/60 hover:text-fg-primary cursor-pointer"
-                          data-testid="wb-turn-activity-single"
-                          data-step-id={singleStep.stepId ?? ''}
-                          aria-expanded={activityExpanded}
-                          aria-controls={activityExpanded ? `${activityKey}-list` : undefined}
-                          onClick={(event) => {
-                            event?.stopPropagation?.();
-                            toggleActivity();
-                          }}
-                        >
-                          <span
-                            className={cn(
-                              'inline-flex size-4 shrink-0 items-center justify-center',
-                              hasError ? 'text-danger' : stepRunning ? 'text-accent' : 'text-fg-subtle',
-                            )}
-                            aria-hidden="true"
-                          >
-                            {hasError
-                              ? <AlertCircle className="size-3.5" />
-                              : stepRunning
-                                ? <Loader2 className="size-3.5 animate-spin" />
-                                : isPlanOnly
-                                  ? <Sparkles className="size-3.5" />
-                                  : <Wrench className="size-3.5" />}
-                          </span>
-                          <span className="wb-turn-activity-text min-w-0 truncate text-fg-secondary">
-                            {isPlanOnly
-                              ? (singleStep.summary && singleStep.summary.length <= 72 ? redactResultText(singleStep.summary) : lt('localWb2.tool.thinking'))
-                              : (singleStep.toolName && !singleStep.summary.toLowerCase().startsWith(singleStep.toolName.toLowerCase())
-                                ? `${singleStep.toolName} → ${redactResultText(singleStep.summary)}`
-                                : redactResultText(singleStep.summary))}
-                            {errorExcerpt ? ` · ${errorExcerpt}` : ''}
-                          </span>
-                          {hasError ? (
-                            <Badge tone="danger" size="sm" className="shrink-0" data-testid="wb-turn-activity-failed">
-                              {lt('localWb4.execution.failedCount', unit.failedCount)}
-                            </Badge>
-                          ) : null}
-                          {hasCancelled ? (
-                            <Badge tone="warning" size="sm" className="shrink-0" data-testid="wb-turn-activity-cancelled">
-                              {lt('localWb4.execution.cancelledCount', unit.cancelledCount)}
-                            </Badge>
-                          ) : null}
-                          {!hasError && !hasCancelled ? (
-                            stepRunning ? null : (
-                              <Check className="size-3 shrink-0 text-success" aria-hidden="true" />
-                            )
-                          ) : null}
-                          <ChevronRight
-                            className={cn(
-                              'size-3.5 shrink-0 text-fg-subtle transition-transform duration-150',
-                              activityExpanded && 'rotate-90',
-                            )}
+                    <div className="flex flex-wrap items-start gap-2 text-xs min-w-0">
+                      <StepGroupRow
+                        steps={unit.steps}
+                        texts={t as CfgText}
+                        sessionId={activeSession.id}
+                        open={activityExpanded}
+                        onToggle={toggleActivity}
+                        headerTestId={singleStep ? 'wb-turn-activity-single' : 'wb-turn-activity-toggle'}
+                        headerStepId={singleStep ? (singleStep.stepId ?? '') : undefined}
+                        headerTitle={singleStep
+                          ? undefined
+                          : (activityExpanded ? lt('localWb4.execution.hide') : lt('localWb4.execution.view', unit.sourceMessageCount))}
+                        headerExtra={(
+                          <>
+                            {hasError ? (
+                              <Badge tone="danger" size="sm" className="shrink-0" data-testid="wb-turn-activity-failed">
+                                {lt('localWb4.execution.failedCount', unit.failedCount)}
+                              </Badge>
+                            ) : null}
+                            {hasCancelled ? (
+                              <Badge tone="warning" size="sm" className="shrink-0" data-testid="wb-turn-activity-cancelled">
+                                {lt('localWb4.execution.cancelledCount', unit.cancelledCount)}
+                              </Badge>
+                            ) : null}
+                          </>
+                        )}
+                        listId={`${activityKey}-list`}
+                        listTestId="wb-turn-activity-list"
+                        stepWrapperClassName="wb-turn-activity-step"
+                        elapsedMs={unit.latencyMs}
+                        failedCount={unit.failedCount}
+                        cancelledCount={unit.cancelledCount}
+                        actionsForStep={(step) => (rewindBridgeOk && rewindCheckpoints([step]).some((point) => !point.disabled) ? (
+                          <StepActionMenu
+                            step={step}
+                            sessionId={activeSession.id}
+                            forkReady={forkBridgeOk}
+                            forkBusy={forkBusy}
+                            rewindReady={rewindBridgeOk}
+                            rewindBusy={rewindBusy}
+                            onFork={(stepId) => { void handleFork(stepId); }}
+                            onRewind={(checkpoint) => { setRewindResult(null); setRewindTarget(checkpoint); }}
                           />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="wb-turn-activity-toggle inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-sm text-fg-muted transition-colors hover:bg-subtle/60 hover:text-fg-primary cursor-pointer"
-                          data-testid="wb-turn-activity-toggle"
-                          title={activityExpanded ? lt('localWb4.execution.hide') : lt('localWb4.execution.view', unit.sourceMessageCount)}
-                          aria-expanded={activityExpanded}
-                          aria-controls={activityExpanded ? `${activityKey}-list` : undefined}
-                          onClick={(event) => {
-                            event?.stopPropagation?.();
-                            toggleActivity();
-                          }}
-                        >
-                          <span
-                            className={cn(
-                              'inline-flex size-4 shrink-0 items-center justify-center',
-                              hasError ? 'text-danger' : 'text-fg-subtle',
-                            )}
-                            aria-hidden="true"
-                          >
-                            {hasError
-                              ? <AlertCircle className="size-3.5" />
-                              : isPlanOnly
-                                ? <Sparkles className="size-3.5" />
-                                : <Wrench className="size-3.5" />}
-                          </span>
-                          <span className="shrink-0 whitespace-nowrap font-medium text-fg-secondary">
-                            {unit.kinds.map((kind) => t(stepKindLabelKey(kind))).join(' · ')}
-                          </span>
-                          <span className="shrink-0 text-fg-muted">{lt('localWb4.execution.count', unit.sourceMessageCount)}</span>
-                          {unit.latencyMs !== null && unit.latencyMs > 0 ? (
-                            <span className="shrink-0 text-xs text-fg-subtle tabular-nums">{formatRunElapsed(unit.latencyMs)}</span>
-                          ) : null}
-                          {hasError ? (
-                            <Badge tone="danger" size="sm" className="shrink-0" data-testid="wb-turn-activity-failed">
-                              {lt('localWb4.execution.failedCount', unit.failedCount)}
-                            </Badge>
-                          ) : null}
-                          {hasCancelled ? (
-                            <Badge tone="warning" size="sm" className="shrink-0" data-testid="wb-turn-activity-cancelled">
-                              {lt('localWb4.execution.cancelledCount', unit.cancelledCount)}
-                            </Badge>
-                          ) : null}
-                          {!hasError && !hasCancelled ? (
-                            groupHasPending ? (
-                              <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" />
-                            ) : (
-                              <Check className="size-3 shrink-0 text-success" aria-hidden="true" />
-                            )
-                          ) : null}
-                          {errorExcerpt ? (
-                            <span className="min-w-0 truncate text-fg-muted">{errorExcerpt}</span>
-                          ) : null}
-                          <ChevronRight
-                            className={cn(
-                              'size-3.5 shrink-0 text-fg-subtle transition-transform duration-150',
-                              activityExpanded && 'rotate-90',
-                            )}
-                          />
-                        </button>
-                      )}
+                        ) : null)}
+                      />
 
                       {unit.pendingApprovalCount > 0 ? (
                         <button
                           type="button"
-                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning hover:opacity-90 cursor-pointer"
+                          className="mt-1 inline-flex shrink-0 items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning hover:opacity-90 cursor-pointer"
                           data-testid="wb-turn-activity-pending"
                           title={lt('localWb4.composer.jumpApproval')}
                           onClick={jumpToApprovals}
@@ -1925,40 +1838,6 @@ export default function ConversationPane({
                         </button>
                       ) : null}
                     </div>
-
-                    {activityExpanded ? (
-                      <div
-                        className="mt-1 space-y-0.5 border-l-2 border-border-subtle pl-2.5"
-                        id={`${activityKey}-list`}
-                        data-testid="wb-turn-activity-list"
-                      >
-                        {unit.steps.map((step) => (
-                          <div
-                            className="wb-turn-activity-step"
-                            key={step.stepId ?? `${step.seq}-${step.timestamp}`}
-                            data-step-id={step.stepId ?? ''}
-                          >
-                            <StepRow
-                              step={step}
-                              texts={t as CfgText}
-                              sessionId={activeSession.id}
-                              actions={rewindBridgeOk && rewindCheckpoints([step]).some((point) => !point.disabled) ? (
-                                <StepActionMenu
-                                  step={step}
-                                  sessionId={activeSession.id}
-                                  forkReady={forkBridgeOk}
-                                  forkBusy={forkBusy}
-                                  rewindReady={rewindBridgeOk}
-                                  rewindBusy={rewindBusy}
-                                  onFork={(stepId) => { void handleFork(stepId); }}
-                                  onRewind={(checkpoint) => { setRewindResult(null); setRewindTarget(checkpoint); }}
-                                />
-                              ) : null}
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
                   </div>
                 );
               })}

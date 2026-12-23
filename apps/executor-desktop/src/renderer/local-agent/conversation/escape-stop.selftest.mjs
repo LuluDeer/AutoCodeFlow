@@ -205,6 +205,7 @@ const sharedStub = {
   t: T,
   StatusChip: () => createElement('span', null),
   StepRow: () => null,
+  StepGroupRow: () => null,
   StepActionMenu: () => null,
   RewindScopePicker: () => null,
   RewindFeedback: () => null,
@@ -228,6 +229,18 @@ const ConversationStepStub = {
   EmptySessionCard: () => null,
   conversationTurns: () => [],
 };
+
+// W2：流内行组件真模块注入（分级/transient 逻辑不走替身）。
+function loadFlowChrome(react) {
+  const i18n = { getRendererLocale: () => 'zh' };
+  return loadTsModule(resolve(root, 'components', 'ConversationFlowChrome.tsx'), {
+    react,
+    '../../ui': createUiStub(createElement),
+    '../conversation-status-texts': loadTsModule(resolve(root, 'conversation-status-texts.ts'), { '../i18n': i18n }),
+    '../conversation/background-works-texts': loadTsModule(resolve(here, 'background-works-texts.ts'), { '../../i18n': i18n }),
+    '../conversation/subagents-texts': loadTsModule(resolve(here, 'subagents-texts.ts'), { '../../i18n': i18n }),
+  });
+}
 
 function makeDeps(react) {
   return {
@@ -289,6 +302,8 @@ function makeDeps(react) {
     './ConversationTurnNavigator': { __esModule: true, default: () => null, turnNavItemsOf: () => [] },
     './WorkbenchDock': { focusApprovalDock: () => false },
     './QuotaBanner': { __esModule: true, default: () => null },
+    './ConversationFlowChrome': loadFlowChrome(react),
+    '../conversation/subagents': loadTsModule(resolve(here, 'subagents.ts')),
     './SelectionQuoteToolbar': { __esModule: true, default: () => null },
     '../conversation/selection-quote': {
       normalizeSelectionQuote: () => ({ text: '', truncated: false }),  // mutation-residue-ok: 夹具或默认初值字面量，truncated=false 为合法默认形状

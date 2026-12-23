@@ -416,6 +416,9 @@ const buttonWithText = (tree, label) => walk(tree).find(
     '../../ui': createUiStub(h.createElement),
     '../texts': { lt: (key) => key },
     '../message-render-texts': texts,
+    '../texts-step-row': loadTs(resolve(here, 'texts-step-row.ts'), {
+      '../i18n': { getRendererLocale: () => locale },
+    }),
   });
   const rowProps = {
     step: { seq: 1, kind: 'assistant', summary: '', detail: '结论正文', timestamp: '' },
