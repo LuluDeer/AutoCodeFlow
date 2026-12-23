@@ -376,9 +376,9 @@
             "x-i18n-en": "Task handle id"
           },
           "terminal": {
-            "description": "是否终态：done / failed / cancelled 为 true。终态后调用方应停止轮询（escalated 不是终态，是「在等人」）",
+            "description": "是否终态：成功、失败、已取消三种为 true；终态后调用方应停止轮询（升级后待人处理不算终态）",
             "type": "boolean",
-            "x-i18n-en": "Whether the state is terminal: true for done / failed / cancelled. Callers should stop polling once terminal (escalated is not terminal - it means waiting for a human)"
+            "x-i18n-en": "Whether the state is terminal: true for succeeded, failed or cancelled. Callers should stop polling once terminal (escalated - waiting for a human - is not terminal)"
           },
           "updatedAt": {
             "description": "最后更新时间（ISO8601）",
@@ -25765,12 +25765,12 @@
             "description": ""
           }
         },
-        "summary": "A2A Agent Card（标准发现端点，无鉴权）",
+        "summary": "A2A 协作卡（标准发现端点，无鉴权）",
         "tags": [
           "A2A"
         ],
         "x-i18n-en": {
-          "summary": "A2A Agent Card (standard discovery endpoint, no authentication)"
+          "summary": "A2A agent card (standard discovery endpoint, no authentication)"
         }
       }
     },
@@ -25790,12 +25790,12 @@
             "description": ""
           }
         },
-        "summary": "A2A Agent Card（别名路径，无鉴权）",
+        "summary": "A2A 协作卡（别名路径，无鉴权）",
         "tags": [
           "A2A"
         ],
         "x-i18n-en": {
-          "summary": "A2A Agent Card (alias path, no authentication)"
+          "summary": "A2A agent card (alias path, no authentication)"
         }
       }
     },

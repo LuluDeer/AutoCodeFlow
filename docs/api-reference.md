@@ -1664,8 +1664,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
-| GET | `/.well-known/agent-card.json` | A2A Agent Card（标准发现端点，无鉴权） |
-| GET | `/a2a/agent-card.json` | A2A Agent Card（别名路径，无鉴权） |
+| GET | `/.well-known/agent-card.json` | A2A 协作卡（标准发现端点，无鉴权） |
+| GET | `/a2a/agent-card.json` | A2A 协作卡（别名路径，无鉴权） |
 | GET | `/a2a/agents/{employeeId}/card` | 员工能力卡（只列已发布 ∧ 我有授权的员工，能力为 E ∩ G） |
 | POST | `/a2a/tasks` | 受理一次委派（202 + 任务句柄；同幂等键重放不新建行） |
 | GET | `/a2a/tasks/{taskId}` | 按句柄查状态（O(1) 读；state 为 work_item 八态，escalated 不是错误） |

@@ -2988,7 +2988,6 @@
   "任务句柄 id": "Task handle id",
   "对外状态（八态词表，含 blocked / escalated）": "External state (the eight-state vocabulary, including blocked / escalated)",
   "状态原因（机器可读）：waiting_human_approval / budget_exceeded / cancelled / dispatch_failed:*": "State reason (machine-readable): waiting_human_approval / budget_exceeded / cancelled / dispatch_failed:*",
-  "是否终态：done / failed / cancelled 为 true。终态后调用方应停止轮询（escalated 不是终态，是「在等人」）": "Whether the state is terminal: true for done / failed / cancelled. Callers should stop polling once terminal (escalated is not terminal - it means waiting for a human)",
   "任务级 SLA（ISO8601，可能为 null）": "Task-level SLA (ISO8601, may be null)",
   "升级给的具体人（v1 恒为 null：升级对象在内部审批单上）": "The specific person escalated to (always null in v1: the escalation target lives on the internal approval)",
   "执行输出（终态后从 agent 会话取 summary/result；否则 null）": "Execution output (summary/result read from the agent session once terminal; otherwise null)",
@@ -3047,8 +3046,6 @@
   "按句柄查状态（O(1) 读；state 为 work_item 八态，escalated 不是错误）": "Look up status by handle (O(1) read; state uses the work_item eight states, escalated is not an error)",
   "取消（复用既有会话中止；已终态则幂等返回 cancelled=false）": "Cancel (reuses the existing session abort; when already terminal it returns idempotently with cancelled=false)",
   "员工能力卡（只列已发布 ∧ 我有授权的员工，能力为 E ∩ G）": "Employee capability cards (only published employees I am authorized for; capabilities are E ∩ G)",
-  "A2A Agent Card（标准发现端点，无鉴权）": "A2A Agent Card (standard discovery endpoint, no authentication)",
-  "A2A Agent Card（别名路径，无鉴权）": "A2A Agent Card (alias path, no authentication)",
   "列出接入客户端（分页，按状态/名称过滤）": "List app clients (paginated, filtered by status/name)",
   "按状态精确过滤": "Exact filter by status",
   "按名称模糊过滤（ILIKE，% 与 _ 已转义）": "Fuzzy filter by name (ILIKE; % and _ are escaped)",
@@ -3059,5 +3056,8 @@
   "整份替换回调地址白名单": "Replace the whole callback URL allowlist",
   "回调地址**整份替换**（不是增量追加）。已撤销的客户端拒绝修改（409 APP_CLIENT_REVOKED，撤销是终态）。": "The callback URLs are **replaced as a whole** (not appended incrementally). A revoked client rejects modification (409 APP_CLIENT_REVOKED; revocation is terminal).",
   "撤销接入客户端（终态，不提供恢复）": "Revoke an app client (terminal, no recovery offered)",
-  "撤销后该客户端的一切入口立即拒绝：回调判定恒拒、client_secret 校验恒 false、管理面变更 409。幂等（重复撤销返回同一行）。": "After revocation every entry point of this client is rejected immediately: callback matching always fails, client_secret validation is always false, and admin-side changes return 409. Idempotent (revoking again returns the same row)."
+  "撤销后该客户端的一切入口立即拒绝：回调判定恒拒、client_secret 校验恒 false、管理面变更 409。幂等（重复撤销返回同一行）。": "After revocation every entry point of this client is rejected immediately: callback matching always fails, client_secret validation is always false, and admin-side changes return 409. Idempotent (revoking again returns the same row).",
+  "是否终态：成功、失败、已取消三种为 true；终态后调用方应停止轮询（升级后待人处理不算终态）": "Whether the state is terminal: true for succeeded, failed or cancelled. Callers should stop polling once terminal (escalated - waiting for a human - is not terminal)",
+  "A2A 协作卡（标准发现端点，无鉴权）": "A2A agent card (standard discovery endpoint, no authentication)",
+  "A2A 协作卡（别名路径，无鉴权）": "A2A agent card (alias path, no authentication)"
 }

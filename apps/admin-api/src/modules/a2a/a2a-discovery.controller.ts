@@ -37,7 +37,7 @@ export class A2aDiscoveryController {
       "对外的协议发现卡：只含协议版本/端点/认证方案/状态词表的常量内容，无租户与员工数据，外部集成必须先无凭据取到",
   })
   @Get(".well-known/agent-card.json")
-  @ApiOperation({ summary: "A2A Agent Card（标准发现端点，无鉴权）" })
+  @ApiOperation({ summary: "A2A 协作卡（标准发现端点，无鉴权）" })
   @ApiOkResponse({ type: A2aDiscoveryCardDto })
   discovery(): A2aDiscoveryCardDto {
     return this.cards.discoveryCard();
@@ -50,7 +50,7 @@ export class A2aDiscoveryController {
       "与 .well-known/agent-card.json 同一 payload 的显式别名（全局前缀 api 下更直观的路径）",
   })
   @Get("a2a/agent-card.json")
-  @ApiOperation({ summary: "A2A Agent Card（别名路径，无鉴权）" })
+  @ApiOperation({ summary: "A2A 协作卡（别名路径，无鉴权）" })
   @ApiOkResponse({ type: A2aDiscoveryCardDto })
   cardAlias(): A2aDiscoveryCardDto {
     return this.cards.discoveryCard();

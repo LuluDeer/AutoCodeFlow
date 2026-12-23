@@ -18,7 +18,7 @@ P0-1 / P0-3（`docs/plan/r38/gap-a2a-collab.md` §4）：把「别人家的 agen
 | 派一件活 | `EmployeeDeskService.startSession`（员工/版本 published、active grant、配额闸门、clone、E∩G 收敛、建 `agent_session`、落 `agent_thread`、入队、审计） |
 | 任务状态 | `work_item` 冻结状态机 + `WorkItemService.transition`（条件写） |
 | 取消 | `AgentEventStreamService.requestAbort`（与人面取消按钮同一函数） |
-| 鉴权 | `ApiKeysService.authenticate` + `api_keys.scopes` 词表（新增 `a2a:task:create|read|cancel`） |
+| 鉴权 | `ApiKeysService.authenticate` + `api_keys.scopes` 词表（新增 `a2a:task:create` / `a2a:task:read` / `a2a:task:cancel`） |
 | 谱系 | `correlation_id`（ADR-048） |
 
 `a2a_task` 表只是**映射行**（句柄 ↔ work_item / agent_session / agent_thread / correlation_id），

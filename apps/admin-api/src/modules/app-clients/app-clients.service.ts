@@ -326,7 +326,18 @@ export class AppClientsService {
    * 切片直接消费的位置，并有单测覆盖（含撤销后恒 false 的反证）。
    */
   async verifySecret(clientId: string, plaintext: string): Promise<boolean> {
-    const row = await this.repo.findOne({ where: { clientId } });
+    // secretHash 是 `select: false`（见实体头注）：唯一需要它的路径在此显式列 select，
+    // 其余读面（列表/详情/回调判定）拿不到哈希。
+    const row = await this.repo.findOne({
+      where: { clientId },
+      select: {
+        id: true,
+        clientId: true,
+        status: true,
+        revokedAt: true,
+        secretHash: true,
+      },
+    });
     if (!row || !isAppClientUsable(row)) return false;
     return verifyClientSecret(plaintext, row.secretHash);
   }

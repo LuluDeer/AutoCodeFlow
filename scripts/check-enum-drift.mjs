@@ -623,6 +623,41 @@ const ALLOWLIST = [
       "⚠️ **已知盲区**：`check-index-drift` 钉的是索引**集合**而非**名字** ⇒ 「迁移里把索引改名而这里没跟」" +
       "**没有守卫覆盖**；要补需单独立一条「三索引名 == util 常量」的守卫（已登记为后续项）。",
   },
+  // ── R38：A2A 对外协作面 / 接入客户端注册表（2026-12-23 新增，逐条实测）──
+  {
+    name: "A2A_CODES",
+    reason:
+      "R38 A2A-P0：对外协议错误码（版本不支持 / 任务不存在 / 幂等冲突），与其它 errors/catalog/* 分片同款——" +
+      "它是 HTTP 错误码清单（errorCode 字段值），不是任何 PG 列的值域；错误码是开放命名空间，加值不重建 PG enum。" +
+      "写面由 a2a 的七套 spec 逐条钉死（含 A2A-Version 不认识 → 400 且回 supported）",
+  },
+  {
+    name: "APP_CLIENT_CODES",
+    reason:
+      "R38 AUTHZ-P0：接入客户端错误码（已撤销 / 回调不合法 / secret 不匹配 / 名称冲突），与其它 errors/catalog/* 分片同款。" +
+      "纯 HTTP 错误码清单，不落任何 PG 列（app_clients.status 是 varchar + CHECK，不是 PG enum）；" +
+      "取值由 app-clients 五套 spec 与 migration spec 逐条断言",
+  },
+  {
+    name: "A2A_WORDS",
+    reason:
+      "R38 A2A-P0：api_keys.scopes 的三个词表常量（a2a:task:create / read / cancel）。" +
+      "scopes 列是 text[]（开放词表，加词不重建 PG enum），PG 侧无 CREATE TYPE 可比；" +
+      "词表消费面是 A2aAuthGuard（缺词 fail-closed 403），由 a2a-auth.guard.spec 的四段判定用例逐条钉死",
+  },
+  {
+    name: "A2A_ENDPOINTS",
+    reason:
+      "R38 A2A-P0：Agent Card 里对外公布的五条端点模板（发现两条 + 能力卡 + 建任务 + 查/取消）。" +
+      "它是响应体里的协议常量，不是 DB 列值域，也没有 PG enum 可比；" +
+      "端点是否可达由 a2a-wiring.spec（读控制器元数据）与 route-authz-matrix 双重断言",
+  },
+  {
+    name: "A2A_LIMITS",
+    reason:
+      "R38 A2A-P0：协议限额常量（标题长度、幂等键长度、分页上限等），纯服务端校验阈值。" +
+      "不落库、不对应任何 PG enum；越界语义由 a2a-task.service.spec 与 DTO 校验用例逐条覆盖",
+  },
 ];
 
 // ── 扫描 PG 迁移：收集每个 enum type 的所有取值 ──────────────────────────────

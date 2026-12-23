@@ -185,14 +185,23 @@ export interface CapabilityListQuery {
   pageSize?: number;
 }
 
-/** 分页信封（与仓内既有列表同形：list/items 双键 + total/page/pageSize/totalPages）。 */
-export interface CapabilityListResult {
+/**
+ * 分页信封 = **合同派生**，不是手写镜像。
+ *
+ * 信封五键（total/page/pageSize/totalPages）与后端 `PaginatedCapabilityListDto` 逐字同源，
+ * 所以直接 extends 那层生成类型，只把两个数组元素换成前端的视图模型 `Capability`
+ * （它是本文件的**手写视图类型**，见文件头：openapi 里没有可直接消费的生成类型）。
+ * 为什么不用 `components['schemas']['PaginatedCapabilityListDto']` 原样：那会把元素类型
+ * 钉成 `CapabilityViewDto`，与页面里既有的 `Capability` 用法冲突，等于把生成物的字段
+ * 形状泄漏进 UI 代码——这正是 web-type-drift 棘轮想避免的「两套形状漂移」。
+ */
+export interface CapabilityListResult
+  extends Omit<
+    components['schemas']['PaginatedCapabilityListDto'],
+    'list' | 'items'
+  > {
   list: Capability[];
   items: Capability[];
-  total: number;
-  page: number;
-  pageSize: number;
-  totalPages: number;
 }
 
 /** 浏览面默认页大小（后端 `PageQueryDto` 上限 100）。 */

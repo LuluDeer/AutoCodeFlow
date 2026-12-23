@@ -806,6 +806,12 @@
       "reason": "同 web-type-drift：GET /audit-actions 的查询参数视图模型，OpenAPI query 参数不生成 components['schemas']，无字段可比面。",
       "owner": "arch-core",
       "review_by": "2027-03-31"
+    },
+    {
+      "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityListQuery",
+      "reason": "纯前端视图模型（R38 技能市场 P0-1）：GET /capabilities 的查询参数包（kind/visibility/sourceType/q/page/pageSize）。OpenAPI 的 query 参数不生成 components[\"schemas\"]，故无同名字段可比；与已登记 exempted 的 artifacts.ts ArtifactIndexQuery 同型。",
+      "owner": "arch-core",
+      "review_by": "2027-06-30"
     }
   ]
 }

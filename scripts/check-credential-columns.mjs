@@ -397,6 +397,37 @@ export const CREDENTIAL_COLUMN_EXEMPTIONS = [
       "条件更新里带对 token（WHERE fencing_token = :token），而读回响应本来就要返回它。" +
       "加 select:false 会让 acquire/renew/release 的每次读取都多一次 addSelect 往返。",
   },
+  // R38（应用授权 P0-1）：接入客户端的三列逐一说明「为什么不需要 select: false」。
+  {
+    file: "apps/admin-api/src/modules/app-clients/entities/app-client.entity.ts",
+    property: "clientId",
+    kind: "not-a-credential",
+    note:
+      "`client_id` 是**公开标识**（OAuth 语义里的 client identifier），不是密钥：" +
+      "它出现在授权请求的 query 里、会写进第三方日志。真正的秘密是同表 client_secret" +
+      "（库里只有它的 sha256，且已 select:false）。且它必须可被常规查询读到——" +
+      "verifySecret / checkRedirect 都按 clientId 做 where lookups，加 select:false 会" +
+      "让每次凭据校验多一次 addSelect 往返。",
+  },
+  {
+    file: "apps/admin-api/src/modules/app-clients/entities/app-client.entity.ts",
+    property: "secretPrefix",
+    kind: "not-a-credential",
+    note:
+      "明文 secret 的**前 8 字符**（`acfcs_` + 2 位），仅用于列表/审计里认出是哪个凭据：" +
+      "剩余 56 位十六进制不在库里，前缀反推不出完整值，也不提供任何鉴权能力。" +
+      "它必须能被常规查询读到（视图与审计 detail 都要展示），故不加 select:false。",
+  },
+  {
+    file: "apps/admin-api/src/modules/a2a/entities/a2a-task.entity.ts",
+    property: "callerApiKeyId",
+    kind: "not-a-credential",
+    note:
+      "外部调用方的 `api_keys.id` **内部外键**，不是凭据值（凭据本身是请求头里的" +
+      "acf_ key，库里只有它的 sha256，在 api_keys 表且早已 select:false）。" +
+      "这一列只承载归属与幂等键拼接（uq_a2a_task_caller_idempotency），" +
+      "泄露它等于知道「这个句柄是哪个 key 建的」，不提供任何越权能力。",
+  },
 ];
 
 // ── 文本工具 ────────────────────────────────────────────────────────────────

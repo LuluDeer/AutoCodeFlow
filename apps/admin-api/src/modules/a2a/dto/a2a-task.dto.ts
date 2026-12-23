@@ -167,7 +167,7 @@ export class A2aTaskStatusResponseDto {
 
   @ApiProperty({
     description:
-      "是否终态：done / failed / cancelled 为 true。终态后调用方应停止轮询（escalated 不是终态，是「在等人」）",
+      "是否终态：成功、失败、已取消三种为 true；终态后调用方应停止轮询（升级后待人处理不算终态）",
   })
   terminal: boolean;
 

@@ -764,6 +764,13 @@
   ],
   "allowlist": [
     {
+      "file": "apps/admin-web/src/api/capabilities.ts",
+      "name": "CapabilityListQuery",
+      "reason": "GET /capabilities 查询参数视图模型（kind/visibility/sourceType/q/page/pageSize）；OpenAPI 的 query 参数不生成 components['schemas']，无生成物对应（与 artifacts.ts 的 ArtifactIndexQuery 同型）。",
+      "owner": "arch-core",
+      "review_by": "2027-06-30"
+    },
+    {
       "file": "apps/admin-web/src/api/artifacts.ts",
       "name": "ArtifactIndexQuery",
       "reason": "GET /artifacts 查询参数视图模型（page/pageSize/applicationId/taskId）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",

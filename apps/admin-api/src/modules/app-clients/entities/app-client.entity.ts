@@ -60,8 +60,14 @@ export class AppClient {
   @Column({ type: "varchar", length: 64 })
   clientId: string;
 
-  /** sha256 hex of the client_secret plaintext. Never leaves the service. */
-  @Column({ type: "varchar", length: 64 })
+  /**
+   * sha256 hex of the client_secret plaintext. Never leaves the service.
+   *
+   * `select: false` 是刻意的：默认任何 `find`/`findOne` 都取不到它，唯一需要它的
+   * 路径是 `verifySecret`（显式列 select）。这样「把实体直接返回给调用方」这类
+   * 将来可能出现的写法不会顺手把哈希带出去（与 api_keys.keyHash 同一纪律）。
+   */
+  @Column({ type: "varchar", length: 64, select: false })
   secretHash: string;
 
   /** 明文 secret 的前 8 字符——仅展示/对账，反推不出完整值。 */
