@@ -91,6 +91,14 @@ export class CapabilityViewDto {
   })
   manifest: Record<string, unknown>;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "9f2c4d1e0b7a6c58a1d3e5f708192b3c4d5e6f708192a3b4c5d6e7f8091a2b3c",
+    description:
+      "R38 内容指纹：sha256(stableStringify({manifest, scope, source}))，服务端派生（客户端直传 400）",
+  })
+  contentHash: string | null;
+
   @ApiProperty({ description: "是否启用", example: true })
   enabled: boolean;
 
@@ -130,4 +138,31 @@ export class CapabilityViewDto {
 
   @ApiProperty({ type: Date, description: "更新时间（ISO 8601）" })
   updatedAt: Date;
+}
+
+/**
+ * R38 / P0-1：`GET /api/capabilities` 的分页信封。
+ *
+ * 形状与仓内既有列表**逐键同构**（list/items 双键、total/page/pageSize/totalPages，
+ * 见 common/dto/pagination.dto 的 paginate）。双键不是新发明：CLI/SDK 读 `list`、
+ * web 读 `items` 的历史分工尚未收敛（R-21 已登记），新端点跟随现状而不另立第三种。
+ */
+export class PaginatedCapabilityListDto {
+  @ApiProperty({ type: [CapabilityViewDto] })
+  list: CapabilityViewDto[];
+
+  @ApiProperty({ type: [CapabilityViewDto] })
+  items: CapabilityViewDto[];
+
+  @ApiProperty({ description: "过滤 + 可见性收窄后的总行数" })
+  total: number;
+
+  @ApiProperty()
+  page: number;
+
+  @ApiProperty()
+  pageSize: number;
+
+  @ApiProperty()
+  totalPages: number;
 }

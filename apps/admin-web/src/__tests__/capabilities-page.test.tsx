@@ -26,6 +26,9 @@ vi.mock('../api/capabilities', async (importOriginal) => {
     ...actual,
     capabilitiesApi: {
       list: vi.fn(),
+      // R38：浏览面走分页信封 + 详情读口（非 ADMIN 用例会渲染市场页签）。
+      page: vi.fn(),
+      detail: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
       remove: vi.fn(),
@@ -156,8 +159,19 @@ async function openTransferModal() {
 beforeEach(async () => {
   await i18n.changeLanguage('zh');
   vi.mocked(useIsMobile).mockReturnValue(false);
-  authState.user = { id: 7, username: 'tester', role: 'user' };
+  // R38：页面拆成「市场（浏览）」+「治理（ADMIN）」两个页签后，本文件的既有用例
+  // 断言的是**治理面**内容（表格/治理列/resolve/dump），故缺省主体取 ADMIN
+  // （它也是拆分前的唯一视图）。角色差异由专门的「非 ADMIN」用例显式切换。
+  authState.user = { id: 7, username: 'tester', role: 'admin' };
   vi.mocked(capabilitiesApi.list).mockReset().mockResolvedValue(CAPS);
+  vi.mocked(capabilitiesApi.page).mockReset().mockResolvedValue({
+    list: CAPS,
+    items: CAPS,
+    total: CAPS.length,
+    page: 1,
+    pageSize: 20,
+    totalPages: 1,
+  });
   vi.mocked(capabilitiesApi.create).mockReset().mockResolvedValue(CAPS[0]);
   vi.mocked(capabilitiesApi.update).mockReset().mockResolvedValue(CAPS[0]);
   vi.mocked(capabilitiesApi.remove).mockReset().mockResolvedValue({ ok: true });
@@ -214,8 +228,13 @@ describe('能力注册表页面', () => {
   });
 
   it('非 ADMIN 看不到新建/编辑/删除按钮，ADMIN 可见', async () => {
+    // R38 / P0-1：非 ADMIN 只有「市场（浏览）」页签——它既没有治理页签，
+    // 也没有任何 ADMIN 动作（新建/编辑/删除/移交/启停）。这比"藏按钮"更强：
+    // 治理面对非 ADMIN 根本不挂载。
+    authState.user = { id: 7, username: 'tester', role: 'user' };
     renderPage();
-    await screen.findByText('browser');
+    await screen.findByTestId('capabilities-market');
+    expect(screen.queryByRole('tab', { name: '治理（ADMIN）' })).toBeNull();
     expect(screen.queryByRole('button', { name: /新建能力/ })).toBeNull();
     expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
     expect(screen.queryByRole('button', { name: '删除能力 browser' })).toBeNull();

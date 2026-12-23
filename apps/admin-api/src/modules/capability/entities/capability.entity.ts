@@ -93,6 +93,18 @@ export class Capability {
   @Column({ type: "jsonb" })
   manifest: Record<string, unknown>;
 
+  /**
+   * R38 / P0-3：内容指纹 = `sha256(stableStringify({manifest, scope, source}))`
+   * （见 capability-content-hash.ts，口径与清单/模板的 contentHash 同源）。
+   *
+   * **服务端派生列**：create/update 一律由 service 现算，客户端直传 400。
+   * 允许 NULL 只为一类行——迁移回填之前写入的历史行，以及绕过 service 直接
+   * `INSERT INTO "capabilities"` 的测试种子行；读面用 `contentHashOf` 按同一
+   * 纯函数现算兜底，绝不给伪造值。
+   */
+  @Column({ type: "varchar", length: 64, nullable: true })
+  contentHash: string | null;
+
   @Column({ type: "boolean", default: true })
   enabled: boolean;
 

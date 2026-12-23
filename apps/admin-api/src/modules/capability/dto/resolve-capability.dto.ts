@@ -154,6 +154,12 @@ export class CapabilityResolutionResponseDto extends CapabilityDegradationDto {
     description: "以 capability key 为资源的策略结论",
   })
   decision: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description:
+      "R38 附加字段：注册表里这份声明的内容指纹（sha256(manifest+scope+source)），与本次 layers 合并结果无关",
+  })
+  contentHash?: string;
 }
 
 /** N9：GET /api/capabilities/:key/dump 响应契约（追加可选降级字段）。 */
@@ -167,4 +173,10 @@ export class CapabilityDumpResponseDto extends CapabilityDegradationDto {
     description: "分层来源 / 生效值 / 来源层的三栏审计行",
   })
   dump: unknown[];
+
+  @ApiPropertyOptional({
+    description:
+      "R38 附加字段（ADR-040 §3 三栏契约不动）：注册表里这份声明的内容指纹",
+  })
+  contentHash?: string;
 }

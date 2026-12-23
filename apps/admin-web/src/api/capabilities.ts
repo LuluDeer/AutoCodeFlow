@@ -58,6 +58,14 @@ export interface Capability {
   visibility: CapabilityVisibility;
   scope: CapabilityScope;
   manifest: Record<string, unknown>;
+  /**
+   * R38：内容指纹 = sha256(stableStringify({manifest, scope, source}))，服务端派生。
+   * 客户端只读：create/update 请求体带 contentHash 会被后端 400（forbidNonWhitelisted）。
+   *
+   * 可选（后端 @ApiPropertyOptional）：迁移前的历史行与裸 SQL 种子行可能没有该列值，
+   * 消费方按 `contentHash ?? '—'` 呈现，不把缺失伪装成空串。
+   */
+  contentHash?: string | null;
   enabled: boolean;
   createdBy: string | null;
   /** N16：发布者身份键；null = 未声明发布者。 */
@@ -127,6 +135,8 @@ export interface CapabilityResolution {
   key: string;
   effective: Record<string, unknown>;
   decision: CapabilityDecision;
+  /** R38：注册表里这份声明的内容指纹（与本次 layers 合并结果无关）。 */
+  contentHash?: string;
   /** N9：可达性降级编排标记（缺席表示探测口未装配） */
   degradePath?: "direct" | "x11+fromVideo" | "unknown";
   /** N9：降级原因提示「可达性分级:降级编排标记」 */
@@ -150,10 +160,97 @@ export interface DumpField {
 export interface CapabilityDump {
   key: string;
   dump: DumpField[];
+  /** R38：附加字段（三栏契约不动）。 */
+  contentHash?: string;
   /** N9：可达性降级编排标记（缺席表示探测口未装配） */
   degradePath?: "direct" | "x11+fromVideo" | "unknown";
   /** N9：降级原因提示「可达性分级:降级编排标记」 */
   degradationHint?: string;
+}
+
+/**
+ * R38 / P0-1：`GET /api/capabilities` 的过滤 + 分页参数（与后端
+ * ListCapabilitiesQueryDto 逐键对应）。
+ *
+ * 空串/undefined 一律"不携带"——不把过滤写进查询串就不会被服务端当成过滤项，
+ * 避免重演 API-07「参数写了但被静默忽略」。`visibility` 是**收窄**：非 ADMIN
+ * 传 private 也只能看到自己的私有行。
+ */
+export interface CapabilityListQuery {
+  kind?: CapabilityKind | '';
+  visibility?: CapabilityVisibility | '';
+  sourceType?: CapabilitySourceType | '';
+  q?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+/** 分页信封（与仓内既有列表同形：list/items 双键 + total/page/pageSize/totalPages）。 */
+export interface CapabilityListResult {
+  list: Capability[];
+  items: Capability[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+/** 浏览面默认页大小（后端 `PageQueryDto` 上限 100）。 */
+export const CAPABILITY_PAGE_SIZE = 20;
+
+/** 全量读的内部页大小：取后端上限，减少往返次数。 */
+const CAPABILITY_FULL_PAGE_SIZE = 100;
+
+/** 全量读的页数上限（防御失控循环：100 × 20 = 2000 行足够覆盖现网目录）。 */
+const CAPABILITY_FULL_MAX_PAGES = 20;
+
+/**
+ * 拼查询串：空值不携带；page/pageSize 恒带（服务端要回显钳制后的实际口径）。
+ * 与 audit-actions 的 buildAuditActionQuery 同一纪律。
+ */
+export function buildCapabilityListQuery(query: CapabilityListQuery = {}): string {
+  const params = new URLSearchParams();
+  params.set('page', String(query.page ?? 1));
+  params.set('pageSize', String(query.pageSize ?? CAPABILITY_PAGE_SIZE));
+  if (query.kind) params.set('kind', query.kind);
+  if (query.visibility) params.set('visibility', query.visibility);
+  if (query.sourceType) params.set('sourceType', query.sourceType);
+  const q = query.q?.trim();
+  if (q) params.set('q', q);
+  return params.toString();
+}
+
+/**
+ * 信封归一：**只有分页信封**是契约形态。
+ *
+ * 裸数组兼容是给两类真实场景的兜底：旧后端（滚动升级期间）与路由桩（e2e 的
+ * route.fulfill(json([]))）。两者都不该让浏览面白屏；但缺 total 时**不伪造**
+ * 总页数——按单页处理，分页器不显示总量。
+ */
+export function toCapabilityListResult(raw: unknown): CapabilityListResult {
+  if (Array.isArray(raw)) {
+    const rows = raw as Capability[];
+    return {
+      list: rows,
+      items: rows,
+      total: rows.length,
+      page: 1,
+      pageSize: rows.length,
+      totalPages: 1,
+    };
+  }
+  const envelope = (raw ?? {}) as Partial<CapabilityListResult>;
+  const rows = envelope.items ?? envelope.list ?? [];
+  const pageSize = envelope.pageSize ?? CAPABILITY_PAGE_SIZE;
+  const total = envelope.total ?? rows.length;
+  return {
+    list: rows,
+    items: rows,
+    total,
+    page: envelope.page ?? 1,
+    pageSize,
+    totalPages: envelope.totalPages ?? Math.ceil(total / pageSize),
+  };
 }
 
 function parseJsonObject(text: string, fieldName: string): Record<string, unknown> {
@@ -165,9 +262,44 @@ function parseJsonObject(text: string, fieldName: string): Record<string, unknow
 }
 
 export const capabilitiesApi = {
-  /** GET /capabilities —— 任意登录角色可读。 */
-  list: (signal?: AbortSignal) =>
-    client.get<Capability[]>('/capabilities', signal ? { signal } : undefined),
+  /**
+   * GET /capabilities —— 任意登录角色可读，返回**分页信封**（R38 / P0-1）。
+   * 浏览面用它做服务端分页 + 过滤；需要"全部行"的治理类视图用下面的 list()。
+   */
+  page: async (query?: CapabilityListQuery, signal?: AbortSignal): Promise<CapabilityListResult> => {
+    const suffix = buildCapabilityListQuery(query);
+    const raw = await client.get<unknown>(
+      `/capabilities?${suffix}`,
+      signal ? { signal } : undefined,
+    );
+    return toCapabilityListResult(raw);
+  },
+
+  /**
+   * 全量读（兼容既有调用方：治理表格与 resolve/dump 的下拉需要完整 key 集合）。
+   *
+   * 内部分页拉全：服务端 pageSize 上限 100，这里按页累加而不是"只取第一页"——
+   * 静默截断会让用户在超过 100 条时看不到部分能力，却没有任何信号。
+   */
+  list: async (signal?: AbortSignal): Promise<Capability[]> => {
+    const collected: Capability[] = [];
+    for (let page = 1; page <= CAPABILITY_FULL_MAX_PAGES; page += 1) {
+      const chunk = await capabilitiesApi.page(
+        { page, pageSize: CAPABILITY_FULL_PAGE_SIZE },
+        signal,
+      );
+      collected.push(...chunk.items);
+      if (chunk.items.length === 0 || collected.length >= chunk.total) break;
+    }
+    return collected;
+  },
+
+  /**
+   * GET /capabilities/:key —— 详情（R38 / P0-1）。
+   * 受同一可见性约束：不可见与不存在都是 404（后端 CAPABILITY_NOT_FOUND）。
+   */
+  detail: (key: string) =>
+    client.get<Capability>(`/capabilities/${encodeURIComponent(key)}`),
 
   /** POST /capabilities —— ADMIN。 */
   create: (data: CreateCapabilityPayload) =>

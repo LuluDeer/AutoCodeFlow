@@ -9,6 +9,7 @@ import {
   Select,
   Space,
   Table,
+  Tabs,
   Tag,
   Typography,
 } from 'antd';
@@ -42,6 +43,7 @@ import {
 } from './capabilities-page/governance-r31';
 import CapabilitiesMobileList from './capabilities-page/CapabilitiesMobileList';
 import CapabilitiesDumpMobileList from './capabilities-page/CapabilitiesDumpMobileList';
+import CapabilitiesMarketTab from './capabilities-page/CapabilitiesMarketTab';
 import TransferDiffPreview from './capabilities-page/TransferDiffPreview';
 import {
   DECISION_COLOR,
@@ -620,7 +622,14 @@ function CapabilityDumpCard({
   );
 }
 
-export default function CapabilitiesPage() {
+/**
+ * R38 / P0-1：「治理（ADMIN）」页签本体——即拆分前的整页逻辑（表格 + 建改删移交启停
+ * + resolve 试算 + dump 审计），逐字搬入页签容器，行为不变。
+ *
+ * 之所以只把**状态与渲染**留在组件里：页签容器需要按角色决定是否挂载治理面，
+ * 而非在治理面内部再用布尔藏按钮——藏按钮不是不收窄（事件仍可触发）。
+ */
+function CapabilitiesGovernanceBody() {
   const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
   const admin = isAdminUser(user);
@@ -826,20 +835,7 @@ export default function CapabilitiesPage() {
   }
 
   return (
-    <div
-      // `capabilities.page.title`（「中台管控 · 能力注册表」）是**定位串**而非标题：
-      // 中间点在这里表达「域 · 页」的层级，适合做区域的可访问名，不适合做 h1。
-      // 把它留在 aria-label 上，h1 交还给真正的页名（能力治理），一个字都不丢。
-      role="region"
-      aria-label={t('capabilities.page.title')}
-      className="cx-page cx-list-page sys-page"
-      data-testid="capabilities-page"
-    >
-      <PageHeader
-        title={t('nav.capabilities')}
-        description={t('capabilities.page.desc')}
-      />
-
+    <>
       <CapabilityTableCard
         capabilities={capabilities}
         isLoading={isLoading}
@@ -906,6 +902,73 @@ export default function CapabilitiesPage() {
 
       <CapabilityResolveCard capabilities={capabilities} listUnavailable={!!error} />
       <CapabilityDumpCard capabilities={capabilities} listUnavailable={!!error} />
+    </>
+  );
+}
+
+/**
+ * R38 / P0-1：能力页 = **市场（浏览）** + **治理（ADMIN）** 两个页签。
+ *
+ * - 市场（浏览）：所有登录主体都能进；服务端按可见性收窄 + 过滤 + 分页，**没有**
+ *   ADMIN 操作列（见 capabilities-page/CapabilitiesMarketTab.tsx）。
+ * - 治理（ADMIN）：仅 ADMIN 存在的页签，内容是拆分前的整页（表格 + 治理四列 +
+ *   建/改/删/移交/启停 + resolve 试算 + dump 审计）。
+ *
+ * 缺省页签按角色推导而不写死：ADMIN 落在治理（其本职工作，也是拆分前的默认视图），
+ * 非 ADMIN 只有市场一个页签。用「未点击时按角色推导」而不是 useState 初值，是因为
+ * 角色要等登录态就绪后才确定，初值会把当时的 undefined 固化下来。
+ */
+export default function CapabilitiesPage() {
+  const { t } = useTranslation();
+  const user = useAuthStore((s) => s.user);
+  const admin = isAdminUser(user);
+  const [pickedTab, setPickedTab] = useState<string | null>(null);
+
+  const tabKeys = admin ? ['market', 'governance'] : ['market'];
+  const activeTab =
+    pickedTab !== null && tabKeys.includes(pickedTab)
+      ? pickedTab
+      : admin
+        ? 'governance'
+        : 'market';
+
+  const tabItems = [
+    {
+      key: 'market',
+      label: t('capabilities.tab.market'),
+      children: <CapabilitiesMarketTab />,
+    },
+    ...(admin
+      ? [
+          {
+            key: 'governance',
+            label: t('capabilities.tab.governance'),
+            children: <CapabilitiesGovernanceBody />,
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <div
+      // `capabilities.page.title`（「中台管控 · 能力注册表」）是**定位串**而非标题：
+      // 中间点在这里表达「域 · 页」的层级，适合做区域的可访问名，不适合做 h1。
+      // 把它留在 aria-label 上，h1 交还给真正的页名（能力治理），一个字都不丢。
+      role="region"
+      aria-label={t('capabilities.page.title')}
+      className="cx-page cx-list-page sys-page"
+      data-testid="capabilities-page"
+    >
+      <PageHeader
+        title={t('nav.capabilities')}
+        description={t('capabilities.page.desc')}
+      />
+      <Tabs
+        className="cx-res-tabs"
+        activeKey={activeTab}
+        onChange={setPickedTab}
+        items={tabItems}
+      />
     </div>
   );
 }

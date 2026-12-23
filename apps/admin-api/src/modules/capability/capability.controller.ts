@@ -12,6 +12,7 @@ import {
 } from "@nestjs/common";
 import {
   ApiBearerAuth,
+  ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiQuery,
@@ -21,7 +22,11 @@ import {
 import { Roles } from "../../common/decorators/roles.decorator";
 import { WriteGuard } from "../../common/decorators/write-guard.decorator";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
-import { AuthUser } from "../../common/interfaces/auth-user.interface";
+import {
+  AuthUser,
+  isApiKeyUser,
+  type RequestUser,
+} from "../../common/interfaces/auth-user.interface";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { UserRole } from "../users/entities/user.entity";
 import {
@@ -41,13 +46,19 @@ import {
   ResolveCapabilityDto,
 } from "./dto/resolve-capability.dto";
 import { TransferCapabilityDto } from "./dto/transfer-capability.dto";
-import { CapabilityViewDto } from "./dto/capability-view.dto";
+import {
+  CapabilityViewDto,
+  PaginatedCapabilityListDto,
+} from "./dto/capability-view.dto";
+import { ListCapabilitiesQueryDto } from "./dto/list-capabilities-query.dto";
+import type { CapabilityViewer } from "./capability-visibility";
 import { CapabilityGenerationRegistry } from "./capability-generation.registry";
 
 /**
  * ADR-040 / P1：Capability 注册表端点（管理台，全部走全局 JwtAuthGuard）。
  *
- *  GET    /api/capabilities                 列表（JWT 可读，任意登录角色）
+ *  GET    /api/capabilities                 目录列表（JWT 可读；按可见性收窄 + kind/visibility/sourceType/q + 分页）
+ *  GET    /api/capabilities/:key            目录详情（JWT 可读；受同一可见性约束，不可见 = 404）
  *  POST   /api/capabilities/resolve         合并查询（JWT 只读，任意登录角色；@WriteGuard authenticated 仅登记写面）
  *  GET    /api/capabilities/:key/dump       三栏审计（JWT 只读，凭据脱敏）
  *  POST   /api/capabilities                 新建（ADMIN）
@@ -69,15 +80,28 @@ export class CapabilityController {
     @Optional() private readonly generation?: CapabilityGenerationRegistry,
   ) {}
 
+  /**
+   * R38 / P0-1：市场读面。`visibility` 从"死字段"变成真谓词——调用者身份由
+   * JWT 主体（或 API Key 的 userId）归一后交给 service 的可见性谓词，列表与
+   * 详情同一口径。ADMIN 不收窄（治理面读者）。
+   *
+   * 注意：内部 `findAll()` 仍是**全量对账口径**（resolveFor/dumpFor/inprocess-gate），
+   * 收窄只发生在入口，不污染"这条能力注册过没有"的判定。
+   */
   @Get()
-  @ApiOperation({ summary: "列出全部 capability" })
-  @ApiResponse({
-    status: 200,
-    description: "capability 列表",
-    type: [CapabilityViewDto],
+  @ApiOperation({
+    summary: "列出当前主体可见的 capability（可见性收窄 + 过滤 + 分页）",
   })
-  list(): Promise<Capability[]> {
-    return this.svc.findAll();
+  @ApiOkResponse({
+    type: PaginatedCapabilityListDto,
+    description:
+      "可见能力的分页列表（list/items 双键，与既有列表同形）。私有/他项目能力不出现在列表里。",
+  })
+  list(
+    @Query() query: ListCapabilitiesQueryDto,
+    @CurrentUser() user?: AuthUser,
+  ): Promise<PaginatedCapabilityListDto> {
+    return this.svc.list(query, this.viewer(user));
   }
 
   /**
@@ -121,6 +145,24 @@ export class CapabilityController {
     @Query("privateLayer") privateLayer?: string,
   ): Promise<CapabilityDump> {
     return this.svc.dumpFor(key, projectLayer, privateLayer);
+  }
+
+  /**
+   * R38 / P0-1：目录详情（市场卡片/抽屉的数据源）。
+   *
+   * 必须与列表同一口径：列表里藏掉、详情却能按 key 点名读到，等于可见性没做。
+   * 不可见与不存在共用 404（CAPABILITY_NOT_FOUND），不泄露"有这个东西"。
+   */
+  @Get(":key")
+  @ApiOperation({ summary: "按 key 查 capability 详情（受可见性约束）" })
+  @ApiParam({ name: "key", description: "capability key（非 UUID）" })
+  @ApiOkResponse({ type: CapabilityViewDto, description: "可见的能力详情" })
+  @ApiResponse({ status: 404, description: "能力不存在或当前主体无权查看" })
+  detail(
+    @Param("key") key: string,
+    @CurrentUser() user?: AuthUser,
+  ): Promise<Capability> {
+    return this.svc.findVisibleByKey(key, this.viewer(user));
   }
 
   @Post()
@@ -208,6 +250,19 @@ export class CapabilityController {
   }
 
   private actor(user: AuthUser): CapabilityActor {
+    return { id: user.id, username: user.username, role: user.role };
+  }
+
+  /**
+   * R38 / P0-1：读面主体归一（可见性谓词的唯一输入）。
+   *
+   * JWT 会话有 id/username/role；API Key 主体只有 userId 且**没有 role**——按普通
+   * 主体收窄（不因机器凭据而放宽）。主体缺失时返回空对象 ⇒ 只见 `global`，
+   * 与 canViewCapability 的 fail-closed 同口径。
+   */
+  private viewer(user?: RequestUser | null): CapabilityViewer {
+    if (!user) return {};
+    if (isApiKeyUser(user)) return { id: user.userId };
     return { id: user.id, username: user.username, role: user.role };
   }
 }
