@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-23 · 工作台对话页重构第一批：信息层级原则 + 横幅收敛 + 消息排版 + 步骤人话化）
+
+- **依据**：工作台对话页设计审计（S1 三项）与用户对主流 agent 对话产品信息层级的要求；基线 `develop@d25cc19`，分支 `feat/workbench-conversation-redesign`。审批卡合并（审计切片 4，高风险）本批未做，留后续。
+- **DESIGN.md**：`packages/workbench-ui/DESIGN.md` 新增 §2 信息层级原则（对话流唯一主角/默认只显示做了什么成没成下一步/提示三级同屏同级≤1/审批标题即问题/徽标预算/技术控件不进业务对话面），含适用面与两条硬例外（需决策与失败不得隐藏、hover 操作键盘可达）。
+- **横幅收敛**：ConversationPane 上方五层常驻横幅删除，状态收进对话流内一行轻提示+展开区（新 `ConversationFlowChrome.tsx`）；待审批定位/后台任务/子 agent 入口保留可达；配额 ≥80% 才一行轻提示（阈值口径不变）；提示分级门控同屏同级≤1，成功 4s transient，错误就地带下一步、rootCause 进折叠详情。
+- **消息排版**：助手消息去永久 chrome（图标框/姓名/时间/操作常驻行与正文缩进），正文全宽约 15px/1.75，操作 hover/focus-within 悬浮显形，结论卡同规。
+- **步骤人话化**：新 `step-row-human.ts` 人话派生 + `StepGroupRow` 组摘要折叠行接入 turn-activity 组头（「已完成 N 步 · 用时约 X」），路径/命令/token/耗时降为展开技术详情层；既有 testid/定位/回滚行为保留。
+- **验证（最高：单测/内存替身 + 静态守卫）**：`typecheck:renderer`、`test:renderer` 全链、改动 eslint、`check:i18n`（37 表/1491 键成对）、`check-size-caps` 全量均通过；新增 flow-chrome selftest 47 checks，断言只更新未删测试。**未做**真 Electron 点击与截图级视觉验收（本机无浏览器二进制），悬浮操作层覆盖正文首行、触屏无 hover 两点需真机截图复核；对话列 720px 限宽未改（审计建议 760 待定）。
+- **残余/后续**：审批卡双实现合并、输入区瘦身、会话栏/顶栏减负、空态派活示例；发布搭 desktop-v1.13.0 同车。
+
 ## 本次交接（2026-12-22 · R37 发布冲刺：R36 遗留清零 + 21 条新审计缺陷 + CI 全绿攻坚）
 
 - **依据 / 计划**：唯一台账 [2026-12-22-r37-release-sprint.md](plan/rounds/2026-12-22-r37-release-sprint.md)（已接 `rounds/README.md`）；本机证据 `artifacts/verification/r37/`（`AUDIT-{WEB,DESKTOP,API,PLATFORM,RELEASE}.md` 等，不入库）。基线 `develop@d202d25fd`（R36 收口 + 并入 origin/develop 的 7 个依赖 bump）。
