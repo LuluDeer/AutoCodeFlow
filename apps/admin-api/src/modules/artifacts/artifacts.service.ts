@@ -93,7 +93,8 @@ export type ArtifactViewer = Pick<AuthUser, "id" | "role"> & {
  */
 export type ArtifactReadViewer = ArtifactViewer | ApiKeyUser;
 
-const CONTENT_TYPE_BY_EXT: Record<string, string> = {
+/** 扩展名 → MIME（下载/预览与 desk 会话产物列表共用同一映射，避免两份漂移）。 */
+export const CONTENT_TYPE_BY_EXT: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",

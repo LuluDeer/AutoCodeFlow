@@ -9117,6 +9117,177 @@
         ],
         "type": "object"
       },
+      "EmployeeDeskMemoryItemDto": {
+        "properties": {
+          "content": {
+            "description": "记忆正文（人话文本）",
+            "type": "string",
+            "x-i18n-en": "Memory content (human-readable text)"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Creation time"
+          },
+          "employeeId": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "id": {
+            "description": "记忆条目 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Memory entry ID (uuid)"
+          },
+          "scope": {
+            "description": "记忆域",
+            "enum": [
+              "private",
+              "team",
+              "role",
+              "task"
+            ],
+            "type": "string",
+            "x-i18n-en": "Memory scope"
+          },
+          "sensitivity": {
+            "description": "敏感级",
+            "enum": [
+              "public",
+              "internal",
+              "sensitive"
+            ],
+            "type": "string",
+            "x-i18n-en": "Sensitivity level"
+          },
+          "ttlAt": {
+            "description": "过期时间（仅 task 域可能非空）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Expiry time (may be non-null only for the task scope)"
+          },
+          "updatedAt": {
+            "description": "更新时间（记忆行不可变，与 createdAt 同值）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Update time (memory rows are immutable; same value as createdAt)"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "scope",
+          "content",
+          "sensitivity",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeskMemoryListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDeskMemoryItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeskSessionArtifactItemDto": {
+        "properties": {
+          "contentType": {
+            "description": "按扩展名推导的 MIME 类型（未知扩展名为 application/octet-stream）",
+            "type": "string",
+            "x-i18n-en": "MIME type derived from the file extension (application/octet-stream for unknown extensions)"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Creation time"
+          },
+          "downloadUrl": {
+            "description": "既有下载端点相对引用：/api/tasks/executions/{executionId}/artifacts/{name}",
+            "type": "string",
+            "x-i18n-en": "Relative reference to the existing download endpoint: /api/tasks/executions/{executionId}/artifacts/{name}"
+          },
+          "executionId": {
+            "description": "所属执行 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Owning execution ID (uuid)"
+          },
+          "id": {
+            "description": "产物索引行 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Artifact index row ID (uuid)"
+          },
+          "name": {
+            "description": "产物文件名（裸文件名）",
+            "type": "string",
+            "x-i18n-en": "Artifact file name (bare file name)"
+          },
+          "size": {
+            "description": "字节数",
+            "type": "number",
+            "x-i18n-en": "Size in bytes"
+          }
+        },
+        "required": [
+          "id",
+          "executionId",
+          "name",
+          "size",
+          "contentType",
+          "createdAt",
+          "downloadUrl"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeskSessionArtifactListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDeskSessionArtifactItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
       "EmployeeDeskSessionItemDto": {
         "properties": {
           "createdAt": {
@@ -33382,6 +33553,65 @@
         }
       }
     },
+    "/employee-desk/sessions/{sessionId}/artifacts": {
+      "get": {
+        "operationId": "EmployeeDeskController_listSessionArtifacts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDeskSessionArtifactListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "本人员工会话的产物列表（只读）",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Artifacts of my employee session (read-only)"
+        }
+      }
+    },
     "/employee-desk/{employeeId}/access-requests": {
       "post": {
         "operationId": "EmployeeDeskController_createAccessRequest",
@@ -33504,6 +33734,81 @@
         ],
         "x-i18n-en": {
           "summary": "Favorite an employee (idempotent)"
+        }
+      }
+    },
+    "/employee-desk/{employeeId}/memories": {
+      "get": {
+        "operationId": "EmployeeDeskController_listMemories",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "description": "按记忆域收窄（private=仅本人 / team=团队共享 / role=岗位共享 / task=本人线程任务记忆）；省略=本人可见四域聚合",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "enum": [
+                "private",
+                "team",
+                "role",
+                "task"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Narrow by memory scope (private=mine only / team=team-shared / role=role-shared / task=task memory on my threads); omitted = aggregate of all four scopes visible to me"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDeskMemoryListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "本人可见的员工记忆（四域聚合只读面，可按 scope 收窄）",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Employee memories visible to me (read-only aggregate across the four scopes, optionally narrowed by scope)"
         }
       }
     },
