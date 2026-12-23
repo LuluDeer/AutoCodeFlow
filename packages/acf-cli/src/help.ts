@@ -161,6 +161,34 @@ export const EXAMPLES: Record<string, string[]> = {
     'acf agent sessions --status waiting_input',
     'acf agent sessions --json',
   ],
+  'employee list': [
+    'acf employee list   # my available employees',
+    'acf employee list --directory -q sales   # published directory, filtered by name/title',
+    'acf employee list --json',
+  ],
+  'employee chat': [
+    'acf employee chat <employeeId> "summarize the daily orders"   # prints the new sessionId',
+    'acf employee chat <employeeId> "draft the weekly report" --title "Weekly report" --json',
+  ],
+  'employee sessions': [
+    'acf employee sessions <employeeId>',
+    'acf employee sessions <employeeId> --json',
+  ],
+  'employee board': [
+    'acf employee board <employeeId>   # work facts (read-only)',
+    'acf employee board <employeeId> --json   # full state per row',
+  ],
+  'employee approvals': [
+    'acf employee approvals   # pending tool approvals awaiting a decision',
+    'acf employee approvals --limit 20 --json',
+  ],
+  'employee approve': [
+    'acf employee approve <sessionId> <approvalKey>   # ADMIN-only today; default scope: session',
+    'acf employee approve <sessionId> <approvalKey> --scope once   # this call only',
+  ],
+  'employee deny': [
+    'acf employee deny <sessionId> <approvalKey>   # ADMIN-only today; server records no rationale',
+  ],
   'apikey create': [
     'acf apikey create --name ci-deploy --scope trigger',
     'acf apikey create --name nightly --scope readonly --expires 90   # plaintext is echoed ONCE',

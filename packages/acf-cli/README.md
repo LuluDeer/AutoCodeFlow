@@ -6,7 +6,7 @@
 
 ## English
 
-Official CLI for AutoCodeFlow covering **18 top-level commands/groups and 74 commands** to manage tasks, executions, application deployments, executors, approvals, mutex groups, artifacts, templates, SOPs, and Agent sessions from terminals and CI/CD pipelines. See the [CLI Command Map](../../docs/atlas/05-interfaces/cli.md) for the full command reference.
+Official CLI for AutoCodeFlow covering **19 top-level commands/groups and 81 commands** to manage tasks, executions, application deployments, executors, approvals, mutex groups, artifacts, templates, SOPs, Agent sessions, and digital employees from terminals and CI/CD pipelines. See the [CLI Command Map](../../docs/atlas/05-interfaces/cli.md) for the full command reference.
 
 ### Installation & Quick Start
 
@@ -29,7 +29,7 @@ Every command supports `acf <command> --help` for full option lists and copyable
 
 ### Command Groups Overview
 
-**18 top-level entry points** totaling **74 commands** (see the [CLI Command Map](../../docs/atlas/05-interfaces/cli.md)):
+**19 top-level entry points** totaling **81 commands** (see the [CLI Command Map](../../docs/atlas/05-interfaces/cli.md)):
 
 | Domain | Top-Level Commands / Groups | Key Capabilities |
 | --- | --- | --- |
@@ -39,6 +39,7 @@ Every command supports `acf <command> --help` for full option lists and copyable
 | Apps & Deployments | `app`, `deploy`, `approval`, `mutex` | App package upload, deployment (`scheduled` / `once` / `daemon`), canary/rolling upgrades, deployment approval workflow, and app mutex group management |
 | Infrastructure & Access | `executor`, `apikey`, `project`, `audit` | Executor inspection & token rotation, scoped API Key management, projects & member roles, and audit log queries |
 | SOP & Agent | `sop`, `agent` | SOP listing/details/assignment inspection, Agent session inspection and tracking |
+| Digital Employees | `employee` | My employees & published directory, start chat sessions, session history, read-only task board, pending tool-approval queue with grant/deny (ADMIN-only server-side today) |
 
 ### Exit Code Contract
 
@@ -106,7 +107,7 @@ npm run build     # tsc output to dist/
 
 ### Related Documentation
 
-- [CLI Command Map (74 commands)](../../docs/atlas/05-interfaces/cli.md)
+- [CLI Command Map (81 commands)](../../docs/atlas/05-interfaces/cli.md)
 - [SDK Guide](../../docs/sdk-guide.md)
 - [Shared Contract Fixtures](../contract-fixtures/README.md)
 
@@ -114,7 +115,7 @@ npm run build     # tsc output to dist/
 
 ## 中文
 
-AutoCodeFlow 官方命令行工具，覆盖 **18 个顶层命令/命令组、74 个命令**，用于在终端与 CI/CD 中管理任务、执行记录、应用部署、执行器、审批、互斥组、产物、模板、SOP 与 Agent 会话。完整命令表见 [CLI 命令地图](../../docs/atlas/05-interfaces/cli.md)。
+AutoCodeFlow 官方命令行工具，覆盖 **19 个顶层命令/命令组、81 个命令**，用于在终端与 CI/CD 中管理任务、执行记录、应用部署、执行器、审批、互斥组、产物、模板、SOP、Agent 会话与数字员工。完整命令表见 [CLI 命令地图](../../docs/atlas/05-interfaces/cli.md)。
 
 ### 安装与快速开始
 
@@ -137,7 +138,7 @@ ACF_API_URL=http://localhost:3105 ACF_API_KEY=acf_<your-api-key> acf task list
 
 ### 命令分组总览
 
-共 **18 个顶层入口**（合计 74 个命令，详见 [CLI 命令地图](../../docs/atlas/05-interfaces/cli.md)）：
+共 **19 个顶层入口**（合计 81 个命令，详见 [CLI 命令地图](../../docs/atlas/05-interfaces/cli.md)）：
 
 | 领域 | 顶层命令 / 组 | 主要能力 |
 | --- | --- | --- |
@@ -147,6 +148,7 @@ ACF_API_URL=http://localhost:3105 ACF_API_KEY=acf_<your-api-key> acf task list
 | 应用与部署 | `app`、`deploy`、`approval`、`mutex` | 应用包上传、部署（`scheduled` / `once` / `daemon`）、灰度/滚动升级、部署审批流、应用互斥组管理 |
 | 基础设施与权限 | `executor`、`apikey`、`project`、`audit` | 执行器查看与令牌轮换、作用域 API Key 管理、项目与成员角色、审计日志查询 |
 | SOP 与 Agent | `sop`、`agent` | SOP 列表/详情/指派查看、Agent 会话查看与跟踪 |
+| 数字员工 | `employee` | 我的员工与已发布目录、发起会话、会话历史、只读任务板、待审批队列与批准/拒绝（服务端当前 ADMIN-only） |
 
 ### 退出码契约
 
@@ -214,6 +216,6 @@ npm run build     # tsc 输出至 dist/
 
 ### 相关文档
 
-- [CLI 命令地图（74 个命令完整清单）](../../docs/atlas/05-interfaces/cli.md)
+- [CLI 命令地图（81 个命令完整清单）](../../docs/atlas/05-interfaces/cli.md)
 - [SDK 使用指南](../../docs/sdk-guide.md)
 - [共享契约测试向量（contract-fixtures）](../contract-fixtures/README.md)

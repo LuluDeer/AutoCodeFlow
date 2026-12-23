@@ -27,6 +27,7 @@ import {
   registerProjectTools,
   registerSopTools,
   registerTurnaroundTools,
+  registerEmployeeTools,
 } from "./tools";
 
 // ---------------------------------------------------------------------------
@@ -54,6 +55,7 @@ registerAuditTools(registering, apiRequest);
 registerProjectTools(registering, apiRequest);
 registerSopTools(registering, apiRequest);
 registerTurnaroundTools(registering, apiRequest);
+registerEmployeeTools(registering, apiRequest);
 
 // ---------------------------------------------------------------------------
 // CLI — argument handling for the bin entry (autocodeflow-mcp)

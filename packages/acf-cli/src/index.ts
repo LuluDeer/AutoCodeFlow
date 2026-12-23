@@ -24,6 +24,8 @@
  *   acf audit list
  *   acf sop list | show <sopId>
  *   acf agent sessions
+ *   acf employee list [--directory -q <text>] | chat <employeeId> <message...> | sessions <employeeId> | board <employeeId>
+ *   acf employee approvals | approve <sessionId> <approvalKey> [--scope once|session] | deny <sessionId> <approvalKey>
  *   acf apikey create --name <name> --scope <readonly|trigger|manage> [--expires <days>]
  *   acf apikey list | revoke <id>
  *   acf config show
@@ -45,6 +47,7 @@ import { execCommand } from './commands/exec.js';
 import { projectsCommand } from './commands/projects.js';
 import { sopCommand } from './commands/sop.js';
 import { agentCommand } from './commands/agent.js';
+import { employeeCommand } from './commands/employee.js';
 import { apikeysCommand } from './commands/apikeys.js';
 import { approvalCommand } from './commands/approval.js';
 import { mutexCommand } from './commands/mutex.js';
@@ -141,6 +144,7 @@ program.addCommand(execCommand());
 program.addCommand(projectsCommand());
 program.addCommand(sopCommand());
 program.addCommand(agentCommand());
+program.addCommand(employeeCommand());
 program.addCommand(apikeysCommand());
 program.addCommand(approvalCommand());
 program.addCommand(mutexCommand());

@@ -33,6 +33,7 @@ import {
   registerProjectTools,
   registerSopTools,
   registerTurnaroundTools,
+  registerEmployeeTools,
   SOP_PENDING_STATUSES,
   buildExecutionTimeline,
   ANALYZE_TIMEOUT_MS,
@@ -51,6 +52,7 @@ const registerFns = [
   registerProjectTools,
   registerSopTools,
   registerTurnaroundTools,
+  registerEmployeeTools,
 ];
 
 function setup(): {
@@ -175,6 +177,11 @@ describe("tool registry surface", () => {
       "send_agent_message",
       "cancel_agent_session",
       "decide_agent_approval",
+      // digital employees (employee-desk)
+      "employee_list",
+      "employee_chat_start",
+      "employee_sessions",
+      "employee_task_board",
     ];
     expect([...tools.keys()].sort()).toEqual(expected.sort());
   });

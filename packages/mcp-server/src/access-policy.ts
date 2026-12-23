@@ -2,7 +2,7 @@
  * PKG-03（S4-4）：MCP 工具面的破坏性收敛闸。
  *
  * ## 背景
- * 此前 63 个工具凭一个环境变量凭据全权可用，其中含 delete_* / kill_execution /
+ * 此前 67 个工具凭一个环境变量凭据全权可用，其中含 delete_* / kill_execution /
  * approve_deployment / rollback_task_version 等破坏性动作；MCP 侧没有只读开关、
  * 没有工具级白名单，唯一闸门是后端角色校验。CLI 侧同类动作有 `-y/--yes` 硬闸，
  * MCP 侧此前无对应物。
@@ -27,7 +27,7 @@
 export type ToolTier = "readonly" | "mutating" | "destructive";
 
 /**
- * 63 个已注册工具的静态分级表（事实源）。
+ * 67 个已注册工具的静态分级表（事实源）。
  *
  * 定级依据：SDK 注解（readOnlyHint / destructiveHint）+ HTTP 方法 + 语义复核。
  * `access-policy.test.ts` 守两条不变量：
@@ -35,7 +35,7 @@ export type ToolTier = "readonly" | "mutating" | "destructive";
  *  2. 注解 readOnlyHint:true 的工具必须落在 readonly，destructiveHint:true 的必须落在 destructive。
  */
 export const TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
-  // ---- 只读（32） ----
+  // ---- 只读（35） ----
   tool_search: "readonly",
   list_applications: "readonly",
   get_application: "readonly",
@@ -68,8 +68,11 @@ export const TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
   list_task_versions: "readonly",
   compare_task_versions: "readonly",
   list_artifacts: "readonly",
+  employee_list: "readonly",
+  employee_sessions: "readonly",
+  employee_task_board: "readonly",
 
-  // ---- 可变写操作（12） ----
+  // ---- 可变写操作（13） ----
   create_application: "mutating",
   analyze_application: "mutating",
   create_mutex_group: "mutating",
@@ -82,6 +85,7 @@ export const TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
   create_task_from_template: "mutating",
   create_task: "mutating",
   send_agent_message: "mutating",
+  employee_chat_start: "mutating",
 
   // ---- 破坏性 / 高影响（19） ----
   update_application: "destructive",
