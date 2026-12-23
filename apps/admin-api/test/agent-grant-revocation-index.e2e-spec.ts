@@ -180,6 +180,20 @@ describe("R304 · 撤销历史读面的部分表达式索引可用性（真 PG�
   });
 
   it("关掉 seqscan 后同一把查询必须落到该索引（表达式与谓词同形）", async () => {
+    // R304-SHARD（2026-12-23 e2e 分片）：本 spec 原先隐式依赖「同一 job 里更早的
+    // spec 已灌入撤销审计行」——全量套件的文件顺序满足它，`jest --shard` 后不再满足
+    // （实测 shard 3 里没有任何 revoke 行，planner 在关 seqscan 后退而选
+    // idx_audit_logs_resource 以省掉排序，断言红）。这里自造 2000 行**同形**数据
+    // （action/resource/detail.sessionId 与服务谓词一致），让部分表达式索引成为
+    // 明确最优，断言语义仍是「表达式列与谓词同形」且与文件顺序无关。
+    // 只写 *_test 库（beforeAll 已硬门禁），行随一次性测试库丢弃。
+    await ds.query(
+      `INSERT INTO "audit_logs" ("action", "resource", "detail", "createdAt")
+       SELECT $1, $2, jsonb_build_object('sessionId', $3 || '-' || g::text),
+              NOW() - (g || ' seconds')::interval
+         FROM generate_series(1, 2000) AS g`,
+      [AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION, AGENT_SESSION_GRANT_AUDIT_RESOURCE, `r304-${RUN}`],
+    );
     // `ANALYZE` 只采样统计信息、不改数据行；`audit_logs` 是 append-only，
     // 这里动的是 planner 的统计依据，不影响任何业务事实。
     await ds.query(`ANALYZE "audit_logs"`);
