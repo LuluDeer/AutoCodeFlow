@@ -243,7 +243,7 @@ acf config show                                    # 打印配置文件路径
 | 工具 | 参数概要 | 语义 |
 |---|---|---|
 | `employee_list` | directory?, q?, 分页 | 我的员工（employee-desk）；directory=true 查目录（q 仅目录可用） |
-| `employee_chat_start` | employeeId, message, title? | 向已授权数字员工开会话派活（grant 门控） |
+| `employee_chat_start` | employeeId, prompt, title? | 向已授权数字员工开会话派活（grant 门控） |
 | `employee_sessions` | employeeId, 分页 | 与该员工的会话历史 |
 | `employee_task_board` | employeeId, 分页 | 该员工任务板（只读） |
 

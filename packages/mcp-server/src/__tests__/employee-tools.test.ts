@@ -5,10 +5,10 @@
  * 覆盖：
  * 1. 路由与参数转发：desk / directory 两条列表路由、q 编码、分页
  *    缺省不传 pageSize（后端按路由取默认）、sessions / task-board 路径；
- * 2. employee_chat_start 的 message → 后端 prompt 字段映射、title
+ * 2. employee_chat_start 的 prompt 字段转发（与后端 DTO 同名）、title
  *    可选键省略、[redacted] 哨兵拦截（不发 HTTP）；
  * 3. q 不带 directory 的用法错误（结构化 isError，不发 HTTP）；
- * 4. 入参值域走 SDK 的 z.object(shape).parse 路径钉住：message ≤4000
+ * 4. 入参值域走 SDK 的 z.object(shape).parse 路径钉住：prompt ≤4000
  *    码点 / title ≤120 / q ≤100 / 分页界 / employeeId UUID 形状
  *    （与后端 DTO @MaxLength、ParseUuidShapePipe 同口径）；
  * 5. 分级：三只读 + 一 mutating，注解与 TOOL_TIERS 一致。
@@ -20,9 +20,7 @@ import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { registerEmployeeTools } from "../tools";
 import { TOOL_TIERS } from "../access-policy";
 
-type ToolHandler = (
-  args: Record<string, unknown>,
-) => Promise<{
+type ToolHandler = (args: Record<string, unknown>) => Promise<{
   content: Array<{ type: string; text: string }>;
   isError?: boolean;
 }>;
@@ -134,18 +132,12 @@ describe("employee_list", () => {
     await invoke("employee_list", { directory: true, q: "财务 助手" });
     // URLSearchParams 的 application/x-www-form-urlencoded 编码（空格 → +）。
     const qs = new URLSearchParams({ page: "1", q: "财务 助手" });
-    expect(call).toHaveBeenCalledWith(
-      "GET",
-      `/employee-desk/directory?${qs}`,
-    );
+    expect(call).toHaveBeenCalledWith("GET", `/employee-desk/directory?${qs}`);
   });
 
   it("directory=true 不带 q 也不带 pageSize（后端默认 20）", async () => {
     await invoke("employee_list", { directory: true, page: 2 });
-    expect(call).toHaveBeenCalledWith(
-      "GET",
-      "/employee-desk/directory?page=2",
-    );
+    expect(call).toHaveBeenCalledWith("GET", "/employee-desk/directory?page=2");
   });
 
   it("q 不带 directory 是结构化用法错误且不发 HTTP", async () => {
@@ -158,10 +150,10 @@ describe("employee_list", () => {
 });
 
 describe("employee_chat_start", () => {
-  it("message 映射为后端 prompt，title 缺省不带键", async () => {
+  it("prompt 转发为后端 prompt，title 缺省不带键", async () => {
     await invoke("employee_chat_start", {
       employeeId: EMPLOYEE_ID,
-      message: "帮我核对本月发票",
+      prompt: "帮我核对本月发票",
     });
     expect(call).toHaveBeenCalledTimes(1);
     expect(call).toHaveBeenCalledWith(
@@ -174,7 +166,7 @@ describe("employee_chat_start", () => {
   it("title 提供时一并转发", async () => {
     await invoke("employee_chat_start", {
       employeeId: EMPLOYEE_ID,
-      message: "hi",
+      prompt: "hi",
       title: "发票核对",
     });
     expect(call).toHaveBeenCalledWith(
@@ -187,7 +179,7 @@ describe("employee_chat_start", () => {
   it("[redacted] 哨兵被拦截且不发 HTTP", async () => {
     const r = await invoke("employee_chat_start", {
       employeeId: EMPLOYEE_ID,
-      message: "key is [redacted]",
+      prompt: "key is [redacted]",
     });
     expect(r.isError).toBe(true);
     expect(parse(r).error).toBe("REDACTION_SENTINEL_IN_PAYLOAD");
@@ -228,30 +220,30 @@ describe("employee_sessions / employee_task_board", () => {
 describe("入参值域（SDK parse 层，对齐后端 DTO）", () => {
   const schemaOf = (name: string) => z.object(tools.get(name)!.schema);
 
-  it("message 上限 4000 码点：4000 过、4001 拒；emoji 按码点计", () => {
+  it("prompt 上限 4000 码点：4000 过、4001 拒；emoji 按码点计", () => {
     const s = schemaOf("employee_chat_start");
     expect(
-      s.safeParse({ employeeId: EMPLOYEE_ID, message: "x".repeat(4000) })
+      s.safeParse({ employeeId: EMPLOYEE_ID, prompt: "x".repeat(4000) })
         .success,
     ).toBe(true);
     expect(
-      s.safeParse({ employeeId: EMPLOYEE_ID, message: "x".repeat(4001) })
+      s.safeParse({ employeeId: EMPLOYEE_ID, prompt: "x".repeat(4001) })
         .success,
     ).toBe(false);
     // 4000 个增补平面字符 = 4000 码点 / 8000 UTF-16 码元，后端接受。
     expect(
-      s.safeParse({ employeeId: EMPLOYEE_ID, message: "😀".repeat(4000) })
+      s.safeParse({ employeeId: EMPLOYEE_ID, prompt: "😀".repeat(4000) })
         .success,
     ).toBe(true);
   });
 
-  it("message 空串 / 纯空白被拒（后端 @IsNotEmpty）", () => {
+  it("prompt 空串 / 纯空白被拒（后端 @IsNotEmpty）", () => {
     const s = schemaOf("employee_chat_start");
-    expect(s.safeParse({ employeeId: EMPLOYEE_ID, message: "" }).success).toBe(
+    expect(s.safeParse({ employeeId: EMPLOYEE_ID, prompt: "" }).success).toBe(
       false,
     );
     expect(
-      s.safeParse({ employeeId: EMPLOYEE_ID, message: "   " }).success,
+      s.safeParse({ employeeId: EMPLOYEE_ID, prompt: "   " }).success,
     ).toBe(false);
   });
 
@@ -260,14 +252,14 @@ describe("入参值域（SDK parse 层，对齐后端 DTO）", () => {
     expect(
       chat.safeParse({
         employeeId: EMPLOYEE_ID,
-        message: "hi",
+        prompt: "hi",
         title: "t".repeat(120),
       }).success,
     ).toBe(true);
     expect(
       chat.safeParse({
         employeeId: EMPLOYEE_ID,
-        message: "hi",
+        prompt: "hi",
         title: "t".repeat(121),
       }).success,
     ).toBe(false);
@@ -285,9 +277,9 @@ describe("入参值域（SDK parse 层，对齐后端 DTO）", () => {
     expect(s.safeParse({ employeeId: EMPLOYEE_ID, page: 0 }).success).toBe(
       false,
     );
-    expect(
-      s.safeParse({ employeeId: EMPLOYEE_ID, page: 10001 }).success,
-    ).toBe(false);
+    expect(s.safeParse({ employeeId: EMPLOYEE_ID, page: 10001 }).success).toBe(
+      false,
+    );
     expect(
       s.safeParse({ employeeId: EMPLOYEE_ID, pageSize: 101 }).success,
     ).toBe(false);

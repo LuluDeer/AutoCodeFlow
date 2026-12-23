@@ -1219,6 +1219,13 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
     // 在工具面检索）。让 Agent 用它检索自己的工具面属自我引用、无运行时用途，
     // 还会摊薄预算；与上面的 agent_session_list（Agent 自省）同类，刻意排除。
     "tool_search",
+    // 数字员工 desk 面：面向人/外部操作者的 grant 身份面，内部 Agent 借
+    // 用户 grant 给员工派活属身份借用 + 自我引用（与 agent-boundary-check
+    // 同源口径），刻意排除。
+    "employee_list",
+    "employee_chat_start",
+    "employee_sessions",
+    "employee_task_board",
   ];
   const internalNames = reg.AGENT_INTERNAL_TOOL_SPECS.map((t) => t.name);
   // 经内部表纳管的 mcp 工具（sop_list / sop_get）——不计入收编集。

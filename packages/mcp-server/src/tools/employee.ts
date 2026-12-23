@@ -47,22 +47,9 @@ import {
 } from "./shared";
 import type { ApiCall } from "./shared";
 
-/** 分页入参（四工具共用形状；pageSize 缺省不传，后端按路由取默认）。 */
-const pageArg = z
-  .number()
-  .int()
-  .min(1)
-  .max(10000)
-  .default(1)
-  .describe("Page number (default 1)");
-const pageSizeArg = (backendDefault: string) =>
-  z
-    .number()
-    .int()
-    .min(1)
-    .max(100)
-    .optional()
-    .describe(`Items per page, max 100 (backend default ${backendDefault})`);
+// 分页入参在各工具内联展开（不抽工厂函数）：DTO 对账守卫按 schema 文本
+// 解析 .min/.max，工厂/常量引用会让上限对账静默失效（BOUND_MISSING）。
+// pageSize 缺省不传，后端按路由取默认（desk=50 / 其余=20）。
 
 export function registerEmployeeTools(server: McpServer, call: ApiCall): void {
   // ---- employee_list --------------------------------------------------------
@@ -83,8 +70,22 @@ export function registerEmployeeTools(server: McpServer, call: ApiCall): void {
         .describe(
           "Directory search substring over employee name/title (max 100 chars; only valid with directory=true)",
         ),
-      page: pageArg,
-      pageSize: pageSizeArg("50 for my employees, 20 for directory"),
+      page: z
+        .number()
+        .int()
+        .min(1)
+        .max(10000)
+        .default(1)
+        .describe("Page number (default 1)"),
+      pageSize: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe(
+          "Items per page, max 100 (backend default 50 for my employees, 20 for directory)",
+        ),
     },
     { readOnlyHint: true, idempotentHint: true },
     async ({ directory, q, page, pageSize }) => {
@@ -126,12 +127,14 @@ export function registerEmployeeTools(server: McpServer, call: ApiCall): void {
       employeeId: UUID_PATH_ID.describe(
         "Digital employee ID (UUID, from employee_list)",
       ),
+      // 参数名与后端 DTO 逐字同名（prompt）：DTO 对账守卫按名对账，
+      // 改名映射（message→prompt）会让必填/上限对账整片失效。
       // 上限对齐 EmployeeDeskStartSessionRequestDto.prompt 的
       // @IsNotEmpty @MaxLength(4000)（employee-desk.dto.ts:119-122）；
       // 码点计数口径同 textWithin（validator.js isLength）。
-      message: textWithin(4000)
+      prompt: textWithin(4000)
         .refine((v) => v.trim().length > 0, {
-          message: "message must not be empty",
+          message: "prompt must not be empty",
         })
         .describe(
           "First message to the employee (non-empty, max 4000 chars — backend prompt @MaxLength)",
@@ -142,9 +145,9 @@ export function registerEmployeeTools(server: McpServer, call: ApiCall): void {
         .describe("Optional session title (max 120 chars)"),
     },
     { destructiveHint: false },
-    async ({ employeeId, message, title }) => {
+    async ({ employeeId, prompt, title }) => {
       const body = {
-        prompt: message,
+        prompt,
         ...(title !== undefined ? { title } : {}),
       };
       // 与 send_agent_message 同口径：读面回传的 [redacted] 哨兵不许
@@ -168,8 +171,20 @@ export function registerEmployeeTools(server: McpServer, call: ApiCall): void {
       employeeId: UUID_PATH_ID.describe(
         "Digital employee ID (UUID, from employee_list)",
       ),
-      page: pageArg,
-      pageSize: pageSizeArg("20"),
+      page: z
+        .number()
+        .int()
+        .min(1)
+        .max(10000)
+        .default(1)
+        .describe("Page number (default 1)"),
+      pageSize: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe("Items per page, max 100 (backend default 20)"),
     },
     { readOnlyHint: true, idempotentHint: true },
     async ({ employeeId, page, pageSize }) => {
@@ -193,8 +208,20 @@ export function registerEmployeeTools(server: McpServer, call: ApiCall): void {
       employeeId: UUID_PATH_ID.describe(
         "Digital employee ID (UUID, from employee_list)",
       ),
-      page: pageArg,
-      pageSize: pageSizeArg("20"),
+      page: z
+        .number()
+        .int()
+        .min(1)
+        .max(10000)
+        .default(1)
+        .describe("Page number (default 1)"),
+      pageSize: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe("Items per page, max 100 (backend default 20)"),
     },
     { readOnlyHint: true, idempotentHint: true },
     async ({ employeeId, page, pageSize }) => {

@@ -2,7 +2,7 @@
   "$comment": [
     "R21/task-84：**MCP 工具 ↔ admin-api DTO 的显式映射表**（对账守卫的事实源）。",
     "工具名 ↔ admin 路由/DTO 之间**没有**可推导的命名约定（send_agent_message → POST /agent/sessions/:id/messages），",
-    "所以对账**不猜**：63 个工具逐个登记。新增工具必须在这里加一条，否则 check-mcp-admin-dto-reconcile 会红（TOOL_UNREGISTERED）。",
+    "所以对账**不猜**：67 个工具逐个登记。新增工具必须在这里加一条，否则 check-mcp-admin-dto-reconcile 会红（TOOL_UNREGISTERED）。",
     "字段：kind=body（POST/PUT/PATCH 带 @Body() DTO）| noBody（端点不收请求体）| passthrough（单参数整体就是请求体 / @Body() 无类型）| query（参数走 query string）| local（纯本地工具，必须写 why）。",
     "controller/method/dto/dtoFile 会被**回读源码核对**（方法存在？@Body() 类型等于 dto？class 在 dtoFile 里？）—— 表过期会红，不会静默失效。",
     "pathParams = 走 URL 路径的 tool 参数（不是 DTO 属性）；localParams = MCP 侧自己消费、不发给后端的参数；queryParams = 走 query string 的参数。后两者必须写 why。"
@@ -616,6 +616,51 @@
       "dtoFile": "apps/admin-api/src/modules/artifacts/dto/artifact-index.dto.ts",
       "pathParams": [
         "executionId"
+      ]
+    },
+    {
+      "tool": "employee_list",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/employee/employee-desk.controller.ts",
+      "method": "listDirectory",
+      "dto": "EmployeeDirectoryQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/employee/dto/employee-grant-request.dto.ts",
+      "localParams": [
+        "directory"
+      ],
+      "why": "directory 是 MCP 侧路由开关（true → GET /employee-desk/directory，缺省 → GET /employee-desk 的 listDesk），本身不进 query；登记目录 DTO 是因为 q/page/pageSize 的约束以它为准（listDesk 的 EmployeeDeskListQueryDto 只有 page/pageSize 且无 @Min/@Max，schema 更严不放行非法值）"
+    },
+    {
+      "tool": "employee_chat_start",
+      "kind": "body",
+      "controller": "apps/admin-api/src/modules/employee/employee-desk.controller.ts",
+      "method": "startSession",
+      "dto": "EmployeeDeskStartSessionRequestDto",
+      "dtoFile": "apps/admin-api/src/modules/employee/dto/employee-desk.dto.ts",
+      "pathParams": [
+        "employeeId"
+      ]
+    },
+    {
+      "tool": "employee_sessions",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/employee/employee-desk.controller.ts",
+      "method": "listHistory",
+      "dto": "EmployeeDeskSessionsQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/employee/dto/employee-desk.dto.ts",
+      "pathParams": [
+        "employeeId"
+      ]
+    },
+    {
+      "tool": "employee_task_board",
+      "kind": "query",
+      "controller": "apps/admin-api/src/modules/employee/employee-desk.controller.ts",
+      "method": "listTaskBoard",
+      "dto": "EmployeeTaskBoardQueryDto",
+      "dtoFile": "apps/admin-api/src/modules/employee/dto/employee-task-board.dto.ts",
+      "pathParams": [
+        "employeeId"
       ]
     },
     {

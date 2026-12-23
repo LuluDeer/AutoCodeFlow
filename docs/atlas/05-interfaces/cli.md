@@ -1,5 +1,5 @@
-# CLI 命令地图（acf，74 个子命令）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-11-27 · 对应代码: packages/acf-cli/src（index.ts + commands/ 14 个文件）
+# CLI 命令地图（acf，81 个子命令）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-23 · 对应代码: packages/acf-cli/src（index.ts + commands/ 16 个文件）
 
 ## 怎么连
 
@@ -17,7 +17,7 @@
 
 优先级：CLI 选项 > 环境变量 > conf 存储。CLI 不持有 executor token；执行器面操作不在命令范围内。
 
-## 命令地图（15 个域 + config，共 74 个子命令）
+## 命令地图（15 个域 + config，共 81 个子命令）
 
 ### login / config（6）
 
@@ -163,6 +163,18 @@
 |---|---|---|
 | `acf template list` | 列出任务模板 | `--json` |
 | `acf template use <id>` | 用模板实例化任务 | `--name` `--body '<json>'` |
+
+### employee（7）— commands/employee.ts
+
+| 命令 | 作用 | 关键选项 |
+|---|---|---|
+| `acf employee list` | 我的可用数字员工（grant 门控）；`--directory` 改列已发布目录 | `--directory` `-q/--query`（仅目录，≤100）`-p/-n` 分页 `--json` |
+| `acf employee chat <employeeId> <message...>` | 向已授权员工开新会话派活 | `--title`（≤120）`--json` |
+| `acf employee sessions <employeeId>` | 与该员工的会话历史（新→旧） | `-p/-n` 分页 `--json` |
+| `acf employee board <employeeId>` | 员工任务板工作事实（只读） | `-p/-n` 分页 `--json` |
+| `acf employee approvals` | 待审批工具调用队列（服务端当前 ADMIN-only） | `--limit` `--json` |
+| `acf employee approve <sessionId> <approvalKey>` | 批准一条待审批工具调用 | 见 `acf employee approve --help` |
+| `acf employee deny <sessionId> <approvalKey>` | 拒绝一条待审批工具调用 | 见 `acf employee deny --help` |
 
 ## 常见坑
 

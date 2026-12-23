@@ -19,6 +19,7 @@
 - **新增**：CLI `employee` 命令组 7 叶子（list/chat/sessions/board/approvals/approve/deny，74→81）；MCP `registerEmployeeTools` 4 工具（employee_list/chat_start/sessions/task_board，63→67，分级只读 3 + mutating 1）。鉴权与后端同口径：desk 走 grant 门控，approvals 队列 USER 归属过滤，approve/deny 在 develop 仍 ADMIN-only（归属放行在未合并分支）。
 - **偏差钉住**：deny 后端不接收 reason，CLI `--reason` 显式 exit 2 不静默吞；MCP 未暴露 nodeId 内部字段。
 - **验证（单测/内存替身级）**：acf-cli 全量 586、mcp-server 全量 527、两包 tsc/eslint、check-interface-maps 67 工具一致；未做真实后端集成。
+- **CI 三红修复（PR #257）**：check-migrations = cli.md 缺 employee 节（74→81）+ atlas 测试文件数漂移 + 4 工具未登记 DTO 对账映射（`employee_chat_start` 参数改名与 DTO 同名 `prompt`、分页 schema 内联使 .min/.max 可对账、query 分支补 localParams 支持）；mcp-server-test = 工具面探针期望数 63→67；selftests-misc = 4 工具未做 Agent 闸门决定（显式排除：desk 面是人/外部操作者的 grant 身份面，内部 Agent 借身份派活属自我引用）。本地等价检查全绿（静态守卫 + 单测级）；deploy-script 2 例为本机无 Docker 的环境差异，CI runner 不受影响。
 
 ## 本次交接（2026-12-22 · R37 发布冲刺：R36 遗留清零 + 21 条新审计缺陷 + CI 全绿攻坚）
 

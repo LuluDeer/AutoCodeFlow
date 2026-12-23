@@ -629,6 +629,14 @@ console.log("── 1. 工具注册表 ──");
     // 在工具面检索）。让 Agent 用它检索自己的工具面属自我引用、无运行时用途，
     // 还会摊薄预算；与上面的 agent_session_list（Agent 自省）同类，刻意排除。
     "tool_search",
+    // 数字员工 desk 面（employee_*）：面向**人/外部操作者**以本人 grant 身份
+    // 列员工、开会话、看任务板。内部 Agent 以用户 grant 身份给员工派活属
+    // 身份借用 + 自我引用（员工会话本身就是 Agent 会话，可递归派活），
+    // 与 send_agent_message 同类，刻意排除；Agent 侧协作走既有内部工具。
+    "employee_list",
+    "employee_chat_start",
+    "employee_sessions",
+    "employee_task_board",
   ];
 
   const ungated = mcpNames.filter(

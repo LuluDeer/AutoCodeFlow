@@ -29,7 +29,7 @@
 | executor-node | `apps/executor-node/src`（99 个 `*.spec.ts`） | jest，`it/test` 1608 处（静态） | `npm run test:node` |
 | executor-python | `apps/executor-python/tests/`（88 个 `test_*.py`） | pytest，`def test_` 1322 个（静态；另有 197 处 `async def test_` 未计入此列；两类合计 1519） | `npm run test:python` |
 | admin-web | `apps/admin-web/src/__tests__/`（587 个 `*.test.ts/tsx`） | vitest（jsdom） | `npm run test:web` |
-| packages（JS） | acf-cli 20 文件 / mcp-server 18 文件 / node-sdk 9 文件 | vitest ×2 + jest ×1 | `test:cli` / `test:mcp` / `test:node-sdk` |
+| packages（JS） | acf-cli 22 文件 / mcp-server 19 文件 / node-sdk 9 文件 | vitest ×2 + jest ×1 | `test:cli` / `test:mcp` / `test:node-sdk` |
 | packages（Py） | autoflow-sdk 8 文件 / 166 用例 · http 2 文件 / 13 · ai 2 / 29 · notify 2 / 2 · db 2 / 30 | pytest（用例数 = `def test_` 静态计数） | `test:sdk-py` / `test:lib-*` |
 | registry-pypi | `apps/registry-pypi/tests/` | pytest，244 个 `def test_` | `npm run test:pypi` |
 | 契约测试 | [contract-and-selftest.md](contract-and-selftest.md) | 四端共享 `contract.json` | 随各包测试运行 |
@@ -52,8 +52,8 @@ grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l 
 ls apps/executor-python/tests/test_*.py | wc -l                                             # 88
 grep -rhoE '^\s*def test_' apps/executor-python/tests | wc -l                               # 1322（async def 另 197）
 find apps/admin-web/src/__tests__ -name '*.test.ts*' | wc -l                                # 587
-find packages/acf-cli/src -name '*.test.ts' | wc -l                                         # 20
-find packages/mcp-server/src -name '*.test.ts' | wc -l                                      # 18
+find packages/acf-cli/src -name '*.test.ts' | wc -l                                         # 22
+find packages/mcp-server/src -name '*.test.ts' | wc -l                                      # 19
 find packages/autocodeflow-node-sdk/src -name '*.test.ts' | wc -l                           # 9
 grep -rhoE '^\s*def test_' apps/registry-pypi/tests | wc -l                                 # 244
 ls scripts/*selftest* | wc -l                                                               # 46（含守卫 check-desktop-selftests-wired.mjs）

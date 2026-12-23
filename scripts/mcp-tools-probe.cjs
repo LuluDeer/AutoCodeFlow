@@ -205,8 +205,10 @@ child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
       const byName = new Map(tools.map((t) => [t.name, t]));
 
       // 57 → 63（新增 6 个高杠杆工具：create_task/delete_task/list_artifacts/
-      // send_agent_message/cancel_agent_session/decide_agent_approval）。
-      const EXPECTED_TOOLS = 63;
+      // send_agent_message/cancel_agent_session/decide_agent_approval）；
+      // 63 → 67（数字员工组 employee_list/employee_chat_start/
+      // employee_sessions/employee_task_board）。
+      const EXPECTED_TOOLS = 67;
       if (tools.length !== EXPECTED_TOOLS) {
         failures.push(
           `tool count is ${tools.length}, expected ${EXPECTED_TOOLS} — if you added/removed a tool, ` +
@@ -277,7 +279,7 @@ child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
         child.kill();
         process.exit(1);
       }
-      console.log('\nMCP tool-surface guard OK: 63 tools, annotations complete, runMode enums intact.');
+      console.log(`\nMCP tool-surface guard OK: ${EXPECTED_TOOLS} tools, annotations complete, runMode enums intact.`);
     }
 
     // names list — report mode only (the guard's output should stay short/parsable)
