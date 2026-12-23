@@ -18,6 +18,7 @@ import {
   registerProjectTools,
   registerSopTools,
   registerTaskTools,
+  registerEmployeeTools,
   registerTurnaroundTools,
   searchTools as reExported,
   withStructuredToolErrors,
@@ -243,16 +244,16 @@ describe("tool_search — MCP 注册", () => {
 });
 
 /**
- * R35-Q2：真实 63 工具面的 access/domain 标签。
+ * R35-Q2：真实 67 工具面的 access/domain 标签。
  *
  * 旧实现用 `annotations.readOnlyHint === false` 判 write，但写工具只声明
  * `destructiveHint`，于是 31 个写工具全被标成 read（tags:["write"] 恒空）。
  * 本组测试装配**生产注册集合**，从 tool_search 的 handler 读回真实标签表：
  *  - 每个非 readonly 工具带 write、不带 read；readonly 工具带 read；
- *  - tags:["write"] / tags:["read"] 分别就是 31 / 32 个工具；
+ *  - tags:["write"] / tags:["read"] 分别就是 32 / 35 个工具；
  *  - domain 标签 = TOOL_TIERS 的 tier（mutating / destructive / readonly）。
  */
-describe("tool_search — 生产 63 工具面的 access/domain 标签（R35-Q2）", () => {
+describe("tool_search — 生产 67 工具面的 access/domain 标签（R35-Q2）", () => {
   type Handler = (
     args: Record<string, unknown>,
   ) => Promise<{ content: Array<{ type: string; text: string }> }>;
@@ -281,7 +282,7 @@ describe("tool_search — 生产 63 工具面的 access/domain 标签（R35-Q2�
       },
     };
     // 与 index.ts 的装配顺序一致：先包结构化错误（注册 tool_search），
-    // 再把 10 组 register*Tools 注册到这个 server 上。
+    // 再把 11 组 register*Tools 注册到这个 server 上。
     const wrapped = withStructuredToolErrors(server as never);
     const call = (async () => ({ ok: true })) as never;
     for (const fn of [
@@ -295,6 +296,7 @@ describe("tool_search — 生产 63 工具面的 access/domain 标签（R35-Q2�
       registerProjectTools,
       registerSopTools,
       registerTurnaroundTools,
+      registerEmployeeTools,
     ]) {
       (fn as (s: never, c: never) => void)(wrapped as never, call);
     }
@@ -313,7 +315,7 @@ describe("tool_search — 生产 63 工具面的 access/domain 标签（R35-Q2�
         .map(([name]) => name),
     );
 
-  it("31 个写工具全部 access=write 且不再带 read；32 个只读工具仍 read", async () => {
+  it("32 个写工具全部 access=write 且不再带 read；35 个只读工具仍 read", async () => {
     const handler = setupFullSurface().get("tool_search")!;
 
     const writeRows = await rowsOf(handler, { tags: ["write"], limit: 50 });
@@ -326,8 +328,8 @@ describe("tool_search — 生产 63 工具面的 access/domain 标签（R35-Q2�
       ]),
     );
     expect(new Set(readRows.map((r) => r.name))).toEqual(namesOfTier("readonly"));
-    expect(writeRows).toHaveLength(31);
-    expect(readRows).toHaveLength(32);
+    expect(writeRows).toHaveLength(32);
+    expect(readRows).toHaveLength(35);
     expect(writeRows.length + readRows.length).toBe(
       Object.keys(TOOL_TIERS).length,
     );

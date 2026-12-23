@@ -124,7 +124,7 @@ acf task logs <execId> --tail 200                                  # 查看执�
 
 ### MCP 接入（`autocodeflow-mcp-server`）
 
-MCP Server 通过 stdio 提供 63 个工具，支持 Claude Desktop、Cursor 等客户端。推荐直接使用 `npx` 免构建接入：
+MCP Server 通过 stdio 提供 67 个工具，支持 Claude Desktop、Cursor 等客户端。推荐直接使用 `npx` 免构建接入：
 
 ```json
 {

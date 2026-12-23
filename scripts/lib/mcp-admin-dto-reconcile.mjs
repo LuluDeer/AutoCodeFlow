@@ -1636,6 +1636,13 @@ function reconcileValueConstraints({ e, params, dtoProps, add, constSources, enu
 /** `query`：参数走 query string，只对账约束（不判幽灵参数）。 */
 function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto, constSources, enums, byteConstraintNames, mcpSources = [], dtoSources = constSources, toolSource = "", pairCounts = {} }) {
   if (!e.dto && !e.why) add("MAP_KIND_INVALID", e.tool, `kind:"query" 且没登记 dto 时必须写 why`);
+  // localParams 与 body/noBody 同口径：MCP 侧自己消费、不进 query 的参数
+  // （如 employee_list.directory 路由开关）必须显式登记并写 why，
+  // 否则按幽灵参数红——不许靠「不在 DTO 里就静默放行」。
+  const localParams = new Set(e.localParams ?? []);
+  if (localParams.size > 0 && !e.why) {
+    add("MAP_KIND_INVALID", e.tool, `登记了 localParams [${[...localParams].join(", ")}] 却没写 why —— 本地参数必须说明为什么不发给后端`);
+  }
   const ctrlText = readFile(e.controller);
   if (ctrlText === null) {
     add("CONTROLLER_MISSING", e.tool, `映射表指向的 controller 读不到：${e.controller}`);
@@ -1671,7 +1678,7 @@ function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto
         `${e.controller}#${wanted.join("/")} 没有任何具名 @Query("x") 参数，而映射表登记 dto:null —— 读不到 query 名称集合，判据不能当成通过`,
       );
     }
-    const allowed = new Set([...(e.pathParams ?? []), ...paramNames, ...queryNames]);
+    const allowed = new Set([...(e.pathParams ?? []), ...paramNames, ...queryNames, ...localParams]);
     for (const p of params) {
       if (!allowed.has(p.name)) {
         add(
@@ -1705,7 +1712,7 @@ function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto
     );
   }
   const dtoProps = new Map(dto.props.map((p) => [p.name, p]));
-  const allowed = new Set([...dtoProps.keys(), ...paramNames, ...queryNames, ...(e.pathParams ?? [])]);
+  const allowed = new Set([...dtoProps.keys(), ...paramNames, ...queryNames, ...(e.pathParams ?? []), ...localParams]);
   for (const p of params) {
     if (!allowed.has(p.name)) {
       add(
@@ -1717,7 +1724,7 @@ function reconcileQuery({ e, params, add, readFile, controllerMethods, lookupDto
   }
   reconcileValueConstraints({
     e,
-    params,
+    params: params.filter((p) => !localParams.has(p.name)),
     dtoProps,
     add,
     constSources: [readFile(e.dtoFile) ?? "", ...constSources],

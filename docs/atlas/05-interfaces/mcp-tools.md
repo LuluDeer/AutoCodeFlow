@@ -1,5 +1,5 @@
-# MCP 工具地图（63 个）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-04 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **63** 个 server.tool，19 个 register*Tools 注册函数（含 3 个聚合入口）；index.ts 入口）
+# MCP 工具地图（67 个）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-04 · 对应代码: packages/mcp-server/src（tools.ts 及 tools/*.ts 注册 **67** 个 server.tool，19 个 register*Tools 注册函数（含 3 个聚合入口）；index.ts 入口）
 >
 > 数量由 `scripts/check-interface-maps.mjs` 守护：源码注册的工具名必须逐个出现在本页，缺一即红。**手写枚举必然单向腐烂**（本页曾停留在 40 个，实际 57 个，漏了 17 个；本轮再补 6 个高杠杆工具至 63 个）。
 
@@ -43,7 +43,7 @@
 
 3. 创建弹窗里的明文 `acf_…` **只显示这一次**（服务端只存 SHA-256），复制后填进 `AUTOCODEFLOW_API_TOKEN`。
 
-API Key 可设有效期或永不过期，吊销下一次调用即生效；它是用户 JWT 的**真子集**（`/api-keys`、`/auth/*`、`/users`、`/config` 一律拒绝），但**本仓 63 个 MCP 工具都不碰这四个前缀**，所以对 MCP 够用。ADMIN-only 工具（如 `approve_deployment`、`list_pending_approvals`）需要走路线 B。
+API Key 可设有效期或永不过期，吊销下一次调用即生效；它是用户 JWT 的**真子集**（`/api-keys`、`/auth/*`、`/users`、`/config` 一律拒绝），但**本仓 67 个 MCP 工具都不碰这四个前缀**，所以对 MCP 够用。ADMIN-only 工具（如 `approve_deployment`、`list_pending_approvals`）需要走路线 B。
 
 ### 路线 B：用户 JWT（只有它能用 ADMIN-only 工具）
 
@@ -69,7 +69,7 @@ acf config show                                    # 打印配置文件路径
 
 请求侧：30s 超时预算（`REQUEST_TIMEOUT_MS`）；工具调用即对应 REST 端点，因此同样受 scope / RBAC / 限流约束——建议给 Agent 建**独立低权用户或 readonly API Key**，而非共用 ADMIN。
 
-## 工具地图（按注册域分组，共 63 个）
+## 工具地图（按注册域分组，共 67 个）
 
 ### Task 域 — registerTaskTools（0 个）
 
@@ -237,6 +237,15 @@ acf config show                                    # 打印配置文件路径
 | `send_agent_message` | sessionId, content, mode? | 向 agent 会话追加用户消息（followup/steer） |
 | `cancel_agent_session` | sessionId | 中止正在运行的 agent 会话 |
 | `decide_agent_approval` | sessionId, approvalKey, decision, scope? | 审批 agent 工具调用（grant 可带 scope=once\|session；deny 不接收理由） |
+
+### 数字员工域 — registerEmployeeTools（4 个）
+
+| 工具 | 参数概要 | 语义 |
+|---|---|---|
+| `employee_list` | directory?, q?, 分页 | 我的员工（employee-desk）；directory=true 查目录（q 仅目录可用） |
+| `employee_chat_start` | employeeId, prompt, title? | 向已授权数字员工开会话派活（grant 门控） |
+| `employee_sessions` | employeeId, 分页 | 与该员工的会话历史 |
+| `employee_task_board` | employeeId, 分页 | 该员工任务板（只读） |
 
 ## 与 REST 的对应关系要点
 

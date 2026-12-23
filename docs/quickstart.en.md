@@ -126,7 +126,7 @@ ACF_API_URL=http://localhost:3105 ACF_API_KEY=acf_<your-api-key> acf task list
 
 ### MCP Server (`autocodeflow-mcp-server`)
 
-The MCP Server exposes 63 tools over stdio for Claude Desktop, Cursor, and other MCP clients. Use `npx` for zero-build setup:
+The MCP Server exposes 67 tools over stdio for Claude Desktop, Cursor, and other MCP clients. Use `npx` for zero-build setup:
 
 ```json
 {

@@ -20,6 +20,13 @@
 - **验证（最高：单测/内存替身 + 静态守卫，未越级）**：executor-desktop typecheck:renderer 与主进程 tsc 零错误；test:renderer 全链 exit 0（含 employee selftest 8/8）；改动文件 eslint（renderer/main 配置）零问题；admin-api 归属 spec 11/11；check:size-caps 全量通过。**未做**：真 Electron 点击路径、真后端联调、真 PG、make check 全量（本机无 CodeGraph）、截图级视觉验收（无浏览器二进制）。
 - **openapi 残余**：swagger:export 本机 OOM 未跑；phrase 描述一行已手工同步 openapi.json、openapi-en-map（键+英文值）、admin-web generated api-types 三处。CI 仍需跑生成链复核（api-types-drift 守卫为准）。
 - **边界/残余（二期）**：主动汇报（需触发器/定时）、记忆接口人话面、本地能力进会话工具循环（目录/应用级授权）、派活到本机 personal 执行器与产物回流会话、SSE 流式（本期轮询 detail）。发布搭 desktop-v1.13.0 同车，不单独发版。推送/PR 由维护者经批准后进行，本轮仅本地提交。
+## 本次交接（2026-12-23 · CLI/MCP 数字员工面补齐）
+
+- **盘点**：CLI 此前只有 `agent sessions` 与部署审批，MCP 已有 agent 会话/审批工具（list/get/send/cancel/pending/decide），数字员工 desk 面（我的员工/目录/开会话/会话历史/任务板）两处全缺；node-sdk/autoflow-sdk 是执行器任务上下文 SDK，非管理 API 面，不在此补员工面（避免错面膨胀）。
+- **新增**：CLI `employee` 命令组 7 叶子（list/chat/sessions/board/approvals/approve/deny，74→81）；MCP `registerEmployeeTools` 4 工具（employee_list/chat_start/sessions/task_board，63→67，分级只读 3 + mutating 1）。鉴权与后端同口径：desk 走 grant 门控，approvals 队列 USER 归属过滤，approve/deny 在 develop 仍 ADMIN-only（归属放行在未合并分支）。
+- **偏差钉住**：deny 后端不接收 reason，CLI `--reason` 显式 exit 2 不静默吞；MCP 未暴露 nodeId 内部字段。
+- **验证（单测/内存替身级）**：acf-cli 全量 586、mcp-server 全量 527、两包 tsc/eslint、check-interface-maps 67 工具一致；未做真实后端集成。
+- **CI 三红修复（PR #257）**：check-migrations = cli.md 缺 employee 节（74→81）+ atlas 测试文件数漂移 + 4 工具未登记 DTO 对账映射（`employee_chat_start` 参数改名与 DTO 同名 `prompt`、分页 schema 内联使 .min/.max 可对账、query 分支补 localParams 支持）；mcp-server-test = 工具面探针期望数 63→67；selftests-misc = 4 工具未做 Agent 闸门决定（显式排除：desk 面是人/外部操作者的 grant 身份面，内部 Agent 借身份派活属自我引用）。本地等价检查全绿（静态守卫 + 单测级）；deploy-script 2 例为本机无 Docker 的环境差异，CI runner 不受影响。
 
 ## 本次交接（2026-12-22 · R37 发布冲刺：R36 遗留清零 + 21 条新审计缺陷 + CI 全绿攻坚）
 

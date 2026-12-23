@@ -120,7 +120,7 @@
  *
  * 工具名 ↔ admin 路由/DTO **没有**命名约定（`send_agent_message` → `POST /agent/sessions/:id/messages`），
  * 任何「按名字猜」的对账都会在第一个例外上静默失效。所以映射写死在
- * `scripts/mcp-admin-dto-map.json`，**63 个工具逐个登记**，每个要么指向
+ * `scripts/mcp-admin-dto-map.json`，**67 个工具逐个登记**，每个要么指向
  * controller 方法 + DTO 类，要么显式 `kind:"local"` 并写 `why`。
  *
  * 表本身也被**回读源码核对**（方法存在吗？`@Body()` 类型是登记的那个 DTO 吗？
@@ -137,12 +137,13 @@
  *
  * ## 反证（`--selftest` 逐条真跑子进程）
  *
- * 见 `runSelftest()`（34 条）：一致绿 / optional @Body 正例 / 上限漂移红·schema 侧（R20 ①）/ 上限漂移红·DTO 侧 /
+ * 见 `runSelftest()`（36 条）：一致绿 / optional @Body 正例 / 上限漂移红·schema 侧（R20 ①）/ 上限漂移红·DTO 侧 /
  * 幽灵参数红·body（R20 ②）/ 幽灵参数红·noBody / 缺登记红 / 扫描面塌方红（tools.ts 缺失、
  * schema 不可解析）/ 映射表过期红 / 计数口径红 / DTO 有上限而 schema 没有 ⇒ 红 / local 缺 why ⇒ 红 /
  * R22 6 条：@Min 漂移红 / 枚举集合不等红 / min+enum 一致绿 / @Min 常量不可解析结构红 /
  * 枚举缺 schema 红 / 正则漂移红；R23 9 条：字节一致绿 / 字节漂移红 / 字节缺失红 /
  * 嵌套一致绿 / 嵌套漂移红 / 嵌套缺失红 / query 一致绿 / query 幽灵红 / query 结构红；
+ * query localParams 绿 / query localParams 缺 why 红；
  * R23 P1-B 6 条：why 1 字符红 / 有路由的 send_agent_message 改 local 红（身份+路由）/
  * local 数量超上限红 / 合规 local 控制组绿 / 配对数下界控制组绿 / 删 schema `.regex` ⇒ PAIR_FLOOR 红。
  *
@@ -1033,6 +1034,42 @@ export function register2(server: McpServer, call: unknown) {
         );
         try {
           expectExit(result, { code: 1, contains: ["QUERY_DTO_UNMAPPED", "ThingQueryDto"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "query localParams 绿：路由开关参数登记 localParams+why 后不算幽灵（employee_list.directory 形态）⇒ exit 0",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            map: { $comment: ["fixture"], tools: [{ tool: "do_thing", kind: "query", controller: "apps/admin-api/src/thing.controller.ts", method: "list", dto: "ThingQueryDto", dtoFile: "apps/admin-api/src/thing.dto.ts", localParams: ["directory"], why: "directory 是 MCP 侧路由开关，不进 query" }] },
+            tools: toolSrc("{ directory: z.boolean().optional(), page: z.number().int().min(1) }"),
+            controller: queryController("@Query() dto: ThingQueryDto"),
+            dto: dto("ThingQueryDto", "  @Min(1)\n  page?: number;"),
+          }),
+        );
+        try {
+          expectExit(result, { code: 0, contains: "OK", absent: ["QUERY_GHOST_PARAM", "MAP_KIND_INVALID"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "query localParams 缺 why 红（反证）：登记本地参数却不说明 ⇒ exit 1 且点名 MAP_KIND_INVALID",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({
+            map: { $comment: ["fixture"], tools: [{ tool: "do_thing", kind: "query", controller: "apps/admin-api/src/thing.controller.ts", method: "list", dto: "ThingQueryDto", dtoFile: "apps/admin-api/src/thing.dto.ts", localParams: ["directory"] }] },
+            tools: toolSrc("{ directory: z.boolean().optional(), page: z.number().int().min(1) }"),
+            controller: queryController("@Query() dto: ThingQueryDto"),
+            dto: dto("ThingQueryDto", "  @Min(1)\n  page?: number;"),
+          }),
+        );
+        try {
+          expectExit(result, { code: 1, contains: ["MAP_KIND_INVALID", "localParams"] });
         } finally {
           repo.cleanup();
         }
