@@ -51,6 +51,7 @@ import request from "supertest";
 import { AddAgentRuntimeTables1790000000040 } from "../src/migrations/1790000000040-AddAgentRuntimeTables";
 import { AddAgentSessionCreatedBy1790000000078 } from "../src/migrations/1790000000078-AddAgentSessionCreatedBy";
 import { CreateCapabilities1790000000103 } from "../src/migrations/1790000000103-CreateCapabilities";
+import { AddCapabilityContentHash1790000000248 } from "../src/migrations/1790000000248-AddCapabilityContentHash";
 import { AddCapabilityAttestation1790000000107 } from "../src/migrations/1790000000107-AddCapabilityAttestation";
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
 import { AddEmployeeManagerGrade1790000000235 } from "../src/migrations/1790000000235-AddEmployeeManagerGrade";
@@ -166,6 +167,7 @@ const migrations = [
   new AddEmployeeGrantSystemPrincipal1790000000215(),
   new AddThreadSystemPrincipal1790000000217(),
   new AddEmployeeClone1790000000231(),
+  new AddCapabilityContentHash1790000000248(),
 ];
 
 const ids = {

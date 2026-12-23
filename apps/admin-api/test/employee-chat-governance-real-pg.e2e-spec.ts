@@ -53,6 +53,7 @@ import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-A
 import { AddAgentApprovalRevocation1790000000218 } from "../src/migrations/1790000000218-AddAgentApprovalRevocation";
 import { AddAgentActiveSessionGrantIndex1790000000220 } from "../src/migrations/1790000000220-AddAgentActiveSessionGrantIndex";
 import { CreateCapabilities1790000000103 } from "../src/migrations/1790000000103-CreateCapabilities";
+import { AddCapabilityContentHash1790000000248 } from "../src/migrations/1790000000248-AddCapabilityContentHash";
 import { AddCapabilityAttestation1790000000107 } from "../src/migrations/1790000000107-AddCapabilityAttestation";
 
 import { Employee } from "../src/modules/employee/entities/employee.entity";
@@ -141,6 +142,7 @@ const migrations = [
   new AddAgentActiveSessionGrantIndex1790000000220(),
   new CreateCapabilities1790000000103(),
   new AddCapabilityAttestation1790000000107(),
+  new AddCapabilityContentHash1790000000248(),
 ];
 
 let admin: DataSource;

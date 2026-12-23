@@ -43,6 +43,7 @@ import {
 import request from "supertest";
 
 import { CreateCapabilities1790000000103 } from "../src/migrations/1790000000103-CreateCapabilities";
+import { AddCapabilityContentHash1790000000248 } from "../src/migrations/1790000000248-AddCapabilityContentHash";
 import { AddCapabilityAttestation1790000000107 } from "../src/migrations/1790000000107-AddCapabilityAttestation";
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
 import { AddEmployeeManagerGrade1790000000235 } from "../src/migrations/1790000000235-AddEmployeeManagerGrade";
@@ -205,6 +206,7 @@ beforeAll(async () => {
     new AddEmployeeClone1790000000231(),
     new CreateEmployeeGrantRequest1790000000222(),
     new CreateEmployeeFavorite1790000000223(),
+    new AddCapabilityContentHash1790000000248(),
   ]) {
     await migration.up(h.qr);
   }

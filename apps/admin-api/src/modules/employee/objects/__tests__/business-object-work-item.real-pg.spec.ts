@@ -22,6 +22,7 @@ import * as dotenv from "dotenv";
 import { DataSource, QueryRunner } from "typeorm";
 
 import { CreateCapabilities1790000000103 } from "../../../../migrations/1790000000103-CreateCapabilities";
+import { AddCapabilityContentHash1790000000248 } from "../../../../migrations/1790000000248-AddCapabilityContentHash";
 import { AddCapabilityAttestation1790000000107 } from "../../../../migrations/1790000000107-AddCapabilityAttestation";
 import { AddEmployeeTables1790000000209 } from "../../../../migrations/1790000000209-AddEmployeeTables";
 import { AddEmployeeManagerGrade1790000000235 } from "../../../../migrations/1790000000235-AddEmployeeManagerGrade";
@@ -167,6 +168,7 @@ beforeAll(async () => {
     new CreateBusinessObjectWorkItem1790000000233(),
     new CreateBudgetAllocation1790000000238(),
     new AddWorkItemBudgetReservation1790000000240(),
+    new AddCapabilityContentHash1790000000248(),
   ]) {
     await migration.up(qr);
   }

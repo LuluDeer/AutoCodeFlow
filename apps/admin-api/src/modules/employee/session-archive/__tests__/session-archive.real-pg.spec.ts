@@ -27,6 +27,7 @@ import request from "supertest";
 import { AddAgentRuntimeTables1790000000040 } from "../../../../migrations/1790000000040-AddAgentRuntimeTables";
 import { AddAgentSessionCreatedBy1790000000078 } from "../../../../migrations/1790000000078-AddAgentSessionCreatedBy";
 import { CreateCapabilities1790000000103 } from "../../../../migrations/1790000000103-CreateCapabilities";
+import { AddCapabilityContentHash1790000000248 } from "../../../../migrations/1790000000248-AddCapabilityContentHash";
 import { AddCapabilityAttestation1790000000107 } from "../../../../migrations/1790000000107-AddCapabilityAttestation";
 import { AddEmployeeTables1790000000209 } from "../../../../migrations/1790000000209-AddEmployeeTables";
 import { AddEmployeeManagerGrade1790000000235 } from "../../../../migrations/1790000000235-AddEmployeeManagerGrade";
@@ -120,6 +121,7 @@ const migrations = [
   new AddEmployeeClone1790000000231(),
   new CreateEmployeeQuotaLayer1790000000239(),
   new CreateEmployeeSessionArchive1790000000241(),
+  new AddCapabilityContentHash1790000000248(),
 ];
 
 async function exec(sqlText: string, params?: unknown[]): Promise<any[]> {

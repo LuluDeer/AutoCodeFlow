@@ -23,6 +23,7 @@ import * as dotenv from "dotenv";
 import { DataSource, QueryRunner } from "typeorm";
 
 import { CreateCapabilities1790000000103 } from "../../../../migrations/1790000000103-CreateCapabilities";
+import { AddCapabilityContentHash1790000000248 } from "../../../../migrations/1790000000248-AddCapabilityContentHash";
 import { AddCapabilityAttestation1790000000107 } from "../../../../migrations/1790000000107-AddCapabilityAttestation";
 import { AddEmployeeTables1790000000209 } from "../../../../migrations/1790000000209-AddEmployeeTables";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../../../../migrations/1790000000211-AddDigitalEmployeePhase1Tables";
@@ -279,6 +280,7 @@ beforeAll(async () => {
     // P3-B：236 租约并发唯一索引 + 237 decided_by 增加 manager。
     new AddEmployeeDecisionLeaseUnique1790000000236(),
     new AddEmployeeDecisionManager1790000000237(),
+    new AddCapabilityContentHash1790000000248(),
   ]) {
     await migration.up(qr);
   }

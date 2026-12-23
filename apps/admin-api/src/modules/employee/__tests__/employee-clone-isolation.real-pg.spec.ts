@@ -49,6 +49,7 @@ import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../../../migration
 import { AddThreadSystemPrincipal1790000000217 } from "../../../migrations/1790000000217-AddThreadSystemPrincipal";
 import { AddEmployeeClone1790000000231 } from "../../../migrations/1790000000231-AddEmployeeClone";
 import { CreateCapabilities1790000000103 } from "../../../migrations/1790000000103-CreateCapabilities";
+import { AddCapabilityContentHash1790000000248 } from "../../../migrations/1790000000248-AddCapabilityContentHash";
 import { AddCapabilityAttestation1790000000107 } from "../../../migrations/1790000000107-AddCapabilityAttestation";
 
 import { Employee } from "../entities/employee.entity";
@@ -196,6 +197,7 @@ const migrations = [
   new AddEmployeeGrantSystemPrincipal1790000000215(),
   new AddThreadSystemPrincipal1790000000217(),
   new AddEmployeeClone1790000000231(),
+  new AddCapabilityContentHash1790000000248(),
 ];
 
 /** 夹具 id（beforeAll 回填）。 */
