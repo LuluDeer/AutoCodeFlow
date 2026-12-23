@@ -9,6 +9,7 @@
  * 验证级别：单测 / 内存替身；不连 PG/Redis，不启 Nest。
  */
 import { AgentController } from "../agent.controller";
+import { UserRole } from "../../users/entities/user.entity";
 import { AgentInteractionController } from "../agent-interaction.controller";
 import {
   AgentApprovalDecisionResponseDto,
@@ -67,6 +68,7 @@ describe("AgentMessageResponseDto 三值 action + 可选 reason", () => {
       content: "补充一个目标",
       mode: undefined,
       actor: "admin",
+      viewer: { username: "admin" },
     });
   });
 });
@@ -117,7 +119,7 @@ describe("审批处置响应 DTO 的 resumeReason", () => {
       SID,
       "k1",
       "denied",
-      { username: "admin" } as Any,
+      { username: "admin", role: UserRole.ADMIN } as Any,
     );
 
     expect(out.resumed).toBe(false);

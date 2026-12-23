@@ -1,0 +1,125 @@
+/**
+ * 数字员工模块（第三模式，ADR-054）一期使用面。
+ *
+ * 三栏：左栏员工（我的/发现/申请 + 本机节点状态）｜中栏会话对话｜
+ * 右栏能力集与任务板。数据全走中台 employee-desk/agent 接口，
+ * 复用 acf-console 登录态；未登录引导去 console 登录，不自建登录表单。
+ * 面板常驻挂载：非 active 不发任何请求。
+ *
+ * 信息层级（按主流 agent 对话产品）：左栏姓名为主、岗位为辅、状态克制，
+ * 不做徽标墙；对话流是主角（见 SessionPane）；错误就地显示并给下一步，
+ * 瞬时成功反馈用轻提示，不堆全局红条。
+ *
+ * 拆分：状态/数据流在 useEmployeeDesk，左/中/右栏分别在
+ * EmployeeList（+DiscoverPanel）/ EmployeeCenter / EmployeeDrawer，
+ * 共享小件在 shared；本文件只做组装与登录门禁。
+ */
+import React from 'react';
+import { Users } from 'lucide-react';
+import { WorkbenchEmptyState } from '@autocodeflow/workbench-ui';
+import { requestTabSwitch } from '../tab-switch';
+import { Button, Spinner } from '../ui';
+import EmployeeCenter from './EmployeeCenter';
+import EmployeeDrawer from './EmployeeDrawer';
+import EmployeeList from './EmployeeList';
+import { tEmployee } from './texts';
+import { useEmployeeDesk } from './useEmployeeDesk';
+
+export interface EmployeeModuleProps {
+  active?: boolean;
+}
+
+export default function EmployeeModule({ active = false }: EmployeeModuleProps): React.JSX.Element {
+  const desk = useEmployeeDesk(active);
+  const { auth, authError, notice, selected } = desk;
+  const refreshSelected = () => {
+    if (selected) void desk.loadEmployeeSide(selected.employeeId);
+  };
+
+  return (
+    <div
+      data-testid="employee-module"
+      data-active={active ? 'true' : 'false'}
+      className="flex h-full w-full min-h-0 min-w-0 flex-col"
+    >
+      <header className="flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-4">
+        <div>
+          <h2 className="text-ui-lg font-semibold tracking-tight text-fg-primary">
+            {tEmployee('employee.colleagues.title')}
+          </h2>
+          <p className="mt-0.5 text-ui-xs text-fg-muted">{tEmployee('employee.colleagues.subtitle')}</p>
+        </div>
+        {notice ? (
+          <span
+            role="status"
+            className="rounded-full bg-success-soft px-3 py-1 text-ui-xs text-success"
+          >
+            {notice}
+          </span>
+        ) : null}
+      </header>
+
+      {auth === 'unknown' ? (
+        <div className="flex flex-1 items-center justify-center gap-2 text-ui-sm text-fg-muted">
+          <Spinner size="sm" />
+          {tEmployee('employee.auth.loading')}
+        </div>
+      ) : auth === 'unauthed' ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-5 pb-8">
+          <WorkbenchEmptyState
+            icon={<Users className="size-6" aria-hidden="true" />}
+            title={tEmployee('employee.auth.title')}
+            description={tEmployee('employee.auth.description')}
+          />
+          {authError ? <p className="text-ui-xs text-danger">{authError}</p> : null}
+          <Button type="button" variant="primary" size="sm" onClick={() => requestTabSwitch('console')}>
+            {tEmployee('employee.auth.goConsole')}
+          </Button>
+        </div>
+      ) : (
+        <div className="grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_260px]">
+          <EmployeeList
+            active={active}
+            leftTab={desk.leftTab}
+            onLeftTabChange={desk.setLeftTab}
+            search={desk.search}
+            onSearchChange={desk.setSearch}
+            onSearchSubmit={() => void desk.loadDirectory(desk.search)}
+            mine={desk.mine}
+            directory={desk.directory}
+            requests={desk.requests}
+            selectedId={desk.selectedId}
+            busy={desk.busy}
+            applyFor={desk.applyFor}
+            applyReason={desk.applyReason}
+            onApplyReasonChange={desk.setApplyReason}
+            onSelect={desk.selectEmployee}
+            onToggleFavorite={(employee) => void desk.toggleFavorite(employee)}
+            onBeginApply={desk.beginApply}
+            onCancelApply={() => desk.setApplyFor(null)}
+            onSubmitApply={(employeeId) => void desk.submitApply(employeeId)}
+            onCancelRequest={(requestId) => void desk.cancelRequest(requestId)}
+            onRetryMine={() => void desk.loadMine()}
+            onRetryDirectory={() => void desk.loadDirectory(desk.search)}
+            onRetryRequests={() => void desk.loadRequests()}
+          />
+          <EmployeeCenter
+            active={active}
+            selected={selected}
+            sessions={desk.sessions}
+            openSessionId={desk.openSessionId}
+            draft={desk.draft}
+            busy={desk.busy}
+            onDraftChange={desk.setDraft}
+            onOpenSession={desk.setOpenSessionId}
+            onNewSession={desk.newSession}
+            onRefresh={refreshSelected}
+            onStartDraft={() => void desk.startDraft()}
+            onSessionStatus={desk.onSessionStatus}
+          />
+          <EmployeeDrawer selected={selected} taskBoard={desk.taskBoard} onRetry={refreshSelected} />
+        </div>
+      )}
+    </div>
+  );
+}

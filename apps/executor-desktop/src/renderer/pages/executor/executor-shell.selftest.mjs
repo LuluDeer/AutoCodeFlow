@@ -50,7 +50,8 @@ const visibleText = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
   assert.equal(groupOf('console'), 'platform');
   assert.equal(groupOf('config'), 'system');
   assert.equal(groupOf('workbench'), 'workspace', '旧 workspace 分组保留');
-  assert.deepEqual(nav.TAB_ORDER, ['workbench', 'status', 'logs', 'history', 'apps', 'console', 'config']);
+  assert.equal(groupOf('employee'), 'workspace', '数字员工第三模式同属 workspace 组，不进执行器分组');
+  assert.deepEqual(nav.TAB_ORDER, ['workbench', 'status', 'logs', 'history', 'apps', 'console', 'config', 'employee']);
 
   const i18nSrc = readFileSync(resolve(here, '../../i18n.ts'), 'utf8');
   assert.ok(i18nSrc.includes("'shell.group.runtime': '值守'"));
@@ -115,13 +116,14 @@ const visibleText = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
   console.log('  ✓ 快捷键 hint hover/focus + aria-label；主题按钮文案');
 }
 
-// ④ ModeSwitch：展开态双段指示器原样；折叠态是单图标按钮（不再压缩双段轨道）。
+// ④ ModeSwitch：展开态展开式胶囊（ADR-054，选中才显示文字，英文长标签只占一个）；折叠态单图标循环。
 {
   const src = readFileSync(resolve(here, '../../components/shell/ModeSwitch.tsx'), 'utf8');
   assert.ok(!src.includes('duration-300'), '不再有 duration-300');
-  assert.equal((src.match(/duration-base/g) ?? []).length, 2, '指示器与图标过渡均为 duration-base(160ms)');
+  assert.ok((src.match(/duration-base/g) ?? []).length >= 2, '胶囊与图标过渡均为 duration-base(160ms)');
   assert.ok(src.includes('motion-reduce:transition-none'), 'prefers-reduced-motion 保留');
-  assert.ok(src.includes('data-testid="mode-switch-indicator"') && src.includes('translate-x-full'), '滑动指示器仍在');
+  assert.ok(!src.includes('mode-switch-indicator'), '三段轨道指示器已移除');
+  assert.ok(src.includes('data-expanded'), '展开式胶囊以 data-expanded 标记选中态');
   const uiStub = createUiStub(React.createElement);
   uiStub.Tooltip = ({ children }) => React.createElement(React.Fragment, null, children);
   uiStub.TooltipTrigger = ({ children }) => children;
@@ -133,15 +135,24 @@ const visibleText = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
     'lucide-react': createLucideStub(React.createElement),
   }).default;
   const expanded = renderToStaticMarkup(React.createElement(ModeSwitch, { mode: 'executor', onSelect() {}, compact: false }));
-  assert.ok(expanded.includes('data-testid="mode-switch-indicator"'));
-  assert.ok(expanded.includes('data-active="executor"') && expanded.includes('translate-x-full'));
+  assert.ok(!expanded.includes('mode-switch-indicator'), '展开态无三段轨道指示器');
+  assert.equal((expanded.match(/data-expanded="true"/g) ?? []).length, 1, '展开态只有选中胶囊展开文字');
+  assert.equal((expanded.match(/data-expanded="false"/g) ?? []).length, 2, '未选中两枚为图标圆钮');
+  assert.ok(expanded.includes('data-testid="mode-switch-employee"'), '展开态含数字员工胶囊');
+  const expandedEmployee = renderToStaticMarkup(React.createElement(ModeSwitch, { mode: 'employee', onSelect() {}, compact: false, employeeBadge: 3 }));
+  assert.ok(expandedEmployee.includes('data-testid="mode-switch-employee" data-expanded="true"'), '数字员工选中时胶囊展开');
+  assert.ok(expandedEmployee.includes('data-testid="mode-switch-employee-badge"'), '员工待审批角标渲染');
   const compact = renderToStaticMarkup(React.createElement(ModeSwitch, { mode: 'executor', onSelect() {}, compact: true }));
   assert.ok(compact.includes('data-compact="true"'));
-  assert.ok(compact.includes('data-testid="mode-switch-workbench"'), '折叠态只剩「切换到工作台」单图标按钮');
-  assert.ok(!compact.includes('mode-switch-indicator') && !compact.includes('mode-switch-executor'), '折叠态不再硬塞双段轨道');
+  assert.ok(compact.includes('data-testid="mode-switch-workbench"'), '折叠态执行器循环回「切换到工作台」单图标按钮');
+  assert.ok(!compact.includes('mode-switch-executor'), '折叠态只有一个循环按钮');
+  const compactWorkbench = renderToStaticMarkup(React.createElement(ModeSwitch, { mode: 'workbench', onSelect() {}, compact: true }));
+  assert.ok(compactWorkbench.includes('data-testid="mode-switch-employee"'), '折叠态工作台循环到「切换到数字员工」');
+  const compactEmployee = renderToStaticMarkup(React.createElement(ModeSwitch, { mode: 'employee', onSelect() {}, compact: true }));
+  assert.ok(compactEmployee.includes('data-testid="mode-switch-executor"'), '折叠态数字员工循环到「切换到执行器」');
   assert.equal((compact.match(/<button/g) ?? []).length, 1, '折叠态只有一个可点击图标按钮');
   assert.equal((compact.match(/<svg/g) ?? []).length, 1, '折叠态只有一个图标');
-  console.log('  ✓ ModeSwitch 展开态指示器 / 折叠态单图标切换');
+  console.log('  ✓ ModeSwitch 展开式胶囊 / 折叠态单图标切换');
 }
 
 // ⑤ ExecutorMetrics：三个读数是纯数字胶囊（不加可见文字标签），testid / aria 原样保留。

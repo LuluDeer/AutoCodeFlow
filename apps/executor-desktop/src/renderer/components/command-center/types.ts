@@ -1,7 +1,7 @@
 import type * as React from 'react';
 import type { ThemeMode } from '../../theme/theme-mode';
 
-export type PaletteTab = 'workbench' | 'status' | 'logs' | 'history' | 'apps' | 'console' | 'config';
+export type PaletteTab = 'workbench' | 'status' | 'logs' | 'history' | 'apps' | 'console' | 'config' | 'employee';
 export type Scope = 'all' | 'actions' | 'tasks' | 'files';
 
 export interface TranscriptLine {

@@ -2600,6 +2600,209 @@ contextBridge.exposeInMainWorld('electronAPI', {
         (data) => data,
       );
     },
+
+    // 数字员工模块数据面（ADR-054 切片 B）：channel 字面量写在调用点；
+    // 分页只透传有限数字，字符串全部有界，枚举在此归一、主进程再校验。
+    employeeList: (input?: { page?: number; pageSize?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeList', {
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeDirectory: (input?: { q?: string; page?: number; pageSize?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeDirectory', {
+            ...(typeof value.q === 'string' ? { q: asString(value.q, 100) } : {}),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSetFavorite: (input: { employeeId: string; favorite: boolean }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSetFavorite', {
+            employeeId: asString(value.employeeId, 120),
+            favorite: value.favorite === true,
+          }),
+        (data) => data,
+      );
+    },
+    employeeListAccessRequests: (input?: { page?: number; pageSize?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeListAccessRequests', {
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeCreateAccessRequest: (input: { employeeId: string; reason?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeCreateAccessRequest', {
+            employeeId: asString(value.employeeId, 120),
+            ...(typeof value.reason === 'string'
+              ? { reason: asString(value.reason, 500) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeCancelAccessRequest: (input: { requestId: string; reason?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeCancelAccessRequest', {
+            requestId: asString(value.requestId, 120),
+            ...(typeof value.reason === 'string'
+              ? { reason: asString(value.reason, 200) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeListSessions: (input: { employeeId: string; page?: number; pageSize?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeListSessions', {
+            employeeId: asString(value.employeeId, 120),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeTaskBoard: (input: { employeeId: string; page?: number; pageSize?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeTaskBoard', {
+            employeeId: asString(value.employeeId, 120),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionDetail: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionDetail', {
+            sessionId: asString(value.sessionId, 120),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSendMessage: (input: {
+      sessionId: string;
+      content: string;
+      mode?: 'followup' | 'steer';
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSendMessage', {
+            sessionId: asString(value.sessionId, 120),
+            content: asString(value.content, 4000),
+            ...(value.mode === 'followup' || value.mode === 'steer'
+              ? { mode: value.mode }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeCancelSession: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeCancelSession', {
+            sessionId: asString(value.sessionId, 120),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSteerSession: (input: { sessionId: string; content: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSteerSession', {
+            sessionId: asString(value.sessionId, 120),
+            content: asString(value.content, 4000),
+          }),
+        (data) => data,
+      );
+    },
+    employeeDecideApproval: (input: {
+      sessionId: string;
+      key: string;
+      decision: 'grant' | 'deny';
+      scope?: 'once' | 'session';
+      reason?: string;
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeDecideApproval', {
+            sessionId: asString(value.sessionId, 120),
+            key: asString(value.key, 200),
+            decision: value.decision === 'grant' ? 'grant' : 'deny',
+            ...(value.scope === 'once' || value.scope === 'session'
+              ? { scope: value.scope }
+              : {}),
+            ...(typeof value.reason === 'string'
+              ? { reason: asString(value.reason, 500) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeApprovalPhrase: (input: { sessionId: string; key: string; phrase: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeApprovalPhrase', {
+            sessionId: asString(value.sessionId, 120),
+            key: asString(value.key, 200),
+            phrase: asString(value.phrase, 64),
+          }),
+        (data) => data,
+      );
+    },
   },
 
   // ── S9-BRIDGE：设置资源（S9 UI BridgeMethod 一一对应；target 为可选尾参）──

@@ -16,6 +16,7 @@ const ACTION_LABELS: Record<GlobalShortcutAction, LocalText> = {
   'tab-5': { zh: '切换到应用', en: 'Switch to apps' },
   'tab-6': { zh: '切换到控制台', en: 'Switch to console' },
   'tab-7': { zh: '切换到设置', en: 'Switch to settings' },
+  'tab-8': { zh: '切换到数字员工', en: 'Switch to employees' },
   'toggle-sidebar': { zh: '切换侧栏', en: 'Toggle sidebar' },
   'toggle-terminal': { zh: '切换底部终端', en: 'Toggle bottom terminal' },
   'open-settings': { zh: '打开设置', en: 'Open settings' },
@@ -36,7 +37,7 @@ const TEXTS = {
     'shortcuts.cancel': '已取消',
     'shortcuts.error.invalid': '只支持 Ctrl/⌘ + 单键，不能包含 Alt/Shift 或组合键',
     'shortcuts.error.conflict': '该键位已分配给「{0}」，请选择其它键位',
-    'shortcuts.note': 'Ctrl 与 ⌘ 等价；输入框内仅命令中心与 1–7 切页签继续生效。',
+    'shortcuts.note': 'Ctrl 与 ⌘ 等价；输入框内仅命令中心与 1–8 切页签继续生效。',
   },
   en: {
     'shortcuts.group.bindings': 'Global shortcuts',
@@ -51,7 +52,7 @@ const TEXTS = {
     'shortcuts.cancel': 'Cancelled',
     'shortcuts.error.invalid': 'Only Ctrl/Cmd + a single key is supported (no Alt/Shift or chords)',
     'shortcuts.error.conflict': 'Already assigned to “{0}”; choose a different key',
-    'shortcuts.note': 'Ctrl and Cmd are equivalent; only the palette and tabs 1–7 work inside text fields.',
+    'shortcuts.note': 'Ctrl and Cmd are equivalent; only the palette and tabs 1–8 work inside text fields.',
   },
 } as const;
 
@@ -73,6 +74,6 @@ export function shortcutActionLabel(
 
 export const SHORTCUT_ACTIONS_FOR_UI: readonly GlobalShortcutAction[] = [
   'command-palette',
-  'tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5', 'tab-6', 'tab-7',
+  'tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5', 'tab-6', 'tab-7', 'tab-8',
   'toggle-sidebar', 'toggle-terminal', 'open-settings', 'new-session',
 ];

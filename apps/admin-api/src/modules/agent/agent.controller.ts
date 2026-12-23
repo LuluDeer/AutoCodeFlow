@@ -137,6 +137,7 @@ import { NorthStarMetricsService } from "./runtime/north-star-metrics.service";
 import { AgentNorthStarResponseDto } from "./dto/agent-north-star.dto";
 // N8：waiting_input 期 steer 意图的 inbox（本地 Map + 跨副本 Redis list）。
 import { SteerInboxService } from "./runtime/steer-inbox.service";
+import { assertAgentSessionAccess } from "./runtime/agent-session-ownership";
 // R292：同步策略快照只读面（R291 新增服务；本端点只做投影 + 同源指纹）。
 import {
   AGENT_POLICY_KEYS,
@@ -233,8 +234,11 @@ export class AgentSteerDto {
 /**
  * P2：Agent HTTP 面。
  *
- * 权限：**默认全部 ADMIN-only**；GCO §5 仅 `approvals/pending` 与 `inbox/counts`
- * 两个只读端点在方法级放行给普通用户（且按会话归属过滤，见 AgentInboxService）。
+ * 权限：**默认全部 ADMIN-only**；GCO §5 的 `approvals/pending` 与 `inbox/counts`
+ * 两个只读端点方法级放行普通用户（按会话归属过滤，见 AgentInboxService）。
+ * 切片 C（ADR-054 一期）再放行本人会话的 detail/steer/审批处置（grant/deny/
+ * phrase），归属口径与 pending 同源（createdBy），非本人同形 404，见
+ * runtime/agent-session-ownership.ts；列表/导出/恢复/管理面仍 ADMIN-only。
  * 理由与既有 ai 模块（N11/R11）一致——AI 配置面
  * 能改出站目标、能烧配额；Agent 更进一步，它能**改系统状态**（P3 之后）。
  * 一个能自主操作生产系统的入口，绝不能对普通用户开放。
@@ -652,10 +656,15 @@ export class AgentController {
   }
 
   @Get("sessions/:id")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({ summary: "获取某个 Agent 会话及其步骤" })
   @ApiOkResponse({ type: AgentSessionDetailResponseDto })
-  async detail(@Param("id", ParseUuidShapePipe) id: string) {
+  async detail(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: AuthUser | null,
+  ) {
     const session = await this.sessions.requireById(id);
+    assertAgentSessionAccess(user, session);
     const [steps, toolCalls, children] = await Promise.all([
       this.sessions.listSteps(id),
       this.sessions.listToolCalls(id),
@@ -971,6 +980,8 @@ export class AgentController {
     grantScope?: "once" | "session",
   ) {
     const session = await this.sessions.requireById(sessionId);
+    // 切片 C：USER 仅可处置本人会话的审批单（与 pending 视域同口径）。
+    assertAgentSessionAccess(user, session);
     const approval = await this.approvals.findByKey(approvalKey);
     if (!approval) {
       throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
@@ -1108,6 +1119,7 @@ export class AgentController {
   }
 
   @Post("sessions/:id/approvals/:approvalKey/grant")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({ summary: "批准 Agent 审批单并恢复会话" })
   @ApiBody({ type: AgentApprovalGrantDto, required: false })
   @ApiOkResponse({
@@ -1124,6 +1136,7 @@ export class AgentController {
   }
 
   @Post("sessions/:id/approvals/:approvalKey/deny")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({ summary: "拒绝 Agent 审批单" })
   @ApiOkResponse({
     type: AgentApprovalDecisionResponseDto,
@@ -1148,13 +1161,13 @@ export class AgentController {
    * 这两个字段）——自报身份会冒批，自报旧指纹会绕过策略变更失效。
    */
   @Post("sessions/:id/approvals/:approvalKey/phrase")
-  // 显式再标一次 ADMIN（类级已有）：让「短语审批是 ADMIN-only」在方法元数据上
-  // 也能被守卫与契约检查直接钉住，不靠读类注释推断。
-  @Roles(UserRole.ADMIN)
+  // 切片 C：方法级放行 USER（本人会话，归属校验在方法体内）；显式标注让
+  // 放行面在方法元数据上可被守卫与契约检查直接钉住，不靠读类注释推断。
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({
     summary: "用审批短语处置 Agent 审批单（一次性授权）",
     description:
-      "短语仅接受 allow / allow once / 允许 / 批准 / deny / 拒绝；处置人取当前登录管理员，策略指纹由服务端当前策略快照重算，请求体自报一律忽略。",
+      "短语仅接受 allow / allow once / 允许 / 批准 / deny / 拒绝；处置人取当前登录用户（普通用户仅限本人会话），策略指纹由服务端当前策略快照重算，请求体自报一律忽略。",
   })
   @ApiOkResponse({ type: AgentApprovalDecisionResponseDto })
   async decideApprovalByPhrase(
@@ -1164,6 +1177,7 @@ export class AgentController {
     @CurrentUser() user: AuthUser,
   ): Promise<AgentApprovalDecisionResponseDto> {
     const session = await this.sessions.requireById(id);
+    assertAgentSessionAccess(user, session);
     const approval = await this.approvals.findByKey(approvalKey);
     if (!approval) {
       throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
@@ -1897,6 +1911,7 @@ export class AgentController {
    * 复活死意图。
    */
   @Post("sessions/:id/steer")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({
     summary: "向 waiting_input 会话追加 steer 意图（下一轮步边界注入）",
   })
@@ -1906,11 +1921,13 @@ export class AgentController {
   async steer(
     @Param("id", ParseUuidShapePipe) id: string,
     @Body() dto: AgentSteerDto,
+    @CurrentUser() user?: AuthUser | null,
   ) {
     if (!this.steerInbox) {
       throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
     }
     const session = await this.sessions.requireById(id);
+    assertAgentSessionAccess(user, session);
     if (session.status !== "waiting_input") {
       return {
         ok: false,

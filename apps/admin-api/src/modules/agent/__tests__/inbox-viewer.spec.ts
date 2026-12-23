@@ -2,10 +2,10 @@
  * GCO §5 · role=user 的「待我审批 / 待我处理」读面钉子（单测级 + 内存替身）。
  *
  * 验收四件事：
- *  ① 方法级 @Roles 覆盖类级 ADMIN，只放 approvals/pending 与 inbox/counts；
+ *  ① 方法级 @Roles 覆盖类级 ADMIN，放 approvals/pending 与 inbox/counts（切片 C 另放本人会话面）；
  *  ② 非 ADMIN viewer 只看到 `AgentSession.createdBy` 归属自己的审批单；
  *  ③ items / total / sessionTotal / truncated 与 counts.pendingApprovals 同谓词；
- *  ④ phrase 处置仍是 ADMIN-only，直调 403 时不触碰 agent_approvals 行。
+ *  ④ phrase 切片 C 起放行 USER，但无归属会话直调同形 404，不触碰 agent_approvals 行。
  *
  * 本文件不启动 Nest/DB；断言的是「副作用缺失」（没有他人 preview、没有写面调用）。
  */
@@ -253,8 +253,8 @@ async function invokeWithGuard(
   return run();
 }
 
-describe("GCO §5 · 读端点放行 / 写面保持 ADMIN", () => {
-  it("类级 ADMIN 保留；只有两个只读端点的方法级元数据放行给 USER", () => {
+describe("GCO §5 · 读端点放行 / 写面归属校验", () => {
+  it("类级 ADMIN 保留；两个只读端点与 phrase 方法级放行给 USER，export 不放", () => {
     expect(Reflect.getMetadata(ROLES_KEY, AgentController)).toEqual([
       UserRole.ADMIN,
     ]);
@@ -272,13 +272,13 @@ describe("GCO §5 · 读端点放行 / 写面保持 ADMIN", () => {
         ROLES_KEY,
         AgentController.prototype.decideApprovalByPhrase,
       ),
-    ).toEqual([UserRole.ADMIN]);
+    ).toEqual([UserRole.ADMIN, UserRole.USER]);
     expect(
       Reflect.getMetadata(ROLES_KEY, AgentController.prototype.exportSession),
     ).toBeUndefined();
   });
 
-  it("RolesGuard：USER 过两个读端点；phrase / export 仍 403", () => {
+  it("RolesGuard：USER 过两个读端点与 phrase；export 仍 403", () => {
     expect(
       guard.canActivate(
         context(AgentController.prototype.listPendingApprovals, U1),
@@ -291,13 +291,13 @@ describe("GCO §5 · 读端点放行 / 写面保持 ADMIN", () => {
       guard.canActivate(
         context(AgentController.prototype.decideApprovalByPhrase, U1),
       ),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       guard.canActivate(context(AgentController.prototype.exportSession, U1)),
     ).toBe(false);
   });
 
-  it("U1 直调 phrase 得 403，且 agent_approvals 行未变、decideByPhrase 未被调用", async () => {
+  it("U1 直调无归属会话 phrase 得同形 404，且 agent_approvals 行未变、decideByPhrase 未被调用", async () => {
     const h = phraseHarness();
     const before = JSON.stringify(h.rows);
     await expect(
@@ -312,7 +312,7 @@ describe("GCO §5 · 读端点放行 / 写面保持 ADMIN", () => {
             U1,
           ),
       ),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+    ).rejects.toMatchObject({ errorCode: "AGENT_SESSION_NOT_FOUND" });
     expect(h.approvals.decideByPhrase).not.toHaveBeenCalled();
     expect(JSON.stringify(h.rows)).toBe(before);
   });

@@ -389,6 +389,65 @@ export interface AcfConsoleBridge {
   }) => Promise<AcfConsoleResult<unknown>>;
   listMyExecutors: () => Promise<AcfConsoleResult<unknown>>;
   requestBinding: (input: { executorId: string }) => Promise<AcfConsoleResult<unknown>>;
+  /** ADR-054 一期数字员工模块数据面（employee-desk + agent 会话面薄封装）。 */
+  employeeList: (input?: {
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeDirectory: (input?: {
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSetFavorite: (input: {
+    employeeId: string;
+    favorite: boolean;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeListAccessRequests: (input?: {
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeCreateAccessRequest: (input: {
+    employeeId: string;
+    reason?: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeCancelAccessRequest: (input: {
+    requestId: string;
+    reason?: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeListSessions: (input: {
+    employeeId: string;
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeTaskBoard: (input: {
+    employeeId: string;
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionDetail: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSendMessage: (input: {
+    sessionId: string;
+    content: string;
+    mode?: 'followup' | 'steer';
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeCancelSession: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSteerSession: (input: {
+    sessionId: string;
+    content: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeDecideApproval: (input: {
+    sessionId: string;
+    key: string;
+    decision: AcfApprovalDecision;
+    scope?: 'once' | 'session';
+    reason?: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeApprovalPhrase: (input: {
+    sessionId: string;
+    key: string;
+    phrase: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
 }
 
 /** C-CORE 文件上下文的投影形状（相对路径 + 有界内容 + 主进程 size）。 */

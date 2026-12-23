@@ -835,7 +835,10 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         modeSwitch={
           <ModeSwitch
             mode="workbench"
-            onSelect={(next) => { if (next === 'executor') chrome?.onSelectTab('status'); }}
+            onSelect={(next) => {
+              if (next === 'executor') chrome?.onSelectTab('status');
+              else if (next === 'employee') chrome?.onSelectTab('employee');
+            }}
           />
         }
       />

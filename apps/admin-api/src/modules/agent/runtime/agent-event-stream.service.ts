@@ -26,6 +26,8 @@ import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
 import type { AgentSessionStatus } from "../entities/agent-session.entity";
 import { AgentSessionService, redactForStorage } from "./agent-session.service";
+import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import { assertAgentSessionAccess } from "./agent-session-ownership";
 import type {
   AgentStreamReplayMeta,
   AgentStreamReplayResult,
@@ -64,6 +66,8 @@ export interface StreamSessionOptions {
   fromSeq?: number;
   res: Response;
   signal?: AbortSignal;
+  /** 切片 C：HTTP 面传入的登录用户；非 ADMIN 仅可订阅本人会话。缺席=内部可信调用。 */
+  viewer?: AuthUser | null;
 }
 
 export interface AgentAbortResult {
@@ -76,6 +80,8 @@ export interface SendMessageOptions {
   content: string;
   mode?: "followup" | "steer";
   actor: string;
+  /** 切片 C：HTTP 面传入的登录用户；非 ADMIN 仅可向本人会话追加。缺席=内部可信调用。 */
+  viewer?: AuthUser | null;
 }
 
 export interface SendMessageResult {
@@ -599,10 +605,12 @@ export class AgentEventStreamService implements OnModuleDestroy {
 
   async streamSession(
     sessionId: string,
-    { fromSeq, res, signal }: StreamSessionOptions,
+    { fromSeq, res, signal, viewer }: StreamSessionOptions,
   ): Promise<void> {
-    this.ensureSubscriber();
     const session = await this.sessions.requireById(sessionId);
+    // 归属校验必须在写任何响应头/帧之前：非本人与不存在同形 404。
+    assertAgentSessionAccess(viewer, session);
+    this.ensureSubscriber();
 
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
@@ -825,8 +833,10 @@ export class AgentEventStreamService implements OnModuleDestroy {
   async requestAbort(
     sessionId: string,
     actor = "admin",
+    viewer?: AuthUser | null,
   ): Promise<AgentAbortResult> {
     const session = await this.sessions.requireById(sessionId);
+    assertAgentSessionAccess(viewer, session);
     const attempted = !TERMINAL_STATUSES.includes(session.status);
     if (attempted) {
       // finish() 是 void 的幂等条件写：并发终态只有一个赢家，输家 affected=0。
@@ -880,11 +890,13 @@ export class AgentEventStreamService implements OnModuleDestroy {
 
   async sendMessageAndResume(
     sessionId: string,
-    { content, mode = "followup", actor }: SendMessageOptions,
+    { content, mode = "followup", actor, viewer }: SendMessageOptions,
   ): Promise<SendMessageResult> {
     const actorText = redactForStorage(actor);
     const clean = redactForStorage(content);
     const session = await this.sessions.requireById(sessionId);
+    // 归属校验在任何写入之前：非本人零副作用（零 step/事件/steer/队列）。
+    assertAgentSessionAccess(viewer, session);
     // 终态拒绝必须前移到 appendStep 之前：生产 appendStep 虽自带终态守卫，
     // 内存替身/旁路装配仍会先写 step。先判后写才能保证「拒绝即零副作用」
     // （零 step、零 step_appended 事件、零 steer/队列）。stepSeq=0 表示未写入。

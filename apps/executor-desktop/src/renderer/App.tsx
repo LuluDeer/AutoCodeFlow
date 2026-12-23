@@ -299,7 +299,8 @@ function useAppTabSwitchListener(setTab: (tab: Tab) => void): void {
   }, []);
 }
 
-// 工作台已独立为顶部模式切换，执行器侧栏不再重复放一个「工作台」入口。
+// 工作台与数字员工已独立为顶部模式切换（ADR-054 三模式），执行器侧栏不再重复放入口；
+// 两者同属 workspace 组，不进执行器导航分组。tab 持久化/深链走 TAB_ORDER 白名单，旧值兼容。
 const mainNavGroups: { key: NavItem['group']; items: NavItem[] }[] = [
   { key: 'runtime', items: NAV_ITEMS.filter((i) => i.group === 'runtime') },
   { key: 'resource', items: NAV_ITEMS.filter((i) => i.group === 'resource') },

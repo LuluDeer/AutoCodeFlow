@@ -1,0 +1,185 @@
+/**
+ * 数字员工模块桥封装（ADR-054 一期）。
+ *
+ * 纪律与 acf-console/api.ts 一致：调用前 typeof 守卫，缺方法/信封非法/
+ * IPC reject 一律归一成 Error 交页面原位渲染，绝不炸整棵树；
+ * 服务端错误脱敏后原样透传（主进程已脱敏），不重试、不伪造空列表。
+ * 登录态复用 acf-console 通道（getSession），不新开登录表单。
+ */
+import { ipcErrorMessage } from '../ipc-error';
+import { getSession as consoleGetSession } from '../acf-console/api';
+import type { AcfSessionView } from '../acf-console/types';
+import {
+  normalizeAccessRequest,
+  normalizeDirectoryEmployee,
+  normalizeEmployee,
+  normalizePaged,
+  normalizePendingApprovals,
+  normalizeSessionDetail,
+  normalizeSessionItem,
+  normalizeTaskBoardItem,
+  startedSessionId,
+  type AccessRequestView,
+  type DirectoryEmployeeView,
+  type EmployeeSessionItemView,
+  type EmployeeView,
+  type PagedView,
+  type PendingApprovalView,
+  type SessionDetailView,
+  type TaskBoardItemView,
+} from './model';
+import { tEmployee } from './texts';
+
+type InvokeFn = (...args: unknown[]) => Promise<unknown>;
+
+function bridge(): Record<string, unknown> | null {
+  if (typeof window === 'undefined') return null;
+  const host = (window as unknown as { electronAPI?: { acfConsole?: Record<string, unknown> } })
+    .electronAPI;
+  return host?.acfConsole ?? null;
+}
+
+function requireFn(name: string): InvokeFn {
+  const fn = bridge()?.[name];
+  if (typeof fn !== 'function') throw new Error(tEmployee('employee.error.bridgeMissing'));
+  return fn as InvokeFn;
+}
+
+const INTERNAL_CODES = new Set(['acf_console_failed', 'local_agent_failed']);
+
+/** 内部兜底码收敛为通用文案；业务错误原样透传。 */
+export function employeeErrorMessage(err: unknown): string {
+  const message = ipcErrorMessage(err).trim();
+  if (message === '' || INTERNAL_CODES.has(message)) return tEmployee('employee.error.generic');
+  return message;
+}
+
+async function callData(name: string, args: unknown[]): Promise<unknown> {
+  const fn = requireFn(name);
+  let raw: unknown;
+  try {
+    raw = await fn(...args);
+  } catch (err) {
+    throw new Error(employeeErrorMessage(err));
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const env = raw as { ok?: unknown; data?: unknown; error?: unknown };
+    if (env.ok === true) return env.data;
+    if (env.ok === false) {
+      throw new Error(
+        typeof env.error === 'string' && env.error.trim()
+          ? employeeErrorMessage(new Error(env.error))
+          : tEmployee('employee.error.generic'),
+      );
+    }
+  }
+  throw new Error(tEmployee('employee.error.badShape'));
+}
+
+function paged<T>(raw: unknown, item: Parameters<typeof normalizePaged<T>>[1]): PagedView<T> {
+  const view = normalizePaged(raw, item);
+  if (!view) throw new Error(tEmployee('employee.error.badShape'));
+  return view;
+}
+
+/** 登录态：复用 acf-console 通道，未登录返回 null。 */
+export async function getEmployeeSession(): Promise<AcfSessionView | null> {
+  return consoleGetSession();
+}
+
+export async function listMyEmployees(): Promise<PagedView<EmployeeView>> {
+  return paged(await callData('employeeList', [{ page: 1, pageSize: 100 }]), normalizeEmployee);
+}
+
+export async function listDirectory(q: string): Promise<PagedView<DirectoryEmployeeView>> {
+  const input: Record<string, unknown> = { page: 1, pageSize: 100 };
+  if (q.trim()) input.q = q.trim();
+  return paged(await callData('employeeDirectory', [input]), normalizeDirectoryEmployee);
+}
+
+export async function setFavorite(employeeId: string, favorite: boolean): Promise<void> {
+  await callData('employeeSetFavorite', [{ employeeId, favorite }]);
+}
+
+export async function listAccessRequests(): Promise<PagedView<AccessRequestView>> {
+  return paged(
+    await callData('employeeListAccessRequests', [{ page: 1, pageSize: 100 }]),
+    normalizeAccessRequest,
+  );
+}
+
+export async function createAccessRequest(employeeId: string, reason: string): Promise<void> {
+  const input: Record<string, unknown> = { employeeId };
+  if (reason.trim()) input.reason = reason.trim();
+  await callData('employeeCreateAccessRequest', [input]);
+}
+
+export async function cancelAccessRequest(requestId: string): Promise<void> {
+  await callData('employeeCancelAccessRequest', [{ requestId }]);
+}
+
+export async function listSessions(
+  employeeId: string,
+): Promise<PagedView<EmployeeSessionItemView>> {
+  return paged(
+    await callData('employeeListSessions', [{ employeeId, page: 1, pageSize: 50 }]),
+    normalizeSessionItem,
+  );
+}
+
+export async function getTaskBoard(employeeId: string): Promise<PagedView<TaskBoardItemView>> {
+  return paged(
+    await callData('employeeTaskBoard', [{ employeeId, page: 1, pageSize: 50 }]),
+    normalizeTaskBoardItem,
+  );
+}
+
+/** 开会话：nodeId 由主进程注入，渲染层只给 employeeId/prompt。返回 sessionId。 */
+export async function startSession(employeeId: string, prompt: string): Promise<string> {
+  const raw = await callData('startEmployeeSession', [{ employeeId, prompt }]);
+  const sessionId = startedSessionId(raw);
+  if (!sessionId) throw new Error(tEmployee('employee.error.badShape'));
+  return sessionId;
+}
+
+export async function getSessionDetail(sessionId: string): Promise<SessionDetailView> {
+  const view = normalizeSessionDetail(await callData('employeeSessionDetail', [{ sessionId }]));
+  if (!view) throw new Error(tEmployee('employee.error.badShape'));
+  return view;
+}
+
+export async function sendMessage(sessionId: string, content: string): Promise<void> {
+  await callData('employeeSendMessage', [{ sessionId, content }]);
+}
+
+export async function cancelSession(sessionId: string): Promise<void> {
+  await callData('employeeCancelSession', [{ sessionId }]);
+}
+
+export async function steerSession(sessionId: string, content: string): Promise<void> {
+  await callData('employeeSteerSession', [{ sessionId, content }]);
+}
+
+export async function listSessionApprovals(sessionId: string): Promise<PendingApprovalView[]> {
+  const view = normalizePendingApprovals(await callData('listPendingApprovals', [100]), sessionId);
+  if (!view) throw new Error(tEmployee('employee.error.badShape'));
+  return view;
+}
+
+export async function decideApproval(input: {
+  sessionId: string;
+  key: string;
+  decision: 'grant' | 'deny';
+  scope?: 'once' | 'session';
+  reason?: string;
+}): Promise<void> {
+  await callData('employeeDecideApproval', [input]);
+}
+
+export async function decideApprovalByPhrase(
+  sessionId: string,
+  key: string,
+  phrase: string,
+): Promise<void> {
+  await callData('employeeApprovalPhrase', [{ sessionId, key, phrase }]);
+}

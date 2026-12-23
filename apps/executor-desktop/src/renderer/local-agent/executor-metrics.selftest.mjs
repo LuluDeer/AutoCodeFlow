@@ -180,7 +180,7 @@ async function main() {
   assert.equal(typeof modeSwitch, 'function', 'ModeSwitch 默认导出必须是函数');
   assert.equal(typeof metrics, 'function', 'ExecutorMetrics 默认导出必须是函数');
 
-  await check('ModeSwitch：两段胶囊的选中态 / aria / title / 文案齐备', async () => {
+  await check('ModeSwitch：展开式胶囊选中态 / aria / title / 文案齐备', async () => {
     const { element } = await renderWithEffects(modeSwitch, {
       mode: 'workbench', onSelect() {}, compact: false,
     });
@@ -191,7 +191,8 @@ async function main() {
     const ex = byTestId(element, 'mode-switch-executor')[0];
     assert.equal(wb.props['aria-pressed'], true);
     assert.equal(ex.props['aria-pressed'], false);
-    assert.equal(wb.props.title, T('modeSwitch.workbench'));
+    assert.equal(wb.props['data-expanded'], 'true', '选中胶囊展开文字、无需 title');
+    assert.equal(ex.props.title, T('modeSwitch.executor'), '未选中图标钮 title 给全名');
     assert.equal(ex.props['aria-label'], T('modeSwitch.executor'));
     assert.ok(textOf(element).includes(T('modeSwitch.workbench')));
   });
@@ -204,22 +205,23 @@ async function main() {
     const group = byTestId(element, 'mode-switch')[0];
     let prevented = false;
     group.props.onKeyDown({ key: 'ArrowRight', preventDefault() { prevented = true; } });
-    assert.deepEqual(selected, ['executor']);
+    assert.deepEqual(selected, ['employee']);
     assert.equal(prevented, true);
     // 受控组件：父级更新 mode 后再验反向键，不假设组件内部自更新。
     const nextElement = runner.render(modeSwitch, {
-      mode: 'executor', onSelect: (next) => selected.push(next),
+      mode: 'employee', onSelect: (next) => selected.push(next),
     });
     const nextGroup = byTestId(nextElement, 'mode-switch')[0];
     nextGroup.props.onKeyDown({ key: 'ArrowLeft', preventDefault() {} });
-    assert.deepEqual(selected, ['executor', 'workbench']);
+    assert.deepEqual(selected, ['employee', 'workbench']);
     const finalElement = runner.render(modeSwitch, {
       mode: 'workbench', onSelect: (next) => selected.push(next),
     });
     assert.equal(byTestId(finalElement, 'mode-switch-workbench')[0].props['aria-pressed'], true);
-    assert.equal(byTestId(finalElement, 'mode-switch-workbench')[0].props.title, T('modeSwitch.workbench'));
+    assert.equal(byTestId(finalElement, 'mode-switch-workbench')[0].props['data-expanded'], 'true', '选中胶囊展开文字');
+    assert.equal(byTestId(finalElement, 'mode-switch-executor')[0].props.title, T('modeSwitch.executor'), '未选中图标钮以 title/tooltip 给全名');
     byTestId(finalElement, 'mode-switch-executor')[0].props.onClick();
-    assert.deepEqual(selected, ['executor', 'workbench', 'executor']);
+    assert.deepEqual(selected, ['employee', 'workbench', 'executor']);
   });
 
   await check('ModeSwitch：折叠 compact 为单图标按钮，点击直接切到目标模式', async () => {
@@ -239,8 +241,8 @@ async function main() {
     const reverse = runner.render(modeSwitch, {
       mode: 'workbench', onSelect: (next) => selected.push(next), compact: true,
     });
-    byTestId(reverse, 'mode-switch-executor')[0].props.onClick();
-    assert.deepEqual(selected, ['workbench', 'executor']);
+    byTestId(reverse, 'mode-switch-employee')[0].props.onClick();
+    assert.deepEqual(selected, ['workbench', 'employee']);
   });
 
   await check('ExecutorMetrics：缺桥显示 — / 不发 IPC / 不起定时器 / 降级 title', async () => {
