@@ -123,6 +123,8 @@ import { CapabilityModule } from "./modules/capability/capability.module";
 import { A2aModule } from "./modules/a2a/a2a.module";
 // R38 AUTHZ-P0：应用注册表（client 凭据哈希 + 精确回调白名单 + 撤销终态）。
 import { AppClientsModule } from "./modules/app-clients/app-clients.module";
+// R38 MARKET-P0-4：能力安装/订阅语义（装到用户/项目/员工，与启停分离）。
+import { CapabilityInstallationModule } from "./modules/capability-installation/capability-installation.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 // N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
@@ -932,6 +934,7 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     CapabilityModule,
     A2aModule,
     AppClientsModule,
+    CapabilityInstallationModule,
     ImIdentityModule,
     CapabilityActivationModule,
     EmployeeModule,

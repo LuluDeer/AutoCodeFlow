@@ -34,7 +34,7 @@ export const AUDIT_RESOURCE_GROUPS: readonly { labelKey: string; resources: read
   { labelKey: 'audit.group.application', resources: ['application', 'app_deployment', 'artifact'] },
   { labelKey: 'audit.group.employee', resources: ['employee', 'employee_grant_request', 'employee_decision'] },
   { labelKey: 'audit.group.sop', resources: ['sop', 'sop_assignment', 'sop_clarification'] },
-  { labelKey: 'audit.group.auth', resources: ['agent_approval', 'api_key', 'auth', 'user'] },
+  { labelKey: 'audit.group.auth', resources: ['agent_approval', 'api_key', 'app_client', 'auth', 'user'] },
   { labelKey: 'audit.group.project', resources: ['project', 'project_member'] },
   {
     labelKey: 'audit.group.notification',

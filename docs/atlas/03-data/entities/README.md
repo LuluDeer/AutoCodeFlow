@@ -12,12 +12,15 @@
 | [application-version.md](application-version.md) |  |
 | [application.md](application.md) |  |
 | [audit-log.md](audit-log.md) |  |
+| [capability-installation.md](capability-installation.md) | 能力安装（订阅）行：作用域三选一、版本/指纹快照、部分唯一索引保证"重复安装幂等 + 卸载后可重装" |
 | [config-history.md](config-history.md) |  |
 | [event-outbox-dead-letter.md](event-outbox-dead-letter.md) |  |
 | [event-outbox.md](event-outbox.md) |  |
 | [event-subscription-dead-letter.md](event-subscription-dead-letter.md) |  |
 | [event-subscription.md](event-subscription.md) |  |
 | [execution-log-line.md](execution-log-line.md) |  |
+| [employee-proactive-mute.md](employee-proactive-mute.md) | 用户级静音开关（员工 × 用户一格）：关掉后只落汇报记录不推送 |
+| [employee-proactive-report.md](employee-proactive-report.md) | 主动汇报的每一次尝试（含频率超限/静音抑制的记录） |
 | [execution-report.md](execution-report.md) |  |
 | [executor-metrics-history.md](executor-metrics-history.md) |  |
 | [executor-package.md](executor-package.md) |  |

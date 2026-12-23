@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 492 个操作，覆盖 426 个路径。
+共 499 个操作，覆盖 432 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1801,6 +1801,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/capabilities/{id}/transfer` | 移交 capability 所有权（ADMIN；新 owner + backer 双签） |
 | GET | `/capabilities/{key}` | 按 key 查 capability 详情（受可见性约束） |
 | GET | `/capabilities/{key}/dump` | 导出 capability 三栏配置审计（JWT 只读，凭据脱敏） |
+| POST | `/capabilities/{key}/install` | 安装能力到我 / 我的项目 / 我的数字员工（同目标重复安装幂等） |
 | POST | `/capabilities/resolve` | 解析 capability 的最终生效配置（JWT 只读） |
 | GET | `/capability-activation` | 过滤 + 分页查询能力激活日志（ADMIN） |
 | POST | `/capability-activation` | 记录一次能力激活（JWT；供 capability/workbench 调用方写入） |
@@ -1862,6 +1863,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employee-grant-requests/batch-approve` | 批量批准授权申请（逐条独立事务，可部分成功） |
 | POST | `/employee-grant-requests/batch-reject` | 批量拒绝授权申请（逐条独立事务，可部分成功） |
 | GET | `/employee-grant-requests/summary` | 待审批申请数（员工列表页角标） |
+| GET | `/employee-proactive/{employeeId}/mute` | 查询我对该员工的主动汇报静音开关 |
+| PUT | `/employee-proactive/{employeeId}/mute` | 设置我对该员工的主动汇报静音开关（幂等） |
+| GET | `/employee-proactive/{employeeId}/reports` | 我的该员工主动汇报记录（含被抑制的记录） |
 | GET | `/employee-quota-layers` | 配额层列表（scope / scopeId / 分页） |
 | DELETE | `/employee-quota-layers/{scope}/{scopeId}` | 删除配额层（不存在 404） |
 | PUT | `/employee-quota-layers/{scope}/{scopeId}` | 新建或更新配额层（省略保持 / 空值清除 / 正整数覆盖） |
@@ -1977,6 +1981,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/im-identity/scan` | 群聊 @bot 消息 prompt-injection 自检（ADMIN，纯校验） |
 | POST | `/im-identity/verify-bind` | 校验网关发送方签名并绑定平台用户（ADMIN） |
 | POST | `/im-identity/webhook/{platform}` | IM 平台 webhook 入站：验签→challenge 回显→方案卡预览（机器入站，验签即身份） |
+| GET | `/installations` | 列出安装行（缺省为我自己的个人安装；ADMIN 不传作用域时可见全部） |
+| DELETE | `/installations/{id}` | 卸载安装（软删：写卸载时刻，重装可成功） |
+| GET | `/me/installations` | 列出我自己的安装（市场页签的「已装」列表） |
 | DELETE | `/memories/{id}` | 删除自己的私人记忆（非本人统一 404） |
 | GET | `/metrics` | Prometheus 指标端点 |
 | GET | `/metrics/executors` | - |

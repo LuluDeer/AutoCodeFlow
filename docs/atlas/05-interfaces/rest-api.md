@@ -144,6 +144,16 @@
 | GET | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 单条工作事实（active grant 或 ADMIN；不存在 404 `TASK_BOARD_NOT_FOUND`） |
 | PUT | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 新建/更新工作事实（body `{state: object ≤64KiB, expectedVersion?: int ≥0}`；不存在且 expectedVersion 省略/0 ⇒ 201 version=1，已存在则 409 `TASK_BOARD_ALREADY_EXISTS`；已存在必须 expectedVersion，条件写 0 行 ⇒ 409 `TASK_BOARD_VERSION_CONFLICT`（params `currentVersion`/`currentState`），成功 version+1/200；state 非 object/超限 400 `TASK_BOARD_INVALID_STATE`；审计 `employee.task_board.create`/`employee.task_board.update`，detail 不含 state 明文） |
 
+## 员工主动汇报（employee-proactive，[employee 模块](../01-apps/admin-api/modules/employee.md)｜[汇报记录实体](../03-data/entities/employee-proactive-report.md)）
+
+Phase 3「主动性与协作」的最小主动闭环：事件触发员工主动汇报，同一用户同一员工 24 小时内默认最多 1 条，用户可静音。三个端点都是**当前登录用户视角**（`@Roles(ADMIN, USER)`），不提供他人视图。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/employee-proactive/:employeeId/mute` | JWT | 我的静音开关（员工 × 用户一格；没有表态过返回 `muted=false`；员工不存在 404 `EMPLOYEE_NOT_FOUND`） |
+| PUT | `/employee-proactive/:employeeId/mute` | JWT | 设置静音开关（body `{muted}`，幂等 upsert；静音后**只落记录不推送**；员工不存在 404 `EMPLOYEE_NOT_FOUND`） |
+| GET | `/employee-proactive/:employeeId/reports` | JWT | 我的该员工汇报记录，**含被抑制的行**（`status` 可过滤；默认 20 / 上限 100；行含 `signal` / `reportClass` / `subjectId` / `title` / `body` / `status` / `suppressReason` / `createdAt`） |
+
 ## 员工 P2（业务对象 / 工作项 / 资源租约，[P2 任务书](../../plan/employee-business-object-lease-p2-tasks.md)）
 
 P2 的 ADMIN-only 后端面：`business_object` 只承载对象身份、归属与 ACL；事实快照仍归 `employee_task_board`。`work_item` 状态机与 `dedupe_key` 幂等；`resource_lease` 用单调 `fencing_token` 串行化同一资源的副作用写。
@@ -436,14 +446,30 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 
 ## Capabilities（能力注册表）
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/capabilities` | 列出能力 |
-| POST | `/capabilities/resolve` | 解析合并后配置 |
-| GET | `/capabilities/:key/dump` | 三栏 dump（分层来源/生效值/凭据占位符） |
-| POST | `/capabilities` | 新建能力 |
-| PATCH | `/capabilities/:id` | 更新能力 |
-| DELETE | `/capabilities/:id` | 删除能力 |
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/capabilities` | JWT | 列出**当前主体可见**的能力（可见性收窄 + kind/visibility/sourceType/q + 分页）；ADMIN 不收窄 |
+| GET | `/capabilities/:key` | JWT | 按 key 查详情（同一可见性约束；不可见与不存在同为 404） |
+| POST | `/capabilities/resolve` | JWT | 解析合并后配置（语义只读） |
+| GET | `/capabilities/:key/dump` | JWT | 三栏 dump（分层来源/生效值/凭据占位符） |
+| POST | `/capabilities/:key/install` | JWT | 安装能力到我/我的项目/我的数字员工（同目标重复安装幂等；详见 [安装语义](#安装卸载订阅语义capability-installations)） |
+| POST | `/capabilities` | JWT+ADMIN | 新建能力 |
+| PATCH | `/capabilities/:id` | JWT+ADMIN | 更新能力 |
+| POST | `/capabilities/:id/transfer` | JWT+ADMIN | 所有权移交（新 owner + backer 双签） |
+| DELETE | `/capabilities/:id` | JWT+ADMIN | 删除能力 |
+
+## 安装/卸载（订阅）语义（capability-installations，[capability-installation 模块](../01-apps/admin-api/modules/capability-installation.md)）
+
+「市场」与「配置页」的分界线：安装只授**使用权**，不放宽 managed 策略（ADR-040 §2）。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/capabilities/:key/install` | JWT | 入参 `{version?, scopeType, scopeId}`；`version` 省略即当前版本，给了别的号 409；同目标重复安装幂等，版本落后就地升级（同一行） |
+| GET | `/installations` | JWT | 按 `scopeType`/`scopeId` 列在装行（缺省为我自己的个人安装；ADMIN 不传作用域时可见全部） |
+| DELETE | `/installations/:id` | JWT | 卸载（软删：写 `uninstalledAt`，卸载后可重装） |
+| GET | `/me/installations` | JWT | 我自己的安装（市场页签「已装」列表，带版本与是否有更新的服务端判定） |
+
+越权口径：不属于我的安装行、目标不可达、目标不存在**共用同一个 404**（`CAPABILITY_INSTALLATION_NOT_FOUND` / `CAPABILITY_INSTALL_SCOPE_DENIED`），不把「存在但你没权限」泄露成一次枚举。
 
 ## Workbench（业务工作台）
 

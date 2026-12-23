@@ -5849,6 +5849,121 @@
         ],
         "type": "object"
       },
+      "CapabilityInstallationViewDto": {
+        "properties": {
+          "capabilityId": {
+            "description": "被安装能力的标识",
+            "type": "string",
+            "x-i18n-en": "Id of the installed capability"
+          },
+          "capabilityKey": {
+            "description": "能力稳定标识（key）",
+            "example": "browser",
+            "type": "string",
+            "x-i18n-en": "Stable capability key"
+          },
+          "capabilityKind": {
+            "description": "能力类型：skill | mcp | agent | provider | template",
+            "type": "string",
+            "x-i18n-en": "Capability type: skill | mcp | agent | provider | template"
+          },
+          "capabilityLabel": {
+            "description": "能力展示名",
+            "example": "Browser",
+            "type": "string",
+            "x-i18n-en": "Capability display name"
+          },
+          "capabilitySource": {
+            "additionalProperties": true,
+            "description": "能力来源（{ type, ref? }，八源闭包）",
+            "example": {
+              "type": "builtin"
+            },
+            "type": "object",
+            "x-i18n-en": "Capability source ({ type, ref? }, the eight-source closure)"
+          },
+          "contentHash": {
+            "description": "安装当时那一份声明的内容指纹；NULL = 该行安装时没有指纹（历史行/种子行）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Content fingerprint of the declaration as it was at install time; NULL = that row had no fingerprint when installed (legacy/seed rows)"
+          },
+          "enabled": {
+            "description": "安装是否生效（与注册表治理位 enabled 不是同一个东西）",
+            "type": "boolean",
+            "x-i18n-en": "Whether this installation is active (not the same as the registry governance flag enabled)"
+          },
+          "id": {
+            "description": "安装行标识",
+            "type": "string",
+            "x-i18n-en": "Installation row id"
+          },
+          "installedAt": {
+            "description": "安装时间（ISO 8601）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Install time (ISO 8601)"
+          },
+          "installedBy": {
+            "description": "安装人身份键（user:标识|用户名）",
+            "type": "string",
+            "x-i18n-en": "Identity key of the installer (user:<id>|<username>)"
+          },
+          "latestVersion": {
+            "description": "注册表当前版本（版本历史未落地前，最新即可安装的版本）",
+            "example": "1.1.0",
+            "type": "string",
+            "x-i18n-en": "Current registry version (the latest installable version until version history lands)"
+          },
+          "scopeId": {
+            "description": "作用域标识：user 为用户标识，project / employee 为目标标识",
+            "type": "string",
+            "x-i18n-en": "Scope id: for user it is the user id; for project / employee it is the target id"
+          },
+          "scopeType": {
+            "description": "安装作用域：user（个人）| project（项目）| employee（数字员工）",
+            "example": "user",
+            "type": "string",
+            "x-i18n-en": "Installation scope: user (personal) | project (project) | employee (digital employee)"
+          },
+          "uninstalledAt": {
+            "description": "卸载时间；为空表示在装",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Uninstall time; null means still installed"
+          },
+          "updateAvailable": {
+            "description": "是否有更新：安装版本与当前版本不同、且来源支持自动更新（服务端判定，前端不重算）",
+            "example": false,
+            "type": "boolean",
+            "x-i18n-en": "Whether an update is available: the installed version differs from the current one and the source allows auto-update (determined server-side; the front end must not recompute it)"
+          },
+          "version": {
+            "description": "安装当时那一份声明的版本快照",
+            "example": "1.0.0",
+            "type": "string",
+            "x-i18n-en": "Version snapshot of the declaration as it was at install time"
+          }
+        },
+        "required": [
+          "id",
+          "capabilityId",
+          "capabilityKey",
+          "capabilityLabel",
+          "capabilityKind",
+          "capabilitySource",
+          "version",
+          "scopeType",
+          "scopeId",
+          "installedBy",
+          "installedAt",
+          "enabled",
+          "latestVersion",
+          "updateAvailable"
+        ],
+        "type": "object"
+      },
       "CapabilityResolutionResponseDto": {
         "properties": {
           "contentHash": {
@@ -11231,6 +11346,148 @@
         ],
         "type": "object"
       },
+      "EmployeeProactiveMuteDto": {
+        "properties": {
+          "employeeId": {
+            "description": "员工 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Employee ID"
+          },
+          "muted": {
+            "description": "静音开关：真表示只落汇报记录、不推送站内通知；没有表态过时按假返回",
+            "type": "boolean",
+            "x-i18n-en": "Mute switch: true means only persist the report record and send no in-app notification; returns false when never expressed"
+          },
+          "updatedAt": {
+            "description": "最后一次改动时间；从未改动过时为空",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Last change time; null when never changed"
+          }
+        },
+        "required": [
+          "employeeId",
+          "muted"
+        ],
+        "type": "object"
+      },
+      "EmployeeProactiveMuteUpdateDto": {
+        "properties": {
+          "muted": {
+            "description": "目标状态：真 = 静音（只落记录不推送），假 = 恢复推送",
+            "type": "boolean",
+            "x-i18n-en": "Target state: true = muted (record only, no push), false = resume push"
+          }
+        },
+        "required": [
+          "muted"
+        ],
+        "type": "object"
+      },
+      "EmployeeProactiveReportItemDto": {
+        "properties": {
+          "body": {
+            "description": "汇报正文（已过出站脱敏闸）",
+            "type": "string",
+            "x-i18n-en": "Report body (already passed the outbound redaction gate)"
+          },
+          "createdAt": {
+            "description": "记录生成时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Record creation time"
+          },
+          "id": {
+            "description": "记录 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Record ID"
+          },
+          "reportClass": {
+            "description": "汇报类别：异常即时 或 普通进展",
+            "type": "string",
+            "x-i18n-en": "Report class: urgent (immediate on anomaly) or routine (regular progress)"
+          },
+          "signal": {
+            "description": "信号种类（工作项失败 / 预算超限 / 服务时限超时 / 审批逾期）",
+            "type": "string",
+            "x-i18n-en": "Signal kind (work item failed / budget exceeded / SLA timeout / approval overdue)"
+          },
+          "status": {
+            "description": "记录状态：已发送 / 因频率上限抑制 / 因用户静音抑制；抑制行照样落库，可查原因",
+            "enum": [
+              "sent",
+              "suppressed_rate_limited",
+              "suppressed_muted"
+            ],
+            "type": "string",
+            "x-i18n-en": "Record status: sent / suppressed by the rate limit / suppressed by user mute; suppressed rows are still persisted so the reason stays queryable"
+          },
+          "subjectId": {
+            "description": "主体标识（工作项或决策单 ID）；信号级汇总时为空",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Subject id (work item or decision id); null for signal-level summaries"
+          },
+          "suppressReason": {
+            "description": "抑制原因（人可读）；已发送的行为空",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Suppression reason (human-readable); null for sent rows"
+          },
+          "title": {
+            "description": "汇报标题（已过出站脱敏闸）",
+            "type": "string",
+            "x-i18n-en": "Report title (already passed the outbound redaction gate)"
+          }
+        },
+        "required": [
+          "id",
+          "signal",
+          "reportClass",
+          "title",
+          "body",
+          "status",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeProactiveReportListDto": {
+        "properties": {
+          "data": {
+            "description": "记录列表",
+            "items": {
+              "$ref": "#/components/schemas/EmployeeProactiveReportItemDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Record list"
+          },
+          "page": {
+            "description": "回显的页码",
+            "type": "number",
+            "x-i18n-en": "Echoed page number"
+          },
+          "pageSize": {
+            "description": "回显的每页条数",
+            "type": "number",
+            "x-i18n-en": "Echoed page size"
+          },
+          "total": {
+            "description": "总条数",
+            "type": "number",
+            "x-i18n-en": "Total count"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
       "EmployeeQuotaDto": {
         "properties": {
           "dailyRuns": {
@@ -16451,6 +16708,37 @@
         ],
         "type": "object"
       },
+      "InstallCapabilityDto": {
+        "properties": {
+          "scopeId": {
+            "description": "安装目标标识：user 省略即本人；project 为项目标识；employee 为数字员工标识",
+            "example": "0f7d2c1e-8a4b-4c6f-9d2e-1a2b3c4d5e6f",
+            "type": "string",
+            "x-i18n-en": "Installation target id: for user it may be omitted (defaults to me); for project it is the project id; for employee it is the digital employee id"
+          },
+          "scopeType": {
+            "description": "安装作用域：user（我）| project（我的项目）| employee（我的数字员工）",
+            "enum": [
+              "user",
+              "project",
+              "employee"
+            ],
+            "example": "user",
+            "type": "string",
+            "x-i18n-en": "Installation scope: user (me) | project (my project) | employee (my digital employee)"
+          },
+          "version": {
+            "description": "要安装的版本；省略即注册表当前版本（给不等于当前版本的号会被拒）",
+            "example": "1.0.0",
+            "type": "string",
+            "x-i18n-en": "Version to install; omitted = the registry's current version (a version other than the current one is rejected)"
+          }
+        },
+        "required": [
+          "scopeType"
+        ],
+        "type": "object"
+      },
       "InstalledPackageDto": {
         "properties": {
           "name": {
@@ -18589,6 +18877,45 @@
           },
           "total": {
             "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "list",
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "PaginatedInstallationListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilityInstallationViewDto"
+            },
+            "type": "array"
+          },
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilityInstallationViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "description": "过滤后的总行数（只算在装行）",
+            "type": "number",
+            "x-i18n-en": "Total rows after filtering (installed rows only)"
           },
           "totalPages": {
             "type": "number"
@@ -32583,6 +32910,66 @@
         }
       }
     },
+    "/capabilities/{key}/install": {
+      "post": {
+        "operationId": "CapabilityInstallController_install",
+        "parameters": [
+          {
+            "description": "capability key（非 UUID）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Capability key (not a UUID)"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallCapabilityDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityInstallationViewDto"
+                }
+              }
+            },
+            "description": "安装行（含版本快照、内容指纹快照与是否有更新的服务端判定）；重复安装返回既有行，不产生第二行",
+            "x-i18n-en": "Installation row (with the version snapshot, content-fingerprint snapshot and the server-side update-available decision); a re-install returns the existing row instead of creating a second one"
+          },
+          "404": {
+            "description": "能力不存在/不可见，或安装目标不存在/无权安装",
+            "x-i18n-en": "The capability does not exist / is not visible, or the installation target does not exist / may not be installed to"
+          },
+          "409": {
+            "description": "要求安装的版本不可安装（只能装当前版本）",
+            "x-i18n-en": "The requested version cannot be installed (only the current version is installable)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "安装能力到我 / 我的项目 / 我的数字员工（同目标重复安装幂等）",
+        "tags": [
+          "Capabilities"
+        ],
+        "x-i18n-en": {
+          "summary": "Install a capability for me / my project / my digital employee (re-installing to the same target is idempotent)"
+        }
+      }
+    },
     "/capability-activation": {
       "get": {
         "operationId": "CapabilityActivationController_query",
@@ -35749,6 +36136,171 @@
         ],
         "x-i18n-en": {
           "summary": "Reject a grant request (only pending requests can be rejected)"
+        }
+      }
+    },
+    "/employee-proactive/{employeeId}/mute": {
+      "get": {
+        "operationId": "EmployeeProactiveController_getMute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeProactiveMuteDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "查询我对该员工的主动汇报静音开关",
+        "tags": [
+          "EmployeeProactive"
+        ],
+        "x-i18n-en": {
+          "summary": "Read my proactive-report mute switch for this employee"
+        }
+      },
+      "put": {
+        "operationId": "EmployeeProactiveController_setMute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeProactiveMuteUpdateDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeProactiveMuteDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "设置我对该员工的主动汇报静音开关（幂等）",
+        "tags": [
+          "EmployeeProactive"
+        ],
+        "x-i18n-en": {
+          "summary": "Set my proactive-report mute switch for this employee (idempotent)"
+        }
+      }
+    },
+    "/employee-proactive/{employeeId}/reports": {
+      "get": {
+        "operationId": "EmployeeProactiveController_listReports",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "页码，默认 1",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Page number, default 1"
+          },
+          {
+            "description": "每页条数（限制在 1 到 100）",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Items per page (clamped to 1 to 100)"
+          },
+          {
+            "description": "只看某一类状态的记录；缺省返回全部（抑制行也在内）",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "sent",
+                "suppressed_rate_limited",
+                "suppressed_muted"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Only return records in one status class; omitted returns all of them (suppressed rows included)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeProactiveReportListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "我的该员工主动汇报记录（含被抑制的记录）",
+        "tags": [
+          "EmployeeProactive"
+        ],
+        "x-i18n-en": {
+          "summary": "My proactive reports from this employee (including suppressed records)"
         }
       }
     },
@@ -41706,6 +42258,185 @@
         "x-i18n-en": {
           "description": "Signature header X-Hub-Signature-256 and timestamp header X-AutoCodeFlow-Timestamp are required; verification failure uniformly returns 401 and challenge echo also runs after verification. The platform is taken only from the URL path parameter; any platform self-reported in the body is ignored.",
           "summary": "IM platform webhook inbound: signature verification → challenge echo → plan-card preview (machine inbound, signature verification is the identity)"
+        }
+      }
+    },
+    "/installations": {
+      "get": {
+        "operationId": "CapabilityInstallationController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按安装作用域过滤：user | project | employee",
+            "in": "query",
+            "name": "scopeType",
+            "required": false,
+            "schema": {
+              "enum": [
+                "user",
+                "project",
+                "employee"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by installation scope: user | project | employee"
+          },
+          {
+            "description": "作用域标识（传了 scopeType 就必须一起传）",
+            "in": "query",
+            "name": "scopeId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Scope id (must be supplied together with scopeType)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedInstallationListDto"
+                }
+              }
+            },
+            "description": "在装行的分页列表（list/items 双键，与既有列表同形）",
+            "x-i18n-en": "Paginated list of installed rows (list/items dual keys, same shape as the existing lists)"
+          },
+          "404": {
+            "description": "安装目标不存在或无权访问",
+            "x-i18n-en": "The installation target does not exist, or you have no access to it"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出安装行（缺省为我自己的个人安装；ADMIN 不传作用域时可见全部）",
+        "tags": [
+          "Capability Installation"
+        ],
+        "x-i18n-en": {
+          "summary": "List installation rows (defaults to my own personal installations; an ADMIN that omits the scope sees all of them)"
+        }
+      }
+    },
+    "/installations/{id}": {
+      "delete": {
+        "operationId": "CapabilityInstallationController_uninstall",
+        "parameters": [
+          {
+            "description": "安装行 UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Installation row UUID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityInstallationViewDto"
+                }
+              }
+            },
+            "description": "卸载后的安装行（重复卸载幂等返回，不重复写审计）",
+            "x-i18n-en": "The installation row after uninstall (a repeated uninstall returns it idempotently and writes no extra audit record)"
+          },
+          "404": {
+            "description": "安装记录不存在或无权访问",
+            "x-i18n-en": "The installation record does not exist, or you have no access to it"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "卸载安装（软删：写卸载时刻，重装可成功）",
+        "tags": [
+          "Capability Installation"
+        ],
+        "x-i18n-en": {
+          "summary": "Uninstall (soft delete: writes the uninstall time, so re-installing afterwards succeeds)"
+        }
+      }
+    },
+    "/me/installations": {
+      "get": {
+        "operationId": "MyInstallationController_mine",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedInstallationListDto"
+                }
+              }
+            },
+            "description": "我自己的在装行分页列表（含版本与是否有更新的服务端判定）",
+            "x-i18n-en": "Paginated list of my own installed rows (with the version and the server-side update-available decision)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出我自己的安装（市场页签的「已装」列表）",
+        "tags": [
+          "Capability Installation"
+        ],
+        "x-i18n-en": {
+          "summary": "List my own installations (the \"installed\" list on the marketplace tab)"
         }
       }
     },

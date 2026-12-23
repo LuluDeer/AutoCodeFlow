@@ -658,7 +658,16 @@ const ALLOWLIST = [
       "R38 A2A-P0：协议限额常量（标题长度、幂等键长度、分页上限等），纯服务端校验阈值。" +
       "不落库、不对应任何 PG enum；越界语义由 a2a-task.service.spec 与 DTO 校验用例逐条覆盖",
   },
+  {
+    name: "PROACTIVE_SIGNALS",
+    reason:
+      "R38 Phase 3 最小主动闭环：员工主动汇报的**信号词表**（工作项失败 / 预算超限 / 服务时限超时 / 审批逾期）。" +
+      "employee_proactive_report.signal 是 varchar(32)（信号是开放命名空间，加值不重建 PG enum），PG 侧无 CREATE TYPE 可比；" +
+      "词表是**白名单**：不在表内的信号在 EmployeeProactiveReportService.ingest 里直接返回 ignored（零落行、零通知），" +
+      "由 proactive-signal.util.spec 与 employee-proactive.report.service.spec 逐值钉死",
+  },
 ];
+
 
 // ── 扫描 PG 迁移：收集每个 enum type 的所有取值 ──────────────────────────────
 export function scanPgEnums(migrationsDir) {

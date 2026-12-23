@@ -70,7 +70,10 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 `writeApprovalAudit("deployment.reject", …)` 这类透传包装，**允许跨行**）。判据始终是"扫到的必须进表格"，
 不是"认了函数名就放行"。**代码里新增一个 action 而文档没同步，守卫会红**（反向不校验——文档可以记录历史动作）。
 
-共 **142** 个 action / **26** 个域（2026-12-23 补：P0-1 接入客户端注册表新增 `appclient` 域
+共 **144** 个 action / **26** 个域（2026-12-23 补：P0-4 安装/卸载语义给 `capability` 域新增
+`install` / `uninstall` ⇒ 142→144 action、域数不变；该域 detail 只记
+`scopeType` / `scopeId` / `version` / 能力 key，不落清单原文。
+2026-12-23 补：P0-1 接入客户端注册表新增 `appclient` 域
 （`create` / `revoke` / `update_redirect_uris`）⇒ 139→142 action、25→26 域；
 该域 detail **不落 secret 明文与哈希**，只记 `secretPrefix`，同 `apikey.*` 口径。
 2026-10-29 补：此前扫描器只认 `action: "…"`，executor 那三个高危操作的
@@ -90,7 +93,7 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 | `apikey` | `apikey.auth_failure` · `apikey.create` · `apikey.delete` · `apikey.revoke` · `apikey.rotate` · `apikey.set_spend_limit` · `apikey.used` |
 | `appclient` | `appclient.create` · `appclient.revoke` · `appclient.update_redirect_uris` |
 | `application` | `application.create` · `application.delete` · `application.deploy` · `application.remove.fanout` · `application.update` |
-| `capability` | `capability.create` · `capability.degraded` · `capability.delete` · `capability.provider_denied` · `capability.sla_breach` · `capability.transfer` · `capability.update` |
+| `capability` | `capability.create` · `capability.degraded` · `capability.delete` · `capability.install` · `capability.provider_denied` · `capability.sla_breach` · `capability.transfer` · `capability.uninstall` · `capability.update` |
 | `artifact` | `artifact.download` |
 | `auth` | `auth.login` · `auth.logout` · `auth.session.revoke` · `auth.session.revoke_others` · `auth.totp.challenge` · `auth.totp.disable` · `auth.totp.enable` · `auth.totp.setup` |
 | `config` | `config.create` · `config.delete` · `config.update` |
