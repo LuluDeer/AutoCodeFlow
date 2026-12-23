@@ -26013,7 +26013,7 @@
     },
     "/agent/sessions/{id}/approvals/{approvalKey}/phrase": {
       "post": {
-        "description": "短语仅接受 allow / allow once / 允许 / 批准 / deny / 拒绝；处置人取当前登录管理员，策略指纹由服务端当前策略快照重算，请求体自报一律忽略。",
+        "description": "短语仅接受 allow / allow once / 允许 / 批准 / deny / 拒绝；处置人取当前登录用户（普通用户仅限本人会话），策略指纹由服务端当前策略快照重算，请求体自报一律忽略。",
         "operationId": "AgentController_decideApprovalByPhrase",
         "parameters": [
           {
