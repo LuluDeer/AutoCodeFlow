@@ -129,6 +129,10 @@ test.describe('R29 真 Electron：审批 / 思考档位 / 反馈 / Plan 批准',
       const readFeedback = () => win.evaluate((key) => JSON.parse(localStorage.getItem(key) || '{}'), FEEDBACK_KEY);
       const feedbackKey = `${session.id}::qa-fb-step`;
 
+      // 消息操作层 hover/focus-within 才显形（pointer-events 随之开启）：
+      // 先 hover 消息本体再点，与真人路径一致；直接 click 会在 hit-test
+      // 阶段因操作层 pointer-events-none 被判不接收事件。
+      await panel.locator('.wb-msg.is-assistant').first().hover();
       await up.click();
       await expect(up).toHaveAttribute('aria-pressed', 'true');
       await expect(down).toHaveAttribute('aria-pressed', 'false');

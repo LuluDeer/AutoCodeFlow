@@ -22,6 +22,7 @@
 - **步骤人话化**：新 `step-row-human.ts` 人话派生 + `StepGroupRow` 组摘要折叠行接入 turn-activity 组头（「已完成 N 步 · 用时约 X」），路径/命令/token/耗时降为展开技术详情层；既有 testid/定位/回滚行为保留。
 - **验证（最高：单测/内存替身 + 静态守卫）**：`typecheck:renderer`、`test:renderer` 全链、改动 eslint、`check:i18n`（37 表/1491 键成对）、`check-size-caps` 全量均通过；新增 flow-chrome selftest 47 checks，断言只更新未删测试。**未做**真 Electron 点击与截图级视觉验收（本机无浏览器二进制），悬浮操作层覆盖正文首行、触屏无 hover 两点需真机截图复核；对话列 720px 限宽未改（审计建议 760 待定）。
 - **残余/后续**：审批卡双实现合并、输入区瘦身、会话栏/顶栏减负、空态派活示例；发布搭 desktop-v1.13.0 同车。
+- **CI 红处置（PR #256）**：`e2e-full` 15s 失败（同日 #254 亦 99s 早期失败、成功区间 381–610s）且其 legacy spec 不触桌面渲染层，判 infra/早期步骤失败、非本 PR；`desktop-e2e-smoke` 282s 失败（成功区间 222–295s）跑到 spec 阶段，逐项核对被删 testid/class/文案与 e2e 断言无交集（`wb-conversation-status-strip` 删除无 e2e 引用，其余 testid 均迁移保留），唯一可致红路径是消息反馈按钮进入 hover 显形层（`pointer-events-none` 直到 group-hover）后 e2e 直接 click 的 hit-test，已同步 `round29-conversation.spec.js` 先 hover 消息本体。失败 spec 名无日志权限未取得，此判断为静态审查 + 时长对照，未真跑 Electron 验证。
 
 ## 本次交接（2026-12-22 · R37 发布冲刺：R36 遗留清零 + 21 条新审计缺陷 + CI 全绿攻坚）
 
