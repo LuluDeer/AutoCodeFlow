@@ -663,7 +663,7 @@ describe("safe-http.util — assertSafeGitRepoUrl (R4)", () => {
  * R66（ADR-032 收口最后一格）：**webhook 面的开关姿态与契约同构**。
  *
  * 契约 `networkPolicy.switch.semantics`：
- * 「开关开启 ⇒ 放行 privateIPv4；**其余五类（loopback / linkLocal / cgnat /
+ * 「开关开启 ⇒ 放行 privateIPv4；**其余六类（loopback / linkLocal / cgnat /
  * unspecified / multicast / reserved）一律仍拒**。」
  *
  * 契约七类 → admin 的 risk 类映射（见 `IPV4_DENY_SEGMENTS`）：

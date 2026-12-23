@@ -14,6 +14,7 @@ import {
   type JoinPolicy,
 } from "../entities/orchestration-node.entity";
 import { CANCEL_AGENT_RUN_SQL } from "../intervention/intervention-reclaim.util";
+import { claimForkBudgetRelease } from "../sweep/fork-budget-release-claim.util";
 import {
   ORCH_BRAIN_DECISION_PORT,
   type BranchResultView,
@@ -946,9 +947,13 @@ export class OrchestrationJoinService {
     }
     if (branch.budget_allocation_id && branch.input_snapshot?.forkBudgetRu) {
       try {
-        await this.budget.release(
-          branch.budget_allocation_id,
-          branch.input_snapshot.forkBudgetRu,
+        await claimForkBudgetRelease(
+          { dataSource: this.dataSource, budget: this.budget },
+          {
+            nodeRunId: branch.id,
+            allocationId: branch.budget_allocation_id,
+            forkBudgetRu: String(branch.input_snapshot.forkBudgetRu),
+          },
         );
       } catch {
         // 同上：释放失败只记入 span/后续对账，不撤销已提交的取消事实。

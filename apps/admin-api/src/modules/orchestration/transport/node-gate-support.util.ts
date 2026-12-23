@@ -48,6 +48,7 @@ import type {
   OrchLeasePort,
 } from "../dispatch/employee-lease-budget.port";
 import { isObject, rowsOf } from "../join/orchestration-shared.util";
+import { claimForkBudgetRelease } from "../sweep/fork-budget-release-claim.util";
 import { writeGraphEndIfComplete } from "../trace-writer.util";
 import {
   planNodeBudgetSettlement,
@@ -849,7 +850,10 @@ async function applyGateBudget(
 
   if (nodeState !== "succeeded") {
     try {
-      await deps.budget.release(allocationId, amount);
+      await claimForkBudgetRelease(
+        { dataSource: deps.dataSource, budget: deps.budget },
+        { nodeRunId, allocationId, forkBudgetRu: amount },
+      );
       return "release";
     } catch (err: unknown) {
       // sweep 可能已回收同一笔预留：退钱失败不撤销已提交的终态事实。

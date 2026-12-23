@@ -1,9 +1,7 @@
 import { NestFactory, Reflector } from "@nestjs/core";
 import {
   ClassSerializerInterceptor,
-  ConsoleLogger,
   INestApplication,
-  LogLevel,
   Logger,
   ValidationPipe,
   VersioningType,
@@ -31,6 +29,10 @@ import { installAsyncStdout } from "./common/utils/async-stdout.util";
 import { shouldSkipEnvFile } from "./config/selftest-env";
 import { executorPostureWarning } from "./config/executor-posture";
 import { tokenDerivationPostureWarning } from "./config/token-derivation-posture";
+import {
+  resolveLogLevels,
+  TracingConsoleLogger,
+} from "./common/tracing/tracing-console-logger";
 // R04（2026-11-05）自检 hermeticity：**这个** preload 才是 `.env` 的真正入口
 // （ConfigModule 的 envFilePath 是第二条，两条都要受同一开关约束）。
 //
@@ -370,7 +372,12 @@ async function bootstrap() {
     // R1-2（2026-12-02）：跨域（VITE_API_URL_EXTERNAL 场景）下浏览器默认隐藏
     // 自定义响应头，前端读不到列表截断信号 ⇒ 提示静默消失。显式 expose 后
     // 同源/跨域两条路径行为一致；X-Trace-Id 同批补上（排障一直在用它）。
-    exposedHeaders: ["X-Result-Truncated", "X-Result-Limit", "X-Trace-Id"],
+    exposedHeaders: [
+      "X-Result-Truncated",
+      "X-Result-Limit",
+      "X-Trace-Id",
+      "X-Audit-Recorded",
+    ],
   });
 
   // OPS-03 / OBS3-07：Trace-Id 中间件在 AppModule 装配——它只做「生成/回显
@@ -426,19 +433,12 @@ async function bootstrap() {
   // fatal 路径（gracefulFatalShutdown / bootstrap().catch）统一走静态
   // Logger.error（见文件头 logFatal 的注释：静态方法不依赖 DI，启动期和
   // 退出期都安全），因此同样落在本 JSON logger 的输出流里。
-  const logLevel = configService.get<string>("app.logLevel") || "info";
-  const logLevels: LogLevel[] =
-    logLevel === "verbose"
-      ? ["verbose", "debug", "log", "warn", "error", "fatal"]
-      : logLevel === "debug"
-        ? ["debug", "log", "warn", "error", "fatal"]
-        : logLevel === "warn"
-          ? ["warn", "error", "fatal"]
-          : logLevel === "error"
-            ? ["error", "fatal"]
-            : ["log", "warn", "error", "fatal"];
+  // F4：改用 TracingConsoleLogger——JSON 形状/级别过滤完全沿用父类，仅在
+  // 请求 ALS 上下文内顶层追加 traceId（X-Trace-Id，不是 W3C OTEL traceId）。
+  // 级别映射抽到 resolveLogLevels（size-caps：bootstrap 主体只减不增）。
+  const logLevels = resolveLogLevels(configService.get<string>("app.logLevel"));
   app.useLogger(
-    new ConsoleLogger("Bootstrap", {
+    new TracingConsoleLogger("Bootstrap", {
       json: true,
       colors: false,
       logLevels,

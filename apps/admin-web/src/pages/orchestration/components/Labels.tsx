@@ -22,6 +22,8 @@ export function GraphStatusLabel({ status }: { status: string }) {
 export function RunStateLabel({ state }: { state: string }) {
   const t = useT();
   switch (state) {
+    // 仅 DAG 聚合态会用到：全部 created/queued 时折叠为「待运行」，不是后端状态。
+    case 'pending': return <>{t('orch.run.pending')}</>;
     case 'created': return <>{t('orch.run.created')}</>;
     case 'queued': return <>{t('orch.run.queued')}</>;
     case 'running': return <>{t('orch.run.running')}</>;

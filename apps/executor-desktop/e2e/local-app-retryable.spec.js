@@ -153,9 +153,13 @@ test.describe('本机程序启停 retryable 真机链路', () => {
       expect(status.running).toBe(true);
       expect(stub.state.paths.some((p) => p === '/health/live')).toBe(true);
 
-      // ③ 真 UI：工作台 tab → 打开连接 popover（ConnectionPanel 在此挂载）
-      await win.locator('#workbench-tab').click();
-      await expect(win.locator('#workbench-panel')).toBeVisible({ timeout: 10_000 });
+      // ③ 真 UI：当前 IA 模式默认即工作台（无 #workbench-tab），
+      //    直接复用已挂载的 #workbench-panel；必要时用模式切换进入。
+      const panel = win.locator('#workbench-panel');
+      if (!(await panel.isVisible().catch(() => false))) {
+        await win.locator('[data-testid="mode-switch-workbench"]').click();
+      }
+      await expect(panel).toBeVisible({ timeout: 10_000 });
       await win.locator('[data-testid="wb-connection-status"]').click();
       const conn = win.locator('.localwb-connection');
       await expect(conn).toBeVisible({ timeout: 10_000 });

@@ -188,7 +188,7 @@ describe("AiService", () => {
 
     // R97：**loopback 恒拒**（R66/R78 的不变量）——即便开关开启。
     // 这条替代了原先「开关放行 loopback Ollama」的错误期望：契约 `switch.semantics`
-    // 明写「开关开启 ⇒ 放行 privateIPv4；其余五类一律仍拒」，loopback 属其余。
+    // 明写「开关开启 ⇒ 放行 privateIPv4；其余六类一律仍拒」，loopback 属其余。
     it("ai.allowPrivateNetwork=true 也不解锁 loopback（R66 恒拒不变量）", async () => {
       configService.get.mockImplementation((key: string, defaultVal?: any) => {
         if (key === "ai.provider") return "ollama";

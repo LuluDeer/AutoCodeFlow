@@ -15,7 +15,8 @@
  * 安全约束（BUG-12 复审先例对齐）：通知 body 只携带「任务名」这一项用户
  * 可见数据——errorMessage / token / 绝对路径一律不进通知（errorMessage
  * 来自任务进程输出，可能含敏感路径；token 从不出主进程）。任务名经过
- * sanitizeNotifyText 清洗（去控制字符、压单行、限长）。
+ * sanitizeNotifyText 清洗（去控制字符、压单行、限长），R31 起再过同一道
+ * 敏感特征闸 hasSensitiveTitleContent（命中整段回落 executionId）。
  */
 import { isValidExecutionId } from './path-domain';
 
@@ -56,11 +57,52 @@ export function sanitizeNotifyText(raw: unknown, maxLen: number): string | null 
 }
 
 /**
+ * R30/R31：通知正文敏感特征闸（锁屏可见面）。任一命中即整段丢弃，由调用方
+ * 回退通用文案 / executionId——不返回删改后的部分内容，也不赌脱敏残留。
+ * 覆盖：凭据（sk-/Bearer/Basic/token=/api_key=/password=/常见密钥前缀/
+ * JWT/长随机串/私钥头）、任意位置的绝对路径（POSIX/Windows/UNC/~，含引号
+ * 与中文前缀）、URL、控制字符（含换行/零宽/方向控制）。
+ * R31：任务终态 taskName 与本地会话标题 / 失败原因共用同一道闸。
+ * 注意检查完整原始文本（截断前），避免敏感串藏在 40 字截断线之后。
+ */
+const TITLE_CONTROL_CHAR_RE = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+const TITLE_URL_RE = /:\/\/|\b(?:https?|ftp|file|wss?|ssh|git|mailto):|\bwww\./i;
+// 任意斜杠/反斜杠都按路径整段丢弃：POSIX/Windows/UNC/~、引号/中文前缀粘连、
+// 协议相对 URL、相对路径全部覆盖（失败原因清洗同口径，宁枉勿纵）。
+const TITLE_PATH_RE = /[\\/]/;
+const TITLE_TILDE_PATH_RE = /~[^\s]/;
+const TITLE_CREDENTIAL_ASSIGN_RE =
+  /(?:api[ _-]?key|apikey|access[ _-]?key|private[ _-]?key|client[ _-]?secret|secret|token|password|passwd|pwd|credential|authorization)\s*[:=：]/i;
+const TITLE_AUTH_SCHEME_RE = /\bbearer\b|\bbasic\s+[A-Za-z0-9._~+/=-]{2,}/i;
+const TITLE_KEY_PREFIX_RE =
+  /(?:^|[^A-Za-z0-9])(?:sk|rk)[-_]|(?:^|[^A-Za-z0-9])(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-)|(?:^|[^A-Za-z0-9])(?:npm|pypi)[_-][A-Za-z0-9_-]{12,}|\beyJ[A-Za-z0-9._-]{4,}|\bAKIA[0-9A-Z]{12,}|\bAIza[0-9A-Za-z_-]{16,}/i;
+const TITLE_PRIVATE_KEY_RE = /-----BEGIN\b|\bPRIVATE KEY\b/i;
+const TITLE_LONG_RANDOM_RE = /[A-Za-z0-9_+/=-]{24,}/;
+
+export function hasSensitiveTitleContent(raw: string): boolean {
+  if (TITLE_CONTROL_CHAR_RE.test(raw)) return true;
+  // NFKC：全角字母/数字/标点（如 ｓｋ－、／Users、：）先归一化再匹配，防止
+  // 用全角字符绕过；只用于判定，返回值仍是原始清洗文本。
+  const probe = raw.normalize('NFKC');
+  return (
+    TITLE_URL_RE.test(probe) ||
+    TITLE_PATH_RE.test(probe) ||
+    TITLE_TILDE_PATH_RE.test(probe) ||
+    TITLE_CREDENTIAL_ASSIGN_RE.test(probe) ||
+    TITLE_AUTH_SCHEME_RE.test(probe) ||
+    TITLE_KEY_PREFIX_RE.test(probe) ||
+    TITLE_PRIVATE_KEY_RE.test(probe) ||
+    TITLE_LONG_RANDOM_RE.test(probe)
+  );
+}
+
+/**
  * 从 meta JSON（executor-node writeExecMeta 的 merge 产物）提取任务终态事件。
  * 只认终态 status（success / failed）；running 或缺失返回 null（开始不通知）。
  * executionId 必须通过白名单字符集校验（^[A-Za-z0-9_-]+$，与 path-domain /
  * admin-api 心跳同一规则）——它将被用于通知展示与日志，绝不能携带任意文本。
- * taskName 缺失或非法时回落 executionId（终态通知永不因缺名而丢失）。
+ * taskName 缺失/非法，或 R31 敏感闸命中（完整原文、NFKC、截断前）时回落
+ * executionId（终态通知永不因缺名而丢失）。
  */
 export function summarizeExecMeta(raw: unknown): TaskTerminalEvent | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -69,7 +111,11 @@ export function summarizeExecMeta(raw: unknown): TaskTerminalEvent | null {
   if (status !== 'success' && status !== 'failed') return null;
   if (!isValidExecutionId(meta.executionId)) return null;
   const executionId = meta.executionId as string;
-  const taskName = sanitizeNotifyText(meta.taskName, TASK_NAME_MAX_LEN) ?? executionId;
+  const rawTaskName = meta.taskName;
+  const taskName =
+    typeof rawTaskName === 'string' && !hasSensitiveTitleContent(rawTaskName)
+      ? sanitizeNotifyText(rawTaskName, TASK_NAME_MAX_LEN) ?? executionId
+      : executionId;
   const taskId = typeof meta.taskId === 'string' && isValidExecutionId(meta.taskId) ? meta.taskId : undefined;
   return taskId ? { executionId, taskName, status, taskId } : { executionId, taskName, status };
 }

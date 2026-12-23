@@ -2,7 +2,7 @@
  * P1.5 工作台驾驶舱（单测 / 内存替身）：
  * URL section、四面板渲染、独立错误、筛选/空态。
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -68,6 +68,13 @@ function renderCockpit(path: string, onLocation?: (value: ReturnType<typeof loc>
 
 function employee(id: string, name: string, title = '报表自动化') {
   return { id, name, title, status: 'published' } as Awaited<ReturnType<typeof employeesApi.list>>['items'][number];
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
 }
 
 /** R11 四档视口：只按 max-width 回答 matchMedia，卸载时恢复真实实现。 */
@@ -218,6 +225,77 @@ describe('P1.5 工作台驾驶舱', () => {
     renderCockpit('/workbench?view=cockpit&section=org');
     expect(await screen.findByTestId('cockpit-org-tree')).toBeTruthy();
     expect(screen.getAllByTestId('cockpit-org-node').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('clones race guard: employee dropdown survives a later clones request', async () => {
+    const employeesRequest = deferred<Awaited<ReturnType<typeof employeesApi.list>>>();
+    mockEmployeeList.mockReturnValueOnce(employeesRequest.promise);
+
+    renderCockpit('/workbench?view=cockpit&section=clones&employeeId=emp-1');
+
+    // 两个 effect 都已发出请求：employees 领取 seq=1，clones 随后领取 seq=2。
+    await waitFor(() => expect(mockEmployeeList).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockClient.get).toHaveBeenCalledWith('/employees/emp-1/clones'));
+
+    // 员工响应晚于序号推进才返回；旧实现这里会被 isLatest(1) 丢弃。
+    await act(async () => {
+      employeesRequest.resolve({
+        items: [employee('emp-1', '小语'), employee('emp-2', '周报员工')],
+        total: 2,
+      });
+    });
+
+    const selector = screen.getByTestId('cockpit-clone-employee');
+    fireEvent.mouseDown(selector.querySelector('.ant-select-selector, .ant-select-content') ?? selector);
+    expect(await screen.findByText(
+      '小语 · 报表自动化', { selector: '.ant-select-item-option-content' },
+    )).toBeTruthy();
+  });
+
+  it('decisions race guard: employee dropdown survives a later decisions request', async () => {
+    const employeesRequest = deferred<Awaited<ReturnType<typeof employeesApi.list>>>();
+    mockEmployeeList.mockReturnValueOnce(employeesRequest.promise);
+
+    renderCockpit('/workbench?view=cockpit&section=decisions');
+
+    await waitFor(() => expect(mockEmployeeList).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockDecisions).toHaveBeenCalled());
+
+    await act(async () => {
+      employeesRequest.resolve({
+        items: [employee('emp-1', '小语'), employee('emp-2', '周报员工')],
+        total: 2,
+      });
+    });
+
+    const selector = screen.getByTestId('cockpit-decision-employee-filter');
+    fireEvent.mouseDown(selector.querySelector('.ant-select-selector, .ant-select-content') ?? selector);
+    expect(await screen.findByText(
+      '小语 · 报表自动化', { selector: '.ant-select-item-option-content' },
+    )).toBeTruthy();
+  });
+
+  it('work items race guard: employee dropdown survives a later work-items request', async () => {
+    const employeesRequest = deferred<Awaited<ReturnType<typeof employeesApi.list>>>();
+    mockEmployeeList.mockReturnValueOnce(employeesRequest.promise);
+
+    renderCockpit('/workbench?view=cockpit&section=work-items');
+
+    await waitFor(() => expect(mockEmployeeList).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockWorkItems).toHaveBeenCalledWith('', { page: 1, pageSize: 20 }));
+
+    await act(async () => {
+      employeesRequest.resolve({
+        items: [employee('emp-1', '小语'), employee('emp-2', '周报员工')],
+        total: 2,
+      });
+    });
+
+    const selector = screen.getByTestId('cockpit-work-employee');
+    fireEvent.mouseDown(selector.querySelector('.ant-select-selector, .ant-select-content') ?? selector);
+    expect(await screen.findByText(
+      '小语 · 报表自动化', { selector: '.ant-select-item-option-content' },
+    )).toBeTruthy();
   });
 
   it('单面板错误独立：clones 失败不影响 org 面板渲染', async () => {

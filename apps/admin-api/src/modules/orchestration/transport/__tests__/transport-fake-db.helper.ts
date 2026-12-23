@@ -173,6 +173,20 @@ export function createFakeDb(init: FakeDbInit = {}): FakeDb {
       const w = sql.replace(/\s+/g, " ").trim();
       db.writes.push(w.slice(0, 60));
 
+      // fork 切片同源认领：helper 与 sweep 共用 input_snapshot.forkBudgetReleased。
+      if (w.includes("'forkBudgetReleased'") && w.includes("jsonb_set")) {
+        if (
+          params[0] !== db.nodeRun.id ||
+          db.nodeRun.inputSnapshot?.forkBudgetReleased !== undefined
+        ) {
+          return [];
+        }
+        db.nodeRun.inputSnapshot = {
+          ...(db.nodeRun.inputSnapshot ?? {}),
+          forkBudgetReleased: true,
+        };
+        return [{ id: db.nodeRun.id }];
+      }
       // 租约（active）
       if (w.includes("resource_lease") && w.includes("holder_run_id")) {
         return db.lease ? [{ ...db.lease }] : [];

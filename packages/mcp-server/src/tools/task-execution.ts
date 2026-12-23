@@ -15,6 +15,7 @@ import {
   JSON_CONTENT,
   JSON_ERROR,
   UUID_PATH_ID,
+  rejectRedactionSentinel,
   taskParamsWithinLimits,
 } from "./shared";
 import type { ApiCall } from "./shared";
@@ -507,6 +508,11 @@ export function registerTaskExecutionTools(server: McpServer, call: ApiCall): vo
         );
         if (prev?.params) body = { params: prev.params };
       }
+      // R35-Q1（F3 覆盖缺口）：params 会直接成为新执行的输入（无掩码语义）。
+      // 有覆盖时 body 在第一次 HTTP 前就绪（GET 都不会发）；也覆盖回放来的
+      // params。只拒 [redacted]；`******` 保留语义不受影响。
+      const blocked = rejectRedactionSentinel(body, "retry_execution");
+      if (blocked) return blocked;
       const data = await call<Record<string, unknown>>(
         "POST",
         `/tasks/${taskId}/trigger`,

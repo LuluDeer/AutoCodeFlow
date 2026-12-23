@@ -3,7 +3,8 @@
  *
  * 业务故事（2026-12-01 单流程收口后的现行验收路径）：
  *   业务人员（role=user）在工作台 Composer 里提一句业务语言 → 该会话时间线里出现的
- *   发布审批单**只读**可见（审批单锚点逐字透出、状态「待审批」、处置按钮一个都没有）
+ *   发布审批单**只读**可见（审批单锚点逐字透出、状态「待审批」、处置按钮一个都没有；
+ *   R31 起允许卡内只读的 preview/digest/command 复制按钮，它们不是处置动作）
  *   → 主管（role=admin）在 /inbox「待我审批」看到发布审批卡（被批对象 + 四眼红线）
  *   → 主管批准 → 该待办从列表消失。
  *
@@ -462,7 +463,7 @@ test('业务人员在工作台视图里没有任何批准/授权按钮（证伪�
     description:
       '旧覆盖点 `workbench-commit-approval`（WorkbenchSubmitSection 内的审批状态块）已被下线，'
       + 'WorkbenchPage 不再渲染该组件。本用例的**业务规则本身**（发布权不在业务人员手上）仍完整可达，'
-      + '只是断言位置从状态块换成：整页零批准/授权按钮 + 审批卡内零 `<button>` + 零 decide/grant 请求。'
+      + '只是断言位置从状态块换成：整页零批准/授权按钮 + 审批卡内仅允许只读复制按钮 + 零 decide/grant 请求。'
       + '规则因此未降级，仅换了承载 DOM。',
   });
 
@@ -477,12 +478,22 @@ test('业务人员在工作台视图里没有任何批准/授权按钮（证伪�
 
   // 发布权不在业务人员手上：整页不得出现任何批准/授权按钮。
   await expect(page.getByRole('button', { name: APPROVAL_ACTION_NAME })).toHaveCount(0);
-  // 审批卡在、但卡内一个真实按钮都没有（canDecide=false + canWithdraw=false ⇒ 只读）。
+  // 审批卡在、但卡内没有处置按钮（canDecide=false + canWithdraw=false ⇒ 只读）。
   // 用 `locator('button')` 而不是 `getByRole('button')`：antd Collapse 的折叠头本身是
   // div[role=button]（「参数摘要」），那不是可点动作，计数它会把只读态判成假红。
+  // R31 起 ApprovalCopy 增加只读复制按钮（preview/digest/command），只复制文本、不触发裁决，
+  // 故按 data-testid 精确排除这两类复制按钮；**其余任何真实 `<button>` 仍必须为 0**（收紧而非放宽）。
   const card = approvalCard(page);
   await expect(card).toBeVisible();
-  await expect(card.locator('button')).toHaveCount(0);
+  await expect(
+    card.locator(
+      'button:not([data-testid="workbench-approval-preview-copy"]):not([data-testid="workbench-approval-copy"])',
+    ),
+  ).toHaveCount(0);
+  // 处置按钮（deny / grant-once / grant-session / withdraw）按前缀逐一钉死为 0：
+  // 即便未来新增带「处置」语义的按钮，只要落在决策命名空间下就会立即转红。
+  await expect(card.locator('[data-testid^="workbench-approval-decision-"]')).toHaveCount(0);
+  await expect(card.getByRole('button', { name: APPROVAL_ACTION_NAME })).toHaveCount(0);
   // 也没有偷偷发出处置请求。
   expect(decideCalls).toHaveLength(0);
   expect(grantCalls).toHaveLength(0);

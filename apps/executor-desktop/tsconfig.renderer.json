@@ -34,9 +34,14 @@
     // 若不写这一行，node_modules/@types 下任意包都会成为全局，检查面不可控。
     "types": ["node"],
     "baseUrl": ".",
-    // 与 vite.renderer.config.ts 的 alias 对齐（@ → src/renderer）
+    // 与 vite.renderer.config.ts 的 alias 对齐（@ → src/renderer，@autocodeflow/workbench-ui → packages/workbench-ui/src）
     "paths": {
-      "@/*": ["src/renderer/*"]
+      "@/*": ["src/renderer/*"],
+      "@autocodeflow/workbench-ui": ["../../packages/workbench-ui/src/index.ts"],
+      "@autocodeflow/workbench-ui/*": ["../../packages/workbench-ui/src/*"],
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime.d.ts"],
+      "react/jsx-dev-runtime": ["./node_modules/@types/react/jsx-dev-runtime.d.ts"]
     }
   },
   "include": ["src/renderer/**/*.ts", "src/renderer/**/*.tsx"],

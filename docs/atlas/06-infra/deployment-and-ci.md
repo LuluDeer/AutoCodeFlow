@@ -1,7 +1,7 @@
 # 部署与 CI
-> 所属: docs/atlas/06-infra · 最后核对: 2026-11-22 · 对应代码: deploy.sh、.github/workflows/（共 10 个：ci.yml / release.yml / release-desktop.yml / release-please.yml / docs-site-deploy.yml / auto-label.yml / cost-monitor.yml / desktop-e2e.yml / readme-sync.yml / release-hygiene.yml）
+> 所属: docs/atlas/06-infra · 最后核对: 2026-12-22 · 对应代码: deploy.sh、.github/workflows/（共 10 个：ci.yml / release.yml / release-desktop.yml / release-please.yml / docs-site-deploy.yml / auto-label.yml / cost-monitor.yml / desktop-e2e.yml / readme-sync.yml / release-hygiene.yml）
 
-## 怎么部署（deploy.sh，2280 行）
+## 怎么部署（deploy.sh，2290 行）
 
 ```bash
 # 生产推荐（源码模式，需 root）

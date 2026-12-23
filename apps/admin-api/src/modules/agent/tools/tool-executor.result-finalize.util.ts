@@ -32,6 +32,8 @@ export interface ToolResultFinalizationInput {
   maxChars: number;
   /** 结果脱敏（service 的 `sanitizeResult`）。 */
   sanitizeResult: (data: unknown) => unknown;
+  /** 字符串脱敏（service 的 `sanitizeString`；用于 errorMessage 落库副本）。 */
+  sanitizeString: (s: string) => string;
   /** 原文摘要（service 的 `sha256`）。 */
   sha256: (s: string) => string;
 }
@@ -72,13 +74,15 @@ export function finalizeToolResult(
 ): ToolResultFinalization {
   const { data, isError, errorMessage, durationMs, maxChars } = input;
   // 模型侧看的序列化（原文）：content 必须保留事实，脱敏只针对持久化副本。
-  const serialized = JSON.stringify(data, null, 2);
+  // JSON.stringify(undefined) 返回 undefined —— void 工具（delete_mutex_group 等）
+  // 成功回执会走到这里；用 "null" 作为合法 JSON 表示，避免下一行 .length 抛 TypeError。
+  const serialized = JSON.stringify(data, null, 2) ?? "null";
   const truncated = serialized.length > maxChars;
 
   // ── 缺陷 B：结果落库前同样脱敏 ─────────────────────────────────
   // 典型载荷：get_execution_logs 的日志行里有 `AUTOFLOW_TOKEN=…`、`Bearer …`。
   const persistedData = input.sanitizeResult(data);
-  const sanitizedFull = JSON.stringify(persistedData, null, 2);
+  const sanitizedFull = JSON.stringify(persistedData, null, 2) ?? "null";
 
   const shaped = shapeToolResultForModel(serialized, maxChars);
   return {
@@ -93,7 +97,8 @@ export function finalizeToolResult(
         sha256: input.sha256(serialized),
       }),
       status: isError ? "error" : "ok",
-      errorMessage: errorMessage ?? null,
+      errorMessage:
+        errorMessage == null ? null : input.sanitizeString(errorMessage),
       durationMs,
       // C2：正常终局的迁移时刻（与 in_flight 成对，差值即本次调用耗时的事实口径）
       stateChangedAt: new Date(),

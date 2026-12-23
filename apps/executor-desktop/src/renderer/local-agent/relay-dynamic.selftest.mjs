@@ -28,6 +28,7 @@ new Function('exports', 'module', 'require', js)(
   (spec) => {
     if (spec === './types') return { RELAY_MODEL_ID: '__relay__' };
     if (spec === './context-budget') return budgetMod.exports;
+    if (spec === './followup-texts') return { tFollow: (key) => key };
     throw new Error(`relay-dynamic selftest 出现未注入依赖 ${spec}`);
   },
 );

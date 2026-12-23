@@ -22,11 +22,11 @@
  * ⑩ `refreshToken` 变化 ⇒ `listSessionGrants` 从 1 次变 2 次，旧表格保留（不闪空态）；
  * ⑪ 故意打乱的混合行 ⇒ DOM 顺序 stale(早到期) → stale(晚到期) → unknown → current。
  */
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, expectTypeOf, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor, fireEvent, within, act } from '@testing-library/react';
 import '../i18n';
 import SessionGrantsPanel from '../components/agent/SessionGrantsPanel';
-import { agentApi, type AgentSessionGrant } from '../api/agent';
+import { agentApi, type AgentSessionGrant, type AgentSessionGrantRevokeStale } from '../api/agent';
 import { Modal as confirmModal } from '../utils/modal';
 import { message } from '../utils/toast';
 
@@ -384,6 +384,38 @@ describe('R303 · 批量撤销已失效授权', () => {
     await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
     expect(vi.mocked(message.success)).toHaveBeenCalledWith(expect.stringContaining('已撤销'));
     expect(vi.mocked(message.warning)).toHaveBeenCalledWith(expect.stringContaining('审计记录未完整落库'));
+  });
+
+  const runTruncatedBatch = async (result: Record<string, unknown>) => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([staleGrant('k-stale-1', 'tool_s1')]);
+    vi.mocked(agentApi.revokeStaleSessionGrants).mockResolvedValue(staleResult(result) as never);
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+    await screen.findByText('tool_s1');
+
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(batchButton());
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+    await waitFor(() => expect(vi.mocked(message.success)).toHaveBeenCalledTimes(1));
+  };
+
+  it('⑧ truncated=true ⇒ 成功提示之外另有「可能仍有未检查授权」告警', async () => {
+    await runTruncatedBatch({ truncated: true });
+    expect(vi.mocked(message.warning)).toHaveBeenCalledWith(expect.stringContaining('可能仍有未检查'));
+  });
+
+  it('⑨ truncated=false ⇒ 不出现 scan 上限告警（防假报警）', async () => {
+    await runTruncatedBatch({ truncated: false });
+    expect(vi.mocked(message.warning)).not.toHaveBeenCalled();
+  });
+
+  it('⑩ truncated 缺省 ⇒ 不出现 scan 上限告警（旧响应兼容）', async () => {
+    await runTruncatedBatch({});
+    expect(vi.mocked(message.warning)).not.toHaveBeenCalled();
+  });
+
+  it('⑪ 契约断言：批量撤销响应含 truncated: boolean', () => {
+    expectTypeOf<AgentSessionGrantRevokeStale['truncated']>().toEqualTypeOf<boolean>();
   });
 
   it('⑦ 在途重复点击 ⇒ API 只被调用 1 次（防重入）', async () => {

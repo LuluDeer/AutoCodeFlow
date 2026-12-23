@@ -1,5 +1,7 @@
 """Thin httpx wrapper for task HTTP calls."""
+import threading
 from typing import Any, Dict, Optional
+
 import httpx
 
 # P3-6: 响应体默认上限（字节），与 packages/autocodeflow-http 的
@@ -165,6 +167,18 @@ class HttpClient:
     封顶，超限中止读取并抛 ``ResponseTooLargeError``（rogue 对端防护）。
     这是给任务代码的配置出口——传 None 关闭，或传更大值放开（例如已知要拉
     大文件的通道）。
+
+    F10 生命周期（与 :class:`AsyncHttpClient` 对齐）：底层 ``httpx.Client``
+    改为**懒初始化实例级单例**——首次请求才建，之后同一实例复用同一个
+    keep-alive 连接池；``close()`` 幂等关闭并置空，之后再次请求自动重建
+    （关闭后仍可用）。也可用 ``with HttpClient(...) as client:`` 让退出时
+    自动 ``close()``。**不显式关闭**时由 ``__del__`` 尽力兜底释放，但析构
+    时机由 GC 决定（循环引用下可能迟迟不触发），长跑任务应显式关闭，
+    否则连接池会在进程里累积到 GC 才释放。
+
+    同步客户端可能被多个线程共用：工厂方法用 ``threading.Lock`` 双检，
+    保证并发首次请求只构造一个 client（不改变 ``httpx.Client`` 自身对
+    请求的线程安全语义）；``close()`` 不应与仍在进行的请求并发调用。
     """
 
     def __init__(
@@ -177,51 +191,90 @@ class HttpClient:
         self.base_url = base_url.rstrip("/")
         self._timeout = timeout
         self._headers = headers or {}
+        self._client: Optional[httpx.Client] = None
+        # F10: 同步客户端可能跨线程使用；只保护「建/关闭」这一刻。
+        self._client_lock = threading.Lock()
         self._max_response_bytes = max_response_bytes
 
-    def _client(self) -> httpx.Client:
-        # NETOPT-E P3-4（trust_env 三分法，反向交叉引用）: 本包是任务内
-        # admin-api 回调/通用 HTTP 通道（内部通道）——trust_env=False 禁代理
-        # 直连内网。AI 外发（autocodeflow-ai analyzer）**刻意保留**代理+CA
-        # （True）；凭据 URL 包下载（executor-python execute.py）False 防凭据
-        # 泄漏进代理。改任何一端的取值前先读 analyzer.py 的定调注释。
-        return httpx.Client(
-            base_url=self.base_url,
-            timeout=self._timeout,
-            headers=self._headers,
-            trust_env=False,
+    def _get_client(self) -> httpx.Client:
+        """懒初始化实例级 Client（复用连接池；并发首次访问只建一个）。
+
+        双检锁：锁外先读一次快路径；未建/已关闭时进锁再查，避免两个线程
+        同时首次请求各建一个 client（后建者覆盖前者 → 前者连接池泄漏）。
+        """
+        client = self._client
+        if client is not None and not client.is_closed:
+            return client
+        with self._client_lock:
+            client = self._client
+            if client is None or client.is_closed:
+                # NETOPT-E P3-4（trust_env 三分法，反向交叉引用）: 本包是
+                # 任务内 admin-api 回调/通用 HTTP 通道（内部通道）——
+                # trust_env=False 禁代理直连内网。AI 外发（autocodeflow-ai
+                # analyzer）**刻意保留**代理+CA（True）；凭据 URL 包下载
+                # （executor-python execute.py）False 防凭据泄漏进代理。改
+                # 任何一端的取值前先读 analyzer.py 的定调注释。
+                client = httpx.Client(
+                    base_url=self.base_url,
+                    timeout=self._timeout,
+                    headers=self._headers,
+                    trust_env=False,
+                )
+                self._client = client
+            return client
+
+    def close(self) -> None:
+        """关闭底层连接池（幂等）；关闭后再次请求会自动重建。"""
+        with self._client_lock:
+            client = self._client
+            self._client = None
+        # 锁外关闭：关闭是 I/O，不阻塞其它线程取新建的 client。
+        if client is not None and not client.is_closed:
+            client.close()
+
+    def __enter__(self) -> "HttpClient":
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self.close()
+
+    def __del__(self) -> None:  # pragma: no cover - 析构兜底，无法确定性测试
+        """析构兜底：尽力释放连接池，**绝不**抛异常（同 AsyncHttpClient）。"""
+        try:
+            client = getattr(self, "_client", None)
+            if client is not None and not client.is_closed:
+                client.close()
+        except Exception:  # noqa: BLE001 - 析构路径禁止抛异常
+            pass
+
+    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        """共用请求路径：复用实例级 client，错误时显式关闭响应再上抛。"""
+        resp = _read_body_capped_sync(
+            self._get_client(), method, path, self._max_response_bytes, **kwargs
         )
+        try:
+            _raise(resp)
+        except HttpClientError:
+            # 旧实现靠 `with self._client()` 顺带关闭连接；改为实例级复用后
+            # 不能关整个池，只关这一条响应把连接归还池。两条读取路径都已
+            # 把 body 读进内存（capped 的 _capped_response / uncapped 的
+            # client.request），故 err.response.json() 仍可读。
+            resp.close()
+            raise
+        return resp
 
     def get(self, path: str, **kwargs) -> httpx.Response:
-        with self._client() as c:
-            # P3-6: 响应体封顶走统一的 capped 读取（None = 旧行为）。
-            resp = _read_body_capped_sync(c, "GET", path, self._max_response_bytes, **kwargs)
-            _raise(resp)
-            return resp
+        # P3-6: 响应体封顶走统一的 capped 读取（None = 旧行为）。
+        return self._request("GET", path, **kwargs)
 
     def post(self, path: str, json: Any = None, **kwargs) -> httpx.Response:
-        with self._client() as c:
-            resp = _read_body_capped_sync(
-                c, "POST", path, self._max_response_bytes, json=json, **kwargs
-            )
-            _raise(resp)
-            return resp
+        return self._request("POST", path, json=json, **kwargs)
 
     def put(self, path: str, json: Any = None, **kwargs) -> httpx.Response:
-        with self._client() as c:
-            resp = _read_body_capped_sync(
-                c, "PUT", path, self._max_response_bytes, json=json, **kwargs
-            )
-            _raise(resp)
-            return resp
+        return self._request("PUT", path, json=json, **kwargs)
 
     def delete(self, path: str, **kwargs) -> httpx.Response:
-        with self._client() as c:
-            resp = _read_body_capped_sync(
-                c, "DELETE", path, self._max_response_bytes, **kwargs
-            )
-            _raise(resp)
-            return resp
+        return self._request("DELETE", path, **kwargs)
 
 
 def _raise(resp: httpx.Response) -> None:
@@ -291,7 +344,7 @@ class AsyncHttpClient:
                 base_url=self.base_url,
                 timeout=self._timeout,
                 headers=self._headers,
-                # NETOPT-E P3-4: 同 _client()——内部通道禁代理直连内网
+                # NETOPT-E P3-4: 同 HttpClient._get_client()——内部通道禁代理直连内网
                 # （AI 外发例外见 analyzer.py 三分法定调注释）。
                 trust_env=False,
             )

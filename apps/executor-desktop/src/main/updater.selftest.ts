@@ -890,16 +890,14 @@ async function main(): Promise<void> {
         'A-3: deb/rpm 与开发态必须回哨兵；未签名 mac 回 UNSIGNED_DARWIN；签名/Win32/AppImage 放行',
       );
     }
-    const configPageSrc = fs.readFileSync(
-      path.join(__dirname, '..', 'src', 'renderer', 'pages', 'ConfigPage.tsx'),
-      'utf-8',
-    );
+    const ioStateSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'pages', 'settings', 'use-config-io-state.ts'), 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    const updateTextsBlock = ioStateSrc.slice(ioStateSrc.indexOf('updateCheckTexts: {'), ioStateSrc.indexOf('setAutoLaunch: input.setAutoLaunch'));
     assert.ok(
-      configPageSrc.includes('UPDATER_UNSUPPORTED_INSTALL') &&
-        configPageSrc.includes("t('cfg.gen.updateUnsupportedInstall')") &&
-        configPageSrc.includes('UPDATER_UNSIGNED_DARWIN') &&
-        configPageSrc.includes("t('cfg.gen.updateUnsignedDarwin')"),
-      'A-3: ConfigPage 必须把两个哨兵分别映射成 i18n 文案（不得内联中文）',
+      updateTextsBlock.includes('updateCheckTexts: {') &&
+        /unsupportedInstall:\s*t\('cfg\.gen\.updateUnsupportedInstall'\),[\s\S]{0,200}?unsupportedSentinel:\s*'UPDATER_UNSUPPORTED_INSTALL'/.test(updateTextsBlock) &&
+        /unsignedDarwin:\s*t\('cfg\.gen\.updateUnsignedDarwin'\),[\s\S]{0,200}?unsignedSentinel:\s*'UPDATER_UNSIGNED_DARWIN'/.test(updateTextsBlock) &&
+        !/[\u4e00-\u9fa5]/.test(updateTextsBlock),
+      'A-3: settings/use-config-io-state 必须把两个哨兵分别映射成 i18n 文案（不得内联中文）',
     );
     const i18nSrc = fs.readFileSync(
       path.join(__dirname, '..', 'src', 'renderer', 'i18n.ts'),

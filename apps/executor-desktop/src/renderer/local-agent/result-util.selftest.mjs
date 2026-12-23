@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -39,16 +40,19 @@ function loadTs(rel, deps = {}) {
 }
 
 let locale = 'zh';
-const i18nStub = { resolveRendererLocale: () => locale };
+const i18nStub = { resolveRendererLocale: () => locale, getRendererLocale: () => locale };
+const followTexts = loadTs('followup-texts.ts', { '../i18n': i18nStub });
 const textsResult = loadTs('texts-result.ts', { '../i18n': i18nStub });
 const vm = loadTs('view-model.ts', {
   './types': { RELAY_MODEL_ID: '__relay__' },
   './context-budget': loadTs('context-budget.ts', {}),
+  './followup-texts': followTexts,
 });
 const api = loadTs('api.ts', {
   '../ipc-error': { ipcErrorMessage: (e) => (e instanceof Error ? e.message : String(e ?? '')) },
   './types': { RELAY_MODEL_ID: '__relay__' },
   './view-model': vm,
+  './workspace-dir-api': {},
 });
 
 try {
@@ -116,6 +120,47 @@ try {
     '报告不含 apiKey/token/绝对路径（只保留目录名）');
   ok(report.includes('[redacted]') && report.includes('[path]'), '脱敏标记诚实可见');
 
+  // ②-2 R30 i18n：followup-texts zh/en 成对 + view-model 复制/导出/排队提示跟随 locale
+  {
+    const zh = followTexts.FOLLOWUP_TEXTS_ZH;
+    const en = followTexts.FOLLOWUP_TEXTS_EN;
+    eq(Object.keys(en).sort(), Object.keys(zh).sort(), 'followup-texts zh/en 键集成对');
+    for (const key of Object.keys(zh)) {
+      ok(typeof zh[key] === 'string' && zh[key].length > 0, `zh ${key} 非空`);
+      ok(typeof en[key] === 'string' && en[key].length > 0, `en ${key} 非空`);
+    }
+    eq(followTexts.tFollowForLocale('zh', 'followup.resume.position', 3), '待恢复（第 3 位）', 'zh 占位符插值');
+    eq(followTexts.tFollowForLocale('en', 'followup.resume.position', 3), 'Waiting to resume (position 3)', 'en 占位符插值');
+    ok(!followTexts.tFollowForLocale('en', 'followup.resume.position', 3).includes('{0}'), 'en 插值不留占位符');
+  }
+  {
+    locale = 'en';
+    const copiedEn = vm.conclusionCopyText(conclusion);
+    ok(copiedEn.includes('Conclusion: 已完成：生成离线报告'), 'en 复制文本含英文结论标签');
+    ok(copiedEn.includes('Details: ') && copiedEn.includes('验收通过'), 'en 复制文本含英文详情标签');
+    ok(copiedEn.includes('Artifacts: ') && copiedEn.includes('- src/a.ts'), 'en 复制文本含英文产物标签');
+    ok(copiedEn.includes('Error code / cause: E_CODE_REDACTED'), 'en 复制文本含英文错误标签');
+    ok(!/结论：|详情：|产物清单：|错误码\/原因：/.test(copiedEn), 'en 复制文本不残留中文标签');
+    const reportEn = vm.buildMarkdownReport(session, '2026-01-03T00:00:00.000Z');
+    for (const section of ['# Local Agent Session Report', '## Basic information', '## Conclusion', '## Step timeline', '## Approvals', '## Changes (diff)', '## Artifacts', '## Error code / cause']) {
+      ok(reportEn.includes(section), `en 报告含章节 ${section}`);
+    }
+    ok(reportEn.includes('- Goal: 做一份离线报告') && reportEn.includes('- Model: local-model'), 'en 报告含英文目标/模型标签');
+    ok(reportEn.includes('| # | Time | Type | Summary | Tokens (P/C/T) · Cost |'), 'en 报告表头');
+    ok(!/## 基本信息|## 结论|## 步骤时间线|## 审批|## 产物清单|## 错误码 \/ 原因|本地 Agent 会话报告/.test(reportEn), 'en 报告不残留中文标题');
+    ok(reportEn.includes('[redacted]') && reportEn.includes('[path]'), 'en 报告仍脱敏');
+    eq(vm.resumeQueueHint({ status: 'queued', resumeQueuePosition: 2, resumeQueueTotal: 5 }).text,
+      'Waiting to resume (position 2)', 'en 排队提示');
+    eq(vm.resumeQueueHint({ status: 'queued' }).text, 'Waiting to resume', 'en 无位置排队提示');
+    eq(vm.failureCardOf({ status: 'failed', error: '', steps: [] }).hint, 'Unknown error', 'en 失败兜底');
+    locale = 'zh';
+    eq(vm.resumeQueueHint({ status: 'queued', resumeQueuePosition: 2, resumeQueueTotal: 5 }).text,
+      '待恢复（第 2 位）', 'zh 排队提示逐字不变');
+    eq(vm.resumeQueueHint({ status: 'queued' }).text, '待恢复', 'zh 无位置排队提示逐字不变');
+    eq(vm.resumeQueueHint({ status: 'idle' }), null, '非 queued 不出排队提示');
+    eq(vm.failureCardOf({ status: 'failed', error: '', steps: [] }).hint, '未知错误', 'zh 失败兜底逐字不变');
+  }
+
   // ④ 改动集：change.path + 结构化 writtenFiles + 结论 detail（preload 未投影 writtenFiles 时的兼容口径）
   const steps = [
     { seq: 1, kind: 'tool', summary: 'edit', timestamp: 't', toolPart: { tool: 'local.edit', status: 'ok', change: { path: 'src/a.ts', before: 'A', after: 'B' } } },
@@ -176,33 +221,67 @@ try {
     if (savedUrl === undefined) delete globalThis.URL; else globalThis.URL = savedUrl;
   }
 
-  // ⑥ 主进程 containment：合法路径通过；绝对/穿越/符号链接/越界拒绝
+  // ⑥ 主进程 containment + R33 信任闸：合法路径通过；绝对/穿越/符号链接/越界拒绝；
+  //    未登记 root / 伪造 session 被拒；reveal 只走 showItemInFolder（不再 openPath）。
   {
     const handlers = {};
+    const shown = [];
+    const opened = [];
     const electronStub = {
       __esModule: true,
+      app: { once: () => {}, getPath: () => '/tmp', on: () => {} },
       dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
-      ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; } },
+      ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; }, on: () => {}, once: () => {}, removeListener: () => {}, removeAllListeners: () => {} },
       BrowserWindow: { getAllWindows: () => [], getFocusedWindow: () => null },
-      shell: { openPath: async () => '' },
+      shell: {
+        openPath: async (p) => { opened.push(p); return ''; },
+        showItemInFolder: (p) => { shown.push(p); },
+      },
     };
+    // R33：ipc.ts 现直接依赖真实的 workspace-open-external / workspace-root-policy；
+    // 这些是纯 Node 模块，用 loadTs 真加载（不用假桩把信任闸/containment 测成假的）。
+    const pathDomain = loadTs('../../main/path-domain.ts', { fs, path });
+    const pathSafety = loadTs('../../main/path-safety.ts', { fs, path });
+    const policy = loadTs('../../main/local-agent/workspace-root-policy.ts', {
+      'node:fs': fs, 'node:os': os, 'node:path': path,
+    });
+    const workspaceOpenExternal = loadTs('../../main/local-agent/workspace-open-external.ts', {
+      'node:fs': fs,
+      'node:path': path,
+      '../path-domain': pathDomain,
+      '../path-safety': pathSafety,
+      './workspace-root-policy': policy,
+    });
     const ipc = loadTs('../../main/local-agent/ipc.ts', {
       'node:fs': fs,
       'node:path': path,
       electron: electronStub,
       '../logger': { __esModule: true, default: { warn() {} } },
       './service': { localAgentService: { getSession: async () => ({ workspaceRoot: globalThis.__revealRoot ?? 'PLACEHOLDER' }), subscribe() {} } },
-      './revert': { revertChangeFragment: () => ({ ok: true }) },
-      './connection': { connectionService: () => ({}) },
-      './workspace': { listWorkspaceFiles: () => [], readWorkspaceFile: () => ({}) },
-      // P2-B 新增：ipc.ts 的 workspaceRoot 信任策略模块。本用例只驱动
-      // revealWorkspacePath（不经过该策略），按纯函数桩注入即可。
-      './workspace-root-policy': {
-        collectTrustedWorkspaceRoots: async () => [],
-        isSystemRootPath: () => false,
-        resolveNoSessionWorkspaceRoot: (raw) => path.resolve(String(raw)),
+      './revert': {
+        revertFileFromIpc: async () => ({ ok: false, error: 'invalid_input' }),
+        rewindToCheckpointFromIpc: async () => ({ ok: false, failed: [] }),
       },
+      './connection': { connectionService: () => ({}) },
+      './workspace': { listWorkspaceFiles: () => [], listWorkspaceDir: () => ({}), readWorkspaceFile: () => ({}), readWorkspaceGitDiff: () => ({}), readWorkspaceGitStatus: () => ({}), withGitWriteEnabled: (fn) => fn?.() },
+      './git-write': { GitWriteError: class GitWriteError extends Error {}, gitWriteFromIpc: async () => ({ ok: false, error: 'stub' }) },
+      // R33：可信 root 来源走真实 policy 模块；recent 列表由本桩提供（仅本用例的测试 root）。
+      '../config-store': {
+        ConfigStore: class {
+          static configFilePath() { return '/tmp/config.json'; }
+          getRecentWorkspaces() { return globalThis.__trustedRevealRoots ?? []; }
+        },
+      },
+      './settings-resources': { createSettingsResourcesService: () => ({}), decodeWorkspaceTarget: () => null, isSettingsResourceKind: () => false },
+      './terminal-pty': { activeTerminalCount: () => 0, createTerminalSession: () => ({}), killTerminal: () => {}, onTerminalData: () => {}, resizeTerminal: () => {}, writeTerminal: () => {} },
+      './terminal-session-id': { parseTerminalSessionId: () => null },
+      './workspace-file-watcher': { WORKSPACE_FILE_CHANGE_CHANNEL: 'workspace-file-change', WorkspaceFileWatcher: class { close() {} } },
+      './types': { SESSION_PERMISSION_MODES: [] },
+      './workspace-root-policy': policy,
+      './workspace-open-external': workspaceOpenExternal,
       './provider': { probeLocalProviders: async () => ({ candidates: [], failures: [] }) },
+      // R31：ipc.ts 新增的 r31-ipc 注册面；本用例只驱动 revealWorkspacePath，按 no-op 桩注入。
+      './r31-ipc': { registerR31IpcHandlers: () => {} },
       // R5：ipc.ts 的待审批通知判定（纯函数，反向依赖 notifier 单例由 index.ts 注入）。
       // 本用例只驱动 revealWorkspacePath，不经过通知路径，按纯函数桩注入即可。
       '../notifier': { shouldEmitLocalSessionAttention: () => false },
@@ -234,24 +313,40 @@ try {
         eq(rejected.ok, false, `拒绝越界/不安全路径 ${bad}`);
         ok(typeof rejected.error === 'string' && rejected.error.length > 0, `拒绝原因可见 ${bad}`);
       }
-      // 全链路：真实 handler → shell.openPath → 信封
+      mkdirSync(path.join(root, 'Bundle.app', 'Contents'), { recursive: true });
+      writeFileSync(path.join(root, 'Bundle.app', 'Contents', 'Info.plist'), 'bundle');
+      // 全链路：真实 handler → 真实信任闸 → shell.showItemInFolder → 信封
       globalThis.__revealRoot = root;
-      let openedDir = '';
-      electronStub.shell.openPath = async (dir) => { openedDir = dir; return ''; };
+      globalThis.__trustedRevealRoots = [root];
       const handler = handlers['localAgent:revealWorkspacePath'];
       ok(typeof handler === 'function', 'revealWorkspacePath 通道已注册');
       const reply = await handler({}, { sessionId: 's1', relPath: 'src/a.txt' });
       eq(reply.ok, true, 'handler 信封成功');
       eq(reply.data, { ok: true }, 'handler 只回 ok，不回绝对路径');
-      eq(openedDir, path.join(root, 'src'), 'shell.openPath 收到所在目录');
-      electronStub.shell.openPath = async () => 'no such app';
+      eq(shown, [path.join(root, 'src', 'a.txt')], 'showItemInFolder 收到目标文件本身');
+      eq(opened, [], 'reveal 不再把目录交给 shell.openPath');
+      // R33：未登记 root 的会话被拒（旧实现直接信 session.workspaceRoot）。
+      globalThis.__revealRoot = path.join(root, '..', 'UNREGISTERED');
+      const forged = await handler({}, { sessionId: 's1', relPath: 'src/a.txt' });
+      eq(forged.data, { ok: false, error: 'invalid_session' }, '未登记 root 的伪造会话必须被拒');
+      eq(shown.length, 1, '被拒时不得调用 showItemInFolder');
+      globalThis.__revealRoot = root;
+      // R33：Bundle.app 内目标 → 只定位 Contents 目录，不把 .app 包交给 openPath。
+      const bundleReply = await handler({}, { sessionId: 's1', relPath: 'Bundle.app/Contents' });
+      eq(bundleReply.data, { ok: true }, 'Bundle.app 内目标 reveal 成功');
+      eq(shown[shown.length - 1], path.join(root, 'Bundle.app', 'Contents'), '只定位 Contents，不给 .app 包');
+      eq(opened, [], '任何 reveal 都不得调用 shell.openPath');
+      const restoreShow = electronStub.shell.showItemInFolder;
+      electronStub.shell.showItemInFolder = () => { throw new Error('no such app'); };
       const failed = await handler({}, { sessionId: 's1', relPath: 'src/a.txt' });
       eq(failed.data, { ok: false, error: 'open_failed' }, '打开失败回稳定错误码');
+      electronStub.shell.showItemInFolder = restoreShow;
       const escaped = await handler({}, { sessionId: 's1', relPath: '../outside.txt' });
       eq(escaped.data.error, 'invalid_relative_path', 'handler 层再次拒绝越界');
     } finally {
       rmSync(root, { recursive: true, force: true });
       delete globalThis.__revealRoot;
+      delete globalThis.__trustedRevealRoots;
     }
   }
 

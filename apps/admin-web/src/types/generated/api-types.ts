@@ -2442,6 +2442,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-cost-events/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 导出成本事件 CSV（与列表同一过滤条件，默认上限 10000 行，有痕截断） */
+        get: operations["EmployeeCostEventController_exportCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-cost-events/summary": {
         parameters: {
             query?: never;
@@ -3852,7 +3869,7 @@ export interface paths {
         };
         /**
          * 下载执行器包文件
-         * @description 接受执行器共享令牌，或属于当前启用管理员的未撤销 access JWT（role=ADMIN、账户启用、会话版本匹配）。JWT 通道与 jwt.strategy 同口径查用户库；登出、改密、停用或降权后立即失效。
+         * @description 接受执行器共享令牌，或属于当前启用管理员的未撤销 access JWT（role=ADMIN、账户启用、会话版本匹配、sid 对应会话未吊销）。JWT 通道与 jwt.strategy 共用同一份会话有效性判定；登出、改密、停用、降权或单会话吊销后立即失效。
          */
         get: operations["ExecutorPackageController_download"];
         put?: never;
@@ -8113,6 +8130,8 @@ export interface components {
             skipped: string[];
             /** @description 本次批量跳过的授权数 */
             skippedCount: number;
+            /** @description true 表示本次扫描达到有界上限，可能仍有未检查授权；HTTP 仍返回 200，但结果不代表全部 stale 授权均已撤销 */
+            truncated: boolean;
         };
         AgentSessionGrantRevokeStaleRowDto: {
             /** @description 被撤销的会话级授权业务键（aprs- 前缀） */
@@ -9261,6 +9280,17 @@ export interface components {
             /** @description 取消原因（可选，最多 500 字符；经脱敏后写入审计日志，不覆盖执行结果） */
             reason?: string;
         };
+        CapabilityAttestationDto: {
+            /** @description 发布背书签署时间（ISO 8601） */
+            at?: string;
+            /** @description 发布背书作用域 */
+            scope?: string;
+            /**
+             * @description 发布背书签署人身份键（user:<id>|<username>）
+             * @example user:42|alice
+             */
+            signer: string;
+        };
         CapabilityDumpResponseDto: {
             /**
              * @description 降级原因提示，格式为「可达性分级:降级编排标记」
@@ -9306,6 +9336,10 @@ export interface components {
             key: string;
         };
         CapabilityViewDto: {
+            /** @description N16 发布背书声明：封闭键 {signer, at?, scope?}，signer 非空 */
+            attestation?: components["schemas"]["CapabilityAttestationDto"] | null;
+            /** @description N16 部门/角色背书（非个人）；NULL = 未声明 */
+            backer?: string | null;
             /**
              * Format: date-time
              * @description 创建时间（ISO 8601）
@@ -9344,6 +9378,8 @@ export interface components {
             manifest: {
                 [key: string]: unknown;
             };
+            /** @description N16 发布者身份键；NULL = 未声明 */
+            owner?: string | null;
             /**
              * @description 作用域：{ mode: managed | supervised | self_service, guidance: L1 | L2 | L3 }
              * @example {
@@ -9369,6 +9405,8 @@ export interface components {
              * @example 1.0.0
              */
             version: string;
+            /** @description N16 钉死版本：语义化版本或 40/64 位 hex hash */
+            versionPin?: string | null;
             /**
              * @description 可见范围：global | project | private
              * @example private
@@ -9723,7 +9761,7 @@ export interface components {
              *       "signer": "user:42|alice"
              *     }
              */
-            attestation?: Record<string, never>;
+            attestation?: components["schemas"]["CapabilityAttestationDto"];
             /**
              * @description N16 部门/角色背书（非个人）；NULL = 未声明
              * @example role:platform-eng
@@ -10405,8 +10443,13 @@ export interface components {
              * @enum {string}
              */
             decision: "grant" | "deny" | "withdraw";
-            /** @description 处置附言（可选；不参与服务端判定，仅供前端展示/排查，最长 500 字） */
+            /** @description 处置附言（可选；不参与服务端判定。trim 后非空才落审计 detail.note，最长 500 字；缺失/纯空白不落） */
             note?: string;
+            /**
+             * @description 批准作用域（仅 decision=grant 有效）：once=只批准本次、不派生会话级免审；session=派生本会话同工具同参数的免审（仅白名单工具；缺省=session，与既有行为等价）。deny/withdraw 忽略本字段
+             * @enum {string}
+             */
+            scope?: "once" | "session";
         };
         DeleteTaskResponseDto: {
             deleted: boolean;
@@ -15762,7 +15805,7 @@ export interface components {
              *       "signer": "user:42|alice"
              *     }
              */
-            attestation?: Record<string, never>;
+            attestation?: components["schemas"]["CapabilityAttestationDto"];
             /**
              * @description N16 部门/角色背书（非个人）；NULL = 未声明
              * @example role:platform-eng
@@ -16419,14 +16462,22 @@ export interface components {
             approvalKey: string;
             /** @description 审批参数摘要（哈希） */
             argsDigest?: string | null;
+            /** @description 审批单关联的工具调用 id（按 approvalId=approvalKey 恰好唯一匹配时才给出，否则 null） */
+            callId?: string | null;
             /** @description 当前管理员是否可批准/拒绝 */
             canDecide?: boolean;
             /** @description 当前用户是否可撤回 */
             canWithdraw?: boolean;
             createdAt?: Record<string, never> | null;
+            /** @description 审批处置时间（未处置为 null） */
+            decidedAt?: Record<string, never> | null;
             decidedBy?: string | null;
+            /** @description 人类可读的参数预览（**写入侧已脱敏 + 已截断**，本端点只透出，不新增序列化面）；null = 旧单无预览或本次调用无参数 */
+            preview?: string | null;
             reason?: string | null;
             reviewUrl?: string | null;
+            /** @description 是否支持显式 scope=session 的会话级同参免审（按工具名服务端白名单判定；非白名单工具显式 session 会被拒绝） */
+            sessionGrantEligible?: boolean;
             status: string;
             toolName: string;
         };
@@ -16503,16 +16554,22 @@ export interface components {
             toolCalls: components["schemas"]["WorkbenchSessionToolCallDto"][];
             /** @description 更新时间 */
             updatedAt?: Record<string, never> | null;
+            /** @description 最近一条 assistant 步骤的 token 用量（window 恒为 null，不伪造 provider 窗口） */
+            usage?: components["schemas"]["WorkbenchSessionUsageDto"] | null;
             /** @description 等待外部输入的说明 */
             waitingFor?: string | null;
         };
         WorkbenchSessionListItemDto: {
             createdAt: Record<string, never> | null;
+            /** @description 会话类型（chat/plan/sop_authoring） */
+            kind?: string | null;
             /** Format: uuid */
             sessionId: string;
             sopId: string | null;
             status: string;
             title: string | null;
+            /** @description 更新时间 */
+            updatedAt?: Record<string, never> | null;
         };
         WorkbenchSessionListResponseDto: {
             items: components["schemas"]["WorkbenchSessionListItemDto"][];
@@ -16531,8 +16588,12 @@ export interface components {
             seq: number;
         };
         WorkbenchSessionToolCallDto: {
+            /** @description 关联的审批业务键；历史 UUID 原样保留 */
+            approvalId?: string | null;
             /** @description 调用参数预览 */
             argsPreview?: string | null;
+            /** @description 模型给出的工具调用 id（旧行可能为 null） */
+            callId?: string | null;
             createdAt?: Record<string, never> | null;
             errorSummary?: string | null;
             /** @description 调用结果预览 */
@@ -16541,6 +16602,20 @@ export interface components {
             stateChangedAt?: Record<string, never> | null;
             status: string;
             toolName: string;
+        };
+        WorkbenchSessionUsageDto: {
+            /** @description 缓存命中 token 数（当前未落库，恒为 null） */
+            cache?: number | null;
+            /** @description 最近一条 assistant 步骤的输入 token 数 */
+            input?: number | null;
+            /** @description 最近一条 assistant 步骤的输出 token 数（不可得为 null） */
+            output?: number | null;
+            /** @description 推理 token 数（当前未落库，恒为 null） */
+            reasoning?: number | null;
+            /** @description 最近一条 assistant 步骤的输入 token 数（无可用 token 时为 null） */
+            total: number | null;
+            /** @description 模型上下文窗口（admin-api 暂无真实来源，恒为 null） */
+            window: number | null;
         };
     };
     responses: never;
@@ -20493,6 +20568,46 @@ export interface operations {
                 };
             };
             /** @description 参数非法（VALIDATION_FAILED）：scope 非法、id 不是 UUID 形状、时间窗不可解析 / 起始晚于结束 / 跨度超过 366 天、分页越界 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeCostEventController_exportCsv: {
+        parameters: {
+            query?: {
+                /** @description 记账层级（work_item / run）；缺省不过滤 */
+                scope?: "work_item" | "run";
+                /** @description 该层级对象的 id（工作项 id 或 run id）；缺省不过滤 */
+                scopeId?: string;
+                /** @description 工作项 id（冗余列，仅 work_item 事件有值）；缺省不过滤 */
+                workItemId?: string;
+                /** @description 窗口起点（ISO 8601 时刻或 YYYY-MM-DD，含）；缺省 = to 往前 30 天 */
+                from?: string;
+                /** @description 窗口终点（ISO 8601 时刻或 YYYY-MM-DD，含；字面日期落到当天 23:59:59.999）；缺省 = 现在 */
+                to?: string;
+                /** @description 导出行数上限（默认 10000，上限 10000；超出有痕截断） */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSV 附件（UTF-8 BOM；表头中文；公式注入已转义；超限有截断标记；X-Result-Truncated / X-Result-Limit 响应头） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description 参数非法（VALIDATION_FAILED）：过滤参数非法（与列表同一套时间窗口径）；limit 非 1..10000 的整数 */
             400: {
                 headers: {
                     [name: string]: unknown;

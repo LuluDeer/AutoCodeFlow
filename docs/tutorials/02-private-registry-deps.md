@@ -46,7 +46,7 @@ curl http://localhost:4873/-/ping          # 期望 200 + {}
 
 | 变量 | 缺省 | 用途 |
 |------|------|------|
-| `REGISTRY_USER` / `REGISTRY_PASS` | `admin` / `change_me` | registry-pypi 的 Basic Auth（简单索引 `/simple/` 也要求鉴权，S9） |
+| `REGISTRY_USER` / `REGISTRY_PASS` | 空（**必须自行设置强口令**） | registry-pypi 的 Basic Auth（简单索引 `/simple/` 也要求鉴权，S9）；`REGISTRY_PASS` 留空时 compose 的 `${REGISTRY_PASS:?}` 直接报错，`admin/change_me`、`changeme`、`password` 等已公开/占位弱口令会被拒绝启动 |
 | `PYPI_REGISTRY_USERNAME` / `PYPI_REGISTRY_PASSWORD` | 空 | **执行器侧**安装凭据（P1 通道，2026-10-25）：与 `REGISTRY_USER/PASS` 同值——执行器写成 0600 netrc，仅注入 uv install 子进程（`NETRC` env 键），凭据不进 argv/日志/URL |
 | `NPM_REGISTRY_USER` / `NPM_REGISTRY_PASS` | 空 | verdaccio 用户 |
 
@@ -84,9 +84,10 @@ NPM_REGISTRY_TOKEN=<verdaccio-token>
 
 ```bash
 # 用任意一个现成的 wheel 演示；生产请替换为你们真实的私有包
+# REGISTRY_USER / REGISTRY_PASS 为 .env 中自行设置的强口令，先导出到当前 shell
 pip download --no-deps --dest /tmp/pkgs six
 twine upload --repository-url http://localhost:8003/ \
-  -u admin -p change_me /tmp/pkgs/six-*.whl
+  -u "$REGISTRY_USER" -p "$REGISTRY_PASS" /tmp/pkgs/six-*.whl
 ```
 
 预期输出 `200`；打开 `http://localhost:8003/simple/`（Basic Auth 登录）

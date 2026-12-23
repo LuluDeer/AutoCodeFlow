@@ -2,6 +2,12 @@ appId: com.autocodeflow.executor-desktop
 productName: AutoCodeFlow Executor
 copyright: "Copyright 2026 AutoCodeFlow"
 
+# R31：acf:// 系统深链协议（主进程 deeplink.ts 只接受小写 acf:// 白名单）。
+protocols:
+  - name: AutoCodeFlow
+    schemes:
+      - acf
+
 directories:
   buildResources: assets
   output: dist-electron

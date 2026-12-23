@@ -10,6 +10,14 @@ import {
   STRICT_CALIBER_WARNING,
   UTC_PIN_SQL,
 } from "../north-star-metrics.service";
+import {
+  TTFV_EVENTS_SQL,
+  TTFV_GATE_SQL,
+  TTFV_INSTALLS_SQL,
+  TTFV_RUNNABLE_SQL,
+  TTFV_SYSTEM_GATE_KEY,
+  TTFV_TABLES_SQL,
+} from "../ttfv-metrics";
 
 /**
  * R327 · NorthStarMetricsService 内存替身单测。
@@ -32,10 +40,27 @@ type ProxyRow = { week_start: Date | string; executions: number };
 function harness(
   strictRows: StrictRow[] = [],
   proxyRows: ProxyRow[] = [],
-  opts: { queryError?: Error } = {},
+  opts: { queryError?: Error; ttfvGateValue?: unknown } = {},
 ) {
   const events: string[] = [];
   const calls: QueryCall[] = [];
+
+  const query = jest.fn(async (sql: string, params?: unknown[]) => {
+    calls.push({ sql, params });
+    if (opts.queryError) throw opts.queryError;
+    if (sql === UTC_PIN_SQL) return [];
+    if (sql === BUSINESS_CONFIRMED_SQL) return strictRows;
+    if (sql === BUSINESS_RESULTS_PROXY_SQL) return proxyRows;
+    if (opts.ttfvGateValue !== undefined) {
+      if (sql === TTFV_TABLES_SQL)
+        return [{ funnel_events: "f", telemetry_optin: "t" }];
+      if (sql === TTFV_GATE_SQL) return [{ value: opts.ttfvGateValue }];
+      if (sql === TTFV_INSTALLS_SQL) return TTFV_INSTALLS;
+      if (sql === TTFV_EVENTS_SQL) return TTFV_EVENTS;
+      if (sql === TTFV_RUNNABLE_SQL) return [{ sample_size: 2 }];
+    }
+    throw new Error(`unexpected SQL: ${sql}`);
+  });
 
   const runner = {
     connect: jest.fn(async () => {
@@ -44,14 +69,10 @@ function harness(
     startTransaction: jest.fn(async () => {
       events.push("start");
     }),
-    query: jest.fn(async (sql: string, params?: unknown[]) => {
-      calls.push({ sql, params });
-      if (opts.queryError) throw opts.queryError;
-      if (sql === UTC_PIN_SQL) return [];
-      if (sql === BUSINESS_CONFIRMED_SQL) return strictRows;
-      if (sql === BUSINESS_RESULTS_PROXY_SQL) return proxyRows;
-      throw new Error(`unexpected SQL: ${sql}`);
-    }),
+    query,
+    // 老 harness 不提供 manager ⇒ readTtfv 直接 gate_off；只有显式注入闸值时
+    // 才走完整 TTFV 只读路径（runner/manager 共用同一个 query 替身）。
+    ...(opts.ttfvGateValue !== undefined ? { manager: { query } } : {}),
     commitTransaction: jest.fn(async () => {
       events.push("commit");
     }),
@@ -79,6 +100,33 @@ function harness(
 const W1 = "2026-11-16T00:00:00.000Z"; // UTC 周一
 const W2 = "2026-11-23T00:00:00.000Z"; // 下周一
 const AS_OF = "2026-11-24T12:00:00.000Z";
+
+// TTFV 内存替身：一笔授权安装，opt-in 后 1h 安装、3h 首次尝试、4h 首次成功。
+const TTFV_INSTALL_ID = "ins-ttfv-1";
+const TTFV_INSTALLS = [
+  {
+    install_id: TTFV_INSTALL_ID,
+    opt_in: true,
+    opted_at: "2026-11-10T00:00:00.000Z",
+  },
+];
+const TTFV_EVENTS = [
+  {
+    install_id: TTFV_INSTALL_ID,
+    event_name: "install_completed",
+    ts: "2026-11-10T01:00:00.000Z",
+  },
+  {
+    install_id: TTFV_INSTALL_ID,
+    event_name: "task_first_attempted",
+    ts: "2026-11-10T03:00:00.000Z",
+  },
+  {
+    install_id: TTFV_INSTALL_ID,
+    event_name: "task_first_success",
+    ts: "2026-11-10T04:00:00.000Z",
+  },
+];
 
 describe("NorthStarMetricsService · report", () => {
   it("严格值与代理值分两条 SQL 查询，UTC_PIN 在同事务内先于二者执行", async () => {
@@ -275,4 +323,21 @@ describe("NorthStarMetricsService · report", () => {
       r.promotionEligibility.reasons,
     );
   });
+
+  // ── TTFV 系统总闸：报表端与采集端（parseGateValue）同口径 ──
+  it.each([" TRUE ", "TRUE"])(
+    "系统总闸 %p（trim + 大小写归一）被接受：报表不 gate_off 且中位数可算",
+    async (gateValue) => {
+      const h = harness([], [], { ttfvGateValue: gateValue });
+      const out = await h.service.report(AS_OF);
+
+      expect(h.calls.find((c) => c.sql === TTFV_GATE_SQL)?.params).toEqual([
+        TTFV_SYSTEM_GATE_KEY,
+      ]);
+      expect(out.ttfv.dataStatus).toBe("ok");
+      expect(out.ttfv.dataStatus).not.toBe("gate_off");
+      expect(out.ttfv.medianMinutes).toBe(180);
+      expect(out.ttfv.sampleSize).toBeGreaterThan(0);
+    },
+  );
 });

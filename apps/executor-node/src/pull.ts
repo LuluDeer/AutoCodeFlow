@@ -29,6 +29,8 @@ import {
   rejectUnsupportedControlCommand,
 } from './commands';
 import axios from 'axios';
+// RT-02: pull 载荷的 traceparent 先过格式闸；非法视同缺省（不拒绝任务）。
+import { isValidTraceparent } from './traceparent';
 
 /**
  * ARCH-32（ADR-015）：pull 模式派发循环——NAT 内执行器的零入站取件通道。
@@ -491,7 +493,8 @@ async function pullOnceWithOutcome(): Promise<PullOutcome> {
     }
 
     logger.info(`Pulled execution ${task.executionId} from admin pull queue`);
-    const { traceparent, ...body } = task;
+    const { traceparent: rawTraceparent, ...body } = task;
+    const traceparent = isValidTraceparent(rawTraceparent) ? rawTraceparent : undefined;
     // 派发世代：pull 载荷与 push 同形（顶层 attemptSeq）。在 accept 之前先
     // 登记，这样 SSRF/校验失败这类「未登记就补发 failed 回调」的拒绝路径
     // 也能把派发时的世代原样回传；accept 成功路径会重复记同一值（幂等）。

@@ -8,6 +8,9 @@ import { AppError } from "../../common/errors/app-error";
 import { In } from "typeorm";
 
 import { UserRole } from "../users/entities/user.entity";
+import { ProjectAccessService } from "../project/project-access.service";
+import { ProjectMember } from "../project/entities/project-member.entity";
+import { Project } from "../project/project.entity";
 // T2-B4 收尾：23505 判据与约束名读取的**唯一事实源**（收尾前有三份副本）。
 import {
   isUniqueViolation,
@@ -93,6 +96,15 @@ export interface TaskVersionDeps {
   assertCanWriteProjectAware: (
     row: { ownerUserId: number | null; projectId?: string | null },
     user: { id: number; role: UserRole } | null | undefined,
+  ) => Promise<void>;
+  /**
+   * A9（R37）：项目归属变更授权（与 update 的 `assertCanAssignProject` 同档）。
+   * 可选：Facade 接线后直接复用；未注入时本协作者基于 `taskRepo.manager`
+   * 复用真实 `ProjectAccessService` 的三态判据（无 manager 则 fail-closed）。
+   */
+  assertCanAssignProject?: (
+    projectId: string | null | undefined,
+    user: { id: number; role?: UserRole } | null | undefined,
   ) => Promise<void>;
 }
 
@@ -415,6 +427,17 @@ export class TaskVersioning {
     // 当前版本号以本次应用的版本为准（快照里的 currentVersion 是"那一版当时"的值）
     patch.currentVersion = version.version;
 
+    // A9（R37）：版本快照含 projectId，而本路径此前只过写面属主守卫
+    // （assertCanWriteProjectAware），未过 update 同档的 assertCanAssignProject。
+    // 已失项目权限的属主可借旧快照把任务挂回无权项目 ⇒ projectId 变化时补闸。
+    const snapshotProjectId = patch.projectId as string | null | undefined;
+    if (
+      snapshotProjectId !== undefined &&
+      snapshotProjectId !== task.projectId
+    ) {
+      await this.assertCanAssignRollbackProject(snapshotProjectId, user);
+    }
+
     let applied: boolean;
     try {
       applied = await this.deps.patchTaskColumns(taskId, patch);
@@ -453,6 +476,49 @@ export class TaskVersioning {
       await this.deps.schedulerService.scheduleOne(saved);
     }
     return saved;
+  }
+
+  /**
+   * A9：回滚改变项目归属时的授权判定，语义对齐 `TaskService.assertCanAssignProject`
+   *（项目存在性 → ADMIN 短路 → 无主体/权限服务缺席 fail-closed → 三态角色判定）。
+   */
+  private async assertCanAssignRollbackProject(
+    projectId: string | null | undefined,
+    user: { id: number; role?: UserRole } | null | undefined,
+  ): Promise<void> {
+    if (projectId === null || projectId === undefined) return;
+    if (this.deps.assertCanAssignProject) {
+      await this.deps.assertCanAssignProject(projectId, user);
+      return;
+    }
+    if (user?.role === UserRole.ADMIN) return;
+    const manager = this.deps.taskRepo.manager;
+    // 内存替身/无 EntityManager：无法验证项目存在性与成员角色 ⇒ 拒绝非 ADMIN 改归属。
+    if (!manager) throw new AppError("TASK_PROJECT_ASSIGN_ADMIN_ONLY");
+    const projectRepo = manager.getRepository(Project);
+    const exists = await projectRepo.findOne({
+      where: { id: projectId },
+      select: { id: true },
+    });
+    if (!exists) {
+      throw new AppError("TASK_PROJECT_NOT_FOUND", { projectId });
+    }
+    if (!Number.isSafeInteger(user?.id) || (user?.id ?? 0) <= 0) {
+      throw new AppError("TASK_PROJECT_ASSIGN_ADMIN_ONLY");
+    }
+    const access = new ProjectAccessService(
+      manager.getRepository(ProjectMember),
+      undefined,
+      projectRepo,
+    );
+    const resolution = await access.resolveRoleState(user?.id, projectId);
+    if (resolution.status === "unavailable") {
+      throw new AppError("PROJECT_ROLE_UNAVAILABLE");
+    }
+    const role = resolution.status === "role" ? resolution.role : "none";
+    if (role !== "editor" && role !== "admin") {
+      throw new AppError("TASK_PROJECT_ASSIGN_FORBIDDEN");
+    }
   }
 
   private async detectCycle(

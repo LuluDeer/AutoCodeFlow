@@ -11,7 +11,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   hasRequiredSessionFields,
   parseSessionText,
@@ -19,17 +19,27 @@ import {
   syntheticErrorRow,
   type LocalSessionReadRow,
 } from './session-recovery';
-import type {
-  LocalApproval,
-  LocalApprovalRule,
-  LocalFailure,
-  LocalFailureCode,
-  LocalFailureStage,
-  LocalSession,
-  LocalSessionStatus,
-  LocalStep,
-  LocalToolPart,
+import {
+  SESSION_PERMISSION_MODES,
+  type LocalApproval,
+  type LocalApprovalRule,
+  type LocalFailure,
+  type LocalFailureCode,
+  type LocalFailureStage,
+  type LocalSession,
+  type LocalSessionStatus,
+  type LocalStep,
+  type LocalToolPart,
+  type SessionPermissionMode,
 } from './types';
+import { cleanProviderEffort } from './r23-provider-fields';
+import { applyUnreadTransition, snapshotUnreadState } from './session-unread';
+import {
+  searchSessionDocs,
+  toSessionSearchDoc,
+  type LocalSessionSearchDoc,
+  type LocalSessionSearchHit,
+} from './session-search';
 
 /**
  * 会话扩展字段：软删除标记与步骤用量。types.ts 由其它切片拥有，这里在本文件内
@@ -49,12 +59,16 @@ export const LOCAL_SESSION_META_KEY = 'localAgentSessionMeta';
 export const LOCAL_STEPS_MAX = 500;
 export const LOCAL_APPROVALS_MAX = 100;
 export const LOCAL_APPROVAL_RULES_MAX = 100;
+/** 旧全局文件：仅兼容无 workspaceRoot 的老调用与一次性迁移源。 */
 const WORKSPACE_RULES_FILE = 'workspace-approval-rules.json';
+const WORKSPACE_RULES_DIR = 'workspace-rules';
+const WORKSPACE_ROOT_MAX = 4_000;
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const STATUSES = new Set<LocalSessionStatus>([
   'idle', 'queued', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled',
 ]);
+const PERMISSION_MODES = new Set<SessionPermissionMode>(SESSION_PERMISSION_MODES);
 
 interface IndexEntry {
   id: string;
@@ -62,6 +76,24 @@ interface IndexEntry {
   status: LocalSessionStatus;
   title: string;
   deletedAt?: string;
+}
+
+interface IndexWritePlan {
+  entries: IndexEntry[];
+  /** 写入前的 index 快照；null = index 缺失/损坏（失败回滚时 unlink）。 */
+  previous: IndexEntry[] | null;
+  /** 仅 updatedAt 抖动时可跳过整份 index 写（id 集合/软删/状态/标题没变）。 */
+  write: boolean;
+}
+
+/** 每批 stat/读盘后 await 一次 setImmediate，让主进程事件循环能喘气。 */
+const SEARCH_SCAN_BATCH = 16;
+
+interface SearchCacheEntry {
+  /** 文件签名：mtimeMs:ctimeMs:size:ino；任一变化即视为内容变化。 */
+  sig: string;
+  doc: LocalSessionSearchDoc;
+  readError: boolean;
 }
 
 function defaultUserDataDir(): string {
@@ -77,6 +109,44 @@ function defaultUserDataDir(): string {
 
 function clampText(value: unknown, max: number, fallback = ''): string {
   return typeof value === 'string' ? value.slice(0, max) : fallback;
+}
+
+/**
+ * 工作区规则只接受合法绝对路径：脏/空值回落旧全局行为，危险值直接拒绝。
+ * 拒绝路径穿越与超长输入，避免把不可信字符串拼进任何文件路径。
+ */
+function resolveWorkspaceRootForRules(workspaceRoot: unknown): string | undefined {
+  if (typeof workspaceRoot !== 'string') return undefined;
+  const trimmed = workspaceRoot.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > WORKSPACE_ROOT_MAX) throw new Error('workspaceRoot too long');
+  const segments = trimmed.split('\\').join('/').split('/');
+  if (segments.includes('..') || trimmed.includes('\0')) throw new Error('invalid workspaceRoot');
+  if (!path.isAbsolute(trimmed)) return undefined;
+  return path.resolve(trimmed);
+}
+
+/** 稳定有界 hash + 固定前缀/后缀：文件名不含用户输入，且与 session 文件分目录。 */
+function scopedWorkspaceRulesPath(baseDir: string, workspaceRoot: string): string {
+  const digest = createHash('sha256').update(workspaceRoot).digest('hex').slice(0, 32);
+  return path.join(
+    baseDir, 'local-agent', WORKSPACE_RULES_DIR,
+    `workspace-approval-rules-${digest}.json`,
+  );
+}
+
+/** 父会话 id 只保留有界、去空白的字符串；旧数据缺字段时保持缺字段。 */
+function normalizeParentId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const parentId = value.trim().slice(0, 128);
+  return parentId || undefined;
+}
+
+/** 来源步骤锚点只保留有界、去空白的字符串；旧数据缺字段时保持缺字段。 */
+function normalizeOriginStepId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const originStepId = value.trim().slice(0, 128);
+  return originStepId || undefined;
 }
 
 const FAILURE_CODES = new Set<LocalFailureCode>([
@@ -247,6 +317,15 @@ export function normalizeLocalSession(raw: LocalSession): LocalSessionRecord {
     steps,
     approvals,
   };
+  if (typeof raw.permissionMode === 'string' && PERMISSION_MODES.has(raw.permissionMode as SessionPermissionMode)) {
+    normalized.permissionMode = raw.permissionMode as SessionPermissionMode;
+  }
+  const thoughtLevel = cleanProviderEffort(raw.thoughtLevel);
+  if (thoughtLevel) normalized.thoughtLevel = thoughtLevel;
+  const parentId = normalizeParentId(raw.parentId);
+  if (parentId) normalized.parentId = parentId;
+  const originStepId = normalizeOriginStepId(raw.originStepId);
+  if (originStepId) normalized.originStepId = originStepId;
   if (approvalRules.length > 0) normalized.approvalRules = approvalRules;
   const lastFailure = normalizeLastFailure(raw.lastFailure);
   if (lastFailure) normalized.lastFailure = lastFailure;
@@ -254,6 +333,15 @@ export function normalizeLocalSession(raw: LocalSession): LocalSessionRecord {
     normalized.runEpoch = Math.min(1_000_000, Math.floor(Number(raw.runEpoch)));
   }
   if (typeof raw.error === 'string' && raw.error) normalized.error = raw.error.slice(0, 4_000);
+  if (raw.unreadAt === null) normalized.unreadAt = null;
+  else if (typeof raw.unreadAt === 'string' && raw.unreadAt) normalized.unreadAt = raw.unreadAt.slice(0, 64);
+  if (raw.pinned === true) normalized.pinned = true;
+  if (raw.archived === true) normalized.archived = true;
+  if (typeof raw.groupId === 'string' && raw.groupId) normalized.groupId = raw.groupId.slice(0, 128);
+  else if (raw.groupId === null) normalized.groupId = null;
+  if (Number.isFinite(raw.order)) {
+    normalized.order = Math.max(-1_000_000, Math.min(1_000_000, Math.trunc(Number(raw.order))));
+  }
   if (raw.resumeState === 'queued') {
     normalized.resumeState = 'queued';
     const position = Number(raw.resumeQueuePosition);
@@ -286,6 +374,8 @@ export class LocalSessionStore {
   private readonly sessionsDir: string;
   private readonly indexPath: string;
   private queue: Promise<unknown> = Promise.resolve();
+  /** P2-7 搜索缓存：会话 id → 最小投影文档 + 文件签名（失效后按需重读）。 */
+  private readonly searchCache = new Map<string, SearchCacheEntry>();
 
   constructor(userDataDir?: string) {
     this.baseDir = userDataDir ?? defaultUserDataDir();
@@ -299,13 +389,18 @@ export class LocalSessionStore {
     return this.sessionsDir;
   }
 
-  private workspaceRulesPath(): string {
+  private legacyWorkspaceRulesPath(): string {
     return path.join(this.baseDir, 'local-agent', WORKSPACE_RULES_FILE);
   }
 
-  private readWorkspaceRulesUnlocked(): LocalApprovalRule[] {
+  private workspaceRulesPath(workspaceRoot?: string): string {
+    const resolved = resolveWorkspaceRootForRules(workspaceRoot);
+    return resolved ? scopedWorkspaceRulesPath(this.baseDir, resolved) : this.legacyWorkspaceRulesPath();
+  }
+
+  private readRulesFile(file: string): LocalApprovalRule[] {
     try {
-      const parsed = JSON.parse(fs.readFileSync(this.workspaceRulesPath(), 'utf8')) as unknown;
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
       const rules = parsed && typeof parsed === 'object' && Array.isArray((parsed as { rules?: unknown }).rules)
         ? (parsed as { rules: unknown[] }).rules
         : [];
@@ -316,21 +411,36 @@ export class LocalSessionStore {
     }
   }
 
+  private readWorkspaceRulesUnlocked(workspaceRoot?: string): LocalApprovalRule[] {
+    const resolved = resolveWorkspaceRootForRules(workspaceRoot);
+    if (!resolved) return this.readRulesFile(this.legacyWorkspaceRulesPath());
+    const file = scopedWorkspaceRulesPath(this.baseDir, resolved);
+    if (!fs.existsSync(file)) {
+      const legacy = this.readRulesFile(this.legacyWorkspaceRulesPath());
+      if (legacy.length) {
+        const migrated = legacy.slice(-LOCAL_APPROVAL_RULES_MAX);
+        this.atomicWrite(file, { version: 1, rules: migrated });
+        return migrated;
+      }
+    }
+    return this.readRulesFile(file);
+  }
+
   /** 工作区级审批记忆：跨会话共用，与 session.approvalRules 同形状。 */
-  async getWorkspaceApprovalRules(): Promise<LocalApprovalRule[]> {
-    return this.enqueue(() => this.readWorkspaceRulesUnlocked());
+  async getWorkspaceApprovalRules(workspaceRoot?: string): Promise<LocalApprovalRule[]> {
+    return this.enqueue(() => this.readWorkspaceRulesUnlocked(workspaceRoot));
   }
 
   /** 同 tool 覆盖式写入（用户后续选择为最新事实）。 */
-  async addWorkspaceApprovalRule(rule: LocalApprovalRule): Promise<LocalApprovalRule[]> {
+  async addWorkspaceApprovalRule(rule: LocalApprovalRule, workspaceRoot?: string): Promise<LocalApprovalRule[]> {
     return this.enqueue(() => {
       const normalized = normalizeApprovalRule(rule);
-      if (!normalized) return this.readWorkspaceRulesUnlocked();
-      const rules = this.readWorkspaceRulesUnlocked()
+      if (!normalized) return this.readWorkspaceRulesUnlocked(workspaceRoot);
+      const rules = this.readWorkspaceRulesUnlocked(workspaceRoot)
         .filter((r) => r.tool !== normalized.tool);
       rules.push(normalized);
       const trimmed = rules.slice(-LOCAL_APPROVAL_RULES_MAX);
-      this.atomicWrite(this.workspaceRulesPath(), { version: 1, rules: trimmed });
+      this.atomicWrite(this.workspaceRulesPath(workspaceRoot), { version: 1, rules: trimmed });
       return trimmed;
     });
   }
@@ -382,33 +492,24 @@ export class LocalSessionStore {
   private writeSessionPairUnlocked(
     file: string,
     value: unknown,
-    entries: IndexEntry[],
+    plan: IndexWritePlan,
   ): void {
-    const previous = this.readIndexBytes();
     try {
-      this.atomicWrite(this.indexPath, { version: 1, entries });
+      if (plan.write) this.atomicWrite(this.indexPath, { version: 1, entries: plan.entries });
       this.atomicWrite(file, value);
     } catch (error) {
-      try {
-        if (previous === null) fs.unlinkSync(this.indexPath);
-        else this.atomicWrite(this.indexPath, { version: 1, entries: previous });
-      } catch { /* 回滚尽力而为；原错误才是根因 */ }
+      if (plan.write) {
+        try {
+          if (plan.previous === null) fs.unlinkSync(this.indexPath);
+          else this.atomicWrite(this.indexPath, { version: 1, entries: plan.previous });
+        } catch { /* 回滚尽力而为；原错误才是根因 */ }
+      }
       const code = error instanceof Error && error.message
         ? error.message.slice(0, 160)
         : '未知写入错误';
       const wrapped = new Error(`会话写入失败，请重试：${code}`);
       wrapped.name = 'SessionWriteError';
       throw wrapped;
-    }
-  }
-
-  /** 旧 index 字节快照（回滚用）；不存在或损坏返回 null。 */
-  private readIndexBytes(): IndexEntry[] | null {
-    try {
-      const entries = this.readIndex();
-      return entries.length > 0 ? entries : null;
-    } catch {
-      return null;
     }
   }
 
@@ -423,16 +524,29 @@ export class LocalSessionStore {
     };
   }
 
-  /** 用给定会话替换/加入 index 条目，其余条目原样保留。 */
-  private entriesWithUnlocked(session: LocalSessionReadRow): IndexEntry[] {
-    let entries = this.readIndex();
-    if (entries.length === 0) {
-      // index 缺失/损坏时不能把其它会话从 index 抹掉：按磁盘重建条目。
-      entries = this.buildIndexEntriesUnlocked();
-    }
-    entries = entries.filter((entry) => entry.id !== session.id);
-    entries.push(this.indexEntryOf(session));
-    return entries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  /**
+   * 读一次 index，算出替换/加入该会话后的条目与回滚快照。
+   *
+   * 合并写：runner 每步 persist 只改 updatedAt（id 集合/软删/状态/标题都没变）时不重写
+   * 整份 index —— list()/get() 的读面以会话文件为准逐行读盘，可观察结果不变；状态迁移、
+   * 标题变更、软删/恢复或 index 缺失时仍照旧落盘并保留失败回滚。
+   */
+  private planIndexWriteUnlocked(session: LocalSessionReadRow): IndexWritePlan {
+    this.searchCache.delete(session.id);
+    const read = this.readIndex();
+    const previous = read.length > 0 ? read : null;
+    // index 缺失/损坏时不能把其它会话从 index 抹掉：按磁盘重建条目。
+    const entries = previous === null ? this.buildIndexEntriesUnlocked() : read.slice();
+    const existing = entries.find((entry) => entry.id === session.id);
+    const next = entries.filter((entry) => entry.id !== session.id);
+    next.push(this.indexEntryOf(session));
+    next.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const write = previous === null
+      || existing === undefined
+      || existing.status !== session.status
+      || existing.title !== session.title
+      || (existing.deletedAt ?? '') !== (session.deletedAt ?? '');
+    return { entries: next, previous, write };
   }
 
   /** 扫描 sessions 目录构造 index 条目（不写盘），供 writeIndexUnlocked 复用。 */
@@ -458,9 +572,9 @@ export class LocalSessionStore {
     this.atomicWrite(this.indexPath, { version: 1, entries: this.buildIndexEntriesUnlocked() });
   }
 
-  private readIndex(): IndexEntry[] {
+  private parseIndex(text: string): IndexEntry[] {
     try {
-      const parsed = JSON.parse(fs.readFileSync(this.indexPath, 'utf8')) as { entries?: unknown };
+      const parsed = JSON.parse(text) as { entries?: unknown };
       if (!parsed || !Array.isArray(parsed.entries)) return [];
       return parsed.entries.filter((e): e is IndexEntry => {
         if (!e || typeof e !== 'object') return false;
@@ -474,6 +588,15 @@ export class LocalSessionStore {
     } catch {
       return [];
     }
+  }
+
+  private readIndex(): IndexEntry[] {
+    try { return this.parseIndex(fs.readFileSync(this.indexPath, 'utf8')); } catch { return []; }
+  }
+
+  /** 查询路径不读整份 index 同步：fs.promises 读取，再由同一纯解析函数过滤。 */
+  private async readIndexForSearch(): Promise<IndexEntry[]> {
+    try { return this.parseIndex(await fs.promises.readFile(this.indexPath, 'utf8')); } catch { return []; }
   }
 
   /** 默认列表隐藏软删除会话；彻底删除仍由 delete() 负责。 */
@@ -515,6 +638,84 @@ export class LocalSessionStore {
     });
   }
 
+  /**
+   * P2-7 搜索快路径：按文件签名复用会话的候选文本投影，查询只读 index + stat，
+   * 不再每次 list() 全量 readFileSync/parse/normalize。排序、命中、摘要与
+   * searchSessionList(await list()) 等价；首次或文件变化时按批 await 重读。
+   */
+  async searchSessions(query: string, deadline: number): Promise<LocalSessionSearchHit[]> {
+    return this.enqueue(async () => {
+      try {
+        if (Date.now() > deadline) return [];
+        const docs = await this.collectSearchDocsUnlocked(deadline);
+        if (!docs) return [];
+        return searchSessionDocs(docs, query, deadline);
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  /** 与 listIncludingDeleted 同序：index 条目顺序 → 目录补扫 → updatedAt 稳定降序。 */
+  private async collectSearchDocsUnlocked(deadline: number): Promise<LocalSessionSearchDoc[] | null> {
+    let names: string[] = [];
+    try { names = await fs.promises.readdir(this.sessionsDir); } catch { /* 目录不可读：只按 index 候选 */ }
+    const dirIds: string[] = [];
+    for (const name of names) {
+      if (name === 'index.json') continue;
+      const id = sessionIdFromFileName(name);
+      if (id) dirIds.push(id);
+    }
+    const index = await this.readIndexForSearch();
+    const ids = [...new Set([...dirIds, ...index.map((entry) => entry.id)])];
+    const present = new Set(dirIds);
+    for (const id of [...this.searchCache.keys()]) if (!present.has(id)) this.searchCache.delete(id);
+
+    const entries = new Map<string, SearchCacheEntry>();
+    for (let at = 0; at < ids.length; at += SEARCH_SCAN_BATCH) {
+      if (Date.now() > deadline) return null;
+      const batch = ids.slice(at, at + SEARCH_SCAN_BATCH);
+      const stats = await Promise.all(batch.map(async (id) => {
+        try { return { id, stat: await fs.promises.stat(this.sessionFile(id)) }; } catch { return null; }
+      }));
+      for (const item of stats) {
+        if (!item) continue;
+        const sig = `${item.stat.mtimeMs}:${item.stat.ctimeMs}:${item.stat.size}:${item.stat.ino}`;
+        const cached = this.searchCache.get(item.id);
+        if (cached && cached.sig === sig) { entries.set(item.id, cached); continue; }
+        const row = this.readSessionFile(item.id);
+        if (!row) { this.searchCache.delete(item.id); continue; }
+        const entry: SearchCacheEntry = {
+          sig,
+          doc: toSessionSearchDoc(row, row.updatedAt),
+          readError: row.readError === true,
+        };
+        this.searchCache.set(item.id, entry);
+        entries.set(item.id, entry);
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+
+    const docs: LocalSessionSearchDoc[] = [];
+    const known = new Set<string>();
+    // 与 listIncludingDeleted 同序：先 index 条目（保留重复），再目录补扫 row.id 未见者。
+    for (const entry of index) {
+      const cached = entries.get(entry.id);
+      if (!cached) continue;
+      // 错误行的软删标记只存在 index 里（与 listIncludingDeleted 的回贴一致）。
+      docs.push(cached.readError && entry.deletedAt ? { ...cached.doc, deletedAt: entry.deletedAt } : cached.doc);
+      known.add(cached.doc.id);
+    }
+    // index 缺失/损坏时旧 list() 会按目录重建；这里同样以目录顺序为基，稳定排序后结果一致。
+    for (const id of dirIds) {
+      if (known.has(id)) continue;
+      const cached = entries.get(id);
+      if (cached) docs.push(cached.doc);
+    }
+    docs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return docs.filter((doc) => !doc.deletedAt);
+  }
+
   async get(id: string): Promise<LocalSessionReadRow | null> {
     return this.enqueue(() => {
       const row = this.readSessionFile(id);
@@ -534,7 +735,7 @@ export class LocalSessionStore {
       this.writeSessionPairUnlocked(
         this.sessionFile(normalized.id),
         normalized,
-        this.entriesWithUnlocked(normalized),
+        this.planIndexWriteUnlocked(normalized),
       );
       return normalized;
     });
@@ -553,7 +754,7 @@ export class LocalSessionStore {
         this.writeSessionPairUnlocked(
           this.sessionFile(normalized.id),
           normalized,
-          this.entriesWithUnlocked(normalized),
+          this.planIndexWriteUnlocked(normalized),
         );
         return { saved: normalized, stale: false };
       }
@@ -561,10 +762,41 @@ export class LocalSessionStore {
         return { saved: current, stale: true };
       }
       const normalized = normalizeLocalSession(session);
+      applyUnreadTransition(snapshotUnreadState(current), normalized);
       this.writeSessionPairUnlocked(
         this.sessionFile(normalized.id),
         normalized,
-        this.entriesWithUnlocked(normalized),
+        this.planIndexWriteUnlocked(normalized),
+      );
+      return { saved: normalized, stale: false };
+    });
+  }
+
+  /**
+   * 单次入队的 CAS 读改写：一次读盘 → epoch 校验 → mutate → 归一 → 落盘。
+   *
+   * 与调用方 `get()` + mutate + `compareAndSave()` 语义一致，但省掉第二轮整份读盘与
+   * 归一 —— runner 每步 persist 的热路径，原先每步会读两遍完整会话。会话不存在返回
+   * null；epoch 失配返回 { stale: true, saved: 最新落盘会话 }。
+   */
+  async compareAndMutate(
+    id: string,
+    expectedEpoch: number,
+    mutate: (session: LocalSession) => void,
+  ): Promise<{ saved: LocalSession; stale: boolean } | null> {
+    const requestedEpoch = Number.isFinite(expectedEpoch) ? Math.floor(expectedEpoch) : 0;
+    return this.enqueue(() => {
+      const current = this.readSessionFile(id);
+      if (!current) return null;
+      if ((current.runEpoch ?? 0) !== requestedEpoch) return { saved: current, stale: true };
+      const unreadBefore = snapshotUnreadState(current);
+      mutate(current);
+      const normalized = normalizeLocalSession(current);
+      applyUnreadTransition(unreadBefore, normalized);
+      this.writeSessionPairUnlocked(
+        this.sessionFile(id),
+        normalized,
+        this.planIndexWriteUnlocked(normalized),
       );
       return { saved: normalized, stale: false };
     });
@@ -580,9 +812,57 @@ export class LocalSessionStore {
       this.writeSessionPairUnlocked(
         this.sessionFile(id),
         normalized,
-        this.entriesWithUnlocked(normalized),
+        this.planIndexWriteUnlocked(normalized),
       );
       return normalized;
+    });
+  }
+
+  /** 原子更新单会话权限模式；仅接受白名单 3 值，非法值直接抛错。 */
+  async setPermissionMode(
+    id: string,
+    permissionMode: SessionPermissionMode,
+  ): Promise<LocalSession | null> {
+    if (!PERMISSION_MODES.has(permissionMode)) {
+      throw new Error(`非法权限模式: ${String(permissionMode).slice(0, 64)}`);
+    }
+    return this.update(id, (session) => {
+      session.permissionMode = permissionMode;
+    });
+  }
+
+  /** R27：原子更新单会话思考档位；空值清除覆盖，非法档位直接抛错。 */
+  async setThoughtLevel(id: string, thoughtLevel?: string): Promise<LocalSession | null> {
+    let clean: string | undefined;
+    if (thoughtLevel !== undefined && thoughtLevel !== '') {
+      clean = cleanProviderEffort(thoughtLevel);
+      if (!clean) throw new Error(`非法思考档位: ${String(thoughtLevel).slice(0, 64)}`);
+    }
+    return this.update(id, (session) => {
+      if (clean) session.thoughtLevel = clean;
+      else delete session.thoughtLevel;
+    });
+  }
+
+  /**
+   * 侧栏状态原子更新：在串行队列内读改写整条会话；返回最终落盘形状，
+   * 缺字段旧数据由 normalizeLocalSession 补齐/平滑迁移。
+   */
+  async updateSidebarState(
+    id: string,
+    mutate: (session: LocalSession) => void,
+  ): Promise<LocalSession | null> {
+    return this.update(id, mutate);
+  }
+
+  /** 精确清未读：onlyAt 非空时只在当前 unreadAt 与之逐字相等时清空。 */
+  async markRead(id: string, onlyAt?: string | null): Promise<LocalSession | null> {
+    return this.update(id, (session) => {
+      if (onlyAt === undefined || onlyAt === null) {
+        session.unreadAt = null;
+        return;
+      }
+      if (session.unreadAt === onlyAt) session.unreadAt = null;
     });
   }
 
@@ -601,14 +881,15 @@ export class LocalSessionStore {
       current.updatedAt = deletedAt;
       if (current.readError) {
         // 坏文件保留原样供修复；仅用 index 条目承载软删状态。
-        this.atomicWrite(this.indexPath, { version: 1, entries: this.entriesWithUnlocked(current) });
+        const plan = this.planIndexWriteUnlocked(current);
+        this.atomicWrite(this.indexPath, { version: 1, entries: plan.entries });
         return true;
       }
       const normalized = normalizeLocalSession(current);
       this.writeSessionPairUnlocked(
         this.sessionFile(id),
         normalized,
-        this.entriesWithUnlocked(normalized),
+        this.planIndexWriteUnlocked(normalized),
       );
       return true;
     });
@@ -627,14 +908,15 @@ export class LocalSessionStore {
       delete current.deletedAt;
       current.updatedAt = (at || new Date().toISOString()).slice(0, 64);
       if (current.readError) {
-        this.atomicWrite(this.indexPath, { version: 1, entries: this.entriesWithUnlocked(current) });
+        const plan = this.planIndexWriteUnlocked(current);
+        this.atomicWrite(this.indexPath, { version: 1, entries: plan.entries });
         return current;
       }
       const normalized = normalizeLocalSession(current);
       this.writeSessionPairUnlocked(
         this.sessionFile(id),
         normalized,
-        this.entriesWithUnlocked(normalized),
+        this.planIndexWriteUnlocked(normalized),
       );
       return normalized;
     });
@@ -655,4 +937,34 @@ export class LocalSessionStore {
       return existed;
     });
   }
+}
+
+/**
+ * 子会话父锚点解析：父不存在/软删沿用既有错误；来源步骤非法统一抛「来源步骤不存在」。
+ * 返回值可直接展开进 createSession 的会话草稿，校验失败时调用方尚未 touch 任何文件。
+ */
+export async function resolveSubsessionOrigin(
+  store: LocalSessionStore,
+  parentId: string,
+  rawOriginStepId: unknown,
+): Promise<{ parent: LocalSessionRecord | null; originStepId: string }> {
+  const hasOrigin = rawOriginStepId !== undefined && rawOriginStepId !== null
+    && (typeof rawOriginStepId !== 'string' || rawOriginStepId.trim().length > 0);
+  if (hasOrigin && !parentId) throw new Error('invalid_input');
+  let parent: LocalSessionRecord | null = null;
+  if (parentId) {
+    try { parent = await store.get(parentId); } catch { throw new Error('父会话不存在或已删除'); }
+    if (!parent || parent.deletedAt) throw new Error('父会话不存在或已删除');
+  }
+  if (!hasOrigin) return { parent, originStepId: '' };
+  if (typeof rawOriginStepId !== 'string') throw new Error('来源步骤不存在');
+  const trimmed = rawOriginStepId.trim();
+  // 超长输入先拒绝，不能截断后误命中一个合法 stepId 前缀。
+  if (!trimmed || trimmed.length > 128) throw new Error('来源步骤不存在');
+  const originStepId = trimmed.slice(0, 128);
+  const steps = parent && Array.isArray(parent.steps) ? parent.steps : [];
+  // seq 会随历史重排变化；只有 stepId 是稳定身份锚点。
+  const found = steps.some((step) => typeof step?.stepId === 'string' && step.stepId === originStepId);
+  if (!originStepId || !found) throw new Error('来源步骤不存在');
+  return { parent, originStepId };
 }

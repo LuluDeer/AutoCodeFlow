@@ -1,4 +1,4 @@
-/** ALLOW: DIAGWB 主路径改造：附件正文读取与上限校验、深链改投、分页加载与高级模式收敛集中在本组件，主函数 326 行；拆分属独立重构任务，本轮先登记理由。 */
+/** ALLOW: DIAGWB 主路径改造：附件正文读取与注入、上限校验、深链改投、分页加载与高级模式收敛集中在本组件，主函数较长；拆分属独立重构任务，本轮先登记理由。 */
 /**
  * Console V5 —— 工作台 Composer。
  *
@@ -7,13 +7,15 @@
  * 空态用 hero 变体（更高、更宽松），会话态用紧凑常驻形态。
  *
  * 行为逐字保留：Enter 发送 / Shift+Enter 换行（输入法组合态不发送）、
- * 本地暂存附件正文但不进请求体（如实提示后端暂不支持）、单文件 1 MB /
- * 合计 4 MB 上限、桌面桥 pickLocalFiles 优先、取消运行需二次确认。
+ * 浏览器读取的纯文本附件以内聚段落注入 prompt（4000 字符上限，与后端
+ * workbench-interactive.dto.ts 的 @MaxLength(4000) 对齐）、桌面桥预览
+ * 与二进制附件只提交文件名并如实提示后端暂不支持、单文件 1 MB / 合计 4 MB
+ * 上限、桌面桥 pickLocalFiles 优先、取消运行需二次确认。
  *
  * 两个同名 `workbench-composer-file` 输入框按「更多选项」展开态二选一挂载，
  * 任意时刻 DOM 中只有一个（单测按此取节点）。
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { Button, Input, Popconfirm, Popover, Space, Tag, Tooltip, Typography } from 'antd';
 import { DownOutlined, PaperClipOutlined, SendOutlined, SettingOutlined, StopOutlined, UpOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -29,9 +31,10 @@ import type { ComposerCadence } from '../../pages/workbench/types-public';
  * Prompt-first composer: auto-growing textarea, Enter to send / Shift+Enter
  * newline, optional cadence chips, key-value builder, and local file staging.
  *
- * 附件字节会在本地读取并暂存，但当前 POST /workbench/chat-sessions 与
- * POST /workbench/sessions/:id/messages 的后端 DTO 只有 prompt/content，
- * 没有可消费的附件正文字段；因此提交时如实提示「后端暂不支持」，不伪造字段。
+ * 当前 POST /workbench/chat-sessions 与 POST /workbench/sessions/:id/messages
+ * 的后端 DTO 只有 prompt/content，没有可消费的附件正文字段；浏览器读取的
+ * 纯文本正文随 prompt 的附加段落进入请求，桌面桥 textPreview 按跨切片硬契约
+ * 只作本地展示，二进制与桌面附件仍只提交文件名并如实提示。
  */
 
 const { Text } = Typography;
@@ -51,13 +54,22 @@ const CADENCE_CHIP_HIT_STYLE = { height: 24, minHeight: 24 } as const;
 
 export const WORKBENCH_ATTACHMENT_MAX_BYTES = 1024 * 1024;
 export const WORKBENCH_ATTACHMENT_TOTAL_BYTES = 4 * 1024 * 1024;
+/**
+ * 附件注入后的 prompt 总长预算（对齐后端 prompt/content 的 @MaxLength(4000)）；
+ * 原 prompt（按 trimmed 计）更长时不再注入，绝不截断用户原文。
+ */
+export const WORKBENCH_PROMPT_MAX_CHARS = 4_000;
 const STAGED_ATTACHMENTS_KEY = 'workbench.attachments.staged.v1';
+const TEXT_ATTACHMENT_HEADING = '\n\nAttached file: ';
 
 export interface ComposerAttachment {
   name: string;
   size: number;
   mimeType: string;
-  /** text 文件是纯文本；二进制文件为 data URL（本地暂存，不进入请求体）。 */
+  /**
+   * 浏览器读取的 text 文件是纯文本，可注入 prompt；二进制是 data URL，
+   * 桌面桥的 textPreview 只作本地展示——二者都只提交文件名。
+   */
   content: string;
   source: 'file' | 'desktop-preview';
 }
@@ -125,6 +137,54 @@ function approximateBytes(content: string): number {
   }
 }
 
+function isPlainTextContent(content: string): boolean {
+  return typeof content === 'string' && content.length > 0 && !content.trimStart().toLowerCase().startsWith('data:');
+}
+
+/**
+ * 跨切片硬契约：desktop-bridge.ts 的 textPreview 只允许本地展示，绝不进
+ * prompt/context/请求体。因此这里只认浏览器 FileReader 读出的纯文本。
+ */
+function isInjectableTextAttachment(item: ComposerAttachment): boolean {
+  return item.source === 'file' && isPlainTextContent(item.content);
+}
+
+export interface PromptInjectionResult {
+  prompt: string;
+  injected: boolean;
+  truncated: boolean;
+}
+
+/** 把可注入的纯文本附件按「Attached file: name\n<content>」内聚追加；原文较长时只在剩余预算内追加。 */
+export function buildPromptWithTextAttachments(
+  prompt: string,
+  attachments: readonly ComposerAttachment[],
+): PromptInjectionResult {
+  const injectable = attachments.filter(isInjectableTextAttachment);
+  if (injectable.length === 0) return { prompt, injected: false, truncated: false }; // mutation-residue-ok: 无可注入附件时早退，未注入未截断就是真实语义
+
+  let merged = prompt;
+  let injected = false;
+  let truncated = false;
+  for (const item of injectable) {
+    if (merged.length >= WORKBENCH_PROMPT_MAX_CHARS) {
+      truncated = true;
+      break;
+    }
+    // 文件名里的换行会破坏段落标记，压成空格只影响本地拼接。
+    const heading = `${TEXT_ATTACHMENT_HEADING}${item.name.replace(/[\r\n]+/g, ' ')}\n`;
+    const remaining = WORKBENCH_PROMPT_MAX_CHARS - merged.length - heading.length;
+    if (remaining <= 0) {
+      truncated = true;
+      continue;
+    }
+    merged += heading + (item.content.length <= remaining ? item.content : item.content.slice(0, remaining));
+    injected = true;
+    if (item.content.length > remaining) truncated = true;
+  }
+  return { prompt: merged, injected, truncated };
+}
+
 function cadenceLabel(t: (k: string) => string, cadence: ComposerCadence): string {
   switch (cadence) {
     case 'once': return t('workbench.cadence.once');
@@ -185,10 +245,13 @@ export interface WorkbenchComposerProps {
   seedToken?: number;
   /** 空态 hero 的大输入形态：更高、更宽松；会话态为常驻紧凑形态。 */
   hero?: boolean;
+  /** 插入示例只改当前文本，不走重置整份草稿的 seedToken。 */
+  insertExampleRef?: Ref<(example: string) => void>;
 }
 
 export default function WorkbenchComposer({
-  onSend, onDraftChange, textOnly = false, onCancel, cancelConfirmation, running, sending, disabled, initialPrompt = '', initialCadence = 'once', seedToken = 0, hero = false,
+  onSend, onDraftChange, textOnly = false, onCancel, cancelConfirmation, running, sending, disabled,
+  initialPrompt = '', initialCadence = 'once', seedToken = 0, hero = false, insertExampleRef,
 }: WorkbenchComposerProps) {
   const { t } = useTranslation();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -200,10 +263,25 @@ export default function WorkbenchComposer({
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<ComponentRef<typeof Input.TextArea>>(null);
+  const replaceableExample = useRef(false);
   const lastSeedTokenRef = useRef(seedToken);
   const submittingRef = useRef(false);
 
+  useImperativeHandle(insertExampleRef, () => (example: string) => {
+    if (disabled || sending || running || textOnly || submittingRef.current) return;
+    if (!prompt || replaceableExample.current) {
+      setPrompt(example);
+      replaceableExample.current = true;
+    } else if (!prompt.trimEnd().endsWith(example)) {
+      const separator = prompt.endsWith('\n') ? '' : '\n';
+      setPrompt(prompt + separator + example);
+    }
+    inputRef.current?.focus({ cursor: 'end' });
+  }, [disabled, prompt, running, sending, textOnly]);
+
   useEffect(() => {
+    replaceableExample.current = false;
     const tokenChanged = lastSeedTokenRef.current !== seedToken;
     lastSeedTokenRef.current = seedToken;
     if (tokenChanged) {
@@ -223,7 +301,8 @@ export default function WorkbenchComposer({
   }, [initialPrompt, initialCadence, seedToken]);
 
   const trimmed = prompt.trim();
-  const canSend = trimmed.length > 0 && !disabled && !sending;
+  const tooLong = trimmed.length > WORKBENCH_PROMPT_MAX_CHARS;
+  const canSend = trimmed.length > 0 && !tooLong && !disabled && !sending;
   const attachmentNames = attachments.map((item) => item.name);
   const dirty = prompt.length > 0 || attachments.length > 0 || params.some(({ key, value }) => key || value) || cadence !== initialCadence;
   useLayoutEffect(() => {
@@ -261,13 +340,31 @@ export default function WorkbenchComposer({
 
   const submit = async () => {
     if (!canSend || submittingRef.current) return;
+    if (tooLong) return;
     const record: Record<string, string> = {};
     for (const item of params) {
       const key = item.key.trim();
       if (key) record[key] = item.value;
     }
+    const injection = !textOnly
+      ? buildPromptWithTextAttachments(trimmed, attachments)
+      : { prompt: trimmed, injected: false, truncated: false }; // mutation-residue-ok: textOnly 分支不注入附件正文，未注入未截断属实
+    // 纯文本且已注入时不再说「只提交文件名」；二进制/桌面预览仍只提交文件名，
+    // 必须保留原有如实提示。预算不足（未注入或部分截断）只走截断提示，
+    // 不能把「预算不足」误报成「接口不支持附件正文」。
+    const hasUnsupportedAttachment = !textOnly && attachments.length > 0
+      && attachments.some((item) => !isInjectableTextAttachment(item));
+    const nextNotice = !textOnly && attachments.length > 0
+      ? [
+        hasUnsupportedAttachment ? t('diagwb.attach.backendUnsupported') : null,
+        injection.truncated ? t('workbench.artifact.truncated') : null,
+      ].filter(Boolean).join(' ')
+      : null;
+    // 截断/不支持是发送前就已知的数据损失：在调用 onSend 之前设置，
+    // 发送失败也保留提示；已完整注入时不显示提示。
+    setAttachmentNotice(nextNotice || null);
     const draft: ComposerDraft = {
-      prompt: trimmed,
+      prompt: injection.prompt,
       cadence,
       params: record,
       attachmentNames,
@@ -292,7 +389,6 @@ export default function WorkbenchComposer({
         submittingRef.current = false;
       }
     }
-    setAttachmentNotice(!textOnly && attachments.length > 0 ? t('diagwb.attach.backendUnsupported') : null);
     setPrompt('');
     setParams([]);
     setAttachments([]);
@@ -477,9 +573,13 @@ export default function WorkbenchComposer({
       data-testid="workbench-composer"
     >
       <Input.TextArea
+        ref={inputRef}
         className="cxwb-composer-textarea"
         value={prompt}
-        onChange={(e) => setPrompt(e.target.value)}
+        onChange={(e) => {
+          replaceableExample.current = false;
+          setPrompt(e.target.value);
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -529,6 +629,17 @@ export default function WorkbenchComposer({
       {attachmentNotice ? (
         <Text type="warning" className="cxwb-composer-note" data-testid="workbench-composer-attach-unsupported">
           {attachmentNotice}
+        </Text>
+      ) : null}
+
+      {tooLong ? (
+        <Text
+          type="danger"
+          className="cxwb-composer-note"
+          data-testid="workbench-composer-too-long"
+          role="alert"
+        >
+          {t('workbench.composer.tooLong', { max: WORKBENCH_PROMPT_MAX_CHARS })}
         </Text>
       ) : null}
 

@@ -9,6 +9,7 @@
  * `historySteps` 的「倒序取前 5 条」口径、`clip(..., 120)` 截断、
  * `workbench.v2.readOnlyNote` 的显示条件（`notesHasBody`）逐字保留。
  */
+import type { CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { WorkbenchSessionDetail } from '../../../pages/workbench/types-public';
 import { clip, formatTime } from '../../../pages/workbench/format';
@@ -19,7 +20,25 @@ export interface InspectorNotesProps {
   historySteps: WorkbenchSessionDetail['steps'];
   hasVerification: boolean;
   notesHasBody: boolean;
+  /** 历史步骤跳转：由 Inspector 经 InspectorNavigation 转交给时间线步骤锚点。 */
+  onJumpToStep: (seq: number) => void;
 }
+
+// 历史行由 div 改为原生 button（可点、可键盘聚焦）：只复位 UA 按钮盒的
+// 底色/字体/对齐/边框，保留 .cxwb-history-row 自带的下分隔线与内距
+// （本切片写域不含 workbench-v5.css，故以局部内联复位）。
+const HISTORY_JUMP_STYLE: CSSProperties = {
+  width: '100%',
+  appearance: 'none',
+  borderTop: 0,
+  borderRight: 0,
+  borderLeft: 0,
+  background: 'transparent',
+  color: 'inherit',
+  font: 'inherit',
+  textAlign: 'left',
+  cursor: 'pointer',
+};
 
 export default function InspectorNotes({
   detail,
@@ -27,6 +46,7 @@ export default function InspectorNotes({
   historySteps,
   hasVerification,
   notesHasBody,
+  onJumpToStep,
 }: InspectorNotesProps) {
   const { t } = useTranslation();
 
@@ -78,10 +98,20 @@ export default function InspectorNotes({
         {historySteps.length > 0 ? (
           <div className="cxwb-fact-list">
             {historySteps.map((step) => (
-              <div key={step.seq} className="cxwb-history-row">
+              <button
+                key={step.seq}
+                type="button"
+                className="cxwb-history-row"
+                style={HISTORY_JUMP_STYLE}
+                data-testid="workbench-history-jump"
+                data-step-seq={step.seq}
+                aria-label={t('workbench.v2.jumpToStep', { seq: step.seq })}
+                title={t('workbench.v2.jumpToStep', { seq: step.seq })}
+                onClick={() => onJumpToStep(step.seq)}
+              >
                 <span className="cxwb-artifact-meta">#{step.seq} · {formatTime(step.createdAt)}</span>
                 <span>{clip(step.content || step.contentPreview || '', 120)}</span>
-              </div>
+              </button>
             ))}
           </div>
         ) : <p className="cxwb-section-empty cxwb-section-empty--inline">{t('workbench.v2.noHistory')}</p>}

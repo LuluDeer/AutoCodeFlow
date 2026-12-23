@@ -110,15 +110,12 @@ test('FR-07 概念解释：本机节点 ≠ 我的设备，自动完成且讲清
   check(/administrators|admins/i.test(en('node.explain.sent') + en('node.desc')), 'en 可见范围未说明');
 });
 
-test('FR-07 内边距：本机节点卡片正文有带令牌的内边距容器', () => {
+test('FR-07 内边距：本机节点卡片正文有带间距的容器', () => {
+  // 旧锚点在 styles/acf-console.css；该文件随 CSS 类体系撤回已移除，
+  // 现行容器间距由内联 Tailwind 类承担，锚点改为源码内边距容器。
   const card = readFileSync(resolve(here, 'components/PersonalNodeCard.tsx'), 'utf8');
-  const css = readFileSync(resolve(desktopRoot, 'src/renderer/styles/acf-console.css'), 'utf8');
-  check(card.includes('className="acfc-node-body"'), '正文缺内边距容器接线');
-  check(card.includes('acfc-node-explain'), '概念说明未渲染');
-  check(/\.acfc-node-body\s*\{[^}]*padding:\s*var\(--space-\d+\)/.test(css),
-    '.acfc-node-body 必须用 --space-* 令牌设置 padding');
-  check(/\.acfc-node-explain\s*\{[^}]*font-size:\s*var\(--fs-(xs|sm|base|md|lg|xl|2xl)\)/.test(css),
-    '.acfc-node-explain 字号必须走字号阶梯令牌');
+  check(card.includes('px-4 py-2.5'), '正文容器必须带 px-4 py-2.5 内边距');
+  check(card.includes('personalNodeHintKey'), '状态/概念提示按 hint 键渲染');
 });
 
 test('组件不渲染令牌/全量指纹，且订阅状态广播', () => {

@@ -95,6 +95,7 @@ import {
   type WorkbenchSessionsPort,
 } from "./workbench-sessions.port";
 import { WorkbenchAiPlannerService } from "./workbench-ai-planner.service";
+import { isSessionScopeEligible } from "../agent/runtime/agent-approvals.service";
 
 /** 读回摘要的增强投影：模块适配器提供，控制器对老替身缺字段做安全回落。 */
 type WorkbenchSessionDetailRead = Omit<WorkbenchSessionSummary, "artifacts"> & {
@@ -104,8 +105,18 @@ type WorkbenchSessionDetailRead = Omit<WorkbenchSessionSummary, "artifacts"> & {
   waitingFor?: string | null;
   createdAt?: Date | string | null;
   updatedAt?: Date | string | null;
+  usage?: {
+    total: number | null;
+    window: number | null;
+    input?: number | null;
+    output?: number | null;
+    cache?: number | null;
+    reasoning?: number | null;
+  } | null;
   toolCalls?: Array<{
     toolName: string;
+    callId?: string | null;
+    approvalId?: string | null;
     status: string;
     errorSummary: string | null;
     createdAt: Date | string | null;
@@ -116,6 +127,9 @@ type WorkbenchSessionDetailRead = Omit<WorkbenchSessionSummary, "artifacts"> & {
   approvalItems?: Array<{
     approvalKey: string;
     toolName: string;
+    preview?: string | null;
+    callId?: string | null;
+    decidedAt?: Date | string | null;
     status: string;
     reason: string | null;
     decidedBy: string | null;
@@ -123,6 +137,7 @@ type WorkbenchSessionDetailRead = Omit<WorkbenchSessionSummary, "artifacts"> & {
     argsDigest?: string | null;
     canDecide?: boolean;
     canWithdraw?: boolean;
+    sessionGrantEligible?: boolean;
   }>;
   artifacts: Array<{
     id: string;
@@ -147,7 +162,9 @@ type WorkbenchSessionsWithResume = WorkbenchSessionsPort & {
       sessionId: string;
       status: string;
       title: string | null;
+      kind?: string | null;
       createdAt: Date | string | null;
+      updatedAt?: Date | string | null;
       sopId: string | null;
     }>;
     total: number;
@@ -815,7 +832,9 @@ export class WorkbenchController {
         sessionId: String(item.sessionId),
         status: String(item.status),
         title: item.title ?? null,
+        kind: item.kind ?? null,
         createdAt: item.createdAt ?? null,
+        updatedAt: item.updatedAt ?? null,
         sopId: item.sopId ?? null,
       })),
       total: Number(result.total),
@@ -934,6 +953,7 @@ export class WorkbenchController {
       scope,
       ...(session.title ? { title: session.title } : {}),
       ...summary,
+      usage: summary.usage ?? null,
       conclusion: session.resultJson ?? summary.conclusion ?? null,
       errorMessage: session.errorMessage ?? summary.errorMessage ?? null,
       waitingFor: session.waitingFor ?? summary.waitingFor ?? null,
@@ -941,6 +961,8 @@ export class WorkbenchController {
       updatedAt: session.updatedAt ?? summary.updatedAt ?? null,
       toolCalls: (summary.toolCalls ?? []).map((tc) => ({
         toolName: String(tc.toolName),
+        callId: tc.callId ?? null,
+        approvalId: tc.approvalId ?? null,
         status: String(tc.status),
         errorSummary: tc.errorSummary ?? null,
         createdAt: tc.createdAt ?? null,
@@ -951,21 +973,31 @@ export class WorkbenchController {
       approvalItems: (summary.approvalItems ?? []).map((item) => ({
         approvalKey: String(item.approvalKey),
         toolName: String(item.toolName),
+        preview: item.preview ?? null,
+        callId: item.callId ?? null,
+        decidedAt: item.decidedAt ?? null,
         status: String(item.status),
         reason: item.reason ?? null,
         decidedBy: item.decidedBy ?? null,
         createdAt: item.createdAt ?? null,
         argsDigest: item.argsDigest ?? null,
         // 四眼过滤：ADMIN 若就是会话建单人，批准按钮必然 403 —— 不下发。
+        // R33 P1：会话不再 waiting_input（aborted/succeeded/failed/...）时
+        // 任何 pending 单都不可执行 —— 即使上游投影仍给 true，也不下发处置入口。
         canDecide:
           isAdmin &&
+          session.status === "waiting_input" &&
           item.canDecide === true &&
           !isWorkbenchSelfDecision({
             createdBy: session.createdBy,
             username: user?.username ?? "",
             userId: user?.id,
           }),
-        canWithdraw: !isAdmin && item.canWithdraw === true,
+        canWithdraw:
+          !isAdmin &&
+          session.status === "waiting_input" &&
+          item.canWithdraw === true,
+        sessionGrantEligible: isSessionScopeEligible(String(item.toolName)),
         reviewUrl: isAdmin
           ? `${reviewBase}&approvalKey=${encodeURIComponent(item.approvalKey)}`
           : null,

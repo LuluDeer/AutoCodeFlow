@@ -1,9 +1,11 @@
 /**
- * R310/R311：全局会话级免审授权盘点页（ADMIN 只读，零写入口）。
+ * R310/R311：全局会话级免审授权盘点页（ADMIN）。R31 起提供行内撤销。
  *
- * 数据源：`GET /agent/grants`（R309 只读面）。页面只做汇总卡 + 筛选 + 服务端
- * 分页的只读盘点；不出现指纹 / 参数摘要 / 原因 / 撤销按钮——撤销动作仍归
- * 会话详情的审批 tab（SessionGrantsPanel）。
+ * 数据源：`GET /agent/grants`（R309 只读面）。页面做汇总卡 + 筛选 + 服务端
+ * 分页盘点，并在操作列提供行内撤销（复用会话级撤销端点
+ * `POST /agent/sessions/:id/grants/:approvalKey/revoke`，二次确认 + 可选原因）。
+ * R34 起支持当前页多选后的批量撤销（无后端批量端点：逐项串行调同一撤销 API，
+ * 逐条展示失败并可只重试失败项）；跨会话的授权治理仍由会话详情审批 tab 承担。
  *
  * 本文件只保留状态编排与三态装配；KPI 卡组、筛选区、表格列定义已外提至
  * `pages/agent-grants/`（size-caps 函数体上限）：
@@ -12,22 +14,24 @@
  * - `GrantColumns.tsx`：表格列定义。
  *
  * 状态口径：
- * · 首屏加载 → 骨架；请求失败且无旧数据 → Result + 重试；刷新失败保留旧表格，
- *   不把旧数据当成成功态；
+ * · 首屏加载 → 骨架；请求失败（有无旧数据同口径）→ Result + 重试；刷新在途
+ *   保留旧表格，失败后立即切错误态，不把旧数据当成成功态；
  * · 筛选 / 分页全量落 URL（useUrlStateSync），Back/Forward 可回放；非法数字
  *   经 utils/pageSize 回落默认值，不崩；
  * · 竞态：复用 utils/raceGuard 的单调序号守卫，过期响应不得覆盖新响应。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Alert, Button, Empty, Result, Space, Table } from 'antd';
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   agentApi,
+  type AgentGrantInventoryItem,
   type AgentGrantInventoryResponse,
 } from '../api/agent';
 import { message } from '../utils/toast';
+import { getErrMsg, showApiError } from '../utils/error';
 import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { useRaceGuard } from '../utils/raceGuard';
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
@@ -39,8 +43,14 @@ import GrantKpiCards from './agent-grants/GrantKpiCards';
 import GrantFilters from './agent-grants/GrantFilters';
 import { buildGrantColumns } from './agent-grants/GrantColumns';
 import AgentGrantsMobileList from './agent-grants/AgentGrantsMobileList';
+import GrantBatchBar from './agent-grants/GrantBatchBar';
+import GrantBatchResultAlert from './agent-grants/GrantBatchResultAlert';
+import { useGrantBatchRevoke } from './agent-grants/useGrantBatchRevoke';
 import { normalizePolicyState, type PolicyState } from './agent-grants/shared';
 import '../i18n';
+
+/** 无数据时的稳定空数组（避免每次渲染新建数组导致批量 hook 依赖抖动）。 */
+const EMPTY_GRANT_ITEMS: AgentGrantInventoryItem[] = [];
 
 export default function AgentGrantsPage() {
   const { t } = useTranslation();
@@ -54,17 +64,14 @@ export default function AgentGrantsPage() {
   const [pageSize, setPageSize] = useState(() => parsePageSize(searchParams.get('pageSize')));
   const [username, setUsername] = useState<string | undefined>(() => searchParams.get('username') || undefined);
   const [toolName, setToolName] = useState<string | undefined>(() => searchParams.get('toolName') || undefined);
-  const [policyState, setPolicyState] = useState<PolicyState | undefined>(
-    () => normalizePolicyState(searchParams.get('policyState')));
+  const [policyState, setPolicyState] = useState<PolicyState | undefined>(() => normalizePolicyState(searchParams.get('policyState')));
 
   useUrlStateSync(
     { page, pageSize, username, toolName, policyState },
     { page: 1, pageSize: DEFAULT_PAGE_SIZE, username: undefined, toolName: undefined, policyState: undefined },
     {
-      page: (v) => setPage(parsePage(v)),
-      pageSize: (v) => setPageSize(parsePageSize(v)),
-      username: (v) => setUsername(v || undefined),
-      toolName: (v) => setToolName(v || undefined),
+      page: (v) => setPage(parsePage(v)), pageSize: (v) => setPageSize(parsePageSize(v)),
+      username: (v) => setUsername(v || undefined), toolName: (v) => setToolName(v || undefined),
       policyState: (v) => setPolicyState(normalizePolicyState(v)),
     },
   );
@@ -81,20 +88,23 @@ export default function AgentGrantsPage() {
   const [error, setError] = useState<unknown>(null);
   const [data, setData] = useState<AgentGrantInventoryResponse | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const batch = useGrantBatchRevoke({
+    items: data?.items ?? EMPTY_GRANT_ITEMS,
+    scopeKey: JSON.stringify([page, pageSize, username ?? null, toolName ?? null, policyState ?? null]),
+    onReload: () => setReloadToken((n) => n + 1),
+  });
+  const { pruneSelection } = batch;
 
   const load = useCallback(async () => {
     const seq = raceGuard.next();
     setLoading(true);
     try {
       const res = await agentApi.getAgentGrantInventory({
-        page,
-        pageSize,
-        ...(username ? { username } : {}),
-        ...(toolName ? { toolName } : {}),
-        ...(policyState ? { policyState } : {}),
+        page, pageSize, ...(username ? { username } : {}), ...(toolName ? { toolName } : {}), ...(policyState ? { policyState } : {}),
       });
       if (!raceGuard.isLatest(seq)) return; // 过期响应：丢弃，不覆盖更新的结果
       setData(res);
+      pruneSelection(res.items);
       setError(null);
     } catch (err) {
       if (!raceGuard.isLatest(seq)) return;
@@ -102,7 +112,7 @@ export default function AgentGrantsPage() {
     } finally {
       if (raceGuard.isLatest(seq)) setLoading(false);
     }
-  }, [raceGuard, page, pageSize, username, toolName, policyState]);
+  }, [raceGuard, page, pageSize, username, toolName, policyState, pruneSelection]);
 
   // 切换策略态筛选时回第 1 页，保留 username/toolName；undefined = 回到全部。
   const applyPolicyState = useCallback((next: PolicyState | undefined) => {
@@ -144,11 +154,7 @@ export default function AgentGrantsPage() {
         ...(policyState ? { policyState } : {}),
       });
       if (result?.truncated) {
-        message.warning(
-          t('agents.grantInventory.exportTruncated', {
-            limit: result.limit ?? 10000,
-          }),
-        );
+        message.warning(t('agents.grantInventory.exportTruncated', { limit: result.limit ?? 10000 }));
       }
     } catch {
       message.error(t('agents.grantInventory.exportFail'));
@@ -157,13 +163,54 @@ export default function AgentGrantsPage() {
     }
   };
 
+  // R31 · 行内撤销。revokingRef 做同步防重（同一行重复 onOk / 连点只发一次请求），
+  // revokingKeys 驱动逐行 loading + disabled。成功才 reload（KPI 随同一次拉数刷新）；
+  // 任何失败（409 竞争 / 403 / 404 / 网络）都不乐观改行状态、不 reload，错误内联可见。
+  const [revokingKeys, setRevokingKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const revokingRef = useRef<Set<string>>(new Set());
+  const [revokeError, setRevokeError] = useState<{
+    approvalKey: string;
+    toolName: string;
+    message: string;
+  } | null>(null);
+
+  const handleRevoke = useCallback(async (row: AgentGrantInventoryItem, reason?: string) => {
+    if (revokingRef.current.has(row.approvalKey)) return;
+    const fallback = t('agents.grantInventory.revokeFailed');
+    const fn = agentApi.revokeSessionGrant;
+    if (typeof fn !== 'function') {
+      // 测试替身 / 旧版本缺方法时也不抛到渲染层，按失败反馈且不改行状态。
+      setRevokeError({ approvalKey: row.approvalKey, toolName: row.toolName, message: fallback });
+      message.error(fallback);
+      return;
+    }
+    revokingRef.current.add(row.approvalKey);
+    setRevokingKeys(new Set(revokingRef.current));
+    setRevokeError(null);
+    try {
+      await fn(row.sessionId, row.approvalKey, reason);
+      message.success(t('agents.grantInventory.revokeOk', { tool: row.toolName }));
+      setReloadToken((n) => n + 1);
+    } catch (err: unknown) {
+      setRevokeError({
+        approvalKey: row.approvalKey,
+        toolName: row.toolName,
+        message: getErrMsg(err, fallback),
+      });
+      showApiError(err, fallback);
+    } finally {
+      revokingRef.current.delete(row.approvalKey);
+      setRevokingKeys(new Set(revokingRef.current));
+    }
+  }, [t]);
+
   const summary = data?.summary;
   const hasFilter = Boolean(username || toolName || policyState);
-  const fullColumns = buildGrantColumns(t);
-  const columns = isCompactTable ? buildGrantColumns(t, { compact: true }) : fullColumns;
+  const fullColumns = buildGrantColumns(t, { onRevoke: handleRevoke, revokingKeys });
+  const columns = isCompactTable ? buildGrantColumns(t, { compact: true, onRevoke: handleRevoke, revokingKeys }) : fullColumns;
 
-  // 首拍失败且无旧数据：整页错误态 + 重试；刷新在途 / 刷新失败保留旧表格。
-  if (error && !data) {
+  // 请求已结束但失败：整页错误态 + 重试；刷新在途才保留旧表格，失败后不再把旧数据当成功结果。
+  if (error && !loading) {
     return (
       <div className="cx-page">
         <Result
@@ -216,6 +263,19 @@ export default function AgentGrantsPage() {
         />
       )}
 
+      {revokeError && (
+        <Alert
+          type="error"
+          showIcon
+          closable
+          onClose={() => setRevokeError(null)}
+          style={{ marginTop: 12 }}
+          data-testid="grant-revoke-error"
+          title={t('agents.grantInventory.revokeErrorTitle', { tool: revokeError.toolName })}
+          description={revokeError.message}
+        />
+      )}
+
       <GrantKpiCards summary={summary} policyState={policyState} onSelect={applyPolicyState} />
 
       <section className="cx-card cx-res-panel">
@@ -231,6 +291,8 @@ export default function AgentGrantsPage() {
         />
 
         <div className="cx-card-body cx-card-body--table">
+          <GrantBatchBar {...batch.barProps} />
+          {batch.resultProps && <GrantBatchResultAlert {...batch.resultProps} />}
           {loading && !data ? (
             <PageSkeleton variant="table" rows={6} />
           ) : isMobile ? (
@@ -238,6 +300,7 @@ export default function AgentGrantsPage() {
               rows={data?.items ?? []}
               columns={fullColumns}
               loading={loading}
+              selection={batch.mobileSelection}
               emptyText={hasFilter
                 ? t('agents.grantInventory.emptyFiltered')
                 : t('agents.grantInventory.empty')}
@@ -245,6 +308,7 @@ export default function AgentGrantsPage() {
           ) : (
           <Table
             rowKey="approvalKey"
+            rowSelection={batch.rowSelection}
             size="middle"
             loading={loading}
             dataSource={data?.items ?? []}

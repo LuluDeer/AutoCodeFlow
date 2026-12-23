@@ -24,6 +24,7 @@ import '../i18n';
 import { GOTO_HOTKEYS } from '../hooks/useGlobalHotkeys';
 import type { GoToHotkey } from '../hooks/useGlobalHotkeys';
 import { isMacPlatform, searchShortcutHint } from '../layouts/shortcut-hint';
+import { WorkbenchKbd } from '@autocodeflow/workbench-ui';
 
 const { Text } = Typography;
 
@@ -80,7 +81,9 @@ export default function ShortcutHelpModal({ open, onOpenChange }: ShortcutHelpMo
     label: gotoLabel(t, h.id),
   }));
 
-  // 键帽样式：token 驱动（暗色模式自动跟随），底部加厚模拟键帽立体感
+  // 键帽：共享 WorkbenchKbd 承担语义结构；tokens.css 只在工作台路由加载，
+  // 速查弹窗可在任意页面打开，故沿用 antd token 驱动的内联键帽样式（暗色跟随、
+  // 底部加厚立体感均不变）。
   const kbdStyle: React.CSSProperties = {
     display: 'inline-block',
     minWidth: 38,
@@ -108,7 +111,7 @@ export default function ShortcutHelpModal({ open, onOpenChange }: ShortcutHelpMo
           padding: '6px 4px',
         }}
       >
-        <kbd style={kbdStyle}>{row.keys}</kbd>
+        <WorkbenchKbd style={kbdStyle}>{row.keys}</WorkbenchKbd>
         <Text style={{ color: token.colorText, textAlign: 'right' }}>{row.label}</Text>
       </div>
     ));

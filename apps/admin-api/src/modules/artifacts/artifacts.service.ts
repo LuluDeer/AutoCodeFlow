@@ -58,8 +58,9 @@ import { openArtifactSnapshot } from "./artifact-open-snapshot";
 import { escapeLikePattern } from "../audit/audit.service";
 // GCO §5：产物读面复用既有任务属主 + 项目角色底座，不新造归属列/权限体系。
 import {
-  AuthUser,
+  isApiKeyUser,
   type ApiKeyUser,
+  type AuthUser,
 } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { Task, TaskStatus } from "../task/entities/task.entity";
@@ -85,8 +86,10 @@ export type ArtifactViewer = Pick<AuthUser, "id" | "role"> & {
 };
 
 /**
- * P2-3：读面主体还可能是 API Key（AUTH-03：只有 userId、没有 id）。
- * 归一只在 assertArtifactReadable 入口做，listArtifactRows 的既有 JWT 口径不变。
+ * C1：读面主体还可能是 API Key（AUTH-03：只有 userId、没有 id）。
+ * 所有读入口统一经 viewerUserId 归一（API Key → userId，JWT → id）；
+ * 非 ADMIN 主体缺可用用户 ID 时 fail-closed（403），绝不把 undefined
+ * 交给 TypeORM（where 里 undefined 会被忽略 → 查全表）。
  */
 export type ArtifactReadViewer = ArtifactViewer | ApiKeyUser;
 
@@ -471,7 +474,7 @@ export class ArtifactsService {
   /** 读取执行行的产物清单（供列表端点；role=user 先过归属校验）。 */
   async getManifest(
     execId: string,
-    viewer?: ArtifactViewer,
+    viewer?: ArtifactReadViewer,
   ): Promise<ExecutionArtifact[]> {
     const exec = await this.assertArtifactReadable(execId, viewer);
     return exec.artifacts ?? [];
@@ -482,10 +485,18 @@ export class ArtifactsService {
     return viewer.isAdmin === true || viewer.role === UserRole.ADMIN;
   }
 
-  /** AUTH-03/P2-3：JWT 主体看 id，API Key 主体只有 userId；皆无 = 无主体。 */
+  /**
+   * C1/AUTH-03：读面主体唯一归一入口。按判别字段分流：API Key 只认 userId；
+   * JWT 仍以 id 为准（兼容既有投影：id 为 undefined 时回落 userId）。
+   * 返回 undefined = 无可用数值 ID，由调用方 fail-closed，绝不传进 where。
+   */
   private viewerUserId(viewer: ArtifactReadViewer): number | undefined {
-    const principal = viewer as { id?: number; userId?: number };
-    return principal.id ?? principal.userId;
+    const rawId: unknown = isApiKeyUser(viewer)
+      ? viewer.userId
+      : (viewer.id ?? (viewer as { userId?: unknown }).userId);
+    if (rawId == null) return undefined;
+    const id = Number(rawId);
+    return Number.isFinite(id) ? id : undefined;
   }
 
   /** 复用既有 ProjectAccessService.hasProjectRole，不在产物模块复制角色判据。 */
@@ -500,13 +511,13 @@ export class ArtifactsService {
   /** 从既有 project_members 行筛出 viewer 具 editor+ 的项目（成员查询失败按非成员）。 */
   private async editorProjectIds(
     manager: EntityManager,
-    viewer: ArtifactViewer,
+    viewerId: number,
   ): Promise<string[]> {
     // 一次查询拿全量成员行，rank 过滤纯内存完成。旧实现对每个项目再发一次
     // hasProjectRole→repo.findOne（N+1）；列表页每翻一页都要重复付这笔查询。
     const rows = await manager.getRepository(ProjectMember).find({
       select: { projectId: true, role: true },
-      where: { userId: viewer.id },
+      where: { userId: viewerId },
     });
     // 先按首次出现的行定角色（与旧 `new Set(projectIds)` + findOne 的取值一致），
     // 再用与 hasProjectRole 相同的 rank 判据筛出 editor+，避免脏重复行放大权限。
@@ -531,18 +542,18 @@ export class ArtifactsService {
   /** 角色=user 可见的 taskId 集合：本人属主 ∪ editor+ 项目中有属主的任务。 */
   private async visibleTaskIds(
     manager: EntityManager,
-    viewer: ArtifactViewer,
+    viewerId: number,
     mineOnly: boolean,
   ): Promise<string[]> {
     const taskRepo = manager.getRepository(Task);
     const owned = await taskRepo.find({
       select: { id: true },
-      where: { ownerUserId: viewer.id, status: Not(TaskStatus.DELETED) },
+      where: { ownerUserId: viewerId, status: Not(TaskStatus.DELETED) },
     });
     const ownedIds = owned.map((row) => row.id);
     if (mineOnly) return ownedIds;
 
-    const projects = await this.editorProjectIds(manager, viewer);
+    const projects = await this.editorProjectIds(manager, viewerId);
     if (projects.length === 0) return ownedIds;
     const shared = await taskRepo.find({
       select: { id: true },
@@ -566,7 +577,7 @@ export class ArtifactsService {
    * GCO §5：按 execId 反查执行行的 taskId → tasks.ownerUserId/projectId，
    * 与 listArtifactRows 同口径校验。无主任务恒 403；ADMIN 与旧的无主体进程内
    * 调用保持全量（controller 三个读端点恒传已认证主体）。
-   * P2-3：主体按 `viewer.id ?? viewer.userId` 归一（API Key 只有 userId）；
+   * P2-3/C1：主体经 viewerUserId 归一（API Key → userId，JWT → id）；
    * 两者皆缺即 fail-closed（403），不再把 undefined 交给 TypeORM 换成 500。
    */
   async assertArtifactReadable(
@@ -639,8 +650,18 @@ export class ArtifactsService {
       page: number;
       pageSize: number;
     },
-    viewer?: ArtifactViewer,
+    viewer?: ArtifactReadViewer,
   ) {
+    // C1：先归一主体并在入口 fail-closed。ADMIN 可免用户 ID 做全量；其余
+    // 任何主体（包括 viewer 缺席的调用）拿不到数值用户 ID 一律 403——
+    // TypeORM 会忽略 where 中的 undefined，绝不能让它进入全表查询。
+    const mineOnly = this.isMineOnly(query);
+    const adminViewer = this.isAdminViewer(viewer);
+    const viewerId = viewer ? this.viewerUserId(viewer) : undefined;
+    if ((mineOnly || !adminViewer) && viewerId == null) {
+      throw new AppError(ErrorCode.TASK_NOT_OWNER);
+    }
+
     // 参数校验与仓库惯例对齐：非 UUID 形状的过滤值 400（VALIDATION_FAILED，
     // 与 keyset-cursor invalidKeysetCursor 同款判据强度——宁可 400 也不带病查询）。
     if (query.applicationId !== undefined && !isUUID(query.applicationId)) {
@@ -731,12 +752,14 @@ export class ArtifactsService {
       where.createdAt = And(...timePredicates);
 
     // GCO §5：归属过滤一律下推到 findAndCount 的 SQL where（count 与 items
-    // 共用同一份 where）。viewer 缺席的旧进程内调用保持历史全量口径；三个
-    // HTTP 读端点恒传已认证主体。ADMIN 短路，mine/owner=me 再收窄到属主=我。
-    if (viewer && (this.isMineOnly(query) || !this.isAdminViewer(viewer))) {
+    // 共用同一份 where）。C1：谓词只取入口归一后的数值 viewerId（API Key 的
+    // userId / JWT 的 id），不再直接读 viewer.id。ADMIN 短路，mine/owner=me
+    // 对 ADMIN 同样收窄到属主=我。
+    if (mineOnly || !adminViewer) {
+      if (viewerId == null) throw new AppError(ErrorCode.TASK_NOT_OWNER);
       const manager = this.execRepo.manager;
       const allowed = manager
-        ? await this.visibleTaskIds(manager, viewer, this.isMineOnly(query))
+        ? await this.visibleTaskIds(manager, viewerId, mineOnly)
         : [];
       const scoped = query.taskId
         ? allowed.filter((id) => id === query.taskId)

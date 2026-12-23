@@ -25,6 +25,10 @@ export type NodeRun = Schemas['OrchestrationNodeRunDto'];
 export type TraceSpan = Schemas['OrchestrationTraceSpanDto'];
 export type CreateGraphPayload = Schemas['CreateOrchestrationGraphDto'];
 export type CreateNodeRunPayload = Schemas['CreateOrchestrationNodeRunDto'];
+/** 图作者流三张写面：请求体一律取生成 schema，不在前端重写 DTO。 */
+export type CreateNodePayload = Schemas['CreateOrchestrationNodeDto'];
+export type CreateEdgePayload = Schemas['CreateOrchestrationEdgeDto'];
+export type StartRunPayload = Schemas['StartOrchestrationRunDto'];
 
 /** 列表行：后端列表端点承诺的字段子集，仍然从生成 DTO 里 Pick。 */
 export type GraphRow = Pick<
@@ -123,6 +127,24 @@ export const orchestrationApi = {
     client.get(`/orchestration-graphs/${encodeURIComponent(id)}`, {
       ...(signal ? { signal } : {}),
     }) as Promise<GraphDto>,
+  /** 向图追加节点（201；nodeKey 单图唯一，重复 ⇒ 409）。成功判据 = 2xx + 重拉图。 */
+  addGraphNode: (graphId: string, payload: CreateNodePayload): Promise<GraphNode> =>
+    client.post(
+      `/orchestration-graphs/${encodeURIComponent(graphId)}/nodes`,
+      payload,
+    ) as Promise<GraphNode>,
+  /** 向图追加边（201；同事务环检测，重复边/成环 ⇒ 409）。 */
+  addGraphEdge: (graphId: string, payload: CreateEdgePayload): Promise<GraphEdge> =>
+    client.post(
+      `/orchestration-graphs/${encodeURIComponent(graphId)}/edges`,
+      payload,
+    ) as Promise<GraphEdge>,
+  /** 按图启动一次 run（201；幂等键命中返回既有 run，版本不符 ⇒ 409）。 */
+  startGraphRun: (graphId: string, payload: StartRunPayload): Promise<RunDto> =>
+    client.post(
+      `/orchestration-graphs/${encodeURIComponent(graphId)}/runs`,
+      payload,
+    ) as Promise<RunDto>,
   listRuns: (params: ListParams, signal?: AbortSignal) =>
     fetchPage<RunRow>('/orchestration-runs', params, signal),
   getRun: (id: string, signal?: AbortSignal) =>

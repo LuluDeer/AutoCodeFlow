@@ -44,6 +44,8 @@ import ExecutorBaseInfoCard from './executors/ExecutorBaseInfoCard';
 // 执行历史 ≤768px 结构级降级：Table → 卡片列表（桌面表格列定义原样复用）
 import ExecutorExecutionsMobileList from './executor-detail/ExecutorExecutionsMobileList';
 import { useIsMobile } from '../hooks/useIsMobile';
+// R30：<1440 收掉耗时/退出码两个次要列（1024 首屏保住任务/状态/开始时间/错误）。
+import { useListTableCompact, useListTableNarrow } from './task-list/useListTableCompact';
 import PageHeader from '../components/PageHeader';
 import PageSkeleton from '../components/PageSkeleton';
 // R149-F2：页内标准错误块 + 重试入口（与 ExecutorPackagesPage/SopsPage 同一件）
@@ -154,6 +156,8 @@ export default function ExecutorDetailPage() {
   const { token } = theme.useToken();
   // MOBILE-CARD-01：≤768px 时执行历史由 Table 切换为卡片列表（结构级降级）。
   const isMobile = useIsMobile();
+  const isCompactTable = useListTableCompact();
+  const isNarrowTable = useListTableNarrow();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   // W2 对齐 → N-02③（ADR-013 2026-10-02 温和下放）：编辑/配置热更新对
@@ -489,6 +493,15 @@ export default function ExecutorDetailPage() {
     },
     { title: t('executorDetail.history.col.error'), dataIndex: 'errorMessage', key: 'errorMessage', ellipsis: true, minWidth: 175, render: (v: string) => v ? <Text type="danger" style={{ fontSize: 12 }}>{v}</Text> : '—' },
   ];
+  // R30：1024 内容宽 726，全列 scroll.x=780 会内滚 54；<1440 收掉耗时/退出码后
+  // 固定列 116+170 + 两个弹性列下限 175×2 = 636，≤1440 全列恢复。
+  const visibleExecColumns = isCompactTable
+    ? execColumns.filter((column) => {
+        const key = String(column.key);
+        return key !== 'duration' && key !== 'exitCode';
+      })
+    : execColumns;
+  const execScrollX = isNarrowTable ? 540 : isCompactTable ? 636 : 780;
 
   // P1-7：页头动作分级——唯一主按钮=编辑（元数据主管理流程）；配置热更新收进
   // 「更多」下拉；离线/轮换/删除独立成危险分组：离线=普通状态动作（不标红），
@@ -826,12 +839,14 @@ export default function ExecutorDetailPage() {
           />
         ) : (
           <Table
+            rootClassName="cx-table-scroll"
             rowKey="id"
-            columns={execColumns}
+            columns={visibleExecColumns}
             dataSource={executions?.items ?? []}
             loading={loadingExecutions}
             // UI 打磨：固定列合计 430 + 两个弹性列（任务名/错误摘要）最小 ≈175 → 窄屏横向滚动兜底
-            scroll={{ x: 780 }}
+            // R30：紧凑 636 / 窄屏 540，1024 不再内滚；≥1440 仍为全列 780。
+            scroll={{ x: execScrollX }}
             onRow={(r: ExecutorExecution) => ({
               onClick: () => navigate(`/tasks/${r.taskId}/executions/${r.id}`),
               style: { cursor: 'pointer' },

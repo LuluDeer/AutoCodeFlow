@@ -107,6 +107,15 @@ export class WorkbenchSessionListItemDto {
   @ApiProperty({ nullable: true })
   createdAt: Date | string | null;
 
+  @ApiPropertyOptional({
+    description: "会话类型（chat/plan/sop_authoring）",
+    nullable: true,
+  })
+  kind?: string | null;
+
+  @ApiPropertyOptional({ description: "更新时间", nullable: true })
+  updatedAt?: Date | string | null;
+
   @ApiProperty({ nullable: true })
   sopId: string | null;
 }
@@ -172,6 +181,18 @@ export class WorkbenchSessionToolCallDto {
   @ApiProperty()
   toolName: string;
 
+  @ApiPropertyOptional({
+    description: "模型给出的工具调用 id（旧行可能为 null）",
+    nullable: true,
+  })
+  callId?: string | null;
+
+  @ApiPropertyOptional({
+    description: "关联的审批业务键；历史 UUID 原样保留",
+    nullable: true,
+  })
+  approvalId?: string | null;
+
   @ApiProperty()
   status: string;
 
@@ -199,6 +220,26 @@ export class WorkbenchSessionApprovalDto {
   @ApiProperty()
   toolName: string;
 
+  @ApiPropertyOptional({
+    description:
+      "人类可读的参数预览（**写入侧已脱敏 + 已截断**，本端点只透出，不新增序列化面）；null = 旧单无预览或本次调用无参数",
+    nullable: true,
+  })
+  preview?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      "审批单关联的工具调用 id（按 approvalId=approvalKey 恰好唯一匹配时才给出，否则 null）",
+    nullable: true,
+  })
+  callId?: string | null;
+
+  @ApiPropertyOptional({
+    description: "审批处置时间（未处置为 null）",
+    nullable: true,
+  })
+  decidedAt?: Date | string | null;
+
   @ApiProperty()
   status: string;
 
@@ -217,12 +258,58 @@ export class WorkbenchSessionApprovalDto {
   @ApiPropertyOptional({ description: "当前管理员是否可批准/拒绝" })
   canDecide?: boolean;
 
+  @ApiPropertyOptional({
+    description:
+      "是否支持显式 scope=session 的会话级同参免审（按工具名服务端白名单判定；非白名单工具显式 session 会被拒绝）",
+  })
+  sessionGrantEligible?: boolean;
+
   @ApiPropertyOptional({ description: "当前用户是否可撤回" })
   canWithdraw?: boolean;
 
   /** ADMIN 指向既有审批 UI；USER 恒 null（不绕开四眼）。 */
   @ApiPropertyOptional({ nullable: true })
   reviewUrl: string | null;
+}
+
+/** 会话 token 用量摘要（只投影最近一条 assistant 步骤的真实 token 计数；window 不伪造）。 */
+export class WorkbenchSessionUsageDto {
+  @ApiProperty({
+    description:
+      "最近一条 assistant 步骤的输入 token 数（无可用 token 时为 null）",
+    nullable: true,
+  })
+  total: number | null;
+
+  @ApiProperty({
+    description: "模型上下文窗口（admin-api 暂无真实来源，恒为 null）",
+    nullable: true,
+  })
+  window: number | null;
+
+  @ApiPropertyOptional({
+    description: "最近一条 assistant 步骤的输入 token 数",
+    nullable: true,
+  })
+  input?: number | null;
+
+  @ApiPropertyOptional({
+    description: "最近一条 assistant 步骤的输出 token 数（不可得为 null）",
+    nullable: true,
+  })
+  output?: number | null;
+
+  @ApiPropertyOptional({
+    description: "缓存命中 token 数（当前未落库，恒为 null）",
+    nullable: true,
+  })
+  cache?: number | null;
+
+  @ApiPropertyOptional({
+    description: "推理 token 数（当前未落库，恒为 null）",
+    nullable: true,
+  })
+  reasoning?: number | null;
 }
 
 /** 读回 DTO：会话状态 + 步骤/审批摘要（不返回完整正文，避免大字段误传）。 */
@@ -266,6 +353,14 @@ export class WorkbenchSessionDetailResponseDto {
 
   @ApiPropertyOptional({ description: "更新时间", nullable: true })
   updatedAt?: Date | string | null;
+
+  @ApiPropertyOptional({
+    description:
+      "最近一条 assistant 步骤的 token 用量（window 恒为 null，不伪造 provider 窗口）",
+    type: WorkbenchSessionUsageDto,
+    nullable: true,
+  })
+  usage?: WorkbenchSessionUsageDto | null;
 
   @ApiProperty({ description: "步骤总数（全部已落库步骤）" })
   stepCount: number;

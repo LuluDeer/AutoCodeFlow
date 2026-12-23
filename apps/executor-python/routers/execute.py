@@ -88,6 +88,8 @@ from generated.protocol_schemas import (
 # `classify(parts, 'executor')` 返回码或 None；None = 让位给 admin inferFailureReason，
 # 回调必须省略 failureReason 字段（不能压成 unknown）。
 from generated.failure_classifier import classify as _classify_failure_reason
+# RT-02: W3C traceparent 格式闸（accept / 回调头共用同一判据，与 node 同语义）。
+from traceparent import is_valid_traceparent
 # RT-LOG: Import log stream pusher for real-time log streaming
 try:
     from log_stream_pusher import LogStreamPusher
@@ -1512,15 +1514,38 @@ _live_executions: dict[str, _LiveExecution] = {}
 _live_lock = threading.Lock()
 
 
-def register_live_execution(execution_id: str) -> Optional['_LiveExecution']:
+def register_live_execution(
+    execution_id: str, task_key: Optional[str] = None
+) -> Optional['_LiveExecution']:
     """Atomically add executionId to the live registry.
 
     Returns the entry, or ``None`` when the id is already active — the
-    duplicate-accept guard (E7, node execute.ts ``liveExecutions.has``)."""
+    duplicate-accept guard (E7, node execute.ts ``liveExecutions.has``).
+
+    RT-03: 比较键是归一化后的 executionId（小写 + 裁尾随点/空格）——Windows
+    与 macOS 默认卷上 ``abc`` / ``ABC`` / ``abc.`` 指向同一个 workDir，两个
+    「不同 id」不能同时领取。可选 ``task_key``（``_derive_task_key`` 的派生值）
+    同理：不同原值、归一化后同名的 task 键会共享 ``.venvs/<task_id>`` 却各持
+    不同的 per-task 锁，必须拒绝；原值相同的 task 键仍放行（同一把锁串行）。
+    """
+    normalized_id = normalize_key_for_win32(execution_id)
+    normalized_task = (
+        normalize_key_for_win32(task_key) if task_key is not None else None
+    )
     with _live_lock:
-        if execution_id in _live_executions:
-            return None
+        for active_id, active in _live_executions.items():
+            if normalize_key_for_win32(active_id) == normalized_id:
+                return None
+            if (
+                normalized_task is not None
+                and active.task_id is not None
+                and active.task_id != task_key
+                and normalize_key_for_win32(active.task_id) == normalized_task
+            ):
+                return None
         entry = _LiveExecution(execution_id)
+        if task_key is not None:
+            entry.task_id = task_key
         _live_executions[execution_id] = entry
         return entry
 
@@ -1724,6 +1749,19 @@ RUNTIME_VERSION_PATTERN = re.compile(r'^\d+\.\d+$')
 # `SAFE_EXECUTION_ID_RE`（与 generated/protocol_schemas.py 的 pattern 同字面），
 # 不再各写一份正则。
 TASK_KEY_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$')
+
+
+def normalize_key_for_win32(key: str) -> str:
+    """RT-03：路径键在 Windows（及 macOS 默认大小写不敏感卷）上的比较键。
+
+    Windows 对路径分量裁掉尾随点/空格且大小写不敏感；macOS 默认 APFS 同样
+    大小写不敏感 ⇒ ``abc`` / ``ABC`` / ``abc.`` 会指向同一个
+    ``<work_dir>/<id>`` 或 ``.venvs/<id>``。**只用于并发领取判重**：不改写
+    真正的目录名，也不收紧白名单正则（``SAFE_EXECUTION_ID_RE`` 仍与
+    protocol.json 的 executionId pattern 逐字符一致）。与 node
+    ``normalizePathKeyForWin32`` 同判据（单段键，无需分隔符归一）。
+    """
+    return key.rstrip('. ').lower()
 
 
 class UnsafeTaskKeyError(ValueError):
@@ -3535,11 +3573,31 @@ def accept_execution(
     # the second background task would double-count capacity and double-callback
     # the same execution (the 429→BullMQ retry chain can otherwise re-dispatch
     # an execution whose first attempt is merely slow, not lost).
-    entry = register_live_execution(req.executionId)
+    # RT-03：executionId 与 task.id 两套键都按「Windows 归一化键」（小写 +
+    # 裁尾随点/空格）在登记前判重，与 node acceptExecution 同口径。task.id 走
+    # 唯一派生点 _derive_task_key；非法 task.id 保持既有失败通道（accept 后在
+    # _run_and_callback 里转 failed 回调），故这里吞掉 UnsafeTaskKeyError。
+    try:
+        task_key: Optional[str] = _derive_task_key(req)
+    except UnsafeTaskKeyError:
+        task_key = None
+    entry = register_live_execution(req.executionId, task_key=task_key)
     if entry is None:
+        active_ids = list_active_execution_ids()
+        if any(
+            normalize_key_for_win32(active_id)
+            == normalize_key_for_win32(req.executionId)
+            for active_id in active_ids
+        ) or task_key is None:
+            detail = f'执行 {req.executionId} 已在本执行器上活跃'
+        else:
+            detail = (
+                f'任务 {task_key} 与活跃执行的任务键归一化后同名'
+                f'（大小写不敏感文件系统会共享 .venvs 目录）'
+            )
         raise ExecutionRejected(
             400,
-            f'执行 {req.executionId} 已在本执行器上活跃',
+            detail,
         )
     # 派发世代：只在传入有限整数时记入上下文；旧中台不派该键 ⇒ 终态回调
     # 不新增 attemptSeq，行为与引入前逐字节一致。
@@ -3547,10 +3605,10 @@ def accept_execution(
 
     # OBS-01: 记录派发载荷的 W3C traceparent（HTTP 路由取请求头、pull 路径取
     # 载荷字段；缺省=无追踪），注入任务 env AUTOFLOW_TRACE_ID 并随回调回传关联。
-    if traceparent:
+    if is_valid_traceparent(traceparent):
         entry.traceparent = traceparent
         logger.info('Execution %s trace: %s', req.executionId,
-                    traceparent.split('-')[1] if '-' in traceparent else 'malformed')
+                    traceparent.split('-')[1])
 
     if not slot_pre_reserved:
         # E-01: 预留模式下跳过——调用方已占位（预留即正式占用），再计数即
@@ -3699,7 +3757,7 @@ async def reject_pulled_execution(execution_id: str, reason: str,
                 # **载荷侧**的行身份通道，与令牌路径无关，故在此补上——被拒派发
                 # 的收敛回调也要能被归到正确执行器行。
                 **_executor_callback_identity(),
-                **({'traceparent': traceparent} if traceparent else {}),
+                **({'traceparent': traceparent} if is_valid_traceparent(traceparent) else {}),
                 **({'attemptSeq': _attempt_seq} if _attempt_seq is not None else {}),
             },
             token,
@@ -3818,9 +3876,9 @@ async def _send_callback_batch_with_retry(url: str, items: list[dict]) -> bool:
     backoff as the single-item path. Returns True only on 2xx. Terminal 4xx
     (not 401/408/429) is not retried — the whole batch is rejected by admin."""
     token = await get_current_token() or _get_callback_token()
-    # node traceparentHeaderFor(requests): pick the first queued traceparent.
+    # node traceparentHeaderFor(requests): pick the first VALID queued traceparent.
     traceparent = next(
-        (it['traceparent'] for it in items if it.get('traceparent')), None)
+        (it['traceparent'] for it in items if is_valid_traceparent(it.get('traceparent'))), None)
     # B-2 parity: x-executor-address drives admin's per-executor rate limiting
     # (not per-egress-IP), so multi-executor NAT sharing never gets throttled.
     headers: dict = {}

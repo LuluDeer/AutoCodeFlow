@@ -3,7 +3,8 @@
  *
  * 为什么单独成文件：`WorkbenchInspector` 的主函数体已越过 300 行的函数体上限
  * （探测器按**最长函数体**计，页内局部 `renderXxx()` 不减少任何行）。这一页签
- * 是纯展示：3 个统计块 + 计划/审批/产物/文件上下文四段行化列表，全部只依赖
+ * 是纯展示：3 个统计块 + 计划/审批/产物三段行化列表。产物与「文件上下文」同源
+ * （detail.artifacts），已收口为唯一列表；全部只依赖
  * 传入的 `detail` 与两个跳转回调，没有自己的 state。
  *
  * 纯搬移：`data-testid`（workbench-inspector-facts / -zero / inspector-approval /
@@ -13,6 +14,7 @@
  */
 import { Button, Typography } from 'antd';
 import { DownloadOutlined, EyeOutlined, InboxOutlined } from '@ant-design/icons';
+import { WorkbenchEmptyState, WorkbenchStatusDot } from '@autocodeflow/workbench-ui';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { artifactsApi } from '../../../api/artifacts';
@@ -22,7 +24,8 @@ import type {
   WorkbenchSessionDetail,
 } from '../../../pages/workbench/types-public';
 import { clip, formatBytes, formatTime, parseArtifactUrl } from '../../../pages/workbench/format';
-import { approvalStatusLabel } from '../statusLabel';
+import { approvalDisplay } from '../statusLabel';
+import { ContextUsageCard } from './ContextUsage';
 
 const { Text } = Typography;
 
@@ -56,16 +59,27 @@ export default function InspectorFacts({
   if (!detail) {
     return (
       <div className="cxwb-inspector-scroll" data-testid="workbench-inspector-facts">
-        <div className="cx-empty cxwb-inspector-zero" data-testid="workbench-inspector-zero">
-          <span className="cx-empty-icon" aria-hidden="true"><InboxOutlined /></span>
-          <p className="cx-empty-title">{t('console.wb.inspectorEmpty')}</p>
-          <p className="cx-empty-desc">{t('console.wb.inspectorEmptyDesc')}</p>
-          <ul className="cxwb-intro-list cxwb-inspector-zero-list">
-            <li>{t('workbench.v2.planSummary')}</li>
-            <li>{t('workbench.v2.pendingApprovals')}</li>
-            <li>{t('workbench.inspector.artifacts', { count: '' }).replace(/[（(]\s*[）)]/, '')}</li>
-          </ul>
-        </div>
+        {/*
+         * R31 共享空态接入：无会话提示改由 @autocodeflow/workbench-ui 的
+         * WorkbenchEmptyState 承担结构；根节点保留既有 data-testid 与
+         * cx-empty / cxwb-inspector-zero 选择器，三个槽位仍走既有
+         * cx-empty-title / cx-empty-desc / cxwb-intro-list 类与文案键，
+         * 因此既有断言与视觉口径不变。
+         */}
+        <WorkbenchEmptyState
+          className="cx-empty cxwb-inspector-zero"
+          data-testid="workbench-inspector-zero"
+          icon={<InboxOutlined />}
+          title={<p className="cx-empty-title">{t('console.wb.inspectorEmpty')}</p>}
+          description={<p className="cx-empty-desc">{t('console.wb.inspectorEmptyDesc')}</p>}
+          action={(
+            <ul className="cxwb-intro-list cxwb-inspector-zero-list">
+              <li>{t('workbench.v2.planSummary')}</li>
+              <li>{t('workbench.v2.pendingApprovals')}</li>
+              <li>{t('workbench.inspector.artifacts', { count: '' }).replace(/[（(]\s*[）)]/, '')}</li>
+            </ul>
+          )}
+        />
       </div>
     );
   }
@@ -86,6 +100,8 @@ export default function InspectorFacts({
           <span className="cxwb-stat-label">{artifactLabel}</span>
         </div>
       </div>
+
+      <ContextUsageCard detail={detail} />
 
       <div className="cxwb-section">
         <div className="cxwb-section-head">
@@ -133,7 +149,7 @@ export default function InspectorFacts({
       <div className="cxwb-section">
         <div className="cxwb-section-head">
           <span className="cxwb-section-title">{t('workbench.v2.pendingApprovals')}</span>
-          <span className="cxwb-section-count">{approvals.length}</span>
+          <span className="cxwb-section-count">{pendingApprovals}</span>
         </div>
         {approvals.length > 0 ? (
           <>
@@ -149,12 +165,13 @@ export default function InspectorFacts({
                 title={t('workbench.inspector.jumpTimeline')}
                 onClick={() => onFocusApproval(item.approvalKey)}
               >
-                <span className={`cxwb-dot cxwb-dot--${item.status === 'pending' ? 'warning' : 'default'}`} aria-hidden="true" />
+                {/* R33：审批行状态点接共享原语；pending=warning，其余=neutral（与旧 default 同义）。 */}
+                <WorkbenchStatusDot tone={item.status === 'pending' ? 'warning' : 'neutral'} size="sm" />
                 <span className="cxwb-inspector-row-main">
                   <span className="cxwb-fact-name">{item.toolName}</span>
                   {item.reason ? <span className="cxwb-inspector-row-sub">{clip(item.reason, 90)}</span> : null}
                 </span>
-                <span className="cxwb-inspector-row-tail">{approvalStatusLabel(t, item.status)}</span>
+                <span className="cxwb-inspector-row-tail">{approvalDisplay(t, item).status}</span>
               </button>
             ))}
             <Button
@@ -220,22 +237,6 @@ export default function InspectorFacts({
         ) : <p className="cxwb-section-empty cxwb-section-empty--inline">{t('workbench.inspector.noArtifacts')}</p>}
       </div>
 
-      <div className="cxwb-section">
-        <div className="cxwb-section-head">
-          <span className="cxwb-section-title">{t('workbench.v2.fileContext')}</span>
-          <span className="cxwb-section-count">{artifacts.length}</span>
-        </div>
-        {artifacts.length > 0 ? (
-          <div className="cxwb-fact-list">
-            {artifacts.map((artifact) => (
-              <div key={artifact.id} className="cxwb-fact">
-                <span className="cxwb-fact-name">{artifact.name}</span>
-                <span className="cxwb-fact-value">{formatBytes(artifact.size)}</span>
-              </div>
-            ))}
-          </div>
-        ) : <p className="cxwb-section-empty cxwb-section-empty--inline">{t('workbench.v2.noFileContext')}</p>}
-      </div>
     </div>
   );
 }

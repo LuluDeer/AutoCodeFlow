@@ -1,0 +1,23 @@
+{
+  "$comment": [
+    "executor-desktop 客户端 UI 设计系统旧层棘轮基线（ui-design-system-guard.mjs 读）。",
+    "只减不增：主跑重新实测每个 metric，实测 > 基线 → 红并打印 delta；低于基线是好事（可显式 --write-baseline 下调）。",
+    "本文件只在显式 node apps/executor-desktop/scripts/ui-design-system-guard.mjs --write-baseline 时重写，普通主跑不写文件。",
+    "定义见 definition（与脚本 measureMetrics 一一对应；改定义须两侧同改）。"
+  ],
+  "asOf": "2026-12-18",
+  "metrics": {
+    "rawHexInStyles": 15,
+    "rawHexInStylesTokens": 140,
+    "legacyButtonRuleLines": 79,
+    "rawColorOutsideUi": 15,
+    "rawColorOutsideL0": 15
+  },
+  "definition": {
+    "rawHexInStyles": "src/renderer/styles/**/*.css 中除 src/renderer/styles/tokens.css 之外所有 CSS 全文（含注释）的裸色字面量出现次数：/\\b#[0-9a-fA-F]{3,8}\\b/ 的 #hex 与 /\\b(?:rgba?|hsla?|oklch|oklab)\\(/ 的 match 数之和（不剥注释）。",
+    "rawHexInStylesTokens": "src/renderer/styles/tokens.css 全文（含注释）的裸色字面量出现次数（同一正则；L0 基础值层，允许有）。",
+    "legacyButtonRuleLines": "src/renderer/styles/**/*.css 逐文件按行：先把 /* */ 块注释替换为等长空白（保留换行），再统计含 .btn（\\.btn\\b）的物理行数；一行只计 1 次。",
+    "rawColorOutsideUi": "src/renderer/**/*.{css,ts,tsx} 中排除 src/renderer/ui/ 与 L0 基础值层 src/renderer/styles/tokens.css 后的裸色字面量出现次数（同一 RAW_COLOR_RE，全文含注释）；覆盖旧层 styles 与页面/本地 agent 等非 ui 源，只减不增。",
+    "rawColorOutsideL0": "src/renderer/**/*.{css,ts,tsx} 全扫描面仅排除 L0 基础值层 src/renderer/styles/tokens.css（含 ui/）后的裸色字面量出现次数（同一 RAW_COLOR_RE，全文含注释）；与 ② 的 ui/ 零容忍互补，覆盖全 renderer 非 L0 源。"
+  }
+}

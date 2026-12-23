@@ -16,7 +16,7 @@ jest.mock("bcrypt");
 const makeRepo = (overrides: Partial<Record<string, jest.Mock>> = {}) => ({
   findOne: jest.fn(),
   findAndCount: jest.fn(),
-  find: jest.fn(),
+  find: jest.fn().mockResolvedValue([]),
   count: jest.fn().mockResolvedValue(1),
   create: jest.fn((d: any) => d),
   save: jest.fn((e: any) => Promise.resolve(e)),
@@ -975,8 +975,30 @@ describe("UsersService", () => {
   describe("update — isActive 写面（P1-1）", () => {
     it("禁用（isActive:false）进入列级 patch，且 bump sessionVersion（在途 JWT 即刻 401）", async () => {
       repo.findOne
-        .mockResolvedValueOnce({ id: 5, username: "bob", role: "user" })
-        .mockResolvedValueOnce({ id: 5, username: "bob", isActive: false });
+        .mockResolvedValueOnce({
+          id: 5,
+          username: "bob",
+          role: "user",
+          isActive: true,
+        })
+        .mockResolvedValueOnce({
+          id: 5,
+          username: "bob",
+          role: "user",
+          isActive: true,
+        })
+        .mockResolvedValueOnce({
+          id: 5,
+          username: "bob",
+          role: "user",
+          isActive: true,
+        })
+        .mockResolvedValueOnce({
+          id: 5,
+          username: "bob",
+          role: "user",
+          isActive: false,
+        });
       await service.update(5, { isActive: false } as any);
 
       // 列级 UPDATE 只带 isActive 一列（R32-C3 语义不因新列破坏）

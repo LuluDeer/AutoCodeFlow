@@ -5,13 +5,13 @@ export type InboxGroupKey = 'approvals' | 'needsInput' | 'signals';
 
 export const INBOX_GROUPS: ReadonlyArray<{
   key: InboxGroupKey;
-  /** 复用既有小节文案作为分组标题，避免引入未翻译的新 key。 */
+  /** 分组级标题键（独立于组内小节标题：approvals 组同时含 deployments 与 agentApprovals）。 */
   labelKey: string;
   sections: readonly InboxSectionKey[];
 }> = [
   {
     key: 'approvals',
-    labelKey: 'inbox.section.agentApprovals',
+    labelKey: 'inbox.group.approvals',
     sections: ['deployments', 'agentApprovals'],
   },
   {

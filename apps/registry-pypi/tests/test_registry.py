@@ -1163,6 +1163,99 @@ class TestFailClosedCredentials:
         assert app_module.REGISTRY_PASS == "custompass"
 
 
+# R33（AUDIT-PLATFORM F2）：弱口令黑名单覆盖「仓库发布过的样例 + 常见占位」，
+# 不只是 E-10 内置那一对。ALLOW_DEFAULT_CREDS=1 仅保留内置默认对/空密码的
+# 本地开发豁免，不能绕过新黑名单。
+class TestWeakCredentialBlacklistR33:
+    @staticmethod
+    def _reload_with_env(monkeypatch, tmp_path, user, password, allow_default=None):
+        monkeypatch.setenv("REGISTRY_USER", user)
+        monkeypatch.setenv("REGISTRY_PASS", password)
+        monkeypatch.setenv("PACKAGES_DIR", str(tmp_path))
+        if allow_default is None:
+            monkeypatch.delenv("ALLOW_DEFAULT_CREDS", raising=False)
+        else:
+            monkeypatch.setenv("ALLOW_DEFAULT_CREDS", allow_default)
+        import sys
+        sys.modules.pop("main", None)
+
+    def _assert_rejected(self, monkeypatch, tmp_path, capsys, user, password,
+                         allow_default=None):
+        self._reload_with_env(monkeypatch, tmp_path, user, password, allow_default)
+        with pytest.raises(SystemExit) as exc_info:
+            import main  # noqa: F401
+        assert exc_info.value.code == 1
+        err = capsys.readouterr().err
+        # 可操作：点名两个环境变量 + 要求强口令
+        assert "REGISTRY_USER" in err
+        assert "REGISTRY_PASS" in err
+        assert "strong" in err.lower()
+        # 安全：错误信息绝不回显实际口令（含样例字面量）
+        if password.strip():
+            assert password not in err
+        return err
+
+    @pytest.mark.parametrize("user,password", [
+        ("admin", "change_me"),          # 仓库 .env.example 曾发布的样例
+        ("admin", "changeme"),
+        ("admin", "Change_Me!"),
+        ("admin", "password"),
+        ("admin", "admin"),
+        ("admin", "admin123"),
+        ("registry-bot", "autoflow"),
+        ("registry-bot", "autoflow123"),
+        ("registry-bot", "Autoflow@2026"),
+        ("registry-bot", "password123"),
+        ("registry-bot", "P@ssw0rd123"),
+        ("registry-bot", "registry-bot123"),
+    ])
+    def test_weak_or_placeholder_credentials_rejected(
+            self, monkeypatch, tmp_path, capsys, user, password):
+        self._assert_rejected(monkeypatch, tmp_path, capsys, user, password)
+
+    def test_empty_password_rejected(self, monkeypatch, tmp_path, capsys):
+        err = self._assert_rejected(monkeypatch, tmp_path, capsys, "admin", "")
+        assert "empty" in err.lower()
+
+    def test_whitespace_password_rejected(self, monkeypatch, tmp_path, capsys):
+        self._assert_rejected(monkeypatch, tmp_path, capsys, "admin", "   ")
+
+    def test_empty_username_rejected(self, monkeypatch, tmp_path, capsys):
+        self._assert_rejected(monkeypatch, tmp_path, capsys, "",
+                              "Kj8#vQ2m!Zx9Lp4wT6")
+
+    @pytest.mark.parametrize("user,password", [
+        ("pypi-svc", "Kj8#vQ2m!Zx9Lp4wT6"),
+        ("registry-ops", "Qz7-Vt2-Mp9-Xr4Wn8K"),
+        ("ops", "N0t-A-W3ak-Pl4ceh0lder!"),
+    ])
+    def test_strong_password_still_starts(
+            self, monkeypatch, tmp_path, user, password):
+        self._reload_with_env(monkeypatch, tmp_path, user, password)
+        import main as app_module
+        assert app_module.REGISTRY_USER == user
+        assert app_module.REGISTRY_PASS == password
+
+    @pytest.mark.parametrize("user,password", [
+        ("admin", "change_me"),
+        ("admin", "password"),
+        ("registry-bot", "autoflow"),
+        ("registry-bot", "autoflow123"),
+        ("registry-bot", "changeme"),
+    ])
+    def test_allow_default_creds_cannot_bypass_weak_blacklist(
+            self, monkeypatch, tmp_path, capsys, user, password):
+        self._assert_rejected(monkeypatch, tmp_path, capsys, user, password,
+                              allow_default="1")
+
+    def test_allow_default_creds_only_exempts_builtin_pair(
+            self, monkeypatch, tmp_path, capsys):
+        # 既有豁免只认精确的 autoflow/autoflow123（见 TestFailClosedCredentials）；
+        # 同一用户名的其它弱变体仍被新黑名单拒绝。
+        self._assert_rejected(monkeypatch, tmp_path, capsys,
+                              "autoflow", "autoflow1234", allow_default="1")
+
+
 # ---------------------------------------------------------------------------
 # E-39（DEEP_REVIEW 0ef3bbe）：CORS 从 allow_origins=["*"] 收紧为显式白名单
 # （env REGISTRY_CORS_ORIGINS），未配置时不挂 CORS 中间件。

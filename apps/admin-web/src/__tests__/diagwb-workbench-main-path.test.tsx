@@ -169,7 +169,7 @@ describe('DIAGWB：工作台主路径硬伤修复', () => {
     expect(screen.queryByTestId('diagwb-sops-landing')).toBeNull();
   });
 
-  it('附件选择后正文进入草稿并在本地暂存，提交时诚实提示后端暂不支持', async () => {
+  it('附件选择后正文进入草稿并在本地暂存，提交时文本正文注入 prompt', async () => {
     const onSend = vi.fn();
     render(<WorkbenchComposer onSend={onSend} onCancel={vi.fn()} running={false} sending={false} />);
     const input = screen.getByTestId('workbench-composer-file') as HTMLInputElement;
@@ -181,14 +181,17 @@ describe('DIAGWB：工作台主路径硬伤修复', () => {
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     const draft = onSend.mock.calls[0][0] as {
+      prompt: string;
       attachmentNames: string[];
       attachments?: Array<{ name: string; content: string }>;
     };
+    expect(draft.prompt).toBe('分析附件\n\nAttached file: alpha.txt\nalpha-content');
     expect(draft.attachmentNames).toEqual(['alpha.txt']);
     expect(draft.attachments?.[0]?.content).toBe('alpha-content');
-    // 不伪造后端字段：序列化后的请求草稿仍只有文件名。
-    expect(JSON.stringify(draft)).not.toContain('alpha-content');
-    expect(screen.getByTestId('workbench-composer-attach-unsupported')).toBeTruthy();
+    // 非枚举 attachments 仍不进入序列化请求体；正文只通过 prompt 进入请求。
+    expect(Object.prototype.propertyIsEnumerable.call(draft, 'attachments')).toBe(false);
+    expect(JSON.stringify(draft)).not.toContain('"attachments"');
+    expect(screen.queryByTestId('workbench-composer-attach-unsupported')).toBeNull();
     expect(readStagedWorkbenchAttachments().some((item) => item.content === 'alpha-content')).toBe(true);
   });
 

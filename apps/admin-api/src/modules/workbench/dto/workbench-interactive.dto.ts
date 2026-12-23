@@ -32,6 +32,13 @@ export const WORKBENCH_APPROVAL_DECISIONS = [
 export type WorkbenchApprovalDecision =
   (typeof WORKBENCH_APPROVAL_DECISIONS)[number];
 
+/** 工作台审批的批准作用域：once=仅本次；session=派生会话级同参免审（缺省，与既有行为等价）。 */
+export const WORKBENCH_APPROVAL_SCOPES = ["once", "session"] as const;
+export type WorkbenchApprovalScope = (typeof WORKBENCH_APPROVAL_SCOPES)[number];
+
+/** 审批处置附言的长度上限（trim 后口径；controller / adapter 同用）。 */
+export const WORKBENCH_APPROVAL_NOTE_MAX_LENGTH = 500;
+
 /** 会话消息模式：followup 普通续问；steer 在等待期注入。 */
 export const WORKBENCH_MESSAGE_MODES = ["followup", "steer"] as const;
 export type WorkbenchMessageMode = (typeof WORKBENCH_MESSAGE_MODES)[number];
@@ -147,12 +154,21 @@ export class DecideWorkbenchApprovalDto {
 
   @ApiPropertyOptional({
     description:
-      "处置附言（可选；不参与服务端判定，仅供前端展示/排查，最长 500 字）",
-    maxLength: 500,
+      "批准作用域（仅 decision=grant 有效）：once=只批准本次、不派生会话级免审；session=派生本会话同工具同参数的免审（仅白名单工具；缺省=session，与既有行为等价）。deny/withdraw 忽略本字段",
+    enum: WORKBENCH_APPROVAL_SCOPES,
+  })
+  @IsOptional()
+  @IsIn(WORKBENCH_APPROVAL_SCOPES)
+  scope?: WorkbenchApprovalScope;
+
+  @ApiPropertyOptional({
+    description:
+      "处置附言（可选；不参与服务端判定。trim 后非空才落审计 detail.note，最长 500 字；缺失/纯空白不落）",
+    maxLength: WORKBENCH_APPROVAL_NOTE_MAX_LENGTH,
   })
   @IsOptional()
   @IsString()
-  @MaxLength(500)
+  @MaxLength(WORKBENCH_APPROVAL_NOTE_MAX_LENGTH)
   note?: string;
 }
 

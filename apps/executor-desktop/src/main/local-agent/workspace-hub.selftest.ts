@@ -73,6 +73,10 @@ const shim: Shim = (spec) => {
     // 不触碰 personalNode 路径；绑定形状的真实验证在 personal-node/lifecycle.selftest。
     return { normalizeBinding: () => null };
   }
+  // R23：config-store 新增的纯函数消毒模块（零 Electron 依赖），注入真实编译产物。
+  if (spec === './local-agent/r23-provider-fields') {
+    return require(path.join(root, 'r23-provider-fields'));
+  }
   if (spec === './config-recovery') {
     return {
       createStoreToleratingCorruption: ({ createStore }: { createStore: () => unknown }) => ({ store: createStore() }),

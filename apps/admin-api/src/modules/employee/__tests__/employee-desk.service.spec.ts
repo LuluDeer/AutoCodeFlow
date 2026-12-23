@@ -814,6 +814,42 @@ describe("EmployeeDeskService 配额闸门（employee-quota-v1 §3.2 A-3）", ()
     );
   });
 
+  it("Redis 锁异常 → 503 fail-closed，零 session/thread/消息（不静默降级放行）", async () => {
+    const state = baseState();
+    state.grants.find((g) => g.id === "g-a").quota = { dailyRuns: 1 };
+    const { service, sessions, threads, stream, audit } = makeService(state);
+    (service as any).redisLock = {
+      acquireLock: jest.fn().mockRejectedValue(new Error("redis down")),
+    };
+
+    await expect(
+      service.startSession("emp-a", { prompt: "hi" }, USER1),
+    ).rejects.toMatchObject({
+      errorCode: "DEPENDENCY_UNAVAILABLE",
+    });
+    expect(sessions.create).not.toHaveBeenCalled();
+    expect(threads.createForSession).not.toHaveBeenCalled();
+    expect(stream.sendMessageAndResume).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("Redis 锁等待超时 → 503 fail-closed，零 session/thread/消息", async () => {
+    const state = baseState();
+    state.grants.find((g) => g.id === "g-a").quota = { dailyRuns: 1 };
+    const { service, sessions, threads, stream } = makeService(state);
+    (service as any).redisLock = { acquireLock: jest.fn() };
+    (service as any).acquireRedisLockWithWait = jest
+      .fn()
+      .mockResolvedValue(null);
+
+    await expect(
+      service.startSession("emp-a", { prompt: "hi" }, USER1),
+    ).rejects.toMatchObject({ errorCode: "DEPENDENCY_UNAVAILABLE" });
+    expect(sessions.create).not.toHaveBeenCalled();
+    expect(threads.createForSession).not.toHaveBeenCalled();
+    expect(stream.sendMessageAndResume).not.toHaveBeenCalled();
+  });
+
   it("dailyRuns=2, monthlyRuns=1：第二次由 monthlyRuns 绑定（独立计量、取最小）", async () => {
     const state = baseState();
     state.grants.find((g) => g.id === "g-a").quota = {

@@ -71,7 +71,7 @@ export function finalizeToolFailure(
       patch: {
         // status 仍记 timeout：审计要能按「超时」筛出这类调用（与 error 区分）
         status: "timeout",
-        errorMessage: `结果未知（超时）：${input.message}`,
+        errorMessage: `结果未知（超时）：${safeMessage}`,
         durationMs,
         // C2：窗口关闭时刻（结果未知也是终局，时间戳让审计能圈出未知窗口）
         stateChangedAt: new Date(),
@@ -86,7 +86,7 @@ export function finalizeToolFailure(
       },
       warnLog:
         `Agent tool timeout (write tier, outcome unknown): session=${input.sessionId} ` +
-        `tool=${toolName} tier=${tier} — ${input.message}`,
+        `tool=${toolName} tier=${tier} — ${safeMessage}`,
       // 「未知」既不记 true 也不记 false —— 不改变连续失败计数。
       recordFailure: false,
     };

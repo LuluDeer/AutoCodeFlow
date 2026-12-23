@@ -980,7 +980,7 @@ class TestPullDispatch(_FastPullLoopMixin):
             200,
             json={'code': 0, 'message': 'ok',
                   'data': {'task': {'executionId': 'exec-77', 'task': {'id': 't1'},
-                                    'params': {}, 'traceparent': '00-trace-span-01'}}},
+                                    'params': {}, 'traceparent': '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'}}},
             request=httpx.Request('POST', 'http://test.com'),
         )
         await self._setup_common(monkeypatch, resp)
@@ -1003,7 +1003,7 @@ class TestPullDispatch(_FastPullLoopMixin):
         assert self.reserved_during_pull == 1
         assert self.pull_request_kwargs.get('json', {}).get('waitMs') == 25000
         assert accept_calls['req'].executionId == 'exec-77'
-        assert accept_calls['tp'] == '00-trace-span-01'
+        assert accept_calls['tp'] == '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'
         # 预留即正式占用：accept 必须收到预留模式标记，且 pull 循环不再释放
         # （账本保持 +1，由执行完成路径归还）
         assert accept_calls['slot_pre_reserved'] is True

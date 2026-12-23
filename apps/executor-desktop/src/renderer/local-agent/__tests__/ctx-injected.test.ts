@@ -22,6 +22,10 @@ import {
   type InjectedFile,
 } from '../context-budget';
 
+// R30：buildInjectedMessages 的提示文案跟随 getRendererLocale()；本 spec 断言 zh 文案，
+// 因此固定 Node 的 navigator.language（Node 26 默认 en-US，会把提示渲染成英文）。
+Object.defineProperty(globalThis, 'navigator', { value: { language: 'zh-CN' }, configurable: true, writable: true });
+
 function caseBodyAndTruncation(): void {
   resetInjectedContext('ctx-test-body');
   const raw = 'BODY-LINE-'.repeat(1_000);

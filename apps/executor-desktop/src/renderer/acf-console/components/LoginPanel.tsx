@@ -1,5 +1,7 @@
 /** AcfConsole 登录区：凭据输入、提交门禁、原位错误与登录中状态。 */
 import React from 'react';
+import { Lock, LogIn } from 'lucide-react';
+import { Button, Card, Field, Input } from '../../ui';
 import { ErrorBar, t } from './shared';
 
 /** CN-01：只记住用户名的白名单键；密码永不落盘，任何键都不存密码。 */
@@ -74,56 +76,68 @@ export default function LoginPanel({
   onRetry,
 }: LoginPanelProps): React.JSX.Element {
   return (
-    <form
-      className="acfc-login"
-      onSubmit={(e) => { e.preventDefault(); onSubmit(); }}
-      aria-busy={sessionLoading || submitting}
-    >
-      <h3>{t('acfConsole.login.title')}</h3>
-      <label className="acfc-field">
-        <span>{t('acfConsole.login.username')}</span>
-        <input
-          className="acfc-input"
-          autoComplete="username"
-          value={username}
-          placeholder={t('acfConsole.login.usernamePlaceholder')}
-          onChange={(e) => onUsernameChange(e.target.value)}
-          disabled={submitting}
-        />
-      </label>
-      <label className="acfc-field">
-        <span>{t('acfConsole.login.password')}</span>
-        <input
-          className="acfc-input"
-          type="password"
-          autoComplete="current-password"
-          value={password}
-          placeholder={t('acfConsole.login.passwordPlaceholder')}
-          onChange={(e) => onPasswordChange(e.target.value)}
-          disabled={submitting}
-        />
-      </label>
-      <label className="acfc-field acfc-remember">
-        <input
-          type="checkbox"
-          className="acfc-remember-checkbox"
-          data-testid="acfc-remember-username"
-          checked={rememberUsername}
-          onChange={(e) => onRememberChange(e.target.checked)}
-          disabled={submitting}
-        />
-        <span>{rememberLabel}</span>
-      </label>
-      <ErrorBar message={error} onRetry={error ? onRetry : undefined} />
-      <button
-        type="submit"
-        className="acfc-btn acfc-btn-primary"
-        // 会话读取（bootstrap/重试）进行中不允许并发提交登录，避免与在途 getSession 竞争。
-        disabled={submitting || sessionLoading || !username.trim() || !password}
+    <Card elevated className="p-6 shadow-sm">
+      <form
+        onSubmit={(e) => { e.preventDefault(); onSubmit(); }}
+        aria-busy={sessionLoading || submitting}
+        className="space-y-4"
       >
-        {submitting ? t('acfConsole.action.loggingIn') : t('acfConsole.action.login')}
-      </button>
-      <p className="acfc-hint">{t('acfConsole.login.hint')}</p>
-    </form>
+        <div className="flex items-center gap-2.5 pb-1">
+          <span className="flex size-8 items-center justify-center rounded-lg border border-border-subtle bg-subtle/70 text-fg-secondary" aria-hidden="true">
+            <Lock className="size-4" />
+          </span>
+          <h2 className="text-sm font-semibold tracking-tight text-fg-primary">{t('acfConsole.login.title')}</h2>
+        </div>
+
+        <Field label={t('acfConsole.login.username')}>
+          <Input
+            autoComplete="username"
+            value={username}
+            placeholder={t('acfConsole.login.usernamePlaceholder')}
+            onChange={(e) => onUsernameChange(e.target.value)}
+            disabled={submitting}
+          />
+        </Field>
+
+        <Field label={t('acfConsole.login.password')}>
+          <Input
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            placeholder={t('acfConsole.login.passwordPlaceholder')}
+            onChange={(e) => onPasswordChange(e.target.value)}
+            disabled={submitting}
+          />
+        </Field>
+
+        <label className="inline-flex items-center gap-2 text-xs text-fg-secondary cursor-pointer select-none">
+          <input
+            type="checkbox"
+            data-testid="acfc-remember-username"
+            checked={rememberUsername}
+            onChange={(e) => onRememberChange(e.target.checked)}
+            disabled={submitting}
+            className="size-3.5 rounded border-border-default accent-accent cursor-pointer"
+          />
+          <span>{rememberLabel}</span>
+        </label>
+
+        <ErrorBar message={error} onRetry={error ? onRetry : undefined} />
+
+        <Button
+          type="submit"
+          variant="primary"
+          size="md"
+          className="w-full"
+          loading={submitting}
+          disabled={submitting || sessionLoading || !username.trim() || !password}
+        >
+          {!submitting && <LogIn className="size-3.5" />}
+          <span>{submitting ? t('acfConsole.action.loggingIn') : t('acfConsole.action.login')}</span>
+        </Button>
+
+        <p className="text-xs leading-relaxed text-fg-muted">{t('acfConsole.login.hint')}</p>
+      </form>
+    </Card>
   );
 }

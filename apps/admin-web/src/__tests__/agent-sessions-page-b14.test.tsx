@@ -218,7 +218,9 @@ describe('恢复会话写操作确认', () => {
     expect(screen.getByText(/可能产生写操作与 token 成本/)).toBeTruthy();
     expect(agentApi.resume).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    // 抽屉里新增了「取消会话」按钮（I10），确认框的「取消」要限定在弹窗内取。
+    const confirmDialog = document.querySelector('.ant-modal-confirm') as HTMLElement;
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: /取\s*消/ }));
     Modal.destroyAll();
     document.querySelectorAll('.ant-modal-wrap, .ant-modal-root').forEach((n) => n.remove());
     expect(agentApi.resume).not.toHaveBeenCalled();

@@ -12,6 +12,17 @@ import type { UiLanguage } from './ui-language';
 import type { AcfSession } from './acf-console/types';
 import { normalizeBinding, type PersonalNodeBinding } from './personal-node/node-store';
 import log from './logger';
+import {
+  assertWritableProviderHeaders,
+  cleanProviderApiFormat,
+  cleanProviderEffort,
+  sanitizeProviderBaseUrl,
+  sanitizeProviderHeaders,
+  sanitizeProviderModelConfigs,
+  sanitizeProviderModels,
+  sanitizeProviderTimeoutMs,
+} from './local-agent/r23-provider-fields';
+import type { LocalModelConfig, ProviderApiFormat } from './local-agent/types';
 
 export interface AppConfig {
   configured: boolean;
@@ -97,6 +108,12 @@ export interface AppConfig {
   pullMode?: boolean;
 
   /**
+   * R14：本地工作台 Git 写操作总开关（stage / unstage / commit / push / switchBranch）。
+   * 默认 true（保持既有行为，用户可显式关闭）；旧配置缺该键由 defaults 补齐。
+   */
+  gitWriteEnabled: boolean;
+
+  /**
    * P7a（agent-and-deployment / ADR-022）：执行器 Agent 权限档位（09）。
    *
    * 全部可选、缺省即最保守（与 uv* / pullMode 同款兼容红线）：旧配置文件
@@ -176,6 +193,15 @@ export interface LocalAgentProviderRecord {
   temperature?: number;
   maxTokens?: number;
   enabled: boolean;
+  /** R23：多模型列表 / 每模型配置 / 请求格式 / 思考档位必须随白名单一起落盘。 */
+  models?: string[];
+  modelConfigs?: Record<string, LocalModelConfig>;
+  apiFormat?: ProviderApiFormat;
+  reasoningEffort?: string;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
+  timeoutMs?: number;
+  headers?: Record<string, string>;
 }
 
 // electron-store 11（conf 15）移除了 JSON schema（ajv）支持，旧 schema 里
@@ -222,6 +248,8 @@ const defaults = {
   // ARCH-33：默认 false = 保持既有 push 行为。旧配置文件缺该键时由 defaults
   // 补齐，升级后行为不变（兼容红线，与 uv* 字段同处置）。
   pullMode: false,
+  // R14：Git 写操作开关默认开启（保持既有行为）；用户可显式关闭。
+  gitWriteEnabled: true,
   // P7a（ADR-022）：Agent 权限档位默认 **minimal**（什么都不允许）。
   // 选 minimal 而非 standard 作默认，是因为这是一次信任模型变更——09 §1
   // 「默认最保守」原则要求开箱即用档位为「什么都不能做」；且旧配置文件
@@ -376,6 +404,8 @@ export class ConfigStore {
       this.store.set('workDir', path.join(app.getPath('userData'), 'tasks'));
     }
     this.migratePlaintextToken();
+    // R30：存量配置里的认证类自定义 headers 在启动迁移时剔除，避免明文继续落盘。
+    this.migrateProviderAuthHeaders();
     // P3-2：构造路径可能没有触发写盘（文件不存在时 chmod 静默跳过），
     // 每次保存后的收紧才是常态生效点；此处覆盖"存量 0644 文件"场景。
     hardenConfigFilePermissions(ConfigStore.configFilePath());
@@ -409,6 +439,33 @@ export class ConfigStore {
     }
     // enc === null → safeStorage unavailable/failed: plaintext stays, the
     // once-per-launch warn was already emitted by token-crypto.
+  }
+
+  /**
+   * R30（headers-secret）：把历史版本写入的认证类自定义 headers 从磁盘剔除。
+   * 复用读面同一份消毒函数（认证头直接丢弃、普通头原样保留），只在确有变化时
+   * 写回；不记录任何头值，日志只提示用户改用 API Key 字段。
+   */
+  private migrateProviderAuthHeaders(): void {
+    const rows = this.store.get('localAgentProviders');
+    if (!Array.isArray(rows)) return;
+    let changed = false;
+    const next: LocalAgentProviderRecord[] = rows.map((raw: LocalAgentProviderRecord) => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+      if (!raw.headers || typeof raw.headers !== 'object' || Array.isArray(raw.headers)) return raw;
+      const before = Object.keys(raw.headers).length;
+      const headers = sanitizeProviderHeaders(raw.headers);
+      const after = headers ? Object.keys(headers).length : 0;
+      if (before === after) return raw;
+      changed = true;
+      const copy = { ...raw } as LocalAgentProviderRecord & Record<string, unknown>;
+      if (headers) copy.headers = headers;
+      else delete copy.headers;
+      return copy;
+    });
+    if (!changed) return;
+    this.store.set('localAgentProviders', next);
+    log.warn('[L-CORE] 已移除 provider 自定义 headers 中的认证类请求头，请改用 API Key 字段');
   }
 
   /**
@@ -490,6 +547,12 @@ export class ConfigStore {
    */
   get<K extends keyof AppConfig>(key: K): AppConfig[K] {
     return this.store.get(key) as AppConfig[K];
+  }
+
+  /** R14：Git 写开关读取；缺失/非布尔按 true 处理（保持既有行为）。 */
+  getGitWriteEnabled(): boolean {
+    const raw = this.store.get('gitWriteEnabled');
+    return typeof raw === 'boolean' ? raw : true;
   }
 
   /**
@@ -575,6 +638,8 @@ export class ConfigStore {
         model,
         enabled: p.enabled !== false,
       };
+      // R30：写路径唯一闸——认证类请求头属于凭据，必须走 API Key 字段。
+      assertWritableProviderHeaders(p.headers);
       if (p.apiKeyEnc !== undefined && typeof p.apiKeyEnc !== 'string') {
         throw new Error(
           `provider「${id}」的 apiKeyEnc 类型非法：只接受 enc:ss: 加密信封、掩码或空值`,
@@ -669,6 +734,26 @@ export class ConfigStore {
       if (Number.isFinite(p.maxTokens)) {
         rec.maxTokens = Math.min(128_000, Math.max(1, Math.floor(Number(p.maxTokens))));
       }
+      // R23：旧白名单只保留 id/label/baseUrl/model/鉴权/温度/maxTokens，
+      // 把设置页保存的 modelConfigs（含 reasoningEffort / thinkingBudget）
+      // 与 apiFormat 全丢了 —— 下次 resolveProviderLlm 读不到，思考配置静默失效。
+      // 这里统一走纯函数消毒（与 provider.ts 写路径同语义），不触碰 apiKey 安全语义。
+      const models = sanitizeProviderModels(p.models);
+      if (models) rec.models = models;
+      const modelConfigs = sanitizeProviderModelConfigs(p.modelConfigs);
+      if (modelConfigs) rec.modelConfigs = modelConfigs;
+      const apiFormat = cleanProviderApiFormat(p.apiFormat);
+      if (apiFormat) rec.apiFormat = apiFormat;
+      const effort = cleanProviderEffort(p.reasoningEffort);
+      if (effort) rec.reasoningEffort = effort;
+      if (typeof p.supportsVision === 'boolean') rec.supportsVision = p.supportsVision;
+      if (typeof p.supportsTools === 'boolean') rec.supportsTools = p.supportsTools;
+      const timeoutMs = sanitizeProviderTimeoutMs(p.timeoutMs);
+      if (timeoutMs !== undefined) rec.timeoutMs = timeoutMs;
+      // R30：认证类项由 assertWritableProviderHeaders 拒绝；这里再按读面规则
+      // 消毒一次，保证任何绕过闸的调用方也不会把认证头明文落盘。
+      const headers = sanitizeProviderHeaders(p.headers);
+      if (headers) rec.headers = headers;
       cleaned.push(rec);
     }
     return cleaned.slice(0, 50);
@@ -695,6 +780,15 @@ export class ConfigStore {
    */
   touchRecentWorkspace(picked: string): string[] {
     const next = touchRecentWorkspace(this.getRecentWorkspaces(), picked);
+    this.setRaw('recentWorkspaces', next);
+    return next;
+  }
+
+  /** 从最近工作区列表移除（只影响列表，不删除本地目录）。 */
+  removeRecentWorkspace(picked: string): string[] {
+    const clean = typeof picked === 'string' ? picked.trim() : '';
+    if (!clean) return this.getRecentWorkspaces();
+    const next = this.getRecentWorkspaces().filter((item) => item !== clean);
     this.setRaw('recentWorkspaces', next);
     return next;
   }
@@ -823,6 +917,7 @@ export class ConfigStore {
       'notifyQuietStart', 'notifyQuietEnd', 'theme', 'logLevel', 'uiLanguage',
       'uvPath', 'uvPythonInstallDir', 'uvPythonInstallMirror',
       'interpreterDownloadTimeoutMs', 'pypiRegistryUrl', 'pullMode',
+      'gitWriteEnabled',
       'agentPermissionProfile', 'agentCodeExecution', 'agentSandboxBackend',
       'agentHostAccess', 'agentTaskExecution', 'agentAllowedApps',
       'agentAllowedDomains', 'agentEnabled',
@@ -851,6 +946,8 @@ export class ConfigStore {
     for (const key of ['autoStart', 'autoStartExecutor', 'notifyEnabled', 'notifyQuietHoursEnabled', 'pullMode', 'agentEnabled']) {
       if (key in out && typeof out[key] !== 'boolean') delete out[key];
     }
+    // R14：读面把缺失/非布尔归一化为 true（保持既有行为）；只有显式 false 才关闭。
+    out.gitWriteEnabled = out.gitWriteEnabled !== false;
     out.configured = raw.configured === true;
     out.executorToken = typeof raw.executorToken === 'string' && raw.executorToken !== '' ? TOKEN_MASK : '';
     // executorToken 不走通用白名单（密钥键单独处理）。
@@ -862,6 +959,28 @@ export class ConfigStore {
         for (const key of ['id', 'label', 'baseUrl', 'model', 'temperature', 'maxTokens', 'enabled']) {
           if (key in p) view[key] = p[key];
         }
+        // R31（baseUrl-credential）：baseUrl 可能内嵌 userinfo/query 凭据，
+        // 读面只回显剥离凭据后的地址（普通 baseUrl 逐字不变）。
+        const baseUrl = sanitizeProviderBaseUrl(p.baseUrl);
+        if (baseUrl !== undefined) view.baseUrl = baseUrl;
+        else delete view.baseUrl;
+        // R23：读面补齐落盘白名单字段，统一复用 R23 消毒函数；坏值丢弃或钳制，
+        // 不引入新的安全语义，也不触碰 apiKey / apiKeyEnc 的加密与掩码规则。
+        const models = sanitizeProviderModels(p.models);
+        if (models) view.models = models;
+        const modelConfigs = sanitizeProviderModelConfigs(p.modelConfigs);
+        if (modelConfigs) view.modelConfigs = modelConfigs;
+        const apiFormat = cleanProviderApiFormat(p.apiFormat);
+        if (apiFormat) view.apiFormat = apiFormat;
+        const effort = cleanProviderEffort(p.reasoningEffort);
+        if (effort) view.reasoningEffort = effort;
+        if (typeof p.supportsVision === 'boolean') view.supportsVision = p.supportsVision;
+        if (typeof p.supportsTools === 'boolean') view.supportsTools = p.supportsTools;
+        const timeoutMs = sanitizeProviderTimeoutMs(p.timeoutMs);
+        if (timeoutMs !== undefined) view.timeoutMs = timeoutMs;
+        // R30：读面复用同一消毒函数——认证类头整项剔除，明文绝不跨桥。
+        const headers = sanitizeProviderHeaders(p.headers);
+        if (headers) view.headers = headers;
         const hasKey =
           (typeof p.apiKeyEnc === 'string' && p.apiKeyEnc !== '') ||
           (typeof p.apiKey === 'string' && p.apiKey !== '');

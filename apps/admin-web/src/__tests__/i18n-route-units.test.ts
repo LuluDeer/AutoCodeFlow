@@ -197,6 +197,28 @@ const REMOVED_BY_P4E_ESCALATION_ACTIONABLE = [
   'orch.takeover.disabled',
 ] as const;
 
+/**
+ * 第 12 轮工作台视觉/交互落地：空态 eyebrow 小字被标题层级链取代；
+ * 审批「下一步」引导行与空摘要占位随决策卡重设计移除，三条文案零引用删除。
+ * 与既有死键同口径登记，反向断言钉住「它们确实不在单元里」。
+ */
+const REMOVED_BY_R12_WORKBENCH_COPY = [
+  'console.wb.eyebrow',
+  'console.wb.dockHint',
+  'workbench.approval.noDigest',
+] as const;
+
+/**
+ * R30 中台线：检查面板去重后「本次会话暂无文件上下文」占位行被移除，
+ * `workbench.v2.noFileContext` 零引用删除（同既有死键口径，反向断言仍钉住它不在单元里）。
+ */
+const REMOVED_BY_R30_INSPECTOR_DEDUPE = [
+  'workbench.v2.noFileContext',
+] as const;
+
+/** R33 AUDIT-UI §2.2：审批 scope 按钮改诚实口径后，'本次会话允许' 零引用删除（与后端同参派生语义不符）。 */
+const REMOVED_BY_R33_GRANT_SESSION_HONESTY = ['workbench.approval.grantSession'] as const;
+
 const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_SIBLING_SLICE,
   ...REMOVED_BY_R20_DEAD_GUIDE,
@@ -204,6 +226,9 @@ const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_R26_STREAM_CHIP,
   ...REMOVED_BY_R352_TRIGGER_ACTIONS,
   ...REMOVED_BY_P4E_ESCALATION_ACTIONABLE,
+  ...REMOVED_BY_R12_WORKBENCH_COPY,
+  ...REMOVED_BY_R30_INSPECTOR_DEDUPE,
+  ...REMOVED_BY_R33_GRANT_SESSION_HONESTY,
   // R374：R7 移除重复「项目范围」chip 后零引用的死键（同既有死键口径）。
   ...['console.scope.label'],
 ]);

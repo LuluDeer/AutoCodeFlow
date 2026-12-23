@@ -74,6 +74,35 @@ class TestParseControlCommand:
     def test_missing_command_id_rejected(self):
         assert commands.parse_control_command({'type': 'deploy'}) is None
 
+    @pytest.mark.parametrize('command_id', [
+        '',                          # 空串
+        'not a uuid !!!',            # 空格 / 标点
+        '.leading',                  # 首字符必须是字母数字
+        '-leading',
+        'has/slash',
+        'line\nbreak',
+        'x' * 129,                   # 超 128 字符
+        '命令',                       # 非 ASCII
+    ])
+    def test_malformed_command_id_rejected(self, command_id):
+        # R35-Q5：与 node ControlCommandSchema 同形状（_COMMAND_ID_RE.fullmatch）。
+        # 此前只判「非空 str」，畸形 id 会被执行、回执再被 admin @IsUUID() 400 丢弃。
+        assert commands.parse_control_command(
+            {'commandId': command_id, 'type': 'deploy'}
+        ) is None
+
+    @pytest.mark.parametrize('command_id', [
+        'c1',
+        'cmd-42.v1_ok',              # 不收紧到 UUID：协议允许的形状都收
+        'a' * 128,
+    ])
+    def test_protocol_shaped_command_id_accepted(self, command_id):
+        parsed = commands.parse_control_command(
+            {'commandId': command_id, 'type': 'deploy'}
+        )
+        assert parsed is not None
+        assert parsed['commandId'] == command_id
+
     def test_missing_type_rejected(self):
         assert commands.parse_control_command({'commandId': 'c1'}) is None
 

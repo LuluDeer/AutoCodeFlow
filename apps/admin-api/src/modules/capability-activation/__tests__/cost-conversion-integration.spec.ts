@@ -309,9 +309,12 @@ describe("成本线 P1 · convertToAmount 接进 stats 顶层 dualBasis", () => 
       "design:paramtypes",
       CapabilityActivationService,
     ) as unknown[];
-    expect(params).toHaveLength(5);
+    // R37 C3 末尾追加第 6 位 @Optional @Inject(ACTIVATION_OWNERSHIP_PORT)
+    // （结构接口 → Object，靠显式 token 注入，不改变前 5 位定位参数）。
+    expect(params).toHaveLength(6);
     expect(params[3]).toBe(PriceService);
     expect(params[4]).toBe(TokenSamplePort);
+    expect(params[5]).toBe(Object);
   });
 
   it("⑪ 聚合查询失败 → fail-soft 空数组，但错误钩子留痕（不静默吞 SQL 错误）", async () => {

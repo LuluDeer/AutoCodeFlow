@@ -56,7 +56,15 @@ from .http import HttpClientError
 
 # CallbackItemDto field constraints (keep in sync with the admin DTO).
 ERROR_MESSAGE_MAX_LENGTH = 4096
+# Callback ``logs`` cap, measured in UTF-16 code units (JavaScript
+# ``String.length``): 512,000 astral characters are 1,024,000 units. Truncation
+# never splits a surrogate pair, so a summary may end slightly shorter.
 LOGS_MAX_LENGTH = 512_000
+# admin-api's execution-callback controller rejects empty batches
+# (EXECUTION_CALLBACK_BATCH_EMPTY) and batches over 100 items
+# (EXECUTION_CALLBACK_BATCH_TOO_LARGE) as a whole with HTTP 400 — and 4xx is
+# not retried. report() rejects both locally before issuing any request.
+CALLBACK_BATCH_MAX_ITEMS = 100
 
 # NETOPT-10-1: bounded retry for report(). A single transient network blip
 # previously lost the terminal callback entirely — the execution then sat
@@ -114,6 +122,35 @@ VALID_FAILURE_REASONS = frozenset({
     "killed",
     "unknown",
 })
+
+
+def _truncate_to_utf16_units(value: str, max_units: int = LOGS_MAX_LENGTH) -> str:
+    """Truncate ``value`` to at most ``max_units`` UTF-16 code units.
+
+    The callback ``logs`` budget follows JavaScript ``String.length`` (UTF-16
+    code units): 512,000 astral characters are 1,024,000 units. Python's
+    ``len()`` counts code points, so account for each astral code point as two
+    units. Python strings are indexed by code point, so slicing here never
+    splits a surrogate pair; the returned prefix can be one unit shorter than
+    the budget (e.g. when the next character is an emoji). The installed
+    admin validator.js ``isLength`` currently discounts surrogate pairs, so
+    this is a conservative defensive cap rather than a reproduction of a 400.
+    """
+    # P-05: O(1) cheap fast path — 2 * len(value) is an upper bound on the
+    # UTF-16 code-unit count, so short strings need no loop at all. Beware:
+    # `len(value) <= max_units` alone is UNSAFE (512k astral chars already
+    # occupy 1,024,000 UTF-16 units). Never encode the whole string here:
+    # a multi-MB summary used to allocate a ~2x temporary bytes buffer before
+    # discarding everything past the cap.
+    if len(value) * 2 <= max_units:
+        return value
+    used = 0
+    for index, char in enumerate(value):
+        width = 2 if ord(char) > 0xFFFF else 1
+        if used + width > max_units:
+            return value[:index]
+        used += width
+    return value
 
 
 def _parse_retry_after(raw: Any) -> Optional[float]:
@@ -312,11 +349,27 @@ class CallbackClient:
         expose the stable code — R177-A1). HttpClientError subclasses
         httpx.HTTPStatusError, so pre-existing ``except`` clauses still match.
 
+        Raises ValueError before any HTTP call when ``items`` is empty or has
+        more than :data:`CALLBACK_BATCH_MAX_ITEMS` entries: admin-api rejects
+        such a batch as a whole (``EXECUTION_CALLBACK_BATCH_EMPTY`` /
+        ``EXECUTION_CALLBACK_BATCH_TOO_LARGE``) and 4xx is not retried.
+
         429/503 的重试尊重服务端 Retry-After（delta-seconds 或 HTTP-date），
         单次等待封顶 CALLBACK_RETRY_MAX_WAIT_S——尊重但不被钉死（R177-A1）。
         """
         if not self.enabled:
             raise CallbackDisabledError(self.disabled_reason)
+        batch_size = len(items)
+        if batch_size == 0:
+            raise ValueError(
+                "callback batch is empty; admin-api requires between 1 and "
+                f"{CALLBACK_BATCH_MAX_ITEMS} items (EXECUTION_CALLBACK_BATCH_EMPTY)"
+            )
+        if batch_size > CALLBACK_BATCH_MAX_ITEMS:
+            raise ValueError(
+                f"callback batch has {batch_size} items but admin-api accepts at most "
+                f"{CALLBACK_BATCH_MAX_ITEMS} (EXECUTION_CALLBACK_BATCH_TOO_LARGE)"
+            )
         payload = [self._with_defaults(item) for item in items]
         # NETOPT-10-1: retry network-layer failures and 5xx/429 with bounded
         # exponential backoff + jitter. Non-retryable 4xx keep single-shot
@@ -493,7 +546,7 @@ class CallbackClient:
         if self.device_fingerprint:
             item["deviceFingerprint"] = self.device_fingerprint
         if summary:
-            item["logs"] = summary[:LOGS_MAX_LENGTH]
+            item["logs"] = _truncate_to_utf16_units(summary)
         if duration_ms is not None:
             item["durationMs"] = duration_ms
         return self.report([item])
@@ -527,7 +580,7 @@ class CallbackClient:
         if self.device_fingerprint:
             item["deviceFingerprint"] = self.device_fingerprint
         if summary:
-            item["logs"] = summary[:LOGS_MAX_LENGTH]
+            item["logs"] = _truncate_to_utf16_units(summary)
         if duration_ms is not None:
             item["durationMs"] = duration_ms
         return self.report([item])

@@ -21,6 +21,17 @@
  */
 
 import type { AppConfig } from './config-store';
+import {
+  cleanProviderApiFormat,
+  cleanProviderEffort,
+  extractProviderBaseUrlSecrets,
+  isAuthProviderHeaderName,
+  sanitizeProviderBaseUrl,
+  sanitizeProviderHeaders,
+  sanitizeProviderModelConfigs,
+  sanitizeProviderModels,
+  sanitizeProviderTimeoutMs,
+} from './local-agent/r23-provider-fields';
 
 /**
  * 掩码哨兵。与 config-store.ts 的 TOKEN_MASK 同值——刻意**不从** config-store
@@ -144,6 +155,8 @@ export const IMPORTABLE_CONFIG_KEYS = [
   'interpreterDownloadTimeoutMs',
   'pypiRegistryUrl',
   'pullMode',
+  // R14：本地工作台 Git 写操作总开关（默认 true，用户可显式关闭）。
+  'gitWriteEnabled',
   'agentPermissionProfile',
   'agentCodeExecution',
   'agentSandboxBackend',
@@ -256,9 +269,12 @@ export function parseImportedConfig(raw: unknown): ImportParseResult {
     }
     out.localAgentProviders = rawProviders.map((p) => {
       const clean: Record<string, unknown> = {};
-      for (const key of ['id', 'label', 'baseUrl', 'model', 'temperature', 'maxTokens', 'enabled']) {
+      for (const key of ['id', 'label', 'model', 'temperature', 'maxTokens', 'enabled']) {
         if (key in p) clean[key] = p[key];
       }
+      // R31（baseUrl-credential）：导入文件里的 baseUrl 同样先剥掉 userinfo/query。
+      const baseUrl = sanitizeProviderBaseUrl(p.baseUrl);
+      if (baseUrl !== undefined) clean.baseUrl = baseUrl;
       const secret = p.apiKeyEnc ?? p.apiKey;
       // constant-time-exempt: 只与展示用占位符 EXPORT_TOKEN_MASK 或空串比较，判断“未修改”
       if (typeof secret === 'string' && (secret === EXPORT_TOKEN_MASK || secret === '')) {
@@ -305,9 +321,12 @@ export function buildConfigExportPayload(cfg: object, now: Date = new Date()): C
       }
       const src = p as Record<string, unknown>;
       const clean: Record<string, unknown> = {};
-      for (const k of ['id', 'label', 'baseUrl', 'model', 'temperature', 'maxTokens', 'enabled']) {
+      for (const k of ['id', 'label', 'model', 'temperature', 'maxTokens', 'enabled']) {
         if (k in src) clean[k] = src[k];
       }
+      // R31（baseUrl-credential）：导出前剥掉 baseUrl 内嵌的 userinfo/query 凭据。
+      const baseUrl = sanitizeProviderBaseUrl(src.baseUrl);
+      if (baseUrl !== undefined) clean.baseUrl = baseUrl;
       const key = src.apiKeyEnc ?? src.apiKey;
       // constant-time-exempt: 同上，展示占位符/空串判断，不比较真实密钥
       if (typeof key === 'string' && (key === EXPORT_TOKEN_MASK || key === '')) {
@@ -426,7 +445,25 @@ export function collectDiagnosticKnownSecrets(
   if (Array.isArray(providers)) {
     for (const provider of providers) {
       if (provider && typeof provider === 'object') {
-        add((provider as Record<string, unknown>).apiKeyEnc);
+        const rec = provider as Record<string, unknown>;
+        add(rec.apiKeyEnc);
+        add(rec.apiKey);
+        // R31：baseUrl 内嵌的 userinfo / 凭据类 query 值同样进子串抹除集合。
+        for (const part of extractProviderBaseUrlSecrets(rec.baseUrl)) {
+          if (isRealSecret(part)) secrets.add(part);
+        }
+        // 整条带凭据的 URL 也进抹除集合（短 userinfo/query 值可能被长度阈值跳过）。
+        if (typeof rec.baseUrl === 'string' && isRealSecret(rec.baseUrl)
+          && sanitizeProviderBaseUrl(rec.baseUrl) !== rec.baseUrl.trim()) {
+          secrets.add(rec.baseUrl.trim());
+        }
+        // R30：存量自定义 headers 里的认证头值也要进子串抹除集合——
+        // 自由文本日志里常出现 "Bearer xxx" / "x-api-key: xxx"。
+        if (rec.headers && typeof rec.headers === 'object' && !Array.isArray(rec.headers)) {
+          for (const [name, value] of Object.entries(rec.headers as Record<string, unknown>)) {
+            if (isAuthProviderHeaderName(name)) add(value);
+          }
+        }
       }
     }
   }
@@ -470,6 +507,53 @@ function asText(value: unknown, max: number = DIAGNOSTIC_FIELD_MAX_CHARS): strin
 }
 
 /**
+ * R30：诊断报告里的 provider 逐条投影。与 config-store.getAllMasked 同口径：
+ * 认证类自定义头整项剔除（不回显值），apiKey/apiKeyEnc 恒掩码，普通自定义头
+ * 与非敏感配置照常保留（排障价值不因脱敏归零）。返回剪裁后的 JSON 字符串，
+ * 保持原有「localAgentProviders 是字符串数组」形状与单字段长度上限。
+ */
+function projectProviderForDiagnostics(
+  raw: unknown,
+  scrub: (text: string) => string,
+): { text: string; redacted: boolean } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { text: scrub(asText(raw) ?? DIAGNOSTIC_REDACTED), redacted: false };
+  }
+  const p = raw as Record<string, unknown>;
+  const view: Record<string, unknown> = {};
+  for (const key of ['id', 'label', 'model', 'temperature', 'maxTokens', 'enabled']) {
+    if (key in p) view[key] = p[key];
+  }
+  // R31（baseUrl-credential）：baseUrl 内嵌的 userinfo/query 凭据不进诊断。
+  const baseUrl = sanitizeProviderBaseUrl(p.baseUrl);
+  if (baseUrl !== undefined) view.baseUrl = baseUrl;
+  const models = sanitizeProviderModels(p.models);
+  if (models) view.models = models;
+  const modelConfigs = sanitizeProviderModelConfigs(p.modelConfigs);
+  if (modelConfigs) view.modelConfigs = modelConfigs;
+  const apiFormat = cleanProviderApiFormat(p.apiFormat);
+  if (apiFormat) view.apiFormat = apiFormat;
+  const effort = cleanProviderEffort(p.reasoningEffort);
+  if (effort) view.reasoningEffort = effort;
+  if (typeof p.supportsVision === 'boolean') view.supportsVision = p.supportsVision;
+  if (typeof p.supportsTools === 'boolean') view.supportsTools = p.supportsTools;
+  const timeoutMs = sanitizeProviderTimeoutMs(p.timeoutMs);
+  if (timeoutMs !== undefined) view.timeoutMs = timeoutMs;
+  const headers = sanitizeProviderHeaders(p.headers);
+  if (headers && Object.keys(headers).length > 0) view.headers = headers;
+  let redacted = typeof p.baseUrl === 'string' && baseUrl !== p.baseUrl;
+  if (p.headers && typeof p.headers === 'object' && !Array.isArray(p.headers)) {
+    redacted = redacted || Object.keys(p.headers as Record<string, unknown>).some(isAuthProviderHeaderName);
+  }
+  const hasKey =
+    (typeof p.apiKeyEnc === 'string' && p.apiKeyEnc !== '') ||
+    (typeof p.apiKey === 'string' && p.apiKey !== '');
+  view.apiKeyEnc = hasKey ? DIAGNOSTIC_REDACTED : '';
+  if (hasKey) redacted = true;
+  return { text: scrub(asText(view) ?? DIAGNOSTIC_REDACTED), redacted };
+}
+
+/**
  * 诊断报告的配置投影：白名单 + 凭据键一律掩码。
  *
  * 与 buildConfigExportPayload **刻意不同**：那个函数遇到未掩码 token 会抛错
@@ -496,6 +580,18 @@ function projectConfigForDiagnostics(
       // 凭据键：**总是**输出掩码（不输出"有没有配"以外的任何信息）。
       config[key] = DIAGNOSTIC_REDACTED;
       if (isRealSecret(value)) redactedKeys.push(key);
+      continue;
+    }
+    if (key === 'localAgentProviders') {
+      // R30：不能整项 JSON 化——那会把 headers 里的认证头明文带进报告。
+      const rows = Array.isArray(value) ? value.slice(0, 50) : [];
+      let redacted = false;
+      config[key] = rows.map((row) => {
+        const projected = projectProviderForDiagnostics(row, scrub);
+        if (projected.redacted) redacted = true;
+        return projected.text;
+      });
+      if (redacted && !redactedKeys.includes(key)) redactedKeys.push(key);
       continue;
     }
     if (Array.isArray(value)) {
@@ -672,6 +768,20 @@ export function buildDiagnosticReport(inputs: DiagnosticInputs): DiagnosticRepor
   for (const key of DIAGNOSTIC_SECRET_KEYS) {
     const value = config[key];
     if (isRealSecret(value)) secrets.add(value as string);
+  }
+  // R31：即便调用侧漏传 knownSecrets，provider baseUrl 内嵌的凭据片段也要
+  // 进子串抹除集合（自由文本日志可能原样打印带凭据的 URL）。
+  for (const provider of Array.isArray(config.localAgentProviders) ? config.localAgentProviders : []) {
+    if (provider && typeof provider === 'object' && !Array.isArray(provider)) {
+      const rawBaseUrl = (provider as Record<string, unknown>).baseUrl;
+      for (const part of extractProviderBaseUrlSecrets(rawBaseUrl)) {
+        if (isRealSecret(part)) secrets.add(part);
+      }
+      if (typeof rawBaseUrl === 'string' && isRealSecret(rawBaseUrl)
+        && sanitizeProviderBaseUrl(rawBaseUrl) !== rawBaseUrl.trim()) {
+        secrets.add(rawBaseUrl.trim());
+      }
+    }
   }
   const secretList = [...secrets];
   const scrub = (text: string): string => scrubKnownSecrets(text, secretList);

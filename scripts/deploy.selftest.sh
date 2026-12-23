@@ -49,6 +49,14 @@ assert_exit() {
     fi
 }
 
+# 可移植的「sed 就地编辑」：GNU sed 的 `sed -i '...' file` 在 BSD sed（macOS）
+# 会被解析成备份后缀，报 invalid command code。两边都支持的是「写临时文件再
+# 替换」——不改编辑表达式本身，行为等价。
+sed_inplace() {
+    local expr="$1" file="$2" tmp="$2.tmp.$$"
+    sed "$expr" "$file" > "$tmp" && mv "$tmp" "$file" || { rm -f "$tmp"; return 1; }
+}
+
 [ -f "$DEPLOY" ] || { echo "找不到 deploy.sh: $DEPLOY" >&2; exit 1; }
 
 printf '\n=== deploy.sh 自检 ===\n\n'
@@ -202,7 +210,7 @@ else
 fi
 
 # CORS 含回环地址且未显式放行 → 必须被拒（口径与 configuration.ts 一致）
-sed -i 's|^CORS_ORIGINS=.*|CORS_ORIGINS=http://localhost|' "$tmp_dir/.env"
+sed_inplace 's|^CORS_ORIGINS=.*|CORS_ORIGINS=http://localhost|' "$tmp_dir/.env"
 out="$(cd "$tmp_dir" && bash ./deploy.sh --env production --i-know-its-production --skip-preflight --dry-run 2>&1 || true)"
 assert_contains "CORS 含回环地址未放行被拒" "CORS 含回环地址但未显式放行" "$out"
 
@@ -214,10 +222,10 @@ if printf '%s' "$out" | grep -qF "生产配置校验通过"; then
 else
     fail "ALLOW_LOOPBACK_CORS=true 仍被拒（实际: $(printf '%s' "$out" | grep -F '校验' | head -c 160)）"
 fi
-sed -i '/^ALLOW_LOOPBACK_CORS=/d' "$tmp_dir/.env"
+sed_inplace '/^ALLOW_LOOPBACK_CORS=/d' "$tmp_dir/.env"
 
 # INITIAL_ADMIN_PASSWORD 缺失 → 必须被拒（首部署崩溃事故的守门断言）
-sed -i '/^INITIAL_ADMIN_PASSWORD=/d' "$tmp_dir/.env"
+sed_inplace '/^INITIAL_ADMIN_PASSWORD=/d' "$tmp_dir/.env"
 out="$(cd "$tmp_dir" && bash ./deploy.sh --env production --i-know-its-production --skip-preflight --dry-run 2>&1 || true)"
 assert_contains "缺 INITIAL_ADMIN_PASSWORD 被拒" "INITIAL_ADMIN_PASSWORD" "$out"
 printf 'INITIAL_ADMIN_PASSWORD=StrongAdminPass2026\n' >> "$tmp_dir/.env"
@@ -245,6 +253,17 @@ case "$(uname -s)" in
         # Linux 专属的「走完全部 8 阶段」断言在此环境如实跳过（不造假绿）。
         assert_contains "Windows 上 dry-run 被预检按设计拦截" "预检失败" "$out"
         printf '  (跳过「8 阶段全程」断言：Windows 原生不受支持是预检的预期判定——Linux/WSL 环境仍会校验)\n'
+        ;;
+    Darwin*)
+        # macOS 无 systemd：deploy.sh 的 start_source 对非 Linux 有明确的平台硬门
+        # （「源码模式的 systemd 部署仅支持 Linux」），dry-run 也如实中止。这是
+        # safety 语义，不能为自检放宽。因此：
+        #   · 钉住 source 模式在 macOS 上按设计被平台门拦截；
+        #   · 「走完全部 8 阶段」改用 macOS 上受支持的 docker 模式 dry-run 验证，
+        #     期望保持原样（⑧ 验证 Verify），不降低覆盖。
+        assert_contains "macOS 上源码模式 dry-run 被平台门按设计拦截" "源码模式的 systemd 部署仅支持 Linux" "$out"
+        out="$(cd "$tmp_dir" && bash ./deploy.sh --mode docker --dry-run 2>&1 || true)"
+        assert_contains "dry-run 走完全部 8 阶段" "⑧ 验证 Verify" "$out"
         ;;
     *)
         assert_contains "dry-run 走完全部 8 阶段" "⑧ 验证 Verify" "$out"
@@ -624,7 +643,11 @@ wb_out="$(ROOT_TEST=1 bash -c '
     COMPOSE_OVERLAYS="docker-compose.local.yml,docker-compose.no-executor.yml,docker-compose.frp.yml"
     dc_args
 ' 2>&1)"
-mapfile -t wb_lines <<< "$wb_out"
+# Bash 3.2（macOS 自带）没有 mapfile：逐行读入数组，语义同 mapfile -t。
+wb_lines=()
+while IFS= read -r _wb_line; do
+    wb_lines+=("$_wb_line")
+done <<< "$wb_out"
 if [ "${wb_lines[0]:-}" = "-p" ] && [ "${wb_lines[1]:-}" = "acf" ]; then
     pass "生产形态 -p acf 出现在 argv 最前（compose 要求全局参数在子命令之前）"
 else

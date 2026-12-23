@@ -45,18 +45,6 @@ const AUTO_UPDATE_TYPES: ReadonlySet<string> = new Set<ExtendedSourceType>([
   "mcp:",
 ]);
 
-/** 具备 marketplace 身份的来源；builtin/folder/server 不走 marketplace 启停。 */
-const MARKETPLACE_TYPES: ReadonlySet<string> = new Set<ExtendedSourceType>([
-  "registry",
-  "git",
-  "npm",
-  "github",
-  "mcp:",
-]);
-
-/** marketplace 引用形态：`<package>@marketplace`，package 名限小写标识字符。 */
-const MARKETPLACE_REF = /^[a-z0-9][a-z0-9._-]*@marketplace$/;
-
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -65,22 +53,6 @@ export function isSupportedSourceType(
   type: unknown,
 ): type is ExtendedSourceType {
   return typeof type === "string" && SUPPORTED_SET.has(type);
-}
-
-/**
- * marketplace 启停资格：源类型合法、具备 marketplace 身份、ref 形态正确、
- * enabled 为布尔。任一条件缺失即 fail-closed。
- */
-export function canToggleMarketplace(
-  source: unknown,
-  enabled: unknown,
-): boolean {
-  if (!isPlainRecord(source)) return false;
-  if (!isSupportedSourceType(source.type)) return false;
-  if (typeof enabled !== "boolean") return false;
-  const ref = source.ref;
-  if (typeof ref !== "string" || !MARKETPLACE_REF.test(ref)) return false;
-  return MARKETPLACE_TYPES.has(source.type);
 }
 
 /**

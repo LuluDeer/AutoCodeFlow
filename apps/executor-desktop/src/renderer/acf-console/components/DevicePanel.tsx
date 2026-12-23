@@ -1,14 +1,13 @@
 /**
  * D3 我的设备面板：登录账号下关联的执行器列表，带 source 标签、状态标签、
  * 「管理应用」入口（复用 requestTabSwitch，不新增 IPC）、direct 设备「申请关联」。
- *
- * 空态/错误态/loading 完整；原位错误 + 重试键由父页面给出的 rowErrors/onRetryRow 提供。
- * 文案走 view-model.ts 内联 zh/en 表（lead 统一 i18n 前不依赖 workbench-texts）。
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { AppWindow, Link2 } from 'lucide-react';
 import { ipcErrorMessage } from '../../ipc-error';
 import { getRendererLocale } from '../../i18n';
 import { requestTabSwitch } from '../../tab-switch';
+import { Badge, Button } from '../../ui';
 import * as api from '../api';
 import type { DeviceView, AcfBindingStatusToken } from '../types';
 import {
@@ -18,7 +17,7 @@ import {
   executorStatusToken,
   toMyDeviceViews,
 } from '../view-model';
-import { ErrorBar, SectionCard, StatusBadge, shortId, t } from './shared';
+import { EmptyState, ErrorBar, SectionCard, StatusBadge, shortId, t } from './shared';
 
 const dt = createDeviceTexts(getRendererLocale());
 
@@ -50,21 +49,23 @@ function bindingControl(
 ): React.JSX.Element | null {
   if (item.source !== 'direct') return null;
   if (item.bindingStatus === 'granted') {
-    return <span className="acfc-badge acfc-badge--granted">{bindingLabel('granted')}</span>;
+    return <Badge tone="success" size="sm">{bindingLabel('granted')}</Badge>;
   }
   if (item.bindingStatus === 'pending') {
-    return <span className="acfc-badge acfc-badge--pending">{bindingLabel('pending')}</span>;
+    return <Badge tone="warning" size="sm">{bindingLabel('pending')}</Badge>;
   }
   return (
-    <button
+    <Button
       type="button"
-      className="acfc-btn"
-      // 全局忙锁：任一正在提交时，其余行的入口一并禁用，避免点击被静默丢弃。
+      variant="secondary"
+      size="xs"
       disabled={anyBusy}
+      loading={busy}
       onClick={() => onRequestBinding(item)}
     >
-      {busy ? t('acfConsole.loading') : dt('device.action.requestBinding')}
-    </button>
+      {!busy && <Link2 className="size-3" />}
+      <span>{busy ? t('acfConsole.loading') : dt('device.action.requestBinding')}</span>
+    </Button>
   );
 }
 
@@ -86,36 +87,42 @@ export function DevicePanelView({
       loading={loading}
       error={error}
       onRefresh={onRefresh}
+      flush={items.length > 0}
     >
       {items.length === 0 ? (
-        <p className="acfc-empty" role="status">{dt('device.empty')}</p>
+        <EmptyState text={dt('device.empty')} />
       ) : (
-        <ul className="acfc-list">
+        <ul className="divide-y divide-border-subtle">
           {items.map((item) => {
             const status = executorStatusToken(item.status);
             const key = `device:binding:${item.id}`;
             const busy = rowBusy === key;
             const anyBusy = Boolean(rowBusy);
             return (
-              <li className="acfc-row acfc-row-compact acfc-device-row" key={item.id}>
-                <div className="acfc-row-main">
-                  <div className="acfc-row-title">
-                    <strong>{item.name || shortId(item.id)}</strong>
-                    <span className="acfc-badge acfc-badge--source">{sourceLabel(item.source)}</span>
-                    <StatusBadge token={status} label={dt(`device.status.${status}`)} />
-                    {item.bindingStatus !== 'none' && item.bindingStatus !== 'granted' ? (
-                      <span className="acfc-badge">{bindingLabel(item.bindingStatus)}</span>
-                    ) : null}
+              <li className="px-5 py-3.5 space-y-2 hover:bg-subtle/35 transition-colors" key={item.id}>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-fg-primary tabular-nums">
+                        {item.name || shortId(item.id)}
+                      </span>
+                      <Badge tone="info" size="sm">{sourceLabel(item.source)}</Badge>
+                      <StatusBadge token={status} label={dt(`device.status.${status}`)} />
+                      {item.bindingStatus !== 'none' && item.bindingStatus !== 'granted' ? (
+                        <Badge tone="neutral" size="sm">{bindingLabel(item.bindingStatus)}</Badge>
+                      ) : null}
+                    </div>
+                    <div className="text-xs font-mono text-fg-muted tabular-nums">
+                      {item.address ? `${t('acfConsole.label.address')}: ${item.address}` : shortId(item.id)}
+                    </div>
                   </div>
-                  <div className="acfc-meta">
-                    {item.address ? `${t('acfConsole.label.address')}: ${item.address}` : shortId(item.id)}
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <Button type="button" variant="secondary" size="xs" onClick={() => requestTabSwitch('apps')}>
+                      <AppWindow className="size-3" />
+                      <span>{dt('device.action.manageApps')}</span>
+                    </Button>
+                    {bindingControl(item, busy, anyBusy, onRequestBinding)}
                   </div>
-                </div>
-                <div className="acfc-row-actions">
-                  <button type="button" className="acfc-btn" onClick={() => requestTabSwitch('apps')}>
-                    {dt('device.action.manageApps')}
-                  </button>
-                  {bindingControl(item, busy, anyBusy, onRequestBinding)}
                 </div>
                 <ErrorBar message={rowErrors[key] ?? null} onRetry={() => onRetryRow(key)} />
               </li>
@@ -127,11 +134,6 @@ export function DevicePanelView({
   );
 }
 
-/**
- * 连接态包装：自取 listMyExecutors / requestBinding，持有 loading/error/busy/重试，
- * 让 AcfConsole 主函数只需一处挂载（避开 290 行硬闸）。refreshToken 变化时重拉，
- * 供 ConsoleHeader 的注册成功回调触发刷新。
- */
 export interface DevicePanelContainerProps {
   active: boolean;
   refreshToken: number;
@@ -166,7 +168,6 @@ export default function DevicePanel({
   useEffect(() => {
     if (!active) return;
     void loadDevices();
-    // refreshToken 变化即重拉（注册成功回调）；bindingStates 不入依赖，避免自激循环。
   }, [active, refreshToken]);
 
   async function submitBinding(device: DeviceView): Promise<void> {
@@ -179,7 +180,6 @@ export default function DevicePanel({
     try {
       const raw = await api.requestBinding({ executorId: device.id });
       const status = bindingRequestToken(raw);
-      // 直连请求返回 {approvalKey,status}；归一后写回本机状态并重拉列表。
       const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
       const approvalKey = typeof obj.approvalKey === 'string' ? obj.approvalKey : '';
       const nextStates = {

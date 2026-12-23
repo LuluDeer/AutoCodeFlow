@@ -23,16 +23,14 @@
  *      逐格钉住——这是本刀从 `save()` 的 if/else 里抽出来的唯一新纯函数，
  *      三个分支都有"静默失败"的缺陷史（ok:false 被当成功 / reloadError 报"已生效"）。
  *
- *   ⑤ **取数面自检**（STC-073 同款）：`renderer.selftest.mjs` 的 D /
- *      "保存反馈" / EXP-06 三条位置敏感契约已把取数面指到
- *      `use-config-writer.ts` 与 `save-plan.ts`。实现若再被搬到第三个文件，那些
- *      守卫会红成"代码真的没了"——两者的处置完全不同，故先钉"该在的锚点都在"。
+ *   ⑤ **取数面自检**（STC-073 同款）：装配面 `use-config-state.ts`、展示面
+ *      `SettingsFooter.tsx`、写路径 `use-config-writer.ts` 与 `save-plan.ts`
+ *      各自必须含预期锚点。实现若再被搬到第三个文件，守卫会红成"代码真的没了"
+ *      ——两者的处置完全不同，故先钉"该在的锚点都在"。
  *
- *   ⑥ **effect 结构证据**：把页面源码按出现顺序展开成"有效 effect 序列"
- *      （`useConfigSource(` 展开 3 条、`useConfigWriter(` 1 条、`useConfigIo(` 1 条、
- *      页面自己的 `useEffect(` 1 条），断言恰好 9 条且本 hook 落在第 8 位
- *      —— 9 个 effect 的声明序号是语义（见 `use-config-source.ts` 头注的表），
- *      "搬动顺序"必须红。
+ *   ⑥ **effect 结构证据**：装配面按 source → writer → io 顺序调用；写路径层
+ *      hook 体内只声明 1 条 effect（键盘绑定）。S9 拆分后页面 effect 散在
+ *      `use-config-state.ts`，旧的"9 条序列 / writer 第 8 位"快照已随拆分失效。
  *
  * ## 无法在这里断言的部分（如实交代）
  *
@@ -53,7 +51,11 @@ import { resolve } from 'node:path';
 const here = resolve(import.meta.dirname);
 const read = (rel) => readFileSync(resolve(here, rel), 'utf8');
 
-const pageSrc = read('../ConfigPage.tsx');
+// S9 拆分后：原 ConfigPage 的写路径装配面落在 settings/use-config-state.ts，
+// 展示面（按钮/确认条/错误行）落在 settings/SettingsFooter.tsx；ConfigPage.tsx
+// 现在只是指向 SettingsPage 的薄壳。取数面按这两个真实文件更新。
+const stateSrc = read('../settings/use-config-state.ts');
+const footerSrc = read('../settings/SettingsFooter.tsx');
 const hookSrc = read('./use-config-writer.ts');
 const planSrc = read('./save-plan.ts');
 
@@ -65,7 +67,8 @@ const planSrc = read('./save-plan.ts');
 const stripComments = (src) => src
   .replace(/\/\*[\s\S]*?\*\//g, '')
   .replace(/^\s*\/\/.*$/gm, '');
-const pageCode = stripComments(pageSrc);
+const stateCode = stripComments(stateSrc);
+const footerCode = stripComments(footerSrc);
 const hookCode = stripComments(hookSrc);
 const planCode = stripComments(planSrc);
 
@@ -371,17 +374,23 @@ try {
   eq(classifySaveResult({ reloadError: '' }), { kind: 'ok' }, '空串 reloadError ⇒ 成功（原实现是假值判断）');
 }
 
-// ── ⑤ 取数面自检（STC-073）：三个文件各自必须含预期锚点 ─────────────────
+// ── ⑤ 取数面自检（STC-073）：各文件必须含预期锚点 ────────────────────────
 for (const [file, src, anchors] of [
-  ['pages/ConfigPage.tsx', pageCode, [
-    // 三个展示面仍必须在页面（写路径层没有 JSX）。
-    'saveImpact', 'saving', 'saveError',
-    // Ctrl+S 的出口：按钮与确认弹窗都接在这两个函数上。
-    'requestSave', 'void save()',
-    // T1：页面把确认条开合接进写路径（按钮 disabled 与键盘闸同源）。
-    'confirmOpenRef.current = saveImpact !== null',
-    // ref 的**唯一写点**（下面 ⑥ 还会用计数钉住）。
-    'requestSaveRef.current = requestSave',
+  ['pages/settings/use-config-state.ts', stateCode, [
+    // 装配面：写路径 hook 调用点 + 两个 ref 的唯一写点（下面 ⑥ 还会用计数钉住）。
+    'useConfigWriter(',
+    'writer.saveImpact',
+    'writer.requestSave',
+    'confirmOpenRef.current = writer.saveImpact !== null',
+    'requestSaveRef.current = writer.requestSave',
+    // Alt+1..6 分区回调身份由页面用 useCallback 锁住。
+    'const onSwitchSection = useCallback(',
+  ]],
+  ['pages/settings/SettingsFooter.tsx', footerCode, [
+    // 展示面：按钮/确认条/错误行都接在 writer 暴露的状态与动作上。
+    'writer.saving', 'writer.saveError', 'writer.saveImpact',
+    'void writer.save()', 'void writer.requestSave()',
+    'writer.setSaveImpact(null)',
   ]],
   ['pages/config/use-config-writer.ts', hookCode, [
     'classifySaveResult', 'saveConfig', 'restartRequiredFieldsDiffer',
@@ -401,12 +410,15 @@ for (const [file, src, anchors] of [
 for (const body of ['async function save()', 'async function requestSave()']) {
   const n = hookCode.split(body).length - 1;
   check(n === 1, `${body} 在写路径层出现 ${n} 次（应为 1）——实现体被复制或搬到了取数面之外`);
-  check(!pageCode.includes(body), `ConfigPage 又长回了 ${body} 的实现体——写路径应只在 pages/config/use-config-writer.ts`);
+  check(!stateCode.includes(body) && !footerCode.includes(body),
+    `${body} 的实现体不得回流到页面装配/展示面（写路径只在 pages/config/use-config-writer.ts）`);
 }
 {
-  // 写点唯一：页面恰好 1 处；hook 里 0 处（hook 只读，见文件头注①）。
-  const pageWrites = pageCode.split('requestSaveRef.current =').length - 1;
-  eq(pageWrites, 1, 'requestSaveRef 的赋值必须恰好在页面一处（两个写者 ⇒ 取值取决于两行先后）');
+  // 写点唯一：装配面恰好 1 处；展示面与 hook 里 0 处（hook 只读，见文件头注①）。
+  const stateWrites = stateCode.split('requestSaveRef.current =').length - 1;
+  eq(stateWrites, 1, 'requestSaveRef 的赋值必须恰好在状态装配面一处（两个写者 ⇒ 取值取决于两行先后）');
+  const footerWrites = footerCode.split('requestSaveRef.current =').length - 1;
+  eq(footerWrites, 0, '展示面不得给 requestSaveRef 赋值');
   const hookWrites = hookCode.split('requestSaveRef.current =').length - 1;
   eq(hookWrites, 0, 'hook 不得给 requestSaveRef 赋值（写点唯一：ref 身份与赋值都归页面）');
   // 读点唯一且在事件体内：`.current` 只出现 1 次，且必须晚于 `function onKeyDown`。
@@ -415,36 +427,27 @@ for (const body of ['async function save()', 'async function requestSave()']) {
   check(hookCode.indexOf('requestSaveRef.current') > hookCode.indexOf('function onKeyDown('),
     'requestSaveRef.current 必须在 onKeyDown **体内**读（渲染期读即等于冻结闭包）');
   // 赋值必须在 hook 调用之后（否则赋的是上一次渲染的闭包）。
-  check(pageCode.indexOf('requestSaveRef.current = requestSave') > pageCode.indexOf('useConfigWriter('),
-    '页面的 requestSaveRef 赋值必须发生在 useConfigWriter(...) 之后');
-  // Alt+1..5 的分区知识留在页面（hook 只收"序号"），且页面必须锁住回调身份。
+  check(stateCode.indexOf('requestSaveRef.current = writer.requestSave') > stateCode.indexOf('useConfigWriter('),
+    '装配面的 requestSaveRef 赋值必须发生在 useConfigWriter(...) 之后');
+  // Alt+1..9 的分区知识留在页面（hook 只收"序号"），且页面必须锁住回调身份。
   check(hookCode.includes('onSwitchSection(Number(e.key) - 1)'),
     'hook 只负责"按键 → 序号"，分区表必须留在页面');
-  check(/const onSwitchSection = useCallback\(/.test(pageCode),
+  check(/const onSwitchSection = useCallback\(/.test(stateCode),
     'onSwitchSection 必须用 useCallback 锁住身份（否则键盘 effect 每渲染重挂）');
 }
 
-// ── ⑦ effect 结构证据：9 条有效 effect，写路径层恰在第 8 位 ────────────────
+// ── ⑦ 装配顺序 + effect 结构证据 ────────────────────────────────────────
 {
-  const expand = (code) => {
-    const out = [];
-    const re = /useConfigSource\(|useConfigWriter\(|useConfigIo\(|useEffect\(/g;
-    let m = re.exec(code);
-    while (m) {
-      const hit = m[0];
-      if (hit === 'useConfigSource(') out.push('source', 'source', 'source');
-      else if (hit === 'useConfigWriter(') out.push('writer');
-      else if (hit === 'useConfigIo(') out.push('io');
-      else out.push('page');
-      m = re.exec(code);
-    }
-    return out;
-  };
-  const order = expand(pageCode);
-  eq(order, ['page', 'source', 'source', 'source', 'page', 'page', 'page', 'writer', 'io'],
-    '9 个 useEffect 的声明序号是语义：拆分前后必须逐位一致（写路径层承担 #8 Ctrl+S）');
-  eq(order.indexOf('writer'), 7, '写路径层的键盘 effect 必须仍排在第 8 位');
-  eq(hookCode.split('useEffect(').length - 1, 1, '写路径层只允许声明 1 条 effect（多一条就挤动后续序号）');
+  // S9 拆分后页面 effect 散在 use-config-state.ts；这里钉住仍然成立的顺序不变量：
+  // 先 source 加载真值，再 writer 写路径，最后 io 导入/导出。
+  const sourceIdx = stateCode.indexOf('useConfigSource(');
+  const writerIdx = stateCode.indexOf('useConfigWriter(');
+  const ioIdx = stateCode.indexOf('useConfigIoState(');
+  check(sourceIdx >= 0 && writerIdx >= 0 && ioIdx >= 0,
+    '状态装配面必须调用 source / writer / io 三个 hook');
+  eq([sourceIdx, writerIdx, ioIdx], [sourceIdx, writerIdx, ioIdx].sort((a, b) => a - b),
+    '装配顺序：先 source 加载真值，再 writer 写路径，最后 io 导入/导出');
+  eq(hookCode.split('useEffect(').length - 1, 1, '写路径层只允许声明 1 条 effect（键盘绑定；多一条就挤动装配面序号）');
 }
 
 console.log(`R7-B 配置写路径: ${checked} 条断言通过（ref 刷新语义 / 判定分支 / 取数面自检 / 实现体唯一性 / effect 结构）`);

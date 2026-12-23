@@ -1,5 +1,27 @@
 # Changelog
 
+## [2.7.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.6.0...v2.7.0) (2026-12-22)
+
+
+### Features
+
+* **admin-api:** OTLP headers/压缩/超时与关闭上限可配置 ([bfa3618](https://github.com/LuluDeer/AutoCodeFlow/commit/bfa3618fa6220ab997d3c8043d90bc62502d5d97))
+* **admin-api:** OTLP TLS/mTLS 文件配置与真 HTTPS 验证 ([f37999c](https://github.com/LuluDeer/AutoCodeFlow/commit/f37999c186377c1d1f59b8c40c9b825f4e31761b))
+* **platform:** 时区/告警/回连/脱敏与构建摘要收口 ([7378b81](https://github.com/LuluDeer/AutoCodeFlow/commit/7378b815207696c55f06dae09f82928747f9c63e))
+* **workbench-ui:** 新增共享工作台 UI 基座包 ([7bdcc26](https://github.com/LuluDeer/AutoCodeFlow/commit/7bdcc26369029a2e2bc5e83c3d706d0d5a51209d))
+* **workbench-ui:** 新增工作台共享原语与令牌并对齐版本线 2.6.0 ([fad5885](https://github.com/LuluDeer/AutoCodeFlow/commit/fad58859e4175f0c9cc0fb36e81f47423d8c5121))
+
+
+### Bug Fixes
+
+* **acf-cli:** 裸 Bearer/JWT 错误文本脱敏 ([47a4a20](https://github.com/LuluDeer/AutoCodeFlow/commit/47a4a20300dce256cee9194194d6528a4eacc7ba))
+* **acf-cli:** 错误详情 params 深度脱敏 ([f495e00](https://github.com/LuluDeer/AutoCodeFlow/commit/f495e00ca37ef17c6b3299af90fb2bec40e2523d))
+* **executor:** zip 逃逸、日志包含性、JSON 日志与 git 镜像依赖 ([b2aca62](https://github.com/LuluDeer/AutoCodeFlow/commit/b2aca62fd2bb0d39822a13bfa9a0c8fa4d50cb1f))
+* **mcp-server:** 补齐写面哨兵守卫并修正 tool_search 标签 ([1d00409](https://github.com/LuluDeer/AutoCodeFlow/commit/1d00409bf56293e4f70e82f79f71b9a5c9d740ff))
+* **platform:** 守卫假绿/死 selftest、Python TZ 与 SDK 截断内存 ([4ff97a6](https://github.com/LuluDeer/AutoCodeFlow/commit/4ff97a68488fa9f482aa45b379751bf372be3ac0))
+* **registry-pypi:** 拒绝公开/占位弱口令启动，移除默认凭据样例 ([87fccae](https://github.com/LuluDeer/AutoCodeFlow/commit/87fccaefea195c2098baf8da14d32117eaff82f2))
+* **sdk:** 回调日志按 UTF-16 预算封顶，Python report 条数前置校验 ([900bf05](https://github.com/LuluDeer/AutoCodeFlow/commit/900bf051323d6e0c3ccf43fb860624b5c57c0449))
+
 ## [2.6.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.5.0...v2.6.0) (2026-12-16)
 
 

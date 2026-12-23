@@ -46,8 +46,9 @@ function writeStub(markers) {
     '  if (channel === "localAgent:readRecentWorkspaces") return orig(channel, async () => ({ ok: true, data: [M.workspace] }));',
     '  if (channel === "localAgent:createSession") return orig(channel, async (_e, input) => { mark("create", input); return { ok: true, data: SESSION }; });',
     '  if (channel === "localAgent:sendMessage") return orig(channel, async (_e, input) => { mark("send", input); return { ok: true, data: SESSION }; });',
-    '  if (channel === "localAgent:decideApproval") return orig(channel, async (_e, input) => { mark("decide", input); return { ok: true, data: { ...SESSION, status: "running", approvals: [] } }; });',
+    '  if (channel === "localAgent:decideApproval") return orig(channel, async (_e, input) => { mark("decide", input); return { ok: true, data: { ...SESSION, status: "succeeded", approvals: [] } }; });',
     '  if (channel === "localAgent:listWorkspaceFiles") return orig(channel, async () => ({ ok: true, data: [] }));',
+    '  if (channel === "localAgent:listWorkspaceDir") return orig(channel, async () => ({ ok: true, data: { entries: [], truncated: false, total: 0 } }));',
     '  if (channel === "localAgent:getConnectionStatus") return orig(channel, async () => ({ ok: true, data: { state: "connected", reason: "ok", message: "中台连接正常", checkedAt: "", baseUrlMasked: "http://stub.local", version: "2.1.0" } }));',
     '  return orig(channel, listener);',
     '};',
@@ -97,14 +98,20 @@ test.describe('新 IA 真 UI 主路径', () => {
       if (await skip.count()) await skip.click();
       const win = await waitForMainPage(app);
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900));
-      await win.locator('#workbench-tab').click();
       const panel = win.locator('#workbench-panel');
+      // 当前 IA 工作台模式下不再渲染全局 ShellSidebar，故没有 #workbench-tab；
+      // 默认启动即工作台时直接复用已挂载的 #workbench-panel，否则用模式切换进入。
+      if (!(await panel.isVisible().catch(() => false))) {
+        await win.locator('[data-testid="mode-switch-workbench"]').click();
+      }
+      await expect(panel).toBeVisible({ timeout: 15_000 });
 
       await expect(panel.locator('[data-testid="wb-start-input"]')).toBeVisible({ timeout: 15_000 });
-      await expect(panel.locator('[data-testid^="wb-quick-start-"]')).toHaveCount(5);
+      // 当前 IA landing：4 条建议词（wb-draft-suggestion-*），不再有旧 quick-start 卡。
+      await expect(panel.locator('[data-testid^="wb-draft-suggestion-"]')).toHaveCount(4);
       await win.screenshot({ path: path.join(SHOT_DIR, 'journey-landing-1440x900.png') });
 
-      await panel.locator('[data-testid="wb-quick-start-plan"]').click();
+      await panel.locator('[data-testid="wb-draft-suggestion-plan"]').click();
       await expect(panel.locator('[data-testid="wb-start-input"]')).not.toHaveValue('');
       await panel.locator('[data-testid="wb-start-input"]').fill(PROMPT);
       await panel.locator('[data-testid="wb-start-submit"]').click();
@@ -118,8 +125,8 @@ test.describe('新 IA 真 UI 主路径', () => {
 
       const approval = panel.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending');
       await expect(approval).toHaveCount(1);
-      await expect(panel.locator('[data-testid="timeline-approvals"] button.btn-primary')).toHaveCount(1);
-      await approval.locator('button.btn-primary').click();
+      await expect(panel.locator('[data-testid="timeline-approvals"] .wb-approval-grant-btn')).toHaveCount(1);
+      await approval.locator('.wb-approval-grant-btn').click();
       const decided = JSON.parse(fs.readFileSync(markers.decide, 'utf8'));
       expect(decided.key).toBe('apr-journey-1');
       expect(decided.decision || decided.approve).toBeTruthy();
@@ -130,13 +137,18 @@ test.describe('新 IA 真 UI 主路径', () => {
       await expect(details).toHaveAttribute('open', '');
 
       await panel.locator('[data-testid="wb-inspector-toggle"]').click();
-      await expect(panel.locator('[data-testid="wb-inspector"]')).toHaveAttribute('role', 'dialog');
+      // 1440×900 + ≥1280 宽时 current IA 的 Inspector 是网格第三栏（docked），不是 modal dialog。
+      const inspector = panel.locator('[data-testid="wb-inspector"]');
+      await expect(inspector).toBeVisible();
+      await expect(panel.getByTestId('wb-grid')).toHaveClass(/is-inspector-docked/);
+      await expect(inspector).not.toHaveAttribute('role', 'dialog');
       await win.screenshot({ path: path.join(SHOT_DIR, 'journey-inspector-1440x900.png') });
       await win.keyboard.press('Escape');
 
       const composer = panel.locator('.wb-composer textarea');
       await composer.fill('请再总结一次');
-      await panel.locator('.wb-composer-actions button.btn-primary').click();
+      // 当前 composer 的发送键是带 data-testid 的 Button（不再有 btn-primary 类）。
+      await panel.locator('[data-testid="wb-send"]').click();
       const sent = JSON.parse(fs.readFileSync(markers.send, 'utf8'));
       expect(sent.message).toBe('请再总结一次');
 

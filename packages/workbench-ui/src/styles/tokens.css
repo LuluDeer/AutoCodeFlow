@@ -1,0 +1,738 @@
+/*
+ * AutoCodeFlow Workbench UI — Design Tokens & Primitive Styles
+ * Single source of truth for light/dark semantic surfaces, typography scale,
+ * contrast-safe status colors, spacing, radii, and core workbench primitives.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* -------------------------------------------------------------------------
+   * 1. Typography Scale (driven by --ui-font-size, default 14px)
+   * ----------------------------------------------------------------------- */
+  --ui-font-size: 14px;
+  --ui-text-xl: calc(var(--ui-font-size) + 4px);
+  --ui-text-lg: calc(var(--ui-font-size) + 2px);
+  --ui-text-base: var(--ui-font-size);
+  --ui-text-caption: calc(var(--ui-font-size) - 1px);
+  --ui-text-sm: calc(var(--ui-font-size) - 2px);
+  --ui-text-xs: calc(var(--ui-font-size) - 3px);
+
+  --wb-leading-tight: 1.3;
+  --wb-leading-snug: 1.35;
+  --wb-leading-control: 1.4;
+  --wb-leading-base: 1.5;
+
+  --wb-font-sans: "Fira Sans", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --wb-font-mono: "Fira Code", "SF Mono", ui-monospace, Menlo, Monaco, Consolas,
+    monospace;
+
+  /* -------------------------------------------------------------------------
+   * 2. Semantic Surface Hierarchy (Light — airy, crisp, restrained)
+   * ----------------------------------------------------------------------- */
+  --surface-app: #eceef2;
+  --surface-sidebar: #f3f4f7;
+  --surface-header: #f6f7f9;
+  --surface-panel: #fafbfc;
+  --surface-card: #ffffff;
+  --surface-card-selected: #eef2ff;
+  --surface-popover: #ffffff;
+  --surface-menu: #ffffff;
+  --surface-menu-hover: #eef0f4;
+  --surface-input: #ffffff;
+  --surface-input-focused: #ffffff;
+
+  /* -------------------------------------------------------------------------
+   * 3. Text & Icon Foreground Hierarchy (WCAG AA/AAA compliant)
+   * ----------------------------------------------------------------------- */
+  --text-primary: #111318;
+  --text-secondary: #3b404d;
+  --text-muted: #555b69;
+  --text-subtle: #6b7280;
+  --text-inverse: #ffffff;
+
+  /* -------------------------------------------------------------------------
+   * 4. Borders, Dividers & Interactive Accent
+   * ----------------------------------------------------------------------- */
+  --border-subtle: rgba(15, 23, 42, 0.07);
+  --border-default: rgba(15, 23, 42, 0.13);
+  --border-strong: rgba(15, 23, 42, 0.22);
+
+  --divider-handle: rgba(15, 23, 42, 0.11);
+  --divider-handle-hover: rgba(79, 70, 229, 0.55);
+  --divider-handle-active: #4f46e5;
+
+  --accent-primary: #18181b;
+  --accent-primary-hover: #27272a;
+  --accent-soft: rgba(79, 70, 229, 0.09);
+  --accent-fg: #ffffff;
+  --focus-ring: #4f46e5;
+
+  /* -------------------------------------------------------------------------
+   * 5. Status Semantic Triplets (neutral / info / success / warning / danger)
+   * ----------------------------------------------------------------------- */
+  --status-neutral-fg: #3f4451;
+  --status-neutral-bg: rgba(15, 23, 42, 0.06);
+  --status-neutral-border: rgba(15, 23, 42, 0.12);
+  --status-neutral-solid-bg: #3f4451;
+  --status-neutral-solid-fg: #ffffff;
+
+  --status-info-fg: #1d4ed8;
+  --status-info-bg: rgba(37, 99, 235, 0.09);
+  --status-info-border: rgba(37, 99, 235, 0.22);
+  --status-info-solid-bg: #2563eb;
+  --status-info-solid-fg: #ffffff;
+
+  --status-success-fg: #047857;
+  --status-success-bg: rgba(5, 150, 105, 0.1);
+  --status-success-border: rgba(5, 150, 105, 0.24);
+  --status-success-solid-bg: #059669;
+  --status-success-solid-fg: #ffffff;
+
+  --status-warning-fg: #b45309;
+  --status-warning-bg: rgba(217, 119, 6, 0.11);
+  --status-warning-border: rgba(217, 119, 6, 0.26);
+  --status-warning-solid-bg: #d97706;
+  --status-warning-solid-fg: #ffffff;
+
+  --status-danger-fg: #b91c1c;
+  --status-danger-bg: rgba(220, 38, 38, 0.09);
+  --status-danger-border: rgba(220, 38, 38, 0.24);
+  --status-danger-solid-bg: #dc2626;
+  --status-danger-solid-fg: #ffffff;
+
+  /* -------------------------------------------------------------------------
+   * 6. Window Controls
+   * ----------------------------------------------------------------------- */
+  --window-control-fg: #3b404d;
+  --window-control-hover: rgba(15, 23, 42, 0.07);
+  --window-control-active: rgba(15, 23, 42, 0.12);
+  --window-control-close-hover: #dc2626;
+  --window-control-close-active: #b91c1c;
+  --window-control-close-fg: #ffffff;
+
+  /* -------------------------------------------------------------------------
+   * 7. Spacing, Radii, Elevation & Motion
+   * ----------------------------------------------------------------------- */
+  --wb-space-1: 4px;
+  --wb-space-2: 8px;
+  --wb-space-3: 12px;
+  --wb-space-4: 16px;
+  --wb-space-5: 20px;
+  --wb-space-6: 24px;
+
+  --wb-radius-xs: 4px;
+  --wb-radius-sm: 6px;
+  --wb-radius-md: 8px;
+  --wb-radius-lg: 10px;
+  --wb-radius-pill: 9999px;
+
+  --wb-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --wb-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --wb-shadow-md: 0 10px 28px -6px rgba(15, 23, 42, 0.11), 0 2px 6px rgba(15, 23, 42, 0.05);
+
+  --wb-motion-fast: 120ms;
+  --wb-motion-base: 160ms;
+  --wb-motion-slow: 200ms;
+  --wb-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Deep graphite surfaces with clear luminance separation between adjacent layers */
+  --surface-app: #0b0c0f;
+  --surface-sidebar: #111216;
+  --surface-header: #13151a;
+  --surface-panel: #16181e;
+  --surface-card: #1c1f27;
+  --surface-card-selected: #232838;
+  --surface-popover: #22252f;
+  --surface-menu: #1f222b;
+  --surface-menu-hover: #2a2e3b;
+  --surface-input: #12141a;
+  --surface-input-focused: #161922;
+
+  --text-primary: #f2f4f8;
+  --text-secondary: #c5cad6;
+  --text-muted: #9aa1b2;
+  --text-subtle: #7c8396;
+  --text-inverse: #0f1116;
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.24);
+
+  --divider-handle: rgba(255, 255, 255, 0.1);
+  --divider-handle-hover: rgba(129, 140, 248, 0.65);
+  --divider-handle-active: #818cf8;
+
+  --accent-primary: #f2f4f8;
+  --accent-primary-hover: #ffffff;
+  --accent-soft: rgba(129, 140, 248, 0.16);
+  --accent-fg: #0f1116;
+  --focus-ring: #818cf8;
+
+  --status-neutral-fg: #c5cad6;
+  --status-neutral-bg: rgba(255, 255, 255, 0.08);
+  --status-neutral-border: rgba(255, 255, 255, 0.14);
+  --status-neutral-solid-bg: #4b5263;
+  --status-neutral-solid-fg: #f2f4f8;
+
+  --status-info-fg: #93c5fd;
+  --status-info-bg: rgba(96, 165, 250, 0.14);
+  --status-info-border: rgba(96, 165, 250, 0.28);
+  --status-info-solid-bg: #2563eb;
+  --status-info-solid-fg: #ffffff;
+
+  --status-success-fg: #6ee7b7;
+  --status-success-bg: rgba(52, 211, 153, 0.14);
+  --status-success-border: rgba(52, 211, 153, 0.28);
+  --status-success-solid-bg: #059669;
+  --status-success-solid-fg: #ffffff;
+
+  --status-warning-fg: #fcd34d;
+  --status-warning-bg: rgba(251, 191, 36, 0.14);
+  --status-warning-border: rgba(251, 191, 36, 0.28);
+  --status-warning-solid-bg: #d97706;
+  --status-warning-solid-fg: #0f1116;
+
+  --status-danger-fg: #fca5a5;
+  --status-danger-bg: rgba(248, 113, 113, 0.15);
+  --status-danger-border: rgba(248, 113, 113, 0.3);
+  --status-danger-solid-bg: #dc2626;
+  --status-danger-solid-fg: #ffffff;
+
+  --window-control-fg: #c5cad6;
+  --window-control-hover: rgba(255, 255, 255, 0.09);
+  --window-control-active: rgba(255, 255, 255, 0.15);
+  --window-control-close-hover: #dc2626;
+  --window-control-close-active: #b91c1c;
+  --window-control-close-fg: #ffffff;
+
+  --wb-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --wb-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.28);
+  --wb-shadow-md: 0 12px 32px -6px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+/* ---------------------------------------------------------------------------
+ * Mandatory UI Typography Scale Classes
+ * ------------------------------------------------------------------------- */
+.text-ui-xl {
+  font-size: var(--ui-text-xl);
+  line-height: var(--wb-leading-tight);
+}
+
+.text-ui-lg {
+  font-size: var(--ui-text-lg);
+  line-height: var(--wb-leading-snug);
+}
+
+.text-ui-base {
+  font-size: var(--ui-text-base);
+  line-height: var(--wb-leading-base);
+}
+
+.text-ui-caption {
+  font-size: var(--ui-text-caption);
+  line-height: var(--wb-leading-control);
+}
+
+.text-ui-sm {
+  font-size: var(--ui-text-sm);
+  line-height: var(--wb-leading-control);
+}
+
+.text-ui-xs {
+  font-size: var(--ui-text-xs);
+  line-height: var(--wb-leading-snug);
+}
+
+/* ---------------------------------------------------------------------------
+ * Core Primitive Styles (zero runtime CSS framework dependency)
+ * ------------------------------------------------------------------------- */
+.wb-resize-handle {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  touch-action: none;
+  background: transparent;
+  outline: none;
+}
+
+.wb-resize-handle[data-orientation="vertical"] {
+  width: 8px;
+  margin-inline: -3px;
+  cursor: col-resize;
+  align-self: stretch;
+}
+
+.wb-resize-handle[data-orientation="horizontal"] {
+  height: 8px;
+  margin-block: -3px;
+  cursor: row-resize;
+  align-self: stretch;
+}
+
+.wb-resize-handle[aria-disabled="true"] {
+  cursor: default;
+  pointer-events: none;
+}
+
+.wb-resize-handle-track {
+  display: block;
+  background-color: var(--divider-handle);
+  border-radius: var(--wb-radius-pill);
+  transition:
+    width var(--wb-motion-fast) var(--wb-ease-standard),
+    height var(--wb-motion-fast) var(--wb-ease-standard),
+    background-color var(--wb-motion-fast) var(--wb-ease-standard);
+}
+
+.wb-resize-handle[data-orientation="vertical"] .wb-resize-handle-track {
+  width: 1px;
+  height: 100%;
+}
+
+.wb-resize-handle[data-orientation="horizontal"] .wb-resize-handle-track {
+  height: 1px;
+  width: 100%;
+}
+
+.wb-resize-handle:hover .wb-resize-handle-track,
+.wb-resize-handle:focus-visible .wb-resize-handle-track {
+  background-color: var(--divider-handle-hover);
+}
+
+.wb-resize-handle[data-orientation="vertical"]:hover .wb-resize-handle-track,
+.wb-resize-handle[data-orientation="vertical"]:focus-visible .wb-resize-handle-track,
+.wb-resize-handle[data-orientation="vertical"][data-dragging="true"] .wb-resize-handle-track {
+  width: 2px;
+}
+
+.wb-resize-handle[data-orientation="horizontal"]:hover .wb-resize-handle-track,
+.wb-resize-handle[data-orientation="horizontal"]:focus-visible .wb-resize-handle-track,
+.wb-resize-handle[data-orientation="horizontal"][data-dragging="true"] .wb-resize-handle-track {
+  height: 2px;
+}
+
+.wb-resize-handle[data-dragging="true"] .wb-resize-handle-track,
+.wb-resize-handle:focus-visible .wb-resize-handle-track {
+  background-color: var(--divider-handle-active);
+}
+
+/* WindowControls */
+.wb-window-controls {
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+}
+
+.wb-window-controls--darwin {
+  align-items: center;
+  gap: 8px;
+  padding-inline: 10px;
+}
+
+.wb-window-control-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--window-control-fg);
+  cursor: pointer;
+  transition:
+    background-color var(--wb-motion-fast) var(--wb-ease-standard),
+    color var(--wb-motion-fast) var(--wb-ease-standard);
+}
+
+.wb-window-control-btn:hover {
+  background-color: var(--window-control-hover);
+}
+
+.wb-window-control-btn:active {
+  background-color: var(--window-control-active);
+}
+
+.wb-window-control-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.wb-window-control-btn--close:hover {
+  background-color: var(--window-control-close-hover);
+  color: var(--window-control-close-fg);
+}
+
+.wb-window-control-btn--close:active {
+  background-color: var(--window-control-close-active);
+  color: var(--window-control-close-fg);
+}
+
+.wb-window-control-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border-radius: var(--wb-radius-pill);
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  cursor: pointer;
+  transition: filter var(--wb-motion-fast) var(--wb-ease-standard);
+}
+
+.wb-window-control-dot:hover {
+  filter: brightness(0.92);
+}
+
+.wb-window-control-dot:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.wb-window-control-dot--close {
+  background-color: #ff5f57;
+}
+
+.wb-window-control-dot--minimize {
+  background-color: #febc2e;
+}
+
+.wb-window-control-dot--maximize {
+  background-color: #28c840;
+}
+
+/* WorkspaceBadge */
+.wb-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-weight: 500;
+  white-space: nowrap;
+  vertical-align: middle;
+  border: 1px solid transparent;
+  line-height: 1.25;
+  box-sizing: border-box;
+}
+
+.wb-badge--tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-badge--sm {
+  font-size: var(--ui-text-sm);
+  padding: 2px 7px;
+  min-height: 20px;
+}
+
+.wb-badge--xs {
+  font-size: var(--ui-text-xs);
+  padding: 1px 6px;
+  min-height: 18px;
+}
+
+.wb-badge--badge {
+  border-radius: var(--wb-radius-xs);
+}
+
+.wb-badge--pill {
+  border-radius: var(--wb-radius-pill);
+}
+
+.wb-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--wb-radius-pill);
+  background-color: currentColor;
+  flex-shrink: 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * R30 Shared Workbench Primitives
+ * WorkbenchStatusDot / WorkbenchSessionMeta / WorkbenchKbd / WorkbenchEmptyState
+ *
+ * Primitive-local token namespaces only (--wb-dot-*, --wb-session-meta-*,
+ * --wb-kbd-*, --wb-empty-*). These primitives are self-contained and never
+ * depend on --surface-*, --accent-soft, --focus-ring or any other legacy token.
+ * ------------------------------------------------------------------------- */
+:root {
+  --wb-dot-size-sm: 6px;
+  --wb-dot-size-md: 8px;
+  --wb-dot-size-lg: 10px;
+  --wb-dot-radius: 50%;
+  --wb-dot-neutral: #3f4451;
+  --wb-dot-info: #2563eb;
+  --wb-dot-success: #059669;
+  --wb-dot-warning: #d97706;
+  --wb-dot-danger: #dc2626;
+  --wb-dot-pulse-opacity: 0.55;
+  --wb-dot-pulse-scale: 1.9;
+  --wb-dot-pulse-duration: 1500ms;
+  --wb-dot-pulse-easing: cubic-bezier(0.4, 0, 0.2, 1);
+
+  --wb-session-meta-gap: 6px;
+  --wb-session-meta-status-gap: 5px;
+  --wb-session-meta-font-size: 11px;
+  --wb-session-meta-line-height: 1.45;
+  --wb-session-meta-fg: #6b7280;
+  --wb-session-meta-status-fg: #3b404d;
+  --wb-session-meta-status-weight: 500;
+  --wb-session-meta-time-fg: #6b7280;
+
+  --wb-kbd-min-width: 38px;
+  --wb-kbd-padding-block: 1px;
+  --wb-kbd-padding-inline: 8px;
+  --wb-kbd-font-size: 12px;
+  --wb-kbd-line-height: 20px;
+  --wb-kbd-radius: 6px;
+  --wb-kbd-border-width: 1px;
+  --wb-kbd-border-bottom-width: 2px;
+  --wb-kbd-border: #e2e8f0;
+  --wb-kbd-bg: #f8fafc;
+  --wb-kbd-fg: #0f172a;
+
+  --wb-empty-gap: 8px;
+  --wb-empty-padding-block: 24px;
+  --wb-empty-padding-inline: 16px;
+  --wb-empty-max-width: 360px;
+  --wb-empty-icon-size: 36px;
+  --wb-empty-icon-radius: 8px;
+  --wb-empty-icon-glyph-size: 18px;
+  --wb-empty-icon-bg: #f1f5f9;
+  --wb-empty-icon-border: #e2e8f0;
+  --wb-empty-icon-fg: #475569;
+  --wb-empty-title-fg: #0f172a;
+  --wb-empty-title-font-size: 14px;
+  --wb-empty-title-font-weight: 600;
+  --wb-empty-title-line-height: 1.4;
+  --wb-empty-description-fg: #475569;
+  --wb-empty-description-font-size: 12px;
+  --wb-empty-description-line-height: 1.6;
+  --wb-empty-action-offset: 4px;
+}
+
+[data-theme="dark"] {
+  --wb-dot-neutral: #9aa1b2;
+  --wb-dot-info: #60a5fa;
+  --wb-dot-success: #34d399;
+  --wb-dot-warning: #fbbf24;
+  --wb-dot-danger: #f87171;
+
+  --wb-session-meta-fg: #9aa1b2;
+  --wb-session-meta-status-fg: #c5cad6;
+  --wb-session-meta-time-fg: #9aa1b2;
+
+  --wb-kbd-border: #334155;
+  --wb-kbd-bg: #020617;
+  --wb-kbd-fg: #f8fafc;
+
+  --wb-empty-icon-bg: #1a1e2f;
+  --wb-empty-icon-border: #334155;
+  --wb-empty-icon-fg: #94a3b8;
+  --wb-empty-title-fg: #f8fafc;
+  --wb-empty-description-fg: #94a3b8;
+}
+
+/* WorkbenchStatusDot */
+.wb-status-dot {
+  --wb-dot-color: var(--wb-dot-neutral);
+  --wb-dot-size: var(--wb-dot-size-md);
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  width: var(--wb-dot-size);
+  height: var(--wb-dot-size);
+  border-radius: var(--wb-dot-radius);
+  color: var(--wb-dot-color);
+}
+
+.wb-status-dot[data-tone="info"] {
+  --wb-dot-color: var(--wb-dot-info);
+}
+
+.wb-status-dot[data-tone="success"] {
+  --wb-dot-color: var(--wb-dot-success);
+}
+
+.wb-status-dot[data-tone="warning"] {
+  --wb-dot-color: var(--wb-dot-warning);
+}
+
+.wb-status-dot[data-tone="danger"] {
+  --wb-dot-color: var(--wb-dot-danger);
+}
+
+.wb-status-dot[data-size="sm"] {
+  --wb-dot-size: var(--wb-dot-size-sm);
+}
+
+.wb-status-dot[data-size="lg"] {
+  --wb-dot-size: var(--wb-dot-size-lg);
+}
+
+.wb-status-dot-core {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background-color: currentColor;
+}
+
+.wb-status-dot-pulse {
+  position: absolute;
+  inset: 0;
+  display: block;
+  border-radius: inherit;
+  background-color: currentColor;
+  opacity: var(--wb-dot-pulse-opacity);
+  pointer-events: none;
+  animation: wb-status-dot-pulse var(--wb-dot-pulse-duration) var(--wb-dot-pulse-easing) infinite;
+}
+
+@keyframes wb-status-dot-pulse {
+  0% {
+    transform: scale(1);
+    opacity: var(--wb-dot-pulse-opacity);
+  }
+  70%,
+  100% {
+    transform: scale(var(--wb-dot-pulse-scale));
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-status-dot-pulse {
+    animation: none;
+  }
+}
+
+/* WorkbenchSessionMeta */
+.wb-session-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--wb-session-meta-gap);
+  min-width: 0;
+  color: var(--wb-session-meta-fg);
+  font-size: var(--wb-session-meta-font-size);
+  line-height: var(--wb-session-meta-line-height);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-session-meta-dot {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.wb-session-meta-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wb-session-meta-status-gap);
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--wb-session-meta-status-fg);
+  font-weight: var(--wb-session-meta-status-weight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-session-meta-time {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  color: var(--wb-session-meta-time-fg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wb-session-meta-time + .wb-session-meta-trailing {
+  margin-inline-start: 0;
+}
+
+.wb-session-meta-trailing {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
+/* WorkbenchKbd */
+.wb-kbd {
+  display: inline-block;
+  min-width: var(--wb-kbd-min-width);
+  padding: var(--wb-kbd-padding-block) var(--wb-kbd-padding-inline);
+  text-align: center;
+  font-size: var(--wb-kbd-font-size);
+  line-height: var(--wb-kbd-line-height);
+  border-radius: var(--wb-kbd-radius);
+  border: var(--wb-kbd-border-width) solid var(--wb-kbd-border);
+  border-bottom-width: var(--wb-kbd-border-bottom-width);
+  background: var(--wb-kbd-bg);
+  color: var(--wb-kbd-fg);
+}
+
+/* WorkbenchEmptyState */
+.wb-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--wb-empty-gap);
+  padding: var(--wb-empty-padding-block) var(--wb-empty-padding-inline);
+  text-align: center;
+  color: var(--wb-empty-description-fg);
+}
+
+.wb-empty-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--wb-empty-icon-size);
+  height: var(--wb-empty-icon-size);
+  border-radius: var(--wb-empty-icon-radius);
+  border: 1px solid var(--wb-empty-icon-border);
+  background: var(--wb-empty-icon-bg);
+  color: var(--wb-empty-icon-fg);
+}
+
+.wb-empty-state-icon > svg {
+  width: var(--wb-empty-icon-glyph-size);
+  height: var(--wb-empty-icon-glyph-size);
+}
+
+.wb-empty-state-title {
+  margin: 0;
+  color: var(--wb-empty-title-fg);
+  font-size: var(--wb-empty-title-font-size);
+  font-weight: var(--wb-empty-title-font-weight);
+  line-height: var(--wb-empty-title-line-height);
+}
+
+.wb-empty-state-description {
+  margin: 0;
+  max-width: var(--wb-empty-max-width);
+  color: var(--wb-empty-description-fg);
+  font-size: var(--wb-empty-description-font-size);
+  line-height: var(--wb-empty-description-line-height);
+}
+
+.wb-empty-state-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: var(--wb-empty-action-offset);
+}

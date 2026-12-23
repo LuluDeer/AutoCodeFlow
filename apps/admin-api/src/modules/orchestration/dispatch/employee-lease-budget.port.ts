@@ -65,6 +65,10 @@ export interface OrchBudgetPort {
     manager?: EntityManager,
   ): Promise<unknown>;
 
-  /** 释放本层未用 reserved。 */
-  release(allocationId: string, amountRu: unknown): Promise<unknown>;
+  /** 释放本层未用 reserved；可复用调用方事务（fork 切片同源认领用）。 */
+  release(
+    allocationId: string,
+    amountRu: unknown,
+    manager?: EntityManager,
+  ): Promise<unknown>;
 }

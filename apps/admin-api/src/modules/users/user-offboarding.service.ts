@@ -12,6 +12,7 @@ import {
   UserOffboardResponseDto,
 } from "./dto/offboard-user.dto";
 import { User, UserRole } from "./entities/user.entity";
+import { assertNotLastActiveProjectAdmin } from "./project-admin-invariant";
 
 /**
  * 员工离职治理 v1（R346）· 软离职事务。
@@ -49,6 +50,9 @@ export class UserOffboardingService {
           throw new AppError("USER_SELF_OFFBOARD_FORBIDDEN");
         }
 
+        // R33-C1：守卫用的 isActive 取「拿到行锁后」的最新值（锁前的读可能被
+        // 并发启用/停用改过：读到已停用会跳过守卫，而锁到时其实已启用）。
+        let targetIsActive = target.isActive;
         // 与 remove/update 同款并发姿态：判定与写在同一事务内，并对管理员
         // 行集合 SELECT ... FOR UPDATE；两个并发离职请求下，后到者会在锁上
         // 等待并看到 count=1，从而拒绝（READ COMMITTED 下纯 count 会双过）。
@@ -61,12 +65,32 @@ export class UserOffboardingService {
           if (admins.length <= 1) {
             throw new AppError("USER_LAST_ADMIN_CANNOT_OFFBOARD");
           }
+          targetIsActive =
+            admins.find((admin) => admin.id === userId)?.isActive ??
+            targetIsActive;
+        } else {
+          // R33-C1 锁序：平台 admin 已由上面的全量 admin 行 FOR UPDATE 覆盖
+          // 目标行；非平台 admin 先显式锁目标用户行，再进项目 admin 行锁
+          // （users → project_members，与 remove / update 停用同一顺序）。
+          const lockedTarget = await users.findOne({
+            where: { id: userId },
+            lock: { mode: "pessimistic_write" },
+          });
+          if (!lockedTarget) {
+            throw new AppError("USER_ID_NOT_FOUND", { id: userId });
+          }
+          targetIsActive = lockedTarget.isActive;
         }
+
+        // R33-C1: 离职 = 停用账号（isActive=false），成员行保留。若该用户是某项目
+        // 唯一「有效 admin」，停用会让项目失去最后一名可用管理员 → 409
+        // PROJECT_LAST_ADMIN；与四类写同一事务、先锁项目 admin 行再判定。
+        await assertNotLastActiveProjectAdmin(manager, userId, targetIsActive);
 
         // 1. 账号停用：条件 UPDATE，只有仍处于启用态才写并 bump 会话版本。
         // 已禁用账号不重复 bump——重复离职必须真正幂等（sessionVersion 不变）。
         let deactivated = false;
-        if (target.isActive) {
+        if (targetIsActive) {
           const userUpdate = await users
             .createQueryBuilder()
             .update()

@@ -86,6 +86,84 @@ describe('downloadFile (shared Bearer downloader)', () => {
     }
   });
 
+  /**
+   * R35 / Q3（P2）：`downloadFile` 的 dest 落在同 UID 任务可写的共享目录
+   * （deploy 的 zipPath / update-package 的 tmpFile / pkg-cache 的 dest），
+   * 预置末级符号链接就能把下载内容写穿到链接目标。这里用**真实 tmp FS +
+   * 真实 symlink** 断言修复点本身，而不是只 mock `createWriteStream`。
+   */
+  describe('R35 / Q3：拒绝跟随预置的末级符号链接', () => {
+    it('预置指向外部文件的 symlink → 拒绝且外部文件逐字节未变', async () => {
+      const base = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-dl-symlink-'));
+      const victim = path.join(base, 'victim.txt');
+      const dest = path.join(base, 'pkg.bin');
+      fs.writeFileSync(victim, 'ORIGINAL');
+      try {
+        fs.symlinkSync(victim, dest);
+      } catch {
+        // Windows 默认权限建不了 symlink：跳过本条，POSIX CI 覆盖真实语义。
+        fs.rmSync(base, { recursive: true, force: true });
+        return;
+      }
+
+      let requests = 0;
+      const server = http.createServer((_req, res) => {
+        requests += 1;
+        res.writeHead(200);
+        res.end('PWNED');
+      });
+      const port = await listen(server);
+      try {
+        await expect(
+          downloadFile(`http://127.0.0.1:${port}/pkg.zip`, dest),
+        ).rejects.toThrow(/符号链接|ELOOP/);
+        // 关键断言：链接目标没有被 createWriteStream 跟随写入。
+        expect(fs.readFileSync(victim, 'utf8')).toBe('ORIGINAL');
+        // 链接本身仍在（拒绝发生在打开阶段，不是先写再删）。
+        expect(fs.lstatSync(dest).isSymbolicLink()).toBe(true);
+        // 打开阶段就失败 ⇒ 连 HTTP 请求都不该发出去。
+        expect(requests).toBe(0);
+      } finally {
+        await closeServer(server);
+        fs.rmSync(base, { recursive: true, force: true });
+      }
+    });
+
+    it('已存在的普通文件仍按覆盖语义写入（不误拒）', async () => {
+      const dest = tempDest();
+      fs.writeFileSync(dest, 'OLD-CONTENT');
+      const server = http.createServer((_req, res) => {
+        res.writeHead(200);
+        res.end('payload');
+      });
+      const port = await listen(server);
+      try {
+        const bytes = await downloadFile(`http://127.0.0.1:${port}/pkg.zip`, dest);
+        expect(bytes).toBe(7);
+        expect(fs.readFileSync(dest, 'utf8')).toBe('payload');
+        expect(fs.lstatSync(dest).isSymbolicLink()).toBe(false);
+      } finally {
+        await closeServer(server);
+      }
+    });
+
+    it('不存在的 dest 正常创建（首次下载语义不变）', async () => {
+      const dest = tempDest();
+      expect(fs.existsSync(dest)).toBe(false);
+      const server = http.createServer((_req, res) => {
+        res.writeHead(200);
+        res.end('payload');
+      });
+      const port = await listen(server);
+      try {
+        await downloadFile(`http://127.0.0.1:${port}/pkg.zip`, dest);
+        expect(fs.readFileSync(dest, 'utf8')).toBe('payload');
+      } finally {
+        await closeServer(server);
+      }
+    });
+  });
+
   it('sends the executor shared token as Bearer on the first request', async () => {
     const seen: Array<string | undefined> = [];
     const server = http.createServer((req, res) => {
@@ -467,4 +545,77 @@ describe('downloadFile retry (connection-phase failures)', () => {
     // 3 次尝试（首次 + 2 次重试）
     expect(attempts).toBe(3);
   }, 20_000);
+});
+
+/**
+ * R35 / Q3：Windows 没有 `fs.constants.O_NOFOLLOW`（undefined），走
+ * "lstat 预检 + open 后 fstat dev/ino 比对" 的 fallback。POSIX 本机永远进不到
+ * 这条分支，但**不覆盖它**就等于把 Windows 的写穿防护留成无人验证的代码。
+ *
+ * 这里用 `jest.isolateModules` 给 download 模块注入一份
+ * `O_NOFOLLOW: undefined` 的 fs shim（其余函数/常量仍是真实 fs），在不给生产
+ * 代码加测试专用参数的前提下，于真实 tmp FS 上演练该分支：
+ *   · 预置末级 symlink → 仍拒绝，链接目标逐字节未变；
+ *   · 已存在普通文件 → 仍覆盖（fallback 的 ftruncate 等价 O_TRUNC）；
+ *   · 不存在文件 → 仍正常创建。
+ */
+describe('downloadFile Windows fallback（O_NOFOLLOW 缺失）', () => {
+  function loadFallbackDownloader(): typeof import('./download') {
+    const realFs: typeof import('fs') = jest.requireActual('fs');
+    const shimmedFs = {
+      ...realFs,
+      constants: { ...realFs.constants, O_NOFOLLOW: undefined },
+    } as unknown as typeof import('fs');
+    jest.doMock('fs', () => shimmedFs);
+    let isolated: typeof import('./download') | undefined;
+    try {
+      jest.isolateModules(() => {
+        isolated = require('./download') as typeof import('./download');
+      });
+    } finally {
+      jest.dontMock('fs');
+    }
+    if (!isolated) throw new Error('isolated download module missing');
+    return isolated;
+  }
+
+  it('fallback 仍拒绝 symlink，且普通覆盖/新建语义不变（真实 tmp FS）', async () => {
+    const fallback = loadFallbackDownloader();
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-dl-fallback-'));
+    const linkedDest = path.join(base, 'linked.bin');
+    const victim = path.join(base, 'victim.txt');
+    fs.writeFileSync(victim, 'ORIGINAL');
+    let symlinkReady = true;
+    try {
+      fs.symlinkSync(victim, linkedDest);
+    } catch {
+      // Windows 默认权限建不了 symlink：跳过链接断言，覆盖/新建仍照常跑。
+      symlinkReady = false;
+    }
+    const existingDest = path.join(base, 'existing.bin');
+    const freshDest = path.join(base, 'fresh.bin');
+    fs.writeFileSync(existingDest, 'OLD-CONTENT');
+
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200);
+      res.end('payload');
+    });
+    const port = await listen(server);
+    const url = `http://127.0.0.1:${port}/pkg.zip`;
+    try {
+      if (symlinkReady) {
+        await expect(fallback.downloadFile(url, linkedDest)).rejects.toThrow(/符号链接|ELOOP/);
+        expect(fs.readFileSync(victim, 'utf8')).toBe('ORIGINAL');
+      }
+
+      await fallback.downloadFile(url, existingDest);
+      expect(fs.readFileSync(existingDest, 'utf8')).toBe('payload');
+
+      await fallback.downloadFile(url, freshDest);
+      expect(fs.readFileSync(freshDest, 'utf8')).toBe('payload');
+    } finally {
+      await closeServer(server);
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
 });

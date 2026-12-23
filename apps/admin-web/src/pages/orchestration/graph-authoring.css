@@ -1,0 +1,84 @@
+/* 编排图作者流（添加节点 / 添加边 / 启动运行）：只使用 --acf-* 设计令牌；
+ * 独立成文件，避免与 orchestration.css 的并行改动冲突。 */
+.acf-orch-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+  margin-bottom: var(--acf-space-3);
+}
+
+.acf-orch-card__head h2 {
+  margin-bottom: 0;
+}
+
+.acf-orch-authoring {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--acf-space-2);
+}
+
+.acf-orch-authoring-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3);
+}
+
+.acf-orch-authoring-form__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--acf-space-3);
+}
+
+.acf-orch-authoring-form__field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--acf-space-1);
+}
+
+.acf-orch-authoring-form__field label {
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+}
+
+.acf-orch-authoring-form__select {
+  width: 100%;
+  min-width: 0;
+}
+
+.acf-orch-authoring-form__field-error {
+  color: var(--acf-color-danger-text);
+  font-size: var(--acf-font-xs);
+  overflow-wrap: anywhere;
+}
+
+.acf-orch-authoring-form__error {
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border: 1px solid var(--acf-color-danger-border);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-danger-bg);
+  color: var(--acf-color-danger-text);
+  font-size: var(--acf-font-sm);
+  overflow-wrap: anywhere;
+}
+
+.acf-orch-authoring-form__error:focus {
+  outline: 2px solid var(--acf-color-danger);
+  outline-offset: -2px;
+}
+
+.acf-orch-authoring-form__notice {
+  margin: 0;
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border-left: 3px solid var(--acf-color-warning, var(--acf-color-border-strong));
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+}
+
+@media (max-width: 640px) {
+  .acf-orch-authoring-form__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

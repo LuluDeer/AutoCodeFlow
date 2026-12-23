@@ -1,131 +1,259 @@
 /**
  * 本地 Agent 工作台（产品级重构）：业务人员零学习成本的对话式主界面。
- * 顶栏 ≤56px + 左会话栏 + 中央对话主区；Inspector 默认隐藏、按需抽屉；
+ * 顶栏 ≤48px + 左会话栏 + 中央对话主区；Inspector 默认隐藏、按需停靠/抽屉；
  * 连接中台等高级能力收进顶栏状态 pill 的展开面板，主路径不再出现开发者工具带。
- * 状态与 IPC 全部留在 useLocalWorkbenchController。
+ * 状态与 IPC 全部留在 useLocalWorkbenchController；组合层状态机在 LocalWorkbenchShell。
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AlertTriangle, Search } from 'lucide-react';
+import { ResizableHandle } from '@autocodeflow/workbench-ui';
 import * as api from '../local-agent/api';
-import { relaunchRequest, usageTotalTokensOf } from '../local-agent/view-model';
-import { railLoadErrorKeyOf, type RailLoadErrorKey } from '../local-agent/error-copy';
-import type { LocalSessionSummary } from '../local-agent/types';
-import type { Decision, DecisionExtras, Drawer } from '../local-agent/components/shared';
-import { setWorkbenchPortal, t, useDialogFocus } from '../local-agent/components/shared';
-import SessionRail from '../local-agent/components/SessionRail';
-import ConversationPane from '../local-agent/components/ConversationPane';
+import { useCommandCatalog } from '../local-agent/composer/use-command-catalog';
+import type { RailLoadErrorKey } from '../local-agent/error-copy';
+import type { Drawer } from '../local-agent/components/shared';
+import { setWorkbenchPortal } from '../local-agent/components/shared';
+import WorkbenchConversation from '../local-agent/components/WorkbenchConversation';
+import { focusApprovalDock } from '../local-agent/components/WorkbenchDock';
 import WorkbenchLanding from '../local-agent/components/WorkbenchLanding';
-import WorkbenchHeader from '../local-agent/components/WorkbenchHeader';
-import SessionInspector, { type InspectorTab } from '../local-agent/components/SessionInspector';
-import ConnectionPanel from '../local-agent/components/ConnectionPanel';
+import SessionInspector from '../local-agent/components/SessionInspector';
 import { useLocalWorkbenchController } from '../local-agent/components/useLocalWorkbenchController';
+import FullViewSurface from '../local-agent/side-pane-full-view/FullViewSurface';
 import {
-  WORKBENCH_FOCUS_SESSION_EVENT,
-  type WorkbenchFocusSessionDetail,
-} from '../local-agent/useWorkbenchAttention';
+  applyConversationWidth, initialAutoCollapseState, isAutoCollapsed, noteManualRestore,
+  type AutoCollapseState, type AutoCollapseTarget,
+} from '../local-agent/conversation/width-auto-collapse';
+import {
+  DOCK_CENTER_MIN_USABLE_WIDTH, DOCK_HYSTERESIS_PX, evaluateDockVisibility,
+} from '../local-agent/state/dock-layout';
 import { lt } from '../local-agent/texts';
-import Icon from '../components/Icon';
+import { Button, cn } from '../ui';
+import { ConfigInvalidBanner, ConnectionPopover } from './LocalWorkbenchParts';
+import {
+  INSPECTOR_WIDTH_MAX, INSPECTOR_WIDTH_MIN, useWorkbenchShell,
+} from './LocalWorkbenchShell';
+import {
+  buildConversationProps, buildHeaderSession, buildInspectorProps,
+  renderRailSection, renderTerminalDock, renderWorkbenchHeader,
+} from './LocalWorkbenchRender';
 
-// shared.tsx 不静态依赖 react-dom（自检替身只注入 useState），由页面入口注入真实 portal 工厂。
+export {
+  WORKBENCH_DOCK_QUERY, WORKBENCH_NARROW_QUERY, WORKBENCH_SHEET_QUERY, pendingApprovalSummary,
+} from './LocalWorkbenchShell';
+
 setWorkbenchPortal(createPortal);
 
-const RAIL_ID = 'localwb-session-rail';
-const INSPECTOR_ID = 'localwb-session-inspector';
-const CONNECTION_ID = 'wb-connection-popover';
+export const RAIL_ID = 'localwb-session-rail';
+export const INSPECTOR_ID = 'localwb-session-inspector';
+export const CONNECTION_ID = 'wb-connection-popover';
 
-/**
- * CR-03：主区占位判定（纯函数，供自检直接驱动）。
- *
- * 触发条件必须同时满足：已加载完成、工作台里有会话、**确有搜索或状态筛选在生效**
- * 且可见结果为 0、用户已选中会话且该会话详情在手。四个反例各守一条边界：
- * - `loading`：首屏骨架还在，不能提前闪占位；
- * - `totalSessions === 0`：空工作台走首启空态 / 落地页，不重复显示；
- * - `selectedId === null`：用户主动「新会话」态必须留在落地页，占位不许抢；
- * - `hasActiveFilter === false`：没有搜索/筛选却可见为 0（例如只剩软删会话），
- *   不是本占位要解释的场景，按钮也会是空动作，保持原样。
- */
+const VERTICAL_RESIZE_HANDLE_CLASS =
+  'relative z-10 flex w-2 -mx-0.5 shrink-0 cursor-col-resize items-center justify-center self-stretch justify-self-center select-none touch-none focus-visible:outline-none [&>.wb-resize-handle-track]:block [&>.wb-resize-handle-track]:h-full [&>.wb-resize-handle-track]:w-px [&>.wb-resize-handle-track]:bg-transparent hover:[&>.wb-resize-handle-track]:w-0.5 hover:[&>.wb-resize-handle-track]:bg-border-strong focus-visible:[&>.wb-resize-handle-track]:w-0.5 focus-visible:[&>.wb-resize-handle-track]:bg-focus-ring data-[dragging=true]:[&>.wb-resize-handle-track]:w-0.5 data-[dragging=true]:[&>.wb-resize-handle-track]:bg-focus-ring';
+
+function workspaceNameOf(workspaceRoot: string | null | undefined): string | null {
+  if (typeof workspaceRoot !== 'string') return null;
+  const trimmed = workspaceRoot.trim().replace(/[\\/]+$/, '');
+  if (!trimmed) return null;
+  const name = trimmed.slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) + 1).trim();
+  return name || null;
+}
+
+export interface InspectorDockTarget {
+  sessionId: string;
+}
+
+export function inspectorDockTargetOf(
+  sessionId: string | null | undefined,
+  drawer: Drawer,
+): InspectorDockTarget | null {
+  if (!sessionId || drawer !== 'inspector') return null;
+  return { sessionId };
+}
+
+export type WorkbenchDockMode = 'two-column' | 'docked' | 'drawer' | 'sheet';
+
+export interface WorkbenchDockLayout {
+  mode: WorkbenchDockMode;
+  columns: 'single' | 'two' | 'three';
+  gridClass: string;
+  docked: boolean;
+  overlay: boolean;
+  sheet: boolean;
+  inertMain: boolean;
+  backdrop: boolean;
+  railDrawer: boolean;
+}
+
+export interface WorkbenchDockLayoutInput {
+  inspectorTarget: InspectorDockTarget | null;
+  /** 算术入口：当前 tab 宽度让位后 center 的剩余宽度（px）。提供时优先于 wideEnough。 */
+  centerWidth?: number;
+  /** 4px 迟滞：上一帧是否停靠（仅算术入口使用，缺省 false）。 */
+  wasDocked?: boolean;
+  /** 旧视口布尔（1280 等价的算术点）：无测量宽度/旧调用方的兼容回退。 */
+  wideEnough?: boolean;
+  narrow900: boolean;
+  sheet560: boolean;
+}
+
+export function workbenchDockLayoutOf(input: WorkbenchDockLayoutInput): WorkbenchDockLayout {
+  const railDrawer = input.narrow900 || input.sheet560;
+  if (!input.inspectorTarget) {
+    return {
+      mode: 'two-column', columns: 'two', gridClass: 'is-inspector-closed',
+      docked: false, overlay: false, sheet: false,
+      inertMain: false, backdrop: false, railDrawer,
+    };
+  }
+  if (input.sheet560) {
+    return {
+      mode: 'sheet', columns: 'single', gridClass: 'is-inspector-sheet',
+      docked: false, overlay: true, sheet: true,
+      inertMain: true, backdrop: true, railDrawer,
+    };
+  }
+  if (input.narrow900) {
+    return {
+      mode: 'drawer', columns: 'single', gridClass: 'is-inspector-drawer',
+      docked: false, overlay: true, sheet: false,
+      inertMain: true, backdrop: true, railDrawer,
+    };
+  }
+  // 旧 wideEnough 布尔只作兼容：映射到 360 门限两侧的等价算术点，与真实测量同走一条判定。
+  const centerWidth = typeof input.centerWidth === 'number'
+    ? input.centerWidth
+    : input.wideEnough === true
+      ? DOCK_CENTER_MIN_USABLE_WIDTH + DOCK_HYSTERESIS_PX
+      : DOCK_CENTER_MIN_USABLE_WIDTH - 1;
+  const wasDocked = input.wasDocked ?? input.wideEnough === true;
+  if (evaluateDockVisibility(centerWidth, wasDocked)) {
+    return {
+      mode: 'docked', columns: 'three', gridClass: 'is-inspector-docked',
+      docked: true, overlay: false, sheet: false,
+      inertMain: false, backdrop: false, railDrawer,
+    };
+  }
+  return {
+    mode: 'drawer', columns: 'two', gridClass: 'is-inspector-drawer',
+    docked: false, overlay: true, sheet: false,
+    inertMain: true, backdrop: true, railDrawer,
+  };
+}
+
 export interface FilteredOutMainInput {
   loading: boolean;
   totalSessions: number;
   visibleCount: number;
+  /** 兼容既有调用方保留；收敛后不再要求已选中会话。 */
   selectedId: string | null;
+  /** 兼容既有调用方保留；收敛后不再要求会话详情在手。 */
   hasActiveSession: boolean;
   hasActiveFilter: boolean;
 }
 
+/**
+ * 搜索/筛选零命中的唯一主反馈面判定。
+ *
+ * R4「每个场景只选一个共享反馈面」：左栏不再渲染第二份「没有匹配」
+ * （`RailEmptyState` 的 filtered 分支直接不渲染），主区始终回答
+ * 「有没有匹配」——无论当前是否选中会话。这样落地页搜索零命中也有反馈，
+ * 且全页任何时刻最多只有一个空态块 + 一个清空 CTA。
+ */
 export function shouldShowFilteredOutMain(input: FilteredOutMainInput): boolean {
   return !input.loading
     && input.totalSessions > 0
     && input.hasActiveFilter
-    && input.visibleCount === 0
-    && input.selectedId !== null
-    && input.hasActiveSession;
+    && input.visibleCount === 0;
 }
 
-/**
- * CR-03：搜索/状态筛选把当前会话藏起来时的主区轻量占位。
- * 只做「说明 + 清空」两件事；`role="status"` 只播报文案，不自动聚焦（不抢焦点），
- * 按钮是原生 button，Tab 可达、Enter/Space 可触发。
- */
-export function FilteredOutMain({ query, onClear }: {
+export function filteredOutMainOf(
+  loading: boolean,
+  totalSessions: number,
+  visibleCount: number,
+  selectedId: string | null,
+  activeSession: unknown,
+  query: string,
+  statusFilter: api.SessionStatusFilter,
+): boolean {
+  return shouldShowFilteredOutMain({
+    loading,
+    totalSessions,
+    visibleCount,
+    selectedId,
+    hasActiveSession: Boolean(activeSession),
+    hasActiveFilter: query.trim() !== '' || statusFilter !== 'all',
+  });
+}
+
+export function FilteredOutMain({ query, hasSession = true, onClear }: {
   query: string;
   onClear: () => void;
+  /** 是否选中了会话：决定用「当前会话被筛选隐藏」还是「没有匹配的会话」文案。 */
+  hasSession?: boolean;
 }): React.JSX.Element {
+  const titleKey = hasSession ? 'localWb4.main.filteredOutTitle' : 'localWb4.rail.noMatchTitle';
+  const bodyKey = hasSession ? 'localWb4.main.filteredOutBody' : 'localWb4.rail.noMatchBody';
   return (
-    <div className="wb-main-empty" data-testid="wb-main-filtered-out" role="status">
-      <Icon name="search" className="wb-main-empty-icon" />
-      <strong>{lt('localWb4.main.filteredOutTitle')}</strong>
-      <p>{lt('localWb4.main.filteredOutBody')}</p>
-      <button
+    <div
+      className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center"
+      data-testid="wb-main-filtered-out"
+      role="status"
+    >
+      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-subtle text-fg-muted">
+        <Search className="size-5" />
+      </span>
+      <strong className="text-sm font-semibold text-fg-primary">{lt(titleKey)}</strong>
+      <p className="max-w-sm text-xs text-fg-muted leading-relaxed">{lt(bodyKey)}</p>
+      <Button
         type="button"
-        className="btn btn-sm btn-outline"
-        data-testid="wb-main-clear-filter"
+        variant="secondary"
+        size="sm"
+        className="mt-1"
+        data-testid="wb-empty-clear-filter"
         onClick={onClear}
-      >{query.trim() ? lt('localWb4.rail.clearSearch') : lt('localWb4.rail.clearFilter')}</button>
+      >
+        {query.trim() ? lt('localWb4.rail.clearSearch') : lt('localWb4.rail.clearFilter')}
+      </Button>
     </div>
   );
 }
 
-/**
- * WB-03：窄屏/首启折叠时 rail 是离屏抽屉，列表加载失败若只留在 rail 内，
- * 用户在主区只会看到首启落地页，误以为「没有会话」。这里在 rail 离屏时把
- * 错误提升为主区唯一的错误块，并提供与 rail 相同的重试入口。
- */
 export function MainLoadError({ onRetry, messageKey = 'localWb4.rail.loadFailed' }: {
   onRetry: () => void;
   messageKey?: RailLoadErrorKey;
 }): React.JSX.Element {
   return (
-    <div className="wb-main-empty wb-main-load-error" data-testid="wb-main-load-error" role="alert">
-      <Icon name="warning" className="wb-main-empty-icon wb-main-load-error-icon" />
-      <strong>{lt('localWb4.main.loadErrorTitle')}</strong>
-      <p>{lt(messageKey)}</p>
-      <p className="wb-main-load-error-hint">{lt('localWb4.main.loadErrorBody')}</p>
-      <button
+    <div
+      className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center"
+      data-testid="wb-main-load-error"
+      role="alert"
+    >
+      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-danger-soft text-danger">
+        <AlertTriangle className="size-5" />
+      </span>
+      <strong className="text-sm font-semibold text-fg-primary">{lt('localWb4.main.loadErrorTitle')}</strong>
+      <p className="max-w-sm text-xs text-danger">{lt(messageKey)}</p>
+      <p className="max-w-sm text-xs text-fg-muted leading-relaxed">{lt('localWb4.main.loadErrorBody')}</p>
+      <Button
         type="button"
-        className="btn btn-sm btn-outline"
+        variant="secondary"
+        size="sm"
+        className="mt-1"
         data-testid="wb-main-load-error-retry"
         onClick={onRetry}
-      >{lt('localWb4.action.retry')}</button>
+      >
+        {lt('localWb4.action.retry')}
+      </Button>
     </div>
   );
 }
 
 export interface RailPanelState {
-  /** rail 被 CSS 平移到视口外（关闭态抽屉）。 */
   offscreen: boolean;
-  /** 整栏 inert：离屏，或 Inspector 抽屉打开（原有语义）。 */
   inert: boolean;
-  /** 离屏时同步 aria-hidden；打开 rail 抽屉时必须为 false。 */
   ariaHidden: boolean;
 }
 
-/**
- * CR10-01：rail 关闭态的可达性判定（纯函数，供自检直接驱动）。
- * 窄屏（narrow900）或首启折叠（railCollapsed）时 rail 是屏外抽屉；只要不是
- * 「本栏抽屉打开」，就必须 inert + aria-hidden，否则 Tab 会连续落进 x≈-361 的
- * 屏外控件。打开本栏抽屉时两者都撤销，handlePanelRef 才能把焦点送进 aside。
- */
 export function railPanelState(
   narrow900: boolean,
   railCollapsed: boolean,
@@ -136,109 +264,18 @@ export function railPanelState(
   return { offscreen, inert: offscreen || inspectorOpen, ariaHidden: offscreen };
 }
 
-function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() => (
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia(query).matches
-      : false
-  ));
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
-    const media = window.matchMedia(query);
-    const update = (): void => setMatches(media.matches);
-    update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, [query]);
-  return matches;
-}
-
-/**
- * REG-01：承接 App.selectTab 的「角标点击直达」事件。LocalWorkbench 常驻挂载
- * （hidden 切换），因此隐藏态也能先完成 selectSession；真正提交 selectedId 后
- * 再回调 onSeen（→ App markSeen）清零角标，避免「角标先清零、主区没换」。
- */
-function useFocusSessionRequest(
-  selectedId: string | null,
-  selectSession: (id: string) => void,
-  onSeen?: (sessionId: string) => void,
-): void {
-  const requestRef = useRef<string | null>(null);
-  useEffect(() => {
-    const handler = (event: Event): void => {
-      const detail = (event as CustomEvent<WorkbenchFocusSessionDetail | undefined>).detail;
-      const sessionId = detail && typeof detail.sessionId === 'string' ? detail.sessionId.trim() : '';
-      if (!sessionId) return;
-      if (selectedId === sessionId) {
-        requestRef.current = null;
-        onSeen?.(sessionId);
-        return;
-      }
-      requestRef.current = sessionId;
-      selectSession(sessionId);
-    };
-    window.addEventListener(WORKBENCH_FOCUS_SESSION_EVENT, handler);
-    return () => window.removeEventListener(WORKBENCH_FOCUS_SESSION_EVENT, handler);
-  }, [selectedId, selectSession, onSeen]);
-  useEffect(() => {
-    const requested = requestRef.current;
-    if (!requested || selectedId !== requested) return;
-    requestRef.current = null;
-    onSeen?.(requested);
-  }, [selectedId, onSeen]);
-}
-
-/**
- * CR10-06：只有**用户主动选中**的会话才算已读（点击行 / 方向键 / 角标直达）；
- * 首屏自动选中的会话不自动标记，否则历史待审批/失败会在用户没操作前消失。
- */
-function useSelectSessionAndMark(
-  selectSession: (id: string) => void,
-  onSeen?: (sessionId: string) => void,
-): (id: string) => void {
-  return useCallback((id: string): void => {
-    selectSession(id);
-    onSeen?.(id);
-  }, [selectSession, onSeen]);
-}
-
-/**
- * CV-09：Inspector 初始 Tab 与打开入口。完成态「查看产物」传 'artifacts'，其余入口默认概览；
- * 放在组件外，避免主组件函数体超过 300 行（size-caps）。
- */
-function useInspectorTabState(setDrawer: (value: 'none' | 'rail' | 'inspector') => void): {
-  inspectorTab: InspectorTab;
-  openInspector: (tab?: InspectorTab) => void;
-  toggleInspector: (open: boolean) => void;
-} {
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('overview');
-  const openInspector = useCallback((tab: InspectorTab = 'overview'): void => {
-    setInspectorTab(tab);
-    setDrawer('inspector');
-  }, [setDrawer]);
-  const toggleInspector = useCallback((open: boolean): void => {
-    if (open) setDrawer('none');
-    else openInspector('overview');
-  }, [openInspector, setDrawer]);
-  return { inspectorTab, openInspector, toggleInspector };
-}
-
-/**
- * DL-21：订阅 config:changed 后只重取只读配置决定提示；不回写配置、不碰草稿/
- * 选中/滚动/焦点。放在组件外，避免主组件函数体超过 300 行（size-caps）。
- */
 function useWorkbenchConfigInvalid(): boolean {
   const [invalid, setInvalid] = useState(false);
   useEffect(() => {
-    const api = (window as unknown as {
+    const electronApi = (window as unknown as {
       electronAPI?: {
         onConfigChanged?: (cb: () => void) => () => void;
         getConfig?: () => Promise<Record<string, unknown>>;
       };
     }).electronAPI;
-    if (typeof api?.onConfigChanged !== 'function' || typeof api.getConfig !== 'function') return;
-    return api.onConfigChanged(() => {
-      void api.getConfig!().then((cfg) => {
+    if (typeof electronApi?.onConfigChanged !== 'function' || typeof electronApi.getConfig !== 'function') return;
+    return electronApi.onConfigChanged(() => {
+      void electronApi.getConfig!().then((cfg) => {
         const url = typeof cfg.adminApiUrl === 'string' ? cfg.adminApiUrl.trim() : '';
         setInvalid(url === '' || !/^https?:\/\//i.test(url));
       }).catch(() => setInvalid(true));
@@ -247,377 +284,329 @@ function useWorkbenchConfigInvalid(): boolean {
   return invalid;
 }
 
-/** 动作回调外提，避免主组件函数体超过 300 行（size-caps）。 */
-function useWorkbenchActions(c: ReturnType<typeof useLocalWorkbenchController>): {
-  onDecide: (key: string, decision: Decision, extras?: DecisionExtras) => void;
-  onRelaunch: () => void;
-} {
-  const onDecide = useCallback((key: string, decision: Decision, extras?: DecisionExtras): void => {
-    void c.decide(key, decision, extras);
-  }, [c.decide]);
-  const onRelaunch = useCallback((): void => {
-    const request = relaunchRequest(c.activeSession, c.bridgeOk);
-    if (!request || c.busy) return;
-    void (async () => {
-      await api.sendMessage(request);
-      await c.bootstrap();
-    })().catch(() => c.setActionError(t('localWb.error.sendFailed')));
-  }, [c.activeSession, c.bridgeOk, c.busy, c.bootstrap, c.setActionError]);
-  return { onDecide, onRelaunch };
+function focusInspectorEntry(): void {
+  document.querySelector<HTMLElement>('[data-testid="wb-inspector-toggle"]')?.focus();
 }
 
-/**
- * R391：待审批入口的派生数据。只统计未删除且 status === 'waiting_approval' 的会话；
- * 审批处理 / 删除 / 归档后 controller.sessions 更新，count 自动递减或消失。
- */
-export function pendingApprovalSummary(sessions: readonly LocalSessionSummary[]): {
-  count: number;
-  titles: string[];
-  firstId: string | null;
-} {
-  const pending = sessions.filter((item) => item.status === 'waiting_approval' && !item.deletedAt);
-  return {
-    count: pending.length,
-    titles: pending.slice(0, 3).map((item) => item.title),
-    firstId: pending[0]?.id ?? null,
-  };
-}
-
-/** R391：count / title / 打开动作一次算好，主组件只多一次 hook 调用与一次 props 展开。 */
-function usePendingApprovalEntry(
-  sessions: readonly LocalSessionSummary[],
-  selectSession: (id: string) => void,
-): { pendingApprovals: number; pendingApprovalTitles: string[]; onOpenPendingApprovals: () => void } {
-  const summary = useMemo(() => pendingApprovalSummary(sessions), [sessions]);
-  const onOpenPendingApprovals = useCallback((): void => {
-    if (!summary.firstId) return;
-    selectSession(summary.firstId);
-    window.requestAnimationFrame(() => window.requestAnimationFrame(() => focusApprovalsAfterSelect()));
-  }, [summary.firstId, selectSession]);
-  return {
-    pendingApprovals: summary.count,
-    pendingApprovalTitles: summary.titles,
-    onOpenPendingApprovals,
-  };
-}
-
-/** R391：选中会话后 detail 异步到达；审批区未挂载时按 100ms 重试，最多 12 次。 */
 function focusApprovalsAfterSelect(attempt = 0): void {
-  if (document.querySelector<HTMLElement>('[data-testid="timeline-approvals"]')) {
-    focusApprovalsInTimeline();
+  if (focusApprovalDock()) return;
+  if (attempt < 12) {
+    window.setTimeout(() => focusApprovalsAfterSelect(attempt + 1), 100);
     return;
   }
-  if (attempt < 12) window.setTimeout(() => focusApprovalsAfterSelect(attempt + 1), 100);
+  focusInspectorEntry();
 }
 
-/** WB-11：抽屉关闭后把焦点交给审批区；无审批卡时退回「会话详情」入口。 */
-function focusApprovalsInTimeline(): void {
-  const anchor = document.querySelector<HTMLElement>('[data-testid="timeline-approvals"]');
-  if (!anchor) {
-    document.querySelector<HTMLElement>('[data-testid="wb-inspector-toggle"]')?.focus();
+function focusApprovalsInDock(retried = false): void {
+  if (focusApprovalDock()) return;
+  if (!retried) {
+    window.requestAnimationFrame(() => focusApprovalsInDock(true));
     return;
   }
-  anchor.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  const button = anchor.querySelector<HTMLButtonElement>('button:not([disabled])');
-  (button ?? anchor).focus();
+  focusInspectorEntry();
 }
 
-export default function LocalWorkbench({ active, onFocusSessionSeen }: {
+export default function LocalWorkbench({
+  active, onFocusSessionSeen, sidebarWidth: controlledSidebarWidth,
+  onSidebarWidthResize, onSidebarWidthReset,
+}: {
   active: boolean;
-  /** REG-01：目标会话真正成为 selectedId 后回调，App 据此 markSeen 清零角标。 */
   onFocusSessionSeen?: (sessionId: string) => void;
+  /** 壳层持有的共享侧栏宽度；缺省时退回本页旧的本地宽度（单测/独立渲染）。 */
+  sidebarWidth?: number;
+  onSidebarWidthResize?: (delta: number) => void;
+  onSidebarWidthReset?: () => void;
 }): React.JSX.Element {
   const c = useLocalWorkbenchController(active);
-  const { inspectorTab, openInspector, toggleInspector } = useInspectorTabState(c.setDrawer);
-  const { onDecide, onRelaunch } = useWorkbenchActions(c);
-  const loading = Boolean(c.bootstrapLoading);
-  // WB-02：首启判据由控制器给出（列表失败空数组不算首启），页面只消费不在本地另造。
-  const railCollapsed = Boolean(c.firstRun);
-  const mainLoadErrorKey = railLoadErrorKeyOf(c.listError, c.providerError);
-  const narrow900 = useMediaQuery('(max-width: 899px)');
-  const [connectionOpen, setConnectionOpen] = useState(false);
-  // DL-21：配置保存后主进程广播 config:changed；只重取只读配置更新提示，
-  // 不重建窗口、不改草稿/选中/滚动，订阅方从不回写配置（无递归保存）。
+  const slashCatalog = useCommandCatalog({ workspaceRoot: c.activeSession?.workspaceRoot, fallbackWorkspace: c.workspace, sessionId: c.activeSession?.id, active });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [autoCollapse, setAutoCollapse] = useState<AutoCollapseState>(() => initialAutoCollapseState());
+  const autoCollapseRef = useRef(autoCollapse);
+  autoCollapseRef.current = autoCollapse;
   const configInvalid = useWorkbenchConfigInvalid();
-  const centerRef = useRef<HTMLDivElement>(null);
-  const connectionPopoverRef = useRef<HTMLDivElement>(null);
-  useFocusSessionRequest(c.selectedId, c.selectSession, onFocusSessionSeen);
-  const selectSessionAndMark = useSelectSessionAndMark(c.selectSession, onFocusSessionSeen);
-  // 顶栏待审批铃铛是用户主动直达，选中即按 CR10-06 口径标记已读，避免角标停留到下次点行。
-  const pendingApprovalEntry = usePendingApprovalEntry(c.sessions, selectSessionAndMark);
-  /** CR-03：状态筛选由本层持有，主区与左栏共用同一份「可见会话」判定（query 在 controller）。 */
-  const [statusFilter, setStatusFilter] = useState<api.SessionStatusFilter>('all');
-  const railVisibleSessions = api.filterSessionsByStatus(c.visibleSessions, statusFilter);
-  const filteredOutMain = shouldShowFilteredOutMain({
-    loading,
-    totalSessions: c.sessions.length,
-    visibleCount: railVisibleSessions.length,
-    selectedId: c.selectedId,
-    hasActiveSession: Boolean(c.activeSession),
-    hasActiveFilter: c.query.trim() !== '' || statusFilter !== 'all',
-  });
-
-  /** 清空搜索 + 重置筛选：选中项不变即回到原会话；原会话已不在列表时 REG-02 兜底选第一条。 */
-  const clearSearchAndFilter = useCallback((): void => {
-    c.setQuery('');
-    setStatusFilter('all');
-  }, [c.setQuery]);
-
-  const railDrawer = (narrow900 || railCollapsed) && c.drawer === 'rail';
-  const inspectorDrawer = c.drawer === 'inspector';
-  const drawerOpen = railDrawer || inspectorDrawer;
-  const railPanel = railPanelState(narrow900, railCollapsed, c.drawer, inspectorDrawer);
-
-  const closeDrawer = useCallback((): void => { c.setDrawer('none'); }, [c.setDrawer]);
-
-  const focusApprovals = useCallback((): void => {
-    closeDrawer();
-    window.requestAnimationFrame(focusApprovalsInTimeline);
-  }, [closeDrawer]);
-
-  const startNewSession = useCallback((): void => {
-    c.choose(null);
-    c.setMessage('');
-    c.setGoal('');
-    c.setConfirmDeleteId(null);
-    c.clearPreview();
-    c.setDrawer('none');
-    setConnectionOpen(false);
-    window.requestAnimationFrame(() => {
-      const input = document.querySelector<HTMLTextAreaElement>('[data-testid="wb-start-input"]');
-      if (input) input.focus();
-    });
-  }, [c.choose, c.setMessage, c.setDrawer]);
-
-  const connectionReturnFocusRef = useRef<HTMLElement | null>(null);
-  const toggleConnection = useCallback((): void => {
-    connectionReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setConnectionOpen((value) => !value);
+  // 顶栏分支胶囊：只在 activeSession 的 id / workspaceRoot 变化时读一次 Git 状态，丢弃过期响应。
+  const [headerBranch, setHeaderBranch] = useState<string | null>(null);
+  const headerBranchSeqRef = useRef(0);
+  const activeSessionRef = useRef(c.activeSession);
+  activeSessionRef.current = c.activeSession;
+  /** 读当前会话的 Git 分支；seq 丢弃过期响应，branch 同值时不触发重渲染。 */
+  const loadHeaderBranch = useCallback((clearOnError: boolean): void => {
+    const activeSession = activeSessionRef.current;
+    const seq = headerBranchSeqRef.current + 1;
+    headerBranchSeqRef.current = seq;
+    if (!activeSession) {
+      setHeaderBranch(null);
+      return;
+    }
+    if (typeof api.getWorkspaceGitStatus !== 'function') {
+      setHeaderBranch(null);
+      return;
+    }
+    void api.getWorkspaceGitStatus(activeSession.workspaceRoot, activeSession.id)
+      .then((status) => {
+        if (headerBranchSeqRef.current !== seq) return;
+        const nextBranch = status?.isGitRepo ? (status.branch || null) : null;
+        setHeaderBranch((prev) => (prev === nextBranch ? prev : nextBranch));
+      })
+      .catch(() => {
+        if (headerBranchSeqRef.current !== seq || !clearOnError) return;
+        setHeaderBranch((prev) => (prev === null ? prev : null));
+      });
   }, []);
-  const closeConnection = useCallback((): void => {
-    setConnectionOpen(false);
-  }, []);
-  // GAP-03 顺手项：连接浮层补同样的焦点闭环；role 保持 region，不改语义/e2e 锚点。
-  const connectionFocus = useDialogFocus({
-    open: connectionOpen,
-    onClose: closeConnection,
-    containerRef: connectionPopoverRef,
-    returnFocusRef: connectionReturnFocusRef,
-  });
-
   useEffect(() => {
-    const node = centerRef.current;
-    if (node) node.inert = drawerOpen;
-    return () => {
-      if (node) node.inert = false;
-    };
-  }, [drawerOpen]);
+    loadHeaderBranch(true);
+    return () => { headerBranchSeqRef.current += 1; };
+  }, [c.activeSession?.id, c.activeSession?.workspaceRoot]);
+  // Git 写操作成功后（onWritten）立即重读真实分支；失败保留上一次已知分支。
+  const refreshHeaderBranch = useCallback((): void => {
+    loadHeaderBranch(false);
+  }, [loadHeaderBranch]);
 
-  const connectionText = c.relayReady
-    ? lt('localWb4.connection.online')
-    : c.bridgeOk ? lt('localWb4.connection.offline') : lt('localWb4.connection.degraded');
-  const connectionTone: 'ok' | 'local' | 'warn' = c.relayReady ? 'ok' : c.bridgeOk ? 'local' : 'warn';
-  const usageTotal = usageTotalTokensOf(c.activeSession?.steps ?? []);
+  const restoreAutoCollapseLatch = useCallback((target: AutoCollapseTarget): void => {
+    const previous = autoCollapseRef.current;
+    const next = noteManualRestore(previous, target);
+    if (next === previous) return;
+    autoCollapseRef.current = next;
+    setAutoCollapse(next);
+  }, []);
+
+  const toggleSidebarCollapse = useCallback((): void => {
+    if (sidebarCollapsed) restoreAutoCollapseLatch('sidebar');
+    setSidebarCollapsed((prev) => !prev);
+  }, [sidebarCollapsed, restoreAutoCollapseLatch]);
+
+  // Inspector 手动解锁入口转交 shell，保持 latch 判据只有一处实现。
+  const restoreInspectorLatch = useCallback((): void => {
+    restoreAutoCollapseLatch('inspector');
+  }, [restoreAutoCollapseLatch]);
+
+  const shell = useWorkbenchShell({
+    active, c, onFocusSessionSeen, controlledSidebarWidth, onSidebarWidthResize, onSidebarWidthReset,
+    sidebarCollapsed, setSidebarCollapsed, autoCollapseRef, restoreInspectorLatch, toggleSidebarCollapse,
+    focusApprovalsAfterSelect, focusApprovalsInDock,
+    filteredOutMainOf, inspectorDockTargetOf, workbenchDockLayoutOf, railPanelState,
+  });
+  const {
+    lastTab, onInspectorTabChange, onDecide, onRelaunch, loading, firstRun,
+    mainLoadErrorKey, railCollapsed, connectionOpen, centerRef, connectionPopoverRef,
+    selectSessionAndMark, statusFilter, setStatusFilter,
+    clearSearchAndFilter, toggleTerminal, closeTerminal, panes,
+    sidebarWidth, fullViewEnabled, fullView, fullViewSurface, setFullViewSurface, effectiveDrawer,
+    dock, inspectorDrawer, drawerOpen, railPanel, railInline, inspectorInline,
+    gridStyle, closeDrawer, focusApprovals, startNewSession, toggleConnection, closeConnection,
+    connectionFocus, connectionText, connectionTone,
+  } = shell;
+  const filteredOutMain = shell.filteredOutMain;
+
+  // A4：conversation 实宽（ResizeObserver，非 window.matchMedia 断点）→ 自动收起 Inspector / 工作台会话栏。
+  // 只缩不自动恢复（latch）；手动点 wb-sidebar-toggle / wb-inspector-toggle 才 noteManualRestore 解锁。
+  useEffect(() => {
+    if (!active || fullView.active) return undefined;
+    const node = centerRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+
+    const measure = (width: number): void => {
+      const previous = autoCollapseRef.current;
+      const next = applyConversationWidth(previous, width);
+      if (next === previous) return;
+      autoCollapseRef.current = next;
+      setAutoCollapse(next);
+      if (
+        isAutoCollapsed(next, 'inspector')
+        && !isAutoCollapsed(previous, 'inspector')
+        && effectiveDrawer === 'inspector'
+      ) {
+        c.setDrawer('none');
+      }
+      if (isAutoCollapsed(next, 'sidebar') && !isAutoCollapsed(previous, 'sidebar')) {
+        setSidebarCollapsed(true);
+        if (effectiveDrawer === 'rail') c.setDrawer('none');
+      }
+    };
+
+    measure(node.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry) measure(entry.contentRect.width);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [active, fullView.active, effectiveDrawer, c.setDrawer]);
+
+  const headerSession = c.activeSession ? {
+    ...buildHeaderSession(c.activeSession, c.busy),
+    workspaceName: workspaceNameOf(c.activeSession.workspaceRoot),
+    branch: headerBranch,
+  } : null;
+  const inspectorProps: React.ComponentProps<typeof SessionInspector> = buildInspectorProps({
+    c, shell, lastTab, fullViewEnabled, inspectorInline, closeDrawer, focusApprovals, onInspectorTabChange,
+    onGitWritten: refreshHeaderBranch,
+  });
+  const conversationProps: React.ComponentProps<typeof WorkbenchConversation> | null = c.activeSession ? {
+    ...buildConversationProps(c, shell, onDecide, onRelaunch, slashCatalog),
+    messageQueue: c.messageQueue,
+    // R11：Full View 对话 surface 复用同一 composer，只切成浮动布局；普通态不带这个 prop。
+    ...(fullView.active ? { composerMode: 'floating' as const } : {}),
+  } : null;
+  const autoCollapsedTargets = [
+    isAutoCollapsed(autoCollapse, 'inspector') ? 'inspector' : '',
+    isAutoCollapsed(autoCollapse, 'sidebar') ? 'sidebar' : '',
+  ].filter(Boolean).join(' ') || undefined;
 
   return (
-    <section className={`localwb${railCollapsed ? ' is-rail-collapsed' : ''}`} aria-label={lt('localWb.title')}>
-      {configInvalid ? (
-        // 不要复用 .wb-main-empty：它是 height:100% 的整页空态，放在顶栏之前会
-        // 当 flex 子项吃掉整窗高度，把网格挤出可视区（e2e 实测：grid 拦截点击）。
-        <div className="wb-config-banner" data-testid="wb-config-changed" role="alert">
-          <strong>{lt('localWb4.config.changedTitle')}</strong>
-        </div>
-      ) : null}
-      <WorkbenchHeader
-        connectionText={connectionText}
-        connectionTone={connectionTone}
-        connectionOpen={connectionOpen}
-        hasSession={Boolean(c.activeSession)}
-        busy={c.busy}
-        drawer={c.drawer as Drawer}
-        railId={RAIL_ID}
-        connectionId={CONNECTION_ID}
-        models={c.models}
-        model={c.model}
-        relayReady={c.relayReady}
-        onModelChange={c.setModel}
-        usageTotal={usageTotal}
-        onToggleConnection={toggleConnection}
-        onNewSession={startNewSession}
-        onOpenConfig={c.openConfig}
-        onToggleRail={() => c.setDrawer(c.drawer === 'rail' ? 'none' : 'rail')}
-        {...pendingApprovalEntry}
+    <section
+      className={cn(
+        'localwb relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-transparent text-fg-primary',
+        railCollapsed && 'is-rail-collapsed',
+      )}
+      aria-label={lt('localWb.title')}
+      data-testid="wb-conversation-auto-collapse"
+      data-auto-collapsed={autoCollapsedTargets}
+    >
+      {configInvalid ? <ConfigInvalidBanner /> : null}
+
+      <ConnectionPopover
+        open={connectionOpen}
+        popoverRef={connectionPopoverRef}
+        onClose={closeConnection}
+        onKeyDown={connectionFocus.onKeyDown}
+        regionId={CONNECTION_ID}
       />
 
-      {connectionOpen ? (
-        <>
-          <div
-            className="wb-connection-backdrop"
-            aria-hidden="true"
-            tabIndex={-1}
-            onClick={closeConnection}
-          />
-          <div
-            ref={connectionPopoverRef}
-            id={CONNECTION_ID}
-            className="wb-connection-popover"
-            role="region"
-            aria-label={lt('localWb4.connection.expand')}
-            tabIndex={-1}
-            onKeyDown={connectionFocus.onKeyDown}
-          >
-            <div className="wb-connection-popover-head">
-              <strong>{lt('localWb4.connection.expand')}</strong>
-              <button type="button" className="btn btn-xs btn-ghost" aria-label={t('localWb.action.dismiss')} onClick={closeConnection}>
-                <Icon name="close" className="icon-sm" />
-              </button>
-            </div>
-            <ConnectionPanel />
-          </div>
-        </>
-      ) : null}
-
       <div
-        className={`localwb-grid is-drawer-${c.drawer}`}
+        className={cn(
+          'localwb-grid relative min-h-0 flex-1 overflow-hidden',
+          railInline || inspectorInline ? 'grid grid-rows-[minmax(0,1fr)]' : 'flex',
+          railInline && '[&>.wb-rail]:w-full [&>.wb-rail]:min-w-0 [&>.wb-rail]:border-r-0 [&>.wb-rail]:bg-transparent',
+          `is-drawer-${effectiveDrawer}`,
+          dock.gridClass,
+        )}
+        style={gridStyle}
         data-testid="wb-grid"
         aria-busy={loading ? true : undefined}
       >
-        {loading ? <span className="localwb-sr-only" data-testid="wb-loading" /> : null}
+        {loading ? <span className="sr-only" data-testid="wb-loading" /> : null}
         {drawerOpen ? (
           <div
-            className="localwb-backdrop"
+            data-testid="wb-backdrop"
+            className="fixed inset-0 z-30 bg-black/30 backdrop-blur-[1px]"
             aria-hidden="true"
             tabIndex={-1}
             onClick={closeDrawer}
           />
         ) : null}
 
-        <SessionRail
-          sessions={c.visibleSessions}
-          selectedId={c.selectedId}
-          query={c.query}
-          onQueryChange={c.setQuery}
-          onSelect={selectSessionAndMark}
-          onNewSession={startNewSession}
-          onRename={(id, title) => void c.rename(id, title)}
-          onExport={(id) => c.exportOne(id)}
-          onAskDelete={c.setConfirmDeleteId}
-          onCancelDelete={() => c.setConfirmDeleteId(null)}
-          onRemove={(id) => void c.remove(id)}
-          onRestore={(id) => void c.restore(id)}
-          confirmDeleteId={c.confirmDeleteId}
-          showDeleted={c.showDeleted}
-          onToggleShowDeleted={() => void c.toggleShowDeleted()}
-          onExportAll={() => void c.exportAll()}
-          busy={c.busy}
-          loading={loading}
-          listError={c.listError}
-          providerError={c.providerError}
-          onRetry={() => void c.bootstrap()}
-          panelId={RAIL_ID}
-          drawerOpen={railDrawer}
-          panelInert={railPanel.inert}
-          panelAriaHidden={railPanel.ariaHidden}
-          emptyRail={railCollapsed}
-          onClose={closeDrawer}
-          statusFilter={statusFilter}
-          onStatusFilterChange={setStatusFilter}
-        />
+        {renderRailSection({
+          c, shell, sidebarWidth, sidebarCollapsed, statusFilter, onStatusFilterChange: setStatusFilter,
+          onSidebarWidthResize, onSidebarWidthReset, startNewSession, closeDrawer,
+        })}
 
-        <div ref={centerRef} className="wb-main" role="region" data-testid="wb-timeline" aria-label={lt('localWb.title')}>
-          {loading ? (
-            <div className="wb-skeleton wb-main-skeleton" data-testid="wb-loading-main">
-              <span className="wb-skeleton-line is-lg" />
-              <span className="wb-skeleton-line is-md" />
-              <span className="wb-skeleton-line" />
+        <div className="flex min-w-0 min-h-0 flex-1 flex-col">
+          <div className="rounded-xl border border-border-subtle bg-panel flex flex-col flex-1 min-h-0 overflow-hidden shadow-2xs">
+            {renderWorkbenchHeader({
+              c, shell, connectionText, connectionTone, connectionOpen, headerSession, sidebarCollapsed,
+              restoreAutoCollapseLatch, toggleConnection, toggleTerminal, startNewSession,
+            })}
+
+            <div
+              ref={centerRef}
+              className="wb-main flex min-w-0 flex-1 flex-col overflow-hidden bg-panel"
+              role="region"
+              data-testid="wb-timeline"
+              aria-label={lt('localWb.title')}
+            >
+              {fullView.active && c.activeSession ? (
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                  <FullViewSurface value={fullViewSurface} onChange={setFullViewSurface} />
+                  {fullViewSurface === 'conversation' && conversationProps ? (
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                      <WorkbenchConversation {...conversationProps} />
+                    </div>
+                  ) : (
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col [&>.wb-inspector]:h-full [&>.wb-inspector]:w-full [&>.wb-inspector]:min-w-0">
+                      <SessionInspector {...inspectorProps} onTabChange={onInspectorTabChange} />
+                    </div>
+                  )}
+                </div>
+              ) : loading ? (
+                <div className="mx-auto w-full max-w-2xl space-y-3 p-8 animate-pulse" data-testid="wb-loading-main">
+                  <div className="h-6 w-2/3 rounded-lg bg-subtle" />
+                  <div className="h-4 w-1/2 rounded-md bg-subtle/80" />
+                  <div className="h-24 w-full rounded-2xl bg-subtle/60" />
+                </div>
+              ) : mainLoadErrorKey && !c.activeSession && (railPanel.offscreen || firstRun) ? (
+                <MainLoadError onRetry={() => void c.bootstrap()} messageKey={mainLoadErrorKey} />
+              ) : filteredOutMain ? (
+                <FilteredOutMain
+                  query={c.query}
+                  hasSession={Boolean(c.activeSession)}
+                  onClear={clearSearchAndFilter}
+                />
+              ) : conversationProps ? (
+                <WorkbenchConversation {...conversationProps} />
+              ) : (
+                <WorkbenchLanding
+                  busy={c.busy}
+                  error={c.actionError}
+                  onDismissError={() => c.setActionError(null)}
+                  detailError={c.detailError}
+                  onRetryDetail={() => { if (c.selectedId) void c.loadDetail(c.selectedId); }}
+                  missingItems={c.actionMissing}
+                  guide={c.guide}
+                  firstRun={c.firstRun}
+                  createHint={c.createHint}
+                  onStart={(prompt) => void c.createFromPrompt(prompt)}
+                  models={c.models}
+                  model={c.model}
+                  onModelChange={c.setModel}
+                  workspace={c.workspace}
+                  recentWorkspaces={c.recentWorkspaces}
+                  onUseRecent={c.useRecentWorkspace}
+                  onPick={() => void c.pick()}
+                  execOff={c.execOff}
+                  onEnableExec={() => void c.enableStandardExecution()}
+                  permissionMode={c.draftPermissionMode}
+                  onPermissionModeChange={c.setDraftPermissionMode}
+                  relayReady={c.relayReady}
+                  relayHint={c.relayHint}
+                  advancedGoal={c.goal}
+                  onAdvancedGoalChange={c.setGoal}
+                  onAdvancedCreate={() => void c.create()}
+                  canAdvancedCreate={Boolean(c.canCreate && !c.busy)}
+                  onOpenConfig={c.openConfig}
+                  recentSessions={c.sessions}
+                  onSelectRecent={selectSessionAndMark}
+                />
+              )}
             </div>
-          ) : mainLoadErrorKey && railPanel.offscreen && !c.activeSession ? (
-            <MainLoadError onRetry={() => void c.bootstrap()} messageKey={mainLoadErrorKey} />
-          ) : c.activeSession && filteredOutMain ? (
-            <FilteredOutMain query={c.query} onClear={clearSearchAndFilter} />
-          ) : c.activeSession ? (
-            <ConversationPane
-              activeSession={c.activeSession}
-              steps={c.steps}
-              approvals={c.approvals}
-              detailError={c.detailError}
-              error={c.actionError}
-              onDismissError={() => c.setActionError(null)}
-              message={c.message}
-              busy={c.busy}
-              actingKey={c.actingKey}
-              canSend={c.canSend}
-              canCancel={c.canCancel}
-              selectedPaths={c.selectedPaths}
-              onDecide={onDecide}
-              onMessageChange={c.setMessage}
-              onRemoveFile={c.removeFile}
-              onSend={() => void c.send()}
-              onCancel={() => void c.cancel()}
-              onOpenConfig={c.openConfig}
-              onRelaunch={onRelaunch}
-              onRetryDetail={() => { if (c.selectedId) void c.loadDetail(c.selectedId); }}
-              onToggleInspector={() => toggleInspector(inspectorDrawer)}
-              onViewArtifacts={() => openInspector('artifacts')}
-              onRewindComplete={(result) => {
-                void (async () => {
-                  await c.bootstrap();
-                  if (result.sessionId) c.selectSession(result.sessionId);
-                })();
-              }}
-            />
-          ) : (
-            <WorkbenchLanding
-              busy={c.busy}
-              error={c.actionError}
-              onDismissError={() => c.setActionError(null)}
-              detailError={c.detailError}
-              onRetryDetail={() => { if (c.selectedId) void c.loadDetail(c.selectedId); }}
-              missingItems={c.actionMissing}
-              onStart={(prompt) => void c.createFromPrompt(prompt)}
-              models={c.models}
-              model={c.model}
-              onModelChange={c.setModel}
-              workspace={c.workspace}
-              recentWorkspaces={c.recentWorkspaces}
-              onUseRecent={c.useRecentWorkspace}
-              onPick={() => void c.pick()}
-              execOff={c.execOff}
-              onEnableExec={() => void c.enableStandardExecution()}
-              relayReady={c.relayReady}
-              relayHint={c.relayHint}
-              advancedGoal={c.goal}
-              onAdvancedGoalChange={c.setGoal}
-              onAdvancedCreate={() => void c.create()}
-              canAdvancedCreate={Boolean(c.canCreate && !c.busy)}
-              onOpenConfig={c.openConfig}
-            />
-          )}
+          </div>
+
+          {renderTerminalDock({ c, shell, closeTerminal })}
         </div>
 
-        {inspectorDrawer ? (
-          <SessionInspector
-            activeSession={c.activeSession}
-            approvals={c.approvals}
-            selectedProvider={c.selectedProvider}
-            relayReady={c.relayReady}
-            loading={loading}
-            panelId={INSPECTOR_ID}
-            drawerOpen
-            initialTab={inspectorTab}
-            onClose={closeDrawer}
-            onFocusApprovals={focusApprovals}
-            onOpenConfig={c.openConfig}
-            workspaceFiles={c.workspaceFiles}
-            selectedPaths={c.selectedPaths}
-            filesError={c.filesError}
-            filesLoading={c.filesLoading}
-            filePreview={c.filePreview}
-            previewError={c.previewError}
-            onToggleFile={c.toggleFile}
-            onPreviewFile={(path) => void c.previewFile(path)}
-            onRefreshFiles={() => void c.refreshFiles()}
+        {inspectorInline ? (
+          <ResizableHandle
+            orientation="vertical"
+            onResize={panes.onResizeInspector}
+            onReset={panes.onResetInspector}
+            ariaLabel={lt('localWb4.action.details')}
+            ariaControls={INSPECTOR_ID}
+            ariaValueNow={panes.inspectorWidth}
+            ariaValueMin={INSPECTOR_WIDTH_MIN}
+            ariaValueMax={INSPECTOR_WIDTH_MAX}
+            className={VERTICAL_RESIZE_HANDLE_CLASS}
+            testId="wb-inspector-resize-handle"
           />
+        ) : null}
+
+        {inspectorDrawer && !fullView.active ? (
+          inspectorInline ? (
+            <div className="rounded-xl border border-border-subtle bg-panel flex flex-col min-h-0 min-w-0 overflow-hidden shadow-2xs [&>.wb-inspector]:h-full [&>.wb-inspector]:w-full [&>.wb-inspector]:min-w-0 [&>.wb-inspector]:border-l-0 [&>.wb-inspector]:bg-panel">
+              <SessionInspector {...inspectorProps} />
+            </div>
+          ) : (
+            <SessionInspector {...inspectorProps} />
+          )
         ) : null}
       </div>
     </section>

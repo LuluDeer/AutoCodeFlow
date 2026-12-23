@@ -401,7 +401,7 @@ export default function DashboardPage() {
     <div className="cx-page dash5-page" data-testid="dashboard-page-canvas">
       <div className="cx-page-head">
         <PageHeader
-          title={t('nav.group.execution')}
+          title={t('nav.dashboard')}
           description={t('dashboard.description')}
           extra={
             <>

@@ -76,14 +76,20 @@ function mergeToolCall(items: WorkbenchToolCall[], incoming: WorkbenchToolCall):
   const idx = items.findIndex((item) => key(item) === key(incoming));
   if (idx < 0) return [...items, incoming];
   const next = [...items];
-  next[idx] = { ...next[idx], ...incoming };
+  const merged = { ...next[idx], ...incoming };
+  // 增量帧可能不带新 DTO 关联字段：缺省（null/undefined）时不抹掉已有值。
+  if (merged.callId == null && next[idx].callId != null) merged.callId = next[idx].callId;
+  if (merged.approvalId == null && next[idx].approvalId != null) merged.approvalId = next[idx].approvalId;
+  next[idx] = merged;
   return next;
 }
 
-function parseToolCall(value: unknown): WorkbenchToolCall | null {
+export function parseToolCall(value: unknown): WorkbenchToolCall | null {
   if (!isRecord(value) || typeof value.toolName !== 'string') return null;
   return {
     id: asString(value.id) ?? undefined,
+    callId: asString(value.callId),
+    approvalId: asString(value.approvalId),
     toolName: value.toolName,
     status: asString(value.status) ?? 'unknown',
     argsPreview: asString(value.argsPreview),
@@ -94,7 +100,7 @@ function parseToolCall(value: unknown): WorkbenchToolCall | null {
   };
 }
 
-function parseApproval(value: unknown): WorkbenchApprovalItem | null {
+export function parseApproval(value: unknown): WorkbenchApprovalItem | null {
   if (!isRecord(value) || typeof value.approvalKey !== 'string') return null;
   return {
     approvalKey: value.approvalKey,
@@ -102,11 +108,17 @@ function parseApproval(value: unknown): WorkbenchApprovalItem | null {
     status: asString(value.status) ?? 'pending',
     reason: asString(value.reason),
     argsDigest: asString(value.argsDigest),
+    preview: asString(value.preview),
+    callId: asString(value.callId),
     decidedBy: asString(value.decidedBy),
+    decidedAt: asString(value.decidedAt),
     createdAt: asString(value.createdAt),
     canDecide: value.canDecide === true,
     canWithdraw: value.canWithdraw === true,
     reviewUrl: asString(value.reviewUrl),
+    ...(typeof value.sessionGrantEligible === 'boolean'
+      ? { sessionGrantEligible: value.sessionGrantEligible }
+      : {}),
   };
 }
 
@@ -114,7 +126,12 @@ function mergeApproval(items: WorkbenchApprovalItem[], incoming: WorkbenchApprov
   const idx = items.findIndex((item) => item.approvalKey === incoming.approvalKey);
   if (idx < 0) return [incoming, ...items];
   const next = [...items];
-  next[idx] = { ...next[idx], ...incoming };
+  const merged = { ...next[idx], ...incoming };
+  // 增量帧可能不带新 DTO 旁路字段：缺省（null/undefined）时不抹掉已有值。
+  if (merged.preview == null && next[idx].preview != null) merged.preview = next[idx].preview;
+  if (merged.callId == null && next[idx].callId != null) merged.callId = next[idx].callId;
+  if (merged.decidedAt == null && next[idx].decidedAt != null) merged.decidedAt = next[idx].decidedAt;
+  next[idx] = merged;
   return next;
 }
 
@@ -253,7 +270,7 @@ export function parseSessionSnapshot(value: unknown): Partial<WorkbenchSessionDe
   if (!isRecord(value)) return null;
   const out: Partial<WorkbenchSessionDetail> = {};
   const sink = out as unknown as Record<string, unknown>;
-  for (const key of ['sessionId', 'title', 'status', 'phase', 'errorMessage', 'waitingFor', 'createdAt', 'updatedAt'] as const) {
+  for (const key of ['sessionId', 'title', 'status', 'phase', 'errorMessage', 'waitingFor', 'createdBy', 'createdAt', 'updatedAt'] as const) {
     const text = asString(value[key]);
     if (text !== null) sink[key] = text;
   }
@@ -522,9 +539,15 @@ function stateTime(value: string | null | undefined): number {
 function mergeSyncedToolCall(local: WorkbenchToolCall, server: WorkbenchToolCall): WorkbenchToolCall {
   // 同一把工具调用：REST 是权威，但本地 stateChangedAt 更新时保留本地状态
   // （REST 请求在途期间可能又收到 tool_call_status_changed）。
-  return stateTime(local.stateChangedAt) > stateTime(server.stateChangedAt)
+  const merged: WorkbenchToolCall = stateTime(local.stateChangedAt) > stateTime(server.stateChangedAt)
     ? { ...server, ...local }
-    : server;
+    : { ...server };
+  // callId/approvalId 是 R31 新 DTO 字段：本地较新时可能没带它们，用两侧互补避免丢失。
+  const callId = merged.callId ?? local.callId ?? server.callId;
+  if (callId !== undefined) merged.callId = callId;
+  const approvalId = merged.approvalId ?? local.approvalId ?? server.approvalId;
+  if (approvalId !== undefined) merged.approvalId = approvalId;
+  return merged;
 }
 
 /** 工具调用按 `id ?? toolName` 合并：服务端列表为主，保留本地尚未落库的行。 */
@@ -546,8 +569,18 @@ function mergeSyncedApprovals(local: WorkbenchApprovalItem[], server: WorkbenchA
   const byKey = new Map<string, WorkbenchApprovalItem>();
   for (const item of server) byKey.set(item.approvalKey, { ...item });
   for (const item of local) {
-    // 已知审批键以服务端状态为准；本地独有的增量行（尚未进 REST）不能丢。
-    if (!byKey.has(item.approvalKey)) byKey.set(item.approvalKey, { ...item });
+    const existing = byKey.get(item.approvalKey);
+    if (!existing) {
+      // 已知审批键以服务端状态为准；本地独有的增量行（尚未进 REST）不能丢。
+      byKey.set(item.approvalKey, { ...item });
+      continue;
+    }
+    // 服务端状态权威；但旧快照可能缺席 R31 新字段，不能让缺省值抹掉本地已有的值。
+    const merged = { ...existing };
+    if (merged.preview == null && item.preview != null) merged.preview = item.preview;
+    if (merged.callId == null && item.callId != null) merged.callId = item.callId;
+    if (merged.decidedAt == null && item.decidedAt != null) merged.decidedAt = item.decidedAt;
+    byKey.set(item.approvalKey, merged);
   }
   return [...byKey.values()];
 }
@@ -591,12 +624,14 @@ export function mergeSyncedDetail(
     errorMessage: server.errorMessage ?? local.errorMessage,
     waitingFor: server.waitingFor ?? local.waitingFor,
     phase: server.phase ?? local.phase,
+    createdBy: server.createdBy ?? local.createdBy,
     stepCount: Math.max(server.stepCount ?? 0, steps.length),
     steps,
     toolCallCount: Math.max(server.toolCallCount ?? 0, toolCalls.length),
     toolCalls,
     approvals: server.approvals ?? local.approvals,
     approvalItems,
+    usage: server.usage ?? local.usage,
   };
 }
 

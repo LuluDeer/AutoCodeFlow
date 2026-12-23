@@ -135,7 +135,7 @@ describe("evaluateOutboundPosture（R74 抽出的纯函数）", () => {
  * （来自契约 `networkPolicy.switch.semantics`），不依赖任何被测实现。
  */
 describe("独立锚定：纯函数的结论必须符合契约（不依赖被测实现）", () => {
-  it("契约口径：public 恒放行；private-lan 仅开关开时放行；其余五类恒拒", () => {
+  it("契约口径：public 恒放行；private-lan 仅开关开时放行；其余六类恒拒", () => {
     const CONTRACT: ReadonlyArray<
       readonly [risk: OutboundRisk, allowedOff: boolean, allowedOn: boolean]
     > = [

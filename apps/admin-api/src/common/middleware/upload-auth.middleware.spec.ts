@@ -23,6 +23,10 @@ const makeDeps = (overrides: Record<string, unknown> = {}) => {
       isActive: true,
       sessionVersion: 1,
     }),
+    // R37 F-C2：validate 的 sid 检查从 UsersService 解析其已注入的仓库。
+    refreshTokenRepository: {
+      findOne: jest.fn().mockResolvedValue({ id: 12 }),
+    },
   };
   return { configService, systemConfigService, usersService };
 };
@@ -233,6 +237,100 @@ describe("upload-auth.middleware (ARCH-002)", () => {
       const next = jest.fn();
       await mw(makeReq({ authorization: `Bearer ${token}` }), makeRes(), next);
       expect(next).toHaveBeenCalledTimes(1);
+    });
+
+    // ─── R37 F-C2：/uploads 的 JWT 面与 JwtStrategy 共用 sid 吊销判定 ──────
+    it("rejects an access JWT whose sid maps to a revoked refresh row", async () => {
+      const token = jwt.sign(
+        {
+          sub: 1,
+          username: "admin",
+          type: "access",
+          sid: "sid-revoked",
+          ver: 1,
+        },
+        SECRET,
+        { expiresIn: "5m" },
+      );
+      const { mw, deps } = makeMw();
+      deps.usersService.refreshTokenRepository.findOne.mockResolvedValue(null);
+      const next = jest.fn();
+      const res = makeRes();
+      await mw(makeReq({ authorization: `Bearer ${token}` }), res, next);
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(
+        deps.usersService.refreshTokenRepository.findOne,
+      ).toHaveBeenCalledWith({
+        where: { jti: "sid-revoked", userId: 1, revoked: false },
+        select: { id: true },
+      });
+    });
+
+    it("allows a non-revoked sid, and legacy tokens without sid skip the refresh lookup", async () => {
+      const liveToken = jwt.sign(
+        {
+          sub: 1,
+          username: "admin",
+          type: "access",
+          sid: "sid-live",
+          ver: 1,
+        },
+        SECRET,
+        { expiresIn: "5m" },
+      );
+      const { mw, deps } = makeMw();
+      const next = jest.fn();
+      await mw(
+        makeReq({ authorization: `Bearer ${liveToken}` }),
+        makeRes(),
+        next,
+      );
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(
+        deps.usersService.refreshTokenRepository.findOne,
+      ).toHaveBeenCalledWith({
+        where: { jti: "sid-live", userId: 1, revoked: false },
+        select: { id: true },
+      });
+
+      const legacyToken = jwt.sign(
+        { sub: 1, username: "admin", type: "access", ver: 1 },
+        SECRET,
+        { expiresIn: "5m" },
+      );
+      deps.usersService.refreshTokenRepository.findOne.mockClear();
+      const next2 = jest.fn();
+      await mw(
+        makeReq({ authorization: `Bearer ${legacyToken}` }),
+        makeRes(),
+        next2,
+      );
+      expect(next2).toHaveBeenCalledTimes(1);
+      expect(
+        deps.usersService.refreshTokenRepository.findOne,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("fail-closed: no refresh lookup wiring → rejects access JWT with sid", async () => {
+      const token = jwt.sign(
+        { sub: 1, username: "admin", type: "access", sid: "sid-any", ver: 1 },
+        SECRET,
+        { expiresIn: "5m" },
+      );
+      const deps = makeDeps();
+      delete (deps.usersService as any).refreshTokenRepository;
+      const mw = createUploadAuthMiddleware(
+        deps.configService as any,
+        deps.systemConfigService as any,
+        [],
+        deps.usersService as any,
+      );
+      const next = jest.fn();
+      const res = makeRes();
+      await mw(makeReq({ authorization: `Bearer ${token}` }), res, next);
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(401);
     });
   });
 });

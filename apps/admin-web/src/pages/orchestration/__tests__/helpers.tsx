@@ -181,6 +181,27 @@ export function resetApiMock() {
   vi.mocked(orchestrationApi.pauseRun).mockResolvedValue(undefined);
   vi.mocked(orchestrationApi.resumeRun).mockResolvedValue(undefined);
   vi.mocked(orchestrationApi.nodeAction).mockResolvedValue(undefined);
+  // R30 作者流写面：旧 spec 的 vi.mock 工厂里不一定有这三个函数，存在才重置。
+  if (typeof orchestrationApi.addGraphNode === 'function') {
+    vi.mocked(orchestrationApi.addGraphNode).mockReset();
+    vi.mocked(orchestrationApi.addGraphNode).mockResolvedValue(node(T.nr1, 'new-node', 'script'));
+  }
+  if (typeof orchestrationApi.addGraphEdge === 'function') {
+    vi.mocked(orchestrationApi.addGraphEdge).mockReset();
+    vi.mocked(orchestrationApi.addGraphEdge).mockResolvedValue({
+      id: T.s1,
+      graphId: T.g1,
+      fromNodeId: T.nr1,
+      toNodeId: T.nr2,
+      branchKey: null,
+      condition: {} as Record<string, never>,
+      createdAt: '2026-12-14T01:30:00.000Z',
+    });
+  }
+  if (typeof orchestrationApi.startGraphRun === 'function') {
+    vi.mocked(orchestrationApi.startGraphRun).mockReset();
+    vi.mocked(orchestrationApi.startGraphRun).mockResolvedValue(run);
+  }
   // P4-E 升级处置：老用例的 vi.mock 工厂里没有这两个函数（滚动升级窗口），
   // 存在才重置——否则 helpers 会替每个 spec 决定它必须 mock 什么。
   if (typeof orchestrationApi.disposeEscalation === 'function') {

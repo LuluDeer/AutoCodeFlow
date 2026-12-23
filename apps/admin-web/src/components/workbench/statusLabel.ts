@@ -88,6 +88,82 @@ export function toolStatusLabel(t: Translate, status: string): string {
   }
 }
 
+/**
+ * 审批单终态语义（纯本地派生，只用现有 DTO 的 status / decidedBy）。
+ *
+ * · 创建者撤回也落库为 denied，只能靠 decidedBy=withdraw:user:<id> 区分；
+ * · TTL 清扫把超时单写成 expired + decidedBy=system:approval-ttl（系统收口，
+ *   不是人的处置）；后端没有独立的 unavailable 状态，这里不伪造该值。
+ */
+export type ApprovalOutcome =
+  | 'pending'
+  | 'granted'
+  | 'denied'
+  | 'withdrawn'
+  | 'expired'
+  | 'revoked'
+  | 'consumed'
+  | 'unknown';
+
+export function approvalOutcome(item: { status: string; decidedBy?: string | null }): ApprovalOutcome {
+  if (item.status === 'denied' && /^withdraw:user:\d+$/.test(item.decidedBy ?? '')) return 'withdrawn';
+  switch (item.status) {
+    case 'pending':
+      return 'pending';
+    case 'granted':
+    case 'approved':
+      return 'granted';
+    case 'denied':
+      return 'denied';
+    case 'expired':
+      return 'expired';
+    case 'revoked':
+      return 'revoked';
+    case 'consumed':
+      return 'consumed';
+    default:
+      return 'unknown';
+  }
+}
+
+/** 回执 pill 的语义语气：拒绝=危险、过期=警示（系统收口，不是人否决）、撤回=中性。 */
+export function approvalTone(outcome: ApprovalOutcome): 'success' | 'warning' | 'error' | 'default' {
+  switch (outcome) {
+    case 'pending':
+      return 'warning';
+    case 'granted':
+      return 'success';
+    case 'denied':
+      return 'error';
+    case 'expired':
+      return 'warning';
+    default:
+      return 'default';
+  }
+}
+
+/** 创建者撤回也会落库为 denied，仅后端的明确身份标记可区分这两种处置。 */
+export function approvalDisplay(t: Translate, item: { status: string; decidedBy?: string | null }) {
+  const outcome = approvalOutcome(item);
+  const withdrawal = outcome === 'withdrawn' ? item.decidedBy?.match(/^withdraw:user:(\d+)$/) : null;
+  if (withdrawal) {
+    return {
+      status: t('workbench.approval.status.withdrawn'),
+      actor: t('workbench.approval.withdrawnBy', { id: withdrawal[1] }),
+      withdrawn: true,
+      outcome,
+    };
+  }
+  // TTL 清扫写 system:approval-ttl 作为 decidedBy：系统收口不是「处置人」，不原样展示内部署名。
+  const systemClosed = outcome === 'expired' && (item.decidedBy ?? '').startsWith('system:');
+  return {
+    status: approvalStatusLabel(t, item.status),
+    actor: item.decidedBy && !systemClosed ? t('workbench.approval.decidedBy', { user: item.decidedBy }) : null,
+    withdrawn: false,
+    outcome,
+  };
+}
+
 /** 审批单状态。 */
 export function approvalStatusLabel(t: Translate, status: string): string {
   switch (status) {
@@ -102,6 +178,8 @@ export function approvalStatusLabel(t: Translate, status: string): string {
       return t('workbench.approval.status.consumed');
     case 'expired':
       return t('workbench.approval.status.expired');
+    case 'revoked':
+      return t('workbench.approval.status.revoked');
     default:
       return t('statusLabel.status.unknown', { status });
   }

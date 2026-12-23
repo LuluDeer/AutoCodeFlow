@@ -626,12 +626,27 @@ test('R12-1 真栈节点干预：暂停→原节点恢复；失败节点重试 4
     const reasonField = dialog.getByTestId('orch-intervention-reason');
     const tokenField = dialog.getByTestId('orch-intervention-token');
     const confirmButton = dialog.getByRole('button', { name: '确认执行' });
-    const expectNode = async (index: number, state: string, attempt: number) => {
+    /**
+     * R33 展示态归一：`aggregateNodeRunState` 把 created/queued 统一折叠为
+     * 'pending'（Labels 渲染为「待运行」、DAG 节点 `data-state="pending"`）；
+     * 抽屉里的 `orch-node-run-state` 仍展示精确 DB 状态（已入队 / 已创建）。
+     * 因此第 4/5 参单独钉住 DAG 节点文案与 data-state，避免用精确态误判 DAG 假红，
+     * 同时不放松抽屉的精确状态断言。
+     */
+    const expectNode = async (
+      index: number,
+      state: string,
+      attempt: number,
+      dagLabel = state,
+      dagState?: string,
+    ) => {
       await expect(drawer).toBeVisible();
       await expect(drawer.getByTestId('orch-node-id')).toHaveText(nodeIds[index]);
       await expect(drawer.getByTestId('orch-node-run-state')).toHaveText(state);
       await expect(drawer.locator('.acf-orch-run-item__attempt')).toHaveText(`尝试序号 ${attempt}`);
-      await expect(nodeLocator(page, nodeKeys[index])).toContainText(state);
+      const node = nodeLocator(page, nodeKeys[index]);
+      await expect(node).toContainText(dagLabel);
+      if (dagState) await expect(node).toHaveAttribute('data-state', dagState);
     };
     const confirmNode = async (action: 'pause' | 'resume' | 'retry', nodeRunId: string, reason: string, expectedFencingToken?: string) => {
       // 连续比对完整写序列：确认前不得抢发，确认后不得双发或绕到 run 级路由。
@@ -747,7 +762,8 @@ test('R12-1 真栈节点干预：暂停→原节点恢复；失败节点重试 4
       && resume.data.beforeState === 'blocked' && resume.data.afterState === 'queued' && resume.data.attempt === 1
       && resume.data.resumedNodeRunIds?.length === 1 && resume.data.resumedNodeRunIds[0] === rootNodeRunId, resume);
     await expect(dialog).toHaveCount(0);
-    await expectNode(0, '已入队', 1);
+    // R33：DB 是 queued（抽屉「已入队」），DAG 聚合态 pending ⇒「待运行」/ data-state="pending"。
+    await expectNode(0, '已入队', 1, '待运行', 'pending');
     const afterResumeNode = await dbQuery<Json>('SELECT "state","attempt" FROM "orchestration_node_run" WHERE "id" = $1::uuid', [rootNodeRunId]);
     const afterResumeRun = await dbQuery<Json>('SELECT "state" FROM "orchestration_run" WHERE "id" = $1::uuid', [runId]);
     const resumeIntRows = await readInterventions();
@@ -843,7 +859,8 @@ test('R12-1 真栈节点干预：暂停→原节点恢复；失败节点重试 4
 
     await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId('orch-action-error')).toHaveCount(0);
-    await expectNode(1, '已创建', 2);
+    // R33：retry 后 DB 是 created（抽屉「已创建」、attempt=2），DAG 聚合态 pending ⇒「待运行」。
+    await expectNode(1, '已创建', 2, '待运行', 'pending');
     expect(runDetailRequests).toBeGreaterThan(before409RunDetailRequests);
     expect(interventionPosts).toEqual(confirmedPaths);
     const afterRetryNode = (await dbQuery<Json>('SELECT "state","attempt" FROM "orchestration_node_run" WHERE "id" = $1::uuid', [failedNodeRunId]))[0];

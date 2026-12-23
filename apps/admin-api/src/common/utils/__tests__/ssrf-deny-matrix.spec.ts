@@ -304,7 +304,7 @@ describe("SEC-04 — EXECUTOR_ALLOW_PRIVATE_NETWORK=true (documented exemption)"
   // = false 且 node/python 两态都拒 ⇒ 执行器姿态下 `restricted` **两态都拒**；开关的唯一效果
   // 是 loopback（文档化的同机 dev 部署）。两档拆成两条用例，避免"一起断言"掩盖分叉。
   // R05（2026-11-05）：契约 `networkPolicy.addresses.loopback.allowedUnderPrivateNetwork`
-  // = **false**，且 `switch.semantics` 写「开关开启 ⇒ 放行 privateIPv4；**其余五类一律仍拒**」
+  // = **false**，且 `switch.semantics` 写「开关开启 ⇒ 放行 privateIPv4；**其余六类一律仍拒**」
   // ⇒ **loopback 在任何开关状态下都拒**（契约 $comment ④ 原话：「loopback 不随
   // private-network 开关放行（打自己回环没有合法拓扑）」）。此前 admin 把 loopback 放进
   // 开关解锁组，与契约相反（四向检查 `grid:loopback@on:admin`）。

@@ -13,6 +13,7 @@ const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { switchToTab } = require('./ia-navigation');
 
 const APP_ENTRY = path.join(__dirname, '..', 'dist', 'main', 'index.js');
 
@@ -23,7 +24,7 @@ function tmpDir(prefix) {
 function launchApp(extraEnv = {}) {
   return electron.launch({
     executablePath: require('electron'),
-    args: ['--lang=zh-CN', APP_ENTRY],
+    args: ['--no-sandbox', '--lang=zh-CN', APP_ENTRY],
     env: {
       ...process.env,
       LANG: 'zh_CN.UTF-8',
@@ -91,8 +92,8 @@ test.describe('Round 23 桌面端真机缺陷', () => {
     try {
       const status = await completeWizard(app, { workDir });
       // 先确认历史页真读到了 3 条，排除「数据没到所以没选中」的假绿。
-      await status.locator('#history-tab').click();
-      await expect(status.locator('.historyx-row-select')).toHaveCount(3, { timeout: 15000 });
+      await switchToTab(status, 'history');
+      await expect(status.locator('[data-testid="history-v2-row"]')).toHaveCount(3, { timeout: 15000 });
 
       // 关窗进托盘（app 常驻）→ 无主窗，通知点击必须新建窗口。
       await status.evaluate(() => window.electronAPI.closeWindow());
@@ -107,16 +108,19 @@ test.describe('Round 23 桌面端真机缺陷', () => {
       });
       const reopened = await reopenedP;
       await reopened.waitForLoadState('domcontentloaded', { timeout: 8000 });
-      await expect(reopened.locator('.tab.active')).toHaveText('历史');
-      await expect(reopened.locator('.historyx-row-select')).toHaveCount(3, { timeout: 15000 });
+      await expect(reopened.locator('[data-testid="history-v2-page"]')).toBeVisible({ timeout: 15000 });
+      await expect(reopened.locator('[data-testid="history-v2-row"]')).toHaveCount(3, { timeout: 15000 });
 
-      // 反证：最新一条是 -0。深链丢失时 auto-select 会选 -0。
-      const selected = await reopened.evaluate(() => (
-        document.querySelector('.history-run-row.is-selected')?.getAttribute('data-execution-id') ?? null
-      ));
-      expect(selected).toBe('r23-deeplink-2');
-      // 详情面板也必须落到同一条（aside id 由 selected.executionId 生成）。
-      await expect(reopened.locator('#history-runs-r23-deeplink-2')).toHaveCount(1);
+      // R29–R33 HistoryPageV2：选中态表达为 history-v2-row[aria-pressed="true"]，
+      // 详情面板展示所选 executionId。断言强度不变：深链目标 -2 必须被选中，
+      // 而不是最近一条 -0（深链丢失时 auto-select 会选 -0）。
+      const selected = reopened.locator('[data-testid="history-v2-row"][aria-pressed="true"]');
+      await expect(selected).toHaveCount(1);
+      await expect(selected).toContainText('R23 深链任务 2');
+      const latest = reopened.locator('[data-testid="history-v2-row"]', { hasText: 'R23 深链任务 0' });
+      await expect(latest).toHaveCount(1);
+      await expect(latest).toHaveAttribute('aria-pressed', 'false');
+      await expect(reopened.locator('[data-testid="history-v2-detail"]')).toContainText('r23-deeplink-2');
     } finally {
       try { await app.close(); } catch { /* already closed */ }
       fs.rmSync(userData, { recursive: true, force: true });

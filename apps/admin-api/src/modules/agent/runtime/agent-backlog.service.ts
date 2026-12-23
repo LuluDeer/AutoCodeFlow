@@ -4,7 +4,7 @@
  * 判据本身（纯函数、已测）在 `agent-backlog-check.ts`；完整推导见
  * `docs/observability/agent-backlog-criterion.md`。本文件只做**三件事**：
  * ① 取 `pending` 会话的 id 和 totalSteps（**有上限**）；
- * ② 查首跑、续跑及旧版本的有限已知键，任一在途 job 都不算积压；
+ * ② 查首跑、续跑、自动补及旧版本的有限已知键，任一在途 job 都不算积压；
  * ③ 交给纯函数判定，返回积压的 id 列表。
  *
  * ## 为什么单独一个 service（不挂在 `AgentSessionService` 上）
@@ -41,6 +41,7 @@ import {
 } from "./observation-timeout.util";
 import {
   autoResumeJobId,
+  backlogReenqueueJobId,
   manualResumeDeduplicationId,
   manualResumeJobId,
 } from "./agent-job-options";
@@ -92,7 +93,7 @@ export class AgentBacklogService {
     private readonly queue: Queue,
   ) {}
 
-  /** 三种固定 jobId（含升级前的人工恢复）+ 当前进度的一条 BullMQ 去重键，无需扫队列。 */
+  /** 四种固定 jobId（含升级前的人工恢复/旧自动补）+ 当前进度的一条 BullMQ 去重键，无需扫队列。 */
   private async findSessionJobState(
     sessionId: string,
     totalSteps: number,
@@ -115,9 +116,13 @@ export class AgentBacklogService {
     };
     let state: PendingSessionProbe["jobState"] = "missing";
     for (const id of [
+      // sessionId 仍是首跑 job，也兼容升级瞬间用旧 id 在途的自动补 job。
       sessionId,
       manualResumeJobId(sessionId),
       autoResumeJobId(sessionId),
+      // R216：新自动补 job 用独立命名空间，判据必须认得它，否则补跑在途时
+      // 会被旧 retained 首跑 job 遮住，误报积压并触发人工重复入队。
+      backlogReenqueueJobId(sessionId),
     ]) {
       const candidate = await readState(id);
       if (candidate === "present") return candidate;

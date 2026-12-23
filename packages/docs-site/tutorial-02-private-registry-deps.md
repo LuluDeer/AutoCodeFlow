@@ -36,7 +36,9 @@ curl http://localhost:4873/-/ping          # 期望 200 + {}
 ```
 
 凭据来自 `.env`：`REGISTRY_USER`/`REGISTRY_PASS`（registry-pypi Basic
-Auth，缺省 `admin`/`change_me`）、`NPM_REGISTRY_USER`/`NPM_REGISTRY_PASS`。
+Auth，**必须自行设置强口令**，无默认值；`REGISTRY_PASS` 留空时 compose 的
+`${REGISTRY_PASS:?}` 直接报错，`admin/change_me`、`changeme`、`password` 等
+已公开/占位弱口令会被拒绝启动）、`NPM_REGISTRY_USER`/`NPM_REGISTRY_PASS`。
 
 > 端口仅绑定 `127.0.0.1`；执行器走 compose 内部网络服务名
 > （`http://registry-pypi:8003/simple/`、`http://registry-npm:4873`）。
@@ -63,9 +65,10 @@ NPM_REGISTRY_TOKEN=<verdaccio-token>
 ### PyPI 侧（twine 兼容上传端点 `POST /`）
 
 ```bash
+# REGISTRY_USER / REGISTRY_PASS 为 .env 中自行设置的强口令，先导出到当前 shell
 pip download --no-deps --dest /tmp/pkgs six
 twine upload --repository-url http://localhost:8003/ \
-  -u admin -p change_me /tmp/pkgs/six-*.whl
+  -u "$REGISTRY_USER" -p "$REGISTRY_PASS" /tmp/pkgs/six-*.whl
 ```
 
 预期 `200`；`http://localhost:8003/simple/`（Basic Auth）能看到 `six`。

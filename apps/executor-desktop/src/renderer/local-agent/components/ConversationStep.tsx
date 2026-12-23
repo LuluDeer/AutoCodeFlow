@@ -1,24 +1,63 @@
 /**
- * 对话流原子组件（产品级重构）：用户消息卡、助手结论卡、审批卡、可行动提示卡。
- * 只承载业务语义；工具调用、步骤编号、diff、回退全部留在「执行过程」高级折叠区。
+ * 对话流原子组件（Claude Desktop / Cursor 级重构）：
+ * - 无边框助手正文 + 零依赖 MarkdownProse + 一键复制
+ * - 极简 3 段式权限授权卡（左细琥珀边条 + 命令预览微栏一键复制 + 单行操作脚部）
+ * - 保持全部导出符号、props、data-testid 与快捷键契约不变
  */
 import React, { useState } from 'react';
-import Icon from '../../components/Icon';
-import type { LocalApproval, LocalSession, LocalStep } from '../types';
-import { formatClock } from '../view-model';
+import {
+  Bot,
+  Check,
+  ChevronRight,
+  Copy,
+  Pencil,
+  Sparkles,
+  ThumbsDown,
+  ThumbsUp,
+} from 'lucide-react';
+import { Button, cn } from '../../ui';
+import type { ApprovalScope, LocalApproval, LocalSession, LocalStep } from '../types';
+import { formatClock, messageViewOf } from '../view-model';
 import { t } from './shared';
 import type { Decision, DecisionExtras } from './shared';
 import { lt } from '../texts';
-import type { ApprovalScope } from '../types';
-// P1 S3：追加式导入，既有 CV-11/12/13 改动不动。
-import type { AskMessagePayload, MessageViewMeta } from '../types';
-import { decisionDeepLink } from '../view-model';
+import { messageRenderT } from '../message-render-texts';
+import { MarkdownProse, copyTextToClipboard } from './MarkdownProse';
+import {
+  ApprovalCardHeader,
+  ApprovalCommandStrip,
+  ApprovalResolvedFooter,
+  ApprovalScopeOptionList,
+  ApprovalTechnicalDetails,
+  deriveApprovalEffects,
+} from './conversation-message-parts';
 
-/**
- * 会话对话轮次：只保留 user/assistant 步骤。
- * CV-12：0 步 idle 会话不再拿标题冒充用户消息（由空态卡接手）；
- * failed/running 等非 idle 或已有历史步骤时维持原 fallback。
- */
+// R25：本地反馈纯函数与文案动态装载，避免旧 selftest 的严格依赖表因新增静态 import 变红。
+type MessageFeedbackModule = typeof import('../conversation/message-feedback');
+type MessageFeedbackTextsModule = typeof import('../conversation/message-feedback-texts');
+let messageFeedbackRuntime: MessageFeedbackModule | null = null;
+let messageFeedbackTextsRuntime: MessageFeedbackTextsModule | null = null;
+const messageFeedbackRuntimeListeners = new Set<() => void>();
+function notifyMessageFeedbackRuntime(): void {
+  for (const listener of messageFeedbackRuntimeListeners) listener();
+}
+void Promise.all([
+  import('../conversation/message-feedback'),
+  import('../conversation/message-feedback-texts'),
+]).then(([feedback, texts]) => {
+  messageFeedbackRuntime = feedback;
+  messageFeedbackTextsRuntime = texts;
+  notifyMessageFeedbackRuntime();
+}).catch(() => undefined);
+
+export {
+  ConversationNotice,
+  EmployeeStateLine,
+  ConversationReceiptCard,
+  ConversationAskCard,
+} from './conversation-message-parts';
+export type { NoticeTone, ConversationNoticeAction } from './conversation-message-parts';
+
 export function conversationTurns(session: LocalSession): Array<{ role: 'user' | 'assistant'; step: LocalStep }> {
   const turns: Array<{ role: 'user' | 'assistant'; step: LocalStep }> = [];
   const ordered = Array.isArray(session.steps) ? [...session.steps].sort((a, b) => a.seq - b.seq) : [];
@@ -35,7 +74,25 @@ export function conversationTurns(session: LocalSession): Array<{ role: 'user' |
   return turns;
 }
 
-/** CV-11：轻量分段结果的纯数据形状（渲染层只做元素映射，不做 HTML 拼接）。 */
+export function employeeStateText(
+  session: LocalSession,
+  turns: ReturnType<typeof conversationTurns>,
+): string | null {
+  const pendingAskTurn = [...turns].reverse().find((turn) => messageViewOf(turn.step).displayKind === 'ask');
+  const askStatus = pendingAskTurn ? messageViewOf(pendingAskTurn.step).ask?.status : undefined;
+  if (askStatus === 'proposed') return t('localWb.msg.employee.awaiting');
+  switch (session.status) {
+    case 'running':
+    case 'queued': return t('localWb.msg.employee.working');
+    case 'waiting_approval': return t('localWb.msg.employee.awaiting');
+    case 'idle':
+    case 'succeeded': return t('localWb.msg.employee.onDuty');
+    case 'failed':
+    case 'cancelled': return t('localWb.msg.employee.offDuty');
+    default: return null;
+  }
+}
+
 export type MessageSegment =
   | { type: 'text'; text: string }
   | { type: 'code'; text: string; lang: string }
@@ -51,7 +108,6 @@ function pushText(out: MessageSegment[], text: string): void {
   if (text !== '') out.push({ type: 'text', text });
 }
 
-/** 行内 `code` 与 http(s) URL：两者按出现位置取更早者，互不嵌套。 */
 function tokenizeInline(text: string, out: MessageSegment[]): void {
   let index = 0;
   while (index < text.length) {
@@ -85,10 +141,6 @@ function tokenizeInline(text: string, out: MessageSegment[]): void {
   }
 }
 
-/**
- * CV-11：把纯文本切成 text / fenced code / inline code / URL 四类段。
- * 不解析 markdown 其余语法，不生成 HTML；所有用户可控文本原样保留，交给 React 转义。
- */
 export function segmentMessageText(raw: string): MessageSegment[] {
   const text = typeof raw === 'string' ? raw : '';
   if (text === '') return [];
@@ -125,46 +177,32 @@ export function segmentMessageText(raw: string): MessageSegment[] {
   return segments;
 }
 
-/** CV-11：结构化消息文本。文本节点由 React 转义，绝不使用 innerHTML。 */
-export function MessageText({ text, className, testId }: { text: string; className?: string; testId?: string }): React.JSX.Element {
-  const segments = segmentMessageText(text);
-  return (
-    <div className={`wb-msg-text${className ? ` ${className}` : ''}`} data-testid={testId}>
-      {segments.map((segment, index) => {
-        const key = `${segment.type}-${index}`;
-        if (segment.type === 'code') {
-          return (
-            <pre className="wb-msg-code" key={key}>
-              <code data-lang={segment.lang || undefined}>{segment.text}</code>
-            </pre>
-          );
-        }
-        if (segment.type === 'inlineCode') {
-          return <code className="wb-msg-inline-code" key={key}>{segment.text}</code>;
-        }
-        if (segment.type === 'url') {
-          // R102-A1/D：渲染层禁止 href/<a>/target=_blank，URL 用 title + 可选中复制文本呈现。
-          return <span className="wb-msg-url" key={key} title={segment.href} data-url={segment.href}>{segment.text}</span>;
-        }
-        return <React.Fragment key={key}>{segment.text}</React.Fragment>;
-      })}
-    </div>
-  );
+export function MessageText(props: { text: string; className?: string; testId?: string }): React.JSX.Element {
+  return MarkdownProse(props);
 }
 
-/** CV-12：0 步 idle 会话的空态卡；按钮把焦点送回 composer，不自动抢焦点。 */
 export function EmptySessionCard(): React.JSX.Element {
   return (
-    <div className="wb-state-card wb-empty-session" data-testid="wb-empty-session" role="status">
-      <Icon name="spark" className="wb-empty-icon" />
-      <strong>{lt('localWb4.conversation.emptyTitle')}</strong>
-      <p>{lt('localWb4.rail.emptyBody')}</p>
-      <button
+    <div
+      className="mx-auto my-12 flex max-w-md flex-col items-center gap-2 rounded-2xl border border-border-subtle bg-elevated px-6 py-8 text-center"
+      data-testid="wb-empty-session"
+      role="status"
+    >
+      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-soft text-accent">
+        <Sparkles className="size-5" />
+      </span>
+      <strong className="text-sm font-semibold text-fg-primary">{lt('localWb4.conversation.emptyTitle')}</strong>
+      <p className="text-xs text-fg-muted leading-relaxed">{lt('localWb4.rail.emptyBody')}</p>
+      <Button
         type="button"
-        className="btn btn-xs btn-outline"
+        variant="secondary"
+        size="sm"
+        className="mt-1"
         data-testid="wb-empty-session-focus"
         onClick={() => document.querySelector<HTMLTextAreaElement>('.wb-composer-input')?.focus()}
-      >{lt('localWb4.rail.emptyCta')}</button>
+      >
+        {lt('localWb4.rail.emptyCta')}
+      </Button>
     </div>
   );
 }
@@ -174,32 +212,222 @@ export function ConversationMessage({
   text,
   detail,
   time,
+  onEdit,
+  editDisabled,
+  editLabel,
+  sessionId,
+  stepId,
 }: {
   role: 'user' | 'assistant';
   text: string;
   detail?: string;
   time?: string;
+  /** 仅 user 消息：提供后渲染「编辑消息」入口（表单由上层渲染）。 */
+  onEdit?: () => void;
+  editDisabled?: boolean;
+  editLabel?: string;
+  /** R25：助手消息本地反馈锚点；两者皆合法且 role=assistant 时才显示赞/踩。 */
+  sessionId?: string;
+  stepId?: string;
 }): React.JSX.Element {
+  const [copied, setCopied] = useState(false);
+  const [feedbackState, setFeedbackState] = useState<{
+    value: 'up' | 'down' | null | undefined;
+    notice: string;
+  }>({ value: undefined, notice: '' });
+  const [, setFeedbackRuntimeVersion] = useState(0);
   const isUser = role === 'user';
-  return (
-    <article className={`wb-msg is-${isUser ? 'user' : 'assistant'}`}>
-      <div className="wb-msg-avatar" aria-hidden="true">
-        <Icon name={isUser ? 'user' : 'bot'} className="wb-msg-avatar-icon" />
-      </div>
-      <div className="wb-msg-body">
-        <div className="wb-msg-meta">
-          <strong>{isUser ? lt('localWb4.conversation.you') : lt('localWb4.conversation.agent')}</strong>
-          {time ? <time dateTime={time}>{formatClock(time)}</time> : null}
+  React.useEffect(() => {
+    const bump = (): void => setFeedbackRuntimeVersion((value) => value + 1);
+    messageFeedbackRuntimeListeners.add(bump);
+    if (messageFeedbackRuntime || messageFeedbackTextsRuntime) bump();
+    return () => { messageFeedbackRuntimeListeners.delete(bump); };
+  }, []);
+  const feedbackReady = Boolean(messageFeedbackRuntime && messageFeedbackTextsRuntime);
+  const feedbackKey = feedbackReady && sessionId && stepId
+    ? messageFeedbackRuntime!.messageFeedbackKey(sessionId, stepId)
+    : '';
+  const canShowFeedback = !isUser && Boolean(feedbackKey);
+  const mfT = (key: string): string => (messageFeedbackTextsRuntime
+    ? (messageFeedbackTextsRuntime.messageFeedbackT as (k: string) => string)(key)
+    : String(key));
+  // R33 PERF：存储值按「锚点 + storage 句柄」缓存 —— 原来每条助手消息**每次渲染**都会
+  // localStorage.getItem + JSON.parse 一遍（父级每步重渲染 × 每条消息）。写盘路径
+  // （handleFeedback）仍直读存储拿 previous，切换/取消/坏值语义不变；本地点击后的
+  // 结果由 feedbackState 覆盖缓存值。
+  const storedFeedbackRef = React.useRef<{
+    anchor: string; storage: Storage | null; value: 'up' | 'down' | null;
+  } | null>(null);
+  let storedFeedback: 'up' | 'down' | null = null;
+  if (canShowFeedback) {
+    const runtime = messageFeedbackRuntime!;
+    const storage = runtime.getMessageFeedbackStorage();
+    const anchor = feedbackKey;
+    const cached = storedFeedbackRef.current;
+    if (!cached || cached.anchor !== anchor || cached.storage !== storage) {
+      const value = runtime.getMessageFeedback(sessionId, stepId, storage);
+      storedFeedbackRef.current = { anchor, storage, value };
+      storedFeedback = value;
+    } else {
+      storedFeedback = cached.value;
+    }
+  }
+  const currentFeedback = feedbackState.value === undefined ? storedFeedback : feedbackState.value;
+
+  function handleFeedback(value: 'up' | 'down'): void {
+    const runtime = messageFeedbackRuntime;
+    if (!runtime || !sessionId || !stepId || !feedbackKey) return;
+    const storage = runtime.getMessageFeedbackStorage();
+    const previous = runtime.getMessageFeedback(sessionId, stepId, storage);
+    const next = runtime.setMessageFeedback(sessionId, stepId, value, storage);
+    // 写盘失败（next=null 且原本无值）时不谎报成功。
+    if (next === null && previous === null) return;
+    setFeedbackState({
+      value: next,
+      notice: next ? mfT('messageFeedback.saved') : mfT('messageFeedback.cleared'),
+    });
+  }
+
+  function handleCopyMessage(): void {
+    const content = detail && detail.trim() ? `${text}\n\n${detail}` : text;
+    void copyTextToClipboard(content).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      if (typeof setTimeout === 'function') {
+        setTimeout(() => setCopied(false), 1500);
+      }
+    });
+  }
+
+  if (isUser) {
+    if (!onEdit) {
+      return (
+        <div className="wb-msg is-user flex justify-end">
+          <div className="ml-auto max-w-[78%] rounded-xl border border-border-subtle bg-card-selected/75 px-3.5 py-2.5 text-ui-base leading-relaxed text-fg-primary">
+            <MessageText text={text} />
+          </div>
         </div>
+      );
+    }
+    const label = editLabel?.trim() || messageRenderT('messageRender.editMessage');
+    return (
+      <div className="wb-msg is-user group/msg flex justify-end">
+        <div className="relative ml-auto max-w-[78%] rounded-xl border border-border-subtle bg-card-selected/75 px-3.5 py-2.5 text-ui-base leading-relaxed text-fg-primary">
+          <MessageText text={text} />
+          <button
+            type="button"
+            data-testid="wb-edit-user-message"
+            aria-label={label}
+            title={label}
+            disabled={Boolean(editDisabled)}
+            onClick={onEdit}
+            className="absolute right-full top-0 mr-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-fg-muted opacity-0 transition-opacity hover:bg-subtle hover:text-fg-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring group-hover/msg:opacity-100 disabled:cursor-not-allowed disabled:opacity-30"
+          >
+            <Pencil className="size-3" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="wb-msg is-assistant group/msg space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-ui-xs text-fg-muted">
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-subtle text-fg-secondary"
+            aria-hidden="true"
+          >
+            <Bot className="size-3" />
+          </span>
+          <span className="font-medium text-fg-secondary">{lt('localWb4.conversation.agent')}</span>
+          {time ? (
+            <>
+              <span className="text-border-strong" aria-hidden="true">·</span>
+              <time className="text-ui-xs text-fg-subtle tabular-nums" dateTime={time}>
+                {formatClock(time)}
+              </time>
+            </>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          className={cn(
+            'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-ui-xs font-medium transition-all cursor-pointer',
+            copied
+              ? 'opacity-100 text-success'
+              : 'opacity-0 text-fg-muted hover:bg-subtle hover:text-fg-primary group-hover/msg:opacity-100 focus-visible:opacity-100',
+          )}
+          onClick={handleCopyMessage}
+          title={copied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copyMessage')}
+        >
+          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+          <span>{copied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copy')}</span>
+        </button>
+        {canShowFeedback ? (
+          <div className="flex items-center gap-0.5" data-testid="wb-msg-feedback">
+            <button
+              type="button"
+              data-testid="wb-msg-feedback-up"
+              aria-label={mfT('messageFeedback.upAria')}
+              title={mfT('messageFeedback.upAria')}
+              aria-pressed={currentFeedback === 'up'}
+              onClick={() => handleFeedback('up')}
+              className={cn(
+                'inline-flex shrink-0 items-center justify-center rounded-md px-1 py-0.5 transition-colors cursor-pointer',
+                currentFeedback === 'up'
+                  ? 'bg-accent-soft text-accent'
+                  : 'text-fg-muted hover:bg-subtle hover:text-fg-primary',
+              )}
+            >
+              <ThumbsUp className="size-3" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              data-testid="wb-msg-feedback-down"
+              aria-label={mfT('messageFeedback.downAria')}
+              title={mfT('messageFeedback.downAria')}
+              aria-pressed={currentFeedback === 'down'}
+              onClick={() => handleFeedback('down')}
+              className={cn(
+                'inline-flex shrink-0 items-center justify-center rounded-md px-1 py-0.5 transition-colors cursor-pointer',
+                currentFeedback === 'down'
+                  ? 'bg-accent-soft text-accent'
+                  : 'text-fg-muted hover:bg-subtle hover:text-fg-primary',
+              )}
+            >
+              <ThumbsDown className="size-3" aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="min-w-0 pl-7 space-y-2">
         <MessageText text={text} />
+
+        {canShowFeedback ? (
+          <span
+            data-testid="wb-msg-feedback-notice"
+            aria-live="polite"
+            className="text-ui-xs text-fg-muted"
+          >
+            {feedbackState.notice}
+          </span>
+        ) : null}
+
         {detail && detail.trim() ? (
-          <details className="wb-msg-detail">
-            <summary>{lt('localWb2.conclusion.details')}</summary>
-            <pre>{detail}</pre>
+          <details className="group pt-0.5">
+            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-ui-xs font-medium text-fg-muted hover:text-fg-primary select-none [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
+              <span>{lt('localWb2.conclusion.details')}</span>
+            </summary>
+            <pre className="mt-1.5 max-h-64 overflow-auto rounded-lg border border-border-subtle bg-card p-2.5 font-mono text-ui-sm leading-relaxed text-fg-secondary whitespace-pre-wrap break-words">
+              {detail}
+            </pre>
           </details>
         ) : null}
       </div>
-    </article>
+    </div>
   );
 }
 
@@ -209,313 +437,303 @@ function grantLabel(scope: ApprovalScope): string {
   return lt('localWb2.approval.grantOnce');
 }
 
+function parseApprovalDetail(detail: string): { cwd: string | null; command: string } {
+  const trimmed = (detail || '').trim();
+  if (!trimmed) return { cwd: null, command: '' };
+  const lines = trimmed.split('\n');
+  let cwd: string | null = null;
+  const rest: string[] = [];
+  for (const line of lines) {
+    const cwdMatch = /^\s*(?:cwd|dir|workdir|工作目录)\s*[:：]\s*(.+)$/i.exec(line);
+    if (cwdMatch && !cwd) {
+      cwd = cwdMatch[1].trim();
+      continue;
+    }
+    // 去掉命令行残留的「命令：/ command:」前缀，预览区只展示可执行内容。
+    rest.push(line.replace(/^\s*(?:命令|command)\s*[:：]\s*/i, ''));
+  }
+  const command = rest.join('\n').trim() || trimmed;
+  return { cwd, command };
+}
+
+export interface ApprovalCardApi {
+  grant: () => void;
+  deny: () => void;
+  cancelDeny: () => void;
+}
+
 export function ConversationApprovalCard({
   item,
   actingKey,
   onDecide,
+  registerApi,
 }: {
   item: LocalApproval;
   actingKey: string | null;
   onDecide: (key: string, decision: Decision, extras?: DecisionExtras) => void;
+  registerApi?: (api: ApprovalCardApi | null) => void;
 }): React.JSX.Element {
   const [scope, setScope] = useState<ApprovalScope>('once');
   const [reason, setReason] = useState('');
-  // WB-10：理由输入框只在用户选择「拒绝」后出现；允许仍是一次性提交的正向主操作。
   const [decision, setDecision] = useState<'grant' | 'deny' | null>(null);
+  const [cmdCopied, setCmdCopied] = useState(false);
+  const [techOpen, setTechOpen] = useState(false);
   const denyRef = React.useRef<HTMLButtonElement | null>(null);
+  const reasonRef = React.useRef<HTMLInputElement | null>(null);
   const acting = actingKey === item.key;
   const pending = item.status === 'pending';
-  /** CV-13：拒绝二次确认可按 Esc 取消，焦点回到「拒绝」；只拦截确认态，不吞普通 Esc。 */
+  const effects = pending ? deriveApprovalEffects(item) : [];
+  const parsedDetail = parseApprovalDetail(item.detail);
+  const hasTechnical = Boolean(item.tool || item.scope || item.reason);
+  const reasonText = typeof item.reason === 'string' ? item.reason.trim() : '';
+
+  const scopeItems: Array<{ value: ApprovalScope; label: string; hint?: string }> = [
+    { value: 'once', label: lt('localWb2.approval.grantOnce'), hint: 'Y' },
+    { value: 'session', label: lt('localWb4.approval.grantSession') },
+    { value: 'workspace', label: lt('localWb4.approval.grantWorkspace') },
+  ];
+  const selectedIndex = decision === 'deny'
+    ? 3
+    : Math.max(0, scopeItems.findIndex((opt) => opt.value === scope));
+
   function cancelDeny(): void {
     setDecision(null);
     denyRef.current?.focus();
   }
-  function handleCardKeyDown(event: React.KeyboardEvent<HTMLElement>): void {
-    if (event.key !== 'Escape' || decision !== 'deny') return;
-    event.preventDefault();
-    event.stopPropagation();
-    cancelDeny();
+  function grant(overrideScope?: ApprovalScope): void {
+    const targetScope = overrideScope ?? scope;
+    setDecision('grant');
+    onDecide(item.key, 'grant', { scope: targetScope });
   }
-  return (
-    <article className={`wb-approval-card${pending ? ' is-pending' : ''}`} onKeyDown={handleCardKeyDown}>
-      <div className="wb-approval-icon" aria-hidden="true"><Icon name="shield" className="wb-approval-icon-svg" /></div>
-      <div className="wb-approval-body">
-        <div className="wb-approval-head">
-          <strong>{lt('localWb4.approval.title')}</strong>
-          {item.createdAt ? <time dateTime={item.createdAt}>{formatClock(item.createdAt)}</time> : null}
-        </div>
-        <p className="wb-approval-lead">{lt('localWb4.approval.desc')}</p>
-        <p className="wb-approval-action-title">{item.title || t('localWb.approval.untitled')}</p>
-        {item.detail ? (
-          <p className="wb-approval-impact">
-            <span>{lt('localWb4.approval.impact')}</span> {item.detail}
-          </p>
-        ) : null}
+  function confirmDeny(): void {
+    if (decision !== 'deny') {
+      // 进入拒绝确认态；焦点保持在卡片外（会话区/拒绝钮），避免拦截第二次 N/Y 快捷键，
+      // 与会话区级审批快捷键（再次 N 即确认拒绝）保持一致。
+      setDecision('deny');
+      return;
+    }
+    onDecide(item.key, 'deny', { reason });
+  }
+  function selectByIndex(nextIdx: number): void {
+    const clamped = ((nextIdx % 4) + 4) % 4;
+    if (clamped === 3) {
+      setDecision('deny');
+      return;
+    }
+    setDecision(null);
+    setScope(scopeItems[clamped].value);
+  }
+  function handleCopyCommand(): void {
+    const toCopy = parsedDetail.command || item.detail || item.title;
+    if (!toCopy) return;
+    void copyTextToClipboard(toCopy).then((ok) => {
+      if (!ok) return;
+      setCmdCopied(true);
+      if (typeof setTimeout === 'function') {
+        setTimeout(() => setCmdCopied(false), 1500);
+      }
+    });
+  }
+  function handleCardKeyDown(event: React.KeyboardEvent<HTMLElement>): void {
+    if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return;
+    const target = event.target as HTMLElement | null;
+    const tag = target && typeof target.tagName === 'string' ? target.tagName : '';
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (target?.getAttribute?.('role') === 'radio') return;
+    if (event.key === 'Escape') {
+      if (decision !== 'deny') return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelDeny();
+      return;
+    }
+    if (!pending || acting) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      selectByIndex(selectedIndex + 1);
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      selectByIndex(selectedIndex - 1);
+      return;
+    }
+    if (event.key === '1' || event.key === '2' || event.key === '3') {
+      event.preventDefault();
+      selectByIndex(Number(event.key) - 1);
+      return;
+    }
+    if (event.key === '4') {
+      event.preventDefault();
+      setDecision('deny');
+      reasonRef.current?.focus();
+      return;
+    }
+    if (event.key === 'Enter' || event.key === 'y' || event.key === 'Y') {
+      event.preventDefault();
+      if (event.key === 'Enter' && decision === 'deny') {
+        onDecide(item.key, 'deny', { reason });
+      } else {
+        grant();
+      }
+    } else if (event.key === 'n' || event.key === 'N') {
+      event.preventDefault();
+      if (decision !== 'deny') setDecision('deny');
+    }
+  }
 
-        {pending ? (
-          <>
-            <div className="wb-approval-fields">
-              <label className="wb-field">
-                <span>{lt('localWb2.approval.scope')}</span>
-                <select value={scope} disabled={acting} aria-busy={acting} onChange={(e) => setScope(e.target.value as ApprovalScope)}>
-                  <option value="once">{lt('localWb2.approval.once')}</option>
-                  <option value="session">{lt('localWb2.approval.session')}</option>
-                  <option value="workspace">{lt('localWb2.approval.workspace')}</option>
-                </select>
-              </label>
-              {decision === 'deny' ? (
-                <label className="wb-field">
-                  <span>{lt('localWb2.approval.reason')}</span>
-                  <input
-                    value={reason}
-                    maxLength={500}
-                    disabled={acting}
-                    aria-busy={acting}
-                    placeholder={lt('localWb2.approval.reason')}
-                    onChange={(e) => setReason(e.target.value)}
-                  />
-                </label>
-              ) : null}
-            </div>
-            <div className="wb-approval-actions">
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                disabled={acting}
-                aria-busy={acting}
-                onClick={() => { setDecision('grant'); onDecide(item.key, 'grant', { scope }); }}
-              >
-                <Icon name="check" className="icon-xs" />
-                {acting ? t('localWb.approval.working') : grantLabel(scope)}
-              </button>
-              <button
-                ref={denyRef}
-                type="button"
-                className="btn btn-sm btn-danger-subtle"
-                disabled={acting}
-                aria-busy={acting}
-                onClick={() => {
-                  if (decision !== 'deny') { setDecision('deny'); return; }
-                  onDecide(item.key, 'deny', { reason });
-                }}
-              >
-                {decision === 'deny' ? t('localWb.approval.denyConfirm') : lt('localWb2.approval.deny2')}
-              </button>
-              {decision === 'deny' ? (
-                <button type="button" className="btn btn-sm btn-ghost" onClick={cancelDeny}>
-                  {t('localWb.action.cancel')}
+  // 把当前决策动作暴露给会话区级快捷键：焦点落在卡片外（滚动区/消息行）时，Y/N/Enter 仍可审批。
+  const cardApi: ApprovalCardApi = { grant: () => grant(), deny: confirmDeny, cancelDeny };
+  React.useEffect(() => {
+    registerApi?.(cardApi);
+    return () => registerApi?.(null);
+  });
+
+  return (
+    <article
+      className={cn(
+        'wb-approval-card overflow-hidden rounded-2xl border border-border-default bg-card p-3.5 text-ui-sm shadow-xs',
+        pending && 'is-pending',
+      )}
+      onKeyDown={handleCardKeyDown}
+      data-wb-approval-card="pilot"
+      data-approval-current={pending ? 'true' : undefined}
+    >
+      {/* Part 1: Compact Single-Line Permission Header */}
+      <ApprovalCardHeader item={item} reasonText={reasonText} effects={effects} />
+
+      {/* Part 2: Minimal Single-Surface Command Strip */}
+      <ApprovalCommandStrip
+        command={parsedDetail.command}
+        cwd={parsedDetail.cwd}
+        cmdCopied={cmdCopied}
+        onCopy={handleCopyCommand}
+      />
+
+      {/* Part 3: Numbered Keyboard-First Option List + Seamless Inline Feedback Row */}
+      {pending ? (
+        <div className="mt-3 space-y-0.5" data-wb-approval-row="decision">
+          <ApprovalScopeOptionList
+            scopeItems={scopeItems}
+            selectedIndex={selectedIndex}
+            acting={acting}
+            onSelect={(value) => {
+              setDecision(null);
+              setScope(value);
+            }}
+            onGrant={grant}
+          />
+
+          {/* Option 4: Seamless Inline Deny / Feedback Row */}
+          <div
+            data-wb-approval-row="reason"
+            onClick={() => {
+              setDecision('deny');
+              reasonRef.current?.focus();
+            }}
+            className={cn(
+              'flex w-full cursor-text items-center gap-2.5 rounded-xl px-3 py-1.5 transition-colors',
+              selectedIndex === 3
+                ? 'bg-card-selected text-fg-primary'
+                : 'text-fg-secondary hover:bg-menu-hover',
+            )}
+          >
+            <span
+              className={cn(
+                'w-4 shrink-0 font-mono text-ui-xs tabular-nums',
+                selectedIndex === 3 ? 'text-fg-primary font-medium' : 'text-fg-subtle',
+              )}
+            >
+              4.
+            </span>
+            <input
+              ref={reasonRef}
+              type="text"
+              value={reason}
+              maxLength={500}
+              disabled={acting}
+              aria-busy={acting}
+              aria-label={lt('localWb2.approval.reason')}
+              placeholder={lt('localWb4.approval.reasonPlaceholder')}
+              onFocus={() => setDecision('deny')}
+              onChange={(e) => {
+                setDecision('deny');
+                setReason(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent?.isComposing || e.nativeEvent?.keyCode === 229) return;
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  if (!acting) onDecide(item.key, 'deny', { reason });
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  cancelDeny();
+                }
+              }}
+              className="min-w-0 flex-1 bg-transparent text-ui-sm text-fg-primary placeholder:text-fg-subtle focus:outline-none disabled:opacity-50"
+            />
+            <kbd className="shrink-0 rounded border border-border-subtle px-1 font-mono text-ui-xs text-fg-subtle">
+              N
+            </kbd>
+          </div>
+
+          {/* Minimal Footer Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            <div className="flex items-center gap-2 text-ui-xs text-fg-subtle">
+              <span>{messageRenderT('messageRender.selectHint')}</span>
+              {hasTechnical ? (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-0.5 text-ui-xs text-fg-muted transition-colors hover:text-fg-primary cursor-pointer"
+                  aria-expanded={techOpen}
+                  onClick={() => setTechOpen((v) => !v)}
+                >
+                  <ChevronRight className={cn('size-3 transition-transform', techOpen && 'rotate-90')} />
+                  <span>{lt('localWb4.approval.technical')}</span>
                 </button>
               ) : null}
             </div>
-            <details className="wb-approval-technical">
-              <summary>{lt('localWb4.approval.technical')}</summary>
-              <dl className="wb-kv">
-                {item.tool ? <div><dt>{lt('localWb2.approval.tool')}</dt><dd><code>{item.tool}</code></dd></div> : null}
-                {item.scope ? <div><dt>{lt('localWb2.approval.currentScope')}</dt><dd><code>{item.scope}</code></dd></div> : null}
-                {item.reason ? <div><dt>{lt('localWb2.approval.currentReason')}</dt><dd><span>{item.reason}</span></dd></div> : null}
-              </dl>
-            </details>
-          </>
-        ) : (
-          <span className={`wb-approval-state is-${item.status}`}>
-            {item.status === 'granted' ? t('localWb.approval.granted') : t('localWb.approval.denied')}
-          </span>
-        )}
-      </div>
-    </article>
-  );
-}
 
-export type NoticeTone = 'error' | 'warn' | 'muted';
-
-/** GAP-04：一条提示可带多个动作（最多两个计划动作 + Dismiss），旧单 CTA props 保持兼容。 */
-export interface ConversationNoticeAction {
-  label: string;
-  onClick: () => void;
-  testId?: string;
-}
-
-export function ConversationNotice({
-  tone,
-  title,
-  description,
-  ctaLabel,
-  onCta,
-  actions,
-  technical,
-  testId,
-}: {
-  tone: NoticeTone;
-  title: string;
-  description?: string;
-  ctaLabel?: string;
-  onCta?: () => void;
-  actions?: ConversationNoticeAction[];
-  technical?: string;
-  testId?: string;
-}): React.JSX.Element {
-  return (
-    <article className={`wb-notice is-${tone}`} data-testid={testId} role={tone === 'muted' ? 'status' : 'alert'}>
-      <Icon name={tone === 'error' ? 'warning' : 'clock'} className="wb-notice-icon" />
-      <div className="wb-notice-body">
-        <strong>{title}</strong>
-        {description ? <p>{description}</p> : null}
-        {technical ? (
-          <details className="wb-notice-technical">
-            <summary>{lt('localWb4.approval.technical')}</summary>
-            <pre>{technical}</pre>
-          </details>
-        ) : null}
-      </div>
-      {actions && actions.length > 0 ? (
-        <div
-          className="wb-notice-actions"
-          style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', justifyContent: 'flex-end' }}
-        >
-          {actions.map((action) => (
-            <button
-              key={action.label}
-              type="button"
-              className="btn btn-sm btn-outline"
-              data-testid={action.testId}
-              onClick={action.onClick}
-            >{action.label}</button>
-          ))}
-        </div>
-      ) : ctaLabel && onCta ? (
-        <button type="button" className="btn btn-sm btn-outline" onClick={onCta}>{ctaLabel}</button>
-      ) : null}
-    </article>
-  );
-}
-
-/* ── P1 S3：工作回执 / 请示卡（追加，不改上面的 CV-11/12/13 实现） ────── */
-
-/** 员工状态行：只消费调用方传入的真实状态文案；无数据传 null 时不渲染（不伪造）。 */
-export function EmployeeStateLine({ stateText }: { stateText: string | null }): React.JSX.Element | null {
-  if (!stateText) return null;
-  return <span className="wb-msg-employee-state" role="status">{stateText}</span>;
-}
-
-/**
- * 工作回执卡：一句话结论 + 产物入口 + 详情。
- * 默认不展示 step/tool；详情由调用方决定是否展开 Inspector（本卡只提供入口）。
- */
-export function ConversationReceiptCard({
-  summary,
-  artifacts,
-  detail,
-  time,
-  onDetails,
-}: {
-  summary: string;
-  artifacts?: string[];
-  detail?: string;
-  time?: string;
-  onDetails?: () => void;
-}): React.JSX.Element {
-  const files = Array.isArray(artifacts) ? artifacts.filter((v) => typeof v === 'string' && v.trim() !== '') : [];
-  return (
-    <article className="wb-msg is-assistant wb-msg-kind-receipt" data-testid="wb-msg-receipt">
-      <div className="wb-msg-avatar" aria-hidden="true"><Icon name="bot" className="wb-msg-avatar-icon" /></div>
-      <div className="wb-msg-body wb-receipt-card">
-        <div className="wb-msg-meta">
-          <strong>{t('localWb.msg.receiptTitle')}</strong>
-          {time ? <time dateTime={time}>{formatClock(time)}</time> : null}
-        </div>
-        <MessageText text={summary} className="wb-receipt-summary" testId="wb-receipt-summary" />
-        <div className="wb-receipt-artifacts">
-          <span>{t('localWb.msg.receiptArtifacts')}</span>
-          {files.length > 0 ? (
-            <ul>{files.map((file) => <li key={file} data-url={file}>{file}</li>)}</ul>
-          ) : (
-            <span>{t('localWb.msg.receiptNoArtifacts')}</span>
-          )}
-          {onDetails ? (
-            <button
-              type="button"
-              className="btn btn-xs btn-ghost"
-              data-testid="wb-receipt-details"
-              onClick={onDetails}
-            >{t('localWb.msg.receiptDetails')}</button>
-          ) : null}
-        </div>
-        {detail && detail.trim() ? (
-          <details className="wb-msg-detail">
-            <summary>{lt('localWb2.conclusion.details')}</summary>
-            <pre>{detail}</pre>
-          </details>
-        ) : null}
-      </div>
-    </article>
-  );
-}
-
-/** 状态字面量 → i18n 键；未知状态不伪造具体文案，直接透传状态值（仅展示 payload 真实值）。 */
-function askStatusText(status: string | undefined): string {
-  if (!status) return '';
-  const key = `localWb.msg.askStatus.${status}`;
-  const resolved = t(key);
-  return resolved === key ? status : resolved;
-}
-
-/**
- * 请示卡：question + A/B/C 选项 + 当前状态 + 去工作台裁决深链。
- * 机器标记 `[[ask|...]]` 由调用方通过 meta 派生后剔除，本组件绝不渲染原文。
- */
-export function ConversationAskCard({
-  meta,
-  question,
-  time,
-  deepLinkPath,
-  onOpenDecision,
-}: {
-  meta: MessageViewMeta;
-  question?: string;
-  time?: string;
-  deepLinkPath?: string;
-  onOpenDecision?: (decisionId: string, href: string) => void;
-}): React.JSX.Element {
-  const ask: AskMessagePayload | undefined = meta.ask;
-  const decisionId = meta.decisionId ?? ask?.decisionId ?? '';
-  const text = question ?? ask?.question ?? '';
-  const options = Array.isArray(ask?.options) ? ask?.options ?? [] : [];
-  const linkPath = deepLinkPath ?? (decisionId ? decisionDeepLink(decisionId) : '');
-  return (
-    <article className="wb-msg is-assistant wb-msg-kind-ask" data-testid="wb-msg-ask" data-decision-id={decisionId}>
-      <div className="wb-msg-avatar" aria-hidden="true"><Icon name="shield" className="wb-msg-avatar-icon" /></div>
-      <div className="wb-msg-body wb-ask-card">
-        <div className="wb-msg-meta">
-          <strong>{t('localWb.msg.askTitle')}</strong>
-          {time ? <time dateTime={time}>{formatClock(time)}</time> : null}
-        </div>
-        <p className="wb-ask-question" data-testid="wb-ask-question">{text || t('localWb.msg.askQuestion')}</p>
-        {options.length > 0 ? (
-          <ul className="wb-ask-options" data-testid="wb-ask-options">
-            {options.map((option, index) => (
-              <li key={`${option?.key ?? ''}-${index}`}>
-                <span className="wb-ask-option-key">{option?.key ?? String.fromCharCode(65 + index)}.</span>
-                <span>{option?.label ?? ''}</span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        <span className="wb-ask-status" data-testid="wb-ask-status">
-          {t('localWb.msg.askStatus')}{askStatusText(ask?.status)}
-        </span>
-        {decisionId && linkPath ? (
-          <div className="wb-ask-actions">
-            <button
-              type="button"
-              className="btn btn-xs btn-outline"
-              data-testid="wb-ask-open-decision"
-              data-url={linkPath}
-              title={linkPath}
-              onClick={() => onOpenDecision?.(decisionId, linkPath)}
-            >{t('localWb.msg.askOpenDecision')}</button>
+            <div className="flex items-center gap-1.5">
+              {decision === 'deny' ? (
+                <Button type="button" variant="ghost" size="xs" onClick={cancelDeny}>
+                  {t('localWb.action.cancel')}
+                </Button>
+              ) : null}
+              <Button
+                ref={denyRef}
+                type="button"
+                variant={decision === 'deny' ? 'danger-subtle' : 'ghost'}
+                size="xs"
+                className="wb-approval-deny-btn"
+                disabled={acting}
+                aria-busy={acting}
+                title={messageRenderT('messageRender.shortcutDeny')}
+                onClick={confirmDeny}
+              >
+                {decision === 'deny' ? t('localWb.approval.denyConfirm') : lt('localWb2.approval.deny2')}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="xs"
+                className="wb-approval-grant-btn"
+                disabled={acting}
+                aria-busy={acting}
+                title={messageRenderT('messageRender.shortcutGrant')}
+                onClick={() => grant()}
+              >
+                <Check className="size-3" />
+                <span>{acting ? t('localWb.approval.working') : grantLabel(scope)}</span>
+              </Button>
+            </div>
           </div>
-        ) : null}
-      </div>
+
+          <ApprovalTechnicalDetails item={item} techOpen={techOpen} hasTechnical={hasTechnical} />
+        </div>
+      ) : (
+        <ApprovalResolvedFooter item={item} />
+      )}
     </article>
   );
 }

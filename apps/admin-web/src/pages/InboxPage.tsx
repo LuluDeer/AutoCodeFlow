@@ -543,15 +543,18 @@ export default function InboxPage() {
   );
 
   // 搜索和排序只作用于可见小节内已读到的行，不改变小节的可见性。
+  // 分组计数与 renderSection 必须共用同一套行过滤口径，避免搜索后分母仍失真。
+  const filterSectionItems = (section: InboxSectionState) => query.trim()
+    ? section.items.filter((item) =>
+        matchesInboxQuery(
+          { title: inboxTitleText(item, t), subtitle: inboxSubtitleText(item, t), approval: item.approval },
+          query,
+        ),
+      )
+    : section.items;
+
   const renderSection = (section: InboxSectionState) => {
-    const filtered = query.trim()
-      ? section.items.filter((item) =>
-          matchesInboxQuery(
-            { title: inboxTitleText(item, t), subtitle: inboxSubtitleText(item, t), approval: item.approval },
-            query,
-          ),
-        )
-      : section.items;
+    const filtered = filterSectionItems(section);
 
     return (
       <InboxSection
@@ -637,7 +640,7 @@ export default function InboxPage() {
             const expanded = !isMobile
               || query.trim().length > 0
               || (groupOverrides[group.key] ?? defaultExpanded);
-            const itemCount = group.sections.reduce((sum, section) => sum + section.items.length, 0);
+            const itemCount = group.sections.reduce((sum, section) => sum + filterSectionItems(section).length, 0);
             return (
               <InboxGroupCard
                 key={group.key}

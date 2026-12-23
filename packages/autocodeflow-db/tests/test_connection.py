@@ -17,6 +17,17 @@ from autocodeflow_db.connection import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _pin_process_timezone_for_tests(monkeypatch):
+    """Make the default session TimeZone deterministic across hosts.
+
+    F6: ``session_timezone=None`` resolves the process timezone. Tests that are
+    not about timezone must not depend on the CI host's /etc/localtime; pin
+    TZ=UTC here. Timezone-specific tests override it via monkeypatch.
+    """
+    monkeypatch.setenv("TZ", "UTC")
+
+
 class TestDatabaseConfig:
     def test_defaults(self):
         cfg = DatabaseConfig()
@@ -24,6 +35,7 @@ class TestDatabaseConfig:
         assert cfg.pool_size == 2
         assert cfg.pool_overflow == 0
         assert cfg.echo is False
+        assert cfg.session_timezone is None
 
     def test_custom_url(self):
         cfg = DatabaseConfig(url="postgresql://user:pass@host:5432/mydb")
@@ -116,7 +128,10 @@ class TestDatabaseConfig:
             pool_pre_ping=True,
             pool_recycle=DEFAULT_POOL_RECYCLE_SECONDS,
             # P3-9: statement_timeout 经 libpq options 传播（默认 30s）。
-            connect_args={"options": "-c statement_timeout=30000"},
+            # F6: 默认还会把会话时区钉到进程时区（本套件固定 TZ=UTC）。
+            connect_args={
+                "options": "-c statement_timeout=30000 -c TimeZone=UTC"
+            },
         )
 
 
@@ -135,7 +150,9 @@ class TestStatementTimeout:
 
         DatabaseConfig().build()
         kwargs = mock_create_engine.call_args.kwargs
-        assert kwargs["connect_args"] == {"options": "-c statement_timeout=30000"}
+        assert kwargs["connect_args"] == {
+            "options": "-c statement_timeout=30000 -c TimeZone=UTC"
+        }
 
     def test_default_value(self):
         assert DatabaseConfig().statement_timeout_ms == 30_000
@@ -148,7 +165,9 @@ class TestStatementTimeout:
 
         DatabaseConfig(statement_timeout_ms=5000).build()
         kwargs = mock_create_engine.call_args.kwargs
-        assert kwargs["connect_args"] == {"options": "-c statement_timeout=5000"}
+        assert kwargs["connect_args"] == {
+            "options": "-c statement_timeout=5000 -c TimeZone=UTC"
+        }
 
     @patch("autocodeflow_db.connection.create_engine")
     @patch("autocodeflow_db.connection.sessionmaker")
@@ -158,7 +177,9 @@ class TestStatementTimeout:
 
         DatabaseConfig(statement_timeout_ms=0).build()
         kwargs = mock_create_engine.call_args.kwargs
-        assert kwargs["connect_args"] == {}
+        # F6: statement_timeout=0 still disables only the timeout; the default
+        # session-timezone pin remains (this suite pins TZ=UTC).
+        assert kwargs["connect_args"] == {"options": "-c TimeZone=UTC"}
 
     @patch("autocodeflow_db.connection.create_engine")
     @patch("autocodeflow_db.connection.sessionmaker")
@@ -180,7 +201,9 @@ class TestStatementTimeout:
 
         DatabaseConfig(url="postgresql+psycopg2://user@host/db").build()
         kwargs = mock_create_engine.call_args.kwargs
-        assert kwargs["connect_args"] == {"options": "-c statement_timeout=30000"}
+        assert kwargs["connect_args"] == {
+            "options": "-c statement_timeout=30000 -c TimeZone=UTC"
+        }
 
 
 class TestOptionalConnectArgs:
@@ -198,7 +221,9 @@ class TestOptionalConnectArgs:
 
         DatabaseConfig().build()
         connect_args = mock_create_engine.call_args.kwargs["connect_args"]
-        assert connect_args == {"options": "-c statement_timeout=30000"}
+        assert connect_args == {
+            "options": "-c statement_timeout=30000 -c TimeZone=UTC"
+        }
         assert "connect_timeout" not in connect_args
         assert "application_name" not in connect_args
 
@@ -230,7 +255,7 @@ class TestOptionalConnectArgs:
         ).build()
         connect_args = mock_create_engine.call_args.kwargs["connect_args"]
         assert connect_args == {
-            "options": "-c statement_timeout=30000",
+            "options": "-c statement_timeout=30000 -c TimeZone=UTC",
             "connect_timeout": 2,
             "application_name": "autocodeflow-task",
         }
@@ -348,7 +373,9 @@ class TestGetSession:
             pool_pre_ping=True,
             pool_recycle=DEFAULT_POOL_RECYCLE_SECONDS,
             # P3-9: 默认 30s 语句级超时随每个 engine 传播。
-            connect_args={"options": "-c statement_timeout=30000"},
+            connect_args={
+                "options": "-c statement_timeout=30000 -c TimeZone=UTC"
+            },
         )
 
 
@@ -396,7 +423,9 @@ class TestFromEnv:
             echo=False,
             pool_pre_ping=True,
             pool_recycle=DEFAULT_POOL_RECYCLE_SECONDS,
-            connect_args={"options": "-c statement_timeout=30000"},
+            connect_args={
+                "options": "-c statement_timeout=30000 -c TimeZone=UTC"
+            },
         )
         # 清理模块级单例，避免影响后续用例
         dispose_engine()

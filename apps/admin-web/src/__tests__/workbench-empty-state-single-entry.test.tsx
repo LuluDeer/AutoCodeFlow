@@ -111,6 +111,10 @@ describe('R9 S6 工作台新建入口', () => {
     expect(top.textContent?.trim()).toBe('新建会话');
     expect(footer.textContent?.trim()).toBe('新建会话');
 
+    // P2-1：rail 底部入口收成紧凑图标钮，但 testid / title / aria-label 全称保留，可达性不弱化。
+    expect(footer.getAttribute('aria-label')).toBe('新建会话');
+    expect(footer.getAttribute('title')).toBe('新建会话');
+
     // 非空态的两个入口分属「全局 / 列表内」，术语必须一致。
     expect(visibleNewSessionButtons().map((el) => el.getAttribute('data-testid')).sort()).toEqual([
       'workbench-new-session',

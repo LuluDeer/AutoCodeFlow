@@ -40,6 +40,20 @@ export const SAFE_TASK_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
  */
 export const SAFE_EXECUTION_ID_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
+/**
+ * RT-03：路径键在 Windows（及 macOS 默认大小写不敏感卷）上的归一化比较键。
+ *
+ * Windows 对路径分量裁掉尾随点/空格且大小写不敏感；macOS 默认 APFS 同样
+ * 大小写不敏感 ⇒ `abc`、`ABC`、`abc.` 会指向同一个 `<workDir>/<id>` 或
+ * `.venvs/<id>`。**只用于并发领取判重**：不改写真正的目录名，也不收紧白名单
+ * 正则（`SAFE_EXECUTION_ID_KEY_PATTERN` 仍与 protocol.json 的 executionId
+ * pattern 逐字符一致）。与 `zip-safety.ts::normalizeEntryNameForWin32` 的
+ * 「裁尾随点 + 小写」同判据（这里键本身是单段，无需分隔符归一）。
+ */
+export function normalizePathKeyForWin32(key: string): string {
+  return key.replace(/[. ]+$/, '').toLowerCase();
+}
+
 /** 任务键/目录不安全时抛出；由 prepare 失败路径转成 failed 回调。 */
 export class UnsafeTaskKeyError extends Error {
   constructor(message: string) {

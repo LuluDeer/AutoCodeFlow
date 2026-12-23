@@ -39,6 +39,7 @@ import {
   writeGraphEndIfComplete,
   writeTraceSpan,
 } from "../trace-writer.util";
+import { claimForkBudgetRelease } from "../sweep/fork-budget-release-claim.util";
 import {
   planNodeBudgetSettlement,
   executeNodeBudgetSettlement,
@@ -1295,7 +1296,14 @@ export class MergeDecisionTransportAdapter {
       const amount = resolveNodeBudgetAmount(branch.inputSnapshot, null);
       if (branch.budgetAllocationId && amount) {
         try {
-          await this.budget.release(branch.budgetAllocationId, amount);
+          await claimForkBudgetRelease(
+            { dataSource: this.dataSource, budget: this.budget },
+            {
+              nodeRunId: branch.nodeRunId,
+              allocationId: branch.budgetAllocationId,
+              forkBudgetRu: amount,
+            },
+          );
         } catch (err: unknown) {
           this.logger.warn(
             `Orchestration merge short-circuit budget release failed (bypass — cancelled facts committed): ` +

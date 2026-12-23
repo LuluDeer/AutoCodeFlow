@@ -2,7 +2,7 @@
 
 <p><a href="#english"><b>English</b></a> · <a href="#中文"><b>中文</b></a></p>
 
-> **Package**: `@autocodeflow/sdk` · **Version**: `2.6.0` <!-- x-release-please-version --> · **License**: `MIT` · **Runtime**: Node.js `>= 20`
+> **Package**: `@autocodeflow/sdk` · **Version**: `2.7.0` <!-- x-release-please-version --> · **License**: `MIT` · **Runtime**: Node.js `>= 20`
 
 ## English
 
@@ -29,7 +29,7 @@ This package is built with `tsup` and ships CJS, ESM, and TypeScript declaration
 | `HttpClientDisabledError` | Error class | Fail-closed error thrown when invoking request methods without a callback base URL or token |
 | `getErrorCode` / `getErrorParams` / `attachErrorCode` | Functions | Read or attach stable server error codes (`errorCode`) and interpolation parameters (`params`) |
 | `normalizeRetry` / `DEFAULT_HTTP_RETRY` | Function / Constant | Normalize and validate retry configuration (`undefined` / `null` / custom object) |
-| `ERROR_MESSAGE_MAX_LENGTH` / `LOGS_MAX_LENGTH` | Constants | Truncation limits for callback error messages (4096 B) and logs (512000 B) |
+| `ERROR_MESSAGE_MAX_LENGTH` / `LOGS_MAX_LENGTH` | Constants | Truncation limits for callback error messages (4096) and logs (512000 UTF-16 code units; logs may be slightly shorter, but a surrogate pair is never split) |
 | `TaskEnv` / `TaskResult` / `LogEntry` / `LogLevel` / `HttpRetryConfig` / `HttpClientError` | Types | Full TypeScript contract type definitions |
 
 ### Quick Start
@@ -78,6 +78,8 @@ export default async function main() {
   }
 }
 ```
+
+`reportSuccess()` / `reportFailure()` truncate the optional `summary` (`logs`) to `LOGS_MAX_LENGTH = 512000` **UTF-16 code units** (the JavaScript `String.length` budget). Truncation never splits a surrogate pair, so a summary containing astral characters (e.g. emoji) may end slightly shorter than the cap.
 
 #### Standalone `HttpClient` with Retry & Circuit Breaker Control
 
@@ -173,7 +175,7 @@ npm install @autocodeflow/sdk
 | `HttpClientDisabledError` | 错误类 | 缺少回调基址或令牌时调用请求方法抛出的错误（fail-closed） |
 | `getErrorCode` / `getErrorParams` / `attachErrorCode` | 函数 | 读取或附加服务端稳定错误码（`errorCode`）与插值参数（`params`） |
 | `normalizeRetry` / `DEFAULT_HTTP_RETRY` | 函数 / 常量 | 归一化并校验重试配置（`undefined` / `null` / 自定义对象） |
-| `ERROR_MESSAGE_MAX_LENGTH` / `LOGS_MAX_LENGTH` | 常量 | 回调错误消息（4096 B）与日志（512000 B）截断上限 |
+| `ERROR_MESSAGE_MAX_LENGTH` / `LOGS_MAX_LENGTH` | 常量 | 回调错误消息（4096）与日志（512000 个 UTF-16 code unit；日志可能略短，但不拆代理对）截断上限 |
 | `TaskEnv` / `TaskResult` / `LogEntry` / `LogLevel` / `HttpRetryConfig` / `HttpClientError` | 类型 | 完整 TypeScript 契约类型定义 |
 
 ### 快速开始
@@ -221,6 +223,8 @@ export default async function main() {
   }
 }
 ```
+
+`reportSuccess()` / `reportFailure()` 会把可选 `summary`（`logs`）截断到 `LOGS_MAX_LENGTH = 512000` 个 **UTF-16 code unit**（JavaScript `String.length` 口径）。截断不拆代理对，因此含 emoji 等增补平面字符的日志可能略短于上限。
 
 #### 独立使用 `HttpClient` 与重试/熔断控制
 

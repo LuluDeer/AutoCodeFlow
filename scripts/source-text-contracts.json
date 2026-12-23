@@ -1957,7 +1957,7 @@
       "id": "STC-113",
       "tier": "P1",
       "spec": "apps/admin-api/src/modules/executor-package/__tests__/executor-package.controller.spec.ts",
-      "specLine": 359,
+      "specLine": 427,
       "needle": "const src = fs.readFileSync(",
       "reads": [
         "executor-package.controller.ts"
@@ -2343,14 +2343,14 @@
       "id": "STC-136",
       "tier": "P2",
       "spec": "apps/executor-node/src/artifacts.spec.ts",
-      "specLine": 669,
+      "specLine": 736,
       "needle": "const src = fs.readFileSync(path.join(__dirname, 'artifacts.ts'), 'utf8');",
       "reads": [
         "apps/executor-node/src/artifacts.ts"
       ],
       "asserts": "读 artifacts.ts 源码文本，断言「机器面地址头只从 executorAddressHeaderFor() 取值，不得另写 executorAddressPublic / EXECUTOR_ADDRESS 分支」——这是防第三份构造点的静态不变量，属代码形态断言，运行时无法替代。",
       "disposition": "keep-and-accept",
-      "dispositionNote": "2026-12-02 产物上传补 x-executor-address 时新增：该头是限流桶键，重复实现会导致「有的端点走独立桶、有的退回 IP 桶」。反证：把 executorAddressHeaderFor() 换成内联地址读取 ⇒ 该断言红。 【2026-12-05 R78 安全反证测试插入后 345→392，同步 specLine；needle 未变。】 【2026-12-05 R79 artifacts.spec.ts 注入反证插行 392→417，同步 specLine；needle 未变。】",
+      "dispositionNote": "2026-12-02 产物上传补 x-executor-address 时新增：该头是限流桶键，重复实现会导致「有的端点走独立桶、有的退回 IP 桶」。反证：把 executorAddressHeaderFor() 换成内联地址读取 ⇒ 该断言红。 【2026-12-05 R78 安全反证测试插入后 345→392，同步 specLine；needle 未变。】 【2026-12-05 R79 artifacts.spec.ts 注入反证插行 392→417，同步 specLine；needle 未变。】 【2026-12-22 R36 RT-01 符号链接回归插行 669→736，同步 specLine；needle 未变。】",
       "owner": "lead",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged"
@@ -2539,7 +2539,8 @@
       "specLine": 24,
       "needle": "return readFileSync(CSS_PATH, 'utf8');",
       "reads": [
-        "apps/admin-web/src/styles/system-pages-v5.css"
+        "apps/admin-web/src/styles/system-pages-v5.css",
+        "../styles/system-pages-v5.css"
       ],
       "asserts": "用 postcss 读 system-pages-v5.css：断言旧 .sys-settings-tabs / is-scrollable 横滚补丁已删除；@media (max-width:819px) 下 .sys-settings-groups .ant-segmented/group/item 拉满一行、label padding 0 4px、二级 Tab 间距 14px",
       "disposition": "keep-and-accept",
@@ -2563,6 +2564,88 @@
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
       "dispositionNote": "R13 真浏览器验收暴露「干预错误条被抽屉遮罩拦住 pointer」后新增。jsdom 无命中测试，组件单测里「点得到」永远为真（等于没测），故用 CSS 源码结构断言钉住层级顺序；反证覆盖删 z-index / 改顺序 / 去 position / 删令牌 / 文件缺失五种。像素与可点性由 Chromium 真机验收（r12-intervention）承担。"
+    },
+    {
+      "id": "STC-149",
+      "tier": "P1",
+      "spec": "apps/admin-api/src/modules/employee/budget/__tests__/employee-cost-event-export.spec.ts",
+      "specLine": 310,
+      "needle": "const src = fs.readFileSync(",
+      "reads": [
+        "apps/admin-api/src/modules/employee/budget/employee-cost-event.controller.ts"
+      ],
+      "asserts": "读 employee-cost-event.controller.ts 源码文本断言 `@Get(\"export\")` 静态段声明在 `@Get(\"summary\")` 之前（避免 :id 路由抢占；Nest 按方法声明顺序注册，反射元数据断言表达不了顺序）",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R32 成本事件导出新增路由：Nest 路由注册顺序只能从控制器源码顺序证明，故保留这处源码文本断言；后续若拆控制器文件需同步更新该 spec 与登记。"
+    },
+    {
+      "id": "STC-150",
+      "tier": "P1",
+      "spec": "apps/admin-web/src/__tests__/main-layout-breadcrumb.ux21.test.ts",
+      "specLine": 50,
+      "needle": "const css = readFileSync(resolve(__dirname, '../styles/detail-pages-v5.css'), 'utf-8');",
+      "reads": [
+        "apps/admin-web/src/styles/detail-pages-v5.css",
+        "../styles/detail-pages-v5.css"
+      ],
+      "asserts": "读 detail-pages-v5.css 断言不存在 `body:has(.cx-emp-detail-page) .header-breadcrumb` 隐藏规则与直接 display:none 顶栏面包屑规则（R30 员工详情页自渲染语义面包屑后顶栏不得重复渲染）",
+      "disposition": "keep-and-accept",
+      "owner": "web-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "jsdom 不计算 :has 选择器与布局，无法用渲染测试证明「旧 CSS 规则已删净」，故以样式表负向静态断言钉住；真浏览器路径由 R30 验收覆盖。"
+    },
+    {
+      "id": "STC-151",
+      "tier": "P1",
+      "spec": "apps/admin-web/src/__tests__/notification-tabs-responsive-r31.test.ts",
+      "specLine": 15,
+      "needle": "const css = readFileSync(resolve(__dirname, '../styles/system-pages-v5.css'), 'utf8');",
+      "reads": [
+        "apps/admin-web/src/styles/system-pages-v5.css",
+        "../styles/system-pages-v5.css"
+      ],
+      "asserts": "按块截取 system-pages-v5.css 的 @media (max-width: 1186px) 断言 .sysnotif-tabs 折行规则存在且不误伤 .sysset-tabs（禁用 antd 单行溢出 / nav-list 折行 / 隐藏 operations）",
+      "disposition": "keep-and-accept",
+      "owner": "web-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R31 窄屏溢出收口：jsdom 不计算真实溢出量，样式静态契约与 admin-r31 真浏览器 verify 脚本双重覆盖。"
+    },
+    {
+      "id": "STC-152",
+      "tier": "P1",
+      "spec": "apps/admin-web/src/__tests__/workbench-focus-ring.ux.test.ts",
+      "specLine": 18,
+      "needle": "const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');",
+      "reads": [
+        "apps/admin-web/src/styles/workbench-v5.css"
+      ],
+      "asserts": "读 workbench-v5.css（去注释）断言 .cxwb 作用域 --wb-focus 亮/暗两档为动作蓝、对比度 ≥3:1，且不在作用域内重定义全局 --color-focus-ring",
+      "disposition": "keep-and-accept",
+      "owner": "web-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "jsdom 不计算 CSS 布局与 outline，沿用 primary-button-contrast 的静态样式表断言口径；真机观感由真 Chrome 矩阵复核。"
+    },
+    {
+      "id": "STC-153",
+      "tier": "P1",
+      "spec": "apps/admin-web/src/__tests__/workbench-fold-row.ux.test.ts",
+      "specLine": 14,
+      "needle": "const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');",
+      "reads": [
+        "apps/admin-web/src/styles/workbench-v5.css"
+      ],
+      "asserts": "读 workbench-v5.css 断言执行过程折叠条 .cxwb-msg-fold 头部/标题/标签均 nowrap 且 ≤460px 隐藏失败/耗时摘要",
+      "disposition": "keep-and-accept",
+      "owner": "web-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "jsdom 不计算 CSS 布局与 scrollHeight，390 窄屏单行契约走样式表静态断言，真机观感由真 Chrome 矩阵复核。"
     }
   ],
   "discipline": [

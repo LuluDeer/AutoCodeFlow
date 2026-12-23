@@ -144,6 +144,9 @@ export function pageSelfRendersBreadcrumb(pathname: string): boolean {
   if (/^\/tasks\/[^/]+\/executions\/[^/]+$/.test(p)) return true; // 执行详情
   if (/^\/tasks\/[^/]+$/.test(p)) return true;               // 任务详情
   if (/^\/applications\/[^/]+$/.test(p)) return true;         // 应用详情
+  // R30/I11：员工详情页通过 PageHeader breadcrumb 自渲染「数字员工 / 员工名」。
+  // 与其它详情页同口径交由页面自渲染，头部不再按 URL 段重复渲染（也避免暴露裸 ID）。
+  if (/^\/employees\/[^/]+$/.test(p)) return true;            // 员工详情
   if (p === '/executors/install') return true;                // 安装向导
   // BREADCRUMB-01：执行器详情页自带语义面包屑。注意必须排在 install 之后
   // （install 同样是 /executors/ 的单段路径，先被上一条接住）。

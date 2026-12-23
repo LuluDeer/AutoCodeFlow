@@ -651,9 +651,10 @@ export class EmployeeDeskService {
       hasQuotaRule(layerRules.employee) ||
       hasQuotaRule(layerRules.node);
 
-    // 4.3 配额检查与「创建会话 + 建线程」在同一组 Redis 锁（Redis 不可用时
-    //     退回进程级单通道）内串行化：user / employee / node / grant 键按固定
-    //     序获取，10 并发 dailyRuns=3 恰好 3 次通过；线程落库后立即释放。
+    // 4.3 配额检查与「创建会话 + 建线程」在同一组 Redis 锁内串行化：user /
+    //     employee / node / grant 键按固定序获取，10 并发 dailyRuns=3 恰好 3
+    //     次通过；线程落库后立即释放。Redis 不可用/等待超时一律 fail-closed
+    //     （503），绝不退回进程级队列（多副本下 dailyRuns 闸门会被并发绕过）。
     let quotaLock: QuotaLockHandle | null = null;
     let session: { id: string; status: string } | null = null;
     let threadId: string | null = null;
@@ -1004,9 +1005,10 @@ export class EmployeeDeskService {
   /**
    * 获取 user / employee / node / grant 四类锁。
    *
-   * 正常路径用 RedisLockService（不占 TypeORM 连接池），固定 key 序逐个
-   * 获取；Redis 不可用/获取失败时释放已获取的锁，回退到进程级单通道队列。
-   * 两种情况都在 `QuotaLockHandle.release` 中释放；锁覆盖配额检查到线程落库。
+   * 生产路径用 RedisLockService（不占 TypeORM 连接池），固定 key 序逐个
+   * 获取；Redis 不可用/等待超时时释放已获取的锁并抛 503 fail-closed，
+   * 避免静默降级为进程级队列在跨副本下失去互斥。仅无 DI 的直构单测夹具
+   * 才走进程级单通道。两种情况都在 `QuotaLockHandle.release` 中释放。
    */
   private async acquireQuotaLocks(
     userId: number,
@@ -1021,51 +1023,50 @@ export class EmployeeDeskService {
       `employee-quota:grant:${employeeKey}:${userId}`,
       ...(nodeKey ? [`employee-quota:node:${nodeKey}`] : []),
     ].sort();
-    const redisLocks = await this.tryAcquireRedisLocks(keys);
-    if (redisLocks) {
-      return {
-        release: async () => {
-          await this.releaseRedisLocks(redisLocks);
-        },
-      };
+    // 生产由 EmployeeModule ← SchedulerModule 注入 RedisLockService；仅直构
+    // 单测/真 PG 夹具未装配该 provider 时才用进程级单通道（不跨副本）。
+    if (!this.redisLock) {
+      const releaseLocal = await this.acquireGlobalQuotaLock();
+      return { release: async () => releaseLocal() };
     }
-    const releaseLocal = await this.acquireGlobalQuotaLock();
-    return { release: async () => releaseLocal() };
+    const redisLocks = await this.tryAcquireRedisLocks(keys);
+    return {
+      release: async () => {
+        await this.releaseRedisLocks(redisLocks);
+      },
+    };
   }
 
-  /** 尝试按排序后的 key 逐个取 Redis 锁；失败返回 null，已取的会释放。 */
-  private async tryAcquireRedisLocks(
-    keys: string[],
-  ): Promise<RedisLock[] | null> {
-    const service = this.redisLock;
-    if (!service) return null;
+  /** 尝试按排序后的 key 逐个取 Redis 锁；超时/异常释放已取的锁并 503 fail-closed。 */
+  private async tryAcquireRedisLocks(keys: string[]): Promise<RedisLock[]> {
+    const service = this.redisLock!;
     const acquired: RedisLock[] = [];
+    let failure: string | null = null;
     try {
       for (const key of keys) {
         const lock = await this.acquireRedisLockWithWait(service, key);
         if (!lock) {
-          this.logger.warn(
-            `employee quota redis lock wait timed out for ${key}; fallback to in-process queue`,
-          );
-          await this.releaseRedisLocks(acquired);
-          return null;
+          failure = `wait timed out for ${key}`;
+          break;
         }
         acquired.push(lock);
       }
-      return acquired;
     } catch (err: unknown) {
+      failure = err instanceof Error ? err.message : String(err);
+    }
+    if (failure) {
       this.logger.warn(
-        `employee quota redis lock unavailable; fallback to in-process queue: ` +
-          (err instanceof Error ? err.message : String(err)),
+        `employee quota redis lock unavailable (${failure}); fail-closed (503)`,
       );
       await this.releaseRedisLocks(acquired);
-      return null;
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE);
     }
+    return acquired;
   }
 
   /**
    * 单把 Redis 锁的短轮询等待：`acquireLock` 的 NX 语义返回 null 表示当前
-   * 被其他实例/请求持有；轮询不占 TypeORM 连接，30s 内拿不到则交给兜底队列。
+   * 被其他实例/请求持有；轮询不占 TypeORM 连接，30s 内拿不到则 fail-closed。
    */
   private async acquireRedisLockWithWait(
     service: RedisLockService,
@@ -1095,8 +1096,8 @@ export class EmployeeDeskService {
   }
 
   /**
-   * 进程级全局单通道队列：不同 key 也串行。只在 Redis 不可用时启用；
-   * 不占数据库连接，pool 再小也不会因等锁耗尽。
+   * 进程级全局单通道队列：不同 key 也串行。只在未装配 RedisLockService 的
+   * 单测夹具中启用（不跨副本，禁止用于多副本生产）；不占数据库连接。
    */
   private async acquireGlobalQuotaLock(): Promise<() => void> {
     const previous = this.globalQuotaQueue;

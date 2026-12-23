@@ -151,7 +151,20 @@ export default defineConfig({
       axios: fileURLToPath(
         new URL('./node_modules/axios/dist/esm/axios.js', import.meta.url),
       ),
+      '@autocodeflow/workbench-ui': fileURLToPath(
+        new URL('../../packages/workbench-ui/src', import.meta.url),
+      ),
+      'react/jsx-runtime': fileURLToPath(
+        new URL('./node_modules/react/jsx-runtime.js', import.meta.url),
+      ),
+      'react/jsx-dev-runtime': fileURLToPath(
+        new URL('./node_modules/react/jsx-dev-runtime.js', import.meta.url),
+      ),
+      react: fileURLToPath(
+        new URL('./node_modules/react', import.meta.url),
+      ),
     },
+    dedupe: ['react', 'react-dom'],
   },
   server: {
     host: '0.0.0.0',

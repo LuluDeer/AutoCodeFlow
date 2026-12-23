@@ -16,7 +16,7 @@
  * |---|---|
  * | 最多补 **1** 次 | `claimBacklogReenqueue` 的条件写（`count < 1`，落库） |
  * | 多副本只有一个赢家 | 同上的 CAS（`affected > 0`） |
- * | 重复 add 无害 | `jobId = session.id`（与首跑同形态 ⇒ BullMQ 幂等，且**积压判据能直接查到**） |
+ * | 不与首跑撞 id | `jobId = backlog-reenqueue-${sessionId}`（独立命名空间；retained 终态不再吞掉自动补） |
  * | 不碰会话状态 | **只** `queue.add`，不改 `status`/预算/审批 |
  * | 扫描有上限 | 复用 `BACKLOG_PROBE_LIMIT`（一次最多 200 条） |
  * | 观测有上界 | 复用 R213 的 `withObservationTimeout` |
@@ -38,6 +38,7 @@ import { guardedCron } from "../../../common/utils/cron-guard.util";
 import { AGENT_QUEUE_NAME, type AgentJobData } from "./agent.processor";
 import { AgentBacklogService } from "./agent-backlog.service";
 import { AgentBacklogReenqueueClaim } from "./agent-backlog-reenqueue-claim";
+import { backlogReenqueueJobId } from "./agent-job-options";
 
 /** 一次自动补最多补多少条（与 `BACKLOG_PROBE_LIMIT` 同口径：扫描类操作必须有上限）。 */
 export const BACKLOG_AUTO_REENQUEUE_LIMIT = 200;
@@ -177,14 +178,19 @@ export class AgentBacklogAutoReenqueueService {
       if (!won) continue;
       attempted += 1;
 
-      // ③ 入队。⚠️ `jobId = session.id`：
-      //    · 与**首跑同形态** ⇒ 积压判据（`getJob(session.id)`）下轮能直接查到它（R215 的教训）；
-      //    · BullMQ 对相同 id 的 add 是**幂等 no-op** ⇒ 即使与首跑撞 id 也无害。
+      // ③ 入队。⚠️ 必须用自动补**自己的** jobId 命名空间：
+      //    · 首跑 job 用 `session.id` 且保留终态；复用同 id 时 BullMQ 对 retained
+      //      completed/failed 的 add 是**静默 no-op**（不抛错、不建新 job）
+      //      ⇒ CAS 额度被吞掉，会话下轮仍判积压 ⇒ 永久补不上（R216 的教训）；
+      //    · 新 id 无冒号，遵循 agent-job-options.ts 的 BullMQ 校验纪律；
+      //    · 积压判据已把该键加入已知键循环，在途补跑 job 不会被误报为积压。
+      //    · 刻意不设 removeOn*：CAS max=1 已封顶；终态留痕让判据维持
+      //      `finished` 并转人工，而不是静默清掉「已补过」这条事实。
       try {
         await this.queue.add(
           "run",
           { sessionId, reason: "backlog:auto-requeue" },
-          { jobId: sessionId, attempts: 1 },
+          { jobId: backlogReenqueueJobId(sessionId), attempts: 1 },
         );
         enqueued += 1;
         this.logger.log(

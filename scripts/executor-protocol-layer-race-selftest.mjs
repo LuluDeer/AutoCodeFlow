@@ -107,20 +107,95 @@ async function waitFor(url, timeoutMs = 180_000) {
   throw new Error(`waitFor timeout: ${url}`);
 }
 
-async function http(pathname, body) {
-  const res = await fetch(`http://127.0.0.1:${PORT}${pathname}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${EXECUTOR_SECRET}` },
-    body: JSON.stringify(body),
-  });
+/** 心跳 HTTP 的预算：给生产留足延迟余量，但绝不无限等（挂死端点必须能自我诊断退出）。 */
+const HTTP_TIMEOUT_MS = 180_000;
+const httpPortOverride = { value: null };
+
+async function http(pathname, body, timeoutMs = HTTP_TIMEOUT_MS) {
+  const targetPort = httpPortOverride.value ?? PORT;
+  let res;
+  try {
+    res = await fetch(`http://127.0.0.1:${targetPort}${pathname}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${EXECUTOR_SECRET}` },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      throw new Error(`http timeout: ${pathname} 超过 ${timeoutMs}ms 预算仍未响应（心跳挂死/服务卡住）`);
+    }
+    throw err;
+  }
   let json = {};
   try { json = await res.json(); } catch { /* ignore */ }
   return { status: res.status, body: json };
 }
 
+/**
+ * `--selftest`：离线、无 docker 的单测。起一个 **hanging** 的本地 HTTP 端点，
+ * 调本文件真实的 `http()` helper（注入 200ms 预算），断言它在有界时间内 reject，
+ * 且错误信息点名 pathname 与预算。用 watcher 赛跑，pre-fix（无 signal）会在
+ * watchdog 触发时判红而不是永远挂住。
+ */
+async function runHttpTimeoutSelftest() {
+  const { createServer } = await import("node:http");
+  const probePath = "/__selftest__/hanging-heartbeat";
+  const budgetMs = 200;
+  const server = createServer((_req, res) => {
+    // 永不响应：模拟 admin-api 心跳 handler 卡死（正是 guard 要挡的 fail-open/hang）。
+    res.on("close", () => {});
+  });
+  const sockets = new Set();
+  server.on("connection", (socket) => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const probePort = server.address().port;
+  let watchdog;
+  try {
+    // 把 helper 的端口临时指向这个临时 server（单进程内仅 selftest 会走这条）。
+    httpPortOverride.value = probePort;
+    const watchdogMs = 5_000;
+    const outcome = await Promise.race([
+      (async () => {
+        try {
+          await http(probePath, { probe: true }, budgetMs);
+          return { kind: "resolved" };
+        } catch (err) {
+          return { kind: "rejected", message: err instanceof Error ? err.message : String(err) };
+        }
+      })(),
+      new Promise((resolve) => { watchdog = setTimeout(() => resolve({ kind: "timeout" }), watchdogMs); }),
+    ]);
+    if (outcome.kind === "timeout") {
+      console.error(`✘ selftest FAIL: http() 在 ${watchdogMs}ms watchdog 内未 reject（挂死端点=无限等待）`);
+      return 1;
+    }
+    if (outcome.kind === "resolved") {
+      console.error("✘ selftest FAIL: http() 对挂死端点竟成功返回（未施加超时）");
+      return 1;
+    }
+    const ok = outcome.message.includes(probePath) && outcome.message.includes(String(budgetMs));
+    if (!ok) {
+      console.error(`✘ selftest FAIL: 错误信息未点名 pathname/budget：${outcome.message}`);
+      return 1;
+    }
+    console.log(`✔ selftest PASS: http() 挂死端点在 ${budgetMs}ms 预算内 reject，错误=${outcome.message}`);
+    return 0;
+  } finally {
+    clearTimeout(watchdog);
+    httpPortOverride.value = null;
+    // pre-fix 下 fetch 仍挂在 socket 上：先强关连接，否则 server.close() 会等到天荒地老。
+    server.closeAllConnections?.();
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
 const fingerprint = crypto.createHash("sha256").update("r18-stub").digest("hex");
 
 async function main() {
+  // 离线自检通道：必须在任何 docker 调用/真 main 之前短路（单文件、无新文件）。
+  if (process.argv.includes("--selftest")) return runHttpTimeoutSelftest();
   console.log(`=== R18-B 协议层并发：真 HTTP 心跳 × 真调度占坑（${ROUNDS} 轮 · max=${MAX}）===`);
   // 没有宿主私网地址 ⇒ 探针 stub 无从取一个「契约允许开关放行」的地址（loopback
   // 被契约恒拒，见 ADDRESS 注记）。显式 skip：环境不满足 ≠ 判据失败。
@@ -278,7 +353,7 @@ async function main() {
       // `claim_at_ms < hb_ms` 就变成恒真的假证据（R19 的 43654ms / 182935ms 都是这么来的）。
       const hb = await hbProm;
       const hbMs = Date.now() - t0;
-      // 等生产把执行行**指派到本执行器**（非终态 + executorId=本行）；最多 40s
+      // 等生产把执行行**指派到本执行器**（非终态 + executorId=本行）；最多 180s（60×3s）
       let inFlightRows = 0;
       let assigned = 0;
       for (let i = 0; i < 60; i += 1) {

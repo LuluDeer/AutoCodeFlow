@@ -526,6 +526,7 @@ export default function ExecutionDetailPage() {
                   loading={reportLoading}
                   chainLength={retryChain.length}
                   onShowRetry={() => handleTabChange('retry')}
+                  onRetry={() => void refreshReport()}
                 />
               </>
             ),

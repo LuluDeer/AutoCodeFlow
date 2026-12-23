@@ -34,7 +34,11 @@ def get_execution_logs(
     base = Path(settings.work_dir).resolve()
     # B-05: log is written inside the execution's work subdirectory by execute.py
     log_file = (base / execution_id / f'{execution_id}.log').resolve()
-    if not str(log_file).startswith(str(base)):
+    # N5: `startswith(str(base))` 缺路径分隔符——`/data/tasks` 会放行兄弟目录
+    # `/data/tasks-evil/...`（`work_dir/<id>` 预置成指向该目录的软链即可触发）。
+    # `is_relative_to` 按路径组件比较（等价于 `base + os.sep` 前缀），且已
+    # 对两侧 resolve，软链逃逸同样被挡。Python 3.9+（本包 3.12）。
+    if not log_file.is_relative_to(base):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='无效的 executionId')
 
     if not log_file.exists():
@@ -48,7 +52,12 @@ def get_execution_logs(
     # ——首建索引一次顺序扫描，之后每页从最近检查点起读（最多多读 500 行），文件
     # 追加时只扫新增字节。行切分语义与旧实现逐行一致（见该模块与
     # tests/test_logs.py 的 contract 向量对拍）。
-    window, total, has_more = page_log_lines(log_file, fromLine, limit)
+    try:
+        window, total, has_more = page_log_lines(log_file, fromLine, limit)
+    except OSError:
+        # 打开阶段被 O_NOFOLLOW 拒绝（ELOOP），或 exists() 检查后文件被删除：
+        # 与「日志文件不存在」同一对外语义（404），不把路径细节回显给调用方。
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='日志文件不存在')
     result = LogsResponse(lines=window, totalLines=total, hasMore=has_more)
     # A3：再让**生成的** LogsResponse 过一遍（与 executor-node 同源、forbid 额外键）——
     # 本地 response_model 管序列化，生成物管「两侧形状不漂移」，缺字段/改字段名在此抛错。

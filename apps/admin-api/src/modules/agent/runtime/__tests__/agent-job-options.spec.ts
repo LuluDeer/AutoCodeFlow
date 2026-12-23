@@ -5,6 +5,7 @@ import {
   approvalWakeupJobOptions,
   autoResumeJobId,
   autoResumeJobOptions,
+  backlogReenqueueJobId,
   manualResumeJobOptions,
   manualResumeJobId,
 } from "../agent-job-options";
@@ -33,6 +34,18 @@ describe("agent-job-options —— BullMQ job 选项的合法性", () => {
 
   it("对照：单冒号 id 会被拒绝（防止有人「优化」回旧形态）", () => {
     expect(bullmqRejects("auto-resume:abc")).toBe(true);
+  });
+
+  it("P1 · 自动补 jobId 独立命名空间：合法、确定、不与首跑/续跑键相撞", () => {
+    const sid = "3f2b9c1e-0000-4000-8000-000000000000";
+    const id = backlogReenqueueJobId(sid);
+    expect(id).toBe(`backlog-reenqueue-${sid}`);
+    expect(bullmqRejects(id)).toBe(false);
+    expect(id).not.toContain(":");
+    expect(id).not.toBe(sid); // 首跑 retained job 不能挡住自动补
+    expect(id).not.toBe(autoResumeJobId(sid));
+    expect(id).not.toBe(manualResumeJobId(sid));
+    expect(backlogReenqueueJobId(sid)).toBe(id); // 确定性：判据可按 id 直接查
   });
 
   it("延迟/不重试/完成后删除：固定 jobId 不会命中已完成的旧 job（静默 no-op）", () => {

@@ -12,6 +12,7 @@ const base = {
   maxChars: 2000,
   sanitizeResult: (d: unknown) => d,
   sha256: (s: string) => `sha(${s.length})`,
+  sanitizeString: (s: string) => s,
 };
 
 describe("finalizeToolResult（R67 搬出后的独立契约）", () => {
@@ -41,6 +42,32 @@ describe("finalizeToolResult（R67 搬出后的独立契约）", () => {
     expect(out.patch.status).toBe("error");
     expect(out.patch.errorMessage).toBe("boom");
     expect(out.observation.content).toBe("【调用失败】boom");
+  });
+
+  it("data=undefined（如 delete_mutex_group 成功返回 void）：不抛，content 为合法 JSON null", () => {
+    const out = finalizeToolResult({
+      ...base,
+      data: undefined,
+      isError: false,
+      errorMessage: undefined,
+    });
+    expect(out.patch.status).toBe("ok");
+    expect(out.observation.content).toBe("null");
+    expect(out.truncated).toBe(false);
+    expect(() => JSON.parse(out.observation.content)).not.toThrow();
+  });
+
+  it("失败 errorMessage 落库前脱敏，回给模型的文案保留原文（R41 取舍）", () => {
+    const raw = "AUTOFLOW_TOKEN=sk-live-xxx";
+    const out = finalizeToolResult({
+      ...base,
+      data: null,
+      isError: true,
+      errorMessage: raw,
+      sanitizeString: () => "[REDACTED]",
+    });
+    expect(out.patch.errorMessage).toBe("[REDACTED]");
+    expect(out.observation.content).toContain(raw);
   });
 
   it("失败但没给文案：回『未知错误』（不把 undefined 拼进用户可见文本）", () => {

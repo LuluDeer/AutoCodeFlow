@@ -1,6 +1,54 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import express from 'express';
+import request from 'supertest';
+
+/**
+ * R35 / Q4：`/api/deploy` 的写面 containment 需要走**真实路由**才有意义
+ * （直接测 helper 只能证明判据，证明不了接线）。该组用例用真实 fs + 预置
+ * symlink 驱动真实 handler，故必须把外部依赖替身化：config 指向本文件专属
+ * 临时 workDir，admin-client 记录心跳（断言终态 failed/running）。
+ */
+jest.mock('../config', () => {
+  const fsMod = require('fs');
+  const osMod = require('os');
+  const pathMod = require('path');
+  const workDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'acf-deploy-contain-'));
+  return {
+    config: {
+      workDir,
+      npmRegistryUrl: '',
+      pythonRegistryUrl: '',
+      uvPythonInstallDir: pathMod.join(workDir, 'interpreters'),
+      uvBin: '',
+      pypiRegistryUrl: '',
+      pypiExtraIndexUrl: '',
+      token: 'test-shared-token',
+      allowPrivateNetwork: true,
+      adminApiUrl: '',
+      adminApiUrlInternal: '',
+      adminApiUrlExternal: '',
+      executorAddress: '',
+      executorAddressPublic: '',
+    },
+  };
+});
+
+jest.mock('../logger', () => ({
+  logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+}));
+
+const mockPost = jest.fn().mockResolvedValue({ data: {} });
+jest.mock('../admin-client', () => ({
+  post: (...args: unknown[]) => mockPost(...args),
+}));
+
+jest.mock('../shutdown-state', () => ({
+  isExecutorShuttingDown: jest.fn(() => false),
+  setExecutorShuttingDown: jest.fn(),
+  resetShutdownStateForTest: jest.fn(),
+}));
 
 /**
  * 生产故障回归：应用**升级**在 Windows 上必然失败。
@@ -26,11 +74,20 @@ import * as path from 'path';
  */
 import {
   buildDeploymentPaths,
+  deployRouter,
   pruneOldReleases,
   resolveReleasePaths,
   restoreCurrentRelease,
   switchCurrentRelease,
 } from './deploy';
+import { config } from '../config';
+import * as runCommandLib from '../run-command';
+import {
+  buildToolchainForTest,
+  invalidateToolchain,
+  seedToolchainForTest,
+} from '../toolchain';
+import { __setGitRepoDnsResolverForTest } from '../git-repo-dns-resolver';
 
 const isWindows = process.platform === 'win32';
 
@@ -47,15 +104,79 @@ function rmrf(target: string): void {
   }
 }
 
+/** 路由级用例的固定 workDir（jest.mock 工厂里建好，全文件只清一次）。 */
+const routeWorkDir = (config as unknown as { workDir: string }).workDir;
+const routeApp = express();
+routeApp.use(express.json());
+routeApp.use('/api', deployRouter);
+
+function deployPayload(appId: string, deploymentId: string) {
+  return {
+    deploymentId,
+    applicationId: appId,
+    appName: `app-${appId}`,
+    gitRepo: 'https://example.com/repo.git',
+    gitBranch: 'main',
+    runtime: 'node',
+    runMode: 'scheduled',
+    version: '1.0.0',
+  };
+}
+
+function trySymlinkDirectory(target: string, link: string): boolean {
+  try {
+    fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+    return true;
+  } catch {
+    // Windows 默认权限建不了 symlink/junction：跳过该用例，POSIX CI 覆盖。
+    return false;
+  }
+}
+
+/** 等 admin 心跳出现指定终态；超时直接断言失败（避免用例静默空转）。 */
+async function waitForHeartbeat(status: 'running' | 'failed'): Promise<Record<string, unknown>> {
+  const read = (): Array<Record<string, unknown>> =>
+    mockPost.mock.calls
+      .filter(
+        (call) =>
+          call[0] === '/api/app-deployments/heartbeat' &&
+          (call[1] as { status?: string } | undefined)?.status === status,
+      )
+      .map((call) => call[1] as Record<string, unknown>);
+  for (let i = 0; i < 300 && read().length === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const beats = read();
+  expect(beats.length).toBeGreaterThan(0);
+  return beats[0];
+}
+
 describe('deploy 真实文件系统行为（生产故障回归）', () => {
   let root: string;
 
   beforeEach(() => {
     root = makeTmpRoot();
+    mockPost.mockClear();
+    // 路由级用例：node 的 prewarm 走工具链缓存（同步读），种子与生产
+    // "宿主 node 验真通过"同形；gitRepo 的 DNS 闸注入 TEST-NET-1，避免
+    // 依赖真实 DNS。
+    seedToolchainForTest(
+      buildToolchainForTest({
+        node: { path: '/usr/local/bin/node', source: 'host', verified: true, version: 'v24.0.0' },
+      }),
+    );
+    __setGitRepoDnsResolverForTest(async () => ['192.0.2.1']);
   });
 
   afterEach(() => {
     rmrf(root);
+    jest.restoreAllMocks();
+    invalidateToolchain();
+    __setGitRepoDnsResolverForTest(null);
+  });
+
+  afterAll(() => {
+    rmrf(routeWorkDir);
   });
 
   /**
@@ -551,6 +672,184 @@ describe('deploy 真实文件系统行为（生产故障回归）', () => {
       expect(a).toEqual(b);
       // 路径不必存在也能推导出来
       expect(fs.existsSync(a.finalReleaseDir)).toBe(false);
+    });
+  });
+
+  /**
+   * R35 / Q4（P2）：`/api/deploy` 在 mkdir/rename/写盘前必须做 realpath
+   * containment。
+   *
+   * 为什么走**真实路由 + 真实 fs**：只测 helper 只能证明判据本身，证明不了
+   * handler 里接上了线（把 `assertDeployWritePathsContained(...)` 从 handler
+   * 删掉时本组必须转红）。预置目录符号链接后，修复前的 `mkdirSync(...,
+   * { recursive: true })` 对已存在目录是 no-op，下载/解压/rename 会整体落到
+   * workDir 之外；这里断言外部目录逐字节为空，而不是只看心跳文案。
+   */
+  describe('R35 / Q4：/api/deploy 写面 containment（真实路由 + 真实 fs）', () => {
+    let seq = 0;
+
+    function nextIds(tag: string): { appId: string; deploymentId: string } {
+      seq += 1;
+      return { appId: `app-${tag}-${seq}`, deploymentId: `dep-${tag}-${seq}` };
+    }
+
+    async function expectContainedFailure(
+      appId: string,
+      deploymentId: string,
+      outside: string,
+    ): Promise<void> {
+      const res = await request(routeApp)
+        .post('/api/deploy')
+        .send(deployPayload(appId, deploymentId));
+      // 既有响应契约：先 ack（200），失败通过心跳上报（不改成同步 4xx/5xx）。
+      expect(res.status).toBe(200);
+      const beat = await waitForHeartbeat('failed');
+      expect(String(beat.message)).toMatch(/部署路径越界|符号链接|WORK_DIR/);
+      expect(fs.readdirSync(outside)).toEqual([]);
+    }
+
+    it('预置 releases 目录为指向外部的 symlink → failed，外部目录未被写入', async () => {
+      const { appId, deploymentId } = nextIds('rel');
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-deploy-outside-'));
+      const appRoot = path.join(routeWorkDir, 'apps', appId);
+      fs.mkdirSync(appRoot, { recursive: true });
+      if (!trySymlinkDirectory(outside, path.join(appRoot, 'releases'))) {
+        rmrf(outside);
+        rmrf(appRoot);
+        return;
+      }
+      try {
+        await expectContainedFailure(appId, deploymentId, outside);
+        // 写闸在 mkdir 之前生效：tmp/ 也不该被创建。
+        expect(fs.existsSync(path.join(appRoot, 'tmp'))).toBe(false);
+      } finally {
+        rmrf(outside);
+        rmrf(appRoot);
+      }
+    });
+
+    it('预置 tmp 目录为指向外部的 symlink → failed，外部目录未被写入', async () => {
+      const { appId, deploymentId } = nextIds('tmp');
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-deploy-outside-'));
+      const appRoot = path.join(routeWorkDir, 'apps', appId);
+      fs.mkdirSync(appRoot, { recursive: true });
+      if (!trySymlinkDirectory(outside, path.join(appRoot, 'tmp'))) {
+        rmrf(outside);
+        rmrf(appRoot);
+        return;
+      }
+      try {
+        await expectContainedFailure(appId, deploymentId, outside);
+      } finally {
+        rmrf(outside);
+        rmrf(appRoot);
+      }
+    });
+
+    it('预置悬空的 releases 符号链接 → failed（realpath 解析不了时 fail-closed）', async () => {
+      const { appId, deploymentId } = nextIds('dangling');
+      // 链接目标**不存在**：existsSync 为 false，但 lstat 能看见链接本身。
+      // 这种形态不能被当成"目录尚未创建"而放行——realpath 无法证明落点，
+      // 一旦后续有人在链接目标处建目录，写入就会穿出 WORK_DIR。
+      const missingTarget = path.join(
+        os.tmpdir(),
+        `acf-deploy-dangling-${process.pid}-${Date.now()}`,
+      );
+      const appRoot = path.join(routeWorkDir, 'apps', appId);
+      fs.mkdirSync(appRoot, { recursive: true });
+      if (!trySymlinkDirectory(missingTarget, path.join(appRoot, 'releases'))) {
+        rmrf(appRoot);
+        return;
+      }
+      try {
+        const res = await request(routeApp)
+          .post('/api/deploy')
+          .send(deployPayload(appId, deploymentId));
+        expect(res.status).toBe(200);
+        const beat = await waitForHeartbeat('failed');
+        expect(String(beat.message)).toMatch(/部署路径越界|符号链接|WORK_DIR/);
+        // fail-closed：既没有跟随链接建目标目录，也没有在 WORK_DIR 外写任何东西。
+        expect(fs.existsSync(missingTarget)).toBe(false);
+      } finally {
+        rmrf(missingTarget);
+        rmrf(appRoot);
+      }
+    });
+
+    it('预置 extractDir 为指向外部的 symlink → failed，外部目录未被写入', async () => {
+      const { appId, deploymentId } = nextIds('extract');
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-deploy-outside-'));
+      const paths = buildDeploymentPaths(routeWorkDir, appId, deploymentId, '1.0.0');
+      fs.mkdirSync(paths.tmpDir, { recursive: true });
+      if (!trySymlinkDirectory(outside, paths.extractDir)) {
+        rmrf(outside);
+        rmrf(paths.appRoot);
+        return;
+      }
+      try {
+        await expectContainedFailure(appId, deploymentId, outside);
+      } finally {
+        rmrf(outside);
+        rmrf(paths.appRoot);
+      }
+    });
+
+    it('预置 releases/<version> 版本组为指向外部的 symlink → failed（目录链不只查 releases 本身）', async () => {
+      const { appId, deploymentId } = nextIds('group');
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-deploy-outside-'));
+      const paths = buildDeploymentPaths(routeWorkDir, appId, deploymentId, '1.0.0');
+      fs.mkdirSync(paths.releasesDir, { recursive: true });
+      if (!trySymlinkDirectory(outside, path.dirname(paths.finalReleaseDir))) {
+        rmrf(outside);
+        rmrf(paths.appRoot);
+        return;
+      }
+      try {
+        await expectContainedFailure(appId, deploymentId, outside);
+      } finally {
+        rmrf(outside);
+        rmrf(paths.appRoot);
+      }
+    });
+
+    it('正常部署仍成功：release 与 current 都落在 WORK_DIR 内', async () => {
+      const { appId, deploymentId } = nextIds('ok');
+      jest
+        .spyOn(runCommandLib, 'runCommand')
+        .mockImplementation(
+          async (_cmd: string, args: string[], opts: { cwd?: string } = {}) => {
+            if (args[0] === 'clone' && opts.cwd) {
+              fs.writeFileSync(path.join(opts.cwd, 'index.js'), 'console.log("ok");\n');
+            }
+            return { status: 0, stdout: '', stderr: '' };
+          },
+        );
+
+      const res = await request(routeApp)
+        .post('/api/deploy')
+        .send(deployPayload(appId, deploymentId));
+      expect(res.status).toBe(200);
+      const beat = await waitForHeartbeat('running');
+      expect(beat.status).toBe('running');
+
+      const paths = buildDeploymentPaths(routeWorkDir, appId, deploymentId, '1.0.0');
+      try {
+        expect(fs.readFileSync(path.join(paths.finalReleaseDir, 'index.js'), 'utf-8')).toBe(
+          'console.log("ok");\n',
+        );
+        expect(fs.realpathSync(paths.currentLink)).toBe(fs.realpathSync(paths.finalReleaseDir));
+        expect(fs.existsSync(path.join(paths.appRoot, 'app.json'))).toBe(true);
+
+        // 与生产闸同判据的独立断言：真实 release 路径在真实 WORK_DIR 之内。
+        const rel = path.relative(
+          fs.realpathSync(routeWorkDir),
+          fs.realpathSync(paths.finalReleaseDir),
+        );
+        expect(rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`)).toBe(false);
+        expect(path.isAbsolute(rel)).toBe(false);
+      } finally {
+        rmrf(paths.appRoot);
+      }
     });
   });
 });

@@ -492,25 +492,61 @@ describe('TaskContext', () => {
       expect((items[0].errorMessage as string).length).toBe(ERROR_MESSAGE_MAX_LENGTH);
     });
 
-    it('reportSuccess truncates summary to the 512 KB logs cap', async () => {
+    it('reportSuccess truncates summary to the 512000 UTF-16 code-unit logs cap', async () => {
       const ctx = ctxWithPost();
       await ctx.reportSuccess({ summary: 'y'.repeat(LOGS_MAX_LENGTH + 1) });
       const [, items] = post.mock.calls[0] as [string, Array<Record<string, unknown>>];
       expect((items[0].logs as string).length).toBe(LOGS_MAX_LENGTH);
     });
 
-    // 上限口径与 admin DTO / python SDK 对齐：validator.js `isLength` 与 py
-    // `len()` 都按 Unicode **码点** 计数，而 JS `.slice()` 按 UTF-16 码元——
-    // 512k 个 emoji 会被误截成 256k，且奇偶边界可能切裂 surrogate pair
-    //（JSON 往返后变 U+FFFD）。下面两条在旧 `.slice()` 实现下必红。
-    it('reportSuccess truncates summary by code points, never splitting a surrogate pair', async () => {
+    // R33 F1（防御性收口）：logs 上限按 JS UTF-16 code unit（`String.length`）
+    // 预算封顶——512,000 个 emoji 是 1,024,000 个码元，需截到 256,000 个。
+    // 实测当前 admin 的 validator.js `isLength` 会计入代理对为一个字符
+    // （512,000 emoji 并不触发 400），所以这是更保守的防御性对齐，不是已复现
+    // 400 的修复；但 `.length <= 512000` 与「不产生孤立代理」是硬约束。
+    it('reportSuccess caps an emoji summary at <= LOGS_MAX_LENGTH UTF-16 code units', async () => {
       const ctx = ctxWithPost();
       const emoji = '😀';
-      await ctx.reportSuccess({ summary: emoji.repeat(LOGS_MAX_LENGTH + 10) });
+      await ctx.reportSuccess({ summary: emoji.repeat(LOGS_MAX_LENGTH) });
       const [, items] = post.mock.calls[0] as [string, Array<Record<string, unknown>>];
-      expect(items[0].logs).toBe(emoji.repeat(LOGS_MAX_LENGTH));
+      const logs = items[0].logs as string;
+      expect(logs.length).toBeLessThanOrEqual(LOGS_MAX_LENGTH);
+      expect(logs.length).toBe(LOGS_MAX_LENGTH);
+      expect(logs).toBe(emoji.repeat(LOGS_MAX_LENGTH / 2));
+      // Unicode-aware regex: only a lone surrogate matches the surrogate range.
+      expect(/[\uD800-\uDFFF]/u.test(logs)).toBe(false);
     });
 
+    it('reportFailure caps an emoji summary at <= LOGS_MAX_LENGTH UTF-16 code units', async () => {
+      const ctx = ctxWithPost();
+      const emoji = '😀';
+      await ctx.reportFailure(new Error('boom'), {
+        summary: emoji.repeat(LOGS_MAX_LENGTH),
+      });
+      const [, items] = post.mock.calls[0] as [string, Array<Record<string, unknown>>];
+      const logs = items[0].logs as string;
+      expect(logs.length).toBeLessThanOrEqual(LOGS_MAX_LENGTH);
+      expect(logs).toBe(emoji.repeat(LOGS_MAX_LENGTH / 2));
+      expect(/[\uD800-\uDFFF]/u.test(logs)).toBe(false);
+    });
+
+    it('reportSuccess never splits a surrogate pair at the code-unit boundary', async () => {
+      const ctx = ctxWithPost();
+      const emoji = '😀';
+      // 512,001 UTF-16 units: a naive slice(0, 512000) ends on the high
+      // surrogate of the last pair, which JSON round-trips as U+FFFD.
+      await ctx.reportSuccess({
+        summary: 'a' + emoji.repeat(LOGS_MAX_LENGTH / 2),
+      });
+      const [, items] = post.mock.calls[0] as [string, Array<Record<string, unknown>>];
+      const logs = items[0].logs as string;
+      expect(logs).toBe('a' + emoji.repeat(LOGS_MAX_LENGTH / 2 - 1));
+      expect(logs.length).toBe(LOGS_MAX_LENGTH - 1);
+      expect(/[\uD800-\uDFFF]/u.test(logs)).toBe(false);
+    });
+
+    // errorMessage 仍按 Unicode 码点截断（admin 实装 validator.js 的 isLength
+    // 把代理对折成一个字符），这里保持既有语义、不随 logs 的 UTF-16 预算改变。
     it('reportFailure truncates errorMessage by code points, never splitting a surrogate pair', async () => {
       const ctx = ctxWithPost();
       const emoji = '😀';

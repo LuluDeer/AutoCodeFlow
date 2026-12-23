@@ -22,6 +22,7 @@
 // 证据（evidence.json + 截图）默认写 /tmp/acf-desktop-r13，可用
 // ACF_W14_EVIDENCE_DIR 覆盖。
 const { test, expect, _electron: electron } = require('@playwright/test');
+const { switchToTab } = require('./ia-navigation');
 const http = require('http');
 const path = require('path');
 const os = require('os');
@@ -236,7 +237,7 @@ async function openConsoleAndLogin(win, baseUrl) {
   }, baseUrl);
   expect(saved && saved.ok, 'saveConfig(adminApiUrl) 应成功').toBe(true);
 
-  await win.locator('#console-tab').click();
+  await switchToTab(win, 'console');
   const loginForm = win.locator('.acfc-login');
   await expect(loginForm).toBeVisible({ timeout: 15000 });
   await loginForm.locator('input[autocomplete="username"]').fill('w14-admin');

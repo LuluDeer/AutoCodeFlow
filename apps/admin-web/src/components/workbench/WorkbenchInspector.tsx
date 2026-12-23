@@ -1,11 +1,12 @@
 /**
  * Console V5 —— 右栏检查面板。
  *
- * 「事实 / 说明」两个页签：事实页是 3 个统计块 + 计划 / 审批 / 产物 / 文件上下文
- * 的行化列表；说明页是引导、只读说明、校验详情与历史。产物仍可预览/下载。
+ * 「事实 / 说明」两个页签：事实页是 3 个统计块 + 计划 / 审批 / 产物
+ * 的行化列表（产物与「文件上下文」同源，已收口为唯一列表）；说明页是引导、
+ * 只读说明、校验详情与历史。产物仍可预览/下载。
  * 审批处置仍然只在主时间线，这里只做只读摘要与跳转。既有 data-testid 全部保留。
  */
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { Alert, Collapse, Image, Modal, Spin, Tabs, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { fetchWorkbenchArtifactPreview } from '../../api/workbench';
@@ -18,6 +19,7 @@ import type {
 } from '../../pages/workbench/types-public';
 import type { WorkbenchApprovalAction } from './WorkbenchTimeline';
 import { formatBytes, parseArtifactUrl } from '../../pages/workbench/format';
+import { InspectorNavigation } from '../../pages/workbench/inspector-navigation';
 import { artifactPreviewErrorLabel } from './statusLabel';
 // 事实/说明两页签各自外提（本组件按最长函数体计量，页内局部片段不减少任何行）
 import InspectorFacts from './inspector/InspectorFacts';
@@ -113,6 +115,7 @@ export default function WorkbenchInspector({
   const pendingApprovals = approvals.filter((item) => item.status === 'pending').length;
   const decidedApprovals = approvals.length - pendingApprovals;
   const artifactLabel = t('workbench.inspector.artifacts', { count: '' }).replace(/[（(]\s*[）)]/, '');
+  const navigate = useContext(InspectorNavigation);
   const focusTimeline = () => {
     const node = document.getElementById('wb-ux-center-timeline');
     if (!node) return;
@@ -131,7 +134,30 @@ export default function WorkbenchInspector({
       focusTimeline();
       return;
     }
+    const group = node.closest('details');
+    if (group) group.open = true;
     node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    node.focus?.({ preventScroll: true });
+  };
+  /**
+   * 最近步骤锚点：StepCard 根节点带 data-step-seq（只在主时间线内查，
+   * 历史行按钮自身也带 data-step-seq，不能误命中）。折叠 / 截断未渲染时
+   * 回落聚焦时间线壳层（与审批卡缺失时同款）；命中时滚到可见并临时给
+   * tabIndex=-1 聚焦，失焦即还原，不改步骤卡的常态语义。
+   */
+  const focusStep = (seq: number) => {
+    const node = document.querySelector<HTMLElement>(
+      `[data-testid="workbench-timeline"] [data-step-seq="${seq}"]`,
+    );
+    if (!node) {
+      focusTimeline();
+      return;
+    }
+    if (!node.hasAttribute('tabindex')) {
+      node.setAttribute('tabindex', '-1');
+      node.addEventListener('blur', () => node.removeAttribute('tabindex'), { once: true });
+    }
+    node.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
     node.focus?.({ preventScroll: true });
   };
 
@@ -144,8 +170,8 @@ export default function WorkbenchInspector({
       pendingApprovals={pendingApprovals}
       decidedApprovals={decidedApprovals}
       artifactLabel={artifactLabel}
-      onFocusTimeline={focusTimeline}
-      onFocusApproval={focusApproval}
+      onFocusTimeline={() => navigate(focusTimeline)}
+      onFocusApproval={(key) => navigate(() => focusApproval(key))}
       onPreview={setPreviewTarget}
     />
   );
@@ -162,6 +188,7 @@ export default function WorkbenchInspector({
       historySteps={historySteps}
       hasVerification={hasVerification}
       notesHasBody={notesHasBody}
+      onJumpToStep={(seq) => navigate(() => focusStep(seq))}
     />
   );
 

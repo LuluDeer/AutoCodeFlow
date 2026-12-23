@@ -16,7 +16,7 @@
 
 能力注册表的完整管理面：列表（`key` / `kind` / `source` / `visibility` / `scope` / `enabled`）、新建与编辑、`resolve` 预览（多层合并后的最终生效配置与裁决理由）、`dump` 导出。
 
-- 与后端 `capability` 模块一一对应（见 [capability 模块](../admin-api/modules/capability.md)）：`source-policy` 决定某来源能否自动更新、能否上架，页面不能绕过。
+- 与后端 `capability` 模块一一对应（见 [capability 模块](../admin-api/modules/capability.md)）：`source-policy` 决定某来源能否自动更新；启停走 `PATCH /capabilities/:id {enabled}`，对 builtin/folder 等所有合法来源有效（无 marketplace-only 资格 gate，R34 已删除未接线的旧资格判定死代码）。
 - 「resolve 预览」是这一页的主要价值：改配置前先看合并结果与每层来源，避免在多层覆盖下调错层。
 
 ## ActivationStatsPage（`/activation-stats`）

@@ -7,7 +7,10 @@ import type { Queue } from "bullmq";
 import { AuditModule } from "../audit/audit.module";
 import { AuditService } from "../audit/audit.service";
 import { AgentSessionService } from "../agent/runtime/agent-session.service";
-import { AgentApprovalsService } from "../agent/runtime/agent-approvals.service";
+import {
+  AgentApprovalsService,
+  isSessionScopeEligible,
+} from "../agent/runtime/agent-approvals.service";
 import {
   AGENT_QUEUE_NAME,
   type AgentJobData,
@@ -77,8 +80,18 @@ type WorkbenchSessionDetailRead = Omit<WorkbenchSessionSummary, "artifacts"> & {
   waitingFor?: string | null;
   createdAt?: Date | string | null;
   updatedAt?: Date | string | null;
+  usage?: {
+    total: number | null;
+    window: number | null;
+    input?: number | null;
+    output?: number | null;
+    cache?: number | null;
+    reasoning?: number | null;
+  } | null;
   toolCalls: Array<{
     toolName: string;
+    callId?: string | null;
+    approvalId?: string | null;
     status: string;
     errorSummary: string | null;
     createdAt: Date | string | null;
@@ -89,6 +102,9 @@ type WorkbenchSessionDetailRead = Omit<WorkbenchSessionSummary, "artifacts"> & {
   approvalItems: Array<{
     approvalKey: string;
     toolName: string;
+    preview?: string | null;
+    callId?: string | null;
+    decidedAt?: Date | string | null;
     status: string;
     reason: string | null;
     decidedBy: string | null;
@@ -96,6 +112,7 @@ type WorkbenchSessionDetailRead = Omit<WorkbenchSessionSummary, "artifacts"> & {
     argsDigest?: string | null;
     canDecide?: boolean;
     canWithdraw?: boolean;
+    sessionGrantEligible?: boolean;
   }>;
   artifacts: Array<{
     id: string;
@@ -122,6 +139,7 @@ type WorkbenchSessionsRuntimePort = WorkbenchSessionsPort & {
       title: string | null;
       kind?: string;
       createdAt: Date | string | null;
+      updatedAt?: Date | string | null;
       sopId: string | null;
     }>;
     total: number;
@@ -164,6 +182,45 @@ function toolErrorSummary(row: {
   if (!result || typeof result !== "object") return null;
   const body = result as Record<string, unknown>;
   return clipText(body.error ?? body.message ?? body.detail);
+}
+
+/**
+ * 最近一条 assistant 步骤的真实 token 用量：取 provider 上报的当次 prompt tokens。
+ * window 无真实来源，恒为 null；cache/reasoning 未落库，恒为 null。
+ */
+function projectUsage(
+  steps: ReadonlyArray<{
+    role?: unknown;
+    tokensIn?: unknown;
+    tokensOut?: unknown;
+  }>,
+): {
+  total: number;
+  window: null;
+  input: number;
+  output: number | null;
+  cache: null;
+  reasoning: null;
+} | null {
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step?.role !== "assistant") continue;
+    const tokensIn = step.tokensIn;
+    if (typeof tokensIn !== "number" || !Number.isFinite(tokensIn)) continue;
+    const tokensOut = step.tokensOut;
+    return {
+      total: tokensIn,
+      window: null,
+      input: tokensIn,
+      output:
+        typeof tokensOut === "number" && Number.isFinite(tokensOut)
+          ? tokensOut
+          : null,
+      cache: null,
+      reasoning: null,
+    };
+  }
+  return null;
 }
 
 function artifactDownloadUrl(
@@ -434,7 +491,7 @@ function artifactDownloadUrl(
             const countParams = isAdmin ? [] : [createdBy, alias];
             const [rows, totalRows] = await Promise.all([
               dataSource.query(
-                `SELECT s.id, s.status, s.title, s.kind, s."createdAt",
+                `SELECT s.id, s.status, s.title, s.kind, s."createdAt", s."updatedAt",
                         s."scopeJson"::jsonb -> 'sops' ->> 0 AS "sopId"
                    FROM agent_sessions s
                   WHERE ${where}
@@ -456,6 +513,7 @@ function artifactDownloadUrl(
                 title: row.title == null ? null : String(row.title),
                 kind: row.kind == null ? null : String(row.kind),
                 createdAt: row.createdAt ?? null,
+                updatedAt: row.updatedAt ?? null,
                 sopId: row.sopId == null ? null : String(row.sopId),
               })),
               total: Number(totalRows?.[0]?.total ?? 0),
@@ -513,6 +571,10 @@ function artifactDownloadUrl(
             for (const a of approvals) {
               approvalCounts[a.status] = (approvalCounts[a.status] ?? 0) + 1;
             }
+            // R33 P1：审批可操作性与会话状态同源。pending 单只有在会话仍
+            // waiting_input（可被恢复/消费）时才是可决策/可撤回的；aborted 等
+            // 终态（或缺失会话行）一律 false，读面不显示可点的处置入口。
+            const approvalDecidable = sessionRow?.status === "waiting_input";
             return {
               // 会话头字段（读回时间线所需上下文）。
               ...(sessionRow
@@ -528,6 +590,7 @@ function artifactDownloadUrl(
                   }
                 : {}),
               stepCount: steps.length,
+              usage: projectUsage(steps),
               // 完整时间线：最多 50 步，每步正文 <=8000 字符。
               steps: steps.slice(-50).map((s) => {
                 const full = typeof s.content === "string" ? s.content : null;
@@ -546,6 +609,10 @@ function artifactDownloadUrl(
               toolCallCount: toolCalls.length,
               toolCalls: toolCalls.map((tc) => ({
                 toolName: String(tc.toolName),
+                callId:
+                  (tc as { toolCallId?: string | null }).toolCallId ?? null,
+                approvalId:
+                  (tc as { approvalId?: string | null }).approvalId ?? null,
                 status: String(tc.status),
                 errorSummary: toolErrorSummary(tc),
                 createdAt: tc.createdAt ?? null,
@@ -560,18 +627,38 @@ function artifactDownloadUrl(
                   null,
               })),
               approvals: approvalCounts,
-              approvalItems: approvals.map((a) => ({
-                approvalKey: String(a.approvalKey),
-                toolName: String(a.toolName),
-                status: String(a.status),
-                reason: clipText(a.reason),
-                decidedBy: a.decidedBy ?? null,
-                createdAt: a.createdAt ?? null,
-                argsDigest:
-                  (a as { argsDigest?: string | null }).argsDigest ?? null,
-                canDecide: a.status === "pending",
-                canWithdraw: a.status === "pending",
-              })),
+              approvalItems: approvals.map((a) => {
+                // 审批单与工具调用只按 approvalId === approvalKey 逻辑关联；
+                // 恰好 1 行才给 callId，0 或多行一律 null（不按 toolName/时间猜）。
+                const matched = toolCalls.filter(
+                  (tc) =>
+                    (tc as { approvalId?: string | null }).approvalId ===
+                    a.approvalKey,
+                );
+                const callId =
+                  matched.length === 1
+                    ? ((matched[0] as { toolCallId?: string | null })
+                        .toolCallId ?? null)
+                    : null;
+                return {
+                  approvalKey: String(a.approvalKey),
+                  toolName: String(a.toolName),
+                  preview: (a as { preview?: string | null }).preview ?? null,
+                  callId,
+                  decidedAt: a.decidedAt ?? null,
+                  status: String(a.status),
+                  reason: clipText(a.reason),
+                  decidedBy: a.decidedBy ?? null,
+                  createdAt: a.createdAt ?? null,
+                  argsDigest:
+                    (a as { argsDigest?: string | null }).argsDigest ?? null,
+                  canDecide: a.status === "pending" && approvalDecidable,
+                  canWithdraw: a.status === "pending" && approvalDecidable,
+                  sessionGrantEligible: isSessionScopeEligible(
+                    String(a.toolName),
+                  ),
+                };
+              }),
               artifacts,
             };
           },

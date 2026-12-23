@@ -76,6 +76,7 @@ export function ModalDialog({
   closeLabel,
   busy = false,
   testId,
+  initialFocusSelector = '[data-autofocus]',
 }: {
   open: boolean;
   title: string;
@@ -88,12 +89,14 @@ export function ModalDialog({
   closeLabel: string;
   busy?: boolean;
   testId?: string;
+  /** 打开时的首选焦点；作者流表单用它把焦点落到首个输入控件。 */
+  initialFocusSelector?: string;
 }) {
   const titleId = useId();
   // 默认焦点落在「确认执行」（data-autofocus）；它只在理由填完后才可聚焦，
   // 因此空表单时自动降级到首个输入控件，而不是把焦点留在背景的动作按钮上。
   const { panelRef } = useDialogA11y<HTMLDivElement>(open, onClose, {
-    initialFocusSelector: '[data-autofocus]',
+    initialFocusSelector,
     fallbackFocusSelector: 'textarea, input, select',
   });
   if (!open) return null;

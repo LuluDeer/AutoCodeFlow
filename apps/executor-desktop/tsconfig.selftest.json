@@ -31,6 +31,7 @@
     "src/main/ui-texts.selftest.ts",
     "src/main/notifier-rules.ts",
     "src/main/notifier-rules.selftest.ts",
+    "src/main/notifier-privacy.selftest.ts",
     "src/main/switch-tab-buffer.ts",
     "src/main/switch-tab-buffer.selftest.ts",
     "src/main/round23-desktop.selftest.ts",
@@ -146,6 +147,8 @@
     "src/main/local-agent/runner.selftest.ts",
     "src/main/local-agent/service.ts",
     "src/main/local-agent/service.selftest.ts",
+    "src/main/local-agent/terminal-pty.ts",
+    "src/main/local-agent/bridge.selftest.ts",
     "src/main/acf-console/types.ts",
     "src/main/acf-console/deps.ts",
     "src/main/acf-console/client.ts",
@@ -188,7 +191,19 @@
     "src/main/runtime-downloader.ts",
     "src/main/runtime-downloader.selftest.ts",
     "src/main/runtime-provisioner.ts",
-    "src/main/runtime-provisioner.selftest.ts"
+    "src/main/runtime-provisioner.selftest.ts",
+    "src/main/local-agent/settings-resources.ts",
+    "src/main/local-agent/settings-resources.selftest.ts",
+    "src/main/local-agent/git-write.ts",
+    "src/main/local-agent/git-write.selftest.ts",
+    "src/main/local-agent/git-worktree.ts",
+    "src/main/local-agent/git-worktree.selftest.ts",
+    "src/main/local-agent/storage-usage.ts",
+    "src/main/local-agent/storage-usage.selftest.ts",
+    "src/main/local-agent/subsession.selftest.ts",
+    "src/main/local-agent/workspace-open-external.ts",
+    "src/main/local-agent/workspace-open-external.selftest.ts",
+    "src/main/deeplink.selftest.ts"
   ],
   "exclude": []
 }

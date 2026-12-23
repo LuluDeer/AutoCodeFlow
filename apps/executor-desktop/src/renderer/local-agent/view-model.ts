@@ -29,6 +29,7 @@ import {
   rebalanceCandidates,
   upsertCandidate,
 } from './context-budget';
+import { tFollow } from './followup-texts';
 
 export interface NormalizedEnvelope<T> {
   ok: true;
@@ -67,6 +68,8 @@ export function sessionSummaryOf(session: LocalSession): LocalSessionSummary {
     id: session.id, title: session.title, goal: session.goal, workspaceRoot: session.workspaceRoot,
     status: session.status, createdAt: session.createdAt, updatedAt: session.updatedAt,
     model: session.model, error: session.error,
+    ...(typeof session.parentId === 'string' && session.parentId.trim() ? { parentId: session.parentId.trim().slice(0, 128) } : {}),
+    ...(typeof session.originStepId === 'string' && session.originStepId.trim() ? { originStepId: session.originStepId.trim().slice(0, 128) } : {}),
     ...(session.resumeState === 'queued' ? { resumeState: 'queued' as const } : {}),
     ...(typeof session.resumeQueuePosition === 'number' && Number.isFinite(session.resumeQueuePosition) && session.resumeQueuePosition >= 1 ? { resumeQueuePosition: Math.floor(session.resumeQueuePosition) } : {}),
     ...(typeof session.resumeQueueTotal === 'number' && Number.isFinite(session.resumeQueueTotal) && session.resumeQueueTotal >= 1 ? { resumeQueueTotal: Math.floor(session.resumeQueueTotal) } : {}),
@@ -215,13 +218,17 @@ export function isInterruptedFailure(
   return /重启|中断|restart|interrupt/i.test(typeof session.error === 'string' ? session.error : '');
 }
 
-/** 活跃态超过 10 分钟无更新 → 可能已中断（只提示，不改状态）。 */
+/**
+ * 可能卡住：仅 running、没有 pending 审批、且超过阈值无任何活动（只提示，不改状态）。
+ * 等待审批是「在等人」而非卡住，由 dock 讲述；queued 有独立排队提示。
+ */
 export function isPossiblyStalled(
-  session: Pick<LocalSession, 'status' | 'updatedAt'> | null | undefined,
+  session: (Pick<LocalSession, 'status' | 'updatedAt'> & Partial<Pick<LocalSession, 'approvals'>>) | null | undefined,
   nowMs: number = Date.now(),
   staleMs = 10 * 60 * 1000,
 ): boolean {
-  if (!session || !isActiveStatus(session.status)) return false;
+  if (!session || session.status !== 'running') return false;
+  if (Array.isArray(session.approvals) && session.approvals.some((item) => item.status === 'pending')) return false;
   const updated = timeOf(session.updatedAt);
   if (updated === 0) return false;
   return nowMs - updated > staleMs;
@@ -249,7 +256,7 @@ export function relaunchRequest(
 
 /** 提示条判据：重启中断优先于活跃态超时。 */
 export function recoveryNotice(
-  session: Pick<LocalSession, 'status' | 'error' | 'updatedAt'> | null | undefined,
+  session: (Pick<LocalSession, 'status' | 'error' | 'updatedAt'> & Partial<Pick<LocalSession, 'approvals'>>) | null | undefined,
   nowMs?: number,
 ): 'interrupted' | 'stalled' | null {
   if (isInterruptedFailure(session)) return 'interrupted';
@@ -417,7 +424,7 @@ export function failureCardOf(
     stage,
     stageKey: `diag.stage.${stage}`,
     hintKey: `diag.hint.${code}`,
-    hint: hint || error || '未知错误',
+    hint: hint || error || tFollow('followup.failure.unknown'),
     rootCause: error || hint,
     stepCount,
     ...(typeof failure?.stepSeq === 'number' && failure.stepSeq >= 1 ? { stepSeq: failure.stepSeq } : {}),
@@ -429,21 +436,20 @@ export function failureCardOf(
 export interface StallHintView {
   cta: 'cancel';
   minutes: number;
-  status: 'running' | 'waiting_approval';
+  status: 'running';
 }
 
-/** 卡住逃生：活跃态超阈值返回「取消重发」CTA；不改 runner 状态语义，只提示。 */
+/** 卡住逃生：判据同 isPossiblyStalled（等审批永不出现）；返回「取消重发」CTA，只提示。 */
 export function stallHintOf(
-  session: Pick<LocalSession, 'status' | 'updatedAt'> | null | undefined,
+  session: (Pick<LocalSession, 'status' | 'updatedAt'> & Partial<Pick<LocalSession, 'approvals'>>) | null | undefined,
   nowMs: number = Date.now(),
   staleMs = 10 * 60 * 1000,
 ): StallHintView | null {
-  if (!isActiveStatus(session?.status)) return null;
   if (!isPossiblyStalled(session, nowMs, staleMs)) return null;
   return {
     cta: 'cancel',
     minutes: Math.max(1, Math.floor(staleMs / 60_000)),
-    status: session!.status as StallHintView['status'],
+    status: 'running',
   };
 }
 
@@ -482,7 +488,9 @@ export function resumeQueueHint(
     ? Math.floor(session.resumeQueueTotal)
     : 0;
   return {
-    text: position > 0 ? `待恢复（第 ${position} 位）` : '待恢复',
+    text: position > 0
+      ? tFollow('followup.resume.position', position)
+      : tFollow('followup.resume.waiting'),
     position,
     total,
   };
@@ -569,11 +577,16 @@ const FILE_IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', 'build']);
 /**
  * C-CORE 回传 `string[]`（相对路径），也可能经桥投影成 `{files:string[]}`。
  * 两者都归一成 WorkspaceFileEntry[]；绝对路径 / `..` / 隐藏项 / 大列表全部收敛。
+ *
+ * R20：`allowHidden=true` 只放行「以 `.` 开头的普通文件 / 目录段」（`.env`、
+ * `.github/config.yml`），`.git` / `node_modules` / `dist` / `build` 与 `..` 仍然拒收；
+ * 缺省 false 时与 R20 之前逐字同口径（隐藏项一律丢弃）。
  */
-export function normalizeWorkspaceFiles(raw: unknown, max = 200): WorkspaceFileEntry[] {
+export function normalizeWorkspaceFiles(raw: unknown, max = 200, allowHidden = false): WorkspaceFileEntry[] {
   const source = Array.isArray(raw)
     ? raw
     : (isRecord(raw) && Array.isArray(raw.files) ? raw.files : []);
+  const hiddenAllowed = allowHidden === true;
   const out: WorkspaceFileEntry[] = [];
   const seen = new Set<string>();
   for (const item of source) {
@@ -584,7 +597,10 @@ export function normalizeWorkspaceFiles(raw: unknown, max = 200): WorkspaceFileE
     if (path.startsWith('/') || path.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(path)) continue;
     const parts = path.split(/[\\/]/).filter(Boolean);
     if (parts.length === 0) continue;
-    if (parts.some((p) => p === '..' || p.startsWith('.') || FILE_IGNORED_DIRS.has(p))) continue;
+    const rejected = parts.some((p) => p === '..'
+      || FILE_IGNORED_DIRS.has(p)
+      || (!hiddenAllowed && p.startsWith('.')));
+    if (rejected) continue;
     seen.add(path);
     out.push({ path, type: 'file' });
     if (out.length >= max) break;
@@ -685,18 +701,18 @@ export function buildInjectedMessages(paths: readonly string[]): string[] {
     seen.add(path);
     const file = injectedContext.files.find((f) => f.path === path);
     if (!file) {
-      out.push(`参考工作区文件：${path}（正文尚未载入，本次未注入）`);
+      out.push(tFollow('followup.inject.prefix', path, tFollow('followup.inject.notLoaded')));
     } else if (file.failed) {
-      out.push(`参考工作区文件：${path}（读取失败，本次未注入）`);
+      out.push(tFollow('followup.inject.prefix', path, tFollow('followup.inject.readFailed')));
     } else if (file.binary || file.omittedReason === 'binary') {
       // 二进制正文绝不进 prompt；必须先于 omitted/预算分支判，否则文案会说成「超总量」。
-      out.push(`参考工作区文件：${path}（二进制文件，未注入正文）`);
+      out.push(tFollow('followup.inject.prefix', path, tFollow('followup.inject.binary')));
     } else if (file.omitted) {
-      out.push(`参考工作区文件：${path}（超出注入总量上限，本次未注入）`);
+      out.push(tFollow('followup.inject.prefix', path, tFollow('followup.inject.overLimit')));
     } else {
-      const flag = file.truncated ? '，正文已截断' : '';
+      const flag = file.truncated ? tFollow('followup.inject.truncated') : '';
       out.push(
-        `参考工作区文件：${path}（已注入 ${file.chars} 字符${flag}）\n` +
+        `${tFollow('followup.inject.prefix', path, tFollow('followup.inject.injected', file.chars, flag))}\n` +
         `<workspace-file path="${path}">\n${file.content}\n</workspace-file>`,
       );
     }
@@ -1042,10 +1058,12 @@ export function conclusionCopyText(step: LocalStep, sessionError?: string): stri
   const files = conclusionFileList(step.detail);
   const error = errorCodeOf(step.detail, sessionError);
   return [
-    `结论：${summary || '—'}`,
-    `详情：${detail || '—'}`,
-    `产物清单：${files.length > 0 ? `\n${files.map((p) => `- ${p}`).join('\n')}` : '（无）'}`,
-    ...(error ? [`错误码/原因：${error}`] : []),
+    tFollow('followup.copy.summary', summary || '—'),
+    tFollow('followup.copy.detail', detail || '—'),
+    tFollow('followup.copy.files', files.length > 0
+      ? `\n${files.map((p) => `- ${p}`).join('\n')}`
+      : tFollow('followup.copy.none')),
+    ...(error ? [tFollow('followup.copy.error', error)] : []),
   ].join('\n');
 }
 
@@ -1078,71 +1096,71 @@ export function buildMarkdownReport(session: LocalSession, exportedAt: string = 
   const files = [...new Set([...conclusionFileList(conclusion?.detail), ...changedPathsOf(steps)])];
   const error = errorCodeOf(conclusion?.detail, session?.error);
   const lines: string[] = [
-    '# 本地 Agent 会话报告',
+    tFollow('followup.report.title'),
     '',
-    `- 导出时间：${mdCell(exportedAt)}`,
+    tFollow('followup.report.exportedAt', mdCell(exportedAt)),
     '',
-    '## 基本信息',
+    tFollow('followup.report.basicInfo'),
     '',
-    `- 目标：${mdCell(session?.goal)}`,
-    `- 状态：${mdCell(session?.status)}`,
-    `- 创建时间：${mdCell(session?.createdAt)}`,
-    `- 更新时间：${mdCell(session?.updatedAt)}`,
-    `- 模型：${mdCell(session?.model)}`,
-    `- 工作区：${mdCell(workspaceBasename(session?.workspaceRoot))}`,
+    tFollow('followup.report.goal', mdCell(session?.goal)),
+    tFollow('followup.report.status', mdCell(session?.status)),
+    tFollow('followup.report.createdAt', mdCell(session?.createdAt)),
+    tFollow('followup.report.updatedAt', mdCell(session?.updatedAt)),
+    tFollow('followup.report.model', mdCell(session?.model)),
+    tFollow('followup.report.workspace', mdCell(workspaceBasename(session?.workspaceRoot))),
     '',
-    '## 结论',
+    tFollow('followup.report.conclusion'),
     '',
     conclusion
-      ? `- 摘要：${mdCell(conclusion.summary)}\n- 时间：${mdCell(conclusion.timestamp)}\n\n${mdBlock(conclusion.detail || '—')}`
-      : '（本次会话尚无终态结论）',
+      ? `${tFollow('followup.report.summary', mdCell(conclusion.summary))}\n${tFollow('followup.report.time', mdCell(conclusion.timestamp))}\n\n${mdBlock(conclusion.detail || '—')}`
+      : tFollow('followup.report.noConclusion'),
     '',
-    '## 步骤时间线',
+    tFollow('followup.report.timeline'),
     '',
-    '| # | 时间 | 类型 | 摘要 | Tokens(P/C/T) · 成本 |',
-    '| --- | --- | --- | --- | --- |',
+    tFollow('followup.report.tableHead'),
+    tFollow('followup.report.tableDivider'),
   ];
   for (const step of steps) {
     lines.push(`| ${step.seq} | ${mdCell(step.timestamp)} | ${mdCell(step.kind)} | ${mdCell(step.summary)} | ${usageCell(step.usage)} |`);
     if (typeof step.detail === 'string' && step.detail.trim()) lines.push('', mdBlock(step.detail));
   }
-  lines.push('', '## 审批', '');
+  lines.push('', tFollow('followup.report.approvals'), '');
   const approvals = Array.isArray(session?.approvals) ? session.approvals : [];
-  if (approvals.length === 0) lines.push('（无审批记录）');
+  if (approvals.length === 0) lines.push(tFollow('followup.report.noApprovals'));
   else {
-    lines.push('| 键 | 标题 | 状态 | 时间 | 详情 |', '| --- | --- | --- | --- | --- |');
+    lines.push(tFollow('followup.report.approvalHead'), tFollow('followup.report.tableDivider'));
     for (const item of approvals) {
       lines.push(`| ${mdCell(item.key)} | ${mdCell(item.title)} | ${mdCell(item.status)} | ${mdCell(item.createdAt)} | ${mdCell(item.detail || item.reason)} |`);
     }
   }
-  lines.push('', '## 改动 diff', '');
+  lines.push('', tFollow('followup.report.changes'), '');
   const changed = steps.filter(hasChange);
-  if (changed.length === 0) lines.push('（无可审计的结构化改动）');
+  if (changed.length === 0) lines.push(tFollow('followup.report.noChanges'));
   else {
     for (const step of changed) {
       const diff = formatDiff(step.toolPart?.change);
       lines.push(
         `### #${step.seq} ${mdCell(diff.path)}`,
         '',
-        '- 原文：',
+        tFollow('followup.report.before'),
         '```text',
-        sanitizeToolText(diff.before, 4_000) || '（空）',
+        sanitizeToolText(diff.before, 4_000) || tFollow('followup.report.empty'),
         '```',
-        '- 新文：',
+        tFollow('followup.report.after'),
         '```text',
-        sanitizeToolText(diff.after, 4_000) || '（空）',
+        sanitizeToolText(diff.after, 4_000) || tFollow('followup.report.empty'),
         '```',
       );
-      if (diff.truncated) lines.push('- 说明：diff 已按行截断。');
-      if (diff.redacted) lines.push('- 说明：含脱敏内容，展示非真实原文。');
+      if (diff.truncated) lines.push(tFollow('followup.report.truncated'));
+      if (diff.redacted) lines.push(tFollow('followup.report.redacted'));
       lines.push('');
     }
   }
-  lines.push('## 产物清单', '');
-  if (files.length === 0) lines.push('（无）');
+  lines.push(tFollow('followup.report.artifacts'), '');
+  if (files.length === 0) lines.push(tFollow('followup.report.none'));
   else for (const file of files) lines.push(`- \`${file}\``);
-  lines.push('', '## 错误码 / 原因', '', error ? mdBlock(error) : '（无）');
-  lines.push('', '---', '', '> 脱敏说明：apiKey/token/secret 与绝对路径不会进入本报告；工作区仅记录目录名。');
+  lines.push('', tFollow('followup.report.error'), '', error ? mdBlock(error) : tFollow('followup.report.none'));
+  lines.push('', '---', '', tFollow('followup.report.redactionNote'));
   return `${lines.join('\n')}\n`;
 }
 

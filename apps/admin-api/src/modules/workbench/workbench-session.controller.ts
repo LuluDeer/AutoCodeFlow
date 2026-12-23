@@ -46,6 +46,8 @@ import {
   DecideWorkbenchApprovalDto,
   PostWorkbenchMessageDto,
   WORKBENCH_APPROVAL_DECISIONS,
+  WORKBENCH_APPROVAL_NOTE_MAX_LENGTH,
+  WORKBENCH_APPROVAL_SCOPES,
   WORKBENCH_MESSAGE_MODES,
   WorkbenchChatSessionResponseDto,
   WorkbenchSessionActionResponseDto,
@@ -385,6 +387,14 @@ export class WorkbenchSessionController {
         detail: "decision 非法",
       });
     }
+    if (
+      dto.scope !== undefined &&
+      !(WORKBENCH_APPROVAL_SCOPES as readonly string[]).includes(dto.scope)
+    ) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "scope 非法",
+      });
+    }
     // withdraw 是创建者撤回自己的待批单 ⇒ 走 owner 校验；
     // grant/deny 是审批动作 ⇒ 审批人按定义不是创建者（四眼），不能先做 owner 校验。
     if (decision === "withdraw") this.assertOwner(session, user, id);
@@ -409,12 +419,20 @@ export class WorkbenchSessionController {
         throw new AppError("AGENT_APPROVAL_SELF_DENIED");
       }
     }
+    // 处置附言：仅留痕，不参与判定。trim 后为空视同未填；DTO @MaxLength 已拦超长，
+    // 这里再截一次上限兜住绕过 ValidationPipe 的直接调用方。
+    const trimmedNote = typeof dto.note === "string" ? dto.note.trim() : "";
+    const note = trimmedNote
+      ? trimmedNote.slice(0, WORKBENCH_APPROVAL_NOTE_MAX_LENGTH)
+      : undefined;
     const applied = await port.decideApproval({
       sessionId: id,
       approvalKey,
       decision,
       actor: `user:${Number(user?.id)}`,
       username: String(user?.username ?? ""),
+      scope: dto.scope,
+      ...(note ? { note } : {}),
     });
     // applied=false = 审批单不存在/会话不匹配/已处置：如实回 ok:false，
     // 不再无条件 ok:true 伪造一次成功处置（区分「真的处置了」与「没处置」）。

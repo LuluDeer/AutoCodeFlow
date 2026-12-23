@@ -193,6 +193,12 @@ export type AgentGrantInventoryResponse =
 export type AgentApprovalDecision =
   components['schemas']['AgentApprovalDecisionResponseDto'];
 
+/** 取消会话响应（agent-interaction.controller cancel，契约派生）。 */
+export type AgentCancelResponse = components['schemas']['AgentCancelResponseDto'];
+
+/** 追加消息并续跑响应（agent-interaction.controller postMessage，契约派生）。 */
+export type AgentMessageResponse = components['schemas']['AgentMessageResponseDto'];
+
 /**
  * R315：读响应头。共享 `client` 的响应拦截器把 `AxiosResponse` 拆成 `data`，
  * 头只在 per-request `transformResponse` 里还能看到（与 applications/tasks 同源）。
@@ -334,6 +340,35 @@ export const agentApi = {
     client.get(`/agent/sessions/${id}/export`) as Promise<Record<string, unknown>>,
   resume: (id: string) =>
     client.post(`/agent/sessions/${id}/resume`) as Promise<{ ok: boolean; reason?: string }>,
+  /**
+   * 取消（中止）会话：POST /agent/sessions/:id/cancel。
+   * 幂等：非终态 → aborted=true 且 status=aborted；此前已终态 → aborted=false，
+   * status 保持原终态（不覆盖既有结论）。调用方必须按 aborted 如实区分两种结果。
+   */
+  cancelSession: (id: string) =>
+    client.post(`/agent/sessions/${id}/cancel`) as Promise<AgentCancelResponse>,
+  /**
+   * 向 waiting_input 会话追加 steer 意图：POST /agent/sessions/:id/steer。
+   * 仅 waiting_input 入队；其它状态服务端 200 回 `{ok:false,reason}`（不入队）。
+   * content 1..4000 字符；空串服务端 400，调用方先 trim 并禁用空内容。
+   */
+  steerSession: (id: string, content: string) =>
+    client.post(`/agent/sessions/${id}/steer`, { content }) as Promise<{
+      ok: boolean;
+      parked: boolean;
+      wake: boolean;
+      intentId: string | null;
+      reason?: string;
+    }>,
+  /**
+   * 追加用户消息并续跑：POST /agent/sessions/:id/messages。
+   * mode=followup（默认，重新入队）| steer（运行中步边界注入）；终态拒绝时
+   * action=rejected_terminal 且 stepSeq=0（消息未写入，不得当成功处理）。
+   */
+  sendSessionMessage: (id: string, content: string, mode?: 'followup' | 'steer') => {
+    const body: components['schemas']['AgentMessageDto'] = mode ? { content, mode } : { content };
+    return client.post(`/agent/sessions/${id}/messages`, body) as Promise<AgentMessageResponse>;
+  },
   /** 会话的全部审批单（按 createdAt 升序）。 */
   listApprovals: (id: string) =>
     client.get(`/agent/sessions/${id}/approvals`) as Promise<AgentApproval[]>,

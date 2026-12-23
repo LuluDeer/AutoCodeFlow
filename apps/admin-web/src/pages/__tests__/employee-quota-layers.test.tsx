@@ -127,6 +127,19 @@ describe('EmployeeQuotaLayersPage 列表与筛选', () => {
     expect(lastGetParams()).toMatchObject({ page: 1, pageSize: 20 });
   });
 
+  it('共享 PageHeader：唯一 h1 是页面标题，并带一句摘要', async () => {
+    vi.mocked(client.get).mockResolvedValue(page());
+    const { container } = renderPage();
+    await screen.findByText('42');
+
+    const h1s = container.querySelectorAll('h1');
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0].textContent).toBe('配额层管理');
+    expect(container.querySelectorAll('h4')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-testid="page-header"]')).toHaveLength(1);
+    expect(container.querySelector('.acf-page-desc')?.textContent).toContain('执行配额');
+  });
+
   it('scope / scopeId 筛选与刷新都以新参数重拉', async () => {
     vi.mocked(client.get).mockResolvedValue(page());
 

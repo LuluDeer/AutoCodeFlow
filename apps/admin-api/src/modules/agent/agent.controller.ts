@@ -1190,42 +1190,12 @@ export class AgentController {
       );
     }
 
-    // 指纹口径与闸门/落库侧同一份 computeApprovalPolicyFingerprint：读的是
-    // ConfigService 的当前值（boundary.resolveApprovalPolicy / resolveExecutableSourceGate
-    // 的 readBool 语义），而不是请求体给的字符串。配置读不到时 fail-closed：
-    // 显式 AppError + 中文 detail，不裸抛、不回退成「假定没变」。
-    const readBool = (key: string, fallback: boolean): boolean => {
-      const raw = this.config?.get<unknown>(key);
-      if (raw === undefined || raw === null || raw === "") return fallback;
-      if (typeof raw === "boolean") return raw;
-      const s = String(raw).trim().toLowerCase();
-      if (s === "true" || s === "1") return true;
-      if (s === "false" || s === "0") return false;
-      return fallback;
-    };
-    let policyFingerprint: string;
-    try {
-      policyFingerprint = computeApprovalPolicyFingerprint({
-        writeRequiresApproval: readBool(
-          "agent.policy.writeRequiresApproval",
-          false,
-        ),
-        dangerousRequiresApproval: readBool(
-          "agent.policy.dangerousRequiresApproval",
-          true,
-        ),
-        allowDangerous: readBool("agent.policy.allowDangerous", false),
-        executableSourceGate: readBool(
-          "agent.policy.executableSourceGate",
-          true,
-        ),
-      });
-    } catch (err: unknown) {
-      throw new AppError("VALIDATION_FAILED", {
-        detail:
-          "无法读取当前审批策略快照，拒绝按短语处置审批单：" +
-          (err instanceof Error ? err.message : String(err)),
-      });
+    // 指纹口径与闸门/落库侧同源：走 currentPolicyFingerprintSnapshot() 读 R291
+    // DB 策略快照（boundary / tool-executor 落库时用的同一份），不再从 env-only
+    // ConfigService 另算一套。快照缺席 ⇒ 显式 503，绝不回退 env 指纹。
+    const policyFingerprint = this.currentPolicyFingerprintSnapshot();
+    if (policyFingerprint === null) {
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
     }
 
     const row = await this.approvals.decideByPhrase(
@@ -1420,11 +1390,8 @@ export class AgentController {
       // 无法判定 stale：显式 503，绝不把「读不到策略」当成「全部要撤」。
       throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
     }
-    const { revoked, skipped } = await this.approvals.revokeStaleSessionGrants(
-      id,
-      current,
-      user.username,
-    );
+    const { revoked, skipped, truncated } =
+      await this.approvals.revokeStaleSessionGrants(id, current, user.username);
     const auditFailures: string[] = [];
     for (const row of revoked) {
       const recorded = await this.recordGrantRevokeAudit(row, user, reason);
@@ -1440,6 +1407,7 @@ export class AgentController {
         revokedAt: row.revokedAt,
       })),
       skipped,
+      truncated,
       auditRecorded: auditFailures.length === 0,
       auditFailures,
     };

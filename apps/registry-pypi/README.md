@@ -7,7 +7,7 @@
 ## 核心能力与架构
 
 - **协议兼容**：完整提供 PEP 503 `/simple/` 根索引与包级索引（带 `#sha256=` 校验片段）、twine/pip 包上传（`POST /` 与 `POST /upload`）、包下载（`GET` / `HEAD /packages/{package_name}/{filename}`）与管理删除（`DELETE /admin/packages/{package_name}`）。
-- **fail-closed 认证**：启动时强制校验 `REGISTRY_PASS` 非空、不得为内置默认弱口令且凭据仅含 ASCII 字符，否则拒绝启动；仅本地调试可通过 `ALLOW_DEFAULT_CREDS=1` 放行。
+- **fail-closed 认证**：启动时强制校验 `REGISTRY_PASS` 非空、不在弱口令黑名单（内置默认 `autoflow123`、曾发布样例 `admin`/`change_me`、`changeme`/`password` 等常见占位，以及「与用户名相同」「弱词仅加数字后缀」等组合）且凭据仅含 ASCII 字符，否则拒绝启动；`ALLOW_DEFAULT_CREDS=1` 仅本地调试放行空密码/内置默认对，不能绕过弱口令黑名单。
 - **防覆盖与幂等上传**：相同包名和版本号重复上传时，字节完全一致返回幂等 `200`，内容不同返回 `409 Conflict` 拒绝覆盖已发布制品。
 - **体积与防爆破防护**：上传入口在读入请求体前预检 `Content-Length`（缺失返回 `411`，超过 `50 MiB` 限制返回 `413`）；同一对端 IP 连续认证失败 5 次后触发指数退避（返回 `429` 与 `Retry-After`，上限 `300s`）。
 - **原子落盘与审计日志**：制品与其 `.sha256` sidecar 均采用同目录临时文件 + 原子硬链到位，sidecar 落盘失败自动回滚制品；上传、下载、删除与认证事件均输出单行 JSON 审计日志（`registry.pypi.upload` / `.download` / `.delete` / `.auth`）。
@@ -54,8 +54,8 @@ pip install --index-url http://autoflow:<your-strong-secret>@localhost:8003/simp
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `REGISTRY_USER` | `autoflow` | Basic 认证用户名（仅 ASCII） |
-| `REGISTRY_PASS` | 空 | Basic 认证密码（仅 ASCII）；为空或使用内置弱口令时拒绝启动 |
-| `ALLOW_DEFAULT_CREDS` | 空 | 设为 `1` 允许空/默认凭据启动（**仅限本地调试**） |
+| `REGISTRY_PASS` | 空 | Basic 认证密码（仅 ASCII）；为空、内置默认弱口令或命中弱口令黑名单时拒绝启动 |
+| `ALLOW_DEFAULT_CREDS` | 空 | 设为 `1` 仅允许空密码/内置默认对 `autoflow`/`autoflow123` 启动（**仅限本地调试**；不能绕过弱口令黑名单） |
 | `PACKAGES_DIR` | `./packages` | 制品与 `.sha256` sidecar 存储目录 |
 | `REGISTRY_CORS_ORIGINS` | 空 | 允许的 CORS 来源白名单（逗号分隔）；留空不挂载 CORS 中间件 |
 

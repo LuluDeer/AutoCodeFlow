@@ -6,6 +6,7 @@ import { DEFAULT_PROJECT_ID } from "../project.entity";
 import { ProjectsModule } from "../projects.module";
 import { UsersModule } from "../../users/users.module";
 import { UsersService } from "../../users/users.service";
+import { User } from "../../users/entities/user.entity";
 
 /**
  * AUTH-02（项目级角色细化）：ProjectAccessService 单元矩阵。
@@ -594,6 +595,302 @@ describe("ProjectAccessService（AUTH-02）", () => {
 
         expect(added.username).toBe("bob");
         expect(added.userActive).toBe(true);
+      });
+    });
+
+    // R32-C1：项目最后 admin 不变式。内存替身只证明分支逻辑（无 manager →
+    // 无锁 count/find 回退）；并发由真 PG e2e 另行证明。
+    describe("最后 admin 不变式（R32-C1）", () => {
+      type Row = {
+        id: string;
+        projectId: string;
+        userId: number;
+        role: string;
+        createdAt: Date;
+      };
+      const matches = (row: Row, where: Record<string, unknown>) =>
+        Object.entries(where).every(
+          ([k, v]) => (row as unknown as Record<string, unknown>)[k] === v,
+        );
+      const makeAdminRepo = (
+        initial: Array<{ userId: number; role: string }>,
+      ) => {
+        const rows: Row[] = initial.map((r, i) => ({
+          id: `m${i + 1}`,
+          projectId: "p1",
+          userId: r.userId,
+          role: r.role,
+          createdAt: new Date(i + 1),
+        }));
+        const repo = {
+          findOne: jest.fn(
+            async ({ where }: { where: Record<string, unknown> }) =>
+              rows.find((r) => matches(r, where)) ?? null,
+          ),
+          find: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+            rows.filter((r) => matches(r, where)),
+          ),
+          count: jest.fn(
+            async ({ where }: { where: Record<string, unknown> }) =>
+              rows.filter((r) => matches(r, where)).length,
+          ),
+          update: jest.fn(
+            async (
+              where: Record<string, unknown>,
+              patch: Record<string, unknown>,
+            ) => {
+              const hit = rows.filter((r) => matches(r, where));
+              hit.forEach((r) => Object.assign(r, patch));
+              return { affected: hit.length };
+            },
+          ),
+          delete: jest.fn(async (where: Record<string, unknown>) => {
+            const before = rows.length;
+            for (let i = rows.length - 1; i >= 0; i--) {
+              if (matches(rows[i], where)) rows.splice(i, 1);
+            }
+            return { affected: before - rows.length };
+          }),
+          create: jest.fn((x: unknown) => x),
+          save: jest.fn(async (x: Record<string, unknown>) => {
+            const row = {
+              id: `m${rows.length + 1}`,
+              createdAt: new Date(),
+              ...x,
+            } as Row;
+            rows.push(row);
+            return row;
+          }),
+        };
+        const svc = new ProjectAccessService(repo as never, null as never);
+        return { svc, repo, rows };
+      };
+
+      it("① removeMember 移除唯一 admin → 409 PROJECT_LAST_ADMIN 且不删除", async () => {
+        const { svc, repo, rows } = makeAdminRepo([
+          { userId: 1, role: "admin" },
+          { userId: 2, role: "editor" },
+        ]);
+        await expect(svc.removeMember("p1", 1)).rejects.toMatchObject({
+          errorCode: "PROJECT_LAST_ADMIN",
+          status: 409,
+        });
+        expect(repo.delete).not.toHaveBeenCalled();
+        expect(rows.find((r) => r.userId === 1)?.role).toBe("admin");
+      });
+
+      it("② updateMember 降级唯一 admin → 409 且不写", async () => {
+        const { svc, repo, rows } = makeAdminRepo([
+          { userId: 1, role: "admin" },
+          { userId: 2, role: "viewer" },
+        ]);
+        await expect(svc.updateMember("p1", 1, "viewer")).rejects.toMatchObject(
+          { errorCode: "PROJECT_LAST_ADMIN", status: 409 },
+        );
+        expect(repo.update).not.toHaveBeenCalled();
+        expect(rows[0].role).toBe("admin");
+      });
+
+      it("③ 有两个 admin 时允许移除或降级其中一个", async () => {
+        const a = makeAdminRepo([
+          { userId: 1, role: "admin" },
+          { userId: 2, role: "admin" },
+        ]);
+        await expect(a.svc.removeMember("p1", 1)).resolves.toEqual({
+          deleted: true,
+        });
+        expect(a.repo.delete).toHaveBeenCalledWith({
+          projectId: "p1",
+          userId: 1,
+        });
+        expect(
+          a.rows.filter((r) => r.role === "admin").map((r) => r.userId),
+        ).toEqual([2]);
+
+        const b = makeAdminRepo([
+          { userId: 1, role: "admin" },
+          { userId: 2, role: "admin" },
+        ]);
+        await expect(
+          b.svc.updateMember("p1", 1, "viewer"),
+        ).resolves.toMatchObject({ role: "viewer" });
+        expect(b.repo.update).toHaveBeenCalledWith(
+          { projectId: "p1", userId: 1 },
+          { role: "viewer" },
+        );
+      });
+
+      it("④ 非 admin 移除/降级不受影响（不计数）", async () => {
+        const a = makeAdminRepo([
+          { userId: 1, role: "admin" },
+          { userId: 2, role: "viewer" },
+        ]);
+        await expect(a.svc.removeMember("p1", 2)).resolves.toEqual({
+          deleted: true,
+        });
+        expect(a.repo.count).not.toHaveBeenCalled();
+
+        const b = makeAdminRepo([
+          { userId: 1, role: "admin" },
+          { userId: 2, role: "editor" },
+        ]);
+        await expect(
+          b.svc.updateMember("p1", 2, "viewer"),
+        ).resolves.toMatchObject({ role: "viewer" });
+        expect(b.repo.count).not.toHaveBeenCalled();
+      });
+
+      it("⑤ addMember upsert 把唯一 admin 改 viewer → 409 且不写", async () => {
+        const { svc, repo, rows } = makeAdminRepo([
+          { userId: 1, role: "admin" },
+          { userId: 2, role: "editor" },
+        ]);
+        await expect(svc.addMember("p1", 1, "viewer")).rejects.toMatchObject({
+          errorCode: "PROJECT_LAST_ADMIN",
+          status: 409,
+        });
+        expect(repo.update).not.toHaveBeenCalled();
+        expect(repo.save).not.toHaveBeenCalled();
+        expect(rows[0].role).toBe("admin");
+      });
+
+      it("⑥ admin→admin no-op 允许（addMember 与 updateMember 均不计数）", async () => {
+        const { svc, repo, rows } = makeAdminRepo([
+          { userId: 1, role: "admin" },
+        ]);
+        await expect(svc.updateMember("p1", 1, "admin")).resolves.toMatchObject(
+          { role: "admin" },
+        );
+        await expect(svc.addMember("p1", 1, "admin")).resolves.toMatchObject({
+          role: "admin",
+        });
+        expect(repo.count).not.toHaveBeenCalled();
+        expect(rows.filter((r) => r.role === "admin")).toHaveLength(1);
+      });
+
+      it("⑦ 旧极简装配（无 count / manager.transaction）不破：find 回退 + 无锁分支", async () => {
+        const rows: Row[] = [
+          {
+            id: "m1",
+            projectId: "p1",
+            userId: 1,
+            role: "admin",
+            createdAt: new Date(1),
+          },
+          {
+            id: "m2",
+            projectId: "p1",
+            userId: 2,
+            role: "admin",
+            createdAt: new Date(2),
+          },
+        ];
+        const findOne = jest.fn(
+          async ({ where }: { where: Record<string, unknown> }) =>
+            rows.find((r) => matches(r, where)) ?? null,
+        );
+        const find = jest.fn(
+          async ({ where }: { where: Record<string, unknown> }) =>
+            rows.filter((r) => matches(r, where)),
+        );
+        const update = jest.fn(
+          async (
+            where: Record<string, unknown>,
+            patch: Record<string, unknown>,
+          ) => {
+            const hit = rows.filter((r) => matches(r, where));
+            hit.forEach((r) => Object.assign(r, patch));
+            return { affected: hit.length };
+          },
+        );
+        const svc = new ProjectAccessService(
+          { findOne, find, update } as never,
+          null as never,
+        );
+        await expect(
+          svc.updateMember("p1", 1, "viewer"),
+        ).resolves.toMatchObject({ role: "viewer" });
+        expect(find).toHaveBeenCalledWith({
+          where: { projectId: "p1", role: "admin" },
+        });
+      });
+
+      it("⑧ 有 manager.transaction 时走行锁事务：先锁 admin 行，再在事务仓储上写", async () => {
+        const calls: string[] = [];
+        let role = "admin";
+        const txRepo: Record<string, jest.Mock> = {
+          findOne: jest.fn(async () => ({
+            id: "m1",
+            projectId: "p1",
+            userId: 1,
+            role,
+            createdAt: new Date(1),
+          })),
+          count: jest.fn(async () => 2),
+          update: jest.fn(async () => {
+            calls.push("update");
+            role = "viewer";
+            return { affected: 1 };
+          }),
+          find: jest.fn(),
+        };
+        const qb: Record<string, jest.Mock> = {};
+        qb.setLock = jest.fn((lock: string) => {
+          calls.push(`lock:${lock}`);
+          return qb;
+        });
+        qb.where = jest.fn(() => qb);
+        qb.andWhere = jest.fn(() => qb);
+        qb.orderBy = jest.fn(() => qb);
+        qb.innerJoin = jest.fn(() => qb);
+        qb.getMany = jest.fn(async () => {
+          calls.push("locked-rows");
+          return [];
+        });
+        qb.getCount = jest.fn(async () => {
+          calls.push("count-active-admins");
+          return 2;
+        });
+        txRepo.createQueryBuilder = jest.fn(() => qb);
+        const manager = {
+          getRepository: jest.fn(() => txRepo),
+          transaction: jest.fn(async (cb: (m: unknown) => unknown) => {
+            calls.push("begin");
+            return cb(manager);
+          }),
+        };
+        const outerRepo = {
+          manager,
+          findOne: jest.fn(),
+          update: jest.fn(),
+          count: jest.fn(),
+          find: jest.fn(),
+        };
+        const svc = new ProjectAccessService(outerRepo as never, null as never);
+        await expect(
+          svc.updateMember("p1", 1, "viewer"),
+        ).resolves.toMatchObject({ role: "viewer" });
+        expect(manager.transaction).toHaveBeenCalledTimes(1);
+        expect(txRepo.createQueryBuilder).toHaveBeenCalledWith("m");
+        expect(qb.setLock).toHaveBeenCalledWith("pessimistic_write");
+        expect(qb.andWhere).toHaveBeenCalledWith("m.role = :role", {
+          role: "admin",
+        });
+        expect(qb.innerJoin).toHaveBeenCalledWith(User, "u", "u.id = m.userId");
+        expect(qb.andWhere).toHaveBeenCalledWith("u.isActive = true");
+        expect(calls).toEqual([
+          "begin",
+          "lock:pessimistic_write",
+          "locked-rows",
+          "count-active-admins",
+          "update",
+        ]);
+        expect(txRepo.count).not.toHaveBeenCalled();
+        expect(outerRepo.update).not.toHaveBeenCalled();
+        expect(txRepo.update).toHaveBeenCalledWith(
+          { projectId: "p1", userId: 1 },
+          { role: "viewer" },
+        );
       });
     });
   });

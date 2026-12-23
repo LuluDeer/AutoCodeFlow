@@ -20,7 +20,7 @@ import {
 import { Throttle } from "@nestjs/throttler";
 import { Request } from "express";
 import { AuthService } from "./auth.service";
-import { AuditService } from "../audit/audit.service";
+import { AuditService, type AuditLogPayload } from "../audit/audit.service";
 import { LoginDto } from "./dto/login.dto";
 import { RefreshTokenDto } from "./dto/refresh-token.dto";
 import { TotpCodeDto, TotpDisableDto, TotpVerifyDto } from "./dto/totp.dto";
@@ -188,6 +188,27 @@ export class AuthController {
       }
       throw e;
     }
+    // R37 F-C4（R36 AUDIT-CONTROL C4）：只过了密码、尚未签发 token 的
+    // {totpRequired:true} 不是登录成功——不写 auth.login success，改记一条
+    // challenge 审计（不落 password）。只有真正签发 token 才走下方 auth.login。
+    if (
+      (result as { totpRequired?: boolean } | null | undefined)
+        ?.totpRequired === true
+    ) {
+      await this.writeAudit({
+        userId: undefined,
+        username: loginDto.username,
+        action: "auth.totp.challenge",
+        resource: "auth",
+        detail: {
+          stage: "password_only",
+          totpRequired: true,
+          userAgent: meta.userAgent,
+        },
+        ip: req.ip,
+      });
+      return result;
+    }
     await this.auditService
       .log({
         userId: undefined,
@@ -314,8 +335,24 @@ export class AuthController {
     type: TotpSetupResponseDto,
   })
   @ApiResponse({ status: 400, description: "TOTP 已启用" })
-  totpSetup(@CurrentUser() user: AuthUser) {
-    return this.authService.totpSetup(user.id);
+  async totpSetup(@CurrentUser() user: AuthUser, @Req() req: Request) {
+    let result;
+    try {
+      result = await this.authService.totpSetup(user.id);
+    } catch (e: unknown) {
+      await this.auditTotpFailure("auth.totp.setup", user, req, e);
+      throw e;
+    }
+    const meta = requestMeta(req);
+    await this.writeAudit({
+      userId: user.id,
+      username: user.username,
+      action: "auth.totp.setup",
+      resource: "auth",
+      detail: { userAgent: meta.userAgent },
+      ip: meta.ip ?? undefined,
+    });
+    return result;
   }
 
   /** SEC-03: verify a code against the staged secret and activate 2FA. */
@@ -334,8 +371,28 @@ export class AuthController {
     type: TotpEnableResponseDto,
   })
   @ApiResponse({ status: 400, description: "验证码错误，或没有预登记的密钥" })
-  totpEnable(@CurrentUser() user: AuthUser, @Body() dto: TotpCodeDto) {
-    return this.authService.totpEnable(user.id, dto.code);
+  async totpEnable(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: TotpCodeDto,
+    @Req() req: Request,
+  ) {
+    let result;
+    try {
+      result = await this.authService.totpEnable(user.id, dto.code);
+    } catch (e: unknown) {
+      await this.auditTotpFailure("auth.totp.enable", user, req, e);
+      throw e;
+    }
+    const meta = requestMeta(req);
+    await this.writeAudit({
+      userId: user.id,
+      username: user.username,
+      action: "auth.totp.enable",
+      resource: "auth",
+      detail: { userAgent: meta.userAgent },
+      ip: meta.ip ?? undefined,
+    });
+    return result;
   }
 
   /**
@@ -359,11 +416,34 @@ export class AuthController {
   @ApiResponse({ status: 401, description: "确认失败" })
   // F-53（UIAUDIT P2-2）：body 换 class DTO——此前内联类型使全局
   // whitelist+forbidNonWhitelisted 对本面失效（多余字段静默收下）。
-  totpDisable(@CurrentUser() user: AuthUser, @Body() dto: TotpDisableDto) {
-    return this.authService.totpDisable(user.id, {
-      password: dto?.password,
-      code: dto?.code,
+  async totpDisable(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: TotpDisableDto,
+    @Req() req: Request,
+  ) {
+    let result: { disabled: boolean };
+    try {
+      result = await this.authService.totpDisable(user.id, {
+        password: dto?.password,
+        code: dto?.code,
+      });
+    } catch (e: unknown) {
+      await this.auditTotpFailure("auth.totp.disable", user, req, e);
+      throw e;
+    }
+    const meta = requestMeta(req);
+    await this.writeAudit({
+      userId: user.id,
+      username: user.username,
+      action: "auth.totp.disable",
+      resource: "auth",
+      detail: {
+        userAgent: meta.userAgent,
+        disabled: result?.disabled === true,
+      },
+      ip: meta.ip ?? undefined,
     });
+    return result;
   }
 
   /**
@@ -388,13 +468,45 @@ export class AuthController {
     type: AuthTokensDto,
     description: "双 token（二段登录成功）",
   })
-  totpVerifyLogin(@Body() dto: TotpVerifyDto, @Req() req: Request) {
-    return this.authService.totpVerifyLogin({
+  async totpVerifyLogin(@Body() dto: TotpVerifyDto, @Req() req: Request) {
+    const meta = requestMeta(req);
+    let result;
+    try {
+      result = await this.authService.totpVerifyLogin({
+        username: dto.username,
+        password: dto.password,
+        code: dto.code,
+        meta,
+      });
+    } catch (e: unknown) {
+      const errorCode = (e as { errorCode?: unknown } | null)?.errorCode;
+      if (typeof errorCode === "string") {
+        await this.writeAudit({
+          userId: undefined,
+          username: dto.username,
+          action: "auth.login",
+          resource: "auth",
+          detail: {
+            errorCode,
+            userAgent: meta.userAgent,
+            stage: "totp_verify",
+          },
+          result: "failure",
+          ip: meta.ip ?? undefined,
+        });
+      }
+      throw e;
+    }
+    // 第二因子通过、真正签发了 token → 完整登录成功（auth.login success）。
+    await this.writeAudit({
+      userId: undefined,
       username: dto.username,
-      password: dto.password,
-      code: dto.code,
-      meta: requestMeta(req),
+      action: "auth.login",
+      resource: "auth",
+      detail: { stage: "totp_verify", userAgent: meta.userAgent },
+      ip: meta.ip ?? undefined,
     });
+    return result;
   }
 
   // ─── SEC-03: session management (refresh token revocation UI surface) ─────
@@ -494,5 +606,43 @@ export class AuthController {
         this.logger.warn(`audit log failed on revoke-others: ${err}`),
       );
     return result;
+  }
+
+  /**
+   * R37 F-C4：审计 fail-open 收口。审计自身失败只 warn，不掩盖业务结果；
+   * `await` 而非 `.catch` 也容忍测试替身返回 undefined。
+   */
+  private async writeAudit(payload: AuditLogPayload): Promise<void> {
+    try {
+      await this.auditService.log(payload);
+    } catch (err: unknown) {
+      this.logger.warn(`audit log failed on ${payload.action}: ${err}`);
+    }
+  }
+
+  /**
+   * R37 F-C4：TOTP 管理动作的失败审计——与 login catch 分支同形态
+   * （result:"failure" + detail.errorCode），只认 AppError 系业务失败
+   * （普通 Error 无 errorCode 不记）。detail 只放错误码与 UA，不落
+   * password / code / secret / otpauthUrl。
+   */
+  private async auditTotpFailure(
+    action: string,
+    user: AuthUser,
+    req: Request,
+    err: unknown,
+  ): Promise<void> {
+    const errorCode = (err as { errorCode?: unknown } | null)?.errorCode;
+    if (typeof errorCode !== "string") return;
+    const meta = requestMeta(req);
+    await this.writeAudit({
+      userId: user.id,
+      username: user.username,
+      action,
+      resource: "auth",
+      detail: { errorCode, userAgent: meta.userAgent },
+      result: "failure",
+      ip: meta.ip ?? undefined,
+    });
   }
 }

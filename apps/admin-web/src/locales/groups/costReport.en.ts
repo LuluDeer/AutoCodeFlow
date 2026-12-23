@@ -17,6 +17,9 @@ export default {
   'costReport.filter.refresh': 'Refresh',
   'costReport.scope.work_item': 'Work item',
   'costReport.scope.run': 'Run',
+  'costReport.drilldown.select': 'Drill down by "{{scope}}"',
+  'costReport.drilldown.active': 'Active drill-down: {{scope}}',
+  'costReport.drilldown.clear': 'Clear drill-down',
   'costReport.summary.totalRu': 'Total RU',
   'costReport.summary.count': 'Events',
   'costReport.summary.byScope': 'By level',
@@ -39,4 +42,10 @@ export default {
   'costReport.error.spanTooLong': 'The time window cannot span more than 366 days',
   'costReport.pagination.total': '{{total}} total',
   'costReport.unit.ru': 'RU',
+  'costReport.export.button': 'Export CSV',
+  'costReport.export.ok': 'CSV exported',
+  'costReport.export.failed': 'Export failed',
+  'costReport.export.truncated': 'Exported the first {{limit}} rows; the result was truncated',
+  'costReport.export.truncatedUnknown':
+    'The export was truncated; narrow the filters and try again',
 };

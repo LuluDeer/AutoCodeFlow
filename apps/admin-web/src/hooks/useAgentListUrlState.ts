@@ -36,8 +36,12 @@ export function useAgentListUrlState() {
       });
     },
     filterKind: (kind?: string) => patch({ kind, page: undefined }),
-    filterStatus: (status?: string) => patch({ status, stalled: undefined, page: undefined }),
-    showStalled: () => patch({ stalled: '1', status: undefined, page: undefined }),
+    // `attention` 必须一起清：积压视图（attention=backlog）是独立的 id 集合 + 客户端分页，
+    // 其 load 分支只认 kind，不传 status/stalled；不清 attention 的话 URL 里的 status/stalled
+    // 变了、列表却还是积压集合（状态筛选被静默忽略）。清掉后退出积压，回到普通服务端筛选请求。
+    // 回归：agent-sessions-list-filter-url-state / agent-sessions-backlog-states。
+    filterStatus: (status?: string) => patch({ status, stalled: undefined, page: undefined, attention: undefined }),
+    showStalled: () => patch({ stalled: '1', status: undefined, page: undefined, attention: undefined }),
     clearStalled: () => patch({ stalled: undefined, page: undefined }),
     // `attention` 必须一起清：页面的 `hasFilters` 含 `attentionKind`，空态据此给「清除筛选」
     // 出口。只清 kind/status/stalled 时，积压深链（?attention=backlog）点下去 URL、筛选标签、

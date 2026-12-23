@@ -11,6 +11,8 @@ import {
 } from '../../api/audit-actions';
 import { useRaceGuard } from '../../utils/raceGuard';
 import { useIsMobile } from '../../hooks/useIsMobile';
+// R30：<1440 收掉 principalId/reasonCode（1024 保住参数摘要 argsHash 与会话线程）。
+import { useListTableCompact, useListTableNarrow } from '../task-list/useListTableCompact';
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
 import PageSkeleton from '../../components/PageSkeleton';
@@ -42,6 +44,8 @@ interface EmployeeAuditPanelProps {
 export default function EmployeeAuditPanel({ employeeId }: EmployeeAuditPanelProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  const isCompactTable = useListTableCompact();
+  const isNarrowTable = useListTableNarrow();
   const raceGuard = useRaceGuard();
 
   const [page, setPage] = useState(1);
@@ -95,7 +99,7 @@ export default function EmployeeAuditPanel({ employeeId }: EmployeeAuditPanelPro
       title: t('empDetail.audit.col.createdAt'),
       dataIndex: 'createdAt',
       key: 'createdAt',
-      width: 170,
+      width: isCompactTable ? 140 : 170,
       render: (value: string) => formatDateTime(value),
     },
     {
@@ -108,13 +112,13 @@ export default function EmployeeAuditPanel({ employeeId }: EmployeeAuditPanelPro
       title: t('empDetail.audit.col.capabilityId'),
       dataIndex: 'capabilityId',
       key: 'capabilityId',
-      width: 200,
+      width: isCompactTable ? 150 : 200,
     },
     {
       title: t('empDetail.audit.col.decision'),
       dataIndex: 'decision',
       key: 'decision',
-      width: 90,
+      width: isCompactTable ? 80 : 90,
       render: (value: AuditActionListItem['decision']) => decisionTag(value),
     },
     {
@@ -129,7 +133,7 @@ export default function EmployeeAuditPanel({ employeeId }: EmployeeAuditPanelPro
       title: t('empDetail.audit.col.argsHash'),
       dataIndex: 'argsHash',
       key: 'argsHash',
-      width: 220,
+      width: isCompactTable ? 180 : 220,
       render: (value: string) => (
         <Text copyable={{ text: value }} ellipsis={{ tooltip: value }} style={{ maxWidth: 200 }}>
           {value}
@@ -140,10 +144,24 @@ export default function EmployeeAuditPanel({ employeeId }: EmployeeAuditPanelPro
       title: t('empDetail.audit.col.threadId'),
       dataIndex: 'threadId',
       key: 'threadId',
-      width: 170,
+      width: isCompactTable ? 140 : 170,
       render: (value: string | null) => nullableText(value),
     },
   ];
+  // R30：<1440 只留 创建时间/能力/决策/参数摘要/会话线程（140+150+80+180+140=690
+  // ≤ 726 内容宽）；<1024 再收能力列（540）；≥1440 七列全量恢复。
+  const visibleColumns = isCompactTable
+    ? columns.filter((column) => {
+        const key = String(column.key);
+        if (key === 'principalId' || key === 'reasonCode') return false;
+        if (key === 'capabilityId') return !isNarrowTable;
+        return true;
+      })
+    : columns;
+  const scrollX = visibleColumns.reduce(
+    (sum, column) => sum + (typeof column.width === 'number' ? column.width : 0),
+    0,
+  );
 
   const rows = result?.data ?? [];
   const currentPage = result?.page ?? page;
@@ -241,12 +259,13 @@ export default function EmployeeAuditPanel({ employeeId }: EmployeeAuditPanelPro
           <PageSkeleton variant="table" rows={4} />
         ) : (
           <Table<AuditActionListItem>
+            rootClassName="cx-table-scroll"
             rowKey="id"
             size="middle"
             dataSource={rows}
-            columns={columns}
+            columns={visibleColumns}
             loading={loading}
-            scroll={{ x: 1150 }}
+            scroll={{ x: scrollX }}
             pagination={{
               current: currentPage,
               pageSize: result?.pageSize ?? AUDIT_ACTION_PAGE_SIZE,

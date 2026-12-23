@@ -674,10 +674,34 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
         CLAMD_PORT: Joi.number().port().default(3310),
         CLAMD_TIMEOUT_MS: Joi.number().integer().min(1).default(10000),
 
-        // OBS-01: OpenTelemetry 分布式追踪开关（tracing.enabled 节）。
+        // OBS-01 / F3: OpenTelemetry 分布式追踪开关（tracing.enabled 节）。
         // 默认 false——零开销零行为变化（span 生成短路）；true 时 traceId
-        // 贯穿 + W3C traceparent 透传（@opentelemetry/api-only 方案）。
+        // 贯穿 + W3C traceparent 透传。R34 F3b：仅再配
+        // OTEL_EXPORTER_OTLP_ENDPOINT 才懒加载 SDK 并 OTLP/HTTP 外发。
         OTEL_ENABLED: Joi.string().valid("true", "false").default("false"),
+        OTEL_EXPORTER_OTLP_ENDPOINT: Joi.string().allow("").default(""),
+        OTEL_TRACES_SAMPLER: Joi.string()
+          .allow("")
+          .default("parentbased_always_on"),
+        OTEL_TRACES_SAMPLER_ARG: Joi.string().allow("").default(""),
+        // R35 platform-otlp-options：OTLP exporter 生产化配置。默认空 =
+        // R34 行为（无 header/压缩/自定义超时）。headers 的值是秘密：
+        // 只透传 exporter，绝不打印；COMPRESSION 故意不 .valid()——未知值
+        // 由 runtime fail-safe 告警后按 none 处理，不能让 telemetry 配置
+        // 把控制面启动弄挂。TIMEOUT 两项由配置层 parse，非法值忽略回落
+        // SDK/runtime 默认。
+        OTEL_EXPORTER_OTLP_HEADERS: Joi.string().allow("").default(""),
+        OTEL_EXPORTER_OTLP_COMPRESSION: Joi.string().allow("").default(""),
+        OTEL_EXPORTER_OTLP_TIMEOUT_MS: Joi.string().allow("").default(""),
+        OTEL_SHUTDOWN_TIMEOUT_MS: Joi.string().allow("").default(""),
+        // R36 platform-otlp-tls：OTLP/HTTPS TLS/mTLS 文件路径（PEM）。只校验
+        // 字符串；读文件/成对校验在 runtime，坏材料告警并 fail-safe，不让
+        // telemetry 配置把控制面启动弄挂。空 = R35 行为。
+        OTEL_EXPORTER_OTLP_CERTIFICATE: Joi.string().allow("").default(""),
+        OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE: Joi.string()
+          .allow("")
+          .default(""),
+        OTEL_EXPORTER_OTLP_CLIENT_KEY: Joi.string().allow("").default(""),
 
         // WIKI-OPT-1: 健康检查判定阈值与全量响应缓存（configuration.ts
         // health 节，health.service 构造器经 ConfigService 读取）。队列积压

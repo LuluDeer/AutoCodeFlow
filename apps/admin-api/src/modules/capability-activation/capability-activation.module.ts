@@ -17,6 +17,8 @@ import {
 import { CapabilityActivationLog } from "./entities/activation-log.entity";
 import { PriceService } from "./price.service";
 import { TokenSamplePort, createTokenSamplePort } from "./token-sample.port";
+import { ACTIVATION_OWNERSHIP_PORT } from "./activation-ownership.port";
+import { createActivationOwnershipPort } from "./activation-ownership.adapter";
 import { DataSource } from "typeorm";
 
 /**
@@ -136,6 +138,13 @@ GROUP BY provider, model ORDER BY SUM("tokensIn") + SUM("tokensOut") DESC`,
     // 出去供 workbench（useExisting 前置 fail-close）与 api-keys 联动复用。
     // service 侧是 @Optional 注入，裁剪部署/极简装配缺席即跳过，不阻断主链。
     { provide: CAPABILITY_SCOPE_GATE, useValue: capabilityScopeGate },
+    // R37 C3：写面归属判定端口（ProjectAccessService editor+ 口径 + sessionId
+    // 属主）；用 DataSource 惰性装配，避免与 ProjectsModule 形成 DI 环。
+    {
+      provide: ACTIVATION_OWNERSHIP_PORT,
+      inject: [DataSource],
+      useFactory: (ds: DataSource) => createActivationOwnershipPort(ds),
+    },
   ],
   exports: [CapabilityActivationService, QuotaService, CAPABILITY_SCOPE_GATE],
 })

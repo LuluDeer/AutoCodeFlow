@@ -297,9 +297,13 @@ export class NorthStarMetricsService {
     const gateRows = (await manager.query(TTFV_GATE_SQL, [
       TTFV_SYSTEM_GATE_KEY,
     ])) as Array<{ value?: unknown }>;
-    const gateValue = gateRows?.[0]?.value;
+    // 与采集端 telemetry-optin.service.ts 的 parseGateValue 同口径：
+    // 配置写入端允许 "TRUE"（upsert 原样存 text），故这里同样 trim + 小写归一；
+    // raw === true 仅兼容测试替身传入布尔（DB text 列不会返回布尔）。
+    const raw = gateRows?.[0]?.value;
+    const normalized = typeof raw === "string" ? raw.trim().toLowerCase() : raw;
     const systemEnabled =
-      gateValue === "true" || gateValue === "1" || gateValue === true;
+      normalized === "true" || normalized === "1" || raw === true;
     if (!systemEnabled) return gateOff();
 
     const installs = ((await manager.query(TTFV_INSTALLS_SQL)) ??

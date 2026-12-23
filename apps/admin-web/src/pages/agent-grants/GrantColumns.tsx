@@ -11,18 +11,29 @@ import type { TFunction } from 'i18next';
 import type { AgentGrantInventoryItem } from '../../api/agent';
 import { agentSessionUrl } from '../../utils/agentSessionUrl';
 import { formatDateTime } from '../../utils/timeFormat';
-import { displayCreator, policyLabelMap, within24h } from './shared';
+import GrantRevokeButton from './GrantRevokeButton';
+import {
+  displayCreator,
+  grantRevokeBlockReason,
+  grantRevokeBlockedTitle,
+  policyLabelMap,
+  within24h,
+} from './shared';
 
 const { Text } = Typography;
 
 export interface GrantColumnsOptions {
   /** AR-389-02：<1440 收掉发起人/批准人两列并收紧其余列宽。 */
   compact?: boolean;
+  /** R31：行内撤销回调；缺省（只检查列声明的纯函数调用方）保持旧的只读链接。 */
+  onRevoke?: (row: AgentGrantInventoryItem, reason?: string) => void | Promise<void>;
+  /** R31：撤销在途的 approvalKey 集合（逐行 busy 防重）。 */
+  revokingKeys?: ReadonlySet<string>;
 }
 
 export function buildGrantColumns(
   t: TFunction,
-  { compact = false }: GrantColumnsOptions = {},
+  { compact = false, onRevoke, revokingKeys }: GrantColumnsOptions = {},
 ): ColumnsType<AgentGrantInventoryItem> {
   const policyLabel = policyLabelMap(t);
   const columns: ColumnsType<AgentGrantInventoryItem> = [
@@ -101,18 +112,29 @@ export function buildGrantColumns(
     {
       title: t('agents.grantInventory.col.action'),
       key: 'action',
-      width: 110,
+      width: 150,
       render: (_, row) => {
         // 操作列链接文本只有「查看会话」，两行易雷同；aria-label 带上会话标题（空则短码），
         // 与会话格里的展示口径一致，便于辅助技术区分。会话格那个标题链接自身文本已够，不再重复加。
         const sessionTitle = row.sessionTitle?.trim() || row.sessionId.slice(0, 8);
+        const blockReason = grantRevokeBlockReason(row);
         return (
-          <Link
-            to={agentSessionUrl(row.sessionId, { tab: 'approvals' })}
-            aria-label={`${t('agents.grantInventory.viewSession')} ${sessionTitle}`}
-          >
-            {t('agents.grantInventory.viewSession')}
-          </Link>
+          <Space size={8} wrap>
+            <Link
+              to={agentSessionUrl(row.sessionId, { tab: 'approvals' })}
+              aria-label={`${t('agents.grantInventory.viewSession')} ${sessionTitle}`}
+            >
+              {t('agents.grantInventory.viewSession')}
+            </Link>
+            {onRevoke && (
+              <GrantRevokeButton
+                row={row}
+                revoking={revokingKeys?.has(row.approvalKey) ?? false}
+                disabledReason={blockReason ? grantRevokeBlockedTitle(t, blockReason) : null}
+                onRevoke={onRevoke}
+              />
+            )}
+          </Space>
         );
       },
     },
@@ -123,7 +145,7 @@ export function buildGrantColumns(
     tool: 140,
     policyState: 120,
     expiresAt: 140,
-    action: 90,
+    action: 120,
   };
   return columns
     .filter((column) => column.key !== 'createdBy' && column.key !== 'decidedBy')

@@ -1,7 +1,10 @@
-import type { Repository } from "typeorm";
+import type { FindManyOptions, Repository } from "typeorm";
+import { FindOperator } from "typeorm";
 
 import {
   AgentApprovalsService,
+  SESSION_GRANT_REVOKE_MAX_PAGES,
+  SESSION_GRANT_REVOKE_PAGE_SIZE,
   computeApprovalPolicyFingerprint,
 } from "../agent-approvals.service";
 import type { AgentApproval } from "../../entities/agent-approval.entity";
@@ -16,7 +19,8 @@ import { AppError } from "../../../../common/errors/app-error";
  *  ③ `revokeSessionGrant` 抛 409（并发输家 / 已不可撤）→ 行进 `skipped`，其余行照撤；
  *  ④ 其它异常（DB 故障等）**上抛**，不吞；已落库的撤销不回滚；
  *  ⑤ `currentFingerprint === null` → 返回空且**不查库**（unknown 不当 stale 乱撤）；
- *  ⑥ 串行执行：逐行顺序撤销，不 `Promise.all` 打满池。
+ *  ⑥ 串行执行：逐行顺序撤销，不 `Promise.all` 打满池；
+ *  ⑦ keyset 分页：第 101 条 stale 授权必须被撤，硬上限 1000 条。
  *
  * 装配：真实 `AgentApprovalsService` + 内存假仓储；`revokeSessionGrant` 用 jest.fn
  * 替身模拟 409 / DB 故障 / 串行顺序，不复刻第二套撤销 UPDATE。
@@ -27,6 +31,102 @@ const DIGEST = "d".repeat(64);
 const EARLY = new Date("2026-12-10T00:00:00.000Z");
 const LATE = new Date("2026-12-17T00:00:00.000Z");
 const NOW = new Date("2026-12-10T08:00:00.000Z");
+
+function keyAt(index: number): string {
+  return `aprs-page-${index.toString(16).padStart(32, "0")}`;
+}
+
+type PagingWhere = Record<string, unknown>;
+type PagingFindOptions = FindManyOptions<AgentApproval> & {
+  where: PagingWhere | PagingWhere[];
+};
+
+/** 忠实模拟 keyset 分页 + 条件 UPDATE 的内存仓储。 */
+function makePagingService(initialRows: AgentApproval[]) {
+  const rows = initialRows.map((r) => ({ ...r }));
+  const revokedKeys: string[] = [];
+  let findCalls = 0;
+
+  const matchesBase = (row: AgentApproval, where: PagingWhere) => {
+    for (const [field, expected] of Object.entries(where)) {
+      const actual = row[field as keyof AgentApproval];
+      if (expected instanceof FindOperator) {
+        if (expected.type === "moreThan") {
+          if (!(actual > expected.value)) return false;
+        } else if (expected.type === "isNull") {
+          if (actual !== null && actual !== undefined) return false;
+        } else if (actual !== expected.value) {
+          return false;
+        }
+      } else if (actual !== expected) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const repo = {
+    find: jest.fn(async (options: PagingFindOptions) => {
+      findCalls += 1;
+      const branches = Array.isArray(options.where)
+        ? options.where
+        : [options.where];
+      return rows
+        .filter((row) => branches.some((branch) => matchesBase(row, branch)))
+        .sort((a, b) => {
+          const byExpiry =
+            (a.expiresAt?.getTime() ?? 0) - (b.expiresAt?.getTime() ?? 0);
+          if (byExpiry !== 0) return byExpiry;
+          return a.approvalKey.localeCompare(b.approvalKey);
+        })
+        .slice(0, options.take ?? Number.MAX_SAFE_INTEGER)
+        .map((r) => ({ ...r }));
+    }),
+    findOne: jest.fn(async (options: { where: PagingWhere }) => {
+      const row = rows.find((r) => r.approvalKey === options.where.approvalKey);
+      return row ? { ...row } : null;
+    }),
+    update: jest.fn(
+      async (criteria: PagingWhere, patch: Partial<AgentApproval>) => {
+        const row = rows.find((r) => r.approvalKey === criteria.approvalKey);
+        if (
+          !row ||
+          row.scope !== criteria.scope ||
+          row.status !== criteria.status ||
+          row.revokedAt !== null
+        ) {
+          return { affected: 0 };
+        }
+        Object.assign(row, patch);
+        revokedKeys.push(row.approvalKey);
+        return { affected: 1 };
+      },
+    ),
+  };
+  const svc = new AgentApprovalsService(
+    repo as unknown as Repository<AgentApproval>,
+  );
+  return {
+    repo,
+    svc,
+    rows,
+    revokedKeys,
+    get findCalls() {
+      return findCalls;
+    },
+  };
+}
+
+function staleBatch(count: number): AgentApproval[] {
+  return Array.from({ length: count }, (_, i) =>
+    makeRow({
+      id: `paging-${i}`,
+      approvalKey: keyAt(i),
+      expiresAt: new Date(NOW.getTime() + 60_000 + i * 60_000),
+      policyFingerprint: FP_OTHER,
+    }),
+  );
+}
 
 const FP = computeApprovalPolicyFingerprint({
   writeRequiresApproval: false,
@@ -101,6 +201,7 @@ describe("R303 · service：批量撤销 stale 会话级免审授权", () => {
       staleRow.approvalKey,
     ]);
     expect(out.skipped).toEqual([]);
+    expect(out.truncated).toBe(false);
     // 选行来自 listActiveSessionGrants（仓储 find）；current 行未进撤销写面。
     expect(repo.find).toHaveBeenCalledTimes(1);
   });
@@ -125,6 +226,7 @@ describe("R303 · service：批量撤销 stale 会话级免审授权", () => {
       nullFpRow.approvalKey,
     ]);
     expect(out.skipped).toEqual([]);
+    expect(out.truncated).toBe(false);
   });
 
   it("③ 409 行进 skipped，其余 stale 行照撤", async () => {
@@ -154,6 +256,7 @@ describe("R303 · service：批量撤销 stale 会话级免审授权", () => {
     expect(revoke).toHaveBeenCalledTimes(2);
     expect(out.skipped).toEqual([loser.approvalKey]);
     expect(out.revoked.map((r) => r.approvalKey)).toEqual([winner.approvalKey]);
+    expect(out.truncated).toBe(false);
   });
 
   it("④ 其它异常（DB 故障）上抛、不吞；不把失败行进 skipped", async () => {
@@ -191,7 +294,7 @@ describe("R303 · service：批量撤销 stale 会话级免审授权", () => {
 
     const out = await svc.revokeStaleSessionGrants(SESSION, null, "bob", NOW);
 
-    expect(out).toEqual({ revoked: [], skipped: [] });
+    expect(out).toEqual({ revoked: [], skipped: [], truncated: false });
     expect(repo.find).not.toHaveBeenCalled();
     expect(revoke).not.toHaveBeenCalled();
   });
@@ -230,5 +333,41 @@ describe("R303 · service：批量撤销 stale 会话级免审授权", () => {
       `start:${keys[2]}`,
       `finish:${keys[2]}`,
     ]);
+  });
+
+  it("⑦ 第 101 条 stale 授权也进入扫描并被真实撤销", async () => {
+    const all = staleBatch(SESSION_GRANT_REVOKE_PAGE_SIZE + 1);
+    const last = all[SESSION_GRANT_REVOKE_PAGE_SIZE];
+    const harness = makePagingService(all);
+    const out = await harness.svc.revokeStaleSessionGrants(
+      SESSION,
+      FP,
+      "bob",
+      NOW,
+    );
+
+    expect(harness.revokedKeys).toContain(last.approvalKey);
+    expect(out.revoked.map((r) => r.approvalKey)).toContain(last.approvalKey);
+    expect(out.truncated).toBe(false);
+  });
+
+  it("⑧ 上限 1000 条：找 10 页，第 1001 条不撤，truncated=true", async () => {
+    const limit =
+      SESSION_GRANT_REVOKE_PAGE_SIZE * SESSION_GRANT_REVOKE_MAX_PAGES;
+    const all = staleBatch(limit + 1);
+    const harness = makePagingService(all);
+    const out = await harness.svc.revokeStaleSessionGrants(
+      SESSION,
+      FP,
+      "bob",
+      NOW,
+    );
+
+    expect(harness.findCalls).toBe(SESSION_GRANT_REVOKE_MAX_PAGES);
+    expect(out.revoked).toHaveLength(limit);
+    expect(harness.revokedKeys).toHaveLength(limit);
+    expect(harness.revokedKeys).not.toContain(all[limit].approvalKey);
+    expect(harness.rows[limit].status).toBe("granted");
+    expect(out.truncated).toBe(true);
   });
 });

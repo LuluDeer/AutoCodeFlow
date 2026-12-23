@@ -52,7 +52,7 @@
  * ## 用法
  *
  *   node scripts/check-i18n-keys.mjs              # 扫本包（apps/executor-desktop）
- *   node scripts/check-i18n-keys.mjs --selftest   # 验证判据本身（7 条用例，含 4 条反证）
+ *   node scripts/check-i18n-keys.mjs --selftest   # 验证判据本身（10 条用例，含 texts-plan/后缀表形态正例）
  *   node scripts/check-i18n-keys.mjs --root <dir> # 指定包根（selftest 用）
  *
  * 默认根**由脚本位置推出**（`<本文件>/..`），不读 `process.cwd()`——否则从仓库根
@@ -136,16 +136,21 @@ export function extractObjectLiteral(src, name) {
 /**
  * 解析一个对象字面量里的**顶层**键与值。
  *
- * 只取深度 1 的 `'key': <value>`；嵌套对象（`texts-diag.ts` 没有，但表形态
- * 可能演化）不会被误当成键。值取到「同层的逗号」为止，供占位符提取用。
+ * 只取深度 1 的 `'key': <value>` 或 `key: <value>` 两种常见键形态；嵌套对象
+ * （表形态可能演化）不会被误当成键。值取到「同层的逗号」为止，供占位符提取用。
  */
 export function parseEntries(block) {
+  // 注释里常出现 `// R396: ...` / `// ... diff: ...` 这类伪键，先剥掉再扫，
+  // 否则无引号键识别会把注释说明当成词条，挤掉紧随其后的真键。
+  block = stripComments(block);
   const entries = new Map();
   let depth = 0;
   let quote = null;
   let i = 0;
   let keyStart = -1;
   let pendingKey = null;
+  let pendingKeyStart = -1;
+  let expectKey = true;
   while (i < block.length) {
     const c = block[i];
     if (quote) {
@@ -157,6 +162,8 @@ export function parseEntries(block) {
           const after = block.slice(i + 1).match(/^\s*:/);
           if (after) {
             pendingKey = block.slice(keyStart + 1, i);
+            pendingKeyStart = keyStart;
+            expectKey = false;
             keyStart = -1;
           } else {
             keyStart = -1;
@@ -166,8 +173,22 @@ export function parseEntries(block) {
       i += 1;
       continue;
     }
+    // 无引号标识符键（`git-change-review-texts.ts` 的 `title:` 形态）。
+    if (depth === 1 && expectKey && /[A-Za-z_$]/.test(c)) {
+      const m = /^[A-Za-z_$][\w$]*/.exec(block.slice(i));
+      if (m) {
+        const after = block.slice(i + m[0].length).match(/^\s*:/);
+        if (after) {
+          pendingKey = m[0];
+          pendingKeyStart = i;
+          expectKey = false;
+          i += m[0].length;
+          continue;
+        }
+      }
+    }
     if (c === "'" || c === '"' || c === '`') {
-      if (depth === 1 && keyStart < 0) keyStart = i;
+      if (depth === 1 && expectKey && keyStart < 0) keyStart = i;
       quote = c;
       i += 1;
       continue;
@@ -176,23 +197,24 @@ export function parseEntries(block) {
     if (c === '}' || c === ')' || c === ']') { depth -= 1; i += 1; continue; }
     if (c === ',' && depth === 1) {
       if (pendingKey !== null) {
-        entries.set(pendingKey, valueText(block, i, pendingKey));
+        entries.set(pendingKey, valueText(block, i, pendingKeyStart));
         pendingKey = null;
+        pendingKeyStart = -1;
       }
+      expectKey = true;
       i += 1;
       continue;
     }
     i += 1;
   }
-  if (pendingKey !== null) entries.set(pendingKey, '');
+  if (pendingKey !== null) entries.set(pendingKey, valueText(block, block.length, pendingKeyStart));
   return entries;
 }
 
 /** 从对象字面量里取出某个键对应的值文本（只用于占位符提取，不追求完整语义）。 */
-function valueText(block, commaIndex, key) {
-  const keyIdx = block.lastIndexOf(`'${key}'`, commaIndex);
-  if (keyIdx < 0) return '';
-  const colon = block.indexOf(':', keyIdx);
+function valueText(block, commaIndex, keyStart) {
+  if (keyStart < 0) return '';
+  const colon = block.indexOf(':', keyStart);
   if (colon < 0 || colon > commaIndex) return '';
   return block.slice(colon + 1, commaIndex);
 }
@@ -244,7 +266,19 @@ export function check({ root = PACKAGE_ROOT } = {}) {
     missingInEn: 0, missingInZh: 0, unknownRefs: 0, placeholderMismatch: 0,
   };
 
-  const textsFiles = walk(srcDir, [], { matchFile: (n) => /^texts-.*\.ts$/.test(n) });
+  // 两种常见命名都算文案表：`texts-*.ts`（前缀）与 `*-texts.ts`（后缀，
+  // 如 overview-texts.ts）。后缀族里只有真正含 ZH/EN 对象字面量的才纳表——
+  // 同名模块若不是 zh/en 表，不因为命名强行判结构错；一旦纳入，判据完全
+  // 同等严格（键集合/占位符/引用），不因命名不同而放宽。
+  const prefixTables = walk(srcDir, [], { matchFile: (n) => /^texts-.*\.ts$/.test(n) });
+  const sourceByFile = new Map();
+  const suffixTables = walk(srcDir, [], { matchFile: (n) => /-texts\.ts$/.test(n) })
+    .filter((file) => {
+      const src = readFileSync(file, 'utf8');
+      sourceByFile.set(file, src);
+      return Boolean(extractObjectLiteral(src, 'ZH') && extractObjectLiteral(src, 'EN'));
+    });
+  const textsFiles = [...prefixTables, ...suffixTables];
   // `texts.ts` 也是同一族的表（`lt` 的 139 个键），一并纳入——Round 9 的口径
   // 漏了它，而它恰恰是本地工作台最大的一张表。
   const rootTexts = join(srcDir, 'renderer', 'local-agent', 'texts.ts');
@@ -267,7 +301,7 @@ export function check({ root = PACKAGE_ROOT } = {}) {
   const collisions = [];
   for (const file of textsFiles) {
     const rel = relative(root, file).replace(/\\/g, '/');
-    const src = readFileSync(file, 'utf8');
+    const src = sourceByFile.get(file) ?? readFileSync(file, 'utf8');
     const zhBlock = extractObjectLiteral(src, 'ZH');
     const enBlock = extractObjectLiteral(src, 'EN');
     if (!zhBlock || !enBlock) {
@@ -362,7 +396,7 @@ export function check({ root = PACKAGE_ROOT } = {}) {
   return { structure, problems, counts };
 }
 
-// ── 自检（6 条：2 条正例 + 4 条反证 + 2 条结构红）──────────────────────
+// ── 自检（10 条：正例 + 反证 + 结构红 + texts-plan/后缀表形态）─────────────
 //
 // 立场与 `scripts/lib/guard-selftest.mjs` 一致：selftest 必须把守卫当**黑盒**
 // 跑子进程，断言退出码 + 关键文本。只调 `check()` 再 assert 是测函数不是测闸——
@@ -431,6 +465,10 @@ function fixtureRepo({ overrides = {}, callers = null } = {}) {
       'export function lt(key) { return ZH[key] ?? key; }',
       '',
     ].join('\n');
+  }
+  // 额外/任意路径的覆盖（texts-plan、后缀表等）：统一按 `src/` 相对路径落盘。
+  for (const [rel, content] of Object.entries(overrides)) {
+    files[`src/${rel}`] = content;
   }
   files['src/renderer/pages/SomePage.tsx'] =
     callers ?? [
@@ -622,6 +660,60 @@ export function selftest() {
       }
     },
   });
+
+  // ⑧ texts-plan.ts 当前形态：类型化 ZH/EN + 函数值 + 兼容别名 → 守卫必须认得出。
+  {
+    const planSrc = readFileSync(
+      join(PACKAGE_ROOT, 'src', 'renderer', 'local-agent', 'texts-plan.ts'),
+      'utf8',
+    );
+    subprocessCase(
+      '⑧ 【texts-plan.ts 当前形态】类型化 ZH/EN + 函数值 + 兼容别名 → 绿',
+      fixtureRepo({
+        overrides: {
+          'renderer/local-agent/texts-plan.ts': planSrc,
+        },
+      }),
+      {
+        code: 0,
+        contains: ['i18n 键位一致'],
+        absent: ['结构错误', '漏 en', '漏 zh', '不存在的键', '占位符'],
+      },
+    );
+  }
+
+  // ⑨ 反证·中英键不等：两侧各多一个独有键 ⇒ 必须双向点名，不能只报一边。
+  subprocessCase(
+    '⑨ 【中英键不等】zh 多 onlyZh、en 多 onlyEn → 红且双向点名',
+    fixtureRepo({
+      overrides: {
+        'renderer/local-agent/texts-connect.ts': tableSource({
+          header: 'connect',
+          zhExtra: ['connect.onlyZh'],
+          enExtra: ['connect.onlyEn'],
+        }),
+      },
+    }),
+    {
+      code: 1,
+      contains: ['漏 en', 'connect.onlyZh', '漏 zh', 'connect.onlyEn'],
+      absent: ['i18n 键位一致'],
+    },
+  );
+
+  // ⑩ 后缀表 `*-texts.ts` 与前缀表同等严格：overview-texts.ts 里 en 多一个键 ⇒ 红。
+  subprocessCase(
+    '⑩ 【后缀表】overview-texts.ts 形态的 en 独有键 → 红并点名',
+    fixtureRepo({
+      overrides: {
+        'renderer/pages/executor/overview-texts.ts': tableSource({
+          header: 'overview',
+          enExtra: ['overview.onlyEn'],
+        }),
+      },
+    }),
+    { code: 1, contains: ['漏 zh', 'overview.onlyEn'], absent: ['i18n 键位一致'] },
+  );
 
   let failed = 0;
   for (const { name, fn } of SELF_CASES) {
