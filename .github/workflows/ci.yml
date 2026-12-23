@@ -454,10 +454,97 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096 --experimental-vm-modules
 
   # 迁移链 + e2e 保持单一串行 job（并行时 admin seed 存在 users_email_key 竞态）。
-  admin-api-e2e:
+  # ── admin-api 真栈 e2e（2026-12-23 拆 3 分片 + 独立真栈组）──────────────
+  # 改造前单 job 串行 13 步，develop push 实测 947s，其中 `E2E (auth/executors/
+  # tasks/approvals)` 单独 683s（--runInBand 是为规避 admin seed 的 users_email_key
+  # 竞态，不是用例必须串行）。现在：
+  # · 3 个分片各用**独立数据库 + 独立 runner**，`jest --shard=N/3 --runInBand`
+  #   在库内仍串行（保留 scale/seed 语义），跨片互不共享 DB ⇒ 竞态消失；
+  # · 其余真栈步骤（heartbeat/pg race、agent realtime、attemptseq、hardening、
+  #   audit-verify）本就自建一次性库，收进一个并行 job。
+  # 逐条 `npm run` / `bash scripts/...` 文本保留 ⇒ check-api-e2e-collected /
+  # check:e2e-skip-headers 等静态判据不变。
+  admin-api-e2e-shard:
     needs: changes
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 25
+    if: (needs.changes.outputs.api == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        env:
+          POSTGRES_USER: autoflow
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: autoflow_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: public.ecr.aws/docker/library/redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_USERNAME: autoflow
+      DB_PASSWORD: test
+      DB_DATABASE: autoflow_e2e_shard_${{ matrix.shard }}
+      REDIS_HOST: localhost
+      REDIS_PORT: 6379
+      JWT_SECRET: test-jwt-secret-32chars-long-here
+      JWT_REFRESH_SECRET: test-refresh-secret-32chars-long
+      EXECUTOR_SECRET: test-executor-secret
+      INITIAL_ADMIN_USERNAME: admin
+      INITIAL_ADMIN_PASSWORD: admin123
+      AI_PROVIDER: disabled
+      SEC_SECRETS_KEY: 4a6b8c0d2e1f3a5b7c9d0e2f4a6b8c0d2e1f3a5b7c9d0e2f4a6b8c0d2e1f3a5b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            apps/admin-api/package-lock.json
+            apps/executor-node/package-lock.json
+      - run: npm ci
+        working-directory: apps/admin-api
+      # AttemptSeq 的子进程夹具直接跑 apps/executor-node/src 源码，express 等运行时
+      # 依赖从 executor-node 自己的 node_modules 解析（本 job 只装 admin-api 依赖时
+      # CI 报 Cannot find module 'express'）；与 selftests job 同款两处都装。
+      - run: npm ci --no-audit --no-fund
+        working-directory: apps/executor-node
+      # 每个 runner 的 PG 服务只建了 autoflow_test；分片库按 shard 号独立创建，
+      # 从根上消除跨片共享 DB 导致的 users_email_key 竞态。
+      - name: Create shard database
+        working-directory: apps/admin-api
+        # 不依赖 runner 是否预装 createdb：用 admin-api 已装的 pg 客户端建库。
+        run: |
+          node -e "const {Client}=require('pg');(async()=>{const c=new Client({host:'localhost',user:'autoflow',password:'test',database:'autoflow_test'});await c.connect();await c.query('CREATE DATABASE \"autoflow_e2e_shard_${{ matrix.shard }}\"');await c.end();})().catch(e=>{console.error(e);process.exit(1)})"
+      - name: Apply migrations for e2e
+        run: npm run migration:run
+        working-directory: apps/admin-api
+      - name: Verify e2e migration readiness
+        run: npm run check:e2e-migration-readiness
+      - name: E2E shard ${{ matrix.shard }}/3 (auth / executors / tasks / Agent approvals)
+        run: npm run test:e2e -- --runInBand --shard=${{ matrix.shard }}/3
+        working-directory: apps/admin-api
+
+  admin-api-e2e-extra:
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     if: (needs.changes.outputs.api == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     services:
       postgres:
@@ -515,59 +602,26 @@ jobs:
       # CI 报 Cannot find module 'express'）；与 selftests job 同款两处都装。
       - run: npm ci --no-audit --no-fund
         working-directory: apps/executor-node
-      # e2e 前置：全新库跑完整迁移链建表（NODE_ENV 非显式 production 时
-      # migrationsRun=false，app 不自动跑迁移）
-      - name: Apply migrations for e2e
+      - name: Apply migrations for real-stack checks
         run: npm run migration:run
         working-directory: apps/admin-api
-      # R58：迁移就绪守卫——台账行数必须等于代码迁移数，否则 e2e 的「日志 0 条」等断言
-      # 会把「测试库迁移落后」伪装成代码回归（本轮真实踩到）。DB_DATABASE 由本 job env 提供。
-      - name: Verify e2e migration readiness
-        run: npm run check:e2e-migration-readiness
-      # --runInBand：三个 e2e suite 各自 bootstrap 完整 AppModule，并行时
-      # admin seed 存在 users_email_key 竞态；串行执行消除竞态。
-      # ── R99（2026-11-06）：真机 PG 并发自检（必须 DATABASE_URL；缺失则 SKIP 并打印原因）
-      # ── R119（2026-11-06）：心跳×派发 race（**needs-env 类，链外**；时序型不进门禁）
-      # 无 docker ⇒ SKIP 打印 + exit 0；R110_STRIP_GREATEST=1 ⇒ exit 1（机制证明）
       - name: Heartbeat dispatch race (needs-env, R119)
         run: npm run test:heartbeat-race
         timeout-minutes: 15
-
       - name: PG race selftests (R99)
         env:
           DATABASE_URL: postgres://autoflow:test@localhost:5432/autoflow_test
         run: npm run test:pg-race
         timeout-minutes: 10
-
-      - name: E2E (auth / executors / tasks / Agent approvals)
-        # 堆已由 package.json 的 test:e2e 抬到 8GB（--runInBand 下全部套件共用
-        # 1 个 jest 进程，默认 ~4GB 在 run 48621663347 被吃满后 exit 134）。
-        run: npm run test:e2e -- --runInBand
-        working-directory: apps/admin-api
-      # Agent 实时流 / 跨副本控制 L3：同源 PG/Redis services，脚本自建并丢弃
-      # 一次性 DB/Redis 逻辑库，单 Jest 进程 --runInBand；断言摘要缺失即红。
       - name: Agent realtime cross-instance L3 (throwaway PG/Redis)
         run: bash scripts/verify-agent-realtime.sh
         timeout-minutes: 15
-      # AttemptSeq HTTP 真栈（一次性 PG 库 + 执行器子进程；复用本 job PG/Redis services）。
-      # 此前该 spec 两种 jest 配置都不收集、CI 无引用（ledger TEST-01）；入口为专用
-      # verify 脚本（自建库/迁移/清库，--runTestsByPath 执行），由 check:api-e2e-collected
-      # 守卫钉住收集面与 review_by。
       - name: AttemptSeq HTTP real-stack (throwaway PG/Redis, executor child)
         run: bash scripts/verify-attemptseq-http.sh
         timeout-minutes: 15
-      # 广播槽 / attemptSeq-PG / 超时策略 / 暂停恢复 真栈（一次性 PG 库）。
-      # broadcast-slot-e2e.spec.ts 此前文件名不匹配 e2e 配置 testRegex，被两侧漏收（ledger TEST-01）。
       - name: Broadcast slot + attemptSeq-PG real-stack (throwaway PG/Redis)
         run: bash scripts/verify-hardening-realstack.sh
         timeout-minutes: 15
-      # SEC-10 / S3-2：真机 PG 复核公共 audit_logs 的 append-only 纵深。
-      # 口径：干预 e2e（orchestration-intervention-audit.e2e-spec）把审计行写进
-      # 每用例独立 schema（iv_audit_<run8>，afterAll DROP SCHEMA），公共表子集为空
-      # ⇒ intervention-audit 在此按 skip 处理、不判红；行级干预断言（六动作 + 三处置
-      # + actor/before/after 一致性）由该 e2e spec 自身覆盖。本步只验公共表的触发器
-      # 安装、受控写试拒绝、序列一致；不要在此步加 --require-audit（公共子集按设计
-      # 为空）。事后核对仍存在的独立 schema 用 `node scripts/audit-verify.mjs --schema <name>`。
       - name: Audit append-only verify (real PG, public schema)
         run: node scripts/audit-verify.mjs
 

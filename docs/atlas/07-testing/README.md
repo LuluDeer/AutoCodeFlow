@@ -80,7 +80,7 @@ ls scripts/*selftest* | wc -l                                                   
 | `npm run typecheck:all` / `lint:all` | 类型 / 规范（executor-node 的 `lint:node` 显式跳过，ARCH-20） |
 | `bash scripts/e2e-full.sh` | 全链 e2e 编排（`SKIP_DOCKER=1` 复用外部 PG/Redis），见 [e2e-testing.md](e2e-testing.md) |
 
-## CI 里的测试相关 job（ci.yml 实测 51 个 job）
+## CI 里的测试相关 job（ci.yml 实测 52 个 job）
 
 | job | 内容 |
 |---|---|
