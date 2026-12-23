@@ -27,6 +27,12 @@
 - **偏差钉住**：deny 后端不接收 reason，CLI `--reason` 显式 exit 2 不静默吞；MCP 未暴露 nodeId 内部字段。
 - **验证（单测/内存替身级）**：acf-cli 全量 586、mcp-server 全量 527、两包 tsc/eslint、check-interface-maps 67 工具一致；未做真实后端集成。
 - **CI 三红修复（PR #257）**：check-migrations = cli.md 缺 employee 节（74→81）+ atlas 测试文件数漂移 + 4 工具未登记 DTO 对账映射（`employee_chat_start` 参数改名与 DTO 同名 `prompt`、分页 schema 内联使 .min/.max 可对账、query 分支补 localParams 支持）；mcp-server-test = 工具面探针期望数 63→67；selftests-misc = 4 工具未做 Agent 闸门决定（显式排除：desk 面是人/外部操作者的 grant 身份面，内部 Agent 借身份派活属自我引用）。本地等价检查全绿（静态守卫 + 单测级）；deploy-script 2 例为本机无 Docker 的环境差异，CI runner 不受影响。
+## 本次交接（2026-12-23 · 执行器线第一批：员工派活到 personal 节点 ADR-055 纵切）
+
+- **依据**：ADR-054 二期「打通干活面」；本批新增 [ADR-055](adr/adr-055-employee-dispatch-to-personal-node.md) 裁决通道选型（会话内受治理工具 + 既有 pinned 派发，不新造执行通道）并落地首批纵切。基线 `develop@d25cc19`，分支 `feat/executor-local-capability`。
+- **交付**：新工具 `dispatch_to_my_node`（仅 employee_chat 白名单、能力键 `node.dispatch`、逐工具人工闸、任务/节点双归属收窄、控制参数硬拒绝），派发走 `TaskService.trigger` 既有路径（D-11 前置闸内部再验）；修复 `task_executions.agentSessionId` 列无写入点（`toExecutionTriggerColumns` 统一写列），会话→执行→产物可回流。桌面侧零改动。本地能力目录级授权只交探查结论（ADR-055 决策 5），未实现。
+- **验证（最高：单测/内存替身 + 静态守卫）**：dispatch 归属 spec（拒绝路径 trigger 零调用、放行恰一次）、触发谱系 spec、gate-inventory/registry/capability-map/declaration-binding 共 8 suites 全绿；admin-api `tsc --noEmit` 绿；改动文件 eslint 绿；`check-size-caps` 全量通过（tool-registry 基线 1249→1252 重签，规格本体在 dispatch-to-my-node.ts）。未做真 PG/真执行器端到端与 make check 全量（本机无 CodeGraph）。
+- **残余/后续**：管理员需登记能力键 `node.dispatch` 并纳入员工发布版本才可用（fail-closed）；能力策略配 ask 会与逐工具闸双审批，推荐配 allow；会话详情挂产物列表读面与中台线二期协调；真机验收须断言派发→本机执行→产物回会话与跨用户 403 审计行。
 
 ## 本次交接（2026-12-22 · R37 发布冲刺：R36 遗留清零 + 21 条新审计缺陷 + CI 全绿攻坚）
 

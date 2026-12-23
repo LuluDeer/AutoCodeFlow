@@ -59,6 +59,10 @@ import { EmployeeEvaluationService } from "../../employee/evaluation/employee-ev
 import { EmployeeDecisionService } from "../../employee/decision/employee-decision.service";
 // P2-B：资源租约（EmployeeLeaseModule 为 @Global，构造器 @Optional 注入）。
 import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+// ADR-055：dispatch_to_my_node 执行体（归属收窄逻辑独立成文件便于单测）；
+// NodeService 经 ModuleRef 惰性解析，AgentModule 不 import NodeModule。
+import { dispatchToMyNode } from "./dispatch-to-my-node";
+import { NodeService } from "../../node/node.service";
 
 /**
  * 逃生门：Agent 侧部署是否强制要求人工审批。
@@ -157,6 +161,8 @@ export class ToolBinderService implements OnModuleInit {
     // P1 S2：员工会话的 raise_decision（仅 employee_chat 白名单放行）
     // P3-B：主管裁决 resolve_subordinate_decision（employee_run / employee_chat）
     this.bindDecisionTools();
+    // ADR-055：员工会话派活到本人 personal 执行器（仅 employee_chat）。
+    this.bindDispatchTools();
     // 剩余声明工具的收口绑定（此前「声明了却没人 register」的那一批）
     this.bindRemainingTools();
     this.logger.log(
@@ -1168,6 +1174,64 @@ export class ToolBinderService implements OnModuleInit {
         "resolve_subordinate_decision",
       );
       return decisions.resolveByManagerFromSession(ctx?.sessionId, args);
+    });
+  }
+
+  /**
+   * ADR-055：dispatch_to_my_node。归属收窄在 dispatch-to-my-node.ts；
+   * 这里只装配端口：会话快照（sessionRepo）、任务（TaskService.findOne）、
+   * 本人节点（NodeService.listMine，ModuleRef 惰性解析）、派发走
+   * TaskService.trigger 既有路径（D-11 前置闸在其内部，触发上下文带
+   * agentSessionId 使执行行/产物可回流会话）。
+   */
+  private bindDispatchTools(): void {
+    this.api.register("dispatch_to_my_node", async (args, ctx) => {
+      const repo = this.sessionRepo;
+      if (!repo) {
+        throw new Error(
+          "dispatch_to_my_node: 会话仓储未装配（内部装配错误），未派发",
+        );
+      }
+      const nodes = this.resolveAdjacent(NodeService, "dispatch_to_my_node");
+      return dispatchToMyNode(args, ctx?.sessionId, {
+        loadSession: async (sessionId) => {
+          const session = await repo.findOne({ where: { id: sessionId } });
+          return session
+            ? { kind: session.kind, createdBy: session.createdBy ?? null }
+            : null;
+        },
+        loadTask: async (taskId) => {
+          const task = (await this.tasks.findOne(taskId)) as {
+            id: string;
+            ownerUserId: number | null;
+            executorId: string | null;
+          };
+          return {
+            id: task.id,
+            ownerUserId: task.ownerUserId ?? null,
+            executorId: task.executorId ?? null,
+          };
+        },
+        listMyNodes: async (userId) =>
+          (await nodes.listMine(userId)).map((n) => ({
+            id: n.id,
+            ownerUserId: n.ownerUserId ?? null,
+            executorId: n.executorId ?? null,
+            capabilityProfile: n.capabilityProfile,
+            status: n.status,
+          })),
+        trigger: (taskId, params, userId, sessionId) =>
+          this.tasks.trigger(
+            taskId,
+            { ...(params ? { params } : {}) } as never,
+            { id: userId, role: UserRole.USER },
+            "agent",
+            buildAgentSessionTriggerContext({
+              sessionId,
+              actor: { id: userId },
+            }),
+          ),
+      });
     });
   }
 

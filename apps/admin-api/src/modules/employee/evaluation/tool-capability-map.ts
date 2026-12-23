@@ -26,6 +26,9 @@ const TOOL_CAPABILITY_MAP: Readonly<Record<string, string>> = {
   // P3-B 主管裁决：L2 主管员工的发布版本 capability_set 必须包含该 key，
   // 才可能通过 employee_run/employee_chat 的 E 层能力求值。
   resolve_subordinate_decision: "decision.resolve",
+  // ADR-055：派活到本人 personal 执行器；员工发布版本 capability_set 必须
+  // 包含该 key（管理员先在能力注册表登记），否则 employee_chat 门禁拒绝。
+  dispatch_to_my_node: "node.dispatch",
 };
 
 export type ToolCapabilityResolution =
