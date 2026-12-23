@@ -9,6 +9,42 @@
   ],
   "changes": [],
   "fragments": {
+    "a2a": {
+      "codes": [
+        {
+          "code": "A2A_IDEMPOTENCY_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "A2A_TASK_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "A2A_UNSUPPORTED_PROTOCOL_VERSION",
+          "status": 400
+        }
+      ]
+    },
+    "app-client": {
+      "codes": [
+        {
+          "code": "APP_CLIENT_NAME_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "APP_CLIENT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "APP_CLIENT_REDIRECT_URI_INVALID",
+          "status": 400
+        },
+        {
+          "code": "APP_CLIENT_REVOKED",
+          "status": 409
+        }
+      ]
+    },
     "application": {
       "codes": [
         {

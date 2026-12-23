@@ -67,9 +67,39 @@
 | 18:00 | 建集成分支 `integration/r38`，合并 5 分支 | `git log`：5 个 merge commit |
 | 18:03 | `make check` 集成验证 | `artifacts/cache/make-check2.log`：20/20 PASS，EXIT=0 |
 | 18:05 | 派发 6 个 agent（3 修 + 3 调研） | fix-sizecaps / fix-toolcount / fix-desktop-bundle / gap-skills / gap-a2a / gap-authz |
+| 18:18 | S1 修复提交 `a7530beff` + 推 develop | `make check` 17/17；CI run 51307689818 |
+| 19:05 | 三份缺口调研落盘并入 `docs/plan/r38/` | 技能市场 434 行 / A2A 333 行 / 应用授权 345 行 |
+| 19:20 | S2 三条 P0 实现落地（四个主题提交） | `bcfb72fd3` capability、`addddf251` a2a、`c68a89fb3` app-clients、`ee8dcb3eb` 接线与生成物 |
+| 19:30 | 守卫面逐条收口 | `eb5681350`（凭据列 / 枚举 / 类型棘轮 / 覆盖基线 462-480） |
 
-## 6. 已知边界
+## 6. S2 · 三条 P0 落地（本轮功能增量）
+
+调研产出后按「不动他人写域、纯加性、依赖顺序」挑了三条 P0 并行实现，写域互斥、迁移号预分配（0248/0249/0250），lead 独占 `app.module.ts`、生成链与守卫面。
+
+| 缺口 | 本轮落地 | 关键设计 |
+|---|---|---|
+| 技能市场 P0-1：目录读面无可见性过滤（**任何登录用户都能列全部能力**） | `GET /capabilities` 服务端过滤+分页（kind/visibility/sourceType/q）、新增 `GET /capabilities/:key`；列表与详情同一判据 | `findAll()` 的**全量对账语义保留**给 `resolveFor`/`dumpFor`（改的是控制器层，不是内部服务），避免把对账面收窄；`project` 可见性当前 fail-closed 仅 ADMIN（`capabilities` 无项目归属列，放行即泄露） |
+| 技能市场 P0-3：清单无可校验指纹 | `contentHash` 纯函数 + 列 + 迁移回填；create/update 服务端派生，请求体带该字段一律 400 | 规范化**复用** `sop-frontmatter` 的 `stableStringify`（不自创第二种 canonical 化）；`resolve`/`dump` 只作附加字段，ADR-040 的 dump 三栏契约一字未动 |
+| A2A：对外无协议面（只有一堆工具） | Agent Card 发现（公开常量卡）+ `POST /a2a/tasks`（202 句柄）/ 查 / 取消 | ADR-050 红线：派发复用 `EmployeeDeskService.startSession`、状态复用 `work_item` 状态机、取消复用 `requestAbort`；`a2a_task` 只是映射行、**无 state 列**（状态读时派生，杜绝两处漂移） |
+| 应用授权 P0-1：平台能答「你是谁」但答不了「你让谁代表你做什么」 | `app_clients` 注册表：client_id + secret 哈希 + 精确回调白名单 + 撤销终态 | 回调白名单**逐字节精确匹配**且两侧都要求 WHATWG 规范形态（挡 `../`、大写主机、默认端口、userinfo、fragment、通配）；secret 前缀 `acfcs_` 与 `acf_` 分流标记互不为前缀 |
+
+命名口径：第三方接入方统一叫「接入客户端 / `app_client`」，避免与既有「应用（application，被部署的业务应用）」撞名（调研 §4.3 P2-3）。
+
+## 7. 验收（分级，不越级）
+
+| 级别 | 证据 | 覆盖 |
+|---|---|---|
+| 静态守卫 | `npm run test:guards:repo` 157/157 段 | 迁移注册/对称、索引漂移、枚举漂移、凭据列、类型棘轮、响应 schema 覆盖（462/480）、API 错误格式（542/542）、审计动作、atlas 计数、docs 9/9 |
+| 单测 | `make check` 8/8 PASS；新模块 **47 suites / 647 tests**（其中 a2a 7 suites 61 例、app-clients 5 suites 66 例、capability 读面/指纹 53 例） | 分支逻辑、反证用例（他项目能力 404、改一字段指纹必变、回调变形全拒、撤销恒 false） |
+| 真进程内集成（真 PG） | 本机 `autoflow` 库执行 `migration:run`：**206 条台账**；`capabilities` **184 行全部回填 contentHash**；`a2a_task`/`app_clients` 建表 + 7 个索引（含 `uq_a2a_task_caller_idempotency`、`uq_app_clients_clientId`、`uq_app_clients_name`）；`autoflow_test` 台账 206=206，e2e 就绪守卫绿 | 三张新表的 DDL、回填幂等、唯一约束真实存在 |
+| **未做** | 浏览器/真机：市场页签「浏览→详情→指纹」真实点击、A2A 拿卡→建任务→轮询→取消的真进程链路、接入客户端注册页 | 这三条留待下一阶段 |
+
+## 8. 已知边界
 
 - `make check` 只到「单测/静态」级，**不证明**真实进程集成与浏览器路径。
-- 桌面端 bundle 与 e2e 类红灯未在本地复现（本机为 macOS，部分 job 在 Linux runner）。
-- 调研清单尚在产出中，P0 项未经裁决前不进入 S2 实现。
+- 迁移的 **down（revert drill）** 只过了静态对称守卫（`check:migration-symmetry` 206/0），本机未逐个执行 down/up；CI 的 `admin-api-migrations` job 会做 revert drill。
+- `capabilities.contentHash` 保持 **NULLABLE**：仓库里十余处裸 SQL 种子（e2e/real-pg）直接 INSERT，加 NOT NULL 会整片转红，而给默认值等于伪造指纹。写入路径强制派生、读路径现算兜底，等种子统一走 service 后再收紧。
+- `project` 可见性 = 仅 ADMIN 是**临时 fail-closed**：等 P0-4 的 `capability_installations` 带来归属维度后再开。
+- A2A 的 `callerApiKeyId` 仍借 Key 属主身份（P0-4 未做），卡片显式声明 `delivery.webhook=false`（P0-2 未做）。
+- 桌面端 `desktop-macos-bundle` / `desktop-uv-bundle-gate` 的「failure」实为 **cancelled**（并发组取消、steps 为空），非代码问题；本机 drift 校验 exit 0。
+- 调研文档里标注的 R1/R6 未核实项、R5 索引库不可读等边界保留在各自文档的「残余」节。

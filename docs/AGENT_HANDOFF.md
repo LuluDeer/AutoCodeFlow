@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-23 · R38 功能推进与分支收口：5 分支合一 + 技能市场/A2A/应用授权三条 P0）
+
+- **依据 / 计划**：唯一台账 [2026-12-23-r38-feature-push.md](plan/rounds/2026-12-23-r38-feature-push.md)；缺口调研 [r38/gap-skill-marketplace.md](plan/r38/gap-skill-marketplace.md) / [gap-a2a-collab.md](plan/r38/gap-a2a-collab.md) / [gap-app-authorization.md](plan/r38/gap-app-authorization.md)。基线 `develop@d25cc195e`。
+- **为什么阶段化**：用户明确「一个功能做完就全量验一次太慢，阶段性搞更快」。5 个在飞功能分支（PR #254~#258）**互相零代码冲突**（只有 `AGENT_HANDOFF.md` 与 `docs/adr/README.md` 两处索引冲突，按并集解决），故先合成单一集成分支、一次 `make check`、一次推送，而不是 5 轮全量 CI。
+- **CI 归因纠偏（重要）**：`gh pr checks` 把 **cancelled 也显示成 fail**。逐 job 查 API 后：`desktop-macos-bundle` / `desktop-uv-bundle-gate` 全部是 **cancelled 且 steps 为空**（并发组取消，一步没跑）；`check-migrations` 的 `static-g-28` 是**分支基线早于 R37 的 review_by 续期**，合到当前 develop 即自愈（本地 `check-size-caps` + `--selftest 47/47` 绿，**未改任何基线数据**）；`admin-api-test (3)` 有一半是 Docker Hub 限流。真正的代码级红只有一个模式：**PR254 的会话归属校验让老夹具失效**（缺 `createdBy` → 被判非本人 → 与「会话不存在」同形 404），修夹具而非放宽断言。
+- **S2 三条 P0（本轮功能增量）**：① 技能市场 P0-1 目录可见性读面（此前**任何登录用户都能列全部能力**，`visibility` 是死字段）+ P0-3 内容指纹；② A2A Agent Card 发现面 + 入站委派任务句柄（ADR-050 红线：派发复用 `EmployeeDeskService.startSession`、状态复用 `work_item` 状态机、取消复用 `requestAbort`，新表只是映射行、无 state 列）；③ 应用授权 P0-1 接入客户端注册表（精确回调白名单 + secret 哈希 + 撤销终态）。迁移号预分配 0248/0249/0250，三条 agent 写域互斥，`app.module.ts`/生成链/守卫面由 lead 独占。
+- **落地口径**：`findAll()` 的全量对账语义**保留**（收窄在控制器层，不动 `resolveFor`/`dumpFor`）；指纹规范化**复用** `sop-frontmatter` 的 `stableStringify`（不自创第二种 canonical 化），`resolve`/`dump` 只作附加字段；回调白名单逐字节精确匹配 + 两侧都要求 WHATWG 规范形态；`app_clients.secretHash` 补 `select:false`，唯读面显式列 select。
+- **验证（分级）**：静态 `test:guards:repo` **157/157 段**；单测 `make check` **8/8**、新模块 **47 suites / 647 tests**；**真 PG**（本机 `autoflow`）迁移 206 条台账、`capabilities` **184/184 行回填 contentHash**、`a2a_task`/`app_clients` 建表 + 7 索引真实存在；`autoflow_test` 台账 206=206 使 e2e 就绪守卫绿。**未做**：浏览器路径（市场页签浏览→详情→指纹）、A2A 真进程链路（拿卡→建任务→轮询→取消）、迁移 down 的本机逐个 drill（只过静态对称守卫，CI 会做 revert drill）。
+- **边界/残余**：`project` 可见性当前 fail-closed 仅 ADMIN（`capabilities` 无项目归属列，放行即泄露，等 P0-4 `capability_installations`）；`contentHash` 保持 NULLABLE（十余处裸 SQL 种子直接 INSERT，加 NOT NULL 会整片转红，给默认值等于伪造指纹）；A2A 仍借 API Key 属主身份（P0-4 未做）、`delivery.webhook=false` 已显式声明（P0-2 未做）。
+
 ## 本次交接（2026-12-23 · 客户端数字员工第三模式一期）
 
 - **依据**：ADR-054（客户端数字员工原生模块，第三模式）；用户拍板「先 ADR 再一期原生模块」，员工形态按拟人化同事+聊天优先（原型 v2 用户确认满意），三模式切换用展开式胶囊（选中才显示文字，解英文标签占位）。分支 `feat/client-employee-module`，基线 develop@d25cc19。
