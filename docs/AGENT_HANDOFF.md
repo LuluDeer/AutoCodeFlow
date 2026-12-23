@@ -23,6 +23,8 @@
 - **落地口径**：`findAll()` 的全量对账语义**保留**（收窄在控制器层，不动 `resolveFor`/`dumpFor`）；指纹规范化**复用** `sop-frontmatter` 的 `stableStringify`（不自创第二种 canonical 化），`resolve`/`dump` 只作附加字段；回调白名单逐字节精确匹配 + 两侧都要求 WHATWG 规范形态；`app_clients.secretHash` 补 `select:false`，唯读面显式列 select。
 - **验证（分级）**：静态 `test:guards:repo` **157/157 段**；单测 `make check` **8/8**、新模块 **47 suites / 647 tests**；**真 PG**（本机 `autoflow`）迁移 206 条台账、`capabilities` **184/184 行回填 contentHash**、`a2a_task`/`app_clients` 建表 + 7 索引真实存在；`autoflow_test` 台账 206=206 使 e2e 就绪守卫绿。**未做**：浏览器路径（市场页签浏览→详情→指纹）、A2A 真进程链路（拿卡→建任务→轮询→取消）、迁移 down 的本机逐个 drill（只过静态对称守卫，CI 会做 revert drill）。
 - **边界/残余**：`project` 可见性当前 fail-closed 仅 ADMIN（`capabilities` 无项目归属列，放行即泄露，等 P0-4 `capability_installations`）；`contentHash` 保持 NULLABLE（十余处裸 SQL 种子直接 INSERT，加 NOT NULL 会整片转红，给默认值等于伪造指纹）；A2A 仍借 API Key 属主身份（P0-4 未做）、`delivery.webhook=false` 已显式声明（P0-2 未做）。
+- **S3 收口与 CI 转绿（最后一轮）**：admin-api **整包 934 suites / 13611 tests 通过**（两次复现）；`test:guards:repo` **157/157 段 EXIT=0**；CI run `51350052198` 上此前两处红（`admin-web-build` 的 i18n 动态键、`check-migrations` 的 ADR-026 守卫）已转绿，仅余 `admin-web-coverage-shard (3)`（审计资源筛选清单没跟上新模块写入的 `capability-installation`，补清单后 `037ba220e`）。安装服务的卸载/版本升级由「读行→整行 save」改为条件 `update` 并按 **ADR-026 决策 3** 命中 0 行 warn 让位（幂等返回，不抛 500）；创建路径的纯 INSERT 保留整行 save，基线 41→42 并在 `$comment` 写明理由。
+- **新坑位**：`audit-action-labels` 是**后端树 vs 前端清单**的跨端全局求差，与改动的后端 service 不构成「相邻」，`make check --files` 抓不到；新增「会写审计的 service」必须显式跑 `apps/admin-web/src/__tests__/audit-*.test.ts`。
 
 ## 本次交接（2026-12-23 · 客户端数字员工第三模式一期）
 

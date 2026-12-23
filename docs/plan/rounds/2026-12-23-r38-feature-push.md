@@ -144,3 +144,22 @@ cd apps/admin-api && DB_HOST=127.0.0.1 DB_DATABASE=autoflow_test \
   DB_PASSWORD=<infra 密码> npx --node-options='--experimental-vm-modules' jest --maxWorkers=2
 ```
 
+
+## 10. 收口（最后一轮实测数字）
+
+| 门 | 命令 / 对象 | 结果 |
+|---|---|---|
+| 静态守卫全量 | `npm run test:guards:repo` | **157/157 段 ok、0 fail、EXIT=0**（`/tmp/guards8.log`） |
+| 单测整包 | `apps/admin-api`（`DB_DATABASE=autoflow_test`，见 §9.3） | **934 suites / 13611 tests 通过**，2 skipped suites / 9 skipped，两次复现一致 |
+| 收窄门 | `node scripts/check.mjs --files …` | 每次改动 **PASS**（typecheck + lint + 相邻测试） |
+| CI | run [51350052198](https://github.com/LuluDeer/AutoCodeFlow/actions/runs/51350052198)（head `a48b90c9d`） | `admin-web-build`（i18n 动态键）与 `check-migrations`（ADR-026 守卫）**转绿**；仅剩 `admin-web-coverage-shard (3)` 红 |
+
+### 10.1 最后三处红与改法
+
+1. **i18n 动态键**（`admin-web-build`）：`CapabilitiesInstallsSection` 的 `t(SCOPE_LABEL_KEY[value])`、`CapabilitiesMarketTab` 的 `t(\`…\${state}\`)` 静态不可抽取 → 改为三/三条**字面量键**函数（`scopeLabel` / `installStateLabel`），语义不变。
+2. **ADR-026 无条件状态写**（`check-migrations` 的 static guard 汇总项）：安装服务的「卸载」与「版本快照升级」原本是「读行 → 整行 save」。改为带前置状态的 `update`：卸载 `WHERE id AND uninstalledAt IS NULL`，升级 `WHERE id AND version=读到的版本 AND uninstalledAt IS NULL`；命中 0 行按 **ADR-026 决策 3 warn 让位**（卸载幂等返回、升级返回最新行），不抛 500。创建路径仍是 `create` 后的纯 INSERT，基线 `wholeRowSaves` 41→42 并在 `$comment` 写明理由（沿用 `signoffs.wholeRowSaves`）。
+3. **审计资源筛选清单**（`admin-web-coverage-shard (3)`）：`audit-action-labels` 守卫拿「后端源码写入的 resource 集合」与 `resourceOptions` 选项求差，新模块写入 `capability-installation` 而清单没跟上（37 vs 36）→ 补进 `audit.group.configExecutor`。
+
+### 10.2 新增坑位：跨端全局扫描型守卫不听 `--files` 的相邻关系
+
+`audit-action-labels` 是**后端树 vs 前端清单**的跨端求差，与改动的后端 service 不构成「相邻」，所以 `make check --files apps/admin-api/…/capability-installation.service.ts` 全绿也照样会在 CI 红。**凡是新增「会写审计的 service」，必须显式跑 `apps/admin-web` 的 `src/__tests__/audit-*.test.ts`**，别只信 `--files` 的那几项。
