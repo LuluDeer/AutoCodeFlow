@@ -13,6 +13,7 @@ import {
   Sparkles,
   Sun,
   Terminal,
+  Users,
 } from 'lucide-react';
 import { shortcutLabel } from '../../shortcuts/platform';
 import type { ThemeMode } from '../../theme/theme-mode';
@@ -45,6 +46,7 @@ const NAV_SPECS: readonly NavSpec[] = [
   { id: 'apps', tab: 'apps', labelKey: 'palette.nav.apps', keywords: 'apps deployments services 应用 部署 服务', key: '5', icon: Boxes },
   { id: 'console', tab: 'console', labelKey: 'palette.nav.console', keywords: 'console admin sop approvals 中台 控制台 审批', key: '6', icon: ShieldCheck },
   { id: 'config', tab: 'config', labelKey: 'palette.nav.config', keywords: 'config settings preferences models 配置 设置 模型', key: '7', icon: Settings },
+  { id: 'employee', tab: 'employee', labelKey: 'palette.nav.employee', keywords: 'employee digital agent staff 数字员工 员工 派活', key: '8', icon: Users },
 ];
 
 /** 点现有工作台按钮：元素不存在（如 activeTab 不在 workbench）时静默 no-op。 */

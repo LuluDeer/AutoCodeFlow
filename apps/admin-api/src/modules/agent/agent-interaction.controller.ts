@@ -2,7 +2,9 @@
  * Agent 会话实时交互 HTTP 面（SSE 流 / 追加消息 / 中断）。
  *
  * 与 agent.controller.ts 分开注册：那个文件已在 size-caps 棘轮基线顶格，新增
- * 路由放这里。权限与它一致——class 级 JwtAuthGuard + @Roles(ADMIN)。
+ * 路由放这里。权限：class 级 JwtAuthGuard + @Roles(ADMIN)；切片 C 起三个会话面
+ * 端点方法级放行 USER，但 service 层按会话归属（createdBy）严格校验，
+ * 非本人与不存在同形 404（见 runtime/agent-session-ownership.ts）。
  * SSE 使用 @Res() library mode 直写（不能改成 @Sse()/Observable：那会绕过
  * 直写语义，且全局 ResponseInterceptor 的 envelope 无法正确渲染流）。
  *
@@ -56,6 +58,7 @@ export class AgentInteractionController {
   constructor(private readonly stream: AgentEventStreamService) {}
 
   @Get("sessions/:id/stream")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({
     summary: "Agent 会话事件 SSE 流",
     description:
@@ -85,6 +88,7 @@ export class AgentInteractionController {
     @Query() query: AgentStreamQueryDto,
     @Req() req: Request,
     @Res() res: Response,
+    @CurrentUser() user?: AuthUser | null,
   ): Promise<void> {
     const ac = new AbortController();
     req.on("close", () => ac.abort());
@@ -92,10 +96,12 @@ export class AgentInteractionController {
       fromSeq: query?.fromSeq,
       res,
       signal: ac.signal,
+      viewer: user ?? null,
     });
   }
 
   @Post("sessions/:id/messages")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({
     summary: "追加用户消息并续跑 Agent 会话",
     description:
@@ -115,10 +121,12 @@ export class AgentInteractionController {
       content: dto.content,
       mode: dto.mode,
       actor: user?.username ?? "unknown",
+      viewer: user ?? null,
     });
   }
 
   @Post("sessions/:id/cancel")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({
     summary: "取消（中止）Agent 会话",
     description:
@@ -133,6 +141,10 @@ export class AgentInteractionController {
     @Param("id", ParseUuidShapePipe) id: string,
     @CurrentUser() user: AuthUser,
   ): Promise<AgentCancelResponseDto> {
-    return this.stream.requestAbort(id, user?.username ?? "unknown");
+    return this.stream.requestAbort(
+      id,
+      user?.username ?? "unknown",
+      user ?? null,
+    );
   }
 }

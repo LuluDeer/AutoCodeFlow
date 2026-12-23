@@ -69,6 +69,7 @@ import {
 import { AgentBacklogService } from "./agent-backlog.service";
 import { AgentQueueStallService } from "./agent-queue-stall.service";
 import { AgentSessionService } from "./agent-session.service";
+import { viewerOwnerTokens } from "./agent-session-ownership";
 
 /**
  * `limit` 的钳制面（1..200，默认 100）。
@@ -147,23 +148,6 @@ interface ViewerScope {
   sessionIds: string[] | null;
   unknown: boolean;
   degraded: boolean;
-}
-
-/** 会话归属列的既有取值形如 `user:<username>`，兼容历史 `user:<id>` / 裸值。 */
-function viewerOwnerTokens(viewer: AuthUser): string[] {
-  const tokens = new Set<string>();
-  const username =
-    typeof viewer.username === "string" ? viewer.username.trim() : "";
-  if (username) {
-    tokens.add(username);
-    tokens.add(`user:${username}`);
-  }
-  if (viewer.id !== undefined && viewer.id !== null) {
-    const id = String(viewer.id);
-    tokens.add(id);
-    tokens.add(`user:${id}`);
-  }
-  return [...tokens];
 }
 
 /**

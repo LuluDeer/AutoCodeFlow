@@ -19,6 +19,8 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'status.remoteWorkbenchConfigError': '中台地址读取失败，无法打开中台网页版',
     // ── 第五个壳层 Tab ──
     'shell.tab.workbench': '工作台',
+    // ── 数字员工第三模式 Tab（ADR-054）──
+    'shell.tab.employee': '数字员工',
     'apps.singleAppAtATime': '一次只处理一个应用：卸载或删除版本请逐行操作。',
     // ── 本地工作台页面 ──
     'localWb.title': '本地工作台',
@@ -251,6 +253,7 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'status.remoteWorkbenchUnconfigured': 'No platform URL configured; cannot open the platform web app',
     'status.remoteWorkbenchConfigError': 'Could not read the platform URL; cannot open the platform web app',
     'shell.tab.workbench': 'Workbench',
+    'shell.tab.employee': 'Employees',
     'apps.singleAppAtATime': 'One app at a time: uninstall or delete versions row by row.',
     'localWb.title': 'Local Workbench',
     'localWb.subtitle': 'Create sessions, send messages, inspect steps and decide approvals without the central platform',

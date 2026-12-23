@@ -1,0 +1,172 @@
+/**
+ * 数字员工中栏（ADR-054）：选中员工的身份条、历史会话片与对话面；
+ * 未开会话时是招呼 + 派活输入（Enter 发送、Shift+Enter 换行），
+ * 已开会话交给 SessionPane。数据与动作在 useEmployeeDesk。
+ */
+import React from 'react';
+import { RefreshCw, Users } from 'lucide-react';
+import { WorkbenchEmptyState } from '@autocodeflow/workbench-ui';
+import { Button, Spinner, Textarea, cn } from '../ui';
+import type { EmployeeSessionItemView, EmployeeView } from './model';
+import EmployeeAvatar from './Avatar';
+import SessionPane, { sessionStatusText } from './SessionPane';
+import { InlineError, activityLine, type LoadState } from './shared';
+import { tEmployee } from './texts';
+
+export interface EmployeeCenterProps {
+  active: boolean;
+  selected: EmployeeView | null;
+  sessions: LoadState<EmployeeSessionItemView[]>;
+  openSessionId: string | null;
+  draft: string;
+  busy: string | null;
+  onDraftChange: (draft: string) => void;
+  onOpenSession: (sessionId: string) => void;
+  onNewSession: () => void;
+  onRefresh: () => void;
+  onStartDraft: () => void;
+  onSessionStatus: (sessionId: string, status: string) => void;
+}
+
+export default function EmployeeCenter({
+  active,
+  selected,
+  sessions,
+  openSessionId,
+  draft,
+  busy,
+  onDraftChange,
+  onOpenSession,
+  onNewSession,
+  onRefresh,
+  onStartDraft,
+  onSessionStatus,
+}: EmployeeCenterProps): React.JSX.Element {
+  return (
+    <section className="flex min-h-0 min-w-0 flex-col">
+      {!selected ? (
+        <div className="flex flex-1 items-center justify-center px-6">
+          <WorkbenchEmptyState
+            icon={<Users className="size-6" aria-hidden="true" />}
+            title={tEmployee('employee.module.title')}
+            description={tEmployee('employee.center.selectHint')}
+          />
+        </div>
+      ) : (
+        <>
+          <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle px-4 py-2">
+            <EmployeeAvatar name={selected.name} avatar={selected.avatar} size="lg" />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-ui-sm font-semibold text-fg-primary">
+                {selected.name}
+              </div>
+              <div className="truncate text-ui-xs text-fg-muted">
+                {selected.title ? `${selected.title} · ` : ''}
+                {activityLine(selected)}
+              </div>
+            </div>
+            <Button type="button" variant="ghost" size="xs" onClick={onRefresh}>
+              <RefreshCw className="size-3" aria-hidden="true" />
+              {tEmployee('employee.action.refresh')}
+            </Button>
+            <Button type="button" variant="secondary" size="xs" onClick={onNewSession}>
+              {tEmployee('employee.center.newSession')}
+            </Button>
+          </div>
+
+          <div className="flex shrink-0 gap-1.5 overflow-x-auto px-4 py-2">
+            <span className="shrink-0 py-1 text-ui-xs text-fg-subtle">
+              {tEmployee('employee.center.history')}
+            </span>
+            {sessions.loading && !sessions.data ? (
+              <Spinner size="xs" />
+            ) : (sessions.data ?? []).length === 0 ? (
+              <span className="py-1 text-ui-xs text-fg-muted">
+                {tEmployee('employee.center.historyEmpty')}
+              </span>
+            ) : (
+              (sessions.data ?? []).map((session) => (
+                <button
+                  key={session.sessionId}
+                  type="button"
+                  onClick={() => onOpenSession(session.sessionId)}
+                  aria-current={openSessionId === session.sessionId}
+                  className={cn(
+                    'flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-ui-xs transition-colors',
+                    openSessionId === session.sessionId
+                      ? 'border-accent/40 bg-accent-soft text-accent'
+                      : 'border-border-subtle text-fg-secondary hover:bg-subtle',
+                  )}
+                >
+                  <span className="max-w-36 truncate">
+                    {session.title ?? tEmployee('employee.center.untitled')}
+                  </span>
+                  <span className="text-fg-subtle">{sessionStatusText(session.status)}</span>
+                </button>
+              ))
+            )}
+          </div>
+          <div className="px-4">
+            <InlineError message={sessions.error} onRetry={onRefresh} />
+          </div>
+
+          {openSessionId ? (
+            <SessionPane
+              key={openSessionId}
+              active={active}
+              sessionId={openSessionId}
+              employeeName={selected.name}
+              employeeAvatar={selected.avatar}
+              onStatusChange={onSessionStatus}
+            />
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col justify-end px-4 pb-4">
+              <div className="mx-auto mb-auto mt-10 w-full max-w-3xl text-center">
+                <div className="flex justify-center">
+                  <EmployeeAvatar name={selected.name} avatar={selected.avatar} size="lg" />
+                </div>
+                <h3 className="mt-3 text-ui-lg font-semibold text-fg-primary">
+                  {tEmployee('employee.center.greet', selected.name)}
+                </h3>
+                <p className="mx-auto mt-1 max-w-md text-ui-sm text-fg-muted">
+                  {tEmployee('employee.center.greetHint')}
+                </p>
+              </div>
+              <div className="mx-auto w-full max-w-3xl space-y-2">
+                <Textarea
+                  value={draft}
+                  onChange={(e) => onDraftChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      onStartDraft();
+                    }
+                  }}
+                  placeholder={tEmployee('employee.center.draftFor', selected.name)}
+                  rows={3}
+                  maxLength={4000}
+                  className="text-ui-sm"
+                />
+                <div className="flex items-center justify-between">
+                  <span className="text-ui-xs tabular-nums text-fg-subtle">
+                    {draft.length}/4000
+                  </span>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    disabled={busy !== null || !draft.trim()}
+                    loading={busy === 'start'}
+                    onClick={onStartDraft}
+                  >
+                    {tEmployee('employee.center.start')}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

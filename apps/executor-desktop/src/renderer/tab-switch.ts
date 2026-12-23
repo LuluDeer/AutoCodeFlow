@@ -27,7 +27,7 @@
  */
 export const TAB_SWITCH_EVENT = 'acf:switch-tab';
 
-export type SwitchableTab = 'status' | 'config' | 'history' | 'apps' | 'workbench' | 'console';
+export type SwitchableTab = 'status' | 'config' | 'history' | 'apps' | 'workbench' | 'console' | 'employee';
 
 /** 切到历史页时可附带的状态过滤（V4 后续优化：最近失败入口直达失败记录）。 */
 export type HistoryStatusFilter = 'success' | 'failed' | 'running';
@@ -54,7 +54,7 @@ export interface TabSwitchDetail extends HistoryDeepLinkFields {
   workbenchSessionId?: string;
 }
 
-const TAB_WHITELIST: readonly SwitchableTab[] = ['status', 'workbench', 'history', 'apps', 'console', 'config'];
+const TAB_WHITELIST: readonly SwitchableTab[] = ['status', 'workbench', 'history', 'apps', 'console', 'config', 'employee'];
 const STATUS_FILTER_WHITELIST: readonly HistoryStatusFilter[] = ['success', 'failed', 'running'];
 const DEEP_LINK_FIELD_MAX = 256;
 

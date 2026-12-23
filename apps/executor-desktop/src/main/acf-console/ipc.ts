@@ -43,7 +43,7 @@ import {
   listMyExecutors,
   requestBinding,
 } from './operations';
-import { startEmployeeSession } from './employee-session';
+import { registerEmployeeIpcHandlers } from './employee-ipc';
 
 /** 过 IPC 的统一包络（与 A-CORE 的 AcfResult 同形，但错误串额外脱敏）。 */
 type AcfIpcResult<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -284,20 +284,8 @@ export function registerAcfConsoleIpcHandlers(): void {
     return acfCall(() => requestBinding(executorId));
   });
 
-  // 员工会话入口（additive）：渲染层只传 employeeId/prompt/title；nodeId 由主进程
-  // 从 personal-node 绑定注入，绝不信任渲染层传来的 nodeId（防绕过配额闸门）。
-  acfIpc.handle('acfConsole:startEmployeeSession', async (_event, input: unknown) => {
-    const value = acfRecord(input);
-    const employeeId = acfText(value.employeeId, 120);
-    const prompt = acfText(value.prompt, 4_000);
-    if (!employeeId || !prompt) {
-      return { ok: false, error: 'invalid employee session payload' };
-    }
-    const title = acfText(value.title, 120) || undefined;
-    return acfCall(() => startEmployeeSession({
-      employeeId,
-      prompt,
-      ...(title ? { title } : {}),
-    }));
-  });
+  // 员工相关 channel（startEmployeeSession + 数字员工数据面）抽到
+  // employee-ipc.ts：同一 guarded ipcMain（sender guard 不变）、同一
+  // acfCall/acfRecord/acfText 归一与脱敏包络，字面量 channel 名不变。
+  registerEmployeeIpcHandlers(acfIpc, { acfCall, acfRecord, acfText });
 }

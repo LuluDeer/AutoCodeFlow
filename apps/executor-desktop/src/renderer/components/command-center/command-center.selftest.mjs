@@ -212,11 +212,15 @@ const ccLocalApi = {
     onSelectTab: (tab) => actionTabs.push(tab),
     onNewWorkbenchSession: () => {}, onCycleTheme: () => {}, onToggleSidebar: () => {},
   });
-  eq(staticList.length, 13, '静态命令 13 条（含 terminal/inspector/openSettings）');
+  eq(staticList.length, 14, '静态命令 14 条（含 terminal/inspector/openSettings/数字员工）');
   eq(staticList.filter((entry) => entry.group === 'suggested').map((entry) => entry.id), ['action-new-session'], 'suggested 组');
   eq(staticList.filter((entry) => entry.group === 'panels').map((entry) => entry.id), ['action-sidebar', 'action-terminal', 'action-inspector'], 'panels 组');
   eq(staticList.filter((entry) => entry.group === 'configure').map((entry) => entry.id), ['action-theme', 'action-open-settings'], 'configure 组');
-  eq(staticList.filter((entry) => entry.group === 'nav').length, 7, 'nav 组仍 7 条');
+  eq(staticList.filter((entry) => entry.group === 'nav').length, 8, 'nav 组 8 条（含数字员工）');
+  const employeeEntry = staticList.find((entry) => entry.id === 'nav-employee');
+  ok(employeeEntry && employeeEntry.keywords.includes('数字员工'), '数字员工导航命令存在');
+  employeeEntry.onSelect();
+  eq(actionTabs.at(-1), 'employee', '数字员工导航 → onSelectTab(employee)');
   const terminalEntry = staticList.find((entry) => entry.id === 'action-terminal');
   const inspectorEntry = staticList.find((entry) => entry.id === 'action-inspector');
   const settingsEntry = staticList.find((entry) => entry.id === 'action-open-settings');

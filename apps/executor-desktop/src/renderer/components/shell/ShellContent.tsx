@@ -1,5 +1,6 @@
 import ConfigPage from '../../pages/ConfigPage';
 import LocalWorkbench from '../../pages/LocalWorkbench';
+import EmployeeModule from '../../employee/EmployeeModule';
 import AcfConsole from '../../pages/AcfConsole';
 import OverviewPage from '../../pages/executor/OverviewPage';
 import LogsPage from '../../pages/executor/LogsPage';
@@ -34,6 +35,15 @@ export function ShellContent({
           onSidebarWidthResize={onSidebarWidthResize}
           onSidebarWidthReset={onSidebarWidthReset}
         />
+      </div>
+      <div
+        id="employee-panel"
+        role="tabpanel"
+        aria-labelledby="employee-tab"
+        hidden={tab !== 'employee'}
+        className={tab === 'employee' ? 'flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden' : 'hidden'}
+      >
+        <EmployeeModule active={tab === 'employee'} />
       </div>
       <div
         id="status-panel"

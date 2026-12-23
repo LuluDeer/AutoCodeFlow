@@ -13,6 +13,7 @@ export type GlobalShortcutAction =
   | 'tab-5'
   | 'tab-6'
   | 'tab-7'
+  | 'tab-8'
   | 'toggle-sidebar'
   | 'toggle-terminal'
   | 'open-settings'
@@ -38,7 +39,7 @@ export const SHORTCUT_CHANGED_EVENT = 'acf:shortcuts-changed';
 
 export const SHORTCUT_ACTIONS: readonly GlobalShortcutAction[] = [
   'command-palette',
-  'tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5', 'tab-6', 'tab-7',
+  'tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5', 'tab-6', 'tab-7', 'tab-8',
   'toggle-sidebar', 'toggle-terminal', 'open-settings', 'new-session',
 ];
 
@@ -52,6 +53,7 @@ export const DEFAULT_SHORTCUT_BINDINGS: Readonly<Record<GlobalShortcutAction, st
   'tab-5': '5',
   'tab-6': '6',
   'tab-7': '7',
+  'tab-8': '8',
   'toggle-sidebar': 'b',
   'toggle-terminal': 'j',
   'open-settings': ',',
@@ -77,9 +79,9 @@ function isEditableTarget(input: GlobalShortcutInput): boolean {
   return EDITABLE_TAGS.has(tag);
 }
 
-/** K/1–7 沿用输入框保护例外；其余动作在可编辑目标上不触发。 */
+/** K/1–8 沿用输入框保护例外；其余动作在可编辑目标上不触发。 */
 export function isAlwaysGlobalShortcutAction(action: GlobalShortcutAction): boolean {
-  return action === 'command-palette' || /^tab-[1-7]$/.test(action);
+  return action === 'command-palette' || /^tab-[1-8]$/.test(action);
 }
 
 /**

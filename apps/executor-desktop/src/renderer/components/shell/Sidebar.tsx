@@ -180,10 +180,14 @@ export function ShellSidebar({
 
       <div className={cn('app-no-drag shrink-0 px-2 pb-1', collapsed && 'px-1.5')}>
         <ModeSwitch
-          mode="executor"
+          mode={tab === 'employee' ? 'employee' : 'executor'}
           compact={collapsed}
           workbenchBadge={workbenchBadge}
-          onSelect={(next) => { if (next === 'workbench') onSelect('workbench'); }}
+          onSelect={(next) => {
+            if (next === 'workbench') onSelect('workbench');
+            else if (next === 'employee') onSelect('employee');
+            else if (tab === 'employee') onSelect('status');
+          }}
         />
       </div>
 

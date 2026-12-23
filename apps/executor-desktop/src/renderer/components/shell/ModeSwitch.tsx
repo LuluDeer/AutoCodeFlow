@@ -1,18 +1,21 @@
 /**
- * 左侧品牌区的双模式分段控件（工作台 / 执行器）。
+ * 左侧品牌区的三模式分段控件（工作台 / 数字员工 / 执行器，ADR-054）。
  *
- * 纯受控：父级持有 mode 并响应 onSelect。展开态是整宽轨道 + 滑动指示器，
- * 切换有明确的位置反馈；折叠后的图标轨只容得下一个按钮，因此紧凑态改为
- * 「目标模式图标」单按钮，点击直接切换，不再把双段轨道硬压进 56px 侧栏。
+ * 纯受控：父级持有 mode 并响应 onSelect。展开态是展开式胶囊：未选中只
+ * 显示图标圆钮（tooltip 给全名），选中展开为图标+文字——英文长标签
+ * （Workbench / Employees / Executor）任一时刻只占一个标签的宽度，不挤
+ * 256px 侧栏；折叠后的图标轨只容得下一个按钮，因此紧凑态改为
+ * 「下一模式图标」单按钮，按 工作台 → 数字员工 → 执行器 顺序循环切换，
+ * 不再把三段轨道硬压进 56px 侧栏。
  * 动效 160ms 缓出，prefers-reduced-motion 下自动关闭。
  */
 import React, { useRef } from 'react';
-import { Activity, Sparkles } from 'lucide-react';
+import { Activity, Sparkles, Users } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger, cn } from '../../ui';
 import { lt, type LtKey } from '../../local-agent/texts';
 import type { WorkbenchAttentionBadge } from '../../local-agent/useWorkbenchAttention';
 
-export type AppMode = 'workbench' | 'executor';
+export type AppMode = 'workbench' | 'employee' | 'executor';
 
 export interface ModeSwitchProps {
   mode: AppMode;
@@ -24,18 +27,31 @@ export interface ModeSwitchProps {
    * 点击仍走 onSelect('workbench') → App.selectTab 的首个待处理会话直达 + markSeen。
    */
   workbenchBadge?: WorkbenchAttentionBadge;
+  /**
+   * 数字员工待审批数角标（ADR-054 预留）：挂在「数字员工」入口上，
+   * 后续切片接中台 pending approvals 后由父级传入；未传 / 0 时不渲染。
+   */
+  employeeBadge?: number;
 }
 
-const MODES: readonly AppMode[] = ['workbench', 'executor'];
+const MODES: readonly AppMode[] = ['workbench', 'employee', 'executor'];
 
 const LABEL_KEY: Record<AppMode, LtKey> = {
   workbench: 'modeSwitch.workbench',
+  employee: 'modeSwitch.employee',
   executor: 'modeSwitch.executor',
 };
 
 const SWITCH_LABEL_KEY: Record<AppMode, LtKey> = {
   workbench: 'modeSwitch.switchToWorkbench',
+  employee: 'modeSwitch.switchToEmployee',
   executor: 'modeSwitch.switchToExecutor',
+};
+
+const MODE_ICON: Record<AppMode, typeof Sparkles> = {
+  workbench: Sparkles,
+  employee: Users,
+  executor: Activity,
 };
 
 export default function ModeSwitch({
@@ -43,6 +59,7 @@ export default function ModeSwitch({
   onSelect,
   compact = false,
   workbenchBadge,
+  employeeBadge,
 }: ModeSwitchProps): React.JSX.Element {
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
   const activeIndex = MODES.indexOf(mode);
@@ -54,14 +71,19 @@ export default function ModeSwitch({
   const badgeTone = workbenchBadge?.failed === true
     ? 'bg-danger text-on-danger'
     : 'bg-warning text-on-warning';
+  const employeeBadgeCount = employeeBadge && employeeBadge > 0 ? employeeBadge : 0;
+  const employeeBadgeText = employeeBadgeCount > 99 ? '99+' : String(employeeBadgeCount);
 
   if (compact) {
-    const NextIcon = nextMode === 'workbench' ? Sparkles : Activity;
+    const NextIcon = MODE_ICON[nextMode];
     const nextLabel = lt(SWITCH_LABEL_KEY[nextMode]);
     const showBadge = nextMode === 'workbench' && badgeCount > 0;
+    const showEmployeeBadge = nextMode === 'employee' && employeeBadgeCount > 0;
     const nextAria = showBadge
       ? lt('modeSwitch.workbenchPendingAria', nextLabel, badgeCount)
-      : nextLabel;
+      : showEmployeeBadge
+        ? lt('modeSwitch.employeePendingAria', nextLabel, employeeBadgeCount)
+        : nextLabel;
     return (
       <div
         role="group"
@@ -93,6 +115,15 @@ export default function ModeSwitch({
                   {badgeText}
                 </span>
               ) : null}
+              {showEmployeeBadge ? (
+                <span
+                  data-testid="mode-switch-employee-badge"
+                  aria-hidden="true"
+                  className="absolute -top-1 -right-1 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-warning px-1 text-ui-xs font-semibold leading-none tabular-nums text-on-warning"
+                >
+                  {employeeBadgeText}
+                </span>
+              ) : null}
             </button>
           </TooltipTrigger>
           <TooltipContent side="right">{nextLabel}</TooltipContent>
@@ -116,63 +147,85 @@ export default function ModeSwitch({
       aria-label={lt('modeSwitch.label')}
       data-testid="mode-switch"
       onKeyDown={handleKeyDown}
-      className="relative grid h-9 w-full max-w-full grid-cols-2 items-center rounded-lg border border-border-subtle bg-card/60 p-1"
+      className="flex h-9 w-full max-w-full items-center gap-1 rounded-lg border border-border-subtle bg-card/60 p-1"
     >
-      {/* 滑动指示器：宽度 = 轨道半格，translate-x-full 精确落到第二格 */}
-      <span
-        aria-hidden="true"
-        data-testid="mode-switch-indicator"
-        data-active={mode}
-        className={cn(
-          'pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.5rem)] rounded-md border border-border-subtle bg-card-selected shadow-sm',
-          'transition-transform duration-base ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-          activeIndex === 1 && 'translate-x-full',
-        )}
-      />
       {MODES.map((entry, index) => {
         const selected = mode === entry;
-        const Icon = entry === 'workbench' ? Sparkles : Activity;
+        const Icon = MODE_ICON[entry];
         const label = lt(LABEL_KEY[entry]);
         const showBadge = entry === 'workbench' && badgeCount > 0;
+        const showEmployeeBadge = entry === 'employee' && employeeBadgeCount > 0;
         const ariaLabel = showBadge
           ? lt('modeSwitch.workbenchPendingAria', label, badgeCount)
-          : label;
-        return (
+          : showEmployeeBadge
+            ? lt('modeSwitch.employeePendingAria', label, employeeBadgeCount)
+            : label;
+        const button = (
           <button
             key={entry}
             ref={(node) => { buttons.current[index] = node; }}
             type="button"
             aria-pressed={selected}
             aria-label={ariaLabel}
-            title={ariaLabel}
+            title={selected ? undefined : ariaLabel}
             data-testid={`mode-switch-${entry}`}
+            data-expanded={selected ? 'true' : 'false'}
             onClick={() => onSelect(entry)}
             className={cn(
-              'relative z-10 inline-flex h-7 min-w-0 items-center justify-center gap-1.5 rounded-md px-1.5 text-ui-xs leading-none transition-colors duration-200 cursor-pointer select-none',
-              selected ? 'font-medium text-fg-primary' : 'text-fg-muted hover:text-fg-primary',
+              'relative inline-flex h-7 items-center justify-center gap-1.5 rounded-md text-ui-xs leading-none cursor-pointer select-none',
+              'transition-[flex-grow,background-color,color] duration-base ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+              selected
+                ? 'min-w-0 flex-1 border border-border-subtle bg-card-selected px-2.5 font-medium text-fg-primary shadow-sm'
+                : 'w-7 shrink-0 flex-none text-fg-muted hover:bg-menu-hover hover:text-fg-primary',
             )}
           >
-            <Icon
-              className={cn(
-                'size-3.5 shrink-0 transition-transform duration-base ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-                selected ? 'scale-110' : 'scale-100 opacity-80',
-              )}
-              aria-hidden="true"
-            />
-            <span className="truncate">{label}</span>
-            {showBadge ? (
-              <span
-                data-testid="mode-switch-workbench-badge"
-                aria-hidden="true"
+            <span className="relative inline-flex shrink-0">
+              <Icon
                 className={cn(
-                  'inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1.5 text-ui-xs font-semibold leading-none tabular-nums',
-                  badgeTone,
+                  'size-3.5 transition-transform duration-base ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                  selected ? 'scale-110' : 'scale-100 opacity-80',
                 )}
-              >
-                {badgeText}
-              </span>
-            ) : null}
+                aria-hidden="true"
+              />
+              {showBadge ? (
+                <span
+                  data-testid="mode-switch-workbench-badge"
+                  aria-hidden="true"
+                  className={cn(
+                    'absolute -top-2 -right-2 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full px-1 text-ui-xs font-semibold leading-none tabular-nums',
+                    badgeTone,
+                  )}
+                >
+                  {badgeText}
+                </span>
+              ) : null}
+              {showEmployeeBadge ? (
+                <span
+                  data-testid="mode-switch-employee-badge"
+                  aria-hidden="true"
+                  className="absolute -top-2 -right-2 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-warning px-1 text-ui-xs font-semibold leading-none tabular-nums text-on-warning"
+                >
+                  {employeeBadgeText}
+                </span>
+              ) : null}
+            </span>
+            <span
+              aria-hidden={!selected}
+              className={cn(
+                'overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-base ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                selected ? 'max-w-[10rem] truncate opacity-100' : 'max-w-0 opacity-0',
+              )}
+            >
+              {label}
+            </span>
           </button>
+        );
+        if (selected) return button;
+        return (
+          <Tooltip key={entry}>
+            <TooltipTrigger asChild>{button}</TooltipTrigger>
+            <TooltipContent side="bottom">{ariaLabel}</TooltipContent>
+          </Tooltip>
         );
       })}
     </div>

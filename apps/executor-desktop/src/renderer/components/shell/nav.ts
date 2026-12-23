@@ -7,12 +7,13 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  Users,
 } from 'lucide-react';
 import { createCfgTexts, resolveRendererLocale } from '../../i18n';
 
 const shellT = createCfgTexts(resolveRendererLocale(() => navigator.language));
 
-export type Tab = 'workbench' | 'status' | 'logs' | 'history' | 'apps' | 'console' | 'config';
+export type Tab = 'workbench' | 'status' | 'logs' | 'history' | 'apps' | 'console' | 'config' | 'employee';
 
 export interface NavItem {
   key: Tab;
@@ -24,7 +25,11 @@ export interface NavItem {
   icon: ComponentType<{ className?: string }>;
 }
 
-export const TAB_ORDER: Tab[] = ['workbench', 'status', 'logs', 'history', 'apps', 'console', 'config'];
+/**
+ * 顺序即 Ctrl/⌘+数字快捷键位（App.tsx 按下标取 Tab）：既有 1–7 不动，
+ * 数字员工（ADR-054 第三模式）追加为 8，避免重排打乱用户肌肉记忆与深链。
+ */
+export const TAB_ORDER: Tab[] = ['workbench', 'status', 'logs', 'history', 'apps', 'console', 'config', 'employee'];
 
 /** 窄窗断点：≤1100px 侧栏自动收成图标轨（用户仍可手动展开）。 */
 export const NARROW_SIDEBAR_MAX = 1100;
@@ -122,4 +127,7 @@ export const NAV_ITEMS: NavItem[] = [
   { key: 'apps', id: 'apps-tab', panel: 'apps-panel', label: shellT('shell.tab.apps'), shortcutHint: '5', group: 'resource', icon: Boxes },
   { key: 'console', id: 'console-tab', panel: 'console-panel', label: shellT('shell.tab.console'), shortcutHint: '6', group: 'platform', icon: ShieldCheck },
   { key: 'config', id: 'config-tab', panel: 'config-panel', label: shellT('shell.tab.config'), shortcutHint: '7', group: 'system', icon: Settings },
+  // 数字员工是第三模式（入口在 ModeSwitch），不进执行器侧栏分组；此条目供
+  // activeNav 标题、快捷键位（下标 7 → Ctrl+8）与深链白名单使用，与 workbench 同组。
+  { key: 'employee', id: 'employee-tab', panel: 'employee-panel', label: shellT('shell.tab.employee'), shortcutHint: '8', group: 'workspace', icon: Users },
 ];

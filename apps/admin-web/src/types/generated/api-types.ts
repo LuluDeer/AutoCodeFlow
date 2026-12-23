@@ -438,7 +438,7 @@ export interface paths {
         put?: never;
         /**
          * 用审批短语处置 Agent 审批单（一次性授权）
-         * @description 短语仅接受 allow / allow once / 允许 / 批准 / deny / 拒绝；处置人取当前登录管理员，策略指纹由服务端当前策略快照重算，请求体自报一律忽略。
+         * @description 短语仅接受 allow / allow once / 允许 / 批准 / deny / 拒绝；处置人取当前登录用户（普通用户仅限本人会话），策略指纹由服务端当前策略快照重算，请求体自报一律忽略。
          */
         post: operations["AgentController_decideApprovalByPhrase"];
         delete?: never;
