@@ -294,7 +294,13 @@ describe("steer inbox 跨副本 drain", () => {
 // ── 3. deny 自动恢复失败原因 ────────────────────────────────────────────────
 
 describe("deny 后自动恢复的结构化失败原因", () => {
-  const session: Any = { id: SID, status: "waiting_input" };
+  // createdBy 与生产同形（`user:<username>`）：decideApproval 先过归属校验，
+  // 缺该列即被判非本人、与「会话不存在」同形 404。
+  const session: Any = {
+    id: SID,
+    status: "waiting_input",
+    createdBy: "user:admin",
+  };
 
   it("审批查询异常：返回 reason 而非吞成裸 false", async () => {
     const result = await maybeResumeAfterDeny(

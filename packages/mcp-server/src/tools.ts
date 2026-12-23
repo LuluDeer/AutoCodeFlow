@@ -43,6 +43,8 @@ import { tierOf } from "./access-policy";
 // 就已经公开的那 13 个名字** —— 不写 `export *`：否则 `JSON_CONTENT` / `UUID_PATH_ID` /
 // 各 zod 枚举这些内部构件会顺着 "./tools" 漏成公开 API（多出来的出口没人用，
 // 却是往后重构的隐形锁）。
+// 值与类型合并成**一条再导出声明**（`type` 行内修饰符）：13 个名字本来就是同一个
+// 模块的同一组出口，拆成两条声明只会让「一条声明 = 一个出口单元」的计数多算一次。
 export {
   ANALYZE_TIMEOUT_MS,
   DEPLOYMENT_ENV_MAX_KEYS,
@@ -54,8 +56,8 @@ export {
   findRedactionSentinel,
   jsonByteLength,
   utf8ByteLength,
+  type ApiCall, type ToolErrorStructuredContent,
 } from "./tools/shared";
-export type { ApiCall, ToolErrorStructuredContent } from "./tools/shared";
 
 /**
  * R31-E2 注册边界 + N27 按需检索入口。

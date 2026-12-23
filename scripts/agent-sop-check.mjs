@@ -36,7 +36,8 @@ const root = join(here, "..");
  * 搬出去的 7 个工具既不被闸门纳管、也不在显式排除清单里 ⇒ 判据**静默失效**
  * （只看到 49/56，仍满足一切下界）。
  *
- * **扫描面自检**：实际扫到的工具数必须 == 显式常量 `EXPECTED_MCP_TOOL_COUNT`（56）。
+ * **扫描面自检**：实际扫到的工具数必须 == 显式常量 `EXPECTED_MCP_TOOL_COUNT`（当前 67，
+ * 唯一事实源 = `scripts/lib/mcp-tool-sources.mjs`）。
  * 下界只能挡「扫描器全瞎」，挡不住「有人把工具搬出取数面」—— 搬走 7 个后
  * 仍有 49 ≥ 任何下界，判据会沉默地缩水。精确常量把「取数面缩水」与「工具真的
  * 增删」这两件事分开：前者红，后者需要人同步改常量并在 commit 里说明。
@@ -47,7 +48,7 @@ const MCP_TOOL_SRC_DIR_REL = "packages/mcp-server/src/tools";
  * 扫描面自检的**期望工具数**。
  *
  * ⚠️ 这个数字**只有一份定义**：`scripts/lib/mcp-tool-sources.mjs` 的
- * `EXPECTED_TOOL_COUNT`（= tools.ts 49 + tools/{audit,executor,project}.ts 7 = 56）。
+ * `EXPECTED_TOOL_COUNT`（当前 = tools.ts 20 + tools/*.ts 47 = 67）。
  * 本文件曾各留一份副本 —— 两份副本一旦不同步，就是"看起来在检查、实际检查面不一致"
  * 的又一种形态（与扫描面缩水同族）。⇒ 增删工具时**只改 lib 里那一处**。
  */
@@ -1181,7 +1182,7 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
   //   · 显式排除（EXCLUDED，共 8）——刻意不给 agent 的 mcp 工具；
   //   · 经**内部表**纳管的（sop_list / sop_get）——它们同时是 mcp 工具与
   //     agent 内部工具，登记在 AGENT_INTERNAL_TOOL_SPECS 而非收编集。
-  // 探针 scripts/mcp-tools-probe.cjs 另有真实 stdio 握手的绝对计数断言（56），
+  // 探针 scripts/mcp-tools-probe.cjs 另有真实 stdio 握手的绝对计数断言（67），
   // 三者互为交叉校验：源文件解析、探针握手、收编集长度。
   const mcpSurface = readMcpToolSurface(root);
   const mcpToolNames = mcpSurface.names;
@@ -1257,18 +1258,41 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
       agentOnly.every((n) => AGENT_ONLY_EXPECTED.includes(n)),
     `实际 ${agentOnly.join(",")}，期望 ${AGENT_ONLY_EXPECTED.join(",")}`,
   );
-  // 9 = 6 个 sop_*（list/get/draft/publish/assign/reply_clarification）
-  //   + notify.send（既有站内通知）
+  // 内部工具 = mcp 面**之外**的 Agent 专属能力（03 §4）。**逐名登记**而不是只比长度：
+  // 长度式断言（`=== 9` / `> 0`）对「新增内部工具」只有两种反应——静默吸收（下界
+  // 类判据仍绿，新工具绕过登记）或改数字（看起来像修复了）。钉死名字集合后，新增/
+  // 改名都必须在本清单显式表态「这是内部工具，不是 mcp 收编项」。
+  //
+  // 10 = 6 个 sop_*（list/get/draft/publish/assign/reply_clarification）
+  //   + notify.send（既有站内通知，dot 命名）
   //   + raise_decision（P1 S2 员工分身待裁决，2026-12 新增；read tier 是治理决定）
-  //   + resolve_subordinate_decision（P3-B L2 主管审批直接下属，2026-12 新增）。
+  //   + resolve_subordinate_decision（P3-B L2 主管审批直接下属，2026-12 新增）
+  //   + dispatch_to_my_node（ADR-055 员工派活到本人 personal 执行器，2026-12 新增；
+  //     write tier + approvalRequired=true ⇒ 不吃 GATE_INVENTORY 豁免；
+  //     capability `node.dispatch` 登记在 employee/evaluation/tool-capability-map.ts；
+  //     暴露面收窄到 employee_chat，规格与执行体同文件 dispatch-to-my-node.ts）。
+  const EXPECTED_INTERNAL_TOOLS = [
+    "sop_list",
+    "sop_get",
+    "sop_draft",
+    "sop_publish",
+    "sop_assign",
+    "sop_reply_clarification",
+    "notify.send",
+    "raise_decision",
+    "resolve_subordinate_decision",
+    "dispatch_to_my_node",
+  ];
   check(
-    "内部工具 9 个（6 SOP + notify.send + raise_decision + resolve_subordinate_decision）",
-    reg.AGENT_INTERNAL_TOOL_SPECS.length === 9,
+    `内部工具 ${EXPECTED_INTERNAL_TOOLS.length} 个且逐名登记（${EXPECTED_INTERNAL_TOOLS.join(", ")}）`,
+    internalNames.length === EXPECTED_INTERNAL_TOOLS.length &&
+      EXPECTED_INTERNAL_TOOLS.every((n) => internalNames.includes(n)),
+    `实际 ${internalNames.length}：${internalNames.join(", ")}`,
   );
   const allNames = reg.ALL_AGENT_TOOL_SPECS.map((t) => t.name);
-  const expectedAll = reg.AGENT_TOOL_SPECS.length + 9;
+  const expectedAll = reg.AGENT_TOOL_SPECS.length + EXPECTED_INTERNAL_TOOLS.length;
   check(
-    `合流集 == 收编 + 内部（推导：${reg.AGENT_TOOL_SPECS.length} + 9 = ${expectedAll}）且无重复`,
+    `合流集 == 收编 + 内部（推导：${reg.AGENT_TOOL_SPECS.length} + ${EXPECTED_INTERNAL_TOOLS.length} = ${expectedAll}）且无重复`,
     allNames.length === expectedAll && new Set(allNames).size === expectedAll,
     `实际 ${allNames.length}`,
   );

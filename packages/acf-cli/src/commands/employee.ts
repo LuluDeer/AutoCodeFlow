@@ -1,10 +1,20 @@
 import { Command } from 'commander';
-import Table from 'cli-table3';
 import chalk from 'chalk';
 import ora from 'ora';
 import { get, post } from '../client.js';
 import { intOption, pageOption } from '../args.js';
 import { emitError, emitUsageError, statusColor } from '../ui.js';
+import {
+  printLines,
+  renderApprovalQueue,
+  renderDeskList,
+  renderSessionList,
+  renderTaskBoard,
+  type DeskList,
+  type DeskSession,
+  type PendingApprovals,
+  type TaskBoardItem,
+} from '../view/employee-desk-view.js';
 
 /**
  * 数字员工 desk 面（employee-desk + agent 审批队列）。
@@ -34,69 +44,12 @@ import { emitError, emitUsageError, statusColor } from '../ui.js';
  * 文案在命令描述里明示。approvals 队列本身 USER 可用。
  */
 
-interface DeskEmployee {
-  employeeId: string;
-  name: string;
-  title?: string | null;
-  currentVersion?: { version?: number } | null;
-  capabilities?: Array<{ key: string; label?: string }>;
-  threadCount?: number;
-  lastActiveAt?: string | null;
-  favorite?: boolean;
-  // directory 专有
-  grantState?: string;
-}
-
-interface DeskList {
-  data?: DeskEmployee[];
-  total?: number;
-  page?: number;
-  pageSize?: number;
-}
-
 interface SessionStarted {
   sessionId: string;
   threadId?: string;
   status?: string;
   kind?: string;
   employee?: { id?: string; name?: string; version?: number };
-}
-
-interface DeskSession {
-  sessionId: string;
-  threadId?: string;
-  title?: string | null;
-  status: string;
-  createdAt?: string;
-  lastActiveAt?: string | null;
-}
-
-interface TaskBoardItem {
-  id: string;
-  entityType: string;
-  entityId: string;
-  state?: Record<string, unknown>;
-  version?: number;
-  updatedAt?: string;
-}
-
-interface PendingApproval {
-  approvalKey: string;
-  sessionId: string;
-  sessionTitle?: string | null;
-  toolName: string;
-  reason?: string | null;
-  createdAt?: string;
-  preview?: string | null;
-}
-
-interface PendingApprovals {
-  items?: PendingApproval[];
-  total?: number | null;
-  sessionTotal?: number | null;
-  returned?: number;
-  truncated?: boolean;
-  degraded?: boolean;
 }
 
 interface ApprovalDecision {
@@ -107,10 +60,6 @@ interface ApprovalDecision {
 }
 
 const GRANT_SCOPES = ['once', 'session'] as const;
-
-function fmtTime(iso?: string | null): string {
-  return iso ? new Date(iso).toLocaleString() : '-';
-}
 
 export function employeeCommand(): Command {
   const cmd = new Command('employee').description(
@@ -162,35 +111,9 @@ export function employeeCommand(): Command {
             console.log(JSON.stringify(data));
             return;
           }
-          const items = data.data ?? [];
-          const table = new Table({
-            head: opts.directory
-              ? ['Name', 'Title', 'Grant', 'Version', 'Employee ID']
-              : ['Name', 'Title', 'Version', 'Threads', 'Last active', 'Employee ID'],
-            colWidths: opts.directory ? [24, 24, 12, 10, 38] : [24, 24, 10, 10, 22, 38],
-            style: { head: ['cyan'] },
-          });
-          for (const e of items) {
-            const name = e.favorite ? `${e.name} ★` : e.name;
-            const version = e.currentVersion?.version ?? '-';
-            if (opts.directory) {
-              table.push([name, e.title ?? '-', e.grantState ?? '-', String(version), e.employeeId]);
-            } else {
-              table.push([
-                name,
-                e.title ?? '-',
-                String(version),
-                String(e.threadCount ?? 0),
-                fmtTime(e.lastActiveAt),
-                e.employeeId,
-              ]);
-            }
-          }
-          console.log(table.toString());
-          console.log(chalk.gray(`Total: ${data.total ?? items.length}  page ${opts.page}`));
-          if (!opts.directory && items.length > 0) {
-            console.log(chalk.gray('  Chat with one: acf employee chat <employeeId> "<message>"'));
-          }
+          printLines(
+            renderDeskList(data, { directory: Boolean(opts.directory), page: opts.page }),
+          );
         } catch (e: unknown) {
           emitError('Failed to list employees', e, { spinner });
         }
@@ -261,22 +184,7 @@ export function employeeCommand(): Command {
           console.log(JSON.stringify(data));
           return;
         }
-        const items = data.data ?? [];
-        const table = new Table({
-          head: ['Created', 'Status', 'Title', 'Session ID'],
-          colWidths: [22, 16, 36, 38],
-          style: { head: ['cyan'] },
-        });
-        for (const s of items) {
-          table.push([
-            fmtTime(s.createdAt),
-            statusColor('agent_session', s.status)(s.status),
-            s.title ?? '-',
-            s.sessionId,
-          ]);
-        }
-        console.log(table.toString());
-        console.log(chalk.gray(`Total: ${data.total ?? items.length}  page ${opts.page}`));
+        printLines(renderSessionList(data, opts.page));
       } catch (e: unknown) {
         emitError('Failed to list employee sessions', e, { spinner });
       }
@@ -300,27 +208,7 @@ export function employeeCommand(): Command {
           console.log(JSON.stringify(data));
           return;
         }
-        const items = data.data ?? [];
-        const table = new Table({
-          head: ['Entity type', 'Entity ID', 'Version', 'Updated', 'State (preview)'],
-          colWidths: [18, 22, 10, 22, 48],
-          style: { head: ['cyan'] },
-        });
-        for (const it of items) {
-          const state = it.state ? JSON.stringify(it.state) : '-';
-          table.push([
-            it.entityType,
-            it.entityId,
-            String(it.version ?? '-'),
-            fmtTime(it.updatedAt),
-            state.length > 120 ? `${state.slice(0, 117)}…` : state,
-          ]);
-        }
-        console.log(table.toString());
-        console.log(chalk.gray(`Total: ${data.total ?? items.length}  page ${opts.page}`));
-        if (items.length > 0) {
-          console.log(chalk.gray('  Full state per row: re-run with --json'));
-        }
+        printLines(renderTaskBoard(data, opts.page));
       } catch (e: unknown) {
         emitError('Failed to fetch task board', e, { spinner });
       }
@@ -344,43 +232,7 @@ export function employeeCommand(): Command {
           console.log(JSON.stringify(data));
           return;
         }
-        const items = data.items ?? [];
-        const table = new Table({
-          head: ['Requested', 'Tool', 'Session', 'Reason / preview', 'Approval key'],
-          colWidths: [22, 22, 30, 40, 44],
-          style: { head: ['cyan'] },
-        });
-        for (const a of items) {
-          table.push([
-            fmtTime(a.createdAt),
-            a.toolName,
-            a.sessionTitle ?? a.sessionId,
-            a.preview ?? a.reason ?? '-',
-            a.approvalKey,
-          ]);
-        }
-        console.log(table.toString());
-        // total=null 是「读不到」不是 0（后端契约），degraded/truncated 必须可见，
-        // 不能把截断/降级的队列渲染成「就这些」。
-        const total = data.total === null || data.total === undefined ? 'unknown' : String(data.total);
-        console.log(
-          chalk.gray(
-            `Total pending: ${total}  returned: ${data.returned ?? items.length}` +
-              (data.sessionTotal != null ? `  sessions: ${data.sessionTotal}` : ''),
-          ),
-        );
-        if (data.truncated) {
-          console.log(chalk.yellow('  ⚠ Truncated — more approvals are pending than shown; raise --limit (max 200).'));
-        }
-        if (data.degraded) {
-          console.log(chalk.yellow('  ⚠ Degraded — part of the queue could not be read; counts may be incomplete.'));
-        }
-        if (items.length > 0) {
-          console.log(
-            chalk.gray('  Decide: acf employee approve <sessionId> <approvalKey> [--scope once|session]'),
-          );
-          console.log(chalk.gray('          acf employee deny <sessionId> <approvalKey>'));
-        }
+        printLines(renderApprovalQueue(data));
       } catch (e: unknown) {
         emitError('Failed to list pending approvals', e, { spinner });
       }

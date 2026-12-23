@@ -174,6 +174,18 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           'acfConsole.publishSop', 'acfConsole.registerForUser',
           'acfConsole.requestBinding', 'acfConsole.startEmployeeSession',
           'acfConsole.testConnection',
+          // ADR-054 客户端数字员工第三模式（切片 C）：employee* 14 个通道已在
+          // src/preload/index.ts 落地（员工目录 / 收藏 / 访问申请 / 会话列表 /
+          // 任务板 / 会话详情 / 发消息 / 取消 / steer / 审批决策 / 审批口令），
+          // 主进程 handler 见 main/acf-console/employee-ipc.ts，均属「实现已落地、
+          // 白名单没跟上」。补进后仍保持「新增即红」。
+          'acfConsole.employeeApprovalPhrase', 'acfConsole.employeeCancelAccessRequest',
+          'acfConsole.employeeCancelSession', 'acfConsole.employeeCreateAccessRequest',
+          'acfConsole.employeeDecideApproval', 'acfConsole.employeeDirectory',
+          'acfConsole.employeeList', 'acfConsole.employeeListAccessRequests',
+          'acfConsole.employeeListSessions', 'acfConsole.employeeSendMessage',
+          'acfConsole.employeeSessionDetail', 'acfConsole.employeeSetFavorite',
+          'acfConsole.employeeSteerSession', 'acfConsole.employeeTaskBoard',
           'checkForUpdate', 'checkPort', 'clearHistory', 'closeWindow', 'createSession', 'decideApproval', 'deleteAppRelease',
           'deleteSession',
           'downloadUpdate', 'exportConfig', 'exportDiagnosticReport', 'exportExecLog', 'exportTextFile', 'exportSession', 'getNotifierFailure', 'onUpdateNotAvailable', 'getHistoryBefore', 'forkSession', 'getAgentStatus', 'getAutoLaunch',

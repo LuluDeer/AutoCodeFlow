@@ -124,14 +124,20 @@ gatedDescribe("Agent 实时流跨副本控制（两真 Nest + 真 PG/Redis，L3�
   async function ensureRelayReady(
     service: AgentEventStreamService,
   ): Promise<void> {
-    const subscriber = (
-      service as unknown as {
-        subscriber?: { status?: string; ping(): Promise<unknown> };
-      }
-    ).subscriber;
-    if (!subscriber) {
-      throw new Error("relay subscriber 未建立（ensureSubscriber 未生效）");
-    }
+    const readSubscriber = () =>
+      (
+        service as unknown as {
+          subscriber?: { status?: string; ping(): Promise<unknown> };
+        }
+      ).subscriber;
+    // 切片 C 起 streamSession 的 ensureSubscriber 落在归属校验**之后**（必须先读
+    // 会话再判归属，而校验必须在写任何帧之前）⇒ 订阅建立晚一次 DB 往返，不再
+    // 同步完成。这里等它出现；始终不建立仍会超时转红，不是放宽断言。
+    const subscriber = await waitFor(
+      readSubscriber,
+      10_000,
+      "relay subscriber 建立（ensureSubscriber 未生效）",
+    );
     await waitFor(
       () => (subscriber.status === "ready" ? true : undefined),
       10_000,
@@ -200,7 +206,7 @@ gatedDescribe("Agent 实时流跨副本控制（两真 Nest + 真 PG/Redis，L3�
       },
     };
     openStreams.push(entry);
-    // streamSession 同步调用 ensureSubscriber；PING 保证 SUBSCRIBE 已真正生效，
+    // 先等 streamSession 建好 relay，再用 PING 保证 SUBSCRIBE 已真正生效，
     // 否则 Pub/Sub 建立竞态会把「跨副本」误判成「没收到」。
     await ensureRelayReady(service);
     await sink.waitForFrame("synced");

@@ -57,7 +57,8 @@ const root = join(here, "..");
  * 搬出去的 7 个工具既不被闸门纳管、也不在显式排除清单里 ⇒ 判据**静默失效**
  * （只看到 49/56，仍满足一切下界）。
  *
- * **扫描面自检**：实际扫到的工具数必须 == 显式常量 `EXPECTED_MCP_TOOL_COUNT`（56）。
+ * **扫描面自检**：实际扫到的工具数必须 == 显式常量 `EXPECTED_MCP_TOOL_COUNT`（当前 67，
+ * 唯一事实源 = `scripts/lib/mcp-tool-sources.mjs`）。
  * 下界只能挡「扫描器全瞎」，挡不住「有人把工具搬出取数面」—— 搬走 7 个后
  * 仍有 49 ≥ 任何下界，判据会沉默地缩水。精确常量把「取数面缩水」与「工具真的
  * 增删」这两件事分开：前者红，后者需要人同步改常量并在 commit 里说明。
@@ -68,7 +69,7 @@ const MCP_TOOL_SRC_DIR_REL = "packages/mcp-server/src/tools";
  * 扫描面自检的**期望工具数**。
  *
  * ⚠️ 这个数字**只有一份定义**：`scripts/lib/mcp-tool-sources.mjs` 的
- * `EXPECTED_TOOL_COUNT`（= tools.ts 49 + tools/{audit,executor,project}.ts 7 = 56）。
+ * `EXPECTED_TOOL_COUNT`（当前 = tools.ts 20 + tools/*.ts 47 = 67）。
  * 本文件曾各留一份副本 —— 两份副本一旦不同步，就是"看起来在检查、实际检查面不一致"
  * 的又一种形态（与扫描面缩水同族）。⇒ 增删工具时**只改 lib 里那一处**。
  */
@@ -508,14 +509,19 @@ function transpileGraph(entryRel) {
   }
 }
 
-let boundaryMod, registryMod, executorMod;
+let boundaryMod, registryMod, executorMod, capabilityMapMod;
 try {
   transpileGraph("src/modules/agent/boundary/agent-boundary.service.ts");
   transpileGraph("src/modules/agent/tools/tool-registry.ts");
   transpileGraph("src/modules/agent/tools/tool-executor.service.ts");
+  // 员工会话的能力对账（纯函数表，零 Nest/IO 依赖）。
+  transpileGraph("src/modules/employee/evaluation/tool-capability-map.ts");
   boundaryMod = require(join(scratch, "src/modules/agent/boundary/agent-boundary.service.js"));
   registryMod = require(join(scratch, "src/modules/agent/tools/tool-registry.js"));
   executorMod = require(join(scratch, "src/modules/agent/tools/tool-executor.service.js"));
+  capabilityMapMod = require(
+    join(scratch, "src/modules/employee/evaluation/tool-capability-map.js"),
+  );
 } catch (err) {
   console.error(`\n[FATAL] 转译失败: ${err.message}\n`);
   rmSync(scratch, { recursive: true, force: true });
@@ -660,6 +666,33 @@ console.log("── 1. 工具注册表 ──");
     "排除清单与纳管集合不重叠（声明排除却又登记=自相矛盾）",
     gatedExcluded.length === 0,
     `overlap=${gatedExcluded.join(",")}`,
+  );
+
+  // ── 员工会话工具面的 capability 对账（新增工具必须同步登记）────────────
+  // 三个面必须同时对齐，缺一面就是「白名单放行了、运行期却静默不可用」：
+  //   ① 闸门决定：SESSION_TOOL_ALLOWLIST 把工具放进 employee_run / employee_chat；
+  //   ② 能力登记：tool-capability-map 给出该工具对应的 `Capability.key`；
+  //   ③ 求值消费：employee-chat-gate / employee-run-tool-evaluator 的 E 层求值。
+  // ①有②无 ⇒ resolveToolCapability 返回 unmapped，员工门禁 fail-closed 拒绝并留
+  // `tool:<name>` 审计行——安全上是对的，产品上等于「新工具上线即不可用且没人知道」。
+  // 只读工具不要求能力（`not-required`），故只比对非 read tier。
+  // 现有唯一权威的 jest 断言（tool-capability-map.spec ④）只覆盖 employee_run；
+  // dispatch_to_my_node（ADR-055，write）走的是 **employee_chat**，正是①有②无的
+  // 高危组合，这里把两个 kind 一起钉住。
+  const EMPLOYEE_CAPABILITY_KINDS = ["employee_run", "employee_chat"];
+  const mappedCapabilities = new Set(capabilityMapMod.mappedToolNames());
+  const unmappedEmployeeWrite = [];
+  for (const kind of EMPLOYEE_CAPABILITY_KINDS) {
+    for (const name of SESSION_TOOL_ALLOWLIST[kind] ?? []) {
+      const spec = AGENT_TOOL_BY_NAME.get(name);
+      if (!spec || spec.tier === "read") continue;
+      if (!mappedCapabilities.has(name)) unmappedEmployeeWrite.push(`${kind}:${name}`);
+    }
+  }
+  check(
+    `员工会话（${EMPLOYEE_CAPABILITY_KINDS.join("/")}）非只读白名单工具都有 capability 映射（新增工具必须同步登记 tool-capability-map）`,
+    unmappedEmployeeWrite.length === 0,
+    `未映射=${unmappedEmployeeWrite.join(",")}`,
   );
 
   // 每个工具必须有 tier 与合法 schema

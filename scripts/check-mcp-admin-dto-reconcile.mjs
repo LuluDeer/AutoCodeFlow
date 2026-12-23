@@ -14,7 +14,7 @@
  *
  * | 守卫 | 判什么 | 漏什么 |
  * |---|---|---|
- * | `scripts/mcp-tools-probe.cjs --check`（npm `test:mcp-tool-surface`） | 工具数=63、annotations、destructive/readOnly 集合、`deploy*.runMode` 是 enum、required 参数有 description | **数值上限**、**参数在不在后端**、非 required 参数 |
+ * | `scripts/mcp-tools-probe.cjs --check`（npm `test:mcp-tool-surface`） | 工具数=67、annotations、destructive/readOnly 集合、`deploy*.runMode` 是 enum、required 参数有 description | **数值上限**、**参数在不在后端**、非 required 参数 |
  * | `packages/mcp-server/src/__tests__/admin-hints.test.ts` | description 的 `ADMIN only.` 前缀 ↔ controller `@Roles` | 同上（它只读 description 与 roles） |
  * | `scripts/check-mcp-error-hints.mjs` | 错误码表 ↔ 后端错误码字典 | 与本议题无关 |
  *
