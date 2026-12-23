@@ -1,10 +1,8 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-15 · 对应代码: apps/admin-api/src/modules/*（**70** 个 controller 文件，**53** 个路由前缀）
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-15 · 对应代码: apps/admin-api/src/modules/*（**72** 个 controller 文件，**54** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-23 · 对应代码: apps/admin-api/src/modules/*（**84** 个 controller 文件，**60** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
-> 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
-> 本页是**地图**不是全量清单（全量 477 个操作 / 412 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
+> 本页是**地图**不是全量清单（全量 522 个操作 / 451 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
 
 ## 怎么调
 
@@ -36,7 +34,7 @@
 
 - `/users`：`POST`(ADMIN)、`GET` 列表(ADMIN)、`GET/PATCH /users/:id`、`DELETE /users/:id`(ADMIN)、`POST /users/:id/offboard`(ADMIN，离职处理：停用账号 + 撤销员工授权 + personal 节点脱管 + 关闭在途线程，响应逐项计数)、`POST /users/import`(ADMIN，批量导入 ≤50 行 `username,email`；同批/库内重复 409 `USER_IMPORT_CONFLICT` 整批回滚；201 响应含一次性 16 位初始口令，`Cache-Control: no-store`)。
 - `/projects`：CRUD + `GET/POST /:id/members`、`PATCH/DELETE /:id/members/:userId`（写面 ADMIN/Owner）、`GET /projects/me/roles`。
-- `/api-keys`：`GET/POST`、`DELETE /:id`、`POST /:id/revoke`、`POST /:id/rotate`（轮换，ADMIN）、`PATCH /:id/limit`（spendLimit，ADMIN，仅 trigger scope）（JWT；API Key 限权访问见 [api-keys 模块](../01-apps/admin-api/modules/api-keys.md)）。
+- `/api-keys`：`GET/POST`、`DELETE /:id`、`POST /:id/revoke`、`POST /:id/rotate`（轮换，ADMIN）、`PATCH /:id/limit`（spendLimit，ADMIN，仅 trigger scope）、`PATCH /:id/principal`（改写调用方主体 `principalKind`/`agentRef`，ADMIN，幂等赋值语义）（JWT；创建时可带 `principalKind`: user/system/agent + `agentRef`，见 [api-keys 模块](../01-apps/admin-api/modules/api-keys.md)）。
 
 ## Tasks（核心域，[task 模块](../01-apps/admin-api/modules/task.md)）
 
@@ -89,6 +87,32 @@
 | GET | `/app-clients/:id` | JWT+ADMIN | 详情（不含 secretHash 与明文） |
 | PATCH | `/app-clients/:id/redirect-uris` | JWT+ADMIN | 整份替换回调白名单（规范化 + 精确匹配，拒通配/非 https/重复） |
 | POST | `/app-clients/:id/revoke` | JWT+ADMIN | 撤销（终态）；之后改白名单 409、校验恒 false |
+
+## OAuth 2.0 应用授权（app-authorizations，[app-authorizations 模块](../01-apps/admin-api/modules/app-authorizations.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/oauth/authorize` | JWT | 同意页读面（应用名 + 中文可解释范围 + 风险提示）；未注册词 / 空 scope 整请求 400 `OAUTH_SCOPE_DENIED` |
+| POST | `/oauth/authorize` | JWT | 用户允许 / 拒绝 → 一次性授权码（只存 sha256；`redirect_uri` 逐字节比对） |
+| POST | `/oauth/token` | 公开（client 凭据 + PKCE S256） | 码换令牌：不透明 `aca_` 串、900 秒、**不发 refresh**；码不存在 / 已用 / 过期 / 校验不匹配共用 `OAUTH_INVALID_GRANT` |
+| POST | `/oauth/revoke` | 公开（client 凭据） | 撤销发往该客户端的授权（幂等） |
+| GET | `/me/authorizations` | JWT | 「我在授权谁」（API Key 面不可达：`API_KEY_JWT_ONLY_SURFACE`） |
+| DELETE | `/me/authorizations/:id` | JWT | 撤销一条授权（终态）；之后换令牌即 `OAUTH_AUTHORIZATION_REVOKED` |
+
+校验失败一律只回 JSON 错误体，**不 302 回 `redirect_uri`**：OAuth 面上「失败就回跳」是开放重定向的经典入口。
+
+## 用户级凭据库（user-credentials，[user-credentials 模块](../01-apps/admin-api/modules/user-credentials.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/me/credentials` | JWT | 新建：写入即加密（`enc:v1:` 信封），响应只回掩码；同 provider 下 `label` 唯一 |
+| GET | `/me/credentials` | JWT | 列出我的凭据（掩码 + 版本 / 刷新状态 / 到期 / 最近使用） |
+| POST | `/me/credentials/:id/rotate` | JWT | 轮换（`version+1`、`refreshState` 回 `none`，派生票据随之失效） |
+| POST | `/me/credentials/:id/revoke` | JWT | 撤销（终态，重复撤销幂等 204） |
+| POST | `/me/credentials/:id/grants` | JWT | 授给某个主体（逐主体主机白名单 `host[:port]` / `http(s)://host[:port]`，任一项不合格整请求拒） |
+| DELETE | `/me/credentials/:id/grants/:grantId` | JWT | 收回一条授权 |
+
+越权口径：不存在 / 非本人 / 已撤销**同形**（`RELATED_RESOURCE_NOT_FOUND`），不把「存在但你没权限」泄露成一次枚举。
 
 ## A2A 对外协作面（[a2a 模块](../01-apps/admin-api/modules/a2a.md)｜[协议页](a2a-protocol.md)）
 
@@ -453,6 +477,10 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | POST | `/capabilities/resolve` | JWT | 解析合并后配置（语义只读） |
 | GET | `/capabilities/:key/dump` | JWT | 三栏 dump（分层来源/生效值/凭据占位符） |
 | POST | `/capabilities/:key/install` | JWT | 安装能力到我/我的项目/我的数字员工（同目标重复安装幂等；详见 [安装语义](#安装卸载订阅语义capability-installations)） |
+| POST/GET | `/capabilities/:key/reviews` | JWT | 市场评价（同人同能力唯一，重复提交**覆盖**；GET 带全量平均分 `summary`） |
+| DELETE | `/capabilities/:key/reviews/:id` | JWT | 删除评价（本人或 ADMIN；他人行按不存在处理） |
+| POST/DELETE | `/capabilities/:key/favorite` | JWT | 收藏 / 取消收藏（两个方向都幂等） |
+| GET | `/me/favorite-capabilities` | JWT | 我收藏的能力（数量口径只计**当前可见**） |
 | POST | `/capabilities` | JWT+ADMIN | 新建能力 |
 | PATCH | `/capabilities/:id` | JWT+ADMIN | 更新能力 |
 | POST | `/capabilities/:id/transfer` | JWT+ADMIN | 所有权移交（新 owner + backer 双签） |

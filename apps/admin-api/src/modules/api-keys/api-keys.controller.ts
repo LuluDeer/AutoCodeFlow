@@ -40,6 +40,7 @@ import {
   ApiKeyRevokeResponseDto,
   ApiKeyViewDto,
 } from "./dto/api-key-response.dto";
+import { ApiKeyPrincipalFieldsDto } from "./dto/api-key-principal.dto";
 import {
   API_KEY_SCOPES,
   API_KEY_PLAINTEXT_PREFIX,
@@ -54,7 +55,7 @@ import { WriteGuard } from "../../common/decorators/write-guard.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { UserRole } from "../users/entities/user.entity";
 
-export class CreateApiKeyDto {
+export class CreateApiKeyDto extends ApiKeyPrincipalFieldsDto {
   @IsString()
   @MinLength(1)
   @MaxLength(100)
@@ -161,6 +162,8 @@ export class ApiKeysController {
       name: dto.name,
       scope: dto.scope,
       scopes: dto.scopes ?? null,
+      principalKind: dto.principalKind,
+      agentRef: dto.agentRef,
       expiresInDays: dto.expiresInDays,
       ip: req?.ip,
     });
@@ -284,6 +287,34 @@ export class ApiKeysController {
     const row = await this.apiKeysService.setSpendLimit(
       id,
       dto.spendLimit ?? null,
+      { userId: user.id, username: user.username, ip: req?.ip },
+    );
+    if (!row) throw new AppError("API_KEY_NOT_FOUND", { apiKeyId: id });
+    return { success: true, apiKey: row };
+  }
+
+  /**
+   * R38 · A2A P0-4：改写一把 key 的调用方主体（ADMIN 面）。
+   *
+   * 存在的理由：主体填错是运维日常（把人类自用的 key 误登记成 agent），而
+   * 「改主体」不该要求换一把 key——轮换会让旧 key 当场失效，把一次错填升级成
+   * 一次停服。这里只改归属语义，不动 keyHash（明文仍只有属主知道）。
+   */
+  @Roles(UserRole.ADMIN)
+  @Patch(":id/principal")
+  @ApiOkResponse({ type: ApiKeyRevokeResponseDto })
+  @ApiOperation({
+    summary: "改写 API Key 的调用方主体（ADMIN，幂等赋值语义）",
+  })
+  async setPrincipal(
+    @Param("id", ParseIntPipe) id: number,
+    @Body() dto: ApiKeyPrincipalFieldsDto,
+    @CurrentUser() user: AuthUser,
+    @Req() req: Request,
+  ) {
+    const row = await this.apiKeysService.updatePrincipal(
+      id,
+      { principalKind: dto.principalKind, agentRef: dto.agentRef },
       { userId: user.id, username: user.username, ip: req?.ip },
     );
     if (!row) throw new AppError("API_KEY_NOT_FOUND", { apiKeyId: id });

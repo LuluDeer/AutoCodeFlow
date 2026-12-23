@@ -50,6 +50,7 @@ import agentSessions from './groups/agentSessions.en';
 import inbox from './groups/inbox.en';
 import orchestration from './groups/orchestration.en';
 import costReport from './groups/costReport.en';
+import appAuthz from './groups/appAuthz.en';
 
 export default {
   ...shell,
@@ -90,4 +91,5 @@ export default {
   ...inbox,
   ...orchestration,
   ...costReport,
+  ...appAuthz,
 } as const;

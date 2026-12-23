@@ -156,6 +156,11 @@ export default {
   'eventSub.eventType.executionKilled': '执行终止（execution.killed）',
   'eventSub.eventType.executorOffline': '执行器离线（executor.offline）',
   'eventSub.eventType.executorOnline': '执行器上线（executor.online）',
+  'eventSub.eventType.agentSessionFinished': '员工会话结束（agent.session.finished）',
+  'eventSub.eventType.agentSessionEscalated': '员工会话升级（agent.session.escalated）',
+  'eventSub.eventType.orchestrationNodeRunCompleted':
+    '编排节点完成（orchestration.node.run.completed）',
+  'eventSub.eventType.orchestrationRunFinished': '编排运行结束（orchestration.run.finished）',
   'eventSub.field.enabled': '启用',
   'eventSub.field.eventTypes': '订阅事件（1-10 个）',
   'eventSub.field.eventTypesPlaceholder': '选择要订阅的平台事件',

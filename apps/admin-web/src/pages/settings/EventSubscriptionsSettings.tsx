@@ -132,6 +132,11 @@ const EVENT_TYPE_T_KEY: Record<string, string> = {
   'executor.offline': 'eventSub.eventType.executorOffline',
   'executor.online': 'eventSub.eventType.executorOnline',
   'deployment.completed': 'eventSub.eventType.deploymentCompleted',
+  'agent.session.finished': 'eventSub.eventType.agentSessionFinished',
+  'agent.session.escalated': 'eventSub.eventType.agentSessionEscalated',
+  'orchestration.node.run.completed':
+    'eventSub.eventType.orchestrationNodeRunCompleted',
+  'orchestration.run.finished': 'eventSub.eventType.orchestrationRunFinished',
 };
 
 function eventTypeLabelKey(v: string): string {

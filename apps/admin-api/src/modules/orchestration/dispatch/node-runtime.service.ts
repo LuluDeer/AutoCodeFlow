@@ -1,8 +1,16 @@
 import { randomUUID } from "node:crypto";
 
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource, EntityManager, type Repository } from "typeorm";
 
+// A2A P0-2：节点终态 / 整图收束进入对外订阅目录（DomainEventModule 是 @Global，
+// 这里按 @Optional 注入；缺席即不发布，事件是旁路）。
+import { DomainEventBus } from "../../../common/services/domain-event-bus.service";
+import {
+  DOMAIN_EVENTS,
+  type OrchestrationNodeRunCompletedEventPayload,
+  type OrchestrationRunFinishedEventPayload,
+} from "../../../common/events/domain-events";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import {
@@ -63,6 +71,11 @@ const BUDGET_RESERVATION_SQL = `
   SELECT "id", "reserved"::text AS "reserved"
     FROM "budget_allocation"
    WHERE "id" = $1::uuid AND "reserved" > 0
+`;
+
+/** 收束判定命中后的 run 终态读取（只在 graph.end 刚写成功时走一次）。 */
+const RUN_STATE_SQL = `
+  SELECT "state" FROM "orchestration_run" WHERE "id" = $1::uuid LIMIT 1
 `;
 
 /**
@@ -202,7 +215,12 @@ export class NodeRuntimeService {
     @Inject(ORCH_LEASE_PORT)
     private readonly leases: OrchLeasePort,
     private readonly checkpoints: AgentCheckpointService,
+    /** A2A P0-2：领域事件总线（@Optional 且置末位——手工装配的单测按位置 new）。 */
+    @Optional()
+    private readonly eventBus: DomainEventBus | null = null,
   ) {}
+
+  private readonly logger = new Logger(NodeRuntimeService.name);
 
   private repo<T extends object>(
     manager: EntityManager | undefined,
@@ -641,7 +659,14 @@ export class NodeRuntimeService {
     nodeRunId: string,
     input: CompleteNodeRunDto = {},
   ): Promise<NodeCompleteHandle> {
-    return this.dataSource.transaction(async (manager) => {
+    // A2A P0-2：事务内只**收集**载荷，提交之后再发布。DomainEventBus 的时序契约是
+    // 「事件即已提交事实」（listener 按 id 回查）；在事务里 emit，订阅方可能读到
+    // 尚未提交的行。幂等短路分支（已是终态 / 并发输家）不产生事件。
+    const pending: {
+      node?: OrchestrationNodeRunCompletedEventPayload;
+      run?: OrchestrationRunFinishedEventPayload;
+    } = {};
+    const handle = await this.dataSource.transaction(async (manager) => {
       const nodeRun = await this.requireNodeRun(nodeRunId, manager);
       const target = input.state ?? "succeeded";
       if (isTerminal(nodeRun.state)) {
@@ -721,11 +746,39 @@ export class NodeRuntimeService {
 
       // run 收束补写：本节点是全 run 最后一个终态时同事务写 graph.end。
       // 判定只读 node_run 状态；重复完成在上面走终态短路，不会二次触发。
-      await writeGraphEndIfComplete(manager, {
+      const graphEnded = await writeGraphEndIfComplete(manager, {
         traceId,
         runId: nodeRun.runId,
         startedAt: new Date(spanAt.getTime() + 1),
       });
+
+      // A2A P0-2：节点级事件恒发（本分支是条件写赢家）；整图事件只在本次真的
+      // 收束时发，并回读刚写入的 run 终态——run 状态是收束判定的产物，猜不得。
+      pending.node = {
+        nodeRunId,
+        runId: nodeRun.runId,
+        nodeId: nodeRun.nodeId,
+        state: target,
+        attempt: nodeRun.attempt,
+        completedAt: spanAt.toISOString(),
+        traceId,
+        ...(agentRun?.workItemId ? { workItemId: agentRun.workItemId } : {}),
+      };
+      if (graphEnded) {
+        // rowsOf 在本文件是非泛型投影（RawRow），其 state 已按节点/run 状态联合
+        // 类型声明，不需要再套一层泛型实参。
+        const closed = rowsOf(
+          await manager.query(RUN_STATE_SQL, [nodeRun.runId]),
+        )[0];
+        if (closed?.state) {
+          pending.run = {
+            runId: nodeRun.runId,
+            state: String(closed.state),
+            finishedAt: new Date().toISOString(),
+            traceId,
+          };
+        }
+      }
 
       return {
         nodeRunId,
@@ -736,5 +789,42 @@ export class NodeRuntimeService {
         spanId,
       };
     });
+    this.publishCompletion(pending);
+    return handle;
+  }
+
+  /**
+   * A2A P0-2：发布节点完成 / 整图收束事件（旁路，fail-open）。
+   *
+   * 每条独立 try/catch：一条事件坏掉不该吞掉另一条，也绝不回滚已提交的终态。
+   * 复用既有 outbox（不起第二套队列）——事件量由订阅侧 MAX_EVENT_SUBSCRIPTIONS
+   * 与逐订阅兜底控制，见 event-subscription.util.ts 的目录注释。
+   */
+  private publishCompletion(pending: {
+    node?: OrchestrationNodeRunCompletedEventPayload;
+    run?: OrchestrationRunFinishedEventPayload;
+  }): void {
+    const bus = this.eventBus;
+    if (!bus) return;
+    if (pending.node) {
+      try {
+        bus.emit(DOMAIN_EVENTS.ORCH_NODE_RUN_COMPLETED, pending.node);
+      } catch (err: unknown) {
+        this.logger.warn(
+          `orchestration.node.run.completed emit failed (bypass): nodeRun=${pending.node.nodeRunId} — ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    if (pending.run) {
+      try {
+        bus.emit(DOMAIN_EVENTS.ORCH_RUN_FINISHED, pending.run);
+      } catch (err: unknown) {
+        this.logger.warn(
+          `orchestration.run.finished emit failed (bypass): run=${pending.run.runId} — ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   }
 }

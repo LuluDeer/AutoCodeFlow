@@ -52,6 +52,11 @@ export const JWT_ONLY_API_KEY_PATHS: readonly string[] = [
   // 而非显式裁定（见本文件 SEC-KEY-CFG 的同一结论）；把它并进本表后，任何
   // `acf_` 凭据打到这里直接 401，连作用域矩阵都不进。
   "app-clients",
+  // R39 AUTHZ-P0-2/P0-3：凭据库与「我在授权谁」。控制器已逐请求显式拒 API Key，
+  // 这里在守卫层再钉一次——凭据明文（主机白名单、轮换、授权下发）与授权关系
+  // 都是**账号本体**语义，`acf_` 凭据不该具备，哪怕是别人的泄漏串。
+  "me/credentials",
+  "me/authorizations",
 ];
 
 /** Extract the raw bearer credential from the Authorization header. */

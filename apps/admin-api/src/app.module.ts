@@ -123,6 +123,12 @@ import { CapabilityModule } from "./modules/capability/capability.module";
 import { A2aModule } from "./modules/a2a/a2a.module";
 // R38 AUTHZ-P0：应用注册表（client 凭据哈希 + 精确回调白名单 + 撤销终态）。
 import { AppClientsModule } from "./modules/app-clients/app-clients.module";
+// R39 AUTHZ-P0-2：授权码 + PKCE 同意面 + 不透明令牌 + 撤销（`/api/oauth/*`、`/api/me/authorizations`）。
+import { AppAuthorizationsModule } from "./modules/app-authorizations/app-authorizations.module";
+// R39 AUTHZ-P0-3：用户级凭据库（加密存储 + 主机白名单 + 终态撤销，`/api/me/credentials`）。
+import { UserCredentialsModule } from "./modules/user-credentials/user-credentials.module";
+// R39 MARKET-P1-1：能力评价 + 收藏（`/api/capabilities/:key/reviews|favorite`、`/api/me/favorite-capabilities`）。
+import { CapabilitySocialModule } from "./modules/capability-social/capability-social.module";
 // R38 MARKET-P0-4：能力安装/订阅语义（装到用户/项目/员工，与启停分离）。
 import { CapabilityInstallationModule } from "./modules/capability-installation/capability-installation.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
@@ -934,6 +940,9 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     CapabilityModule,
     A2aModule,
     AppClientsModule,
+    AppAuthorizationsModule,
+    UserCredentialsModule,
+    CapabilitySocialModule,
     CapabilityInstallationModule,
     ImIdentityModule,
     CapabilityActivationModule,

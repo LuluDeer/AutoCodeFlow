@@ -375,6 +375,16 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
     // 跃迁 emit（避免 30s 心跳打爆 outbox）；缺此订阅则它是无消费方的死事件。
     this.subscribe(DOMAIN_EVENTS.EXECUTOR_ONLINE);
     this.subscribe(DOMAIN_EVENTS.DEPLOYMENT_COMPLETED);
+    // A2A P0-2：agent / orchestration 事件（目录见 event-subscription.util.ts）。
+    // 少了这四行，SUBSCRIBABLE_EVENTS 里新增的名字就是**死事件**——订阅方能建
+    // 订阅、CRUD 也会通过校验，但派发器根本没在总线挂监听，永远不发一条。
+    // 事件量最大的是 node.run.completed（高并发图下每节点一条）：不为它开新队列，
+    // 一律走下面同一条 dispatch → outbox → 逐订阅兜底链路，上限由
+    // MAX_EVENT_SUBSCRIPTIONS 与扫描器的租约/attempts 机制收口。
+    this.subscribe(DOMAIN_EVENTS.AGENT_SESSION_FINISHED);
+    this.subscribe(DOMAIN_EVENTS.AGENT_SESSION_ESCALATED);
+    this.subscribe(DOMAIN_EVENTS.ORCH_NODE_RUN_COMPLETED);
+    this.subscribe(DOMAIN_EVENTS.ORCH_RUN_FINISHED);
   }
 
   onModuleDestroy(): void {

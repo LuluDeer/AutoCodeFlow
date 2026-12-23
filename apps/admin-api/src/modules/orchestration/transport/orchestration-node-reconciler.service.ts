@@ -3,6 +3,13 @@ import { Cron } from "@nestjs/schedule";
 import { DataSource } from "typeorm";
 
 import { LeaderGateService } from "../../../common/leader-gate/leader-gate.service";
+// A2A P0-2：SLA 升级（running → escalated）是对外可订阅事实（ADR-053：外部据此
+// 知道「卡在等人批」）。DomainEventModule 是 @Global，按 @Optional 注入。
+import { DomainEventBus } from "../../../common/services/domain-event-bus.service";
+import {
+  DOMAIN_EVENTS,
+  type AgentSessionEscalatedEventPayload,
+} from "../../../common/events/domain-events";
 import { guardedCron } from "../../../common/utils/cron-guard.util";
 import { recordRuntime } from "../../metrics/runtime-metrics-entry";
 import {
@@ -132,6 +139,9 @@ export class OrchestrationNodeReconcilerService {
      */
     @Optional()
     private readonly escalationNotifier: OrchestrationEscalationNotifierService | null = null,
+    /** A2A P0-2：领域事件总线（缺席即不发布，与上面两个 @Optional 同款 fail-safe）。 */
+    @Optional()
+    private readonly eventBus: DomainEventBus | null = null,
   ) {}
 
   /** 每 2 分钟一拍：对账 + 续租（相对 300s TTL 与 30min 会话窗口足够密）。 */
@@ -306,6 +316,10 @@ export class OrchestrationNodeReconcilerService {
           continue;
         }
         result.escalated.push({ nodeRunId, spanId: escalated.spanId });
+        // A2A P0-2：升级落库（条件写赢家 + span 已提交）之后才对发布——订阅方
+        // 按 nodeRunId 回查时能看到 escalated 状态本身。旁路 fail-open：
+        // 发布失败只 warn，绝不回滚升级事实，也不阻断下面的通知。
+        this.emitSessionEscalated(row);
         // S3-1：SLA 违约只在条件写 escalated 赢方 +1（并发输家/已不在 running 走 skipped，不计）。
         recordRuntime("autoflow_orchestration_node_sla_breach_total");
         this.logger.warn(
@@ -333,6 +347,35 @@ export class OrchestrationNodeReconcilerService {
       }
     }
     return result;
+  }
+
+  /**
+   * A2A P0-2：发布 `agent.session.escalated`（旁路，fail-open）。
+   *
+   * 载荷只带**升级事实**（节点 / run / attempt / 原因 / 时刻），不带违约输入快照与
+   * 会话正文——这条事件会经 event_outbox 落库并外发第三方。`sessionId` 在本扫描的
+   * 投影里拿不到（`SELECT_SLA_BREACHED_NODES_SQL` 只带节点与 trace 列），订阅方按
+   * nodeRunId 回查即可，故该键缺省（「有则带」契约见 domain-events.ts）。
+   */
+  private emitSessionEscalated(row: SlaBreachedNodeRow): void {
+    if (!this.eventBus) return;
+    const traceId = asText(row.traceId);
+    try {
+      const payload: AgentSessionEscalatedEventPayload = {
+        nodeRunId: String(row.nodeRunId),
+        runId: String(row.runId),
+        attempt: Number(row.attempt),
+        reason: "sla_breached",
+        escalatedAt: new Date().toISOString(),
+        ...(traceId ? { traceId } : {}),
+      };
+      this.eventBus.emit(DOMAIN_EVENTS.AGENT_SESSION_ESCALATED, payload);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `agent.session.escalated emit failed (bypass): nodeRun=${String(row.nodeRunId)} — ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /**

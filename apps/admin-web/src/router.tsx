@@ -222,6 +222,18 @@ export const router = createBrowserRouter(
           path: 'agent-grants',
           element: <RequireAdmin>{gatedPage(['agentSessions'], () => import('./pages/AgentGrantsPage'))}</RequireAdmin>,
         },
+        // R39：第三方应用授权。同意页由第三方应用拉起（/oauth/authorize?client_id=…），
+        // 「我的授权」是员工自助撤销入口。两页都在**已登录身份**下工作（授权、撤销都
+        // 记在本人账上），所以挂进壳层子路由，未登录由 PrivateRoute 统一送去登录页。
+        // 词条落在独立单元 appAuthz，与页面 chunk 合并装载，不占首屏 shell 单元。
+        {
+          path: 'oauth/authorize',
+          element: gatedPage(['appAuthz'], () => import('./pages/app-authorizations/ConsentPage')),
+        },
+        {
+          path: 'me/authorizations',
+          element: gatedPage(['appAuthz'], () => import('./pages/app-authorizations/MyAuthorizationsPage')),
+        },
         // P1-4：待办收件箱——业务人员只读"待我审批/待我处理"；后端按会话归属过滤，
         // 写动作（approve/deny/resume）仍 ADMIN，InboxPage.canWrite 隐藏按钮。
         { path: 'inbox', element: gatedPage(['inbox'], () => import('./pages/InboxPage')) },

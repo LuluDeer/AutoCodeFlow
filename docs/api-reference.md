@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 499 个操作，覆盖 432 个路径。
+共 522 个操作，覆盖 451 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1733,6 +1733,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | DELETE | `/api-keys/{id}` | 撤销（软删除）我的 API Key |
 | PATCH | `/api-keys/{id}/limit` | 设置 API Key 的 spendLimit（ADMIN，仅 trigger scope） |
 | DELETE | `/api-keys/{id}/permanent` | 永久删除我的 API Key（仅限已吊销/已过期） |
+| PATCH | `/api-keys/{id}/principal` | 改写 API Key 的调用方主体（ADMIN，幂等赋值语义） |
 | POST | `/api-keys/{id}/revoke` | 撤销我的 API Key（显式别名，幂等） |
 | POST | `/api-keys/{id}/rotate` | 轮换 API Key（ADMIN，旧值立即失效） |
 | GET | `/app-clients` | 列出接入客户端（分页，按状态/名称过滤） |
@@ -1798,10 +1799,19 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/capabilities` | 新建 capability（ADMIN） |
 | DELETE | `/capabilities/{id}` | 删除 capability（ADMIN） |
 | PATCH | `/capabilities/{id}` | 局部更新 capability（ADMIN） |
+| POST | `/capabilities/{id}/publish` | 发布当前声明为不可变版本（ADMIN） |
+| POST | `/capabilities/{id}/rollback` | 回滚到某个历史版本（ADMIN；原子单条 UPDATE） |
 | POST | `/capabilities/{id}/transfer` | 移交 capability 所有权（ADMIN；新 owner + backer 双签） |
+| GET | `/capabilities/{id}/versions` | 列出某能力的版本历史（缺省只看在架版本；includeYanked=true 含已撤） |
+| POST | `/capabilities/{id}/versions/{version}/yank` | 撤下某个已发布版本（ADMIN；已撤再撤幂等返回） |
 | GET | `/capabilities/{key}` | 按 key 查 capability 详情（受可见性约束） |
 | GET | `/capabilities/{key}/dump` | 导出 capability 三栏配置审计（JWT 只读，凭据脱敏） |
+| DELETE | `/capabilities/{key}/favorite` | 取消收藏（幂等：本来没收藏也返回 200） |
+| POST | `/capabilities/{key}/favorite` | 收藏能力（幂等：已收藏同形返回 200） |
 | POST | `/capabilities/{key}/install` | 安装能力到我 / 我的项目 / 我的数字员工（同目标重复安装幂等） |
+| GET | `/capabilities/{key}/reviews` | 评价列表（含全量平均分） |
+| POST | `/capabilities/{key}/reviews` | 提交评价（同一用户同一能力唯一，重复提交覆盖） |
+| DELETE | `/capabilities/{key}/reviews/{id}` | 删除评价（本人或 ADMIN；他人行按不存在处理） |
 | POST | `/capabilities/resolve` | 解析 capability 的最终生效配置（JWT 只读） |
 | GET | `/capability-activation` | 过滤 + 分页查询能力激活日志（ADMIN） |
 | POST | `/capability-activation` | 记录一次能力激活（JWT；供 capability/workbench 调用方写入） |
@@ -1983,6 +1993,15 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/im-identity/webhook/{platform}` | IM 平台 webhook 入站：验签→challenge 回显→方案卡预览（机器入站，验签即身份） |
 | GET | `/installations` | 列出安装行（缺省为我自己的个人安装；ADMIN 不传作用域时可见全部） |
 | DELETE | `/installations/{id}` | 卸载安装（软删：写卸载时刻，重装可成功） |
+| GET | `/me/authorizations` | 我在授权谁：应用名 + 范围 + 同意/最近使用/撤销时刻（分页） |
+| DELETE | `/me/authorizations/{id}` | 撤销我对某个应用的授权（终态；只能撤自己的，别人的与不存在的都 404） |
+| GET | `/me/credentials` | 列出我的凭据（掩码 + 版本 / 刷新状态 / 到期 / 最近使用） |
+| POST | `/me/credentials` | 新建我的凭据（写入即加密，回显只有掩码） |
+| POST | `/me/credentials/{id}/grants` | 把凭据授给某个主体（allow 主机白名单逐项校验，任一项不合格整请求拒） |
+| DELETE | `/me/credentials/{id}/grants/{grantId}` | 撤销一条授权（终态 revokedAt；重复撤销幂等） |
+| POST | `/me/credentials/{id}/revoke` | 撤销凭据（终态；审计写失败则请求失败） |
+| POST | `/me/credentials/{id}/rotate` | 轮换凭据（version+1、refreshState 回 none；已撤销的行同形报错） |
+| GET | `/me/favorite-capabilities` | 列出我收藏的能力（市场页签的「收藏」列表） |
 | GET | `/me/installations` | 列出我自己的安装（市场页签的「已装」列表） |
 | DELETE | `/memories/{id}` | 删除自己的私人记忆（非本人统一 404） |
 | GET | `/metrics` | Prometheus 指标端点 |
@@ -2013,6 +2032,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/notification/silences` | 创建通知静默 |
 | DELETE | `/notification/silences/{id}` | 移除通知静默 |
 | POST | `/notification/test` | 向渠道发送测试通知 |
+| GET | `/oauth/authorize` | 同意页数据：应用名 + 中文可解释范围 + 风险提示（只读，不落行） |
+| POST | `/oauth/authorize` | 同意或拒绝：allow 签发一次性授权码并返回回跳地址，deny 只带回 error |
+| POST | `/oauth/revoke` | 撤销一条授权（终态：清空令牌并写 revokedAt；幂等 204） |
+| POST | `/oauth/token` | 授权码换不透明访问令牌（PKCE S256；码一次性；只回 15 分钟令牌） |
 | GET | `/orchestration-graphs` | 图定义列表（稳定分页 created_at DESC,id DESC） |
 | POST | `/orchestration-graphs` | 创建编排图（dedupeKey 命中则原样返回既有图） |
 | GET | `/orchestration-graphs/{id}` | 图定义 + 节点/边（可视化读模型） |

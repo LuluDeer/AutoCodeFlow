@@ -662,6 +662,14 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         // 取消走既有会话中止（AgentEventStreamService.requestAbort），不新造。
         "A2aTaskController.create",
         "A2aTaskController.cancel",
+        // R39 P0-2：OAuth 令牌面。调用方是**第三方服务端进程**（RFC 6749 换令牌 /
+        // RFC 7009 撤销），凭据是 client_id/client_secret + 一次性 code + PKCE
+        // verifier，既没有平台会话也没有 role ⇒ @Public + @WriteGuard scope="token"。
+        // 真正的鉴权在 AppAuthorizationsService：client 凭据常数时间比对 → 码条件消费
+        // （consumedAt IS NULL）→ 未过期 → redirect_uri 逐字节相等 → S256 → 同意行未
+        // 撤销；任一失败只回 JSON 错误，**不 302 回跳**（否则就是开放重定向）。
+        "OAuthTokenController.revoke",
+        "OAuthTokenController.token",
       ].sort(),
     );
   });

@@ -1,6 +1,6 @@
 # api-keys 模块 — 限权 API Key（机器凭证）
 
-> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-09-13 · 对应代码: apps/admin-api/src/modules/api-keys
+> 所属: docs/atlas/01-apps/admin-api/modules · 最后核对: 2026-12-23 · 对应代码: apps/admin-api/src/modules/api-keys
 
 ## 职责
 
@@ -36,9 +36,25 @@ modules/api-keys/
 | `manage` | 其余全部非排除写面 |
 | 扩展域 `scopes`（NF-01） | 空格分隔词表，当前仅支持 `task:trigger`——只放行单任务触发 POST，不放宽读与其他写 |
 
-**JWT-only 排除面**（`JWT_ONLY_API_KEY_PATHS`，任何 scope 都不可达）：`api-keys`、`auth`、`users`、`config`——泄露的 key 不能铸造/替换凭证，也不能改写系统配置。
+**JWT-only 排除面**（`JWT_ONLY_API_KEY_PATHS`，任何 scope 都不可达）：`api-keys`、`auth`、`users`、`config`、`app-clients`、`me/credentials`、`me/authorizations`——泄露的 key 不能铸造/替换凭证、不能改写系统配置，也不能铸造「平台对外身份」，更不能经手账号本体的凭据与授权关系。
 
 > `config` 于本轮审计补入（SEC-KEY-CFG）：`manage` 的 scope 矩阵是 method×path 的、直接放行所有写，且 RolesGuard 无法补偿（`ApiKeyUser` 没有 `role` 字段，`requiredRoles.includes(undefined)` 恒为 false）。因此在补入之前，一把泄露的 `manage` key 可以 `PUT /api/config` 改写 `ai.openaiBaseUrl`（把出站 AI 调用重定向到攻击者主机）、生成执行器共享凭据、回滚配置。配置存储与凭据管理层同级敏感，故并入。
+
+## 调用方主体（principalKind）
+
+一把 key 除了「谁的（`userId`）+ 能干什么（scope）」，还要说清「谁在调用」——A2A 对外协作面上，同一个员工背后可能是人、平台自身、或外部 agent，账单与审计要能分开。
+
+| 值 | 含义 | `agentRef` |
+|---|---|---|
+| `user`（默认） | 人类以自己身份调用；省略即此值，既有调用方行为不变 | 必须为空 |
+| `system` | 平台内部主体（定时 / 后台编排），不代表任何个人 | 必须为空 |
+| `agent` | 外部集成方（A2A 对端、第三方 agent） | 必填，形如 `org:acme/agent:planner` |
+
+值域与两列配对由同一条检查约束表达：`CHECK chk_api_keys_principal`（迁移 `1790000000257`）——值域封闭、`agent` 与 `agentRef` 必须同进同退；单靠应用层校验挡不住旁路写。
+
+创建时随 `CreateApiKeyDto` 给（`principalKind` / `agentRef`，响应在 `ApiKeyViewDto` 回显）；**填错不必换 key**：`PATCH /api-keys/:id/principal` 是幂等赋值——前置主体已等于目标值时零写库、零审计；并发下用「前置主体（空值用 `IS NULL` 表达）+ 目标值」做条件更新，`affected=0` 就重读返回库内真值、不覆盖别人的改动（审计 `apikey.set_principal` 带 `from`/`requested`/`applied:false`）。轮换也能改归属，但那会让旧 key 当场失效，把一次错填升级成一次停服，所以另开这个面。
+
+字符规则（`ApiKeyPrincipalFieldsDto` + `normalizeApiKeyPrincipal` 双闸）：`agent ⇒ agentRef 必填`、`非 agent ⇒ agentRef 必须为空`、`agentRef` 首字符限小写字母/数字，其余限 `[a-z0-9:._/-]`。
 
 ## 关键机制：guard 分支鉴权链
 
@@ -46,7 +62,7 @@ modules/api-keys/
 请求 Authorization: Bearer acf_xxx
   └→ 全局 JwtAuthGuard（common/guards/jwt-auth.guard.ts）
        前缀 acf_ → ApiKeyAuth.authenticate()（api-key-auth.helper.ts）
-            1. JWT-only 面检查（api-keys/auth/users/config）→ 401（不进查表）
+            1. JWT-only 面检查（api-keys/auth/users/config/app-clients/me/credentials/me/authorizations）→ 401（不进查表）
             2. sha256 查表（unknown → 失败）
             3. revokedAt 非空 → 失败（吊销立即生效）
             4. expiresAt 已过 → 失败
@@ -62,9 +78,13 @@ modules/api-keys/
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api-keys` | 我的 key 列表（掩码，hash 永不出服务） |
-| POST | `/api-keys` | 创建；body：`name`、`scope`（readonly/trigger/manage）、可选 `scopes`（须含 `task:trigger`）、可选 `expiresInDays`；响应含一次性 `plaintext` |
+| POST | `/api-keys` | 创建；body：`name`、`scope`（readonly/trigger/manage）、可选 `scopes`（须含 `task:trigger`）、可选 `expiresInDays`、可选 `principalKind` + `agentRef`（见上节）；响应含一次性 `plaintext` |
 | DELETE | `/api-keys/:id` | 软吊销（仅 owner） |
 | POST | `/api-keys/:id/revoke` | 显式吊销别名（幂等） |
+| DELETE | `/api-keys/:id/permanent` | 永久删除（仅本人，且仅限已吊销 / 已过期） |
+| POST | `/api-keys/:id/rotate` | 轮换（ADMIN）：新明文一次性回显，旧值当场失效 |
+| PATCH | `/api-keys/:id/limit` | 设 `spendLimit`（ADMIN，仅 trigger scope，`null` = 无限） |
+| PATCH | `/api-keys/:id/principal` | 改写调用方主体（ADMIN，幂等赋值；只动归属语义，不动 `keyHash`） |
 
 ## 与其他模块的关系
 
@@ -77,6 +97,7 @@ modules/api-keys/
 
 - **新增扩展 scope（如 `app:deploy`）**：改 `API_KEY_EXTRA_SCOPES` + `scopeAllows()` 判定 + controller DTO 的 `@Contains` 校验 + 迁移 `1790000000005` 后续；保持"只放行特定 method×path"原则。
 - **新增 JWT-only 排除面**：改 common/guards/jwt-auth.guard.ts 的 `JWT_ONLY_API_KEY_PATHS`（不要在模块内绕过）。
+- **新增 principal 取值**：`API_KEY_PRINCIPAL_KINDS`（entity）+ `normalizeApiKeyPrincipal()`（util）+ DTO 的 `@IsIn` 三处同改，并配一条迁移重写 `chk_api_keys_principal`（参照 `1790000000257` 的 up/down 对称写法）。
 - **换哈希/前缀**：`api-key.util.ts` 是唯一实现点；换哈希需要兼容期双查，老 key 无重发明文，只能走吊销+重发。
 - **排查"key 失效"**：按顺序查 `revokedAt` → `expiresAt` → scope（403 文案会点名所需 scope），精确原因在审计日志 `apikey.auth_failure`（见 [audit.md](audit.md)）。
 

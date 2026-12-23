@@ -33,6 +33,7 @@ import { useInboxWriteActions } from '../components/inbox/useInboxWriteActions';
 import PublishApprovalCard, { PUBLISH_TOOL_NAME } from './inbox/PublishApprovalCard';
 import InboxSection from './inbox/InboxSection';
 import InboxGroupCard from './inbox/InboxGroupCard';
+import ProactiveReportsPanel from './inbox/ProactiveReportsPanel';
 import { parseInboxSectionsParam } from './inbox/inboxSectionsParam';
 // QUEUE-PAGES-V5：本页私有版式词汇（分组小节 / 行内主次 / 空小节压行）
 import '../styles/queue-pages-v5.css';
@@ -656,6 +657,11 @@ export default function InboxPage() {
           })}
         </>
       )}
+
+      {/* R39：数字员工主动汇报区块。与待办小节分开渲染——它读的是
+          /employee-proactive 报表端点，读失败只在本区块内提示，不把整个收件箱拖进
+          错误态；全清零时也要能看（汇报过什么都没发生过，与待办是否清零无关）。 */}
+      <ProactiveReportsPanel />
 
       {anyError && <Text type="secondary" style={{ fontSize: 12 }}>{t('inbox.partialErrorHint')}</Text>}
 

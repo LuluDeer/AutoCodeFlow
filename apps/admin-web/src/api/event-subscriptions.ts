@@ -73,6 +73,12 @@ export const EVENT_TYPE_OPTIONS = [
   { value: 'executor.offline' },
   { value: 'executor.online' },
   { value: 'deployment.completed' },
+  // R39 A2A P0-2：agent 会话终态 / 升级与编排节点、整轮结束——与后端
+  // SUBSCRIBABLE_EVENTS 逐字对齐（check-event-catalog-parity 守护）。
+  { value: 'agent.session.finished' },
+  { value: 'agent.session.escalated' },
+  { value: 'orchestration.node.run.completed' },
+  { value: 'orchestration.run.finished' },
 ] as const;
 
 export type EventSubscriptionEventType = (typeof EVENT_TYPE_OPTIONS)[number]['value'];

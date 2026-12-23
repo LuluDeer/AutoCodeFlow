@@ -494,10 +494,20 @@ describe("FEAT-07 OutboundEventDispatcher", () => {
     expect(bus.listenerCount(DOMAIN_EVENTS.EXECUTION_FAILED)).toBe(1);
     expect(bus.listenerCount(DOMAIN_EVENTS.EXECUTOR_OFFLINE)).toBe(1);
     expect(bus.listenerCount(DOMAIN_EVENTS.DEPLOYMENT_COMPLETED)).toBe(1);
+    // A2A P0-2：新四条也必须真的挂上监听——只在目录里加名字、忘了 subscribe，
+    // 订阅方能建订阅、CRUD 也通过校验，但一条都不会发（死事件）。
+    expect(bus.listenerCount(DOMAIN_EVENTS.AGENT_SESSION_FINISHED)).toBe(1);
+    expect(bus.listenerCount(DOMAIN_EVENTS.AGENT_SESSION_ESCALATED)).toBe(1);
+    expect(bus.listenerCount(DOMAIN_EVENTS.ORCH_NODE_RUN_COMPLETED)).toBe(1);
+    expect(bus.listenerCount(DOMAIN_EVENTS.ORCH_RUN_FINISHED)).toBe(1);
     dispatcher.onModuleDestroy();
     expect(bus.listenerCount(DOMAIN_EVENTS.EXECUTION_FAILED)).toBe(0);
     expect(bus.listenerCount(DOMAIN_EVENTS.EXECUTOR_OFFLINE)).toBe(0);
     expect(bus.listenerCount(DOMAIN_EVENTS.DEPLOYMENT_COMPLETED)).toBe(0);
+    expect(bus.listenerCount(DOMAIN_EVENTS.AGENT_SESSION_FINISHED)).toBe(0);
+    expect(bus.listenerCount(DOMAIN_EVENTS.AGENT_SESSION_ESCALATED)).toBe(0);
+    expect(bus.listenerCount(DOMAIN_EVENTS.ORCH_NODE_RUN_COMPLETED)).toBe(0);
+    expect(bus.listenerCount(DOMAIN_EVENTS.ORCH_RUN_FINISHED)).toBe(0);
   });
 });
 

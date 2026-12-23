@@ -42,6 +42,38 @@
         {
           "code": "APP_CLIENT_REVOKED",
           "status": 409
+        },
+        {
+          "code": "OAUTH_AUTHORIZATION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "OAUTH_AUTHORIZATION_REVOKED",
+          "status": 409
+        },
+        {
+          "code": "OAUTH_CLIENT_UNAUTHORIZED",
+          "status": 401
+        },
+        {
+          "code": "OAUTH_INVALID_GRANT",
+          "status": 400
+        },
+        {
+          "code": "OAUTH_PKCE_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "OAUTH_REDIRECT_URI_MISMATCH",
+          "status": 400
+        },
+        {
+          "code": "OAUTH_SCOPE_DENIED",
+          "status": 400
+        },
+        {
+          "code": "OAUTH_UNSUPPORTED_RESPONSE_TYPE",
+          "status": 400
         }
       ]
     },
@@ -1130,6 +1162,22 @@
         {
           "code": "CAPABILITY_NOT_FOUND",
           "status": 404
+        },
+        {
+          "code": "CAPABILITY_ROLLBACK_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "CAPABILITY_VERSION_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "CAPABILITY_VERSION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "CAPABILITY_VERSION_YANKED",
+          "status": 409
         }
       ]
     },

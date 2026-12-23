@@ -418,6 +418,15 @@ const ALLOWLIST = [
       "两个值由 gate-machine-report.spec.ts:348/352 逐条断言（含跨租户 403 零写入）",
   },
   {
+    name: "APP_SCOPE_LABELS",
+    reason:
+      "R39 / AUTHZ-P0-2：对外可解释的 OAuth scope 词表（6 个词 → 中文标签，同意页文案的唯一来源）。" +
+      "它不落任何 PG enum：实体 app_authorizations.scopes / app_authorization_codes.scopes 实测为 " +
+      "migration 1790000000254-CreateAppAuthorizations.ts:50/82 的 text[]（另加 cardinality(scopes) > 0 的 CHECK），" +
+      "PG 侧没有 CREATE TYPE 可比；词表是**封闭**的，未注册词整请求拒（OAUTH_SCOPE_DENIED），" +
+      "由 app-scope.util.spec.ts 逐词断言，值为用户可见中文标签而非机器码",
+  },
+  {
     name: "ESCALATION_DISPOSITION_AFTER_STATE",
     reason:
       "P4-C：escalated 节点的处置动作 → 目标状态映射（takeover→taken_over / cancel→cancelled / resume→queued）。" +

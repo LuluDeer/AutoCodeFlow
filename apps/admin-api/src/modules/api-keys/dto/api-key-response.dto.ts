@@ -27,6 +27,19 @@ export class ApiKeyViewDto {
   })
   scopes: string[];
 
+  @ApiProperty({
+    description:
+      "调用方主体类别：user（人类自用）/ system（平台内部主体）/ agent（外部集成方）",
+  })
+  principalKind: string;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      "外部集成方标识（仅 principalKind='agent' 非空），如 org:acme/agent:planner",
+  })
+  agentRef: string | null;
+
   @ApiProperty({ nullable: true })
   expiresAt: Date | null;
 

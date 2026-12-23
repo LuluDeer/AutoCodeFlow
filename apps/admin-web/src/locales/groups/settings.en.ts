@@ -156,6 +156,11 @@ export default {
   'eventSub.eventType.executionKilled': 'Execution killed (execution.killed)',
   'eventSub.eventType.executorOffline': 'Executor offline (executor.offline)',
   'eventSub.eventType.executorOnline': 'Executor online (executor.online)',
+  'eventSub.eventType.agentSessionFinished': 'Employee session finished (agent.session.finished)',
+  'eventSub.eventType.agentSessionEscalated': 'Employee session escalated (agent.session.escalated)',
+  'eventSub.eventType.orchestrationNodeRunCompleted':
+    'Orchestration node completed (orchestration.node.run.completed)',
+  'eventSub.eventType.orchestrationRunFinished': 'Orchestration run finished (orchestration.run.finished)',
   'eventSub.field.enabled': 'Enabled',
   'eventSub.field.eventTypes': 'Events to Subscribe (1-10)',
   'eventSub.field.eventTypesPlaceholder': 'Select platform events to subscribe',

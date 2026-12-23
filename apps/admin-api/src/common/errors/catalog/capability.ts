@@ -40,4 +40,47 @@ export const CAPABILITY_CODES = {
     zh: "该版本不可安装（当前只能安装注册表的当前版本）",
     en: "Version not installable (only the current registry version can be installed)",
   },
+  /**
+   * R39 / P0-2：同一能力下版本号已发布且不可原地覆盖。
+   *
+   * 409 而不是"静默覆盖"是本切片的核心理由：正在用 v1.2.0 的项目不该因为发布者
+   * 再发一次同号而被悄悄换掉内容。修订只有一条路——发新号。
+   */
+  CAPABILITY_VERSION_EXISTS: {
+    status: 409,
+    zh: "该版本已发布，不可原地覆盖（请发新版本号）",
+    en: "Version already published; published versions are immutable (publish a new version)",
+  },
+  /**
+   * R39 / P0-2：指定的版本号在该能力的历史里不存在（回滚/撤下都会用到）。
+   *
+   * 与 CAPABILITY_NOT_FOUND 分开是因为"能力在、版本不在"需要调用方改的是版本号，
+   * 而不是换一个能力标识；两者的可操作建议完全不同。
+   */
+  CAPABILITY_VERSION_NOT_FOUND: {
+    status: 404,
+    zh: "该能力的版本不存在",
+    en: "Capability version not found",
+  },
+  /**
+   * R39 / P0-2：目标版本已被撤下，不可作为回滚目标。
+   *
+   * 撤下是"别再用这一份"的决定；把已撤版本请回来等于绕过该决定，故不提供 force 口子。
+   */
+  CAPABILITY_VERSION_YANKED: {
+    status: 409,
+    zh: "该版本已撤下，不能回滚到此版本",
+    en: "Version has been yanked and cannot be rolled back to",
+  },
+  /**
+   * R39 / P0-2：回滚期间能力内容被并发改动（内容指纹前置条件不成立）。
+   *
+   * 回滚是一条带前置条件的 UPDATE：命中 0 行说明读到的那份内容已经变了。此时必须
+   * 失败而不是按旧快照覆盖——否则会把别人刚发的内容静默抹掉（ADR-026）。
+   */
+  CAPABILITY_ROLLBACK_CONFLICT: {
+    status: 409,
+    zh: "回滚冲突：该能力的内容已被并发修改，请重试",
+    en: "Rollback conflict: capability content changed concurrently, retry",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

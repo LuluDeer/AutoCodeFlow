@@ -1102,6 +1102,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api-keys/{id}/principal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 改写 API Key 的调用方主体（ADMIN，幂等赋值语义） */
+        patch: operations["ApiKeysController_setPrincipal"];
+        trace?: never;
+    };
     "/api-keys/{id}/revoke": {
         parameters: {
             query?: never;
@@ -2174,6 +2191,40 @@ export interface paths {
         patch: operations["CapabilityController_update"];
         trace?: never;
     };
+    "/capabilities/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发布当前声明为不可变版本（ADMIN） */
+        post: operations["CapabilityVersionController_publish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/capabilities/{id}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 回滚到某个历史版本（ADMIN；原子单条 UPDATE） */
+        post: operations["CapabilityVersionController_rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/capabilities/{id}/transfer": {
         parameters: {
             query?: never;
@@ -2185,6 +2236,40 @@ export interface paths {
         put?: never;
         /** 移交 capability 所有权（ADMIN；新 owner + backer 双签） */
         post: operations["CapabilityController_transfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/capabilities/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出某能力的版本历史（缺省只看在架版本；includeYanked=true 含已撤） */
+        get: operations["CapabilityVersionController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/capabilities/{id}/versions/{version}/yank": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤下某个已发布版本（ADMIN；已撤再撤幂等返回） */
+        post: operations["CapabilityVersionController_yank"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2225,6 +2310,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/capabilities/{key}/favorite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 收藏能力（幂等：已收藏同形返回 200） */
+        post: operations["CapabilitySocialController_favorite"];
+        /** 取消收藏（幂等：本来没收藏也返回 200） */
+        delete: operations["CapabilitySocialController_unfavorite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/capabilities/{key}/install": {
         parameters: {
             query?: never;
@@ -2237,6 +2340,41 @@ export interface paths {
         /** 安装能力到我 / 我的项目 / 我的数字员工（同目标重复安装幂等） */
         post: operations["CapabilityInstallController_install"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/capabilities/{key}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 评价列表（含全量平均分） */
+        get: operations["CapabilitySocialController_listReviews"];
+        put?: never;
+        /** 提交评价（同一用户同一能力唯一，重复提交覆盖） */
+        post: operations["CapabilitySocialController_upsertReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/capabilities/{key}/reviews/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除评价（本人或 ADMIN；他人行按不存在处理） */
+        delete: operations["CapabilitySocialController_removeReview"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4960,6 +5098,149 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/authorizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 我在授权谁：应用名 + 范围 + 同意/最近使用/撤销时刻（分页） */
+        get: operations["MyAuthorizationsController_mine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/authorizations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 撤销我对某个应用的授权（终态；只能撤自己的，别人的与不存在的都 404） */
+        delete: operations["MyAuthorizationsController_revoke"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出我的凭据（掩码 + 版本 / 刷新状态 / 到期 / 最近使用） */
+        get: operations["UserCredentialsController_list"];
+        put?: never;
+        /**
+         * 新建我的凭据（写入即加密，回显只有掩码）
+         * @description payload 的每个叶子落库前变成 `enc:v1:` 信封；响应只回键名 + 掩码。同一 provider 下 label 唯一（重复 = 409）。
+         */
+        post: operations["UserCredentialsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/credentials/{id}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 把凭据授给某个主体（allow 主机白名单逐项校验，任一项不合格整请求拒） */
+        post: operations["UserCredentialsController_createGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/credentials/{id}/grants/{grantId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 撤销一条授权（终态 revokedAt；重复撤销幂等） */
+        delete: operations["UserCredentialsController_revokeGrant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/credentials/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 撤销凭据（终态；审计写失败则请求失败）
+         * @description 置 revokedAt + version+1，审计 action `credential.revoke`。重复撤销幂等 204。原因经 sanitizeSecrets 脱敏后入库与写审计。
+         */
+        post: operations["UserCredentialsController_revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/credentials/{id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 轮换凭据（version+1、refreshState 回 none；已撤销的行同形报错） */
+        post: operations["UserCredentialsController_rotate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/favorite-capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出我收藏的能力（市场页签的「收藏」列表） */
+        get: operations["MyCapabilityFavoriteController_mine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/installations": {
         parameters: {
             query?: never;
@@ -5401,6 +5682,67 @@ export interface paths {
         put?: never;
         /** 向渠道发送测试通知 */
         post: operations["NotificationConfigController_sendTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oauth/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 同意页数据：应用名 + 中文可解释范围 + 风险提示（只读，不落行）
+         * @description 所有校验（client 活性、回调地址逐字节相等、response_type=code、scope 词表、PKCE S256）都在此完成；任一失败返回 JSON 错误，**不回跳**。
+         */
+        get: operations["OAuthAuthorizeController_authorize"];
+        put?: never;
+        /**
+         * 同意或拒绝：allow 签发一次性授权码并返回回跳地址，deny 只带回 error
+         * @description 服务端拼 query（客户端不参与拼接）；allow 覆盖同意行并插入一行授权码（库里只存 sha256，明文仅在 redirectTo 里出现一次，TTL 5 分钟）。拒绝不落任何行。
+         */
+        post: operations["OAuthAuthorizeController_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oauth/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤销一条授权（终态：清空令牌并写 revokedAt；幂等 204） */
+        post: operations["OAuthTokenController_revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oauth/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 授权码换不透明访问令牌（PKCE S256；码一次性；只回 15 分钟令牌）
+         * @description 校验顺序：client 凭据 → 码存在且属于该客户端 → 条件消费（consumedAt IS NULL，命中 0 行即 invalid_grant） → 未过期 → redirect_uri 逐字节相等 → PKCE S256 → 同意行未撤销。
+         */
+        post: operations["OAuthTokenController_token"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9066,6 +9408,8 @@ export interface components {
             };
         };
         ApiKeyCreateResponseDto: {
+            /** @description 外部集成方标识（仅 principalKind='agent' 非空），如 org:acme/agent:planner */
+            agentRef: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -9081,6 +9425,8 @@ export interface components {
             name: string;
             /** @description 明文 key（'acf_<64 hex>'）仅展示一次——请立即保存 */
             plaintext: string;
+            /** @description 调用方主体类别：user（人类自用）/ system（平台内部主体）/ agent（外部集成方） */
+            principalKind: string;
             /**
              * Format: date-time
              * @description 有值 = 已吊销（软删除）
@@ -9091,12 +9437,20 @@ export interface components {
             /** @description 额外的细粒度范围（词表，例如 'task:trigger' / 'task:logs'） */
             scopes: string[];
         };
+        ApiKeyPrincipalFieldsDto: {
+            /** @description 外部集成方标识（仅 principalKind='agent' 允许非空），如 org:acme/agent:planner。首字符须为小写字母/数字，其后仅 [a-z0-9:._/-] */
+            agentRef?: string | null;
+            /** @description 调用方主体类别：user（人类自用，默认）/ system（平台内部主体）/ agent（外部集成方）。省略 = user，既有调用方行为不变；agent 必须同时给 agentRef */
+            principalKind?: string;
+        };
         ApiKeyRevokeResponseDto: {
             apiKey: components["schemas"]["ApiKeyViewDto"];
             /** @enum {boolean} */
             success: true;
         };
         ApiKeyViewDto: {
+            /** @description 外部集成方标识（仅 principalKind='agent' 非空），如 org:acme/agent:planner */
+            agentRef: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -9110,6 +9464,8 @@ export interface components {
              */
             lastUsedAt: string | null;
             name: string;
+            /** @description 调用方主体类别：user（人类自用）/ system（平台内部主体）/ agent（外部集成方） */
+            principalKind: string;
             /**
              * Format: date-time
              * @description 有值 = 已吊销（软删除）
@@ -9118,6 +9474,37 @@ export interface components {
             /** @description 粗粒度范围桶 */
             scope: string;
             /** @description 额外的细粒度范围（词表，例如 'task:trigger' / 'task:logs'） */
+            scopes: string[];
+        };
+        AppAuthorizationViewDto: {
+            /** @description 接入客户端名称 */
+            appName: string;
+            /** @description 接入客户端公开标识 */
+            clientId: string;
+            /**
+             * Format: date-time
+             * @description 同意时间（再次同意会刷新）
+             */
+            grantedAt: string;
+            /** @description 授权行标识（撤销时用它） */
+            id: string;
+            /**
+             * Format: date-time
+             * @description 最近一次签发令牌的时刻；为空表示同意后还没换过令牌
+             */
+            lastUsedAt?: string | null;
+            /**
+             * Format: date-time
+             * @description 撤销时间；非空即已撤销（终态，不可恢复）
+             */
+            revokedAt?: string | null;
+            /**
+             * @description 我同意过的范围词表（中文标签由前端用同一份词表渲染）
+             * @example [
+             *       "task:read",
+             *       "execution:read"
+             *     ]
+             */
             scopes: string[];
         };
         AppClientCreateResponseDto: {
@@ -9869,6 +10256,13 @@ export interface components {
              */
             key: string;
         };
+        CapabilityFavoriteStateDto: {
+            /**
+             * @description 操作后的收藏状态
+             * @example true
+             */
+            favorited: boolean;
+        };
         CapabilityInstallationViewDto: {
             /** @description 被安装能力的标识 */
             capabilityId: string;
@@ -9960,6 +10354,94 @@ export interface components {
              * @example browser
              */
             key: string;
+        };
+        CapabilityReviewSummaryDto: {
+            /**
+             * @description 平均分（两位小数；0 条时为 0）
+             * @example 4.33
+             */
+            averageRating: number;
+            /**
+             * @description 该能力的评价总数
+             * @example 3
+             */
+            count: number;
+        };
+        CapabilityReviewViewDto: {
+            /** @description 一句话评论；没有就为 null */
+            comment?: string | null;
+            /**
+             * Format: date-time
+             * @description 首次评价时间（ISO 8601）
+             */
+            createdAt: string;
+            /** @description 评价标识 */
+            id: string;
+            /**
+             * @description 评分 1..5
+             * @example 4
+             */
+            rating: number;
+            /**
+             * Format: date-time
+             * @description 最近一次覆盖时间（ISO 8601）
+             */
+            updatedAt: string;
+            /**
+             * @description 评价人显示名（users.username；账号已删则回落「匿名」）
+             * @example alice
+             */
+            userName: string;
+        };
+        CapabilityRollbackResultDto: {
+            /** @description 回滚后的能力当前行 */
+            capability: components["schemas"]["CapabilityViewDto"];
+            /** @description 被回滚到的版本行 */
+            version: components["schemas"]["CapabilityVersionViewDto"];
+        };
+        CapabilityVersionListDto: {
+            /** @description 版本行（按发布时间倒序） */
+            items: components["schemas"]["CapabilityVersionViewDto"][];
+            /** @description 过滤后的总行数（含被 includeYanked 排除的行不计） */
+            total: number;
+        };
+        CapabilityVersionViewDto: {
+            /** @description 所属能力 UUID（capabilities.id） */
+            capabilityId: string;
+            /** @description 本次发布的变更说明；NULL = 未填写 */
+            changelog?: string | null;
+            /**
+             * @description 冻结时的内容指纹 sha256(stableStringify({manifest, scope, source}))，64 位小写 hex（服务端派生）
+             * @example 9f2c4d1e0b7a6c58a1d3e5f708192b3c4d5e6f708192a3b4c5d6e7f8091a2b3c
+             */
+            contentHash: string;
+            /**
+             * @description 版本行 UUID
+             * @example a1b2...uuid
+             */
+            id: string;
+            /**
+             * Format: date-time
+             * @description 发布时间（ISO 8601）
+             */
+            publishedAt: string;
+            /**
+             * @description 发布人身份键（user:<id>|<username>）；NULL = 系统写入
+             * @example user:42|alice
+             */
+            publishedBy?: string | null;
+            /**
+             * @description 发布版本号（同能力内唯一；写入口不可覆盖，修订只能发新号）
+             * @example 1.2.0
+             */
+            version: string;
+            /** @description 撤下原因（单行、<=200 字符）；NULL = 未填写 */
+            yankReason?: string | null;
+            /**
+             * Format: date-time
+             * @description 撤下时间；NULL = 仍在架上
+             */
+            yankedAt?: string | null;
         };
         CapabilityViewDto: {
             /** @description N16 发布背书声明：封闭键 {signer, at?, scope?}，signer 非空 */
@@ -10335,7 +10817,12 @@ export interface components {
             };
             title?: string;
         };
-        CreateApiKeyDto: Record<string, never>;
+        CreateApiKeyDto: {
+            /** @description 外部集成方标识（仅 principalKind='agent' 允许非空），如 org:acme/agent:planner。首字符须为小写字母/数字，其后仅 [a-z0-9:._/-] */
+            agentRef?: string | null;
+            /** @description 调用方主体类别：user（人类自用，默认）/ system（平台内部主体）/ agent（外部集成方）。省略 = user，既有调用方行为不变；agent 必须同时给 agentRef */
+            principalKind?: string;
+        };
         CreateAppClientDto: {
             /** @description 人类可读名（全局限唯一） */
             name: string;
@@ -10464,6 +10951,28 @@ export interface components {
              * @enum {string}
              */
             visibility: "global" | "project" | "private";
+        };
+        CreateCredentialGrantDto: {
+            /**
+             * @description 主机白名单（每项 host[:port] 或 http(s)://host[:port]；任一项不合格整请求拒）
+             * @example [
+             *       "jira.example.com",
+             *       "https://api.example.com:8443"
+             *     ]
+             */
+            allow: string[];
+            /**
+             * @description 授权自身的过期时刻（ISO 8601）；省略 = 随凭据一起失效
+             * @example 2027-01-01T00:00:00.000Z
+             */
+            expiresAt?: string;
+            /** @description 主体标识（user ⇒ 用户 id 十进制串；employee / agent_session ⇒ uuid） */
+            subjectId: string;
+            /**
+             * @description 主体类型：user / employee / agent_session
+             * @enum {string}
+             */
+            subjectKind: "user" | "employee" | "agent_session";
         };
         CreateDeploymentDto: {
             /** @description 环境变量覆盖（≤50 个键，每个值 ≤4096 字节） */
@@ -10606,7 +11115,7 @@ export interface components {
              *       "execution.failed"
              *     ]
              */
-            eventTypes: ("execution.completed" | "execution.failed" | "execution.killed" | "executor.offline" | "executor.online" | "deployment.completed")[];
+            eventTypes: ("execution.completed" | "execution.failed" | "execution.killed" | "executor.offline" | "executor.online" | "deployment.completed" | "agent.session.finished" | "agent.session.escalated" | "orchestration.node.run.completed" | "orchestration.run.finished")[];
             /** @description HMAC 签名密钥。省略则由服务端生成 32 字节十六进制密钥（仅在创建响应中返回一次，之后不再展示）。 */
             secret?: string;
             /**
@@ -10933,6 +11442,40 @@ export interface components {
              */
             name: string;
         };
+        CreateUserCredentialDto: {
+            /**
+             * @description 过期时刻（ISO 8601）；省略 = 不按时间失效（仍可被撤销）
+             * @example 2027-01-01T00:00:00.000Z
+             */
+            expiresAt?: string;
+            /**
+             * @description 凭据形态：oauth2（refresh_token 等）/ api_key / basic
+             * @enum {string}
+             */
+            kind: "oauth2" | "api_key" | "basic";
+            /**
+             * @description 用户自取的标签（同一 provider 下区分工作号/个人号）
+             * @example 工作账号
+             */
+            label: string;
+            /**
+             * @description 凭据明文字段表（写入即加密；读面只回掩码）
+             * @example {
+             *       "password": "s3cret",
+             *       "username": "me@example.com"
+             *     }
+             */
+            payload: {
+                [key: string]: string;
+            };
+            /**
+             * @description 提供方键（小写标识，如 jira / smtp / openai）
+             * @example jira
+             */
+            providerKey: string;
+            /** @description 该凭据在提供方侧被授予的范围（仅元数据，不参与本服务判定） */
+            scopes?: string[];
+        };
         CreateUserDto: {
             /** @example admin@example.com */
             email: string;
@@ -11054,6 +11597,38 @@ export interface components {
              * @description 用户自己提交的 SOP draft 行 id（UUID）
              */
             sopId: string;
+        };
+        CredentialGrantViewDto: {
+            /** @description 主机白名单（规范化形态 host[:port]） */
+            allow: string[];
+            /**
+             * Format: date-time
+             * @description 创建时刻
+             */
+            createdAt: string;
+            /** @description 凭据行 UUID */
+            credentialId: string;
+            /** @description 服务端判定的「已过期」结论 */
+            expired: boolean;
+            /**
+             * Format: date-time
+             * @description 授权过期时刻
+             */
+            expiresAt?: string | null;
+            /** @description 授权行 UUID */
+            id: string;
+            /**
+             * Format: date-time
+             * @description 撤销时刻（终态）
+             */
+            revokedAt?: string | null;
+            /** @description 主体标识 */
+            subjectId: string;
+            /**
+             * @description 主体类型
+             * @enum {string}
+             */
+            subjectKind: "user" | "employee" | "agent_session";
         };
         DagRootExecutionDto: {
             /** @description 新创建并执行入队的执行 ID */
@@ -12408,7 +12983,7 @@ export interface components {
             /** @description 是否启用投递 */
             enabled: boolean;
             /**
-             * @description 订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed
+             * @description 订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed / agent.session.finished / agent.session.escalated / orchestration.node.run.completed / orchestration.run.finished
              * @example [
              *       "execution.failed"
              *     ]
@@ -14258,6 +14833,33 @@ export interface components {
              */
             updatedAt: string;
         };
+        MyFavoriteCapabilityDto: {
+            /**
+             * Format: date-time
+             * @description 收藏时间（ISO 8601）
+             */
+            favoritedAt: string;
+            /**
+             * @description 能力稳定标识
+             * @example browser
+             */
+            key: string;
+            /**
+             * @description 能力类型：skill | mcp | agent | provider | template
+             * @example skill
+             */
+            kind: string;
+            /**
+             * @description 能力展示名
+             * @example Browser
+             */
+            label: string;
+            /**
+             * @description 可见性：global | project | private
+             * @example global
+             */
+            visibility: string;
+        };
         MyProjectRolesDto: {
             /** @description 调用方为 ADMIN 时为 true（admin-web 据此渲染全部项目） */
             isAdmin: boolean;
@@ -14389,6 +14991,113 @@ export interface components {
              * @description scope=task 时生效
              */
             taskId: string | null;
+        };
+        OAuthAuthorizeDecisionDto: {
+            /** @description 接入客户端的公开标识（acfc_ 前缀） */
+            clientId: string;
+            /** @description PKCE 摘要（S256 的 base64url 文本，43~128 位）；缺席或非 S256 一律拒 */
+            codeChallenge: string;
+            /**
+             * @description PKCE 变换方法；只接受 S256（`plain` 已从 `OAuth 2.1` 移除）
+             * @enum {string}
+             */
+            codeChallengeMethod?: "S256";
+            /**
+             * @description allow = 同意并签发授权码；deny = 拒绝（回跳带 error=access_denied）
+             * @enum {string}
+             */
+            decision: "allow" | "deny";
+            /** @description 登记过的回调地址（服务端再逐字节比对一次，不信任前端回传） */
+            redirectUri: string;
+            /**
+             * @description 用户同意的范围词表（必须是已登记的 6 个词之一；空数组或未注册词整请求拒）
+             * @example [
+             *       "task:read",
+             *       "execution:read"
+             *     ]
+             */
+            scopes: string[];
+            /** @description 原样回传给回调地址的 state（防 CSRF 的客户端不透明值） */
+            state?: string;
+        };
+        OAuthAuthorizeRedirectDto: {
+            /**
+             * @description 服务端拼好的回调地址（allow: ?code=…&state=…；deny: ?error=access_denied&state=…）
+             * @example https://app.example.com/cb?code=abc123&state=xyz
+             */
+            redirectTo: string;
+        };
+        OAuthConsentScopeDto: {
+            /**
+             * @description 范围词（协议值，写库与判定用它）
+             * @example execution:read
+             */
+            key: string;
+            /**
+             * @description 中文可解释标签（界面直接显示，前端不维护词表）
+             * @example 读我的执行日志
+             */
+            label: string;
+        };
+        OAuthConsentViewDto: {
+            /** @description 接入客户端名称（用户能认出的应用名） */
+            appName: string;
+            /** @description 接入客户端公开标识 */
+            clientId: string;
+            /** @description 本次请求的回跳地址（已通过逐字节比对） */
+            redirectUri: string;
+            /**
+             * @description 风险提示（最坏情况的人话说明，例如能读执行日志、能以你的名义派活）
+             * @example [
+             *       "能触发你的任务，等同于以你的身份让任务真的跑起来"
+             *     ]
+             */
+            riskNotes: string[];
+            /** @description 本次申请的范围（中文标签，前端只渲染不判断） */
+            scopes: components["schemas"]["OAuthConsentScopeDto"][];
+            /** @description 原样回传的 state */
+            state?: string;
+        };
+        OAuthRevokeRequestDto: {
+            /** @description 要撤销的授权行标识（uuid） */
+            authorization_id: string;
+            /** @description 接入客户端公开标识 */
+            client_id: string;
+            /** @description 接入客户端密钥明文 */
+            client_secret: string;
+        };
+        OAuthTokenRequestDto: {
+            /** @description 接入客户端公开标识（acfc_ 前缀） */
+            client_id: string;
+            /** @description 接入客户端密钥（acfcs_ 前缀明文，只在本次请求里出现） */
+            client_secret: string;
+            /** @description 同意后回跳带回的一次性授权码（明文，5 分钟有效，只能用一次） */
+            code: string;
+            /** @description PKCE code_verifier（43~128 位 unreserved 字符）；服务端算 S256 摘要比对 */
+            code_verifier: string;
+            /**
+             * @description 授权模式；本切片只支持 authorization_code
+             * @example authorization_code
+             */
+            grant_type: string;
+            /** @description 与签发时**逐字节相等**的回跳地址 */
+            redirect_uri: string;
+        };
+        OAuthTokenResponseDto: {
+            /** @description 不透明访问令牌（aca_ 前缀）；服务端只存 sha256，撤销即失效——**不是**平台 JWT */
+            access_token: string;
+            /** @description 有效秒数（900 = 15 分钟，不提供刷新令牌） */
+            expires_in: number;
+            /**
+             * @description 本次令牌实际覆盖的范围（空格分隔，与同意时的范围一致）
+             * @example task:read execution:read
+             */
+            scope: string;
+            /**
+             * @description 令牌类型（固定 Bearer）
+             * @example Bearer
+             */
+            token_type: string;
         };
         OffboardUserDto: {
             /** @description 离职原因（≤200 字符，只写入审计，不落用户表） */
@@ -14733,6 +15442,15 @@ export interface components {
              */
             workItemId?: string | null;
         };
+        PaginatedAppAuthorizationListDto: {
+            items: components["schemas"]["AppAuthorizationViewDto"][];
+            list: components["schemas"]["AppAuthorizationViewDto"][];
+            page: number;
+            pageSize: number;
+            /** @description 总行数 */
+            total: number;
+            totalPages: number;
+        };
         PaginatedAppDeploymentsDto: {
             data: components["schemas"]["AppDeploymentResponseDto"][];
             total: number;
@@ -14779,6 +15497,17 @@ export interface components {
             /** @description 过滤后的总行数（只算在装行） */
             total: number;
             totalPages: number;
+        };
+        PaginatedMyFavoriteListDto: {
+            items: components["schemas"]["MyFavoriteCapabilityDto"][];
+            /** @description 可见的收藏总数（收藏后能力变为不可见的项不计入） */
+            total: number;
+        };
+        PaginatedReviewListDto: {
+            items: components["schemas"]["CapabilityReviewViewDto"][];
+            summary: components["schemas"]["CapabilityReviewSummaryDto"];
+            /** @description 评价总数（与 summary.count 同值，便于直接分页） */
+            total: number;
         };
         PaginatedTaskListDto: {
             items: components["schemas"]["TaskResponseDto"][];
@@ -15064,6 +15793,18 @@ export interface components {
             status: "healthy" | "degraded" | "unhealthy";
             timestamp: string;
         };
+        PublishCapabilityVersionDto: {
+            /**
+             * @description 本次发布的变更说明（服务端清洗为单行，超长截断）
+             * @example 修正 browser 能力的作用域声明
+             */
+            changelog?: string;
+            /**
+             * @description 要冻结的版本号；省略即能力当前版本（capabilities.version）
+             * @example 1.2.0
+             */
+            version?: string;
+        };
         PublishSopDto: {
             /** @enum {string} */
             bump?: "patch" | "minor" | "major";
@@ -15226,6 +15967,10 @@ export interface components {
             /** @description 已撤销的会话数 */
             revoked: number;
         };
+        RevokeUserCredentialDto: {
+            /** @description 撤销原因（≤200 字；服务端脱敏后入库与写审计） */
+            reason?: string;
+        };
         RewindRequestDto: {
             /** @description 可选 Part id 过滤；省略则覆盖该会话的全部在途写入。仅缩小范围，不参与代际判定 */
             partIds?: string[];
@@ -15244,7 +15989,25 @@ export interface components {
             /** @description 本次 rewind 的资源 id（与审计 resourceId 一致） */
             resourceId: string;
         };
+        RollbackCapabilityDto: {
+            /**
+             * @description 要回滚到的版本号（历史里的那一版；已撤下的版本不可回滚）
+             * @example 1.1.0
+             */
+            to: string;
+        };
         RolloutStrategyDto: Record<string, never>;
+        RotateUserCredentialDto: {
+            /**
+             * @description 新的过期时刻（ISO 8601）；省略 = 沿用原值
+             * @example 2027-06-30T00:00:00.000Z
+             */
+            expiresAt?: string;
+            /** @description 新的凭据明文字段表（整份替换，不做逐键合并） */
+            payload: {
+                [key: string]: string;
+            };
+        };
         RuntimeVersionContractDto: {
             /**
              * @description legacy 执行器未上报解释器列表时的兜底解释器
@@ -17019,6 +17782,97 @@ export interface components {
             /** @description 用户 ID */
             userId: number;
         };
+        UpsertReviewDto: {
+            /**
+             * @description 一句话评论（可省略；省略即清空既有评论）
+             * @example 开箱即用，浏览器自动化省了半天的脚本。
+             */
+            comment?: string | null;
+            /**
+             * @description 评分 1..5（整数）
+             * @example 4
+             */
+            rating: number;
+        };
+        UserCredentialPageDto: {
+            items: components["schemas"]["UserCredentialViewDto"][];
+            list: components["schemas"]["UserCredentialViewDto"][];
+            /** @description 当前页（1 基） */
+            page: number;
+            /** @description 每页行数 */
+            pageSize: number;
+            /** @description 总行数（本人可见范围） */
+            total: number;
+            /** @description 总页数 */
+            totalPages: number;
+        };
+        UserCredentialViewDto: {
+            /**
+             * Format: date-time
+             * @description 创建时刻
+             */
+            createdAt: string;
+            /** @description 服务端判定的「已过期」结论 */
+            expired: boolean;
+            /**
+             * Format: date-time
+             * @description 过期时刻（未设置 = null）
+             */
+            expiresAt?: string | null;
+            /** @description 凭据行 UUID */
+            id: string;
+            /**
+             * @description 凭据形态
+             * @enum {string}
+             */
+            kind: "oauth2" | "api_key" | "basic";
+            /**
+             * @description 用户标签
+             * @example 工作账号
+             */
+            label: string;
+            /**
+             * Format: date-time
+             * @description 最近一次被服务端解密使用的主机时刻（仅服务端写）
+             */
+            lastUsedAt?: string | null;
+            /**
+             * @description 逐叶子掩码（值恒为掩码串，永不回传明文或密文）
+             * @example {
+             *       "password": "******",
+             *       "username": "******"
+             *     }
+             */
+            payloadMasked: {
+                [key: string]: string;
+            };
+            /**
+             * @description 提供方键
+             * @example jira
+             */
+            providerKey: string;
+            /**
+             * @description 刷新状态：none / ok / failed（failed 时拒绝解密，不降级用旧令牌）
+             * @enum {string}
+             */
+            refreshState: "none" | "ok" | "failed";
+            /** @description 撤销原因（已脱敏） */
+            revokeReason?: string | null;
+            /**
+             * Format: date-time
+             * @description 撤销时刻（终态；null = 未撤销）
+             */
+            revokedAt?: string | null;
+            /** @description 提供方侧的范围元数据 */
+            scopes?: string[] | null;
+            /**
+             * Format: date-time
+             * @description 最后更新时刻
+             */
+            updatedAt: string;
+            /** @description 版本号（轮换/撤销各自 +1，派生票据据此失效） */
+            version: number;
+        };
         UserDeleteResponseDto: {
             /** @enum {boolean} */
             deleted: true;
@@ -17416,6 +18270,13 @@ export interface components {
             total: number | null;
             /** @description 模型上下文窗口（admin-api 暂无真实来源，恒为 null） */
             window: number | null;
+        };
+        YankCapabilityVersionDto: {
+            /**
+             * @description 撤下原因（服务端清洗为单行、<=200 字符）；省略即不填
+             * @example 该版本声明的来源已下线
+             */
+            reason?: string;
         };
     };
     responses: never;
@@ -19049,6 +19910,31 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKeyRevokeResponseDto"];
+                };
+            };
+        };
+    };
+    ApiKeysController_setPrincipal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiKeyPrincipalFieldsDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -20823,6 +21709,88 @@ export interface operations {
             };
         };
     };
+    CapabilityVersionController_publish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description capability UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishCapabilityVersionDto"];
+            };
+        };
+        responses: {
+            /** @description 新发布的版本行（contentHash 由服务端按内容现算） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityVersionViewDto"];
+                };
+            };
+            /** @description 能力不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 该能力下同一版本号已发布（不可原地覆盖）；或发布指针被并发推进（重试即可） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CapabilityVersionController_rollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description capability UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackCapabilityDto"];
+            };
+        };
+        responses: {
+            /** @description 回滚后的能力当前行 + 被回滚到的版本行 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityRollbackResultDto"];
+                };
+            };
+            /** @description 能力或目标版本不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 目标版本已撤下（CAPABILITY_VERSION_YANKED）或内容已被并发改动（CAPABILITY_ROLLBACK_CONFLICT） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     CapabilityController_transfer: {
         parameters: {
             query?: never;
@@ -20863,6 +21831,75 @@ export interface operations {
                 content?: never;
             };
             /** @description capability 不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CapabilityVersionController_list: {
+        parameters: {
+            query?: {
+                /** @description 是否包含已撤下的版本（true/1 视为开启） */
+                includeYanked?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description capability UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 版本行列表（{ items, total }，按 publishedAt DESC, id DESC）；不含 manifest 全文 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityVersionListDto"];
+                };
+            };
+            /** @description 能力不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CapabilityVersionController_yank: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description capability UUID */
+                id: string;
+                /** @description 版本号（如 1.2.0） */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["YankCapabilityVersionDto"];
+            };
+        };
+        responses: {
+            /** @description 撤下后的版本行（yankedAt 非空）；撤的是当前发布版时指针已移到最近未撤版本或置 NULL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityVersionViewDto"];
+                };
+            };
+            /** @description 能力或该版本不存在 */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -20934,6 +21971,66 @@ export interface operations {
             };
         };
     };
+    CapabilitySocialController_favorite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 能力稳定标识（capabilities.key） */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description { favorited: true } */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityFavoriteStateDto"];
+                };
+            };
+            /** @description 能力不存在或不可见 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CapabilitySocialController_unfavorite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 能力稳定标识（capabilities.key） */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description { favorited: false } */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityFavoriteStateDto"];
+                };
+            };
+            /** @description 能力不存在或不可见 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     CapabilityInstallController_install: {
         parameters: {
             query?: never;
@@ -20968,6 +22065,110 @@ export interface operations {
             };
             /** @description 要求安装的版本不可安装（只能装当前版本） */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CapabilitySocialController_listReviews: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+            };
+            header?: never;
+            path: {
+                /** @description 能力稳定标识（capabilities.key） */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前页评价 + 全量摘要（count / averageRating）+ 总数 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedReviewListDto"];
+                };
+            };
+            /** @description 能力不存在或不可见 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CapabilitySocialController_upsertReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 能力稳定标识（capabilities.key） */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertReviewDto"];
+            };
+        };
+        responses: {
+            /** @description 覆盖之后的评价行（含 `userName`，不含 userId） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityReviewViewDto"];
+                };
+            };
+            /** @description rating / comment 形态非法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 能力不存在或对该调用者不可见 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CapabilitySocialController_removeReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 能力稳定标识（capabilities.key） */
+                key: string;
+                /** @description 评价行 UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除（重复删除幂等） */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 评价不存在、不是本人或能力不可见 */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25889,6 +27090,308 @@ export interface operations {
             };
         };
     };
+    MyAuthorizationsController_mine: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedAppAuthorizationListDto"];
+                };
+            };
+            /** @description INVALID_CREDENTIALS（API Key 主体不得查看人面授权列表） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MyAuthorizationsController_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 授权行 UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已撤销（重复撤销幂等返回 204） */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description INVALID_CREDENTIALS（API Key 主体不得代持撤销） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description OAUTH_AUTHORIZATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserCredentialsController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserCredentialPageDto"];
+                };
+            };
+            /** @description API Key 主体不得查看人面凭据列表（API_KEY_JWT_ONLY_SURFACE） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserCredentialsController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserCredentialDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserCredentialViewDto"];
+                };
+            };
+            /** @description API Key 主体不得代持或自建凭据（API_KEY_JWT_ONLY_SURFACE） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserCredentialsController_createGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 凭据行 UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCredentialGrantDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialGrantViewDto"];
+                };
+            };
+            /** @description API Key 主体不得签发授权（API_KEY_JWT_ONLY_SURFACE） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RELATED_RESOURCE_NOT_FOUND（凭据不存在 / 非本人，同形） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserCredentialsController_revokeGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 凭据行 UUID */
+                id: string;
+                /** @description 授权行 UUID */
+                grantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已撤销（重复撤销幂等） */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description API Key 主体不得代持撤销（API_KEY_JWT_ONLY_SURFACE） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RELATED_RESOURCE_NOT_FOUND（凭据或授权不存在 / 非本人，同形） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserCredentialsController_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 凭据行 UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeUserCredentialDto"];
+            };
+        };
+        responses: {
+            /** @description 已撤销（重复撤销幂等） */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description API Key 主体不得代持撤销（API_KEY_JWT_ONLY_SURFACE） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RELATED_RESOURCE_NOT_FOUND（不存在 / 非本人，同形） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserCredentialsController_rotate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 凭据行 UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateUserCredentialDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserCredentialViewDto"];
+                };
+            };
+            /** @description API Key 主体不得代持轮换（API_KEY_JWT_ONLY_SURFACE） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RELATED_RESOURCE_NOT_FOUND（不存在 / 非本人 / 已撤销，三者同形） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MyCapabilityFavoriteController_mine: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 我可见的收藏项分页列表 + 可见总数 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedMyFavoriteListDto"];
+                };
+            };
+        };
+    };
     MyInstallationController_mine: {
         parameters: {
             query?: {
@@ -26614,6 +28117,171 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ChannelTestResponseDto"];
                 };
+            };
+        };
+    };
+    OAuthAuthorizeController_authorize: {
+        parameters: {
+            query: {
+                client_id: string;
+                redirect_uri: string;
+                response_type: string;
+                scope: string;
+                code_challenge: string;
+                code_challenge_method: string;
+                state?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthConsentViewDto"];
+                };
+            };
+            /** @description OAUTH_REDIRECT_URI_MISMATCH / OAUTH_UNSUPPORTED_RESPONSE_TYPE / OAUTH_SCOPE_DENIED / OAUTH_PKCE_REQUIRED */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description APP_CLIENT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description APP_CLIENT_REVOKED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OAuthAuthorizeController_decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthAuthorizeDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthAuthorizeRedirectDto"];
+                };
+            };
+            /** @description OAUTH_REDIRECT_URI_MISMATCH / OAUTH_SCOPE_DENIED / OAUTH_PKCE_REQUIRED */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description INVALID_CREDENTIALS（API Key 主体不得代持同意动作） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description APP_CLIENT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description APP_CLIENT_REVOKED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OAuthTokenController_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthRevokeRequestDto"];
+            };
+        };
+        responses: {
+            /** @description 已撤销（或本来就不存在/不属于该客户端） */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description OAUTH_CLIENT_UNAUTHORIZED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OAuthTokenController_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthTokenRequestDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthTokenResponseDto"];
+                };
+            };
+            /** @description OAUTH_INVALID_GRANT / OAUTH_REDIRECT_URI_MISMATCH */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description OAUTH_CLIENT_UNAUTHORIZED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

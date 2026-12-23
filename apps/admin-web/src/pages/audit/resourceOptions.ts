@@ -34,7 +34,21 @@ export const AUDIT_RESOURCE_GROUPS: readonly { labelKey: string; resources: read
   { labelKey: 'audit.group.application', resources: ['application', 'app_deployment', 'artifact'] },
   { labelKey: 'audit.group.employee', resources: ['employee', 'employee_grant_request', 'employee_decision'] },
   { labelKey: 'audit.group.sop', resources: ['sop', 'sop_assignment', 'sop_clarification'] },
-  { labelKey: 'audit.group.auth', resources: ['agent_approval', 'api_key', 'app_client', 'auth', 'user'] },
+  {
+    labelKey: 'audit.group.auth',
+    // R39：app_authorization（OAuth 授权关系）与 credential / user_credential
+    // （用户级凭据库及其下发授权）都是「谁能以我的身份做什么」，与既有 auth 域同组。
+    resources: [
+      'agent_approval',
+      'api_key',
+      'app_authorization',
+      'app_client',
+      'auth',
+      'credential',
+      'user',
+      'user_credential',
+    ],
+  },
   { labelKey: 'audit.group.project', resources: ['project', 'project_member'] },
   {
     labelKey: 'audit.group.notification',

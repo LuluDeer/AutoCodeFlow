@@ -55,6 +55,10 @@ import type { DeferredSettleOutbox } from "./deferred-settle-outbox.service";
 import type { EmployeeEvaluationService } from "../../employee/evaluation/employee-evaluation.service";
 import { recordRuntime } from "../../metrics/runtime-metrics-entry";
 import { LeaderGateService } from "../../../common/leader-gate/leader-gate.service";
+// A2A P0-2：会话终态 / 升级进入出站订阅目录（DomainEventModule 是 @Global，
+// 这里按 @Optional 注入——既有单测直接 new 装配时应缺席即静默跳过）。
+import { DomainEventBus } from "../../../common/services/domain-event-bus.service";
+import { emitSessionFinished } from "./session-finished-event";
 // R9：23505 按约束名归因（四态语义见 util 头注）。
 import {
   AGENT_UNIQUE_CONSTRAINTS,
@@ -595,6 +599,10 @@ export class AgentSessionService {
     // 缺席即跳过超时扫描，不影响其它行为）。
     @Optional()
     private readonly approvals: AgentApprovalsService | null = null,
+    // A2A P0-2：领域事件总线（@Optional 且置于末位——既有单测按位置 new 装配，
+    // 新增参数只能追加；缺席即不发布，事件是旁路，绝不改变主链结论）。
+    @Optional()
+    private readonly eventBus: DomainEventBus | null = null,
   ) {
     // S7-G1（第四阶段）：把「写事件」的能力反向注册给审批服务。
     //
@@ -1380,11 +1388,14 @@ export class AgentSessionService {
     // 三个值都允许缺省：`result` / `summary` 缺省时**回落既有值**（既有值在
     // 它自己被写入时已经打过码，这里是幂等的第二次，不会解开任何打码）；
     // `errorMessage` 缺省即 null（保持原语义，不回落）。
+    // A2A P0-2：终态时刻取一次，库写入与事件载荷共用同一个值——两边各 new 一次
+    // Date 会让「订阅方收到的 finishedAt」与库里那行差几毫秒，排障时无法对齐。
+    const finishedAt = new Date();
     const finished = await this.sessions.update(
       { id, status: Not(In(AGENT_TERMINAL_STATUSES)) },
       {
         status,
-        finishedAt: new Date(),
+        finishedAt,
         waitingFor: null,
         resultJson: redactSessionResultForStorage(
           options.result ?? session.resultJson,
@@ -1437,6 +1448,18 @@ export class AgentSessionService {
         tokensIn: session.totalTokensIn,
         tokensOut: session.totalTokensOut,
       },
+    });
+
+    // A2A P0-2：对外可订阅的终态事件。
+    //
+    // 发布点选在**条件写赢家之后**（上面命中 0 行的并发输家已 return）：订阅方不会
+    // 收到两次「同一会话结束」，且此刻终态已在库里，listener 可放心回查（时序契约见
+    // domain-event-bus.service.ts 文件头）。旁路：emit 自身 fail-open，失败只 warn。
+    emitSessionFinished(this.eventBus, this.logger, {
+      sessionId: id,
+      kind: session.kind,
+      state: status,
+      finishedAt: finishedAt.toISOString(),
     });
 
     // 切片 D1：SOP 交付复核终态回写（旁路纪律见 collaborator）。
@@ -2534,6 +2557,14 @@ export class AgentSessionService {
       );
       if ((res.affected ?? 0) > 0) {
         swept.push(id);
+        // A2A P0-2：崩溃中断也是「会话结束」——清理路径绕开 finish()，所以对外
+        // 事件必须在这里自己补发，否则外部订阅方对「进程崩溃」这一类终态永远静默。
+        emitSessionFinished(this.eventBus, this.logger, {
+          sessionId: id,
+          kind,
+          state: "failed",
+          finishedAt: now.toISOString(),
+        });
         // RT-4：清理路径绕开 finish() 时必须自己补上观测面，否则
         // autoflow_agent_sessions_total 与库内事实漂移（看板少计一类终态）。
         recordRuntime("autoflow_agent_sessions_total", {

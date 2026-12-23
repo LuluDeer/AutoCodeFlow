@@ -5,8 +5,11 @@ import { AuditService } from "../audit/audit.service";
 import { NotificationModule } from "../notification/notification.module";
 import { NotificationService } from "../notification/notification.service";
 import { Capability } from "./entities/capability.entity";
+import { CapabilityVersion } from "./entities/capability-version.entity";
 import { CapabilityService } from "./capability.service";
 import { CapabilityController } from "./capability.controller";
+import { CapabilityVersionService } from "./capability-version.service";
+import { CapabilityVersionController } from "./capability-version.controller";
 import { CapabilityGenerationRegistry } from "./capability-generation.registry";
 import { ExternalAgentBypassWriteService } from "./external-agent-bypass.service";
 import { ReachabilityProbeService } from "./reachability-probe.service";
@@ -32,13 +35,16 @@ import { InProcessCapabilityService } from "./inprocess-gate.service";
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Capability]),
+    // R39 / P0-2：forFeature 带上版本表（发布物不可变 + 版本历史 + 回滚的仓储）。
+    TypeOrmModule.forFeature([Capability, CapabilityVersion]),
     AuditModule,
     NotificationModule,
   ],
-  controllers: [CapabilityController],
+  controllers: [CapabilityController, CapabilityVersionController],
   providers: [
     CapabilityService,
+    // R39 / P0-2：发布/撤下/回滚三个写动作与版本历史读面。
+    CapabilityVersionService,
     CapabilityGenerationRegistry,
     ExternalAgentBypassWriteService,
     {

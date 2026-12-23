@@ -3560,6 +3560,12 @@
       },
       "ApiKeyCreateResponseDto": {
         "properties": {
+          "agentRef": {
+            "description": "外部集成方标识（仅 principalKind='agent' 非空），如 org:acme/agent:planner",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "External integrator identifier (set only when principalKind='agent'), e.g. org:acme/agent:planner"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -3592,6 +3598,11 @@
             "type": "string",
             "x-i18n-en": "Plaintext key ('acf_<64 hex>') is shown only once - save it immediately"
           },
+          "principalKind": {
+            "description": "调用方主体类别：user（人类自用）/ system（平台内部主体）/ agent（外部集成方）",
+            "type": "string",
+            "x-i18n-en": "Caller principal kind: user (a human acting for themselves) / system (platform-internal principal) / agent (external integrator)"
+          },
           "revokedAt": {
             "description": "有值 = 已吊销（软删除）",
             "format": "date-time",
@@ -3619,12 +3630,31 @@
           "keyPrefix",
           "scope",
           "scopes",
+          "principalKind",
+          "agentRef",
           "expiresAt",
           "revokedAt",
           "lastUsedAt",
           "createdAt",
           "plaintext"
         ],
+        "type": "object"
+      },
+      "ApiKeyPrincipalFieldsDto": {
+        "properties": {
+          "agentRef": {
+            "description": "外部集成方标识（仅 principalKind='agent' 允许非空），如 org:acme/agent:planner。首字符须为小写字母/数字，其后仅 [a-z0-9:._/-]",
+            "maxLength": 128,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "External integrator identifier (non-empty only when principalKind='agent'), e.g. org:acme/agent:planner. The first character must be a lowercase letter or digit; the rest may contain only [a-z0-9:._/-]"
+          },
+          "principalKind": {
+            "description": "调用方主体类别：user（人类自用，默认）/ system（平台内部主体）/ agent（外部集成方）。省略 = user，既有调用方行为不变；agent 必须同时给 agentRef",
+            "type": "string",
+            "x-i18n-en": "Caller principal kind: user (a human acting for themselves, the default) / system (platform-internal principal) / agent (external integrator). Omitted = user, so existing caller behavior is unchanged; agent requires agentRef at the same time"
+          }
+        },
         "type": "object"
       },
       "ApiKeyRevokeResponseDto": {
@@ -3647,6 +3677,12 @@
       },
       "ApiKeyViewDto": {
         "properties": {
+          "agentRef": {
+            "description": "外部集成方标识（仅 principalKind='agent' 非空），如 org:acme/agent:planner",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "External integrator identifier (set only when principalKind='agent'), e.g. org:acme/agent:planner"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -3674,6 +3710,11 @@
           "name": {
             "type": "string"
           },
+          "principalKind": {
+            "description": "调用方主体类别：user（人类自用）/ system（平台内部主体）/ agent（外部集成方）",
+            "type": "string",
+            "x-i18n-en": "Caller principal kind: user (a human acting for themselves) / system (platform-internal principal) / agent (external integrator)"
+          },
           "revokedAt": {
             "description": "有值 = 已吊销（软删除）",
             "format": "date-time",
@@ -3701,10 +3742,71 @@
           "keyPrefix",
           "scope",
           "scopes",
+          "principalKind",
+          "agentRef",
           "expiresAt",
           "revokedAt",
           "lastUsedAt",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "AppAuthorizationViewDto": {
+        "properties": {
+          "appName": {
+            "description": "接入客户端名称",
+            "type": "string",
+            "x-i18n-en": "App client display name"
+          },
+          "clientId": {
+            "description": "接入客户端公开标识",
+            "type": "string",
+            "x-i18n-en": "App client public identifier"
+          },
+          "grantedAt": {
+            "description": "同意时间（再次同意会刷新）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Consent time (refreshed when consenting again)"
+          },
+          "id": {
+            "description": "授权行标识（撤销时用它）",
+            "type": "string",
+            "x-i18n-en": "Authorization row identifier (use this when revoking)"
+          },
+          "lastUsedAt": {
+            "description": "最近一次签发令牌的时刻；为空表示同意后还没换过令牌",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Timestamp of the most recent token issuance; empty means no token has been exchanged since consenting"
+          },
+          "revokedAt": {
+            "description": "撤销时间；非空即已撤销（终态，不可恢复）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Revocation time; non-empty means revoked (terminal, cannot be restored)"
+          },
+          "scopes": {
+            "description": "我同意过的范围词表（中文标签由前端用同一份词表渲染）",
+            "example": [
+              "task:read",
+              "execution:read"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Scope words I consented to (Chinese labels are rendered by the front end from the same word list)"
+          }
+        },
+        "required": [
+          "id",
+          "appName",
+          "clientId",
+          "scopes",
+          "grantedAt"
         ],
         "type": "object"
       },
@@ -5849,6 +5951,20 @@
         ],
         "type": "object"
       },
+      "CapabilityFavoriteStateDto": {
+        "properties": {
+          "favorited": {
+            "description": "操作后的收藏状态",
+            "example": true,
+            "type": "boolean",
+            "x-i18n-en": "Favorite state after the operation"
+          }
+        },
+        "required": [
+          "favorited"
+        ],
+        "type": "object"
+      },
       "CapabilityInstallationViewDto": {
         "properties": {
           "capabilityId": {
@@ -6010,6 +6126,192 @@
           "key",
           "effective",
           "decision"
+        ],
+        "type": "object"
+      },
+      "CapabilityReviewSummaryDto": {
+        "properties": {
+          "averageRating": {
+            "description": "平均分（两位小数；0 条时为 0）",
+            "example": 4.33,
+            "type": "number",
+            "x-i18n-en": "Average rating (two decimals; 0 when there are no reviews)"
+          },
+          "count": {
+            "description": "该能力的评价总数",
+            "example": 3,
+            "type": "number",
+            "x-i18n-en": "Total number of reviews for this capability"
+          }
+        },
+        "required": [
+          "count",
+          "averageRating"
+        ],
+        "type": "object"
+      },
+      "CapabilityReviewViewDto": {
+        "properties": {
+          "comment": {
+            "description": "一句话评论；没有就为 null",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "One-line comment; null when absent"
+          },
+          "createdAt": {
+            "description": "首次评价时间（ISO 8601）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "First review time (ISO 8601)"
+          },
+          "id": {
+            "description": "评价标识",
+            "type": "string",
+            "x-i18n-en": "Review identifier"
+          },
+          "rating": {
+            "description": "评分 1..5",
+            "example": 4,
+            "maximum": 5,
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Rating 1..5"
+          },
+          "updatedAt": {
+            "description": "最近一次覆盖时间（ISO 8601）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Most recent overwrite time (ISO 8601)"
+          },
+          "userName": {
+            "description": "评价人显示名（users.username；账号已删则回落「匿名」）",
+            "example": "alice",
+            "type": "string",
+            "x-i18n-en": "Reviewer display name (users.username; falls back to anonymous when the account was deleted)"
+          }
+        },
+        "required": [
+          "id",
+          "rating",
+          "userName",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "CapabilityRollbackResultDto": {
+        "properties": {
+          "capability": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CapabilityViewDto"
+              }
+            ],
+            "description": "回滚后的能力当前行",
+            "x-i18n-en": "Capability row after the rollback"
+          },
+          "version": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CapabilityVersionViewDto"
+              }
+            ],
+            "description": "被回滚到的版本行",
+            "x-i18n-en": "Version row that was rolled back to"
+          }
+        },
+        "required": [
+          "capability",
+          "version"
+        ],
+        "type": "object"
+      },
+      "CapabilityVersionListDto": {
+        "properties": {
+          "items": {
+            "description": "版本行（按发布时间倒序）",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityVersionViewDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Version rows (publishedAt descending)"
+          },
+          "total": {
+            "description": "过滤后的总行数（含被 includeYanked 排除的行不计）",
+            "type": "number",
+            "x-i18n-en": "Filtered total row count (rows excluded by includeYanked are not counted)"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "CapabilityVersionViewDto": {
+        "properties": {
+          "capabilityId": {
+            "description": "所属能力 UUID（capabilities.id）",
+            "type": "string",
+            "x-i18n-en": "Owning capability UUID (capabilities.id)"
+          },
+          "changelog": {
+            "description": "本次发布的变更说明；NULL = 未填写",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Changelog for this publish; NULL = not provided"
+          },
+          "contentHash": {
+            "description": "冻结时的内容指纹 sha256(stableStringify({manifest, scope, source}))，64 位小写 hex（服务端派生）",
+            "example": "9f2c4d1e0b7a6c58a1d3e5f708192b3c4d5e6f708192a3b4c5d6e7f8091a2b3c",
+            "type": "string",
+            "x-i18n-en": "Content fingerprint frozen at publish time: sha256(stableStringify({manifest, scope, source})), 64 lowercase hex chars (derived server-side)"
+          },
+          "id": {
+            "description": "版本行 UUID",
+            "example": "a1b2...uuid",
+            "type": "string",
+            "x-i18n-en": "Version row UUID"
+          },
+          "publishedAt": {
+            "description": "发布时间（ISO 8601）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Publish time (ISO 8601)"
+          },
+          "publishedBy": {
+            "description": "发布人身份键（user:<id>|<username>）；NULL = 系统写入",
+            "example": "user:42|alice",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Publisher identity key (user:<id>|<username>); NULL = written by the system"
+          },
+          "version": {
+            "description": "发布版本号（同能力内唯一；写入口不可覆盖，修订只能发新号）",
+            "example": "1.2.0",
+            "type": "string",
+            "x-i18n-en": "Published version number (unique per capability; published rows are immutable, revisions need a new number)"
+          },
+          "yankReason": {
+            "description": "撤下原因（单行、<=200 字符）；NULL = 未填写",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Yank reason (single line, <=200 chars); NULL = not provided"
+          },
+          "yankedAt": {
+            "description": "撤下时间；NULL = 仍在架上",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Yank time; NULL = still available"
+          }
+        },
+        "required": [
+          "id",
+          "capabilityId",
+          "version",
+          "contentHash",
+          "publishedAt"
         ],
         "type": "object"
       },
@@ -6979,7 +7281,20 @@
         "type": "object"
       },
       "CreateApiKeyDto": {
-        "properties": {},
+        "properties": {
+          "agentRef": {
+            "description": "外部集成方标识（仅 principalKind='agent' 允许非空），如 org:acme/agent:planner。首字符须为小写字母/数字，其后仅 [a-z0-9:._/-]",
+            "maxLength": 128,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "External integrator identifier (non-empty only when principalKind='agent'), e.g. org:acme/agent:planner. The first character must be a lowercase letter or digit; the rest may contain only [a-z0-9:._/-]"
+          },
+          "principalKind": {
+            "description": "调用方主体类别：user（人类自用，默认）/ system（平台内部主体）/ agent（外部集成方）。省略 = user，既有调用方行为不变；agent 必须同时给 agentRef",
+            "type": "string",
+            "x-i18n-en": "Caller principal kind: user (a human acting for themselves, the default) / system (platform-internal principal) / agent (external integrator). Omitted = user, so existing caller behavior is unchanged; agent requires agentRef at the same time"
+          }
+        },
         "type": "object"
       },
       "CreateAppClientDto": {
@@ -7245,6 +7560,52 @@
           "label",
           "visibility",
           "manifest"
+        ],
+        "type": "object"
+      },
+      "CreateCredentialGrantDto": {
+        "properties": {
+          "allow": {
+            "description": "主机白名单（每项 host[:port] 或 http(s)://host[:port]；任一项不合格整请求拒）",
+            "example": [
+              "jira.example.com",
+              "https://api.example.com:8443"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array",
+            "x-i18n-en": "Host allowlist (each item host[:port] or http(s)://host[:port]; any invalid item rejects the whole request)"
+          },
+          "expiresAt": {
+            "description": "授权自身的过期时刻（ISO 8601）；省略 = 随凭据一起失效",
+            "example": "2027-01-01T00:00:00.000Z",
+            "type": "string",
+            "x-i18n-en": "Expiry of the grant itself (ISO 8601); omitted = expires together with the credential"
+          },
+          "subjectId": {
+            "description": "主体标识（user ⇒ 用户 id 十进制串；employee / agent_session ⇒ uuid）",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Subject identifier (user => decimal user id string; employee / agent_session => uuid)"
+          },
+          "subjectKind": {
+            "description": "主体类型：user / employee / agent_session",
+            "enum": [
+              "user",
+              "employee",
+              "agent_session"
+            ],
+            "type": "string",
+            "x-i18n-en": "Subject kind: user / employee / agent_session"
+          }
+        },
+        "required": [
+          "subjectKind",
+          "subjectId",
+          "allow"
         ],
         "type": "object"
       },
@@ -7575,7 +7936,11 @@
                 "execution.killed",
                 "executor.offline",
                 "executor.online",
-                "deployment.completed"
+                "deployment.completed",
+                "agent.session.finished",
+                "agent.session.escalated",
+                "orchestration.node.run.completed",
+                "orchestration.run.finished"
               ],
               "type": "string"
             },
@@ -8323,6 +8688,69 @@
         ],
         "type": "object"
       },
+      "CreateUserCredentialDto": {
+        "properties": {
+          "expiresAt": {
+            "description": "过期时刻（ISO 8601）；省略 = 不按时间失效（仍可被撤销）",
+            "example": "2027-01-01T00:00:00.000Z",
+            "type": "string",
+            "x-i18n-en": "Expiry time (ISO 8601); omitted = does not expire by time (can still be revoked)"
+          },
+          "kind": {
+            "description": "凭据形态：oauth2（refresh_token 等）/ api_key / basic",
+            "enum": [
+              "oauth2",
+              "api_key",
+              "basic"
+            ],
+            "type": "string",
+            "x-i18n-en": "Credential shape: oauth2 (refresh_token etc.) / api_key / basic"
+          },
+          "label": {
+            "description": "用户自取的标签（同一 provider 下区分工作号/个人号）",
+            "example": "工作账号",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "User-chosen label (distinguishes work from personal accounts under the same provider)"
+          },
+          "payload": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "凭据明文字段表（写入即加密；读面只回掩码）",
+            "example": {
+              "password": "s3cret",
+              "username": "me@example.com"
+            },
+            "type": "object",
+            "x-i18n-en": "Credential plaintext field map (encrypted on write; read surfaces only return masks)"
+          },
+          "providerKey": {
+            "description": "提供方键（小写标识，如 jira / smtp / openai）",
+            "example": "jira",
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "type": "string",
+            "x-i18n-en": "Provider key (lowercase identifier, e.g. jira / smtp / openai)"
+          },
+          "scopes": {
+            "description": "该凭据在提供方侧被授予的范围（仅元数据，不参与本服务判定）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "type": "array",
+            "x-i18n-en": "Scopes granted by the provider for this credential (metadata only, not used in this service's decisions)"
+          }
+        },
+        "required": [
+          "providerKey",
+          "label",
+          "kind",
+          "payload"
+        ],
+        "type": "object"
+      },
       "CreateUserDto": {
         "properties": {
           "email": {
@@ -8640,6 +9068,78 @@
           "sopId",
           "goal",
           "expectedCardHash"
+        ],
+        "type": "object"
+      },
+      "CredentialGrantViewDto": {
+        "properties": {
+          "allow": {
+            "description": "主机白名单（规范化形态 host[:port]）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Host allowlist (normalized host[:port])"
+          },
+          "createdAt": {
+            "description": "创建时刻",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Creation time"
+          },
+          "credentialId": {
+            "description": "凭据行 UUID",
+            "type": "string",
+            "x-i18n-en": "Credential row UUID"
+          },
+          "expired": {
+            "description": "服务端判定的「已过期」结论",
+            "type": "boolean",
+            "x-i18n-en": "Server-side verdict that the credential has expired"
+          },
+          "expiresAt": {
+            "description": "授权过期时刻",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Grant expiry time"
+          },
+          "id": {
+            "description": "授权行 UUID",
+            "type": "string",
+            "x-i18n-en": "Grant row UUID"
+          },
+          "revokedAt": {
+            "description": "撤销时刻（终态）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Revocation time (terminal)"
+          },
+          "subjectId": {
+            "description": "主体标识",
+            "type": "string",
+            "x-i18n-en": "Subject identifier"
+          },
+          "subjectKind": {
+            "description": "主体类型",
+            "enum": [
+              "user",
+              "employee",
+              "agent_session"
+            ],
+            "type": "string",
+            "x-i18n-en": "Subject kind"
+          }
+        },
+        "required": [
+          "id",
+          "credentialId",
+          "subjectKind",
+          "subjectId",
+          "allow",
+          "expired",
+          "createdAt"
         ],
         "type": "object"
       },
@@ -12612,7 +13112,7 @@
             "x-i18n-en": "Whether delivery is enabled"
           },
           "eventTypes": {
-            "description": "订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed",
+            "description": "订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed / agent.session.finished / agent.session.escalated / orchestration.node.run.completed / orchestration.run.finished",
             "example": [
               "execution.failed"
             ],
@@ -12620,7 +13120,7 @@
               "type": "string"
             },
             "type": "array",
-            "x-i18n-en": "Subscribed event name (stable catalog, append-only): execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed"
+            "x-i18n-en": "Subscribed event names (stable catalog, append-only): execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed / agent.session.finished / agent.session.escalated / orchestration.node.run.completed / orchestration.run.finished"
           },
           "id": {
             "description": "订阅 UUID",
@@ -17589,6 +18089,48 @@
         ],
         "type": "object"
       },
+      "MyFavoriteCapabilityDto": {
+        "properties": {
+          "favoritedAt": {
+            "description": "收藏时间（ISO 8601）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Favorited at (ISO 8601)"
+          },
+          "key": {
+            "description": "能力稳定标识",
+            "example": "browser",
+            "type": "string",
+            "x-i18n-en": "Capability stable identifier"
+          },
+          "kind": {
+            "description": "能力类型：skill | mcp | agent | provider | template",
+            "example": "skill",
+            "type": "string",
+            "x-i18n-en": "Capability type: skill | mcp | agent | provider | template"
+          },
+          "label": {
+            "description": "能力展示名",
+            "example": "Browser",
+            "type": "string",
+            "x-i18n-en": "Capability display name"
+          },
+          "visibility": {
+            "description": "可见性：global | project | private",
+            "example": "global",
+            "type": "string",
+            "x-i18n-en": "Visibility: global | project | private"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "kind",
+          "visibility",
+          "favoritedAt"
+        ],
+        "type": "object"
+      },
       "MyProjectRolesDto": {
         "properties": {
           "isAdmin": {
@@ -18005,6 +18547,255 @@
           "durationMinutes",
           "createdBy",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "OAuthAuthorizeDecisionDto": {
+        "properties": {
+          "clientId": {
+            "description": "接入客户端的公开标识（acfc_ 前缀）",
+            "type": "string",
+            "x-i18n-en": "App client public identifier (acfc_ prefix)"
+          },
+          "codeChallenge": {
+            "description": "PKCE 摘要（S256 的 base64url 文本，43~128 位）；缺席或非 S256 一律拒",
+            "type": "string",
+            "x-i18n-en": "PKCE challenge (base64url text of the S256 digest, 43-128 chars); absent or non-S256 is rejected"
+          },
+          "codeChallengeMethod": {
+            "description": "PKCE 变换方法；只接受 S256（`plain` 已从 `OAuth 2.1` 移除）",
+            "enum": [
+              "S256"
+            ],
+            "type": "string",
+            "x-i18n-en": "PKCE transformation method; only S256 is accepted (`plain` was removed from `OAuth 2.1`)"
+          },
+          "decision": {
+            "description": "allow = 同意并签发授权码；deny = 拒绝（回跳带 error=access_denied）",
+            "enum": [
+              "allow",
+              "deny"
+            ],
+            "type": "string",
+            "x-i18n-en": "allow = consent and issue an authorization code; deny = refuse (the redirect carries error=access_denied)"
+          },
+          "redirectUri": {
+            "description": "登记过的回调地址（服务端再逐字节比对一次，不信任前端回传）",
+            "type": "string",
+            "x-i18n-en": "Registered redirect URIs (the server compares them byte-for-byte once more and never trusts the value echoed by the front end)"
+          },
+          "scopes": {
+            "description": "用户同意的范围词表（必须是已登记的 6 个词之一；空数组或未注册词整请求拒）",
+            "example": [
+              "task:read",
+              "execution:read"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Scope words the user consented to (must be one of the 6 registered words; an empty array or an unregistered word rejects the whole request)"
+          },
+          "state": {
+            "description": "原样回传给回调地址的 state（防 CSRF 的客户端不透明值）",
+            "type": "string",
+            "x-i18n-en": "Opaque client value echoed back to the redirect URI as state (CSRF protection)"
+          }
+        },
+        "required": [
+          "clientId",
+          "redirectUri",
+          "scopes",
+          "codeChallenge",
+          "decision"
+        ],
+        "type": "object"
+      },
+      "OAuthAuthorizeRedirectDto": {
+        "properties": {
+          "redirectTo": {
+            "description": "服务端拼好的回调地址（allow: ?code=…&state=…；deny: ?error=access_denied&state=…）",
+            "example": "https://app.example.com/cb?code=abc123&state=xyz",
+            "type": "string",
+            "x-i18n-en": "Redirect URI assembled by the server (allow: ?code=...&state=...; deny: ?error=access_denied&state=...)"
+          }
+        },
+        "required": [
+          "redirectTo"
+        ],
+        "type": "object"
+      },
+      "OAuthConsentScopeDto": {
+        "properties": {
+          "key": {
+            "description": "范围词（协议值，写库与判定用它）",
+            "example": "execution:read",
+            "type": "string",
+            "x-i18n-en": "Scope word (protocol value; used for storage and decisions)"
+          },
+          "label": {
+            "description": "中文可解释标签（界面直接显示，前端不维护词表）",
+            "example": "读我的执行日志",
+            "type": "string",
+            "x-i18n-en": "Human-readable Chinese label (rendered directly in the UI; the front end keeps no word list)"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "type": "object"
+      },
+      "OAuthConsentViewDto": {
+        "properties": {
+          "appName": {
+            "description": "接入客户端名称（用户能认出的应用名）",
+            "type": "string",
+            "x-i18n-en": "App client display name (a name the user can recognize)"
+          },
+          "clientId": {
+            "description": "接入客户端公开标识",
+            "type": "string",
+            "x-i18n-en": "App client public identifier"
+          },
+          "redirectUri": {
+            "description": "本次请求的回跳地址（已通过逐字节比对）",
+            "type": "string",
+            "x-i18n-en": "Redirect URI for this request (already compared byte-for-byte)"
+          },
+          "riskNotes": {
+            "description": "风险提示（最坏情况的人话说明，例如能读执行日志、能以你的名义派活）",
+            "example": [
+              "能触发你的任务，等同于以你的身份让任务真的跑起来"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Risk notes (worst-case plain-language explanation, e.g. can read execution logs or dispatch work in your name)"
+          },
+          "scopes": {
+            "description": "本次申请的范围（中文标签，前端只渲染不判断）",
+            "items": {
+              "$ref": "#/components/schemas/OAuthConsentScopeDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Scopes requested in this consent (Chinese labels; the front end only renders them)"
+          },
+          "state": {
+            "description": "原样回传的 state",
+            "type": "string",
+            "x-i18n-en": "Opaque state echoed back unchanged"
+          }
+        },
+        "required": [
+          "appName",
+          "clientId",
+          "redirectUri",
+          "scopes",
+          "riskNotes"
+        ],
+        "type": "object"
+      },
+      "OAuthRevokeRequestDto": {
+        "properties": {
+          "authorization_id": {
+            "description": "要撤销的授权行标识（uuid）",
+            "type": "string",
+            "x-i18n-en": "Authorization row identifier to revoke (uuid)"
+          },
+          "client_id": {
+            "description": "接入客户端公开标识",
+            "type": "string",
+            "x-i18n-en": "App client public identifier"
+          },
+          "client_secret": {
+            "description": "接入客户端密钥明文",
+            "type": "string",
+            "x-i18n-en": "App client secret in plaintext"
+          }
+        },
+        "required": [
+          "client_id",
+          "client_secret",
+          "authorization_id"
+        ],
+        "type": "object"
+      },
+      "OAuthTokenRequestDto": {
+        "properties": {
+          "client_id": {
+            "description": "接入客户端公开标识（acfc_ 前缀）",
+            "type": "string",
+            "x-i18n-en": "App client public identifier (acfc_ prefix)"
+          },
+          "client_secret": {
+            "description": "接入客户端密钥（acfcs_ 前缀明文，只在本次请求里出现）",
+            "type": "string",
+            "x-i18n-en": "App client secret (acfcs_ prefix plaintext, present only in this request)"
+          },
+          "code": {
+            "description": "同意后回跳带回的一次性授权码（明文，5 分钟有效，只能用一次）",
+            "type": "string",
+            "x-i18n-en": "One-time authorization code returned on the consent redirect (plaintext, valid for 5 minutes, single use)"
+          },
+          "code_verifier": {
+            "description": "PKCE code_verifier（43~128 位 unreserved 字符）；服务端算 S256 摘要比对",
+            "type": "string",
+            "x-i18n-en": "PKCE code_verifier (43-128 unreserved characters); the server compares the S256 digest"
+          },
+          "grant_type": {
+            "description": "授权模式；本切片只支持 authorization_code",
+            "example": "authorization_code",
+            "type": "string",
+            "x-i18n-en": "Grant type; this slice only supports authorization_code"
+          },
+          "redirect_uri": {
+            "description": "与签发时**逐字节相等**的回跳地址",
+            "type": "string",
+            "x-i18n-en": "Redirect URI that must be byte-for-byte identical to the one used at issuance"
+          }
+        },
+        "required": [
+          "grant_type",
+          "code",
+          "client_id",
+          "client_secret",
+          "code_verifier",
+          "redirect_uri"
+        ],
+        "type": "object"
+      },
+      "OAuthTokenResponseDto": {
+        "properties": {
+          "access_token": {
+            "description": "不透明访问令牌（aca_ 前缀）；服务端只存 sha256，撤销即失效——**不是**平台 JWT",
+            "type": "string",
+            "x-i18n-en": "Opaque access token (aca_ prefix); the server stores only its sha256 and revocation invalidates it - this is NOT a platform JWT"
+          },
+          "expires_in": {
+            "description": "有效秒数（900 = 15 分钟，不提供刷新令牌）",
+            "type": "number",
+            "x-i18n-en": "Lifetime in seconds (900 = 15 minutes; no refresh token is offered)"
+          },
+          "scope": {
+            "description": "本次令牌实际覆盖的范围（空格分隔，与同意时的范围一致）",
+            "example": "task:read execution:read",
+            "type": "string",
+            "x-i18n-en": "Scopes actually covered by this token (space separated, identical to the consented scopes)"
+          },
+          "token_type": {
+            "description": "令牌类型（固定 Bearer）",
+            "example": "Bearer",
+            "type": "string",
+            "x-i18n-en": "Token type (always Bearer)"
+          }
+        },
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "scope"
         ],
         "type": "object"
       },
@@ -18736,6 +19527,45 @@
         ],
         "type": "object"
       },
+      "PaginatedAppAuthorizationListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppAuthorizationViewDto"
+            },
+            "type": "array"
+          },
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/AppAuthorizationViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "description": "总行数",
+            "type": "number",
+            "x-i18n-en": "Total row count"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "list",
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
       "PaginatedAppDeploymentsDto": {
         "properties": {
           "data": {
@@ -18928,6 +19758,50 @@
           "page",
           "pageSize",
           "totalPages"
+        ],
+        "type": "object"
+      },
+      "PaginatedMyFavoriteListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MyFavoriteCapabilityDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "可见的收藏总数（收藏后能力变为不可见的项不计入）",
+            "type": "number",
+            "x-i18n-en": "Total number of visible favorites (capabilities that became invisible after favoriting are not counted)"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PaginatedReviewListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilityReviewViewDto"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CapabilityReviewSummaryDto"
+          },
+          "total": {
+            "description": "评价总数（与 summary.count 同值，便于直接分页）",
+            "type": "number",
+            "x-i18n-en": "Total number of reviews (same value as summary.count, convenient for direct paging)"
+          }
+        },
+        "required": [
+          "items",
+          "summary",
+          "total"
         ],
         "type": "object"
       },
@@ -19768,6 +20642,23 @@
         ],
         "type": "object"
       },
+      "PublishCapabilityVersionDto": {
+        "properties": {
+          "changelog": {
+            "description": "本次发布的变更说明（服务端清洗为单行，超长截断）",
+            "example": "修正 browser 能力的作用域声明",
+            "type": "string",
+            "x-i18n-en": "Changelog for this publish (the server sanitizes it to a single line and truncates when too long)"
+          },
+          "version": {
+            "description": "要冻结的版本号；省略即能力当前版本（capabilities.version）",
+            "example": "1.2.0",
+            "type": "string",
+            "x-i18n-en": "Version number to freeze; omitted = the capability's current version (capabilities.version)"
+          }
+        },
+        "type": "object"
+      },
       "PublishSopDto": {
         "properties": {
           "bump": {
@@ -20255,6 +21146,17 @@
         ],
         "type": "object"
       },
+      "RevokeUserCredentialDto": {
+        "properties": {
+          "reason": {
+            "description": "撤销原因（≤200 字；服务端脱敏后入库与写审计）",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "Revocation reason (<=200 chars; the server redacts it before storing and auditing)"
+          }
+        },
+        "type": "object"
+      },
       "RewindRequestDto": {
         "properties": {
           "partIds": {
@@ -20317,8 +21219,44 @@
         ],
         "type": "object"
       },
+      "RollbackCapabilityDto": {
+        "properties": {
+          "to": {
+            "description": "要回滚到的版本号（历史里的那一版；已撤下的版本不可回滚）",
+            "example": "1.1.0",
+            "type": "string",
+            "x-i18n-en": "Version number to roll back to (one from the history; yanked versions cannot be rolled back to)"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
       "RolloutStrategyDto": {
         "properties": {},
+        "type": "object"
+      },
+      "RotateUserCredentialDto": {
+        "properties": {
+          "expiresAt": {
+            "description": "新的过期时刻（ISO 8601）；省略 = 沿用原值",
+            "example": "2027-06-30T00:00:00.000Z",
+            "type": "string",
+            "x-i18n-en": "New expiry time (ISO 8601); omitted = keep the existing value"
+          },
+          "payload": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "新的凭据明文字段表（整份替换，不做逐键合并）",
+            "type": "object",
+            "x-i18n-en": "New credential plaintext field map (replaces the whole map; no per-key merge)"
+          }
+        },
+        "required": [
+          "payload"
+        ],
         "type": "object"
       },
       "RuntimeVersionContractDto": {
@@ -24874,6 +25812,199 @@
         ],
         "type": "object"
       },
+      "UpsertReviewDto": {
+        "properties": {
+          "comment": {
+            "description": "一句话评论（可省略；省略即清空既有评论）",
+            "example": "开箱即用，浏览器自动化省了半天的脚本。",
+            "maxLength": 500,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "One-line comment (optional; omitting it clears the existing comment)"
+          },
+          "rating": {
+            "description": "评分 1..5（整数）",
+            "example": 4,
+            "maximum": 5,
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Rating 1..5 (integer)"
+          }
+        },
+        "required": [
+          "rating"
+        ],
+        "type": "object"
+      },
+      "UserCredentialPageDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UserCredentialViewDto"
+            },
+            "type": "array"
+          },
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/UserCredentialViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "description": "当前页（1 基）",
+            "type": "number",
+            "x-i18n-en": "Current page (1-based)"
+          },
+          "pageSize": {
+            "description": "每页行数",
+            "type": "number",
+            "x-i18n-en": "Rows per page"
+          },
+          "total": {
+            "description": "总行数（本人可见范围）",
+            "type": "number",
+            "x-i18n-en": "Total row count (within my visibility)"
+          },
+          "totalPages": {
+            "description": "总页数",
+            "type": "number",
+            "x-i18n-en": "Total pages"
+          }
+        },
+        "required": [
+          "list",
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "UserCredentialViewDto": {
+        "properties": {
+          "createdAt": {
+            "description": "创建时刻",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Creation time"
+          },
+          "expired": {
+            "description": "服务端判定的「已过期」结论",
+            "type": "boolean",
+            "x-i18n-en": "Server-side verdict that the credential has expired"
+          },
+          "expiresAt": {
+            "description": "过期时刻（未设置 = null）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Expiry time (unset = null)"
+          },
+          "id": {
+            "description": "凭据行 UUID",
+            "type": "string",
+            "x-i18n-en": "Credential row UUID"
+          },
+          "kind": {
+            "description": "凭据形态",
+            "enum": [
+              "oauth2",
+              "api_key",
+              "basic"
+            ],
+            "type": "string",
+            "x-i18n-en": "Credential shape"
+          },
+          "label": {
+            "description": "用户标签",
+            "example": "工作账号",
+            "type": "string",
+            "x-i18n-en": "User label"
+          },
+          "lastUsedAt": {
+            "description": "最近一次被服务端解密使用的主机时刻（仅服务端写）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Timestamp at which the server last decrypted and used this credential (server-written only)"
+          },
+          "payloadMasked": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "逐叶子掩码（值恒为掩码串，永不回传明文或密文）",
+            "example": {
+              "password": "******",
+              "username": "******"
+            },
+            "type": "object",
+            "x-i18n-en": "Per-leaf masks (values are always mask strings; plaintext or ciphertext is never returned)"
+          },
+          "providerKey": {
+            "description": "提供方键",
+            "example": "jira",
+            "type": "string",
+            "x-i18n-en": "Provider key"
+          },
+          "refreshState": {
+            "description": "刷新状态：none / ok / failed（failed 时拒绝解密，不降级用旧令牌）",
+            "enum": [
+              "none",
+              "ok",
+              "failed"
+            ],
+            "type": "string",
+            "x-i18n-en": "Refresh state: none / ok / failed (failed refuses decryption instead of falling back to an older token)"
+          },
+          "revokeReason": {
+            "description": "撤销原因（已脱敏）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Revocation reason (redacted)"
+          },
+          "revokedAt": {
+            "description": "撤销时刻（终态；null = 未撤销）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Revocation time (terminal; null = not revoked)"
+          },
+          "scopes": {
+            "description": "提供方侧的范围元数据",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array",
+            "x-i18n-en": "Provider-side scope metadata"
+          },
+          "updatedAt": {
+            "description": "最后更新时刻",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Last updated time"
+          },
+          "version": {
+            "description": "版本号（轮换/撤销各自 +1，派生票据据此失效）",
+            "type": "number",
+            "x-i18n-en": "Version number (rotate and revoke each bump it; derived tickets stop matching)"
+          }
+        },
+        "required": [
+          "id",
+          "providerKey",
+          "label",
+          "kind",
+          "payloadMasked",
+          "expired",
+          "refreshState",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "UserDeleteResponseDto": {
         "properties": {
           "deleted": {
@@ -26057,6 +27188,17 @@
           "total",
           "window"
         ],
+        "type": "object"
+      },
+      "YankCapabilityVersionDto": {
+        "properties": {
+          "reason": {
+            "description": "撤下原因（服务端清洗为单行、<=200 字符）；省略即不填",
+            "example": "该版本声明的来源已下线",
+            "type": "string",
+            "x-i18n-en": "Yank reason (the server sanitizes it to a single line, <=200 chars); omitted = leave empty"
+          }
+        },
         "type": "object"
       }
     },
@@ -29094,6 +30236,55 @@
         ],
         "x-i18n-en": {
           "summary": "Permanently delete my API Key (revoked or expired keys only)"
+        }
+      }
+    },
+    "/api-keys/{id}/principal": {
+      "patch": {
+        "operationId": "ApiKeysController_setPrincipal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeyPrincipalFieldsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyRevokeResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "改写 API Key 的调用方主体（ADMIN，幂等赋值语义）",
+        "tags": [
+          "API Keys"
+        ],
+        "x-i18n-en": {
+          "summary": "Rewrite the caller principal of an API Key (ADMIN, idempotent assignment semantics)"
         }
       }
     },
@@ -32739,6 +33930,124 @@
         }
       }
     },
+    "/capabilities/{id}/publish": {
+      "post": {
+        "operationId": "CapabilityVersionController_publish",
+        "parameters": [
+          {
+            "description": "capability UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishCapabilityVersionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityVersionViewDto"
+                }
+              }
+            },
+            "description": "新发布的版本行（contentHash 由服务端按内容现算）",
+            "x-i18n-en": "The newly published version row (contentHash is computed server-side from the current content)"
+          },
+          "404": {
+            "description": "能力不存在",
+            "x-i18n-en": "Capability not found"
+          },
+          "409": {
+            "description": "该能力下同一版本号已发布（不可原地覆盖）；或发布指针被并发推进（重试即可）",
+            "x-i18n-en": "The same version number is already published for this capability (immutable); or the publish pointer was advanced concurrently (retry)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "发布当前声明为不可变版本（ADMIN）",
+        "tags": [
+          "Capabilities"
+        ],
+        "x-i18n-en": {
+          "summary": "Publish the current state as an immutable version (ADMIN)"
+        }
+      }
+    },
+    "/capabilities/{id}/rollback": {
+      "post": {
+        "operationId": "CapabilityVersionController_rollback",
+        "parameters": [
+          {
+            "description": "capability UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackCapabilityDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityRollbackResultDto"
+                }
+              }
+            },
+            "description": "回滚后的能力当前行 + 被回滚到的版本行",
+            "x-i18n-en": "Capability row after the rollback plus the version row that was rolled back to"
+          },
+          "404": {
+            "description": "能力或目标版本不存在",
+            "x-i18n-en": "Capability or target version not found"
+          },
+          "409": {
+            "description": "目标版本已撤下（CAPABILITY_VERSION_YANKED）或内容已被并发改动（CAPABILITY_ROLLBACK_CONFLICT）",
+            "x-i18n-en": "Target version was yanked (CAPABILITY_VERSION_YANKED) or the content changed concurrently (CAPABILITY_ROLLBACK_CONFLICT)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "回滚到某个历史版本（ADMIN；原子单条 UPDATE）",
+        "tags": [
+          "Capabilities"
+        ],
+        "x-i18n-en": {
+          "summary": "Roll back to a historical version (ADMIN; single atomic UPDATE)"
+        }
+      }
+    },
     "/capabilities/{id}/transfer": {
       "post": {
         "operationId": "CapabilityController_transfer",
@@ -32799,6 +34108,126 @@
         ],
         "x-i18n-en": {
           "summary": "Transfer capability ownership (ADMIN; new owner + backer dual sign-off)"
+        }
+      }
+    },
+    "/capabilities/{id}/versions": {
+      "get": {
+        "operationId": "CapabilityVersionController_list",
+        "parameters": [
+          {
+            "description": "capability UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "是否包含已撤下的版本（true/1 视为开启）",
+            "in": "query",
+            "name": "includeYanked",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "x-i18n-en": "Whether yanked versions are included (true/1 counts as on)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityVersionListDto"
+                }
+              }
+            },
+            "description": "版本行列表（{ items, total }，按 publishedAt DESC, id DESC）；不含 manifest 全文",
+            "x-i18n-en": "Version rows ({ items, total }, ordered by publishedAt DESC, id DESC); manifest is not included"
+          },
+          "404": {
+            "description": "能力不存在",
+            "x-i18n-en": "Capability not found"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出某能力的版本历史（缺省只看在架版本；includeYanked=true 含已撤）",
+        "tags": [
+          "Capabilities"
+        ],
+        "x-i18n-en": {
+          "summary": "List the version history of a capability (by default only available versions; includeYanked=true also includes yanked ones)"
+        }
+      }
+    },
+    "/capabilities/{id}/versions/{version}/yank": {
+      "post": {
+        "operationId": "CapabilityVersionController_yank",
+        "parameters": [
+          {
+            "description": "capability UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "版本号（如 1.2.0）",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Version number (e.g. 1.2.0)"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/YankCapabilityVersionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityVersionViewDto"
+                }
+              }
+            },
+            "description": "撤下后的版本行（yankedAt 非空）；撤的是当前发布版时指针已移到最近未撤版本或置 NULL",
+            "x-i18n-en": "Version row after the yank (yankedAt non-empty); if the current published version was yanked, the pointer moves to the newest non-yanked version or becomes NULL"
+          },
+          "404": {
+            "description": "能力或该版本不存在",
+            "x-i18n-en": "Capability or that version not found"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "撤下某个已发布版本（ADMIN；已撤再撤幂等返回）",
+        "tags": [
+          "Capabilities"
+        ],
+        "x-i18n-en": {
+          "summary": "Yank a published version (ADMIN; yanking again is idempotent)"
         }
       }
     },
@@ -32910,6 +34339,94 @@
         }
       }
     },
+    "/capabilities/{key}/favorite": {
+      "delete": {
+        "operationId": "CapabilitySocialController_unfavorite",
+        "parameters": [
+          {
+            "description": "能力稳定标识（capabilities.key）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Capability stable identifier (capabilities.key)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityFavoriteStateDto"
+                }
+              }
+            },
+            "description": "{ favorited: false }"
+          },
+          "404": {
+            "description": "能力不存在或不可见",
+            "x-i18n-en": "Capability not found or not visible"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "取消收藏（幂等：本来没收藏也返回 200）",
+        "tags": [
+          "Capability Market Social"
+        ],
+        "x-i18n-en": {
+          "summary": "Remove a favorite (idempotent: returns 200 even when it was never favorited)"
+        }
+      },
+      "post": {
+        "operationId": "CapabilitySocialController_favorite",
+        "parameters": [
+          {
+            "description": "能力稳定标识（capabilities.key）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Capability stable identifier (capabilities.key)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityFavoriteStateDto"
+                }
+              }
+            },
+            "description": "{ favorited: true }"
+          },
+          "404": {
+            "description": "能力不存在或不可见",
+            "x-i18n-en": "Capability not found or not visible"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "收藏能力（幂等：已收藏同形返回 200）",
+        "tags": [
+          "Capability Market Social"
+        ],
+        "x-i18n-en": {
+          "summary": "Favorite a capability (idempotent: an existing favorite returns the same 200)"
+        }
+      }
+    },
     "/capabilities/{key}/install": {
       "post": {
         "operationId": "CapabilityInstallController_install",
@@ -32967,6 +34484,179 @@
         ],
         "x-i18n-en": {
           "summary": "Install a capability for me / my project / my digital employee (re-installing to the same target is idempotent)"
+        }
+      }
+    },
+    "/capabilities/{key}/reviews": {
+      "get": {
+        "operationId": "CapabilitySocialController_listReviews",
+        "parameters": [
+          {
+            "description": "能力稳定标识（capabilities.key）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Capability stable identifier (capabilities.key)"
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedReviewListDto"
+                }
+              }
+            },
+            "description": "当前页评价 + 全量摘要（count / averageRating）+ 总数",
+            "x-i18n-en": "Reviews on the current page + overall summary (count / averageRating) + total"
+          },
+          "404": {
+            "description": "能力不存在或不可见",
+            "x-i18n-en": "Capability not found or not visible"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "评价列表（含全量平均分）",
+        "tags": [
+          "Capability Market Social"
+        ],
+        "x-i18n-en": {
+          "summary": "Review list (with the overall average rating)"
+        }
+      },
+      "post": {
+        "operationId": "CapabilitySocialController_upsertReview",
+        "parameters": [
+          {
+            "description": "能力稳定标识（capabilities.key）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Capability stable identifier (capabilities.key)"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertReviewDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityReviewViewDto"
+                }
+              }
+            },
+            "description": "覆盖之后的评价行（含 `userName`，不含 userId）",
+            "x-i18n-en": "Review row after the overwrite (includes userName, never userId)"
+          },
+          "400": {
+            "description": "rating / comment 形态非法",
+            "x-i18n-en": "rating / comment has an invalid shape"
+          },
+          "404": {
+            "description": "能力不存在或对该调用者不可见",
+            "x-i18n-en": "Capability not found or not visible to this caller"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "提交评价（同一用户同一能力唯一，重复提交覆盖）",
+        "tags": [
+          "Capability Market Social"
+        ],
+        "x-i18n-en": {
+          "summary": "Submit a review (unique per user and capability; submitting again overwrites)"
+        }
+      }
+    },
+    "/capabilities/{key}/reviews/{id}": {
+      "delete": {
+        "operationId": "CapabilitySocialController_removeReview",
+        "parameters": [
+          {
+            "description": "能力稳定标识（capabilities.key）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Capability stable identifier (capabilities.key)"
+          },
+          {
+            "description": "评价行 UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Review row UUID"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已删除（重复删除幂等）",
+            "x-i18n-en": "Deleted (repeated deletion is idempotent)"
+          },
+          "404": {
+            "description": "评价不存在、不是本人或能力不可见",
+            "x-i18n-en": "Review not found, not mine, or the capability is not visible"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "删除评价（本人或 ADMIN；他人行按不存在处理）",
+        "tags": [
+          "Capability Market Social"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete a review (own review or ADMIN; other people's rows are treated as missing)"
         }
       }
     },
@@ -42388,6 +44078,480 @@
         }
       }
     },
+    "/me/authorizations": {
+      "get": {
+        "operationId": "MyAuthorizationsController_mine",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedAppAuthorizationListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "INVALID_CREDENTIALS（API Key 主体不得查看人面授权列表）",
+            "x-i18n-en": "INVALID_CREDENTIALS (an API key principal may not read the human-facing authorization list)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "我在授权谁：应用名 + 范围 + 同意/最近使用/撤销时刻（分页）",
+        "tags": [
+          "App Authorization"
+        ],
+        "x-i18n-en": {
+          "summary": "Who I authorized: app name + scopes + consent / last-use / revocation times (paged)"
+        }
+      }
+    },
+    "/me/authorizations/{id}": {
+      "delete": {
+        "operationId": "MyAuthorizationsController_revoke",
+        "parameters": [
+          {
+            "description": "授权行 UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Grant row UUID"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已撤销（重复撤销幂等返回 204）",
+            "x-i18n-en": "Already revoked (repeated revocation is idempotent and returns 204)"
+          },
+          "403": {
+            "description": "INVALID_CREDENTIALS（API Key 主体不得代持撤销）",
+            "x-i18n-en": "INVALID_CREDENTIALS (an API key principal may not revoke on a user's behalf)"
+          },
+          "404": {
+            "description": "OAUTH_AUTHORIZATION_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "撤销我对某个应用的授权（终态；只能撤自己的，别人的与不存在的都 404）",
+        "tags": [
+          "App Authorization"
+        ],
+        "x-i18n-en": {
+          "summary": "Revoke my authorization for an app (terminal; only my own rows, other people's and unknown rows are both 404)"
+        }
+      }
+    },
+    "/me/credentials": {
+      "get": {
+        "operationId": "UserCredentialsController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserCredentialPageDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "API Key 主体不得查看人面凭据列表（API_KEY_JWT_ONLY_SURFACE）",
+            "x-i18n-en": "API key principals may not read the human-facing credential list (API_KEY_JWT_ONLY_SURFACE)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出我的凭据（掩码 + 版本 / 刷新状态 / 到期 / 最近使用）",
+        "tags": [
+          "User Credentials"
+        ],
+        "x-i18n-en": {
+          "summary": "List my credentials (masks + version / refresh state / expiry / last use)"
+        }
+      },
+      "post": {
+        "description": "payload 的每个叶子落库前变成 `enc:v1:` 信封；响应只回键名 + 掩码。同一 provider 下 label 唯一（重复 = 409）。",
+        "operationId": "UserCredentialsController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUserCredentialDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserCredentialViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "API Key 主体不得代持或自建凭据（API_KEY_JWT_ONLY_SURFACE）",
+            "x-i18n-en": "API key principals may not create credentials or act on a user's behalf (API_KEY_JWT_ONLY_SURFACE)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "新建我的凭据（写入即加密，回显只有掩码）",
+        "tags": [
+          "User Credentials"
+        ],
+        "x-i18n-en": {
+          "description": "Every leaf of the payload becomes an enc:v1: envelope before it is stored; the response only returns key names and masks. Labels are unique per provider (duplicate = 409).",
+          "summary": "Create my credential (encrypted on write; the response only carries masks)"
+        }
+      }
+    },
+    "/me/credentials/{id}/grants": {
+      "post": {
+        "operationId": "UserCredentialsController_createGrant",
+        "parameters": [
+          {
+            "description": "凭据行 UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Credential row UUID"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCredentialGrantDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialGrantViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "API Key 主体不得签发授权（API_KEY_JWT_ONLY_SURFACE）",
+            "x-i18n-en": "API key principals may not issue grants (API_KEY_JWT_ONLY_SURFACE)"
+          },
+          "404": {
+            "description": "RELATED_RESOURCE_NOT_FOUND（凭据不存在 / 非本人，同形）",
+            "x-i18n-en": "RELATED_RESOURCE_NOT_FOUND (credential unknown / not mine all look the same)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "把凭据授给某个主体（allow 主机白名单逐项校验，任一项不合格整请求拒）",
+        "tags": [
+          "User Credentials"
+        ],
+        "x-i18n-en": {
+          "summary": "Grant a credential to a subject (the host allowlist is validated item by item; any invalid item rejects the whole request)"
+        }
+      }
+    },
+    "/me/credentials/{id}/grants/{grantId}": {
+      "delete": {
+        "operationId": "UserCredentialsController_revokeGrant",
+        "parameters": [
+          {
+            "description": "凭据行 UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Credential row UUID"
+          },
+          {
+            "description": "授权行 UUID",
+            "in": "path",
+            "name": "grantId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Grant row UUID"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已撤销（重复撤销幂等）",
+            "x-i18n-en": "Already revoked (repeated revocation is idempotent)"
+          },
+          "403": {
+            "description": "API Key 主体不得代持撤销（API_KEY_JWT_ONLY_SURFACE）",
+            "x-i18n-en": "API key principals may not revoke on a user's behalf (API_KEY_JWT_ONLY_SURFACE)"
+          },
+          "404": {
+            "description": "RELATED_RESOURCE_NOT_FOUND（凭据或授权不存在 / 非本人，同形）",
+            "x-i18n-en": "RELATED_RESOURCE_NOT_FOUND (credential or grant unknown / not mine all look the same)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "撤销一条授权（终态 revokedAt；重复撤销幂等）",
+        "tags": [
+          "User Credentials"
+        ],
+        "x-i18n-en": {
+          "summary": "Revoke one grant (terminal revokedAt; repeated revocation is idempotent)"
+        }
+      }
+    },
+    "/me/credentials/{id}/revoke": {
+      "post": {
+        "description": "置 revokedAt + version+1，审计 action `credential.revoke`。重复撤销幂等 204。原因经 sanitizeSecrets 脱敏后入库与写审计。",
+        "operationId": "UserCredentialsController_revoke",
+        "parameters": [
+          {
+            "description": "凭据行 UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Credential row UUID"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeUserCredentialDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "已撤销（重复撤销幂等）",
+            "x-i18n-en": "Already revoked (repeated revocation is idempotent)"
+          },
+          "403": {
+            "description": "API Key 主体不得代持撤销（API_KEY_JWT_ONLY_SURFACE）",
+            "x-i18n-en": "API key principals may not revoke on a user's behalf (API_KEY_JWT_ONLY_SURFACE)"
+          },
+          "404": {
+            "description": "RELATED_RESOURCE_NOT_FOUND（不存在 / 非本人，同形）",
+            "x-i18n-en": "RELATED_RESOURCE_NOT_FOUND (unknown / not mine all look the same)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "撤销凭据（终态；审计写失败则请求失败）",
+        "tags": [
+          "User Credentials"
+        ],
+        "x-i18n-en": {
+          "description": "Sets revokedAt and bumps version+1, audit action credential.revoke. Repeated revocation is idempotent 204. The reason is passed through sanitizeSecrets before storage and auditing.",
+          "summary": "Revoke a credential (terminal; the request fails if the audit write fails)"
+        }
+      }
+    },
+    "/me/credentials/{id}/rotate": {
+      "post": {
+        "operationId": "UserCredentialsController_rotate",
+        "parameters": [
+          {
+            "description": "凭据行 UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Credential row UUID"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateUserCredentialDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserCredentialViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "API Key 主体不得代持轮换（API_KEY_JWT_ONLY_SURFACE）",
+            "x-i18n-en": "API key principals may not rotate on a user's behalf (API_KEY_JWT_ONLY_SURFACE)"
+          },
+          "404": {
+            "description": "RELATED_RESOURCE_NOT_FOUND（不存在 / 非本人 / 已撤销，三者同形）",
+            "x-i18n-en": "RELATED_RESOURCE_NOT_FOUND (unknown / not mine / already revoked all look the same)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "轮换凭据（version+1、refreshState 回 none；已撤销的行同形报错）",
+        "tags": [
+          "User Credentials"
+        ],
+        "x-i18n-en": {
+          "summary": "Rotate a credential (version+1, refreshState back to none; already-revoked rows fail with the same shape)"
+        }
+      }
+    },
+    "/me/favorite-capabilities": {
+      "get": {
+        "operationId": "MyCapabilityFavoriteController_mine",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedMyFavoriteListDto"
+                }
+              }
+            },
+            "description": "我可见的收藏项分页列表 + 可见总数",
+            "x-i18n-en": "Paged list of the favorites I can see plus the visible total"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出我收藏的能力（市场页签的「收藏」列表）",
+        "tags": [
+          "Capability Market Social"
+        ],
+        "x-i18n-en": {
+          "summary": "List the capabilities I favorited (the marketplace's Favorites tab)"
+        }
+      }
+    },
     "/me/installations": {
       "get": {
         "operationId": "MyInstallationController_mine",
@@ -43619,6 +45783,232 @@
         ],
         "x-i18n-en": {
           "summary": "Send a test notification to the channel"
+        }
+      }
+    },
+    "/oauth/authorize": {
+      "get": {
+        "description": "所有校验（client 活性、回调地址逐字节相等、response_type=code、scope 词表、PKCE S256）都在此完成；任一失败返回 JSON 错误，**不回跳**。",
+        "operationId": "OAuthAuthorizeController_authorize",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "redirect_uri",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "response_type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code_challenge",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code_challenge_method",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthConsentViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "OAUTH_REDIRECT_URI_MISMATCH / OAUTH_UNSUPPORTED_RESPONSE_TYPE / OAUTH_SCOPE_DENIED / OAUTH_PKCE_REQUIRED"
+          },
+          "404": {
+            "description": "APP_CLIENT_NOT_FOUND"
+          },
+          "409": {
+            "description": "APP_CLIENT_REVOKED"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "同意页数据：应用名 + 中文可解释范围 + 风险提示（只读，不落行）",
+        "tags": [
+          "App Authorization"
+        ],
+        "x-i18n-en": {
+          "description": "All checks (client liveness, byte-for-byte redirect URI equality, response_type=code, scope word list, PKCE S256) happen here; any failure returns a JSON error and does NOT redirect.",
+          "summary": "Consent page data: app name + human-readable Chinese scopes + risk notes (read-only, writes no row)"
+        }
+      },
+      "post": {
+        "description": "服务端拼 query（客户端不参与拼接）；allow 覆盖同意行并插入一行授权码（库里只存 sha256，明文仅在 redirectTo 里出现一次，TTL 5 分钟）。拒绝不落任何行。",
+        "operationId": "OAuthAuthorizeController_decide",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthAuthorizeDecisionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthAuthorizeRedirectDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "OAUTH_REDIRECT_URI_MISMATCH / OAUTH_SCOPE_DENIED / OAUTH_PKCE_REQUIRED"
+          },
+          "403": {
+            "description": "INVALID_CREDENTIALS（API Key 主体不得代持同意动作）",
+            "x-i18n-en": "INVALID_CREDENTIALS (an API key principal may not consent on a user's behalf)"
+          },
+          "404": {
+            "description": "APP_CLIENT_NOT_FOUND"
+          },
+          "409": {
+            "description": "APP_CLIENT_REVOKED"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "同意或拒绝：allow 签发一次性授权码并返回回跳地址，deny 只带回 error",
+        "tags": [
+          "App Authorization"
+        ],
+        "x-i18n-en": {
+          "description": "The server assembles the query (the client never concatenates it); allow upserts the consent row and inserts an authorization code (only its sha256 is stored; the plaintext appears once in redirectTo, TTL 5 minutes). Denying writes no row.",
+          "summary": "Consent or deny: allow issues a one-time authorization code and returns the redirect URI; deny only carries error back"
+        }
+      }
+    },
+    "/oauth/revoke": {
+      "post": {
+        "operationId": "OAuthTokenController_revoke",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthRevokeRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "已撤销（或本来就不存在/不属于该客户端）",
+            "x-i18n-en": "Already revoked (or never existed / does not belong to that client)"
+          },
+          "401": {
+            "description": "OAUTH_CLIENT_UNAUTHORIZED"
+          }
+        },
+        "summary": "撤销一条授权（终态：清空令牌并写 revokedAt；幂等 204）",
+        "tags": [
+          "App Authorization"
+        ],
+        "x-i18n-en": {
+          "summary": "Revoke one authorization (terminal: clears tokens and writes revokedAt; idempotent 204)"
+        }
+      }
+    },
+    "/oauth/token": {
+      "post": {
+        "description": "校验顺序：client 凭据 → 码存在且属于该客户端 → 条件消费（consumedAt IS NULL，命中 0 行即 invalid_grant） → 未过期 → redirect_uri 逐字节相等 → PKCE S256 → 同意行未撤销。",
+        "operationId": "OAuthTokenController_token",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthTokenRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthTokenResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "OAUTH_INVALID_GRANT / OAUTH_REDIRECT_URI_MISMATCH"
+          },
+          "401": {
+            "description": "OAUTH_CLIENT_UNAUTHORIZED"
+          }
+        },
+        "summary": "授权码换不透明访问令牌（PKCE S256；码一次性；只回 15 分钟令牌）",
+        "tags": [
+          "App Authorization"
+        ],
+        "x-i18n-en": {
+          "description": "Validation order: client credentials -> the code exists and belongs to that client -> conditional consume (consumedAt IS NULL, 0 rows means invalid_grant) -> not expired -> redirect_uri byte-for-byte equal -> PKCE S256 -> consent row not revoked.",
+          "summary": "Exchange an authorization code for an opaque access token (PKCE S256; single-use code; only a 15-minute token is returned)"
         }
       }
     },

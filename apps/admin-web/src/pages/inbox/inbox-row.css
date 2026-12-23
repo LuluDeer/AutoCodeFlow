@@ -14,3 +14,19 @@
 .qp-row--readonly .qp-row-sub {
   color: var(--cx-ink-3);
 }
+
+/*
+ * R39：主动汇报展开后的正文。
+ *
+ * 汇报正文是**分段的多行文本**（后端把标题/结论/建议按行拼好）。默认的空白折叠会
+ * 把三段压成一行，读者分不清哪句是结论；`pre-wrap` 保留作者写的换行，同时仍按容器
+ * 宽度折行（不是 `pre`，长句不会横向溢出）。
+ */
+.qp-row-body {
+  margin: 4px 0 0;
+  color: var(--cx-ink-2);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

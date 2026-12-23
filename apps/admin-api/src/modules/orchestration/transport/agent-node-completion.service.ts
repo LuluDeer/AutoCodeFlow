@@ -4,6 +4,14 @@ import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { DataSource } from "typeorm";
 
+// A2A P0-2：节点终态 / 整图收束进入对外订阅目录（DomainEventModule 是 @Global，
+// 这里按 @Optional 注入；缺席即不发布，事件是旁路）。
+import { DomainEventBus } from "../../../common/services/domain-event-bus.service";
+import {
+  DOMAIN_EVENTS,
+  type OrchestrationNodeRunCompletedEventPayload,
+  type OrchestrationRunFinishedEventPayload,
+} from "../../../common/events/domain-events";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import {
@@ -113,6 +121,11 @@ const SELECT_AGENT_RUN_SQL = `
    LIMIT 1
 `;
 
+/** 收束判定命中后的 run 终态读取（只在 graph.end 刚写成功时走一次）。 */
+const RUN_STATE_SQL = `
+  SELECT "state" FROM "orchestration_run" WHERE "id" = $1::uuid LIMIT 1
+`;
+
 /** 按会话反查仍 running 的 agent_run（钩子路径的唯一入口判据）。 */
 const SELECT_RUNNING_AGENT_RUN_BY_SESSION_SQL = `
   SELECT "id" FROM "agent_run"
@@ -156,6 +169,8 @@ export class AgentNodeCompletionService {
     // 定价来源：ConfigService（全局 ConfigModule 读 env/配置文件）；未注入
     // （单测直接构造）时退回缺省系数，绝不直读 process.env（ARCH-27）。
     @Optional() private readonly config?: ConfigService,
+    /** A2A P0-2：领域事件总线（缺席即不发布，与 config 同款 fail-safe）。 */
+    @Optional() private readonly eventBus?: DomainEventBus,
   ) {}
 
   /**
@@ -694,6 +709,13 @@ export class AgentNodeCompletionService {
       reason: string;
     },
   ): Promise<AgentNodeFinalizeResult> {
+    // A2A P0-2：事务内只**收集**载荷，提交之后再发布（DomainEventBus 的时序契约是
+    // 「事件即已提交事实」，listener 会按 id 回查）。让位分支（won=false）不填，
+    // 因此不会对同一节点重复发布。
+    const pending: {
+      node?: OrchestrationNodeRunCompletedEventPayload;
+      run?: OrchestrationRunFinishedEventPayload;
+    } = {};
     const outcome = await this.dataSource.transaction(async (manager) => {
       const nodeRun = rowsOf<NodeRunRow>(
         await manager.query(LOCK_NODE_RUN_SQL, [agentRun.nodeRunId]),
@@ -793,11 +815,36 @@ export class AgentNodeCompletionService {
       ]);
       // 同一事务里 node.end 与 graph.end 若共用同一毫秒，getTrace 的
       // (started_at,id) 排序会被随机 uuid 决定；显式错开 1ms。
-      await writeGraphEndIfComplete(manager, {
+      const graphEnded = await writeGraphEndIfComplete(manager, {
         traceId,
         runId: nodeRun.runId,
         startedAt: new Date(spanAt.getTime() + 1),
       });
+      // A2A P0-2：节点级事件恒发（本分支是条件写赢家）；整图事件只在本次真的
+      // 收束时发，并回读刚写入的 run 终态——run 状态是收束判定的产物，猜不得。
+      pending.node = {
+        nodeRunId: nodeRun.id,
+        runId: nodeRun.runId,
+        nodeId: nodeRun.nodeId,
+        state: params.nodeState,
+        attempt: nodeRun.attempt,
+        completedAt: spanAt.toISOString(),
+        traceId,
+        ...(agentRun.workItemId ? { workItemId: agentRun.workItemId } : {}),
+      };
+      if (graphEnded) {
+        const closed = rowsOf<{ state: string }>(
+          await manager.query(RUN_STATE_SQL, [nodeRun.runId]),
+        )[0];
+        if (closed) {
+          pending.run = {
+            runId: nodeRun.runId,
+            state: String(closed.state),
+            finishedAt: new Date().toISOString(),
+            traceId,
+          };
+        }
+      }
       return {
         won: true as const,
         nodeState: params.nodeState,
@@ -818,6 +865,10 @@ export class AgentNodeCompletionService {
         leaseReleased: false,
       };
     }
+
+    // A2A P0-2：终态已提交 —— 先发布事实，再做预算/租约这些**旁路**收口。
+    // 顺序理由：外部订阅方关心的是「节点结束」，不该被预算端口慢/失败拖住。
+    this.publishCompletion(pending);
 
     // 预算与租约：只有赢家执行一次（各自独立 try/catch，失败只 warn）。
     const budgetOp = await this.applyBudget(
@@ -840,6 +891,40 @@ export class AgentNodeCompletionService {
       budgetOp,
       leaseReleased,
     };
+  }
+
+  /**
+   * A2A P0-2：发布节点完成 / 整图收束事件（旁路，fail-open）。
+   *
+   * 每条独立 try/catch：一条事件坏掉不吞掉另一条，也绝不回滚已提交的终态。
+   * 复用既有 outbox，不为高并发图另开队列（见 event-subscription.util.ts 目录注释）。
+   */
+  private publishCompletion(pending: {
+    node?: OrchestrationNodeRunCompletedEventPayload;
+    run?: OrchestrationRunFinishedEventPayload;
+  }): void {
+    const bus = this.eventBus;
+    if (!bus) return;
+    if (pending.node) {
+      try {
+        bus.emit(DOMAIN_EVENTS.ORCH_NODE_RUN_COMPLETED, pending.node);
+      } catch (err: unknown) {
+        this.logger.warn(
+          `orchestration.node.run.completed emit failed (bypass): nodeRun=${pending.node.nodeRunId} — ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    if (pending.run) {
+      try {
+        bus.emit(DOMAIN_EVENTS.ORCH_RUN_FINISHED, pending.run);
+      } catch (err: unknown) {
+        this.logger.warn(
+          `orchestration.run.finished emit failed (bypass): run=${pending.run.runId} — ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   }
 
   private async readBudgetAmount(

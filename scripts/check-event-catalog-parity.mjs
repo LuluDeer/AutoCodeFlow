@@ -288,9 +288,26 @@ function mutateOpenapi(text, kind) {
   return JSON.stringify(doc, null, 2) + "\n";
 }
 
+/**
+ * selftest「union 加一项」的锚点**从当前生成物派生**，不写死事件名。
+ *
+ * 写死时的实测后果（R39 事件目录 6 → 10）：锚点 ` | "deployment.completed")[]`
+ * 变成 0 处，**selftest 自己先红**——判据没坏，坏的是夹具。派生之后目录再扩容
+ * 也只需后端改一处，夹具自动跟上。
+ */
+const API_TYPES_UNION_TAIL = (() => {
+  const text = readText(REPO_DEFAULT, FILES.apiTypes);
+  const m = text.match(/eventTypes:\s*\(([^()]*)\)\[\]/);
+  const names = m ? [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]) : [];
+  if (names.length === 0) {
+    throw new Error("selftest 夹具：api-types 里找不到 eventTypes union");
+  }
+  return ` | "${names[names.length - 1]}")[]`;
+})();
+
 const CASES = [
   {
-    name: "基线（当前 6 项一致）→ 绿",
+    name: "基线（当前目录一致）→ 绿",
     edits: [],
     expectStatus: 0,
     expectText: "完全一致",
@@ -333,8 +350,8 @@ const CASES = [
       {
         file: FILES.apiTypes,
         kind: "replace",
-        from: ' | "deployment.completed")[]',
-        to: ' | "deployment.completed" | "extra.event")[]',
+        from: API_TYPES_UNION_TAIL,
+        to: API_TYPES_UNION_TAIL.replace('")[]', '" | "extra.event")[]'),
       },
     ],
     expectStatus: 1,

@@ -105,6 +105,21 @@ export class Capability {
   @Column({ type: "varchar", length: 64, nullable: true })
   contentHash: string | null;
 
+  /**
+   * R39 / 技能市场 P0-2：当前"在架发布物"的指针（`capability_versions.id`）。
+   *
+   * 允许 NULL = 这个能力还没发布过任何版本（新注册、或历史行未发布）。
+   *
+   * **刻意不加外键**：`capability_versions.capabilityId` 已经 CASCADE 到本表，
+   * 反向再建一条外键就形成删除环（删能力要删版本、删版本还要清指针），并让"单独
+   * DROP TABLE capability_versions"失败。指针的完整性由 CapabilityVersionService 的
+   * 条件写承担：发布推进指针、撤下当前发布版时移到最近未撤版本或置 NULL。
+   *
+   * 注意它**不参与内容指纹**（指纹只覆盖 manifest/scope/source）：换指针不等于改内容。
+   */
+  @Column({ type: "uuid", nullable: true })
+  publishedVersionId: string | null;
+
   @Column({ type: "boolean", default: true })
   enabled: boolean;
 

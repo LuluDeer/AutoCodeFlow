@@ -20,6 +20,25 @@ import {
 export type ApiKeyScope = "readonly" | "trigger" | "manage";
 
 /**
+ * R38 · A2A P0-4：这条 key 代表谁在调用（迁移 1790000000257）。
+ *
+ * - `user`：人类属主自用的 key（**默认**，存量行零回填）；
+ * - `system`：平台内部主体（定时/服务身份）；
+ * - `agent`：外部集成方，必须同时带 `agentRef`（如 `org:acme/agent:planner`）。
+ *
+ * 三值封闭在 varchar + CHECK 里（同 `employee_grant.principal_kind` 口径），不用 PG
+ * enum：加值只改 CHECK，不动列类型。
+ */
+export type ApiKeyPrincipalKind = "user" | "system" | "agent";
+
+/** 合法值域。与迁移 CHECK 的取值集合逐字一致；DTO 的 @IsIn 与校验层共用。 */
+export const API_KEY_PRINCIPAL_KINDS: readonly ApiKeyPrincipalKind[] = [
+  "user",
+  "system",
+  "agent",
+];
+
+/**
  * NF-01: extended scope vocabulary (migration 1790000000005).
  *
  * The legacy `scope` column keeps the three-tier ApiKeyScope for backward
@@ -67,6 +86,9 @@ export function parseApiKeyScopes(scopes: string | null | undefined): string[] {
 @Entity("api_keys")
 @Index("idx_api_keys_user_id", ["userId"])
 @Index("idx_api_keys_key_hash", ["keyHash"], { unique: true })
+// R38 P0-4：部分索引（迁移 1790000000257 的 `WHERE "agentRef" IS NOT NULL`）。
+// check-index-drift 只比对 名称/表/列序/唯一性，不比 WHERE 谓词；索引名必须与 DDL 同名。
+@Index("idx_api_keys_agent_ref", ["agentRef"])
 export class ApiKey {
   @PrimaryGeneratedColumn()
   id: number;
@@ -107,6 +129,15 @@ export class ApiKey {
   /** Last successful authentication; throttled update (≤1 write/min per key). */
   @Column({ type: "timestamptz", nullable: true })
   lastUsedAt: Date | null;
+
+  /** R38 P0-4：调用方主体类别。默认 user —— 存量行与既有调用方语义零变化。 */
+  @Column({ type: "varchar", length: 16, default: "user" })
+  principalKind: ApiKeyPrincipalKind;
+
+  /** R38 P0-4：外部集成方标识，仅 principalKind=agent 时非空
+   *  （格式由 api-key.util 的 AGENT_REF_PATTERN 校验；DB 侧 CHECK 只管配对）。 */
+  @Column({ type: "varchar", length: 128, nullable: true })
+  agentRef: string | null;
 
   @CreateDateColumn()
   createdAt: Date;

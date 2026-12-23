@@ -23,6 +23,18 @@
     "GET /orchestration-node-runs/{id}/checkpoints/latest :: attempt": {
       "class": "semantic-required",
       "reason": "检查点 attempt 是恢复序号，DTO 上 @IsInt 必填；缺值会落到 NaN 并 fail-closed，契约 required 与运行期一致，不对调用方放松"
+    },
+    "GET /oauth/authorize :: scope": {
+      "class": "semantic-required",
+      "reason": "同意页的 scope 词表：缺值 / 空集 / 未注册词都由 service 以 OAUTH_SCOPE_DENIED（400）拒绝，永不 200。签名写 | undefined 是为了让\"缺范围\"落进语义错误而不是 class-validator 的 VALIDATION_FAILED（两种 400 对前端意味着不同处置）"
+    },
+    "GET /oauth/authorize :: code_challenge": {
+      "class": "semantic-required",
+      "reason": "PKCE challenge 是硬要求：checkPkce 对缺值返回 missing_code_challenge ⇒ OAUTH_PKCE_REQUIRED（400），永不 200。契约 required:true 与运行期一致；放松它等于教调用方不带 PKCE"
+    },
+    "GET /oauth/authorize :: code_challenge_method": {
+      "class": "semantic-required",
+      "reason": "变换方法缺值即 missing_method、非 S256 即 unsupported_method ⇒ 同样 OAUTH_PKCE_REQUIRED（400），永不 200；plain 已从 OAuth 2.1 移除，本平台只签 S256，故契约必填与实现一致"
     }
   }
 }

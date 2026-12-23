@@ -70,7 +70,13 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 `writeApprovalAudit("deployment.reject", …)` 这类透传包装，**允许跨行**）。判据始终是"扫到的必须进表格"，
 不是"认了函数名就放行"。**代码里新增一个 action 而文档没同步，守卫会红**（反向不校验——文档可以记录历史动作）。
 
-共 **144** 个 action / **26** 个域（2026-12-23 补：P0-4 安装/卸载语义给 `capability` 域新增
+共 **158** 个 action / **28** 个域（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
+（`grant` / `deny` / `revoke` / `token.issue`）、用户凭据库 P0-3 新增 `credential` 域
+（`create` / `rotate` / `revoke` / `grant` / `grant.revoke`）、技能市场 P0-2 / P1-1 给
+`capability` 域补 `version.publish` / `version.yank` / `version.rollback` / `review.upsert`、
+A2A P0-4 给 `apikey` 域补 `set_principal` ⇒ 144→158 action、26→28 域；两个新域的 detail
+**都不落凭据明文、哈希或令牌值**（只记行 id、凭据类型、目标主机与原因类别），同 `apikey.*` 口径。
+2026-12-23 补：P0-4 安装/卸载语义给 `capability` 域新增
 `install` / `uninstall` ⇒ 142→144 action、域数不变；该域 detail 只记
 `scopeType` / `scopeId` / `version` / 能力 key，不落清单原文。
 2026-12-23 补：P0-1 接入客户端注册表新增 `appclient` 域
@@ -90,13 +96,15 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 
 | 域 | action |
 |---|---|
-| `apikey` | `apikey.auth_failure` · `apikey.create` · `apikey.delete` · `apikey.revoke` · `apikey.rotate` · `apikey.set_spend_limit` · `apikey.used` |
+| `apikey` | `apikey.auth_failure` · `apikey.create` · `apikey.delete` · `apikey.revoke` · `apikey.rotate` · `apikey.set_principal` · `apikey.set_spend_limit` · `apikey.used` |
 | `appclient` | `appclient.create` · `appclient.revoke` · `appclient.update_redirect_uris` |
 | `application` | `application.create` · `application.delete` · `application.deploy` · `application.remove.fanout` · `application.update` |
-| `capability` | `capability.create` · `capability.degraded` · `capability.delete` · `capability.install` · `capability.provider_denied` · `capability.sla_breach` · `capability.transfer` · `capability.uninstall` · `capability.update` |
+| `authorization` | `authorization.deny` · `authorization.grant` · `authorization.revoke` · `authorization.token.issue` |
+| `capability` | `capability.create` · `capability.degraded` · `capability.delete` · `capability.install` · `capability.provider_denied` · `capability.review.upsert` · `capability.sla_breach` · `capability.transfer` · `capability.uninstall` · `capability.update` · `capability.version.publish` · `capability.version.rollback` · `capability.version.yank` |
 | `artifact` | `artifact.download` |
 | `auth` | `auth.login` · `auth.logout` · `auth.session.revoke` · `auth.session.revoke_others` · `auth.totp.challenge` · `auth.totp.disable` · `auth.totp.enable` · `auth.totp.setup` |
 | `config` | `config.create` · `config.delete` · `config.update` |
+| `credential` | `credential.create` · `credential.grant` · `credential.grant.revoke` · `credential.revoke` · `credential.rotate` |
 | `decision` | `decision.override` · `decision.raise` · `decision.resolve` |
 | `deployment` | `deployment.approve` · `deployment.cancel` · `deployment.delete` · `deployment.reject` · `deployment.rollback` · `deployment.stop` |
 | `executor` | `executor.cleanup_skipped` · `executor.delete` · `executor.install_cmd_viewed` · `executor.rotate_token` |

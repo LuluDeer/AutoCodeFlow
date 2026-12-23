@@ -21,6 +21,16 @@ import { EVENT_SCHEMA_VERSION } from "../../common/events/domain-events";
  * - executor.online：executor.service.emitExecutorOnline 已按 offline 同形发出，
  *   注释写明「给订阅方造成无意义扇出」「event_outbox 打爆」——发布点本就为订阅方
  *   而设（且刻意只在真实跃迁 emit）；缺这一项目录则该事件没有任何消费方（死事件）。
+ * - agent.* / orchestration.*（A2A P0-2）：外部调用方判断「这件活干完没有」此前只能
+ *   轮询，企业对接方最常问的「你们能推事件吗」没有肯定答案。四条发布点都在既有
+ *   收敛处，仍走同一条 outbox（复用 MAX_EVENT_SUBSCRIPTIONS 与逐订阅兜底，不为
+ *   node.run.completed 另开队列）：
+ *   · agent.session.finished —— agent-session.service.finish 的条件写赢家分支；
+ *   · agent.session.escalated —— 编排节点 running → escalated（SLA 违约 sweep 赢家）；
+ *   · orchestration.node.run.completed —— 节点终态写入后（agent 完成 / HTTP complete）；
+ *   · orchestration.run.finished —— 整图收束（writeGraphEndIfComplete 返回 true）后。
+ * ⚠️ 只增不改：已有六条的名字与载荷语义保持不变（schemaVersion 仍为 1，新事件属
+ * 向后兼容的增量），旧订阅方忽略未知事件名即可。
  */
 export const SUBSCRIBABLE_EVENTS = [
   "execution.completed",
@@ -29,6 +39,11 @@ export const SUBSCRIBABLE_EVENTS = [
   "executor.offline",
   "executor.online",
   "deployment.completed",
+  // A2A P0-2 增量（四条），顺序固定便于快照比对。
+  "agent.session.finished",
+  "agent.session.escalated",
+  "orchestration.node.run.completed",
+  "orchestration.run.finished",
 ] as const;
 
 export type SubscribableEvent = (typeof SUBSCRIBABLE_EVENTS)[number];

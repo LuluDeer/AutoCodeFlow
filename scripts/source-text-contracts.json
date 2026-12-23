@@ -2646,6 +2646,22 @@
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
       "dispositionNote": "jsdom 不计算 CSS 布局与 scrollHeight，390 窄屏单行契约走样式表静态断言，真机观感由真 Chrome 矩阵复核。"
+    },
+    {
+      "id": "STC-154",
+      "tier": "P2",
+      "spec": "apps/admin-api/src/modules/api-keys/__tests__/api-key-principal.spec.ts",
+      "specLine": 227,
+      "needle": "fs.readFileSync(",
+      "reads": [
+        "apps/admin-api/src/migrations/1790000000257-AddApiKeyPrincipal.ts"
+      ],
+      "asserts": "读迁移 1790000000257 的源文本，断言 up/down 的 DDL 对象一一对称（先剥注释再比，与 check-migration-symmetry 同口径）",
+      "disposition": "no-debt",
+      "dispositionNote": "迁移是**不可变产物**（落地后不再改动），且纪律写明「迁移文件名与编号永不重命名」⇒ 这类源文本断言不会因重构变红，与 STC-005（migrations/__tests__ 的 glob 登记）同一口径；本条只是位置在 api-keys 的 spec 目录下，故单列一条而不是并入 glob。",
+      "owner": "arch-core",
+      "reviewBy": "2027-03-31",
+      "triageStatus": "triaged"
     }
   ],
   "discipline": [

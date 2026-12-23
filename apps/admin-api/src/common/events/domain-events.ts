@@ -129,6 +129,43 @@ export const DOMAIN_EVENTS = {
    * 代际"误当全局事实；跨实例一致性是后续增量。
    */
   CAPABILITY_CHANGED: "capability.changed",
+  /**
+   * A2A P0-2（对外订阅目录缺口）：Agent 会话进入**终态**后发布。
+   *
+   * 为什么必须有：外部调用方（A2A 对接方 / CI）判断「这件活干完了」此前只能轮询
+   * GET /agent/sessions/:id，看不到结论到达的时刻；而会话终态本来就在
+   * AgentSessionService.finish 的条件写赢家分支上收敛（runtime 的
+   * succeeded/failed/budget_exceeded 与管理员 abort 共用同一处），是天然的
+   * 「结论事件」发布点。
+   *
+   * 载荷**只带标识与状态**，不带 resultJson / summary / errorMessage（与同文件里
+   * agent_events 表的 session_finished 同口径）：那三列可能含用户正文，事件要经
+   * outbox 落库并外发第三方，不能顺手复制。
+   */
+  AGENT_SESSION_FINISHED: "agent.session.finished",
+  /**
+   * A2A P0-2：Agent 会话**卡在等人**（编排节点 running → escalated）后发布。
+   *
+   * 与 agent.session.finished 分立的原因：升级不是终态（节点仍可被人工
+   * takeover / cancel / resume 收口），把它混进终态事件会让订阅方误判「这单完了」。
+   * 语义与 ADR-053 对齐——外部据此知道「卡在等人批」，而不是无限等。
+   */
+  AGENT_SESSION_ESCALATED: "agent.session.escalated",
+  /**
+   * A2A P0-2：单个编排节点**进入终态**后发布（agent / script / sop / gate / merge
+   * 各类节点共用同一个节点完成口径）。
+   *
+   * 事件量最大的一条（高并发图下每个节点一次）：发布点必须复用既有
+   * MAX_EVENT_SUBSCRIPTIONS 与逐订阅兜底的 outbox，**不得**为它另开队列。
+   */
+  ORCH_NODE_RUN_COMPLETED: "orchestration.node.run.completed",
+  /**
+   * A2A P0-2：整张编排图**收束**（全部节点终态、写 graph.end）后发布。
+   *
+   * 与节点级事件的分工：节点级回答「这一格怎么样」，本事件回答「整件活完了没有」，
+   * 外部调用方通常只需要订阅后者（避免大图的事件风暴）。
+   */
+  ORCH_RUN_FINISHED: "orchestration.run.finished",
 } as const;
 
 export type DomainEventName =
@@ -280,4 +317,89 @@ export interface ExecutionTerminalEventPayload {
    * PK-14：增量可选字段不升 major，忽略未知字段的旧消费方天然兼容。
    */
   viaRelay?: boolean;
+}
+
+/**
+ * A2A P0-2：agent / orchestration 事件共享的**归属引用**（全部可选）。
+ *
+ * 「有则带」是这里的契约：发布点手上没有该标识时**整个键缺省**，而不是写 null ——
+ * 订阅方据此区分「未知」与「确实没有」（后者例如纯 agent 节点没有 taskId 锚点）。
+ * 也不写空字符串：空串会被订阅方当成一个合法 id 去回查。
+ */
+export interface AgentOrchestrationEventRefs {
+  /** 归属任务 id（script/sop 节点经 task 锚点可拿到，纯 agent 节点没有）。 */
+  taskId?: string;
+  /** 归属工作项 id（编排 agent 节点有 agent_run.workItemId）。 */
+  workItemId?: string;
+  /** 调用方链路 id（A2A 外部派单的幂等/归因键；本仓暂无则缺省）。 */
+  correlationId?: string;
+  /** 编排 trace id（与 orchestration_trace_span 同一标识，排障用）。 */
+  traceId?: string;
+}
+
+/**
+ * A2A P0-2: agent.session.finished 载荷（全原始类型，common 层不 import 实体）。
+ *
+ * `state` 是 AgentSession 的终态字面值（succeeded / failed / aborted /
+ * budget_exceeded，与实体枚举逐字一致）；会话正文三列（resultJson / summary /
+ * errorMessage）**刻意不带**——事件要落 outbox 并外发第三方。
+ */
+export interface AgentSessionFinishedEventPayload extends AgentOrchestrationEventRefs {
+  sessionId: string;
+  /** 会话种类（employee / trigger / sop_review …，与 AgentSessionKind 一致）。 */
+  kind: string;
+  /** 终态字面值（见上）。 */
+  state: string;
+  /** 终态落库时刻（ISO，取条件写命中后的时刻）。 */
+  finishedAt: string;
+}
+
+/**
+ * A2A P0-2: agent.session.escalated 载荷。
+ *
+ * 升级是**节点级**事实（编排节点 running → escalated，SLA 违约是主因），所以
+ * 带 nodeRunId / attempt；sessionId 只在节点确实绑定了 agent 会话时才有（纯
+ * script/sop 节点的 holder 不是会话）。`reason` 是稳定机器值（如 sla_breached），
+ * **不带**违约正文与输入快照。
+ */
+export interface AgentSessionEscalatedEventPayload extends AgentOrchestrationEventRefs {
+  sessionId?: string;
+  nodeRunId: string;
+  runId: string;
+  /** 节点第几次尝试（重试后同一节点会有多个 attempt）。 */
+  attempt: number;
+  /** 升级原因（稳定机器值：sla_breached / merge_undecided …）。 */
+  reason: string;
+  /** 升级落库时刻（ISO）。 */
+  escalatedAt: string;
+}
+
+/**
+ * A2A P0-2: orchestration.node.run.completed 载荷。
+ *
+ * 每个节点终态一次（成功/失败/取消/接管都算「这一格收口了」），`state` 用节点
+ * 状态机字面值原样透出——订阅方自己决定哪种终态算「done」。
+ */
+export interface OrchestrationNodeRunCompletedEventPayload extends AgentOrchestrationEventRefs {
+  nodeRunId: string;
+  runId: string;
+  /** 图内节点定义 id（同一图多次运行时稳定）。 */
+  nodeId?: string;
+  /** 节点终态字面值（succeeded / failed / cancelled / taken_over）。 */
+  state: string;
+  attempt: number;
+  /** 节点终态落库时刻（ISO）。 */
+  completedAt: string;
+}
+
+/**
+ * A2A P0-2: orchestration.run.finished 载荷（整图收束）。
+ *
+ * `state` 是 run 的终态字面值（见 run-state.util 的 RUN_TERMINAL_STATES）。
+ */
+export interface OrchestrationRunFinishedEventPayload extends AgentOrchestrationEventRefs {
+  runId: string;
+  state: string;
+  /** run 终态落库时刻（ISO）。 */
+  finishedAt: string;
 }

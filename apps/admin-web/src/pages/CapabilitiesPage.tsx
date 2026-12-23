@@ -44,6 +44,7 @@ import {
 import CapabilitiesMobileList from './capabilities-page/CapabilitiesMobileList';
 import CapabilitiesDumpMobileList from './capabilities-page/CapabilitiesDumpMobileList';
 import CapabilitiesMarketTab from './capabilities-page/CapabilitiesMarketTab';
+import CapabilitiesVersionsTab from './capabilities-page/CapabilitiesVersionsTab';
 import TransferDiffPreview from './capabilities-page/TransferDiffPreview';
 import {
   DECISION_COLOR,
@@ -907,15 +908,17 @@ function CapabilitiesGovernanceBody() {
 }
 
 /**
- * R38 / P0-1：能力页 = **市场（浏览）** + **治理（ADMIN）** 两个页签。
+ * R38 / P0-1：能力页 = **市场（浏览）** + **版本** + **治理（ADMIN）** 页签。
  *
  * - 市场（浏览）：所有登录主体都能进；服务端按可见性收窄 + 过滤 + 分页，**没有**
  *   ADMIN 操作列（见 capabilities-page/CapabilitiesMarketTab.tsx）。
+ * - 版本（R39）：读历史版本（版本号 / 内容指纹 / 发布人 / 状态），写动作只有 ADMIN
+ *   看得见——发布、撤下、回滚（见 capabilities-page/CapabilitiesVersionsTab.tsx）。
  * - 治理（ADMIN）：仅 ADMIN 存在的页签，内容是拆分前的整页（表格 + 治理四列 +
  *   建/改/删/移交/启停 + resolve 试算 + dump 审计）。
  *
  * 缺省页签按角色推导而不写死：ADMIN 落在治理（其本职工作，也是拆分前的默认视图），
- * 非 ADMIN 只有市场一个页签。用「未点击时按角色推导」而不是 useState 初值，是因为
+ * 非 ADMIN 落在市场。用「未点击时按角色推导」而不是 useState 初值，是因为
  * 角色要等登录态就绪后才确定，初值会把当时的 undefined 固化下来。
  */
 export default function CapabilitiesPage() {
@@ -924,7 +927,9 @@ export default function CapabilitiesPage() {
   const admin = isAdminUser(user);
   const [pickedTab, setPickedTab] = useState<string | null>(null);
 
-  const tabKeys = admin ? ['market', 'governance'] : ['market'];
+  // R39：版本页签对**所有登录主体**开放（读历史版本不是管理动作）；写按钮在页签内部
+  // 按角色隐藏，所以这里不再按 admin 增删整个页签。
+  const tabKeys = admin ? ['market', 'versions', 'governance'] : ['market', 'versions'];
   const activeTab =
     pickedTab !== null && tabKeys.includes(pickedTab)
       ? pickedTab
@@ -937,6 +942,11 @@ export default function CapabilitiesPage() {
       key: 'market',
       label: t('capabilities.tab.market'),
       children: <CapabilitiesMarketTab />,
+    },
+    {
+      key: 'versions',
+      label: t('capabilities.tab.versions'),
+      children: <CapabilitiesVersionsTab />,
     },
     ...(admin
       ? [

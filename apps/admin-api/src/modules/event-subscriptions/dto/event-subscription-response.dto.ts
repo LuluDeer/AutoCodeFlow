@@ -1,4 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+// A2A P0-2：目录扩到 10 条后，写死的枚举清单必然再次漂移 —— 描述直接由目录派生，
+// 与 @IsIn / OpenAPI enum 同源（一次扩展、一处真相）。
+import { SUBSCRIBABLE_EVENTS } from "../event-subscription.util";
 
 /**
  * B-3（契约空壳修复）：事件订阅域（tag "Event Subscriptions"）**响应体 DTO**。
@@ -37,8 +40,7 @@ export class EventSubscriptionResponseDto {
     type: "array",
     items: { type: "string" },
     example: ["execution.failed"],
-    description:
-      "订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed",
+    description: `订阅的事件名（稳定目录，只增不改）：${SUBSCRIBABLE_EVENTS.join(" / ")}`,
   })
   eventTypes: string[];
 

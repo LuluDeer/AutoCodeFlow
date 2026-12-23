@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-23 · R39 技能市场 / 应用授权 / 用户凭据 / A2A 事件目录）
+
+- **依据 / 计划**：唯一台账 [2026-12-23-r39-market-authz.md](plan/rounds/2026-12-23-r39-market-authz.md)；依据 R38 三份缺口调研 [r38/gap-skill-marketplace.md](plan/r38/gap-skill-marketplace.md) / [gap-a2a-collab.md](plan/r38/gap-a2a-collab.md) / [gap-app-authorization.md](plan/r38/gap-app-authorization.md)。分支 `integration/r39`。
+- **切片（9 个 agent、写域互斥；lead 独占 `app.module.ts` / 生成链 / 守卫面 / 文档 / 迁移登记）**：① 技能市场 P0-2 发布物不可变（迁移 0253，`capability_versions` + 指针 `publishedVersionId`）与 P1-1 评价收藏（0256）；② 应用授权 P0-2 OAuth 授权码 + PKCE 同意面（0254，不透明 `aca_` 令牌只存 sha256）与 P0-3 用户级凭据库（0255，`enc:v1:` 信封 + grant 级主机白名单）；③ A2A P0-2 事件目录 6 → 10（`agent.session.finished`/`escalated`、`orchestration.node.run.completed`/`run.finished`）与 P0-4 API Key 调用方主体（0257）；④ 前端三条最小可用路径（同意页 / 我的授权、能力版本 Tab、收件箱主动汇报面板）。
+- **三条硬约束都落在库层**：发布物不可变 = 唯一 `(capabilityId, version)` + 条件指针写；授权范围 = 封闭词表 + `cardinality(scopes) > 0` + CHECK S256；调用方主体 = `CHECK chk_api_keys_principal`（值域封闭 + `agent ⇔ agentRef` 配对）。**单靠服务层校验挡不住旁路写**，这是三片共同的设计口径。
+- **一处统一偏离调研文档**：三片都按仓内既有 **camelCase** 落列名（调研文档写 snake_case）——`check-index-drift` 的判据是「实体属性名 == DDL 列名」，仓内无 `@Column({name})` rename 先例；理由与先例见台账 §3。
+- **验证（最高一级：真实进程内集成）**：真 PG 上 5 条迁移 up → down → up（`autoflow_test`，213 迁移；6 表 / 22 索引 / CHECK / 两列全部回收后重建）；新模块 25 suites / 351 tests、api-keys 11 suites / 176 tests、前端 3 files / 14 tests；改动面 scoped gate 16/16；openapi 451 路径 / 522 操作 + 3751 个可翻译节点英文全覆盖、api-reference 附录逐字节一致；全仓 `test:guards:repo` 157/157 段 EXIT=0（443.6s）；整包回归 914/916 suites · 13434/13443 tests 通过（2 skipped；排除 real-pg 并发套件）。**未做**：浏览器真路径、A2A 真投递、凭据代理与 `resolveAccessToken` 接线。
+- **新坑位（写进台账 §7，下一轮直接复用）**：① `audit-action-labels` / `event-catalog-parity` / `web-type-field-drift` 三条**跨面守卫**不在「改动文件的相邻测试」里，`make check --files` 抓不到；② 事件目录扩容会先打红 parity 的 **selftest 夹具锚点**（已改成从生成物派生）；③ `jest -t` 不省内存，`swagger:export` 必须 `--runTestsByPath` 才不 OOM；④ 文档「最后核对」按 **UTC**，超前一天即红，而 fact-source-freshness 又要求头部 ≥ 正文事件日。
+- **残余**：A2A 的 gate / merge / script-sop 三条事件发布点未做；`A2aPrincipal` 仍未带 `principalKind`/`agentRef`；`resolveForSubject` / `resolveAccessToken` 已导出有单测但**未接线**；用户凭据「非本人」是 422（无中性 404 码）；收件箱无 status 筛选、员工下拉固定前 100 条、收藏列表内存分页；`lastUsedAt` 只在令牌签发时刷新。
+
 ## 本次交接（2026-12-23 · R38 功能推进与分支收口：5 分支合一 + 技能市场/A2A/应用授权三条 P0）
 
 - **依据 / 计划**：唯一台账 [2026-12-23-r38-feature-push.md](plan/rounds/2026-12-23-r38-feature-push.md)；缺口调研 [r38/gap-skill-marketplace.md](plan/r38/gap-skill-marketplace.md) / [gap-a2a-collab.md](plan/r38/gap-a2a-collab.md) / [gap-app-authorization.md](plan/r38/gap-app-authorization.md)。基线 `develop@d25cc195e`。
