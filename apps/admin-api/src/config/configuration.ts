@@ -547,6 +547,35 @@ export default () => ({
       return Number.isFinite(n) && n > 0 ? n : 7;
     })(),
   },
+  // Phase 3 最小主动闭环（数字员工主动汇报）：频率上限的唯一配置源。
+  //
+  // 默认「同一用户同一员工 24 小时内最多 1 条」——即计划 REV-03 的「每日一次 +
+  // 异常即时」。异常即时类（工作项失败 / 预算超限 / 服务时限超时 / 审批逾期）
+  // 默认**不**绕过上限；urgentBypass 是运营可调的加速档，不是默认行为。
+  //
+  // 非法值（空串 / NaN / ≤0）一律回落默认，消费侧（EmployeeProactiveReportService
+  // 的 resolveLimits）也独立再兜一次——本层只做 env → 配置映射，不在启动期抛错
+  // （与 mediaRetentionDays 同款形态）。
+  employee: {
+    proactive: {
+      enabled: process.env.EMPLOYEE_PROACTIVE_ENABLED !== "false",
+      windowHours: (() => {
+        const n = parseInt(
+          process.env.EMPLOYEE_PROACTIVE_WINDOW_HOURS || "24",
+          10,
+        );
+        return Number.isFinite(n) && n > 0 ? n : 24;
+      })(),
+      maxPerWindow: (() => {
+        const n = parseInt(
+          process.env.EMPLOYEE_PROACTIVE_MAX_PER_WINDOW || "1",
+          10,
+        );
+        return Number.isFinite(n) && n > 0 ? n : 1;
+      })(),
+      urgentBypass: process.env.EMPLOYEE_PROACTIVE_URGENT_BYPASS === "true",
+    },
+  },
   // ARCH-31（2026-09-13）: 事件订阅 webhook 出站私网豁免（订阅创建/更新校验
   // 与 outbox 派发前复核共用此开关）。默认 false 零行为变化。
   eventWebhook: {

@@ -258,6 +258,27 @@ export default {
   'empDetail.archives.loadFail': '会话归档加载失败',
   'empDetail.archives.total': '共 {{total}} 条',
 
+// 主动汇报（Phase 3 最小主动闭环，R38）：静音开关 + 记录读面。
+  'empDetail.proactive.title': '主动汇报',
+  'empDetail.proactive.muteLabel': '静音该员工的主动汇报',
+  'empDetail.proactive.muteHint':
+    '开启后仍会留下汇报记录，但不再推送站内通知。同一员工 24 小时内默认最多主动汇报一次，超出的记成抑制记录，可在下方列表查看原因。',
+  'empDetail.proactive.muteSaved': '静音设置已保存',
+  'empDetail.proactive.muteSaveFail': '静音设置保存失败',
+  'empDetail.proactive.col.createdAt': '时间',
+  'empDetail.proactive.col.signal': '信号',
+  'empDetail.proactive.col.status': '状态',
+  'empDetail.proactive.col.reason': '抑制原因',
+  'empDetail.proactive.empty': '暂无主动汇报记录',
+  'empDetail.proactive.error': '主动汇报记录加载失败',
+  'empDetail.proactive.status.sent': '已发送',
+  'empDetail.proactive.status.suppressedRateLimited': '频率抑制',
+  'empDetail.proactive.status.suppressedMuted': '静音抑制',
+  'empDetail.proactive.signal.workItemFailed': '工作项失败',
+  'empDetail.proactive.signal.budgetExceeded': '预算超限',
+  'empDetail.proactive.signal.slaTimeout': '服务时限超时',
+  'empDetail.proactive.signal.approvalOverdue': '审批逾期',
+
   // 定时运行可见性（employee-trigger-visibility-v1 §2.2 B）。
   'empDetail.triggers.title': '定时运行',
   'empDetail.triggers.scheduleTitle': '定时计划',

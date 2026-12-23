@@ -257,6 +257,27 @@ export default {
   'empDetail.archives.loadFail': 'Failed to load session archives',
   'empDetail.archives.total': '{{total}} total',
 
+// Proactive reports (Phase 3 minimal proactive loop, R38): mute switch + records.
+  'empDetail.proactive.title': 'Proactive reports',
+  'empDetail.proactive.muteLabel': 'Mute proactive reports from this employee',
+  'empDetail.proactive.muteHint':
+    'Records are still written while muted, but no in-app notification is pushed. By default an employee reports at most once per 24 hours per user; extra attempts are stored as suppressed records with the reason shown below.',
+  'empDetail.proactive.muteSaved': 'Mute setting saved',
+  'empDetail.proactive.muteSaveFail': 'Failed to save the mute setting',
+  'empDetail.proactive.col.createdAt': 'Time',
+  'empDetail.proactive.col.signal': 'Signal',
+  'empDetail.proactive.col.status': 'Status',
+  'empDetail.proactive.col.reason': 'Suppression reason',
+  'empDetail.proactive.empty': 'No proactive reports yet',
+  'empDetail.proactive.error': 'Failed to load proactive reports',
+  'empDetail.proactive.status.sent': 'Sent',
+  'empDetail.proactive.status.suppressedRateLimited': 'Rate limited',
+  'empDetail.proactive.status.suppressedMuted': 'Muted',
+  'empDetail.proactive.signal.workItemFailed': 'Work item failed',
+  'empDetail.proactive.signal.budgetExceeded': 'Budget exceeded',
+  'empDetail.proactive.signal.slaTimeout': 'SLA timed out',
+  'empDetail.proactive.signal.approvalOverdue': 'Approval overdue',
+
   // Scheduled run visibility (employee-trigger-visibility-v1 §2.2 B).
   'empDetail.triggers.title': 'Scheduled runs',
   'empDetail.triggers.scheduleTitle': 'Scheduled plans',

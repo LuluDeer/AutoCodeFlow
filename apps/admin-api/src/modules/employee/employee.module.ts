@@ -38,6 +38,11 @@ import { EmployeeDecisionController } from "./decision/employee-decision.control
 import { EmployeeDecisionService } from "./decision/employee-decision.service";
 import { BrainDecisionService } from "./decision/brain-decision.service";
 import { EmployeeTaskBoardService } from "./employee-task-board.service";
+import { EmployeeProactiveReport } from "./proactive/entities/employee-proactive-report.entity";
+import { EmployeeProactiveMute } from "./proactive/entities/employee-proactive-mute.entity";
+import { EmployeeProactiveController } from "./proactive/employee-proactive.controller";
+import { EmployeeProactiveReportService } from "./proactive/employee-proactive-report.service";
+import { EmployeeProactiveSweepService } from "./proactive/employee-proactive-sweep.service";
 import { EmployeeLocalFileAccessController } from "./local-file-access/employee-local-file-access.controller";
 import { EmployeeLocalFileAccess } from "./local-file-access/employee-local-file-access.entity";
 import { EmployeeLocalFileAccessService } from "./local-file-access/employee-local-file-access.service";
@@ -81,6 +86,9 @@ import { WorkItemService } from "./objects/work-item.service";
       EmployeeLocalFileAccess,
       BusinessObject,
       WorkItem,
+      // Phase 3 最小主动闭环：汇报落痕 + 用户级静音开关（迁移 1790000000252）。
+      EmployeeProactiveReport,
+      EmployeeProactiveMute,
     ]),
     AiModule,
     AuditModule,
@@ -99,6 +107,7 @@ import { WorkItemService } from "./objects/work-item.service";
     EmployeeLocalFileAccessController,
     BusinessObjectController,
     WorkItemController,
+    EmployeeProactiveController,
   ],
   providers: [
     EmployeeService,
@@ -124,6 +133,8 @@ import { WorkItemService } from "./objects/work-item.service";
     EmployeeLocalFileAnalysis,
     BusinessObjectService,
     WorkItemService,
+    EmployeeProactiveReportService,
+    EmployeeProactiveSweepService,
   ],
   exports: [
     EmployeeService,
