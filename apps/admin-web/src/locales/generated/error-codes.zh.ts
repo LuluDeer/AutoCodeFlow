@@ -5,6 +5,9 @@
 // 为什么是生成物：见 scripts/gen-error-i18n.mjs 的头注（三种静默漂移）。
 // 改文案请改后端码表分片，然后重跑生成脚本；CI 的 error-i18n-drift 会比对。
 export default {
+  'err.A2A_IDEMPOTENCY_CONFLICT': '该 idempotencyKey 已用于不同的请求体；同一幂等键不能对应两份不同的委派（请换新键或复用原参数）',
+  'err.A2A_TASK_NOT_FOUND': 'A2A 任务句柄不存在或不属于当前调用方',
+  'err.A2A_UNSUPPORTED_PROTOCOL_VERSION': '不支持的 A2A 协议版本：本实例支持 {{supported}}，请求声明的是 {{requested}}',
   'err.ACCESS_TOKEN_TYPE_INVALID': '令牌类型非法',
   'err.ACCOUNT_DISABLED': '账号已被禁用',
   'err.ACCOUNT_INACTIVE': '账号已被禁用',
@@ -48,6 +51,10 @@ export default {
   'err.API_KEY_QUOTA_CONFLICT': 'API Key 数量已达配额（{{max}} 个有效 Key）；请先吊销不再使用的 Key',
   'err.API_KEY_QUOTA_REACHED': 'API Key 数量已达上限（每用户 {{max}} 个），请先吊销不再使用的 Key',
   'err.API_KEY_SCOPE_DENIED': 'API Key 权限不足：{{reason}}',
+  'err.APP_CLIENT_NAME_CONFLICT': '接入客户端名称「{{name}}」已被占用',
+  'err.APP_CLIENT_NOT_FOUND': '接入客户端 #{{id}} 不存在',
+  'err.APP_CLIENT_REDIRECT_URI_INVALID': '回调地址不合法（第 {{index}} 条：{{reason}}）；只接受精确登记的 https 绝对地址',
+  'err.APP_CLIENT_REVOKED': '接入客户端「{{name}}」已撤销（终态），不能再修改；请重新注册',
   'err.APP_DEPLOYMENT_ALREADY_HANDLED': '部署 {{deploymentId}} 已被并发操作处理',
   'err.APP_DEPLOYMENT_ALREADY_IN_FLIGHT': '应用 {{name}} 已有进行中的部署{{detail}}。请等待其完成或先取消。',
   'err.APP_DEPLOYMENT_AWAITING_APPROVAL': '部署正在等待审批；请先审批通过或拒绝',

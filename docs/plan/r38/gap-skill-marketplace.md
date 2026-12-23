@@ -273,7 +273,7 @@ function hasManagedAuthorization(capability: InProcessCapability): boolean {
 
 - **用户可感知的价值**：市场里"已背书"是可验证事实而不是自称；被撤签的键立刻失效；
   伪造 `signer` 字符串不再能骗过 managed 档。
-- **涉及模块与文件**：新 `apps/admin-api/src/modules/capability/capability-signing.ts`（纯函数：
+- **涉及模块与文件**：新 `modules/capability/capability-signing.ts`（拟新增，纯函数：
   校验签名绑定 `{keyId, alg, contentHash}`）+ `capability-signers` 仓储（新表）、
   `capability.service.ts`（`:152` 的 `assertAttestationShape` 扩展为"签名可校验"分支，
   保留旧形态向后兼容）、`inprocess-gate.ts:81-89`（`hasManagedAuthorization` 增加签名校验态判定）、

@@ -8,6 +8,8 @@ import { APPLICATION_CODES } from "./catalog/application";
 import { CAPABILITY_CODES } from "./catalog/capability";
 import { WORKBENCH_CODES } from "./catalog/workbench";
 import { EMPLOYEE_CODES } from "./catalog/employee";
+import { A2A_CODES } from "./catalog/a2a";
+import { APP_CLIENT_CODES } from "./catalog/app-client";
 
 /**
  * LANG-ERR-01：**错误码目录（合并点）**。
@@ -58,6 +60,8 @@ export const ERROR_CATALOG = {
   ...CAPABILITY_CODES,
   ...WORKBENCH_CODES,
   ...EMPLOYEE_CODES,
+  ...A2A_CODES,
+  ...APP_CLIENT_CODES,
 } as const satisfies Record<string, ErrorCodeDef>;
 
 /** 全部错误码的联合类型——`AppError` 的入参用它，拼错码即**编译期**报错。 */

@@ -70,7 +70,10 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 `writeApprovalAudit("deployment.reject", …)` 这类透传包装，**允许跨行**）。判据始终是"扫到的必须进表格"，
 不是"认了函数名就放行"。**代码里新增一个 action 而文档没同步，守卫会红**（反向不校验——文档可以记录历史动作）。
 
-共 **139** 个 action / **25** 个域（2026-10-29 补：此前扫描器只认 `action: "…"`，executor 那三个高危操作的
+共 **142** 个 action / **26** 个域（2026-12-23 补：P0-1 接入客户端注册表新增 `appclient` 域
+（`create` / `revoke` / `update_redirect_uris`）⇒ 139→142 action、25→26 域；
+该域 detail **不落 secret 明文与哈希**，只记 `secretPrefix`，同 `apikey.*` 口径。
+2026-10-29 补：此前扫描器只认 `action: "…"`，executor 那三个高危操作的
 调用点——`auditHighRisk("executor.rotate_token" | "executor.delete" | "executor.install_cmd_viewed", …)`——
 一条都扫不到，于是「代码 73 / 表格 74」长期差一条、守卫照样绿；现在认第二个入口，两边应当**相等**。
 同轮还补了 camelCase：正则此前只认小写，5 个 camelCase action 一直是盲区）。
@@ -85,6 +88,7 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 | 域 | action |
 |---|---|
 | `apikey` | `apikey.auth_failure` · `apikey.create` · `apikey.delete` · `apikey.revoke` · `apikey.rotate` · `apikey.set_spend_limit` · `apikey.used` |
+| `appclient` | `appclient.create` · `appclient.revoke` · `appclient.update_redirect_uris` |
 | `application` | `application.create` · `application.delete` · `application.deploy` · `application.remove.fanout` · `application.update` |
 | `capability` | `capability.create` · `capability.degraded` · `capability.delete` · `capability.provider_denied` · `capability.sla_breach` · `capability.transfer` · `capability.update` |
 | `artifact` | `artifact.download` |

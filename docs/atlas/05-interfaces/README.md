@@ -32,6 +32,7 @@ AutoCodeFlow 的所有外部能力都从 **admin-api（NestJS，端口 3105，�
 | MCP | `packages/mcp-server`（bin `autocodeflow-mcp`） | stdio（JSON-RPC），内部转 HTTP | AI Agent（Claude/Cursor 等） | [mcp-tools.md](mcp-tools.md) |
 | CLI | `packages/acf-cli`（bin `acf`） | HTTP :3105 | 运维/开发终端 | [cli.md](cli.md) |
 | SDK | `packages/autoflow-sdk`（PyPI）/ `packages/autocodeflow-node-sdk`（npm） | 进程内 → 回调 HTTP | 任务脚本作者 | [sdks.md](sdks.md) |
+| A2A | `apps/admin-api/src/modules/a2a` | HTTP :3105（`acf_` API Key + 能力词） | 外部 agent / CI / 业务系统 | [a2a-protocol.md](a2a-protocol.md) |
 
 ## 鉴权方式速查
 
@@ -79,6 +80,7 @@ apps/admin-web/src/types/generated/api-types.ts   ← 入库产物 ②（前端�
 - [mcp-tools.md](mcp-tools.md) — 63 个 MCP 工具
 - [cli.md](cli.md) — `acf` 74 个子命令
 - [sdks.md](sdks.md) — 双 SDK 对照
+- [a2a-protocol.md](a2a-protocol.md) — A2A 对外协议最小可行面（发现卡 / 任务句柄 / 幂等 / 状态词表）
 - [../01-apps/admin-api/README.md](../01-apps/admin-api/README.md) — admin-api 应用总览（各模块 DTO 细节进 `modules/` 单篇）
 - [../02-packages/mcp-server.md](../02-packages/mcp-server.md) / [../02-packages/acf-cli.md](../02-packages/acf-cli.md) — 包实现细节
 - [../04-flows/security-model.md](../04-flows/security-model.md) — 认证与信任链

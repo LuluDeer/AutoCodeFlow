@@ -119,6 +119,10 @@ import { RuntimeModule } from "./modules/runtime/runtime.module";
 import { WorkbenchModule } from "./modules/workbench/workbench.module";
 // ADR-040 / P1: Capability 注册表（entity + CRUD + 确定性校验）。
 import { CapabilityModule } from "./modules/capability/capability.module";
+// R38 A2A-P0：Agent Card 发现面 + 入站委派任务句柄（复用既有 Task 派发，不新建引擎）。
+import { A2aModule } from "./modules/a2a/a2a.module";
+// R38 AUTHZ-P0：应用注册表（client 凭据哈希 + 精确回调白名单 + 撤销终态）。
+import { AppClientsModule } from "./modules/app-clients/app-clients.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 // N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
@@ -926,6 +930,8 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     RuntimeModule,
     WorkbenchModule,
     CapabilityModule,
+    A2aModule,
+    AppClientsModule,
     ImIdentityModule,
     CapabilityActivationModule,
     EmployeeModule,

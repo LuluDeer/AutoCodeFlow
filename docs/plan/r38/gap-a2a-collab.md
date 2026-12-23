@@ -156,7 +156,7 @@ R5 的实现很薄（`utils/enhanced_role_playing.py`，610 行；核心是对�
 | 项 | 内容 |
 |---|---|
 | **用户可感知价值** | 外部先 GET 一张卡就知道：这家有什么员工、各自能干什么、支持哪个协议版本、怎么鉴权、回调要什么格式——不用读我们的 OpenAPI 与内部文档 |
-| **涉及模块文件** | 新增 `apps/admin-api/src/modules/a2a/agent-card.controller.ts`；数据源复用 `modules/employee/employee-desk.controller.ts`（`GET directory`）、`dto/employee-desk.dto.ts`（`EmployeeDeskCapabilityDto`）、`modules/employee/employee-version.service.ts`（已发布版本 = 能力快照）；错误码 `common/errors/catalog/common.ts` |
+| **涉及模块文件** | 新增 `modules/a2a/agent-card.controller.ts`（拟新增）；数据源复用 `modules/employee/employee-desk.controller.ts`（`GET directory`）、`dto/employee-desk.dto.ts`（`EmployeeDeskCapabilityDto`）、`modules/employee/employee-version.service.ts`（已发布版本 = 能力快照）；错误码 `common/errors/catalog/common.ts` |
 | **协议 / 数据模型** | `GET /.well-known/acf-agent`（组织级：`protocolVersion`、`endpoints{createTask,getTask,cancelTask,stream}`、`authSchemes`、`eventEnvelopeVersion`）+ `GET /api/a2a/agents/:employeeId/card`（`{ employeeId, name, title, description, version, capabilities[{key,label}], skills[], limits{dailyRuns, maxConcurrency} }`）。**只暴露已发布 + 我有授权的员工**，能力只列 `E ∩ G`，不泄露未发布版本与内部 capability 全集 |
 | **与 ADR 关系** | **新增 ADR**（ADR-054 §4 已把它记为「对外互操作在员工链路打通后另行立项」，本轮属于兑现该立项）；与 050/051/053/055 无冲突。与 ADR-046（员工身份）需要一句对齐：卡片上的身份是**员工**，不是**调用方** |
 | **工作量** | **S** |

@@ -7,6 +7,7 @@
 | 文档 | 内容 |
 |---|---|
 | [api-key.md](api-key.md) |  |
+| [app-client.md](app-client.md) |  |
 | [app-deployment.md](app-deployment.md) |  |
 | [application-version.md](application-version.md) |  |
 | [application.md](application.md) |  |

@@ -80,6 +80,26 @@
 - `/applications`：CRUD、`GET :id/versions·releases`、`POST :id/upgrade-all·sync-tasks·analyze·rollback/:deploymentId`（JWT）；`POST upload`（应用包 ≤200MB）；`POST webhook`（@Public，CI 机器回调，`ALERT_WEBHOOK_SECRET` 同族语义）。
 - `/app-deployments`：`GET` 列表/`:id`、`POST applications/:appId/deploy`、`POST :id/upgrade·stop`、`GET approvals/pending`、`POST :id/approval/approve·reject·cancel`（JWT；DEP-04 第二人审批，[审批流](../04-flows/approval-flow.md)）；`POST heartbeat`（@Public，部署实例心跳）。
 
+## 接入客户端（app-clients，[app-clients 模块](../01-apps/admin-api/modules/app-clients.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/app-clients` | JWT+ADMIN | 分页列表（name/status 过滤） |
+| POST | `/app-clients` | JWT+ADMIN | 注册接入客户端；明文 `client_secret` **只在这一次响应里出现** |
+| GET | `/app-clients/:id` | JWT+ADMIN | 详情（不含 secretHash 与明文） |
+| PATCH | `/app-clients/:id/redirect-uris` | JWT+ADMIN | 整份替换回调白名单（规范化 + 精确匹配，拒通配/非 https/重复） |
+| POST | `/app-clients/:id/revoke` | JWT+ADMIN | 撤销（终态）；之后改白名单 409、校验恒 false |
+
+## A2A 对外协作面（[a2a 模块](../01-apps/admin-api/modules/a2a.md)｜[协议页](a2a-protocol.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/.well-known/agent-card.json`（别名 `/a2a/agent-card.json`） | 公开 | Agent Card 发现（协议版本 / 操作 / 鉴权方式 / 八态词表 / 错误语义） |
+| GET | `/a2a/agents/:employeeId/card` | token | 单个员工的能力卡（只列 E∩G 的 `Capability.key + label`） |
+| POST | `/a2a/tasks` | token（`a2a:task:create`） | 受理委派，202 + 任务句柄；同键同体重放、同键异体 409 |
+| GET | `/a2a/tasks/:taskId` | token（`a2a:task:read`） | 查句柄状态（八态由 work_item/会话派生） |
+| POST | `/a2a/tasks/:taskId/cancel` | token（`a2a:task:cancel`） | 取消（复用 `requestAbort`） |
+
 ## Employees（数字员工，[employee 模块](../01-apps/admin-api/modules/employee.md)）
 
 | 方法 | 路径 | 鉴权 | 说明 |

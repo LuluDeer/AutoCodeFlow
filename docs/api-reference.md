@@ -1660,10 +1660,16 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 480 个操作，覆盖 415 个路径。
+共 492 个操作，覆盖 426 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
+| GET | `/.well-known/agent-card.json` | A2A Agent Card（标准发现端点，无鉴权） |
+| GET | `/a2a/agent-card.json` | A2A Agent Card（别名路径，无鉴权） |
+| GET | `/a2a/agents/{employeeId}/card` | 员工能力卡（只列已发布 ∧ 我有授权的员工，能力为 E ∩ G） |
+| POST | `/a2a/tasks` | 受理一次委派（202 + 任务句柄；同幂等键重放不新建行） |
+| GET | `/a2a/tasks/{taskId}` | 按句柄查状态（O(1) 读；state 为 work_item 八态，escalated 不是错误） |
+| POST | `/a2a/tasks/{taskId}/cancel` | 取消（复用既有会话中止；已终态则幂等返回 cancelled=false） |
 | POST | `/agent-collab/assignments/{id}/candidate-package` | - |
 | POST | `/agent-collab/assignments/{id}/clarifications/ack` | - |
 | POST | `/agent-collab/assignments/{id}/complete` | - |
@@ -1729,6 +1735,11 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | DELETE | `/api-keys/{id}/permanent` | 永久删除我的 API Key（仅限已吊销/已过期） |
 | POST | `/api-keys/{id}/revoke` | 撤销我的 API Key（显式别名，幂等） |
 | POST | `/api-keys/{id}/rotate` | 轮换 API Key（ADMIN，旧值立即失效） |
+| GET | `/app-clients` | 列出接入客户端（分页，按状态/名称过滤） |
+| POST | `/app-clients` | 注册接入客户端 |
+| GET | `/app-clients/{id}` | 接入客户端详情 |
+| PATCH | `/app-clients/{id}/redirect-uris` | 整份替换回调地址白名单 |
+| POST | `/app-clients/{id}/revoke` | 撤销接入客户端（终态，不提供恢复） |
 | GET | `/app-deployments` | 列出部署 |
 | DELETE | `/app-deployments/{id}` | 删除已结束的部署记录（failed/stopped） |
 | GET | `/app-deployments/{id}` | 获取部署详情 |
@@ -1783,11 +1794,12 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/business-objects` | 创建业务对象（objectType + externalRef 唯一） |
 | GET | `/business-objects/{id}` | 业务对象详情 |
 | PATCH | `/business-objects/{id}` | 乐观锁更新业务对象（expectedVersion 必填，成功 version+1） |
-| GET | `/capabilities` | 列出全部 capability |
+| GET | `/capabilities` | 列出当前主体可见的 capability（可见性收窄 + 过滤 + 分页） |
 | POST | `/capabilities` | 新建 capability（ADMIN） |
 | DELETE | `/capabilities/{id}` | 删除 capability（ADMIN） |
 | PATCH | `/capabilities/{id}` | 局部更新 capability（ADMIN） |
 | POST | `/capabilities/{id}/transfer` | 移交 capability 所有权（ADMIN；新 owner + backer 双签） |
+| GET | `/capabilities/{key}` | 按 key 查 capability 详情（受可见性约束） |
 | GET | `/capabilities/{key}/dump` | 导出 capability 三栏配置审计（JWT 只读，凭据脱敏） |
 | POST | `/capabilities/resolve` | 解析 capability 的最终生效配置（JWT 只读） |
 | GET | `/capability-activation` | 过滤 + 分页查询能力激活日志（ADMIN） |

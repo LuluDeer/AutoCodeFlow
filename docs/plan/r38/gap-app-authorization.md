@@ -210,7 +210,7 @@ tasks.secrets (enc:v1)  --decryptForDispatch-->  dispatch payload.secrets
 
 - **价值**：「用户机器上的执行器被拿走」不再等于「所有任务的密码被拿走」；一次运行泄露只损失一次运行。
 - **现状**：`decryptForDispatch` 后明文注入执行器 env（`executor/executor-dispatch-payload.collaborator.ts:106`、`executor/executor.service.ts:6094/6138`，注入名 `AUTOFLOW_<KEY>`）；执行器身份另有集群共享 token 兜底（`common/utils/verify-executor-token.util.ts:38`）。
-- **涉及模块**：新增 `apps/admin-api/src/modules/credentials/credential-proxy.service.ts`（签发/校验派生票据）；派发改造 `modules/executor/executor-dispatch-payload.collaborator.ts`（`secrets` 字段替换为 `credentialTickets`）；执行器侧 `apps/executor-node/src/` 与 `apps/executor-desktop/src/main/` 的 env 注入点改为「带票根拉取」或「代理代发」；共享 token 收敛见 P1-4。
+- **涉及模块**：新增 `modules/credentials/credential-proxy.service.ts`（拟新增，签发/校验派生票据）；派发改造 `modules/executor/executor-dispatch-payload.collaborator.ts`（`secrets` 字段替换为 `credentialTickets`）；执行器侧 `apps/executor-node/src/` 与 `apps/executor-desktop/src/main/` 的 env 注入点改为「带票根拉取」或「代理代发」；共享 token 收敛见 P1-4。
 - **数据模型**：不新增业务表，派生票据为无状态 HMAC：`ticket = HMAC(secret, credentialId + version + sessionId + executorId + taskId + exp)`，**TTL 硬上限 300 秒、不可续期**；服务端只存 `credential_id + version` 用于失效判定。
 - **端点**：`POST /api/executor/credential-tickets`（执行器凭身份换票据）、`POST /proxy/<provider>/<path>`（可选代发形态）；`GET /tasks/:id` 派发载荷不再含明文 `secrets`。
 - **安全边界（fail-closed）**：

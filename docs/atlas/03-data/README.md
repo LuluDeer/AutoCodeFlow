@@ -85,6 +85,7 @@ AutoCodeFlow 的持久层是 **PostgreSQL + TypeORM 0.3**：50 个实体分散�
 | 表名 | 实体类 | 模块 | 实体文件 | 文档 |
 |---|---|---|---|---|
 | `api_keys` | ApiKey | api-keys | `modules/api-keys/entities/api-key.entity.ts` | [api-key](entities/api-key.md) |
+| `app_clients` | AppClient | app-clients | `modules/app-clients/entities/app-client.entity.ts` | [app-client](entities/app-client.md) |
 | `refresh_tokens` | RefreshToken | auth | `modules/auth/entities/refresh-token.entity.ts` | [refresh-token](entities/refresh-token.md) |
 | `users` | User | users | `modules/users/entities/user.entity.ts` | [user](entities/user.md) |
 

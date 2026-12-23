@@ -1,6 +1,422 @@
 {
   "components": {
     "schemas": {
+      "A2aAgentCardDto": {
+        "properties": {
+          "capabilities": {
+            "description": "能力清单（E ∩ G）",
+            "items": {
+              "$ref": "#/components/schemas/A2aAgentSkillDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Capability list (E ∩ G)"
+          },
+          "description": {
+            "description": "岗位描述（取当前已发布版本的 persona_prompt 首段）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Position description (the first paragraph of the current published version's persona_prompt)"
+          },
+          "employeeId": {
+            "description": "员工 id",
+            "type": "string",
+            "x-i18n-en": "Employee id"
+          },
+          "limits": {
+            "additionalProperties": true,
+            "description": "限额（来自调用方 grant 的 quota；未配置的项为 null）",
+            "type": "object",
+            "x-i18n-en": "Limits (quota from the caller's grant; items that are not configured are null)"
+          },
+          "name": {
+            "description": "员工名",
+            "type": "string",
+            "x-i18n-en": "Employee name"
+          },
+          "protocolVersion": {
+            "description": "协议版本",
+            "type": "string",
+            "x-i18n-en": "Protocol version"
+          },
+          "title": {
+            "description": "岗位标题",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Position title"
+          },
+          "version": {
+            "description": "已发布版本号",
+            "type": "number",
+            "x-i18n-en": "Published version number"
+          }
+        },
+        "required": [
+          "employeeId",
+          "name",
+          "title",
+          "description",
+          "version",
+          "capabilities",
+          "limits",
+          "protocolVersion"
+        ],
+        "type": "object"
+      },
+      "A2aAgentSkillDto": {
+        "properties": {
+          "key": {
+            "description": "能力键（Capability.key，业务语义，不是底层工具名）",
+            "type": "string",
+            "x-i18n-en": "Capability key (Capability.key, business semantics, not an underlying tool name)"
+          },
+          "label": {
+            "description": "能力标签（给人读）",
+            "type": "string",
+            "x-i18n-en": "Capability label (human-readable)"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "type": "object"
+      },
+      "A2aCancelTaskRequestDto": {
+        "properties": {
+          "reason": {
+            "description": "取消原因（可选，落审计与工作项 failed 原因）",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "Cancel reason (optional; written to the audit trail and as the work item's failed reason)"
+          }
+        },
+        "type": "object"
+      },
+      "A2aCancelTaskResponseDto": {
+        "properties": {
+          "cancelled": {
+            "description": "true = 本次真的改变了状态；false = 已是终态（幂等返回，未重复写）",
+            "type": "boolean",
+            "x-i18n-en": "true = this call really changed the state; false = already terminal (idempotent response, nothing rewritten)"
+          },
+          "state": {
+            "description": "取消后的对外状态",
+            "type": "string",
+            "x-i18n-en": "External state after cancellation"
+          },
+          "taskId": {
+            "description": "任务句柄 id",
+            "type": "string",
+            "x-i18n-en": "Task handle id"
+          },
+          "updatedAt": {
+            "description": "最后更新时间（ISO8601）",
+            "type": "string",
+            "x-i18n-en": "Last update time (ISO8601)"
+          }
+        },
+        "required": [
+          "taskId",
+          "state",
+          "cancelled",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "A2aCreateTaskRequestDto": {
+        "properties": {
+          "idempotencyKey": {
+            "description": "幂等键（必填）：同一凭据 + 同一键只产生一条任务；同键不同体 → 409",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "Idempotency key (required): the same credential + the same key yields only one task; the same key with a different body => 409"
+          },
+          "inputs": {
+            "description": "结构化输入（可选，序列化后 ≤32KB）；不进指令文本，只落工作项验收条件",
+            "type": "object",
+            "x-i18n-en": "Structured input (optional, ≤32KB once serialized); not part of the instruction text, only stored as the work item's acceptance criteria"
+          },
+          "objective": {
+            "description": "这次要干的活（自然语言，≤4000 字）；原样作为会话首条指令",
+            "maxLength": 4000,
+            "type": "string",
+            "x-i18n-en": "The work to do (natural language, ≤4000 characters); used verbatim as the first instruction of the session"
+          },
+          "slaMs": {
+            "description": "任务级 SLA（毫秒，可选）；落 work_item.sla_at，用于「升级给人」时的可观测时限",
+            "maximum": 86400000,
+            "minimum": 1000,
+            "type": "number",
+            "x-i18n-en": "Task-level SLA (milliseconds, optional); stored in work_item.sla_at as the observable deadline when escalating to a human"
+          },
+          "target": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/A2aTaskTargetDto"
+              }
+            ],
+            "description": "派工目标（二选一）",
+            "x-i18n-en": "Dispatch target (either this or the other)"
+          }
+        },
+        "required": [
+          "target",
+          "objective",
+          "idempotencyKey"
+        ],
+        "type": "object"
+      },
+      "A2aCreateTaskResponseDto": {
+        "properties": {
+          "cancelUrl": {
+            "description": "取消地址",
+            "type": "string",
+            "x-i18n-en": "Cancel URL"
+          },
+          "createdAt": {
+            "description": "受理时间（ISO8601）",
+            "type": "string",
+            "x-i18n-en": "Accepted at (ISO8601)"
+          },
+          "deduplicated": {
+            "description": "true = 命中同一幂等键，本次未新建任何行（重放既有句柄）",
+            "type": "boolean",
+            "x-i18n-en": "true = the same idempotency key was hit and no rows were created (the existing handle is replayed)"
+          },
+          "pollUrl": {
+            "description": "轮询地址",
+            "type": "string",
+            "x-i18n-en": "Poll URL"
+          },
+          "state": {
+            "description": "对外状态（work_item 八态词表）",
+            "type": "string",
+            "x-i18n-en": "External state (the work_item eight-state vocabulary)"
+          },
+          "stateReason": {
+            "description": "状态原因（机器可读，可能为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "State reason (machine-readable, may be null)"
+          },
+          "taskId": {
+            "description": "任务句柄 id（uuid）",
+            "type": "string",
+            "x-i18n-en": "Task handle id (uuid)"
+          }
+        },
+        "required": [
+          "taskId",
+          "state",
+          "stateReason",
+          "pollUrl",
+          "cancelUrl",
+          "createdAt",
+          "deduplicated"
+        ],
+        "type": "object"
+      },
+      "A2aDiscoveryCardDto": {
+        "properties": {
+          "authSchemes": {
+            "additionalProperties": true,
+            "description": "认证方案（仅 acf_ API Key + 扩展域词表）",
+            "type": "object",
+            "x-i18n-en": "Auth schemes (acf_ API key plus the extension-domain vocabulary only)"
+          },
+          "delivery": {
+            "additionalProperties": true,
+            "description": "结果获取方式与当前可用性（明确声明未实现的部分）",
+            "type": "object",
+            "x-i18n-en": "Result delivery methods and current availability (explicitly declaring what is not implemented)"
+          },
+          "endpoints": {
+            "additionalProperties": true,
+            "description": "调用入口（只有对外承诺的这几条，不含内部路由）",
+            "type": "object",
+            "x-i18n-en": "Call entry points (only the publicly promised ones, no internal routes)"
+          },
+          "errors": {
+            "additionalProperties": true,
+            "description": "稳定错误语义表（code → retryable）",
+            "type": "object",
+            "x-i18n-en": "Stable error semantics table (code => retryable)"
+          },
+          "eventEnvelopeVersion": {
+            "description": "回调事件信封版本",
+            "type": "number",
+            "x-i18n-en": "Callback event envelope version"
+          },
+          "operations": {
+            "description": "支持的对外操作（稳定词）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Supported public operations (stable words)"
+          },
+          "protocolVersion": {
+            "description": "本实例实现的协议版本",
+            "type": "string",
+            "x-i18n-en": "Protocol version implemented by this instance"
+          },
+          "service": {
+            "description": "实例标识（不做组织枚举）",
+            "type": "object",
+            "x-i18n-en": "Instance identity (no organization enumeration)"
+          },
+          "states": {
+            "description": "任务状态词表（八态）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Task state vocabulary (eight states)"
+          },
+          "supportedProtocolVersions": {
+            "description": "支持的版本集合",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Supported version set"
+          }
+        },
+        "required": [
+          "protocolVersion",
+          "supportedProtocolVersions",
+          "service",
+          "endpoints",
+          "authSchemes",
+          "eventEnvelopeVersion",
+          "operations",
+          "states",
+          "delivery",
+          "errors"
+        ],
+        "type": "object"
+      },
+      "A2aTaskInternalRefsDto": {
+        "properties": {
+          "agentSessionId": {
+            "description": "承载执行的 agent 会话 id（未派发时为 null）",
+            "type": "string",
+            "x-i18n-en": "Agent session id carrying the execution (null when not dispatched)"
+          },
+          "agentThreadId": {
+            "description": "会话锚点线程 id",
+            "type": "string",
+            "x-i18n-en": "Session anchor thread id"
+          },
+          "correlationId": {
+            "description": "触发谱系 id（ADR-048 correlation_id 口径）",
+            "type": "string",
+            "x-i18n-en": "Trigger lineage id (ADR-048 correlation_id semantics)"
+          },
+          "workItemId": {
+            "description": "工作项 id（work_item.id）",
+            "type": "string",
+            "x-i18n-en": "Work item id (work_item.id)"
+          }
+        },
+        "required": [
+          "workItemId",
+          "correlationId"
+        ],
+        "type": "object"
+      },
+      "A2aTaskStatusResponseDto": {
+        "properties": {
+          "createdAt": {
+            "description": "受理时间（ISO8601）",
+            "type": "string",
+            "x-i18n-en": "Accepted at (ISO8601)"
+          },
+          "escalatedTo": {
+            "description": "升级给的具体人（v1 恒为 null：升级对象在内部审批单上）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "The specific person escalated to (always null in v1: the escalation target lives on the internal approval)"
+          },
+          "internal": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/A2aTaskInternalRefsDto"
+              }
+            ],
+            "description": "内部映射（排查用）",
+            "x-i18n-en": "Internal mapping (for diagnostics)"
+          },
+          "outputs": {
+            "description": "执行输出（终态后从 agent 会话取 summary/result；否则 null）",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "Execution output (summary/result read from the agent session once terminal; otherwise null)"
+          },
+          "slaAt": {
+            "description": "任务级 SLA（ISO8601，可能为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Task-level SLA (ISO8601, may be null)"
+          },
+          "state": {
+            "description": "对外状态（八态词表，含 blocked / escalated）",
+            "type": "string",
+            "x-i18n-en": "External state (the eight-state vocabulary, including blocked / escalated)"
+          },
+          "stateReason": {
+            "description": "状态原因（机器可读）：waiting_human_approval / budget_exceeded / cancelled / dispatch_failed:*",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "State reason (machine-readable): waiting_human_approval / budget_exceeded / cancelled / dispatch_failed:*"
+          },
+          "taskId": {
+            "description": "任务句柄 id",
+            "type": "string",
+            "x-i18n-en": "Task handle id"
+          },
+          "terminal": {
+            "description": "是否终态：done / failed / cancelled 为 true。终态后调用方应停止轮询（escalated 不是终态，是「在等人」）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the state is terminal: true for done / failed / cancelled. Callers should stop polling once terminal (escalated is not terminal - it means waiting for a human)"
+          },
+          "updatedAt": {
+            "description": "最后更新时间（ISO8601）",
+            "type": "string",
+            "x-i18n-en": "Last update time (ISO8601)"
+          }
+        },
+        "required": [
+          "taskId",
+          "state",
+          "stateReason",
+          "terminal",
+          "slaAt",
+          "escalatedTo",
+          "outputs",
+          "createdAt",
+          "updatedAt",
+          "internal"
+        ],
+        "type": "object"
+      },
+      "A2aTaskTargetDto": {
+        "properties": {
+          "employeeId": {
+            "description": "目标员工 id（与 skill 二选一）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Target employee id (either this or skill)"
+          },
+          "skill": {
+            "description": "目标能力键（Capability.key，与 employeeId 二选一）；必须由**唯一**已发布员工具备，否则拒绝",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Target capability key (Capability.key, either this or employeeId); must be held by **exactly one** published employee, otherwise the request is rejected"
+          }
+        },
+        "type": "object"
+      },
       "ActivationLogViewDto": {
         "properties": {
           "baselineMetric": {
@@ -3292,6 +3708,241 @@
         ],
         "type": "object"
       },
+      "AppClientCreateResponseDto": {
+        "properties": {
+          "clientId": {
+            "description": "对外 client_id（公开标识，非密钥）",
+            "type": "string",
+            "x-i18n-en": "Public client_id (a public identifier, not a secret)"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "description": "创建者（管理员代注册时与 owner 不同）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Creator (differs from owner when an admin registers on someone's behalf)"
+          },
+          "id": {
+            "description": "uuid 主键",
+            "type": "string",
+            "x-i18n-en": "uuid primary key"
+          },
+          "name": {
+            "description": "名称（全局限唯一）",
+            "type": "string",
+            "x-i18n-en": "Name (globally unique)"
+          },
+          "ownerUserId": {
+            "description": "归属人（平台用户 id）",
+            "type": "number",
+            "x-i18n-en": "Owner (platform user id)"
+          },
+          "redirectUris": {
+            "description": "精确回调白名单（https 绝对地址，逐字符匹配）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Exact callback allowlist (https absolute URLs, matched character by character)"
+          },
+          "revokedAt": {
+            "description": "有值 = 已撤销（终态，不提供恢复）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Non-null = revoked (terminal, no recovery offered)"
+          },
+          "secret": {
+            "description": "明文 client_secret（'acfcs_<64 hex>'）仅此一次；服务端只存 sha256 哈希，丢失只能重新注册",
+            "type": "string",
+            "x-i18n-en": "Plaintext client_secret ('acfcs_<64 hex>') is returned only this once; the server stores only a sha256 hash, so a lost secret can only be re-registered"
+          },
+          "secretPrefix": {
+            "description": "client_secret 明文的前 8 字符（'acfcs_' + 3 hex）——创建之后不再返回完整值",
+            "type": "string",
+            "x-i18n-en": "First 8 characters of the plaintext client_secret ('acfcs_' + 3 hex) - the full value is never returned after creation"
+          },
+          "status": {
+            "description": "active 可用；revoked 为终态，撤销后一切入口立即拒绝",
+            "enum": [
+              "active",
+              "revoked"
+            ],
+            "type": "string",
+            "x-i18n-en": "active = usable; revoked is terminal - after revocation every entry point is rejected immediately"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "clientId",
+          "secretPrefix",
+          "redirectUris",
+          "ownerUserId",
+          "status",
+          "createdBy",
+          "revokedAt",
+          "createdAt",
+          "updatedAt",
+          "secret"
+        ],
+        "type": "object"
+      },
+      "AppClientPageDto": {
+        "properties": {
+          "items": {
+            "description": "分页行",
+            "items": {
+              "$ref": "#/components/schemas/AppClientViewDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Paged rows"
+          },
+          "list": {
+            "description": "分页行（items 的 legacy 别名）",
+            "items": {
+              "$ref": "#/components/schemas/AppClientViewDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Paged rows (legacy alias of items)"
+          },
+          "page": {
+            "description": "当前页（从 1 开始）",
+            "type": "number",
+            "x-i18n-en": "Current page (1-based)"
+          },
+          "pageSize": {
+            "description": "每页条数（1..100）",
+            "type": "number",
+            "x-i18n-en": "Items per page (1..100)"
+          },
+          "total": {
+            "description": "匹配总行数",
+            "type": "number",
+            "x-i18n-en": "Total matching rows"
+          },
+          "totalPages": {
+            "description": "总页数",
+            "type": "number",
+            "x-i18n-en": "Total pages"
+          }
+        },
+        "required": [
+          "list",
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "AppClientRevokeResponseDto": {
+        "properties": {
+          "appClient": {
+            "$ref": "#/components/schemas/AppClientViewDto"
+          },
+          "success": {
+            "enum": [
+              true
+            ],
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "appClient"
+        ],
+        "type": "object"
+      },
+      "AppClientViewDto": {
+        "properties": {
+          "clientId": {
+            "description": "对外 client_id（公开标识，非密钥）",
+            "type": "string",
+            "x-i18n-en": "Public client_id (a public identifier, not a secret)"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "description": "创建者（管理员代注册时与 owner 不同）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Creator (differs from owner when an admin registers on someone's behalf)"
+          },
+          "id": {
+            "description": "uuid 主键",
+            "type": "string",
+            "x-i18n-en": "uuid primary key"
+          },
+          "name": {
+            "description": "名称（全局限唯一）",
+            "type": "string",
+            "x-i18n-en": "Name (globally unique)"
+          },
+          "ownerUserId": {
+            "description": "归属人（平台用户 id）",
+            "type": "number",
+            "x-i18n-en": "Owner (platform user id)"
+          },
+          "redirectUris": {
+            "description": "精确回调白名单（https 绝对地址，逐字符匹配）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Exact callback allowlist (https absolute URLs, matched character by character)"
+          },
+          "revokedAt": {
+            "description": "有值 = 已撤销（终态，不提供恢复）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Non-null = revoked (terminal, no recovery offered)"
+          },
+          "secretPrefix": {
+            "description": "client_secret 明文的前 8 字符（'acfcs_' + 3 hex）——创建之后不再返回完整值",
+            "type": "string",
+            "x-i18n-en": "First 8 characters of the plaintext client_secret ('acfcs_' + 3 hex) - the full value is never returned after creation"
+          },
+          "status": {
+            "description": "active 可用；revoked 为终态，撤销后一切入口立即拒绝",
+            "enum": [
+              "active",
+              "revoked"
+            ],
+            "type": "string",
+            "x-i18n-en": "active = usable; revoked is terminal - after revocation every entry point is rejected immediately"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "clientId",
+          "secretPrefix",
+          "redirectUris",
+          "ownerUserId",
+          "status",
+          "createdBy",
+          "revokedAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "AppDeploymentEventRowDto": {
         "properties": {
           "applicationId": {
@@ -5156,6 +5807,11 @@
       },
       "CapabilityDumpResponseDto": {
         "properties": {
+          "contentHash": {
+            "description": "R38 附加字段（ADR-040 §3 三栏契约不动）：注册表里这份声明的内容指纹",
+            "type": "string",
+            "x-i18n-en": "R38 extra field (the ADR-040 §3 three-column contract is unchanged): content fingerprint of this declaration in the registry"
+          },
           "degradationHint": {
             "description": "降级原因提示，格式为「可达性分级:降级编排标记」",
             "example": "unreachable:x11+fromVideo",
@@ -5195,6 +5851,11 @@
       },
       "CapabilityResolutionResponseDto": {
         "properties": {
+          "contentHash": {
+            "description": "R38 附加字段：注册表里这份声明的内容指纹（sha256(manifest+scope+source)），与本次 layers 合并结果无关",
+            "type": "string",
+            "x-i18n-en": "R38 extra field: content fingerprint of this declaration in the registry (sha256(manifest+scope+source)); unrelated to the layers merge result of this request"
+          },
           "decision": {
             "additionalProperties": true,
             "description": "以 capability key 为资源的策略结论",
@@ -5255,6 +5916,13 @@
             "nullable": true,
             "type": "string",
             "x-i18n-en": "N16 department/role endorsement (not an individual); NULL = not declared"
+          },
+          "contentHash": {
+            "description": "R38 内容指纹：sha256(stableStringify({manifest, scope, source}))，服务端派生（客户端直传 400）",
+            "example": "9f2c4d1e0b7a6c58a1d3e5f708192b3c4d5e6f708192a3b4c5d6e7f8091a2b3c",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "R38 content fingerprint: sha256(stableStringify({manifest, scope, source})), derived server-side (passing it in from the client returns 400)"
           },
           "createdAt": {
             "description": "创建时间（ISO 8601）",
@@ -6197,6 +6865,35 @@
       },
       "CreateApiKeyDto": {
         "properties": {},
+        "type": "object"
+      },
+      "CreateAppClientDto": {
+        "properties": {
+          "name": {
+            "description": "人类可读名（全局限唯一）",
+            "maxLength": 100,
+            "type": "string",
+            "x-i18n-en": "Human-readable name (globally unique)"
+          },
+          "ownerUserId": {
+            "description": "归属人（平台用户 id）；省略 = 当前管理员。注册人（createdBy）始终取当前登录者",
+            "type": "number",
+            "x-i18n-en": "Owner (platform user id); omitted = the current admin. The creator (createdBy) is always the signed-in user"
+          },
+          "redirectUris": {
+            "description": "精确回调白名单（https 绝对地址，逐字符匹配）。允许空数组——空集不构成任何授权，将来授权码流程一律拒绝",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array",
+            "x-i18n-en": "Exact callback allowlist (https absolute URLs, matched character by character). An empty array is allowed - an empty set grants nothing, so future authorization-code flows always reject"
+          }
+        },
+        "required": [
+          "name",
+          "redirectUris"
+        ],
         "type": "object"
       },
       "CreateApplicationDto": {
@@ -17825,6 +18522,45 @@
         ],
         "type": "object"
       },
+      "PaginatedCapabilityListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilityViewDto"
+            },
+            "type": "array"
+          },
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilityViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "description": "过滤 + 可见性收窄后的总行数",
+            "type": "number",
+            "x-i18n-en": "Total rows after filtering and visibility narrowing"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "list",
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
       "PaginatedExecutionListDto": {
         "properties": {
           "items": {
@@ -22662,6 +23398,23 @@
         },
         "type": "object"
       },
+      "UpdateAppClientRedirectUrisDto": {
+        "properties": {
+          "redirectUris": {
+            "description": "新的完整回调白名单（整份替换）。空数组 = 清空，之后任何回调都不匹配",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array",
+            "x-i18n-en": "New full callback allowlist (whole-set replacement). An empty array = cleared, after which no callback matches"
+          }
+        },
+        "required": [
+          "redirectUris"
+        ],
+        "type": "object"
+      },
       "UpdateApplicationDto": {
         "properties": {
           "approvalRequired": {
@@ -24996,6 +25749,250 @@
   },
   "openapi": "3.0.0",
   "paths": {
+    "/.well-known/agent-card.json": {
+      "get": {
+        "operationId": "A2aDiscoveryController_discovery",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2aDiscoveryCardDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "A2A Agent Card（标准发现端点，无鉴权）",
+        "tags": [
+          "A2A"
+        ],
+        "x-i18n-en": {
+          "summary": "A2A Agent Card (standard discovery endpoint, no authentication)"
+        }
+      }
+    },
+    "/a2a/agent-card.json": {
+      "get": {
+        "operationId": "A2aDiscoveryController_cardAlias",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2aDiscoveryCardDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "A2A Agent Card（别名路径，无鉴权）",
+        "tags": [
+          "A2A"
+        ],
+        "x-i18n-en": {
+          "summary": "A2A Agent Card (alias path, no authentication)"
+        }
+      }
+    },
+    "/a2a/agents/{employeeId}/card": {
+      "get": {
+        "operationId": "A2aTaskController_card",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2aAgentCardDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "EMPLOYEE_GRANT_MISSING"
+          },
+          "404": {
+            "description": "EMPLOYEE_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "员工能力卡（只列已发布 ∧ 我有授权的员工，能力为 E ∩ G）",
+        "tags": [
+          "A2A"
+        ],
+        "x-i18n-en": {
+          "summary": "Employee capability cards (only published employees I am authorized for; capabilities are E ∩ G)"
+        }
+      }
+    },
+    "/a2a/tasks": {
+      "post": {
+        "description": "受理后立即返回 taskId 与轮询/取消地址；同一 API Key + 同一 idempotencyKey 只产生一条任务，同键不同体返回 409。",
+        "operationId": "A2aTaskController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/A2aCreateTaskRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2aCreateTaskResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "description": "API_KEY_INVALID（凭据无效/吊销/过期）",
+            "x-i18n-en": "API_KEY_INVALID (credential invalid/revoked/expired)"
+          },
+          "403": {
+            "description": "API_KEY_SCOPE_DENIED / EMPLOYEE_GRANT_MISSING / EMPLOYEE_NO_EFFECTIVE_CAPABILITY"
+          },
+          "409": {
+            "description": "A2A_IDEMPOTENCY_CONFLICT / EMPLOYEE_NOT_PUBLISHED / EMPLOYEE_BUDGET_EXHAUSTED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "受理一次委派（202 + 任务句柄；同幂等键重放不新建行）",
+        "tags": [
+          "A2A"
+        ],
+        "x-i18n-en": {
+          "description": "Returns taskId plus the poll/cancel URLs as soon as the delegation is accepted; the same API key + the same idempotencyKey yields only one task, and the same key with a different body returns 409.",
+          "summary": "Accept one delegation (202 + task handle; a replay with the same idempotency key creates no rows)"
+        }
+      }
+    },
+    "/a2a/tasks/{taskId}": {
+      "get": {
+        "operationId": "A2aTaskController_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "taskId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2aTaskStatusResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "A2A_TASK_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "按句柄查状态（O(1) 读；state 为 work_item 八态，escalated 不是错误）",
+        "tags": [
+          "A2A"
+        ],
+        "x-i18n-en": {
+          "summary": "Look up status by handle (O(1) read; state uses the work_item eight states, escalated is not an error)"
+        }
+      }
+    },
+    "/a2a/tasks/{taskId}/cancel": {
+      "post": {
+        "operationId": "A2aTaskController_cancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "taskId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/A2aCancelTaskRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2aCancelTaskResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "A2A_TASK_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "取消（复用既有会话中止；已终态则幂等返回 cancelled=false）",
+        "tags": [
+          "A2A"
+        ],
+        "x-i18n-en": {
+          "summary": "Cancel (reuses the existing session abort; when already terminal it returns idempotently with cancelled=false)"
+        }
+      }
+    },
     "/agent-collab/assignments/{id}/candidate-package": {
       "post": {
         "operationId": "SopCollabController_uploadCandidatePackage",
@@ -27849,6 +28846,253 @@
         ],
         "x-i18n-en": {
           "summary": "Rotate an API Key (ADMIN; the old value is invalidated immediately)"
+        }
+      }
+    },
+    "/app-clients": {
+      "get": {
+        "operationId": "AppClientsController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按状态精确过滤",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "active",
+                "revoked"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Exact filter by status"
+          },
+          {
+            "description": "按名称模糊过滤（ILIKE，% 与 _ 已转义）",
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Fuzzy filter by name (ILIKE; % and _ are escaped)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppClientPageDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出接入客户端（分页，按状态/名称过滤）",
+        "tags": [
+          "App Clients"
+        ],
+        "x-i18n-en": {
+          "summary": "List app clients (paginated, filtered by status/name)"
+        }
+      },
+      "post": {
+        "description": "明文 `client_secret` 仅返回一次（`acfcs_<64 hex>`）；服务端只保存 sha256 哈希，之后无法取回。回调地址只接受**精确登记的 https 绝对地址**（不做前缀/通配/子域放宽）。",
+        "operationId": "AppClientsController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAppClientDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppClientCreateResponseDto"
+                }
+              }
+            },
+            "description": "明文 client_secret 一次性回显",
+            "x-i18n-en": "One-time echo of the plaintext client_secret"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "注册接入客户端",
+        "tags": [
+          "App Clients"
+        ],
+        "x-i18n-en": {
+          "description": "The plaintext `client_secret` is returned only once (`acfcs_<64 hex>`); the server keeps only a sha256 hash, so it cannot be retrieved afterwards. Callback URLs only accept **exactly registered https absolute URLs** (no prefix, wildcard, or subdomain widening).",
+          "summary": "Register an app client"
+        }
+      }
+    },
+    "/app-clients/{id}": {
+      "get": {
+        "operationId": "AppClientsController_detail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppClientViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "接入客户端详情",
+        "tags": [
+          "App Clients"
+        ],
+        "x-i18n-en": {
+          "summary": "App client detail"
+        }
+      }
+    },
+    "/app-clients/{id}/redirect-uris": {
+      "patch": {
+        "description": "回调地址**整份替换**（不是增量追加）。已撤销的客户端拒绝修改（409 APP_CLIENT_REVOKED，撤销是终态）。",
+        "operationId": "AppClientsController_updateRedirectUris",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAppClientRedirectUrisDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppClientViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "整份替换回调地址白名单",
+        "tags": [
+          "App Clients"
+        ],
+        "x-i18n-en": {
+          "description": "The callback URLs are **replaced as a whole** (not appended incrementally). A revoked client rejects modification (409 APP_CLIENT_REVOKED; revocation is terminal).",
+          "summary": "Replace the whole callback URL allowlist"
+        }
+      }
+    },
+    "/app-clients/{id}/revoke": {
+      "post": {
+        "description": "撤销后该客户端的一切入口立即拒绝：回调判定恒拒、client_secret 校验恒 false、管理面变更 409。幂等（重复撤销返回同一行）。",
+        "operationId": "AppClientsController_revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppClientRevokeResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "撤销接入客户端（终态，不提供恢复）",
+        "tags": [
+          "App Clients"
+        ],
+        "x-i18n-en": {
+          "description": "After revocation every entry point of this client is rejected immediately: callback matching always fails, client_secret validation is always false, and admin-side changes return 409. Idempotent (revoking again returns the same row).",
+          "summary": "Revoke an app client (terminal, no recovery offered)"
         }
       }
     },
@@ -30874,21 +32118,101 @@
     "/capabilities": {
       "get": {
         "operationId": "CapabilityController_list",
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按能力类型过滤：skill | mcp | agent | provider | template",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "skill",
+                "mcp",
+                "agent",
+                "provider",
+                "template"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by capability type: skill | mcp | agent | provider | template"
+          },
+          {
+            "description": "按可见范围过滤：global | project | private（收窄，不放宽）",
+            "in": "query",
+            "name": "visibility",
+            "required": false,
+            "schema": {
+              "enum": [
+                "global",
+                "project",
+                "private"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by visibility scope: global | project | private (narrows, never widens)"
+          },
+          {
+            "description": "按来源类型过滤（source.type 八源闭包）",
+            "in": "query",
+            "name": "sourceType",
+            "required": false,
+            "schema": {
+              "enum": [
+                "builtin",
+                "registry",
+                "git",
+                "folder",
+                "npm",
+                "github",
+                "server",
+                "mcp:"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by source type (the eight-source closure of source.type)"
+          },
+          {
+            "description": "按 key / label / description 模糊搜索（大小写不敏感，元字符按字面量）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Fuzzy search over key / label / description (case-insensitive; metacharacters are taken literally)"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/CapabilityViewDto"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/PaginatedCapabilityListDto"
                 }
               }
             },
-            "description": "capability 列表",
-            "x-i18n-en": "Capability list"
+            "description": "可见能力的分页列表（list/items 双键，与既有列表同形）。私有/他项目能力不出现在列表里。",
+            "x-i18n-en": "Paginated list of visible capabilities (list/items dual keys, same shape as the existing lists). Private capabilities and those of other projects never appear in the list."
           }
         },
         "security": [
@@ -30896,12 +32220,12 @@
             "JWT": []
           }
         ],
-        "summary": "列出全部 capability",
+        "summary": "列出当前主体可见的 capability（可见性收窄 + 过滤 + 分页）",
         "tags": [
           "Capabilities"
         ],
         "x-i18n-en": {
-          "summary": "List all capabilities"
+          "summary": "List the capabilities visible to the current principal (visibility narrowing + filters + pagination)"
         }
       },
       "post": {
@@ -31148,6 +32472,52 @@
         ],
         "x-i18n-en": {
           "summary": "Transfer capability ownership (ADMIN; new owner + backer dual sign-off)"
+        }
+      }
+    },
+    "/capabilities/{key}": {
+      "get": {
+        "operationId": "CapabilityController_detail",
+        "parameters": [
+          {
+            "description": "capability key（非 UUID）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Capability key (not a UUID)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityViewDto"
+                }
+              }
+            },
+            "description": "可见的能力详情",
+            "x-i18n-en": "Visible capability detail"
+          },
+          "404": {
+            "description": "能力不存在或当前主体无权查看",
+            "x-i18n-en": "The capability does not exist, or the current principal may not view it"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "按 key 查 capability 详情（受可见性约束）",
+        "tags": [
+          "Capabilities"
+        ],
+        "x-i18n-en": {
+          "summary": "Look up capability detail by key (subject to visibility)"
         }
       }
     },

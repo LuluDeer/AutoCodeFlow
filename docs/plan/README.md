@@ -86,6 +86,16 @@
 
 ---
 
-## 五、历史迭代记录
+## 五、能力面缺口调研（R38）
+
+| 文档 | 主题 |
+|---|---|
+| [r38/gap-skill-marketplace.md](r38/gap-skill-marketplace.md) | 技能市场：可发现 / 可安装 / 可版本化 / 可校验 / 可撤销五维缺口与 P0 清单 |
+| [r38/gap-a2a-collab.md](r38/gap-a2a-collab.md) | A2A 协议面与多 agent 协作：入站委派契约、Agent Card 发现与对外最小可行面 |
+| [r38/gap-app-authorization.md](r38/gap-app-authorization.md) | 应用授权与凭据隔离：应用注册表、用户级凭据库、凭据代理与统一撤销 |
+
+---
+
+## 六、历史迭代记录
 
 - [rounds/](rounds/README.md) — 历史阶段复盘记录与自治循环状态卡索引。

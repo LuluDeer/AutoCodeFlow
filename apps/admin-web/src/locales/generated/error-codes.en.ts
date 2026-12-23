@@ -5,6 +5,9 @@
 // 为什么是生成物：见 scripts/gen-error-i18n.mjs 的头注（三种静默漂移）。
 // 改文案请改后端码表分片，然后重跑生成脚本；CI 的 error-i18n-drift 会比对。
 export default {
+  'err.A2A_IDEMPOTENCY_CONFLICT': 'This idempotencyKey was already used with a different request body; one key cannot map to two different delegations (use a new key or replay the original payload)',
+  'err.A2A_TASK_NOT_FOUND': 'The A2A task handle does not exist or does not belong to this caller',
+  'err.A2A_UNSUPPORTED_PROTOCOL_VERSION': 'Unsupported A2A protocol version: this instance supports {{supported}}, the request declared {{requested}}',
   'err.ACCESS_TOKEN_TYPE_INVALID': 'Illegal token type',
   'err.ACCOUNT_DISABLED': 'Account is disabled',
   'err.ACCOUNT_INACTIVE': 'Account is disabled',
@@ -48,6 +51,10 @@ export default {
   'err.API_KEY_QUOTA_CONFLICT': 'API Key quota reached ({{max}} active keys); revoke unused keys first',
   'err.API_KEY_QUOTA_REACHED': 'API Key quota reached (max {{max}} active keys per user); revoke unused keys first',
   'err.API_KEY_SCOPE_DENIED': 'Insufficient API key scope: {{reason}}',
+  'err.APP_CLIENT_NAME_CONFLICT': 'App client name \'{{name}}\' is already taken',
+  'err.APP_CLIENT_NOT_FOUND': 'App client #{{id}} not found',
+  'err.APP_CLIENT_REDIRECT_URI_INVALID': 'Invalid redirect URI (item {{index}}: {{reason}}); only exact https absolute URIs are accepted',
+  'err.APP_CLIENT_REVOKED': 'App client \'{{name}}\' is revoked (terminal); register a new one instead',
   'err.APP_DEPLOYMENT_ALREADY_HANDLED': 'Deployment {{deploymentId}} was already handled by a concurrent request',
   'err.APP_DEPLOYMENT_ALREADY_IN_FLIGHT': 'Application {{name}} already has an in-flight deployment{{detail}}. Wait for it to finish or cancel it first.',
   'err.APP_DEPLOYMENT_AWAITING_APPROVAL': 'The deployment is awaiting approval; approve or reject it first',
