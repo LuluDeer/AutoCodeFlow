@@ -104,7 +104,7 @@
 |---|---|
 | [plan/](plan/README.md) | **专项规划与任务书索引**：工作台与指标、数字员工与组织模型、显式编排、客户端节点、契约与桌面瘦身及历史迭代记录 |
 | [PLAN-CLAIMS.md](PLAN-CLAIMS.md) | 多会话并行认领与迁移时间戳分配事实源（历史变更见[归档](archive/plans/plan-claims-changelog-2026-11.md)） |
-| [AGENT_HANDOFF.md](AGENT_HANDOFF.md) | 跨会话交接快照（滚动保留近期记录，早期记录见[归档](archive/handoffs/agent-handoff-2026-11.md)） |
+| [AGENT_HANDOFF.md](AGENT_HANDOFF.md) | 跨会话交接快照（滚动保留近期记录，早期记录见[归档](archive/handoffs/README.md)） |
 | [AGENT-SWARM-PLAYBOOK.md](AGENT-SWARM-PLAYBOOK.md) | 多 Agent 审计-修复循环与并行写边界约定 |
 | [OPEN-DECISIONS.md](OPEN-DECISIONS.md) | 待决策技术议题清单（附证据出处与选项代价） |
 | [VERIFY-MATRIX.md](VERIFY-MATRIX.md) | 按变更类型划分的真机验收矩阵 |

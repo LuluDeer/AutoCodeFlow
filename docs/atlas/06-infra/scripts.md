@@ -77,7 +77,8 @@
 
 | 脚本 | 说明 |
 |---|---|
-| `scripts/docs/check-docs.mjs`（+ `.selftest.mjs`，45 例） | 7 判据：死链 / 孤儿 / 根目录洁癖 / 正文裸路径 / README 三语切片 / ADR 结构 / 发版公告五节 |
+| `scripts/docs/check-docs.mjs`（+ `.selftest.mjs`，60 例） | 10 判据：死链 / 孤儿 / 根目录洁癖 / 正文裸路径 / 文件:行号锚点 / README 三语切片 / ADR 结构 / 发版公告五节 / 部署迁移顺序 / 交接文件体积预算 |
+| `scripts/docs/rotate-handoff.mjs` | `docs/AGENT_HANDOFF.md` 滚动归档：超预算后把较早交接段按月份滚入 `docs/archive/handoffs/`（逐字保留、只重写相对链接） |
 | `scripts/docs/check-doc-style.mjs`（+ `.selftest.mjs`） | 单 H1 / 层级 / 空表格行 / 新鲜度标记 / 代码围栏语言；`USER_FACING` 与 `STALE_EXEMPT` 是硬编码清单，搬文档须同步 |
 | `check-atlas-counts.mjs` | atlas 数字断言容差：26 模块 / 161 迁移 / 7 应用 / 52 e2e 例等 |
 | `check-interface-maps.mjs` | REST 35 前缀 / 41 controller / MCP 63 工具 / 80 审计动作与 `05-interfaces` 三张地图对账 |

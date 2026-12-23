@@ -209,6 +209,33 @@ if (!has('--no-test')) {
   }
 }
 
+// 5. 文档面（改了 .md 才跑；0.2~0.6s）：docs 守卫（含交接文件体积预算）+ 样式守卫
+//    + 本次改动「新增 md 文件数」预算。
+//    为什么补这一步：此前 `make check` 对 .md 改动**一个字都不查**（Makefile 里只有
+//    一句 echo），文档守卫只在 CI / test:guards:repo 里跑 —— 本地改完 md 报绿，CI 红；
+//    更糟的是没人拦得住「一轮写十几个新 md」，2026-12-24 实测全仓 1247 个 md、
+//    交接文件 1387KB 就是没有本地闸门的后果。
+const NEW_MD_BUDGET = 6;
+const mdFiles = files.filter((f) => f.endsWith('.md'));
+if (mdFiles.length) {
+  results.push(sh(['node', 'scripts/docs/check-docs.mjs'], ROOT, 'docs 守卫（check-docs 含 budget）'));
+  results.push(sh(['node', 'scripts/docs/check-doc-style.mjs'], ROOT, 'docs 样式（check-doc-style）'));
+  if (!val('--files')) {
+    const newMd = [
+      ...gitLines(['diff', '--name-only', '--diff-filter=A', 'HEAD']),
+      ...gitLines(['ls-files', '--others', '--exclude-standard']),
+    ].filter((f) => f.endsWith('.md') && !f.startsWith('docs/archive/'));
+    if (newMd.length > NEW_MD_BUDGET) {
+      console.log(C.red(`\n新增 md ${newMd.length} 个，超过预算 ${NEW_MD_BUDGET}：`));
+      for (const f of newMd) console.log(C.dim(`  ${f}`));
+      console.log(C.dim('  先合并进既有文档或落 docs/archive/；确需放宽改 scripts/check.mjs 的 NEW_MD_BUDGET 并在提交信息写明理由。'));
+      results.push({ ok: false, ms: 0, label: `新增 md 预算（${newMd.length} > ${NEW_MD_BUDGET}）` });
+    } else {
+      console.log(C.dim(`\n新增 md ${newMd.length} 个（预算 ${NEW_MD_BUDGET}）`));
+    }
+  }
+}
+
 // 汇总
 const failed = results.filter((r) => !r.ok)
 console.log(C.bold('\n──────── 结果 ────────'))

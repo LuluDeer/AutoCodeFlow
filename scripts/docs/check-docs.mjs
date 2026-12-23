@@ -30,9 +30,16 @@
 //                  改了 `README.md` 忘了重跑生成 → 英文/中文页停在旧内容；
 //                  手改产物 → 下一次 CI 生成又把它冲掉，且没人知道曾经手改过。
 //                  两种都是「文档说 A、代码/生成器说 B」，且完全静默。
+//   ⑥ budget     —— 交接文件 `docs/AGENT_HANDOFF.md` 不得超过体积预算
+//                  （140KB / 1200 行）。为什么单列一条：滚动归档规则（只留近 30 天）
+//                  管不住**体积**——2026-12-24 实测 30 天里写了 7518 行 / 1387KB
+//                  （≈645k tokens），没有 agent 能一次读进来，只能 grep 找「本次交接」。
+//                  超限时运行 `node scripts/docs/rotate-handoff.mjs` 把较早段落按月份
+//                  滚入 `docs/archive/handoffs/`（原文逐字保留、只重写相对链接）。
+//                  夹具/临时仓库没有该文件时跳过（不静默绿：留空则视为无交接面）。
 //
 // 零依赖：仅 node:fs / node:path，node ≥ 18 可直接跑。
-// 用法：node scripts/docs/check-docs.mjs [--only=links|orphans|root-hygiene|bare-paths|readme-sync] [--json]
+// 用法：node scripts/docs/check-docs.mjs [--only=links|orphans|root-hygiene|bare-paths|readme-sync|budget] [--json]
 // 自检：node scripts/docs/check-docs.selftest.mjs
 import fs from "node:fs";
 import path from "node:path";
@@ -746,6 +753,39 @@ export function checkDeployOrderDocs(root = REPO_ROOT) {
   return errors;
 }
 
+export const HANDOFF_BUDGET = {
+  file: "docs/AGENT_HANDOFF.md",
+  maxBytes: 140 * 1024,
+  maxLines: 1200,
+  fix: "node scripts/docs/rotate-handoff.mjs",
+};
+
+/**
+ * DOC-BUDGET（2026-12-24）：交接文件体积预算。
+ *
+ * 为什么需要：文件头写着「只留近 30 天」，但一天能写十几段、一段 2–6KB ——
+ * 实测 2026-12-24 为 7518 行 / 1387KB（≈645k tokens）。规则管住了**时间**，
+ * 没管**体积**：没有 agent 能一次读完，只能 grep 找「本次交接」，还容易命中过期段。
+ * 判据只回答「超没超」，怎么切交给 `scripts/docs/rotate-handoff.mjs`。
+ * 目标档位是 100KB（rotate 的默认预算），上限留出余量（140KB）——追加几段不会立刻红，
+ * 但超过就红，不能静默长到读不动。
+ */
+export function checkDocBudget(root = REPO_ROOT) {
+  const errors = [];
+  const abs = path.join(root, HANDOFF_BUDGET.file);
+  if (!fs.existsSync(abs)) return errors; // 夹具说明：临时仓库没有交接面
+  const text = fs.readFileSync(abs, "utf8");
+  const bytes = Buffer.byteLength(text, "utf8");
+  const lines = text.split("\n").length;
+  const kb = (bytes / 1024).toFixed(1);
+  if (bytes > HANDOFF_BUDGET.maxBytes || lines > HANDOFF_BUDGET.maxLines) {
+    errors.push(
+      `${HANDOFF_BUDGET.file}：${kb}KB / ${lines} 行，超过预算 ${(HANDOFF_BUDGET.maxBytes / 1024).toFixed(0)}KB / ${HANDOFF_BUDGET.maxLines} 行 —— 运行 \`${HANDOFF_BUDGET.fix}\` 把较早段落滚入 docs/archive/handoffs/`,
+    );
+  }
+  return errors;
+}
+
 const CHECKS = {
   links: { run: checkLinks, label: "死链" },
   orphans: { run: checkOrphans, label: "孤儿文档" },
@@ -756,6 +796,7 @@ const CHECKS = {
   "adr-structure": { run: checkAdrStructure, label: "ADR 结构断言" },
   "release-notes": { run: checkReleaseNotesSections, label: "发版公告五节" },
   "deploy-order": { run: checkDeployOrderDocs, label: "部署迁移顺序" },
+  budget: { run: checkDocBudget, label: "交接文件体积预算" },
 };
 
 /**
