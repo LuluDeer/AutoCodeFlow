@@ -68,6 +68,7 @@
 | [ADR-051](adr-051-fork-join-snapshot.md) | fork 快照继承与 join 三策略——上下文消息 ID/记忆版本/政策版本 + grant 子集 + 预算预留切片；`all` / `any` / `brain`（默认 `brain`）；不做 agent 自由聊天 | Accepted |
 | [ADR-052](adr-052-cross-run-trace.md) | 跨 run trace 与触发谱系对齐——沿用 ADR-048 `correlation_id` / `trigger_source`，span 不写敏感 payload，一条业务请求一条可查时间线 | Accepted |
 | [ADR-053](adr-053-takeover-reassignment.md) | 暂停/接管/改派的授权与 fencing 契约——授权主体 + fencing token + 审计四元组；禁止绕过 `resource_lease` 旧持有者写入；超时 fail-closed | Accepted |
+| [ADR-055](adr-055-employee-dispatch-to-personal-node.md) | 员工会话派活到 personal 执行器与产物回流——会话内受治理工具 dispatch_to_my_node（仅 employee_chat、能力键 node.dispatch、逐工具人工闸、任务/节点双归属收窄）复用 pinned 派发与 D-11 闸，不新造执行通道；修复 task_executions.agentSessionId 列无写入点使产物可回流会话；本地能力目录级授权暂缓另行裁决 | Accepted |
 
 ## DOC-04 覆盖状态
 

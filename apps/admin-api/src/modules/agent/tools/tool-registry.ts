@@ -1,4 +1,5 @@
 import type { AgentToolTier } from "../entities/agent-tool-call.entity";
+import { DISPATCH_TO_MY_NODE_SPEC } from "./dispatch-to-my-node";
 
 /**
  * P3（agent-and-deployment）：Agent 工具注册表（设计文档 03）。
@@ -1377,6 +1378,7 @@ export const AGENT_INTERNAL_TOOL_SPECS: readonly AgentToolSpec[] = [
     // `notify:<channel>` 的细粒度键。
     resourceKeys: () => ["notify:global"],
   },
+  DISPATCH_TO_MY_NODE_SPEC, // ADR-055 规格与执行体同文件
   /**
    * P1 S2 · control-plane, intentionally read-tier / not capability-gated。
    *
@@ -1628,6 +1630,7 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
     employee_chat: [
       ...READ_ONLY_TOOL_NAMES,
       "notify.send",
+      "dispatch_to_my_node", // ADR-055 派活到本人 personal 节点
       "raise_decision",
       // P3-B：主管裁决（同上；模型参数不能指定 manager）。
       "resolve_subordinate_decision",

@@ -26,12 +26,19 @@ export type {
 /** 链深上限（ADR-048 TP-05：超过 5 层拒绝）。 */
 export const EXECUTION_TRIGGER_MAX_CHAIN_DEPTH = 5;
 
-/** 执行行上由触发上下文派生的四列。 */
+/** 执行行上由触发上下文派生的列（ADR-048 四列 + agentSessionId 列）。 */
 export interface ExecutionTriggerColumns {
   triggerSource: ExecutionTriggerSource | null;
   triggerContext: ExecutionTriggerContext | null;
   correlationId: string | null;
   parentExecutionId: string | null;
+  /**
+   * `task_executions.agentSessionId` 独立列（迁移 1790000000040）。
+   * 此前只有 trigger_context jsonb 里有该值、独立列无写入点，会话→执行→
+   * 产物回流查询（workbench 产物摘要）恒空。ADR-055 起由本收口统一写列；
+   * 非 UUID 形态降为 null，绝不让来源字段写失败阻断触发。
+   */
+  agentSessionId: string | null;
 }
 
 const UUID_PATTERN =
@@ -68,6 +75,7 @@ export function toExecutionTriggerColumns(
       triggerContext: null,
       correlationId,
       parentExecutionId,
+      agentSessionId: null,
     };
   }
   try {
@@ -89,6 +97,11 @@ export function toExecutionTriggerColumns(
       triggerContext,
       correlationId,
       parentExecutionId,
+      agentSessionId:
+        typeof context.agentSessionId === "string" &&
+        UUID_PATTERN.test(context.agentSessionId.trim())
+          ? context.agentSessionId.trim()
+          : null,
     };
   } catch (error: unknown) {
     warn(
@@ -99,6 +112,7 @@ export function toExecutionTriggerColumns(
       triggerContext: { source: "system", actorType: "system" },
       correlationId,
       parentExecutionId,
+      agentSessionId: null,
     };
   }
 }
@@ -171,6 +185,8 @@ export async function saveExecutionWithTriggerProvenance(
       ...columns,
       triggerSource: "system",
       triggerContext: { source: "system", actorType: "system" },
+      // 回退行不再声称会话归属，避免来源字段写失败时留下半真关联。
+      agentSessionId: null,
     };
     try {
       return await manager.save(
