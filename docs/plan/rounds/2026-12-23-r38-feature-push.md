@@ -71,6 +71,10 @@
 | 19:05 | 三份缺口调研落盘并入 `docs/plan/r38/` | 技能市场 434 行 / A2A 333 行 / 应用授权 345 行 |
 | 19:20 | S2 三条 P0 实现落地（四个主题提交） | `bcfb72fd3` capability、`addddf251` a2a、`c68a89fb3` app-clients、`ee8dcb3eb` 接线与生成物 |
 | 19:30 | 守卫面逐条收口 | `eb5681350`（凭据列 / 枚举 / 类型棘轮 / 覆盖基线 462-480） |
+| 20:10 | S3 两片并行功能落地（安装语义 / 主动汇报） | `241d86cfe` capability P0-4（迁移 0251 + 模块 21 例）、`e979d459a` employee 主动汇报（迁移 0252 + 32 例） |
+| 20:27 | 修历史迁移 233 的 down（真 PG 才暴露） | `756df0b16`：drill 用例 7/7，对称守卫 208/0 |
+| 20:46 | 接线 + 生成物 + 守卫同步 | `ef18ac3f1`：openapi 432 paths、覆盖基线 469/487、时区豁免 +1 |
+| 21:20 | 整包回归定位（非代码红） | 20 个 real-pg 套件因缺 `DB_PASSWORD` 报认证失败；补齐后 934 个 suite 仅 2 个守卫 spec 红，判据已修正 |
 
 ## 6. S2 · 三条 P0 落地（本轮功能增量）
 
@@ -103,3 +107,40 @@
 - A2A 的 `callerApiKeyId` 仍借 Key 属主身份（P0-4 未做），卡片显式声明 `delivery.webhook=false`（P0-2 未做）。
 - 桌面端 `desktop-macos-bundle` / `desktop-uv-bundle-gate` 的「failure」实为 **cancelled**（并发组取消、steps 为空），非代码问题；本机 drift 校验 exit 0。
 - 调研文档里标注的 R1/R6 未核实项、R5 索引库不可读等边界保留在各自文档的「残余」节。
+
+## 9. S3 · 第四条与第五条功能（安装语义 + 主动汇报最小闭环）
+
+S2 收口后按用户「阶段性推进、不要单点全量验收」的口径再切两片并行的纯加性功能，迁移号预分配 0251/0252，写域互斥（`capability-installation/**` 与 `employee/proactive/**`），lead 独占 `app.module.ts`/员工模块接线、生成链、错误码登记表、守卫面。
+
+| 缺口 | 本轮落地 | 关键设计 |
+|---|---|---|
+| 技能市场 P0-4：「装」与「用」没有区分，只有全局启停 | 新表 `capability_installations`（0251）+ 模块 `capability-installation`：`POST /capabilities/:key/install`、`GET /installations`、`DELETE /installations/:id`（软删）、`GET /me/installations` | 核心是**部分唯一索引** `(capabilityId, scopeType, scopeId) WHERE uninstalledAt IS NULL`：重复安装幂等、卸载后可重装、版本落后**就地升级同一行**。表里没有任何参与授权判定的列——安装只授使用权，managed 仍只认 `hasManagedAuthorization`（ADR-040 §2），单测里有「安装前 deny / 安装后仍 deny」的钉住断言 |
+| 数字员工 Phase 3：只有被动响应，没有主动汇报 | 新表 `employee_proactive_report` + `employee_proactive_mute`（0252）+ `GET/PUT /employee-proactive/:employeeId/mute`、`GET /employee-proactive/:employeeId/reports`；`@Cron` 经 `guardedCron` + leader 门禁 + 异常闸 | **不做第二套事件引擎**：信号从既有表事实（`work_item` / `agent_sessions ⨝ agent_thread` / `employee_decision`）推导，通知复用既有站内收件箱；4 个 env 键默认 24h 窗口 / 每员工每用户 1 次 / urgent bypass 关；部分唯一索引让扫描器反复推导同一批失败工作项不重复落行 |
+| 历史迁移缺陷（真 PG 才暴露） | 修 `1790000000233` 的 down | 隔离 schema 用例走 `search_path=<temp>,public`，第一次 down 已删掉 temp 的 `work_item`，第二次 down 的 unqualified `DROP` 会沿 search_path 落 public 同名表，被 0249 的 `a2a_task.workItemId` 外键挡成 "other objects depend on it"。改法：先按 `current_schema()` + `to_regclass(format('%I.%I', current_schema(), $1::text))` 判存在，再执行**字面量** DROP（`EXECUTE format` 动态 SQL 会被 `check-migration-symmetry` 的文本扫描判成 6 条 missing-drop，此处不能用） |
+
+### 9.1 守卫面同步（本轮真实改动）
+
+- `apps/admin-api/scripts/pg-session-timezone-wiring-exemptions.json` +1 条：新真 PG 夹具 `employee-proactive.real-pg.spec.ts`（只连 `*_test` 库、独立 schema、不依赖会话时区）。
+- `scripts/openapi-response-schema-baseline.json`：`--update` 上探 **462/480 → 469/487（96.3%）**，新增端点全部带 response schema；棘轮方向不变（仍只拦倒退与新增缺口）。
+- 两个守卫 spec 的**判据修正**（不是放宽）：`write-guard-coverage` / `route-authz-matrix` 原本钉 `控制器类数 == 控制器文件数`，而 `capability-installation.controller.ts` 合法地在同一文件声明 `/installations` 与 `/me` 两个控制器。改为「每个 `*.controller.ts` **至少**贡献一个控制器类」（`filesWithController` 反查为空即红），比等号更贴近原意（防静默少扫），且不会把合法新增误判成扫描器失效。
+- `docs/atlas/06-infra/deployment-and-ci.md` 空库全链迁移数 206 → **208**；`docs/atlas/03-data/entities/employee-proactive-report.md` 的 troubleshooting 死链改指 `08-workflows/troubleshooting/README.md`。
+
+### 9.2 验收（分级，不越级）
+
+| 级别 | 证据 |
+|---|---|
+| 静态守卫 | `npm run test:guards:repo`（`artifacts/cache/guards6.log`）；迁移 208 唯一且已注册、对称 208/0、枚举漂移 0、凭据列 36 全有 `select:false` 或豁免、响应 schema 469/487、API 错误格式 545/545、审计动作 136/144、atlas 计数、docs 9/9、会话时区接线 267 点（生产 3 / 豁免 264） |
+| 生成链 | `swagger:export`（`JWT_EXPIRES_IN=15m NODE_ENV=test`）→ `inject-openapi-en`（3551 节点全覆盖）→ `gen:api-types` → `gen-api-reference-appendix`；`openapi.json` **432 paths**（新增 `/installations`、`/installations/{id}`、`/me/installations`、`/capabilities/{key}/install`、`/employee-proactive/*`），导出可复现（重跑后与提交内容逐字节一致） |
+| 单测 | `make check`（`--files` 收窄）**7/7 PASS**；`capability-installation` 21 例、`employee/proactive` 32 例、admin-web `capabilities-*` 与主动汇报面板 13/13；**admin-api 整包 934 个 suite / 13.6k 例**（见 §9.3） |
+| 真进程内集成（真 PG） | `autoflow_test` 台账 **208**；`capability_installations` / `employee_proactive_report` / `employee_proactive_mute` 三表与部分唯一索引真实建成；迁移 233 的 up×2 / down×2 drill（`business-object-work-item.real-pg.spec.ts`）**7/7 通过** |
+| **未做** | 浏览器级：市场「安装 → 我装的 → 升级/卸载」真实点击、员工详情主动汇报面板的真实交互；CI 上的 Docker/ECR 拉取限流不属于代码级 |
+
+### 9.3 整包回归口径的坑（记下来避免重犯）
+
+`DB_DATABASE=autoflow` 会让 real-pg spec 的「只允许连 `*_test` 库」自检直接拒跑；而只给 `DB_HOST`、不给 `DB_PASSWORD` 时，spec 内的 `FILE_ENV` 回落取到的是 jest 注入的 `test-db-password`，于是 **20 个 real-pg 套件**一律报 `password authentication failed for user "autoflow"`——看起来像代码级红，实际是环境变量缺口。正确跑法：
+
+```bash
+cd apps/admin-api && DB_HOST=127.0.0.1 DB_DATABASE=autoflow_test \
+  DB_PASSWORD=<infra 密码> npx --node-options='--experimental-vm-modules' jest --maxWorkers=2
+```
+

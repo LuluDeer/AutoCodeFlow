@@ -57,4 +57,4 @@
 1. **加信号**：`PROACTIVE_SIGNALS` 加值（varchar 无迁移）+ 扫描器加一类来源 + `PROACTIVE_SIGNAL_LABELS` 加中文名 + 前端 `empDetail.proactive.signal.*` 词条。
 2. **改频率口径**：改 `employee.proactive.*` 配置（不改表），判定纯函数在 `proactive-signal.ts` 的 `decideDispatch`。
 3. **去掉主体去重**：删 `uq_employee_proactive_report_subject`（会让扫描器每轮重复落行，需同时改成游标式扫描）。
-4. 相关流程：[员工主动汇报](../../08-workflows/troubleshooting.md) 与 [employee 模块](../../01-apps/admin-api/modules/employee.md) 的「主动汇报」一节。
+4. 相关流程：[员工主动汇报](../../08-workflows/troubleshooting/README.md) 与 [employee 模块](../../01-apps/admin-api/modules/employee.md) 的「主动汇报」一节。
