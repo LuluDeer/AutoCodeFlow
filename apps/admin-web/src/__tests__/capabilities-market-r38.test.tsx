@@ -38,6 +38,21 @@ vi.mock('../api/capabilities', async (importOriginal) => {
       dump: vi.fn(),
       transfer: vi.fn(),
     },
+    // R38 / P0-4：市场页签现在还会读「我装的」。不桩掉它，这个 spec 就会真的发
+    // 一次 /me/installations 请求（本 spec 的口径是"不触网"）。
+    installationsApi: {
+      install: vi.fn(),
+      page: vi.fn(),
+      mine: vi.fn().mockResolvedValue({
+        list: [],
+        items: [],
+        total: 0,
+        page: 1,
+        pageSize: 20,
+        totalPages: 0,
+      }),
+      uninstall: vi.fn(),
+    },
   };
 });
 

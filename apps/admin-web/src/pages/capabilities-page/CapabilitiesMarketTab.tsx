@@ -15,23 +15,28 @@
  * 服务端可见性收窄）；详情走 `GET /capabilities/:key`（同一可见性约束，不可见 = 404）。
  * 前端**不做**可见性推断：藏匿在前端不是可见性，列表与详情都必须由服务端裁决。
  */
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Alert, Button, Drawer, Input, Select, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   CAPABILITY_PAGE_SIZE,
+  MY_INSTALLATIONS_KEY,
   capabilitiesApi,
+  installationsApi,
   type Capability,
   type CapabilityKind,
   type CapabilityVisibility,
   type CapabilityListQuery,
 } from '../../api/capabilities';
+import type { MarketInstallState } from '../../types/capability-installation';
 import { message } from '../../utils/toast';
 import { copyText } from '../../utils/clipboard';
 import { kindOptions, optionLabel, visibilityOptions } from './options';
+import CapabilitiesInstallsSection, { InstallScopeModal } from './CapabilitiesInstallsSection';
 
 const { Text } = Typography;
 
@@ -83,7 +88,7 @@ function CapabilityDetailDrawer({ capKey, onClose }: { capKey: string | null; on
     <Drawer
       open={capKey !== null}
       onClose={onClose}
-      width={520}
+      size={520}
       title={t('capabilities.market.detail.title')}
       data-testid="capability-market-detail"
     >
@@ -112,7 +117,7 @@ function CapabilityDetailDrawer({ capKey, onClose }: { capKey: string | null; on
           </div>
           <div className="sys-form-row">
             <span className="sys-field-label">{t('capabilities.market.detail.fingerprint')}</span>
-            <Space direction="vertical" size={2}>
+            <Space orientation="vertical" size={2}>
               <Text className="sys-mono" data-testid="market-detail-fingerprint">
                 {data.contentHash ?? '—'}
               </Text>
@@ -170,7 +175,30 @@ export default function CapabilitiesMarketTab() {
     queryFn: ({ signal }) => capabilitiesApi.page(query, signal),
   });
 
+  /**
+   * 我这台"机器"装了哪些（个人作用域）。三态判定只看这一份：项目/员工的安装是
+   * "给谁装了"，混进来会让人以为全局都装好了。
+   */
+  const { data: mine } = useQuery({
+    queryKey: [...MY_INSTALLATIONS_KEY, 'market'],
+    queryFn: ({ signal }) =>
+      installationsApi.mine({ page: 1, pageSize: CAPABILITY_PAGE_SIZE * 5 }, signal),
+  });
+  const installed = useMemo(
+    () => new Map((mine?.items ?? []).map((row) => [row.capabilityKey, row])),
+    [mine],
+  );
+  const [installTarget, setInstallTarget] = useState<Capability | null>(null);
+  const queryClient = useQueryClient();
+
   const rows = data?.items ?? [];
+
+  /** 三态：未装 / 已装 / 有更新（`updateAvailable` 由服务端判定）。 */
+  function installStateOf(capKey: string): MarketInstallState {
+    const row = installed.get(capKey);
+    if (!row) return 'notInstalled';
+    return row.updateAvailable ? 'updateAvailable' : 'installed';
+  }
 
   /** 过滤变化一律回到第 1 页：留在第 3 页看新条件会得到"空结果"的假象。 */
   function applyFilters(next: Partial<MarketFilters>) {
@@ -210,6 +238,33 @@ export default function CapabilitiesMarketTab() {
       render: (value: string | null, row: Capability) => (
         <FingerprintCell hash={value} testId={`cap-fingerprint-${row.key}`} />
       ),
+    },
+    {
+      title: t('capabilities.install.state'),
+      key: 'installState',
+      width: 210,
+      render: (_: unknown, row: Capability) => {
+        const state = installStateOf(row.key);
+        const color =
+          state === 'notInstalled' ? undefined : state === 'updateAvailable' ? 'orange' : 'green';
+        return (
+          <Space size={4}>
+            <Tag color={color} data-testid={`market-install-state-${row.key}`}>
+              {t(`capabilities.install.state.${state}`)}
+            </Tag>
+            <Button
+              type="link"
+              size="small"
+              data-testid={`market-install-${row.key}`}
+              onClick={() => setInstallTarget(row)}
+            >
+              {state === 'notInstalled'
+                ? t('capabilities.install.action')
+                : t('capabilities.install.actionUpgrade')}
+            </Button>
+          </Space>
+        );
+      },
     },
     {
       title: t('capabilities.col.actions'),
@@ -299,7 +354,7 @@ export default function CapabilitiesMarketTab() {
             rowKey="id"
             loading={isLoading}
             dataSource={rows}
-            scroll={{ x: 1080 }}
+            scroll={{ x: 1290 }}
             // R9 同口径：读失败由上方 Alert 唯一承担，表体不再补一句"没有能力"的假事实。
             locale={{ emptyText: error ? null : t('capabilities.market.empty') }}
             pagination={{
@@ -318,7 +373,17 @@ export default function CapabilitiesMarketTab() {
           />
         </div>
       </section>
+      <CapabilitiesInstallsSection />
       <CapabilityDetailDrawer capKey={detailKey} onClose={() => setDetailKey(null)} />
+      <InstallScopeModal
+        capKey={installTarget?.key ?? null}
+        capLabel={installTarget?.label}
+        open={installTarget !== null}
+        onClose={() => setInstallTarget(null)}
+        onDone={() => {
+          void queryClient.invalidateQueries({ queryKey: MY_INSTALLATIONS_KEY });
+        }}
+      />
     </>
   );
 }

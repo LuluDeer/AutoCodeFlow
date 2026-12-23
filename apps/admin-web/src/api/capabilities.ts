@@ -1,4 +1,9 @@
 import type { components } from '../types/generated/api-types';
+import type {
+  CapabilityInstallation,
+  CapabilityInstallationPage,
+  CapabilityInstallScopeType,
+} from '../types/capability-installation';
 import { client } from './client';
 // 非组件路径：与 api/client.ts / api/tasks.ts 同款，直接引用 i18n 单例。
 import i18n from '../i18n';
@@ -348,5 +353,108 @@ export const capabilitiesApi = {
     );
   },
 };
+
+/**
+ * R38 / P0-4：安装（订阅）——把市场里的能力装到我 / 我的项目 / 我的数字员工。
+ *
+ * 与 `capabilitiesApi` 分开的理由：安装是**订阅**语义（我的这份装了什么版本），
+ * 注册表是治理面（ADMIN 建的能力行）。同一个 `/capabilities` 前缀下取数，但两条
+ * 生命周期的读写口径不同，混在一个对象里会让人以为"改能力"和"改我的安装"是一件事。
+ *
+ * ```
+ * POST   /capabilities/:key/install   {version?, scopeType, scopeId?}  同目标重复安装幂等
+ * GET    /installations?scopeType&scopeId&page&pageSize                按作用域列在装行
+ * GET    /me/installations                                            我自己的安装
+ * DELETE /installations/:id                                           卸载（软删，可重装）
+ * ```
+ */
+/**
+ * 「我的安装」的 queryKey 前缀（安装/升级/卸载后统一失效它）。
+ *
+ * 放在 API 层而不是组件里：三处消费（市场三态列、已装列表、安装回调）必须用**同一个**
+ * key，任何一处拼错都会看到"装完没反应"的旧数据。
+ */
+export const MY_INSTALLATIONS_KEY = ['capability-installations', 'mine'] as const;
+
+export const installationsApi = {
+  /**
+   * 安装 / 升级。**同一个按钮**：已装且版本落后时后端就地升级（同一行改写版本），
+   * 前端不需要第二条"升级"请求。
+   */
+  install: (
+    key: string,
+    body: { scopeType: CapabilityInstallScopeType; scopeId?: string; version?: string },
+  ) =>
+    client.post<CapabilityInstallation>(
+      `/capabilities/${encodeURIComponent(key)}/install`,
+      body,
+    ),
+
+  /** 按作用域列在装行（缺省为我自己的个人安装；ADMIN 不传作用域时可见全部）。 */
+  page: async (
+    query: { scopeType?: CapabilityInstallScopeType; scopeId?: string; page?: number; pageSize?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<CapabilityInstallationPage> => {
+    const params = new URLSearchParams();
+    params.set('page', String(query.page ?? 1));
+    params.set('pageSize', String(query.pageSize ?? CAPABILITY_PAGE_SIZE));
+    if (query.scopeType) params.set('scopeType', query.scopeType);
+    if (query.scopeId) params.set('scopeId', query.scopeId);
+    const raw = await client.get<unknown>(
+      `/installations?${params.toString()}`,
+      signal ? { signal } : undefined,
+    );
+    return toInstallationPage(raw);
+  },
+
+  /** 我自己的安装（市场页签「已装」列表的默认读面）。 */
+  mine: async (
+    query: { page?: number; pageSize?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<CapabilityInstallationPage> => {
+    const params = new URLSearchParams();
+    params.set('page', String(query.page ?? 1));
+    params.set('pageSize', String(query.pageSize ?? CAPABILITY_PAGE_SIZE));
+    const raw = await client.get<unknown>(
+      `/me/installations?${params.toString()}`,
+      signal ? { signal } : undefined,
+    );
+    return toInstallationPage(raw);
+  },
+
+  /** 卸载（软删）：卸载后可以再装回来。 */
+  uninstall: (id: string) =>
+    client.delete<CapabilityInstallation>(`/installations/${encodeURIComponent(id)}`),
+};
+
+/**
+ * 信封归一：裸数组兼容是给旧后端与路由桩（e2e 的行内 mock）的兜底，
+ * 缺 total 时不伪造总页数（与 `toCapabilityListResult` 同一纪律）。
+ */
+export function toInstallationPage(raw: unknown): CapabilityInstallationPage {
+  if (Array.isArray(raw)) {
+    const rows = raw as CapabilityInstallation[];
+    return {
+      list: rows,
+      items: rows,
+      total: rows.length,
+      page: 1,
+      pageSize: rows.length,
+      totalPages: 1,
+    };
+  }
+  const envelope = (raw ?? {}) as Partial<CapabilityInstallationPage>;
+  const rows = envelope.items ?? envelope.list ?? [];
+  const pageSize = envelope.pageSize ?? CAPABILITY_PAGE_SIZE;
+  const total = envelope.total ?? rows.length;
+  return {
+    list: rows,
+    items: rows,
+    total,
+    page: envelope.page ?? 1,
+    pageSize,
+    totalPages: envelope.totalPages ?? Math.ceil(total / pageSize),
+  };
+}
 
 export { parseJsonObject };
