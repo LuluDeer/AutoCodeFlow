@@ -13,6 +13,13 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-23 · CLI/MCP 数字员工面补齐）
+
+- **盘点**：CLI 此前只有 `agent sessions` 与部署审批，MCP 已有 agent 会话/审批工具（list/get/send/cancel/pending/decide），数字员工 desk 面（我的员工/目录/开会话/会话历史/任务板）两处全缺；node-sdk/autoflow-sdk 是执行器任务上下文 SDK，非管理 API 面，不在此补员工面（避免错面膨胀）。
+- **新增**：CLI `employee` 命令组 7 叶子（list/chat/sessions/board/approvals/approve/deny，74→81）；MCP `registerEmployeeTools` 4 工具（employee_list/chat_start/sessions/task_board，63→67，分级只读 3 + mutating 1）。鉴权与后端同口径：desk 走 grant 门控，approvals 队列 USER 归属过滤，approve/deny 在 develop 仍 ADMIN-only（归属放行在未合并分支）。
+- **偏差钉住**：deny 后端不接收 reason，CLI `--reason` 显式 exit 2 不静默吞；MCP 未暴露 nodeId 内部字段。
+- **验证（单测/内存替身级）**：acf-cli 全量 586、mcp-server 全量 527、两包 tsc/eslint、check-interface-maps 67 工具一致；未做真实后端集成。
+
 ## 本次交接（2026-12-22 · R37 发布冲刺：R36 遗留清零 + 21 条新审计缺陷 + CI 全绿攻坚）
 
 - **依据 / 计划**：唯一台账 [2026-12-22-r37-release-sprint.md](plan/rounds/2026-12-22-r37-release-sprint.md)（已接 `rounds/README.md`）；本机证据 `artifacts/verification/r37/`（`AUDIT-{WEB,DESKTOP,API,PLATFORM,RELEASE}.md` 等，不入库）。基线 `develop@d202d25fd`（R36 收口 + 并入 origin/develop 的 7 个依赖 bump）。
