@@ -2771,10 +2771,19 @@ jobs:
   # 依赖注记：arch31-outbox 自检从 apps/admin-api require('pg')，docker 路径
   # 会自建 admin-api/executor-node——故先装两处依赖。control-plane-pull 同型
   # （脚本内 npx tsc 自建两端 + 自拉 PG/Redis 容器），复用同一份依赖安装。
-  selftests:
+  # ── 行为自检（2026-12-23 按实测拆 5 组并行）────────────────────────────
+  # 改造前单 job 串跑 30+ 个脚本，develop push 实测 984s（其中
+  # 「Behavior selftests (serial)」772s、executor race 178s）。按「互不共享状态、
+  # 各自可独立起停」分组后每组一个 runner，墙钟 = 最慢组（≈5m）+ 固定开销。
+  # 分组依据（2026-12-23 run 51248960328 实测）：
+  #   arch31 四条 221s；pull/qa05/ha-compose 234s；nginx-sse 264s + oidc 37s；
+  #   race 四条 178s；其余离线自检合计 ~25s。
+  # 每个脚本仍只执行一次；run: 文本逐字保留 ⇒ check-guards-wired /
+  # check-race-selftests-wired / check-selftests-wired 的接线判据不变。
+  selftests-arch31:
     needs: changes
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 25
     if: (needs.changes.outputs.selftests == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -2789,121 +2798,130 @@ jobs:
         working-directory: apps/admin-api
       - run: npm ci --no-audit --no-fund
         working-directory: apps/executor-node
-      # 串跑（任一失败即红）：脚本名与根 package.json scripts 一一对应
-      - name: Behavior selftests (serial)
+      - name: Arch31 behavior selftests
         run: |
           npm run test:arch31-multi-instance
           npm run test:arch31-outbox
           npm run test:arch31-outbox-dup
           npm run test:arch31-rollout
+  selftests-pull:
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    if: (needs.changes.outputs.selftests == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            apps/admin-api/package-lock.json
+            apps/executor-node/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: apps/admin-api
+      - run: npm ci --no-audit --no-fund
+        working-directory: apps/executor-node
+      - name: Pull dispatch / QA05 / compose selftests
+        run: |
           npm run test:pull-dispatch
           npm run test:control-plane-pull
           npm run test:qa05-callback-tier
-          npm run test:oidc-sso
-          npm run test:nginx-sse
           npm run test:ha-compose
           npm run test:registry-npm
-          # agent / SOP 域的离线行为检查（transpile admin-api 源码 + 桩 repo，
-          # 无 DB / 网络依赖——与上面各 selftest 同性质）。
-          # 2026-10-08 纳入：此前两者不在任何 CI job 的清单里，已各自腐烂到红
-          # 而无人发现（agent-boundary-check 的硬编码 43 与"必须镜像 mcp"前提
-          # 过期、agent-sop-check 未跟上 ingestClarification 的归属断言）。
-          # 修好后立即纳入，否则会再次腐烂 —— 见
-          # docs/archive/incidents/pre-existing-ci-gaps-2026-10-08.md。
-          npm run test:agent
-          npm run test:sop
-          # AI 域（qwen 多模态）的两层检查：运行时行为（转译 ai.service.ts +
-          # mock axios 真跑）+ 结构断言（读源码锁安全姿态）。
-          # 2026-10 纳入：与上面 test:agent/test:sop 同一病史——存在但不在任何
-          # CI job 清单里，已腐烂到红（断言写死中文文案 / 字面量 500 / 精确语法
-          # 形态，随 F-6 可配置化与 error catalog 迁移集体失效）。修好后立即纳入。
-          # 这两条只读源码 + 桩依赖，无 DB/网络依赖，可与其他 selftest 串跑。
-          npm run test:qwen
-      # ── 2026-10-17 审计：补挂 5 个「写了但没接上」的自检脚本 ──────────
-      # 与上方 test:agent/test:sop/test:qwen 完全同型病史：脚本早已实现且本地
-      # 可跑通，却从未被任何 workflow 调用——回归发生时 CI 全绿放行，等到有人
-      # 本地手跑才发现已腐烂（本仓已重演过三次）。五者均为零依赖/离线自检
-      # （不碰 DB、不发网络请求），秒级到十秒级。
-      - name: Deploy script selftest (P1-6/P1-7 回归护栏)
-        # deploy.sh 是唯一会改动生产主机的脚本：50 例覆盖迁移前备份的退出码
-        # 传播、rollback 的 mode 恢复、dry-run 安全性、health 闸门。
-        run: npm run test:deploy-script
-      # R252：**4 条真机 race 用例此前「两边都不跑」**（方法学 465 的活案例）。
-      # `check-race-selftests-wired` 判据说「都在 test:guards:selftests 链内 ✓」——
-      # 但那个段**本地 chain 不含、CI 也不直接调**（全仓 0 次提及）⇒ 从未被执行。
-      # 本 job 已装依赖且有 docker，正是它们需要的环境。
+  selftests-nginx:
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    if: (needs.changes.outputs.selftests == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            apps/admin-api/package-lock.json
+            apps/executor-node/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: apps/admin-api
+      - run: npm ci --no-audit --no-fund
+        working-directory: apps/executor-node
+      - name: Nginx SSE / OIDC selftests
+        run: |
+          npm run test:nginx-sse
+          npm run test:oidc-sso
+  selftests-race:
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    if: (needs.changes.outputs.selftests == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            apps/admin-api/package-lock.json
+            apps/executor-node/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: apps/admin-api
+      - run: npm ci --no-audit --no-fund
+        working-directory: apps/executor-node
       - name: Executor race selftests (R252)
         run: |
           npm run test:executor-register-race
           npm run test:executor-token-idempotency
           npm run test:executor-token-cross-instance
           npm run test:heartbeat-dispatch-race
+  selftests-misc:
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    if: (needs.changes.outputs.selftests == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            apps/admin-api/package-lock.json
+            apps/executor-node/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: apps/admin-api
+      - run: npm ci --no-audit --no-fund
+        working-directory: apps/executor-node
+      - name: Agent / SOP / qwen offline checks
+        run: |
+          npm run test:agent
+          npm run test:sop
+          npm run test:qwen
+      - name: Deploy script selftest (P1-6/P1-7 回归护栏)
+        run: npm run test:deploy-script
       - name: Deploy auto-rollback selftest (OSS-recon S6-6-2)
-        # 验证失败自动回滚链：verify_phase 健康门失败 → 记 .deploy-manifest.failed.json
-        # → 用**同一次运行的 MODE** 调 cmd_rollback → 回滚后再验 health → 两类失败
-        # 都非零退出且不静默（绝不渲染成「已回滚，成功」）。用假 curl/systemctl
-        # 注入失败，不真部署。37 条断言；反证：注释掉回滚调用即 14 条转红。
         run: npm run test:deploy-rollback
       - name: Private registry dispatch selftest
-        # 真机派发部分在无 docker 时**显式跳过并退 0**（不虚报绿），静态契约
-        # 部分照常断言。
         run: npm run test:private-registry:dispatch
       - name: chaos-drill selftest
-        # 故障演练脚本的 helper 函数 + library 模式隔离（source 不得产生副作用
-        # 执行）。33 例。
         run: bash scripts/chaos-drill.selftest.sh
       - name: audit-verify selftest
-        # 审计流水线的 sequence/window 判据纯函数断言。
         run: node scripts/audit-verify.selftest.mjs
       - name: load-test selftest
-        # 压测脚本的 SSE 路径解析 / 参数边界 / 速率校验，26 组断言。
         run: node scripts/load-test.selftest.mjs
-      # ── R453/R455：运营指标脚本口径自检接入 CI ──────────────────────
-      # north-star-weekly / w4-retention / sop-success-rate 的 selftest
-      # 只靠手工跑——未来有人改坏指标口径（周桶/留存窗/接管信号）CI 抓不到。
-      # R455 追加 metrics-health（达标判定，含"无样本不算达标"语义）。
-      # 四者均零依赖、离线（--selftest 不连库），与上方各 selftest 同型。
-      # 注意：这些脚本文件名不含 selftest、也不在 check-guards-wired 的
-      # check-*/agent-* 扫描面内，必须在这里显式执行。
       - name: Operations metric selftests (R453/R455)
         run: |
           node scripts/north-star-weekly.mjs --selftest
           node scripts/w4-retention.mjs --selftest
           node scripts/sop-success-rate.mjs --selftest
           node scripts/metrics-health.mjs --selftest
-      # ── 2026-10-17 优化计划轮：限流白名单同源守卫 ──────────────────
-      # PLAN-SECURITY-HARDENING §1.1 的落地。白名单
-      # （EXECUTOR_MACHINE_PATH_PATTERNS）与真实机器面路由不同源时，
-      # 漏登记端点会静默退回 IP 计桶——本仓已真实发生一次
-      # （SEC-THROTTLE-WHITELIST-GAP：/executors/config 与
-      # /executors/:address/terminal-states 漏在白名单外，多执行器共享
-      # NAT 出口时配置热更新与死信对账会被叠加限流）。零依赖、离线、秒级。
-      # T4（第 4 轮守卫自检审计）：--selftest 改跑真子进程（退出码 + 文本），反证三处
-      # 历史假绿——前缀误配（正则缺 `$` 锚点：既把人操作面划进机器面，又让漏登记
-      # 被前缀"覆盖"掩盖）、注释里的正则算登记、抽取器认不出的行静默跳过。
       - name: Throttler whitelist selftest + scan
         run: |
           node scripts/check-throttler-whitelist.mjs --selftest
           node scripts/check-throttler-whitelist.mjs
-      # ── M-1 配套：备份可恢复性演练（此前只有备份、没有恢复路径）──────
-      # scripts/pg-backup.sh 每天往 backup_data 卷写 db_<stamp>.sql.gz，但仓库
-      # 里从未有过任何恢复脚本——「备份成功」因此从未被证明「可恢复」。
-      # 与本 job 上方五个 selftest 同型病史（写了不接门禁 → 腐烂到红无人知，
-      # 本仓已重演三次）：恢复路径若只存在于某人的笔记本上，等真出事那天才
-      # 发现 dump 是半截的，就已经没有第二次机会了。
-      # 本 step 是**纯离线**的：psql/createdb/dropdb/gzip 全部由 PATH 前置桩
-      # 替换，无 DB、无网络，秒级。核心断言是安全不变量——默认目标必须是
-      # 一次性 restore_drill_* 演练库，目标库 == PGDATABASE 且无
-      # --force-overwrite-production 时必须在任何数据库调用之前拒绝。
       - name: pg-restore drill selftest (备份可恢复性)
         run: npm run test:pg-restore
-      # ── VSCode 调试模板同步守卫（PLAN-DEVELOPER-EXPERIENCE §5.3）──────
-      # .vscode/ 被 .gitignore:31 忽略（编辑器个人配置不入库的既有策略），
-      # 故可入库的是 docs/vscode-launch.template.json，由脚本生成到本地。
-      # 本守卫校验模板里每条配置引用的 `npm run <script>` 与 `program`
-      # 入口**仍然存在于各 app 的真实 package.json**——脚本改名而模板没改时
-      # 调试会静默失效（启动即退出 / 断点不停），比直接报错难查得多。
-      # 零依赖、离线、秒级。
       - name: VSCode launch template sync
         run: npm run check:vscode-launch
 
