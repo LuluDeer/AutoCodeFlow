@@ -2680,6 +2680,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-desk/sessions/{sessionId}/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本人员工会话的产物列表（只读） */
+        get: operations["EmployeeDeskController_listSessionArtifacts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-desk/{employeeId}/access-requests": {
         parameters: {
             query?: never;
@@ -2710,6 +2727,23 @@ export interface paths {
         post?: never;
         /** 取消收藏员工（幂等） */
         delete: operations["EmployeeDeskController_unfavorite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-desk/{employeeId}/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本人可见的员工记忆（四域聚合只读面，可按 scope 收窄） */
+        get: operations["EmployeeDeskController_listMemories"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -10853,6 +10887,70 @@ export interface components {
         };
         EmployeeDeskListDto: {
             data: components["schemas"]["EmployeeDeskItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeDeskMemoryItemDto: {
+            /** @description 记忆正文（人话文本） */
+            content: string;
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /** @description 员工 ID（uuid） */
+            employeeId: string;
+            /** @description 记忆条目 ID（uuid） */
+            id: string;
+            /**
+             * @description 记忆域
+             * @enum {string}
+             */
+            scope: "private" | "team" | "role" | "task";
+            /**
+             * @description 敏感级
+             * @enum {string}
+             */
+            sensitivity: "public" | "internal" | "sensitive";
+            /**
+             * Format: date-time
+             * @description 过期时间（仅 task 域可能非空）
+             */
+            ttlAt?: string | null;
+            /**
+             * Format: date-time
+             * @description 更新时间（记忆行不可变，与 createdAt 同值）
+             */
+            updatedAt: string;
+        };
+        EmployeeDeskMemoryListDto: {
+            data: components["schemas"]["EmployeeDeskMemoryItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeDeskSessionArtifactItemDto: {
+            /** @description 按扩展名推导的 MIME 类型（未知扩展名为 application/octet-stream） */
+            contentType: string;
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /** @description 既有下载端点相对引用：/api/tasks/executions/{executionId}/artifacts/{name} */
+            downloadUrl: string;
+            /** @description 所属执行 ID（uuid） */
+            executionId: string;
+            /** @description 产物索引行 ID（uuid） */
+            id: string;
+            /** @description 产物文件名（裸文件名） */
+            name: string;
+            /** @description 字节数 */
+            size: number;
+        };
+        EmployeeDeskSessionArtifactListDto: {
+            data: components["schemas"]["EmployeeDeskSessionArtifactItemDto"][];
             page: number;
             pageSize: number;
             total: number;
@@ -20947,6 +21045,30 @@ export interface operations {
             };
         };
     };
+    EmployeeDeskController_listSessionArtifacts: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDeskSessionArtifactListDto"];
+                };
+            };
+        };
+    };
     EmployeeDeskController_createAccessRequest: {
         parameters: {
             query?: never;
@@ -21010,6 +21132,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeFavoriteResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_listMemories: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                /** @description 按记忆域收窄（private=仅本人 / team=团队共享 / role=岗位共享 / task=本人线程任务记忆）；省略=本人可见四域聚合 */
+                scope?: "private" | "team" | "role" | "task";
+            };
+            header?: never;
+            path: {
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDeskMemoryListDto"];
                 };
             };
         };
