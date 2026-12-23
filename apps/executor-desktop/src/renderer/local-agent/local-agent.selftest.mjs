@@ -1018,7 +1018,7 @@ await import('./git-write.selftest.mjs');
 // 成熟度 R12 D21：后台工作面板（纯投影 / 面板状态 / 控制器接线）。
 await import('./conversation/background-works.selftest.mjs');
 // 成熟度 R13 D22：上下文配额提示条（阈值 / 文案 / 组件 / 接线）。
-await import('./quota-banner.selftest.mjs');
+await import('./quota-banner.selftest.mjs'); await import('./conversation-flow-chrome.selftest.mjs'); // W2 横幅叠层清理
 // 成熟度 R14：Diff 内查找（纯 helper / 文案 / 组件键盘与高亮 / 接线）。
 await import('./diff-find.selftest.mjs');
 // 成熟度 R15：对话选区引用到输入框（纯 helper / 文案 / 浮动工具条 / 接线）。

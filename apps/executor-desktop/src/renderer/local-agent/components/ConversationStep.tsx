@@ -1,12 +1,11 @@
 /**
  * 对话流原子组件（Claude Desktop / Cursor 级重构）：
- * - 无边框助手正文 + 零依赖 MarkdownProse + 一键复制
+ * - 无边框助手正文（全宽、DESIGN.md 2.2 档位）+ 元信息/操作 hover 层 + 零依赖 MarkdownProse
  * - 极简 3 段式权限授权卡（左细琥珀边条 + 命令预览微栏一键复制 + 单行操作脚部）
  * - 保持全部导出符号、props、data-testid 与快捷键契约不变
  */
 import React, { useState } from 'react';
 import {
-  Bot,
   Check,
   ChevronRight,
   Copy,
@@ -330,33 +329,32 @@ export function ConversationMessage({
     );
   }
 
+  // W1（DESIGN.md 第 2 节）：助手消息去 chrome 税——无图标框/姓名/时间常驻行，
+  // 正文全宽；时间、复制、赞踩收进 hover / focus-within 悬浮层（键盘可达，
+  // 不用 display:none 删焦点序）。已复制/已反馈是状态信号，允许常驻显形。
+  const chromePinned = copied || currentFeedback !== null;
   return (
-    <div className="wb-msg is-assistant group/msg space-y-1.5">
-      <div className="flex items-center justify-between gap-2 text-ui-xs text-fg-muted">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-subtle text-fg-secondary"
-            aria-hidden="true"
-          >
-            <Bot className="size-3" />
-          </span>
-          <span className="font-medium text-fg-secondary">{lt('localWb4.conversation.agent')}</span>
-          {time ? (
-            <>
-              <span className="text-border-strong" aria-hidden="true">·</span>
-              <time className="text-ui-xs text-fg-subtle tabular-nums" dateTime={time}>
-                {formatClock(time)}
-              </time>
-            </>
-          ) : null}
-        </div>
+    <div className="wb-msg is-assistant group/msg relative">
+      <span className="sr-only">{lt('localWb4.conversation.agent')}</span>
+      <div
+        data-testid="wb-msg-actions"
+        className={cn(
+          'absolute -top-3 right-0 z-10 flex items-center gap-0.5 rounded-lg border border-border-subtle bg-popover px-1 py-0.5 shadow-sm transition-opacity',
+          chromePinned
+            ? 'opacity-100'
+            : 'pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100',
+        )}
+      >
+        {time ? (
+          <time className="px-1 text-ui-xs text-fg-subtle tabular-nums" dateTime={time}>
+            {formatClock(time)}
+          </time>
+        ) : null}
         <button
           type="button"
           className={cn(
-            'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-ui-xs font-medium transition-all cursor-pointer',
-            copied
-              ? 'opacity-100 text-success'
-              : 'opacity-0 text-fg-muted hover:bg-subtle hover:text-fg-primary group-hover/msg:opacity-100 focus-visible:opacity-100',
+            'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-ui-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+            copied ? 'text-success' : 'text-fg-muted hover:bg-subtle hover:text-fg-primary',
           )}
           onClick={handleCopyMessage}
           title={copied ? messageRenderT('messageRender.copied') : messageRenderT('messageRender.copyMessage')}
@@ -374,7 +372,7 @@ export function ConversationMessage({
               aria-pressed={currentFeedback === 'up'}
               onClick={() => handleFeedback('up')}
               className={cn(
-                'inline-flex shrink-0 items-center justify-center rounded-md px-1 py-0.5 transition-colors cursor-pointer',
+                'inline-flex shrink-0 items-center justify-center rounded-md px-1 py-0.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
                 currentFeedback === 'up'
                   ? 'bg-accent-soft text-accent'
                   : 'text-fg-muted hover:bg-subtle hover:text-fg-primary',
@@ -390,7 +388,7 @@ export function ConversationMessage({
               aria-pressed={currentFeedback === 'down'}
               onClick={() => handleFeedback('down')}
               className={cn(
-                'inline-flex shrink-0 items-center justify-center rounded-md px-1 py-0.5 transition-colors cursor-pointer',
+                'inline-flex shrink-0 items-center justify-center rounded-md px-1 py-0.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
                 currentFeedback === 'down'
                   ? 'bg-accent-soft text-accent'
                   : 'text-fg-muted hover:bg-subtle hover:text-fg-primary',
@@ -402,30 +400,22 @@ export function ConversationMessage({
         ) : null}
       </div>
 
-      <div className="min-w-0 pl-7 space-y-2">
-        <MessageText text={text} />
+      <div className="min-w-0 space-y-2">
+        <div className="[&_p]:text-[calc(var(--ui-font-size)_+_1px)] [&_p]:leading-[1.75] [&_li]:text-[calc(var(--ui-font-size)_+_1px)] [&_li]:leading-[1.75]">
+          <MessageText text={text} />
+        </div>
 
         {canShowFeedback ? (
           <span
             data-testid="wb-msg-feedback-notice"
             aria-live="polite"
-            className="text-ui-xs text-fg-muted"
+            className={cn('block text-ui-xs text-fg-muted', !feedbackState.notice && 'sr-only')}
           >
             {feedbackState.notice}
           </span>
         ) : null}
 
-        {detail && detail.trim() ? (
-          <details className="group pt-0.5">
-            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-ui-xs font-medium text-fg-muted hover:text-fg-primary select-none [&::-webkit-details-marker]:hidden">
-              <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
-              <span>{lt('localWb2.conclusion.details')}</span>
-            </summary>
-            <pre className="mt-1.5 max-h-64 overflow-auto rounded-lg border border-border-subtle bg-card p-2.5 font-mono text-ui-sm leading-relaxed text-fg-secondary whitespace-pre-wrap break-words">
-              {detail}
-            </pre>
-          </details>
-        ) : null}
+
       </div>
     </div>
   );

@@ -242,6 +242,16 @@ try {
   ok(String(byTestId(tree, 'wb-msg-feedback-up')[0].props.title).length > 0, 'title 来自文案');
   eq(byTestId(tree, 'wb-msg-feedback-notice')[0].props['aria-live'], 'polite', 'aria-live 区域存在');
   eq(textOf(byTestId(tree, 'wb-msg-feedback-notice')[0]), '', '初始无提示');
+  // W1 去 chrome 税（DESIGN.md 第 2 节）：操作/元信息进 hover+focus-within 层，
+  // 正文无 pl-7 缩进、走助手正文档位；按钮仍在焦点序（非 display:none）。
+  const actions = byTestId(tree, 'wb-msg-actions');
+  eq(actions.length, 1, 'W1：助手消息有 hover 操作层');
+  ok(String(actions[0].props.className).includes('opacity-0'), 'W1：操作层默认不常驻');
+  ok(String(actions[0].props.className).includes('group-hover/msg:opacity-100'), 'W1：hover 显形');
+  ok(String(actions[0].props.className).includes('group-focus-within/msg:opacity-100'), 'W1：键盘 focus-within 显形');
+  ok(!walk(tree).some((n) => String(n.props?.className ?? '').split(' ').includes('pl-7')), 'W1：正文无 pl-7 缩进');
+  ok(walk(tree).some((n) => String(n.props?.className ?? '').includes('leading-[1.75]')), 'W1：正文 1.75 行高档');
+  ok(walk(tree).some((n) => String(n.props?.className ?? '').includes('calc(var(--ui-font-size)_+_1px)')), 'W1：正文字号随基准 +1px');
 
   tree = env.render(ConversationStep, { ...base, role: 'user' });
   eq(byTestId(tree, 'wb-msg-feedback').length, 0, 'user 消息不显示反馈');
