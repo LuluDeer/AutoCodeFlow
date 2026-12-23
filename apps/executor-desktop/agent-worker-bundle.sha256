@@ -96,3 +96,8 @@ source-digest: 78b70f497638997ee810bdc291f7b4d2e7ec3af7e32772b0566261ba6d215604
 27844d948a10f7e14bd836b9153f530dd7c32090276144260afd32004f07be95  dist/index.js
 
 # 2026-12-22（R31 桌面端成熟度轮）：按本轮源改动重打并回填 ① 源码语义摘要与 ② 产物字节哈希（665efa21f995… → 27844d948a10…）。
+# 2026-12-23（吸收 dependabot PR #251：executor-desktop minor/patch 组升级）：
+#   esbuild 内联依赖树 ⇒ 仅依赖变更、worker 输入源码零改动，source-digest 不变，
+#   字节哈希按 CI run 51223427284 desktop-bundle-drift 实测回填（actual=5e4514e6…）。
+source-digest: 78b70f497638997ee810bdc291f7b4d2e7ec3af7e32772b0566261ba6d215604
+5e4514e6536c8bf5576d3c942f29b72d4c2ee502a39cfbf89844bdf58fa8d4c5  index.js
