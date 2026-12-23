@@ -2950,5 +2950,17 @@
   "参数非法（VALIDATION_FAILED）：过滤参数非法（与列表同一套时间窗口径）；limit 非 1..10000 的整数": "Invalid parameters (VALIDATION_FAILED): invalid filter parameters (same time-window rules as the list); limit is not an integer in 1..10000",
   "是否支持显式 scope=session 的会话级同参免审（按工具名服务端白名单判定；非白名单工具显式 session 会被拒绝）": "Whether explicit scope=session same-argument session-level auto-approval is supported (determined server-side by tool-name allowlist; explicit session for non-allowlisted tools is rejected)",
   "批准作用域（仅 decision=grant 有效）：once=只批准本次、不派生会话级免审；session=派生本会话同工具同参数的免审（仅白名单工具；缺省=session，与既有行为等价）。deny/withdraw 忽略本字段": "Approval scope (only meaningful when decision=grant): once=approve this request only and do not derive a session-level auto-approval; session=derive same-tool same-arguments auto-approval for this session (allowlisted tools only; default=session, identical to prior behavior). deny/withdraw ignore this field",
-  "接受执行器共享令牌，或属于当前启用管理员的未撤销 access JWT（role=ADMIN、账户启用、会话版本匹配、sid 对应会话未吊销）。JWT 通道与 jwt.strategy 共用同一份会话有效性判定；登出、改密、停用、降权或单会话吊销后立即失效。": "Accepts the executor shared token, or a non-revoked access JWT belonging to the current enabled admin (role=ADMIN, active account, matching sessionVersion, and sid session not revoked). The JWT channel shares the same session-validity check as jwt.strategy; logout, password change, disable, demotion, or single-session revocation takes effect immediately."
+  "接受执行器共享令牌，或属于当前启用管理员的未撤销 access JWT（role=ADMIN、账户启用、会话版本匹配、sid 对应会话未吊销）。JWT 通道与 jwt.strategy 共用同一份会话有效性判定；登出、改密、停用、降权或单会话吊销后立即失效。": "Accepts the executor shared token, or a non-revoked access JWT belonging to the current enabled admin (role=ADMIN, active account, matching sessionVersion, and sid session not revoked). The JWT channel shares the same session-validity check as jwt.strategy; logout, password change, disable, demotion, or single-session revocation takes effect immediately.",
+  "本人可见的员工记忆（四域聚合只读面，可按 scope 收窄）": "Employee memories visible to me (read-only aggregate across the four scopes, optionally narrowed by scope)",
+  "本人员工会话的产物列表（只读）": "Artifacts of my employee session (read-only)",
+  "按记忆域收窄（private=仅本人 / team=团队共享 / role=岗位共享 / task=本人线程任务记忆）；省略=本人可见四域聚合": "Narrow by memory scope (private=mine only / team=team-shared / role=role-shared / task=task memory on my threads); omitted = aggregate of all four scopes visible to me",
+  "记忆条目 ID（uuid）": "Memory entry ID (uuid)",
+  "记忆域": "Memory scope",
+  "记忆正文（人话文本）": "Memory content (human-readable text)",
+  "更新时间（记忆行不可变，与 createdAt 同值）": "Update time (memory rows are immutable; same value as createdAt)",
+  "过期时间（仅 task 域可能非空）": "Expiry time (may be non-null only for the task scope)",
+  "产物索引行 ID（uuid）": "Artifact index row ID (uuid)",
+  "所属执行 ID（uuid）": "Owning execution ID (uuid)",
+  "按扩展名推导的 MIME 类型（未知扩展名为 application/octet-stream）": "MIME type derived from the file extension (application/octet-stream for unknown extensions)",
+  "既有下载端点相对引用：/api/tasks/executions/{executionId}/artifacts/{name}": "Relative reference to the existing download endpoint: /api/tasks/executions/{executionId}/artifacts/{name}"
 }
