@@ -192,7 +192,11 @@ describe("R304 · 撤销历史读面的部分表达式索引可用性（真 PG�
        SELECT $1, $2, jsonb_build_object('sessionId', $3 || '-' || g::text),
               NOW() - (g || ' seconds')::interval
          FROM generate_series(1, 2000) AS g`,
-      [AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION, AGENT_SESSION_GRANT_AUDIT_RESOURCE, `r304-${RUN}`],
+      [
+        AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
+        AGENT_SESSION_GRANT_AUDIT_RESOURCE,
+        `r304-${RUN}`,
+      ],
     );
     // `ANALYZE` 只采样统计信息、不改数据行；`audit_logs` 是 append-only，
     // 这里动的是 planner 的统计依据，不影响任何业务事实。
