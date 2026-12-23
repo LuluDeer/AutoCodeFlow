@@ -1127,18 +1127,24 @@ jobs:
   # 取第三条：分片不跑 coverage，本 job 在 develop push 上跑**一次全量 + coverage**。
   # 成本不增：改造前**每个**事件都跑一次全量+coverage；改造后 PR 只跑分片（4 片
   # 并行，墙钟 ~1/4），develop push 仍是一次全量+coverage（与改造前同一份工作）。
-  admin-web-coverage:
+  # ── admin-web 覆盖率门（4 分片 + 合并）──────────────────────────────
+  # 改造前：单 job 全量 `npm test -- --coverage`，develop push 实测 981s（run
+  # 51229782669），是整轮墙钟最长单项。分片本身在 PR 侧已验证（4×109 文件、
+  # 3522 例零重复），但覆盖率阈值是**全局百分比**，单片只 import 1/4 文件、
+  # 其余按 0% 进分母 ⇒ 每片必然低于阈值（旧注释实测 50.16% vs 72%）。
+  # 现改为：4 片各自跑 `--coverage --coverage.reporter=json`（各片阈值临时置 0，
+  # 只产出 coverage-final.json）→ 合并 job 用 scripts/merge-admin-web-coverage.mjs
+  # 按 Istanbul CoverageMap 合并后判与 vite.config.ts **同源**的全局阈值。
+  # 合并口径与全量单跑等价：同一语句任一片覆盖即算覆盖（并集）。
+  admin-web-coverage-shard:
     runs-on: ubuntu-24.04
-    # 沿用改造前那个「lint → i18n → build → vitest --coverage」job 的 20 min 预算：
-    # 本 job 只承担其中 vitest 段（lint/i18n/build 已移到 admin-web-build，那边仍是
-    # 20 min）。没有单独收紧是因为覆盖率插桩会让同一套件比无插桩慢一截，而本任务
-    # 不触发远端 CI、拿不到 CI 侧该段的实测值——宁可用既有预算也不写一个凭猜的数。
-    # 20 → 30：CI 实测该套件（forks 池 + coverage 插桩，4 核 runner）波动大——
-    # run 49799868444 为 14m07s，run 49813840172 跑到 20m00s 仅完成 505/590 文件被
-    # 截断（conclusion=cancelled）。放宽上限，避免整轮被单 job 噪声拖红。
-    timeout-minutes: 30
+    timeout-minutes: 20
     needs: [admin-web-build, changes]
     if: (needs.changes.outputs.web == 'true') && (github.event_name != 'pull_request' && github.event_name != 'schedule')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -1153,12 +1159,48 @@ jobs:
         with:
           name: admin-web-dist
           path: apps/admin-web/dist
-      # 与改造前 admin-web-build 末尾那一条**逐字相同**：全量 + `--coverage`，
-      # 阈值由 vite.config.ts 的 test.coverage.thresholds 生效（stmts 72 / branches 68
-      # / functions 62 / lines 74）。这一条是分片化之后唯一不变的全局覆盖率口径。
-      - name: Unit tests (full suite + coverage gate)
-        run: npm test -- --coverage
+      # `--coverage.thresholds.*=0`：分片只负责产出 JSON，阈值统一由合并 job 判
+      # （否则每片按全局分母必红——这正是旧注释否决「片 1 带 coverage」的原因）。
+      - name: Unit tests (shard ${{ matrix.shard }}/4, coverage json)
+        run: >-
+          npx vitest run --shard=${{ matrix.shard }}/4 --maxWorkers=4
+          --coverage --coverage.reporter=json
+          --coverage.reportsDirectory=coverage-shards/shard-${{ matrix.shard }}
+          --coverage.thresholds.statements=0 --coverage.thresholds.branches=0
+          --coverage.thresholds.functions=0 --coverage.thresholds.lines=0
         working-directory: apps/admin-web
+      - name: Upload shard coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: admin-web-coverage-shard-${{ matrix.shard }}
+          path: apps/admin-web/coverage-shards/shard-${{ matrix.shard }}/coverage-final.json
+          retention-days: 3
+          if-no-files-found: error
+
+  admin-web-coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: [admin-web-coverage-shard, changes]
+    if: (needs.changes.outputs.web == 'true') && (github.event_name != 'pull_request' && github.event_name != 'schedule')
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: apps/admin-web/package-lock.json
+      # 合并脚本要 import @vitest/istanbul-lib-coverage（apps/admin-web 的传递依赖）。
+      - run: npm ci
+        working-directory: apps/admin-web
+      - name: Download shard coverages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: admin-web-coverage-shard-*
+          path: apps/admin-web/coverage-shards
+      - name: Merge coverage and enforce global thresholds
+        run: |
+          node scripts/merge-admin-web-coverage.mjs --selftest
+          node scripts/merge-admin-web-coverage.mjs --dir apps/admin-web/coverage-shards --expect 4
 
   # ── Lighthouse CI 性能监控 ────────────────────────────────────
   # 自动化前端性能审计，防止性能回归。在 admin-web-build 之后运行，复用

@@ -6,6 +6,8 @@
     "module": "ESNext",
     "skipLibCheck": true,
     "types": ["node"],
+    /* coverage-thresholds.json 被 vite.config.ts 直接 import（单一事实源） */
+    "resolveJsonModule": true,
 
     /* Bundler mode */
     "moduleResolution": "Bundler",

@@ -80,7 +80,7 @@ ls scripts/*selftest* | wc -l                                                   
 | `npm run typecheck:all` / `lint:all` | 类型 / 规范（executor-node 的 `lint:node` 显式跳过，ARCH-20） |
 | `bash scripts/e2e-full.sh` | 全链 e2e 编排（`SKIP_DOCKER=1` 复用外部 PG/Redis），见 [e2e-testing.md](e2e-testing.md) |
 
-## CI 里的测试相关 job（ci.yml 实测 46 个 job）
+## CI 里的测试相关 job（ci.yml 实测 47 个 job）
 
 | job | 内容 |
 |---|---|
@@ -89,7 +89,7 @@ ls scripts/*selftest* | wc -l                                                   
 | `executor-node-test` / `acf-cli-test` / `mcp-server-test` / `autocodeflow-node-sdk-test` | 各包 build/typecheck + 测试（node-sdk 带 coverage） |
 | `admin-web-build` / `windows-admin-web` | `admin-web-build`：lint + i18n 守卫 + `tsc -b` + `vite build`，把 `dist/` 上传成 `admin-web-dist` artifact（**不再跑 vitest**）；`windows-admin-web`：同一份 lint + build 的 Windows 侧口径 |
 | `admin-web-test` | **PR 门**：vitest 四分片（`--shard=N/4`，matrix `shard: [1,2,3,4]`），下载 `admin-web-dist` 后 `npx vitest run --shard=N/4 --maxWorkers=4`；不带 coverage（见下节「admin-web 分片」） |
-| `admin-web-coverage` | **develop push / 手动门**：下载 `admin-web-dist` → `npm test -- --coverage`（全量一遍，唯一致覆盖率门 `72/68/62/74` 的 job） |
+| `admin-web-coverage` | **develop push / 手动门**：`admin-web-coverage-shard` 四分片产 JSON → 合并 job 判全局阈值 `72/68/62/74`（与 `vite.config.ts` 同源） |
 | `executor-python-test` / `autoflow-sdk-python-test` / `python-packages-test` / `registry-pypi-test` | pytest（python 3.12；python-packages-test 为 http/notify/db/ai 四包矩阵） |
 | `windows-node-tests` | windows-latest 上 executor-node / acf-cli / mcp-server 单测（Windows 兼容基线，R15-3.5） |
 | `e2e-full` | ubuntu 全链（legacy 四份 spec：`e2e-full.spec.js` 48 例 + `e2e-python-executor` 1 例 + `e2e-ui09-mobile` 2 例 + `e2e-release-chain-fullstack` 1 例 = 52 例；PG/Redis 由 services 提供，`SKIP_DOCKER=1`）。⚠️ step 名仍写 `Run 48-case full-chain e2e`——48 只是首份 spec 的数，四份合计 52；同 job 头注释在 Windows 侧又写「29 例」，读 CI 文案请以本表为准 |
@@ -190,54 +190,44 @@ npx --node-options="--experimental-vm-modules --max-old-space-size=4096" jest --
 npm run typecheck:specs
 ```
 
-## admin-web：构建与测试拆开 + 四分片（2026-12-02 起）
+## admin-web：构建、测试与覆盖率分片（2026-12-02 分片；2026-12-23 覆盖率分片合并）
 
-改造前 `admin-web-build` 是 `lint → i18n → build → npm test -- --coverage` 一条龙串行（[审计 P2](../../archive/audits/2026-12-01-optimization/test-suite.md)：vitest 段实测 360 s，CI 墙钟约 20 min）。现拆成三个 job，**判据一条不少、测试内容与 vitest 配置一字未改**：
+改造前 `admin-web-build` 是 `lint → i18n → build → npm test -- --coverage` 一条龙串行（[审计 P2](../../archive/audits/2026-12-01-optimization/test-suite.md)）。现拆成四个 job，**判据一条不少、测试内容与 vitest 配置一字未改**：
 
 | job | 触发 | 做什么 |
 |---|---|---|
 | `admin-web-build` | 非 schedule（原样） | lint / i18n 守卫 / `tsc -b` + `vite build`；上传 `admin-web-dist`（整包 dist，`if-no-files-found: error`）+ 保留原有 `admin-web-sourcemaps`（30 天）归档 |
 | `admin-web-test` | **`pull_request`** | matrix `shard: [1,2,3,4]`，下载 `admin-web-dist` 到 `apps/admin-web/dist` 后跑 `npx vitest run --shard=${{ matrix.shard }}/4 --maxWorkers=4`。**不跑 coverage** |
-| `admin-web-coverage` | **`push`(develop) / `workflow_dispatch`** | 下载同一份 artifact → `npm test -- --coverage`（全量一遍），唯一执行 `coverage.thresholds` 的 job |
+| `admin-web-coverage-shard` | **`push`(develop) / `workflow_dispatch`** | matrix `shard: [1,2,3,4]`，下载同一份 artifact 后跑 `npx vitest run --shard=N/4 --maxWorkers=4 --coverage --coverage.reporter=json`；各片 `coverage.thresholds.*=0`（只产 JSON，不按全局分母误判），上传 `admin-web-coverage-shard-N` |
+| `admin-web-coverage` | 同上 | 下载 4 份 artifact → `node scripts/merge-admin-web-coverage.mjs --dir apps/admin-web/coverage-shards --expect 4`：Istanbul `CoverageMap` 合并后判**与 `vite.config.ts` 同源**的全局阈值（`apps/admin-web/coverage-thresholds.json`） |
 
-口径与改造前一致的两点：`concurrency`（同分支旧跑自动取消）与 npm 缓存（`setup-node` 的 `cache: npm` + `apps/admin-web/package-lock.json`）都沿用；`schedule` 仍由 QA-08 旁路（build 不跑 ⇒ 两个测试 job 也不跑）。
+口径与改造前一致的点：`concurrency`（同分支旧跑自动取消）、npm 缓存（`setup-node` 的 `cache: npm` + `apps/admin-web/package-lock.json`）都沿用；`schedule` 仍由 QA-08 旁路（build 不跑 ⇒ 两个测试 job 也不跑）。
 
-### 分片实测（本机 16 核 / 12 GB，`--maxWorkers=4`，dist 已就位）
+### 分片 + 合并等价性（2026-12-23 本机实测）
 
-| 分片 | 文件 | 用例 | 墙钟 |
+分片能力早在 2026-12-02 已用于 PR 门（`vitest --shard=N/4` 按 spec 路径 sha1 排序切片，是**文件划分**，不按用例/耗时）。覆盖率此前不参与分片，因为阈值是**全局百分比**：单片只 import 1/4 文件、其余按 0% 进分母 ⇒ 每片必然低于阈值（旧实测 50.16% vs 72%）。
+
+2026-12-23 起改为「4 片产 JSON + 合并门」，合并口径与全量单跑等价（同一语句任一片覆盖即算覆盖）：
+
+| 口径 | 文件 | 用例 | statements / branches / functions / lines |
 |---|---|---|---|
-| 1/4 | 109 | **933**（全绿） | 88.8 s |
-| 2/4 | 109 | **849**（848 passed + 1 skipped） | 87.1 s |
-| 3/4 | 109 | **860**（全绿） | 90.5 s |
-| 4/4 | 109 | **880**（全绿） | 93.2 s |
-| **合计/并集** | **436** | **3522**（3521 + 1 skipped） | 最大片 93.2 s |
-| 对照：同树全量一次 | **436** | **3522**（3521 + 1 skipped） | **355.5 s** |
+| 4 片合并（`--expect 4`） | 638 个测试文件 → 724 个被覆盖率文件 | 1449+1202+1318+1450 = 5419（1 skipped） | 85.44 / 78.16 / 81.26 / 88.06 |
+| 全量单跑（`npm test -- --coverage` 对照） | 638 | 5418 passed + 1 skipped | 85.44 / 78.16 / 81.26 / 88.06 |
 
-- **并集 = 全量的证据**：4 片各自 `--reporter=json` 落盘后，`testResults[].name` 求并集 = **436 个文件**、「落在两片以上」的文件 **0 个**、全量里有而分片里没有的文件 **0 个**；用例数之和 933+849+860+880 = **3522**，与全量一次的 3522 **逐字相等**。片数内文件数 109×4 = 436 也正好铺满。
-- **为什么它天然是划分**：`vitest` 的 `BaseSequencer.shard()` 把 spec 路径的 sha1 排序后按 `calculateShardRange` 切片（`node_modules/vitest/dist` 实测源码），是按**文件**均分，不按用例数、不按耗时 ⇒ 唯一风险是不均衡，不是漏跑。
-- **不均衡度**：用例数极差 1.10×（933/849）、墙钟极差 1.07×（87–93 s）。远好于 admin-api 那组（1.67× / 1.24×），因为前端 spec 体量分布比后端均匀。
-- **墙钟收益**：单机口径 355.5 s → 93.2 s（3.8×）；CI 侧 4 核 runner 的折算值见 ci.yml 的 `timeout-minutes` 注释（本页不写没测过的 CI 数字）。
-
-### coverage 为什么不在分片里跑（实测，不是取舍偏好）
-
-`vitest run --shard=1/4 --coverage` 实测：**933 个用例全绿、109 个文件全过，但 exit 1**——
-
-```text
-ERROR: Coverage for statements (50.16%) does not meet global threshold (72%)
-ERROR: Coverage for branches   (43.89%) does not meet global threshold (68%)
-ERROR: Coverage for functions  (43.41%) does not meet global threshold (62%)
-ERROR: Coverage for lines      (52.16%) does not meet global threshold (74%)
-```
-
-原因不是抖动：`coverage.include` 是 `src/**/*.{ts,tsx}`，分片只 import 1/4 的文件，其余按 0% 进**全局分母**。所以「只在 shard 1 跑 coverage」在数学上不成立；「各片产 json 再合并」要新增 devDependency（`istanbul-merge`）并自己实现阈值比较（合并后的语义与本地单跑不同源）。**取第三条**：分片不跑 coverage，`admin-web-coverage` 在 develop push 跑一次全量 + coverage —— 零新依赖、阈值语义与改造前逐字相同，且 PR 侧的覆盖率门让位给「develop push 必跑」，与同文件 `admin-api-coverage`（`if: github.event_name == 'schedule' || github.ref == 'refs/heads/develop'`）的既有口径同源。
+合并脚本自带 6 条反证自检（少片 / 空片 / 畸形 JSON / 阈值不足 / 跨片并集 / 正常绿），且缺片、空片、`total=0` 一律结构红，不按「有几份算几份」放行。CI 侧 4 核 runner 的墙钟预计从全量 981s 降到 ~5-7m（各片并行；首次真跑后按日志收严 timeout）。
 
 ### 复现命令
 
 ```bash
 cd apps/admin-web
 npx vitest run --maxWorkers=4                                      # 全量（对照口径）
-for n in 1 2 3 4; do npx vitest run --shard=$n/4 --maxWorkers=4; done   # 四片
-npx vitest run --shard=1/4 --coverage --maxWorkers=4                # 复现上面的 exit 1
+for n in 1 2 3 4; do
+  npx vitest run --shard=$n/4 --maxWorkers=4 --coverage --coverage.reporter=json \
+    --coverage.reportsDirectory=coverage-shards/shard-$n \
+    --coverage.thresholds.statements=0 --coverage.thresholds.branches=0 \
+    --coverage.thresholds.functions=0 --coverage.thresholds.lines=0
+done
+cd ../.. && node scripts/merge-admin-web-coverage.mjs --dir apps/admin-web/coverage-shards --expect 4
 ```
 
 ## coverage 门槛（以 apps/admin-api/package.json jest 配置为准）

@@ -26,7 +26,7 @@ sudo ./deploy.sh --mode source --env production --i-know-its-production --build
 
 | Workflow | 触发 | 作用 |
 |---|---|---|
-| `ci.yml` | push/PR（main、develop）、手动、cron | 46 个 job 的全量质量门禁（下表） |
+| `ci.yml` | push/PR（main、develop）、手动、cron | 47 个 job 的全量质量门禁（下表） |
 | `release.yml` | `push tags v*` | `version-guard`（6 处核对）→ npm 3 包（`@autocodeflow/sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server`）+ PyPI（`autoflow-sdk`，OIDC）发布 → `demote-sdk-release` |
 | `release-desktop.yml` | `push tags desktop-v*` | 桌面端安装包（NSIS/dmg/AppImage/deb + `latest*.yml` + `SHA256SUMS.txt`）三平台构建与 GitHub Release `latest` 发布，与平台 4 包发布解耦 |
 | `release-please.yml` | push main | 汇总 conventional commits → 单一 root 条目（`.`）开/更新 Release PR（自动广播 4 包 + 文档版本 + 根 `CHANGELOG.md`），合并后自动打 `v*` tag |
@@ -40,7 +40,7 @@ sudo ./deploy.sh --mode source --env production --i-know-its-production --build
 ## CI 面板（.github/workflows/ci.yml）
 
 - 触发：push/PR 到 `main`、`develop`；`workflow_dispatch`；定时 `schedule`（nightly 迁移漂移/长程演练——schedule 触发时常规 push/PR 套件按 `if: github.event_name != 'schedule'` 旁路，仅跑 schedule 专项检查）。
-- 并发组：`ci-${{ github.ref }}`，同分支旧跑自动取消。共 **46 个 job**：
+- 并发组：`ci-${{ github.ref }}`，同分支旧跑自动取消。共 **47 个 job**：
 
 | 分组 | Job（要点） |
 |---|---|
@@ -49,6 +49,7 @@ sudo ./deploy.sh --mode source --env production --i-know-its-production --build
 | 镜像闸 | `docker-multiarch-build`：admin-api / executor-node / executor-python 三镜像 matrix，`linux/amd64+arm64` **只 build 不 push**（BUG-20） |
 | admin-api | `admin-api-test`（PG16+Redis7 services；typecheck+lint+jest coverage+迁移+e2e `--runInBand`）；`admin-api-migrations`（空库全链 203 个迁移 + 二跑幂等守卫 + 每次触发均执行 revert drill 与副作用断言；schedule 轮追加实体/迁移漂移检查） |
 | Node 包 | `executor-node-test`、`acf-cli-test`、`mcp-server-test`、`autocodeflow-node-sdk-test`（coverage）、`admin-web-build`（lint+build） |
+| admin-web | `admin-web-build`（lint+i18n+tsc+build，上传 `admin-web-dist`）；PR 门 `admin-web-test` 四分片；develop push 的 `admin-web-coverage-shard` 四分片（`--coverage --coverage.reporter=json`，各片阈值临时置 0）+ `admin-web-coverage` 合并 job（`scripts/merge-admin-web-coverage.mjs` 按 Istanbul 并集合并后判与 `vite.config.ts` 同源的全局阈值）；`admin-web-lighthouse` 性能审计 |
 | 安全 | `npm-audit`（5 项目 matrix，moderate 红灯，GHSA 豁免清单 fail-closed）；`lockfile-integrity`（8 项目含 `packages/docs-site` 执行 `npm ci --dry-run --ignore-scripts` 防锁文件漂移）；`secret-scan`（gitleaks 全量历史） |
 | Python | `executor-python-test`、`autoflow-sdk-python-test`、`python-packages-test`（autocodeflow-http/notify/db/ai matrix）、`registry-pypi-test`（均 py3.12） |
 | 桌面端 | `desktop-bundle-drift`（ncc 重打 bundle 与入库产物 diff，W-18）；`desktop-linux-bundle`（AppImage+deb，PR/手动）；`desktop-e2e-smoke`（Playwright _electron 8 例，windows，**每次 develop push**） |
