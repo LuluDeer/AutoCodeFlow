@@ -10,6 +10,7 @@ import { join, dirname, isAbsolute } from 'node:path';
 import { visualizer } from 'rollup-plugin-visualizer';
 // F-30（DEEP_REVIEW 0ef3bbe）：首帧主题脚本的单一来源。
 import { THEME_INIT_SCRIPT } from './src/theme/tokens.ts';
+import coverageThresholds from './coverage-thresholds.json';
 
 dotenv.config();
 
@@ -343,12 +344,9 @@ export default defineConfig({
       reportsDirectory: 'coverage',
       include: ['src/**/*.{ts,tsx}'],
       exclude: ['src/**/*.{test,spec}.{ts,tsx}', 'src/e2e/**', 'src/main.tsx', 'src/types/generated/**'],
-      thresholds: {
-        statements: 72,
-        branches: 68,
-        functions: 62,
-        lines: 74,
-      },
+      // 单一事实源：CI 的 4 分片合并门（scripts/merge-admin-web-coverage.mjs）
+      // 读同一个 JSON；改阈值只改这一处，避免分片门与全量门各说各话。
+      thresholds: coverageThresholds,
     },
     server: {
       deps: {
