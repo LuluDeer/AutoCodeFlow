@@ -2313,7 +2313,7 @@
   "相对预算单位（RU）；无 token 样本，仅按轮次与能力提示投影，不折算真实成本": "Relative budget unit (RU); no token sample available, projected only from turns and capability hints, not converted to real cost.",
   "相对预算口径说明与钳制理由（无 token 样本、不折算真实成本）": "Relative budget basis and clamping rationale (no token sample, not converted to real cost).",
   "短事实快照（reason/runMode/deletedStatus 等标量；写入侧保证不含 env 密钥）": "Short fact snapshot (scalars such as reason/runMode/deletedStatus; the write side guarantees it never contains env secrets)",
-  "短语仅接受 allow / allow once / 允许 / 批准 / deny / 拒绝；处置人取当前登录管理员，策略指纹由服务端当前策略快照重算，请求体自报一律忽略。": "Accepted phrases: allow or its Chinese-language equivalent / allow once / approve or its Chinese-language equivalent / deny or its Chinese-language equivalent. The decider is the current logged-in admin and the policy fingerprint is recomputed from the server's current policy snapshot; any self-reported value in the request body is ignored.",
+  "短语仅接受 allow / allow once / 允许 / 批准 / deny / 拒绝；处置人取当前登录用户（普通用户仅限本人会话），策略指纹由服务端当前策略快照重算，请求体自报一律忽略。": "Accepted phrases: allow or its Chinese-language equivalent / allow once / approve or its Chinese-language equivalent / deny or its Chinese-language equivalent. The decider is the current logged-in user (regular users only for their own sessions) and the policy fingerprint is recomputed from the server's current policy snapshot; any self-reported value in the request body is ignored.",
   "硬阈值：usage >= hardLimit 记 exceeded": "Hard threshold: usage >= hardLimit is recorded as exceeded",
   "硬阈单位；缺省按调用次数，旧配置零漂移": "Hard threshold unit; defaults to call count, legacy configuration has zero drift",
   "确定性 slug：workbench-<cardHash 前 8>": "Deterministic slug: workbench-<first 8 of cardHash>",
