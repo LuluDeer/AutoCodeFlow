@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-23 · 客户端数字员工第三模式一期）
+
+- **依据**：ADR-054（客户端数字员工原生模块，第三模式）；用户拍板「先 ADR 再一期原生模块」，员工形态按拟人化同事+聊天优先（原型 v2 用户确认满意），三模式切换用展开式胶囊（选中才显示文字，解英文标签占位）。分支 `feat/client-employee-module`，基线 develop@d25cc19。
+- **切片清单**：A 三模式 IA（ModeSwitch/nav employee Tab 键 8/命令面板/深链白名单）；B 主进程数据层（employee-desk 操作 + 14 IPC channel + preload 桥，复用 acf-console 登录态）；C 后端会话归属 USER 放行（detail/messages/cancel/steer/审批 grant/deny/phrase/stream 限本人会话，非本人同形 404，ADMIN 不变，list/export 不放）；D 员工 UI 三栏；E 展开式胶囊；F v2 同事形态（联系人列表+聊天线程+「他记得的事/正在跟进」抽屉）。集成期 size-caps 三处函数体超限（ipc.ts/EmployeeModule/SessionPane）以纯拆分/helper 抽取降回阈值，未改基线、未加 ALLOW。
+- **验证（最高：单测/内存替身 + 静态守卫，未越级）**：executor-desktop typecheck:renderer 与主进程 tsc 零错误；test:renderer 全链 exit 0（含 employee selftest 8/8）；改动文件 eslint（renderer/main 配置）零问题；admin-api 归属 spec 11/11；check:size-caps 全量通过。**未做**：真 Electron 点击路径、真后端联调、真 PG、make check 全量（本机无 CodeGraph）、截图级视觉验收（无浏览器二进制）。
+- **openapi 残余**：swagger:export 本机 OOM 未跑；phrase 描述一行已手工同步 openapi.json、openapi-en-map（键+英文值）、admin-web generated api-types 三处。CI 仍需跑生成链复核（api-types-drift 守卫为准）。
+- **边界/残余（二期）**：主动汇报（需触发器/定时）、记忆接口人话面、本地能力进会话工具循环（目录/应用级授权）、派活到本机 personal 执行器与产物回流会话、SSE 流式（本期轮询 detail）。发布搭 desktop-v1.13.0 同车，不单独发版。推送/PR 由维护者经批准后进行，本轮仅本地提交。
+
 ## 本次交接（2026-12-22 · R37 发布冲刺：R36 遗留清零 + 21 条新审计缺陷 + CI 全绿攻坚）
 
 - **依据 / 计划**：唯一台账 [2026-12-22-r37-release-sprint.md](plan/rounds/2026-12-22-r37-release-sprint.md)（已接 `rounds/README.md`）；本机证据 `artifacts/verification/r37/`（`AUDIT-{WEB,DESKTOP,API,PLATFORM,RELEASE}.md` 等，不入库）。基线 `develop@d202d25fd`（R36 收口 + 并入 origin/develop 的 7 个依赖 bump）。
