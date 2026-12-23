@@ -31,13 +31,6 @@ import type {
 
 const { Text } = Typography;
 
-/** 作用域 → 展示键（只做标签映射，不承担判定）。 */
-const SCOPE_LABEL_KEY: Record<CapabilityInstallScopeType, string> = {
-  user: 'capabilities.install.scope.user',
-  project: 'capabilities.install.scope.project',
-  employee: 'capabilities.install.scope.employee',
-};
-
 /**
  * 安装弹窗：选作用域（+ project/employee 目标）后调安装端点。
  *
@@ -58,6 +51,14 @@ export function InstallScopeModal({
   onDone: () => void;
 }) {
   const { t } = useTranslation();
+
+  /** 作用域标签：写成字面量键而不是 t(变量)，i18n 守卫按源码文本抽取键名。 */
+  const scopeLabel = (value: CapabilityInstallScopeType): string =>
+    value === 'user'
+      ? t('capabilities.install.scope.user')
+      : value === 'project'
+        ? t('capabilities.install.scope.project')
+        : t('capabilities.install.scope.employee');
   const [scopeType, setScopeType] = useState<CapabilityInstallScopeType>('user');
   const [scopeId, setScopeId] = useState<string | undefined>(undefined);
 
@@ -114,7 +115,7 @@ export function InstallScopeModal({
             value={scopeType}
             options={(['user', 'project', 'employee'] as const).map((value) => ({
               value,
-              label: t(SCOPE_LABEL_KEY[value]),
+              label: scopeLabel(value),
             }))}
             onChange={(value) => {
               setScopeType(value);

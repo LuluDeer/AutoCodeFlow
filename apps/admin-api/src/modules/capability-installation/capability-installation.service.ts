@@ -1,4 +1,4 @@
-import { Inject, Injectable, Optional } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, IsNull, type Repository } from "typeorm";
 import {
@@ -82,6 +82,8 @@ interface ScopeTarget {
  */
 @Injectable()
 export class CapabilityInstallationService {
+  private readonly logger = new Logger(CapabilityInstallationService.name);
+
   constructor(
     @InjectRepository(CapabilityInstallation)
     private readonly repo: Repository<CapabilityInstallation>,
@@ -138,14 +140,28 @@ export class CapabilityInstallationService {
     await this.assertScopeAccessible(row.scopeType, row.scopeId, actor);
     const cap = await this.capabilities.findOne(row.capabilityId);
     if (!row.uninstalledAt) {
-      row.uninstalledAt = new Date();
-      await this.repo.save(row);
-      await this.writeAudit(
-        "capability.uninstall",
-        row,
-        { key: cap.key },
-        actor,
+      // ADR-026：把「读到的状态」挪进 WHERE——期间被别人卸载过就命中 0 行，
+      // 让位（幂等返回、不重复写审计），而不是整行 save 把别人的写入盖回去。
+      const uninstalledAt = new Date();
+      const res = await this.repo.update(
+        { id: row.id, uninstalledAt: IsNull() },
+        { uninstalledAt },
       );
+      if (res.affected) {
+        row.uninstalledAt = uninstalledAt;
+        await this.writeAudit(
+          "capability.uninstall",
+          row,
+          { key: cap.key },
+          actor,
+        );
+      } else {
+        this.logger.warn(
+          `capability installation ${row.id} 已在校验后被卸载，本次卸载让位（幂等）`,
+        );
+        const latest = await this.repo.findOne({ where: { id: row.id } });
+        if (latest) return this.toView(latest, cap);
+      }
     }
     return this.toView(row, cap);
   }
@@ -297,9 +313,25 @@ export class CapabilityInstallationService {
   ): Promise<CapabilityInstallationView> {
     if (existing.version === version) return this.toView(existing, cap);
     const from = existing.version;
+    const contentHash = cap.contentHash ?? null;
+    // ADR-026：版本快照的改写带上「读到的版本」与「仍在装」两个前置条件。
+    // 并发下另一条已把它升到别的版本 → 命中 0 行，让位并回到最新行，不覆盖别人。
+    const res = await this.repo.update(
+      { id: existing.id, version: from, uninstalledAt: IsNull() },
+      { version, contentHash },
+    );
+    if (!res.affected) {
+      this.logger.warn(
+        `capability installation ${existing.id} 已在校验后被并发升级或卸载，本次升级让位`,
+      );
+      const latest = await this.repo.findOne({ where: { id: existing.id } });
+      if (!latest) {
+        throw new AppError(ErrorCode.CAPABILITY_INSTALLATION_NOT_FOUND);
+      }
+      return this.toView(latest, cap);
+    }
     existing.version = version;
-    existing.contentHash = cap.contentHash ?? null;
-    await this.repo.save(existing);
+    existing.contentHash = contentHash;
     await this.writeAudit(
       "capability.install",
       existing,

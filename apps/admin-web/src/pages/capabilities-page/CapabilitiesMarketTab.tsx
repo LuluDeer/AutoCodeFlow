@@ -200,6 +200,13 @@ export default function CapabilitiesMarketTab() {
     return row.updateAvailable ? 'updateAvailable' : 'installed';
   }
 
+  /** 三态标签：字面量键而非 t(模板串)，i18n 守卫按源码文本抽取键名。 */
+  function installStateLabel(state: MarketInstallState): string {
+    if (state === 'notInstalled') return t('capabilities.install.state.notInstalled');
+    if (state === 'updateAvailable') return t('capabilities.install.state.updateAvailable');
+    return t('capabilities.install.state.installed');
+  }
+
   /** 过滤变化一律回到第 1 页：留在第 3 页看新条件会得到"空结果"的假象。 */
   function applyFilters(next: Partial<MarketFilters>) {
     setFilters((prev) => ({ ...prev, ...next }));
@@ -250,7 +257,7 @@ export default function CapabilitiesMarketTab() {
         return (
           <Space size={4}>
             <Tag color={color} data-testid={`market-install-state-${row.key}`}>
-              {t(`capabilities.install.state.${state}`)}
+              {installStateLabel(state)}
             </Tag>
             <Button
               type="link"

@@ -21,7 +21,25 @@ jest.mock("@nestjs/common", () => {
     () =>
     (..._args: unknown[]): void =>
       undefined;
-  return { Injectable: noop, Optional: noop, Inject: noop };
+  // Logger 是被测代码在「条件写让位」分支里用的（ADR-026 决策 3：命中 0 行就 warn
+  // 让位，不要抛 500）；此处给一个不打印的替身，避免用例输出噪声。
+  class LoggerStub {
+    constructor(..._args: unknown[]) {
+      void _args;
+    }
+    warn(..._args: unknown[]): void {
+      void _args;
+    }
+    log(..._args: unknown[]): void {
+      void _args;
+    }
+  }
+  return {
+    Injectable: noop,
+    Optional: noop,
+    Inject: noop,
+    Logger: LoggerStub,
+  };
 });
 
 jest.mock("@nestjs/typeorm", () => ({
@@ -157,6 +175,17 @@ function makeInstallRepo(seed: Row[] = []) {
       installedAt: new Date(Date.UTC(2026, 11, 23, 0, 0, seq)),
       ...input,
     })),
+    // ADR-026 之后服务用「带前置条件」的 update 改写卸载时刻与版本快照：
+    // 这里按 PG 语义实现——criteria 全部匹配才命中，返回 { affected }。
+    update: jest.fn(async (criteria: unknown, partial: Row) => {
+      let affected = 0;
+      rows.forEach((row, index) => {
+        if (!matchWhere(row, criteria)) return;
+        rows[index] = { ...row, ...partial };
+        affected += 1;
+      });
+      return { affected };
+    }),
     save: jest.fn(async (entity: Row) => {
       const clash = rows.some(
         (row) =>
@@ -361,7 +390,10 @@ describe("CapabilityInstallationService · 安装幂等（部分唯一索引语�
     const second = await service.uninstall(installed.id, SELF);
 
     expect(second.uninstalledAt).toEqual(stamp);
-    expect(repo.save).toHaveBeenCalledTimes(2); // 1 次安装 + 1 次卸载
+    // 写次数是「幂等」的直接证据：安装走整行 save 一次、卸载走条件 update 一次，
+    // 第二次卸载既不 update 也不 save（ADR-026 之后卸载不再整行 save）。
+    expect(repo.save).toHaveBeenCalledTimes(1);
+    expect(repo.update).toHaveBeenCalledTimes(1);
     expect(audit.log.mock.calls.map((call) => (call[0] as Row).action)).toEqual(
       ["capability.install", "capability.uninstall"],
     );
