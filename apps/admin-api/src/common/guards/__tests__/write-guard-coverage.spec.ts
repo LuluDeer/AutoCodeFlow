@@ -670,6 +670,10 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         // 撤销；任一失败只回 JSON 错误，**不 302 回跳**（否则就是开放重定向）。
         "OAuthTokenController.revoke",
         "OAuthTokenController.token",
+        // Wave 3 W3-5：IM 审批回调，@Public + HMAC-SHA256 签名与 ±5min 时间窗校验，密钥缺失 fail-closed 503。
+        "ApprovalImController.callback",
+        // Wave 4 W4-1：OpenAI 兼容 /v1/chat/completions 机器面，@Public + LlmGatewayKeyGuard 校验 acf_ API Key。
+        "LlmGatewayController.chatCompletions",
       ].sort(),
     );
   });
@@ -705,6 +709,29 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         // `owner_user_id = $2 AND scope='private'` 谓词（0 行 404，不泄露存在性），
         // 成功删除后由 MemoryService.deletePrivate 落 `memory:write` 证据。
         "MemoryController.remove",
+        // Wave 3：私人记忆更新条件 UPDATE（owner_user_id + scope='private'）后落 'memory:write' 证据。
+        "MemoryController.updatePrivate",
+        // Wave 3：员工目标 7 条写端点均走 EmployeeGoalService 属主/授权校验并落 'employee-goal:write' 证据。
+        "EmployeeGoalController.create",
+        "EmployeeGoalController.update",
+        "EmployeeGoalController.transition",
+        "EmployeeGoalController.addMilestone",
+        "EmployeeGoalController.updateMilestone",
+        "EmployeeGoalController.removeMilestone",
+        "EmployeeGoalController.toggleMilestone",
+        // Wave 3：知识文档更新/归档/恢复均走属主或 ADMIN 校验并在 kb-doc.service 落 'kb-doc:write' 证据。
+        "KbDocController.update",
+        "KbDocController.archive",
+        "KbDocController.restore",
+        // Wave 4 W4-3：预设更新/删除校验属主或 ADMIN 并落 'run-preset:write' 证据。
+        "RunPresetsController.update",
+        "RunPresetsController.remove",
+        // Wave 4 W4-4：资产移交 5 端点先校验发起人/接收人/属主/ADMIN，成功后落 'asset-transfer:write' 证据。
+        "AssetTransferController.preview",
+        "AssetTransferController.create",
+        "AssetTransferController.confirm",
+        "AssetTransferController.reject",
+        "AssetTransferController.cancel",
         "TaskBatchController.batchDelete",
         "TaskController.analyzeExecution",
         "TaskController.batchDelete",

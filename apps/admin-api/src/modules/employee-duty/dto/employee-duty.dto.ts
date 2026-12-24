@@ -1,0 +1,386 @@
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { Type } from "class-transformer";
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsObject,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+  ValidateIf,
+} from "class-validator";
+
+import { PageQueryDto } from "../../../common/dto/pagination.dto";
+import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
+import {
+  DUTY_INTERVAL_MAX,
+  DUTY_INTERVAL_MIN,
+  DUTY_RUN_STATUSES,
+  DUTY_SCOPE_TYPES,
+  DUTY_TRIGGER_SOURCES,
+  type DutyActionConfig,
+  type DutyScopeType,
+  type DutyTriggerConditions,
+} from "../employee-duty.constants";
+
+/** charter 名称长度上限。 */
+export const DUTY_NAME_MAX = 100;
+/** 范围引用长度上限。 */
+export const DUTY_SCOPE_REF_MAX = 128;
+
+/**
+ * POST /employee-duty：新建值守职责 charter。
+ *
+ * `intervalMinutes` 5..1440；`actionConfig.actionType` 必须在动作词表内；
+ * 非 `global_readonly` 范围必须带 `scopeRef`。
+ */
+export class CreateEmployeeDutyCharterDto {
+  @ApiProperty({ maxLength: DUTY_NAME_MAX, description: "职责配置名称" })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(DUTY_NAME_MAX)
+  name: string;
+
+  @ApiProperty({ format: "uuid", description: "归属数字员工主键" })
+  @IsUuidShape()
+  employeeId: string;
+
+  @ApiProperty({ enum: DUTY_SCOPE_TYPES, description: "职责范围类型" })
+  @IsIn([...DUTY_SCOPE_TYPES])
+  scopeType: DutyScopeType;
+
+  @ApiPropertyOptional({
+    maxLength: DUTY_SCOPE_REF_MAX,
+    description: "范围引用：项目 / 技能 / 队列标识；全局只读范围留空",
+  })
+  @ValidateIf(
+    (dto: CreateEmployeeDutyCharterDto) => dto.scopeType !== "global_readonly",
+  )
+  @IsString()
+  @MaxLength(DUTY_SCOPE_REF_MAX)
+  scopeRef?: string;
+
+  @ApiProperty({
+    type: Number,
+    minimum: DUTY_INTERVAL_MIN,
+    maximum: DUTY_INTERVAL_MAX,
+    description: "巡检周期（分钟，5 到 1440）",
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(DUTY_INTERVAL_MIN)
+  @Max(DUTY_INTERVAL_MAX)
+  intervalMinutes: number;
+
+  @ApiPropertyOptional({
+    type: Object,
+    description: "触发条件：关键词 / 事件类型 / 最低优先级（空对象 = 不约束）",
+  })
+  @IsOptional()
+  @IsObject()
+  triggerConditions?: DutyTriggerConditions;
+
+  @ApiProperty({
+    type: Object,
+    description: "动作策略：动作类型 + 接收目标 + 模板参数",
+  })
+  @IsObject()
+  actionConfig: DutyActionConfig;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description: "冷却窗口（分钟），缺省 30",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(1440)
+  cooldownMinutes?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description: "每小时运行次数上限，缺省 10",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  maxRunsPerHour?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    description: "预算配额上限（单位计数，空 = 不限制）",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  budgetQuotaLimit?: number | null;
+
+  @ApiPropertyOptional({ description: "是否启用，缺省 true" })
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+}
+
+/** PATCH /employee-duty/:id：部分更新，全部字段可选，必须带期望版本号做 CAS。 */
+export class UpdateEmployeeDutyCharterDto {
+  @ApiProperty({ type: Number, description: "当前配置版本号（CAS 比对）" })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  expectedVersion: number;
+
+  @ApiPropertyOptional({ maxLength: DUTY_NAME_MAX })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(DUTY_NAME_MAX)
+  name?: string;
+
+  @ApiPropertyOptional({ enum: DUTY_SCOPE_TYPES })
+  @IsOptional()
+  @IsIn([...DUTY_SCOPE_TYPES])
+  scopeType?: DutyScopeType;
+
+  @ApiPropertyOptional({ maxLength: DUTY_SCOPE_REF_MAX })
+  @IsOptional()
+  @IsString()
+  @MaxLength(DUTY_SCOPE_REF_MAX)
+  scopeRef?: string | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: DUTY_INTERVAL_MIN,
+    maximum: DUTY_INTERVAL_MAX,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(DUTY_INTERVAL_MIN)
+  @Max(DUTY_INTERVAL_MAX)
+  intervalMinutes?: number;
+
+  @ApiPropertyOptional({ type: Object })
+  @IsOptional()
+  @IsObject()
+  triggerConditions?: DutyTriggerConditions;
+
+  @ApiPropertyOptional({ type: Object })
+  @IsOptional()
+  @IsObject()
+  actionConfig?: DutyActionConfig;
+
+  @ApiPropertyOptional({ type: Number })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(1440)
+  cooldownMinutes?: number;
+
+  @ApiPropertyOptional({ type: Number })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  maxRunsPerHour?: number;
+
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  budgetQuotaLimit?: number | null;
+
+  @ApiPropertyOptional({ description: "是否启用" })
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+}
+
+/** POST /employee-duty/:id/toggle：启停切换（带 CAS 版本号）。 */
+export class ToggleCharterDto {
+  @ApiProperty({ type: Number, description: "当前配置版本号（CAS 比对）" })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  expectedVersion: number;
+
+  @ApiProperty({ description: "目标启停状态" })
+  @IsBoolean()
+  enabled: boolean;
+}
+
+/** GET /employee-duty 列表过滤 + 分页。 */
+export class ListChartersQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({ description: "按启停状态过滤" })
+  @IsOptional()
+  @IsBoolean()
+  @Type(() => Boolean)
+  enabled?: boolean;
+
+  @ApiPropertyOptional({ format: "uuid", description: "按归属数字员工过滤" })
+  @IsOptional()
+  @IsUuidShape()
+  employeeId?: string;
+}
+
+/** GET /employee-duty/:id/runs 账本过滤 + 分页。 */
+export class ListRunsQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({
+    enum: DUTY_RUN_STATUSES,
+    description: "按账本状态过滤",
+  })
+  @IsOptional()
+  @IsIn([...DUTY_RUN_STATUSES])
+  status?: (typeof DUTY_RUN_STATUSES)[number];
+}
+
+// ── 响应 DTO（OpenAPI schema 收口；字段对齐 service `toView` / `runView`） ──
+
+/** 巡检账本响应体。 */
+export class DutyRunResponseDto {
+  @ApiProperty({ format: "uuid" })
+  id: string;
+
+  @ApiProperty({ format: "uuid" })
+  charterId: string;
+
+  @ApiProperty({ enum: DUTY_RUN_STATUSES })
+  status: (typeof DUTY_RUN_STATUSES)[number];
+
+  @ApiProperty({ enum: DUTY_TRIGGER_SOURCES })
+  triggerSource: (typeof DUTY_TRIGGER_SOURCES)[number];
+
+  @ApiProperty({ type: Number })
+  matchedCount: number;
+
+  @ApiPropertyOptional({ nullable: true })
+  summary: string | null;
+
+  @ApiProperty({ type: Number })
+  unitUsage: number;
+
+  @ApiPropertyOptional({ nullable: true })
+  error: string | null;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  startedAt: Date;
+
+  @ApiPropertyOptional({ type: String, format: "date-time", nullable: true })
+  finishedAt: Date | null;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  createdAt: Date;
+}
+
+/** 值守职责 charter 响应体。 */
+export class DutyCharterResponseDto {
+  @ApiProperty({ format: "uuid" })
+  id: string;
+
+  @ApiProperty({ maxLength: DUTY_NAME_MAX })
+  name: string;
+
+  @ApiProperty({ format: "uuid" })
+  employeeId: string;
+
+  @ApiProperty({ enum: DUTY_SCOPE_TYPES })
+  scopeType: DutyScopeType;
+
+  @ApiPropertyOptional({ maxLength: DUTY_SCOPE_REF_MAX, nullable: true })
+  scopeRef: string | null;
+
+  @ApiProperty({ type: Number })
+  intervalMinutes: number;
+
+  @ApiPropertyOptional({ type: Object })
+  triggerConditions: DutyTriggerConditions;
+
+  @ApiProperty({ type: Object })
+  actionConfig: DutyActionConfig;
+
+  @ApiProperty({ type: Number })
+  cooldownMinutes: number;
+
+  @ApiProperty({ type: Number })
+  maxRunsPerHour: number;
+
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  budgetQuotaLimit: number | null;
+
+  @ApiProperty({})
+  enabled: boolean;
+
+  @ApiProperty({ type: Number })
+  version: number;
+
+  @ApiPropertyOptional({ type: String, format: "date-time", nullable: true })
+  lastRunAt: Date | null;
+
+  @ApiProperty({ type: Number })
+  createdBy: number;
+
+  @ApiProperty({ type: Number })
+  updatedBy: number;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  createdAt: Date;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  updatedAt: Date;
+}
+
+/** 详情响应体：charter 本体 + 最近账本摘要。 */
+export class DutyCharterDetailDto extends DutyCharterResponseDto {
+  @ApiProperty({ type: [DutyRunResponseDto] })
+  recentRuns: DutyRunResponseDto[];
+}
+
+/** 手动 / 定时触发结果响应体。 */
+export class DutyRunOutcomeDto {
+  @ApiProperty({})
+  claimed: boolean;
+
+  @ApiPropertyOptional({ type: DutyRunResponseDto, nullable: true })
+  run: DutyRunResponseDto | null;
+}
+
+/** charter 列表信封：`{ items, total, page, pageSize }`。 */
+export class DutyCharterListDto {
+  @ApiProperty({ type: [DutyCharterResponseDto] })
+  items: DutyCharterResponseDto[];
+
+  @ApiProperty()
+  total: number;
+
+  @ApiProperty()
+  page: number;
+
+  @ApiProperty()
+  pageSize: number;
+}
+
+/** 账本列表信封：`{ items, total, page, pageSize }`。 */
+export class DutyRunListDto {
+  @ApiProperty({ type: [DutyRunResponseDto] })
+  items: DutyRunResponseDto[];
+
+  @ApiProperty()
+  total: number;
+
+  @ApiProperty()
+  page: number;
+
+  @ApiProperty()
+  pageSize: number;
+}

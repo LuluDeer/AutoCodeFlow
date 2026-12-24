@@ -177,6 +177,54 @@ export const CREDENTIAL_EXEMPTION_KINDS = [
  */
 export const CREDENTIAL_COLUMN_EXEMPTIONS = [
   {
+    file: "apps/admin-api/src/modules/asset-transfer/entities/asset-transfer-report.entity.ts",
+    property: "reason",
+    kind: "not-a-credential",
+    note: "移交业务原因说明文本（非凭据），列表/详情需要展示原因字段。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "apiKeyId",
+    kind: "not-a-credential",
+    note: "调用日志关联的 API Key UUID 外键（非 Key 字符串本体），展示与按 Key 过滤需要返回。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "promptTokens",
+    kind: "not-a-credential",
+    note: "模型输入 token 计数指标（非凭据 token），用量统计核心字段。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "completionTokens",
+    kind: "not-a-credential",
+    note: "模型输出 token 计数指标（非凭据 token），用量统计核心字段。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-key-policy.entity.ts",
+    property: "apiKeyId",
+    kind: "not-a-credential",
+    note: "Key 策略关联的 API Key UUID 外键（非 Key 字符串本体），策略查询与过滤需要返回。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-rate-bucket.entity.ts",
+    property: "apiKeyId",
+    kind: "not-a-credential",
+    note: "限流桶关联的 API Key UUID 外键（非 Key 字符串本体），按 Key 限流聚合需要。",
+  },
+  {
+    file: "apps/admin-api/src/modules/my-todo/entities/my-todo-reminder.entity.ts",
+    property: "credentialId",
+    kind: "not-a-credential",
+    note: "提醒账本关联的用户凭据 UUID 外键（非凭据明文），待办聚合与去重过滤需要返回。",
+  },
+  {
+    file: "apps/admin-api/src/modules/my-todo/entities/my-todo-reminder.entity.ts",
+    property: "expiresAt",
+    kind: "not-a-credential",
+    note: "凭据到期时间戳（注释含到期/凭据触发信号，非凭据值），倒计时展示需要返回。",
+  },
+  {
     file: "apps/admin-api/src/modules/a2a/entities/a2a-task-callback.entity.ts",
     property: "secretCiphertext",
     kind: "sanitized-at-write",

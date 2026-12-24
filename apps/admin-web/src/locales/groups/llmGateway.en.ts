@@ -1,0 +1,57 @@
+// i18n group (en) — unit `llmGateway`: OpenAI-compatible gateway admin panel (aliases / key policies / call logs).
+
+export default {
+  'llmGateway.title': 'LLM Gateway',
+  'llmGateway.description':
+    'OpenAI-compatible gateway: stable model aliases, per-key model allowlists and per-minute rate limits, call logs.',
+
+  'llmGateway.tab.aliases': 'Model aliases',
+  'llmGateway.tab.policies': 'Key policies',
+  'llmGateway.tab.logs': 'Call logs',
+
+  // ── Model aliases ─────────────────────────────────────────────────────
+  'llmGateway.aliases.hint':
+    'An alias points to a registered provider and model; aliases may chain to another alias. Targets are validated and cycles are rejected on save.',
+  'llmGateway.aliases.save': 'Save alias mapping',
+  'llmGateway.aliases.saved': 'Alias mapping saved',
+  'llmGateway.aliases.providerPlaceholder': 'Registered provider id',
+  'llmGateway.aliases.modelPlaceholder': 'Model name',
+  'llmGateway.alias.fast': 'Fast',
+  'llmGateway.alias.balanced': 'Balanced',
+  'llmGateway.alias.reasoning': 'Reasoning',
+
+  // ── Key policies ───────────────────────────────────────────────────────
+  'llmGateway.policies.hint':
+    'Per-API-key model allowlist and per-minute call limit. Keys without a policy are allowed by default.',
+  'llmGateway.policies.col.key': 'Key',
+  'llmGateway.policies.col.allowedModels': 'Model allowlist',
+  'llmGateway.policies.col.rateLimit': 'Calls / minute',
+  'llmGateway.policies.col.enabled': 'Enabled',
+  'llmGateway.policies.col.actions': 'Actions',
+  'llmGateway.policies.edit': 'Edit',
+  'llmGateway.policies.delete': 'Delete',
+  'llmGateway.policies.deleteConfirm':
+    'Delete the gateway policy for this key? It falls back to default allow after deletion.',
+  'llmGateway.policies.save': 'Save policy',
+  'llmGateway.policies.saved': 'Policy saved',
+  'llmGateway.policies.empty': 'No key policy yet',
+  'llmGateway.policies.modelsPlaceholder': 'Type a model name and press Enter; empty means unrestricted',
+  'llmGateway.policies.rateLimitPlaceholder': 'Empty means unlimited',
+
+  // ── Call logs ─────────────────────────────────────────────────────────
+  'llmGateway.logs.col.time': 'Time',
+  'llmGateway.logs.col.requested': 'Requested model',
+  'llmGateway.logs.col.resolved': 'Resolved model',
+  'llmGateway.logs.col.status': 'Status',
+  'llmGateway.logs.col.tokens': 'Tokens',
+  'llmGateway.logs.col.latency': 'Latency',
+  'llmGateway.logs.col.error': 'Error code',
+  'llmGateway.logs.status.ok': 'Success',
+  'llmGateway.logs.status.error': 'Upstream failed',
+  'llmGateway.logs.status.denied': 'Denied by allowlist',
+  'llmGateway.logs.status.rate_limited': 'Rate limited',
+  'llmGateway.logs.filter.status': 'Status filter',
+  'llmGateway.logs.refresh': 'Refresh',
+  'llmGateway.logs.empty': 'No call records yet',
+  'llmGateway.common.loadFailed': 'Failed to load',
+};

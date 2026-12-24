@@ -570,6 +570,29 @@
         ],
         "type": "object"
       },
+      "ActivePlanResponseDto": {
+        "properties": {
+          "card": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PlanCardResponseDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
+          "grant": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PlanGrantResponseDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
       "AddMilestoneDto": {
         "properties": {
           "dueAt": {
@@ -599,6 +622,60 @@
         },
         "required": [
           "title"
+        ],
+        "type": "object"
+      },
+      "AdhocRunDto": {
+        "properties": {
+          "executorAddress": {
+            "description": "SOP 指派目标执行器地址（executorId 缺省时的替代形态）",
+            "type": "string",
+            "x-i18n-en": "Executor address for SOP assignment (alternative when executorId is absent)"
+          },
+          "executorId": {
+            "description": "SOP 指派目标执行器 ID（仅目标类型为 sop 时可选）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Target executor ID for SOP assignment (optional when target kind is sop)"
+          },
+          "name": {
+            "description": "实例化任务名（任务模板目标可选；缺省用目标名称）",
+            "type": "string",
+            "x-i18n-en": "Instantiated task name (optional for task template target; defaults to target name)"
+          },
+          "paramsSchema": {
+            "description": "参数模式数组",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Parameter schema array"
+          },
+          "targetId": {
+            "description": "目标主键",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Target primary key"
+          },
+          "targetKind": {
+            "description": "目标类型",
+            "enum": [
+              "sop",
+              "task_template"
+            ],
+            "type": "string",
+            "x-i18n-en": "Target kind"
+          },
+          "values": {
+            "description": "默认参数值（键与参数模式字段名对齐）",
+            "type": "object",
+            "x-i18n-en": "Default parameter values (keys aligned to schema field names)"
+          }
+        },
+        "required": [
+          "targetKind",
+          "targetId",
+          "paramsSchema"
         ],
         "type": "object"
       },
@@ -3698,6 +3775,27 @@
         ],
         "type": "object"
       },
+      "AliasTargetDto": {
+        "properties": {
+          "model": {
+            "description": "模型名",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Model name"
+          },
+          "providerId": {
+            "description": "AI 提供方注册表标识",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Provider identifier in the AI registry"
+          }
+        },
+        "required": [
+          "providerId",
+          "model"
+        ],
+        "type": "object"
+      },
       "ApiKeyCreateResponseDto": {
         "properties": {
           "agentRef": {
@@ -5350,6 +5448,29 @@
         ],
         "type": "object"
       },
+      "ApproveCardDto": {
+        "properties": {
+          "allowedScope": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PlanScopeDto"
+              }
+            ],
+            "description": "批准时收紧后的授权范围（须为提案范围子集）",
+            "x-i18n-en": "Narrowed scope submitted on approval (must be a subset of the proposed scope)"
+          },
+          "digest": {
+            "description": "客户端持有的当前卡摘要指纹（与服务端不符即拒绝）",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Digest of the current card held by the client; rejected if it does not match the server-side card"
+          }
+        },
+        "required": [
+          "digest"
+        ],
+        "type": "object"
+      },
       "ArtifactManifestItemDto": {
         "properties": {
           "name": {
@@ -5448,6 +5569,185 @@
           "name",
           "size",
           "sha256"
+        ],
+        "type": "object"
+      },
+      "AssetTransferItemDto": {
+        "properties": {
+          "count": {
+            "type": "number"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "count",
+          "ids",
+          "labels"
+        ],
+        "type": "object"
+      },
+      "AssetTransferPageResponseDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetTransferReportDto"
+            },
+            "type": "array"
+          },
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/AssetTransferReportDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "list",
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "AssetTransferPreviewResponseDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetTransferItemDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AssetTransferReportDto": {
+        "properties": {
+          "confirmedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "confirmedBy": {
+            "nullable": true,
+            "type": "number"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "fromUserId": {
+            "type": "number"
+          },
+          "id": {
+            "type": "string"
+          },
+          "initiatorId": {
+            "type": "number"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetTransferItemDto"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "resultSummary": {
+            "items": {
+              "$ref": "#/components/schemas/AssetTransferResultEntryDto"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "pending_confirmation",
+              "confirmed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "toUserId": {
+            "type": "number"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "fromUserId",
+          "toUserId",
+          "initiatorId",
+          "status",
+          "reason",
+          "items",
+          "resultSummary",
+          "confirmedBy",
+          "confirmedAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "AssetTransferResultEntryDto": {
+        "properties": {
+          "affected": {
+            "type": "number"
+          },
+          "count": {
+            "type": "number"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "count",
+          "ids",
+          "affected"
         ],
         "type": "object"
       },
@@ -5777,6 +6077,54 @@
         ],
         "type": "object"
       },
+      "AutoScoreMemoriesDto": {
+        "properties": {
+          "dryRun": {
+            "default": false,
+            "description": "只算不写库的预览模式",
+            "type": "boolean",
+            "x-i18n-en": "Preview mode: compute only, do not write to the database"
+          },
+          "employeeId": {
+            "description": "只对指定员工的记忆打分（UUID 形态）",
+            "type": "string",
+            "x-i18n-en": "Only score memories for the given employee (UUID format)"
+          },
+          "limit": {
+            "default": 100,
+            "description": "本轮处理条数上限，缺省 100，上限 500",
+            "type": "number",
+            "x-i18n-en": "Upper bound on rows processed in this round, default 100, cap 500"
+          }
+        },
+        "type": "object"
+      },
+      "AutoScoreResultDto": {
+        "properties": {
+          "dryRun": {
+            "type": "boolean"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/ScoredMemoryDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "number"
+          },
+          "updated": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "dryRun",
+          "total",
+          "updated",
+          "results"
+        ],
+        "type": "object"
+      },
       "BatchCreateEmployeeGrantDto": {
         "properties": {
           "expiryAt": {
@@ -5946,7 +6294,7 @@
           "failed": {
             "description": "失败条数",
             "type": "number",
-            "x-i18n-en": "Failed count"
+            "x-i18n-en": "Number of failed items"
           },
           "results": {
             "items": {
@@ -5957,7 +6305,7 @@
           "succeeded": {
             "description": "成功条数",
             "type": "number",
-            "x-i18n-en": "Succeeded count"
+            "x-i18n-en": "Number of succeeded items"
           },
           "total": {
             "description": "去重后总条目数",
@@ -6085,6 +6433,214 @@
         },
         "required": [
           "executorId"
+        ],
+        "type": "object"
+      },
+      "BulkDelegationsDto": {
+        "properties": {
+          "action": {
+            "description": "批量动作",
+            "enum": [
+              "cancel"
+            ],
+            "type": "string",
+            "x-i18n-en": "Bulk action"
+          },
+          "dryRun": {
+            "default": false,
+            "description": "预览模式：只校验不落库",
+            "type": "boolean",
+            "x-i18n-en": "Preview mode: validate only, do not persist"
+          },
+          "ids": {
+            "description": "委派单 id 列表（去重后 1..200）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array",
+            "x-i18n-en": "Delegation ID list (1..200 after deduplication)"
+          }
+        },
+        "required": [
+          "action",
+          "ids"
+        ],
+        "type": "object"
+      },
+      "BulkItemResultDto": {
+        "properties": {
+          "errorCode": {
+            "description": "失败错误码（成功时缺省）",
+            "type": "string",
+            "x-i18n-en": "Failure error code (omitted on success)"
+          },
+          "id": {
+            "description": "条目标识（工作项 / 通知 / 委派单 id）",
+            "type": "string",
+            "x-i18n-en": "Item identifier (work-item / notification / delegation ID)"
+          },
+          "message": {
+            "description": "面向用户的中文失败原因",
+            "type": "string",
+            "x-i18n-en": "User-facing failure reason"
+          },
+          "ok": {
+            "description": "该项是否处理成功",
+            "type": "boolean",
+            "x-i18n-en": "Whether this item was processed successfully"
+          }
+        },
+        "required": [
+          "id",
+          "ok"
+        ],
+        "type": "object"
+      },
+      "BulkNotificationsDto": {
+        "properties": {
+          "action": {
+            "description": "批量动作",
+            "enum": [
+              "mark_read"
+            ],
+            "type": "string",
+            "x-i18n-en": "Bulk action"
+          },
+          "dryRun": {
+            "default": false,
+            "description": "预览模式：只校验不落库",
+            "type": "boolean",
+            "x-i18n-en": "Preview mode: validate only, do not persist"
+          },
+          "ids": {
+            "description": "通知 id 列表（去重后 1..200）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array",
+            "x-i18n-en": "Notification ID list (1..200 after deduplication)"
+          }
+        },
+        "required": [
+          "action",
+          "ids"
+        ],
+        "type": "object"
+      },
+      "BulkRunResultDto": {
+        "properties": {
+          "dryRun": {
+            "description": "是否为预览模式（dryRun 不写库）",
+            "type": "boolean",
+            "x-i18n-en": "Whether this is preview mode (dryRun does not write to the database)"
+          },
+          "failed": {
+            "description": "失败条数",
+            "type": "number",
+            "x-i18n-en": "Number of failed items"
+          },
+          "results": {
+            "description": "逐项结果，顺序与入参一致",
+            "items": {
+              "$ref": "#/components/schemas/BulkItemResultDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Per-item results, in the same order as the request"
+          },
+          "succeeded": {
+            "description": "成功条数",
+            "type": "number",
+            "x-i18n-en": "Number of succeeded items"
+          },
+          "total": {
+            "description": "去重后的请求条目总数",
+            "type": "number",
+            "x-i18n-en": "Total requested items after deduplication"
+          }
+        },
+        "required": [
+          "total",
+          "succeeded",
+          "failed",
+          "dryRun",
+          "results"
+        ],
+        "type": "object"
+      },
+      "BulkWorkItemParamsDto": {
+        "properties": {
+          "employeeId": {
+            "description": "assign 动作的目标员工标识",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Target employee ID for the assign action"
+          },
+          "priority": {
+            "description": "set_priority 动作的优先级",
+            "type": "number",
+            "x-i18n-en": "Priority for the set_priority action"
+          },
+          "status": {
+            "description": "set_status 动作的目标状态",
+            "enum": [
+              "created",
+              "assigned",
+              "running",
+              "blocked",
+              "escalated",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string",
+            "x-i18n-en": "Target state for the set_status action"
+          }
+        },
+        "type": "object"
+      },
+      "BulkWorkItemsDto": {
+        "properties": {
+          "action": {
+            "description": "批量动作",
+            "enum": [
+              "assign",
+              "set_status",
+              "set_priority",
+              "close"
+            ],
+            "type": "string",
+            "x-i18n-en": "Bulk action"
+          },
+          "dryRun": {
+            "default": false,
+            "description": "预览模式：只校验不落库",
+            "type": "boolean",
+            "x-i18n-en": "Preview mode: validate only, do not persist"
+          },
+          "ids": {
+            "description": "工作项 id 列表（去重后 1..200）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array",
+            "x-i18n-en": "Work-item ID list (1..200 after deduplication)"
+          },
+          "params": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BulkWorkItemParamsDto"
+              }
+            ],
+            "description": "动作参数",
+            "x-i18n-en": "Action parameters"
+          }
+        },
+        "required": [
+          "action",
+          "ids"
         ],
         "type": "object"
       },
@@ -6896,7 +7452,7 @@
             "description": "是否启用",
             "example": true,
             "type": "boolean",
-            "x-i18n-en": "Whether the provider is enabled"
+            "x-i18n-en": "Whether enabled"
           },
           "id": {
             "description": "capability UUID",
@@ -7019,6 +7575,139 @@
         "required": [
           "success",
           "message"
+        ],
+        "type": "object"
+      },
+      "ChatCompletionChoiceDto": {
+        "properties": {
+          "finish_reason": {
+            "type": "string"
+          },
+          "index": {
+            "type": "number"
+          },
+          "message": {
+            "$ref": "#/components/schemas/ChatCompletionMessageDto"
+          }
+        },
+        "required": [
+          "index",
+          "message",
+          "finish_reason"
+        ],
+        "type": "object"
+      },
+      "ChatCompletionMessageDto": {
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "system",
+              "user",
+              "assistant",
+              "tool"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "type": "object"
+      },
+      "ChatCompletionRequestDto": {
+        "properties": {
+          "max_tokens": {
+            "description": "最大输出 token 数",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Maximum output token count"
+          },
+          "messages": {
+            "description": "消息数组（role + 字符串 / 片段数组 content）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Message array (role plus string or parts-array content)"
+          },
+          "model": {
+            "description": "模型名或稳定别名",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Model name or stable alias"
+          },
+          "stream": {
+            "description": "是否流式返回（SSE）",
+            "type": "boolean",
+            "x-i18n-en": "Whether to stream the response (SSE)"
+          },
+          "temperature": {
+            "description": "采样温度",
+            "minimum": 0,
+            "type": "number",
+            "x-i18n-en": "Sampling temperature"
+          }
+        },
+        "required": [
+          "model",
+          "messages"
+        ],
+        "type": "object"
+      },
+      "ChatCompletionResponseDto": {
+        "properties": {
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/ChatCompletionChoiceDto"
+            },
+            "type": "array"
+          },
+          "created": {
+            "type": "number"
+          },
+          "id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ChatCompletionUsageDto"
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "created",
+          "model",
+          "choices",
+          "usage"
+        ],
+        "type": "object"
+      },
+      "ChatCompletionUsageDto": {
+        "properties": {
+          "completion_tokens": {
+            "type": "number"
+          },
+          "prompt_tokens": {
+            "type": "number"
+          },
+          "total_tokens": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "prompt_tokens",
+          "completion_tokens",
+          "total_tokens"
         ],
         "type": "object"
       },
@@ -7671,6 +8360,43 @@
           "configKey",
           "action",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "ConflictPairDto": {
+        "properties": {
+          "memoryA": {
+            "$ref": "#/components/schemas/GovernanceMemorySummaryDto"
+          },
+          "memoryB": {
+            "$ref": "#/components/schemas/GovernanceMemorySummaryDto"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "similarity": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "memoryA",
+          "memoryB",
+          "similarity",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "ConflictPairListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConflictPairDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -8519,6 +9245,85 @@
         ],
         "type": "object"
       },
+      "CreateEmployeeDutyCharterDto": {
+        "properties": {
+          "actionConfig": {
+            "description": "动作策略：动作类型 + 接收目标 + 模板参数",
+            "type": "object",
+            "x-i18n-en": "Action policy: action type + recipient target + template parameters."
+          },
+          "budgetQuotaLimit": {
+            "description": "预算配额上限（单位计数，空 = 不限制）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Budget quota limit in unit count (empty = unlimited)"
+          },
+          "cooldownMinutes": {
+            "description": "冷却窗口（分钟），缺省 30",
+            "type": "number",
+            "x-i18n-en": "Cooldown window in minutes, default 30"
+          },
+          "employeeId": {
+            "description": "归属数字员工主键",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Owning employee primary key"
+          },
+          "enabled": {
+            "description": "是否启用，缺省 true",
+            "type": "boolean",
+            "x-i18n-en": "Whether enabled, default true"
+          },
+          "intervalMinutes": {
+            "description": "巡检周期（分钟，5 到 1440）",
+            "maximum": 1440,
+            "minimum": 5,
+            "type": "number",
+            "x-i18n-en": "Patrol interval in minutes (5 to 1440)"
+          },
+          "maxRunsPerHour": {
+            "description": "每小时运行次数上限，缺省 10",
+            "type": "number",
+            "x-i18n-en": "Max runs per hour, default 10"
+          },
+          "name": {
+            "description": "职责配置名称",
+            "maxLength": 100,
+            "type": "string",
+            "x-i18n-en": "Charter name"
+          },
+          "scopeRef": {
+            "description": "范围引用：项目 / 技能 / 队列标识；全局只读范围留空",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Scope reference: project / skill / queue identifier; leave empty for global read-only scope."
+          },
+          "scopeType": {
+            "description": "职责范围类型",
+            "enum": [
+              "project",
+              "skill",
+              "queue",
+              "global_readonly"
+            ],
+            "type": "string",
+            "x-i18n-en": "Duty scope type"
+          },
+          "triggerConditions": {
+            "description": "触发条件：关键词 / 事件类型 / 最低优先级（空对象 = 不约束）",
+            "type": "object",
+            "x-i18n-en": "Trigger conditions: keywords / event types / minimum priority (empty object = no constraint)."
+          }
+        },
+        "required": [
+          "name",
+          "employeeId",
+          "scopeType",
+          "intervalMinutes",
+          "actionConfig"
+        ],
+        "type": "object"
+      },
       "CreateEmployeeGrantDto": {
         "properties": {
           "capabilitySubset": {
@@ -9317,6 +10122,67 @@
         ],
         "type": "object"
       },
+      "CreateRunPresetDto": {
+        "properties": {
+          "description": {
+            "description": "预设说明（可选）",
+            "maxLength": 500,
+            "type": "string",
+            "x-i18n-en": "Preset description (optional)"
+          },
+          "name": {
+            "description": "预设名称",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Preset name"
+          },
+          "paramsSchema": {
+            "description": "参数模式数组（结构合法性服务端二次校验）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Parameter schema array (structure re-validated server-side)"
+          },
+          "targetId": {
+            "description": "目标 SOP 或任务模板主键",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Target SOP or task template primary key"
+          },
+          "targetKind": {
+            "description": "目标类型",
+            "enum": [
+              "sop",
+              "task_template"
+            ],
+            "type": "string",
+            "x-i18n-en": "Target kind"
+          },
+          "values": {
+            "description": "已填默认值（键与参数模式字段名对齐）",
+            "type": "object",
+            "x-i18n-en": "Filled default values (keys aligned to schema field names)"
+          },
+          "visibility": {
+            "description": "可见性：private 仅属主；team 团队共享，缺省 private",
+            "enum": [
+              "private",
+              "team"
+            ],
+            "type": "string",
+            "x-i18n-en": "Visibility: private (owner only); team shared; defaults to private"
+          }
+        },
+        "required": [
+          "name",
+          "targetKind",
+          "targetId",
+          "paramsSchema",
+          "values"
+        ],
+        "type": "object"
+      },
       "CreateSilenceDto": {
         "properties": {
           "applicationId": {
@@ -9383,7 +10249,7 @@
             "default": true,
             "description": "是否启用",
             "type": "boolean",
-            "x-i18n-en": "Whether the provider is enabled"
+            "x-i18n-en": "Whether enabled"
           },
           "minAgeMinutes": {
             "description": "首次催办阈值（分钟）",
@@ -9844,6 +10710,30 @@
         "required": [
           "name",
           "config"
+        ],
+        "type": "object"
+      },
+      "CreateTransferDto": {
+        "properties": {
+          "fromUserId": {
+            "description": "原持有人用户 id（users.id）",
+            "type": "number",
+            "x-i18n-en": "Holder user id (users.id)"
+          },
+          "reason": {
+            "description": "移交原因（纯文本，不夹带凭据 / 密钥）",
+            "type": "string",
+            "x-i18n-en": "Transfer reason (plain text; must not carry credentials / secrets)"
+          },
+          "toUserId": {
+            "description": "接收人用户 id（users.id）",
+            "type": "number",
+            "x-i18n-en": "Receiver user id (users.id)"
+          }
+        },
+        "required": [
+          "fromUserId",
+          "toUserId"
         ],
         "type": "object"
       },
@@ -10344,6 +11234,29 @@
           "allow",
           "expired",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "CredentialReminderScanResultDto": {
+        "properties": {
+          "dryRun": {
+            "type": "boolean"
+          },
+          "reminded": {
+            "type": "number"
+          },
+          "scanned": {
+            "type": "number"
+          },
+          "skipped": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "scanned",
+          "reminded",
+          "skipped",
+          "dryRun"
         ],
         "type": "object"
       },
@@ -11565,6 +12478,334 @@
         "required": [
           "slug",
           "title"
+        ],
+        "type": "object"
+      },
+      "DutyCharterDetailDto": {
+        "properties": {
+          "actionConfig": {
+            "type": "object"
+          },
+          "budgetQuotaLimit": {
+            "nullable": true,
+            "type": "number"
+          },
+          "cooldownMinutes": {
+            "type": "number"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "type": "number"
+          },
+          "employeeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "intervalMinutes": {
+            "type": "number"
+          },
+          "lastRunAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "maxRunsPerHour": {
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "recentRuns": {
+            "items": {
+              "$ref": "#/components/schemas/DutyRunResponseDto"
+            },
+            "type": "array"
+          },
+          "scopeRef": {
+            "maxLength": 128,
+            "nullable": true,
+            "type": "string"
+          },
+          "scopeType": {
+            "enum": [
+              "project",
+              "skill",
+              "queue",
+              "global_readonly"
+            ],
+            "type": "string"
+          },
+          "triggerConditions": {
+            "type": "object"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedBy": {
+            "type": "number"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "employeeId",
+          "scopeType",
+          "intervalMinutes",
+          "actionConfig",
+          "cooldownMinutes",
+          "maxRunsPerHour",
+          "enabled",
+          "version",
+          "createdBy",
+          "updatedBy",
+          "createdAt",
+          "updatedAt",
+          "recentRuns"
+        ],
+        "type": "object"
+      },
+      "DutyCharterListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DutyCharterResponseDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "DutyCharterResponseDto": {
+        "properties": {
+          "actionConfig": {
+            "type": "object"
+          },
+          "budgetQuotaLimit": {
+            "nullable": true,
+            "type": "number"
+          },
+          "cooldownMinutes": {
+            "type": "number"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "type": "number"
+          },
+          "employeeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "intervalMinutes": {
+            "type": "number"
+          },
+          "lastRunAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "maxRunsPerHour": {
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "scopeRef": {
+            "maxLength": 128,
+            "nullable": true,
+            "type": "string"
+          },
+          "scopeType": {
+            "enum": [
+              "project",
+              "skill",
+              "queue",
+              "global_readonly"
+            ],
+            "type": "string"
+          },
+          "triggerConditions": {
+            "type": "object"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedBy": {
+            "type": "number"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "employeeId",
+          "scopeType",
+          "intervalMinutes",
+          "actionConfig",
+          "cooldownMinutes",
+          "maxRunsPerHour",
+          "enabled",
+          "version",
+          "createdBy",
+          "updatedBy",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "DutyRunListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DutyRunResponseDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "DutyRunOutcomeDto": {
+        "properties": {
+          "claimed": {
+            "type": "boolean"
+          },
+          "run": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DutyRunResponseDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "claimed"
+        ],
+        "type": "object"
+      },
+      "DutyRunResponseDto": {
+        "properties": {
+          "charterId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "finishedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "matchedCount": {
+            "type": "number"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "succeeded",
+              "skipped_cooldown",
+              "skipped_budget",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "nullable": true,
+            "type": "string"
+          },
+          "triggerSource": {
+            "enum": [
+              "cron",
+              "manual"
+            ],
+            "type": "string"
+          },
+          "unitUsage": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "charterId",
+          "status",
+          "triggerSource",
+          "matchedCount",
+          "unitUsage",
+          "startedAt",
+          "createdAt"
         ],
         "type": "object"
       },
@@ -14719,6 +15960,50 @@
           "status",
           "createdAt"
         ],
+        "type": "object"
+      },
+      "EnterPlanDto": {
+        "properties": {
+          "allowedScope": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PlanScopeDto"
+              }
+            ],
+            "description": "提案授权范围（批准时可收紧，不可放宽）",
+            "x-i18n-en": "Proposed scope (may be narrowed on approval, never widened)"
+          },
+          "goal": {
+            "description": "计划目标 / 标题（可空，缺省生成草稿）",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "Plan goal / title (optional; a draft is generated if omitted)"
+          },
+          "resources": {
+            "description": "计划涉及资源描述数组",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Array of descriptions for resources involved in the plan"
+          },
+          "sideEffects": {
+            "description": "预期副作用清单",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "List of expected side effects"
+          },
+          "steps": {
+            "description": "计划步骤条目数组（标题 / 说明）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Array of plan step entries (title / detail)"
+          }
+        },
         "type": "object"
       },
       "EscalationDispositionBodyDto": {
@@ -18282,6 +19567,21 @@
         ],
         "type": "object"
       },
+      "ExitPlanResultResponseDto": {
+        "properties": {
+          "cardId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "exited": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "exited"
+        ],
+        "type": "object"
+      },
       "ExperiencePageDto": {
         "properties": {
           "data": {
@@ -18846,6 +20146,111 @@
           "version",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "GovernanceMemoriesPageDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GovernanceMemorySummaryDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "GovernanceMemorySummaryDto": {
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "employeeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "importance": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "sensitivity": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "supersededById": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "scope",
+          "content",
+          "sensitivity",
+          "importance",
+          "status",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "GovernanceStatsDto": {
+        "properties": {
+          "active": {
+            "type": "number"
+          },
+          "archived": {
+            "type": "number"
+          },
+          "avgImportance": {
+            "type": "number"
+          },
+          "candidateGroups": {
+            "type": "number"
+          },
+          "lowImportance": {
+            "type": "number"
+          },
+          "superseded": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "active",
+          "superseded",
+          "archived",
+          "lowImportance",
+          "avgImportance",
+          "candidateGroups"
         ],
         "type": "object"
       },
@@ -19894,6 +21299,90 @@
         ],
         "type": "object"
       },
+      "LedgerEntryDto": {
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "update",
+              "rollback"
+            ],
+            "type": "string"
+          },
+          "actorId": {
+            "nullable": true,
+            "type": "number"
+          },
+          "afterSnapshot": {
+            "nullable": true,
+            "type": "object"
+          },
+          "assetId": {
+            "type": "string"
+          },
+          "assetType": {
+            "enum": [
+              "kb_article",
+              "system_config"
+            ],
+            "type": "string"
+          },
+          "assetVersion": {
+            "type": "number"
+          },
+          "beforeSnapshot": {
+            "nullable": true,
+            "type": "object"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "diffFields": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "rollbackOfId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "rolledBackAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "rolledBackById": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "assetType",
+          "assetId",
+          "assetVersion",
+          "action",
+          "beforeSnapshot",
+          "afterSnapshot",
+          "diffFields",
+          "actorId",
+          "reason",
+          "rollbackOfId",
+          "rolledBackAt",
+          "rolledBackById",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "LogChunkAckDto": {
         "properties": {
           "count": {
@@ -19904,6 +21393,81 @@
         },
         "required": [
           "count"
+        ],
+        "type": "object"
+      },
+      "LogPageDto": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/LogViewDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "rows",
+          "total"
+        ],
+        "type": "object"
+      },
+      "LogViewDto": {
+        "properties": {
+          "apiKeyId": {
+            "type": "number"
+          },
+          "completionTokens": {
+            "type": "number"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "errorCode": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "latencyMs": {
+            "type": "number"
+          },
+          "modelRequested": {
+            "type": "string"
+          },
+          "modelResolved": {
+            "nullable": true,
+            "type": "string"
+          },
+          "promptTokens": {
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "error",
+              "denied",
+              "rate_limited"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "apiKeyId",
+          "modelRequested",
+          "modelResolved",
+          "status",
+          "promptTokens",
+          "completionTokens",
+          "latencyMs",
+          "errorCode",
+          "createdAt"
         ],
         "type": "object"
       },
@@ -20014,7 +21578,7 @@
           "enabled": {
             "description": "是否启用",
             "type": "boolean",
-            "x-i18n-en": "Whether the provider is enabled"
+            "x-i18n-en": "Whether enabled"
           },
           "hasToken": {
             "description": "是否已配置 Bearer Token（永不下发明文）",
@@ -20558,6 +22122,51 @@
         ],
         "type": "object"
       },
+      "MergeMemoriesDto": {
+        "properties": {
+          "sourceId": {
+            "description": "被合并出去的记忆 id（合并后置为 superseded）",
+            "type": "string",
+            "x-i18n-en": "Id of the memory being merged away (marked superseded after merge)"
+          },
+          "strategy": {
+            "description": "合并策略：keep_target 保留目标，keep_source 保留来源，concat 两段拼接",
+            "enum": [
+              "keep_target",
+              "keep_source",
+              "concat"
+            ],
+            "type": "string",
+            "x-i18n-en": "Merge strategy: keep_target keeps the target, keep_source keeps the source, concatenate joins both"
+          },
+          "targetId": {
+            "description": "合并后保留的记忆 id",
+            "type": "string",
+            "x-i18n-en": "Id of the memory kept after merge"
+          }
+        },
+        "required": [
+          "sourceId",
+          "targetId",
+          "strategy"
+        ],
+        "type": "object"
+      },
+      "MergeResultDto": {
+        "properties": {
+          "loser": {
+            "$ref": "#/components/schemas/GovernanceMemorySummaryDto"
+          },
+          "winner": {
+            "$ref": "#/components/schemas/GovernanceMemorySummaryDto"
+          }
+        },
+        "required": [
+          "winner",
+          "loser"
+        ],
+        "type": "object"
+      },
       "MetricsExecutorStatsRowDto": {
         "properties": {
           "address": {
@@ -20893,6 +22502,47 @@
         ],
         "type": "object"
       },
+      "ModelEntryDto": {
+        "properties": {
+          "created": {
+            "type": "number"
+          },
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string"
+          },
+          "owned_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "created",
+          "owned_by"
+        ],
+        "type": "object"
+      },
+      "ModelsListResponseDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ModelEntryDto"
+            },
+            "type": "array"
+          },
+          "object": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "object",
+          "data"
+        ],
+        "type": "object"
+      },
       "MutexGroupResponseDto": {
         "properties": {
           "applicationCount": {
@@ -21020,6 +22670,115 @@
         "required": [
           "isAdmin",
           "memberships"
+        ],
+        "type": "object"
+      },
+      "MyTodoItemDto": {
+        "properties": {
+          "actionUrl": {
+            "type": "string"
+          },
+          "dueAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "approval",
+              "delegation",
+              "work_item",
+              "credential_expiry",
+              "subscription_dead_letter",
+              "transfer"
+            ],
+            "type": "string"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "severity": {
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ],
+            "type": "string"
+          },
+          "sourceId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "title",
+          "severity",
+          "dueAt",
+          "sourceId",
+          "actionUrl",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "MyTodoListResultDto": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "degradedSources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MyTodoItemDto"
+            },
+            "type": "array"
+          },
+          "partialErrors": {
+            "items": {
+              "$ref": "#/components/schemas/MyTodoPartialErrorDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "counts",
+          "degradedSources",
+          "partialErrors"
+        ],
+        "type": "object"
+      },
+      "MyTodoPartialErrorDto": {
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "message"
         ],
         "type": "object"
       },
@@ -23122,6 +24881,227 @@
         ],
         "type": "object"
       },
+      "PlanCardResponseDto": {
+        "properties": {
+          "allowedScope": {
+            "$ref": "#/components/schemas/PlanScopeResponseDto"
+          },
+          "approvedAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "approvedBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "baseMode": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "planDigest": {
+            "type": "string"
+          },
+          "resources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "sideEffects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "status": {
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/PlanStepResponseDto"
+            },
+            "type": "array"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "sessionId",
+          "planDigest",
+          "version",
+          "status",
+          "baseMode",
+          "steps",
+          "resources",
+          "sideEffects",
+          "allowedScope",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "PlanGrantResponseDto": {
+        "properties": {
+          "allowedScope": {
+            "$ref": "#/components/schemas/PlanScopeResponseDto"
+          },
+          "approvedAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "approvedBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "cardId": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "grantHash": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "cardId",
+          "digest",
+          "version",
+          "allowedScope",
+          "grantHash"
+        ],
+        "type": "object"
+      },
+      "PlanScopeDto": {
+        "properties": {
+          "maxSideEffects": {
+            "description": "预期副作用数量上限",
+            "type": "number",
+            "x-i18n-en": "Upper bound on expected side effects"
+          },
+          "pathPrefixes": {
+            "description": "允许读写的路径前缀",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Path prefixes allowed for read and write"
+          },
+          "resourceTypes": {
+            "description": "允许触及的资源类型标签",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Resource type labels allowed to be touched"
+          },
+          "tools": {
+            "description": "允许调用的工具名白名单",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Allowlisted tool names that may be called"
+          }
+        },
+        "type": "object"
+      },
+      "PlanScopeResponseDto": {
+        "properties": {
+          "maxSideEffects": {
+            "type": "number"
+          },
+          "pathPrefixes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "resourceTypes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "PlanStepResponseDto": {
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "PolicyViewDto": {
+        "properties": {
+          "allowedModels": {
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "apiKeyId": {
+            "type": "number"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "keyPrefix": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "requestsPerMinute": {
+            "nullable": true,
+            "type": "number"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "apiKeyId",
+          "name",
+          "keyPrefix",
+          "scope",
+          "allowedModels",
+          "requestsPerMinute",
+          "enabled"
+        ],
+        "type": "object"
+      },
       "PostWorkbenchMessageDto": {
         "properties": {
           "content": {
@@ -23143,6 +25123,53 @@
         },
         "required": [
           "content"
+        ],
+        "type": "object"
+      },
+      "PresetParamFieldDto": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "max": {
+            "type": "number"
+          },
+          "maxLength": {
+            "type": "number"
+          },
+          "min": {
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "number",
+              "boolean",
+              "select",
+              "textarea"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "type"
         ],
         "type": "object"
       },
@@ -23187,6 +25214,19 @@
         "required": [
           "goal",
           "cadence"
+        ],
+        "type": "object"
+      },
+      "PreviewTransferDto": {
+        "properties": {
+          "fromUserId": {
+            "description": "原持有人用户 id（users.id）",
+            "type": "number",
+            "x-i18n-en": "Holder user id (users.id)"
+          }
+        },
+        "required": [
+          "fromUserId"
         ],
         "type": "object"
       },
@@ -24282,6 +26322,22 @@
         ],
         "type": "object"
       },
+      "RollbackLedgerDto": {
+        "properties": {
+          "allowDiverged": {
+            "default": false,
+            "description": "是否允许覆盖后续修改：资产已漂移时显式传 true 才继续回滚",
+            "type": "boolean",
+            "x-i18n-en": "Whether to overwrite later modifications: pass true explicitly when the asset has diverged"
+          },
+          "reason": {
+            "description": "回滚原因（纯文本，不夹带凭据 / 密钥）",
+            "type": "string",
+            "x-i18n-en": "Rollback reason (plain text; no credentials or secrets)"
+          }
+        },
+        "type": "object"
+      },
       "RolloutStrategyDto": {
         "properties": {},
         "type": "object"
@@ -24335,6 +26391,182 @@
         "required": [
           "severity",
           "title"
+        ],
+        "type": "object"
+      },
+      "RunCredentialRemindersDto": {
+        "properties": {
+          "dryRun": {
+            "default": false,
+            "description": "只计算命中清单，不插账本、不发通知",
+            "type": "boolean",
+            "x-i18n-en": "Only compute the matched list; do not insert ledger rows or send notifications"
+          }
+        },
+        "type": "object"
+      },
+      "RunPresetListResponseDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunPresetResponseDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "RunPresetResponseDto": {
+        "properties": {
+          "createdAt": {
+            "type": "string"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ownerUserId": {
+            "type": "number"
+          },
+          "paramsSchema": {
+            "items": {
+              "$ref": "#/components/schemas/PresetParamFieldDto"
+            },
+            "type": "array"
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "targetKind": {
+            "enum": [
+              "sop",
+              "task_template"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "team"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "targetKind",
+          "targetId",
+          "paramsSchema",
+          "values",
+          "visibility",
+          "ownerUserId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "RunPresetRunDto": {
+        "properties": {
+          "executorAddress": {
+            "description": "SOP 指派目标执行器地址（executorId 缺省时的替代形态）",
+            "type": "string",
+            "x-i18n-en": "Executor address for SOP assignment (alternative when executorId is absent)"
+          },
+          "executorId": {
+            "description": "SOP 指派目标执行器 ID（仅目标类型为 sop 时可选）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Target executor ID for SOP assignment (optional when target kind is sop)"
+          },
+          "name": {
+            "description": "实例化任务名（任务模板目标可选；缺省用预设名称）",
+            "type": "string",
+            "x-i18n-en": "Instantiated task name (optional for task template target; defaults to preset name)"
+          },
+          "values": {
+            "description": "本次运行覆盖的参数值（与预设默认值合并）",
+            "type": "object",
+            "x-i18n-en": "Override parameter values for this run (merged with preset defaults)"
+          }
+        },
+        "type": "object"
+      },
+      "RunPresetRunResponseDto": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "sop_assignment",
+              "task"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "RunPresetSchemaTemplateResponseDto": {
+        "properties": {
+          "paramsSchema": {
+            "items": {
+              "$ref": "#/components/schemas/PresetParamFieldDto"
+            },
+            "type": "array"
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "targetKind": {
+            "enum": [
+              "sop",
+              "task_template"
+            ],
+            "type": "string"
+          },
+          "targetName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetKind",
+          "targetId",
+          "targetName",
+          "paramsSchema"
         ],
         "type": "object"
       },
@@ -24421,7 +26653,7 @@
           "enabled": {
             "description": "是否启用",
             "type": "boolean",
-            "x-i18n-en": "Whether the provider is enabled"
+            "x-i18n-en": "Whether enabled"
           },
           "id": {
             "description": "引用名（进配置键名，形态封闭）",
@@ -24477,6 +26709,22 @@
         ],
         "type": "object"
       },
+      "SaveAliasesDto": {
+        "properties": {
+          "aliases": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AliasTargetDto"
+            },
+            "description": "别名映射表（键为稳定别名 fast / balanced / reasoning）",
+            "type": "object",
+            "x-i18n-en": "Alias map (keys are stable aliases fast / balanced / reasoning)"
+          }
+        },
+        "required": [
+          "aliases"
+        ],
+        "type": "object"
+      },
       "SaveKeysDto": {
         "properties": {
           "keys": {
@@ -24492,6 +26740,32 @@
         "required": [
           "keys"
         ],
+        "type": "object"
+      },
+      "SavePolicyDto": {
+        "properties": {
+          "allowedModels": {
+            "description": "模型白名单；空 / 缺省 = 不限",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array",
+            "x-i18n-en": "Model whitelist; empty / omitted = no restriction"
+          },
+          "enabled": {
+            "default": true,
+            "description": "是否启用；缺省 true",
+            "type": "boolean",
+            "x-i18n-en": "Whether enabled; defaults to true"
+          },
+          "requestsPerMinute": {
+            "description": "每分钟调用限额；NULL = 不限速",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Per-minute call limit; NULL = no rate limit"
+          }
+        },
         "type": "object"
       },
       "SaveQuotaRuleDto": {
@@ -24607,6 +26881,31 @@
           "runningTaskCount",
           "totalScheduledTasks",
           "uptime"
+        ],
+        "type": "object"
+      },
+      "ScoredMemoryDto": {
+        "properties": {
+          "current": {
+            "type": "number"
+          },
+          "employeeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "proposed": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "current",
+          "proposed"
         ],
         "type": "object"
       },
@@ -25036,7 +27335,7 @@
           "enabled": {
             "description": "是否启用",
             "type": "boolean",
-            "x-i18n-en": "Whether the provider is enabled"
+            "x-i18n-en": "Whether enabled"
           },
           "id": {
             "description": "规则 id（uuid）",
@@ -27847,6 +30146,25 @@
         ],
         "type": "object"
       },
+      "ToggleCharterDto": {
+        "properties": {
+          "enabled": {
+            "description": "目标启停状态",
+            "type": "boolean",
+            "x-i18n-en": "Target enabled state"
+          },
+          "expectedVersion": {
+            "description": "当前配置版本号（CAS 比对）",
+            "type": "number",
+            "x-i18n-en": "Current config version for CAS check"
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "enabled"
+        ],
+        "type": "object"
+      },
       "ToggleMilestoneDto": {
         "properties": {
           "done": {
@@ -28689,6 +31007,62 @@
         },
         "type": "object"
       },
+      "UpdateEmployeeDutyCharterDto": {
+        "properties": {
+          "actionConfig": {
+            "type": "object"
+          },
+          "budgetQuotaLimit": {
+            "nullable": true,
+            "type": "number"
+          },
+          "cooldownMinutes": {
+            "type": "number"
+          },
+          "enabled": {
+            "description": "是否启用",
+            "type": "boolean",
+            "x-i18n-en": "Whether enabled"
+          },
+          "expectedVersion": {
+            "description": "当前配置版本号（CAS 比对）",
+            "type": "number",
+            "x-i18n-en": "Current config version for CAS check"
+          },
+          "intervalMinutes": {
+            "maximum": 1440,
+            "minimum": 5,
+            "type": "number"
+          },
+          "maxRunsPerHour": {
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "scopeRef": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "scopeType": {
+            "enum": [
+              "project",
+              "skill",
+              "queue",
+              "global_readonly"
+            ],
+            "type": "string"
+          },
+          "triggerConditions": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "expectedVersion"
+        ],
+        "type": "object"
+      },
       "UpdateEmployeeGrantQuotaDto": {
         "properties": {
           "dailyRuns": {
@@ -28959,7 +31333,7 @@
           "enabled": {
             "description": "是否启用",
             "type": "boolean",
-            "x-i18n-en": "Whether the provider is enabled"
+            "x-i18n-en": "Whether enabled"
           },
           "headers": {
             "description": "整份替换自定义静态请求头（传 null 或省略表示保持原值）",
@@ -29200,12 +31574,51 @@
         },
         "type": "object"
       },
+      "UpdateRunPresetDto": {
+        "properties": {
+          "description": {
+            "description": "预设说明（可选）",
+            "maxLength": 500,
+            "type": "string",
+            "x-i18n-en": "Preset description (optional)"
+          },
+          "name": {
+            "description": "预设名称",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Preset name"
+          },
+          "paramsSchema": {
+            "description": "参数模式数组（结构合法性服务端二次校验）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Parameter schema array (structure re-validated server-side)"
+          },
+          "values": {
+            "description": "已填默认值（键与参数模式字段名对齐）",
+            "type": "object",
+            "x-i18n-en": "Filled default values (keys aligned to schema field names)"
+          },
+          "visibility": {
+            "description": "可见性",
+            "enum": [
+              "private",
+              "team"
+            ],
+            "type": "string",
+            "x-i18n-en": "Visibility"
+          }
+        },
+        "type": "object"
+      },
       "UpdateSlaRuleDto": {
         "properties": {
           "enabled": {
             "description": "是否启用",
             "type": "boolean",
-            "x-i18n-en": "Whether the provider is enabled"
+            "x-i18n-en": "Whether enabled"
           },
           "minAgeMinutes": {
             "description": "首次催办阈值（分钟）",
@@ -29287,7 +31700,7 @@
           "enabled": {
             "description": "是否启用",
             "type": "boolean",
-            "x-i18n-en": "Whether the provider is enabled"
+            "x-i18n-en": "Whether enabled"
           },
           "hour": {
             "description": "推送小时（本地时区）",
@@ -32217,6 +34630,284 @@
         ]
       }
     },
+    "/agent-plan/cards/{id}": {
+      "get": {
+        "operationId": "AgentPlanController_getCard",
+        "parameters": [
+          {
+            "description": "计划卡 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Plan card ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanCardResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "查看计划卡详情",
+        "tags": [
+          "AgentPlan"
+        ],
+        "x-i18n-en": {
+          "summary": "View plan card details"
+        }
+      }
+    },
+    "/agent-plan/cards/{id}/approve": {
+      "post": {
+        "description": "提交当前卡摘要指纹做 TOCTOU 比对；批准范围须为提案子集（只能收紧）。CAS 抢占成功后授权快照写入会话 contextJson。",
+        "operationId": "AgentPlanController_approve",
+        "parameters": [
+          {
+            "description": "计划卡 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Plan card ID"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveCardDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanCardResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "批准计划卡并绑定授权范围",
+        "tags": [
+          "AgentPlan"
+        ],
+        "x-i18n-en": {
+          "description": "Submit the current card digest for TOCTOU comparison; the approved scope must be a subset of the proposed scope (narrowing only). After the CAS succeeds, the grant snapshot is written to the session contextJson.",
+          "summary": "Approve the plan card and bind the approved scope"
+        }
+      }
+    },
+    "/agent-plan/cards/{id}/reject": {
+      "post": {
+        "operationId": "AgentPlanController_reject",
+        "parameters": [
+          {
+            "description": "计划卡 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Plan card ID"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanCardResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "驳回计划卡（proposed → rejected）",
+        "tags": [
+          "AgentPlan"
+        ],
+        "x-i18n-en": {
+          "summary": "Reject the plan card (proposed → rejected)"
+        }
+      }
+    },
+    "/agent-plan/sessions/{sessionId}/active": {
+      "get": {
+        "operationId": "AgentPlanController_active",
+        "parameters": [
+          {
+            "description": "会话 ID",
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Session ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivePlanResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "查询会话当前活跃计划卡与授权快照摘要",
+        "tags": [
+          "AgentPlan"
+        ],
+        "x-i18n-en": {
+          "summary": "Get the active plan card and grant snapshot summary for the session"
+        }
+      }
+    },
+    "/agent-plan/sessions/{sessionId}/enter": {
+      "post": {
+        "description": "校验会话归属后读取原模式，生成或接收草稿步骤 / 提案授权范围，落为待批准计划卡；会话切到计划身份。已有活跃卡时幂等返回。",
+        "operationId": "AgentPlanController_enter",
+        "parameters": [
+          {
+            "description": "会话 ID",
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Session ID"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnterPlanDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanCardResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "进入计划模式并创建计划卡",
+        "tags": [
+          "AgentPlan"
+        ],
+        "x-i18n-en": {
+          "description": "After verifying session ownership, read the original mode; generate or accept draft steps and proposed scope, persist them as a pending plan card, and switch the session to plan identity. Returns idempotently if an active card already exists.",
+          "summary": "Enter plan mode and create a plan card"
+        }
+      }
+    },
+    "/agent-plan/sessions/{sessionId}/exit": {
+      "post": {
+        "description": "活跃卡转 exited，会话恢复进入前的原模式，contextJson 中的授权快照一并清除；退出后旧授权立即失效。",
+        "operationId": "AgentPlanController_exit",
+        "parameters": [
+          {
+            "description": "会话 ID",
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Session ID"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExitPlanResultResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "退出计划模式并恢复原会话模式",
+        "tags": [
+          "AgentPlan"
+        ],
+        "x-i18n-en": {
+          "description": "Mark the active card as exited, restore the session to its pre-entry mode, and clear the grant snapshot from contextJson. The previous grant is invalidated immediately after exit.",
+          "summary": "Exit plan mode and restore the original session mode"
+        }
+      }
+    },
     "/agent/approvals/pending": {
       "get": {
         "operationId": "AgentController_listPendingApprovals",
@@ -34345,6 +37036,256 @@
         ],
         "x-i18n-en": {
           "summary": "Save ordered fallback provider chain for a purpose (empty array = clear)"
+        }
+      }
+    },
+    "/ai/llm-gateway/aliases": {
+      "get": {
+        "operationId": "LlmGatewayAdminController_listAliases",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/AliasTargetDto"
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "稳定别名映射表",
+            "x-i18n-en": "Stable alias map keyed by alias"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取稳定模型别名映射",
+        "tags": [
+          "LLM 网关管理"
+        ],
+        "x-i18n-en": {
+          "summary": "Read the stable model alias mapping"
+        }
+      },
+      "put": {
+        "operationId": "LlmGatewayAdminController_saveAliases",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveAliasesDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/AliasTargetDto"
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "已保存的别名映射表",
+            "x-i18n-en": "Saved alias map"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "整体保存稳定模型别名映射（含环检测与目标校验）",
+        "tags": [
+          "LLM 网关管理"
+        ],
+        "x-i18n-en": {
+          "summary": "Save the full stable model alias mapping (cycle detection and target validation)"
+        }
+      }
+    },
+    "/ai/llm-gateway/logs": {
+      "get": {
+        "operationId": "LlmGatewayAdminController_listLogs",
+        "parameters": [
+          {
+            "description": "页码（缺省 1）",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Page number (defaults to 1)"
+          },
+          {
+            "description": "每页条数（缺省 20，上限 200）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Items per page (defaults to 20, capped at 200)"
+          },
+          {
+            "description": "状态过滤：ok / error / denied / rate_limited",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Status filter: ok / error / denied / rate_limited"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPageDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "分页查询网关调用台账（可按状态过滤）",
+        "tags": [
+          "LLM 网关管理"
+        ],
+        "x-i18n-en": {
+          "summary": "Paginated query of gateway call logs (optionally filtered by status)"
+        }
+      }
+    },
+    "/ai/llm-gateway/policies": {
+      "get": {
+        "operationId": "LlmGatewayAdminController_listPolicies",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PolicyViewDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出各 API Key 的网关策略",
+        "tags": [
+          "LLM 网关管理"
+        ],
+        "x-i18n-en": {
+          "summary": "List gateway policies for each API key"
+        }
+      }
+    },
+    "/ai/llm-gateway/policies/{apiKeyId}": {
+      "delete": {
+        "operationId": "LlmGatewayAdminController_deletePolicy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "apiKeyId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "策略已删除（或本就不存在）",
+            "x-i18n-en": "Policy deleted (or no policy existed)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "删除指定 API Key 的网关策略（回落默认放行）",
+        "tags": [
+          "LLM 网关管理"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete the gateway policy for the specified API key (falls back to default allow)"
+        }
+      },
+      "put": {
+        "operationId": "LlmGatewayAdminController_upsertPolicy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "apiKeyId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavePolicyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "保存指定 API Key 的模型白名单 / 速率策略",
+        "tags": [
+          "LLM 网关管理"
+        ],
+        "x-i18n-en": {
+          "summary": "Save the model whitelist / rate policy for the specified API key"
         }
       }
     },
@@ -37951,6 +40892,306 @@
         }
       }
     },
+    "/asset-transfers": {
+      "get": {
+        "operationId": "AssetTransferController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "视角说明：仅作为原持有人、仅作为接收人，或查看与我相关的全部记录",
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "enum": [
+                "from",
+                "to",
+                "all"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Role perspective: only from owner, only to recipient, or all records related to me"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetTransferPageResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "移交记录分页（非管理员仅看与自己相关的报告）",
+        "tags": [
+          "Asset Transfers"
+        ],
+        "x-i18n-en": {
+          "summary": "Paginated transfer records (non-admins see only reports related to themselves)"
+        }
+      },
+      "post": {
+        "operationId": "AssetTransferController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTransferDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetTransferReportDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "发起资产移交（待接收人确认，确认前资产归属不变）",
+        "tags": [
+          "Asset Transfers"
+        ],
+        "x-i18n-en": {
+          "summary": "Initiate an asset transfer (pending receiver confirmation; ownership stays unchanged until confirmed)"
+        }
+      }
+    },
+    "/asset-transfers/preview": {
+      "post": {
+        "operationId": "AssetTransferController_preview",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewTransferDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetTransferPreviewResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "盘点预览原持有人名下可移交业务资产（不落库）",
+        "tags": [
+          "Asset Transfers"
+        ],
+        "x-i18n-en": {
+          "summary": "Preview the transferable business assets owned by the holder (not persisted)"
+        }
+      }
+    },
+    "/asset-transfers/{id}": {
+      "get": {
+        "operationId": "AssetTransferController_getOne",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetTransferReportDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "移交报告详情（越权枚举拦截）",
+        "tags": [
+          "Asset Transfers"
+        ],
+        "x-i18n-en": {
+          "summary": "Transfer report detail (cross-tenant enumeration blocked)"
+        }
+      }
+    },
+    "/asset-transfers/{id}/cancel": {
+      "post": {
+        "operationId": "AssetTransferController_cancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetTransferReportDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "发起人 / 原持有人 / 管理员取消移交",
+        "tags": [
+          "Asset Transfers"
+        ],
+        "x-i18n-en": {
+          "summary": "Initiator / holder / admin cancels the transfer"
+        }
+      }
+    },
+    "/asset-transfers/{id}/confirm": {
+      "post": {
+        "operationId": "AssetTransferController_confirm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetTransferReportDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "接收人确认接收：事务内按快照逐项过户",
+        "tags": [
+          "Asset Transfers"
+        ],
+        "x-i18n-en": {
+          "summary": "Receiver confirms receipt: ownership transfers item by item per snapshot inside a transaction"
+        }
+      }
+    },
+    "/asset-transfers/{id}/reject": {
+      "post": {
+        "operationId": "AssetTransferController_reject",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetTransferReportDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "接收人拒绝接收：报告终态取消，资产零过户",
+        "tags": [
+          "Asset Transfers"
+        ],
+        "x-i18n-en": {
+          "summary": "Receiver rejects: report reaches cancelled terminal state, zero asset transfer"
+        }
+      }
+    },
     "/audit": {
       "get": {
         "description": "分页查询审计日志。PLAN-BACKEND-ARCHITECTURE §2.1（加性过渡，与 GET /tasks、GET /tasks/:id/executions、GET /tasks/executions/all 同款）：新增可选 `cursor` 参数——省略时走既有 OFFSET 分页，响应与之前**逐字节一致**（不含 nextCursor 键）；传入上一页响应的 `data.nextCursor` 时走 keyset 分页（(createdAt,id) 元组游标，行值比较，深翻页不再随 OFFSET 变慢），并在响应中**追加** `nextCursor`（null = 已到末页）。本端点排序恒为 createdAt DESC, id DESC，故游标可与全部过滤器（action/resource/resourceId/username/startTime/endTime/userId/result）自由组合——它们与游标条件取交集。非法游标返回 400（VALIDATION_FAILED），不会静默退回第一页。首次进入 keyset 模式请传空值 `?cursor=`。",
@@ -39078,6 +42319,132 @@
         "x-i18n-en": {
           "description": "Re-validates username + password, verifies the 6-digit TOTP code, and issues accessToken/refreshToken. Call this after /auth/login returns { totpRequired: true }.",
           "summary": "Complete TOTP login (second factor)"
+        }
+      }
+    },
+    "/bulk-ops/delegations": {
+      "post": {
+        "description": "仅取消待接收状态、且当前用户为发起人（或管理员）的委派单；逐项校验，失败项带原因。预览模式不落库。",
+        "operationId": "BulkOpsController_runDelegations",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkDelegationsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkRunResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "委派批量取消",
+        "tags": [
+          "Bulk Ops"
+        ],
+        "x-i18n-en": {
+          "description": "Only pending delegations initiated by the current user (or by an admin) are cancelled; validation runs per item and failed items carry a reason. Preview mode does not persist.",
+          "summary": "Bulk cancel delegations"
+        }
+      }
+    },
+    "/bulk-ops/notifications": {
+      "post": {
+        "description": "仅更新当前用户本人的通知；他人通知 id 进失败列表。预览模式不落库，返回每项预计成败与原因。",
+        "operationId": "BulkOpsController_runNotifications",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkNotificationsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkRunResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "通知批量标已读",
+        "tags": [
+          "Bulk Ops"
+        ],
+        "x-i18n-en": {
+          "description": "Only the current user's own notifications are updated; IDs of others' notifications go to the failed list. Preview mode does not persist and returns the expected outcome and reason for each item.",
+          "summary": "Bulk mark notifications as read"
+        }
+      }
+    },
+    "/bulk-ops/work-items": {
+      "post": {
+        "description": "逐项校验归属与状态机合法性；预览模式不落库，返回每项预计成败与原因。普通用户仅可操作本人授权覆盖员工名下的工作项。",
+        "operationId": "BulkOpsController_runWorkItems",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkWorkItemsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkRunResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "工作项批量操作（改派 / 改状态 / 改优先级 / 关闭）",
+        "tags": [
+          "Bulk Ops"
+        ],
+        "x-i18n-en": {
+          "description": "Per-item ownership and state-machine validation; preview mode does not persist and returns the expected outcome and reason for each item. Regular users may only act on work items owned by employees under their active grant.",
+          "summary": "Bulk work-item operations (reassign / change status / change priority / close)"
         }
       }
     },
@@ -40725,6 +44092,237 @@
         ],
         "x-i18n-en": {
           "summary": "Sample real tokens by sessionId (ADMIN; unlinked or zero-sample cases are honestly marked missing)"
+        }
+      }
+    },
+    "/change-ledger": {
+      "get": {
+        "operationId": "ChangeLedgerController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "资产类型过滤：知识库文章或系统配置",
+            "in": "query",
+            "name": "assetType",
+            "required": false,
+            "schema": {
+              "enum": [
+                "kb_article",
+                "system_config"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Asset type filter: KB article or system config"
+          },
+          {
+            "description": "资产标识过滤（知识库文章 id 或配置键名）",
+            "in": "query",
+            "name": "assetId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Asset ID filter: KB article ID or config key"
+          },
+          {
+            "description": "动作类型过滤：创建、更新或回滚",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "enum": [
+                "create",
+                "update",
+                "rollback"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Action filter: create, update, or rollback"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LedgerEntryDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "变更账本分页列表（按资产类型 / 资产标识 / 动作过滤）",
+        "tags": [
+          "Change Ledger"
+        ],
+        "x-i18n-en": {
+          "summary": "Paginated change ledger list, filterable by asset type, asset ID, and action"
+        }
+      }
+    },
+    "/change-ledger/asset/{assetType}/{assetId}": {
+      "get": {
+        "operationId": "ChangeLedgerController_listTimeline",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assetType",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LedgerEntryDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "单个资产的变更时间线（按时间升序，含字段级 diff）",
+        "tags": [
+          "Change Ledger"
+        ],
+        "x-i18n-en": {
+          "summary": "Change timeline for a single asset, ascending by time, including field-level diffs"
+        }
+      }
+    },
+    "/change-ledger/{id}": {
+      "get": {
+        "operationId": "ChangeLedgerController_getOne",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerEntryDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "变更账本条目详情（非管理员不可见系统配置类条目）",
+        "tags": [
+          "Change Ledger"
+        ],
+        "x-i18n-en": {
+          "summary": "Change ledger entry detail; non-admins cannot view system config entries"
+        }
+      }
+    },
+    "/change-ledger/{id}/rollback": {
+      "post": {
+        "operationId": "ChangeLedgerController_rollback",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackLedgerDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerEntryDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "回滚一条普通变更（漂移保护、敏感键白名单、并发防二次回滚）",
+        "tags": [
+          "Change Ledger"
+        ],
+        "x-i18n-en": {
+          "summary": "Roll back a normal change with drift protection, secret-key whitelist, and concurrency-safe double-rollback prevention"
         }
       }
     },
@@ -43949,6 +47547,413 @@
         ],
         "x-i18n-en": {
           "summary": "Digest detail (invisible / non-existent uniformly 404)"
+        }
+      }
+    },
+    "/employee-duty": {
+      "get": {
+        "description": "可按启停状态、归属数字员工过滤；按创建时间倒序。",
+        "operationId": "EmployeeDutyController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按启停状态过滤",
+            "in": "query",
+            "name": "enabled",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "x-i18n-en": "Filter by enabled state"
+          },
+          {
+            "description": "按归属数字员工过滤",
+            "in": "query",
+            "name": "employeeId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by owning employee"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DutyCharterListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "分页列出值守职责配置",
+        "tags": [
+          "Employee Duty"
+        ],
+        "x-i18n-en": {
+          "description": "Filter by enabled state or owning employee; ordered by creation time descending.",
+          "summary": "List duty charters with pagination"
+        }
+      },
+      "post": {
+        "description": "为某数字员工在指定职责范围内创建巡检策略：周期、触发条件、动作策略与冷却 / 配额上限。",
+        "operationId": "EmployeeDutyController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEmployeeDutyCharterDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DutyCharterResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "创建值守职责配置",
+        "tags": [
+          "Employee Duty"
+        ],
+        "x-i18n-en": {
+          "description": "Create a patrol strategy for an employee within a given scope: interval, trigger conditions, action policy, and cooldown / quota limits.",
+          "summary": "Create a duty charter"
+        }
+      }
+    },
+    "/employee-duty/{id}": {
+      "delete": {
+        "description": "删除配置并显式清理其名下全部巡检账本行。",
+        "operationId": "EmployeeDutyController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "删除成功",
+            "x-i18n-en": "Deleted successfully"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "删除值守职责配置",
+        "tags": [
+          "Employee Duty"
+        ],
+        "x-i18n-en": {
+          "description": "Delete the charter and explicitly remove all its patrol run records.",
+          "summary": "Delete a duty charter"
+        }
+      },
+      "get": {
+        "description": "返回配置本体与最近 10 条巡检账本摘要。",
+        "operationId": "EmployeeDutyController_detail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DutyCharterDetailDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "查看值守职责配置详情",
+        "tags": [
+          "Employee Duty"
+        ],
+        "x-i18n-en": {
+          "description": "Returns the charter itself and the 10 most recent patrol run records.",
+          "summary": "View a duty charter detail"
+        }
+      },
+      "patch": {
+        "description": "乐观锁更新：请求体携带当前版本号 `expectedVersion`，版本一致才落库并递增版本；冲突返回 409。",
+        "operationId": "EmployeeDutyController_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEmployeeDutyCharterDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DutyCharterResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "更新值守职责配置",
+        "tags": [
+          "Employee Duty"
+        ],
+        "x-i18n-en": {
+          "description": "Optimistic-locking update: the request body carries the current `expectedVersion`; the record is persisted and its version is incremented only when they match. A conflict returns 409.",
+          "summary": "Update a duty charter"
+        }
+      }
+    },
+    "/employee-duty/{id}/run": {
+      "post": {
+        "description": "走与定时巡检同一执行器，账本来源标记为手动；冷却 / 预算 / 幂等规则同样生效。",
+        "operationId": "EmployeeDutyController_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DutyRunOutcomeDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "手动触发一次巡检",
+        "tags": [
+          "Employee Duty"
+        ],
+        "x-i18n-en": {
+          "description": "Goes through the same executor as scheduled patrols; the run record is marked manual. Cooldown, budget and idempotency rules apply the same way.",
+          "summary": "Manually trigger one patrol run"
+        }
+      }
+    },
+    "/employee-duty/{id}/runs": {
+      "get": {
+        "description": "可按账本状态过滤；按认领时刻倒序。",
+        "operationId": "EmployeeDutyController_listRuns",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按账本状态过滤",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "running",
+                "succeeded",
+                "skipped_cooldown",
+                "skipped_budget",
+                "failed"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by run status"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DutyRunListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "分页查看巡检执行账本",
+        "tags": [
+          "Employee Duty"
+        ],
+        "x-i18n-en": {
+          "description": "Filter by run status; ordered by claim time descending.",
+          "summary": "List patrol run records with pagination"
+        }
+      }
+    },
+    "/employee-duty/{id}/toggle": {
+      "post": {
+        "description": "按 `expectedVersion` 做乐观锁启停切换；冲突返回 409。",
+        "operationId": "EmployeeDutyController_toggle",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToggleCharterDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DutyCharterResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "切换值守职责启停",
+        "tags": [
+          "Employee Duty"
+        ],
+        "x-i18n-en": {
+          "description": "Optimistic-locking toggle based on `expectedVersion`; a conflict returns 409.",
+          "summary": "Toggle a duty charter on or off"
         }
       }
     },
@@ -52503,6 +56508,125 @@
         }
       }
     },
+    "/me/todo": {
+      "get": {
+        "operationId": "MyTodoController_listTodo",
+        "parameters": [
+          {
+            "description": "按分类过滤；逗号分隔或重复传参",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "example": "approval,delegation",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by category; comma-separated or repeated parameter"
+          },
+          {
+            "description": "返回条数，缺省 50，上限 100",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Number of items to return; defaults to 50, max 100"
+          },
+          {
+            "description": "直接偏移条数（与 page 二选一）",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "x-i18n-en": "Direct offset count (choose either this or page)"
+          },
+          {
+            "description": "页号，从 1 起（与 offset 二选一）",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Page number, starting from 1 (choose either this or offset)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyTodoListResultDto"
+                }
+              }
+            },
+            "description": "待办聚合列表",
+            "x-i18n-en": "Aggregated pending-items list"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "聚合当前用户各类待办（审批 / 委派 / 任务 / 临期凭据 / 订阅死信 / 移交确认）",
+        "tags": [
+          "My Todo"
+        ],
+        "x-i18n-en": {
+          "summary": "Aggregate the current user's pending items (approvals / delegations / work items / expiring credentials / subscription dead letters / transfer confirmations)"
+        }
+      }
+    },
+    "/me/todo/credential-reminders/run": {
+      "post": {
+        "operationId": "MyTodoController_runCredentialReminders",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunCredentialRemindersDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialReminderScanResultDto"
+                }
+              }
+            },
+            "description": "扫描结果：命中 / 已提醒 / 去重跳过条数",
+            "x-i18n-en": "Scan result: counts of matched / reminded / deduplicated-skipped items"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "手动触发凭据临期提醒扫描（仅 ADMIN，供排障 / 验收）",
+        "tags": [
+          "My Todo"
+        ],
+        "x-i18n-en": {
+          "summary": "Manually trigger the expiring-credential reminder scan (ADMIN only, for troubleshooting / acceptance)"
+        }
+      }
+    },
     "/memories/{id}": {
       "delete": {
         "operationId": "MemoryController_remove",
@@ -52599,6 +56723,367 @@
         ],
         "x-i18n-en": {
           "summary": "Update own private memory (non-owner / non-private uniformly 404)"
+        }
+      }
+    },
+    "/memory-governance/auto-score": {
+      "post": {
+        "description": "按确定性规则批量重算 active 记忆的重要性；dryRun 为真时只预览不写库。",
+        "operationId": "MemoryGovernanceController_autoScore",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoScoreMemoriesDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoScoreResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "一键智能打分",
+        "tags": [
+          "Memory Governance"
+        ],
+        "x-i18n-en": {
+          "description": "Batch recompute importance for active memories using deterministic rules; when dryRun is true, preview only without writing to the database.",
+          "summary": "One-click importance scoring"
+        }
+      }
+    },
+    "/memory-governance/conflicts": {
+      "get": {
+        "description": "同员工同范围内内容相似度达阈值的 active 记忆对，按相似度返回。",
+        "operationId": "MemoryGovernanceController_listConflicts",
+        "parameters": [
+          {
+            "description": "只检查指定员工的记忆（UUID 形态）",
+            "in": "query",
+            "name": "employeeId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Only inspect memories for the given employee (UUID format)"
+          },
+          {
+            "description": "返回冲突对条数上限，缺省 20，上限 100",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "type": "number"
+            },
+            "x-i18n-en": "Maximum number of conflict pairs returned, default 20, cap 100"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictPairListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "潜在重复 / 冲突记忆对",
+        "tags": [
+          "Memory Governance"
+        ],
+        "x-i18n-en": {
+          "description": "Active memory pairs within the same employee and scope whose content similarity reaches the threshold, returned by similarity.",
+          "summary": "Potential duplicate / conflicting memory pairs"
+        }
+      }
+    },
+    "/memory-governance/memories": {
+      "get": {
+        "description": "按状态、员工、重要性区间过滤的分页列表，按重要性与创建时间倒序。",
+        "operationId": "MemoryGovernanceController_listMemories",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按治理状态过滤：active / superseded / archived",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "active",
+                "superseded",
+                "archived"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by governance status: active / superseded / archived"
+          },
+          {
+            "description": "按员工过滤（UUID 形态）",
+            "in": "query",
+            "name": "employeeId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by employee (UUID format)"
+          },
+          {
+            "description": "重要性下限（0..1）",
+            "in": "query",
+            "name": "minImportance",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "x-i18n-en": "Minimum importance (0..1)"
+          },
+          {
+            "description": "重要性上限（0..1）",
+            "in": "query",
+            "name": "maxImportance",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "x-i18n-en": "Maximum importance (0..1)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceMemoriesPageDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "治理视角记忆列表",
+        "tags": [
+          "Memory Governance"
+        ],
+        "x-i18n-en": {
+          "description": "Paged list filtered by status, employee, and importance range, ordered by importance and creation time descending.",
+          "summary": "Governance view memory list"
+        }
+      }
+    },
+    "/memory-governance/merge": {
+      "post": {
+        "description": "事务内锁定两条 active 记忆，按策略确定保留项，被合并项置为 superseded 并指向保留项。",
+        "operationId": "MemoryGovernanceController_merge",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeMemoriesDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "合并两条记忆",
+        "tags": [
+          "Memory Governance"
+        ],
+        "x-i18n-en": {
+          "description": "Locks two active memories in a transaction, keeps the winner per strategy, and marks the loser as superseded pointing to the winner.",
+          "summary": "Merge two memories"
+        }
+      }
+    },
+    "/memory-governance/stats": {
+      "get": {
+        "description": "按状态统计记忆数量、平均重要性与低重要性数量，并给出可候选合并的分组概览。",
+        "operationId": "MemoryGovernanceController_getStats",
+        "parameters": [
+          {
+            "description": "只统计指定员工的记忆（UUID 形态）",
+            "in": "query",
+            "name": "employeeId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Only count memories for the given employee (UUID format)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceStatsDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "记忆治理概览统计",
+        "tags": [
+          "Memory Governance"
+        ],
+        "x-i18n-en": {
+          "description": "Counts memories by status, reports the average and low-importance counts, and gives an overview of candidate merge groups.",
+          "summary": "Memory governance overview statistics"
+        }
+      }
+    },
+    "/memory-governance/{id}/archive": {
+      "post": {
+        "description": "仅 active 记忆可归档；已被合并或已归档的记忆返回明确业务冲突。",
+        "operationId": "MemoryGovernanceController_archive",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceMemorySummaryDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "归档一条记忆",
+        "tags": [
+          "Memory Governance"
+        ],
+        "x-i18n-en": {
+          "description": "Only active memories can be archived; already-superseded or archived memories return a clear business conflict.",
+          "summary": "Archive a memory"
+        }
+      }
+    },
+    "/memory-governance/{id}/restore": {
+      "post": {
+        "description": "仅 archived 记忆可恢复为 active；已被合并的记忆不能直接恢复。",
+        "operationId": "MemoryGovernanceController_restore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceMemorySummaryDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "恢复一条归档记忆",
+        "tags": [
+          "Memory Governance"
+        ],
+        "x-i18n-en": {
+          "description": "Only archived memories can be restored to active; superseded memories cannot be restored directly.",
+          "summary": "Restore an archived memory"
         }
       }
     },
@@ -56875,6 +61360,394 @@
         "tags": [
           "Registry"
         ]
+      }
+    },
+    "/run-presets": {
+      "get": {
+        "operationId": "RunPresetsController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按目标类型过滤",
+            "in": "query",
+            "name": "targetKind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "sop",
+                "task_template"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by target kind"
+          },
+          {
+            "description": "按目标主键过滤",
+            "in": "query",
+            "name": "targetId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by target primary key"
+          },
+          {
+            "description": "按预设名称关键字模糊过滤",
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Fuzzy filter by preset name keyword"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPresetListResponseDto"
+                }
+              }
+            },
+            "description": "预设分页列表",
+            "x-i18n-en": "Paginated list of presets"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出当前用户可见的运行预设（团队共享 + 本人私有）",
+        "tags": [
+          "Run Presets"
+        ],
+        "x-i18n-en": {
+          "summary": "List run presets visible to the current user (team-shared plus own private)"
+        }
+      },
+      "post": {
+        "operationId": "RunPresetsController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRunPresetDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPresetResponseDto"
+                }
+              }
+            },
+            "description": "已保存的预设",
+            "x-i18n-en": "Saved preset"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "保存运行预设（私有或团队共享）",
+        "tags": [
+          "Run Presets"
+        ],
+        "x-i18n-en": {
+          "summary": "Save a run preset (private or team-shared)"
+        }
+      }
+    },
+    "/run-presets/run": {
+      "post": {
+        "operationId": "RunPresetsController_runAdhoc",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdhocRunDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPresetRunResponseDto"
+                }
+              }
+            },
+            "description": "真实工单 / 任务标识",
+            "x-i18n-en": "Real work item / task identifier"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "用临时参数模式一次性触发（不落库预设）",
+        "tags": [
+          "Run Presets"
+        ],
+        "x-i18n-en": {
+          "summary": "One-off run with a temporary parameter schema (no preset persisted)"
+        }
+      }
+    },
+    "/run-presets/schema-template": {
+      "get": {
+        "operationId": "RunPresetsController_schemaTemplate",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "targetKind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "targetId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPresetSchemaTemplateResponseDto"
+                }
+              }
+            },
+            "description": "初始参数模式与目标名称",
+            "x-i18n-en": "Initial parameter schema and target name"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "按目标扫描占位符生成初始参数模式（一键带出表单）",
+        "tags": [
+          "Run Presets"
+        ],
+        "x-i18n-en": {
+          "summary": "Scan placeholders in the target and generate the initial parameter schema (one-click form prefill)"
+        }
+      }
+    },
+    "/run-presets/{id}": {
+      "delete": {
+        "operationId": "RunPresetsController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "预设已删除",
+            "x-i18n-en": "Run preset deleted"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "删除预设（仅属主或管理员）",
+        "tags": [
+          "Run Presets"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete preset (owner or administrator only)"
+        }
+      },
+      "get": {
+        "operationId": "RunPresetsController_detail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPresetResponseDto"
+                }
+              }
+            },
+            "description": "预设详情",
+            "x-i18n-en": "Preset details"
+          },
+          "404": {
+            "description": "RUN_PRESET_NOT_FOUND（不存在 / 不可见，同形）",
+            "x-i18n-en": "RUN_PRESET_NOT_FOUND (does not exist or is not visible; same response shape)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取预设详情",
+        "tags": [
+          "Run Presets"
+        ],
+        "x-i18n-en": {
+          "summary": "Read preset details"
+        }
+      },
+      "patch": {
+        "operationId": "RunPresetsController_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRunPresetDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPresetResponseDto"
+                }
+              }
+            },
+            "description": "更新后的预设",
+            "x-i18n-en": "Updated preset"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "更新预设（仅属主或管理员）",
+        "tags": [
+          "Run Presets"
+        ],
+        "x-i18n-en": {
+          "summary": "Update preset (owner or administrator only)"
+        }
+      }
+    },
+    "/run-presets/{id}/run": {
+      "post": {
+        "operationId": "RunPresetsController_runById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunPresetRunDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPresetRunResponseDto"
+                }
+              }
+            },
+            "description": "真实工单 / 任务标识",
+            "x-i18n-en": "Real work item / task identifier"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "用已保存预设触发一次真实工单 / 任务",
+        "tags": [
+          "Run Presets"
+        ],
+        "x-i18n-en": {
+          "summary": "Trigger one real work item / task with a saved preset"
+        }
       }
     },
     "/skill-recommend/recommendations": {
@@ -61639,6 +66512,76 @@
         ],
         "x-i18n-en": {
           "summary": "Query recent offboarding asset reclamation handover reports for a user (latest 20, descending)"
+        }
+      }
+    },
+    "/v1/chat/completions": {
+      "post": {
+        "operationId": "LlmGatewayController_chatCompletions",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatCompletionRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatCompletionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "OpenAI 兼容聊天补全（非流式 / SSE 流式）",
+        "tags": [
+          "LLM 网关"
+        ],
+        "x-i18n-en": {
+          "summary": "OpenAI-compatible chat completion (non-streaming or SSE streaming)"
+        }
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "operationId": "LlmGatewayController_listModels",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsListResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出网关允许的模型与稳定别名（按 Key 白名单过滤）",
+        "tags": [
+          "LLM 网关"
+        ],
+        "x-i18n-en": {
+          "summary": "List models and stable aliases allowed by the gateway (filtered by the key model whitelist)"
         }
       }
     },

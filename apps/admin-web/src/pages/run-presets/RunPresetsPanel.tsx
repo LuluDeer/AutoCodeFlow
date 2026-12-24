@@ -1,0 +1,266 @@
+/**
+ * W4-3：运行预设面板（默认导出）。
+ *
+ * 绑定目标（`targetKind` + `targetId` 传入）时只操作该目标；未传入时面板内
+ * 选择 SOP / 任务模板。功能：从目标带出参数模式、保存私有 / 团队预设、团队 /
+ * 我的列表、触发真实工单 / 任务并回显新创建标识。
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, Button, Card, Empty, Select, Space, Spin, Tag, Tabs } from 'antd';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
+import { sopsApi } from '../../api/sops';
+import { taskTemplatesApi } from '../../api/task-templates';
+import { useAuthStore } from '../../store/auth';
+import { runPresetsApi } from './api';
+import PresetFormModal from './PresetFormModal';
+import RunConfirmModal from './RunConfirmModal';
+import { showApiError } from '../../utils/error';
+import type { PresetParamSchema, PresetTargetKind, RunPreset, RunPresetRunResult } from './types';
+
+interface RunPresetsPanelProps {
+  /** 绑定目标类型（可选；与 targetId 同时传入则锁定目标）。 */
+  targetKind?: PresetTargetKind;
+  /** 绑定目标主键（可选）。 */
+  targetId?: string;
+  /** 紧凑模式（预留：嵌入窄卡片时压缩间距）。 */
+  compact?: boolean;
+}
+
+interface TargetOption {
+  label: string;
+  value: string;
+}
+
+const TARGET_KIND_OPTIONS: PresetTargetKind[] = ['sop', 'task_template'];
+
+export default function RunPresetsPanel({ targetKind, targetId, compact }: RunPresetsPanelProps) {
+  const { t } = useTranslation();
+  const currentUser = useAuthStore((s) => s.user);
+
+  const boundKind = targetKind;
+  const boundTargetId = targetId;
+  const [kind, setKind] = useState<PresetTargetKind>(boundKind ?? 'sop');
+  const [selectedTargetId, setSelectedTargetId] = useState<string>(boundTargetId ?? '');
+  const [targetOptions, setTargetOptions] = useState<TargetOption[]>([]);
+  const [loadingTargets, setLoadingTargets] = useState(false);
+
+  const [draftSchema, setDraftSchema] = useState<PresetParamSchema[]>([]);
+  const [presets, setPresets] = useState<RunPreset[]>([]);
+  const [loadingList, setLoadingList] = useState(false);
+  const [activeTab, setActiveTab] = useState<'team' | 'mine'>('team');
+
+  const [formModalOpen, setFormModalOpen] = useState(false);
+  const [editing, setEditing] = useState<RunPreset | null>(null);
+  const [runModalOpen, setRunModalOpen] = useState(false);
+  const [running, setRunning] = useState<RunPreset | null>(null);
+  const [runResult, setRunResult] = useState<RunPresetRunResult | null>(null);
+
+  const effectiveTargetKind = boundKind ?? kind;
+  const effectiveTargetId = boundTargetId ?? selectedTargetId;
+
+  const loadTargets = useCallback(async () => {
+    if (boundKind) return;
+    setLoadingTargets(true);
+    try {
+      if (kind === 'sop') {
+        const res = await sopsApi.list({ pageSize: 100 });
+        setTargetOptions(res.items.map((sop) => ({ label: sop.title, value: sop.id })));
+      } else {
+        const tpls = await taskTemplatesApi.list();
+        setTargetOptions(tpls.map((tpl) => ({ label: tpl.name, value: tpl.id })));
+      }
+    } catch (err) {
+      showApiError(err);
+    } finally {
+      setLoadingTargets(false);
+    }
+  }, [kind, boundKind]);
+
+  const loadList = useCallback(async () => {
+    setLoadingList(true);
+    try {
+      const res = await runPresetsApi.list({
+        targetKind: effectiveTargetKind,
+        targetId: effectiveTargetId || undefined,
+      });
+      setPresets(res.items);
+    } catch (err) {
+      showApiError(err);
+    } finally {
+      setLoadingList(false);
+    }
+  }, [effectiveTargetKind, effectiveTargetId]);
+
+  useEffect(() => {
+    void loadTargets();
+  }, [loadTargets]);
+
+  useEffect(() => {
+    void loadList();
+  }, [loadList]);
+
+  const handleFetchSchema = async () => {
+    if (!effectiveTargetId) return;
+    try {
+      const res = await runPresetsApi.schemaTemplate(effectiveTargetKind, effectiveTargetId);
+      setDraftSchema(res.paramsSchema);
+      setRunResult(null);
+    } catch (err) {
+      showApiError(err);
+    }
+  };
+
+  const openCreateModal = () => {
+    setEditing(null);
+    setFormModalOpen(true);
+  };
+
+  const openEditModal = (preset: RunPreset) => {
+    setEditing(preset);
+    setFormModalOpen(true);
+  };
+
+  const handleDelete = async (preset: RunPreset) => {
+    try {
+      await runPresetsApi.remove(preset.id);
+      await loadList();
+    } catch (err) {
+      showApiError(err);
+    }
+  };
+
+  const handleRunConfirm = async (payload: { executorId?: string; name?: string }) => {
+    if (!running) return;
+    try {
+      const result = await runPresetsApi.runById(running.id, payload);
+      setRunResult(result);
+      await loadList();
+    } catch (err) {
+      showApiError(err);
+    }
+  };
+
+  const visiblePresets = presets.filter((preset) =>
+    activeTab === 'team' ? preset.visibility === 'team' : preset.ownerUserId === currentUser?.id,
+  );
+
+  const targetKindLabel = (preset: RunPreset) =>
+    preset.targetKind === 'sop' ? t('runPresets.targetKind.sop') : t('runPresets.targetKind.taskTemplate');
+
+  return (
+    <Card title={t('runPresets.panel.title')} size={compact ? 'small' : 'medium'}>
+      <Space orientation="vertical" style={{ width: '100%' }}>
+        {!boundKind && (
+          <Space wrap>
+            <Select
+              value={kind}
+              style={{ width: 160 }}
+              onChange={(value: PresetTargetKind) => {
+                setKind(value);
+                setSelectedTargetId('');
+              }}
+              options={TARGET_KIND_OPTIONS.map((k) => ({
+                label: t(k === 'sop' ? 'runPresets.targetKind.sop' : 'runPresets.targetKind.taskTemplate'),
+                value: k,
+              }))}
+            />
+            <Select
+              value={selectedTargetId}
+              style={{ width: 280 }}
+              loading={loadingTargets}
+              placeholder={t('runPresets.target.selectPlaceholder')}
+              onChange={setSelectedTargetId}
+              options={targetOptions}
+              showSearch
+              optionFilterProp="label"
+            />
+          </Space>
+        )}
+
+        <Space wrap>
+          <Button onClick={handleFetchSchema} disabled={!effectiveTargetId}>
+            {t('runPresets.panel.fetchSchema')}
+          </Button>
+          <Button type="primary" onClick={openCreateModal} disabled={!effectiveTargetId}>
+            {t('runPresets.panel.savePreset')}
+          </Button>
+        </Space>
+
+        {runResult && (
+          <Alert
+            type="success"
+            showIcon
+            title={t('runPresets.run.success', { id: runResult.id })}
+            description={
+              runResult.kind === 'task' ? (
+                <Link to={`/tasks/${runResult.id}/edit`}>{t('runPresets.run.openTask')}</Link>
+              ) : undefined
+            }
+          />
+        )}
+
+        <Tabs
+          activeKey={activeTab}
+          onChange={(key) => setActiveTab(key as 'team' | 'mine')}
+          items={[
+            { key: 'team', label: t('runPresets.tab.team') },
+            { key: 'mine', label: t('runPresets.tab.mine') },
+          ]}
+        />
+
+        <Spin spinning={loadingList}>
+          {visiblePresets.length === 0 ? (
+            <Empty description={t('runPresets.list.empty')} />
+          ) : (
+            <Space orientation="vertical" style={{ width: '100%' }}>
+              {visiblePresets.map((preset) => {
+                const isOwner = preset.ownerUserId === currentUser?.id;
+                return (
+                  <Space key={preset.id} wrap align="center">
+                    <Tag color={preset.visibility === 'team' ? 'green' : 'default'}>
+                      {t(preset.visibility === 'team' ? 'runPresets.visibility.team' : 'runPresets.visibility.private')}
+                    </Tag>
+                    <strong>{preset.name}</strong>
+                    <span>{targetKindLabel(preset)}</span>
+                    <Space>
+                      <Button size="small" onClick={() => { setRunning(preset); setRunModalOpen(true); }}>
+                        {t('runPresets.list.runButton')}
+                      </Button>
+                      {isOwner && (
+                        <Button size="small" onClick={() => openEditModal(preset)}>
+                          {t('runPresets.common.edit')}
+                        </Button>
+                      )}
+                      {isOwner && (
+                        <Button size="small" danger onClick={() => handleDelete(preset)}>
+                          {t('runPresets.common.delete')}
+                        </Button>
+                      )}
+                    </Space>
+                  </Space>
+                );
+              })}
+            </Space>
+          )}
+        </Spin>
+      </Space>
+
+      <PresetFormModal
+        open={formModalOpen}
+        targetKind={effectiveTargetKind}
+        targetId={effectiveTargetId}
+        initial={editing}
+        draftSchema={draftSchema}
+        onClose={() => setFormModalOpen(false)}
+        onSubmitted={() => void loadList()}
+      />
+      <RunConfirmModal
+        open={runModalOpen}
+        preset={running}
+        onClose={() => setRunModalOpen(false)}
+        onConfirm={handleRunConfirm}
+      />
+    </Card>
+  );
+}

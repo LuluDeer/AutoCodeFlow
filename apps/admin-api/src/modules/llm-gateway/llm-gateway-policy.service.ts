@@ -1,0 +1,210 @@
+import { Injectable, Logger } from "@nestjs/common";
+import { InjectRepository } from "@nestjs/typeorm";
+import { Repository } from "typeorm";
+import { ApiKey } from "../api-keys/entities/api-key.entity";
+import { LlmGatewayKeyPolicy } from "./entities/llm-gateway-key-policy.entity";
+import { LlmGatewayCallLog } from "./entities/llm-gateway-call-log.entity";
+import { LlmGatewayRateBucket } from "./entities/llm-gateway-rate-bucket.entity";
+import type { LlmGatewayLogStatus } from "./entities/llm-gateway-call-log.entity";
+
+/** 策略写载荷（管理面 DTO 收敛后传入）。 */
+export interface LlmGatewayPolicyPayload {
+  allowedModels: string[] | null;
+  requestsPerMinute: number | null;
+  enabled: boolean;
+}
+
+/** 管理面策略视图：带上凭据展示信息（不含明文 / 哈希）。 */
+export interface LlmGatewayPolicyView extends LlmGatewayPolicyPayload {
+  apiKeyId: number;
+  name: string;
+  keyPrefix: string;
+  scope: string;
+}
+
+/** 台账写入条目（不含请求 / 响应正文与密钥）。 */
+export interface LlmGatewayLogEntry {
+  apiKeyId: number;
+  modelRequested: string;
+  modelResolved: string | null;
+  status: LlmGatewayLogStatus;
+  promptTokens: number;
+  completionTokens: number;
+  latencyMs: number;
+  errorCode: string | null;
+}
+
+/** 分页结果。 */
+export interface LlmGatewayLogPage {
+  rows: LlmGatewayCallLog[];
+  total: number;
+}
+
+/** 分钟桶键（UTC+8 `YYYY-MM-DD HH:mm`，与 ai-quota 周期桶同口径）。 */
+function minuteBucketKey(now: Date = new Date()): string {
+  const shifted = new Date(now.getTime() + 8 * 3_600_000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(shifted.getUTCDate()).padStart(2, "0");
+  const hh = String(shifted.getUTCHours()).padStart(2, "0");
+  const mm = String(shifted.getUTCMinutes()).padStart(2, "0");
+  return `${y}-${m}-${d} ${hh}:${mm}`;
+}
+
+/**
+ * W4-1：Key 策略 CRUD + 每分钟原子速率闸 + 调用台账。
+ *
+ * 速率闸走 PG 单行条件 UPDATE（防多副本超卖），不依赖 Redis 存活；台账只记
+ * 归因字段，不记正文。
+ */
+@Injectable()
+export class LlmGatewayPolicyService {
+  private readonly logger = new Logger(LlmGatewayPolicyService.name);
+
+  constructor(
+    @InjectRepository(LlmGatewayKeyPolicy)
+    private readonly policyRepo: Repository<LlmGatewayKeyPolicy>,
+    @InjectRepository(LlmGatewayCallLog)
+    private readonly logRepo: Repository<LlmGatewayCallLog>,
+    @InjectRepository(LlmGatewayRateBucket)
+    private readonly bucketRepo: Repository<LlmGatewayRateBucket>,
+    @InjectRepository(ApiKey)
+    private readonly apiKeyRepo: Repository<ApiKey>,
+  ) {}
+
+  /** 读取策略行；无行返回 null（视为不限模型 / 不限速 / 启用）。 */
+  async getPolicy(apiKeyId: number): Promise<LlmGatewayKeyPolicy | null> {
+    return this.policyRepo.findOneBy({ apiKeyId });
+  }
+
+  /** 管理面：策略列表（拼接凭据展示信息，不含明文 / 哈希）。 */
+  async listPolicies(): Promise<LlmGatewayPolicyView[]> {
+    const rows = await this.policyRepo.find({ order: { createdAt: "DESC" } });
+    const keys = await this.apiKeyRepo.find();
+    const keyById = new Map(keys.map((k) => [k.id, k]));
+    return rows.map((r) => {
+      const key = keyById.get(r.apiKeyId);
+      return {
+        apiKeyId: r.apiKeyId,
+        name: key?.name ?? "",
+        keyPrefix: key?.keyPrefix ?? "",
+        scope: key?.scope ?? "",
+        allowedModels: r.allowedModels,
+        requestsPerMinute: r.requestsPerMinute,
+        enabled: r.enabled,
+      };
+    });
+  }
+
+  /** 新建 / 全量更新策略行。 */
+  async upsertPolicy(
+    apiKeyId: number,
+    dto: LlmGatewayPolicyPayload,
+  ): Promise<LlmGatewayPolicyView> {
+    const existing = await this.policyRepo.findOneBy({ apiKeyId });
+    if (!existing) {
+      // adr-026-exempt: 新建策略行首次落库 INSERT（新主键，不覆盖既有行状态）
+      const row = this.policyRepo.create({
+        apiKeyId,
+        allowedModels: dto.allowedModels,
+        requestsPerMinute: dto.requestsPerMinute,
+        enabled: dto.enabled,
+      });
+      await this.policyRepo.save(row);
+      return this.toView(row);
+    }
+    // adr-026-exempt: 策略配置行写（白名单 / 限额 / 启用位为管理员配置，非并发状态流转；无其它写者竞争同一状态迁移）
+    await this.policyRepo.update(
+      { id: existing.id },
+      {
+        allowedModels: dto.allowedModels,
+        requestsPerMinute: dto.requestsPerMinute,
+        enabled: dto.enabled,
+      },
+    );
+    const updated = await this.policyRepo.findOneByOrFail({ id: existing.id });
+    return this.toView(updated);
+  }
+
+  /** 删除策略行（回落默认放行；Key 本体仍由凭据面管控）。 */
+  async deletePolicy(apiKeyId: number): Promise<void> {
+    await this.policyRepo.delete({ apiKeyId });
+  }
+
+  /**
+   * 每分钟速率闸：原子预占一次调用。限额 NULL / ≤0 = 不限速，直接放行。
+   * 返回 true 放行；false 本桶已超限额（不扣减）。
+   */
+  async reserveCall(apiKeyId: number, limit: number | null): Promise<boolean> {
+    if (limit == null || limit <= 0) return true;
+    const windowKey = minuteBucketKey();
+    const rows = await this.bucketRepo.query(
+      `INSERT INTO "llm_gateway_rate_buckets"
+         ("apiKeyId", "windowKey", "usedCalls", "updatedAt")
+       VALUES ($1, $2, 1, now())
+       ON CONFLICT ("apiKeyId", "windowKey") DO UPDATE SET
+         "usedCalls" = "llm_gateway_rate_buckets"."usedCalls" + 1,
+         "updatedAt" = now()
+       WHERE "llm_gateway_rate_buckets"."usedCalls" < $3
+       RETURNING "id"`,
+      [apiKeyId, windowKey, Math.floor(limit)],
+    );
+    return Array.isArray(rows) && rows.length > 0;
+  }
+
+  /** 写一条调用台账；台账写失败不回滚主调用（fail-open，仅 warn）。 */
+  async recordLog(entry: LlmGatewayLogEntry): Promise<void> {
+    try {
+      await this.logRepo.insert({
+        apiKeyId: entry.apiKeyId,
+        modelRequested: entry.modelRequested,
+        modelResolved: entry.modelResolved,
+        status: entry.status,
+        promptTokens: Math.max(0, Math.floor(entry.promptTokens)),
+        completionTokens: Math.max(0, Math.floor(entry.completionTokens)),
+        latencyMs: Math.max(0, Math.floor(entry.latencyMs)),
+        errorCode: entry.errorCode,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `网关台账写入失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /** 管理面：最近台账分页（可按状态过滤）。 */
+  async recentLogs(
+    page: number,
+    limit: number,
+    status?: string | null,
+  ): Promise<LlmGatewayLogPage> {
+    const take = Math.min(200, Math.max(1, Math.floor(limit)));
+    const skip = Math.max(0, (Math.max(1, Math.floor(page)) - 1) * take);
+    const where =
+      status && status.length > 0
+        ? { status: status as LlmGatewayLogStatus }
+        : {};
+    const [rows, total] = await this.logRepo.findAndCount({
+      where,
+      order: { createdAt: "DESC" },
+      take,
+      skip,
+    });
+    return { rows, total };
+  }
+
+  private async toView(
+    row: LlmGatewayKeyPolicy,
+  ): Promise<LlmGatewayPolicyView> {
+    const key = await this.apiKeyRepo.findOneBy({ id: row.apiKeyId });
+    return {
+      apiKeyId: row.apiKeyId,
+      name: key?.name ?? "",
+      keyPrefix: key?.keyPrefix ?? "",
+      scope: key?.scope ?? "",
+      allowedModels: row.allowedModels,
+      requestsPerMinute: row.requestsPerMinute,
+      enabled: row.enabled,
+    };
+  }
+}

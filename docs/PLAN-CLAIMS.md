@@ -265,18 +265,18 @@
 | 1790000000275 | AddMcpServerCredentialBinding | W3-1 MCP 客户端服务器绑定用户凭据 `credentialId` 列 | 已分配 W3-1（lead 登记，仅 W3-1 落盘此号文件）；camelCase 列，down 对称逆序 |
 | 1790000000276 | CreateOncallAndAlertRoutes | W3-5 值班表/轮换/覆盖与告警路由规则及投递日志表 | 已分配 W3-5（lead 登记，仅 W3-5 落盘此号文件）；camelCase 列，down 对称逆序 |
 | 1790000000277 | CreateApprovalImCards | W3-5 IM 审批交互卡片与回调防重放记录表 | 已分配 W3-5（lead 登记，仅 W3-5 落盘此号文件）；camelCase 列，down 对称逆序 |
-| 1790000000278 | AddAgentSubagentLinks | W3-3 子代理会话扩展列或链接表（如需；父会话索引等） | 已分配 W3-3（lead 登记，仅 W3-3 落盘此号文件）；camelCase 列，down 对称逆序 |
+| 1790000000278 | AddAgentSubagentLinks | W3-3 子代理会话扩展列或链接表（如需；父会话索引等） | 未建已退还：W3-3 直接以会话表父会话列实现，未建此号文件 |
 | 1790000000279 | CreateSkillRecommendDeliveries | W3-6 团队技能推荐与版本升级主动提醒去重投递表 | 已分配 W3-6（lead 登记，仅 W3-6 落盘此号文件）；camelCase 列，down 对称逆序 |
 | 1790000000280 | CreateNotificationUserPrefs | W3-6 用户级消息免打扰窗口/摘要偏好与非关键通知缓冲表 | 已分配 W3-6（lead 登记，仅 W3-6 落盘此号文件）；camelCase 列，down 对称逆序 |
-| 1790000000281 | CreateLlmGatewayPoliciesAndLogs | W4-1 OpenAI 兼容网关 Key 策略与调用记录表 | 已分配 W4-1（lead 登记，仅 W4-1 落盘此号文件）；camelCase 列，down 对称逆序；未建则留空不建文件 |
-| 1790000000282 | AddLlmGatewayCallDetails | W4-1 网关调用审计明细/模型白名单扩展（按需；不用则退还） | 已分配 W4-1（lead 登记，仅 W4-1 落盘此号文件）；camelCase 列，down 对称逆序；未建则留空不建文件 |
-| 1790000000283 | CreateMyTodoReminders | W4-2 我的待办凭据临期提醒去重账本表 | 已分配 W4-2（lead 登记，仅 W4-2 落盘此号文件）；camelCase 列，down 对称逆序；未建则留空不建文件 |
-| 1790000000284 | CreateRunPresets | W4-3 SOP/模板参数 schema 与团队共享运行预设表 | 已分配 W4-3（lead 登记，仅 W4-3 落盘此号文件）；camelCase 列，down 对称逆序；未建则留空不建文件 |
-| 1790000000285 | CreateAssetTransferReports | W4-4 转岗资产移交盘点与确认报告表 | 已分配 W4-4（lead 登记，仅 W4-4 落盘此号文件）；camelCase 列，down 对称逆序；未建则留空不建文件 |
-| 1790000000286 | CreateAgentPlanCards | W4-5 Plan 计划卡审批与 allowedScope 绑定表 | 已分配 W4-5（lead 登记，仅 W4-5 落盘此号文件）；camelCase 列，down 对称逆序；未建则留空不建文件 |
-| 1790000000287 | CreateEmployeeDutyCharters | W4-7 员工值守职责 charter 规则与执行日志表 | 已分配 W4-7（lead 登记，仅 W4-7 落盘此号文件）；camelCase 列，down 对称逆序；未建则留空不建文件 |
-| 1790000000288 | AddMemoryImportanceAndStatus | W4-8 memory 重要性/状态/supersededById 可空或默认列扩充 | 已分配 W4-8（lead 登记，仅 W4-8 落盘此号文件）；camelCase 列，down 对称逆序；未建则留空不建文件 |
-| 1790000000289 | CreateChangeLedgerEntries | W4-9 变更集字段 diff 时间线与白名单回滚账本表 | 已分配 W4-9（lead 登记，仅 W4-9 落盘此号文件）；camelCase 列，down 对称逆序；未建则留空不建文件 |
+| 1790000000281 | CreateLlmGatewayPoliciesAndLogs | W4-1 网关 API Key 策略、别名与调用日志三表 | 已建（W4 lead 核验落盘 `1790000000281-CreateLlmGatewayPoliciesAndLogs.ts`；各隔离库 up/down 实测对称） |
+| 1790000000282 | AddLlmGatewayCallDetails | W4-1 网关调用明细预留号（未建） | 预留未建已退还：W4-1 仅使用 0281，本号留空不落文件，后续新迁移仍从 290 起分配 |
+| 1790000000283 | CreateMyTodoReminders | W4-2 我的待办凭据临期提醒去重账本表 | 已建（W4 lead 核验落盘 `1790000000283-CreateMyTodoReminders.ts`；各隔离库 up/down 实测对称） |
+| 1790000000284 | CreateRunPresets | W4-3 SOP/模板参数模式与共享运行预设表 | 已建（W4 lead 核验落盘 `1790000000284-CreateRunPresets.ts`；各隔离库 up/down 实测对称） |
+| 1790000000285 | CreateAssetTransferReports | W4-4 转岗资产移交盘点与确认报告表 | 已建（W4 lead 核验落盘 `1790000000285-CreateAssetTransferReports.ts`；各隔离库 up/down 实测对称） |
+| 1790000000286 | CreateAgentPlanCards | W4-5 Plan 计划卡审批与授权范围绑定表 | 已建（W4 lead 核验落盘 `1790000000286-CreateAgentPlanCards.ts`；各隔离库 up/down 实测对称） |
+| 1790000000287 | CreateEmployeeDutyCharters | W4-7 值守职责 charter 规则与执行账本两表 | 已建（W4 lead 核验落盘 `1790000000287-CreateEmployeeDutyCharters.ts`；各隔离库 up/down 实测对称） |
+| 1790000000288 | AddMemoryImportanceAndStatus | W4-8 memory 重要性/状态/supersededById 扩充列 | 已建（W4 lead 核验落盘 `1790000000288-AddMemoryImportanceAndStatus.ts`；各隔离库 up/down 实测对称） |
+| 1790000000289 | CreateChangeLedgerEntries | W4-9 变更账本字段级 diff 与回滚关联表 | 已建（W4 lead 核验落盘 `1790000000289-CreateChangeLedgerEntries.ts`；各隔离库 up/down 实测对称） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

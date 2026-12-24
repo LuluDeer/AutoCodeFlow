@@ -27,6 +27,13 @@ import { AI_KEY_POOL_CODES } from "./catalog/ai-key-pool-codes";
 import { AI_QUOTA_CODES } from "./catalog/ai-quota-codes";
 import { APPROVAL_IM_CODES } from "./catalog/approval-im-codes";
 import { ONCALL_CODES } from "./catalog/oncall-codes";
+import { LLM_GATEWAY_CODES } from "./catalog/llm-gateway-codes";
+import { BULK_OPS_CODES } from "./catalog/bulk-ops-codes";
+import { EMPLOYEE_DUTY_CODES } from "./catalog/employee-duty-codes";
+import { AGENT_PLAN_CODES } from "./catalog/agent-plan-codes";
+import { ASSET_TRANSFER_CODES } from "./catalog/asset-transfer-codes";
+import { RUN_PRESETS_CODES } from "./catalog/run-presets-codes";
+import { MY_TODO_CODES } from "./catalog/my-todo-codes";
 
 /**
  * LANG-ERR-01：**错误码目录（合并点）**。
@@ -96,6 +103,13 @@ export const ERROR_CATALOG = {
   ...AI_QUOTA_CODES,
   ...APPROVAL_IM_CODES,
   ...ONCALL_CODES,
+  ...LLM_GATEWAY_CODES,
+  ...BULK_OPS_CODES,
+  ...EMPLOYEE_DUTY_CODES,
+  ...AGENT_PLAN_CODES,
+  ...ASSET_TRANSFER_CODES,
+  ...RUN_PRESETS_CODES,
+  ...MY_TODO_CODES,
 } as const satisfies Record<string, ErrorCodeDef>;
 
 /** 全部错误码的联合类型——`AppError` 的入参用它，拼错码即**编译期**报错。 */

@@ -35,6 +35,7 @@ import { CreateAuditAction1790000000212 } from "../../../migrations/179000000021
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../../../migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { AddThreadSystemPrincipal1790000000217 } from "../../../migrations/1790000000217-AddThreadSystemPrincipal";
 import { AddMemoryEpisodeKind1790000000260 } from "../../../migrations/1790000000260-AddMemoryEpisodeKind";
+import { AddMemoryImportanceAndStatus1790000000288 } from "../../../migrations/1790000000288-AddMemoryImportanceAndStatus";
 import { Memory } from "../../../modules/memory/entities/memory.entity";
 import { MemoryModule } from "../../../modules/memory/memory.module";
 import { MemoryEpisodeListener } from "../../../modules/memory/episode.listener";
@@ -298,6 +299,8 @@ beforeAll(async () => {
   await new AddThreadSystemPrincipal1790000000217().up(qr);
   // R40-S3：memory 的 kind/outcome/source_type/source_id/tags/updated_at 列。
   await new AddMemoryEpisodeKind1790000000260().up(qr);
+  // W4-8：importance / status / supersededById 治理列与索引。
+  await new AddMemoryImportanceAndStatus1790000000288().up(qr);
 
   await qr.query(
     `INSERT INTO "users" ("id", "username")

@@ -71,6 +71,15 @@ export const JWT_ONLY_API_KEY_PATHS: readonly string[] = [
   "approval-im",
   "notification-prefs",
   "ai/ops",
+  "agent-plan",
+  "ai/llm-gateway",
+  "change-ledger",
+  "bulk-ops",
+  "memory-governance",
+  "employee-duty",
+  "asset-transfers",
+  "run-presets",
+  "me/todo",
 ];
 
 /** Extract the raw bearer credential from the Authorization header. */

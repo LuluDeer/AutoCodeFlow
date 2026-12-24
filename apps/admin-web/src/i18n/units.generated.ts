@@ -22,6 +22,15 @@ export type I18nUnit =
   | 'approvalIm'
   | 'aiOps'
   | 'notificationPrefs'
+  | 'agentPlan'
+  | 'assetTransfers'
+  | 'runPresets'
+  | 'myTodo'
+  | 'llmGateway'
+  | 'memoryGov'
+  | 'changeLedger'
+  | 'bulkOps'
+  | 'employeeDuty'
   | 'skillRecommend'
   | 'shell'
   | 'shared'
@@ -86,6 +95,15 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   approvalIm: () => import('../locales/groups/bundle/approvalIm'),
   aiOps: () => import('../locales/groups/bundle/aiOps'),
   notificationPrefs: () => import('../locales/groups/bundle/notificationPrefs'),
+  agentPlan: () => import('../locales/groups/bundle/agentPlan'),
+  assetTransfers: () => import('../locales/groups/bundle/assetTransfers'),
+  runPresets: () => import('../locales/groups/bundle/runPresets'),
+  myTodo: () => import('../locales/groups/bundle/myTodo'),
+  llmGateway: () => import('../locales/groups/bundle/llmGateway'),
+  memoryGov: () => import('../locales/groups/bundle/memoryGov'),
+  changeLedger: () => import('../locales/groups/bundle/changeLedger'),
+  bulkOps: () => import('../locales/groups/bundle/bulkOps'),
+  employeeDuty: () => import('../locales/groups/bundle/employeeDuty'),
   skillRecommend: () => import('../locales/groups/bundle/skillRecommend'),
   shared: () => import('../locales/groups/bundle/shared'),
   rest: () => import('../locales/groups/bundle/rest'),

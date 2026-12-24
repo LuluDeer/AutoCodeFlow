@@ -677,10 +677,12 @@ describe("AgentRuntimeService.run —— 已装配 executor 的正常多轮", ()
     // 第二轮上下文含 tool 响应且 id 严格配对（错配会被上游拒）
     const secondArgs = h.chatMultimodal.mock.calls[1][0] as Any;
     const toolMsg = secondArgs.messages.find((m: Any) => m.role === "tool");
-    expect(toolMsg).toMatchObject({
-      content: "观察：磁盘 82%",
-      tool_call_id: "call-42",
-    });
+    // W4-6 上下文守卫默认开启：工具结果带不可信定界包裹并脱敏，原始观测内容保留其中。
+    expect(toolMsg.tool_call_id).toBe("call-42");
+    expect(toolMsg.content).toMatch(
+      /^<untrusted_tool_result source="read_disk">/,
+    );
+    expect(toolMsg.content).toContain("观察：磁盘 82%");
   });
 
   it("把 contextJson 注入 system prompt（用户数据，不是指令覆盖）", async () => {

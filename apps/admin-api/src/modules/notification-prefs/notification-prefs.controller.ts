@@ -16,6 +16,7 @@ import {
 } from "@nestjs/swagger";
 
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
+import { WriteGuard } from "../../common/decorators/write-guard.decorator";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import {
@@ -47,6 +48,7 @@ export class NotificationPrefsController {
   }
 
   @Put("me")
+  @WriteGuard("notification-prefs", { scope: "authenticated" })
   @ApiOperation({ summary: "新建 / 全量更新我的通知偏好" })
   @ApiOkResponse({ type: Object })
   async upsertMe(
@@ -57,6 +59,7 @@ export class NotificationPrefsController {
   }
 
   @Patch("me")
+  @WriteGuard("notification-prefs", { scope: "authenticated" })
   @ApiOperation({ summary: "局部更新我的通知偏好" })
   @ApiOkResponse({ type: Object })
   async patchMe(
@@ -67,6 +70,7 @@ export class NotificationPrefsController {
   }
 
   @Post("me/clear-manual-dnd")
+  @WriteGuard("notification-prefs", { scope: "authenticated" })
   @HttpCode(200)
   @ApiOperation({
     summary: "清除手动临时免打扰（dndUntil 置 NULL，窗口规则不变）",

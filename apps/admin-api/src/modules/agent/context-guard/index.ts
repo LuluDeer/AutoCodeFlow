@@ -1,0 +1,35 @@
+/**
+ * W4-6：上下文守卫门面（分级修剪 / 回灌定界二次脱敏 / 防循环补强）。
+ *
+ * 全部为纯函数与 env 配置读取，无 DB / DI 依赖；宿主经本 barrel 引用，
+ * 避免散落的深路径 import。
+ */
+
+export {
+  pruneContext,
+  pruneForModel,
+  DEFAULT_PRUNE_OPTIONS,
+} from "./context-pruner";
+export type {
+  ContextGuardMessage,
+  PruneContextOptions,
+  PruneContextResult,
+} from "./context-pruner";
+
+export {
+  sanitizeToolResultForModel,
+  sanitizeToolResultDetailed,
+  sanitizeToolResultText,
+} from "./result-sanitizer";
+export type { SanitizedToolResult } from "./result-sanitizer";
+
+export { detectRepeat, detectLoopCycle, canonicalLoopKey } from "./loop-cycle";
+export type {
+  LoopReasonCode,
+  LoopObservation,
+  RepeatVerdict,
+  CycleVerdict,
+} from "./loop-cycle";
+
+export { readContextGuardConfig } from "./config";
+export type { ContextGuardConfig } from "./config";

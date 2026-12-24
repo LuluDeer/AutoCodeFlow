@@ -41,6 +41,8 @@ import type {
   AgentToolTier,
 } from "../entities/agent-tool-call.entity";
 import { shapeToolResultForModel } from "../tools/tool-result-shaping";
+// W4-6：上下文守卫（分级修剪 / 回灌定界二次脱敏 / 循环补强），纯函数链。
+import { pruneForModel, sanitizeToolResultText } from "../context-guard";
 import type { ReplayDeclaration } from "../tools/tool-call-context";
 // N8：steer inbox 只以注入口进入热路径——缺席时 drain 不调用，主链逐字不变。
 import type { StepBoundary } from "./steer-inbox";
@@ -784,6 +786,9 @@ export class AgentRuntimeService {
           );
         }
 
+        // W4-6：分级修剪再做一道字符预算收敛（tool/assistant 配对不变量由 pruneContext 保证）。
+        const prunedMessages = pruneForModel(plan.messages);
+
         // ── S2-A2（R5/R18）：折叠**派生账本** + 连续不收敛熔断 ─────────────
         //
         // 两个真问题，都在这一段解决：
@@ -957,7 +962,7 @@ export class AgentRuntimeService {
         // 本轮实际发送给 provider 的请求体（提出来是因为 S7-G1 要在**调用之前**
         // 对同一份对象取指纹——内联在调用实参里就没法在调用前拿到它）。
         const request: Parameters<AiService["chatMultimodal"]>[0] = {
-          messages: plan.messages,
+          messages: prunedMessages,
           tools:
             tools.length > 0
               ? tools.map((t) => ({
@@ -2044,7 +2049,12 @@ export class AgentRuntimeService {
     call: ToolCall,
     content: string,
   ): MultimodalMessage[] {
-    return [...messages, { role: "tool", content, tool_call_id: call.id }];
+    // W4-6：回灌前二次脱敏 + 不可信定界；总闸关闭时原样回传。
+    const safe = sanitizeToolResultText(content, call.function?.name);
+    return [
+      ...messages,
+      { role: "tool", content: safe, tool_call_id: call.id },
+    ];
   }
 
   // ── 辅助 ────────────────────────────────────────────────────────

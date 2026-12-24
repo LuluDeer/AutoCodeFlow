@@ -322,6 +322,117 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent-plan/cards/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看计划卡详情 */
+        get: operations["AgentPlanController_getCard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-plan/cards/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批准计划卡并绑定授权范围
+         * @description 提交当前卡摘要指纹做 TOCTOU 比对；批准范围须为提案子集（只能收紧）。CAS 抢占成功后授权快照写入会话 contextJson。
+         */
+        post: operations["AgentPlanController_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-plan/cards/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 驳回计划卡（proposed → rejected） */
+        post: operations["AgentPlanController_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-plan/sessions/{sessionId}/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询会话当前活跃计划卡与授权快照摘要 */
+        get: operations["AgentPlanController_active"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-plan/sessions/{sessionId}/enter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 进入计划模式并创建计划卡
+         * @description 校验会话归属后读取原模式，生成或接收草稿步骤 / 提案授权范围，落为待批准计划卡；会话切到计划身份。已有活跃卡时幂等返回。
+         */
+        post: operations["AgentPlanController_enter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-plan/sessions/{sessionId}/exit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 退出计划模式并恢复原会话模式
+         * @description 活跃卡转 exited，会话恢复进入前的原模式，contextJson 中的授权快照一并清除；退出后旧授权立即失效。
+         */
+        post: operations["AgentPlanController_exit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/approvals/pending": {
         parameters: {
             query?: never;
@@ -1076,6 +1187,76 @@ export interface paths {
         put: operations["AiFallbackController_save"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/llm-gateway/aliases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取稳定模型别名映射 */
+        get: operations["LlmGatewayAdminController_listAliases"];
+        /** 整体保存稳定模型别名映射（含环检测与目标校验） */
+        put: operations["LlmGatewayAdminController_saveAliases"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/llm-gateway/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询网关调用台账（可按状态过滤） */
+        get: operations["LlmGatewayAdminController_listLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/llm-gateway/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出各 API Key 的网关策略 */
+        get: operations["LlmGatewayAdminController_listPolicies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/llm-gateway/policies/{apiKeyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 保存指定 API Key 的模型白名单 / 速率策略 */
+        put: operations["LlmGatewayAdminController_upsertPolicy"];
+        post?: never;
+        /** 删除指定 API Key 的网关策略（回落默认放行） */
+        delete: operations["LlmGatewayAdminController_deletePolicy"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2258,6 +2439,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/asset-transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 移交记录分页（非管理员仅看与自己相关的报告） */
+        get: operations["AssetTransferController_list"];
+        put?: never;
+        /** 发起资产移交（待接收人确认，确认前资产归属不变） */
+        post: operations["AssetTransferController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/asset-transfers/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 盘点预览原持有人名下可移交业务资产（不落库） */
+        post: operations["AssetTransferController_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/asset-transfers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 移交报告详情（越权枚举拦截） */
+        get: operations["AssetTransferController_getOne"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/asset-transfers/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发起人 / 原持有人 / 管理员取消移交 */
+        post: operations["AssetTransferController_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/asset-transfers/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 接收人确认接收：事务内按快照逐项过户 */
+        post: operations["AssetTransferController_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/asset-transfers/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 接收人拒绝接收：报告终态取消，资产零过户 */
+        post: operations["AssetTransferController_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/audit": {
         parameters: {
             query?: never;
@@ -2620,6 +2904,66 @@ export interface paths {
          * @description 重新校验用户名+密码，验证 6 位 TOTP 验证码，并签发 accessToken/refreshToken。在 /auth/login 返回 { totpRequired: true } 之后调用。
          */
         post: operations["AuthController_totpVerifyLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bulk-ops/delegations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 委派批量取消
+         * @description 仅取消待接收状态、且当前用户为发起人（或管理员）的委派单；逐项校验，失败项带原因。预览模式不落库。
+         */
+        post: operations["BulkOpsController_runDelegations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bulk-ops/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 通知批量标已读
+         * @description 仅更新当前用户本人的通知；他人通知 id 进失败列表。预览模式不落库，返回每项预计成败与原因。
+         */
+        post: operations["BulkOpsController_runNotifications"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bulk-ops/work-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 工作项批量操作（改派 / 改状态 / 改优先级 / 关闭）
+         * @description 逐项校验归属与状态机合法性；预览模式不落库，返回每项预计成败与原因。普通用户仅可操作本人授权覆盖员工名下的工作项。
+         */
+        post: operations["BulkOpsController_runWorkItems"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3003,6 +3347,74 @@ export interface paths {
         get: operations["CapabilityActivationController_tokenSample"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/change-ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 变更账本分页列表（按资产类型 / 资产标识 / 动作过滤） */
+        get: operations["ChangeLedgerController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/change-ledger/asset/{assetType}/{assetId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 单个资产的变更时间线（按时间升序，含字段级 diff） */
+        get: operations["ChangeLedgerController_listTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/change-ledger/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 变更账本条目详情（非管理员不可见系统配置类条目） */
+        get: operations["ChangeLedgerController_getOne"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/change-ledger/{id}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 回滚一条普通变更（漂移保护、敏感键白名单、并发防二次回滚） */
+        post: operations["ChangeLedgerController_rollback"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3915,6 +4327,118 @@ export interface paths {
         get: operations["EmployeeDigestController_detail"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-duty": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页列出值守职责配置
+         * @description 可按启停状态、归属数字员工过滤；按创建时间倒序。
+         */
+        get: operations["EmployeeDutyController_list"];
+        put?: never;
+        /**
+         * 创建值守职责配置
+         * @description 为某数字员工在指定职责范围内创建巡检策略：周期、触发条件、动作策略与冷却 / 配额上限。
+         */
+        post: operations["EmployeeDutyController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-duty/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看值守职责配置详情
+         * @description 返回配置本体与最近 10 条巡检账本摘要。
+         */
+        get: operations["EmployeeDutyController_detail"];
+        put?: never;
+        post?: never;
+        /**
+         * 删除值守职责配置
+         * @description 删除配置并显式清理其名下全部巡检账本行。
+         */
+        delete: operations["EmployeeDutyController_remove"];
+        options?: never;
+        head?: never;
+        /**
+         * 更新值守职责配置
+         * @description 乐观锁更新：请求体携带当前版本号 `expectedVersion`，版本一致才落库并递增版本；冲突返回 409。
+         */
+        patch: operations["EmployeeDutyController_update"];
+        trace?: never;
+    };
+    "/employee-duty/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 手动触发一次巡检
+         * @description 走与定时巡检同一执行器，账本来源标记为手动；冷却 / 预算 / 幂等规则同样生效。
+         */
+        post: operations["EmployeeDutyController_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-duty/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页查看巡检执行账本
+         * @description 可按账本状态过滤；按认领时刻倒序。
+         */
+        get: operations["EmployeeDutyController_listRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-duty/{id}/toggle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 切换值守职责启停
+         * @description 按 `expectedVersion` 做乐观锁启停切换；冲突返回 409。
+         */
+        post: operations["EmployeeDutyController_toggle"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6397,6 +6921,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/todo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 聚合当前用户各类待办（审批 / 委派 / 任务 / 临期凭据 / 订阅死信 / 移交确认） */
+        get: operations["MyTodoController_listTodo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/todo/credential-reminders/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动触发凭据临期提醒扫描（仅 ADMIN，供排障 / 验收） */
+        post: operations["MyTodoController_runCredentialReminders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/memories/{id}": {
         parameters: {
             query?: never;
@@ -6413,6 +6971,146 @@ export interface paths {
         head?: never;
         /** 修改本人私人记忆（非本人 / 非 private 统一 404） */
         patch: operations["MemoryController_updatePrivate"];
+        trace?: never;
+    };
+    "/memory-governance/auto-score": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 一键智能打分
+         * @description 按确定性规则批量重算 active 记忆的重要性；dryRun 为真时只预览不写库。
+         */
+        post: operations["MemoryGovernanceController_autoScore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory-governance/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 潜在重复 / 冲突记忆对
+         * @description 同员工同范围内内容相似度达阈值的 active 记忆对，按相似度返回。
+         */
+        get: operations["MemoryGovernanceController_listConflicts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory-governance/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 治理视角记忆列表
+         * @description 按状态、员工、重要性区间过滤的分页列表，按重要性与创建时间倒序。
+         */
+        get: operations["MemoryGovernanceController_listMemories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory-governance/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 合并两条记忆
+         * @description 事务内锁定两条 active 记忆，按策略确定保留项，被合并项置为 superseded 并指向保留项。
+         */
+        post: operations["MemoryGovernanceController_merge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory-governance/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 记忆治理概览统计
+         * @description 按状态统计记忆数量、平均重要性与低重要性数量，并给出可候选合并的分组概览。
+         */
+        get: operations["MemoryGovernanceController_getStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory-governance/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 归档一条记忆
+         * @description 仅 active 记忆可归档；已被合并或已归档的记忆返回明确业务冲突。
+         */
+        post: operations["MemoryGovernanceController_archive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory-governance/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 恢复一条归档记忆
+         * @description 仅 archived 记忆可恢复为 active；已被合并的记忆不能直接恢复。
+         */
+        post: operations["MemoryGovernanceController_restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/memory/experiences": {
@@ -7828,6 +8526,94 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["RegistryController_uploadPypiPackage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/run-presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出当前用户可见的运行预设（团队共享 + 本人私有） */
+        get: operations["RunPresetsController_list"];
+        put?: never;
+        /** 保存运行预设（私有或团队共享） */
+        post: operations["RunPresetsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/run-presets/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 用临时参数模式一次性触发（不落库预设） */
+        post: operations["RunPresetsController_runAdhoc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/run-presets/schema-template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按目标扫描占位符生成初始参数模式（一键带出表单） */
+        get: operations["RunPresetsController_schemaTemplate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/run-presets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取预设详情 */
+        get: operations["RunPresetsController_detail"];
+        put?: never;
+        post?: never;
+        /** 删除预设（仅属主或管理员） */
+        delete: operations["RunPresetsController_remove"];
+        options?: never;
+        head?: never;
+        /** 更新预设（仅属主或管理员） */
+        patch: operations["RunPresetsController_update"];
+        trace?: never;
+    };
+    "/run-presets/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 用已保存预设触发一次真实工单 / 任务 */
+        post: operations["RunPresetsController_runById"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9311,6 +10097,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/chat/completions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** OpenAI 兼容聊天补全（非流式 / SSE 流式） */
+        post: operations["LlmGatewayController_chatCompletions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出网关允许的模型与稳定别名（按 Key 白名单过滤） */
+        get: operations["LlmGatewayController_listModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhooks/tasks/{taskId}": {
         parameters: {
             query?: never;
@@ -9801,6 +10621,10 @@ export interface components {
             /** @description 平台用户名；NULL 表示无平台用户身份 */
             username?: string | null;
         };
+        ActivePlanResponseDto: {
+            card?: components["schemas"]["PlanCardResponseDto"] | null;
+            grant?: components["schemas"]["PlanGrantResponseDto"] | null;
+        };
         AddMilestoneDto: {
             /**
              * Format: date-time
@@ -9813,6 +10637,31 @@ export interface components {
             position?: number;
             /** @description 里程碑标题 */
             title: string;
+        };
+        AdhocRunDto: {
+            /** @description SOP 指派目标执行器地址（executorId 缺省时的替代形态） */
+            executorAddress?: string;
+            /**
+             * Format: uuid
+             * @description SOP 指派目标执行器 ID（仅目标类型为 sop 时可选）
+             */
+            executorId?: string;
+            /** @description 实例化任务名（任务模板目标可选；缺省用目标名称） */
+            name?: string;
+            /** @description 参数模式数组 */
+            paramsSchema: string[];
+            /**
+             * Format: uuid
+             * @description 目标主键
+             */
+            targetId: string;
+            /**
+             * @description 目标类型
+             * @enum {string}
+             */
+            targetKind: "sop" | "task_template";
+            /** @description 默认参数值（键与参数模式字段名对齐） */
+            values?: Record<string, never>;
         };
         AgentApprovalDecisionResponseDto: {
             /** @description 处置后的审批单行快照（含最新 status / decidedBy / decidedAt） */
@@ -10876,6 +11725,12 @@ export interface components {
                 [key: string]: "sent" | "blocked" | "failed" | "skipped";
             };
         };
+        AliasTargetDto: {
+            /** @description 模型名 */
+            model: string;
+            /** @description AI 提供方注册表标识 */
+            providerId: string;
+        };
         ApiKeyCreateResponseDto: {
             /** @description 外部集成方标识（仅 principalKind='agent' 非空），如 org:acme/agent:planner */
             agentRef: string | null;
@@ -11471,6 +12326,12 @@ export interface components {
              */
             phrase: string;
         };
+        ApproveCardDto: {
+            /** @description 批准时收紧后的授权范围（须为提案范围子集） */
+            allowedScope?: components["schemas"]["PlanScopeDto"];
+            /** @description 客户端持有的当前卡摘要指纹（与服务端不符即拒绝） */
+            digest: string;
+        };
         ArtifactManifestItemDto: {
             /** @description 产物文件名（裸文件名，不含任何路径分隔符） */
             name: string;
@@ -11503,6 +12364,47 @@ export interface components {
             sha256: string;
             /** @description 字节 */
             size: number;
+        };
+        AssetTransferItemDto: {
+            count: number;
+            ids: string[];
+            kind: string;
+            labels: string[];
+        };
+        AssetTransferPageResponseDto: {
+            items: components["schemas"]["AssetTransferReportDto"][];
+            list: components["schemas"]["AssetTransferReportDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        AssetTransferPreviewResponseDto: {
+            items: components["schemas"]["AssetTransferItemDto"][];
+        };
+        AssetTransferReportDto: {
+            /** Format: date-time */
+            confirmedAt: string | null;
+            confirmedBy: number | null;
+            /** Format: date-time */
+            createdAt: string;
+            fromUserId: number;
+            id: string;
+            initiatorId: number;
+            items: components["schemas"]["AssetTransferItemDto"][];
+            reason: string | null;
+            resultSummary: components["schemas"]["AssetTransferResultEntryDto"][] | null;
+            /** @enum {string} */
+            status: "pending_confirmation" | "confirmed" | "cancelled";
+            toUserId: number;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        AssetTransferResultEntryDto: {
+            affected: number;
+            count: number;
+            ids: string[];
+            kind: string;
         };
         AssignAiRouteDto: {
             /** @description 覆盖模型名（可选） */
@@ -11613,6 +12515,26 @@ export interface components {
             /** @description 30 天有效期的 refresh token，jti 唯一 */
             refreshToken: string;
         };
+        AutoScoreMemoriesDto: {
+            /**
+             * @description 只算不写库的预览模式
+             * @default false
+             */
+            dryRun?: boolean;
+            /** @description 只对指定员工的记忆打分（UUID 形态） */
+            employeeId?: string;
+            /**
+             * @description 本轮处理条数上限，缺省 100，上限 500
+             * @default 100
+             */
+            limit?: number;
+        };
+        AutoScoreResultDto: {
+            dryRun: boolean;
+            results: components["schemas"]["ScoredMemoryDto"][];
+            total: number;
+            updated: number;
+        };
         BatchCreateEmployeeGrantDto: {
             /**
              * Format: date-time
@@ -11716,6 +12638,86 @@ export interface components {
              * @description 要绑定的执行器 id
              */
             executorId: string;
+        };
+        BulkDelegationsDto: {
+            /**
+             * @description 批量动作
+             * @enum {string}
+             */
+            action: "cancel";
+            /**
+             * @description 预览模式：只校验不落库
+             * @default false
+             */
+            dryRun?: boolean;
+            /** @description 委派单 id 列表（去重后 1..200） */
+            ids: string[];
+        };
+        BulkItemResultDto: {
+            /** @description 失败错误码（成功时缺省） */
+            errorCode?: string;
+            /** @description 条目标识（工作项 / 通知 / 委派单 id） */
+            id: string;
+            /** @description 面向用户的中文失败原因 */
+            message?: string;
+            /** @description 该项是否处理成功 */
+            ok: boolean;
+        };
+        BulkNotificationsDto: {
+            /**
+             * @description 批量动作
+             * @enum {string}
+             */
+            action: "mark_read";
+            /**
+             * @description 预览模式：只校验不落库
+             * @default false
+             */
+            dryRun?: boolean;
+            /** @description 通知 id 列表（去重后 1..200） */
+            ids: string[];
+        };
+        BulkRunResultDto: {
+            /** @description 是否为预览模式（dryRun 不写库） */
+            dryRun: boolean;
+            /** @description 失败条数 */
+            failed: number;
+            /** @description 逐项结果，顺序与入参一致 */
+            results: components["schemas"]["BulkItemResultDto"][];
+            /** @description 成功条数 */
+            succeeded: number;
+            /** @description 去重后的请求条目总数 */
+            total: number;
+        };
+        BulkWorkItemParamsDto: {
+            /**
+             * Format: uuid
+             * @description assign 动作的目标员工标识
+             */
+            employeeId?: string;
+            /** @description set_priority 动作的优先级 */
+            priority?: number;
+            /**
+             * @description set_status 动作的目标状态
+             * @enum {string}
+             */
+            status?: "created" | "assigned" | "running" | "blocked" | "escalated" | "done" | "failed" | "cancelled";
+        };
+        BulkWorkItemsDto: {
+            /**
+             * @description 批量动作
+             * @enum {string}
+             */
+            action: "assign" | "set_status" | "set_priority" | "close";
+            /**
+             * @description 预览模式：只校验不落库
+             * @default false
+             */
+            dryRun?: boolean;
+            /** @description 工作项 id 列表（去重后 1..200） */
+            ids: string[];
+            /** @description 动作参数 */
+            params?: components["schemas"]["BulkWorkItemParamsDto"];
         };
         BusinessObjectListDto: {
             data: components["schemas"]["BusinessObjectResponseDto"][];
@@ -12143,6 +13145,41 @@ export interface components {
             /** @description 仅当每一个请求的渠道都真的投递成功（'sent'）时为 true；任一路为 'blocked'/'failed'/'skipped' 都是 false，逐通道结果见 results */
             success: boolean;
         };
+        ChatCompletionChoiceDto: {
+            finish_reason: string;
+            index: number;
+            message: components["schemas"]["ChatCompletionMessageDto"];
+        };
+        ChatCompletionMessageDto: {
+            content: string;
+            /** @enum {string} */
+            role: "system" | "user" | "assistant" | "tool";
+        };
+        ChatCompletionRequestDto: {
+            /** @description 最大输出 token 数 */
+            max_tokens?: number;
+            /** @description 消息数组（role + 字符串 / 片段数组 content） */
+            messages: string[];
+            /** @description 模型名或稳定别名 */
+            model: string;
+            /** @description 是否流式返回（SSE） */
+            stream?: boolean;
+            /** @description 采样温度 */
+            temperature?: number;
+        };
+        ChatCompletionResponseDto: {
+            choices: components["schemas"]["ChatCompletionChoiceDto"][];
+            created: number;
+            id: string;
+            model: string;
+            object: string;
+            usage: components["schemas"]["ChatCompletionUsageDto"];
+        };
+        ChatCompletionUsageDto: {
+            completion_tokens: number;
+            prompt_tokens: number;
+            total_tokens: number;
+        };
         ClarificationReplyResponseDto: {
             /** @description 当 resolution=sop_amended 时设置（发布产出了新的不可变版本） */
             newSopVersion?: string;
@@ -12363,6 +13400,15 @@ export interface components {
              * @enum {string|null}
              */
             valueType?: "string" | "number" | "boolean" | "json" | null;
+        };
+        ConflictPairDto: {
+            memoryA: components["schemas"]["GovernanceMemorySummaryDto"];
+            memoryB: components["schemas"]["GovernanceMemorySummaryDto"];
+            reason: string;
+            similarity: number;
+        };
+        ConflictPairListDto: {
+            items: components["schemas"]["ConflictPairDto"][];
         };
         ConvertWorkbenchSessionToSopDto: {
             /**
@@ -12739,6 +13785,36 @@ export interface components {
             /** @description 岗位头衔 */
             title?: string;
         };
+        CreateEmployeeDutyCharterDto: {
+            /** @description 动作策略：动作类型 + 接收目标 + 模板参数 */
+            actionConfig: Record<string, never>;
+            /** @description 预算配额上限（单位计数，空 = 不限制） */
+            budgetQuotaLimit?: number | null;
+            /** @description 冷却窗口（分钟），缺省 30 */
+            cooldownMinutes?: number;
+            /**
+             * Format: uuid
+             * @description 归属数字员工主键
+             */
+            employeeId: string;
+            /** @description 是否启用，缺省 true */
+            enabled?: boolean;
+            /** @description 巡检周期（分钟，5 到 1440） */
+            intervalMinutes: number;
+            /** @description 每小时运行次数上限，缺省 10 */
+            maxRunsPerHour?: number;
+            /** @description 职责配置名称 */
+            name: string;
+            /** @description 范围引用：项目 / 技能 / 队列标识；全局只读范围留空 */
+            scopeRef?: string;
+            /**
+             * @description 职责范围类型
+             * @enum {string}
+             */
+            scopeType: "project" | "skill" | "queue" | "global_readonly";
+            /** @description 触发条件：关键词 / 事件类型 / 最低优先级（空对象 = 不约束） */
+            triggerConditions?: Record<string, never>;
+        };
         CreateEmployeeGrantDto: {
             /** @description 岗位能力收窄子集（Capability.key）；空数组 = 不额外收窄 */
             capabilitySubset?: string[];
@@ -13072,6 +14148,31 @@ export interface components {
              */
             sensitivity: "public" | "internal";
         };
+        CreateRunPresetDto: {
+            /** @description 预设说明（可选） */
+            description?: string;
+            /** @description 预设名称 */
+            name: string;
+            /** @description 参数模式数组（结构合法性服务端二次校验） */
+            paramsSchema: string[];
+            /**
+             * Format: uuid
+             * @description 目标 SOP 或任务模板主键
+             */
+            targetId: string;
+            /**
+             * @description 目标类型
+             * @enum {string}
+             */
+            targetKind: "sop" | "task_template";
+            /** @description 已填默认值（键与参数模式字段名对齐） */
+            values: Record<string, never>;
+            /**
+             * @description 可见性：private 仅属主；team 团队共享，缺省 private
+             * @enum {string}
+             */
+            visibility?: "private" | "team";
+        };
         CreateSilenceDto: {
             /** @description scope=application 时必填：应用 UUID */
             applicationId?: string;
@@ -13302,6 +14403,14 @@ export interface components {
              */
             name: string;
         };
+        CreateTransferDto: {
+            /** @description 原持有人用户 id（users.id） */
+            fromUserId: number;
+            /** @description 移交原因（纯文本，不夹带凭据 / 密钥） */
+            reason?: string;
+            /** @description 接收人用户 id（users.id） */
+            toUserId: number;
+        };
         CreateUserCredentialDto: {
             /**
              * @description 过期时刻（ISO 8601）；省略 = 不按时间失效（仍可被撤销）
@@ -13501,6 +14610,12 @@ export interface components {
              * @enum {string}
              */
             subjectKind: "user" | "employee" | "agent_session";
+        };
+        CredentialReminderScanResultDto: {
+            dryRun: boolean;
+            reminded: number;
+            scanned: number;
+            skipped: number;
         };
         DagRootExecutionDto: {
             /** @description 新创建并执行入队的执行 ID */
@@ -13927,6 +15042,95 @@ export interface components {
             /** @example daily-report */
             slug: string;
             title: string;
+        };
+        DutyCharterDetailDto: {
+            actionConfig: Record<string, never>;
+            budgetQuotaLimit?: number | null;
+            cooldownMinutes: number;
+            /** Format: date-time */
+            createdAt: string;
+            createdBy: number;
+            /** Format: uuid */
+            employeeId: string;
+            enabled: boolean;
+            /** Format: uuid */
+            id: string;
+            intervalMinutes: number;
+            /** Format: date-time */
+            lastRunAt?: string | null;
+            maxRunsPerHour: number;
+            name: string;
+            recentRuns: components["schemas"]["DutyRunResponseDto"][];
+            scopeRef?: string | null;
+            /** @enum {string} */
+            scopeType: "project" | "skill" | "queue" | "global_readonly";
+            triggerConditions?: Record<string, never>;
+            /** Format: date-time */
+            updatedAt: string;
+            updatedBy: number;
+            version: number;
+        };
+        DutyCharterListDto: {
+            items: components["schemas"]["DutyCharterResponseDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        DutyCharterResponseDto: {
+            actionConfig: Record<string, never>;
+            budgetQuotaLimit?: number | null;
+            cooldownMinutes: number;
+            /** Format: date-time */
+            createdAt: string;
+            createdBy: number;
+            /** Format: uuid */
+            employeeId: string;
+            enabled: boolean;
+            /** Format: uuid */
+            id: string;
+            intervalMinutes: number;
+            /** Format: date-time */
+            lastRunAt?: string | null;
+            maxRunsPerHour: number;
+            name: string;
+            scopeRef?: string | null;
+            /** @enum {string} */
+            scopeType: "project" | "skill" | "queue" | "global_readonly";
+            triggerConditions?: Record<string, never>;
+            /** Format: date-time */
+            updatedAt: string;
+            updatedBy: number;
+            version: number;
+        };
+        DutyRunListDto: {
+            items: components["schemas"]["DutyRunResponseDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        DutyRunOutcomeDto: {
+            claimed: boolean;
+            run?: components["schemas"]["DutyRunResponseDto"] | null;
+        };
+        DutyRunResponseDto: {
+            /** Format: uuid */
+            charterId: string;
+            /** Format: date-time */
+            createdAt: string;
+            error?: string | null;
+            /** Format: date-time */
+            finishedAt?: string | null;
+            /** Format: uuid */
+            id: string;
+            matchedCount: number;
+            /** Format: date-time */
+            startedAt: string;
+            /** @enum {string} */
+            status: "running" | "succeeded" | "skipped_cooldown" | "skipped_budget" | "failed";
+            summary?: string | null;
+            /** @enum {string} */
+            triggerSource: "cron" | "manual";
+            unitUsage: number;
         };
         EmployeeBudgetAllocationDto: {
             amountRu: number;
@@ -14985,6 +16189,18 @@ export interface components {
             triggerConfig: components["schemas"]["TriggerConfigDto"][];
             /** @description 版本号（同员工内单调递增） */
             version: number;
+        };
+        EnterPlanDto: {
+            /** @description 提案授权范围（批准时可收紧，不可放宽） */
+            allowedScope?: components["schemas"]["PlanScopeDto"];
+            /** @description 计划目标 / 标题（可空，缺省生成草稿） */
+            goal?: string;
+            /** @description 计划涉及资源描述数组 */
+            resources?: string[];
+            /** @description 预期副作用清单 */
+            sideEffects?: string[];
+            /** @description 计划步骤条目数组（标题 / 说明） */
+            steps?: string[];
         };
         EscalationDispositionBodyDto: {
             /**
@@ -16306,6 +17522,10 @@ export interface components {
             source: "login" | "direct";
             userId: number;
         };
+        ExitPlanResultResponseDto: {
+            cardId?: string | null;
+            exited: boolean;
+        };
         ExperiencePageDto: {
             data: components["schemas"]["ExperienceResponseDto"][];
             page: number;
@@ -16525,6 +17745,34 @@ export interface components {
             updatedAt: string;
             /** @description 乐观锁版本号（并发编辑校验用） */
             version: number;
+        };
+        GovernanceMemoriesPageDto: {
+            items: components["schemas"]["GovernanceMemorySummaryDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        GovernanceMemorySummaryDto: {
+            content: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            employeeId: string;
+            /** Format: uuid */
+            id: string;
+            importance: number;
+            scope: string;
+            sensitivity: string;
+            status: string;
+            supersededById?: string | null;
+        };
+        GovernanceStatsDto: {
+            active: number;
+            archived: number;
+            avgImportance: number;
+            candidateGroups: number;
+            lowImportance: number;
+            superseded: number;
         };
         HealthComponentDto: {
             details?: string;
@@ -16960,9 +18208,48 @@ export interface components {
             message: string;
             success: boolean;
         };
+        LedgerEntryDto: {
+            /** @enum {string} */
+            action: "create" | "update" | "rollback";
+            actorId: number | null;
+            afterSnapshot: Record<string, never> | null;
+            assetId: string;
+            /** @enum {string} */
+            assetType: "kb_article" | "system_config";
+            assetVersion: number;
+            beforeSnapshot: Record<string, never> | null;
+            /** Format: date-time */
+            createdAt: string;
+            diffFields: Record<string, never>[];
+            id: string;
+            reason: string | null;
+            rollbackOfId: string | null;
+            /** Format: date-time */
+            rolledBackAt: string | null;
+            rolledBackById: string | null;
+        };
         LogChunkAckDto: {
             /** @description 落账行数 */
             count: number;
+        };
+        LogPageDto: {
+            rows: components["schemas"]["LogViewDto"][];
+            total: number;
+        };
+        LogViewDto: {
+            apiKeyId: number;
+            completionTokens: number;
+            /** Format: date-time */
+            createdAt: string;
+            errorCode: string | null;
+            /** Format: uuid */
+            id: string;
+            latencyMs: number;
+            modelRequested: string;
+            modelResolved: string | null;
+            promptTokens: number;
+            /** @enum {string} */
+            status: "ok" | "error" | "denied" | "rate_limited";
         };
         LoginDto: {
             /** @example password123 */
@@ -17172,6 +18459,21 @@ export interface components {
              */
             updatedAt?: string;
         };
+        MergeMemoriesDto: {
+            /** @description 被合并出去的记忆 id（合并后置为 superseded） */
+            sourceId: string;
+            /**
+             * @description 合并策略：keep_target 保留目标，keep_source 保留来源，concat 两段拼接
+             * @enum {string}
+             */
+            strategy: "keep_target" | "keep_source" | "concat";
+            /** @description 合并后保留的记忆 id */
+            targetId: string;
+        };
+        MergeResultDto: {
+            loser: components["schemas"]["GovernanceMemorySummaryDto"];
+            winner: components["schemas"]["GovernanceMemorySummaryDto"];
+        };
         MetricsExecutorStatsRowDto: {
             address: string;
             appName: string;
@@ -17286,6 +18588,16 @@ export interface components {
             /** @description 里程碑标题 */
             title: string;
         };
+        ModelEntryDto: {
+            created: number;
+            id: string;
+            object: string;
+            owned_by: string;
+        };
+        ModelsListResponseDto: {
+            data: components["schemas"]["ModelEntryDto"][];
+            object: string;
+        };
         MutexGroupResponseDto: {
             /** @description 当前挂在该组上的应用数 */
             applicationCount?: number;
@@ -17347,6 +18659,33 @@ export interface components {
             memberships: components["schemas"]["ProjectMemberViewDto"][];
             /** @description 调用方用户 ID；请求未携带用户时为 null */
             userId?: number | null;
+        };
+        MyTodoItemDto: {
+            actionUrl: string;
+            dueAt: string | null;
+            id: string;
+            /** @enum {string} */
+            kind: "approval" | "delegation" | "work_item" | "credential_expiry" | "subscription_dead_letter" | "transfer";
+            meta: {
+                [key: string]: unknown;
+            };
+            /** @enum {string} */
+            severity: "critical" | "high" | "medium" | "low";
+            sourceId: string;
+            title: string;
+        };
+        MyTodoListResultDto: {
+            counts: {
+                [key: string]: number;
+            };
+            degradedSources: string[];
+            items: components["schemas"]["MyTodoItemDto"][];
+            partialErrors: components["schemas"]["MyTodoPartialErrorDto"][];
+            total: number;
+        };
+        MyTodoPartialErrorDto: {
+            message: string;
+            source: string;
         };
         NodeClaimHandleDto: {
             attempt: number;
@@ -18122,6 +19461,60 @@ export interface components {
             /** @description 策略代际指纹（16 位十六进制）——能力/预算策略变更后需重新 preview */
             policyGeneration: string;
         };
+        PlanCardResponseDto: {
+            allowedScope: components["schemas"]["PlanScopeResponseDto"];
+            approvedAt?: string | null;
+            approvedBy?: string | null;
+            baseMode: string;
+            createdAt: string;
+            id: string;
+            planDigest: string;
+            resources: string[];
+            sessionId: string;
+            sideEffects: string[];
+            status: string;
+            steps: components["schemas"]["PlanStepResponseDto"][];
+            updatedAt: string;
+            version: number;
+        };
+        PlanGrantResponseDto: {
+            allowedScope: components["schemas"]["PlanScopeResponseDto"];
+            approvedAt?: string | null;
+            approvedBy?: string | null;
+            cardId: string;
+            digest: string;
+            grantHash: string;
+            version: number;
+        };
+        PlanScopeDto: {
+            /** @description 预期副作用数量上限 */
+            maxSideEffects?: number;
+            /** @description 允许读写的路径前缀 */
+            pathPrefixes?: string[];
+            /** @description 允许触及的资源类型标签 */
+            resourceTypes?: string[];
+            /** @description 允许调用的工具名白名单 */
+            tools?: string[];
+        };
+        PlanScopeResponseDto: {
+            maxSideEffects?: number;
+            pathPrefixes?: string[];
+            resourceTypes?: string[];
+            tools?: string[];
+        };
+        PlanStepResponseDto: {
+            detail?: string;
+            title: string;
+        };
+        PolicyViewDto: {
+            allowedModels: string[] | null;
+            apiKeyId: number;
+            enabled: boolean;
+            keyPrefix: string;
+            name: string;
+            requestsPerMinute: number | null;
+            scope: string;
+        };
         PostWorkbenchMessageDto: {
             /** @description 追加的对话正文（落 role=user AgentStep） */
             content: string;
@@ -18131,6 +19524,18 @@ export interface components {
              * @enum {string}
              */
             mode?: "followup" | "steer";
+        };
+        PresetParamFieldDto: {
+            label: string;
+            max?: number;
+            maxLength?: number;
+            min?: number;
+            name: string;
+            options?: string[];
+            pattern?: string;
+            required?: boolean;
+            /** @enum {string} */
+            type: "text" | "number" | "boolean" | "select" | "textarea";
         };
         PreviewPlanCardRequestDto: {
             /**
@@ -18153,6 +19558,10 @@ export interface components {
              * @default false
              */
             useAi?: boolean;
+        };
+        PreviewTransferDto: {
+            /** @description 原持有人用户 id（users.id） */
+            fromUserId: number;
         };
         ProjectDeleteResponseDto: {
             /** @description true = 删除/移除生效 */
@@ -18535,6 +19944,15 @@ export interface components {
              */
             to: string;
         };
+        RollbackLedgerDto: {
+            /**
+             * @description 是否允许覆盖后续修改：资产已漂移时显式传 true 才继续回滚
+             * @default false
+             */
+            allowDiverged?: boolean;
+            /** @description 回滚原因（纯文本，不夹带凭据 / 密钥） */
+            reason?: string;
+        };
         RolloutStrategyDto: Record<string, never>;
         RotateUserCredentialDto: {
             /**
@@ -18557,6 +19975,61 @@ export interface components {
             source?: string;
             /** @description 告警标题 */
             title: string;
+        };
+        RunCredentialRemindersDto: {
+            /**
+             * @description 只计算命中清单，不插账本、不发通知
+             * @default false
+             */
+            dryRun?: boolean;
+        };
+        RunPresetListResponseDto: {
+            items: components["schemas"]["RunPresetResponseDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        RunPresetResponseDto: {
+            createdAt: string;
+            description: string | null;
+            id: string;
+            name: string;
+            ownerUserId: number;
+            paramsSchema: components["schemas"]["PresetParamFieldDto"][];
+            targetId: string;
+            /** @enum {string} */
+            targetKind: "sop" | "task_template";
+            updatedAt: string;
+            values: {
+                [key: string]: unknown;
+            };
+            /** @enum {string} */
+            visibility: "private" | "team";
+        };
+        RunPresetRunDto: {
+            /** @description SOP 指派目标执行器地址（executorId 缺省时的替代形态） */
+            executorAddress?: string;
+            /**
+             * Format: uuid
+             * @description SOP 指派目标执行器 ID（仅目标类型为 sop 时可选）
+             */
+            executorId?: string;
+            /** @description 实例化任务名（任务模板目标可选；缺省用预设名称） */
+            name?: string;
+            /** @description 本次运行覆盖的参数值（与预设默认值合并） */
+            values?: Record<string, never>;
+        };
+        RunPresetRunResponseDto: {
+            id: string;
+            /** @enum {string} */
+            kind: "sop_assignment" | "task";
+        };
+        RunPresetSchemaTemplateResponseDto: {
+            paramsSchema: components["schemas"]["PresetParamFieldDto"][];
+            targetId: string;
+            /** @enum {string} */
+            targetKind: "sop" | "task_template";
+            targetName: string;
         };
         RuntimeVersionContractDto: {
             /**
@@ -18624,9 +20097,26 @@ export interface components {
              */
             transport?: "openai" | "ollama";
         };
+        SaveAliasesDto: {
+            /** @description 别名映射表（键为稳定别名 fast / balanced / reasoning） */
+            aliases: {
+                [key: string]: components["schemas"]["AliasTargetDto"];
+            };
+        };
         SaveKeysDto: {
             /** @description API Key 明文数组（加密落库；管理面只回显指纹与掩码） */
             keys: string[];
+        };
+        SavePolicyDto: {
+            /** @description 模型白名单；空 / 缺省 = 不限 */
+            allowedModels?: string[];
+            /**
+             * @description 是否启用；缺省 true
+             * @default true
+             */
+            enabled?: boolean;
+            /** @description 每分钟调用限额；NULL = 不限速 */
+            requestsPerMinute?: number;
         };
         SaveQuotaRuleDto: {
             /** @description 可选调用次数预算（>0） */
@@ -18671,6 +20161,14 @@ export interface components {
             totalScheduledTasks: number;
             /** @description process.uptime() 秒数 */
             uptime: number;
+        };
+        ScoredMemoryDto: {
+            current: number;
+            /** Format: uuid */
+            employeeId: string;
+            /** Format: uuid */
+            id: string;
+            proposed: number;
         };
         SemanticPolicyLayerDto: {
             /** @description 该层的原始配置（纯对象） */
@@ -19876,6 +21374,12 @@ export interface components {
             ok: boolean;
             statusCode: number;
         };
+        ToggleCharterDto: {
+            /** @description 目标启停状态 */
+            enabled: boolean;
+            /** @description 当前配置版本号（CAS 比对） */
+            expectedVersion: number;
+        };
         ToggleMilestoneDto: {
             /** @description true = 勾选完成；false = 回到待办 */
             done: boolean;
@@ -20228,6 +21732,22 @@ export interface components {
             /** @description 岗位头衔 */
             title?: string;
         };
+        UpdateEmployeeDutyCharterDto: {
+            actionConfig?: Record<string, never>;
+            budgetQuotaLimit?: number | null;
+            cooldownMinutes?: number;
+            /** @description 是否启用 */
+            enabled?: boolean;
+            /** @description 当前配置版本号（CAS 比对） */
+            expectedVersion: number;
+            intervalMinutes?: number;
+            maxRunsPerHour?: number;
+            name?: string;
+            scopeRef?: string;
+            /** @enum {string} */
+            scopeType?: "project" | "skill" | "queue" | "global_readonly";
+            triggerConditions?: Record<string, never>;
+        };
         UpdateEmployeeGrantQuotaDto: {
             /** @description UTC 自然日会话上限；null 清除该规则，省略保持原值 */
             dailyRuns?: number | null;
@@ -20439,6 +21959,21 @@ export interface components {
             role?: "viewer" | "editor" | "admin";
             /** @description 用户 ID */
             userId?: number;
+        };
+        UpdateRunPresetDto: {
+            /** @description 预设说明（可选） */
+            description?: string;
+            /** @description 预设名称 */
+            name?: string;
+            /** @description 参数模式数组（结构合法性服务端二次校验） */
+            paramsSchema?: string[];
+            /** @description 已填默认值（键与参数模式字段名对齐） */
+            values?: Record<string, never>;
+            /**
+             * @description 可见性
+             * @enum {string}
+             */
+            visibility?: "private" | "team";
         };
         UpdateSlaRuleDto: {
             /** @description 是否启用 */
@@ -21740,6 +23275,146 @@ export interface operations {
             };
         };
     };
+    AgentPlanController_getCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 计划卡 ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanCardResponseDto"];
+                };
+            };
+        };
+    };
+    AgentPlanController_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 计划卡 ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveCardDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanCardResponseDto"];
+                };
+            };
+        };
+    };
+    AgentPlanController_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 计划卡 ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanCardResponseDto"];
+                };
+            };
+        };
+    };
+    AgentPlanController_active: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话 ID */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivePlanResponseDto"];
+                };
+            };
+        };
+    };
+    AgentPlanController_enter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话 ID */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnterPlanDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanCardResponseDto"];
+                };
+            };
+        };
+    };
+    AgentPlanController_exit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话 ID */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExitPlanResultResponseDto"];
+                };
+            };
+        };
+    };
     AgentController_listPendingApprovals: {
         parameters: {
             query?: {
@@ -22847,6 +24522,144 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AiFallbackAdminViewDto"];
                 };
+            };
+        };
+    };
+    LlmGatewayAdminController_listAliases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 稳定别名映射表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: components["schemas"]["AliasTargetDto"];
+                    };
+                };
+            };
+        };
+    };
+    LlmGatewayAdminController_saveAliases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveAliasesDto"];
+            };
+        };
+        responses: {
+            /** @description 已保存的别名映射表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: components["schemas"]["AliasTargetDto"];
+                    };
+                };
+            };
+        };
+    };
+    LlmGatewayAdminController_listLogs: {
+        parameters: {
+            query?: {
+                /** @description 页码（缺省 1） */
+                page?: string;
+                /** @description 每页条数（缺省 20，上限 200） */
+                limit?: string;
+                /** @description 状态过滤：ok / error / denied / rate_limited */
+                status?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogPageDto"];
+                };
+            };
+        };
+    };
+    LlmGatewayAdminController_listPolicies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyViewDto"][];
+                };
+            };
+        };
+    };
+    LlmGatewayAdminController_upsertPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                apiKeyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavePolicyDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyViewDto"];
+                };
+            };
+        };
+    };
+    LlmGatewayAdminController_deletePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                apiKeyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 策略已删除（或本就不存在） */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -24664,6 +26477,160 @@ export interface operations {
             };
         };
     };
+    AssetTransferController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 视角说明：仅作为原持有人、仅作为接收人，或查看与我相关的全部记录 */
+                role?: "from" | "to" | "all";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetTransferPageResponseDto"];
+                };
+            };
+        };
+    };
+    AssetTransferController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTransferDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetTransferReportDto"];
+                };
+            };
+        };
+    };
+    AssetTransferController_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewTransferDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetTransferPreviewResponseDto"];
+                };
+            };
+        };
+    };
+    AssetTransferController_getOne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetTransferReportDto"];
+                };
+            };
+        };
+    };
+    AssetTransferController_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetTransferReportDto"];
+                };
+            };
+        };
+    };
+    AssetTransferController_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetTransferReportDto"];
+                };
+            };
+        };
+    };
+    AssetTransferController_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetTransferReportDto"];
+                };
+            };
+        };
+    };
     AuditController_findAll: {
         parameters: {
             query?: {
@@ -25217,6 +27184,75 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    BulkOpsController_runDelegations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkDelegationsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkRunResultDto"];
+                };
+            };
+        };
+    };
+    BulkOpsController_runNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkNotificationsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkRunResultDto"];
+                };
+            };
+        };
+    };
+    BulkOpsController_runWorkItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkWorkItemsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkRunResultDto"];
+                };
             };
         };
     };
@@ -26164,6 +28200,102 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    ChangeLedgerController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 资产类型过滤：知识库文章或系统配置 */
+                assetType?: "kb_article" | "system_config";
+                /** @description 资产标识过滤（知识库文章 id 或配置键名） */
+                assetId?: string;
+                /** @description 动作类型过滤：创建、更新或回滚 */
+                action?: "create" | "update" | "rollback";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerEntryDto"][];
+                };
+            };
+        };
+    };
+    ChangeLedgerController_listTimeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assetType: string;
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerEntryDto"][];
+                };
+            };
+        };
+    };
+    ChangeLedgerController_getOne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerEntryDto"];
+                };
+            };
+        };
+    };
+    ChangeLedgerController_rollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackLedgerDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerEntryDto"];
+                };
             };
         };
     };
@@ -27732,6 +29864,193 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    EmployeeDutyController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按启停状态过滤 */
+                enabled?: boolean;
+                /** @description 按归属数字员工过滤 */
+                employeeId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DutyCharterListDto"];
+                };
+            };
+        };
+    };
+    EmployeeDutyController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeDutyCharterDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DutyCharterResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeDutyController_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DutyCharterDetailDto"];
+                };
+            };
+        };
+    };
+    EmployeeDutyController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 删除成功 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeDutyController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEmployeeDutyCharterDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DutyCharterResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeDutyController_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DutyRunOutcomeDto"];
+                };
+            };
+        };
+    };
+    EmployeeDutyController_listRuns: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按账本状态过滤 */
+                status?: "running" | "succeeded" | "skipped_cooldown" | "skipped_budget" | "failed";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DutyRunListDto"];
+                };
+            };
+        };
+    };
+    EmployeeDutyController_toggle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToggleCharterDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DutyCharterResponseDto"];
+                };
             };
         };
     };
@@ -32315,6 +34634,59 @@ export interface operations {
             };
         };
     };
+    MyTodoController_listTodo: {
+        parameters: {
+            query?: {
+                /** @description 按分类过滤；逗号分隔或重复传参 */
+                kind?: string;
+                /** @description 返回条数，缺省 50，上限 100 */
+                limit?: number;
+                /** @description 直接偏移条数（与 page 二选一） */
+                offset?: number;
+                /** @description 页号，从 1 起（与 offset 二选一） */
+                page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 待办聚合列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTodoListResultDto"];
+                };
+            };
+        };
+    };
+    MyTodoController_runCredentialReminders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunCredentialRemindersDto"];
+            };
+        };
+        responses: {
+            /** @description 扫描结果：命中 / 已提醒 / 去重跳过条数 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialReminderScanResultDto"];
+                };
+            };
+        };
+    };
     MemoryController_remove: {
         parameters: {
             query?: never;
@@ -32368,6 +34740,170 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    MemoryGovernanceController_autoScore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoScoreMemoriesDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoScoreResultDto"];
+                };
+            };
+        };
+    };
+    MemoryGovernanceController_listConflicts: {
+        parameters: {
+            query?: {
+                /** @description 只检查指定员工的记忆（UUID 形态） */
+                employeeId?: string;
+                /** @description 返回冲突对条数上限，缺省 20，上限 100 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictPairListDto"];
+                };
+            };
+        };
+    };
+    MemoryGovernanceController_listMemories: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按治理状态过滤：active / superseded / archived */
+                status?: "active" | "superseded" | "archived";
+                /** @description 按员工过滤（UUID 形态） */
+                employeeId?: string;
+                /** @description 重要性下限（0..1） */
+                minImportance?: number;
+                /** @description 重要性上限（0..1） */
+                maxImportance?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GovernanceMemoriesPageDto"];
+                };
+            };
+        };
+    };
+    MemoryGovernanceController_merge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeMemoriesDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeResultDto"];
+                };
+            };
+        };
+    };
+    MemoryGovernanceController_getStats: {
+        parameters: {
+            query?: {
+                /** @description 只统计指定员工的记忆（UUID 形态） */
+                employeeId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GovernanceStatsDto"];
+                };
+            };
+        };
+    };
+    MemoryGovernanceController_archive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GovernanceMemorySummaryDto"];
+                };
+            };
+        };
+    };
+    MemoryGovernanceController_restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GovernanceMemorySummaryDto"];
+                };
             };
         };
     };
@@ -35087,6 +37623,207 @@ export interface operations {
             };
         };
     };
+    RunPresetsController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按目标类型过滤 */
+                targetKind?: "sop" | "task_template";
+                /** @description 按目标主键过滤 */
+                targetId?: string;
+                /** @description 按预设名称关键字模糊过滤 */
+                keyword?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 预设分页列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPresetListResponseDto"];
+                };
+            };
+        };
+    };
+    RunPresetsController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRunPresetDto"];
+            };
+        };
+        responses: {
+            /** @description 已保存的预设 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPresetResponseDto"];
+                };
+            };
+        };
+    };
+    RunPresetsController_runAdhoc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdhocRunDto"];
+            };
+        };
+        responses: {
+            /** @description 真实工单 / 任务标识 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPresetRunResponseDto"];
+                };
+            };
+        };
+    };
+    RunPresetsController_schemaTemplate: {
+        parameters: {
+            query: {
+                targetKind: string;
+                targetId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 初始参数模式与目标名称 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPresetSchemaTemplateResponseDto"];
+                };
+            };
+        };
+    };
+    RunPresetsController_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 预设详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPresetResponseDto"];
+                };
+            };
+            /** @description RUN_PRESET_NOT_FOUND（不存在 / 不可见，同形） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    RunPresetsController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 预设已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    RunPresetsController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRunPresetDto"];
+            };
+        };
+        responses: {
+            /** @description 更新后的预设 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPresetResponseDto"];
+                };
+            };
+        };
+    };
+    RunPresetsController_runById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunPresetRunDto"];
+            };
+        };
+        responses: {
+            /** @description 真实工单 / 任务标识 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPresetRunResponseDto"];
+                };
+            };
+        };
+    };
     SkillRecommendController_recommendations: {
         parameters: {
             query?: {
@@ -37525,6 +40262,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OffboardingReportListDto"];
+                };
+            };
+        };
+    };
+    LlmGatewayController_chatCompletions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatCompletionRequestDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatCompletionResponseDto"];
+                };
+            };
+        };
+    };
+    LlmGatewayController_listModels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelsListResponseDto"];
                 };
             };
         };

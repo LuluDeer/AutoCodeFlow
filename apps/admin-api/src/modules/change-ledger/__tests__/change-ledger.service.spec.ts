@@ -1,0 +1,317 @@
+import { ChangeLedgerService } from "../change-ledger.service";
+import { ChangeLedgerError } from "../change-ledger.errors";
+import type { ChangeLedgerEntry } from "../entities/change-ledger-entry.entity";
+import { UserRole } from "../../../modules/users/entities/user.entity";
+import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+
+const admin: AuthUser = {
+  id: 99,
+  username: "admin",
+  email: "admin@x.local",
+  role: UserRole.ADMIN,
+  isActive: true,
+};
+
+const regular: AuthUser = {
+  id: 101,
+  username: "alice",
+  email: "alice@x.local",
+  role: UserRole.USER,
+  isActive: true,
+};
+
+function makeEntry(over: Partial<ChangeLedgerEntry> = {}): ChangeLedgerEntry {
+  return {
+    id: "orig-1",
+    assetType: "kb_article",
+    assetId: "doc-1",
+    assetVersion: 1,
+    action: "update",
+    beforeSnapshot: {
+      title: "原标题",
+      content: "原正文",
+      folder: "",
+      tags: ["b"],
+    },
+    afterSnapshot: {
+      title: "旧标题",
+      content: "旧正文",
+      folder: "",
+      tags: ["a"],
+    },
+    diffFields: [],
+    actorId: 1,
+    reason: null,
+    rollbackOfId: null,
+    rolledBackAt: null,
+    rolledBackById: null,
+    createdAt: new Date(),
+    ...over,
+  };
+}
+
+function makeRepo(rows: ChangeLedgerEntry[]) {
+  const state = [...rows];
+  return {
+    state,
+    findOne: jest.fn(
+      async (opts: {
+        where?: Record<string, unknown>;
+        order?: Record<string, "DESC" | "ASC">;
+      }) => {
+        const where = opts?.where ?? {};
+        const matched = state.filter((r) =>
+          Object.entries(where).every(
+            ([k, v]) => r[k as keyof ChangeLedgerEntry] === v,
+          ),
+        );
+        if (opts?.order?.assetVersion === "DESC") {
+          return (
+            matched.sort((a, b) => b.assetVersion - a.assetVersion)[0] ?? null
+          );
+        }
+        return matched[0] ?? null;
+      },
+    ),
+    find: jest.fn(async (opts: { where?: Record<string, unknown> }) =>
+      state.filter((r) =>
+        Object.entries(opts?.where ?? {}).every(
+          ([k, v]) => r[k as keyof ChangeLedgerEntry] === v,
+        ),
+      ),
+    ),
+    create: jest.fn((data: Record<string, unknown>) => ({ ...data })),
+    insert: jest.fn(async (entity: ChangeLedgerEntry) => {
+      state.push(entity);
+    }),
+    update: jest.fn(async () => ({ affected: 1 })),
+    createQueryBuilder: () => {
+      const qb: Record<string, unknown> = {
+        where: () => qb,
+        andWhere: () => qb,
+        orderBy: () => qb,
+        skip: () => qb,
+        take: () => qb,
+        getManyAndCount: async () => [state, state.length],
+      };
+      return qb;
+    },
+  };
+}
+
+function makeDataSource(snapshot: Record<string, unknown> | null) {
+  const query = jest.fn(async () => (snapshot ? [snapshot] : []));
+  const exec = async () => ({ affected: 1 });
+  const chain = () => ({
+    update: () => ({ set: () => ({ where: () => ({ execute: exec }) }) }),
+  });
+  return {
+    query,
+    transaction: jest.fn(async (cb: (em: unknown) => unknown) =>
+      cb({ createQueryBuilder: chain }),
+    ),
+    createQueryBuilder: chain,
+  };
+}
+
+function makeService(
+  rows: ChangeLedgerEntry[],
+  snapshot: Record<string, unknown> | null,
+) {
+  const repo = makeRepo(rows);
+  const ds = makeDataSource(snapshot);
+  const svc = new ChangeLedgerService(
+    repo as never,
+    ds as never,
+    null as never,
+    null as never,
+    null as never,
+  );
+  return { svc, repo, ds };
+}
+
+describe("ChangeLedgerService 查询权限", () => {
+  it("非管理员请求系统配置类列表被拒（403）", async () => {
+    const { svc } = makeService([], null);
+    await expect(
+      svc.list(regular, { assetType: "system_config", page: 1, pageSize: 20 }),
+    ).rejects.toMatchObject({ errorCode: "change_ledger.forbidden" });
+  });
+
+  it("非管理员读取系统配置条目详情被拒（403）", async () => {
+    const entry = makeEntry({
+      assetType: "system_config",
+      assetId: "ai.provider",
+    });
+    const { svc } = makeService([entry], null);
+    await expect(svc.getOne(regular, entry.id)).rejects.toMatchObject({
+      errorCode: "change_ledger.forbidden",
+    });
+  });
+
+  it("非管理员列表自动只返回知识库文章", async () => {
+    const kb = makeEntry({ assetType: "kb_article" });
+    const { svc } = makeService([kb], null);
+    const result = await svc.list(regular, { page: 1, pageSize: 20 });
+    expect(result.items).toHaveLength(1);
+  });
+});
+
+describe("ChangeLedgerService 回滚守卫分支", () => {
+  it("条目不存在 → not_found", async () => {
+    const { svc } = makeService([], null);
+    await expect(svc.rollback(admin, "missing", {})).rejects.toMatchObject({
+      errorCode: "change_ledger.not_found",
+    });
+  });
+
+  it("回滚事件条目不允许再次回滚 → rollback_not_allowed", async () => {
+    const entry = makeEntry({ action: "rollback", rollbackOfId: "orig-0" });
+    const { svc } = makeService([entry], null);
+    await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
+      errorCode: "change_ledger.rollback_not_allowed",
+    });
+  });
+
+  it("已被回滚的条目重复回滚 → already_rolled_back", async () => {
+    const entry = makeEntry({
+      rolledBackAt: new Date(),
+      rolledBackById: "rb-1",
+    });
+    const { svc } = makeService([entry], null);
+    await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
+      errorCode: "change_ledger.already_rolled_back",
+    });
+  });
+
+  it("敏感键名的配置条目禁止回滚 → secret_key_forbidden", async () => {
+    const entry = makeEntry({
+      assetType: "system_config",
+      assetId: "ai.openaiApiKey",
+      afterSnapshot: {
+        key: "ai.openaiApiKey",
+        value: "sk-xxx",
+        isSecret: true,
+      },
+    });
+    const { svc } = makeService([entry], null);
+    await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
+      errorCode: "change_ledger.secret_key_forbidden",
+    });
+  });
+
+  it("标记 isSecret 的配置条目禁止回滚 → secret_key_forbidden", async () => {
+    const entry = makeEntry({
+      assetType: "system_config",
+      assetId: "executor.sharedToken",
+      afterSnapshot: {
+        key: "executor.sharedToken",
+        value: "tok",
+        isSecret: true,
+      },
+    });
+    const { svc } = makeService([entry], null);
+    await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
+      errorCode: "change_ledger.secret_key_forbidden",
+    });
+  });
+
+  it("资产已漂移且未显式放行 → state_diverged", async () => {
+    const entry = makeEntry();
+    const diverged = {
+      title: "后续改动标题",
+      content: "后续正文",
+      folder: "",
+      tags: ["z"],
+    };
+    const { svc } = makeService([entry], diverged);
+    await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
+      errorCode: "change_ledger.state_diverged",
+    });
+  });
+
+  it("不支持的资产类型 → unsupported_asset", async () => {
+    const entry = makeEntry({ assetType: "system_config" });
+    // 直接构造未知类型条目绕过 DTO 层，服务层兜底拒绝。
+    (entry.assetType as string) = "sop";
+    const { svc } = makeService([entry], null);
+    await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
+      errorCode: "change_ledger.unsupported_asset",
+    });
+  });
+});
+
+describe("ChangeLedgerService 回滚成功路径", () => {
+  it("正常回滚：抢占成功、写入 rollback 条目并回写原条目指针", async () => {
+    const entry = makeEntry();
+    const { svc, repo } = makeService([entry], entry.afterSnapshot);
+
+    const rollbackEntry = await svc.rollback(admin, entry.id, {
+      reason: "误操作回滚",
+    });
+
+    expect(rollbackEntry.action).toBe("rollback");
+    expect(rollbackEntry.rollbackOfId).toBe(entry.id);
+    // 账本内新增一条回滚条目（原条目 + 回滚条目）。
+    expect(repo.state).toHaveLength(2);
+    const rollbackRow = repo.state.find((r) => r.action === "rollback");
+    expect(rollbackRow?.rollbackOfId).toBe(entry.id);
+    // 原条目 rolledBackById 指回滚条目。
+    expect(repo.update).toHaveBeenCalledWith(
+      expect.objectContaining({ id: entry.id }),
+      expect.objectContaining({ rolledBackById: rollbackEntry.id }),
+    );
+  });
+
+  it("漂移时显式 allowDiverged=true 可放行回滚", async () => {
+    const entry = makeEntry();
+    const diverged = {
+      title: "后续改动标题",
+      content: "后续正文",
+      folder: "",
+      tags: ["z"],
+    };
+    const { svc, repo } = makeService([entry], diverged);
+
+    const rollbackEntry = await svc.rollback(admin, entry.id, {
+      allowDiverged: true,
+    });
+    expect(rollbackEntry.action).toBe("rollback");
+    expect(repo.state).toHaveLength(2);
+  });
+});
+
+describe("ChangeLedgerService.recordChange 脱敏落库", () => {
+  it("敏感字段不出现明文，diff 记录变化事实", async () => {
+    const { svc, repo } = makeService([], null);
+    const saved = await svc.recordChange({
+      assetType: "system_config",
+      assetId: "ai.provider",
+      action: "update",
+      before: { password: "old", title: "t1" },
+      after: { password: "new", title: "t2" },
+      actorId: 99,
+    });
+    expect(saved.beforeSnapshot?.password).toBe("***");
+    expect(saved.afterSnapshot?.password).toBe("***");
+    const fields = (saved.diffFields as { field: string }[]).map(
+      (d) => d.field,
+    );
+    expect(fields).toContain("password");
+    expect(repo.state).toHaveLength(1);
+  });
+});
+
+// 守卫异常类类型断言：确保抛出的是 ChangeLedgerError 实例。
+describe("ChangeLedgerError 形态", () => {
+  it("携带 errorCode / params / 中文 message", async () => {
+    const { svc } = makeService([], null);
+    const err = await svc
+      .rollback(admin, "missing", {})
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ChangeLedgerError);
+    expect((err as ChangeLedgerError).errorCode).toBe(
+      "change_ledger.not_found",
+    );
+  });
+});

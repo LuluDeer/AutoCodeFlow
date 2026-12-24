@@ -142,6 +142,15 @@ import { OncallModule } from "./modules/oncall/oncall.module";
 import { ApprovalImModule } from "./modules/approval-im/approval-im.module";
 import { SkillRecommendModule } from "./modules/skill-recommend/skill-recommend.module";
 import { NotificationPrefsModule } from "./modules/notification-prefs/notification-prefs.module";
+import { AgentPlanModule } from "./modules/agent-plan/agent-plan.module";
+import { LlmGatewayModule } from "./modules/llm-gateway/llm-gateway.module";
+import { ChangeLedgerModule } from "./modules/change-ledger/change-ledger.module";
+import { BulkOpsModule } from "./modules/bulk-ops/bulk-ops.module";
+import { MemoryGovernanceModule } from "./modules/memory-governance/memory-governance.module";
+import { EmployeeDutyModule } from "./modules/employee-duty/employee-duty.module";
+import { AssetTransferModule } from "./modules/asset-transfer/asset-transfer.module";
+import { RunPresetsModule } from "./modules/run-presets/run-presets.module";
+import { MyTodoModule } from "./modules/my-todo/my-todo.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 // N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
@@ -995,6 +1004,15 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     ApprovalImModule,
     SkillRecommendModule,
     NotificationPrefsModule,
+    AgentPlanModule,
+    LlmGatewayModule,
+    ChangeLedgerModule,
+    BulkOpsModule,
+    MemoryGovernanceModule,
+    EmployeeDutyModule,
+    AssetTransferModule,
+    RunPresetsModule,
+    MyTodoModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

@@ -1,6 +1,8 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import type { AgentSession } from "../entities/agent-session.entity";
+// W4-5：Plan 批准授权范围守卫（纯函数判定在 agent-plan 模块，本文件只做薄调用收口）。
+import { checkWithinPlanGrant } from "../../agent-plan/plan-grant-guard";
 import {
   AgentSessionService,
   type RecordToolCallInput,
@@ -401,6 +403,30 @@ export class ToolExecutorService implements AgentToolExecutor {
     }
     let args: Record<string, unknown> | null = parsed.args;
     rawArgsForAudit = args;
+
+    // W4-5：Plan 批准授权范围守卫——非 Plan 身份原样放行；Plan 模式按授权快照收口。
+    const planGrantVerdict = checkWithinPlanGrant({
+      sessionId: session.id,
+      contextJson: session.contextJson,
+      toolName,
+      tier: tierOf(toolName),
+      args,
+      sessionKind: session.kind,
+    });
+    if (!planGrantVerdict.allowed) {
+      await persist(
+        deniedRow(
+          rowIds,
+          tierOf(toolName),
+          this.sanitizeArgs(args),
+          planGrantVerdict.message ?? "",
+        ),
+      );
+      return {
+        content: `【调用被拒绝】${planGrantVerdict.message ?? ""}`,
+        truncated: false,
+      };
+    }
 
     // 该工具在本会话内的已调用次数（速率闸门的输入）
     const priorCalls = await this.countPriorCalls(session.id, toolName);

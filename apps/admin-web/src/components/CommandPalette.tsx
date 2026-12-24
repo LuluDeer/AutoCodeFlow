@@ -86,6 +86,7 @@ import { useAuthStore, isAdminUser } from '../store/auth';
 import { showApiError } from '../utils/error';
 import { useDebounce } from '../hooks/useDebounce';
 import { computeSections, GROUP_ORDER, IDLE_RESULTS, LOADING_RESULTS } from './palette-sections';
+import { useExtraCommandPaletteItems } from './command-palette-sources/useExtraCommandPaletteItems';
 import { paletteRoutes } from '../routes/route-registry';
 import type {
   EntityKind,
@@ -427,10 +428,9 @@ export default function CommandPalette({
 
   // P1-6：静态页面导航——角色过滤后始终出现在「管理页面」分组；
   // 有关键词时再按标题/描述客户端包含匹配收窄，零输入时列出全部可达页面。
-  const pageNavActions = useMemo(
-    () => getPageNavActions(t, isAdmin).filter((a) => !kwLower || (searchIndexRef.current.get(`page:${a.to ?? ''}`) ?? `${a.title} ${a.description}`.toLowerCase()).includes(kwLower)),
-    [isAdmin, t, kwLower],
-  );
+  const extraPageItems = useExtraCommandPaletteItems();
+  const pageNavActions = useMemo(() => { const base = getPageNavActions(t, isAdmin); const seenTo = new Set(base.map((a) => a.to));
+    return [...base, ...extraPageItems.filter((a) => !seenTo.has(a.to) && (!a.adminOnly || isAdmin))].filter((a) => !kwLower || (searchIndexRef.current.get(`page:${a.to ?? ''}`) ?? `${a.title} ${a.description}`.toLowerCase()).includes(kwLower)); }, [isAdmin, t, kwLower, extraPageItems]);
 
   // 单一模型：稳定 id 去重 + 全面板上限 120 + 常用命令白名单；分组偏移同步重算。
   const sections = useMemo<Section[]>(

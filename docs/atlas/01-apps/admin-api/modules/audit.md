@@ -70,7 +70,7 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 `writeApprovalAudit("deployment.reject", …)` 这类透传包装，**允许跨行**）。判据始终是"扫到的必须进表格"，
 不是"认了函数名就放行"。**代码里新增一个 action 而文档没同步，守卫会红**（反向不校验——文档可以记录历史动作）。
 
-共 **180** 个 action / **33** 个域（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
+共 **206** 个 action / **40** 个域（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
 （`grant` / `deny` / `revoke` / `token.issue`）、用户凭据库 P0-3 新增 `credential` 域
 （`create` / `rotate` / `revoke` / `grant` / `grant.revoke`）、技能市场 P0-2 / P1-1 给
 `capability` 域补 `version.publish` / `version.yank` / `version.rollback` / `review.upsert`、
@@ -129,6 +129,13 @@ A2A P0-4 给 `apikey` 域补 `set_principal` ⇒ 144→158 action、26→28 域�
 | `approval_center` | `approval_center.batch_decision` |
 | `employee_goal` | `employee_goal.create` · `employee_goal.milestone.add` · `employee_goal.milestone.remove` · `employee_goal.milestone.toggle` · `employee_goal.milestone.update` · `employee_goal.update` |
 | `kb-doc` | `kb-doc.archive` · `kb-doc.create` · `kb-doc.restore` · `kb-doc.update` |
+| `agent-plan` | `agent-plan.enter` · `agent-plan.approve` · `agent-plan.reject` · `agent-plan.exit` |
+| `asset_transfer` | `asset_transfer.cancel` · `asset_transfer.confirm` · `asset_transfer.create` · `asset_transfer.reject` |
+| `run_preset` | `run_preset.create` · `run_preset.delete` · `run_preset.run` · `run_preset.run_adhoc` · `run_preset.update` |
+| `memory_governance` | `memory_governance.archive` · `memory_governance.auto_score` · `memory_governance.merge` · `memory_governance.restore` |
+| `employee_duty` | `employee_duty.charter.create` · `employee_duty.charter.update` · `employee_duty.charter.toggle` · `employee_duty.charter.delete` · `employee_duty.charter.run` |
+| `change_ledger` | `change_ledger.rollback` |
+| `bulk_ops` | `bulk_ops.delegations_cancel` · `bulk_ops.notifications` · `bulk_ops.work_items` |
 
 | `employee-delegation` | `employee-delegation.accept` · `employee-delegation.cancel` · `employee-delegation.complete` · `employee-delegation.propose` · `employee-delegation.reject` |
 

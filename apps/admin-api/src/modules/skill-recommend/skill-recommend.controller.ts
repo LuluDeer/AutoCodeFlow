@@ -14,6 +14,8 @@ import {
 } from "@nestjs/swagger";
 
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
+import { Roles } from "../../common/decorators/roles.decorator";
+import { UserRole } from "../users/entities/user.entity";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { PageQueryDto } from "../../common/dto/pagination.dto";
@@ -60,6 +62,7 @@ export class SkillRecommendController {
   }
 
   @Post("upgrades/check")
+  @Roles(UserRole.ADMIN)
   @HttpCode(200)
   @ApiOperation({ summary: "立即检查并向有新版本的订阅者投递升级提醒（去重）" })
   @ApiOkResponse({ type: Object })

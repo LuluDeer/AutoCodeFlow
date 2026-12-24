@@ -7,7 +7,296 @@
     "它是棘轮、不是自动跟随：任何 status 变更都必须人工同步这里并在 changes 记理由，否则 check:api-error-format 红。",
     "重生快照：node scripts/check-api-error-format.mjs --gen-registry（保留 changes）；diff 必须人审。"
   ],
-  "changes": [],
+  "changes": [
+    {
+      "code": "AGENT_PLAN_CARD_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_DIGEST_MISMATCH",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_GRANT_REQUIRED",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_GRANT_TAMPERED",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_PAYLOAD_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_SCOPE_DENIED",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_SCOPE_WIDENED",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "AGENT_PLAN_SESSION_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ASSET_TRANSFER_ALREADY_PROCESSED",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ASSET_TRANSFER_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ASSET_TRANSFER_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ASSET_TRANSFER_PENDING_EXISTS",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ASSET_TRANSFER_SELF_TRANSFER",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ASSET_TRANSFER_TARGET_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "BULK_OPS_DELEGATION_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "BULK_OPS_INVALID_STATE_TRANSITION",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "BULK_OPS_ITEM_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "BULK_OPS_ITEM_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "BULK_OPS_MISSING_PARAM",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "BULK_OPS_SLA_REQUIRED",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_ACTION_UNSUPPORTED",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_CHARTER_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_EMPLOYEE_NOT_FOUND",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_INTERVAL_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_INVALID_ACTION_TYPE",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_INVALID_SCOPE_TYPE",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_RUN_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_SCOPE_REF_REQUIRED",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "EMPLOYEE_DUTY_VERSION_CONFLICT",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_ALIAS_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_KEY_INVALID",
+      "from": 401,
+      "to": 401,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_MODEL_DENIED",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_POLICY_DISABLED",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_RATE_LIMITED",
+      "from": 429,
+      "to": 429,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_REQUEST_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_TARGET_UNKNOWN",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "LLM_GATEWAY_UPSTREAM_ERROR",
+      "from": 502,
+      "to": 502,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MY_TODO_INVALID_KIND",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MY_TODO_INVALID_PAGINATION",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_INVALID_PARAMS",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_RUN_REJECTED",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_SCHEMA_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_TARGET_KIND_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "RUN_PRESET_TARGET_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    }
+  ],
   "fragments": {
     "a2a-callback-codes": {
       "codes": [
@@ -46,6 +335,50 @@
         {
           "code": "A2A_UNSUPPORTED_PROTOCOL_VERSION",
           "status": 400
+        }
+      ]
+    },
+    "agent-plan-codes": {
+      "codes": [
+        {
+          "code": "AGENT_PLAN_CARD_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AGENT_PLAN_DIGEST_MISMATCH",
+          "status": 409
+        },
+        {
+          "code": "AGENT_PLAN_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "AGENT_PLAN_GRANT_REQUIRED",
+          "status": 403
+        },
+        {
+          "code": "AGENT_PLAN_GRANT_TAMPERED",
+          "status": 403
+        },
+        {
+          "code": "AGENT_PLAN_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "AGENT_PLAN_PAYLOAD_INVALID",
+          "status": 400
+        },
+        {
+          "code": "AGENT_PLAN_SCOPE_DENIED",
+          "status": 403
+        },
+        {
+          "code": "AGENT_PLAN_SCOPE_WIDENED",
+          "status": 400
+        },
+        {
+          "code": "AGENT_PLAN_SESSION_NOT_FOUND",
+          "status": 404
         }
       ]
     },
@@ -953,6 +1286,34 @@
         }
       ]
     },
+    "asset-transfer-codes": {
+      "codes": [
+        {
+          "code": "ASSET_TRANSFER_ALREADY_PROCESSED",
+          "status": 409
+        },
+        {
+          "code": "ASSET_TRANSFER_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "ASSET_TRANSFER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ASSET_TRANSFER_PENDING_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "ASSET_TRANSFER_SELF_TRANSFER",
+          "status": 400
+        },
+        {
+          "code": "ASSET_TRANSFER_TARGET_INVALID",
+          "status": 400
+        }
+      ]
+    },
     "auth": {
       "codes": [
         {
@@ -1273,6 +1634,34 @@
         }
       ]
     },
+    "bulk-ops-codes": {
+      "codes": [
+        {
+          "code": "BULK_OPS_DELEGATION_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "BULK_OPS_INVALID_STATE_TRANSITION",
+          "status": 409
+        },
+        {
+          "code": "BULK_OPS_ITEM_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "BULK_OPS_ITEM_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "BULK_OPS_MISSING_PARAM",
+          "status": 400
+        },
+        {
+          "code": "BULK_OPS_SLA_REQUIRED",
+          "status": 400
+        }
+      ]
+    },
     "capability": {
       "codes": [
         {
@@ -1506,6 +1895,46 @@
         {
           "code": "EMPLOYEE_SUBSCRIPTION_NOT_FOUND",
           "status": 404
+        }
+      ]
+    },
+    "employee-duty-codes": {
+      "codes": [
+        {
+          "code": "EMPLOYEE_DUTY_ACTION_UNSUPPORTED",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DUTY_CHARTER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_DUTY_EMPLOYEE_NOT_FOUND",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DUTY_INTERVAL_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DUTY_INVALID_ACTION_TYPE",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DUTY_INVALID_SCOPE_TYPE",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DUTY_RUN_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_DUTY_SCOPE_REF_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_DUTY_VERSION_CONFLICT",
+          "status": 409
         }
       ]
     },
@@ -2137,6 +2566,42 @@
         }
       ]
     },
+    "llm-gateway-codes": {
+      "codes": [
+        {
+          "code": "LLM_GATEWAY_ALIAS_INVALID",
+          "status": 400
+        },
+        {
+          "code": "LLM_GATEWAY_KEY_INVALID",
+          "status": 401
+        },
+        {
+          "code": "LLM_GATEWAY_MODEL_DENIED",
+          "status": 403
+        },
+        {
+          "code": "LLM_GATEWAY_POLICY_DISABLED",
+          "status": 403
+        },
+        {
+          "code": "LLM_GATEWAY_RATE_LIMITED",
+          "status": 429
+        },
+        {
+          "code": "LLM_GATEWAY_REQUEST_INVALID",
+          "status": 400
+        },
+        {
+          "code": "LLM_GATEWAY_TARGET_UNKNOWN",
+          "status": 400
+        },
+        {
+          "code": "LLM_GATEWAY_UPSTREAM_ERROR",
+          "status": 502
+        }
+      ]
+    },
     "mcp-client-codes": {
       "codes": [
         {
@@ -2221,6 +2686,18 @@
         }
       ]
     },
+    "my-todo-codes": {
+      "codes": [
+        {
+          "code": "MY_TODO_INVALID_KIND",
+          "status": 400
+        },
+        {
+          "code": "MY_TODO_INVALID_PAGINATION",
+          "status": 400
+        }
+      ]
+    },
     "oauth-refresh-codes": {
       "codes": [
         {
@@ -2293,6 +2770,38 @@
         {
           "code": "PROJECT_ROLE_UNAVAILABLE",
           "status": 503
+        }
+      ]
+    },
+    "run-presets-codes": {
+      "codes": [
+        {
+          "code": "RUN_PRESET_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "RUN_PRESET_INVALID_PARAMS",
+          "status": 400
+        },
+        {
+          "code": "RUN_PRESET_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "RUN_PRESET_RUN_REJECTED",
+          "status": 400
+        },
+        {
+          "code": "RUN_PRESET_SCHEMA_INVALID",
+          "status": 400
+        },
+        {
+          "code": "RUN_PRESET_TARGET_KIND_INVALID",
+          "status": 400
+        },
+        {
+          "code": "RUN_PRESET_TARGET_NOT_FOUND",
+          "status": 404
         }
       ]
     },

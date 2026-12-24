@@ -1,0 +1,90 @@
+/**
+ * W4-7：值守职责 charter 词表与默认值。
+ *
+ * 词表数组用 `as const` 元组（enum-drift 守卫不纳入元组形态）；值域与迁移
+ * 1790000000287 的 PG CHECK 同值，应用层校验与 DB 约束双保险。
+ */
+
+/** 职责范围类型。 */
+export const DUTY_SCOPE_TYPES = [
+  "project",
+  "skill",
+  "queue",
+  "global_readonly",
+] as const;
+export type DutyScopeType = (typeof DUTY_SCOPE_TYPES)[number];
+
+/** 触发后执行的动作类型。 */
+export const DUTY_ACTION_TYPES = [
+  "notify",
+  "create_work_item",
+  "run_skill",
+] as const;
+export type DutyActionType = (typeof DUTY_ACTION_TYPES)[number];
+
+/** 巡检账本状态机终态/中间态。 */
+export const DUTY_RUN_STATUSES = [
+  "running",
+  "succeeded",
+  "skipped_cooldown",
+  "skipped_budget",
+  "failed",
+] as const;
+export type DutyRunStatus = (typeof DUTY_RUN_STATUSES)[number];
+
+/** 触发来源。 */
+export const DUTY_TRIGGER_SOURCES = ["cron", "manual"] as const;
+export type DutyTriggerSource = (typeof DUTY_TRIGGER_SOURCES)[number];
+
+/** 账本终态（计入每小时上限与预算消耗统计的状态）。 */
+export const DUTY_TERMINAL_RUN_STATUSES: readonly DutyRunStatus[] = [
+  "succeeded",
+  "failed",
+  "skipped_cooldown",
+  "skipped_budget",
+];
+
+/** 巡检周期下界（分钟）。 */
+export const DUTY_INTERVAL_MIN = 5;
+/** 巡检周期上界（分钟，一天）。 */
+export const DUTY_INTERVAL_MAX = 1440;
+/** 冷却缺省（分钟）。 */
+export const DUTY_DEFAULT_COOLDOWN_MINUTES = 30;
+/** 每小时运行次数缺省上限。 */
+export const DUTY_DEFAULT_MAX_RUNS_PER_HOUR = 10;
+
+/**
+ * 定时巡检节拍（每分钟一轮）：charter 自身的 `intervalMinutes` 决定是否到期，
+ * 节拍只负责唤起扫描；同周期去重由账本 `dedupeKey` 唯一索引仲裁。
+ */
+export const DUTY_TICK_CRON = "0 */1 * * * *";
+
+/** 站内通知 kind（`user_notification.kind` 无 CHECK 词表，varchar 64）。 */
+export const DUTY_NOTIFICATION_KIND = "employee_duty.charter";
+
+/** 工作项来源（与 `work_item.source` 冻结词表对齐）。 */
+export const DUTY_WORK_ITEM_SOURCE = "trigger";
+
+/** 触发条件：关键词 / 事件类型 / 最低优先级（均可空，空 = 不约束）。 */
+export interface DutyTriggerConditions {
+  keywords?: string[];
+  eventTypes?: string[];
+  minPriority?: number;
+}
+
+/** 动作策略：动作类型 + 接收目标 + 模板参数。 */
+export interface DutyActionConfig {
+  actionType: DutyActionType;
+  /** 通知接收人（可空；缺省回落当前值班人 / charter 创建人）。 */
+  target?: {
+    userId?: number;
+    oncallScheduleId?: string;
+  };
+  /** 通知 / 工单模板参数。 */
+  template?: {
+    title?: string;
+    summary?: string;
+  };
+  /** 动作透传参数（run_skill 预留）。 */
+  params?: Record<string, unknown>;
+}

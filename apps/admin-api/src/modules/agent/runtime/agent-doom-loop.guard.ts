@@ -9,7 +9,13 @@
  * 规范化必须深度排序：对象键顺序是 JSON 序列化细节，不该让
  * `{"a":1,"b":2}` 与 `{"b":2,"a":1}` 被判成两次不同调用；数组顺序有语义，
  * 保持原样。循环引用/超大参数不会让守卫把主链弄死——退化成稳定占位串。
+ *
+ * W4-6：在连续重复判据之外，叠加 context-guard 的周期震荡（A-B-A-B）检测；
+ * 两类判据共用同一份会话历史与同一个 observe 入口，不设第二套平行拦截。
  */
+
+import { detectLoopCycle, type LoopObservation } from "../context-guard";
+import { readContextGuardConfig } from "../context-guard";
 
 export interface DoomLoopCall {
   toolName: string;
@@ -29,6 +35,12 @@ export interface DoomLoopVerdict {
   reminder: string | null;
   /** level=8 时为真：调用方应据此收敛会话，不再继续推理。 */
   converge: boolean;
+  /** W4-6：命中的循环类别（重复 / 周期震荡）；未命中为 null。 */
+  reasonCode: "TOOL_LOOP_REPEAT" | "TOOL_LOOP_CYCLE" | null;
+  /** W4-6：本次调用的规范化指纹。 */
+  fingerprint: string | null;
+  /** W4-6：是否应阻断后续调用（连续重复到收敛档时为真；周期震荡为建议性提醒）。 */
+  blocked: boolean;
 }
 
 /** 升级阈值（升序，闭集）。 */
@@ -91,6 +103,9 @@ function reminderFor(level: DoomLoopLevel, count: number): string {
  */
 export class AgentDoomLoopGuard {
   private readonly counters = new Map<string, { key: string; count: number }>();
+  /** W4-6：周期震荡检测用的近期调用指纹（有界环形历史）。 */
+  private readonly history = new Map<string, LoopObservation[]>();
+  private static readonly HISTORY_LIMIT = 12;
 
   /** 记一次工具调用；返回本次是否触发升级提醒。 */
   observe(sessionId: string, call: DoomLoopCall): DoomLoopVerdict {
@@ -102,22 +117,55 @@ export class AgentDoomLoopGuard {
       .reverse()
       .find((threshold) => count >= threshold) as DoomLoopLevel | undefined;
     const hit = level ?? 0;
+    const repeatReminder =
+      hit === 0 || count !== hit ? null : reminderFor(hit, count);
+
+    // W4-6：周期震荡检测（A-B-A-B / A-B-C-A-B-C）。
+    const obs: LoopObservation = {
+      toolName: call.toolName,
+      args: call.args,
+    };
+    const prior = this.history.get(sessionId) ?? [];
+    const nextHistory = [...prior, obs].slice(
+      -AgentDoomLoopGuard.HISTORY_LIMIT,
+    );
+    this.history.set(sessionId, nextHistory);
+    const cycle = detectLoopCycle(
+      nextHistory,
+      readContextGuardConfig().cycleMinRepeats,
+    );
+
+    let reasonCode: DoomLoopVerdict["reasonCode"] =
+      hit > 0 ? "TOOL_LOOP_REPEAT" : null;
+    let reminder = repeatReminder;
+    if (cycle.hit) {
+      reasonCode = "TOOL_LOOP_CYCLE";
+      if (!reminder) {
+        reminder = `检测到多轮工具调用在两个候选之间交替震荡（周期 ${cycle.period}，已重复 ${cycle.repeats} 轮），结果反复相似；请更换参数或先用只读工具核实现状，必要时向用户澄清，不要再在两个候选间反复横跳。`;
+      }
+    }
+
     return {
       count,
       level: hit,
-      reminder: hit === 0 || count !== hit ? null : reminderFor(hit, count),
+      reminder,
       converge: hit === 8 && count === 8,
+      reasonCode,
+      fingerprint: key,
+      blocked: hit === 8 && count === 8,
     };
   }
 
   /** 用户消息（含追加消息）重置：新信息使旧计数不再成立。 */
   onUserMessage(sessionId: string): void {
     this.counters.delete(sessionId);
+    this.history.delete(sessionId);
   }
 
   /** 会话结束/清理时释放状态。 */
   clear(sessionId: string): void {
     this.counters.delete(sessionId);
+    this.history.delete(sessionId);
   }
 
   /** 只读快照（诊断用；不修改状态）。 */
@@ -133,6 +181,9 @@ export class AgentDoomLoopGuard {
       level: level ?? 0,
       reminder: null,
       converge: false,
+      reasonCode: entry.count >= 3 ? "TOOL_LOOP_REPEAT" : null,
+      fingerprint: entry.key,
+      blocked: false,
     };
   }
 }

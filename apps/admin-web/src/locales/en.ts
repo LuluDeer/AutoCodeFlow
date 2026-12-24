@@ -31,6 +31,15 @@ import oncall from './groups/oncall.en';
 import approvalIm from './groups/approvalIm.en';
 import aiOps from './groups/aiOps.en';
 import notificationPrefs from './groups/notificationPrefs.en';
+import agentPlan from './groups/agentPlan.en';
+import assetTransfers from './groups/assetTransfers.en';
+import runPresets from './groups/runPresets.en';
+import myTodo from './groups/myTodo.en';
+import llmGateway from './groups/llmGateway.en';
+import memoryGov from './groups/memoryGov.en';
+import changeLedger from './groups/changeLedger.en';
+import bulkOps from './groups/bulkOps.en';
+import employeeDuty from './groups/employeeDuty.en';
 import skillRecommend from './groups/skillRecommend.en';
 import shell from './groups/shell.en';
 import shared from './groups/shared.en';
@@ -131,5 +140,14 @@ export default {
   ...approvalIm,
   ...aiOps,
   ...notificationPrefs,
+  ...agentPlan,
+  ...assetTransfers,
+  ...runPresets,
+  ...myTodo,
+  ...llmGateway,
+  ...memoryGov,
+  ...changeLedger,
+  ...bulkOps,
+  ...employeeDuty,
   ...skillRecommend,
 } as const;

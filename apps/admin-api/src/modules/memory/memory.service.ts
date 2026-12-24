@@ -83,7 +83,9 @@ export const ACTIVE_EMPLOYEE_GRANT_SQL = `
 `;
 
 /** 团队记忆谓词：`scope='team'` 是 SQL 字面量，调用方无法传参改写为 private。 */
-export const TEAM_MEMORY_PREDICATE = `"employee_id" = $1 AND "scope" = 'team'`;
+// W4-8：召回 / 注入谓词统一排除 superseded / archived（DB 列非空默认 'active'，
+// 存量行零破坏）；谓词进 SQL WHERE，count SQL 共用同一谓词。
+export const TEAM_MEMORY_PREDICATE = `"employee_id" = $1 AND "scope" = 'team' AND "status" = 'active'`;
 
 export const TEAM_MEMORY_LIST_SQL = `
   SELECT "id", "employee_id" AS "employeeId", "scope", "content",
@@ -91,7 +93,7 @@ export const TEAM_MEMORY_LIST_SQL = `
          "promoted_from" AS "promotedFrom"
     FROM "memory"
    WHERE ${TEAM_MEMORY_PREDICATE}
-   ORDER BY "created_at" DESC, "id" DESC
+   ORDER BY "created_at" DESC, "importance" DESC, "id" DESC
    LIMIT $2 OFFSET $3
 `;
 
@@ -110,7 +112,7 @@ export const TEAM_MEMORY_COUNT_SQL = `
  * 少一列的谓词——历史上「先按员工召回、再在内存里按 owner 过滤」就是泄漏
  * 形态；谓词进了 SQL 的 WHERE 才算数。
  */
-const PRIVATE_MEMORY_PREDICATE = `"employee_id" = $1 AND "owner_user_id" = $2 AND "scope" = 'private'`;
+const PRIVATE_MEMORY_PREDICATE = `"employee_id" = $1 AND "owner_user_id" = $2 AND "scope" = 'private' AND "status" = 'active'`;
 
 /** 列表 SELECT（排序含 id 决胜，保证同 created_at 行稳定翻页）。 */
 export const MEMORY_LIST_SQL = `
@@ -118,7 +120,7 @@ export const MEMORY_LIST_SQL = `
          "sensitivity", "created_at" AS "createdAt"
     FROM "memory"
    WHERE ${PRIVATE_MEMORY_PREDICATE}
-   ORDER BY "created_at" DESC, "id" DESC
+   ORDER BY "created_at" DESC, "importance" DESC, "id" DESC
    LIMIT $3 OFFSET $4
 `;
 
@@ -142,7 +144,7 @@ export const MEMORY_SEARCH_SQL = `
     FROM "memory"
    WHERE ${PRIVATE_MEMORY_PREDICATE}
      AND "content" ILIKE '%' || $3 || '%' ESCAPE '\\'
-   ORDER BY "created_at" DESC, "id" DESC
+   ORDER BY "created_at" DESC, "importance" DESC, "id" DESC
    LIMIT $4 OFFSET $5
 `;
 
@@ -193,14 +195,14 @@ export const MEMORY_UPDATE_RETURNING = `
 /* ───────────────────────── role 域（岗位共享只读）───────────────────────── */
 
 /** role 读面谓词：`employee_id` + scope='role' 同时进 SQL WHERE（先过滤后召回）。 */
-export const ROLE_MEMORY_PREDICATE = `"employee_id" = $1 AND "scope" = 'role'`;
+export const ROLE_MEMORY_PREDICATE = `"employee_id" = $1 AND "scope" = 'role' AND "status" = 'active'`;
 
 export const ROLE_MEMORY_LIST_SQL = `
   SELECT "id", "employee_id" AS "employeeId", "scope", "content",
          "sensitivity", "created_at" AS "createdAt", "ttl_at" AS "ttlAt"
     FROM "memory"
    WHERE ${ROLE_MEMORY_PREDICATE}
-   ORDER BY "created_at" DESC, "id" DESC
+   ORDER BY "created_at" DESC, "importance" DESC, "id" DESC
    LIMIT $2 OFFSET $3
 `;
 
@@ -216,7 +218,7 @@ export const ROLE_MEMORY_SEARCH_SQL = `
     FROM "memory"
    WHERE ${ROLE_MEMORY_PREDICATE}
      AND "content" ILIKE '%' || $2 || '%' ESCAPE '\\'
-   ORDER BY "created_at" DESC, "id" DESC
+   ORDER BY "created_at" DESC, "importance" DESC, "id" DESC
    LIMIT $3 OFFSET $4
 `;
 
@@ -250,6 +252,7 @@ export const TASK_MEMORY_PREDICATE = `
   AND t."user_id" = $2
   AND t."principal_kind" = 'user'
   AND (m."ttl_at" IS NULL OR m."ttl_at" > now())
+  AND m."status" = 'active'
 `;
 
 const TASK_MEMORY_FROM = `FROM "memory" m JOIN "agent_thread" t ON t."id" = m."thread_id"`;
@@ -264,7 +267,7 @@ export const TASK_MEMORY_LIST_SQL = `
   ${TASK_MEMORY_SELECT}
   ${TASK_MEMORY_FROM}
   WHERE ${TASK_MEMORY_PREDICATE}
-  ORDER BY m."created_at" DESC, m."id" DESC
+  ORDER BY m."created_at" DESC, m."importance" DESC, m."id" DESC
   LIMIT $3 OFFSET $4
 `;
 
@@ -280,7 +283,7 @@ export const TASK_MEMORY_SEARCH_SQL = `
   ${TASK_MEMORY_FROM}
   WHERE ${TASK_MEMORY_PREDICATE}
     AND m."content" ILIKE '%' || $3 || '%' ESCAPE '\\'
-  ORDER BY m."created_at" DESC, m."id" DESC
+  ORDER BY m."created_at" DESC, m."importance" DESC, m."id" DESC
   LIMIT $4 OFFSET $5
 `;
 
@@ -297,7 +300,7 @@ export const TASK_MEMORY_THREAD_LIST_SQL = `
   ${TASK_MEMORY_FROM}
   WHERE ${TASK_MEMORY_PREDICATE}
     AND m."thread_id" = $3
-  ORDER BY m."created_at" DESC, m."id" DESC
+  ORDER BY m."created_at" DESC, m."importance" DESC, m."id" DESC
   LIMIT $4 OFFSET $5
 `;
 
@@ -315,7 +318,7 @@ export const TASK_MEMORY_THREAD_SEARCH_SQL = `
   WHERE ${TASK_MEMORY_PREDICATE}
     AND m."thread_id" = $3
     AND m."content" ILIKE '%' || $4 || '%' ESCAPE '\\'
-  ORDER BY m."created_at" DESC, m."id" DESC
+  ORDER BY m."created_at" DESC, m."importance" DESC, m."id" DESC
   LIMIT $5 OFFSET $6
 `;
 

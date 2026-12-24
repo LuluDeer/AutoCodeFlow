@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 634 个操作，覆盖 532 个路径。
+共 687 个操作，覆盖 576 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1684,6 +1684,12 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent-collab/clarifications` | - |
 | POST | `/agent-collab/llm` | - |
 | POST | `/agent-collab/poll` | - |
+| GET | `/agent-plan/cards/{id}` | 查看计划卡详情 |
+| POST | `/agent-plan/cards/{id}/approve` | 批准计划卡并绑定授权范围 |
+| POST | `/agent-plan/cards/{id}/reject` | 驳回计划卡（proposed → rejected） |
+| GET | `/agent-plan/sessions/{sessionId}/active` | 查询会话当前活跃计划卡与授权快照摘要 |
+| POST | `/agent-plan/sessions/{sessionId}/enter` | 进入计划模式并创建计划卡 |
+| POST | `/agent-plan/sessions/{sessionId}/exit` | 退出计划模式并恢复原会话模式 |
 | GET | `/agent/approvals/pending` | 列出待我审批单（含总数、截断与降级标记） |
 | GET | `/agent/budget` | 获取生效的 Agent 预算设置 |
 | GET | `/agent/deliveries` | 列出本人名下的定时投递任务 |
@@ -1734,6 +1740,12 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/ai/config` | 将 AI 配置保存到系统配置存储 |
 | GET | `/ai/fallbacks` | 获取各用途备选链 + 各 provider 当前冷却状态 |
 | PUT | `/ai/fallbacks` | 保存某用途的有序备选 provider 链（空数组 = 清空） |
+| GET | `/ai/llm-gateway/aliases` | 读取稳定模型别名映射 |
+| PUT | `/ai/llm-gateway/aliases` | 整体保存稳定模型别名映射（含环检测与目标校验） |
+| GET | `/ai/llm-gateway/logs` | 分页查询网关调用台账（可按状态过滤） |
+| GET | `/ai/llm-gateway/policies` | 列出各 API Key 的网关策略 |
+| DELETE | `/ai/llm-gateway/policies/{apiKeyId}` | 删除指定 API Key 的网关策略（回落默认放行） |
+| PUT | `/ai/llm-gateway/policies/{apiKeyId}` | 保存指定 API Key 的模型白名单 / 速率策略 |
 | POST | `/ai/media` | 上传视频（视频转 SOP 的输入；ADMIN） |
 | GET | `/ai/media/{mediaId}/{fileName}` | 按签名直链取视频字节（模型侧；无需 JWT） |
 | GET | `/ai/ops/health-dashboard` | Provider 健康 + Key 池 + 近窗口用量聚合看板 |
@@ -1813,6 +1825,13 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/approval-im/cards` | 列出 IM 审批卡片投递记录 |
 | POST | `/approval-im/cards` | 为指定审批单推送 IM 交互卡片 |
 | GET | `/artifacts` | 分页查询执行产物索引（按归属收窄） |
+| GET | `/asset-transfers` | 移交记录分页（非管理员仅看与自己相关的报告） |
+| POST | `/asset-transfers` | 发起资产移交（待接收人确认，确认前资产归属不变） |
+| GET | `/asset-transfers/{id}` | 移交报告详情（越权枚举拦截） |
+| POST | `/asset-transfers/{id}/cancel` | 发起人 / 原持有人 / 管理员取消移交 |
+| POST | `/asset-transfers/{id}/confirm` | 接收人确认接收：事务内按快照逐项过户 |
+| POST | `/asset-transfers/{id}/reject` | 接收人拒绝接收：报告终态取消，资产零过户 |
+| POST | `/asset-transfers/preview` | 盘点预览原持有人名下可移交业务资产（不落库） |
 | GET | `/audit` | 分页查询审计日志（仅管理员） |
 | GET | `/audit-actions` | 分页查询求值审计（仅管理员） |
 | GET | `/audit/actions` | 审计动作清单（去重，仅管理员） |
@@ -1832,6 +1851,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/auth/totp/enable` | 启用 TOTP（可选启用 2FA，第 2 步） |
 | POST | `/auth/totp/setup` | 预登记 TOTP 密钥（可选启用 2FA，第 1 步） |
 | POST | `/auth/totp/verify` | 完成 TOTP 登录（第二因子） |
+| POST | `/bulk-ops/delegations` | 委派批量取消 |
+| POST | `/bulk-ops/notifications` | 通知批量标已读 |
+| POST | `/bulk-ops/work-items` | 工作项批量操作（改派 / 改状态 / 改优先级 / 关闭） |
 | GET | `/business-objects` | 业务对象列表（objectType / externalRef / ownerUserId，分页） |
 | POST | `/business-objects` | 创建业务对象（objectType + externalRef 唯一） |
 | GET | `/business-objects/{id}` | 业务对象详情 |
@@ -1863,6 +1885,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/capability-activation/quota-status` | 按调用次数计算配额状态（ok/warn/exceeded）并触发软阈值告警（ADMIN） |
 | GET | `/capability-activation/stats` | 按 capabilityKey / 项目聚合激活次数（ADMIN） |
 | GET | `/capability-activation/token-sample` | 按 sessionId 采样真实 token（ADMIN；无关联/零样本诚实标缺） |
+| GET | `/change-ledger` | 变更账本分页列表（按资产类型 / 资产标识 / 动作过滤） |
+| GET | `/change-ledger/{id}` | 变更账本条目详情（非管理员不可见系统配置类条目） |
+| POST | `/change-ledger/{id}/rollback` | 回滚一条普通变更（漂移保护、敏感键白名单、并发防二次回滚） |
+| GET | `/change-ledger/asset/{assetType}/{assetId}` | 单个资产的变更时间线（按时间升序，含字段级 diff） |
 | GET | `/config` | 列出所有配置项 |
 | PUT | `/config` | 创建或更新配置项 |
 | DELETE | `/config/{key}` | 删除配置项 |
@@ -1924,6 +1950,14 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | DELETE | `/employee-digests/subscriptions/{id}` | 删除订阅计划（创建者本人或 ADMIN） |
 | PATCH | `/employee-digests/subscriptions/{id}` | 更新订阅计划（启停 / 推送时间 / 周几 / 通知开关） |
 | GET | `/employee-digests/subscriptions/list` | 订阅计划列表（USER 仅自己创建的） |
+| GET | `/employee-duty` | 分页列出值守职责配置 |
+| POST | `/employee-duty` | 创建值守职责配置 |
+| DELETE | `/employee-duty/{id}` | 删除值守职责配置 |
+| GET | `/employee-duty/{id}` | 查看值守职责配置详情 |
+| PATCH | `/employee-duty/{id}` | 更新值守职责配置 |
+| POST | `/employee-duty/{id}/run` | 手动触发一次巡检 |
+| GET | `/employee-duty/{id}/runs` | 分页查看巡检执行账本 |
+| POST | `/employee-duty/{id}/toggle` | 切换值守职责启停 |
 | GET | `/employee-goals` | 目标分页列表（按员工 / 状态过滤，SQL 分页） |
 | POST | `/employee-goals` | 为指定员工创建目标 |
 | GET | `/employee-goals/{id}` | 目标详情（含里程碑 + 收口建议提示） |
@@ -2090,8 +2124,17 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/me/favorite-capabilities` | 列出我收藏的能力（市场页签的「收藏」列表） |
 | GET | `/me/installations` | 列出我自己的安装（市场页签的「已装」列表） |
 | GET | `/me/skill-hub/review-summary` | 批量评价摘要（技能大厅卡片按 key 合并评分均值/人数） |
+| GET | `/me/todo` | 聚合当前用户各类待办（审批 / 委派 / 任务 / 临期凭据 / 订阅死信 / 移交确认） |
+| POST | `/me/todo/credential-reminders/run` | 手动触发凭据临期提醒扫描（仅 ADMIN，供排障 / 验收） |
 | DELETE | `/memories/{id}` | 删除自己的私人记忆（非本人统一 404） |
 | PATCH | `/memories/{id}` | 修改本人私人记忆（非本人 / 非 private 统一 404） |
+| POST | `/memory-governance/{id}/archive` | 归档一条记忆 |
+| POST | `/memory-governance/{id}/restore` | 恢复一条归档记忆 |
+| POST | `/memory-governance/auto-score` | 一键智能打分 |
+| GET | `/memory-governance/conflicts` | 潜在重复 / 冲突记忆对 |
+| GET | `/memory-governance/memories` | 治理视角记忆列表 |
+| POST | `/memory-governance/merge` | 合并两条记忆 |
+| GET | `/memory-governance/stats` | 记忆治理概览统计 |
 | GET | `/memory/experiences` | 经验条目分页检索（ADMIN 或 active grant；q/outcome/tags 可选收窄） |
 | POST | `/memory/experiences` | 手动沉淀一条经验条目（ADMIN 或 active grant） |
 | GET | `/metrics` | Prometheus 指标端点 |
@@ -2194,6 +2237,14 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/registry/npm/packages` | - |
 | GET | `/registry/pypi/packages` | - |
 | POST | `/registry/pypi/upload` | - |
+| GET | `/run-presets` | 列出当前用户可见的运行预设（团队共享 + 本人私有） |
+| POST | `/run-presets` | 保存运行预设（私有或团队共享） |
+| DELETE | `/run-presets/{id}` | 删除预设（仅属主或管理员） |
+| GET | `/run-presets/{id}` | 读取预设详情 |
+| PATCH | `/run-presets/{id}` | 更新预设（仅属主或管理员） |
+| POST | `/run-presets/{id}/run` | 用已保存预设触发一次真实工单 / 任务 |
+| POST | `/run-presets/run` | 用临时参数模式一次性触发（不落库预设） |
+| GET | `/run-presets/schema-template` | 按目标扫描占位符生成初始参数模式（一键带出表单） |
 | GET | `/skill-recommend/recommendations` | 团队技能推荐（同项目成员的高评分 / 高收藏 / 在装技能） |
 | GET | `/skill-recommend/upgrades` | 我已安装但有新版本的技能列表 |
 | POST | `/skill-recommend/upgrades/check` | 立即检查并向有新版本的订阅者投递升级提醒（去重） |
@@ -2282,6 +2333,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/users/{id}/offboard` | 离职处理（停用账号、撤销员工授权、个人节点脱管、关闭线程） |
 | GET | `/users/{id}/offboarding-reports` | 查询某用户最近的离职资产回收交接报告（最近 20 条，倒序） |
 | POST | `/users/import` | 批量导入用户 |
+| POST | `/v1/chat/completions` | OpenAI 兼容聊天补全（非流式 / SSE 流式） |
+| GET | `/v1/models` | 列出网关允许的模型与稳定别名（按 Key 白名单过滤） |
 | POST | `/webhooks/tasks/{taskId}` | 通过入站 Webhook 触发任务 |
 | POST | `/workbench/chat-sessions` | 发起工作台对话会话（prompt-first，无需先提交 SOP） |
 | POST | `/workbench/commit` | 确认方案卡并落成 SOP 草稿（N7 留痕 hash 校验；只 draft，不自动发布） |

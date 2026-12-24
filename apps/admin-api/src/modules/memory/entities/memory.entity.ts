@@ -2,6 +2,7 @@ import {
   Entity,
   PrimaryGeneratedColumn,
   Column,
+  Index,
   CreateDateColumn,
   UpdateDateColumn,
 } from "typeorm";
@@ -30,12 +31,23 @@ export type MemoryOutcome = "succeeded" | "failed" | "cancelled";
 export type MemorySourceType = "work_item" | "goal" | "manual";
 
 /**
+ * 治理状态（与迁移 `chk_memory_status` 同值域，W4-8）：
+ * - `active`：正常参与召回 / 注入；
+ * - `superseded`：已被合并到另一条保留记忆，召回面排除；
+ * - `archived`：归档停用，召回面排除，可恢复为 active。
+ */
+export type MemoryGovernanceStatus = "active" | "superseded" | "archived";
+
+/**
  * `memory` 表：员工 × 使用者四域记忆（Phase 1 仅 private 域接线）。
  *
  * 字段以迁移 `1790000000211-AddDigitalEmployeePhase1Tables` 与 ADR-047 §2.4 为准；
- * 索引**只在迁移 DDL 声明**（`idx_memory_private_owner` 等）。实体不挂 `@Index`：
- * TypeORM 的 `@Index` 写属性路径、DDL 用物理列名，两套命名同时声明会给
+ * 存量索引（`idx_memory_private_owner` 等）只在迁移 DDL 声明，实体不挂 `@Index`：
+ * TypeORM 的 `@Index` 写属性路径、DDL 用蛇形物理列名，两套命名同时声明会给
  * index-drift 守卫制造假漂移（employee.entity.ts 同款取舍）。
+ * W4-8 新增的两条治理索引（`idx_memory_status_importance` /
+ * `idx_memory_superseded_by`）列名为 camelCase、属性名即物理列名（无 rename），
+ * 实体 `@Index` 与迁移 DDL 逐名逐列一致。
  *
  * 隔离纪律（D-41）：
  *  - private 行必须带 `owner_user_id`，且 `team_id` / `thread_id` 必须为空
@@ -44,6 +56,8 @@ export type MemorySourceType = "work_item" | "goal" | "manual";
  *    前置谓词（先过滤后召回），不允许先按员工召回再在内存里过滤。
  */
 @Entity("memory")
+@Index("idx_memory_status_importance", ["status", "importance"])
+@Index("idx_memory_superseded_by", ["supersededById"])
 export class Memory {
   @PrimaryGeneratedColumn("uuid") id: string;
 
@@ -103,6 +117,18 @@ export class Memory {
   /** 逗号分隔标签（解析口径：trim 后按 `,` 切分、丢弃空串）；不做 JSON。 */
   @Column({ name: "tags", type: "text", nullable: true })
   tags: string | null;
+
+  /** 重要性评分 0..1，缺省 0.5；治理打分与召回同分决胜用。 */
+  @Column({ type: "double precision", default: 0.5 })
+  importance: number;
+
+  /** 治理状态，缺省 `active`；superseded / archived 不进召回面。 */
+  @Column({ type: "varchar", length: 16, default: "active" })
+  status: MemoryGovernanceStatus;
+
+  /** 被合并到的保留记忆 id（无外键，仅索引指向，避免自引用迁移顺序坑）。 */
+  @Column({ type: "uuid", nullable: true })
+  supersededById: string | null;
 
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;

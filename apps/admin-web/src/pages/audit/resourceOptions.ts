@@ -35,7 +35,7 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
 }[] = [
   {
     labelKey: 'audit.group.task',
-    resources: ['task', 'task_execution', 'task_template'],
+    resources: ['run_preset', 'task', 'task_execution', 'task_template'],
   },
   {
     labelKey: 'audit.group.application',
@@ -49,6 +49,7 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
       'employee_grant_request',
       'employee_decision',
       'kb-doc',
+      'asset_transfer_report',
     ],
   },
   {
@@ -72,6 +73,10 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
     ],
   },
   { labelKey: 'audit.group.project', resources: ['project', 'project_member'] },
+  {
+    labelKey: 'audit.group.configExecutor',
+    resources: ['bulk_ops', 'change-ledger', 'memory', 'employee_duty_charter'],
+  },
   {
     labelKey: 'audit.group.notification',
     resources: [

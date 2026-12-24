@@ -352,6 +352,14 @@ export const router = createBrowserRouter(
             </RequireAdmin>
           ),
         },
+        {
+          path: 'agent-sessions/:sessionId/plan',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['agentPlan'], () => import('./pages/workbench-plan/PlanCardPage'))}
+            </RequireAdmin>
+          ),
+        },
         // R310：全局免审授权盘点（只读；ADMIN-only，词条门与会话页同属 agentSessions 单元）。
         {
           path: 'agent-grants',
@@ -471,6 +479,50 @@ export const router = createBrowserRouter(
         {
           path: 'me/agent-autonomy',
           element: gatedPage(['agentAutonomy'], () => import('./pages/agent-autonomy/AgentAutonomyPanel')),
+        },
+        {
+          path: 'me/todo',
+          element: gatedPage(['myTodo'], () => import('./pages/my-todo/MyTodoPage')),
+        },
+        {
+          path: 'asset-transfers',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['assetTransfers'], () => import('./pages/asset-transfers/AssetTransfersPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'run-presets',
+          element: gatedPage(['runPresets'], () => import('./pages/run-presets/RunPresetsPanel')),
+        },
+        {
+          path: 'change-ledger',
+          element: gatedPage(['changeLedger'], () => import('./pages/change-ledger/ChangeLedgerPanel')),
+        },
+        {
+          path: 'employee-duty',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['employeeDuty'], () => import('./pages/employee-duty/EmployeeDutyPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'bulk-ops',
+          element: gatedPage(['bulkOps'], () => import('./pages/bulk-ops/BulkOpsPanel')),
+        },
+        {
+          path: 'memory-governance',
+          element: gatedPage(['memoryGov'], () => import('./pages/memory-hub/governance/MemoryGovernancePanel')),
+        },
+        {
+          path: 'settings/llm-gateway',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['llmGateway'], () => import('./pages/settings/llm-gateway/LlmGatewayPanel'))}
+            </RequireAdmin>
+          ),
         },
       ],
     },
