@@ -14,6 +14,9 @@ import {
   clampPageSize,
 } from "../../common/utils/pagination-bounds.util";
 import { AuditService } from "../audit/audit.service";
+import { DOMAIN_EVENTS } from "../../common/events/domain-events";
+import type { ApprovalDecidedEventPayload } from "../../common/events/domain-events";
+import { DomainEventBus } from "../../common/services/domain-event-bus.service";
 import { AgentSessionService } from "../agent/runtime/agent-session.service";
 import { AgentApprovalsService } from "../agent/runtime/agent-approvals.service";
 import {
@@ -82,6 +85,8 @@ export class ApprovalCenterService {
     @Optional()
     private readonly config?: ConfigService | null,
     private readonly moduleRef?: ModuleRef,
+    @Optional()
+    private readonly eventBus?: DomainEventBus | null,
   ) {}
 
   // ── 跨模块服务惰性解析 ────────────────────────────────────────────────────
@@ -397,6 +402,22 @@ export class ApprovalCenterService {
   }
 
   /** 单条处置：底层 service 缺席 → 如实降级为 UNSUPPORTED_SOURCE；其余错误逐条捕获。 */
+  /** 回查会话创建者（纯数字 id 才作为个人自动化归属；失败不抛）。 */
+  private async resolveSessionOwner(sessionId: string): Promise<string | null> {
+    try {
+      const rows = await this.dataSource.query(
+        `SELECT "createdBy" FROM "agent_sessions" WHERE "id" = $1 LIMIT 1`,
+        [sessionId],
+      );
+      const createdBy = rows?.[0]?.createdBy;
+      return typeof createdBy === "string" && /^\d+$/.test(createdBy)
+        ? createdBy
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
   private async decideOne(
     user: AuthUser,
     source: ApprovalCenterSource,
@@ -449,6 +470,24 @@ export class ApprovalCenterService {
           throw new AppError(ErrorCode.AGENT_APPROVAL_NOT_FOUND, {
             approvalKey: id,
           });
+        }
+        // R44-W8：审批裁决既成事实 → 领域事件（个人自动化 approval_pending 等订阅方消费）。
+        // 只带标识与状态，不带审批理由与参数预览；fail-open。
+        try {
+          this.eventBus?.emit<ApprovalDecidedEventPayload>(
+            DOMAIN_EVENTS.APPROVAL_DECIDED,
+            {
+              approvalKey: id,
+              status: decision === "approve" ? "granted" : "denied",
+              decidedBy: user.username,
+              occurredAt: new Date().toISOString(),
+              ...(approval.sessionId
+                ? { owner: await this.resolveSessionOwner(approval.sessionId) }
+                : {}),
+            },
+          );
+        } catch {
+          /* fail-open：事件总线异常不影响已落库的审批决定 */
         }
 
         // W3-4：复刻单人审批的会话恢复入队（granted / denied 两条路径）。

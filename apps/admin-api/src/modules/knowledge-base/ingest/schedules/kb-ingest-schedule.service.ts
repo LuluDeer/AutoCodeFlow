@@ -350,7 +350,11 @@ export class KbIngestScheduleService {
    * `nextRunAt` 推进到 `now + intervalMinutes`。并发副本不会认领同一行。
    */
   private async claimDueSchedules(now: Date): Promise<KbSourceSchedule[]> {
-    const rows = (await this.schedules.query(
+    // TypeORM Repository.query 对 UPDATE ... RETURNING 返回 `[rows, rowCount]`
+    // 元组（pg 驱动 QueryResult 形态），不是直接的行数组。取首元素才得到真实
+    // KbSourceSchedule[]；否则 runDueSchedules 会把 [rows, rowCount] 当两条
+    // schedule 执行，nextRunAt 被推进却写不出任何运行记录（真 PG 实测抓出）。
+    const result = await this.schedules.query(
       `UPDATE "kb_source_schedules" AS s
           SET "nextRunAt" = $1::timestamptz + (s."intervalMinutes" * interval '1 minute'),
               "updatedAt" = now()
@@ -363,7 +367,11 @@ export class KbIngestScheduleService {
         )
         RETURNING s.*`,
       [now, DUE_CLAIM_LIMIT],
-    )) as KbSourceSchedule[] | null;
+    );
+    const rows =
+      Array.isArray(result) && Array.isArray(result[0])
+        ? (result[0] as KbSourceSchedule[])
+        : (result as KbSourceSchedule[] | null);
     return rows ?? [];
   }
 

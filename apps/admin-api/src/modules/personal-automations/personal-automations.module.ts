@@ -1,10 +1,12 @@
 import { Module } from "@nestjs/common";
+import { DomainEventModule } from "../../common/services/domain-event.module";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
 import { PersonalAutomation } from "./entities/personal-automation.entity";
 import { PersonalAutomationRun } from "./entities/personal-automation-run.entity";
 import { PersonalAutomationsService } from "./personal-automations.service";
 import { PersonalAutomationsController } from "./personal-automations.controller";
+import { PersonalAutomationEventsListener } from "./personal-automation-events.listener";
 
 /**
  * W7-10：个人自动化规则独立模块。
@@ -22,9 +24,10 @@ import { PersonalAutomationsController } from "./personal-automations.controller
 @Module({
   imports: [
     TypeOrmModule.forFeature([PersonalAutomation, PersonalAutomationRun]),
+    DomainEventModule,
   ],
   controllers: [PersonalAutomationsController],
-  providers: [PersonalAutomationsService],
+  providers: [PersonalAutomationsService, PersonalAutomationEventsListener],
   exports: [PersonalAutomationsService],
 })
 export class PersonalAutomationsModule {}

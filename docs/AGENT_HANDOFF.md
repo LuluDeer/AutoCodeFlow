@@ -14,6 +14,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-24 · Wave 8 / R45 接线闭环与真 PG 业务断言）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 7 (`47afb2ea3`) 之上叠加本轮接线闭环（本地未提交）。0 新迁移，迁移总量仍 **265**。 |
+| 接线闭环 | ① **护栏接入 Agent Runtime**：`AgentRuntimeService.setGuardrails(port)` 在工具结果回灌前调用 `GuardrailsService.evaluateText("output", content)`；`redact` 走脱敏后文本再过既有不可信定界，`block` 以说明性文本替代原文（工具已真实执行，不伪装未执行），端口缺席/异常 fail-open；`AgentModule.onModuleInit` 经 `ModuleRef` 惰性解析，无新模块环。② **个人自动化接入领域事件**：`DOMAIN_EVENTS` 新增 `approval.decided` / `agent.approval.requested` / `kb.comment.mentioned`（连同现有 `execution.failed` 共 4 条事件触发源）；`PersonalAutomationEventsListener` 经 `DomainEventBus` 订阅，按 `tasks.ownerUserId` / `session.createdBy` / `mentionUserIds` 归属收口后调 `dispatchEvent`，`dispatchEvent` 新增 `matchesTriggerConfig` 收窄过滤，`viaRelay` 跳过、双重 fail-open。事件载荷只带标识与状态，不带评论正文/审批理由/参数预览；内部触发事件不进外部 webhook 可订阅目录。 |
+| 真 PG 缺陷修复（第 3 级实测抓出） | 真 PG 断言暴露 W7-2 生产缺陷：`KbIngestScheduleService.claimDueSchedules` 把 TypeORM `Repository.query` 对 `UPDATE ... RETURNING` 返回的 `[rows, rowCount]` 元组当 `KbSourceSchedule[]` 用，导致 cron 认领推进 `nextRunAt` 却写不出运行记录；已修为取首元素并在真 PG 断言 `runDueSchedules` 真实落 `kb_source_schedule_runs` 行。另修复 `PersonalAutomationEventsListener` 的 `void dispatchEvent` 未捕获 Promise rejection（补 `safeDispatch`，避免 unhandledRejection），并把 `owner` 补进 `ApprovalDecidedEventPayload` 类型、DataSource 注入标 `@Optional()`。 |
+| 验收级别与实测 | **第 3 级（真实进程内集成，真 PG + 真 TypeORM Repository + 真生产 Service）**：`apps/admin-api/src/modules/__tests__/wave7-real-pg.spec.ts` 在专属库 `autoflow_r45_pg` **3/3 通过**，覆盖 Wave 7 全部 10 个切片的真实落库副作用（条件写、事务、唯一约束、聚合计数、时间线与运行记录）；不带 `DB_HOST` 时整组 skip，不污染常规单测。**第 2 级（单测/内存替身）**：新增 `personal-automation-events.listener.spec.ts` 8 例、`agent-runtime-guardrail.spec.ts` 5 例、追加 `matchesTriggerConfig` 3 例，合计 16 例全绿；受影响既有 116 例回归全绿。 |
+| 参考库调研 | 在 `/Users/zou/project/opensource/notes/` 新增 4 篇借鉴记录（`内容护栏与凭据脱敏-r45.md`、`事件驱动个人自动化-r45.md`、`企业治理审计与质量度量-r45.md`、`文档协作与多端通知-r45.md`），覆盖 13 个查询角度、R2/R4/R6/R8/R9/R11/R12/R13/R14 的 18 处源码/文档定位，收敛出 9 条下一轮候选（P0 三条：审批裁决 owner 补齐[本轮已完成]、事件目录与启动自检、护栏结构化容器 fail-closed 脱敏）。主仓库新增内容 0 真名泄漏。 |
+| 已知边界 | ① 个人自动化 `schedule` 仍只存 cron 不调度；② 事件触发无规则级去抖/冷却（突发失败可能产生重复 run，见借鉴记录）；③ 护栏未对结构化容器（env/headers/args/DSN）做 fail-closed 脱敏，仅串级文本；④ 真 PG 断言为第 3 级专属库，未达第 4 级浏览器真机；⑤ 新增 4 个内部领域事件未进 `SUBSCRIBABLE_EVENTS` 外部 webhook 目录（刻意隔离）。 |
+
 ## 本次交接（2026-12-24 · Wave 7 / R44 企业场景与员工需求十切片第二辑）
 
 | 项 | 内容 |

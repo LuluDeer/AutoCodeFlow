@@ -10,6 +10,9 @@ import {
 import { AppError } from "../../common/errors/app-error";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { AuditService } from "../audit/audit.service";
+import { DOMAIN_EVENTS } from "../../common/events/domain-events";
+import type { KbCommentMentionedEventPayload } from "../../common/events/domain-events";
+import { DomainEventBus } from "../../common/services/domain-event-bus.service";
 import { UserRole } from "../users/entities/user.entity";
 import { KbComment } from "./entities/kb-comment.entity";
 import { KbCommentsError } from "./kb-comments.errors";
@@ -63,6 +66,8 @@ export class KbCommentsService {
     private readonly dataSource: DataSource,
     @Optional()
     private readonly audit: AuditService | null = null,
+    @Optional()
+    private readonly eventBus?: DomainEventBus | null,
   ) {}
 
   // ── 读面 ──────────────────────────────────────────────────────────────
@@ -185,6 +190,23 @@ export class KbCommentsService {
     });
     await this.comments.insert(entity);
     const saved = await this.comments.findOneOrFail({ where: { id } });
+    // R44-W8：@ 提及既成事实 → 个人自动化 mention 触发订阅方；只带标识不含正文。
+    if (mentionUserIds.length > 0) {
+      try {
+        this.eventBus?.emit<KbCommentMentionedEventPayload>(
+          DOMAIN_EVENTS.KB_COMMENT_MENTIONED,
+          {
+            commentId: saved.id,
+            docId: saved.docId,
+            authorUserId: saved.authorUserId,
+            mentionUserIds,
+            occurredAt: new Date().toISOString(),
+          },
+        );
+      } catch {
+        /* fail-open：事件总线异常不影响评论已落库的事实 */
+      }
+    }
     await this.writeAudit(user, "kb_comment.create", saved.id, {
       docId: saved.docId,
       parentId: saved.parentId,

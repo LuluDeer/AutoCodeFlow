@@ -745,6 +745,139 @@ describe("PersonalAutomationsService", () => {
     expect(failedResult.runs[0].detail).toContain("dispatch notify failed");
   });
 
+  it("dispatchEvent · matchesTriggerConfig：taskId 过滤，空配置全匹配", async () => {
+    const matching = "11111111-1111-4111-8111-111111111111";
+    const other = "22222222-2222-4222-8222-222222222222";
+    const unfiltered = "33333333-3333-4333-8333-333333333333";
+    const { service, runsRepo } = makeService({
+      automations: [
+        seedAutomation({
+          id: matching,
+          triggerType: "task_failed",
+          triggerConfig: {
+            taskId: "task-42",
+          } as PersonalAutomationTriggerConfig,
+        }),
+        seedAutomation({
+          id: other,
+          triggerType: "task_failed",
+          triggerConfig: {
+            taskId: "task-99",
+          } as PersonalAutomationTriggerConfig,
+        }),
+        seedAutomation({
+          id: unfiltered,
+          triggerType: "task_failed",
+          triggerConfig: {} as PersonalAutomationTriggerConfig,
+        }),
+      ],
+    });
+
+    const hit = await service.dispatchEvent(String(ALICE.id), "task_failed", {
+      taskId: "task-42",
+    });
+    expect(hit.matched).toBe(2);
+    expect(hit.runs.map((r) => r.automationId)).toEqual([matching, unfiltered]);
+
+    const miss = await service.dispatchEvent(String(ALICE.id), "task_failed", {
+      taskId: "task-7",
+    });
+    expect(miss.matched).toBe(1);
+    expect(miss.runs.map((r) => r.automationId)).toEqual([unfiltered]);
+
+    const noTaskId = await service.dispatchEvent(
+      String(ALICE.id),
+      "task_failed",
+      {},
+    );
+    expect(noTaskId.matched).toBe(1);
+    expect(noTaskId.runs.map((r) => r.automationId)).toEqual([unfiltered]);
+    expect(runsRepo.rows).toHaveLength(4);
+  });
+
+  it("dispatchEvent · matchesTriggerConfig：approval_pending 按 projectId 过滤", async () => {
+    const matching = "11111111-1111-4111-8111-111111111111";
+    const other = "22222222-2222-4222-8222-222222222222";
+    const unfiltered = "33333333-3333-4333-8333-333333333333";
+    const { service } = makeService({
+      automations: [
+        seedAutomation({
+          id: matching,
+          triggerType: "approval_pending",
+          triggerConfig: {
+            projectId: "proj-1",
+          } as PersonalAutomationTriggerConfig,
+        }),
+        seedAutomation({
+          id: other,
+          triggerType: "approval_pending",
+          triggerConfig: {
+            projectId: "proj-2",
+          } as PersonalAutomationTriggerConfig,
+        }),
+        seedAutomation({
+          id: unfiltered,
+          triggerType: "approval_pending",
+          triggerConfig: {} as PersonalAutomationTriggerConfig,
+        }),
+      ],
+    });
+
+    const hit = await service.dispatchEvent(
+      String(ALICE.id),
+      "approval_pending",
+      { projectId: "  proj-1  " },
+    );
+    expect(hit.matched).toBe(2);
+    expect(hit.runs.map((r) => r.automationId)).toEqual([matching, unfiltered]);
+
+    // 当前事件无 projectId 时，带 projectId 的规则不命中，空配置仍命中。
+    const missing = await service.dispatchEvent(
+      String(ALICE.id),
+      "approval_pending",
+      { approvalKey: "appr-1" },
+    );
+    expect(missing.matched).toBe(1);
+    expect(missing.runs.map((r) => r.automationId)).toEqual([unfiltered]);
+  });
+
+  it("dispatchEvent · matchesTriggerConfig：mention 按 keyword 子串过滤，空配置全匹配", async () => {
+    const matching = "11111111-1111-4111-8111-111111111111";
+    const other = "22222222-2222-4222-8222-222222222222";
+    const unfiltered = "33333333-3333-4333-8333-333333333333";
+    const { service } = makeService({
+      automations: [
+        seedAutomation({
+          id: matching,
+          triggerType: "mention",
+          triggerConfig: { keyword: "发布" } as PersonalAutomationTriggerConfig,
+        }),
+        seedAutomation({
+          id: other,
+          triggerType: "mention",
+          triggerConfig: { keyword: "故障" } as PersonalAutomationTriggerConfig,
+        }),
+        seedAutomation({
+          id: unfiltered,
+          triggerType: "mention",
+          triggerConfig: {} as PersonalAutomationTriggerConfig,
+        }),
+      ],
+    });
+
+    const hit = await service.dispatchEvent(String(ALICE.id), "mention", {
+      keyword: "今晚发布窗口",
+    });
+    expect(hit.matched).toBe(2);
+    expect(hit.runs.map((r) => r.automationId)).toEqual([matching, unfiltered]);
+
+    const noKeyword = await service.dispatchEvent(String(ALICE.id), "mention", {
+      source: "kb.comment.mentioned",
+    });
+    expect(noKeyword.matched).toBe(1);
+    expect(noKeyword.runs.map((r) => r.automationId)).toEqual([unfiltered]);
+  });
+
   it("运行记录分页 / 状态过滤 / 本人隔离", async () => {
     const t1 = new Date("2026-12-20T10:00:00Z");
     const t2 = new Date("2026-12-21T10:00:00Z");

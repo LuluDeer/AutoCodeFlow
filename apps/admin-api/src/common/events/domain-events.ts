@@ -197,6 +197,27 @@ export const DOMAIN_EVENTS = {
    * `task_executions`；只在 `reconcileTaskExecution` 的条件写赢家分支发布一次。
    */
   ORCH_TASK_COMPLETED: "orchestration.task.completed",
+  /**
+   * R44-W8：人工审批单裁决落地后发布（approval-center.batchDecide → decideOne
+   * 命中 winner 分支后 emit，fail-open）。
+   *
+   * 与个人自动化 `approval_pending` 触发器分工：审批**待处理**由
+   * `agent.approval.requested` 承载；本事件是「已批/已拒」的既成事实，
+   * 供个人自动化等订阅方据此触发「当审批结束时…」规则。
+   * 载荷只带标识与状态，不带审批理由与参数预览（用户正文不进事件面）。
+   */
+  APPROVAL_DECIDED: "approval.decided",
+  /**
+   * R44-W8：工具调用审批单落库待人工裁决后发布（approvalRequested 通知旁，
+   * fail-open）。载荷只带审批键 / 会话 / 工具名 / 发起人标识，不含参数与理由。
+   */
+  AGENT_APPROVAL_REQUESTED: "agent.approval.requested",
+  /**
+   * R44-W8：知识库文档 @ 提及落库后发布（kb-comments 创建评论且包含
+   * mentionUserIds 时 emit，fail-open）。载荷只带文档 / 评论 / 被提及用户 id，
+   * 不含评论正文。
+   */
+  KB_COMMENT_MENTIONED: "kb.comment.mentioned",
 } as const;
 
 export type DomainEventName =
@@ -538,4 +559,35 @@ export interface WorkItemTerminalEventPayload {
   state: string;
   /** 终态落库时刻（ISO）。 */
   occurredAt: string;
+}
+
+/** R44-W8：approval.decided 载荷（仅标识与状态，不含用户正文）。 */
+export interface ApprovalDecidedEventPayload {
+  approvalKey: string;
+  status: string;
+  decidedBy: string;
+  occurredAt: string;
+  /** 会话创建者（纯数字 userId）；无法解析时为 null，listener 据此跳过分发。 */
+  owner?: string | null;
+  viaRelay?: boolean;
+}
+
+/** R44-W8：agent.approval.requested 载荷（仅标识，不含工具参数与理由）。 */
+export interface AgentApprovalRequestedEventPayload {
+  approvalKey: string;
+  sessionId: string;
+  toolName: string;
+  owner: string | null;
+  occurredAt: string;
+  viaRelay?: boolean;
+}
+
+/** R44-W8：kb.comment.mentioned 载荷（仅标识，不含评论正文）。 */
+export interface KbCommentMentionedEventPayload {
+  commentId: string;
+  docId: string;
+  authorUserId: string;
+  mentionUserIds: string[];
+  occurredAt: string;
+  viaRelay?: boolean;
 }

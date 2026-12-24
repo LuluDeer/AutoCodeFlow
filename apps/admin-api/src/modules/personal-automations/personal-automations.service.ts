@@ -312,14 +312,16 @@ export class PersonalAutomationsService {
         ? { ...payload }
         : {};
 
-    const rules = await this.automations.find({
-      where: {
-        ownerUserId,
-        enabled: true,
-        triggerType: trigger as PersonalAutomationTriggerType,
-      },
-      order: { createdAt: "ASC", id: "ASC" },
-    });
+    const rules = (
+      await this.automations.find({
+        where: {
+          ownerUserId,
+          enabled: true,
+          triggerType: trigger as PersonalAutomationTriggerType,
+        },
+        order: { createdAt: "ASC", id: "ASC" },
+      })
+    ).filter((rule) => this.matchesTriggerConfig(rule, eventPayload));
 
     const runs: PersonalAutomationRunViewDto[] = [];
     for (const rule of rules) {
@@ -337,6 +339,37 @@ export class PersonalAutomationsService {
   }
 
   // ── 执行 ──────────────────────────────────────────────────────────────
+
+  /**
+   * 触发配置过滤（只收窄、不放宽）：
+   *  - `task_failed`：`triggerConfig.taskId` 给出时只匹配同 taskId；
+   *  - `approval_pending`：`triggerConfig.projectId` 给出时只匹配同 projectId（当前事件无 projectId 则不命中）；
+   *  - `mention`：`triggerConfig.keyword` 给出时只匹配 payload.keyword 包含该词；
+   *  - `schedule` / `manual` 不参与事件分发。
+   * 配置为空时按 triggerType 全匹配（与既有多测一致）。
+   */
+  private matchesTriggerConfig(
+    rule: PersonalAutomation,
+    payload: Record<string, unknown>,
+  ): boolean {
+    const cfg = (rule.triggerConfig ?? {}) as Record<string, unknown>;
+    const scalar = (v: unknown): string | null =>
+      typeof v === "string" && v.trim() ? v.trim() : null;
+    if (rule.triggerType === "task_failed") {
+      const wanted = scalar(cfg.taskId);
+      return !wanted || scalar(payload.taskId) === wanted;
+    }
+    if (rule.triggerType === "approval_pending") {
+      const wanted = scalar(cfg.projectId);
+      return !wanted || scalar(payload.projectId) === wanted;
+    }
+    if (rule.triggerType === "mention") {
+      const wanted = scalar(cfg.keyword);
+      const actual = scalar(payload.keyword);
+      return !wanted || (actual !== null && actual.includes(wanted));
+    }
+    return true;
+  }
 
   private async executeAutomation(
     automation: PersonalAutomation,

@@ -123,6 +123,8 @@ import { McpClientModule } from "../mcp-client/mcp-client.module";
  * ## 独立队列（资源隔离）
  * `agent-jobs` 与 `task-queue` 分开，并发固定 2（见 processor）。
  */
+import { GuardrailsService } from "../guardrails/guardrails.service";
+
 @Module({
   imports: [
     ConfigModule,
@@ -389,6 +391,22 @@ export class AgentModule implements OnModuleInit {
     } else {
       this.logger.warn(
         "EmployeeEvaluationService 未装配——employee_run 非只读工具将被门禁拒绝",
+      );
+    }
+    // R44-W8：内容护栏端口经 ModuleRef 惰性解析（GuardrailsModule 不 import
+    // AgentModule，无环）；缺席或抛错即 fail-open，runtime 逐字回退既有脱敏行为。
+    try {
+      const guardrails = this.moduleRef.get(GuardrailsService, {
+        strict: false,
+      });
+      this.runtime.setGuardrails({
+        evaluateText: (direction, text) =>
+          guardrails.evaluateText(direction, text),
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `GuardrailsService 未装配（agent runtime 护栏 fail-open）: ` +
+          (err instanceof Error ? err.message : String(err)),
       );
     }
     this.runtime.setEventStream(this.eventStream);

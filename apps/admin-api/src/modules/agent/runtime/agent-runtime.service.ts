@@ -538,6 +538,32 @@ export class AgentRuntimeService {
     this.guardHooks = new ToolGuardHooks(this.sessionService);
   }
 
+  /**
+   * R44-W8：内容护栏端口（可选注入，fail-open）。
+   *
+   * 只取 `evaluateText` 一法：生产由 AgentModule 经 ModuleRef 惰性解析
+   * GuardrailsService 注入；缺席 / 异常一律回退原文，不改变既有 tool result
+   * 回灌语义。block 命中时也不阻断主链（以说明性文本告知模型并记日志），
+   * 因为工具结果已经真实执行——阻断的是「回灌给模型的不可信内容」，不是工具本身。
+   */
+  private guardrails: {
+    evaluateText: (
+      direction: "input" | "output",
+      text: string,
+    ) => Promise<{
+      action: string;
+      blocked: boolean;
+      output: string;
+      hits: ReadonlyArray<{ policyName: string; ruleLabel: string }>;
+    }>;
+  } | null = null;
+
+  setGuardrails(
+    guardrails: NonNullable<AgentRuntimeService["guardrails"]>,
+  ): void {
+    this.guardrails = guardrails;
+  }
+
   /** P3 装配点：注入工具执行器。 */
   setToolExecutor(executor: AgentToolExecutor): void {
     this.toolExecutor = executor;
@@ -1258,7 +1284,7 @@ export class AgentRuntimeService {
               errorMessage:
                 "tool execution not available (P2: no toolset wired)",
             });
-            messages = this.pushToolResult(
+            messages = await this.pushGuardedToolResult(
               messages,
               call,
               "工具执行不可用：当前运行时未装配工具集。",
@@ -1301,7 +1327,7 @@ export class AgentRuntimeService {
             tierByName,
           );
           for (let i = 0; i < res.toolCalls.length; i += 1) {
-            messages = this.pushToolResult(
+            messages = await this.pushGuardedToolResult(
               messages,
               res.toolCalls[i],
               results[i].content,
@@ -1334,7 +1360,7 @@ export class AgentRuntimeService {
                 status: "denied",
                 errorMessage: `skipped: ${reason}`,
               });
-              messages = this.pushToolResult(
+              messages = await this.pushGuardedToolResult(
                 messages,
                 call,
                 NOT_EXECUTED_TEXT[reason],
@@ -1356,7 +1382,11 @@ export class AgentRuntimeService {
               step.id,
               tierByName.get(call.function?.name ?? "unknown") ?? "read",
             );
-            messages = this.pushToolResult(messages, call, result.content);
+            messages = await this.pushGuardedToolResult(
+              messages,
+              call,
+              result.content,
+            );
             messages = h.advisory(sessionId, call, result, messages);
 
             if (result.needsApproval) waitingForApproval = true;
@@ -2062,13 +2092,50 @@ export class AgentRuntimeService {
     ];
   }
 
-  private pushToolResult(
+  /**
+   * R44-W8：工具结果回灌前的护栏求值（方向 output = 工具结果下游入模型）。
+   *
+   * fail-open：端口缺席 / 抛错 / 无策略命中均返回 `sanitizeToolResultText` 的原结果；
+   * redact ⇒ 用脱敏后的 `output` 再走既有不可信定界；
+   * block ⇒ 不把原文回灌，替换为说明性 tool 应答（工具已真实执行，不能假装没执行）。
+   */
+  private async applyToolResultGuardrail(
+    call: ToolCall,
+    content: string,
+  ): Promise<string> {
+    const baseline = sanitizeToolResultText(content, call.function?.name);
+    if (!this.guardrails) return baseline;
+    try {
+      const res = await this.guardrails.evaluateText("output", content);
+      if (res.blocked || res.action === "block") {
+        const labels = (res.hits ?? [])
+          .map((h) => `${h.policyName}/${h.ruleLabel}`)
+          .join(", ")
+          .slice(0, 200);
+        this.logger.warn(
+          `guardrail blocked tool result: tool=${call.function?.name ?? "unknown"} hits=${labels || "policy"}`,
+        );
+        return `工具结果被内容安全护栏阻断（策略命中：${labels || "安全策略"}），未回灌原始内容。`;
+      }
+      if (res.action === "redact" && res.output !== content) {
+        return sanitizeToolResultText(res.output, call.function?.name);
+      }
+      return baseline;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `guardrail evaluate failed (fail-open): ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return baseline;
+    }
+  }
+
+  /** 在既有 tool 消息入队前套用护栏；语义与 pushToolResult 一致但异步。 */
+  private async pushGuardedToolResult(
     messages: MultimodalMessage[],
     call: ToolCall,
     content: string,
-  ): MultimodalMessage[] {
-    // W4-6：回灌前二次脱敏 + 不可信定界；总闸关闭时原样回传。
-    const safe = sanitizeToolResultText(content, call.function?.name);
+  ): Promise<MultimodalMessage[]> {
+    const safe = await this.applyToolResultGuardrail(call, content);
     return [
       ...messages,
       { role: "tool", content: safe, tool_call_id: call.id },

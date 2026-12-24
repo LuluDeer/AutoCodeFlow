@@ -1,4 +1,8 @@
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { DOMAIN_EVENTS } from "../../../common/events/domain-events";
+import type { AgentApprovalRequestedEventPayload } from "../../../common/events/domain-events";
+import { DomainEventBus } from "../../../common/services/domain-event-bus.service";
+
 import { createHash } from "node:crypto";
 import type { AgentSession } from "../entities/agent-session.entity";
 // W4-5：Plan 批准授权范围守卫（纯函数判定在 agent-plan 模块，本文件只做薄调用收口）。
@@ -263,6 +267,8 @@ export class ToolExecutorService implements AgentToolExecutor {
     // ARCH-03：工具层只依赖 SOP_CLARIFY_PORT 端口（slug→id、澄清归属投影）。
     @Inject(SOP_CLARIFY_PORT)
     private readonly sops: SopClarifyPort,
+    @Optional()
+    private readonly eventBus?: DomainEventBus | null,
   ) {}
 
   /**
@@ -1518,6 +1524,21 @@ export class ToolExecutorService implements AgentToolExecutor {
       approvalKey,
       reason,
     );
+    // R44-W8：审批待办事件 → 个人自动化 approval_pending 订阅方；只带标识。
+    try {
+      this.eventBus?.emit<AgentApprovalRequestedEventPayload>(
+        DOMAIN_EVENTS.AGENT_APPROVAL_REQUESTED,
+        {
+          approvalKey,
+          sessionId: session.id,
+          toolName: spec.name,
+          owner: session.createdBy ?? null,
+          occurredAt: new Date().toISOString(),
+        },
+      );
+    } catch {
+      /* fail-open：事件总线异常不影响审批单已落库的事实 */
+    }
   }
 }
 
