@@ -42,6 +42,16 @@ import changeLedger from './groups/changeLedger.en';
 import bulkOps from './groups/bulkOps.en';
 import employeeDuty from './groups/employeeDuty.en';
 import skillRecommend from './groups/skillRecommend.en';
+import approvalDelegations from './groups/approvalDelegations.en';
+import shiftHandoff from './groups/shiftHandoff.en';
+import agentQuality from './groups/agentQuality.en';
+import globalSearch from './groups/globalSearch.en';
+import promptLibrary from './groups/promptLibrary.en';
+import docReview from './groups/docReview.en';
+import privacy from './groups/privacy.en';
+import meetingNotes from './groups/meetingNotes.en';
+import kbIngest from './groups/kbIngest.en';
+import onboarding from './groups/onboarding.en';
 import shell from './groups/shell.en';
 import shared from './groups/shared.en';
 import rest from './groups/rest.en';
@@ -152,4 +162,14 @@ export default {
   ...bulkOps,
   ...employeeDuty,
   ...skillRecommend,
+  ...approvalDelegations,
+  ...shiftHandoff,
+  ...agentQuality,
+  ...globalSearch,
+  ...promptLibrary,
+  ...docReview,
+  ...privacy,
+  ...meetingNotes,
+  ...kbIngest,
+  ...onboarding,
 } as const;

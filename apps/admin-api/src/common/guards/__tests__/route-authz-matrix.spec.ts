@@ -85,6 +85,8 @@ const GLOBAL_GUARD_NAMES: ReadonlySet<string> = new Set([
 const COMPENSATING_GUARDS: Readonly<Record<string, string>> = {
   MetricsScraperAuthGuard:
     "Prometheus 抓取专用守卫：共享令牌仅放行 GET /api/metrics，其余路径回落真 JWT（内部用 NonPublicReflector 屏蔽 IS_PUBLIC）",
+  LlmGatewayKeyGuard:
+    "W5-1 网关机器面：@Public() 跳过全局 JWT，由本守卫校验 acf_ API Key（复用 ApiKeysService.authenticate 做 sha256 查行 + 过期/吊销/属主失活闸），并判定网关策略停用位；模型白名单与速率闸在控制器内按解析结果执行",
 };
 
 /**
@@ -594,6 +596,7 @@ describe("R203-A1 全路由鉴权矩阵（route-authz-matrix）", () => {
 
   it("补偿守卫白名单：@Public + 自定义守卫 必须登记该守卫做了什么", () => {
     expect(Object.keys(COMPENSATING_GUARDS).sort()).toEqual([
+      "LlmGatewayKeyGuard",
       "MetricsScraperAuthGuard",
     ]);
     // 白名单里的守卫必须真的还在被某个控制器使用（防止白名单腐化成死登记）。

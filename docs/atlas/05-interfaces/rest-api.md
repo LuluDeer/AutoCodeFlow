@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-24 · 对应代码: apps/admin-api/src/modules/*（**112** 个 controller 文件，**85** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-24 · 对应代码: apps/admin-api/src/modules/*（**122** 个 controller 文件，**94** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 702 个操作 / 587 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -595,6 +595,21 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 
 - [README.md](README.md)（鉴权速查、OpenAPI 链）· [mcp-tools.md](mcp-tools.md) · [cli.md](cli.md) · [sdks.md](sdks.md)
 - 手册全文：`docs/api-reference.md`；模块细节：[../01-apps/admin-api/modules/](../01-apps/admin-api/README.md)
+
+## R43 Wave 6 企业场景新域（2026-12-24 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/approval-delegations` | JWT（委托人本人或 ADMIN） | 审批外出委托 CRUD、effective 命中查询与手动提醒（时间窗重叠 409） |
+| `/shift-handoffs` | JWT（交班人 / 接班人 / ADMIN） | 班次交接单 CRUD、建单前快照预览、发布与接班确认（CAS 单赢家） |
+| `/onboarding` | JWT（模板 ADMIN；清单员工/主管/ADMIN） | 入职模板 CRUD 与新员工清单实例化、条目勾选、进度、完成/取消 |
+| `/agent-feedback` | JWT（本人隔离；统计与最近反馈 ADMIN） | AI 回答点赞点踩 upsert、我的反馈、质量趋势与差评原因分布 |
+| `/search` | JWT | 跨任务/SOP/员工/知识库/会话/技能/项目的只读分组搜索与轻量建议 |
+| `/prompt-templates` | JWT（owner/ADMIN 写） | 团队提示词模板 CRUD、变量渲染、使用计数、克隆与收藏 |
+| `/kb-docs/ingest`、`/kb-docs/sources` | JWT（创建人本人或 ADMIN） | 网页导入知识库、来源列表、重同步与来源删除（SSRF 闸 + 内容 hash 去重） |
+| `/kb-doc-reviews` | JWT（负责人或 ADMIN） | 文档复审记录列表、批量补建、改期、复审推进与延后、统计 |
+| `/privacy-requests` | JWT（本人或 ADMIN；审批 ADMIN） | 数据导出与匿名化删除申请、双人审批、执行与附件下载 |
+| `/meeting-notes` | JWT（组织者/创建人/参与人/ADMIN） | 会议纪要 CRUD、定稿、行动项生成任务、markdown 导出 |
 
 ## R40 企业协同与平台治理新域（2026-12-23 补登）
 

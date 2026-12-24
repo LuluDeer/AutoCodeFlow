@@ -37,6 +37,16 @@ import { AGENT_PLAN_CODES } from "./catalog/agent-plan-codes";
 import { ASSET_TRANSFER_CODES } from "./catalog/asset-transfer-codes";
 import { RUN_PRESETS_CODES } from "./catalog/run-presets-codes";
 import { MY_TODO_CODES } from "./catalog/my-todo-codes";
+import { APPROVAL_DELEGATION_CODES } from "./catalog/approval-delegation-codes";
+import { SHIFT_HANDOFF_CODES } from "./catalog/shift-handoff-codes";
+import { ONBOARDING_CODES } from "./catalog/onboarding-codes";
+import { AGENT_FEEDBACK_CODES } from "./catalog/agent-feedback-codes";
+import { SEARCH_CODES } from "./catalog/search-codes";
+import { PROMPT_LIBRARY_CODES } from "./catalog/prompt-library-codes";
+import { KB_INGEST_CODES } from "./catalog/kb-ingest-codes";
+import { DOC_REVIEW_CODES } from "./catalog/doc-review-codes";
+import { PRIVACY_CODES } from "./catalog/privacy-codes";
+import { MEETING_NOTES_CODES } from "./catalog/meeting-notes-codes";
 
 /**
  * LANG-ERR-01：**错误码目录（合并点）**。
@@ -116,6 +126,16 @@ export const ERROR_CATALOG = {
   ...ASSET_TRANSFER_CODES,
   ...RUN_PRESETS_CODES,
   ...MY_TODO_CODES,
+  ...APPROVAL_DELEGATION_CODES,
+  ...SHIFT_HANDOFF_CODES,
+  ...ONBOARDING_CODES,
+  ...AGENT_FEEDBACK_CODES,
+  ...SEARCH_CODES,
+  ...PROMPT_LIBRARY_CODES,
+  ...KB_INGEST_CODES,
+  ...DOC_REVIEW_CODES,
+  ...PRIVACY_CODES,
+  ...MEETING_NOTES_CODES,
 } as const satisfies Record<string, ErrorCodeDef>;
 
 /** 全部错误码的联合类型——`AppError` 的入参用它，拼错码即**编译期**报错。 */

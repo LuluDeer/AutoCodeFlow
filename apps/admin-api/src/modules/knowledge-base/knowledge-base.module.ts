@@ -3,6 +3,10 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 
 import { KbDoc } from "./entities/kb-doc.entity";
 import { KbDocVersion } from "./entities/kb-doc-version.entity";
+import { KbSource } from "./ingest/entities/kb-source.entity";
+import { KbIngestController } from "./ingest/kb-ingest.controller";
+import { KbIngestFetcher } from "./ingest/kb-ingest.fetcher";
+import { KbIngestService } from "./ingest/kb-ingest.service";
 import { KbDocController } from "./kb-doc.controller";
 import { KbDocService } from "./kb-doc.service";
 
@@ -16,9 +20,12 @@ import { KbDocService } from "./kb-doc.service";
  * audit 为 null，装配零变化。
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([KbDoc, KbDocVersion])],
-  controllers: [KbDocController],
-  providers: [KbDocService],
-  exports: [KbDocService],
+  imports: [TypeOrmModule.forFeature([KbDoc, KbDocVersion, KbSource])],
+  // ⚠️ 顺序是语义的一部分：W6-7 的 `GET /kb-docs/sources` 与既有
+  // `GET /kb-docs/:id` 同形，Nest 按本数组顺序注册路由。KbIngestController
+  // 必须排在前面，否则 `/sources` 会先命中 `:id` 并被 UUID 管道 400 掉。
+  controllers: [KbIngestController, KbDocController],
+  providers: [KbDocService, KbIngestService, KbIngestFetcher],
+  exports: [KbDocService, KbIngestService],
 })
 export class KnowledgeBaseModule {}

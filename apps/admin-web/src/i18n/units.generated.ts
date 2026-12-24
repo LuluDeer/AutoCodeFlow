@@ -33,6 +33,16 @@ export type I18nUnit =
   | 'bulkOps'
   | 'employeeDuty'
   | 'skillRecommend'
+  | 'approvalDelegations'
+  | 'shiftHandoff'
+  | 'agentQuality'
+  | 'globalSearch'
+  | 'promptLibrary'
+  | 'docReview'
+  | 'privacy'
+  | 'meetingNotes'
+  | 'kbIngest'
+  | 'onboarding'
   | 'shell'
   | 'shared'
   | 'rest'
@@ -107,6 +117,16 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   bulkOps: () => import('../locales/groups/bundle/bulkOps'),
   employeeDuty: () => import('../locales/groups/bundle/employeeDuty'),
   skillRecommend: () => import('../locales/groups/bundle/skillRecommend'),
+  approvalDelegations: () => import('../locales/groups/bundle/approvalDelegations'),
+  shiftHandoff: () => import('../locales/groups/bundle/shiftHandoff'),
+  agentQuality: () => import('../locales/groups/bundle/agentQuality'),
+  globalSearch: () => import('../locales/groups/bundle/globalSearch'),
+  promptLibrary: () => import('../locales/groups/bundle/promptLibrary'),
+  docReview: () => import('../locales/groups/bundle/docReview'),
+  privacy: () => import('../locales/groups/bundle/privacy'),
+  meetingNotes: () => import('../locales/groups/bundle/meetingNotes'),
+  kbIngest: () => import('../locales/groups/bundle/kbIngest'),
+  onboarding: () => import('../locales/groups/bundle/onboarding'),
   shared: () => import('../locales/groups/bundle/shared'),
   rest: () => import('../locales/groups/bundle/rest'),
   sso: () => import('../locales/groups/bundle/sso'),

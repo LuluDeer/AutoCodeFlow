@@ -152,6 +152,18 @@ import { AssetTransferModule } from "./modules/asset-transfer/asset-transfer.mod
 import { RunPresetsModule } from "./modules/run-presets/run-presets.module";
 import { MyTodoModule } from "./modules/my-todo/my-todo.module";
 import { WorkbenchPinsModule } from "./modules/workbench-pins/workbench-pins.module";
+// R43 Wave 6：企业场景十切片（审批委托 / 班次交接 / 入职清单 / 回答反馈 / 全局搜索 /
+// 团队提示词库 / 知识库文档复审 / 隐私请求 / 会议纪要）。知识库网页导入挂在既有
+// KnowledgeBaseModule 内，无需在此新增。
+import { ApprovalDelegationModule } from "./modules/approval-delegation/approval-delegation.module";
+import { ShiftHandoffModule } from "./modules/shift-handoff/shift-handoff.module";
+import { OnboardingModule } from "./modules/onboarding/onboarding.module";
+import { AgentFeedbackModule } from "./modules/agent-feedback/agent-feedback.module";
+import { SearchModule } from "./modules/search/search.module";
+import { PromptLibraryModule } from "./modules/prompt-library/prompt-library.module";
+import { DocReviewModule } from "./modules/doc-review/doc-review.module";
+import { PrivacyModule } from "./modules/privacy/privacy.module";
+import { MeetingNotesModule } from "./modules/meeting-notes/meeting-notes.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 // N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
@@ -1015,6 +1027,15 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     RunPresetsModule,
     MyTodoModule,
     WorkbenchPinsModule,
+    ApprovalDelegationModule,
+    ShiftHandoffModule,
+    OnboardingModule,
+    AgentFeedbackModule,
+    SearchModule,
+    PromptLibraryModule,
+    DocReviewModule,
+    PrivacyModule,
+    MeetingNotesModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

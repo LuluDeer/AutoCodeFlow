@@ -488,6 +488,52 @@ export const router = createBrowserRouter(
           path: 'workbench-pins',
           element: gatedPage(['workbenchPins'], () => import('./pages/workbench-pins/WorkbenchPinsPage')),
         },
+        // R43 Wave 6：企业场景十切片页面。审批委托 / 班次交接 / 入职清单 / 回答反馈 /
+        // 全局搜索 / 团队提示词库 / 知识库网页导入与文档复审 / 隐私请求 / 会议纪要。
+        {
+          path: 'approval-delegations',
+          element: gatedPage(['approvalDelegations'], () => import('./pages/approval-delegations/ApprovalDelegationsPage')),
+        },
+        {
+          path: 'shift-handoff',
+          element: gatedPage(['shiftHandoff'], () => import('./pages/shift-handoff/ShiftHandoffPage')),
+        },
+        {
+          path: 'onboarding',
+          element: gatedPage(['onboarding'], () => import('./pages/onboarding/OnboardingPage')),
+        },
+        {
+          path: 'agent-quality',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['agentQuality'], () => import('./pages/agent-quality/AgentQualityPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'search',
+          element: gatedPage(['globalSearch'], () => import('./pages/search/SearchPage')),
+        },
+        {
+          path: 'prompt-library',
+          element: gatedPage(['promptLibrary'], () => import('./pages/prompt-library/PromptLibraryPage')),
+        },
+        {
+          path: 'kb-ingest',
+          element: gatedPage(['kbIngest'], () => import('./pages/kb-ingest/KbIngestPage')),
+        },
+        {
+          path: 'doc-review',
+          element: gatedPage(['docReview'], () => import('./pages/doc-review/DocReviewPage')),
+        },
+        {
+          path: 'privacy',
+          element: gatedPage(['privacy'], () => import('./pages/privacy/PrivacyPage')),
+        },
+        {
+          path: 'meeting-notes',
+          element: gatedPage(['meetingNotes'], () => import('./pages/meeting-notes/MeetingNotesPage')),
+        },
         {
           path: 'asset-transfers',
           element: (

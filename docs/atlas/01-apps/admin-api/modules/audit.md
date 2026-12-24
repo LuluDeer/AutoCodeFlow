@@ -70,7 +70,7 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 `writeApprovalAudit("deployment.reject", …)` 这类透传包装，**允许跨行**）。判据始终是"扫到的必须进表格"，
 不是"认了函数名就放行"。**代码里新增一个 action 而文档没同步，守卫会红**（反向不校验——文档可以记录历史动作）。
 
-共 **216** 个 action / **41** 个域（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
+共 **260** 个 action / **50** 个域（2026-12-24 R43 Wave 6 补 9 个域 44 个 action：审批外出委托、班次交接、入职清单、回答反馈、提示词库、知识库网页导入、文档复审、隐私请求、会议纪要；同期 `kb-doc` 与 `workbench_pin` 先例已随表登记（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
 （`grant` / `deny` / `revoke` / `token.issue`）、用户凭据库 P0-3 新增 `credential` 域
 （`create` / `rotate` / `revoke` / `grant` / `grant.revoke`）、技能市场 P0-2 / P1-1 给
 `capability` 域补 `version.publish` / `version.yank` / `version.rollback` / `review.upsert`、
@@ -139,6 +139,15 @@ A2A P0-4 给 `apikey` 域补 `set_principal` ⇒ 144→158 action、26→28 域�
 | `bulk_ops` | `bulk_ops.delegations_cancel` · `bulk_ops.notifications` · `bulk_ops.work_items` |
 
 | `employee-delegation` | `employee-delegation.accept` · `employee-delegation.cancel` · `employee-delegation.complete` · `employee-delegation.propose` · `employee-delegation.reject` |
+| `approval_delegation` | `approval_delegation.create` · `approval_delegation.delete` · `approval_delegation.notify` · `approval_delegation.reminder` · `approval_delegation.update` |
+| `shift_handoff` | `shift_handoff.ack` · `shift_handoff.create` · `shift_handoff.publish` · `shift_handoff.update` |
+| `onboarding` | `onboarding.run_cancel` · `onboarding.run_complete` · `onboarding.run_create` · `onboarding.run_created` · `onboarding.run_item_update` · `onboarding.template_create` · `onboarding.template_delete` · `onboarding.template_update` |
+| `agent_feedback` | `agent_feedback.create` · `agent_feedback.delete` · `agent_feedback.update` |
+| `prompt_template` | `prompt_template.archive` · `prompt_template.clone` · `prompt_template.create` · `prompt_template.favorite` · `prompt_template.unfavorite` · `prompt_template.update` · `prompt_template.use` |
+| `kb_ingest` | `kb_ingest.create` · `kb_ingest.delete` · `kb_ingest.purge` · `kb_ingest.resync` |
+| `doc_review` | `doc_review.ensure` · `doc_review.review` · `doc_review.snooze` · `doc_review.update` |
+| `privacy` | `privacy.request.approve` · `privacy.request.create` · `privacy.request.execute` · `privacy.request.reject` |
+| `meeting_note` | `meeting_note.create` · `meeting_note.create_task` · `meeting_note.delete` · `meeting_note.finalize` · `meeting_note.update` |
 
 补充约定：
 

@@ -48,9 +48,17 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
       'employee_goal',
       'employee_grant_request',
       'employee_decision',
-      'kb-doc',
       'asset_transfer_report',
+      'meeting_note',
+      'onboarding',
+      'shift_handoff',
     ],
+  },
+  {
+    labelKey: 'audit.group.knowledge',
+    // W6（R43）：知识库采集源 / 文档复审 / 团队提示词库与既有 kb-doc 同组，
+    // 「知识」域的审计行集中在一个筛选分组里。
+    resources: ['kb-doc', 'kb_doc_review', 'kb_source', 'prompt_template'],
   },
   {
     labelKey: 'audit.group.sop',
@@ -63,11 +71,13 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
     resources: [
       'agent_approval',
       'approval_center',
+      'approval_delegation',
       'api_key',
       'app_authorization',
       'app_client',
       'auth',
       'credential',
+      'privacy_request',
       'user',
       'user_credential',
     ],

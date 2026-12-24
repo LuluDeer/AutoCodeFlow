@@ -14,6 +14,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-24 · Wave 6 / R43 企业场景与员工需求十切片）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 5 之上叠加 Wave 6（本地提交，未 push；`main` / `develop` 未动）。迁移 `1790000000295`–`1790000000303` 共 9 个新建（295 委托、296 交接班、297 入职、298 反馈、299 提示词库、300 采集源、301 复审、302 隐私、303 纪要），总量 246 → **255**；`check-migrations` / `check-migration-symmetry` / `check-index-drift` 全绿。 |
+| 十切片交付（67 端点） | **W6-1 审批外出委托**（`approval-delegation`，6 端点 + 迁移 295）：外出窗口内把待审批人自动改派给委托人，`lastNotifiedAt` 条件写做提醒节流，通知服务缺席不抛错；**W6-2 班次交接**（`shift-handoff`，8 端点 + 296）：交接快照（未结事项 / 待审批 / 当前值班人）+ 草稿→发布→确认接收三态；**W6-3 入职清单**（`onboarding`，11 端点 + 297）：模板与运行双表，事项勾选走 `status="active"` 条件写、非 active 抛 `ONBOARDING_INVALID_STATE`；**W6-4 回答反馈与质量分析**（`agent-feedback`，5 端点 + 298）：赞/踩 + 原因，按日聚合趋势，页面挂 `RequireAdmin`；**W6-5 全局搜索**（`search`，2 端点，0 迁移）：任务 / SOP / 员工 / 知识库 / 会话 / 技能 / 项目七类并行查询，按 JWT 用户收口；**W6-6 团队提示词库**（`prompt-library`，10 端点 + 299）：版本 CAS（`{ id, version }`）与归档 `archivedAt IS NULL` 条件写，变量提取 + 渲染预览 + 使用计数；**W6-7 知识库网页导入**（`knowledge-base/ingest`，4 端点 + 300）：URL 入库 / 重同步 / 清空，SSRF 钉闸；**W6-8 文档复审**（`doc-review`，6 端点 + 301）：到期复审 + 延后 + 管理员批量补建，逾期看板；**W6-9 数据合规导出与匿名化删除**（`privacy`，7 端点 + 302）：export 走白名单字段 JSON 快照（单条截断 / 总量 5MB），erasure 单事务匿名化，**必须另一名管理员审批**；**W6-10 会议纪要与行动项**（`meeting-notes`，8 端点 + 303）：决议 / 行动项 + 定稿锁内容 + 行动项一键转任务并回填 `taskId`。 |
+| 错误码与契约收口 | `ERROR_CATALOG` 700 → **760**（+60，10 个新分片：委托 6 / 交接 6 / 入职 10 / 反馈 6 / 搜索 3 / 提示词 5 / 采集 6 / 复审 5 / 隐私 8 / 纪要 5），`error-status-registry.json` 760/760 覆盖，`gen:error-i18n` zh/en 各 760 码；`check-enum-drift` 按 `as const satisfies` 先例登记 10 个新分片。审计 **260 action / 50 域**（+44 action、+9 域）：`auditMeta` +44 映射、`resourceOptions` +8 资源并新增 `audit.group.knowledge` 分组、`audit.zh`/`audit.en` 各 +44 动作词条 +8 资源词条、`audit.md` 表格与头部同步。OpenAPI 重导：**640 路径 / 769 操作**，注入 **4652** 处 `x-i18n-en`；响应 schema 覆盖 **696/756（92.1%）**；`api-types.ts` 与 `docs/api-reference.md` 附录已重生成。 |
+| 共享接线 | 9 个新 Nest 模块挂 `app.module.ts`（知识库采集并入既有 `KnowledgeBaseModule`，不另立模块），`check-module-cycles` 环数 1 ≤ 基线；`JWT_ONLY_API_KEY_PATHS` 加 11 个前缀；`write-guard-coverage` 11/11（新控制器写端点全部登记 `@WriteGuard` + 归属断言）；`route-authz-matrix` 把 `LlmGatewayKeyGuard` 登记为补偿守卫。前端 10 条路由（`/me/approval-delegations`、`/shift-handoffs`、`/onboarding`、`/agent-quality`（ADMIN）、`/search`、`/prompt-library`、`/kb-ingest`、`/doc-review`、`/privacy`、`/meeting-notes`）进 router / route-registry / 菜单 / 命令面板，10 个 i18n 单元（共 **79** 单元）全进 barrel / bundle / `units.generated.ts`，`i18n-orphans` 新增孤儿 **0**、`i18n-key-baseline` 登记 11 个动态键文件。 |
+| 最高验收级别与实测 | **第 3 级仅限 schema 层**：真 PG `autoflow_r40` 实查 **255 条迁移已应用**、最新为 `CreateMeetingNotes1790000000303`，10 张新表全部存在。业务逻辑为**第 2 级（单测 / 内存替身）**：新模块 service / controller 单测共 17 套全绿；web 侧 5 个新页面测试（交接 / 入职 / 采集 / 复审 / 纪要）通过。`make check` **10/10 通过**（codegraph sync、双端 typecheck 4 项、双端 lint、后端相邻 17 套件、web 相邻 181 文件 / 1534 用例、docs 守卫含 budget），web **全量 vitest 671/671 文件 / 5569 用例通过**（+1 skipped）；`check-audit-actions-doc`（260 action / 50 域）、`check-atlas-counts`、`check-interface-maps`（REST 122 controller / 94 前缀）单跑全绿；前端 `npm run build` 通过。全量 vitest 额外抓出一条相邻测试未覆盖的缺陷：`pages/privacy/PrivacyPage.tsx` 的 `<Drawer width={640}>` 属 antd v6 已弃用 prop，已改 `size={640}` 并复跑 `antd-deprecation-clean` 11/11。**未做**逐切片真 PG 业务断言，**未达**第 4 级浏览器真机。 |
+| 已知边界（诚实声明） | ① W6-1 提醒的 `lastNotifiedAt` 是条件写但无分布式锁，多副本下可能重复提醒一次；② W6-5 全局搜索是各域 `ILIKE` 并列查询，未接 `tsvector` 全文索引，数据量上来需替换；③ W6-7 采集为单次抓取入库，无定时重抓调度，需手动重同步；④ W6-8 复审到期靠查询时判 `dueAt`，无主动推送提醒；⑤ W6-9 **erasure 不可逆**：单事务匿名化目标用户，执行前必须二次确认，隔离库之外不得执行；⑥ W6-10 行动项转任务只落 `tasks` 行并回填 `taskId`，不自动触发执行；⑦ 10 个切片的写路径均已按 ADR-026 处理——状态机迁移用真谓词条件写（隐私 3 处、提示词库 2 处、入职 1 处），字段编辑/节流时间戳用 `adr-026-exempt` 注明，8 处创建路径整行 save 进 `conditional-writes-baseline.json`（38 → 46，附逐点理由）。 |
+
 ## 本次交接（2026-12-24 · Wave 5 / R42 七切片深化与持续落地）
 
 | 项 | 内容 |
@@ -251,95 +262,12 @@
 - **验证（最高级别：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R28 VERIFY BROWSER OK`（A 命中自动开查找且值=Full Jitter；B 切已暂存后桥收到 staged=true；E 全屏打开/Esc 关闭；F 帮助菜单；G 刷新后 --ui-font-size=16px，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1。全量门禁 exit 0：typecheck/test/lint/build/UI 守卫/i18n（29 表 1190 键）/test:main/build:main/size-caps/git diff/codegraph/sem-sync。证据 `artifacts/verification/desktop-reference-followup-r28/REPORT.md`。
 - **边界/后续**：C/D/H 仅 selftest 覆盖；全屏不改 file tab；界面字号仅 localStorage。未 commit/push。下一轮优先：附件/长粘贴发送载荷、Slash 命令模板、Plan 批准带计划正文、queued 重启收敛、provider headers/timeoutMs、失败分类、工具输出截断提示、unreadAt 写入链路。
 
-## 本次交接（2026-12-21 · 成熟度 R27：按会话思考档位（本地 provider 生效））
-
-- **依据**：新目标第 6 轮，R26 审计确认下一优先候选是「Composer 按会话思考档位」；单个 worker 完成主进程→桥→渲染层全链。
-- **改动**：`LocalSession.thoughtLevel?` 用 `cleanProviderEffort` 消毒；`setSessionThoughtLevel(id, level?)` IPC/preload/桥；`llmFor(model, override?)` 与 `resolveProviderLlm(..., reasoningEffortOverride?)`——openai 用 override 覆盖 `reasoning_effort`、`off` 显式移除思考字段，anthropic 仍只由 thinkingBudget 决定、不猜 budget，relay 忽略 override 且 UI 禁用；ComposerToolbar 新增 `wb-thought-level` 选择器，controller 走真实桥、失败可见反馈；bridge 白名单同步；新 selftest 73 断言。
-- **Lead 集成**：新 selftest 接入 runner；DEV mock 补 `setSessionThoughtLevel(id, level?)`（落值/清除/emit 状态）以支持浏览器路径。
-- **验证（最高级别：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R27 VERIFY BROWSER OK`（本地 provider 可选 high、切会话不串、清空覆盖、0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1（见 `artifacts/verification/desktop-reference-followup-r27/electron/final.log`）。全量门禁 exit 0：typecheck/test/lint/build/UI 守卫/i18n/test:main/build:main/size-caps/git diff/codegraph/sem-sync。证据 `artifacts/verification/desktop-reference-followup-r27/REPORT.md`。
-- **边界/后续**：档位只对本地 provider 生效；relay 不注入 body；DEV mock 档位仅 SPA 内存，真实落盘由主进程 selftest 验证。未 commit/push。下一轮候选：Diff 审阅源切换、命令中心命中带入对话查找、H6 文件树懒加载、自动化/插件契约证据化。
-
-## 本次交接（2026-12-21 · 成熟度 R26：命令中心高亮 + 文件树 watcher + 归档管理 + 顶栏最后活动）
-
-- **依据**：新目标第 5 轮，4 worker 并行、文件边界互斥；只读审计确认四个候选均有真实数据契约，Composer 按会话思考档位因 relay 路径未贯通留下一轮。
-- **改动**：① `highlightSegments()` 字面/多命中/元字符安全 + `PaletteRow` 的 `<mark data-testid="cc-snippet-hit">`，点击仍定位会话，165 checks。② 文件树 watcher：`workspace-file-watcher.ts`（fs.watch + 500ms 去抖 + 5s 退避 + 退订）+ 新通道只投 `{sessionId}` + renderer force refresh，main 4 组/renderer 3 组，bridge 白名单同步。③ 归档管理：`projectArchivedSessions()` + 搜索/排序/批量恢复真实桥 + 9 个 zh/en 文案，48 checks。④ 顶栏最后活动：`deriveWorkspaceLastActive()` + `wb-header-last-active` 胶囊，34 断言。
-- **Lead 集成**：2 个新 renderer selftest 接入 runner；协调跨切片依赖表（`workbench-empty` 注入 3 个 selftest 的 LocalWorkbenchRender deps；watcher 移除 preload 静态 import 改内联投影，不动 local-agent.selftest.mjs）。
-- **验证（最高级别：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R26 VERIFY BROWSER OK`（高亮 mark、watch 桥、归档控件/空态、顶栏胶囊，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1（见 `artifacts/verification/desktop-reference-followup-r26/electron/final.log`）。全量门禁 exit 0：typecheck/test/lint/build/UI 守卫/i18n（28 表 1175 键）/test:main/build:main/size-caps/git diff/codegraph/sem-sync。证据 `artifacts/verification/desktop-reference-followup-r26/REPORT.md`。
-- **边界/后续**：高亮只做字面匹配且不带入正文；watcher 不传路径且 Linux 可能退化根级监听；归档只操作本地 archived 布尔；最后活动非在线状态。未 commit/push。下一轮候选：Composer 按会话思考档位、H6 文件树懒加载、C4 编辑器入口、自动化/插件契约证据化。
-
-## 本次交接（2026-12-21 · 成熟度 R25：消息反馈 + 会话行菜单 + 命令中心全局正文检索）
-
-- **依据**：新目标第 4 轮，3 worker 并行、文件边界互斥；补 D16/B12 与 J8 的正文检索缺口。
-- **改动**：① 消息级本地反馈：`message-feedback.ts`（localStorage `sessionId::stepId`、200 上限、坏值回落、切换/取消）+ 文案 + `ConversationMessage` 动态挂载，91 断言。② 会话行菜单补 `wb-row-copy-workspace` / `wb-row-open-workspace` / `wb-row-workspace-notice`，成功只显示 basename，66 断言。③ 命令中心全局正文检索：新 `session-search.ts` 纯函数 + `service.searchSessions` + IPC/preload/api/dev-mock 全链 + CommandCenter 按需真搜索/去重/失败回退，service 12 断言、command-center 146 checks。
-- **Lead 集成**：真 Electron 暴露新增 `searchSessions` 通道后同步更新 `e2e/desktop-smoke.spec.js` bridge 白名单；2 个新 renderer selftest 接入 runner；浏览器验收发现所有 assistant step 都走 `ConversationReceiptCard`（`isConclusionStep` 对 kind=assistant 恒真），原反馈只挂在 `ConversationMessage` 上导致真机永不显示——已在 `conversation-message-parts.tsx` 给 receipt 卡补同源反馈控件并在 `ConversationPane.tsx` 传 sessionId/stepId。
-- **验证（最高级别：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R25 VERIFY BROWSER OK`（反馈持久化/切换/取消、会话行菜单两入口、⌘K 搜到 `Full Jitter` 真实片段，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1（见 `artifacts/verification/desktop-reference-followup-r25/electron/final.log`）。全量门禁 exit 0：typecheck/test/lint/build/UI 守卫/i18n（28 表 1174 键）/test:main/build:main/size-caps/git diff/codegraph/sem-sync。证据 `artifacts/verification/desktop-reference-followup-r25/REPORT.md`。
-- **边界/后续**：反馈只在本机、不宣称上报；全局正文检索为主进程顺序扫描 + 2s 硬超时、20 条/snippet ≤160，点击定位但 snippet 高亮未做；未 commit/push。下一轮候选：H6 文件树懒加载、Composer 按会话思考档位、C4 编辑器入口、自动化/插件契约证据化。
-
-## 本次交接（2026-12-21 · 成熟度 R24：通知点击直达 + Plan 批准闭环 + 工作区规则隔离 + 读面字段补全）
-
-- **依据**：新目标第 3 轮，4 worker 并行、文件边界互斥；补 R23 遗留的「通知能到但不能点」「计划只读不能批准」「本工作区规则跨工作区串」与 provider 读面字段缺口。
-- **改动**：① 通知深链：`notifier.ts` 带清洗后的 sessionId（coalesced 保留最新），`index.ts`/`window-manager.ts` 传 `openWorkbenchTab(sessionId?)`，`tab-switch.ts` 白名单扩 `workbenchSessionId`，`App.tsx`+新 `workbench-focus-pending.ts` 冷启动补发聚焦事件（单次消费）。② Plan 批准闭环：新 `plan-approval.ts`/`PlanApprovalCard.tsx`/文案/selftest，`ConversationPane` 动态挂载，`useLocalWorkbenchController.send(overrideText?)` 复用真实发送链 + `approvePlan()`，71 断言 + 双层幂等锁。③ 工作区审批规则按 workspaceRoot 哈希分文件、旧全局规则一次性迁移，`service.ts`/`runner.ts` 两处调用点传 workspaceRoot，3 组 main selftest。④ `getAllMasked()`/`config-read-projection.ts` provider 读面补齐 models/modelConfigs/apiFormat/reasoningEffort/supports*/timeoutMs/headers（复用 R23 消毒），19 条断言。
-- **Lead 集成**：2 个 renderer 新 selftest 接入 runner；修复 `planApprovalSnippet` 忽略组件实际传入的 `PlanStep.text` 导致批准卡摘要恒为「—」的缺陷并补断言；同步 notifier-rules 的 `openWorkbenchTab` 新签名断言。
-- **验证（最高级别：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R24 VERIFY BROWSER OK`（通知 switch-tab 定位、畸形 id 不白屏、Plan 卡显示/批准/幂等，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1（见 `artifacts/verification/desktop-reference-followup-r24/electron/final.log`）。全量门禁 exit 0：typecheck/test/lint/build/UI 守卫/i18n（27 表 1168 键）/test:main/build:main/size-caps/git diff/codegraph/sem-sync。证据 `artifacts/verification/desktop-reference-followup-r24/REPORT.md`。
-- **边界/后续**：通知深链 renderer 只做长度/类型收窄，路径/凭据由 main 拒绝；Plan 只做「批准并继续」不做「继续修改」，不伪造完整计划；工作区规则旧全局文件保留以服务其它工作区迁移；headers 仅按有界白名单回显、apiKey 恒掩码。未 commit/push。下一轮候选：D16 消息反馈、C4 编辑器入口、H6 文件树懒加载、Composer 按会话思考档位、自动化/插件契约证据化。
-
-## 本次交接（2026-12-21 · 成熟度 R23：思考等级生效 + 子代理活动条 + 终端字号 + 成功通知）
-
-- **依据**：新目标第 2 轮，4 worker 并行、文件边界互斥；选题来自 R22 候选与三路审计：修「已保存但不生效」的真实缺陷，补真实数据可支撑的对话/终端/通知能力。
-- **改动**：① `main/local-agent/provider.ts` 的 `reasoningRequestBodyFor()` 按 apiFormat 写 `reasoning_effort` / `thinking.budget_tokens`（fail-closed）；`config-store.ts` 落盘白名单保留并消毒 `models/modelConfigs/apiFormat/reasoningEffort/supportsVision/supportsTools/timeoutMs/headers`（否则设置保存后字段丢失，端到端失效）；provider selftest 9 组。② 对话内子代理活动条：`SubagentActivityStrip.tsx` 只列真实直接子会话（≤20、状态/静态耗时/打开/取消），`ConversationPane` 动态 import 接线、`LocalWorkbenchRender` 复用 `projectSubagentSessions` 投影，67 断言。③ 终端字号偏好：`terminal-preferences.ts`（12–18px/localStorage/事件）+ 外观设置滑块 + 两个终端即时生效，77 断言。④ 成功终态系统通知：`shouldEmitLocalSessionAttention` 扩 succeeded 进入沿，成功文案/清洗/coalesceKey + ipc 事件桥，notifier-rules selftest 新增。
-- **Lead 集成**：2 个 renderer 新 selftest 接入 runner；跨切片最小依赖注入（terminal*.selftest、token-crypto/git-write/workspace-hub shim）；provider.selftest 主函数拆到 size-cap 阈值内。
-- **验证（最高级别：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R23 VERIFY BROWSER OK`（子代理活动条创建/取消/终态禁用；终端字号设置→两终端→刷新保持，0 console/page error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1（见 `artifacts/verification/desktop-reference-followup-r23/electron/final.log`）。全量门禁 exit 0：typecheck/test/lint/build/UI 守卫/i18n（27 表 1168 键）/test:main/build:main/size-caps/git diff/codegraph/sem-sync。证据 `artifacts/verification/desktop-reference-followup-r23/REPORT.md`。
-- **边界/后续**：思考等级按 apiFormat 只发规范字段、不猜网关私有字段，无 Composer 按会话档位；活动条耗时是静态派生、不表示 ETA；终端只改字号、不冒充 profile/ANSI/env；成功通知点击直达会话未做（switch-tab 带 sessionId 待下一轮）。未 commit/push。下一轮候选：通知点击直达、Plan 批准闭环、D16 消息反馈、C4 编辑器入口、H6 文件树懒加载。
-
-## 本次交接（2026-12-21 · 成熟度 R22：审批 scope/reason 修复 + Esc 停止 + 终端搜索 + Diff 并排 + 队列重排/暂停）
-
-- **依据**：新目标第 1 轮，3 路只读审计（壳层 / 对话与扩展 / 参考库 R11–R12）后定 5 个文件边界互斥切片，5 worker 并行 + lead 集成验收。旧 GAP-MATRIX 多为已落地，本轮优先修真实缺陷（审批 scope/reason 丢字段）与高价值半实现项。
-- **改动**：① `renderer/local-agent/api.ts` 的 `decideApproval` 用 `decisionOptions()` 透传 scope/reason（缺省逐字节不变），dev-mock 落 `approval.scope/reason`/同 tool `approvalRules`；新 `approval-scope.selftest.mjs` 64 断言。② K6 `conversation/escape-stop.ts` 纯门禁 + `ConversationPane.tsx` 动态 import 接线：对话区 Esc 停一次；输入框/查找条/菜单/待审批/IME/终态不触发；104 断言。③ 终端会话搜索：`TerminalSessionSearchBar.tsx`（每 tab 独立 query/current、Ctrl/Cmd+F、计数/回环/高亮/Esc 归焦）+ pane 接线，90 断言。④ Diff 并排：`diff-split.ts` 纯配对 + `DiffPreviewPane` 切换/localStorage，find 仍按原行 index 高亮，152 断言。⑤ D13 补全：队列重排 `moveQueuedMessage`/runtime.move + 每会话暂停持久化与恢复续跑，panel testid `wb-queue-up/down/pause-toggle/paused-hint`，selftest 250 断言。4 个新 selftest 接入 `local-agent.selftest.mjs`。
-- **Lead 集成修复**：runner 共享进程下 `escape-stop.selftest` 的 document 桩隔离；`tr-05-09.selftest.ts` 更新已删除 UpdateBanner 的陈旧断言；dev-mock 三处延时终态回调尊重「已取消」（否则浏览器里点停止后 450ms 又变 succeeded）。
-- **验证（最高级别：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R22 VERIFY BROWSER OK`，5 段（审批 scope/reason、Esc 停止、终端搜索 UI、Diff 并排+find+持久化、队列重排/暂停）全过、0 console/page error；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1（`artifacts/verification/desktop-reference-followup-r22/electron/final.log`）。全量门禁 exit 0：typecheck/test/lint/build/UI 守卫/i18n（27 表 1166 键）/test:main/build:main/size-caps/git diff/codegraph/sem-sync。证据 `artifacts/verification/desktop-reference-followup-r22/REPORT.md`。
-- **边界/后续**：workspace 审批规则仍全局 baseDir（跨工作区共用），本轮未迁；Esc 未给停止按钮加提示文案（ComposerToolbar 不在边界）；DEV mock 无 PTY，终端搜索浏览器段只验 UI 与 0/0，真实匹配由内存替身覆盖；Diff 只做行级配对；队列暂停只暂停自动续跑、手动发送不受阻。未 commit/push。下一轮候选：M1 子代理活动条、E10 思考等级、D16 消息反馈、G5 终端字号、C4 编辑器入口。
-
-## 本次交接（2026-12-21 · 成熟度 R21：文件树 compact folders / 真 Electron 续绿）
-
-- **依据**：R20 后补矩阵 H11 的 compact folders；1 worker 实现 + lead 验收。只合并单子目录链，不改 IPC、不造新数据。
-- **改动**：① `file-tree-virtual.ts` 新增纯函数 `compactDirectoryChains`：目录恰好一个子节点且也是目录时连续合并；显示名 `父/子/...`，path/children/status/changedCount/hasChanged 取最深真实值；分叉/文件子节点停止；不改入参、坏节点安全跳过、对已合并树幂等。② `WorkspaceFileTreeView` 在 `buildFileTree` 后、`flattenVisibleTree` 前应用；展开/折叠、右键、data-path 仍按最深 path，虚拟化/过滤/隐藏文件/拖拽保持。③ R20 隐藏文件 selftest 的内存替身补 identity `compactDirectoryChains`（经 lead 授权，未改断言）；`file-tree-virtual.selftest` 37→85 checks，覆盖纯函数、flatten depth/key、真实组件折叠/展开与源码接线。
-- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R21 VERIFY BROWSER OK`（`apps/executor-desktop/src/renderer` 合并行、折叠/展开、R20 隐藏开关共存，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/UI/i18n/main 测试/build/git diff/codegraph sync/sem-sync 全 exit 0；size-caps exit 0（4516 文件 / 31054 函数 / 175 构造器）。证据 `artifacts/verification/desktop-reference-followup-r21/REPORT.md`。
-- **边界/后续**：中间目录不再有独立行/override；合并后深链 depth 变小，原先深层默认折叠的链可能默认展开（compact 固有表现）。未 commit/push。下一步：低风险矩阵项或其它真实契约。
-
-## 本次交接（2026-12-21 · 成熟度 R20：文件树隐藏文件开关 / 真 Electron 续绿）
-
-- **依据**：R19 后补矩阵 H12 的真实能力；2 worker 并行、文件边界互斥。主进程真实列目录，renderer 只做开关与刷新，不自动把隐藏文件内容注入 prompt。
-- **改动**：① `listWorkspaceFiles` 增可选 `showHidden`（默认 false）；开启时列出 `.env`/`.github/**`/`.gitignore`，仍排除 `.git`/`node_modules`/`dist`/`build`、符号链接与超限文件；IPC/preload/d.ts 只接受严格 true。② renderer 新增 `file-tree-hidden-toggle`（默认关、localStorage `localwb.files.showHidden.v1` 持久化、切换强制刷新），`normalizeWorkspaceFiles` 支持 allowHidden 但仍拒 `..`/保留目录；dev-mock 开启时追加 `.env`+`.github/config.yml`。③ 新 selftest 84 checks 接入 runner；浏览器验收修正持久化值断言（`'1'`/`'true'` 均接受）。
-- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R20 VERIFY BROWSER OK`（默认无 `.env`、开关后出现并持久化、关闭后消失，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/UI/i18n/main 测试/build/git diff/codegraph sync/sem-sync 全 exit 0；size-caps exit 0（4516 文件 / 31036 函数 / 175 构造器）。证据 `artifacts/verification/desktop-reference-followup-r20/REPORT.md`。
-- **边界/后续**：开关为全局偏好、默认行为不变；隐藏文件不自动进入 prompt，仍受 containment/忽略目录/大小/数量上限约束。未 commit/push。下一步：低风险矩阵项或其它真实契约。
-
-## 本次交接（2026-12-21 · 成熟度 R19：会话行子会话徽标 / 复制会话 ID / 设置返回去重）
-
-- **依据**：R18 后补会话列表对真实子会话的可见性与行级复制入口；2 worker 并行、文件边界互斥。设置返回入口验收时发现侧栏已有唯一实现，改为去重而非新增第二按钮。
-- **改动**：① `session-row.tsx` 用真实 `parentId` 显示「子会话」徽标（`wb-rail-subagent-badge`），旧数据不显示；更多菜单新增复制真实 `item.id`（`wb-row-copy-id`），复用既有 `writeClipboardText` 桥，成功/桥缺失/拒绝/异常均有 `wb-row-copy-notice` 可见反馈。② `rail-status-texts.ts` 补 zh/en 文案；新增 `session-row-r19.selftest.mjs` 并接入 runner。③ 设置页：删除重复的标题栏「返回工作台」按钮、未使用 `shell.backToWorkbench` key 与对应 selftest；保留既有侧栏唯一入口并纳入浏览器验收。
-- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R19 VERIFY BROWSER OK`（子会话行徽标、复制反馈、设置返回工作台，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/UI/i18n/main 测试/build/git diff/codegraph sync/sem-sync 全 exit 0；size-caps exit 0（4515 文件 / 30999 函数 / 175 构造器）。证据 `artifacts/verification/desktop-reference-followup-r19/REPORT.md`。
-- **边界/后续**：复制依赖既有 clipboard 桥；子会话徽标只表示真实 parentId，不提供进度/数量；设置返回入口是既有实现，本轮去重并验收。未 commit/push。下一步：低风险矩阵项或其它真实契约。
-
-## 本次交接（2026-12-21 · 成熟度 R18：子会话来源步骤锚点 / 真 Electron 续绿）
-
-- **依据**：R17 后按边界补真实来源步骤锚点；2 worker 并行、文件边界互斥。完整子代理调度/插件/分享/自动化仍缺契约，未造 UI。
-- **改动**：① `LocalSession.originStepId` 全链落盘与投影；`createSession` 在 parentId 存在时校验来源步骤必须精确命中父会话 `steps[].stepId`，非法/不存在/无父均拒绝且不落盘；旧路径不变。② `SubagentLauncher` 增加来源步骤下拉（≤20 项、默认最近 user step、testid `wb-subagent-origin-step`），`createSubsession` 透传锚点；Inspector 子会话目录行显示真实「来自第 N 步」（`wb-subagent-origin-label`），未知/脏值稳定占位。③ Lead 集成修复 `sessionSummaryOf` 保留 originStepId，否则事件合并后的摘要会丢失来源锚点。
-- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R18 VERIFY BROWSER OK`（来源步骤选择、带锚点创建、目录真实来源标签，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/UI/i18n/main 测试/build/git diff/codegraph sync/sem-sync 全 exit 0；size-caps exit 0（4514 文件 / 30982 函数 / 175 构造器）。证据 `artifacts/verification/desktop-reference-followup-r18/REPORT.md`。
-- **边界/后续**：来源步骤仅为派生锚点，不自动跳回父步骤；完整编排/插件/分享/自动化仍缺真实契约。未 commit/push。下一步：低风险矩阵项或其它真实契约证据化。
-
-## 本次交接（2026-12-21 · 成熟度 R17：Inspector 子会话目录 / 钻取 / 真 Electron 续绿）
-
-- **依据**：R16 后只读复核 parentId 事实源与 Inspector tab 架构，确认目录/钻取只能来自真实 `LocalSession`；2 worker 并行、文件边界互斥。完整子代理调度/插件/分享/自动化仍缺契约，未造 UI。
-- **改动**：① Inspector 从 5 tab 扩为 6 tab，新增 `subagents`（中文「子会话」/英文 "Sub-sessions"），进入 `SidePaneTabId`/`SIDE_PANE_TAB_ORDER`，旧持久化未知 tab 继续过滤；同步更新 full-view/stage2-dock/ux-a/ux-b 的 5-tab 断言为 6 与顺序。② 新增 `InspectorSubagentsContent`，只列 `parentId === 当前会话 id` 的真实子会话（未软删、≤20 行），展示真实状态与 `updatedAt-createdAt` 时长，badge 只数活跃子会话；打开复用 `c.selectSession`、取消复用 `c.cancelSession`，busy/无桥/终态禁用取消。③ Lead 集成修复 loading/空态分支优先级与终态取消文案/禁用。
-- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R17 VERIFY BROWSER OK`（子会话 tab、目录行、钻取、取消后终态与禁用，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/UI/i18n/main 测试/build/git diff/codegraph sync/sem-sync 全 exit 0；size-caps exit 0（4514 文件 / 30969 函数 / 175 构造器）。证据 `artifacts/verification/desktop-reference-followup-r17/REPORT.md`。
-- **边界/后续**：目录仅当前会话直接子会话，跨父历史/完整编排/插件/分享/自动化仍缺真实契约；时长为静态派生、不表示 ETA。未 commit/push。下一步：子会话来源锚点或低风险矩阵项。
-
 
 ## 历史交接归档
 
 按月份滚动归档（原文逐字保留、只重写相对链接；归档区不再更新）：
 
 - [agent-handoff-2026-11.md](archive/handoffs/agent-handoff-2026-11.md)（2026-09-19 ~ 2026-11-30）
-- [agent-handoff-2026-12.md](archive/handoffs/agent-handoff-2026-12.md)（2026-12-03 ~ 2026-12-20）
+- [agent-handoff-2026-12.md](archive/handoffs/agent-handoff-2026-12.md)（2026-12-03 ~ 2026-12-21）
 
 （历史快照，仅供追溯；当前事实以本文件上半部分为准。）

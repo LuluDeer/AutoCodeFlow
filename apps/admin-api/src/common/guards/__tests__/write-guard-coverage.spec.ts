@@ -723,9 +723,19 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         "KbDocController.update",
         "KbDocController.archive",
         "KbDocController.restore",
+        // Wave 6 W6-8：文档复审改期/复审/延后均按「复审负责人本人或 ADMIN」校验，
+        // 成功后由 KbDocReviewService 落 'kb-doc-review:write' 证据。
+        "KbDocReviewController.update",
+        "KbDocReviewController.review",
+        "KbDocReviewController.snooze",
         // Wave 4 W4-3：预设更新/删除校验属主或 ADMIN 并落 'run-preset:write' 证据。
         "RunPresetsController.update",
         "RunPresetsController.remove",
+        // Wave 6 W6-2：交接单改稿/发布/接收按「交班人 / 接收人 / ADMIN」校验，
+        // 成功后由 ShiftHandoffService 落 'shift-handoff:write' 证据。
+        "ShiftHandoffController.update",
+        "ShiftHandoffController.publish",
+        "ShiftHandoffController.ack",
         // Wave 4 W4-4：资产移交 5 端点先校验发起人/接收人/属主/ADMIN，成功后落 'asset-transfer:write' 证据。
         "AssetTransferController.preview",
         "AssetTransferController.create",

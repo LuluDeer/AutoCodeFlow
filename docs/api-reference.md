@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 702 个操作，覆盖 587 个路径。
+共 769 个操作，覆盖 640 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1684,6 +1684,11 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent-collab/clarifications` | - |
 | POST | `/agent-collab/llm` | - |
 | POST | `/agent-collab/poll` | - |
+| POST | `/agent-feedback` | 提交 / 更新自己对某条 AI 回答的反馈 |
+| DELETE | `/agent-feedback/{id}` | 删除自己的反馈 |
+| GET | `/agent-feedback/mine` | 查询自己的反馈（可按会话过滤，按时间倒序） |
+| GET | `/agent-feedback/recent` | 管理面：最近反馈（含评论，已脱敏并按 500 字截断） |
+| GET | `/agent-feedback/stats` | 管理面：AI 回答质量统计（总量 / 好评率 / 按天 / 按员工 / 按模型 / 差评原因） |
 | GET | `/agent-plan/cards/{id}` | 查看计划卡详情 |
 | POST | `/agent-plan/cards/{id}/approve` | 批准计划卡并绑定授权范围 |
 | POST | `/agent-plan/cards/{id}/reject` | 驳回计划卡（proposed → rejected） |
@@ -1823,6 +1828,12 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/approval-center/sla-rules` | 新建 SLA 催办规则 |
 | DELETE | `/approval-center/sla-rules/{id}` | 删除 SLA 催办规则 |
 | PATCH | `/approval-center/sla-rules/{id}` | 更新 SLA 催办规则 |
+| POST | `/approval-delegations` | 创建外出委托 |
+| DELETE | `/approval-delegations/{id}` | 删除委托（仅委托人本人或 ADMIN） |
+| PATCH | `/approval-delegations/{id}` | 局部更新委托（仅委托人本人或 ADMIN） |
+| POST | `/approval-delegations/{id}/notify` | 手动把委托摘要发给受托人（仅委托人本人或 ADMIN） |
+| GET | `/approval-delegations/effective` | 查询某受托人在指定时刻命中的有效委托（仅本人或 ADMIN） |
+| GET | `/approval-delegations/mine` | 当前用户给出与收到的委托（分两组，各按开始时间倒序） |
 | POST | `/approval-im/callback` | IM 卡片按钮回调（HMAC 验签 + 防重放 + 身份绑定校验） |
 | GET | `/approval-im/cards` | 列出 IM 审批卡片投递记录 |
 | POST | `/approval-im/cards` | 为指定审批单推送 IM 交互卡片 |
@@ -2098,6 +2109,12 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/im-identity/webhook/{platform}` | IM 平台 webhook 入站：验签→challenge 回显→方案卡预览（机器入站，验签即身份） |
 | GET | `/installations` | 列出安装行（缺省为我自己的个人安装；ADMIN 不传作用域时可见全部） |
 | DELETE | `/installations/{id}` | 卸载安装（软删：写卸载时刻，重装可成功） |
+| GET | `/kb-doc-reviews` | 分页查询复审记录（状态 / 本人 / 逾期过滤） |
+| PATCH | `/kb-doc-reviews/{id}` | 调整复审到期时间 / 负责人 / 备注（负责人或管理员） |
+| POST | `/kb-doc-reviews/{id}/review` | 标记已复审（负责人或管理员） |
+| POST | `/kb-doc-reviews/{id}/snooze` | 延后复审 1~90 天（负责人或管理员） |
+| POST | `/kb-doc-reviews/ensure` | 为缺失复审记录的文档批量补建（管理员） |
+| GET | `/kb-doc-reviews/stats` | 复审统计：待复审 / 逾期 / 已复审计数（管理员） |
 | GET | `/kb-docs` | 知识文档分页列表（关键词 / 目录 / 标签 / 可见范围过滤） |
 | POST | `/kb-docs` | 新建知识文档（project 可见需为该项目成员或 ADMIN） |
 | GET | `/kb-docs/{id}` | 知识文档详情（不可见与不存在统一 404） |
@@ -2106,6 +2123,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/kb-docs/{id}/restore/{version}` | 恢复到指定历史版本（生成新快照，不改写历史） |
 | GET | `/kb-docs/{id}/versions` | 历史版本快照列表（版本号倒序） |
 | GET | `/kb-docs/{id}/versions/{version}` | 历史版本快照详情 |
+| POST | `/kb-docs/ingest` | 粘贴 URL 导入网页为知识文档（创建或复用来源并立即同步抓取） |
+| GET | `/kb-docs/sources` | 当前用户导入的网页来源列表（可按状态筛选） |
+| DELETE | `/kb-docs/sources/{id}` | 删除网页来源（默认只删来源行，文档保留） |
+| POST | `/kb-docs/sources/{id}/resync` | 重同步一个网页来源 |
 | GET | `/mcp-servers` | 列出 MCP 服务器（分页，按状态/名称过滤） |
 | POST | `/mcp-servers` | 登记 MCP 服务器 |
 | DELETE | `/mcp-servers/{id}` | 删除 MCP 服务器并清理对应 secret |
@@ -2128,6 +2149,14 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/me/skill-hub/review-summary` | 批量评价摘要（技能大厅卡片按 key 合并评分均值/人数） |
 | GET | `/me/todo` | 聚合当前用户各类待办（审批 / 委派 / 任务 / 临期凭据 / 订阅死信 / 移交确认） |
 | POST | `/me/todo/credential-reminders/run` | 手动触发凭据临期提醒扫描（仅 ADMIN，供排障 / 验收） |
+| GET | `/meeting-notes` | 分页列出可见的会议纪要（时间倒序） |
+| POST | `/meeting-notes` | 新建会议纪要（默认 draft） |
+| DELETE | `/meeting-notes/{id}` | 删除会议纪要（仅组织者 / 创建者 / 管理员） |
+| GET | `/meeting-notes/{id}` | 读取会议纪要详情 |
+| PATCH | `/meeting-notes/{id}` | 更新会议纪要内容 |
+| POST | `/meeting-notes/{id}/action-items/{index}/task` | 为行动项生成任务并回填 taskId |
+| GET | `/meeting-notes/{id}/export` | 导出会议纪要 Markdown |
+| POST | `/meeting-notes/{id}/finalize` | 完成会议纪要（draft → final） |
 | DELETE | `/memories/{id}` | 删除自己的私人记忆（非本人统一 404） |
 | PATCH | `/memories/{id}` | 修改本人私人记忆（非本人 / 非 private 统一 404） |
 | POST | `/memory-governance/{id}/approve-review` | 审阅通过记忆 |
@@ -2179,6 +2208,17 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/oauth/authorize` | 同意或拒绝：allow 签发一次性授权码并返回回跳地址，deny 只带回 error |
 | POST | `/oauth/revoke` | 撤销一条授权（终态：清空令牌并写 revokedAt；幂等 204） |
 | POST | `/oauth/token` | 令牌端点：授权码换不透明访问令牌（PKCE S256；码一次性），或刷新令牌轮换（一次一换 + 重放族吊销） |
+| GET | `/onboarding/runs` | 入职清单实例列表（我的 / 我管理的；ADMIN 缺省看全量） |
+| POST | `/onboarding/runs` | 给新员工实例化入职清单 |
+| GET | `/onboarding/runs/{id}` | 入职清单详情（非参与者与不存在同形 404） |
+| POST | `/onboarding/runs/{id}/cancel` | 取消入职清单（重复提交幂等） |
+| POST | `/onboarding/runs/{id}/complete` | 完成入职清单（重复提交幂等） |
+| PATCH | `/onboarding/runs/{id}/items/{key}` | 勾选 / 取消勾选与备注（仅员工本人、主管或 ADMIN） |
+| GET | `/onboarding/runs/{id}/progress` | 入职清单进度（total / done / overdue / percent） |
+| GET | `/onboarding/templates` | 入职模板列表（ADMIN 全量，其他登录用户只看启用模板） |
+| POST | `/onboarding/templates` | 新建入职模板（ADMIN） |
+| DELETE | `/onboarding/templates/{id}` | 删除入职模板（ADMIN；已有实例时 409） |
+| PATCH | `/onboarding/templates/{id}` | 更新入职模板（ADMIN；传 items 即整组替换） |
 | GET | `/oncall/alert-rules` | 列出告警路由规则（优先级降序） |
 | POST | `/oncall/alert-rules` | 新建告警路由规则 |
 | DELETE | `/oncall/alert-rules/{id}` | 删除告警路由规则 |
@@ -2228,6 +2268,13 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/orchestration/runs/{runId}/cancel` | 取消整个 run：全部在途节点置 cancelled、释放租约与预算切片 |
 | POST | `/orchestration/runs/{runId}/pause` | 暂停运行：该 run 下全部在途节点置 blocked，停派发并释放租约 |
 | POST | `/orchestration/runs/{runId}/resume` | 恢复运行：仅 paused 可恢复，全部 blocked 节点重取租约与预算后回 queued |
+| GET | `/privacy-requests` | 查询隐私请求（本人看与自己相关的；ADMIN 看全部） |
+| POST | `/privacy-requests` | 发起隐私请求（export 本人可申请；erasure 仅 ADMIN） |
+| GET | `/privacy-requests/{id}` | 隐私请求详情（含导出快照 / 删除摘要） |
+| POST | `/privacy-requests/{id}/approve` | 审批通过（ADMIN；erasure 必须另一名管理员审批） |
+| GET | `/privacy-requests/{id}/download` | 下载导出快照（export 且 completed；本人 / 数据主体 / ADMIN） |
+| POST | `/privacy-requests/{id}/execute` | 执行已审批的请求（export 生成 JSON 快照；erasure 匿名化） |
+| POST | `/privacy-requests/{id}/reject` | 驳回隐私请求（ADMIN；仅 pending 可驳） |
 | GET | `/projects` | 列出调用者可访问的项目（q 按名称/描述关键字过滤） |
 | POST | `/projects` | 创建项目（ADMIN） |
 | DELETE | `/projects/{id}` | - |
@@ -2240,6 +2287,16 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/projects/{id}/removal-impact` | 预览删除该项目的后果 |
 | GET | `/projects/{id}/summary` | 项目详情统计（任务/应用/近 7 天执行/失败率/成员） |
 | GET | `/projects/me/roles` | 调用者在各项目中的角色 |
+| GET | `/prompt-templates` | 检索当前用户可见的提示词模板（分页 + 关键字 / 分类 / 可见性 / 我的 / 收藏） |
+| POST | `/prompt-templates` | 新建提示词模板 |
+| DELETE | `/prompt-templates/{id}` | 归档模板（软删除，仅属主或管理员） |
+| GET | `/prompt-templates/{id}` | 读取模板详情（已归档以 409 ARCHIVED 区分于 404） |
+| PATCH | `/prompt-templates/{id}` | 更新模板（仅属主或管理员） |
+| POST | `/prompt-templates/{id}/clone` | 克隆为当前用户的私有副本（标题追加「(副本)」） |
+| DELETE | `/prompt-templates/{id}/favorite` | 取消收藏（幂等：未收藏也返回成功） |
+| POST | `/prompt-templates/{id}/favorite` | 收藏模板（幂等：重复收藏不报错） |
+| POST | `/prompt-templates/{id}/render` | 渲染模板正文（{{var}} 纯文本替换，不做表达式求值） |
+| POST | `/prompt-templates/{id}/use` | 使用计数 +1（原子 UPDATE，不读改写） |
 | GET | `/registry/npm/packages` | - |
 | GET | `/registry/pypi/packages` | - |
 | POST | `/registry/pypi/upload` | - |
@@ -2256,6 +2313,16 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PATCH | `/run-presets/schedules/{id}` | 更新定时计划的 cron 或启停状态（仅属主或管理员） |
 | POST | `/run-presets/schedules/{id}/toggle` | 翻转定时计划启停状态（仅属主或管理员） |
 | GET | `/run-presets/schema-template` | 按目标扫描占位符生成初始参数模式（一键带出表单） |
+| GET | `/search` | 全局搜索（任务 / SOP / 员工 / 知识库 / 会话 / 技能 / 项目） |
+| GET | `/search/suggest` | 轻量标题建议（只查任务 / SOP / 员工 / 知识库） |
+| GET | `/shift-handoffs` | 交接单分页（非管理员仅看与我相关：我交班 / 我接班） |
+| POST | `/shift-handoffs` | 创建交接单（缺省 draft，自动采集未结任务 / 待审批 / 活跃会话 / 值班人快照） |
+| GET | `/shift-handoffs/{id}` | 交接单详情（越权枚举按 404 拦截） |
+| PATCH | `/shift-handoffs/{id}` | 修改交接单摘要 / 团队 / 接班人（仅 draft 阶段、交班人本人或管理员） |
+| POST | `/shift-handoffs/{id}/ack` | 接收交接单（仅接班人本人或管理员；CAS draft\|published → acknowledged） |
+| POST | `/shift-handoffs/{id}/publish` | 发布交接单（draft → published，要求已指定有效接班人） |
+| GET | `/shift-handoffs/current` | 当前待接收交接单（published；非管理员仅看接班人是自己的） |
+| GET | `/shift-handoffs/preview` | 预览本次交接的自动快照（不落库） |
 | GET | `/skill-recommend/recommendations` | 团队技能推荐（同项目成员的高评分 / 高收藏 / 在装技能） |
 | GET | `/skill-recommend/upgrades` | 我已安装但有新版本的技能列表 |
 | POST | `/skill-recommend/upgrades/check` | 立即检查并向有新版本的订阅者投递升级提醒（去重） |

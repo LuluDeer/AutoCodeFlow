@@ -452,6 +452,34 @@
         }
       ]
     },
+    "agent-feedback-codes": {
+      "codes": [
+        {
+          "code": "AGENT_FEEDBACK_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "AGENT_FEEDBACK_INVALID_RATING",
+          "status": 400
+        },
+        {
+          "code": "AGENT_FEEDBACK_INVALID_REASON",
+          "status": 400
+        },
+        {
+          "code": "AGENT_FEEDBACK_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AGENT_FEEDBACK_PAIR_INVALID",
+          "status": 400
+        },
+        {
+          "code": "AGENT_FEEDBACK_RANGE_INVALID",
+          "status": 400
+        }
+      ]
+    },
     "agent-plan-codes": {
       "codes": [
         {
@@ -1372,6 +1400,34 @@
         }
       ]
     },
+    "approval-delegation-codes": {
+      "codes": [
+        {
+          "code": "APPROVAL_DELEGATION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "APPROVAL_DELEGATION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "APPROVAL_DELEGATION_OVERLAP",
+          "status": 409
+        },
+        {
+          "code": "APPROVAL_DELEGATION_SELF_DELEGATION",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_DELEGATION_USER_INVALID",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_DELEGATION_WINDOW_INVALID",
+          "status": 400
+        }
+      ]
+    },
     "approval-im-codes": {
       "codes": [
         {
@@ -2017,6 +2073,30 @@
         {
           "code": "DELEGATION_SAME_EMPLOYEE",
           "status": 400
+        }
+      ]
+    },
+    "doc-review-codes": {
+      "codes": [
+        {
+          "code": "DOC_REVIEW_DOC_MISSING",
+          "status": 404
+        },
+        {
+          "code": "DOC_REVIEW_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "DOC_REVIEW_INVALID_DAYS",
+          "status": 400
+        },
+        {
+          "code": "DOC_REVIEW_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "DOC_REVIEW_NOT_FOUND",
+          "status": 404
         }
       ]
     },
@@ -2716,6 +2796,34 @@
         }
       ]
     },
+    "kb-ingest-codes": {
+      "codes": [
+        {
+          "code": "KB_INGEST_FETCH_FAILED",
+          "status": 502
+        },
+        {
+          "code": "KB_INGEST_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "KB_INGEST_INVALID_URL",
+          "status": 400
+        },
+        {
+          "code": "KB_INGEST_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "KB_INGEST_TOO_LARGE",
+          "status": 413
+        },
+        {
+          "code": "KB_INGEST_UNSUPPORTED_CONTENT",
+          "status": 415
+        }
+      ]
+    },
     "llm-gateway-codes": {
       "codes": [
         {
@@ -2824,6 +2932,30 @@
         }
       ]
     },
+    "meeting-notes-codes": {
+      "codes": [
+        {
+          "code": "MEETING_NOTES_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "MEETING_NOTES_INDEX_OUT_OF_RANGE",
+          "status": 400
+        },
+        {
+          "code": "MEETING_NOTES_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "MEETING_NOTES_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "MEETING_NOTES_TASK_CREATE_FAILED",
+          "status": 500
+        }
+      ]
+    },
     "memory-episode-codes": {
       "codes": [
         {
@@ -2887,6 +3019,50 @@
     "offboarding-codes": {
       "codes": []
     },
+    "onboarding-codes": {
+      "codes": [
+        {
+          "code": "ONBOARDING_DUPLICATE_ITEM_KEY",
+          "status": 400
+        },
+        {
+          "code": "ONBOARDING_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "ONBOARDING_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "ONBOARDING_ITEM_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ONBOARDING_ITEMS_INVALID",
+          "status": 400
+        },
+        {
+          "code": "ONBOARDING_RUN_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ONBOARDING_TEMPLATE_DISABLED",
+          "status": 409
+        },
+        {
+          "code": "ONBOARDING_TEMPLATE_IN_USE",
+          "status": 409
+        },
+        {
+          "code": "ONBOARDING_TEMPLATE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ONBOARDING_USER_INVALID",
+          "status": 400
+        }
+      ]
+    },
     "oncall-codes": {
       "codes": [
         {
@@ -2912,6 +3088,42 @@
         {
           "code": "ONCALL_SCHEDULE_NOT_FOUND",
           "status": 404
+        }
+      ]
+    },
+    "privacy-codes": {
+      "codes": [
+        {
+          "code": "PRIVACY_CONFIRM_MISMATCH",
+          "status": 400
+        },
+        {
+          "code": "PRIVACY_DUPLICATE_PENDING",
+          "status": 409
+        },
+        {
+          "code": "PRIVACY_EXECUTE_FAILED",
+          "status": 500
+        },
+        {
+          "code": "PRIVACY_EXPORT_TOO_LARGE",
+          "status": 413
+        },
+        {
+          "code": "PRIVACY_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "PRIVACY_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "PRIVACY_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "PRIVACY_SELF_APPROVAL",
+          "status": 403
         }
       ]
     },
@@ -2951,6 +3163,30 @@
         }
       ]
     },
+    "prompt-library-codes": {
+      "codes": [
+        {
+          "code": "PROMPT_LIBRARY_ARCHIVED",
+          "status": 409
+        },
+        {
+          "code": "PROMPT_LIBRARY_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "PROMPT_LIBRARY_INVALID_VISIBILITY",
+          "status": 400
+        },
+        {
+          "code": "PROMPT_LIBRARY_MISSING_VARIABLES",
+          "status": 400
+        },
+        {
+          "code": "PROMPT_LIBRARY_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
     "run-presets-codes": {
       "codes": [
         {
@@ -2980,6 +3216,50 @@
         {
           "code": "RUN_PRESET_TARGET_NOT_FOUND",
           "status": 404
+        }
+      ]
+    },
+    "search-codes": {
+      "codes": [
+        {
+          "code": "SEARCH_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "SEARCH_INVALID_TYPE",
+          "status": 400
+        },
+        {
+          "code": "SEARCH_QUERY_TOO_SHORT",
+          "status": 400
+        }
+      ]
+    },
+    "shift-handoff-codes": {
+      "codes": [
+        {
+          "code": "SHIFT_HANDOFF_ALREADY_ACK",
+          "status": 409
+        },
+        {
+          "code": "SHIFT_HANDOFF_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "SHIFT_HANDOFF_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "SHIFT_HANDOFF_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SHIFT_HANDOFF_RECEIVER_INVALID",
+          "status": 400
+        },
+        {
+          "code": "SHIFT_HANDOFF_RECEIVER_REQUIRED",
+          "status": 400
         }
       ]
     },

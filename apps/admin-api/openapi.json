@@ -989,6 +989,340 @@
         ],
         "type": "object"
       },
+      "AgentFeedbackDayPointDto": {
+        "properties": {
+          "date": {
+            "description": "UTC 日期（YYYY-MM-DD）",
+            "type": "string",
+            "x-i18n-en": "UTC date (YYYY-MM-DD)"
+          },
+          "down": {
+            "type": "number"
+          },
+          "positiveRate": {
+            "description": "好评率（0–100，保留两位小数）",
+            "type": "number",
+            "x-i18n-en": "Positive rate (0-100, two decimals)"
+          },
+          "total": {
+            "type": "number"
+          },
+          "up": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "total",
+          "up",
+          "down",
+          "positiveRate"
+        ],
+        "type": "object"
+      },
+      "AgentFeedbackEmployeeStatDto": {
+        "properties": {
+          "down": {
+            "type": "number"
+          },
+          "employeeId": {
+            "description": "null = 未标注员工",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "null = no employee tagged"
+          },
+          "positiveRate": {
+            "description": "好评率（0–100，保留两位小数）",
+            "type": "number",
+            "x-i18n-en": "Positive rate (0-100, two decimals)"
+          },
+          "total": {
+            "type": "number"
+          },
+          "up": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "total",
+          "up",
+          "down",
+          "positiveRate"
+        ],
+        "type": "object"
+      },
+      "AgentFeedbackListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentFeedbackViewDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AgentFeedbackModelStatDto": {
+        "properties": {
+          "down": {
+            "type": "number"
+          },
+          "model": {
+            "description": "null = 未标注模型",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "null = no model tagged"
+          },
+          "positiveRate": {
+            "description": "好评率（0–100，保留两位小数）",
+            "type": "number",
+            "x-i18n-en": "Positive rate (0-100, two decimals)"
+          },
+          "total": {
+            "type": "number"
+          },
+          "up": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "total",
+          "up",
+          "down",
+          "positiveRate"
+        ],
+        "type": "object"
+      },
+      "AgentFeedbackReasonStatDto": {
+        "properties": {
+          "count": {
+            "type": "number"
+          },
+          "reason": {
+            "description": "差评原因机器码",
+            "type": "string",
+            "x-i18n-en": "Dislike reason machine code"
+          }
+        },
+        "required": [
+          "reason",
+          "count"
+        ],
+        "type": "object"
+      },
+      "AgentFeedbackRecentItemDto": {
+        "properties": {
+          "comment": {
+            "description": "已脱敏并按 500 字截断的评论",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Comment after scrubbing and truncation to 500 characters"
+          },
+          "commentTruncated": {
+            "description": "评论是否发生了截断（脱敏不算截断）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the comment was truncated (scrubbing is not truncation)"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "employeeId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "messageRef": {
+            "nullable": true,
+            "type": "string"
+          },
+          "model": {
+            "nullable": true,
+            "type": "string"
+          },
+          "rating": {
+            "enum": [
+              "up",
+              "down"
+            ],
+            "type": "string"
+          },
+          "reasonTags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sessionId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "userId": {
+            "description": "反馈人 id（字符串形态）",
+            "type": "string",
+            "x-i18n-en": "Feedback author id (string form)"
+          }
+        },
+        "required": [
+          "id",
+          "rating",
+          "reasonTags",
+          "commentTruncated",
+          "userId",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "AgentFeedbackRecentListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentFeedbackRecentItemDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AgentFeedbackStatsDto": {
+        "properties": {
+          "byEmployee": {
+            "items": {
+              "$ref": "#/components/schemas/AgentFeedbackEmployeeStatDto"
+            },
+            "type": "array"
+          },
+          "byModel": {
+            "items": {
+              "$ref": "#/components/schemas/AgentFeedbackModelStatDto"
+            },
+            "type": "array"
+          },
+          "byReason": {
+            "description": "差评（`down`）原因分布，按次数降序",
+            "items": {
+              "$ref": "#/components/schemas/AgentFeedbackReasonStatDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Dislike (`down`) reason distribution, ordered by count descending"
+          },
+          "dailyTrend": {
+            "items": {
+              "$ref": "#/components/schemas/AgentFeedbackDayPointDto"
+            },
+            "type": "array"
+          },
+          "down": {
+            "type": "number"
+          },
+          "from": {
+            "description": "实际统计窗口起点（ISO）",
+            "type": "string",
+            "x-i18n-en": "Actual window start (ISO)"
+          },
+          "positiveRate": {
+            "description": "好评率（0–100，保留两位小数）",
+            "type": "number",
+            "x-i18n-en": "Positive rate (0-100, two decimals)"
+          },
+          "to": {
+            "description": "实际统计窗口终点（ISO）",
+            "type": "string",
+            "x-i18n-en": "Actual window end (ISO)"
+          },
+          "total": {
+            "type": "number"
+          },
+          "up": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "total",
+          "up",
+          "down",
+          "positiveRate",
+          "dailyTrend",
+          "byEmployee",
+          "byModel",
+          "byReason"
+        ],
+        "type": "object"
+      },
+      "AgentFeedbackViewDto": {
+        "properties": {
+          "comment": {
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "employeeId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "messageRef": {
+            "nullable": true,
+            "type": "string"
+          },
+          "model": {
+            "nullable": true,
+            "type": "string"
+          },
+          "rating": {
+            "enum": [
+              "up",
+              "down"
+            ],
+            "type": "string"
+          },
+          "reasonTags": {
+            "description": "差评原因机器码数组",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Dislike reason machine code array"
+          },
+          "sessionId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "userId": {
+            "description": "归属用户 id（users.id 的字符串形态）",
+            "type": "string",
+            "x-i18n-en": "Owner user id (users.id as a string)"
+          }
+        },
+        "required": [
+          "id",
+          "rating",
+          "reasonTags",
+          "userId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "AgentGrantInventoryItemDto": {
         "properties": {
           "approvalKey": {
@@ -5274,6 +5608,122 @@
         },
         "type": "object"
       },
+      "ApprovalDelegationMineDto": {
+        "properties": {
+          "given": {
+            "description": "我作为委托人给出的委托",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalDelegationViewDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Delegations I gave as delegator"
+          },
+          "now": {
+            "description": "本次状态判定的服务端时刻",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Server instant used for this status evaluation"
+          },
+          "received": {
+            "description": "我作为受托人收到的委托",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalDelegationViewDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Delegations I received as delegate"
+          }
+        },
+        "required": [
+          "given",
+          "received",
+          "now"
+        ],
+        "type": "object"
+      },
+      "ApprovalDelegationViewDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdByUserId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "delegateUserId": {
+            "type": "string"
+          },
+          "delegateUsername": {
+            "description": "受托人用户名（同上）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Delegate username (same as above)"
+          },
+          "delegatorUserId": {
+            "type": "string"
+          },
+          "delegatorUsername": {
+            "description": "委托人用户名（查询失败或非数字 id 时为 null，前端回落展示 id）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Delegator username (null when the lookup fails or the id is not numeric; the UI falls back to the id)"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "endsAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lastNotifiedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "sourceScope": {
+            "type": "string"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "description": "按判定时刻派生的状态（不落库）",
+            "enum": [
+              "active",
+              "scheduled",
+              "expired",
+              "disabled"
+            ],
+            "type": "string",
+            "x-i18n-en": "Status derived at the evaluation instant (never persisted)"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "delegatorUserId",
+          "delegateUserId",
+          "sourceScope",
+          "startsAt",
+          "endsAt",
+          "enabled",
+          "createdAt",
+          "updatedAt",
+          "status"
+        ],
+        "type": "object"
+      },
       "ApprovalImCallbackDto": {
         "properties": {
           "action": {
@@ -8771,6 +9221,62 @@
         ],
         "type": "object"
       },
+      "CreateApprovalDelegationDto": {
+        "properties": {
+          "delegateUserId": {
+            "description": "受托人（代办人）用户 id，不能与委托人相同",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Delegate user id; it must differ from the delegator"
+          },
+          "delegatorUserId": {
+            "description": "委托人用户 id；普通用户只能省略或填自己，ADMIN 可代建。缺省为当前 JWT 用户。",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Delegator user id; regular users may omit it or pass themselves, ADMIN may create on behalf of others. Defaults to the current JWT user."
+          },
+          "enabled": {
+            "default": true,
+            "description": "是否启用",
+            "type": "boolean",
+            "x-i18n-en": "Whether enabled"
+          },
+          "endsAt": {
+            "description": "生效结束时刻（ISO 8601，必须晚于开始时刻）",
+            "type": "string",
+            "x-i18n-en": "Effective end instant (ISO 8601, must be later than the start)"
+          },
+          "reason": {
+            "description": "请假 / 出差事由（可空）",
+            "maxLength": 500,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Leave / travel reason (optional)"
+          },
+          "sourceScope": {
+            "default": "all",
+            "description": "委托来源范围；`all` 覆盖全部已接入审批来源",
+            "enum": [
+              "all",
+              "agent_approval",
+              "employee_grant_request"
+            ],
+            "type": "string",
+            "x-i18n-en": "Delegation source scope; `all` covers every connected approval source"
+          },
+          "startsAt": {
+            "description": "生效开始时刻（ISO 8601）",
+            "type": "string",
+            "x-i18n-en": "Effective start instant (ISO 8601)"
+          }
+        },
+        "required": [
+          "delegateUserId",
+          "startsAt",
+          "endsAt"
+        ],
+        "type": "object"
+      },
       "CreateBusinessObjectDto": {
         "properties": {
           "aclScope": {
@@ -9762,6 +10268,66 @@
         ],
         "type": "object"
       },
+      "CreateMeetingNoteDto": {
+        "properties": {
+          "actionItems": {
+            "description": "行动项列表",
+            "items": {
+              "$ref": "#/components/schemas/MeetingActionItemInputDto"
+            },
+            "maxItems": 100,
+            "type": "array",
+            "x-i18n-en": "Action item list"
+          },
+          "agenda": {
+            "maxLength": 20000,
+            "nullable": true,
+            "type": "string"
+          },
+          "attendeeUserIds": {
+            "description": "参与人用户 id 集合",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array",
+            "x-i18n-en": "Attendee user id set"
+          },
+          "content": {
+            "maxLength": 50000,
+            "nullable": true,
+            "type": "string"
+          },
+          "decisions": {
+            "description": "决议列表",
+            "items": {
+              "$ref": "#/components/schemas/MeetingDecisionInputDto"
+            },
+            "maxItems": 100,
+            "type": "array",
+            "x-i18n-en": "Decision list"
+          },
+          "meetingAt": {
+            "description": "会议时间（ISO 8601）",
+            "type": "string",
+            "x-i18n-en": "Meeting time (ISO 8601)"
+          },
+          "organizerUserId": {
+            "description": "组织者用户 id；普通用户只能填自己（缺省即当前用户）",
+            "type": "string",
+            "x-i18n-en": "Organizer user id; regular users may only pass themselves (defaults to the current user)"
+          },
+          "title": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "meetingAt"
+        ],
+        "type": "object"
+      },
       "CreateMemoryDto": {
         "properties": {
           "content": {
@@ -9828,6 +10394,83 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "CreateOnboardingRunDto": {
+        "properties": {
+          "employeeUserId": {
+            "description": "入职员工的用户 id（users.id，十进制数字串）",
+            "pattern": "^[0-9]{1,19}$",
+            "type": "string",
+            "x-i18n-en": "Onboarding employee user id (users.id, decimal digit string)"
+          },
+          "managerUserId": {
+            "description": "直属主管的用户 id（缺省 = 未指定主管）",
+            "nullable": true,
+            "pattern": "^[0-9]{1,19}$",
+            "type": "string",
+            "x-i18n-en": "Direct manager user id (default = no manager)"
+          },
+          "templateId": {
+            "description": "来源模板 id",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Source template id"
+          }
+        },
+        "required": [
+          "templateId",
+          "employeeUserId"
+        ],
+        "type": "object"
+      },
+      "CreateOnboardingTemplateDto": {
+        "properties": {
+          "department": {
+            "description": "适用部门（缺省 = 通用模板）",
+            "maxLength": 64,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Applicable department (default = generic template)"
+          },
+          "description": {
+            "description": "模板说明",
+            "maxLength": 2000,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Template description"
+          },
+          "enabled": {
+            "description": "是否启用，缺省 true",
+            "type": "boolean",
+            "x-i18n-en": "Whether enabled, default true"
+          },
+          "items": {
+            "description": "清单项（至少 1 项、最多 50 项，key 不得重复）",
+            "items": {
+              "$ref": "#/components/schemas/OnboardingTemplateItemDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Checklist items (1 to 50, keys must be unique)"
+          },
+          "name": {
+            "description": "模板名称",
+            "maxLength": 100,
+            "type": "string",
+            "x-i18n-en": "Template name"
+          },
+          "roleKey": {
+            "description": "适用岗位键（缺省 = 不限岗位）",
+            "maxLength": 64,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Applicable role key (default = any role)"
+          }
+        },
+        "required": [
+          "name",
+          "items"
         ],
         "type": "object"
       },
@@ -10103,6 +10746,40 @@
         ],
         "type": "object"
       },
+      "CreatePrivacyRequestDto": {
+        "properties": {
+          "confirm": {
+            "description": "erasure 必填二次确认串：\"ERASE <subjectUserId>\"",
+            "example": "ERASE 12",
+            "type": "string",
+            "x-i18n-en": "Confirmation string required for erasure: \"ERASE <subjectUserId>\""
+          },
+          "reason": {
+            "description": "申请理由（可选，最长 500）",
+            "type": "string",
+            "x-i18n-en": "Request reason (optional, at most 500)"
+          },
+          "subjectUserId": {
+            "description": "数据主体用户 id；缺省为当前用户（erasure 必填）",
+            "example": "12",
+            "type": "string",
+            "x-i18n-en": "Data subject user id; defaults to the current user (required for erasure)"
+          },
+          "type": {
+            "description": "export = 数据导出；erasure = 匿名化删除（仅 ADMIN）",
+            "enum": [
+              "export",
+              "erasure"
+            ],
+            "type": "string",
+            "x-i18n-en": "export = data export; erasure = anonymized erase (ADMIN only)"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
       "CreateProjectDto": {
         "properties": {
           "description": {
@@ -10121,6 +10798,56 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "CreatePromptTemplateDto": {
+        "properties": {
+          "body": {
+            "description": "模板正文，支持 {{var}} 占位（服务端据此提取 variables）",
+            "maxLength": 20000,
+            "type": "string",
+            "x-i18n-en": "Template body supporting {{var}} placeholders (the server extracts variables from it)"
+          },
+          "category": {
+            "description": "分类（可选，自由文本）",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Category (optional free text)"
+          },
+          "description": {
+            "description": "模板说明（可选）",
+            "maxLength": 500,
+            "type": "string",
+            "x-i18n-en": "Template description (optional)"
+          },
+          "teamKey": {
+            "description": "团队标识（仅 visibility=team 时有意义）",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Team key (meaningful only when visibility=team)"
+          },
+          "title": {
+            "description": "模板标题",
+            "maxLength": 120,
+            "type": "string",
+            "x-i18n-en": "Template title"
+          },
+          "visibility": {
+            "default": "private",
+            "description": "可见性：private 仅本人；team 团队共享；org 组织内全员",
+            "enum": [
+              "private",
+              "team",
+              "org"
+            ],
+            "type": "string",
+            "x-i18n-en": "Visibility: private is owner only; team is shared with the team; org is for the whole organization"
+          }
+        },
+        "required": [
+          "title",
+          "body"
         ],
         "type": "object"
       },
@@ -10225,6 +10952,40 @@
         },
         "required": [
           "presetId"
+        ],
+        "type": "object"
+      },
+      "CreateShiftHandoffDto": {
+        "properties": {
+          "handoffAt": {
+            "description": "交接时刻（ISO 8601）；缺省取服务端当前时间",
+            "type": "string",
+            "x-i18n-en": "Handoff instant (ISO 8601); defaults to the server's current time"
+          },
+          "shiftLabel": {
+            "description": "班次标签，如「2026-12-24 白班」",
+            "type": "string",
+            "x-i18n-en": "Shift label, e.g. \"2026-12-24 day shift\""
+          },
+          "summary": {
+            "description": "交接摘要（纯文本，禁夹带凭据）",
+            "type": "string",
+            "x-i18n-en": "Handoff summary (plain text, credentials are forbidden)"
+          },
+          "teamKey": {
+            "description": "团队标识（可空，最长 64）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Team key (optional, at most 64)"
+          },
+          "toUserId": {
+            "description": "接班人（users.id 或用户名）；可在 publish 前补填，发布时必填",
+            "type": "string",
+            "x-i18n-en": "Receiver (users.id or username); may be filled in before publish and is required at publish time"
+          }
+        },
+        "required": [
+          "shiftLabel"
         ],
         "type": "object"
       },
@@ -12955,6 +13716,30 @@
           "unitUsage",
           "startedAt",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "EffectiveApprovalDelegationDto": {
+        "properties": {
+          "delegation": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalDelegationViewDto"
+              }
+            ],
+            "description": "命中的有效委托；多命中取 startsAt 最新的一条，无命中为 null",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "The matched effective delegation; the latest startsAt wins when several match, null when none"
+          },
+          "matchedCount": {
+            "description": "命中条数（>1 表示存在多条重叠委托，已按最新选取）",
+            "type": "number",
+            "x-i18n-en": "Number of matches (>1 means several overlapping delegations existed and the newest was chosen)"
+          }
+        },
+        "required": [
+          "matchedCount"
         ],
         "type": "object"
       },
@@ -16109,6 +16894,20 @@
           "status",
           "createdAt"
         ],
+        "type": "object"
+      },
+      "EnsureKbDocReviewsDto": {
+        "properties": {
+          "docIds": {
+            "description": "限定文档主键（缺省扫描全部未归档文档，最多 200 个/次）",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Restricts document ids (by default every unarchived document is scanned, at most 200 per call)"
+          }
+        },
         "type": "object"
       },
       "EnterPlanDto": {
@@ -21052,6 +21851,26 @@
         ],
         "type": "object"
       },
+      "IngestPageDto": {
+        "properties": {
+          "title": {
+            "description": "显示标题；缺省取页面 <title>，再缺省取主机名 + 路径",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "Display title; defaults to the page <title>, then to hostname plus path"
+          },
+          "url": {
+            "description": "要导入的网页地址。只允许 http/https；内网 / 回环 / 云元数据地址与带凭据的 URL 一律拒绝",
+            "maxLength": 2048,
+            "type": "string",
+            "x-i18n-en": "Web page URL to ingest. Only http/https is allowed; private networks, loopback, cloud metadata addresses and URLs with credentials are always rejected"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
       "InstallCapabilityDto": {
         "properties": {
           "scopeId": {
@@ -21368,6 +22187,154 @@
         ],
         "type": "object"
       },
+      "KbDocReviewEnsureResultDto": {
+        "properties": {
+          "created": {
+            "description": "本次新建的复审记录数",
+            "type": "number",
+            "x-i18n-en": "Number of review records created this time"
+          },
+          "skipped": {
+            "description": "已有记录 / 唯一索引冲突而跳过的文档数",
+            "type": "number",
+            "x-i18n-en": "Documents skipped because a record already existed or the unique index conflicted"
+          }
+        },
+        "required": [
+          "created",
+          "skipped"
+        ],
+        "type": "object"
+      },
+      "KbDocReviewListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KbDocReviewViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "KbDocReviewStatsDto": {
+        "properties": {
+          "due": {
+            "description": "待复审（status=pending）数量",
+            "type": "number",
+            "x-i18n-en": "Pending review (status=pending) count"
+          },
+          "overdue": {
+            "description": "已逾期未复审（pending 且 dueAt < now）数量",
+            "type": "number",
+            "x-i18n-en": "Overdue unreviewed (pending with dueAt before now) count"
+          },
+          "reviewed": {
+            "description": "已复审（status=reviewed）数量",
+            "type": "number",
+            "x-i18n-en": "Reviewed (status=reviewed) count"
+          },
+          "total": {
+            "description": "复审记录总数",
+            "type": "number",
+            "x-i18n-en": "Total review records"
+          }
+        },
+        "required": [
+          "total",
+          "due",
+          "overdue",
+          "reviewed"
+        ],
+        "type": "object"
+      },
+      "KbDocReviewViewDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdByUserId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "docId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "docTitle": {
+            "description": "文档标题（文档缺失时为 null，不阻断列表）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Document title (null when the document is missing; the list is not blocked)"
+          },
+          "dueAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lastNotifiedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "lastReviewedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "notes": {
+            "nullable": true,
+            "type": "string"
+          },
+          "ownerUserId": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "reviewed",
+              "snoozed"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "docId",
+          "ownerUserId",
+          "dueAt",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "KbDocVersionResponseDto": {
         "properties": {
           "content": {
@@ -21430,6 +22397,124 @@
           "tags",
           "savedByUserId",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "KbIngestResultDto": {
+        "properties": {
+          "changed": {
+            "description": "内容是否发生了变化（false = hash 未变，只更新了 lastFetchedAt）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the content changed (false = hash unchanged, only lastFetchedAt was updated)"
+          },
+          "docId": {
+            "description": "生成或更新的知识文档 id",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Generated or updated knowledge document id"
+          },
+          "source": {
+            "$ref": "#/components/schemas/KbSourceViewDto"
+          }
+        },
+        "required": [
+          "source",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "KbSourceListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KbSourceViewDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "KbSourceViewDto": {
+        "properties": {
+          "contentHash": {
+            "description": "内容指纹（标题 + 正文的 sha256，64 hex）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Content fingerprint (sha256 of title plus body, 64 hex)"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Creation time"
+          },
+          "createdByUserId": {
+            "description": "创建者用户 id",
+            "type": "string",
+            "x-i18n-en": "Creator user id"
+          },
+          "docId": {
+            "description": "生成的知识文档 id；未入库为 null",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Generated knowledge document id; null when not stored"
+          },
+          "errorMessage": {
+            "description": "失败原因",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Failure reason"
+          },
+          "id": {
+            "description": "来源 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Source ID (uuid)"
+          },
+          "lastFetchedAt": {
+            "description": "最近一次抓取时间（成功与失败都会写）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Last fetch time (written on success and failure)"
+          },
+          "status": {
+            "description": "同步状态",
+            "enum": [
+              "pending",
+              "ready",
+              "failed"
+            ],
+            "type": "string",
+            "x-i18n-en": "Sync status"
+          },
+          "title": {
+            "description": "显示标题",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Display title"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Update time"
+          },
+          "url": {
+            "description": "规范化后的 URL",
+            "type": "string",
+            "x-i18n-en": "Normalized URL"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "status",
+          "createdByUserId",
+          "createdAt",
+          "updatedAt"
         ],
         "type": "object"
       },
@@ -21918,6 +23003,235 @@
           "name",
           "description",
           "inputSchema"
+        ],
+        "type": "object"
+      },
+      "MeetingActionItemInputDto": {
+        "properties": {
+          "dueAt": {
+            "description": "截止时间（ISO 8601，可选）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Due time (ISO 8601, optional)"
+          },
+          "ownerUserId": {
+            "description": "行动项负责人（JWT 用户 id 字符串，可选）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Action item owner (JWT user id string, optional)"
+          },
+          "taskId": {
+            "description": "只读：已生成任务 id。客户端提交值不生效，仅保留同下标且标题未变的既有链接",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Read-only: the generated task id. Client-supplied values are ignored and only an existing link with the same index and an unchanged title is kept"
+          },
+          "title": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "MeetingActionItemTaskResultDto": {
+        "properties": {
+          "index": {
+            "description": "行动项下标",
+            "type": "number",
+            "x-i18n-en": "Action item index"
+          },
+          "taskId": {
+            "description": "新建任务 id",
+            "type": "string",
+            "x-i18n-en": "Created task id"
+          }
+        },
+        "required": [
+          "index",
+          "taskId"
+        ],
+        "type": "object"
+      },
+      "MeetingActionItemViewDto": {
+        "properties": {
+          "dueAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "ownerUserId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "taskId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "MeetingDecisionInputDto": {
+        "properties": {
+          "ownerUserId": {
+            "description": "决议负责人（JWT 用户 id 字符串，可选）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Decision owner (JWT user id string, optional)"
+          },
+          "text": {
+            "maxLength": 2000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "MeetingDecisionViewDto": {
+        "properties": {
+          "ownerUserId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "MeetingNoteExportDto": {
+        "properties": {
+          "content": {
+            "description": "Markdown 正文（议程 / 内容 / 决议 / 行动项与任务链接）",
+            "type": "string",
+            "x-i18n-en": "Markdown body (agenda / content / decisions / action items and task links)"
+          },
+          "fileName": {
+            "description": "建议下载文件名（meeting-note-<id>.md）",
+            "type": "string",
+            "x-i18n-en": "Suggested download filename (meeting-note-<id>.md)"
+          }
+        },
+        "required": [
+          "fileName",
+          "content"
+        ],
+        "type": "object"
+      },
+      "MeetingNoteListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MeetingNoteViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "MeetingNoteViewDto": {
+        "properties": {
+          "actionItems": {
+            "items": {
+              "$ref": "#/components/schemas/MeetingActionItemViewDto"
+            },
+            "type": "array"
+          },
+          "agenda": {
+            "nullable": true,
+            "type": "string"
+          },
+          "attendeeUserIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "content": {
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdByUserId": {
+            "type": "string"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/MeetingDecisionViewDto"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "meetingAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "organizerUserId": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "final"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "meetingAt",
+          "organizerUserId",
+          "attendeeUserIds",
+          "decisions",
+          "actionItems",
+          "status",
+          "createdByUserId",
+          "createdAt",
+          "updatedAt"
         ],
         "type": "object"
       },
@@ -23322,6 +24636,34 @@
         ],
         "type": "object"
       },
+      "NotifyApprovalDelegationResultDto": {
+        "properties": {
+          "delegation": {
+            "$ref": "#/components/schemas/ApprovalDelegationViewDto"
+          },
+          "delivered": {
+            "description": "站内通知是否写入成功",
+            "type": "boolean",
+            "x-i18n-en": "Whether the in-app notification was written"
+          },
+          "reason": {
+            "description": "未送达原因（delivered=true 时为 null）",
+            "enum": [
+              "notifier_unavailable",
+              "delegate_user_invalid",
+              "notify_failed"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Undelivered reason (null when delivered=true)"
+          }
+        },
+        "required": [
+          "delegation",
+          "delivered"
+        ],
+        "type": "object"
+      },
       "OAuthAuthorizeDecisionDto": {
         "properties": {
           "clientId": {
@@ -23753,6 +25095,313 @@
         },
         "required": [
           "enabled"
+        ],
+        "type": "object"
+      },
+      "OnboardingRunItemViewDto": {
+        "properties": {
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "doneAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "dueAt": {
+            "description": "绝对截止时间（ISO8601）；模板项无偏移时为 null",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Absolute due time (ISO8601); null when the template item has no offset"
+          },
+          "dueOffsetDays": {
+            "nullable": true,
+            "type": "number"
+          },
+          "key": {
+            "type": "string"
+          },
+          "note": {
+            "nullable": true,
+            "type": "string"
+          },
+          "ownerRole": {
+            "nullable": true,
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "done"
+        ],
+        "type": "object"
+      },
+      "OnboardingRunListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OnboardingRunViewDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "OnboardingRunProgressDto": {
+        "properties": {
+          "done": {
+            "description": "已完成项数",
+            "type": "number",
+            "x-i18n-en": "Completed item count"
+          },
+          "overdue": {
+            "description": "逾期未完成项数（仅 active 实例统计）",
+            "type": "number",
+            "x-i18n-en": "Overdue unfinished item count (active runs only)"
+          },
+          "percent": {
+            "description": "完成百分比（0-100，四舍五入）",
+            "type": "number",
+            "x-i18n-en": "Completion percentage (0-100, rounded)"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "completed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "total": {
+            "description": "清单项总数",
+            "type": "number",
+            "x-i18n-en": "Total item count"
+          }
+        },
+        "required": [
+          "runId",
+          "status",
+          "total",
+          "done",
+          "overdue",
+          "percent"
+        ],
+        "type": "object"
+      },
+      "OnboardingRunViewDto": {
+        "properties": {
+          "completedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdByUserId": {
+            "type": "string"
+          },
+          "dueAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "employeeUserId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OnboardingRunItemViewDto"
+            },
+            "type": "array"
+          },
+          "managerUserId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "completed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "templateId": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "templateId",
+          "employeeUserId",
+          "status",
+          "startedAt",
+          "items",
+          "createdByUserId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "OnboardingTemplateItemDto": {
+        "properties": {
+          "description": {
+            "description": "清单项说明",
+            "maxLength": 500,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Item description"
+          },
+          "dueOffsetDays": {
+            "description": "自入职起始日起算的截止偏移（自然日）",
+            "maximum": 365,
+            "minimum": 0,
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Due offset in calendar days from the onboarding start"
+          },
+          "key": {
+            "description": "清单项稳定标识（模板内唯一，字母数字开头，允许 - 与 _）",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Stable item key (unique within the template, starts alphanumeric, allows - and _)"
+          },
+          "ownerRole": {
+            "description": "责任角色（`hr` / `manager` / `buddy` / `employee` / `it` 等）",
+            "maxLength": 32,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Responsible role (`hr` / `manager` / `buddy` / `employee` / `it` etc.)"
+          },
+          "title": {
+            "description": "清单项标题（如「开通企业邮箱」）",
+            "maxLength": 120,
+            "type": "string",
+            "x-i18n-en": "Item title (e.g. \"set up the corporate mailbox\")"
+          }
+        },
+        "required": [
+          "key",
+          "title"
+        ],
+        "type": "object"
+      },
+      "OnboardingTemplateItemViewDto": {
+        "properties": {
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "dueOffsetDays": {
+            "nullable": true,
+            "type": "number"
+          },
+          "key": {
+            "type": "string"
+          },
+          "ownerRole": {
+            "nullable": true,
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title"
+        ],
+        "type": "object"
+      },
+      "OnboardingTemplateListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OnboardingTemplateViewDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "OnboardingTemplateViewDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdByUserId": {
+            "type": "string"
+          },
+          "department": {
+            "nullable": true,
+            "type": "string"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OnboardingTemplateItemViewDto"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "roleKey": {
+            "nullable": true,
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "items",
+          "enabled",
+          "createdByUserId",
+          "createdAt",
+          "updatedAt"
         ],
         "type": "object"
       },
@@ -24818,6 +26467,23 @@
         ],
         "type": "object"
       },
+      "PatchOnboardingRunItemDto": {
+        "properties": {
+          "done": {
+            "description": "是否已完成",
+            "type": "boolean",
+            "x-i18n-en": "Whether it is completed"
+          },
+          "note": {
+            "description": "备注（null / 空串 = 清空）",
+            "maxLength": 500,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Note (null / empty string clears it)"
+          }
+        },
+        "type": "object"
+      },
       "PlanCardAiSuggestionsDto": {
         "properties": {
           "acceptanceText": {
@@ -25390,6 +27056,118 @@
         ],
         "type": "object"
       },
+      "PrivacyRequestListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PrivacyRequestViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "PrivacyRequestViewDto": {
+        "properties": {
+          "approvedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "approvedByUserId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "completedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "errorMessage": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "requestedByUserId": {
+            "description": "发起人用户 id",
+            "type": "string",
+            "x-i18n-en": "Requester user id"
+          },
+          "result": {
+            "additionalProperties": true,
+            "description": "导出快照或删除摘要（仅详情返回）",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "Export snapshot or erasure summary (detail responses only)"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "processing",
+              "completed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "subjectUserId": {
+            "description": "数据主体用户 id",
+            "type": "string",
+            "x-i18n-en": "Data subject user id"
+          },
+          "type": {
+            "enum": [
+              "export",
+              "erasure"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "subjectUserId",
+          "requestedByUserId",
+          "type",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "ProjectDeleteResponseDto": {
         "properties": {
           "deleted": {
@@ -25847,6 +27625,174 @@
         },
         "type": "object"
       },
+      "PromptTemplateFavoriteResultDto": {
+        "properties": {
+          "favorited": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "favorited"
+        ],
+        "type": "object"
+      },
+      "PromptTemplateListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PromptTemplateViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "PromptTemplateRenderResultDto": {
+        "properties": {
+          "text": {
+            "description": "渲染后的正文（纯文本替换，不做表达式求值）",
+            "type": "string",
+            "x-i18n-en": "Rendered body (plain text substitution, no expression evaluation)"
+          },
+          "usedVariables": {
+            "description": "本次实际替换的变量名（按首次出现顺序）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Variable names actually substituted this time (in first-appearance order)"
+          }
+        },
+        "required": [
+          "text",
+          "usedVariables"
+        ],
+        "type": "object"
+      },
+      "PromptTemplateUseResultDto": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "usageCount": {
+            "description": "自增后的累计使用次数",
+            "type": "number",
+            "x-i18n-en": "Total usage count after increment"
+          }
+        },
+        "required": [
+          "id",
+          "usageCount"
+        ],
+        "type": "object"
+      },
+      "PromptTemplateViewDto": {
+        "properties": {
+          "archivedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "category": {
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "favorited": {
+            "description": "当前用户是否已收藏",
+            "type": "boolean",
+            "x-i18n-en": "Whether the current user favorited it"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isMine": {
+            "description": "当前用户是否为属主",
+            "type": "boolean",
+            "x-i18n-en": "Whether the current user is the owner"
+          },
+          "ownerUserId": {
+            "type": "string"
+          },
+          "teamKey": {
+            "nullable": true,
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "usageCount": {
+            "type": "number"
+          },
+          "variables": {
+            "description": "从正文提取的变量名",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Variable names extracted from the body"
+          },
+          "version": {
+            "type": "number"
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "team",
+              "org"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "body",
+          "variables",
+          "visibility",
+          "ownerUserId",
+          "usageCount",
+          "version",
+          "createdAt",
+          "updatedAt",
+          "favorited",
+          "isMine"
+        ],
+        "type": "object"
+      },
       "PublicHealthDto": {
         "properties": {
           "status": {
@@ -26131,6 +28077,17 @@
           "deploymentCount",
           "packageFileWillBeDeleted"
         ],
+        "type": "object"
+      },
+      "RenderPromptTemplateDto": {
+        "properties": {
+          "variables": {
+            "additionalProperties": true,
+            "description": "变量取值表（键为变量名；缺失的变量会 400 并在 params.missing 列出）",
+            "type": "object",
+            "x-i18n-en": "Variable value map (keyed by variable name; missing variables return 400 and are listed in params.missing)"
+          }
+        },
         "type": "object"
       },
       "RenewEmployeeResourceLeaseDto": {
@@ -27168,6 +29125,157 @@
         ],
         "type": "object"
       },
+      "SearchGroupDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SearchItemDto"
+            },
+            "type": "array"
+          },
+          "label": {
+            "description": "服务端中文兜底标签；前端按 type 走自己的 i18n",
+            "type": "string",
+            "x-i18n-en": "Chinese fallback label from the server; the frontend uses its own i18n keyed by type"
+          },
+          "type": {
+            "enum": [
+              "tasks",
+              "sops",
+              "employees",
+              "kbDocs",
+              "sessions",
+              "skills",
+              "projects"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "label",
+          "items"
+        ],
+        "type": "object"
+      },
+      "SearchItemDto": {
+        "properties": {
+          "href": {
+            "description": "前端目标页路径（只用已存在的路由）",
+            "type": "string",
+            "x-i18n-en": "Frontend target path (existing routes only)"
+          },
+          "id": {
+            "type": "string"
+          },
+          "subtitle": {
+            "description": "副标题（描述 / 目录 / 状态等，可为空）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Subtitle (description / folder / status etc., may be empty)"
+          },
+          "title": {
+            "description": "展示标题（缺失时由服务层回填可读兜底）",
+            "type": "string",
+            "x-i18n-en": "Display title (the service backfills a readable fallback when missing)"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "href",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "SearchResultDto": {
+        "properties": {
+          "groups": {
+            "description": "按白名单顺序返回的非空分组；无命中的分组不出现",
+            "items": {
+              "$ref": "#/components/schemas/SearchGroupDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Non-empty groups returned in whitelist order; groups without hits are omitted"
+          },
+          "query": {
+            "description": "归一化后的关键词（用于回显）",
+            "type": "string",
+            "x-i18n-en": "Normalized keyword (for echo)"
+          },
+          "truncated": {
+            "description": "是否有分组命中超过 limit（每组至多返回 limit 条）",
+            "type": "boolean",
+            "x-i18n-en": "Whether any group had more hits than limit (each group returns at most limit rows)"
+          }
+        },
+        "required": [
+          "query",
+          "groups",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "SearchSuggestItemDto": {
+        "properties": {
+          "href": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "tasks",
+              "sops",
+              "employees",
+              "kbDocs",
+              "sessions",
+              "skills",
+              "projects"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "title",
+          "href"
+        ],
+        "type": "object"
+      },
+      "SearchSuggestResultDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SearchSuggestItemDto"
+            },
+            "type": "array"
+          },
+          "query": {
+            "type": "string"
+          },
+          "truncated": {
+            "description": "是否有类型命中超过 limit",
+            "type": "boolean",
+            "x-i18n-en": "Whether any type had more hits than limit"
+          }
+        },
+        "required": [
+          "query",
+          "items",
+          "truncated"
+        ],
+        "type": "object"
+      },
       "SemanticPolicyLayerDto": {
         "properties": {
           "config": {
@@ -27565,6 +29673,247 @@
         ],
         "type": "object"
       },
+      "ShiftHandoffContextDto": {
+        "properties": {
+          "activeSessions": {
+            "$ref": "#/components/schemas/ShiftHandoffCountDto"
+          },
+          "collectedAt": {
+            "type": "string"
+          },
+          "degraded": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "oncall": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftHandoffOncallDutyDto"
+            },
+            "type": "array"
+          },
+          "openTasks": {
+            "$ref": "#/components/schemas/ShiftHandoffOpenTasksDto"
+          },
+          "pendingApprovals": {
+            "$ref": "#/components/schemas/ShiftHandoffCountDto"
+          }
+        },
+        "required": [
+          "openTasks",
+          "pendingApprovals",
+          "activeSessions",
+          "oncall",
+          "collectedAt",
+          "degraded"
+        ],
+        "type": "object"
+      },
+      "ShiftHandoffCountDto": {
+        "properties": {
+          "count": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
+      "ShiftHandoffCurrentDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftHandoffViewDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ShiftHandoffListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftHandoffViewDto"
+            },
+            "type": "array"
+          },
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftHandoffViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "list",
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "ShiftHandoffOncallDutyDto": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scheduleId": {
+            "type": "string"
+          },
+          "userId": {
+            "nullable": true,
+            "type": "number"
+          },
+          "via": {
+            "enum": [
+              "override",
+              "rotation",
+              "none"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "scheduleId",
+          "name",
+          "userId",
+          "via"
+        ],
+        "type": "object"
+      },
+      "ShiftHandoffOpenTaskRefDto": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "ShiftHandoffOpenTasksDto": {
+        "properties": {
+          "count": {
+            "description": "未结任务总数（不受 items 上限影响）",
+            "type": "number",
+            "x-i18n-en": "Total open tasks (not affected by the items cap)"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftHandoffOpenTaskRefDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "items"
+        ],
+        "type": "object"
+      },
+      "ShiftHandoffViewDto": {
+        "properties": {
+          "acknowledgedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "context": {
+            "$ref": "#/components/schemas/ShiftHandoffContextDto"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "fromUserId": {
+            "type": "string"
+          },
+          "handoffAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "publishedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "shiftLabel": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published",
+              "acknowledged",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "teamKey": {
+            "nullable": true,
+            "type": "string"
+          },
+          "toUserId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "teamKey",
+          "shiftLabel",
+          "fromUserId",
+          "toUserId",
+          "status",
+          "summary",
+          "context",
+          "handoffAt",
+          "publishedAt",
+          "acknowledgedAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "SimpleOkResponseDto": {
         "properties": {
           "ok": {
@@ -27649,6 +29998,21 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "SnoozeKbDocReviewDto": {
+        "properties": {
+          "days": {
+            "description": "延后天数（1~90）",
+            "maximum": 90,
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Snooze days (1-90)"
+          }
+        },
+        "required": [
+          "days"
         ],
         "type": "object"
       },
@@ -28569,6 +30933,75 @@
         },
         "required": [
           "message"
+        ],
+        "type": "object"
+      },
+      "SubmitAgentFeedbackDto": {
+        "properties": {
+          "comment": {
+            "description": "自由评论（可选）",
+            "maxLength": 1000,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Free-form comment (optional)"
+          },
+          "employeeId": {
+            "description": "归属数字员工 id（可空）",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Owning digital employee id (optional)"
+          },
+          "messageRef": {
+            "description": "消息定位；与 sessionId 成对出现，同时决定是否 upsert",
+            "maxLength": 128,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Message reference; paired with sessionId and decides whether the write upserts"
+          },
+          "model": {
+            "description": "回答所用模型标识（可空）",
+            "maxLength": 128,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Model identifier used for the answer (optional)"
+          },
+          "rating": {
+            "description": "评价：`up`（赞）/ `down`（踩）",
+            "enum": [
+              "up",
+              "down"
+            ],
+            "type": "string",
+            "x-i18n-en": "Rating: `up` (like) / `down` (dislike)"
+          },
+          "reasonTags": {
+            "description": "差评原因机器码（最多 5 项，可不传）",
+            "items": {
+              "enum": [
+                "irrelevant",
+                "incorrect",
+                "slow",
+                "verbose",
+                "format",
+                "other"
+              ],
+              "type": "string"
+            },
+            "maxItems": 5,
+            "type": "array",
+            "x-i18n-en": "Dislike reason machine codes (at most 5, optional)"
+          },
+          "sessionId": {
+            "description": "会话 id；与 messageRef 必须成对出现（只给一个由服务层返回 AGENT_FEEDBACK_PAIR_INVALID）",
+            "maxLength": 64,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Session id; must be provided together with messageRef (passing only one returns AGENT_FEEDBACK_PAIR_INVALID from the service)"
+          }
+        },
+        "required": [
+          "rating"
         ],
         "type": "object"
       },
@@ -31022,6 +33455,43 @@
         },
         "type": "object"
       },
+      "UpdateApprovalDelegationDto": {
+        "properties": {
+          "delegateUserId": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "启停翻转",
+            "type": "boolean",
+            "x-i18n-en": "Enable / disable toggle"
+          },
+          "endsAt": {
+            "description": "生效结束时刻（ISO 8601）",
+            "type": "string",
+            "x-i18n-en": "Effective end instant (ISO 8601)"
+          },
+          "reason": {
+            "maxLength": 500,
+            "nullable": true,
+            "type": "string"
+          },
+          "sourceScope": {
+            "enum": [
+              "all",
+              "agent_approval",
+              "employee_grant_request"
+            ],
+            "type": "string"
+          },
+          "startsAt": {
+            "description": "生效开始时刻（ISO 8601）",
+            "type": "string",
+            "x-i18n-en": "Effective start instant (ISO 8601)"
+          }
+        },
+        "type": "object"
+      },
       "UpdateBusinessObjectDto": {
         "properties": {
           "aclScope": {
@@ -31569,6 +34039,30 @@
         ],
         "type": "object"
       },
+      "UpdateKbDocReviewDto": {
+        "properties": {
+          "dueAt": {
+            "description": "新的复审到期时间（ISO 8601）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "New review due time (ISO 8601)"
+          },
+          "notes": {
+            "description": "复审备注（传空串表示清空）",
+            "maxLength": 500,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Review note (an empty string clears it)"
+          },
+          "ownerUserId": {
+            "description": "新负责人用户 id（十进制用户主键字符串）",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "New owner user id (decimal user primary key as a string)"
+          }
+        },
+        "type": "object"
+      },
       "UpdateMcpClientDto": {
         "properties": {
           "allowPrivateNetwork": {
@@ -31610,6 +34104,56 @@
             "maxLength": 500,
             "type": "string",
             "x-i18n-en": "Streamable MCP transport endpoint URL (HTTP/HTTPS only)"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateMeetingNoteDto": {
+        "properties": {
+          "actionItems": {
+            "items": {
+              "$ref": "#/components/schemas/MeetingActionItemInputDto"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "agenda": {
+            "maxLength": 20000,
+            "nullable": true,
+            "type": "string"
+          },
+          "attendeeUserIds": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "content": {
+            "maxLength": 50000,
+            "nullable": true,
+            "type": "string"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/MeetingDecisionInputDto"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "meetingAt": {
+            "description": "会议时间（ISO 8601）",
+            "type": "string",
+            "x-i18n-en": "Meeting time (ISO 8601)"
+          },
+          "organizerUserId": {
+            "description": "组织者用户 id；仅管理员可改为他人",
+            "type": "string",
+            "x-i18n-en": "Organizer user id; only ADMIN may set someone else"
+          },
+          "title": {
+            "maxLength": 200,
+            "type": "string"
           }
         },
         "type": "object"
@@ -31737,6 +34281,43 @@
         },
         "type": "object"
       },
+      "UpdateOnboardingTemplateDto": {
+        "properties": {
+          "department": {
+            "maxLength": 64,
+            "nullable": true,
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 2000,
+            "nullable": true,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "是否启用",
+            "type": "boolean",
+            "x-i18n-en": "Whether enabled"
+          },
+          "items": {
+            "description": "整组替换清单项（key 不得重复）",
+            "items": {
+              "$ref": "#/components/schemas/OnboardingTemplateItemDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Replaces the whole checklist (keys must be unique)"
+          },
+          "name": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "roleKey": {
+            "maxLength": 64,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "UpdateOncallScheduleDto": {
         "properties": {
           "anchorAt": {
@@ -31833,6 +34414,51 @@
         },
         "type": "object"
       },
+      "UpdatePromptTemplateDto": {
+        "properties": {
+          "body": {
+            "description": "模板正文（改动后服务端重算 variables）",
+            "maxLength": 20000,
+            "type": "string",
+            "x-i18n-en": "Template body (the server recomputes variables after changes)"
+          },
+          "category": {
+            "description": "分类（传空串表示清空）",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Category (an empty string clears it)"
+          },
+          "description": {
+            "description": "模板说明（传空串表示清空）",
+            "maxLength": 500,
+            "type": "string",
+            "x-i18n-en": "Template description (an empty string clears it)"
+          },
+          "teamKey": {
+            "description": "团队标识（传空串表示清空）",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Team key (an empty string clears it)"
+          },
+          "title": {
+            "description": "模板标题",
+            "maxLength": 120,
+            "type": "string",
+            "x-i18n-en": "Template title"
+          },
+          "visibility": {
+            "description": "可见性",
+            "enum": [
+              "private",
+              "team",
+              "org"
+            ],
+            "type": "string",
+            "x-i18n-en": "Visibility"
+          }
+        },
+        "type": "object"
+      },
       "UpdateRunPresetDto": {
         "properties": {
           "description": {
@@ -31880,6 +34506,27 @@
           },
           "enabled": {
             "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateShiftHandoffDto": {
+        "properties": {
+          "summary": {
+            "description": "交接摘要（纯文本）",
+            "type": "string",
+            "x-i18n-en": "Handoff summary (plain text)"
+          },
+          "teamKey": {
+            "description": "团队标识",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Team key"
+          },
+          "toUserId": {
+            "description": "接班人（users.id 或用户名）",
+            "type": "string",
+            "x-i18n-en": "Receiver (users.id or username)"
           }
         },
         "type": "object"
@@ -34968,6 +37615,264 @@
         "tags": [
           "SopCollab"
         ]
+      }
+    },
+    "/agent-feedback": {
+      "post": {
+        "description": "同一 (sessionId, messageRef, userId) 重复提交改为更新（只留一行）；sessionId 与 messageRef 必须成对出现；reasonTags 仅接受白名单机器码，最多 5 项。",
+        "operationId": "AgentFeedbackController_submit",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitAgentFeedbackDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentFeedbackViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "提交 / 更新自己对某条 AI 回答的反馈",
+        "tags": [
+          "Agent Feedback"
+        ],
+        "x-i18n-en": {
+          "description": "Repeated submissions for the same (sessionId, messageRef, userId) turn into an update (one row only); sessionId and messageRef must be provided together; reasonTags accept whitelisted machine codes only, at most 5 items.",
+          "summary": "Submit or update your own feedback on an AI answer"
+        }
+      }
+    },
+    "/agent-feedback/mine": {
+      "get": {
+        "description": "只返回当前 JWT 用户的反馈，不接受调用方指定他人。",
+        "operationId": "AgentFeedbackController_mine",
+        "parameters": [
+          {
+            "description": "只看某个会话下的反馈",
+            "in": "query",
+            "name": "sessionId",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "x-i18n-en": "Only feedback under one session"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentFeedbackListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "查询自己的反馈（可按会话过滤，按时间倒序）",
+        "tags": [
+          "Agent Feedback"
+        ],
+        "x-i18n-en": {
+          "description": "Returns the current JWT user's feedback only and never accepts another user id.",
+          "summary": "List your own feedback (filterable by session, newest first)"
+        }
+      }
+    },
+    "/agent-feedback/recent": {
+      "get": {
+        "description": "`limit` 上限 100（缺省 20）；`rating` 可选 `up` / `down`。评论做邮箱 / 手机号 / IPv4 / 长数字脱敏。",
+        "operationId": "AgentFeedbackController_recent",
+        "parameters": [
+          {
+            "description": "返回条数上限",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Maximum number of records to return"
+          },
+          {
+            "description": "只看赞 / 踩",
+            "in": "query",
+            "name": "rating",
+            "required": false,
+            "schema": {
+              "enum": [
+                "up",
+                "down"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Only up / down"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentFeedbackRecentListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "管理面：最近反馈（含评论，已脱敏并按 500 字截断）",
+        "tags": [
+          "Agent Feedback"
+        ],
+        "x-i18n-en": {
+          "description": "`limit` is capped at 100 (default 20); `rating` may be `up` or `down`. Comments are scrubbed for emails, phone numbers, IPv4 and long digit runs.",
+          "summary": "Admin: recent feedback (with comments, scrubbed and truncated to 500 characters)"
+        }
+      }
+    },
+    "/agent-feedback/stats": {
+      "get": {
+        "description": "缺省窗口近 30 天；`from` / `to` 均为可空 ISO 时间。`down` 反馈的 `reasonTags` 参与原因分布。",
+        "operationId": "AgentFeedbackController_stats",
+        "parameters": [
+          {
+            "description": "起始时间（含）；缺省 = 近 30 天",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "x-i18n-en": "Start time (inclusive); defaults to the last 30 days"
+          },
+          {
+            "description": "结束时间（含）；缺省 = 当前时刻",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "x-i18n-en": "End time (inclusive); defaults to now"
+          },
+          {
+            "description": "只看某个数字员工",
+            "in": "query",
+            "name": "employeeId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Only one digital employee"
+          },
+          {
+            "description": "只看某个模型",
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "x-i18n-en": "Only one model"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentFeedbackStatsDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "管理面：AI 回答质量统计（总量 / 好评率 / 按天 / 按员工 / 按模型 / 差评原因）",
+        "tags": [
+          "Agent Feedback"
+        ],
+        "x-i18n-en": {
+          "description": "The default window is the last 30 days; `from` / `to` are optional ISO timestamps. `reasonTags` of `down` feedback feed the reason distribution.",
+          "summary": "Admin: AI answer quality statistics (totals / positive rate / per day / per employee / per model / dislike reasons)"
+        }
+      }
+    },
+    "/agent-feedback/{id}": {
+      "delete": {
+        "description": "非本人或不存在的反馈一律 404（不暴露存在性）。",
+        "operationId": "AgentFeedbackController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已删除",
+            "x-i18n-en": "Deleted"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "删除自己的反馈",
+        "tags": [
+          "Agent Feedback"
+        ],
+        "x-i18n-en": {
+          "description": "Feedback that is not mine or does not exist always returns 404 (existence is never leaked).",
+          "summary": "Delete your own feedback"
+        }
       }
     },
     "/agent-plan/cards/{id}": {
@@ -41038,6 +43943,268 @@
         ],
         "x-i18n-en": {
           "summary": "Update SLA reminder rule"
+        }
+      }
+    },
+    "/approval-delegations": {
+      "post": {
+        "description": "普通用户只能以自己为委托人，ADMIN 可代建；校验时间窗、不能委托给自己、同一委托人同来源的有效时间窗不得重叠（重叠 409）。",
+        "operationId": "ApprovalDelegationController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApprovalDelegationDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalDelegationViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "创建外出委托",
+        "tags": [
+          "Approval Delegations"
+        ],
+        "x-i18n-en": {
+          "description": "Regular users can only delegate for themselves while ADMIN can create on behalf of others; the window is validated, self-delegation is rejected, and effective windows of the same delegator and source must not overlap (409).",
+          "summary": "Create an out-of-office delegation"
+        }
+      }
+    },
+    "/approval-delegations/effective": {
+      "get": {
+        "description": "多命中取 startsAt 最新的一条；matchedCount 如实给出命中条数。",
+        "operationId": "ApprovalDelegationController_effective",
+        "parameters": [
+          {
+            "description": "受托人用户 id；缺省为当前 JWT 用户（非本人仅 ADMIN 可查）",
+            "in": "query",
+            "name": "userId",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "x-i18n-en": "Delegate user id; defaults to the current JWT user (querying someone else is ADMIN-only)"
+          },
+          {
+            "description": "按来源过滤；缺省 / `all` 表示不限来源",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "agent_approval",
+                "employee_grant_request"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by source; omitted or `all` means any source"
+          },
+          {
+            "description": "判定时刻（ISO 8601）；缺省为当前时刻",
+            "in": "query",
+            "name": "at",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Evaluation instant (ISO 8601); defaults to now"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveApprovalDelegationDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "查询某受托人在指定时刻命中的有效委托（仅本人或 ADMIN）",
+        "tags": [
+          "Approval Delegations"
+        ],
+        "x-i18n-en": {
+          "description": "When multiple rows match, the one with the latest startsAt wins; matchedCount reports the real number of matches.",
+          "summary": "Effective delegation for a delegate at a given instant (self or ADMIN only)"
+        }
+      }
+    },
+    "/approval-delegations/mine": {
+      "get": {
+        "operationId": "ApprovalDelegationController_mine",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalDelegationMineDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "当前用户给出与收到的委托（分两组，各按开始时间倒序）",
+        "tags": [
+          "Approval Delegations"
+        ],
+        "x-i18n-en": {
+          "summary": "Delegations the current user gave and received (two groups, each ordered by start time descending)"
+        }
+      }
+    },
+    "/approval-delegations/{id}": {
+      "delete": {
+        "operationId": "ApprovalDelegationController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已删除",
+            "x-i18n-en": "Deleted"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "删除委托（仅委托人本人或 ADMIN）",
+        "tags": [
+          "Approval Delegations"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete a delegation (delegator or ADMIN only)"
+        }
+      },
+      "patch": {
+        "operationId": "ApprovalDelegationController_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateApprovalDelegationDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalDelegationViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "局部更新委托（仅委托人本人或 ADMIN）",
+        "tags": [
+          "Approval Delegations"
+        ],
+        "x-i18n-en": {
+          "summary": "Partially update a delegation (delegator or ADMIN only)"
+        }
+      }
+    },
+    "/approval-delegations/{id}/notify": {
+      "post": {
+        "description": "不受自动提醒节流约束；投递成功才刷新 lastNotifiedAt，失败如实回传 reason。",
+        "operationId": "ApprovalDelegationController_notify",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifyApprovalDelegationResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "手动把委托摘要发给受托人（仅委托人本人或 ADMIN）",
+        "tags": [
+          "Approval Delegations"
+        ],
+        "x-i18n-en": {
+          "description": "Not subject to the automatic reminder throttle; lastNotifiedAt is refreshed only when delivery succeeds and failures return the real reason.",
+          "summary": "Manually send the delegation summary to the delegate (delegator or ADMIN only)"
         }
       }
     },
@@ -55491,6 +58658,353 @@
         }
       }
     },
+    "/kb-doc-reviews": {
+      "get": {
+        "description": "非管理员只看自己负责的记录；ADMIN 默认看全量。",
+        "operationId": "KbDocReviewController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按复审状态过滤",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "reviewed",
+                "snoozed"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by review status"
+          },
+          {
+            "description": "true 时只看当前用户负责的记录（管理员默认看全量）",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            },
+            "x-i18n-en": "When true, only records owned by the current user (ADMIN defaults to everything)"
+          },
+          {
+            "description": "true 时只看已逾期未复审（pending 且 dueAt < 当前时间）",
+            "in": "query",
+            "name": "overdue",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            },
+            "x-i18n-en": "When true, only overdue unreviewed rows (pending with dueAt before now)"
+          },
+          {
+            "description": "按负责人过滤（仅管理员生效；非管理员恒按当前用户收口）。十进制用户主键字符串",
+            "in": "query",
+            "name": "ownerUserId",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by owner (ADMIN only; non-admins are always narrowed to themselves). Decimal user primary key as a string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbDocReviewListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "分页查询复审记录（状态 / 本人 / 逾期过滤）",
+        "tags": [
+          "KB Doc Review"
+        ],
+        "x-i18n-en": {
+          "description": "Non-admins see only the records they own; ADMIN defaults to everything.",
+          "summary": "Paginated review records (status / mine / overdue filters)"
+        }
+      }
+    },
+    "/kb-doc-reviews/ensure": {
+      "post": {
+        "description": "默认 dueAt=now+90d，负责人取文档创建者；已有记录与唯一索引冲突均计入 skipped，可重复调用。",
+        "operationId": "KbDocReviewController_ensure",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnsureKbDocReviewsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbDocReviewEnsureResultDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "DOC_REVIEW_DOC_MISSING（文档不存在或已归档）",
+            "x-i18n-en": "DOC_REVIEW_DOC_MISSING (the document is missing or archived)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "为缺失复审记录的文档批量补建（管理员）",
+        "tags": [
+          "KB Doc Review"
+        ],
+        "x-i18n-en": {
+          "description": "Defaults to dueAt=now+90d with the document creator as owner; existing records and unique-index conflicts both count as skipped, and the call is repeatable.",
+          "summary": "Backfill review records for documents that have none (ADMIN)"
+        }
+      }
+    },
+    "/kb-doc-reviews/stats": {
+      "get": {
+        "operationId": "KbDocReviewController_stats",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbDocReviewStatsDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "复审统计：待复审 / 逾期 / 已复审计数（管理员）",
+        "tags": [
+          "KB Doc Review"
+        ],
+        "x-i18n-en": {
+          "summary": "Review statistics: pending / overdue / reviewed counts (ADMIN)"
+        }
+      }
+    },
+    "/kb-doc-reviews/{id}": {
+      "patch": {
+        "operationId": "KbDocReviewController_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateKbDocReviewDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbDocReviewViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "DOC_REVIEW_FORBIDDEN"
+          },
+          "404": {
+            "description": "DOC_REVIEW_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "调整复审到期时间 / 负责人 / 备注（负责人或管理员）",
+        "tags": [
+          "KB Doc Review"
+        ],
+        "x-i18n-en": {
+          "summary": "Adjust review due time / owner / notes (owner or ADMIN)"
+        }
+      }
+    },
+    "/kb-doc-reviews/{id}/review": {
+      "post": {
+        "description": "advance=true（默认）把 dueAt 推进 now+90d 并回到 pending；advance=false 保留 reviewed 终态与 dueAt。",
+        "operationId": "KbDocReviewController_review",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "true（默认）标记已复审并把 dueAt 推进 now+90d、状态回 pending；false 保留 reviewed 状态与 dueAt",
+            "in": "query",
+            "name": "advance",
+            "required": false,
+            "schema": {
+              "default": true,
+              "type": "boolean"
+            },
+            "x-i18n-en": "true (default) marks the row reviewed, pushes dueAt to now+90d and sets status back to pending; false keeps the reviewed state and dueAt"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbDocReviewViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "DOC_REVIEW_FORBIDDEN"
+          },
+          "404": {
+            "description": "DOC_REVIEW_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "标记已复审（负责人或管理员）",
+        "tags": [
+          "KB Doc Review"
+        ],
+        "x-i18n-en": {
+          "description": "advance=true (default) pushes dueAt to now+90d and returns to pending; advance=false keeps the reviewed terminal state and dueAt.",
+          "summary": "Mark as reviewed (owner or ADMIN)"
+        }
+      }
+    },
+    "/kb-doc-reviews/{id}/snooze": {
+      "post": {
+        "description": "status=snoozed 且 dueAt += days；已复审（reviewed）记录不可延后。",
+        "operationId": "KbDocReviewController_snooze",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnoozeKbDocReviewDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbDocReviewViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "DOC_REVIEW_FORBIDDEN"
+          },
+          "404": {
+            "description": "DOC_REVIEW_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "延后复审 1~90 天（负责人或管理员）",
+        "tags": [
+          "KB Doc Review"
+        ],
+        "x-i18n-en": {
+          "description": "Sets status=snoozed and adds days to dueAt; reviewed records cannot be snoozed.",
+          "summary": "Snooze a review by 1 to 90 days (owner or ADMIN)"
+        }
+      }
+    },
     "/kb-docs": {
       "get": {
         "operationId": "KbDocController_list",
@@ -55625,6 +59139,181 @@
         ],
         "x-i18n-en": {
           "summary": "Create knowledge document (project visibility requires project membership or ADMIN)"
+        }
+      }
+    },
+    "/kb-docs/ingest": {
+      "post": {
+        "description": "只允许 http/https，且必须通过 SSRF 防护（内网 / 回环 / 云元数据地址一律拒绝，不跟随重定向）。响应体上限 2MB、超时 10s；正文少于 200 字记为失败。同一 URL 只保留一条来源。",
+        "operationId": "KbIngestController_ingest",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestPageDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbIngestResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "粘贴 URL 导入网页为知识文档（创建或复用来源并立即同步抓取）",
+        "tags": [
+          "Knowledge Base"
+        ],
+        "x-i18n-en": {
+          "description": "Only http/https is allowed and it must pass SSRF protection (private networks, loopback and cloud metadata addresses are always rejected; redirects are not followed). Response body capped at 2MB, timeout 10s; bodies shorter than 200 characters are recorded as failures. Only one source row is kept per URL.",
+          "summary": "Ingest a web page as a knowledge document by URL (creates or reuses the source and fetches immediately)"
+        }
+      }
+    },
+    "/kb-docs/sources": {
+      "get": {
+        "operationId": "KbIngestController_listSources",
+        "parameters": [
+          {
+            "description": "按状态筛选（缺省返回全部）",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "ready",
+                "failed"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by status (default returns all)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbSourceListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "当前用户导入的网页来源列表（可按状态筛选）",
+        "tags": [
+          "Knowledge Base"
+        ],
+        "x-i18n-en": {
+          "summary": "Web page sources imported by the current user (filterable by status)"
+        }
+      }
+    },
+    "/kb-docs/sources/{id}": {
+      "delete": {
+        "description": "purgeDoc=true 时同时归档生成的文档，该分支仅 ADMIN 可用。",
+        "operationId": "KbIngestController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "true 时同时归档由该来源生成的文档（仅 ADMIN；默认只删来源行，文档保留）",
+            "in": "query",
+            "name": "purgeDoc",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            },
+            "x-i18n-en": "When true, also archive the document generated from this source (ADMIN only; by default only the source row is deleted and the document is kept)"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已删除来源",
+            "x-i18n-en": "Source deleted"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "删除网页来源（默认只删来源行，文档保留）",
+        "tags": [
+          "Knowledge Base"
+        ],
+        "x-i18n-en": {
+          "description": "With purgeDoc=true the generated document is archived as well; this branch is ADMIN-only.",
+          "summary": "Delete a web page source (by default only the source row is removed and the document is kept)"
+        }
+      }
+    },
+    "/kb-docs/sources/{id}/resync": {
+      "post": {
+        "description": "内容指纹未变时只更新抓取时间、不产生新的文档版本；内容变化时更新既有文档并保留历史版本。",
+        "operationId": "KbIngestController_resync",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbIngestResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "重同步一个网页来源",
+        "tags": [
+          "Knowledge Base"
+        ],
+        "x-i18n-en": {
+          "description": "When the content fingerprint is unchanged only the fetch time is updated and no new document version is produced; when the content changes the existing document is updated and history versions are kept.",
+          "summary": "Re-sync one web page source"
         }
       }
     },
@@ -57038,6 +60727,392 @@
         ],
         "x-i18n-en": {
           "summary": "Manually trigger the expiring-credential reminder scan (ADMIN only, for troubleshooting / acceptance)"
+        }
+      }
+    },
+    "/meeting-notes": {
+      "get": {
+        "description": "非管理员只返回自己组织、创建或参与的纪要；可再按 `mine` / `from` / `to` / `status` 过滤。",
+        "operationId": "MeetingNotesController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "true 时只返回自己组织或参与的纪要（对管理员同样生效）",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            },
+            "x-i18n-en": "When true, only notes I organize or attend (this also applies to ADMIN)"
+          },
+          {
+            "description": "会议时间下界（含）",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Meeting time lower bound (inclusive)"
+          },
+          {
+            "description": "会议时间上界（含）",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Meeting time upper bound (inclusive)"
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "draft",
+                "final"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingNoteListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "分页列出可见的会议纪要（时间倒序）",
+        "tags": [
+          "Meeting Notes"
+        ],
+        "x-i18n-en": {
+          "description": "Non-admins only get notes they organized, created or attend; further filterable by `mine` / `from` / `to` / `status`.",
+          "summary": "Paginated list of visible meeting notes (newest first)"
+        }
+      },
+      "post": {
+        "description": "普通用户只能把自己设为组织者；管理员可指定他人为组织者。",
+        "operationId": "MeetingNotesController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMeetingNoteDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingNoteViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新建会议纪要（默认 draft）",
+        "tags": [
+          "Meeting Notes"
+        ],
+        "x-i18n-en": {
+          "description": "Regular users can only set themselves as organizer; ADMIN may name someone else.",
+          "summary": "Create a meeting note (draft by default)"
+        }
+      }
+    },
+    "/meeting-notes/{id}": {
+      "delete": {
+        "operationId": "MeetingNotesController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已删除",
+            "x-i18n-en": "Deleted"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "删除会议纪要（仅组织者 / 创建者 / 管理员）",
+        "tags": [
+          "Meeting Notes"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete a meeting note (organizer / creator / ADMIN only)"
+        }
+      },
+      "get": {
+        "operationId": "MeetingNotesController_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingNoteViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "读取会议纪要详情",
+        "tags": [
+          "Meeting Notes"
+        ],
+        "x-i18n-en": {
+          "summary": "Read meeting note detail"
+        }
+      },
+      "patch": {
+        "description": "仅组织者 / 创建者 / 管理员；已完成（final）纪要一律 409。行动项同下标且标题未变时保留既有任务链接。",
+        "operationId": "MeetingNotesController_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMeetingNoteDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingNoteViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "更新会议纪要内容",
+        "tags": [
+          "Meeting Notes"
+        ],
+        "x-i18n-en": {
+          "description": "Organizer / creator / ADMIN only; finalized notes always return 409. An action item keeps its existing task link when the index matches and the title is unchanged.",
+          "summary": "Update meeting note content"
+        }
+      }
+    },
+    "/meeting-notes/{id}/action-items/{index}/task": {
+      "post": {
+        "description": "index 从 0 起；越界 400。任务创建失败时纪要原样保留并返回 MEETING_NOTES_TASK_CREATE_FAILED；已有 taskId 幂等返回。",
+        "operationId": "MeetingNotesController_createTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingActionItemTaskResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "为行动项生成任务并回填 taskId",
+        "tags": [
+          "Meeting Notes"
+        ],
+        "x-i18n-en": {
+          "description": "index starts at 0; out of range returns 400. A task creation failure leaves the note untouched and returns MEETING_NOTES_TASK_CREATE_FAILED; an existing taskId is returned idempotently.",
+          "summary": "Create a task for an action item and write back its taskId"
+        }
+      }
+    },
+    "/meeting-notes/{id}/export": {
+      "get": {
+        "description": "返回 { fileName, content }，content 为可直接复制或落盘为 .md 的文本，含议程、内容、决议、行动项与任务链接。",
+        "operationId": "MeetingNotesController_exportNote",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingNoteExportDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "导出会议纪要 Markdown",
+        "tags": [
+          "Meeting Notes"
+        ],
+        "x-i18n-en": {
+          "description": "Returns { fileName, content } where content is text you can copy or save as .md, covering agenda, content, decisions, action items and task links.",
+          "summary": "Export a meeting note as Markdown"
+        }
+      }
+    },
+    "/meeting-notes/{id}/finalize": {
+      "post": {
+        "description": "完成后内容冻结，只可继续为行动项生成 / 关联任务。",
+        "operationId": "MeetingNotesController_finalize",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingNoteViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "完成会议纪要（draft → final）",
+        "tags": [
+          "Meeting Notes"
+        ],
+        "x-i18n-en": {
+          "description": "Content freezes after finalization; only generating or linking tasks for action items remains possible.",
+          "summary": "Finalize a meeting note (draft to final)"
         }
       }
     },
@@ -59362,6 +63437,509 @@
         }
       }
     },
+    "/onboarding/runs": {
+      "get": {
+        "operationId": "OnboardingController_listRuns",
+        "parameters": [
+          {
+            "description": "视角：employee = 我作为员工入职的；manager = 我作为主管管理的；缺省 = 两者并集（ADMIN 缺省看全量）",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "enum": [
+                "employee",
+                "manager"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Scope: employee = runs I am onboarded through; manager = runs I manage; default = union of both (ADMIN defaults to everything)"
+          },
+          {
+            "description": "按状态过滤",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "active",
+                "completed",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by status"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingRunListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "入职清单实例列表（我的 / 我管理的；ADMIN 缺省看全量）",
+        "tags": [
+          "Onboarding"
+        ],
+        "x-i18n-en": {
+          "summary": "Onboarding run list (mine / managed; ADMIN defaults to all)"
+        }
+      },
+      "post": {
+        "description": "事务内复制模板项，按 dueOffsetDays 由 startedAt 算绝对 dueAt；成功后给员工与主管各发一条站内通知（失败不阻断创建）。",
+        "operationId": "OnboardingController_createRun",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOnboardingRunDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingRunViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "给新员工实例化入职清单",
+        "tags": [
+          "Onboarding"
+        ],
+        "x-i18n-en": {
+          "description": "Template items are copied in a transaction and absolute dueAt is derived from startedAt plus dueOffsetDays; on success one in-app notification goes to each of the employee and the manager (a failure does not block creation).",
+          "summary": "Instantiate an onboarding checklist for a new hire"
+        }
+      }
+    },
+    "/onboarding/runs/{id}": {
+      "get": {
+        "operationId": "OnboardingController_getRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingRunViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ONBOARDING_RUN_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "入职清单详情（非参与者与不存在同形 404）",
+        "tags": [
+          "Onboarding"
+        ],
+        "x-i18n-en": {
+          "summary": "Onboarding run detail (non-participants and missing rows share the same 404)"
+        }
+      }
+    },
+    "/onboarding/runs/{id}/cancel": {
+      "post": {
+        "operationId": "OnboardingController_cancelRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingRunViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "取消入职清单（重复提交幂等）",
+        "tags": [
+          "Onboarding"
+        ],
+        "x-i18n-en": {
+          "summary": "Cancel an onboarding run (repeat submissions are idempotent)"
+        }
+      }
+    },
+    "/onboarding/runs/{id}/complete": {
+      "post": {
+        "operationId": "OnboardingController_completeRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingRunViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "完成入职清单（重复提交幂等）",
+        "tags": [
+          "Onboarding"
+        ],
+        "x-i18n-en": {
+          "summary": "Complete an onboarding run (repeat submissions are idempotent)"
+        }
+      }
+    },
+    "/onboarding/runs/{id}/items/{key}": {
+      "patch": {
+        "description": "终态（completed / cancelled）实例拒绝修改（409）。",
+        "operationId": "OnboardingController_patchRunItem",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchOnboardingRunItemDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingRunViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "勾选 / 取消勾选与备注（仅员工本人、主管或 ADMIN）",
+        "tags": [
+          "Onboarding"
+        ],
+        "x-i18n-en": {
+          "description": "Runs in a terminal state (completed / cancelled) reject modification (409).",
+          "summary": "Tick / untick and add notes (employee, manager or ADMIN only)"
+        }
+      }
+    },
+    "/onboarding/runs/{id}/progress": {
+      "get": {
+        "operationId": "OnboardingController_progress",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingRunProgressDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ONBOARDING_RUN_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "入职清单进度（total / done / overdue / percent）",
+        "tags": [
+          "Onboarding"
+        ],
+        "x-i18n-en": {
+          "summary": "Onboarding run progress (total / done / overdue / percent)"
+        }
+      }
+    },
+    "/onboarding/templates": {
+      "get": {
+        "operationId": "OnboardingController_listTemplates",
+        "parameters": [
+          {
+            "description": "按适用部门过滤",
+            "in": "query",
+            "name": "department",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by department"
+          },
+          {
+            "description": "按启用状态过滤（仅 ADMIN 生效；非管理员恒只看启用模板）",
+            "in": "query",
+            "name": "enabled",
+            "required": false,
+            "schema": {
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by enabled flag (ADMIN only; non-admins always see enabled templates only)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingTemplateListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "入职模板列表（ADMIN 全量，其他登录用户只看启用模板）",
+        "tags": [
+          "Onboarding"
+        ],
+        "x-i18n-en": {
+          "summary": "Onboarding template list (ADMIN sees all, other signed-in users see enabled templates only)"
+        }
+      },
+      "post": {
+        "description": "清单项至少 1 项、最多 50 项，key 不得重复。",
+        "operationId": "OnboardingController_createTemplate",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOnboardingTemplateDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingTemplateViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新建入职模板（ADMIN）",
+        "tags": [
+          "Onboarding"
+        ],
+        "x-i18n-en": {
+          "description": "Checklist items must number between 1 and 50 and keys must be unique.",
+          "summary": "Create an onboarding template (ADMIN)"
+        }
+      }
+    },
+    "/onboarding/templates/{id}": {
+      "delete": {
+        "operationId": "OnboardingController_removeTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已删除",
+            "x-i18n-en": "Deleted"
+          },
+          "404": {
+            "description": "ONBOARDING_TEMPLATE_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "删除入职模板（ADMIN；已有实例时 409）",
+        "tags": [
+          "Onboarding"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete an onboarding template (ADMIN; 409 when runs exist)"
+        }
+      },
+      "patch": {
+        "operationId": "OnboardingController_updateTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOnboardingTemplateDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingTemplateViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ONBOARDING_TEMPLATE_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "更新入职模板（ADMIN；传 items 即整组替换）",
+        "tags": [
+          "Onboarding"
+        ],
+        "x-i18n-en": {
+          "summary": "Update an onboarding template (ADMIN; passing items replaces the whole set)"
+        }
+      }
+    },
     "/oncall/alert-rules": {
       "get": {
         "operationId": "OncallController_listRules",
@@ -61481,6 +66059,340 @@
         }
       }
     },
+    "/privacy-requests": {
+      "get": {
+        "description": "ADMIN 可用 status / type 过滤；普通用户恒按 subjectUserId / requestedByUserId 收口到本人。",
+        "operationId": "PrivacyController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "approved",
+                "rejected",
+                "processing",
+                "completed",
+                "failed"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "enum": [
+                "export",
+                "erasure"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyRequestListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "查询隐私请求（本人看与自己相关的；ADMIN 看全部）",
+        "tags": [
+          "Privacy"
+        ],
+        "x-i18n-en": {
+          "description": "ADMIN may filter by status / type; regular users are always narrowed to their own subjectUserId / requestedByUserId.",
+          "summary": "List privacy requests (users see their own; ADMIN sees all)"
+        }
+      },
+      "post": {
+        "description": "erasure 必须带 confirm = \"ERASE <subjectUserId>\"，不匹配 400；同一数据主体同时只允许一条 pending / approved / processing（409）。",
+        "operationId": "PrivacyController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePrivacyRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyRequestViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "发起隐私请求（export 本人可申请；erasure 仅 ADMIN）",
+        "tags": [
+          "Privacy"
+        ],
+        "x-i18n-en": {
+          "description": "erasure requires confirm = \"ERASE <subjectUserId>\" and a mismatch returns 400; only one pending / approved / processing request per data subject is allowed (409).",
+          "summary": "Create a privacy request (export is self-service; erasure is ADMIN only)"
+        }
+      }
+    },
+    "/privacy-requests/{id}": {
+      "get": {
+        "operationId": "PrivacyController_get",
+        "parameters": [
+          {
+            "description": "隐私请求 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Privacy request ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyRequestViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "隐私请求详情（含导出快照 / 删除摘要）",
+        "tags": [
+          "Privacy"
+        ],
+        "x-i18n-en": {
+          "summary": "Privacy request detail (including export snapshot / erasure summary)"
+        }
+      }
+    },
+    "/privacy-requests/{id}/approve": {
+      "post": {
+        "description": "只有 pending 可批（否则 409）。erasure 的审批人不能是发起人（403 SELF_APPROVAL）；export 允许自批，便于同一管理员申请 — 审批 — 执行。",
+        "operationId": "PrivacyController_approve",
+        "parameters": [
+          {
+            "description": "隐私请求 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Privacy request ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyRequestViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "审批通过（ADMIN；erasure 必须另一名管理员审批）",
+        "tags": [
+          "Privacy"
+        ],
+        "x-i18n-en": {
+          "description": "Only pending can be approved (otherwise 409). The erasure approver cannot be the requester (403 SELF_APPROVAL); export may be self-approved so one admin can request, approve and execute.",
+          "summary": "Approve (ADMIN; erasure must be approved by another admin)"
+        }
+      }
+    },
+    "/privacy-requests/{id}/download": {
+      "get": {
+        "description": "以附件形式返回导出 JSON（Content-Disposition: attachment）。非导出请求或未完成返回 409。",
+        "operationId": "PrivacyController_download",
+        "parameters": [
+          {
+            "description": "隐私请求 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Privacy request ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "application/json 附件",
+            "x-i18n-en": "application/json attachment"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "下载导出快照（export 且 completed；本人 / 数据主体 / ADMIN）",
+        "tags": [
+          "Privacy"
+        ],
+        "x-i18n-en": {
+          "description": "Returns the export JSON as an attachment (Content-Disposition: attachment). Non-export or unfinished requests return 409.",
+          "summary": "Download the export snapshot (export and completed; owner / data subject / ADMIN)"
+        }
+      }
+    },
+    "/privacy-requests/{id}/execute": {
+      "post": {
+        "description": "只有 approved 可执行（否则 409）。export 生成白名单字段的 JSON 快照（单条截断、总量 5MB 上限）；erasure 在单事务内匿名化目标用户并把请求标记 completed，失败记 failed + errorMessage。",
+        "operationId": "PrivacyController_execute",
+        "parameters": [
+          {
+            "description": "隐私请求 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Privacy request ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyRequestViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "执行已审批的请求（export 生成 JSON 快照；erasure 匿名化）",
+        "tags": [
+          "Privacy"
+        ],
+        "x-i18n-en": {
+          "description": "Only approved can be executed (otherwise 409). export builds a whitelisted-field JSON snapshot (per-row truncation, 5MB total cap); erasure anonymizes the target user inside one transaction and marks the request completed, recording failed plus errorMessage on failure.",
+          "summary": "Execute an approved request (export builds a JSON snapshot; erasure anonymizes)"
+        }
+      }
+    },
+    "/privacy-requests/{id}/reject": {
+      "post": {
+        "operationId": "PrivacyController_reject",
+        "parameters": [
+          {
+            "description": "隐私请求 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Privacy request ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyRequestViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "驳回隐私请求（ADMIN；仅 pending 可驳）",
+        "tags": [
+          "Privacy"
+        ],
+        "x-i18n-en": {
+          "summary": "Reject a privacy request (ADMIN; pending only)"
+        }
+      }
+    },
     "/projects": {
       "get": {
         "operationId": "ProjectsController_findAll",
@@ -61933,6 +66845,495 @@
         ],
         "x-i18n-en": {
           "summary": "Project detail stats (tasks/applications/executions in the last 7 days/failure rate/members)"
+        }
+      }
+    },
+    "/prompt-templates": {
+      "get": {
+        "description": "可见性：private 仅本人；team（无 teamKey）与 org 全员可见；已归档模板不进列表。",
+        "operationId": "PromptLibraryController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按标题 / 正文关键字模糊搜索",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Fuzzy search over title and body"
+          },
+          {
+            "description": "按分类精确过滤",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "x-i18n-en": "Exact category filter"
+          },
+          {
+            "description": "按可见性过滤",
+            "in": "query",
+            "name": "visibility",
+            "required": false,
+            "schema": {
+              "enum": [
+                "private",
+                "team",
+                "org"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by visibility"
+          },
+          {
+            "description": "true 时只返回当前用户创建的模板",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            },
+            "x-i18n-en": "When true, only templates created by the current user are returned"
+          },
+          {
+            "description": "true 时只返回当前用户收藏的模板",
+            "in": "query",
+            "name": "favorites",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            },
+            "x-i18n-en": "When true, only templates favorited by the current user are returned"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptTemplateListDto"
+                }
+              }
+            },
+            "description": "模板分页列表",
+            "x-i18n-en": "Paginated template list"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "检索当前用户可见的提示词模板（分页 + 关键字 / 分类 / 可见性 / 我的 / 收藏）",
+        "tags": [
+          "Prompt Library"
+        ],
+        "x-i18n-en": {
+          "description": "Visibility: private is owner only; team (without teamKey) and org are visible to everyone; archived templates never appear in lists.",
+          "summary": "Search prompt templates visible to the current user (paginated, with keyword / category / visibility / mine / favorites)"
+        }
+      },
+      "post": {
+        "description": "variables 由服务端从 body 的 {{var}} 占位提取，不接受调用方传入；teamKey 仅在 visibility=team 时保留。",
+        "operationId": "PromptLibraryController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePromptTemplateDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptTemplateViewDto"
+                }
+              }
+            },
+            "description": "已创建的模板",
+            "x-i18n-en": "The created template"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新建提示词模板",
+        "tags": [
+          "Prompt Library"
+        ],
+        "x-i18n-en": {
+          "description": "variables are extracted server-side from {{var}} placeholders in the body and never accepted from the caller; teamKey is kept only when visibility=team.",
+          "summary": "Create a prompt template"
+        }
+      }
+    },
+    "/prompt-templates/{id}": {
+      "delete": {
+        "description": "写 archivedAt，行保留；归档后不可再编辑 / 渲染 / 使用 / 克隆。",
+        "operationId": "PromptLibraryController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "模板已归档",
+            "x-i18n-en": "Template archived"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "归档模板（软删除，仅属主或管理员）",
+        "tags": [
+          "Prompt Library"
+        ],
+        "x-i18n-en": {
+          "description": "Writes archivedAt and keeps the row; archived templates can no longer be edited / rendered / used / cloned.",
+          "summary": "Archive a template (soft delete, owner or ADMIN only)"
+        }
+      },
+      "get": {
+        "operationId": "PromptLibraryController_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptTemplateViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "PROMPT_LIBRARY_NOT_FOUND（不存在 / 不可见同形）",
+            "x-i18n-en": "PROMPT_LIBRARY_NOT_FOUND (missing and invisible share the same shape)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "读取模板详情（已归档以 409 ARCHIVED 区分于 404）",
+        "tags": [
+          "Prompt Library"
+        ],
+        "x-i18n-en": {
+          "summary": "Read template detail (archived rows are distinguished from 404 by 409 ARCHIVED)"
+        }
+      },
+      "patch": {
+        "description": "正文改动时重算 variables；version 每次成功更新 +1。",
+        "operationId": "PromptLibraryController_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePromptTemplateDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptTemplateViewDto"
+                }
+              }
+            },
+            "description": "更新后的模板",
+            "x-i18n-en": "Updated template"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "更新模板（仅属主或管理员）",
+        "tags": [
+          "Prompt Library"
+        ],
+        "x-i18n-en": {
+          "description": "variables are recomputed when the body changes; version increments by 1 on every successful update.",
+          "summary": "Update a template (owner or ADMIN only)"
+        }
+      }
+    },
+    "/prompt-templates/{id}/clone": {
+      "post": {
+        "operationId": "PromptLibraryController_clone",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptTemplateViewDto"
+                }
+              }
+            },
+            "description": "新副本",
+            "x-i18n-en": "The new copy"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "克隆为当前用户的私有副本（标题追加「(副本)」）",
+        "tags": [
+          "Prompt Library"
+        ],
+        "x-i18n-en": {
+          "summary": "Clone into a private copy owned by the current user (the title gets a copy suffix)"
+        }
+      }
+    },
+    "/prompt-templates/{id}/favorite": {
+      "delete": {
+        "operationId": "PromptLibraryController_unfavorite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptTemplateFavoriteResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "取消收藏（幂等：未收藏也返回成功）",
+        "tags": [
+          "Prompt Library"
+        ],
+        "x-i18n-en": {
+          "summary": "Unfavorite a template (idempotent: succeeds even when not favorited)"
+        }
+      },
+      "post": {
+        "operationId": "PromptLibraryController_favorite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptTemplateFavoriteResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "收藏模板（幂等：重复收藏不报错）",
+        "tags": [
+          "Prompt Library"
+        ],
+        "x-i18n-en": {
+          "summary": "Favorite a template (idempotent: repeating it is not an error)"
+        }
+      }
+    },
+    "/prompt-templates/{id}/render": {
+      "post": {
+        "description": "缺任一变量返回 400 PROMPT_LIBRARY_MISSING_VARIABLES，params.missing 列出全部缺失变量名。",
+        "operationId": "PromptLibraryController_render",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenderPromptTemplateDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptTemplateRenderResultDto"
+                }
+              }
+            },
+            "description": "渲染结果",
+            "x-i18n-en": "Render result"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "渲染模板正文（{{var}} 纯文本替换，不做表达式求值）",
+        "tags": [
+          "Prompt Library"
+        ],
+        "x-i18n-en": {
+          "description": "A missing variable returns 400 PROMPT_LIBRARY_MISSING_VARIABLES with params.missing listing every missing variable name.",
+          "summary": "Render the template body ({{var}} plain-text substitution, no expression evaluation)"
+        }
+      }
+    },
+    "/prompt-templates/{id}/use": {
+      "post": {
+        "description": "返回自增后的累计次数；已归档模板 409。",
+        "operationId": "PromptLibraryController_use",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptTemplateUseResultDto"
+                }
+              }
+            },
+            "description": "自增后的计数",
+            "x-i18n-en": "The incremented count"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "使用计数 +1（原子 UPDATE，不读改写）",
+        "tags": [
+          "Prompt Library"
+        ],
+        "x-i18n-en": {
+          "description": "Returns the incremented total count; archived templates return 409.",
+          "summary": "Increment the usage counter (atomic UPDATE, no read-modify-write)"
         }
       }
     },
@@ -62581,6 +67982,489 @@
         ],
         "x-i18n-en": {
           "summary": "Trigger one real work item / task with a saved preset"
+        }
+      }
+    },
+    "/search": {
+      "get": {
+        "description": "按类型分组返回，组内按 updatedAt 倒序，每组至多 limit 条；truncated 表示是否有分组被截断。",
+        "operationId": "SearchController_find",
+        "parameters": [
+          {
+            "description": "搜索关键词（trim 后至少 2 个字符）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Search keyword (at least 2 characters after trimming)"
+          },
+          {
+            "description": "类型白名单，逗号分隔：tasks,sops,employees,kbDocs,sessions,skills,projects；缺省为全部",
+            "in": "query",
+            "name": "types",
+            "required": false,
+            "schema": {
+              "example": "tasks,sops",
+              "type": "string"
+            },
+            "x-i18n-en": "Comma separated type whitelist: tasks,sops,employees,kbDocs,sessions,skills,projects; defaults to all"
+          },
+          {
+            "description": "每组返回条数上限（1-50，缺省 10；非法值回落缺省）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "example": "10",
+              "type": "string"
+            },
+            "x-i18n-en": "Rows per group (1-50, default 10; invalid values fall back to the default)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "全局搜索（任务 / SOP / 员工 / 知识库 / 会话 / 技能 / 项目）",
+        "tags": [
+          "Search"
+        ],
+        "x-i18n-en": {
+          "description": "Results are grouped by type, each group ordered by updatedAt descending with at most limit rows; truncated reports whether any group was cut.",
+          "summary": "Global search (tasks / SOPs / employees / knowledge base / sessions / skills / projects)"
+        }
+      }
+    },
+    "/search/suggest": {
+      "get": {
+        "description": "供顶栏输入框下拉使用：扁平条目，只带标题与目标路径。",
+        "operationId": "SearchController_suggest",
+        "parameters": [
+          {
+            "description": "搜索关键词（trim 后至少 2 个字符）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Search keyword (at least 2 characters after trimming)"
+          },
+          {
+            "description": "返回条数上限（1-20，缺省 5；非法值回落缺省）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "example": "5",
+              "type": "string"
+            },
+            "x-i18n-en": "Row cap (1-20, default 5; invalid values fall back to the default)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchSuggestResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "轻量标题建议（只查任务 / SOP / 员工 / 知识库）",
+        "tags": [
+          "Search"
+        ],
+        "x-i18n-en": {
+          "description": "Feeds the top-bar input dropdown: flat entries carrying only the title and target path.",
+          "summary": "Lightweight title suggestions (tasks / SOPs / employees / knowledge base only)"
+        }
+      }
+    },
+    "/shift-handoffs": {
+      "get": {
+        "operationId": "ShiftHandoffController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按状态过滤",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "draft",
+                "published",
+                "acknowledged",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by status"
+          },
+          {
+            "description": "按团队标识过滤",
+            "in": "query",
+            "name": "teamKey",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by team key"
+          },
+          {
+            "description": "只看与我相关（我交班或我接班；管理员同样按此收窄）",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "x-i18n-en": "Only rows related to me (I hand over or take over; ADMIN is narrowed the same way)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftHandoffListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "交接单分页（非管理员仅看与我相关：我交班 / 我接班）",
+        "tags": [
+          "Shift Handoffs"
+        ],
+        "x-i18n-en": {
+          "summary": "Paginated handoffs (non-admins see only their own: I hand over / I take over)"
+        }
+      },
+      "post": {
+        "description": "交班人恒为当前 JWT 用户；快照只读采集，单个分区失败记入 context.degraded 并降级为 0，不阻断建单。",
+        "operationId": "ShiftHandoffController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateShiftHandoffDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftHandoffViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "创建交接单（缺省 draft，自动采集未结任务 / 待审批 / 活跃会话 / 值班人快照）",
+        "tags": [
+          "Shift Handoffs"
+        ],
+        "x-i18n-en": {
+          "description": "The sender is always the current JWT user; the snapshot is collected read-only, and a failing section is recorded in context.degraded, degraded to 0, and does not block creation.",
+          "summary": "Create a handoff (draft by default, with an automatically collected snapshot of open tasks / pending approvals / active sessions / on-call)"
+        }
+      }
+    },
+    "/shift-handoffs/current": {
+      "get": {
+        "operationId": "ShiftHandoffController_getCurrent",
+        "parameters": [
+          {
+            "description": "按团队标识过滤",
+            "in": "query",
+            "name": "teamKey",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by team key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftHandoffCurrentDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "当前待接收交接单（published；非管理员仅看接班人是自己的）",
+        "tags": [
+          "Shift Handoffs"
+        ],
+        "x-i18n-en": {
+          "summary": "Handoffs awaiting acknowledgement (published; non-admins see only those where they are the receiver)"
+        }
+      }
+    },
+    "/shift-handoffs/preview": {
+      "get": {
+        "description": "与建单时采集口径一致：未结任务 / 待审批 / 活跃会话 / 当前值班人；失败分区降级为 0 并记入 degraded。",
+        "operationId": "ShiftHandoffController_preview",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftHandoffContextDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "预览本次交接的自动快照（不落库）",
+        "tags": [
+          "Shift Handoffs"
+        ],
+        "x-i18n-en": {
+          "description": "Same collection rules as creation: open tasks / pending approvals / active sessions / current on-call; failing sections are degraded to 0 and recorded in degraded.",
+          "summary": "Preview the automatic snapshot for this handoff (nothing is persisted)"
+        }
+      }
+    },
+    "/shift-handoffs/{id}": {
+      "get": {
+        "operationId": "ShiftHandoffController_getOne",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftHandoffViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "交接单详情（越权枚举按 404 拦截）",
+        "tags": [
+          "Shift Handoffs"
+        ],
+        "x-i18n-en": {
+          "summary": "Handoff detail (enumerating other rows is blocked with 404)"
+        }
+      },
+      "patch": {
+        "operationId": "ShiftHandoffController_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateShiftHandoffDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftHandoffViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "修改交接单摘要 / 团队 / 接班人（仅 draft 阶段、交班人本人或管理员）",
+        "tags": [
+          "Shift Handoffs"
+        ],
+        "x-i18n-en": {
+          "summary": "Update handoff summary / team / receiver (draft only, sender or ADMIN)"
+        }
+      }
+    },
+    "/shift-handoffs/{id}/ack": {
+      "post": {
+        "operationId": "ShiftHandoffController_ack",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftHandoffViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "接收交接单（仅接班人本人或管理员；CAS draft|published → acknowledged）",
+        "tags": [
+          "Shift Handoffs"
+        ],
+        "x-i18n-en": {
+          "summary": "Acknowledge a handoff (receiver or ADMIN only; CAS draft|published to acknowledged)"
+        }
+      }
+    },
+    "/shift-handoffs/{id}/publish": {
+      "post": {
+        "operationId": "ShiftHandoffController_publish",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftHandoffViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "发布交接单（draft → published，要求已指定有效接班人）",
+        "tags": [
+          "Shift Handoffs"
+        ],
+        "x-i18n-en": {
+          "summary": "Publish a handoff (draft to published, requires a valid receiver)"
         }
       }
     },

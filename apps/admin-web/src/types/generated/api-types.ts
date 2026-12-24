@@ -322,6 +322,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent-feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 提交 / 更新自己对某条 AI 回答的反馈
+         * @description 同一 (sessionId, messageRef, userId) 重复提交改为更新（只留一行）；sessionId 与 messageRef 必须成对出现；reasonTags 仅接受白名单机器码，最多 5 项。
+         */
+        post: operations["AgentFeedbackController_submit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-feedback/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查询自己的反馈（可按会话过滤，按时间倒序）
+         * @description 只返回当前 JWT 用户的反馈，不接受调用方指定他人。
+         */
+        get: operations["AgentFeedbackController_mine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-feedback/recent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 管理面：最近反馈（含评论，已脱敏并按 500 字截断）
+         * @description `limit` 上限 100（缺省 20）；`rating` 可选 `up` / `down`。评论做邮箱 / 手机号 / IPv4 / 长数字脱敏。
+         */
+        get: operations["AgentFeedbackController_recent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-feedback/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 管理面：AI 回答质量统计（总量 / 好评率 / 按天 / 按员工 / 按模型 / 差评原因）
+         * @description 缺省窗口近 30 天；`from` / `to` 均为可空 ISO 时间。`down` 反馈的 `reasonTags` 参与原因分布。
+         */
+        get: operations["AgentFeedbackController_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-feedback/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除自己的反馈
+         * @description 非本人或不存在的反馈一律 404（不暴露存在性）。
+         */
+        delete: operations["AgentFeedbackController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent-plan/cards/{id}": {
         parameters: {
             query?: never;
@@ -2397,6 +2497,101 @@ export interface paths {
         head?: never;
         /** 更新 SLA 催办规则 */
         patch: operations["ApprovalCenterController_updateRule"];
+        trace?: never;
+    };
+    "/approval-delegations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 创建外出委托
+         * @description 普通用户只能以自己为委托人，ADMIN 可代建；校验时间窗、不能委托给自己、同一委托人同来源的有效时间窗不得重叠（重叠 409）。
+         */
+        post: operations["ApprovalDelegationController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approval-delegations/effective": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查询某受托人在指定时刻命中的有效委托（仅本人或 ADMIN）
+         * @description 多命中取 startsAt 最新的一条；matchedCount 如实给出命中条数。
+         */
+        get: operations["ApprovalDelegationController_effective"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approval-delegations/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前用户给出与收到的委托（分两组，各按开始时间倒序） */
+        get: operations["ApprovalDelegationController_mine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approval-delegations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除委托（仅委托人本人或 ADMIN） */
+        delete: operations["ApprovalDelegationController_remove"];
+        options?: never;
+        head?: never;
+        /** 局部更新委托（仅委托人本人或 ADMIN） */
+        patch: operations["ApprovalDelegationController_update"];
+        trace?: never;
+    };
+    "/approval-delegations/{id}/notify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 手动把委托摘要发给受托人（仅委托人本人或 ADMIN）
+         * @description 不受自动提醒节流约束；投递成功才刷新 lastNotifiedAt，失败如实回传 reason。
+         */
+        post: operations["ApprovalDelegationController_notify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/approval-im/callback": {
@@ -6560,6 +6755,120 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/kb-doc-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页查询复审记录（状态 / 本人 / 逾期过滤）
+         * @description 非管理员只看自己负责的记录；ADMIN 默认看全量。
+         */
+        get: operations["KbDocReviewController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-doc-reviews/ensure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 为缺失复审记录的文档批量补建（管理员）
+         * @description 默认 dueAt=now+90d，负责人取文档创建者；已有记录与唯一索引冲突均计入 skipped，可重复调用。
+         */
+        post: operations["KbDocReviewController_ensure"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-doc-reviews/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 复审统计：待复审 / 逾期 / 已复审计数（管理员） */
+        get: operations["KbDocReviewController_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-doc-reviews/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 调整复审到期时间 / 负责人 / 备注（负责人或管理员） */
+        patch: operations["KbDocReviewController_update"];
+        trace?: never;
+    };
+    "/kb-doc-reviews/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 标记已复审（负责人或管理员）
+         * @description advance=true（默认）把 dueAt 推进 now+90d 并回到 pending；advance=false 保留 reviewed 终态与 dueAt。
+         */
+        post: operations["KbDocReviewController_review"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-doc-reviews/{id}/snooze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 延后复审 1~90 天（负责人或管理员）
+         * @description status=snoozed 且 dueAt += days；已复审（reviewed）记录不可延后。
+         */
+        post: operations["KbDocReviewController_snooze"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/kb-docs": {
         parameters: {
             query?: never;
@@ -6572,6 +6881,83 @@ export interface paths {
         put?: never;
         /** 新建知识文档（project 可见需为该项目成员或 ADMIN） */
         post: operations["KbDocController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-docs/ingest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 粘贴 URL 导入网页为知识文档（创建或复用来源并立即同步抓取）
+         * @description 只允许 http/https，且必须通过 SSRF 防护（内网 / 回环 / 云元数据地址一律拒绝，不跟随重定向）。响应体上限 2MB、超时 10s；正文少于 200 字记为失败。同一 URL 只保留一条来源。
+         */
+        post: operations["KbIngestController_ingest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-docs/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前用户导入的网页来源列表（可按状态筛选） */
+        get: operations["KbIngestController_listSources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-docs/sources/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除网页来源（默认只删来源行，文档保留）
+         * @description purgeDoc=true 时同时归档生成的文档，该分支仅 ADMIN 可用。
+         */
+        delete: operations["KbIngestController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-docs/sources/{id}/resync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 重同步一个网页来源
+         * @description 内容指纹未变时只更新抓取时间、不产生新的文档版本；内容变化时更新既有文档并保留历史版本。
+         */
+        post: operations["KbIngestController_resync"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6967,6 +7353,112 @@ export interface paths {
         put?: never;
         /** 手动触发凭据临期提醒扫描（仅 ADMIN，供排障 / 验收） */
         post: operations["MyTodoController_runCredentialReminders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/meeting-notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页列出可见的会议纪要（时间倒序）
+         * @description 非管理员只返回自己组织、创建或参与的纪要；可再按 `mine` / `from` / `to` / `status` 过滤。
+         */
+        get: operations["MeetingNotesController_list"];
+        put?: never;
+        /**
+         * 新建会议纪要（默认 draft）
+         * @description 普通用户只能把自己设为组织者；管理员可指定他人为组织者。
+         */
+        post: operations["MeetingNotesController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/meeting-notes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取会议纪要详情 */
+        get: operations["MeetingNotesController_get"];
+        put?: never;
+        post?: never;
+        /** 删除会议纪要（仅组织者 / 创建者 / 管理员） */
+        delete: operations["MeetingNotesController_remove"];
+        options?: never;
+        head?: never;
+        /**
+         * 更新会议纪要内容
+         * @description 仅组织者 / 创建者 / 管理员；已完成（final）纪要一律 409。行动项同下标且标题未变时保留既有任务链接。
+         */
+        patch: operations["MeetingNotesController_update"];
+        trace?: never;
+    };
+    "/meeting-notes/{id}/action-items/{index}/task": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 为行动项生成任务并回填 taskId
+         * @description index 从 0 起；越界 400。任务创建失败时纪要原样保留并返回 MEETING_NOTES_TASK_CREATE_FAILED；已有 taskId 幂等返回。
+         */
+        post: operations["MeetingNotesController_createTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/meeting-notes/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 导出会议纪要 Markdown
+         * @description 返回 { fileName, content }，content 为可直接复制或落盘为 .md 的文本，含议程、内容、决议、行动项与任务链接。
+         */
+        get: operations["MeetingNotesController_exportNote"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/meeting-notes/{id}/finalize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 完成会议纪要（draft → final）
+         * @description 完成后内容冻结，只可继续为行动项生成 / 关联任务。
+         */
+        post: operations["MeetingNotesController_finalize"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7739,6 +8231,154 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/onboarding/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 入职清单实例列表（我的 / 我管理的；ADMIN 缺省看全量） */
+        get: operations["OnboardingController_listRuns"];
+        put?: never;
+        /**
+         * 给新员工实例化入职清单
+         * @description 事务内复制模板项，按 dueOffsetDays 由 startedAt 算绝对 dueAt；成功后给员工与主管各发一条站内通知（失败不阻断创建）。
+         */
+        post: operations["OnboardingController_createRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/onboarding/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 入职清单详情（非参与者与不存在同形 404） */
+        get: operations["OnboardingController_getRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/onboarding/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取消入职清单（重复提交幂等） */
+        post: operations["OnboardingController_cancelRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/onboarding/runs/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 完成入职清单（重复提交幂等） */
+        post: operations["OnboardingController_completeRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/onboarding/runs/{id}/items/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 勾选 / 取消勾选与备注（仅员工本人、主管或 ADMIN）
+         * @description 终态（completed / cancelled）实例拒绝修改（409）。
+         */
+        patch: operations["OnboardingController_patchRunItem"];
+        trace?: never;
+    };
+    "/onboarding/runs/{id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 入职清单进度（total / done / overdue / percent） */
+        get: operations["OnboardingController_progress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/onboarding/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 入职模板列表（ADMIN 全量，其他登录用户只看启用模板） */
+        get: operations["OnboardingController_listTemplates"];
+        put?: never;
+        /**
+         * 新建入职模板（ADMIN）
+         * @description 清单项至少 1 项、最多 50 项，key 不得重复。
+         */
+        post: operations["OnboardingController_createTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/onboarding/templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除入职模板（ADMIN；已有实例时 409） */
+        delete: operations["OnboardingController_removeTemplate"];
+        options?: never;
+        head?: never;
+        /** 更新入职模板（ADMIN；传 items 即整组替换） */
+        patch: operations["OnboardingController_updateTemplate"];
+        trace?: never;
+    };
     "/oncall/alert-rules": {
         parameters: {
             query?: never;
@@ -8460,6 +9100,124 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/privacy-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查询隐私请求（本人看与自己相关的；ADMIN 看全部）
+         * @description ADMIN 可用 status / type 过滤；普通用户恒按 subjectUserId / requestedByUserId 收口到本人。
+         */
+        get: operations["PrivacyController_list"];
+        put?: never;
+        /**
+         * 发起隐私请求（export 本人可申请；erasure 仅 ADMIN）
+         * @description erasure 必须带 confirm = "ERASE <subjectUserId>"，不匹配 400；同一数据主体同时只允许一条 pending / approved / processing（409）。
+         */
+        post: operations["PrivacyController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/privacy-requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 隐私请求详情（含导出快照 / 删除摘要） */
+        get: operations["PrivacyController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/privacy-requests/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 审批通过（ADMIN；erasure 必须另一名管理员审批）
+         * @description 只有 pending 可批（否则 409）。erasure 的审批人不能是发起人（403 SELF_APPROVAL）；export 允许自批，便于同一管理员申请 — 审批 — 执行。
+         */
+        post: operations["PrivacyController_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/privacy-requests/{id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 下载导出快照（export 且 completed；本人 / 数据主体 / ADMIN）
+         * @description 以附件形式返回导出 JSON（Content-Disposition: attachment）。非导出请求或未完成返回 409。
+         */
+        get: operations["PrivacyController_download"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/privacy-requests/{id}/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 执行已审批的请求（export 生成 JSON 快照；erasure 匿名化）
+         * @description 只有 approved 可执行（否则 409）。export 生成白名单字段的 JSON 快照（单条截断、总量 5MB 上限）；erasure 在单事务内匿名化目标用户并把请求标记 completed，失败记 failed + errorMessage。
+         */
+        post: operations["PrivacyController_execute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/privacy-requests/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 驳回隐私请求（ADMIN；仅 pending 可驳） */
+        post: operations["PrivacyController_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects": {
         parameters: {
             query?: never;
@@ -8576,6 +9334,130 @@ export interface paths {
         get: operations["ProjectsController_getSummary"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/prompt-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 检索当前用户可见的提示词模板（分页 + 关键字 / 分类 / 可见性 / 我的 / 收藏）
+         * @description 可见性：private 仅本人；team（无 teamKey）与 org 全员可见；已归档模板不进列表。
+         */
+        get: operations["PromptLibraryController_list"];
+        put?: never;
+        /**
+         * 新建提示词模板
+         * @description variables 由服务端从 body 的 {{var}} 占位提取，不接受调用方传入；teamKey 仅在 visibility=team 时保留。
+         */
+        post: operations["PromptLibraryController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/prompt-templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取模板详情（已归档以 409 ARCHIVED 区分于 404） */
+        get: operations["PromptLibraryController_get"];
+        put?: never;
+        post?: never;
+        /**
+         * 归档模板（软删除，仅属主或管理员）
+         * @description 写 archivedAt，行保留；归档后不可再编辑 / 渲染 / 使用 / 克隆。
+         */
+        delete: operations["PromptLibraryController_remove"];
+        options?: never;
+        head?: never;
+        /**
+         * 更新模板（仅属主或管理员）
+         * @description 正文改动时重算 variables；version 每次成功更新 +1。
+         */
+        patch: operations["PromptLibraryController_update"];
+        trace?: never;
+    };
+    "/prompt-templates/{id}/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 克隆为当前用户的私有副本（标题追加「(副本)」） */
+        post: operations["PromptLibraryController_clone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/prompt-templates/{id}/favorite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 收藏模板（幂等：重复收藏不报错） */
+        post: operations["PromptLibraryController_favorite"];
+        /** 取消收藏（幂等：未收藏也返回成功） */
+        delete: operations["PromptLibraryController_unfavorite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/prompt-templates/{id}/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 渲染模板正文（{{var}} 纯文本替换，不做表达式求值）
+         * @description 缺任一变量返回 400 PROMPT_LIBRARY_MISSING_VARIABLES，params.missing 列出全部缺失变量名。
+         */
+        post: operations["PromptLibraryController_render"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/prompt-templates/{id}/use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 使用计数 +1（原子 UPDATE，不读改写）
+         * @description 返回自增后的累计次数；已归档模板 409。
+         */
+        post: operations["PromptLibraryController_use"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8765,6 +9647,156 @@ export interface paths {
         put?: never;
         /** 用已保存预设触发一次真实工单 / 任务 */
         post: operations["RunPresetsController_runById"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 全局搜索（任务 / SOP / 员工 / 知识库 / 会话 / 技能 / 项目）
+         * @description 按类型分组返回，组内按 updatedAt 倒序，每组至多 limit 条；truncated 表示是否有分组被截断。
+         */
+        get: operations["SearchController_find"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 轻量标题建议（只查任务 / SOP / 员工 / 知识库）
+         * @description 供顶栏输入框下拉使用：扁平条目，只带标题与目标路径。
+         */
+        get: operations["SearchController_suggest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shift-handoffs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 交接单分页（非管理员仅看与我相关：我交班 / 我接班） */
+        get: operations["ShiftHandoffController_list"];
+        put?: never;
+        /**
+         * 创建交接单（缺省 draft，自动采集未结任务 / 待审批 / 活跃会话 / 值班人快照）
+         * @description 交班人恒为当前 JWT 用户；快照只读采集，单个分区失败记入 context.degraded 并降级为 0，不阻断建单。
+         */
+        post: operations["ShiftHandoffController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shift-handoffs/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前待接收交接单（published；非管理员仅看接班人是自己的） */
+        get: operations["ShiftHandoffController_getCurrent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shift-handoffs/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 预览本次交接的自动快照（不落库）
+         * @description 与建单时采集口径一致：未结任务 / 待审批 / 活跃会话 / 当前值班人；失败分区降级为 0 并记入 degraded。
+         */
+        get: operations["ShiftHandoffController_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shift-handoffs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 交接单详情（越权枚举按 404 拦截） */
+        get: operations["ShiftHandoffController_getOne"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 修改交接单摘要 / 团队 / 接班人（仅 draft 阶段、交班人本人或管理员） */
+        patch: operations["ShiftHandoffController_update"];
+        trace?: never;
+    };
+    "/shift-handoffs/{id}/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 接收交接单（仅接班人本人或管理员；CAS draft|published → acknowledged） */
+        post: operations["ShiftHandoffController_ack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shift-handoffs/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发布交接单（draft → published，要求已指定有效接班人） */
+        post: operations["ShiftHandoffController_publish"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10978,6 +12010,96 @@ export interface components {
             };
             targetAgentSessionId?: string;
         };
+        AgentFeedbackDayPointDto: {
+            /** @description UTC 日期（YYYY-MM-DD） */
+            date: string;
+            down: number;
+            /** @description 好评率（0–100，保留两位小数） */
+            positiveRate: number;
+            total: number;
+            up: number;
+        };
+        AgentFeedbackEmployeeStatDto: {
+            down: number;
+            /** @description null = 未标注员工 */
+            employeeId?: string | null;
+            /** @description 好评率（0–100，保留两位小数） */
+            positiveRate: number;
+            total: number;
+            up: number;
+        };
+        AgentFeedbackListDto: {
+            items: components["schemas"]["AgentFeedbackViewDto"][];
+        };
+        AgentFeedbackModelStatDto: {
+            down: number;
+            /** @description null = 未标注模型 */
+            model?: string | null;
+            /** @description 好评率（0–100，保留两位小数） */
+            positiveRate: number;
+            total: number;
+            up: number;
+        };
+        AgentFeedbackReasonStatDto: {
+            count: number;
+            /** @description 差评原因机器码 */
+            reason: string;
+        };
+        AgentFeedbackRecentItemDto: {
+            /** @description 已脱敏并按 500 字截断的评论 */
+            comment?: string | null;
+            /** @description 评论是否发生了截断（脱敏不算截断） */
+            commentTruncated: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            employeeId?: string | null;
+            id: string;
+            messageRef?: string | null;
+            model?: string | null;
+            /** @enum {string} */
+            rating: "up" | "down";
+            reasonTags: string[];
+            sessionId?: string | null;
+            /** @description 反馈人 id（字符串形态） */
+            userId: string;
+        };
+        AgentFeedbackRecentListDto: {
+            items: components["schemas"]["AgentFeedbackRecentItemDto"][];
+        };
+        AgentFeedbackStatsDto: {
+            byEmployee: components["schemas"]["AgentFeedbackEmployeeStatDto"][];
+            byModel: components["schemas"]["AgentFeedbackModelStatDto"][];
+            /** @description 差评（`down`）原因分布，按次数降序 */
+            byReason: components["schemas"]["AgentFeedbackReasonStatDto"][];
+            dailyTrend: components["schemas"]["AgentFeedbackDayPointDto"][];
+            down: number;
+            /** @description 实际统计窗口起点（ISO） */
+            from: string;
+            /** @description 好评率（0–100，保留两位小数） */
+            positiveRate: number;
+            /** @description 实际统计窗口终点（ISO） */
+            to: string;
+            total: number;
+            up: number;
+        };
+        AgentFeedbackViewDto: {
+            comment?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            employeeId?: string | null;
+            id: string;
+            messageRef?: string | null;
+            model?: string | null;
+            /** @enum {string} */
+            rating: "up" | "down";
+            /** @description 差评原因机器码数组 */
+            reasonTags: string[];
+            sessionId?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description 归属用户 id（users.id 的字符串形态） */
+            userId: string;
+        };
         AgentGrantInventoryItemDto: {
             /** @description 确定性的审批键（aprs-... 派生的会话级授权）。 */
             approvalKey: string;
@@ -12469,6 +13591,45 @@ export interface components {
             /** @description 可选的决策理由（≤200 字符），计入审计 */
             reason?: string;
         };
+        ApprovalDelegationMineDto: {
+            /** @description 我作为委托人给出的委托 */
+            given: components["schemas"]["ApprovalDelegationViewDto"][];
+            /**
+             * Format: date-time
+             * @description 本次状态判定的服务端时刻
+             */
+            now: string;
+            /** @description 我作为受托人收到的委托 */
+            received: components["schemas"]["ApprovalDelegationViewDto"][];
+        };
+        ApprovalDelegationViewDto: {
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId?: string | null;
+            delegateUserId: string;
+            /** @description 受托人用户名（同上） */
+            delegateUsername?: string | null;
+            delegatorUserId: string;
+            /** @description 委托人用户名（查询失败或非数字 id 时为 null，前端回落展示 id） */
+            delegatorUsername?: string | null;
+            enabled: boolean;
+            /** Format: date-time */
+            endsAt: string;
+            id: string;
+            /** Format: date-time */
+            lastNotifiedAt?: string | null;
+            reason?: string | null;
+            sourceScope: string;
+            /** Format: date-time */
+            startsAt: string;
+            /**
+             * @description 按判定时刻派生的状态（不落库）
+             * @enum {string}
+             */
+            status: "active" | "scheduled" | "expired" | "disabled";
+            /** Format: date-time */
+            updatedAt: string;
+        };
         ApprovalImCallbackDto: {
             /**
              * @description 回调动作
@@ -13767,6 +14928,29 @@ export interface components {
              */
             version: string;
         };
+        CreateApprovalDelegationDto: {
+            /** @description 受托人（代办人）用户 id，不能与委托人相同 */
+            delegateUserId: string;
+            /** @description 委托人用户 id；普通用户只能省略或填自己，ADMIN 可代建。缺省为当前 JWT 用户。 */
+            delegatorUserId?: string;
+            /**
+             * @description 是否启用
+             * @default true
+             */
+            enabled?: boolean;
+            /** @description 生效结束时刻（ISO 8601，必须晚于开始时刻） */
+            endsAt: string;
+            /** @description 请假 / 出差事由（可空） */
+            reason?: string | null;
+            /**
+             * @description 委托来源范围；`all` 覆盖全部已接入审批来源
+             * @default all
+             * @enum {string}
+             */
+            sourceScope?: "all" | "agent_approval" | "employee_grant_request";
+            /** @description 生效开始时刻（ISO 8601） */
+            startsAt: string;
+        };
         CreateBusinessObjectDto: {
             /** @description ACL 形状：{users?: number[], roles?: string[]} */
             aclScope?: {
@@ -14202,6 +15386,21 @@ export interface components {
             /** @description 流式 MCP 传输端点 URL（仅支持 HTTP/HTTPS，不超过 500 字符） */
             url: string;
         };
+        CreateMeetingNoteDto: {
+            /** @description 行动项列表 */
+            actionItems?: components["schemas"]["MeetingActionItemInputDto"][];
+            agenda?: string | null;
+            /** @description 参与人用户 id 集合 */
+            attendeeUserIds?: string[];
+            content?: string | null;
+            /** @description 决议列表 */
+            decisions?: components["schemas"]["MeetingDecisionInputDto"][];
+            /** @description 会议时间（ISO 8601） */
+            meetingAt: string;
+            /** @description 组织者用户 id；普通用户只能填自己（缺省即当前用户） */
+            organizerUserId?: string;
+            title: string;
+        };
         CreateMemoryDto: {
             /** @description 记忆内容（服务端 trim 后非空） */
             content: string;
@@ -14230,6 +15429,31 @@ export interface components {
              * @enum {string}
              */
             scope?: "device" | "global";
+        };
+        CreateOnboardingRunDto: {
+            /** @description 入职员工的用户 id（users.id，十进制数字串） */
+            employeeUserId: string;
+            /** @description 直属主管的用户 id（缺省 = 未指定主管） */
+            managerUserId?: string | null;
+            /**
+             * Format: uuid
+             * @description 来源模板 id
+             */
+            templateId: string;
+        };
+        CreateOnboardingTemplateDto: {
+            /** @description 适用部门（缺省 = 通用模板） */
+            department?: string | null;
+            /** @description 模板说明 */
+            description?: string | null;
+            /** @description 是否启用，缺省 true */
+            enabled?: boolean;
+            /** @description 清单项（至少 1 项、最多 50 项，key 不得重复） */
+            items: components["schemas"]["OnboardingTemplateItemDto"][];
+            /** @description 模板名称 */
+            name: string;
+            /** @description 适用岗位键（缺省 = 不限岗位） */
+            roleKey?: string | null;
         };
         CreateOncallScheduleDto: {
             /** @description 轮换锚点起始时刻（ISO 8601） */
@@ -14348,11 +15572,48 @@ export interface components {
             /** @description 覆盖值班内部用户 id */
             userId: number;
         };
+        CreatePrivacyRequestDto: {
+            /**
+             * @description erasure 必填二次确认串："ERASE <subjectUserId>"
+             * @example ERASE 12
+             */
+            confirm?: string;
+            /** @description 申请理由（可选，最长 500） */
+            reason?: string;
+            /**
+             * @description 数据主体用户 id；缺省为当前用户（erasure 必填）
+             * @example 12
+             */
+            subjectUserId?: string;
+            /**
+             * @description export = 数据导出；erasure = 匿名化删除（仅 ADMIN）
+             * @enum {string}
+             */
+            type: "export" | "erasure";
+        };
         CreateProjectDto: {
             /** @description 项目描述 */
             description?: string;
             /** @description 项目名称 */
             name: string;
+        };
+        CreatePromptTemplateDto: {
+            /** @description 模板正文，支持 {{var}} 占位（服务端据此提取 variables） */
+            body: string;
+            /** @description 分类（可选，自由文本） */
+            category?: string;
+            /** @description 模板说明（可选） */
+            description?: string;
+            /** @description 团队标识（仅 visibility=team 时有意义） */
+            teamKey?: string;
+            /** @description 模板标题 */
+            title: string;
+            /**
+             * @description 可见性：private 仅本人；team 团队共享；org 组织内全员
+             * @default private
+             * @enum {string}
+             */
+            visibility?: "private" | "team" | "org";
         };
         CreateRoleMemoryDto: {
             /** @description 记忆内容（服务端 trim 后非空） */
@@ -14393,6 +15654,18 @@ export interface components {
             enabled?: boolean;
             /** Format: uuid */
             presetId: string;
+        };
+        CreateShiftHandoffDto: {
+            /** @description 交接时刻（ISO 8601）；缺省取服务端当前时间 */
+            handoffAt?: string;
+            /** @description 班次标签，如「2026-12-24 白班」 */
+            shiftLabel: string;
+            /** @description 交接摘要（纯文本，禁夹带凭据） */
+            summary?: string;
+            /** @description 团队标识（可空，最长 64） */
+            teamKey?: string | null;
+            /** @description 接班人（users.id 或用户名）；可在 publish 前补填，发布时必填 */
+            toUserId?: string;
         };
         CreateSilenceDto: {
             /** @description scope=application 时必填：应用 UUID */
@@ -15385,6 +16658,12 @@ export interface components {
             /** @enum {string} */
             triggerSource: "cron" | "manual";
             unitUsage: number;
+        };
+        EffectiveApprovalDelegationDto: {
+            /** @description 命中的有效委托；多命中取 startsAt 最新的一条，无命中为 null */
+            delegation?: components["schemas"]["ApprovalDelegationViewDto"] | null;
+            /** @description 命中条数（>1 表示存在多条重叠委托，已按最新选取） */
+            matchedCount: number;
         };
         EmployeeBudgetAllocationDto: {
             amountRu: number;
@@ -16443,6 +17722,10 @@ export interface components {
             triggerConfig: components["schemas"]["TriggerConfigDto"][];
             /** @description 版本号（同员工内单调递增） */
             version: number;
+        };
+        EnsureKbDocReviewsDto: {
+            /** @description 限定文档主键（缺省扫描全部未归档文档，最多 200 个/次） */
+            docIds?: string[];
         };
         EnterPlanDto: {
             /** @description 提案授权范围（批准时可收紧，不可放宽） */
@@ -18298,6 +19581,12 @@ export interface components {
             /** @example zhang_san */
             username: string;
         };
+        IngestPageDto: {
+            /** @description 显示标题；缺省取页面 <title>，再缺省取主机名 + 路径 */
+            title?: string;
+            /** @description 要导入的网页地址。只允许 http/https；内网 / 回环 / 云元数据地址与带凭据的 URL 一律拒绝 */
+            url: string;
+        };
         InstallCapabilityDto: {
             /**
              * @description 安装目标标识：user 省略即本人；project 为项目标识；employee 为数字员工标识
@@ -18435,6 +19724,51 @@ export interface components {
              */
             visibility: "private" | "project" | "authenticated";
         };
+        KbDocReviewEnsureResultDto: {
+            /** @description 本次新建的复审记录数 */
+            created: number;
+            /** @description 已有记录 / 唯一索引冲突而跳过的文档数 */
+            skipped: number;
+        };
+        KbDocReviewListDto: {
+            items: components["schemas"]["KbDocReviewViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        KbDocReviewStatsDto: {
+            /** @description 待复审（status=pending）数量 */
+            due: number;
+            /** @description 已逾期未复审（pending 且 dueAt < now）数量 */
+            overdue: number;
+            /** @description 已复审（status=reviewed）数量 */
+            reviewed: number;
+            /** @description 复审记录总数 */
+            total: number;
+        };
+        KbDocReviewViewDto: {
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId?: string | null;
+            /** Format: uuid */
+            docId: string;
+            /** @description 文档标题（文档缺失时为 null，不阻断列表） */
+            docTitle?: string | null;
+            /** Format: date-time */
+            dueAt: string;
+            id: string;
+            /** Format: date-time */
+            lastNotifiedAt?: string | null;
+            /** Format: date-time */
+            lastReviewedAt?: string | null;
+            notes?: string | null;
+            ownerUserId: string;
+            /** @enum {string} */
+            status: "pending" | "reviewed" | "snoozed";
+            /** Format: date-time */
+            updatedAt: string;
+        };
         KbDocVersionResponseDto: {
             /** @description 正文（markdown 纯文本） */
             content: string;
@@ -18457,6 +19791,52 @@ export interface components {
             title: string;
             /** @description 版本号 */
             version: number;
+        };
+        KbIngestResultDto: {
+            /** @description 内容是否发生了变化（false = hash 未变，只更新了 lastFetchedAt） */
+            changed: boolean;
+            /** @description 生成或更新的知识文档 id */
+            docId?: string | null;
+            source: components["schemas"]["KbSourceViewDto"];
+        };
+        KbSourceListDto: {
+            items: components["schemas"]["KbSourceViewDto"][];
+        };
+        KbSourceViewDto: {
+            /** @description 内容指纹（标题 + 正文的 sha256，64 hex） */
+            contentHash?: string | null;
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /** @description 创建者用户 id */
+            createdByUserId: string;
+            /** @description 生成的知识文档 id；未入库为 null */
+            docId?: string | null;
+            /** @description 失败原因 */
+            errorMessage?: string | null;
+            /** @description 来源 ID（uuid） */
+            id: string;
+            /**
+             * Format: date-time
+             * @description 最近一次抓取时间（成功与失败都会写）
+             */
+            lastFetchedAt?: string | null;
+            /**
+             * @description 同步状态
+             * @enum {string}
+             */
+            status: "pending" | "ready" | "failed";
+            /** @description 显示标题 */
+            title?: string | null;
+            /**
+             * Format: date-time
+             * @description 更新时间
+             */
+            updatedAt: string;
+            /** @description 规范化后的 URL */
+            url: string;
         };
         KillExecutionResponseDto: {
             message: string;
@@ -18605,6 +19985,68 @@ export interface components {
             inputSchema: Record<string, never>;
             /** @description 工具名 */
             name: string;
+        };
+        MeetingActionItemInputDto: {
+            /** @description 截止时间（ISO 8601，可选） */
+            dueAt?: string | null;
+            /** @description 行动项负责人（JWT 用户 id 字符串，可选） */
+            ownerUserId?: string | null;
+            /** @description 只读：已生成任务 id。客户端提交值不生效，仅保留同下标且标题未变的既有链接 */
+            taskId?: string | null;
+            title: string;
+        };
+        MeetingActionItemTaskResultDto: {
+            /** @description 行动项下标 */
+            index: number;
+            /** @description 新建任务 id */
+            taskId: string;
+        };
+        MeetingActionItemViewDto: {
+            dueAt?: string | null;
+            ownerUserId?: string | null;
+            taskId?: string | null;
+            title: string;
+        };
+        MeetingDecisionInputDto: {
+            /** @description 决议负责人（JWT 用户 id 字符串，可选） */
+            ownerUserId?: string | null;
+            text: string;
+        };
+        MeetingDecisionViewDto: {
+            ownerUserId?: string | null;
+            text: string;
+        };
+        MeetingNoteExportDto: {
+            /** @description Markdown 正文（议程 / 内容 / 决议 / 行动项与任务链接） */
+            content: string;
+            /** @description 建议下载文件名（meeting-note-<id>.md） */
+            fileName: string;
+        };
+        MeetingNoteListDto: {
+            items: components["schemas"]["MeetingNoteViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        MeetingNoteViewDto: {
+            actionItems: components["schemas"]["MeetingActionItemViewDto"][];
+            agenda?: string | null;
+            attendeeUserIds: string[];
+            content?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: string;
+            decisions: components["schemas"]["MeetingDecisionViewDto"][];
+            id: string;
+            /** Format: date-time */
+            meetingAt: string;
+            organizerUserId: string;
+            /** @enum {string} */
+            status: "draft" | "final";
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
         };
         MemoryPageDto: {
             data: components["schemas"]["MemoryResponseDto"][];
@@ -19065,6 +20507,16 @@ export interface components {
              */
             taskId: string | null;
         };
+        NotifyApprovalDelegationResultDto: {
+            delegation: components["schemas"]["ApprovalDelegationViewDto"];
+            /** @description 站内通知是否写入成功 */
+            delivered: boolean;
+            /**
+             * @description 未送达原因（delivered=true 时为 null）
+             * @enum {string|null}
+             */
+            reason?: "notifier_unavailable" | "delegate_user_invalid" | "notify_failed" | null;
+        };
         OAuthAuthorizeDecisionDto: {
             /** @description 接入客户端的公开标识（acfc_ 前缀） */
             clientId: string;
@@ -19231,6 +20683,90 @@ export interface components {
         OidcStatusResponseDto: {
             /** @description false = OIDC 未配置，登录页隐藏 SSO 入口 */
             enabled: boolean;
+        };
+        OnboardingRunItemViewDto: {
+            description?: string | null;
+            done: boolean;
+            doneAt?: string | null;
+            /** @description 绝对截止时间（ISO8601）；模板项无偏移时为 null */
+            dueAt?: string | null;
+            dueOffsetDays?: number | null;
+            key: string;
+            note?: string | null;
+            ownerRole?: string | null;
+            title: string;
+        };
+        OnboardingRunListDto: {
+            items: components["schemas"]["OnboardingRunViewDto"][];
+        };
+        OnboardingRunProgressDto: {
+            /** @description 已完成项数 */
+            done: number;
+            /** @description 逾期未完成项数（仅 active 实例统计） */
+            overdue: number;
+            /** @description 完成百分比（0-100，四舍五入） */
+            percent: number;
+            runId: string;
+            /** @enum {string} */
+            status: "active" | "completed" | "cancelled";
+            /** @description 清单项总数 */
+            total: number;
+        };
+        OnboardingRunViewDto: {
+            /** Format: date-time */
+            completedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: string;
+            /** Format: date-time */
+            dueAt?: string | null;
+            employeeUserId: string;
+            id: string;
+            items: components["schemas"]["OnboardingRunItemViewDto"][];
+            managerUserId?: string | null;
+            /** Format: date-time */
+            startedAt: string;
+            /** @enum {string} */
+            status: "active" | "completed" | "cancelled";
+            templateId: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        OnboardingTemplateItemDto: {
+            /** @description 清单项说明 */
+            description?: string | null;
+            /** @description 自入职起始日起算的截止偏移（自然日） */
+            dueOffsetDays?: number | null;
+            /** @description 清单项稳定标识（模板内唯一，字母数字开头，允许 - 与 _） */
+            key: string;
+            /** @description 责任角色（`hr` / `manager` / `buddy` / `employee` / `it` 等） */
+            ownerRole?: string | null;
+            /** @description 清单项标题（如「开通企业邮箱」） */
+            title: string;
+        };
+        OnboardingTemplateItemViewDto: {
+            description?: string | null;
+            dueOffsetDays?: number | null;
+            key: string;
+            ownerRole?: string | null;
+            title: string;
+        };
+        OnboardingTemplateListDto: {
+            items: components["schemas"]["OnboardingTemplateViewDto"][];
+        };
+        OnboardingTemplateViewDto: {
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: string;
+            department?: string | null;
+            description?: string | null;
+            enabled: boolean;
+            id: string;
+            items: components["schemas"]["OnboardingTemplateItemViewDto"][];
+            name: string;
+            roleKey?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
         };
         OrchestrationEdgeDto: {
             /** @description 分支键；NULL = 默认分支 */
@@ -19652,6 +21188,12 @@ export interface components {
             total: number;
             totalPages: number;
         };
+        PatchOnboardingRunItemDto: {
+            /** @description 是否已完成 */
+            done?: boolean;
+            /** @description 备注（null / 空串 = 清空） */
+            note?: string | null;
+        };
         PlanCardAiSuggestionsDto: {
             /** @description 大模型建议的验收说明 */
             acceptanceText?: string;
@@ -19820,6 +21362,39 @@ export interface components {
             /** @description 原持有人用户 id（users.id） */
             fromUserId: number;
         };
+        PrivacyRequestListDto: {
+            items: components["schemas"]["PrivacyRequestViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        PrivacyRequestViewDto: {
+            /** Format: date-time */
+            approvedAt?: string | null;
+            approvedByUserId?: string | null;
+            /** Format: date-time */
+            completedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            errorMessage?: string | null;
+            id: string;
+            reason?: string | null;
+            /** @description 发起人用户 id */
+            requestedByUserId: string;
+            /** @description 导出快照或删除摘要（仅详情返回） */
+            result?: {
+                [key: string]: unknown;
+            } | null;
+            /** @enum {string} */
+            status: "pending" | "approved" | "rejected" | "processing" | "completed" | "failed";
+            /** @description 数据主体用户 id */
+            subjectUserId: string;
+            /** @enum {string} */
+            type: "export" | "erasure";
+            /** Format: date-time */
+            updatedAt: string;
+        };
         ProjectDeleteResponseDto: {
             /** @description true = 删除/移除生效 */
             deleted: boolean;
@@ -19986,6 +21561,52 @@ export interface components {
         PromoteMemoryDto: {
             reason?: string;
         };
+        PromptTemplateFavoriteResultDto: {
+            favorited: boolean;
+            id: string;
+        };
+        PromptTemplateListDto: {
+            items: components["schemas"]["PromptTemplateViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        PromptTemplateRenderResultDto: {
+            /** @description 渲染后的正文（纯文本替换，不做表达式求值） */
+            text: string;
+            /** @description 本次实际替换的变量名（按首次出现顺序） */
+            usedVariables: string[];
+        };
+        PromptTemplateUseResultDto: {
+            id: string;
+            /** @description 自增后的累计使用次数 */
+            usageCount: number;
+        };
+        PromptTemplateViewDto: {
+            /** Format: date-time */
+            archivedAt?: string | null;
+            body: string;
+            category?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            description?: string | null;
+            /** @description 当前用户是否已收藏 */
+            favorited: boolean;
+            id: string;
+            /** @description 当前用户是否为属主 */
+            isMine: boolean;
+            ownerUserId: string;
+            teamKey?: string | null;
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+            usageCount: number;
+            /** @description 从正文提取的变量名 */
+            variables: string[];
+            version: number;
+            /** @enum {string} */
+            visibility: "private" | "team" | "org";
+        };
         PublicHealthDto: {
             /** @enum {string} */
             status: "healthy" | "degraded" | "unhealthy";
@@ -20079,6 +21700,12 @@ export interface components {
             packageFileWillBeDeleted: boolean;
             /** @description 失去代码来源的任务数（全量统计，不按页截断 —— DEEP-AUDIT B·4.1） */
             tasksLosingSource: number;
+        };
+        RenderPromptTemplateDto: {
+            /** @description 变量取值表（键为变量名；缺失的变量会 400 并在 params.missing 列出） */
+            variables?: {
+                [key: string]: unknown;
+            };
         };
         RenewEmployeeResourceLeaseDto: {
             /** @description 当前持有的 fencing token */
@@ -20453,6 +22080,45 @@ export interface components {
             id: string;
             proposed: number;
         };
+        SearchGroupDto: {
+            items: components["schemas"]["SearchItemDto"][];
+            /** @description 服务端中文兜底标签；前端按 type 走自己的 i18n */
+            label: string;
+            /** @enum {string} */
+            type: "tasks" | "sops" | "employees" | "kbDocs" | "sessions" | "skills" | "projects";
+        };
+        SearchItemDto: {
+            /** @description 前端目标页路径（只用已存在的路由） */
+            href: string;
+            id: string;
+            /** @description 副标题（描述 / 目录 / 状态等，可为空） */
+            subtitle?: string | null;
+            /** @description 展示标题（缺失时由服务层回填可读兜底） */
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        SearchResultDto: {
+            /** @description 按白名单顺序返回的非空分组；无命中的分组不出现 */
+            groups: components["schemas"]["SearchGroupDto"][];
+            /** @description 归一化后的关键词（用于回显） */
+            query: string;
+            /** @description 是否有分组命中超过 limit（每组至多返回 limit 条） */
+            truncated: boolean;
+        };
+        SearchSuggestItemDto: {
+            href: string;
+            id: string;
+            title: string;
+            /** @enum {string} */
+            type: "tasks" | "sops" | "employees" | "kbDocs" | "sessions" | "skills" | "projects";
+        };
+        SearchSuggestResultDto: {
+            items: components["schemas"]["SearchSuggestItemDto"][];
+            query: string;
+            /** @description 是否有类型命中超过 limit */
+            truncated: boolean;
+        };
         SemanticPolicyLayerDto: {
             /** @description 该层的原始配置（纯对象） */
             config: {
@@ -20603,6 +22269,66 @@ export interface components {
              */
             allocationId: string | null;
         };
+        ShiftHandoffContextDto: {
+            activeSessions: components["schemas"]["ShiftHandoffCountDto"];
+            collectedAt: string;
+            degraded: string[];
+            oncall: components["schemas"]["ShiftHandoffOncallDutyDto"][];
+            openTasks: components["schemas"]["ShiftHandoffOpenTasksDto"];
+            pendingApprovals: components["schemas"]["ShiftHandoffCountDto"];
+        };
+        ShiftHandoffCountDto: {
+            count: number;
+        };
+        ShiftHandoffCurrentDto: {
+            items: components["schemas"]["ShiftHandoffViewDto"][];
+        };
+        ShiftHandoffListDto: {
+            items: components["schemas"]["ShiftHandoffViewDto"][];
+            list: components["schemas"]["ShiftHandoffViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        ShiftHandoffOncallDutyDto: {
+            name: string;
+            scheduleId: string;
+            userId: number | null;
+            /** @enum {string} */
+            via: "override" | "rotation" | "none";
+        };
+        ShiftHandoffOpenTaskRefDto: {
+            id: string;
+            name: string;
+            status: string;
+        };
+        ShiftHandoffOpenTasksDto: {
+            /** @description 未结任务总数（不受 items 上限影响） */
+            count: number;
+            items: components["schemas"]["ShiftHandoffOpenTaskRefDto"][];
+        };
+        ShiftHandoffViewDto: {
+            /** Format: date-time */
+            acknowledgedAt: string | null;
+            context: components["schemas"]["ShiftHandoffContextDto"];
+            /** Format: date-time */
+            createdAt: string;
+            fromUserId: string;
+            /** Format: date-time */
+            handoffAt: string;
+            id: string;
+            /** Format: date-time */
+            publishedAt: string | null;
+            shiftLabel: string;
+            /** @enum {string} */
+            status: "draft" | "published" | "acknowledged" | "cancelled";
+            summary: string;
+            teamKey: string | null;
+            toUserId: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         SimpleOkResponseDto: {
             /** @enum {boolean} */
             ok: true;
@@ -20629,6 +22355,10 @@ export interface components {
         };
         SlaRuleListDto: {
             items: components["schemas"]["SlaRuleDto"][];
+        };
+        SnoozeKbDocReviewDto: {
+            /** @description 延后天数（1~90） */
+            days: number;
         };
         SopAssignmentDetailResponseDto: {
             assignment: components["schemas"]["SopAssignmentDto"];
@@ -20972,6 +22702,28 @@ export interface components {
         SubagentMessageDto: {
             /** @description 发给子代理的消息正文（1..4000 字） */
             message: string;
+        };
+        SubmitAgentFeedbackDto: {
+            /** @description 自由评论（可选） */
+            comment?: string | null;
+            /**
+             * Format: uuid
+             * @description 归属数字员工 id（可空）
+             */
+            employeeId?: string | null;
+            /** @description 消息定位；与 sessionId 成对出现，同时决定是否 upsert */
+            messageRef?: string | null;
+            /** @description 回答所用模型标识（可空） */
+            model?: string | null;
+            /**
+             * @description 评价：`up`（赞）/ `down`（踩）
+             * @enum {string}
+             */
+            rating: "up" | "down";
+            /** @description 差评原因机器码（最多 5 项，可不传） */
+            reasonTags?: ("irrelevant" | "incorrect" | "slow" | "verbose" | "format" | "other")[];
+            /** @description 会话 id；与 messageRef 必须成对出现（只给一个由服务层返回 AGENT_FEEDBACK_PAIR_INVALID） */
+            sessionId?: string | null;
         };
         SubscriptionListDto: {
             data: components["schemas"]["SubscriptionViewDto"][];
@@ -21892,6 +23644,18 @@ export interface components {
             /** @description 用于 Webhook 签名校验的 HMAC-SHA256 secret。置为空字符串即关闭。 */
             webhookSecret?: string;
         };
+        UpdateApprovalDelegationDto: {
+            delegateUserId?: string;
+            /** @description 启停翻转 */
+            enabled?: boolean;
+            /** @description 生效结束时刻（ISO 8601） */
+            endsAt?: string;
+            reason?: string | null;
+            /** @enum {string} */
+            sourceScope?: "all" | "agent_approval" | "employee_grant_request";
+            /** @description 生效开始时刻（ISO 8601） */
+            startsAt?: string;
+        };
         UpdateBusinessObjectDto: {
             /** @description ACL 形状：{users?: number[], roles?: string[]} */
             aclScope?: {
@@ -22127,6 +23891,17 @@ export interface components {
              */
             visibility?: "private" | "project" | "authenticated";
         };
+        UpdateKbDocReviewDto: {
+            /**
+             * Format: date-time
+             * @description 新的复审到期时间（ISO 8601）
+             */
+            dueAt?: string;
+            /** @description 复审备注（传空串表示清空） */
+            notes?: string | null;
+            /** @description 新负责人用户 id（十进制用户主键字符串） */
+            ownerUserId?: string;
+        };
         UpdateMcpClientDto: {
             /** @description 是否允许私网/回环目标 */
             allowPrivateNetwork?: boolean;
@@ -22145,6 +23920,18 @@ export interface components {
             name?: string;
             /** @description 流式 MCP 传输端点 URL（仅支持 HTTP/HTTPS） */
             url?: string;
+        };
+        UpdateMeetingNoteDto: {
+            actionItems?: components["schemas"]["MeetingActionItemInputDto"][];
+            agenda?: string | null;
+            attendeeUserIds?: string[];
+            content?: string | null;
+            decisions?: components["schemas"]["MeetingDecisionInputDto"][];
+            /** @description 会议时间（ISO 8601） */
+            meetingAt?: string;
+            /** @description 组织者用户 id；仅管理员可改为他人 */
+            organizerUserId?: string;
+            title?: string;
         };
         UpdateMilestoneDto: {
             /**
@@ -22208,6 +23995,16 @@ export interface components {
             /** @description IANA 时区，默认 Asia/Shanghai */
             timezone?: string;
         };
+        UpdateOnboardingTemplateDto: {
+            department?: string | null;
+            description?: string | null;
+            /** @description 是否启用 */
+            enabled?: boolean;
+            /** @description 整组替换清单项（key 不得重复） */
+            items?: components["schemas"]["OnboardingTemplateItemDto"][];
+            name?: string;
+            roleKey?: string | null;
+        };
         UpdateOncallScheduleDto: {
             anchorAt?: string;
             enabled?: boolean;
@@ -22243,6 +24040,23 @@ export interface components {
             /** @description 用户 ID */
             userId?: number;
         };
+        UpdatePromptTemplateDto: {
+            /** @description 模板正文（改动后服务端重算 variables） */
+            body?: string;
+            /** @description 分类（传空串表示清空） */
+            category?: string;
+            /** @description 模板说明（传空串表示清空） */
+            description?: string;
+            /** @description 团队标识（传空串表示清空） */
+            teamKey?: string;
+            /** @description 模板标题 */
+            title?: string;
+            /**
+             * @description 可见性
+             * @enum {string}
+             */
+            visibility?: "private" | "team" | "org";
+        };
         UpdateRunPresetDto: {
             /** @description 预设说明（可选） */
             description?: string;
@@ -22261,6 +24075,14 @@ export interface components {
         UpdateRunPresetScheduleDto: {
             cronExpression?: string;
             enabled?: boolean;
+        };
+        UpdateShiftHandoffDto: {
+            /** @description 交接摘要（纯文本） */
+            summary?: string;
+            /** @description 团队标识 */
+            teamKey?: string | null;
+            /** @description 接班人（users.id 或用户名） */
+            toUserId?: string;
         };
         UpdateSlaRuleDto: {
             /** @description 是否启用 */
@@ -23577,6 +25399,123 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CollabPollResponseDto"];
                 };
+            };
+        };
+    };
+    AgentFeedbackController_submit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitAgentFeedbackDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentFeedbackViewDto"];
+                };
+            };
+        };
+    };
+    AgentFeedbackController_mine: {
+        parameters: {
+            query?: {
+                /** @description 只看某个会话下的反馈 */
+                sessionId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentFeedbackListDto"];
+                };
+            };
+        };
+    };
+    AgentFeedbackController_recent: {
+        parameters: {
+            query?: {
+                /** @description 返回条数上限 */
+                limit?: number;
+                /** @description 只看赞 / 踩 */
+                rating?: "up" | "down";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentFeedbackRecentListDto"];
+                };
+            };
+        };
+    };
+    AgentFeedbackController_stats: {
+        parameters: {
+            query?: {
+                /** @description 起始时间（含）；缺省 = 近 30 天 */
+                from?: string;
+                /** @description 结束时间（含）；缺省 = 当前时刻 */
+                to?: string;
+                /** @description 只看某个数字员工 */
+                employeeId?: string;
+                /** @description 只看某个模型 */
+                model?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentFeedbackStatsDto"];
+                };
+            };
+        };
+    };
+    AgentFeedbackController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -26717,6 +28656,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SlaRuleDto"];
+                };
+            };
+        };
+    };
+    ApprovalDelegationController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateApprovalDelegationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalDelegationViewDto"];
+                };
+            };
+        };
+    };
+    ApprovalDelegationController_effective: {
+        parameters: {
+            query?: {
+                /** @description 受托人用户 id；缺省为当前 JWT 用户（非本人仅 ADMIN 可查） */
+                userId?: string;
+                /** @description 按来源过滤；缺省 / `all` 表示不限来源 */
+                source?: "all" | "agent_approval" | "employee_grant_request";
+                /** @description 判定时刻（ISO 8601）；缺省为当前时刻 */
+                at?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveApprovalDelegationDto"];
+                };
+            };
+        };
+    };
+    ApprovalDelegationController_mine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalDelegationMineDto"];
+                };
+            };
+        };
+    };
+    ApprovalDelegationController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ApprovalDelegationController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateApprovalDelegationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalDelegationViewDto"];
+                };
+            };
+        };
+    };
+    ApprovalDelegationController_notify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyApprovalDelegationResultDto"];
                 };
             };
         };
@@ -34226,6 +36299,201 @@ export interface operations {
             };
         };
     };
+    KbDocReviewController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按复审状态过滤 */
+                status?: "pending" | "reviewed" | "snoozed";
+                /** @description true 时只看当前用户负责的记录（管理员默认看全量） */
+                mine?: boolean;
+                /** @description true 时只看已逾期未复审（pending 且 dueAt < 当前时间） */
+                overdue?: boolean;
+                /** @description 按负责人过滤（仅管理员生效；非管理员恒按当前用户收口）。十进制用户主键字符串 */
+                ownerUserId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbDocReviewListDto"];
+                };
+            };
+        };
+    };
+    KbDocReviewController_ensure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnsureKbDocReviewsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbDocReviewEnsureResultDto"];
+                };
+            };
+            /** @description DOC_REVIEW_DOC_MISSING（文档不存在或已归档） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbDocReviewController_stats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbDocReviewStatsDto"];
+                };
+            };
+        };
+    };
+    KbDocReviewController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateKbDocReviewDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbDocReviewViewDto"];
+                };
+            };
+            /** @description DOC_REVIEW_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description DOC_REVIEW_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbDocReviewController_review: {
+        parameters: {
+            query?: {
+                /** @description true（默认）标记已复审并把 dueAt 推进 now+90d、状态回 pending；false 保留 reviewed 状态与 dueAt */
+                advance?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbDocReviewViewDto"];
+                };
+            };
+            /** @description DOC_REVIEW_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description DOC_REVIEW_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbDocReviewController_snooze: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnoozeKbDocReviewDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbDocReviewViewDto"];
+                };
+            };
+            /** @description DOC_REVIEW_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description DOC_REVIEW_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     KbDocController_list: {
         parameters: {
             query?: {
@@ -34275,6 +36543,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KbDocResponseDto"];
+                };
+            };
+        };
+    };
+    KbIngestController_ingest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestPageDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbIngestResultDto"];
+                };
+            };
+        };
+    };
+    KbIngestController_listSources: {
+        parameters: {
+            query?: {
+                /** @description 按状态筛选（缺省返回全部） */
+                status?: "pending" | "ready" | "failed";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbSourceListDto"];
+                };
+            };
+        };
+    };
+    KbIngestController_remove: {
+        parameters: {
+            query?: {
+                /** @description true 时同时归档由该来源生成的文档（仅 ADMIN；默认只删来源行，文档保留） */
+                purgeDoc?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除来源 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbIngestController_resync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbIngestResultDto"];
                 };
             };
         };
@@ -35034,6 +37391,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CredentialReminderScanResultDto"];
+                };
+            };
+        };
+    };
+    MeetingNotesController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description true 时只返回自己组织或参与的纪要（对管理员同样生效） */
+                mine?: boolean;
+                /** @description 会议时间下界（含） */
+                from?: string;
+                /** @description 会议时间上界（含） */
+                to?: string;
+                status?: "draft" | "final";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingNoteListDto"];
+                };
+            };
+        };
+    };
+    MeetingNotesController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMeetingNoteDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingNoteViewDto"];
+                };
+            };
+        };
+    };
+    MeetingNotesController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingNoteViewDto"];
+                };
+            };
+        };
+    };
+    MeetingNotesController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MeetingNotesController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMeetingNoteDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingNoteViewDto"];
+                };
+            };
+        };
+    };
+    MeetingNotesController_createTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                index: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingActionItemTaskResultDto"];
+                };
+            };
+        };
+    };
+    MeetingNotesController_exportNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingNoteExportDto"];
+                };
+            };
+        };
+    };
+    MeetingNotesController_finalize: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingNoteViewDto"];
                 };
             };
         };
@@ -36334,6 +38873,283 @@ export interface operations {
             };
             /** @description OAUTH_CLIENT_UNAUTHORIZED */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OnboardingController_listRuns: {
+        parameters: {
+            query?: {
+                /** @description 视角：employee = 我作为员工入职的；manager = 我作为主管管理的；缺省 = 两者并集（ADMIN 缺省看全量） */
+                mine?: "employee" | "manager";
+                /** @description 按状态过滤 */
+                status?: "active" | "completed" | "cancelled";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingRunListDto"];
+                };
+            };
+        };
+    };
+    OnboardingController_createRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOnboardingRunDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingRunViewDto"];
+                };
+            };
+        };
+    };
+    OnboardingController_getRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingRunViewDto"];
+                };
+            };
+            /** @description ONBOARDING_RUN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OnboardingController_cancelRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingRunViewDto"];
+                };
+            };
+        };
+    };
+    OnboardingController_completeRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingRunViewDto"];
+                };
+            };
+        };
+    };
+    OnboardingController_patchRunItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOnboardingRunItemDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingRunViewDto"];
+                };
+            };
+        };
+    };
+    OnboardingController_progress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingRunProgressDto"];
+                };
+            };
+            /** @description ONBOARDING_RUN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OnboardingController_listTemplates: {
+        parameters: {
+            query?: {
+                /** @description 按适用部门过滤 */
+                department?: string;
+                /** @description 按启用状态过滤（仅 ADMIN 生效；非管理员恒只看启用模板） */
+                enabled?: "true" | "false";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingTemplateListDto"];
+                };
+            };
+        };
+    };
+    OnboardingController_createTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOnboardingTemplateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingTemplateViewDto"];
+                };
+            };
+        };
+    };
+    OnboardingController_removeTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ONBOARDING_TEMPLATE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OnboardingController_updateTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOnboardingTemplateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingTemplateViewDto"];
+                };
+            };
+            /** @description ONBOARDING_TEMPLATE_NOT_FOUND */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -37734,6 +40550,164 @@ export interface operations {
             };
         };
     };
+    PrivacyController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                status?: "pending" | "approved" | "rejected" | "processing" | "completed" | "failed";
+                type?: "export" | "erasure";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyRequestListDto"];
+                };
+            };
+        };
+    };
+    PrivacyController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePrivacyRequestDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyRequestViewDto"];
+                };
+            };
+        };
+    };
+    PrivacyController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 隐私请求 ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyRequestViewDto"];
+                };
+            };
+        };
+    };
+    PrivacyController_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 隐私请求 ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyRequestViewDto"];
+                };
+            };
+        };
+    };
+    PrivacyController_download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 隐私请求 ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description application/json 附件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+        };
+    };
+    PrivacyController_execute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 隐私请求 ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyRequestViewDto"];
+                };
+            };
+        };
+    };
+    PrivacyController_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 隐私请求 ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyRequestViewDto"];
+                };
+            };
+        };
+    };
     ProjectsController_findAll: {
         parameters: {
             query?: {
@@ -38006,6 +40980,249 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectSummaryResponseDto"];
+                };
+            };
+        };
+    };
+    PromptLibraryController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按标题 / 正文关键字模糊搜索 */
+                q?: string;
+                /** @description 按分类精确过滤 */
+                category?: string;
+                /** @description 按可见性过滤 */
+                visibility?: "private" | "team" | "org";
+                /** @description true 时只返回当前用户创建的模板 */
+                mine?: boolean;
+                /** @description true 时只返回当前用户收藏的模板 */
+                favorites?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 模板分页列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptTemplateListDto"];
+                };
+            };
+        };
+    };
+    PromptLibraryController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePromptTemplateDto"];
+            };
+        };
+        responses: {
+            /** @description 已创建的模板 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptTemplateViewDto"];
+                };
+            };
+        };
+    };
+    PromptLibraryController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptTemplateViewDto"];
+                };
+            };
+            /** @description PROMPT_LIBRARY_NOT_FOUND（不存在 / 不可见同形） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PromptLibraryController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 模板已归档 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PromptLibraryController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePromptTemplateDto"];
+            };
+        };
+        responses: {
+            /** @description 更新后的模板 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptTemplateViewDto"];
+                };
+            };
+        };
+    };
+    PromptLibraryController_clone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 新副本 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptTemplateViewDto"];
+                };
+            };
+        };
+    };
+    PromptLibraryController_favorite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptTemplateFavoriteResultDto"];
+                };
+            };
+        };
+    };
+    PromptLibraryController_unfavorite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptTemplateFavoriteResultDto"];
+                };
+            };
+        };
+    };
+    PromptLibraryController_render: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenderPromptTemplateDto"];
+            };
+        };
+        responses: {
+            /** @description 渲染结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptTemplateRenderResultDto"];
+                };
+            };
+        };
+    };
+    PromptLibraryController_use: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 自增后的计数 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptTemplateUseResultDto"];
                 };
             };
         };
@@ -38374,6 +41591,236 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunPresetRunResponseDto"];
+                };
+            };
+        };
+    };
+    SearchController_find: {
+        parameters: {
+            query?: {
+                /** @description 搜索关键词（trim 后至少 2 个字符） */
+                q?: string;
+                /** @description 类型白名单，逗号分隔：tasks,sops,employees,kbDocs,sessions,skills,projects；缺省为全部 */
+                types?: string;
+                /** @description 每组返回条数上限（1-50，缺省 10；非法值回落缺省） */
+                limit?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResultDto"];
+                };
+            };
+        };
+    };
+    SearchController_suggest: {
+        parameters: {
+            query?: {
+                /** @description 搜索关键词（trim 后至少 2 个字符） */
+                q?: string;
+                /** @description 返回条数上限（1-20，缺省 5；非法值回落缺省） */
+                limit?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchSuggestResultDto"];
+                };
+            };
+        };
+    };
+    ShiftHandoffController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按状态过滤 */
+                status?: "draft" | "published" | "acknowledged" | "cancelled";
+                /** @description 按团队标识过滤 */
+                teamKey?: string;
+                /** @description 只看与我相关（我交班或我接班；管理员同样按此收窄） */
+                mine?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftHandoffListDto"];
+                };
+            };
+        };
+    };
+    ShiftHandoffController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateShiftHandoffDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftHandoffViewDto"];
+                };
+            };
+        };
+    };
+    ShiftHandoffController_getCurrent: {
+        parameters: {
+            query?: {
+                /** @description 按团队标识过滤 */
+                teamKey?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftHandoffCurrentDto"];
+                };
+            };
+        };
+    };
+    ShiftHandoffController_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftHandoffContextDto"];
+                };
+            };
+        };
+    };
+    ShiftHandoffController_getOne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftHandoffViewDto"];
+                };
+            };
+        };
+    };
+    ShiftHandoffController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateShiftHandoffDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftHandoffViewDto"];
+                };
+            };
+        };
+    };
+    ShiftHandoffController_ack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftHandoffViewDto"];
+                };
+            };
+        };
+    };
+    ShiftHandoffController_publish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftHandoffViewDto"];
                 };
             };
         };

@@ -81,6 +81,20 @@ export const JWT_ONLY_API_KEY_PATHS: readonly string[] = [
   "asset-transfers",
   "run-presets",
   "me/todo",
+  // R43 Wave 6：企业场景新模块——委托关系、交接单、入职清单、回答反馈、全局搜索、
+  // 团队提示词库、文档复审、隐私请求、会议纪要都是「人或管理面身份」语义；
+  // 知识库网页导入是服务端出站抓取（SSRF 面），同样不向 acf_ API Key 开放。
+  "approval-delegations",
+  "shift-handoffs",
+  "onboarding",
+  "agent-feedback",
+  "search",
+  "prompt-templates",
+  "kb-docs/ingest",
+  "kb-docs/sources",
+  "kb-doc-reviews",
+  "privacy-requests",
+  "meeting-notes",
 ];
 
 /** Extract the raw bearer credential from the Authorization header. */

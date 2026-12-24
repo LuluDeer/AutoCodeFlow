@@ -282,6 +282,15 @@
 | 1790000000292 | ExtendEmployeeDutyRunSkill | W5-4 值守 run_skill 扩展预留号（已退还，未建迁移文件） | 已退还预留号（W5-4 用现有列原子认领完成并发去重，0 新迁移；不建此号文件） |
 | 1790000000293 | CreateWorkbenchPins | W5-6 个人工作台跨对象置顶快捷入口表 | 已建（W5-6 落盘 `1790000000293-CreateWorkbenchPins.ts`；up/down 实测对称） |
 | 1790000000294 | CreateRunPresetSchedules | W5-7 运行预设定时触发计划表 | 已建（W5-7 落盘 `1790000000294-CreateRunPresetSchedules.ts`；up/down 实测对称） |
+| 1790000000295 | CreateApprovalDelegations | W6-1 审批外出委托与自动提醒 | 已建（W6-1 落盘 `1790000000295-CreateApprovalDelegations.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
+| 1790000000296 | CreateShiftHandoffs | W6-2 班次交接单 | 已建（W6-2 落盘 `1790000000296-CreateShiftHandoffs.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
+| 1790000000297 | CreateOnboardingTables | W6-3 入职模板与实例清单 | 已建（W6-3 落盘 `1790000000297-CreateOnboardingTables.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
+| 1790000000298 | CreateAgentFeedback | W6-4 AI 回答反馈与质量聚合 | 已建（W6-4 落盘 `1790000000298-CreateAgentFeedback.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
+| 1790000000299 | CreatePromptLibrary | W6-6 团队提示词库与收藏 | 已建（W6-6 落盘 `1790000000299-CreatePromptLibrary.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
+| 1790000000300 | CreateKbSources | W6-7 知识库网页导入来源 | 已建（W6-7 落盘 `1790000000300-CreateKbSources.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
+| 1790000000301 | CreateKbDocReviews | W6-8 知识库文档复审 | 已建（W6-8 落盘 `1790000000301-CreateKbDocReviews.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
+| 1790000000302 | CreatePrivacyRequests | W6-9 数据合规导出与匿名化删除 | 已建（W6-9 落盘 `1790000000302-CreatePrivacyRequests.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
+| 1790000000303 | CreateMeetingNotes | W6-10 会议纪要与行动项 | 已建（W6-10 落盘 `1790000000303-CreateMeetingNotes.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 
