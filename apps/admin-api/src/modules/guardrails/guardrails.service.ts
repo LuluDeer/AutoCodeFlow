@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from "@nestjs/common";
+import { Injectable, Logger, OnModuleInit, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import {
   Between,
@@ -35,6 +35,7 @@ import {
   type GuardrailEvaluateDirection,
   type GuardrailRule,
   type GuardrailRuleType,
+  type GuardrailStructuredKind,
 } from "./constants";
 import { GuardrailPolicy } from "./entities/guardrail-policy.entity";
 import { GuardrailHit } from "./entities/guardrail-hit.entity";
@@ -42,9 +43,16 @@ import { GuardrailsError } from "./guardrails.errors";
 import { CreateGuardrailPolicyDto } from "./dto/create-guardrail-policy.dto";
 import { UpdateGuardrailPolicyDto } from "./dto/update-guardrail-policy.dto";
 import { ListGuardrailPoliciesQueryDto } from "./dto/list-guardrail-policies-query.dto";
-import { EvaluateGuardrailDto } from "./dto/evaluate-guardrail.dto";
+import {
+  EvaluateGuardrailDto,
+  type GuardrailStructuredEvaluateResultDto,
+} from "./dto/evaluate-guardrail.dto";
 import { ListGuardrailHitsQueryDto } from "./dto/list-guardrail-hits-query.dto";
 import type { GuardrailRuleDto } from "./dto/guardrail-rule.dto";
+import {
+  planStructuredRedaction,
+  setBySegments,
+} from "./structured-redaction.util";
 import {
   GuardrailEvaluateResultDto,
   GuardrailHitListDto,
@@ -96,7 +104,7 @@ interface ResolvedPolicy {
  *  - 正则执行基于 JS 引擎（无回溯超时），依赖长度上限控制最坏耗时。
  */
 @Injectable()
-export class GuardrailsService {
+export class GuardrailsService implements OnModuleInit {
   private readonly logger = new Logger(GuardrailsService.name);
 
   constructor(
@@ -107,6 +115,61 @@ export class GuardrailsService {
     @Optional()
     private readonly audit: AuditService | null = null,
   ) {}
+
+  /**
+   * R46-W9-5：首次启动种子内置策略（幂等、fail-open）。
+   *
+   * 浏览器真机验收发现全新库 `guardrail_policies` 为 0 行 `builtin=true`，
+   * 导致「内置策略」受保护语义在安装后不可见；这里用固定名称 + `builtin=true`
+   * 幂等写入两条策略：密钥脱敏（redact）与 PII 脱敏（redact），均 allowed
+   * 通过 ON CONFLICT DO NOTHING 保证多副本只插一次，已存在的同名行不覆盖管理员改动。
+   */
+  async onModuleInit(): Promise<void> {
+    try {
+      const builtinPolicies: Array<{
+        name: string;
+        description: string;
+        action: GuardrailAction;
+        priority: number;
+        rules: GuardrailRule[];
+      }> = [
+        {
+          name: "内置：密钥与凭据脱敏",
+          description:
+            "命中 sk-/acf_/Bearer/PEM 密钥样式串时整值脱敏，保护模型上下文与工具回灌。",
+          action: "redact",
+          priority: 100,
+          rules: [{ type: "secret" }],
+        },
+        {
+          name: "内置：个人敏感信息脱敏",
+          description: "命中邮箱 / 手机号 / 身份证号 / 银行卡号时整值脱敏。",
+          action: "redact",
+          priority: 90,
+          rules: [{ type: "pii" }],
+        },
+      ];
+      for (const item of builtinPolicies) {
+        await this.policies.manager.query(
+          `INSERT INTO "guardrail_policies"
+             ("id", "name", "description", "direction", "action", "enabled", "builtin", "rules", "priority", "createdByUserId", "createdAt", "updatedAt")
+           VALUES (gen_random_uuid(), $1, $2, 'both', $3, true, true, $4::jsonb, $5, 'system', now(), now())
+           ON CONFLICT ("name") DO NOTHING`,
+          [
+            item.name,
+            item.description,
+            item.action,
+            JSON.stringify(item.rules),
+            item.priority,
+          ],
+        );
+      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        `guardrail builtin policy seed skipped (fail-open): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
 
   // ── 策略 CRUD ─────────────────────────────────────────────────────────
 
@@ -392,6 +455,70 @@ export class GuardrailsService {
     const blocked = action === "block";
     const output = !blocked && action === "redact" ? working : text;
     return { action, blocked, output, hits };
+  }
+
+  /**
+   * W9-2：结构化容器 fail-closed 脱敏评估（服务层入口，不落库、不写审计）。
+   *
+   * 口径：
+   *  - 敏感键名（apiKey / authorization / cookie / token / password / secret /
+   *    privateKey / credential 等，大小写与分隔符归一）的值一律全量替换为
+   *    `[REDACTED]`，不依赖值形态正则是否命中；嵌套对象/数组中的敏感键同此规则；
+   *  - DSN 容器的 userinfo 密码段替换为 `[REDACTED]`，保留 scheme / user / host /
+   *    port / db；敏感 query 参数同样脱敏；
+   *  - 非敏感键的值（含 DSN 脱敏后的串）交给既有 `evaluateText` 判定；
+   *    redact 结论把脱敏后的文本回写，block 结论把整体 `blocked` 置 true；
+   *  - 敏感键原始值只用于策略 block 判定，绝不进入 `redacted`、`hits` 或日志；
+   *  - 深度 / 键数 / 字节数超限时以 `[TRUNCATED]` 标记截断而非抛穿；
+   *  - 无策略时敏感键与 DSN 密码段仍脱敏，`action='allow'` 且 `blocked=false`。
+   */
+  async evaluateStructured(
+    kind: GuardrailStructuredKind,
+    record: Record<string, unknown>,
+    direction: GuardrailEvaluateDirection = "output",
+  ): Promise<GuardrailStructuredEvaluateResultDto> {
+    this.assertEvaluateDirection(direction);
+    const plan = planStructuredRedaction(kind, record);
+    const hits: GuardrailEvaluateResultDto["hits"] = [];
+    let hasBlock = false;
+    let hasRedact = false;
+    let hasFlag = false;
+
+    for (const leaf of plan.leaves) {
+      const evaluated = await this.evaluateText(direction, leaf.text);
+      for (const hit of evaluated.hits) {
+        // 敏感键原文即使命中 block/redact，也不把 excerpt 暴露给调用方；
+        // hits 仅记录策略标签与动作，供排障与审计计数。
+        hits.push(
+          leaf.sensitive ? { ...hit, excerpt: DEFAULT_REDACTION } : hit,
+        );
+      }
+      if (evaluated.blocked) {
+        hasBlock = true;
+      } else if (evaluated.action === "redact") {
+        hasRedact = true;
+        if (!leaf.sensitive) {
+          setBySegments(plan.redacted, leaf.segments, evaluated.output);
+        }
+      } else if (evaluated.action === "flag") {
+        hasFlag = true;
+      }
+    }
+
+    const action: GuardrailEvaluateResultDto["action"] = hasBlock
+      ? "block"
+      : hasRedact
+        ? "redact"
+        : hasFlag
+          ? "flag"
+          : "allow";
+    return {
+      action,
+      blocked: hasBlock,
+      redacted: plan.redacted,
+      hits,
+      redactedKeys: plan.redactedKeys,
+    };
   }
 
   // ── 命中记录 ──────────────────────────────────────────────────────────

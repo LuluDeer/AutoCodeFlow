@@ -57,6 +57,9 @@ import { KB_COMMENT_CODES } from "./catalog/kb-comments-codes";
 import { SERVICE_REQUEST_CODES } from "./catalog/service-requests-codes";
 import { COMPLIANCE_CHECK_CODES } from "./catalog/compliance-checks-codes";
 import { PERSONAL_AUTOMATION_CODES } from "./catalog/personal-automations-codes";
+import { OPERATION_QUALITY_CODES } from "./catalog/operation-quality-codes";
+import { KB_COMMENT_ANNOTATION_CODES } from "./catalog/kb-comment-annotations-codes";
+import { COMPLIANCE_EVIDENCE_CODES } from "./catalog/compliance-evidence-codes";
 
 /**
  * LANG-ERR-01：**错误码目录（合并点）**。
@@ -155,6 +158,9 @@ export const ERROR_CATALOG = {
   ...KB_COMMENT_CODES,
   ...SERVICE_REQUEST_CODES,
   ...COMPLIANCE_CHECK_CODES,
+  ...OPERATION_QUALITY_CODES,
+  ...KB_COMMENT_ANNOTATION_CODES,
+  ...COMPLIANCE_EVIDENCE_CODES,
   ...PERSONAL_AUTOMATION_CODES,
 } as const satisfies Record<string, ErrorCodeDef>;
 

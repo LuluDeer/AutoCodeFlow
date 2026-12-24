@@ -25,6 +25,11 @@ import {
   type PersonalAutomationRunStatus,
 } from "./entities/personal-automation-run.entity";
 import { PersonalAutomationsError } from "./personal-automations.errors";
+import {
+  PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX,
+  PERSONAL_AUTOMATION_COOLDOWN_MAX_MS,
+  PERSONAL_AUTOMATION_DEFAULT_COOLDOWN_MS,
+} from "./personal-automations.constants";
 import { CreatePersonalAutomationDto } from "./dto/create-personal-automation.dto";
 import { UpdatePersonalAutomationDto } from "./dto/update-personal-automation.dto";
 import { TogglePersonalAutomationDto } from "./dto/toggle-personal-automation.dto";
@@ -71,12 +76,26 @@ interface AuditActor {
  *    手动 run 仍正常返回 run 结果；
  *  - 每次执行后以条件 UPDATE 原子递增 `runCount` 并刷新 `lastRunAt`。
  *
+ * 事件分发冷却（`dispatchEvent`）：按 `(ownerUserId, rule.id)` 在进程内 Map
+ * 记录最近一次触发时间，窗口内重复触发只合并、不执行；首次触发与手动 `run()`
+ * 均不受冷却影响，事件溯源字段（`source` / `executionId` / `approvalKey`）保持原样。
+ * 冷却 Map 仅**同进程内**生效，多副本不共享（不引入 Redis，避免多副本语义变化）。
+ *
  * 本轮不接入定时调度与其他模块事件：schedule 的 cron 只存不调度；事件触发
  * 仅提供 `dispatchEvent` 方法供后续接线。
  */
 @Injectable()
 export class PersonalAutomationsService {
   private readonly logger = new Logger(PersonalAutomationsService.name);
+
+  /** 进程内冷却状态：key = `${ownerUserId}\u0000${rule.id}`，value = 最近触发时刻（ms）。 */
+  private readonly cooldownUntilByRule = new Map<string, number>();
+  private cooldownNow: () => number = () => Date.now();
+
+  /** 单测可注入时钟，以稳定断言冷却窗口边界（默认 Date.now）。 */
+  setCooldownNow(fn: () => number): void {
+    this.cooldownNow = fn;
+  }
 
   constructor(
     @InjectRepository(PersonalAutomation)
@@ -293,6 +312,10 @@ export class PersonalAutomationsService {
    * 查该 owner 的 enabled 且 triggerType 匹配的规则，逐条执行动作并写 run；
    * 单条动作失败记 `failed` run、不向外抛。未知 triggerType 返回
    * `{ matched: 0, runs: [] }`。
+   *
+   * 规则级冷却：按 `(ownerUserId, rule.id)` 合并窗口内的重复触发（只合并同 key
+   * 的突发，不改变 `source` / `executionId` / `approvalKey` 等事件溯源字段）。
+   * 冷却状态仅存于本进程内存 Map，**多副本不共享**；手动 `run()` 与首次触发不受影响。
    */
   async dispatchEvent(
     ownerUserId: string,
@@ -324,7 +347,21 @@ export class PersonalAutomationsService {
     ).filter((rule) => this.matchesTriggerConfig(rule, eventPayload));
 
     const runs: PersonalAutomationRunViewDto[] = [];
+    let skippedByCooldown = 0;
+    const now = this.cooldownNow();
     for (const rule of rules) {
+      const cooldownMs = this.resolveCooldownMs(rule);
+      const key = this.cooldownKey(ownerUserId, rule.id);
+      const previous = this.cooldownUntilByRule.get(key);
+      if (previous !== undefined && cooldownMs > 0 && now < previous) {
+        skippedByCooldown += 1;
+        continue;
+      }
+      if (cooldownMs > 0) {
+        this.touchCooldown(key, now + cooldownMs);
+      } else {
+        this.cooldownUntilByRule.delete(key);
+      }
       try {
         const run = await this.executeAutomation(rule, eventPayload, null);
         runs.push(this.toRunView(run));
@@ -335,7 +372,40 @@ export class PersonalAutomationsService {
         );
       }
     }
-    return { matched: rules.length, runs };
+    return skippedByCooldown > 0
+      ? { matched: rules.length, runs, skippedByCooldown }
+      : { matched: rules.length, runs };
+  }
+
+  /** 冷却窗口：规则配置优先（0–300000ms），否则按 triggerType 默认值。 */
+  private resolveCooldownMs(rule: PersonalAutomation): number {
+    const configured = (rule.triggerConfig ?? {}).cooldownMs;
+    if (
+      typeof configured === "number" &&
+      Number.isInteger(configured) &&
+      configured >= 0 &&
+      configured <= PERSONAL_AUTOMATION_COOLDOWN_MAX_MS
+    ) {
+      return configured;
+    }
+    return PERSONAL_AUTOMATION_DEFAULT_COOLDOWN_MS[rule.triggerType] ?? 0;
+  }
+
+  private cooldownKey(ownerUserId: string, ruleId: string): string {
+    return `${ownerUserId}\u0000${ruleId}`;
+  }
+
+  /** 有界 Map：超过上限时淘汰最旧插入的键（Map 迭代顺序即插入顺序）。 */
+  private touchCooldown(key: string, until: number): void {
+    if (this.cooldownUntilByRule.has(key)) {
+      this.cooldownUntilByRule.delete(key);
+    } else if (
+      this.cooldownUntilByRule.size >= PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX
+    ) {
+      const oldest = this.cooldownUntilByRule.keys().next().value;
+      if (oldest !== undefined) this.cooldownUntilByRule.delete(oldest);
+    }
+    this.cooldownUntilByRule.set(key, until);
   }
 
   // ── 执行 ──────────────────────────────────────────────────────────────
@@ -576,6 +646,21 @@ export class PersonalAutomationsService {
         );
       }
       config[field] = trimmed;
+    }
+
+    if (source.cooldownMs !== undefined && source.cooldownMs !== null) {
+      const value = source.cooldownMs;
+      if (
+        typeof value !== "number" ||
+        !Number.isInteger(value) ||
+        value < 0 ||
+        value > PERSONAL_AUTOMATION_COOLDOWN_MAX_MS
+      ) {
+        throw new PersonalAutomationsError(
+          "PERSONAL_AUTOMATION_INVALID_TRIGGER",
+        );
+      }
+      config.cooldownMs = value;
     }
 
     if (triggerType === "schedule") {

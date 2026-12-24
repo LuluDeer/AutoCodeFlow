@@ -14,6 +14,18 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-24 · Wave 9 / R46 P0/P1 补强、新切片与浏览器真机验收）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 8 (`6b4a0bf60`) 之上叠加本轮（本地未提交）。迁移 `1790000000314`–`0316` 共 3 个新建，总量 265 → **268**；真 PG `autoflow_r46` 实查 268 条已应用、最新 `CreateComplianceEvidence1790000000316`。 |
+| P0/P1 补强（借鉴记录落地） | **W9-1 事件目录契约与启动自检**：`personal-automation-event-catalog.ts` 显式映射 `DOMAIN_EVENTS` 全部 22 个事件（4 绑定 + 18 显式 `null` 写明理由），`assertAutomationEventCatalog()` 启动 fail-closed 校验双向一致/无重复/triggerType 合法，listener 按表订阅成为唯一事实源（13 例通过）；**W9-2 护栏结构化容器 fail-closed 脱敏**：`GuardrailsService.evaluateStructured(kind, record, direction?)` + `structured-redaction.util.ts`，对 env/headers/args/DSN 敏感键全量 `[REDACTED]`、DSN 只替换密码段、复用既有 `BUILTIN_SECRET_RULES`/`BUILTIN_PII_RULES` 标签体系，有界深度/键数/字节上限（+8 例，共 35）；**W9-3 规则级去抖/冷却**：按 `(ownerUserId, rule.id)` 有界 Map（上限 10000），默认 `mention`=1000ms、`task_failed`/`approval_pending`=0ms，`triggerConfig.cooldownMs` 可覆盖 0–300000ms，不依赖 Redis、同进程生效（+9 例，service 29 + listener 13）；**W9-4 护栏脱敏信号入审计**：`AgentRuntimeService.setAuditPort` 由 `AgentModule.onModuleInit` 接线，`guardrail.tool_result_redacted` 只记 `toolName`/`action`/`policyLabels`/`hitCount`/`sessionId` 白名单，绝不记原文/excerpt（+5 例，共 10）。 |
+| 3 个新企业场景切片 | **W9-6 客观运行质量汇总**（`operation-quality`，迁移 314，`/operation-quality` 4 端点 + 页面）：从 `task_executions` / `agent_tool_calls` 真表聚合快照与 30 天摘要（成功率/平均时长/Top5 失败/降级工具），空数据返 0/空结构，20/20 单测；**W9-7 文档批注锚点与未解决优先排序**（`kb-comments` 扩展，迁移 315，`/kb-comment-annotations` 3 端点 + 面板健康度条）：锚点 sha256 有效性校验、未解决优先排序与 `needsAttention`，10/10 单测；**W9-8 合规巡检策略指纹与证据链**（`compliance-checks` 扩展，迁移 316，`/compliance-evidence` 4 端点 + 证据抽屉）：canonical sha256 指纹快照、漂移检测与证据链备注，11/11 单测。 |
+| 第 4 级浏览器真机验收 | **W9-5 已实际跑通**：`apps/admin-web/e2e/wave7-pages-real-stack.spec.ts` 在真 Chromium + 真 Vite dev + 真 Nest admin-api + 真 PG/Redis 下 **4/4 通过**（15.8s），真实用户路径：公告草稿→发布、护栏策略列表+密钥脱敏预览、评测集与用例创建、服务台/个人自动化页面与命令面板入口；全部断言真实 DOM + 真实 HTTP + `pageerror === []`；证据 `artifacts/verification/wave7-browser/`（10 张 PNG + 4 份 JSON，gitignored）。**真机抓出真实产品缺口并已修**：全新库 `guardrail_policies` 0 条 builtin ⇒ 补 `GuardrailsService.onModuleInit` 幂等内置策略种子（密钥脱敏 + PII 脱敏）。 |
+| 共享契约收口 | `ERROR_CATALOG` 825 → **837**（+12，3 新分片），登记表 837/837、zh/en 各 837 码；审计 304 → **310 action / 64 域**（+6 action、+4 域），`audit.md` / `auditMeta` / `audit.zh|en` / `resourceOptions` 同步；`check-enum-drift` ALLOWLIST +3；`JWT_ONLY_API_KEY_PATHS` +4；前端新路由 `/operation-quality` 与 i18n 单元 `operationQuality`（共 **90** 单元），动态键基线 +2；OpenAPI 英文映射 +55 条、注入 **5255** 处 `x-i18n-en`，响应 schema 覆盖 **800/860（93.0%）**，`api-types.ts` 与 `docs/api-reference.md` 附录（713 路径）重生成。 |
+| 验收级别与实测 | **第 4 级（浏览器真机）已实测**：见 W9-5 4/4。**第 3 级（真 PG）**：268 迁移全应用。**第 2 级（单测/内存替身）**：本轮新增 76 例全绿（事件目录 13 / 护栏 8 / 冷却 9 / 脱敏审计 5 / 质量 20 / 批注 10 / 证据链 11）。`make check` **10/10**；跨面守卫（审计/接口图/Atlas/条件写/enum drift/错误格式与 i18n/cron/模块环/事件目录/OpenAPI 英文注入/API 参考）全绿。 |
+| 已知边界 | ① 规则级去抖为单进程内存态，多副本不共享；② `evaluateStructured` 仅服务层入口，未接 HTTP 端点；③ 个人自动化 `schedule` 仍只存 cron 不调度；④ W9-6/7/8 业务未做逐切片真 PG 进程内断言（仅迁移应用）；⑤ 浏览器验收为 Vite dev 产物而非生产静态构建，未覆盖执行器/LLM 链路与跨用户已读回执；⑥ 内置策略种子用 `ON CONFLICT DO NOTHING`，已存在的同名管理员策略不被覆盖。 |
+
 ## 本次交接（2026-12-24 · Wave 8 / R45 接线闭环与真 PG 业务断言）
 
 | 项 | 内容 |

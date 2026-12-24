@@ -575,6 +575,10 @@ export const router = createBrowserRouter(
           element: gatedPage(['complianceChecks'], () => import('./pages/compliance-checks/ComplianceChecksPage')),
         },
         {
+          path: 'operation-quality',
+          element: gatedPage(['operationQuality'], () => import('./pages/operation-quality/OperationQualityPage')),
+        },
+        {
           path: 'personal-automations',
           element: gatedPage(['personalAutomations'], () => import('./pages/personal-automations/PersonalAutomationsPage')),
         },

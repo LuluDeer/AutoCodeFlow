@@ -1,5 +1,5 @@
 /**
- * W7-9 合规巡检 API 客户端（后端前缀 `/api/compliance-checks`）。
+ * W7-9 合规巡检 API 客户端（后端前缀 `/api/compliance-checks` 与 `/api/compliance-evidence`）。
  *
  * `client` 的 baseURL 已含 `/api`，这里只写相对路径。类型定义在
  * `pages/compliance-checks/types`——`src/api` 下的手写顶层类型会被
@@ -7,6 +7,12 @@
  */
 import { client } from './client';
 import type {
+  ComplianceEvidence,
+  ComplianceEvidenceListResponse,
+  ComplianceEvidenceSnapshotResponse,
+  ComplianceEvidenceVerifyResponse,
+  CreateComplianceEvidenceNoteRequest,
+  ListComplianceEvidenceParams,
   ComplianceCheckRunDetail,
   ComplianceCheckRunListResponse,
   ComplianceCheckTemplate,
@@ -133,4 +139,53 @@ export function completeComplianceCheckRun(
     undefined,
     { signal },
   );
+}
+
+/** POST /compliance-evidence/runs/:runId/snapshot 记录模板策略指纹。 */
+export function snapshotComplianceEvidence(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<ComplianceEvidenceSnapshotResponse> {
+  return client.post<ComplianceEvidenceSnapshotResponse>(
+    '/compliance-evidence/runs/' + encodeURIComponent(runId) + '/snapshot',
+    undefined,
+    { signal },
+  );
+}
+
+/** POST /compliance-evidence/runs/:runId/notes 追加结论备注证据。 */
+export function addComplianceEvidenceNote(
+  runId: string,
+  body: CreateComplianceEvidenceNoteRequest,
+  signal?: AbortSignal,
+): Promise<ComplianceEvidence> {
+  return client.post<ComplianceEvidence>(
+    '/compliance-evidence/runs/' + encodeURIComponent(runId) + '/notes',
+    body,
+    { signal },
+  );
+}
+
+/** GET /compliance-evidence/runs/:runId 分页读取证据链（时间正序）。 */
+export function listComplianceEvidence(
+  runId: string,
+  params?: ListComplianceEvidenceParams,
+  signal?: AbortSignal,
+): Promise<ComplianceEvidenceListResponse> {
+  return client.get<ComplianceEvidenceListResponse>(
+    '/compliance-evidence/runs/' + encodeURIComponent(runId),
+    { params, signal },
+  );
+}
+
+/** GET /compliance-evidence/verify 校验当前模板指纹（ADMIN）。 */
+export function verifyComplianceEvidence(
+  runId: string,
+  expectedHash: string,
+  signal?: AbortSignal,
+): Promise<ComplianceEvidenceVerifyResponse> {
+  return client.get<ComplianceEvidenceVerifyResponse>('/compliance-evidence/verify', {
+    params: { runId, expectedHash },
+    signal,
+  });
 }

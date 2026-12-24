@@ -157,3 +157,56 @@ export interface ComplianceCheckTemplateStats {
   recentRuns: ComplianceCheckRunSummary[];
   lastRun: ComplianceCheckRunSummary | null;
 }
+
+/** W9-8 证据类型（与后端 CHECK / DTO 同口径）。 */
+export type ComplianceEvidenceType = 'policy_snapshot' | 'result_note' | 'drift_detected';
+
+/** 证据链单行视图（对应后端 `ComplianceEvidenceViewDto`）。 */
+export interface ComplianceEvidence {
+  id: string;
+  runId: string;
+  templateId: string;
+  templateVersionHash: string;
+  evidenceType: ComplianceEvidenceType;
+  payload: Record<string, unknown>;
+  actorUserId: string | null;
+  createdAt: string;
+}
+
+/** 证据链分页信封（时间正序）。 */
+export interface ComplianceEvidenceListResponse {
+  items: ComplianceEvidence[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+/** POST /compliance-evidence/runs/:runId/snapshot 响应。 */
+export interface ComplianceEvidenceSnapshotResponse {
+  hash: string;
+  driftDetected: boolean;
+  evidenceId: string;
+}
+
+/** GET /compliance-evidence/verify 响应。 */
+export interface ComplianceEvidenceVerifyResponse {
+  matched: boolean;
+  currentHash: string;
+  expectedHash: string;
+  snapshotCount: number;
+  driftCount: number;
+}
+
+/** POST /compliance-evidence/runs/:runId/notes 请求体。 */
+export interface CreateComplianceEvidenceNoteRequest {
+  note: string;
+  evidenceRef?: string;
+}
+
+/** GET /compliance-evidence/runs/:runId 查询参数。 */
+export interface ListComplianceEvidenceParams {
+  page?: number;
+  pageSize?: number;
+  evidenceType?: ComplianceEvidenceType;
+}

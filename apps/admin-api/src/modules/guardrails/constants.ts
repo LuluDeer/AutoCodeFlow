@@ -113,3 +113,23 @@ export const BUILTIN_SECRET_RULES: readonly BuiltinRuleUnit[] = [
       "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----|-----BEGIN [A-Z ]*PRIVATE KEY-----",
   },
 ];
+
+/** W9-2：结构化容器来源类型（fail-closed 脱敏入口）。 */
+export const GUARDRAIL_STRUCTURED_KINDS = [
+  "env",
+  "headers",
+  "args",
+  "dsn",
+  "unknown",
+] as const;
+export type GuardrailStructuredKind =
+  (typeof GUARDRAIL_STRUCTURED_KINDS)[number];
+
+/** 结构化容器规模上限：防深度递归与超大对象 DoS。 */
+export const MAX_STRUCTURED_DEPTH = 8;
+export const MAX_STRUCTURED_KEYS = 128;
+export const MAX_STRUCTURED_ENTRIES = 512;
+export const MAX_STRUCTURED_STRING_BYTES = 8192;
+export const MAX_STRUCTURED_TOTAL_BYTES = 128 * 1024;
+/** 深度 / 键数 / 字节数超限时写入的截断标记。 */
+export const STRUCTURED_TRUNCATED_MARKER = "[TRUNCATED]";

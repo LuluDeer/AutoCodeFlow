@@ -1,5 +1,14 @@
-import { IsOptional, IsString, MaxLength } from "class-validator";
+import {
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+
+import { PERSONAL_AUTOMATION_COOLDOWN_MAX_MS } from "../personal-automations.constants";
 
 /**
  * 触发配置（写入面）。
@@ -43,6 +52,18 @@ export class PersonalAutomationTriggerConfigDto {
   @IsString()
   @MaxLength(120)
   keyword?: string;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    maximum: PERSONAL_AUTOMATION_COOLDOWN_MAX_MS,
+    description:
+      "事件分发规则级冷却窗（毫秒，0–300000）；覆盖按 triggerType 的默认值，0 表示不冷却",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(PERSONAL_AUTOMATION_COOLDOWN_MAX_MS)
+  cooldownMs?: number;
 }
 
 /**

@@ -123,4 +123,10 @@ export class PersonalAutomationDispatchResultDto {
 
   @ApiProperty({ type: [PersonalAutomationRunViewDto] })
   runs: PersonalAutomationRunViewDto[];
+
+  @ApiPropertyOptional({
+    description:
+      "本次事件分发中被规则级冷却窗合并跳过的匹配规则数（0 冷却时省略）",
+  })
+  skippedByCooldown?: number;
 }

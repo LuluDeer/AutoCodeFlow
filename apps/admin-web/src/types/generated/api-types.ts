@@ -4088,6 +4088,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/compliance-evidence/runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页读取巡检证据链（时间正序；仅发起人或 ADMIN 可见） */
+        get: operations["ComplianceEvidenceController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/compliance-evidence/runs/{runId}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 追加巡检结论备注证据（note ≤ 2000、evidenceRef ≤ 1000） */
+        post: operations["ComplianceEvidenceController_addNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/compliance-evidence/runs/{runId}/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 记录巡检当时的模板策略指纹（幂等；指纹变化追加漂移证据）
+         * @description 按当前模板 items + severity 计算 canonical sha256；同 run 同 hash 不重复写 policy_snapshot；同 run 出现不同 hash 时追加 drift_detected。
+         */
+        post: operations["ComplianceEvidenceController_snapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/compliance-evidence/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 校验巡检运行当前模板指纹与 expectedHash 是否一致（ADMIN） */
+        get: operations["ComplianceEvidenceController_verify"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config": {
         parameters: {
             query?: never;
@@ -7298,6 +7369,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/kb-comment-annotations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 按文档列出批注（未解决优先，再按创建时间倒序）
+         * @description docId 必填；每条附 anchorValid / anchorHash / needsAttention（无锚点视为有效；open 且锚点失效或超过 7 天需要关注）。
+         */
+        get: operations["KbCommentAnnotationsController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-comment-annotations/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 文档批注健康度统计（total / open / resolved / staleAnchors / needsAttention）
+         * @description docId 必填；文档不存在返回 KB_COMMENT_ANNOTATION_DOC_NOT_FOUND。
+         */
+        get: operations["KbCommentAnnotationsController_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-comment-annotations/{commentId}/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 依据当前文档正文复核某条评论的锚点有效性
+         * @description 给出 docContent 时按锚点文本是否命中条件写 valid / invalidatedAt；未给则按既有记录返回当前 valid。
+         */
+        post: operations["KbCommentAnnotationsController_validate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/kb-comments": {
         parameters: {
             query?: never;
@@ -9266,6 +9397,80 @@ export interface paths {
         };
         /** 列出值班表覆盖窗口 */
         get: operations["OncallController_listOverrides"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operation-quality/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页列出可见质量快照（ADMIN 全量；普通用户仅本人）
+         * @description 支持 scope / status / from / to 过滤。
+         */
+        get: operations["OperationQualityController_listSnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operation-quality/snapshots/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 生成周期质量快照（管理员）
+         * @description 从 task_executions / agent_tool_calls 真实记录聚合；时间窗 ≤ 90 天，同范围同起点唯一（409）。
+         */
+        post: operations["OperationQualityController_generateSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operation-quality/snapshots/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取质量快照详情（权限同列表） */
+        get: operations["OperationQualityController_getSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operation-quality/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 最近 30 天客观运行质量汇总（空数据返回 0 / 空结构） */
+        get: operations["OperationQualityController_getSummary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -16172,6 +16377,48 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        ComplianceEvidenceListDto: {
+            items: components["schemas"]["ComplianceEvidenceViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        ComplianceEvidenceSnapshotDto: {
+            /** @description 本次调用是否追加了 drift_detected 证据 */
+            driftDetected: boolean;
+            /**
+             * Format: uuid
+             * @description 本次写入的证据行 id（幂等返回既有 snapshot id）
+             */
+            evidenceId: string;
+            /** @description 当前模板指纹（64 位小写十六进制 sha256） */
+            hash: string;
+        };
+        ComplianceEvidenceVerifyDto: {
+            currentHash: string;
+            driftCount: number;
+            expectedHash: string;
+            matched: boolean;
+            snapshotCount: number;
+        };
+        ComplianceEvidenceViewDto: {
+            actorUserId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            evidenceType: "policy_snapshot" | "result_note" | "drift_detected";
+            /** Format: uuid */
+            id: string;
+            /** @description 只追加证据载荷 */
+            payload: Record<string, never>;
+            /** Format: uuid */
+            runId: string;
+            /** Format: uuid */
+            templateId: string;
+            /** @description 当时模板 items + severity 的 canonical sha256 */
+            templateVersionHash: string;
+        };
         ConfigDeleteResultDto: {
             /** @description 成功时恒为 true —— 键不存在是 404，绝不会是 {deleted:false} */
             deleted: boolean;
@@ -16541,6 +16788,11 @@ export interface components {
             items: components["schemas"]["ComplianceCheckTemplateItemDto"][];
             /** @description 模板名称 */
             name: string;
+        };
+        CreateComplianceEvidenceNoteDto: {
+            /** @description 可选证据引用（链接或说明） */
+            evidenceRef?: string;
+            note: string;
         };
         CreateCredentialGrantDto: {
             /**
@@ -17794,6 +18046,14 @@ export interface components {
              * @enum {string}
              */
             scope?: "once" | "session";
+        };
+        DegradedToolItemDto: {
+            /** @description 平均耗时（毫秒） */
+            avgDurationMs: number;
+            /** @description 失败调用次数 */
+            errorCount: number;
+            /** @description 工具名 */
+            toolName: string;
         };
         DelegationDecisionDto: {
             /** @description 完成说明（complete 可空） */
@@ -20965,6 +21225,25 @@ export interface components {
              */
             periodType: "daily" | "weekly";
         };
+        GenerateSnapshotDto: {
+            /**
+             * Format: date-time
+             * @description 统计终点（不含），ISO-8601 时间字符串；跨度不超过 90 天
+             */
+            periodEnd: string;
+            /**
+             * Format: date-time
+             * @description 统计起点（含），ISO-8601 时间字符串
+             */
+            periodStart: string;
+            /**
+             * @description 统计范围：all 全局 / project 按项目 / user 按用户
+             * @enum {string}
+             */
+            scope: "all" | "project" | "user";
+            /** @description 范围标识：project 为项目 id，user 为用户 id；all 时必须为空 */
+            scopeId?: string | null;
+        };
         GitRollbackResponseDto: {
             execution: components["schemas"]["TaskExecutionResponseDto"];
             /** @description 回滚前仓库所在的提交 */
@@ -21549,6 +21828,46 @@ export interface components {
             args: Record<string, never>;
             /** @description 要调用的工具名 */
             toolName: string;
+        };
+        KbCommentAnnotationItemDto: {
+            anchor?: string | null;
+            /** @description 锚点文本 sha256 摘要 */
+            anchorHash?: string | null;
+            /** @description 锚点是否有效；无锚点评论视为 true */
+            anchorValid: boolean;
+            authorUserId: string;
+            content: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            docId: string;
+            /** Format: uuid */
+            id: string;
+            /** @description 需要关注：open 且（锚点失效或已超过 7 天未解决） */
+            needsAttention: boolean;
+            /** @enum {string} */
+            status: "open" | "resolved";
+        };
+        KbCommentAnnotationListDto: {
+            items: components["schemas"]["KbCommentAnnotationItemDto"][];
+            total: number;
+        };
+        KbCommentAnnotationSummaryDto: {
+            /** @description open 且（锚点失效或超过 7 天）的批注数 */
+            needsAttention: number;
+            open: number;
+            resolved: number;
+            /** @description 锚点失效的批注数（含已解决评论） */
+            staleAnchors: number;
+            total: number;
+        };
+        KbCommentAnnotationValidateDto: {
+            anchor: string;
+            /** @description 锚点文本 sha256 摘要 */
+            anchorHash: string;
+            /** Format: uuid */
+            commentId: string;
+            valid: boolean;
         };
         KbCommentListDto: {
             items: components["schemas"]["KbCommentListItemDto"][];
@@ -22766,6 +23085,53 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        OperationQualitySnapshotListDto: {
+            items: components["schemas"]["OperationQualitySnapshotViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        OperationQualitySnapshotViewDto: {
+            /** @description 平均执行耗时（毫秒）；无耗时样本时为 null */
+            avgDurationMs?: number | null;
+            /** Format: date-time */
+            createdAt: string;
+            degradedTools: components["schemas"]["DegradedToolItemDto"][];
+            /** @description 失败（failed / killed / cancelled）执行数 */
+            failed: number;
+            generatedByUserId?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            periodEnd: string;
+            /** Format: date-time */
+            periodStart: string;
+            /** @enum {string} */
+            scope: "all" | "project" | "user";
+            scopeId?: string | null;
+            /** @description 成功（success）执行数 */
+            succeeded: number;
+            /** @description 成功率（0~100，两位小数） */
+            successRate: number;
+            /** @description 超时（timeout）执行数 */
+            timeout: number;
+            topFailures: components["schemas"]["TopFailureItemDto"][];
+            /** @description 窗口内真实执行记录总数 */
+            totalExecutions: number;
+        };
+        OperationQualitySummaryDto: {
+            /** @description 平均执行耗时（毫秒）；无耗时样本时为 null */
+            avgDurationMs?: number | null;
+            degradedTools: components["schemas"]["DegradedToolItemDto"][];
+            /** @description 窗口内可见快照数 */
+            snapshotCount: number;
+            /** @description 成功率（0~100，两位小数） */
+            successRate: number;
+            topFailures: components["schemas"]["TopFailureItemDto"][];
+            /** @description 窗口内真实执行总数 */
+            totalExecutions: number;
+        };
         OrchestrationEdgeDto: {
             /** @description 分支键；NULL = 默认分支 */
             branchKey?: string | null;
@@ -23234,6 +23600,8 @@ export interface components {
             triggerType: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual";
         };
         PersonalAutomationTriggerConfigDto: {
+            /** @description 事件分发规则级冷却窗（毫秒，0–300000）；覆盖按 triggerType 的默认值，0 表示不冷却 */
+            cooldownMs?: number;
             /** @description schedule 触发的 cron 表达式（5 或 6 段，仅存储不调度） */
             cron?: string;
             /** @description mention 触发可选的关键词 */
@@ -25656,6 +26024,12 @@ export interface components {
             /** @description 目标启用状态 */
             enabled: boolean;
         };
+        TopFailureItemDto: {
+            /** @description 出现次数 */
+            count: number;
+            /** @description 归一化后的失败原因 */
+            reason: string;
+        };
         TotpCodeDto: {
             /**
              * @description 6 位 TOTP 动态验证码
@@ -26934,6 +27308,10 @@ export interface components {
             updatedAt: string;
             /** @description 1..128 字符，唯一 */
             username: string;
+        };
+        ValidateKbCommentAnnotationDto: {
+            /** @description 当前文档正文；给出时按锚点文本是否在正文中复核有效性 */
+            docContent?: string;
         };
         VerifyBindDto: {
             /**
@@ -33955,6 +34333,149 @@ export interface operations {
             };
         };
     };
+    ComplianceEvidenceController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                evidenceType?: "policy_snapshot" | "result_note" | "drift_detected";
+            };
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceEvidenceListDto"];
+                };
+            };
+            /** @description COMPLIANCE_EVIDENCE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ComplianceEvidenceController_addNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateComplianceEvidenceNoteDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceEvidenceViewDto"];
+                };
+            };
+            /** @description COMPLIANCE_EVIDENCE_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COMPLIANCE_EVIDENCE_RUN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ComplianceEvidenceController_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceEvidenceSnapshotDto"];
+                };
+            };
+            /** @description COMPLIANCE_EVIDENCE_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COMPLIANCE_EVIDENCE_RUN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ComplianceEvidenceController_verify: {
+        parameters: {
+            query: {
+                runId: string;
+                /** @description 64 位小写十六进制 sha256 */
+                expectedHash: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceEvidenceVerifyDto"];
+                };
+            };
+            /** @description COMPLIANCE_EVIDENCE_INVALID_HASH */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COMPLIANCE_EVIDENCE_RUN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     ConfigController_findAll: {
         parameters: {
             query?: {
@@ -39765,6 +40286,77 @@ export interface operations {
             };
         };
     };
+    KbCommentAnnotationsController_list: {
+        parameters: {
+            query: {
+                /** @description 知识库文档 id（必填） */
+                docId: string;
+                /** @description true 时同时包含已解决评论；默认只返回未解决评论 */
+                includeResolved?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbCommentAnnotationListDto"];
+                };
+            };
+        };
+    };
+    KbCommentAnnotationsController_summary: {
+        parameters: {
+            query: {
+                /** @description 知识库文档 id（必填） */
+                docId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbCommentAnnotationSummaryDto"];
+                };
+            };
+        };
+    };
+    KbCommentAnnotationsController_validate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateKbCommentAnnotationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbCommentAnnotationValidateDto"];
+                };
+            };
+        };
+    };
     KbCommentsController_list: {
         parameters: {
             query?: {
@@ -43258,6 +43850,132 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    OperationQualityController_listSnapshots: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按统计范围过滤 */
+                scope?: "all" | "project" | "user";
+                /** @description 按快照生成结果过滤：empty 表示零执行，non_empty 表示有执行 */
+                status?: "empty" | "non_empty";
+                /** @description 按 periodStart >= from 过滤 */
+                from?: string;
+                /** @description 按 periodStart <= to 过滤 */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationQualitySnapshotListDto"];
+                };
+            };
+        };
+    };
+    OperationQualityController_generateSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateSnapshotDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationQualitySnapshotViewDto"];
+                };
+            };
+            /** @description OPERATION_QUALITY_INVALID_PERIOD */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description OPERATION_QUALITY_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description OPERATION_QUALITY_DUPLICATE_SNAPSHOT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OperationQualityController_getSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationQualitySnapshotViewDto"];
+                };
+            };
+            /** @description OPERATION_QUALITY_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OperationQualityController_getSummary: {
+        parameters: {
+            query?: {
+                /** @description 按范围收窄汇总；普通用户固定只看自己 */
+                scope?: "all" | "project" | "user";
+                /** @description 汇总窗口天数（1~90，默认 30） */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationQualitySummaryDto"];
+                };
             };
         };
     };

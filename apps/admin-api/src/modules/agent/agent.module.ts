@@ -123,6 +123,7 @@ import { McpClientModule } from "../mcp-client/mcp-client.module";
  * ## 独立队列（资源隔离）
  * `agent-jobs` 与 `task-queue` 分开，并发固定 2（见 processor）。
  */
+import { AuditService } from "../audit/audit.service";
 import { GuardrailsService } from "../guardrails/guardrails.service";
 
 @Module({
@@ -403,6 +404,18 @@ export class AgentModule implements OnModuleInit {
         evaluateText: (direction, text) =>
           guardrails.evaluateText(direction, text),
       });
+      // R46-W9-4：护栏脱敏/阻断信号入 append-only 审计（只含策略标签与计数，
+      // 不含原文/excerpt）；AuditService 为 @Global，缺席即 fail-open。
+      try {
+        this.runtime.setAuditPort(
+          this.moduleRef.get(AuditService, { strict: false }),
+        );
+      } catch (err: unknown) {
+        this.logger.warn(
+          `AuditService 未装配（guardrail 审计 fail-open）: ` +
+            (err instanceof Error ? err.message : String(err)),
+        );
+      }
     } catch (err: unknown) {
       this.logger.warn(
         `GuardrailsService 未装配（agent runtime 护栏 fail-open）: ` +

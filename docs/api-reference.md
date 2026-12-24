@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 862 个操作，覆盖 702 个路径。
+共 873 个操作，覆盖 713 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1937,6 +1937,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/compliance-checks/templates/{id}` | 读取合规巡检模板详情 |
 | PATCH | `/compliance-checks/templates/{id}` | 更新合规巡检模板（ADMIN；传 items 即整组替换） |
 | GET | `/compliance-checks/templates/{id}/stats` | 模板巡检统计（最近 20 次已完成运行通过率 + 累计运行数） |
+| GET | `/compliance-evidence/runs/{runId}` | 分页读取巡检证据链（时间正序；仅发起人或 ADMIN 可见） |
+| POST | `/compliance-evidence/runs/{runId}/notes` | 追加巡检结论备注证据（note ≤ 2000、evidenceRef ≤ 1000） |
+| POST | `/compliance-evidence/runs/{runId}/snapshot` | 记录巡检当时的模板策略指纹（幂等；指纹变化追加漂移证据） |
+| GET | `/compliance-evidence/verify` | 校验巡检运行当前模板指纹与 expectedHash 是否一致（ADMIN） |
 | GET | `/config` | 列出所有配置项 |
 | PUT | `/config` | 创建或更新配置项 |
 | DELETE | `/config/{key}` | 删除配置项 |
@@ -2151,6 +2155,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/im-identity/webhook/{platform}` | IM 平台 webhook 入站：验签→challenge 回显→方案卡预览（机器入站，验签即身份） |
 | GET | `/installations` | 列出安装行（缺省为我自己的个人安装；ADMIN 不传作用域时可见全部） |
 | DELETE | `/installations/{id}` | 卸载安装（软删：写卸载时刻，重装可成功） |
+| GET | `/kb-comment-annotations` | 按文档列出批注（未解决优先，再按创建时间倒序） |
+| POST | `/kb-comment-annotations/{commentId}/validate` | 依据当前文档正文复核某条评论的锚点有效性 |
+| GET | `/kb-comment-annotations/summary` | 文档批注健康度统计（total / open / resolved / staleAnchors / needsAttention） |
 | GET | `/kb-comments` | 分页列出知识库文档评论（按创建时间倒序） |
 | POST | `/kb-comments` | 新建评论或一层回复 |
 | DELETE | `/kb-comments/{id}` | 删除评论及其直接回复（作者或管理员，事务） |
@@ -2289,6 +2296,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/oncall/schedules/{id}` | 值班表详情（成员 + 覆盖窗口） |
 | PATCH | `/oncall/schedules/{id}` | 更新值班表 |
 | GET | `/oncall/schedules/{id}/overrides` | 列出值班表覆盖窗口 |
+| GET | `/operation-quality/snapshots` | 分页列出可见质量快照（ADMIN 全量；普通用户仅本人） |
+| GET | `/operation-quality/snapshots/{id}` | 读取质量快照详情（权限同列表） |
+| POST | `/operation-quality/snapshots/generate` | 生成周期质量快照（管理员） |
+| GET | `/operation-quality/summary` | 最近 30 天客观运行质量汇总（空数据返回 0 / 空结构） |
 | GET | `/orchestration-graphs` | 图定义列表（稳定分页 created_at DESC,id DESC） |
 | POST | `/orchestration-graphs` | 创建编排图（dedupeKey 命中则原样返回既有图） |
 | GET | `/orchestration-graphs/{id}` | 图定义 + 节点/边（可视化读模型） |

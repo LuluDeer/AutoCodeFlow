@@ -1,6 +1,12 @@
 import { UserRole } from "../../users/entities/user.entity";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { GuardrailsService } from "../guardrails.service";
+import {
+  DEFAULT_REDACTION,
+  MAX_STRUCTURED_DEPTH,
+  MAX_STRUCTURED_KEYS,
+  STRUCTURED_TRUNCATED_MARKER,
+} from "../constants";
 import type { GuardrailPolicy } from "../entities/guardrail-policy.entity";
 import type { GuardrailHit } from "../entities/guardrail-hit.entity";
 
@@ -15,7 +21,8 @@ import type { GuardrailHit } from "../entities/guardrail-hit.entity";
  *  (e) 内置 PII（邮箱/手机/身份证/银行卡）与密钥（sk-/acf_/Bearer/PEM）规则；
  *  (f) 命中 excerpt 脱敏且 ≤500 字符，不泄漏原文敏感片段；
  *  (g) 命中记录持久化（persist 开关、userId、source、方向）与分页过滤；
- *  (h) 评估文本长度上限截断。
+ *  (h) 评估文本长度上限截断；
+ *  (i) W9-2 `evaluateStructured` 结构化容器 fail-closed 脱敏。
  */
 
 const ADMIN: AuthUser = {
@@ -956,6 +963,222 @@ describe("GuardrailsService", () => {
         to: "2026-12-24T09:30:00Z",
       });
       expect(byRange.items.map((hit) => hit.id)).toEqual(["hit-2"]);
+    });
+  });
+
+  describe("evaluateStructured：结构化容器 fail-closed 脱敏", () => {
+    it("env 敏感键全量替换，不依赖值形态是否命中规则", async () => {
+      const { service } = makeService();
+      const result = await service.evaluateStructured("env", {
+        API_KEY: "plain-value-without-known-prefix",
+        DATABASE_PASSWORD: "super-secret-pw",
+        node_env: "production",
+        PORT: "3000",
+      });
+
+      expect(result.action).toBe("allow");
+      expect(result.blocked).toBe(false);
+      expect(result.redacted).toEqual({
+        API_KEY: DEFAULT_REDACTION,
+        DATABASE_PASSWORD: DEFAULT_REDACTION,
+        node_env: "production",
+        PORT: "3000",
+      });
+      expect(result.redactedKeys).toEqual(
+        expect.arrayContaining(["API_KEY", "DATABASE_PASSWORD"]),
+      );
+      expect(result.hits).toEqual([]);
+    });
+
+    it("headers 中 Authorization / Cookie 等敏感键脱敏，保留其余键名", async () => {
+      const { service } = makeService();
+      const result = await service.evaluateStructured("headers", {
+        Authorization: "Bearer sk-abc12345",
+        Cookie: "sid=deadbeef; theme=dark",
+        "X-Api-Key": "acf_abcdef123456",
+        "Content-Type": "application/json",
+      });
+
+      expect(result.redacted).toEqual({
+        Authorization: DEFAULT_REDACTION,
+        Cookie: DEFAULT_REDACTION,
+        "X-Api-Key": DEFAULT_REDACTION,
+        "Content-Type": "application/json",
+      });
+      expect(result.redactedKeys).toEqual(
+        expect.arrayContaining(["Authorization", "Cookie", "X-Api-Key"]),
+      );
+    });
+
+    it("args 嵌套对象与数组中的 secret 键全量替换，非敏感结构保留", async () => {
+      const { service } = makeService();
+      const result = await service.evaluateStructured("args", {
+        request: {
+          headers: { "x-auth-token": "nested-token-xyz" },
+          payload: {
+            items: [
+              { id: 1, password: "p@ss" },
+              { id: 2, label: "ok" },
+            ],
+          },
+          retries: 3,
+        },
+      });
+
+      expect(result.redacted).toEqual({
+        request: {
+          headers: { "x-auth-token": DEFAULT_REDACTION },
+          payload: {
+            items: [
+              { id: 1, password: DEFAULT_REDACTION },
+              { id: 2, label: "ok" },
+            ],
+          },
+          retries: 3,
+        },
+      });
+      expect(result.redactedKeys).toEqual(
+        expect.arrayContaining([
+          "request.headers.x-auth-token",
+          "request.payload.items[0].password",
+        ]),
+      );
+    });
+
+    it("dsn 容器替换 password 段并保留 host / port / db", async () => {
+      const { service } = makeService();
+      const url = "postgres://alice:s3cr3t@db.internal:5432/billing";
+      const result = await service.evaluateStructured("dsn", {
+        DATABASE_URL: url,
+        host: "db.internal",
+        db: "billing",
+      });
+
+      expect(result.redacted.DATABASE_URL).toBe(
+        "postgres://alice:" + DEFAULT_REDACTION + "@db.internal:5432/billing",
+      );
+      expect(result.redacted.host).toBe("db.internal");
+      expect(result.redacted.db).toBe("billing");
+      expect(String(result.redacted.DATABASE_URL)).not.toContain("s3cr3t");
+      expect(result.redactedKeys).toEqual(
+        expect.arrayContaining(["DATABASE_URL"]),
+      );
+    });
+
+    it("非敏感键的值走 evaluateText 的 redact 策略并回写脱敏文本", async () => {
+      const { service } = makeService([
+        seedPolicy({
+          id: P1,
+          name: "PII 脱敏",
+          action: "redact",
+          rules: [{ type: "pii" }],
+        }),
+      ]);
+      const result = await service.evaluateStructured("args", {
+        owner: "contact alice@example.com for details",
+        apiKey: "plain-secret",
+      });
+
+      expect(result.action).toBe("redact");
+      expect(result.blocked).toBe(false);
+      expect(result.redacted.owner).toBe("contact [REDACTED] for details");
+      expect(result.redacted.apiKey).toBe(DEFAULT_REDACTION);
+      expect(result.hits.map((hit) => hit.ruleLabel)).toEqual(
+        expect.arrayContaining(["pii:email"]),
+      );
+      expect(result.redactedKeys).toEqual(["apiKey"]);
+    });
+
+    it("任一值触发 block 策略则整体 blocked=true，且敏感值仍全量脱敏", async () => {
+      const { service } = makeService([
+        seedPolicy({
+          id: P1,
+          name: "密钥拦截",
+          action: "block",
+          rules: [{ type: "secret" }],
+        }),
+      ]);
+      const result = await service.evaluateStructured("headers", {
+        Authorization: "Bearer sk-block-me",
+        "X-Trace": "sk-abc12345",
+      });
+
+      expect(result.action).toBe("block");
+      expect(result.blocked).toBe(true);
+      expect(result.redacted).toEqual({
+        Authorization: DEFAULT_REDACTION,
+        "X-Trace": "sk-abc12345",
+      });
+      expect(result.hits.map((hit) => hit.ruleLabel)).toEqual(
+        expect.arrayContaining(["secret:sk", "secret:bearer"]),
+      );
+      // 敏感键的 excerpt 不泄漏原文
+      for (const hit of result.hits.filter(
+        (hit) => hit.ruleLabel === "secret:bearer",
+      )) {
+        expect(hit.excerpt).not.toContain("sk-block-me");
+      }
+    });
+
+    it("深度与键数上限以 [TRUNCATED] 标记截断而非抛穿", async () => {
+      const { service } = makeService();
+      let deep: Record<string, unknown> = { secret: "never-leak" };
+      for (let i = 0; i < MAX_STRUCTURED_DEPTH + 4; i += 1) {
+        deep = { nested: deep };
+      }
+      const wide: Record<string, unknown> = {};
+      for (let i = 0; i < MAX_STRUCTURED_KEYS + 5; i += 1) {
+        wide[`k${i}`] = i;
+      }
+
+      const deepResult = await service.evaluateStructured("args", deep);
+      const wideResult = await service.evaluateStructured("args", wide);
+
+      expect(deepResult.redactedKeys.length).toBeGreaterThan(0);
+      expect(JSON.stringify(deepResult.redacted)).not.toContain("never-leak");
+      expect(JSON.stringify(deepResult.redacted)).toContain(
+        STRUCTURED_TRUNCATED_MARKER,
+      );
+      expect(Object.keys(wideResult.redacted)).toContain(
+        STRUCTURED_TRUNCATED_MARKER,
+      );
+      expect(wideResult.redactedKeys).toContain("*");
+    });
+
+    it("无策略时敏感键与 DSN 密码段仍脱敏，direction 默认 output", async () => {
+      const { service } = makeService([
+        seedPolicy({
+          id: P1,
+          name: "仅输入策略",
+          direction: "input",
+          action: "block",
+          rules: [{ type: "secret" }],
+        }),
+      ]);
+      const record = {
+        apiKey: "sk-abc12345",
+        url: "postgres://u:p@host:5432/db",
+      };
+
+      const outputResult = await service.evaluateStructured("dsn", record);
+      expect(outputResult.action).toBe("allow");
+      expect(outputResult.blocked).toBe(false);
+      expect(outputResult.redacted.apiKey).toBe(DEFAULT_REDACTION);
+      expect(outputResult.redacted.url).toBe(
+        "postgres://u:" + DEFAULT_REDACTION + "@host:5432/db",
+      );
+
+      const inputResult = await service.evaluateStructured(
+        "dsn",
+        record,
+        "input",
+      );
+      expect(inputResult.action).toBe("block");
+      expect(inputResult.blocked).toBe(true);
+      expect(inputResult.redacted.apiKey).toBe(DEFAULT_REDACTION);
+      expect(inputResult.redacted.url).toBe(
+        "postgres://u:" + DEFAULT_REDACTION + "@host:5432/db",
+      );
     });
   });
 });

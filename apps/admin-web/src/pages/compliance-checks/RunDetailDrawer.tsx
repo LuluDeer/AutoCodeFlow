@@ -1,6 +1,6 @@
 /**
  * W7-9 巡检运行详情抽屉：进度聚合、逐项填写（通过 / 不通过 + note / evidence）、
- * 提交与手动完成。
+ * 提交与手动完成；W9-8 追加「证据链」入口打开 EvidenceDrawer。
  *
  * 归属与终态由后端强制（非发起人 / 非 ADMIN 403；已完成运行 409）；前端只按
  * `run.status` 决定控件是否可交互，不另做归属判断。
@@ -37,6 +37,7 @@ import {
   SEVERITY_COLORS,
   severityLabel,
 } from './labels';
+import EvidenceDrawer from './EvidenceDrawer';
 import type {
   ComplianceCheckResult,
   ComplianceCheckRunDetail,
@@ -79,6 +80,7 @@ export default function RunDetailDrawer({ runId, onClose, onChanged }: RunDetail
   const [error, setError] = useState<unknown>(null);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [completing, setCompleting] = useState(false);
+  const [evidenceOpen, setEvidenceOpen] = useState(false);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -184,18 +186,24 @@ export default function RunDetailDrawer({ runId, onClose, onChanged }: RunDetail
   const editable = run?.status === 'in_progress';
 
   return (
-    <Drawer
-      open={runId !== null}
-      onClose={onClose}
-      title={run ? run.templateName : t('complianceChecks.runs.detailTitle')}
-      size={720}
-      destroyOnHidden
-      extra={
-        run ? (
-          <Tag color={RUN_STATUS_COLORS[run.status]}>{runStatusLabel(t, run.status)}</Tag>
-        ) : null
-      }
-    >
+    <Space orientation="vertical" size={0} style={{ width: '100%' }}>
+      <Drawer
+        open={runId !== null}
+        onClose={onClose}
+        title={run ? run.templateName : t('complianceChecks.runs.detailTitle')}
+        size={720}
+        destroyOnHidden
+        extra={
+          run ? (
+            <Space orientation="horizontal" size="small">
+              <Button size="small" onClick={() => setEvidenceOpen(true)}>
+                {t('complianceChecks.action.evidence')}
+              </Button>
+              <Tag color={RUN_STATUS_COLORS[run.status]}>{runStatusLabel(t, run.status)}</Tag>
+            </Space>
+          ) : null
+        }
+      >
       {state === 'error' ? (
         <StateError error={error} onRetry={() => void load()} />
       ) : state === 'loading' || !run ? (
@@ -343,6 +351,11 @@ export default function RunDetailDrawer({ runId, onClose, onChanged }: RunDetail
           ) : null}
         </Space>
       )}
-    </Drawer>
+      </Drawer>
+      <EvidenceDrawer
+        runId={evidenceOpen ? runId : null}
+        onClose={() => setEvidenceOpen(false)}
+      />
+    </Space>
   );
 }

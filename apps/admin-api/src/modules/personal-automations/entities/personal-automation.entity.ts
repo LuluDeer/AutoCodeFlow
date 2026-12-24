@@ -31,12 +31,15 @@ export type PersonalAutomationActionType =
  * - `mention`：可选 `keyword`；
  * - `schedule`：必填 `cron`（仅校验 5/6 段非空字符串，本轮不调度）；
  * - `manual`：无必填字段。
+ *
+ * 所有触发类型均可配 `cooldownMs`（0–300000 毫秒）覆盖 `dispatchEvent` 的默认冷却。
  */
 export interface PersonalAutomationTriggerConfig {
   taskId?: string;
   projectId?: string;
   cron?: string;
   keyword?: string;
+  cooldownMs?: number;
 }
 
 /** 动作配置：`notify` 用 title/body；`record` 为空对象。 */

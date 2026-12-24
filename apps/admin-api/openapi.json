@@ -9316,6 +9316,141 @@
         ],
         "type": "object"
       },
+      "ComplianceEvidenceListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceEvidenceViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "ComplianceEvidenceSnapshotDto": {
+        "properties": {
+          "driftDetected": {
+            "description": "本次调用是否追加了 drift_detected 证据",
+            "type": "boolean",
+            "x-i18n-en": "Whether this call appended drift_detected evidence"
+          },
+          "evidenceId": {
+            "description": "本次写入的证据行 id（幂等返回既有 snapshot id）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "ID of the evidence row written by this call (idempotently returns the existing snapshot id)"
+          },
+          "hash": {
+            "description": "当前模板指纹（64 位小写十六进制 sha256）",
+            "type": "string",
+            "x-i18n-en": "Current template fingerprint (64 lowercase hex sha256)"
+          }
+        },
+        "required": [
+          "hash",
+          "driftDetected",
+          "evidenceId"
+        ],
+        "type": "object"
+      },
+      "ComplianceEvidenceVerifyDto": {
+        "properties": {
+          "currentHash": {
+            "type": "string"
+          },
+          "driftCount": {
+            "type": "number"
+          },
+          "expectedHash": {
+            "type": "string"
+          },
+          "matched": {
+            "type": "boolean"
+          },
+          "snapshotCount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "matched",
+          "currentHash",
+          "expectedHash",
+          "snapshotCount",
+          "driftCount"
+        ],
+        "type": "object"
+      },
+      "ComplianceEvidenceViewDto": {
+        "properties": {
+          "actorUserId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "evidenceType": {
+            "enum": [
+              "policy_snapshot",
+              "result_note",
+              "drift_detected"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payload": {
+            "description": "只追加证据载荷",
+            "type": "object",
+            "x-i18n-en": "Append-only evidence payload"
+          },
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "templateId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "templateVersionHash": {
+            "description": "当时模板 items + severity 的 canonical sha256",
+            "type": "string",
+            "x-i18n-en": "canonical sha256 of the template's items + severity at that time"
+          }
+        },
+        "required": [
+          "id",
+          "runId",
+          "templateId",
+          "templateVersionHash",
+          "evidenceType",
+          "payload",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "ConfigDeleteResultDto": {
         "properties": {
           "deleted": {
@@ -10227,6 +10362,24 @@
         "required": [
           "name",
           "items"
+        ],
+        "type": "object"
+      },
+      "CreateComplianceEvidenceNoteDto": {
+        "properties": {
+          "evidenceRef": {
+            "description": "可选证据引用（链接或说明）",
+            "maxLength": 1000,
+            "type": "string",
+            "x-i18n-en": "Optional evidence reference (link or description)"
+          },
+          "note": {
+            "maxLength": 2000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
         ],
         "type": "object"
       },
@@ -13367,6 +13520,31 @@
         },
         "required": [
           "decision"
+        ],
+        "type": "object"
+      },
+      "DegradedToolItemDto": {
+        "properties": {
+          "avgDurationMs": {
+            "description": "平均耗时（毫秒）",
+            "type": "number",
+            "x-i18n-en": "Average duration (milliseconds)"
+          },
+          "errorCount": {
+            "description": "失败调用次数",
+            "type": "number",
+            "x-i18n-en": "Number of failed calls"
+          },
+          "toolName": {
+            "description": "工具名",
+            "type": "string",
+            "x-i18n-en": "Tool name"
+          }
+        },
+        "required": [
+          "toolName",
+          "errorCount",
+          "avgDurationMs"
         ],
         "type": "object"
       },
@@ -22511,6 +22689,45 @@
         ],
         "type": "object"
       },
+      "GenerateSnapshotDto": {
+        "properties": {
+          "periodEnd": {
+            "description": "统计终点（不含），ISO-8601 时间字符串；跨度不超过 90 天",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "End of the aggregation window (exclusive), ISO-8601 timestamp string; span must not exceed 90 days"
+          },
+          "periodStart": {
+            "description": "统计起点（含），ISO-8601 时间字符串",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Start of the aggregation window (inclusive), ISO-8601 timestamp string"
+          },
+          "scope": {
+            "description": "统计范围：all 全局 / project 按项目 / user 按用户",
+            "enum": [
+              "all",
+              "project",
+              "user"
+            ],
+            "type": "string",
+            "x-i18n-en": "Aggregation scope: all (global) / project (per project) / user (per user)"
+          },
+          "scopeId": {
+            "description": "范围标识：project 为项目 id，user 为用户 id；all 时必须为空",
+            "maxLength": 64,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Scope identifier: project id for project, user id for user; must be empty for all"
+          }
+        },
+        "required": [
+          "scope",
+          "periodStart",
+          "periodEnd"
+        ],
+        "type": "object"
+      },
       "GitRollbackResponseDto": {
         "properties": {
           "execution": {
@@ -24063,6 +24280,141 @@
         "required": [
           "toolName",
           "args"
+        ],
+        "type": "object"
+      },
+      "KbCommentAnnotationItemDto": {
+        "properties": {
+          "anchor": {
+            "nullable": true,
+            "type": "string"
+          },
+          "anchorHash": {
+            "description": "锚点文本 sha256 摘要",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "sha256 digest of the anchor text"
+          },
+          "anchorValid": {
+            "description": "锚点是否有效；无锚点评论视为 true",
+            "type": "boolean",
+            "x-i18n-en": "Whether the anchor is valid; comments without an anchor are treated as true"
+          },
+          "authorUserId": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "docId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "needsAttention": {
+            "description": "需要关注：open 且（锚点失效或已超过 7 天未解决）",
+            "type": "boolean",
+            "x-i18n-en": "Needs attention: open and (anchor invalidated or unresolved for more than 7 days)"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "resolved"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "docId",
+          "authorUserId",
+          "content",
+          "status",
+          "createdAt",
+          "anchorValid",
+          "needsAttention"
+        ],
+        "type": "object"
+      },
+      "KbCommentAnnotationListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KbCommentAnnotationItemDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "KbCommentAnnotationSummaryDto": {
+        "properties": {
+          "needsAttention": {
+            "description": "open 且（锚点失效或超过 7 天）的批注数",
+            "type": "number",
+            "x-i18n-en": "Number of annotations that are open and (have an invalidated anchor or are over 7 days old)"
+          },
+          "open": {
+            "type": "number"
+          },
+          "resolved": {
+            "type": "number"
+          },
+          "staleAnchors": {
+            "description": "锚点失效的批注数（含已解决评论）",
+            "type": "number",
+            "x-i18n-en": "Number of annotations with an invalidated anchor (including resolved comments)"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "total",
+          "open",
+          "resolved",
+          "staleAnchors",
+          "needsAttention"
+        ],
+        "type": "object"
+      },
+      "KbCommentAnnotationValidateDto": {
+        "properties": {
+          "anchor": {
+            "type": "string"
+          },
+          "anchorHash": {
+            "description": "锚点文本 sha256 摘要",
+            "type": "string",
+            "x-i18n-en": "sha256 digest of the anchor text"
+          },
+          "commentId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "valid": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "commentId",
+          "valid",
+          "anchor",
+          "anchorHash"
         ],
         "type": "object"
       },
@@ -27810,6 +28162,176 @@
         ],
         "type": "object"
       },
+      "OperationQualitySnapshotListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OperationQualitySnapshotViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "OperationQualitySnapshotViewDto": {
+        "properties": {
+          "avgDurationMs": {
+            "description": "平均执行耗时（毫秒）；无耗时样本时为 null",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Average execution duration (milliseconds); null when there are no duration samples"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "degradedTools": {
+            "items": {
+              "$ref": "#/components/schemas/DegradedToolItemDto"
+            },
+            "type": "array"
+          },
+          "failed": {
+            "description": "失败（failed / killed / cancelled）执行数",
+            "type": "number",
+            "x-i18n-en": "Number of failed (failed / killed / cancelled) executions"
+          },
+          "generatedByUserId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "periodEnd": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "periodStart": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "all",
+              "project",
+              "user"
+            ],
+            "type": "string"
+          },
+          "scopeId": {
+            "maxLength": 64,
+            "nullable": true,
+            "type": "string"
+          },
+          "succeeded": {
+            "description": "成功（success）执行数",
+            "type": "number",
+            "x-i18n-en": "Number of successful (success) executions"
+          },
+          "successRate": {
+            "description": "成功率（0~100，两位小数）",
+            "type": "number",
+            "x-i18n-en": "Success rate (0-100, two decimal places)"
+          },
+          "timeout": {
+            "description": "超时（timeout）执行数",
+            "type": "number",
+            "x-i18n-en": "Number of timed-out (timeout) executions"
+          },
+          "topFailures": {
+            "items": {
+              "$ref": "#/components/schemas/TopFailureItemDto"
+            },
+            "type": "array"
+          },
+          "totalExecutions": {
+            "description": "窗口内真实执行记录总数",
+            "type": "number",
+            "x-i18n-en": "Total number of real execution records in the window"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "periodStart",
+          "periodEnd",
+          "totalExecutions",
+          "succeeded",
+          "failed",
+          "timeout",
+          "successRate",
+          "topFailures",
+          "degradedTools",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "OperationQualitySummaryDto": {
+        "properties": {
+          "avgDurationMs": {
+            "description": "平均执行耗时（毫秒）；无耗时样本时为 null",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Average execution duration (milliseconds); null when there are no duration samples"
+          },
+          "degradedTools": {
+            "items": {
+              "$ref": "#/components/schemas/DegradedToolItemDto"
+            },
+            "type": "array"
+          },
+          "snapshotCount": {
+            "description": "窗口内可见快照数",
+            "type": "number",
+            "x-i18n-en": "Number of visible snapshots in the window"
+          },
+          "successRate": {
+            "description": "成功率（0~100，两位小数）",
+            "type": "number",
+            "x-i18n-en": "Success rate (0-100, two decimal places)"
+          },
+          "topFailures": {
+            "items": {
+              "$ref": "#/components/schemas/TopFailureItemDto"
+            },
+            "type": "array"
+          },
+          "totalExecutions": {
+            "description": "窗口内真实执行总数",
+            "type": "number",
+            "x-i18n-en": "Total number of real executions in the window"
+          }
+        },
+        "required": [
+          "totalExecutions",
+          "successRate",
+          "topFailures",
+          "degradedTools",
+          "snapshotCount"
+        ],
+        "type": "object"
+      },
       "OrchestrationEdgeDto": {
         "properties": {
           "branchKey": {
@@ -29045,6 +29567,13 @@
       },
       "PersonalAutomationTriggerConfigDto": {
         "properties": {
+          "cooldownMs": {
+            "description": "事件分发规则级冷却窗（毫秒，0–300000）；覆盖按 triggerType 的默认值，0 表示不冷却",
+            "maximum": 300000,
+            "minimum": 0,
+            "type": "number",
+            "x-i18n-en": "Event dispatch rule-level cooldown window in milliseconds (0-300000); overrides the per-triggerType default, 0 means no cooldown"
+          },
           "cron": {
             "description": "schedule 触发的 cron 表达式（5 或 6 段，仅存储不调度）",
             "maxLength": 120,
@@ -36141,6 +36670,25 @@
         ],
         "type": "object"
       },
+      "TopFailureItemDto": {
+        "properties": {
+          "count": {
+            "description": "出现次数",
+            "type": "number",
+            "x-i18n-en": "Number of occurrences"
+          },
+          "reason": {
+            "description": "归一化后的失败原因",
+            "type": "string",
+            "x-i18n-en": "Normalized failure reason"
+          }
+        },
+        "required": [
+          "reason",
+          "count"
+        ],
+        "type": "object"
+      },
       "TotpCodeDto": {
         "properties": {
           "code": {
@@ -39538,6 +40086,16 @@
           "createdAt",
           "updatedAt"
         ],
+        "type": "object"
+      },
+      "ValidateKbCommentAnnotationDto": {
+        "properties": {
+          "docContent": {
+            "description": "当前文档正文；给出时按锚点文本是否在正文中复核有效性",
+            "type": "string",
+            "x-i18n-en": "Current document body; when provided, validity is rechecked by whether the anchor text occurs in the body"
+          }
+        },
         "type": "object"
       },
       "VerifyBindDto": {
@@ -53376,6 +53934,239 @@
         }
       }
     },
+    "/compliance-evidence/runs/{runId}": {
+      "get": {
+        "operationId": "ComplianceEvidenceController_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "evidenceType",
+            "required": false,
+            "schema": {
+              "enum": [
+                "policy_snapshot",
+                "result_note",
+                "drift_detected"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceEvidenceListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "COMPLIANCE_EVIDENCE_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "分页读取巡检证据链（时间正序；仅发起人或 ADMIN 可见）",
+        "tags": [
+          "Compliance Evidence"
+        ],
+        "x-i18n-en": {
+          "summary": "Paginated read of an inspection run's evidence chain (chronological order; visible only to the initiator or ADMIN)"
+        }
+      }
+    },
+    "/compliance-evidence/runs/{runId}/notes": {
+      "post": {
+        "operationId": "ComplianceEvidenceController_addNote",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateComplianceEvidenceNoteDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceEvidenceViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "COMPLIANCE_EVIDENCE_FORBIDDEN"
+          },
+          "404": {
+            "description": "COMPLIANCE_EVIDENCE_RUN_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "追加巡检结论备注证据（note ≤ 2000、evidenceRef ≤ 1000）",
+        "tags": [
+          "Compliance Evidence"
+        ],
+        "x-i18n-en": {
+          "summary": "Append conclusion note evidence for an inspection run (note <= 2000, evidenceRef <= 1000)"
+        }
+      }
+    },
+    "/compliance-evidence/runs/{runId}/snapshot": {
+      "post": {
+        "description": "按当前模板 items + severity 计算 canonical sha256；同 run 同 hash 不重复写 policy_snapshot；同 run 出现不同 hash 时追加 drift_detected。",
+        "operationId": "ComplianceEvidenceController_snapshot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceEvidenceSnapshotDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "COMPLIANCE_EVIDENCE_FORBIDDEN"
+          },
+          "404": {
+            "description": "COMPLIANCE_EVIDENCE_RUN_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "记录巡检当时的模板策略指纹（幂等；指纹变化追加漂移证据）",
+        "tags": [
+          "Compliance Evidence"
+        ],
+        "x-i18n-en": {
+          "description": "Compute the canonical sha256 of the current template's items + severity; the same run and hash does not write a duplicate policy_snapshot; a different hash within the same run appends drift_detected.",
+          "summary": "Record the template policy fingerprint at inspection time (idempotent; appends drift evidence when the fingerprint changes)"
+        }
+      }
+    },
+    "/compliance-evidence/verify": {
+      "get": {
+        "operationId": "ComplianceEvidenceController_verify",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "64 位小写十六进制 sha256",
+            "in": "query",
+            "name": "expectedHash",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "64 lowercase hex sha256"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceEvidenceVerifyDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "COMPLIANCE_EVIDENCE_INVALID_HASH"
+          },
+          "404": {
+            "description": "COMPLIANCE_EVIDENCE_RUN_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "校验巡检运行当前模板指纹与 expectedHash 是否一致（ADMIN）",
+        "tags": [
+          "Compliance Evidence"
+        ],
+        "x-i18n-en": {
+          "summary": "Verify whether an inspection run's current template fingerprint matches expectedHash (ADMIN)"
+        }
+      }
+    },
     "/config": {
       "get": {
         "operationId": "ConfigController_findAll",
@@ -64513,6 +65304,156 @@
         }
       }
     },
+    "/kb-comment-annotations": {
+      "get": {
+        "description": "docId 必填；每条附 anchorValid / anchorHash / needsAttention（无锚点视为有效；open 且锚点失效或超过 7 天需要关注）。",
+        "operationId": "KbCommentAnnotationsController_list",
+        "parameters": [
+          {
+            "description": "知识库文档 id（必填）",
+            "in": "query",
+            "name": "docId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Knowledge base document id (required)"
+          },
+          {
+            "description": "true 时同时包含已解决评论；默认只返回未解决评论",
+            "in": "query",
+            "name": "includeResolved",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            },
+            "x-i18n-en": "When true, includes resolved comments as well; by default only unresolved comments are returned"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbCommentAnnotationListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "按文档列出批注（未解决优先，再按创建时间倒序）",
+        "tags": [
+          "KB Comment Annotations"
+        ],
+        "x-i18n-en": {
+          "description": "docId is required; each item includes anchorValid / anchorHash / needsAttention (no anchor is treated as valid; open with an invalidated anchor or older than 7 days needs attention).",
+          "summary": "List annotations for a document (unresolved first, then by creation time descending)"
+        }
+      }
+    },
+    "/kb-comment-annotations/summary": {
+      "get": {
+        "description": "docId 必填；文档不存在返回 KB_COMMENT_ANNOTATION_DOC_NOT_FOUND。",
+        "operationId": "KbCommentAnnotationsController_summary",
+        "parameters": [
+          {
+            "description": "知识库文档 id（必填）",
+            "in": "query",
+            "name": "docId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Knowledge base document id (required)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbCommentAnnotationSummaryDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "文档批注健康度统计（total / open / resolved / staleAnchors / needsAttention）",
+        "tags": [
+          "KB Comment Annotations"
+        ],
+        "x-i18n-en": {
+          "description": "docId is required; returns KB_COMMENT_ANNOTATION_DOC_NOT_FOUND if the document does not exist.",
+          "summary": "Annotation health statistics for a document (total / open / resolved / staleAnchors / needsAttention)"
+        }
+      }
+    },
+    "/kb-comment-annotations/{commentId}/validate": {
+      "post": {
+        "description": "给出 docContent 时按锚点文本是否命中条件写 valid / invalidatedAt；未给则按既有记录返回当前 valid。",
+        "operationId": "KbCommentAnnotationsController_validate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "commentId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateKbCommentAnnotationDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbCommentAnnotationValidateDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "依据当前文档正文复核某条评论的锚点有效性",
+        "tags": [
+          "KB Comment Annotations"
+        ],
+        "x-i18n-en": {
+          "description": "When docContent is provided, writes valid / invalidatedAt based on whether the anchor text matches; otherwise returns the current valid value from the existing record.",
+          "summary": "Recheck a comment's anchor validity against the current document body"
+        }
+      }
+    },
     "/kb-comments": {
       "get": {
         "description": "docId 可选（推荐必填，给出时校验文档存在并按文档过滤）；支持 status 与 mine 过滤。列表项附直接回复数 replyCount。",
@@ -70910,6 +71851,259 @@
         ],
         "x-i18n-en": {
           "summary": "List schedule override windows"
+        }
+      }
+    },
+    "/operation-quality/snapshots": {
+      "get": {
+        "description": "支持 scope / status / from / to 过滤。",
+        "operationId": "OperationQualityController_listSnapshots",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按统计范围过滤",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "project",
+                "user"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by aggregation scope"
+          },
+          {
+            "description": "按快照生成结果过滤：empty 表示零执行，non_empty 表示有执行",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "empty",
+                "non_empty"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by snapshot generation result: empty means zero executions, non_empty means executions exist"
+          },
+          {
+            "description": "按 periodStart >= from 过滤",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by periodStart >= from"
+          },
+          {
+            "description": "按 periodStart <= to 过滤",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by periodStart <= to"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationQualitySnapshotListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "分页列出可见质量快照（ADMIN 全量；普通用户仅本人）",
+        "tags": [
+          "Operation Quality"
+        ],
+        "x-i18n-en": {
+          "description": "Supports filtering by scope / status / from / to.",
+          "summary": "Paginated list of visible quality snapshots (all for ADMIN; only one's own for regular users)"
+        }
+      }
+    },
+    "/operation-quality/snapshots/generate": {
+      "post": {
+        "description": "从 task_executions / agent_tool_calls 真实记录聚合；时间窗 ≤ 90 天，同范围同起点唯一（409）。",
+        "operationId": "OperationQualityController_generateSnapshot",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateSnapshotDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationQualitySnapshotViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "OPERATION_QUALITY_INVALID_PERIOD"
+          },
+          "403": {
+            "description": "OPERATION_QUALITY_FORBIDDEN"
+          },
+          "409": {
+            "description": "OPERATION_QUALITY_DUPLICATE_SNAPSHOT"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "生成周期质量快照（管理员）",
+        "tags": [
+          "Operation Quality"
+        ],
+        "x-i18n-en": {
+          "description": "Aggregated from real records in task_executions / agent_tool_calls; time window <= 90 days, unique per scope and start time (409 on conflict).",
+          "summary": "Generate a periodic quality snapshot (ADMIN)"
+        }
+      }
+    },
+    "/operation-quality/snapshots/{id}": {
+      "get": {
+        "operationId": "OperationQualityController_getSnapshot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationQualitySnapshotViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "OPERATION_QUALITY_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "读取质量快照详情（权限同列表）",
+        "tags": [
+          "Operation Quality"
+        ],
+        "x-i18n-en": {
+          "summary": "Get quality snapshot details (same permissions as the list)"
+        }
+      }
+    },
+    "/operation-quality/summary": {
+      "get": {
+        "operationId": "OperationQualityController_getSummary",
+        "parameters": [
+          {
+            "description": "按范围收窄汇总；普通用户固定只看自己",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "project",
+                "user"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Narrow the summary by scope; regular users are always restricted to their own data"
+          },
+          {
+            "description": "汇总窗口天数（1~90，默认 30）",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "x-i18n-en": "Number of days in the summary window (1-90, default 30)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationQualitySummaryDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "最近 30 天客观运行质量汇总（空数据返回 0 / 空结构）",
+        "tags": [
+          "Operation Quality"
+        ],
+        "x-i18n-en": {
+          "summary": "Objective operational quality summary for the last 30 days (returns 0 / empty structures when there is no data)"
         }
       }
     },

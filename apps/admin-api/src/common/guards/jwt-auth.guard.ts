@@ -107,6 +107,9 @@ export const JWT_ONLY_API_KEY_PATHS: readonly string[] = [
   "service-requests",
   "compliance-checks",
   "personal-automations",
+  "operation-quality",
+  "kb-comment-annotations",
+  "compliance-evidence",
 ];
 
 /** Extract the raw bearer credential from the Authorization header. */

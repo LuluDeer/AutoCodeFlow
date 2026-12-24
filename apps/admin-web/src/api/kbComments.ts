@@ -8,11 +8,14 @@
 import { client } from './client';
 import type {
   CreateKbCommentPayload,
+  KbAnnotationSummary,
   KbComment,
+  KbCommentAnnotationValidateResult,
   KbCommentListResponse,
   KbCommentSummary,
   ListKbCommentsQuery,
   UpdateKbCommentPayload,
+  ValidateKbCommentAnnotationPayload,
 } from '../pages/kb-comments/types';
 
 /** 分页列出评论（按创建时间倒序；docId 给出时后端校验文档存在）。 */
@@ -65,4 +68,26 @@ export function resolveKbComment(id: string): Promise<KbComment> {
 /** 重开评论（resolved → open；仅作者或管理员）。 */
 export function reopenKbComment(id: string): Promise<KbComment> {
   return client.post<KbComment>(`/kb-comments/${encodeURIComponent(id)}/reopen`);
+}
+
+/** 文档批注健康度统计（total / open / resolved / staleAnchors / needsAttention）。 */
+export function getKbCommentAnnotationSummary(
+  docId: string,
+  signal?: AbortSignal,
+): Promise<KbAnnotationSummary> {
+  return client.get<KbAnnotationSummary>('/kb-comment-annotations/summary', {
+    params: { docId },
+    signal,
+  });
+}
+
+/** 依据当前文档正文复核某条评论的锚点有效性。 */
+export function validateKbCommentAnnotation(
+  commentId: string,
+  body: ValidateKbCommentAnnotationPayload,
+): Promise<KbCommentAnnotationValidateResult> {
+  return client.post<KbCommentAnnotationValidateResult>(
+    `/kb-comment-annotations/${encodeURIComponent(commentId)}/validate`,
+    body,
+  );
 }

@@ -70,7 +70,7 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 `writeApprovalAudit("deployment.reject", …)` 这类透传包装，**允许跨行**）。判据始终是"扫到的必须进表格"，
 不是"认了函数名就放行"。**代码里新增一个 action 而文档没同步，守卫会红**（反向不校验——文档可以记录历史动作）。
 
-共 **304** 个 action / **60** 个域（2026-12-24 R44 Wave 7 补 10 个域 44 个 action：公司公告、采集定时同步、内容安全护栏、员工评测、换班申请、意见反馈箱、文档评论、服务台申请、合规巡检、个人自动化；2026-12-24 R43 Wave 6 补 9 个域 44 个 action：审批外出委托、班次交接、入职清单、回答反馈、提示词库、知识库网页导入、文档复审、隐私请求、会议纪要；同期 `kb-doc` 与 `workbench_pin` 先例已随表登记（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
+共 **310** 个 action / **64** 个域（2026-12-24 R46 Wave 9 补 3 个域 6 个 action：运行质量汇总、文档批注锚点、合规证据链、护栏脱敏审计；2026-12-24 R44 Wave 7 补 10 个域 44 个 action：公司公告、采集定时同步、内容安全护栏、员工评测、换班申请、意见反馈箱、文档评论、服务台申请、合规巡检、个人自动化；2026-12-24 R43 Wave 6 补 9 个域 44 个 action：审批外出委托、班次交接、入职清单、回答反馈、提示词库、知识库网页导入、文档复审、隐私请求、会议纪要；同期 `kb-doc` 与 `workbench_pin` 先例已随表登记（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
 （`grant` / `deny` / `revoke` / `token.issue`）、用户凭据库 P0-3 新增 `credential` 域
 （`create` / `rotate` / `revoke` / `grant` / `grant.revoke`）、技能市场 P0-2 / P1-1 给
 `capability` 域补 `version.publish` / `version.yank` / `version.rollback` / `review.upsert`、
@@ -96,6 +96,10 @@ A2A P0-4 给 `apikey` 域补 `set_principal` ⇒ 144→158 action、26→28 域�
 
 | 域 | action |
 |---|---|
+| `guardrail` | `guardrail.tool_result_redacted` |
+| `kb_comment_annotation` | `kb_comment_annotation.validate` |
+| `compliance_evidence` | `compliance_evidence.drift_detected` · `compliance_evidence.note` · `compliance_evidence.snapshot` |
+| `operation_quality` | `operation_quality.snapshot_generate` |
 | `announcement` | `announcement.archive` · `announcement.create` · `announcement.delete` · `announcement.publish` · `announcement.read` · `announcement.update` |
 | `kb_ingest_schedule` | `kb_ingest_schedule.create` · `kb_ingest_schedule.delete` · `kb_ingest_schedule.run` · `kb_ingest_schedule.update` |
 | `guardrail_policy` | `guardrail_policy.create` · `guardrail_policy.delete` · `guardrail_policy.update` |

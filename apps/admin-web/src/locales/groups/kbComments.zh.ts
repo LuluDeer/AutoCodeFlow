@@ -55,4 +55,13 @@ export default {
   'kbComments.form.mentions': '提及用户 ID',
   'kbComments.form.mentionsPlaceholder': '多个用户 ID 用英文逗号分隔，最多 20 个',
   'kbComments.totalItems': '共 {{total}} 条',
+  'kbComments.annotationHealth.title': '批注健康度',
+  'kbComments.annotationHealth.open': '待处理',
+  'kbComments.annotationHealth.stale': '锚点失效',
+  'kbComments.annotationHealth.needsAttention': '需关注',
+  'kbComments.annotationHealth.staleTag': '锚点失效',
+  'kbComments.annotationHealth.needsAttentionTag': '需关注',
+  'kbComments.sortLabel': '列表排序',
+  'kbComments.sort.unresolvedFirst': '未解决优先',
+  'kbComments.sort.newestFirst': '时间倒序',
 };

@@ -8,10 +8,13 @@ import {
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
+import type { GuardrailEvaluateResultDto } from "./guardrail-view.dto";
 import {
   GUARDRAIL_EVALUATE_DIRECTIONS,
+  GUARDRAIL_STRUCTURED_KINDS,
   MAX_EVALUATE_TEXT_LENGTH,
   type GuardrailEvaluateDirection,
+  type GuardrailStructuredKind,
 } from "../constants";
 
 /** 测试预览评估请求体（`POST /guardrails/evaluate`）。 */
@@ -43,4 +46,51 @@ export class EvaluateGuardrailDto {
   )
   @IsBoolean()
   persist?: boolean;
+}
+
+/** W9-2：结构化容器 fail-closed 评估结果（服务层入口，未接 HTTP 端点）。 */
+export class GuardrailStructuredEvaluateResultDto {
+  @ApiProperty({
+    enum: ["block", "redact", "flag", "allow"],
+    description: "整体结论：block > redact > flag > allow",
+  })
+  action: GuardrailEvaluateResultDto["action"];
+
+  @ApiProperty({ description: "是否命中任一 block 策略" })
+  blocked: boolean;
+
+  @ApiProperty({
+    description: "脱敏后的结构化容器（键名保留，敏感值全量替换）",
+  })
+  redacted: Record<string, unknown>;
+
+  @ApiProperty({
+    type: [Object],
+    description: "与 evaluateText 同形的命中列表",
+  })
+  hits: GuardrailEvaluateResultDto["hits"];
+
+  @ApiProperty({
+    type: [String],
+    description: "被全量替换 / DSN 密码段替换 / 超限截断的路径",
+  })
+  redactedKeys: string[];
+}
+
+/** W9-2：结构化容器评估请求形状（预留给后续 HTTP 端点，不改变既有端点契约）。 */
+export class EvaluateStructuredGuardrailDto {
+  @ApiProperty({ enum: [...GUARDRAIL_STRUCTURED_KINDS] })
+  kind: GuardrailStructuredKind;
+
+  @ApiProperty({
+    description: "结构化容器（支持嵌套对象/数组，受深度与规模上限约束）",
+  })
+  record: Record<string, unknown>;
+
+  @ApiProperty({
+    enum: [...GUARDRAIL_EVALUATE_DIRECTIONS],
+    default: "output",
+    required: false,
+  })
+  direction?: GuardrailEvaluateDirection;
 }

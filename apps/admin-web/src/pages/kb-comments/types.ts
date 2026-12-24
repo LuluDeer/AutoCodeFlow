@@ -72,3 +72,28 @@ export interface UpdateKbCommentPayload {
   content?: string;
   anchor?: string | null;
 }
+
+/** 批注健康度统计（对齐 `KbCommentAnnotationSummaryDto`）。 */
+export interface KbAnnotationSummary {
+  total: number;
+  open: number;
+  resolved: number;
+  staleAnchors: number;
+  needsAttention: number;
+}
+
+/** 批注列表排序方式（未解决优先 / 时间倒序）。 */
+export type KbCommentSortMode = 'unresolvedFirst' | 'newestFirst';
+
+/** 批注有效性复核响应（对齐 `KbCommentAnnotationValidateDto`）。 */
+export interface KbCommentAnnotationValidateResult {
+  commentId: string;
+  valid: boolean;
+  anchor: string;
+  anchorHash: string;
+}
+
+/** `POST /kb-comment-annotations/:commentId/validate` 请求体。 */
+export interface ValidateKbCommentAnnotationPayload {
+  docContent?: string;
+}

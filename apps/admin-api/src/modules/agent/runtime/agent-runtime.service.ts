@@ -72,6 +72,18 @@ import {
 } from "./agent-preloop-failure";
 import { replayApprovedToolCalls as replayApprovedToolCallsFromLedger } from "./agent-approved-replay.collaborator";
 import type { DeferredSettleOutbox } from "./deferred-settle-outbox.service";
+import type { AuditService } from "../../audit/audit.service";
+
+/**
+ * W9-4：护栏实际脱敏 / 阻断时写入 append-only 审计表的统一动作名。
+ * 只记元数据信号，绝不记原文 / excerpt / output / 工具结果内容。
+ */
+const GUARDRAIL_REDACTION_AUDIT_ACTION = "guardrail.tool_result_redacted";
+const GUARDRAIL_AUDIT_RESOURCE = "guardrail_policy";
+/** detail 白名单字段的长度与条目上限（审计行保持有界）。 */
+const GUARDRAIL_AUDIT_TOOL_NAME_MAX_CHARS = 64;
+const GUARDRAIL_AUDIT_LABEL_MAX_CHARS = 64;
+const GUARDRAIL_AUDIT_MAX_LABELS = 5;
 
 /**
  * 重放进上下文时单条工具结果的上限（字符）。
@@ -554,7 +566,11 @@ export class AgentRuntimeService {
       action: string;
       blocked: boolean;
       output: string;
-      hits: ReadonlyArray<{ policyName: string; ruleLabel: string }>;
+      hits: ReadonlyArray<{
+        policyId?: string;
+        policyName: string;
+        ruleLabel: string;
+      }>;
     }>;
   } | null = null;
 
@@ -562,6 +578,19 @@ export class AgentRuntimeService {
     guardrails: NonNullable<AgentRuntimeService["guardrails"]>,
   ): void {
     this.guardrails = guardrails;
+  }
+
+  /**
+   * W9-4：护栏脱敏信号审计端口（可选注入，fail-open）。
+   *
+   * 与 `setGuardrails` 同风格的 setter 注入，保持既有 3 参构造器不变；
+   * 生产由 AgentModule.onModuleInit 经 ModuleRef 惰性解析 AuditService 接线。
+   * 缺席或抛错一律只 warn，绝不改变回灌给模型的文本或主链结果。
+   */
+  private auditPort: Pick<AuditService, "log"> | null = null;
+
+  setAuditPort(port: Pick<AuditService, "log">): void {
+    this.auditPort = port;
   }
 
   /** P3 装配点：注入工具执行器。 */
@@ -1288,6 +1317,7 @@ export class AgentRuntimeService {
               messages,
               call,
               "工具执行不可用：当前运行时未装配工具集。",
+              sessionId,
             );
           }
           continue;
@@ -1331,6 +1361,7 @@ export class AgentRuntimeService {
               messages,
               res.toolCalls[i],
               results[i].content,
+              sessionId,
             );
             messages = h.advisory(
               sessionId,
@@ -1364,6 +1395,7 @@ export class AgentRuntimeService {
                 messages,
                 call,
                 NOT_EXECUTED_TEXT[reason],
+                sessionId,
               );
               continue;
             }
@@ -1386,6 +1418,7 @@ export class AgentRuntimeService {
               messages,
               call,
               result.content,
+              sessionId,
             );
             messages = h.advisory(sessionId, call, result, messages);
 
@@ -2093,15 +2126,82 @@ export class AgentRuntimeService {
   }
 
   /**
-   * R44-W8：工具结果回灌前的护栏求值（方向 output = 工具结果下游入模型）。
+   * W9-4：护栏实际发生 redact / block 时记录一条脱敏信号审计。
+   *
+   * detail 严格白名单：toolName（截断 64）、action、policyLabels（去重后最多
+   * 5 个）、hitCount（整数）、sessionId（可取得 run 上下文时）。**绝不记**
+   * 原文 / excerpt / output / 工具结果内容。审计抛错只 warn（fail-open），
+   * 由调用方 fire-and-forget 收口，不影响回灌文本。
+   */
+  private recordToolResultGuardrailAudit(
+    decision: "redact" | "block",
+    call: ToolCall,
+    hits: ReadonlyArray<{
+      policyId?: string;
+      policyName: string;
+      ruleLabel: string;
+    }>,
+    sessionId?: string,
+  ): void {
+    const port = this.auditPort;
+    if (!port) return;
+    try {
+      const labels = Array.from(
+        new Set(
+          (hits ?? [])
+            .map((h) => `${h.policyName}/${h.ruleLabel}`)
+            .map((label) =>
+              label.length > GUARDRAIL_AUDIT_LABEL_MAX_CHARS
+                ? label.slice(0, GUARDRAIL_AUDIT_LABEL_MAX_CHARS)
+                : label,
+            )
+            .filter((label) => label.length > 0),
+        ),
+      ).slice(0, GUARDRAIL_AUDIT_MAX_LABELS);
+      const toolName = (call.function?.name ?? "unknown").slice(
+        0,
+        GUARDRAIL_AUDIT_TOOL_NAME_MAX_CHARS,
+      );
+      const detail: Record<string, unknown> = {
+        toolName,
+        action: decision,
+        policyLabels: labels,
+        hitCount: Math.trunc(hits?.length ?? 0),
+      };
+      if (typeof sessionId === "string" && sessionId.length > 0) {
+        detail.sessionId = sessionId.slice(0, 128);
+      }
+      void Promise.resolve(
+        port.log({
+          action: GUARDRAIL_REDACTION_AUDIT_ACTION,
+          resource: GUARDRAIL_AUDIT_RESOURCE,
+          resourceId: hits?.[0]?.policyId || "runtime",
+          detail,
+        }),
+      ).catch((err: unknown) => {
+        this.logger.warn(
+          `guardrail audit append failed (fail-open): ${err instanceof Error ? err.name : "unknown"}`,
+        );
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `guardrail audit append failed (fail-open): ${err instanceof Error ? err.name : "unknown"}`,
+      );
+    }
+  }
+
+  /**
+   * R44-W8 / W9-4：工具结果回灌前的护栏求值（方向 output = 工具结果下游入模型）。
    *
    * fail-open：端口缺席 / 抛错 / 无策略命中均返回 `sanitizeToolResultText` 的原结果；
    * redact ⇒ 用脱敏后的 `output` 再走既有不可信定界；
-   * block ⇒ 不把原文回灌，替换为说明性 tool 应答（工具已真实执行，不能假装没执行）。
+   * block ⇒ 不把原文回灌，替换为说明性 tool 应答（工具已真实执行，不能假装没执行）；
+   * 实际 redact / block 时另记一条只含元数据的审计（fail-open）。
    */
   private async applyToolResultGuardrail(
     call: ToolCall,
     content: string,
+    sessionId?: string,
   ): Promise<string> {
     const baseline = sanitizeToolResultText(content, call.function?.name);
     if (!this.guardrails) return baseline;
@@ -2115,9 +2215,21 @@ export class AgentRuntimeService {
         this.logger.warn(
           `guardrail blocked tool result: tool=${call.function?.name ?? "unknown"} hits=${labels || "policy"}`,
         );
+        this.recordToolResultGuardrailAudit(
+          "block",
+          call,
+          res.hits ?? [],
+          sessionId,
+        );
         return `工具结果被内容安全护栏阻断（策略命中：${labels || "安全策略"}），未回灌原始内容。`;
       }
       if (res.action === "redact" && res.output !== content) {
+        this.recordToolResultGuardrailAudit(
+          "redact",
+          call,
+          res.hits ?? [],
+          sessionId,
+        );
         return sanitizeToolResultText(res.output, call.function?.name);
       }
       return baseline;
@@ -2134,8 +2246,9 @@ export class AgentRuntimeService {
     messages: MultimodalMessage[],
     call: ToolCall,
     content: string,
+    sessionId?: string,
   ): Promise<MultimodalMessage[]> {
-    const safe = await this.applyToolResultGuardrail(call, content);
+    const safe = await this.applyToolResultGuardrail(call, content, sessionId);
     return [
       ...messages,
       { role: "tool", content: safe, tool_call_id: call.id },

@@ -438,4 +438,10 @@ export default {
   'audit.resource.compliance_check': 'Compliance check',
   'audit.resource.personal_automation': 'Personal automation',
   'audit.resource.service_request': 'Service request',
+  'audit.action.compliance_evidence_drift_detected': 'Compliance policy fingerprint drift detected',
+  'audit.action.compliance_evidence_note': 'Add compliance evidence note',
+  'audit.action.compliance_evidence_snapshot': 'Record compliance policy snapshot',
+  'audit.action.guardrail_tool_result_redacted': 'Tool result redacted or blocked by guardrail',
+  'audit.action.kb_comment_annotation_validate': 'Validate document comment anchor',
+  'audit.action.operation_quality_snapshot_generate': 'Generate operation quality snapshot',
 } as const;

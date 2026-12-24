@@ -799,6 +799,78 @@
       "from": 409,
       "to": 409,
       "reason": "R44 Wave 7 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_EVIDENCE_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_EVIDENCE_INVALID_HASH",
+      "from": 400,
+      "to": 400,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_EVIDENCE_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_EVIDENCE_RUN_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_ANNOTATION_DOC_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_ANNOTATION_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_ANNOTATION_INVALID_ANCHOR",
+      "from": 400,
+      "to": 400,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "KB_COMMENT_ANNOTATION_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "OPERATION_QUALITY_DUPLICATE_SNAPSHOT",
+      "from": 409,
+      "to": 409,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "OPERATION_QUALITY_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "OPERATION_QUALITY_INVALID_PERIOD",
+      "from": 400,
+      "to": 400,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "OPERATION_QUALITY_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
     }
   ],
   "fragments": {
@@ -2538,6 +2610,26 @@
         }
       ]
     },
+    "compliance-evidence-codes": {
+      "codes": [
+        {
+          "code": "COMPLIANCE_EVIDENCE_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "COMPLIANCE_EVIDENCE_INVALID_HASH",
+          "status": 400
+        },
+        {
+          "code": "COMPLIANCE_EVIDENCE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "COMPLIANCE_EVIDENCE_RUN_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
     "delegation-codes": {
       "codes": [
         {
@@ -3278,6 +3370,26 @@
         }
       ]
     },
+    "kb-comment-annotations-codes": {
+      "codes": [
+        {
+          "code": "KB_COMMENT_ANNOTATION_DOC_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "KB_COMMENT_ANNOTATION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "KB_COMMENT_ANNOTATION_INVALID_ANCHOR",
+          "status": 400
+        },
+        {
+          "code": "KB_COMMENT_ANNOTATION_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
     "kb-comments-codes": {
       "codes": [
         {
@@ -3653,6 +3765,26 @@
         },
         {
           "code": "ONCALL_SCHEDULE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "operation-quality-codes": {
+      "codes": [
+        {
+          "code": "OPERATION_QUALITY_DUPLICATE_SNAPSHOT",
+          "status": 409
+        },
+        {
+          "code": "OPERATION_QUALITY_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "OPERATION_QUALITY_INVALID_PERIOD",
+          "status": 400
+        },
+        {
+          "code": "OPERATION_QUALITY_NOT_FOUND",
           "status": 404
         }
       ]

@@ -418,4 +418,10 @@ export default {
   'audit.resource.compliance_check': '合规巡检',
   'audit.resource.personal_automation': '个人自动化',
   'audit.resource.service_request': '服务台申请',
+  'audit.action.compliance_evidence_drift_detected': '合规巡检策略指纹漂移',
+  'audit.action.compliance_evidence_note': '追加合规巡检证据备注',
+  'audit.action.compliance_evidence_snapshot': '记录合规巡检策略指纹',
+  'audit.action.guardrail_tool_result_redacted': '工具结果被安全护栏脱敏或阻断',
+  'audit.action.kb_comment_annotation_validate': '校验文档批注锚点',
+  'audit.action.operation_quality_snapshot_generate': '生成运行质量汇总快照',
 } as const;

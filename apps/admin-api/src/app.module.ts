@@ -175,6 +175,7 @@ import { KbCommentsModule } from "./modules/kb-comments/kb-comments.module";
 import { ServiceRequestsModule } from "./modules/service-requests/service-requests.module";
 import { ComplianceChecksModule } from "./modules/compliance-checks/compliance-checks.module";
 import { PersonalAutomationsModule } from "./modules/personal-automations/personal-automations.module";
+import { OperationQualityModule } from "./modules/operation-quality/operation-quality.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 // N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
@@ -1056,6 +1057,7 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     ServiceRequestsModule,
     ComplianceChecksModule,
     PersonalAutomationsModule,
+    OperationQualityModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

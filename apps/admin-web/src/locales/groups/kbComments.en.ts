@@ -57,4 +57,13 @@ export default {
   'kbComments.form.mentions': 'Mentioned user IDs',
   'kbComments.form.mentionsPlaceholder': 'Separate multiple user IDs with commas, max 20',
   'kbComments.totalItems': '{{total}} total',
+  'kbComments.annotationHealth.title': 'Annotation health',
+  'kbComments.annotationHealth.open': 'Open',
+  'kbComments.annotationHealth.stale': 'Stale anchors',
+  'kbComments.annotationHealth.needsAttention': 'Needs attention',
+  'kbComments.annotationHealth.staleTag': 'Stale anchor',
+  'kbComments.annotationHealth.needsAttentionTag': 'Needs attention',
+  'kbComments.sortLabel': 'Sort by',
+  'kbComments.sort.unresolvedFirst': 'Unresolved first',
+  'kbComments.sort.newestFirst': 'Newest first',
 };

@@ -13,13 +13,21 @@
  */
 import {
   DOMAIN_EVENTS,
+  type DomainEventName,
   type AgentApprovalRequestedEventPayload,
   type ApprovalDecidedEventPayload,
   type ExecutionTerminalEventPayload,
   type KbCommentMentionedEventPayload,
 } from "../../../common/events/domain-events";
 import { DomainEventBus } from "../../../common/services/domain-event-bus.service";
+import {
+  assertAutomationEventCatalog,
+  AUTOMATION_EVENT_BINDINGS,
+  AUTOMATION_EVENT_BINDING_BY_NAME,
+  type AutomationEventBinding,
+} from "../personal-automation-event-catalog";
 import { PersonalAutomationEventsListener } from "../personal-automation-events.listener";
+import { PERSONAL_AUTOMATION_TRIGGER_TYPES } from "../entities/personal-automation.entity";
 import type { PersonalAutomationsService } from "../personal-automations.service";
 
 const OCCURRED_AT = "2026-12-24T10:00:00.000Z";
@@ -299,5 +307,132 @@ describe("PersonalAutomationEventsListener —— 领域事件接线", () => {
     ).not.toThrow();
     await flush();
     expect(dispatchEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("PersonalAutomationEventsListener —— 事件目录与启动自检", () => {
+  const declaredEvents = Object.values(DOMAIN_EVENTS) as DomainEventName[];
+  const validTriggers = new Set<string>(PERSONAL_AUTOMATION_TRIGGER_TYPES);
+
+  it("映射表覆盖全部 DOMAIN_EVENTS，无漏无多无重复", () => {
+    expect(AUTOMATION_EVENT_BINDINGS).toHaveLength(declaredEvents.length);
+    expect(new Set(AUTOMATION_EVENT_BINDINGS.map((b) => b.event)).size).toBe(
+      declaredEvents.length,
+    );
+    expect(AUTOMATION_EVENT_BINDINGS.map((b) => b.event).sort()).toEqual(
+      [...declaredEvents].sort(),
+    );
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        AUTOMATION_EVENT_BINDING_BY_NAME,
+        DOMAIN_EVENTS.EXECUTION_FAILED,
+      ),
+    ).toBe(true);
+    expect(
+      AUTOMATION_EVENT_BINDING_BY_NAME[DOMAIN_EVENTS.EXECUTION_FAILED],
+    ).toBe(
+      AUTOMATION_EVENT_BINDINGS.find(
+        (b) => b.event === DOMAIN_EVENTS.EXECUTION_FAILED,
+      ),
+    );
+    for (const event of declaredEvents) {
+      expect(
+        AUTOMATION_EVENT_BINDING_BY_NAME[event].reason.length,
+      ).toBeGreaterThan(0);
+    }
+  });
+
+  it("四条已接线事件对应 triggerType 准确，其余均为 null 并写明暂不触发理由", () => {
+    const expected: Record<string, string | null> = {
+      [DOMAIN_EVENTS.EXECUTION_FAILED]: "task_failed",
+      [DOMAIN_EVENTS.AGENT_APPROVAL_REQUESTED]: "approval_pending",
+      [DOMAIN_EVENTS.APPROVAL_DECIDED]: "approval_pending",
+      [DOMAIN_EVENTS.KB_COMMENT_MENTIONED]: "mention",
+    };
+    const bound = AUTOMATION_EVENT_BINDINGS.filter(
+      (b) => b.triggerType !== null,
+    );
+    expect(bound).toHaveLength(4);
+    for (const binding of bound) {
+      expect(binding.triggerType).toBe(expected[binding.event]);
+      expect(validTriggers.has(binding.triggerType)).toBe(true);
+    }
+    for (const binding of AUTOMATION_EVENT_BINDINGS) {
+      if (binding.triggerType === null) {
+        expect(binding.reason).toContain("暂不触发个人自动化");
+      }
+    }
+  });
+
+  it("assertAutomationEventCatalog 在现行目录上通过", () => {
+    expect(() => assertAutomationEventCatalog()).not.toThrow();
+  });
+
+  it("自检在缺项 / 多项 / 非法 triggerType / 重复事件时抛错", () => {
+    const original = [...AUTOMATION_EVENT_BINDINGS];
+    const mutableBindings =
+      AUTOMATION_EVENT_BINDINGS as AutomationEventBinding[];
+    const setBindings = (next: AutomationEventBinding[]): void => {
+      mutableBindings.splice(0, mutableBindings.length, ...next);
+    };
+    try {
+      setBindings(
+        original.filter((b) => b.event !== DOMAIN_EVENTS.EXECUTION_FAILED),
+      );
+      expect(() => assertAutomationEventCatalog()).toThrow(
+        /missing=.*execution\.failed/,
+      );
+
+      setBindings([
+        ...original,
+        {
+          event: "unknown.event" as DomainEventName,
+          triggerType: null,
+          reason: "多余事件",
+        },
+      ]);
+      expect(() => assertAutomationEventCatalog()).toThrow(
+        /extra=.*unknown\.event/,
+      );
+
+      setBindings(
+        original.map((b) =>
+          b.event === DOMAIN_EVENTS.EXECUTION_FAILED
+            ? { ...b, triggerType: "bogus_trigger" as never }
+            : b,
+        ),
+      );
+      expect(() => assertAutomationEventCatalog()).toThrow(
+        /invalid triggerType "bogus_trigger"/,
+      );
+
+      setBindings([...original, original[0]]);
+      expect(() => assertAutomationEventCatalog()).toThrow(/duplicate event/);
+    } finally {
+      setBindings(original);
+    }
+    expect(() => assertAutomationEventCatalog()).not.toThrow();
+  });
+
+  it("按表订阅：仅绑定事件被监听，未知事件与 null 条目不触发", async () => {
+    const h = makeHarness();
+    const boundEvents = AUTOMATION_EVENT_BINDINGS.filter(
+      (b) => b.triggerType !== null,
+    ).map((b) => b.event);
+    for (const event of declaredEvents) {
+      expect(h.bus.listenerCount(event)).toBe(
+        boundEvents.includes(event) ? 1 : 0,
+      );
+    }
+
+    h.bus.emit("unknown.event" as DomainEventName, {});
+    h.bus.emit(DOMAIN_EVENTS.EXECUTION_COMPLETED, terminalPayload());
+    h.bus.emit(DOMAIN_EVENTS.ORCH_RUN_FINISHED, {
+      runId: "run-1",
+      state: "succeeded",
+      finishedAt: OCCURRED_AT,
+    });
+    await flush();
+    expect(h.dispatchEvent).not.toHaveBeenCalled();
   });
 });

@@ -301,6 +301,9 @@
 | 1790000000311 | CreateServiceRequests | W7-8 服务台申请单模板与申请 | 本轮预留（R44 Wave 7；落盘 `1790000000311-CreateServiceRequests.ts`） |
 | 1790000000312 | CreateComplianceChecks | W7-9 合规巡检模板、运行与结果 | 本轮预留（R44 Wave 7；落盘 `1790000000312-CreateComplianceChecks.ts`） |
 | 1790000000313 | CreatePersonalAutomations | W7-10 个人自动化规则与运行日志 | 本轮预留（R44 Wave 7；落盘 `1790000000313-CreatePersonalAutomations.ts`） |
+| 1790000000314 | CreateOperationQualitySnapshots | W9-6 客观运行质量汇总快照 | 本轮预留（R46 Wave 9；落盘 `1790000000314-CreateOperationQualitySnapshots.ts`） |
+| 1790000000315 | CreateDocumentAnnotations | W9-7 文档批注锚点与未解决优先排序 | 本轮预留（R46 Wave 9；落盘 `1790000000315-CreateDocumentAnnotations.ts`） |
+| 1790000000316 | CreateComplianceEvidence | W9-8 合规巡检策略指纹与证据链 | 本轮预留（R46 Wave 9；落盘 `1790000000316-CreateComplianceEvidence.ts`） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

@@ -72,7 +72,12 @@ interface GuardrailEvaluateResult {
   action: string;
   blocked: boolean;
   output: string;
-  hits: ReadonlyArray<{ policyName: string; ruleLabel: string }>;
+  hits: ReadonlyArray<{
+    policyId?: string;
+    policyName: string;
+    ruleLabel: string;
+    excerpt?: string;
+  }>;
 }
 
 const guardrailResult = (over: Any = {}): GuardrailEvaluateResult => ({
@@ -175,5 +180,213 @@ describe("AgentRuntimeService —— 工具结果护栏接线（setGuardrails）
     const out = await (runtime as any).pushGuardedToolResult([], call, raw);
     expect(out[0].content).toBe(sanitizeToolResultText(raw, "read_disk"));
     expect(out[0].content).toContain("观察：磁盘 82%");
+  });
+});
+
+describe("AgentRuntimeService —— 护栏脱敏信号入审计（setAuditPort）", () => {
+  it("redact：写一条 guardrail.tool_result_redacted 审计，detail 只含白名单元数据且不含原文", async () => {
+    const { runtime } = harness();
+    const raw = "观察：磁盘 82%，DB_PASSWORD=SuperSecret123";
+    const redacted = "观察：磁盘 82%，DB_PASSWORD=***";
+    const log = jest.fn(async () => undefined);
+    runtime.setAuditPort({ log });
+    runtime.setGuardrails({
+      evaluateText: async () =>
+        guardrailResult({
+          action: "redact",
+          output: redacted,
+          hits: [
+            {
+              policyId: "pol-1",
+              policyName: "密钥脱敏",
+              ruleLabel: "env password",
+              excerpt: "DB_PASSWORD=[REDACTED]",
+            },
+          ],
+        }),
+    });
+
+    const out = await (runtime as any).pushGuardedToolResult(
+      [],
+      call,
+      raw,
+      "sess-1",
+    );
+
+    expect(out[0].content).toBe(sanitizeToolResultText(redacted, "read_disk"));
+    expect(log).toHaveBeenCalledTimes(1);
+    const payload: any = (log.mock.calls as any[])[0][0];
+    expect(payload).toMatchObject({
+      action: "guardrail.tool_result_redacted",
+      resource: "guardrail_policy",
+      resourceId: "pol-1",
+      detail: {
+        toolName: "read_disk",
+        action: "redact",
+        policyLabels: ["密钥脱敏/env password"],
+        hitCount: 1,
+        sessionId: "sess-1",
+      },
+    });
+    expect(Object.keys(payload.detail).sort()).toEqual([
+      "action",
+      "hitCount",
+      "policyLabels",
+      "sessionId",
+      "toolName",
+    ]);
+    const serialized = JSON.stringify(payload);
+    expect(serialized).not.toContain("SuperSecret123");
+    expect(serialized).not.toContain("DB_PASSWORD=***");
+    expect(serialized).not.toContain("DB_PASSWORD=[REDACTED]");
+    expect(serialized).not.toContain("观察：磁盘");
+  });
+
+  it("block：写审计且 action 为 block，resourceId 缺失命中 id 时回退 runtime", async () => {
+    const { runtime } = harness();
+    const raw = "机密：ALPHA_ONLY_SECRET_TEXT";
+    const log = jest.fn(async () => undefined);
+    runtime.setAuditPort({ log });
+    runtime.setGuardrails({
+      evaluateText: async () =>
+        guardrailResult({
+          action: "block",
+          blocked: true,
+          output: raw,
+          hits: [
+            { policyName: "机密拦截", ruleLabel: "secret phrase" },
+            { policyName: "机密拦截", ruleLabel: "secret phrase" },
+            { policyName: "机密拦截", ruleLabel: "secret phrase" },
+            { policyName: "机密拦截", ruleLabel: "secret phrase" },
+            { policyName: "机密拦截", ruleLabel: "secret phrase" },
+            { policyName: "机密拦截", ruleLabel: "secret phrase" },
+          ],
+        }),
+    });
+
+    const out = await (runtime as any).pushGuardedToolResult([], call, raw);
+
+    expect(out[0].content).toContain("工具结果被内容安全护栏阻断");
+    expect(log).toHaveBeenCalledTimes(1);
+    const payload: any = (log.mock.calls as any[])[0][0];
+    expect(payload).toMatchObject({
+      action: "guardrail.tool_result_redacted",
+      resource: "guardrail_policy",
+      resourceId: "runtime",
+      detail: {
+        toolName: "read_disk",
+        action: "block",
+        policyLabels: ["机密拦截/secret phrase"],
+        hitCount: 6,
+      },
+    });
+    expect(payload.detail).not.toHaveProperty("sessionId");
+    expect(JSON.stringify(payload)).not.toContain("ALPHA_ONLY_SECRET_TEXT");
+  });
+
+  it("allow / flag / redact 但 output 未变 / 审计端口缺席：均不写审计", async () => {
+    const raw = "观察：磁盘 82%";
+    for (const action of ["allow", "flag", "redact"]) {
+      const { runtime } = harness();
+      const log = jest.fn(async () => undefined);
+      runtime.setAuditPort({ log });
+      runtime.setGuardrails({
+        evaluateText: async () =>
+          guardrailResult({
+            action,
+            output: action === "redact" ? raw : "",
+            hits:
+              action === "flag"
+                ? [
+                    {
+                      policyId: "pol-2",
+                      policyName: "提示审计",
+                      ruleLabel: "audit",
+                    },
+                  ]
+                : [],
+          }),
+      });
+      await (runtime as any).pushGuardedToolResult([], call, raw);
+      expect(log).not.toHaveBeenCalled();
+    }
+
+    const { runtime } = harness();
+    const evaluateText = jest.fn(async () =>
+      guardrailResult({
+        action: "redact",
+        output: "脱敏后内容",
+        hits: [{ policyId: "pol-3", policyName: "密钥脱敏", ruleLabel: "env" }],
+      }),
+    );
+    runtime.setGuardrails({ evaluateText });
+    const out = await (runtime as any).pushGuardedToolResult([], call, raw);
+    expect(out[0].content).toBe(
+      sanitizeToolResultText("脱敏后内容", "read_disk"),
+    );
+  });
+
+  it("审计抛错：fail-open 只 warn，不影响回灌文本与脱敏行为", async () => {
+    const { runtime } = harness();
+    const raw = "观察：磁盘 82%，DB_PASSWORD=SuperSecret123";
+    const redacted = "观察：磁盘 82%，DB_PASSWORD=***";
+    runtime.setAuditPort({
+      log: async () => {
+        throw new Error("audit db down");
+      },
+    });
+    runtime.setGuardrails({
+      evaluateText: async () =>
+        guardrailResult({
+          action: "redact",
+          output: redacted,
+          hits: [
+            {
+              policyId: "pol-1",
+              policyName: "密钥脱敏",
+              ruleLabel: "env password",
+            },
+          ],
+        }),
+    });
+
+    const out = await (runtime as any).pushGuardedToolResult([], call, raw);
+
+    expect(out[0].content).toBe(sanitizeToolResultText(redacted, "read_disk"));
+    expect(out[0].content).not.toContain("SuperSecret123");
+  });
+
+  it("detail 白名单有界：toolName 截断 64、policyLabels 去重后最多 5 个", async () => {
+    const { runtime } = harness();
+    const log = jest.fn(async () => undefined);
+    runtime.setAuditPort({ log });
+    const longToolName = "t".repeat(120);
+    runtime.setGuardrails({
+      evaluateText: async () =>
+        guardrailResult({
+          action: "redact",
+          output: "[REDACTED]",
+          hits: Array.from({ length: 8 }, (_, i) => ({
+            policyId: `pol-${i}`,
+            policyName: "策略",
+            ruleLabel: `规则${i}`,
+          })),
+        }),
+    });
+
+    await (runtime as any).pushGuardedToolResult(
+      [],
+      { ...call, function: { name: longToolName, arguments: "{}" } },
+      "原文敏感数据 NEVER_LOG_THIS",
+    );
+
+    expect(log).toHaveBeenCalledTimes(1);
+    const payload: any = (log.mock.calls as any[])[0][0];
+    expect(payload.resourceId).toBe("pol-0");
+    expect(payload.detail.toolName).toHaveLength(64);
+    expect(payload.detail.policyLabels).toHaveLength(5);
+    expect(new Set(payload.detail.policyLabels).size).toBe(5);
+    expect(payload.detail.hitCount).toBe(8);
+    expect(JSON.stringify(payload)).not.toContain("NEVER_LOG_THIS");
   });
 });

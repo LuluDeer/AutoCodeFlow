@@ -5,20 +5,25 @@ import {
   DOMAIN_EVENTS,
   type AgentApprovalRequestedEventPayload,
   type ApprovalDecidedEventPayload,
+  type DomainEventName,
   type ExecutionTerminalEventPayload,
   type KbCommentMentionedEventPayload,
 } from "../../common/events/domain-events";
 import { DomainEventBus } from "../../common/services/domain-event-bus.service";
+import {
+  assertAutomationEventCatalog,
+  AUTOMATION_EVENT_BINDINGS,
+} from "./personal-automation-event-catalog";
+import type { PersonalAutomationTriggerType } from "./entities/personal-automation.entity";
 import { PersonalAutomationsService } from "./personal-automations.service";
 
 /**
- * R44-W8：领域事件 → 个人自动化 `dispatchEvent` 订阅方。
+ * R44-W8 / R46-W9-1：领域事件 → 个人自动化 `dispatchEvent` 订阅方。
  *
- * 四条事件与 `PERSONAL_AUTOMATION_TRIGGER_TYPES` 的对应：
- *  - `execution.failed` / `task.failed` → `task_failed`（携带 taskId / executionId）
- *  - `agent.approval.requested` → `approval_pending`（待人工审批）
- *  - `approval.decided` → `approval_pending`（审批已裁决，也唤醒「审批结束」规则）
- *  - `kb.comment.mentioned` → `mention`（逐被提及用户分发）
+ * 事件名与 `triggerType` 的映射以 `personal-automation-event-catalog.ts` 为唯一
+ * 事实源：`onModuleInit` 先跑 `assertAutomationEventCatalog()` 启动自检（fail-closed），
+ * 再按目录中 `triggerType !== null` 的条目逐条 `bus.on`，按事件分发到对应 payload
+ * 处理器。目录之外（含 `triggerType: null`）的事件一律不订阅。
  *
  * 纪律：
  *  - `viaRelay === true` 的跨实例补发载荷跳过（副作用恰好一次，见 domain-events.ts）；
@@ -29,6 +34,66 @@ import { PersonalAutomationsService } from "./personal-automations.service";
 export class PersonalAutomationEventsListener implements OnModuleInit {
   private readonly logger = new Logger(PersonalAutomationEventsListener.name);
 
+  /** 已绑定事件的 payload 处理策略（归属解析 + payload 形状与 R44-W8 逐字一致）。 */
+  private readonly payloadHandlers: Partial<
+    Record<
+      DomainEventName,
+      (event: unknown, triggerType: PersonalAutomationTriggerType) => void
+    >
+  > = {
+    [DOMAIN_EVENTS.EXECUTION_FAILED]: (raw, triggerType) => {
+      const event = raw as ExecutionTerminalEventPayload;
+      void this.resolveFailedOwner(event).then((owner) => {
+        if (!owner) return;
+        this.safeDispatch(owner, triggerType, {
+          source: "execution.failed",
+          executionId: event.executionId,
+          taskId: event.taskId ?? null,
+          taskName: event.taskName ?? null,
+          status: event.status,
+        });
+      });
+    },
+    [DOMAIN_EVENTS.AGENT_APPROVAL_REQUESTED]: (raw, triggerType) => {
+      const event = raw as AgentApprovalRequestedEventPayload;
+      const owner = event.owner;
+      const numeric = owner && /^\d+$/.test(owner) ? owner : null;
+      if (!numeric) return;
+      this.safeDispatch(numeric, triggerType, {
+        source: "agent.approval.requested",
+        approvalKey: event.approvalKey,
+        sessionId: event.sessionId,
+        toolName: event.toolName,
+      });
+    },
+    [DOMAIN_EVENTS.APPROVAL_DECIDED]: (raw, triggerType) => {
+      const event = raw as ApprovalDecidedEventPayload;
+      // 审批决定事件只带 decidedBy（审批人 username）；无法可靠映射 owner 时
+      // 不向任意用户分发（避免误触发他人规则）。预留 owner 字段供上游补全。
+      const owner = (event as ApprovalDecidedEventPayload & { owner?: string })
+        .owner;
+      if (!owner || !/^\d+$/.test(owner)) return;
+      this.safeDispatch(owner, triggerType, {
+        source: "approval.decided",
+        approvalKey: event.approvalKey,
+        status: event.status,
+        decidedBy: event.decidedBy,
+      });
+    },
+    [DOMAIN_EVENTS.KB_COMMENT_MENTIONED]: (raw, triggerType) => {
+      const event = raw as KbCommentMentionedEventPayload;
+      for (const userId of event.mentionUserIds ?? []) {
+        if (!/^\d+$/.test(String(userId))) continue;
+        this.safeDispatch(String(userId), triggerType, {
+          source: "kb.comment.mentioned",
+          commentId: event.commentId,
+          docId: event.docId,
+          authorUserId: event.authorUserId,
+        });
+      }
+    },
+  };
+
   constructor(
     private readonly automations: PersonalAutomationsService,
     private readonly bus: DomainEventBus,
@@ -37,73 +102,20 @@ export class PersonalAutomationEventsListener implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    this.bus.on<ExecutionTerminalEventPayload>(
-      DOMAIN_EVENTS.EXECUTION_FAILED,
-      (event) => {
-        if (event?.viaRelay) return;
-        void this.resolveFailedOwner(event).then((owner) => {
-          if (!owner) return;
-          this.safeDispatch(owner, "task_failed", {
-            source: "execution.failed",
-            executionId: event.executionId,
-            taskId: event.taskId ?? null,
-            taskName: event.taskName ?? null,
-            status: event.status,
-          });
-        });
-      },
-    );
-
-    this.bus.on<AgentApprovalRequestedEventPayload>(
-      DOMAIN_EVENTS.AGENT_APPROVAL_REQUESTED,
-      (event) => {
-        if (event?.viaRelay) return;
-        const owner = event.owner;
-        const numeric = owner && /^\d+$/.test(owner) ? owner : null;
-        if (!numeric) return;
-        this.safeDispatch(numeric, "approval_pending", {
-          source: "agent.approval.requested",
-          approvalKey: event.approvalKey,
-          sessionId: event.sessionId,
-          toolName: event.toolName,
-        });
-      },
-    );
-
-    this.bus.on<ApprovalDecidedEventPayload>(
-      DOMAIN_EVENTS.APPROVAL_DECIDED,
-      (event) => {
-        if (event?.viaRelay) return;
-        // 审批决定事件只带 decidedBy（审批人 username）；无法可靠映射 owner 时
-        // 不向任意用户分发（避免误触发他人规则）。预留 owner 字段供上游补全。
-        const owner = (
-          event as ApprovalDecidedEventPayload & { owner?: string }
-        ).owner;
-        if (!owner || !/^\d+$/.test(owner)) return;
-        this.safeDispatch(owner, "approval_pending", {
-          source: "approval.decided",
-          approvalKey: event.approvalKey,
-          status: event.status,
-          decidedBy: event.decidedBy,
-        });
-      },
-    );
-
-    this.bus.on<KbCommentMentionedEventPayload>(
-      DOMAIN_EVENTS.KB_COMMENT_MENTIONED,
-      (event) => {
-        if (event?.viaRelay) return;
-        for (const userId of event.mentionUserIds ?? []) {
-          if (!/^\d+$/.test(String(userId))) continue;
-          this.safeDispatch(String(userId), "mention", {
-            source: "kb.comment.mentioned",
-            commentId: event.commentId,
-            docId: event.docId,
-            authorUserId: event.authorUserId,
-          });
-        }
-      },
-    );
+    assertAutomationEventCatalog();
+    for (const binding of AUTOMATION_EVENT_BINDINGS) {
+      if (binding.triggerType === null) continue;
+      const handler = this.payloadHandlers[binding.event];
+      if (!handler) {
+        throw new Error(
+          `automation event catalog: missing listener handler for "${binding.event}"`,
+        );
+      }
+      this.bus.on(binding.event, (event: unknown) => {
+        if (isViaRelay(event)) return;
+        handler(event, binding.triggerType);
+      });
+    }
   }
 
   /**
@@ -161,4 +173,13 @@ export class PersonalAutomationEventsListener implements OnModuleInit {
       return "";
     }
   }
+}
+
+/** 跨实例 relay 补发标记：任意事件载荷携带 viaRelay=true 时跳过副作用。 */
+function isViaRelay(event: unknown): boolean {
+  return (
+    event != null &&
+    typeof event === "object" &&
+    (event as { viaRelay?: boolean }).viaRelay === true
+  );
 }

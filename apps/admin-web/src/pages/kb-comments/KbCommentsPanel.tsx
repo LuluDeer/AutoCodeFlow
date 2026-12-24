@@ -39,6 +39,7 @@ import { isAdminUser, useAuthStore } from '../../store/auth';
 import {
   createKbComment,
   deleteKbComment,
+  getKbCommentAnnotationSummary,
   getKbCommentSummary,
   listKbComments,
   reopenKbComment,
@@ -47,7 +48,9 @@ import {
 } from '../../api/kbComments';
 import {
   KB_COMMENT_STATUSES,
+  type KbAnnotationSummary,
   type KbCommentListItem,
+  type KbCommentSortMode,
   type KbCommentStatus,
   type KbCommentSummary,
 } from './types';
@@ -66,12 +69,15 @@ export default function KbCommentsPanel() {
   const [activeDocId, setActiveDocId] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [mine, setMine] = useState(false);
+  const [sortMode, setSortMode] = useState<KbCommentSortMode>('unresolvedFirst');
   const [page, setPage] = useState(1);
   const [reloadSeq, setReloadSeq] = useState(0);
 
   const [rows, setRows] = useState<KbCommentListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [summary, setSummary] = useState<KbCommentSummary | null>(null);
+  const [annotationSummary, setAnnotationSummary] =
+    useState<KbAnnotationSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -137,12 +143,31 @@ export default function KbCommentsPanel() {
     [activeDocId],
   );
 
+  const loadAnnotationSummary = useCallback(
+    async (signal?: AbortSignal) => {
+      const docId = activeDocId.trim();
+      if (!docId) {
+        setAnnotationSummary(null);
+        return;
+      }
+      try {
+        const data = await getKbCommentAnnotationSummary(docId, signal);
+        if (!signal?.aborted) setAnnotationSummary(data);
+      } catch {
+        // 健康度统计失败不遮蔽列表：列表自身有错误态与重试。
+        if (!signal?.aborted) setAnnotationSummary(null);
+      }
+    },
+    [activeDocId],
+  );
+
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
     void loadSummary(controller.signal);
+    void loadAnnotationSummary(controller.signal);
     return () => controller.abort();
-  }, [load, loadSummary, reloadSeq]);
+  }, [load, loadSummary, loadAnnotationSummary, reloadSeq]);
 
   const handleQuery = useCallback(() => {
     setActiveDocId(docIdInput.trim());
@@ -168,8 +193,15 @@ export default function KbCommentsPanel() {
         topLevel.push(row);
       }
     }
+    const comparator = (a: KbCommentListItem, b: KbCommentListItem) =>
+      sortMode === 'unresolvedFirst'
+        ? Number(b.status === 'open') - Number(a.status === 'open') ||
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        : new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    topLevel.sort(comparator);
+    for (const list of byParent.values()) list.sort(comparator);
     return { topLevel, byParent };
-  }, [rows]);
+  }, [rows, sortMode]);
 
   const toggleExpand = useCallback((id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -475,6 +507,26 @@ export default function KbCommentsPanel() {
           style={{ minWidth: 150 }}
           aria-label={t('kbComments.statusFilter')}
         />
+        <Select<KbCommentSortMode>
+          value={sortMode}
+          onChange={(value) => {
+            setSortMode(value);
+            setPage(1);
+            setExpandedIds({});
+          }}
+          options={[
+            {
+              value: 'unresolvedFirst',
+              label: t('kbComments.sort.unresolvedFirst'),
+            },
+            {
+              value: 'newestFirst',
+              label: t('kbComments.sort.newestFirst'),
+            },
+          ]}
+          style={{ minWidth: 150 }}
+          aria-label={t('kbComments.sortLabel')}
+        />
         <Space size="small">
           <Switch
             checked={mine}
@@ -496,7 +548,30 @@ export default function KbCommentsPanel() {
       </Space>
 
       {activeDocId ? (
-        <Row gutter={16}>
+        <>
+          <Card size="small" title={t('kbComments.annotationHealth.title')}>
+            <Row gutter={16}>
+              <Col xs={8} md={8}>
+                <Statistic
+                  title={t('kbComments.annotationHealth.open')}
+                  value={annotationSummary?.open ?? 0}
+                />
+              </Col>
+              <Col xs={8} md={8}>
+                <Statistic
+                  title={t('kbComments.annotationHealth.stale')}
+                  value={annotationSummary?.staleAnchors ?? 0}
+                />
+              </Col>
+              <Col xs={8} md={8}>
+                <Statistic
+                  title={t('kbComments.annotationHealth.needsAttention')}
+                  value={annotationSummary?.needsAttention ?? 0}
+                />
+              </Col>
+            </Row>
+          </Card>
+          <Row gutter={16}>
           <Col xs={12} md={6}>
             <Card size="small">
               <Statistic
@@ -530,6 +605,7 @@ export default function KbCommentsPanel() {
             </Card>
           </Col>
         </Row>
+        </>
       ) : null}
 
       {loadError ? (

@@ -2,6 +2,7 @@ import { UserRole } from "../../users/entities/user.entity";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { PersonalAutomationsService } from "../personal-automations.service";
 import { PersonalAutomationsError } from "../personal-automations.errors";
+import { PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX } from "../personal-automations.constants";
 import { ListPersonalAutomationRunsQueryDto } from "../dto/list-personal-automation-runs-query.dto";
 import {
   PersonalAutomation,
@@ -871,6 +872,8 @@ describe("PersonalAutomationsService", () => {
     expect(hit.matched).toBe(2);
     expect(hit.runs.map((r) => r.automationId)).toEqual([matching, unfiltered]);
 
+    // mention 默认 1 秒冷却；注入时钟越过窗口后再验证关键词过滤分支。
+    service.setCooldownNow(() => Date.now() + 2000);
     const noKeyword = await service.dispatchEvent(String(ALICE.id), "mention", {
       source: "kb.comment.mentioned",
     });
@@ -981,5 +984,357 @@ describe("PersonalAutomationsService", () => {
       actionType: "record",
     });
     expect(created.id).toBeTruthy();
+  });
+
+  describe("dispatchEvent · 规则级冷却（进程内内存 Map，多副本不共享）", () => {
+    const R1 = "11111111-1111-4111-8111-111111111111";
+    const R2 = "22222222-2222-4222-8222-222222222222";
+
+    function makeClock(start = 1_000_000) {
+      let now = start;
+      return {
+        now: () => now,
+        advance(ms: number) {
+          now += ms;
+        },
+      };
+    }
+
+    it("mention 默认 1 秒冷却：窗口内重复触发只执行 1 次，且汇报 skippedByCooldown", async () => {
+      const { service, runsRepo } = makeService({
+        automations: [
+          seedAutomation({
+            id: R1,
+            triggerType: "mention",
+            actionType: "record",
+          }),
+        ],
+      });
+      const clock = makeClock();
+      service.setCooldownNow(clock.now);
+      const payload = {
+        source: "kb.comment.mentioned",
+        commentId: "cmt-1",
+        keyword: "发布",
+      };
+
+      const first = await service.dispatchEvent(
+        String(ALICE.id),
+        "mention",
+        payload,
+      );
+      expect(first.matched).toBe(1);
+      expect(first.runs).toHaveLength(1);
+      expect(first.skippedByCooldown).toBeUndefined();
+      expect(first.runs[0].payload).toEqual(payload);
+
+      clock.advance(999);
+      const second = await service.dispatchEvent(String(ALICE.id), "mention", {
+        ...payload,
+        commentId: "cmt-2",
+      });
+      expect(second.matched).toBe(1);
+      expect(second.runs).toEqual([]);
+      expect(second.skippedByCooldown).toBe(1);
+      expect(runsRepo.rows).toHaveLength(1);
+      expect(runsRepo.rows[0].payload).toEqual(payload);
+    });
+
+    it("mention 超过 1 秒窗口后再次执行；boundary 恰好等于窗口即放行", async () => {
+      const { service, runsRepo } = makeService({
+        automations: [
+          seedAutomation({
+            id: R1,
+            triggerType: "mention",
+            actionType: "record",
+          }),
+        ],
+      });
+      const clock = makeClock();
+      service.setCooldownNow(clock.now);
+
+      await service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "kb.comment.mentioned",
+      });
+      clock.advance(999);
+      await service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "kb.comment.mentioned",
+      });
+      expect(runsRepo.rows).toHaveLength(1);
+
+      clock.advance(1); // 恰好 1000ms
+      const third = await service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "kb.comment.mentioned",
+        commentId: "cmt-3",
+      });
+      expect(third.runs).toHaveLength(1);
+      expect(third.runs[0].payload.commentId).toBe("cmt-3");
+      expect(runsRepo.rows).toHaveLength(2);
+    });
+
+    it("task_failed 与 approval_pending 默认 0 冷却：每次均执行并保留事件溯源字段", async () => {
+      const { service, runsRepo } = makeService({
+        automations: [
+          seedAutomation({
+            id: R1,
+            triggerType: "task_failed",
+            actionType: "record",
+          }),
+          seedAutomation({
+            id: R2,
+            triggerType: "approval_pending",
+            actionType: "record",
+          }),
+        ],
+      });
+      const clock = makeClock();
+      service.setCooldownNow(clock.now);
+
+      for (let i = 0; i < 3; i += 1) {
+        const fail = await service.dispatchEvent(
+          String(ALICE.id),
+          "task_failed",
+          {
+            source: "execution.failed",
+            executionId: `exec-${i}`,
+          },
+        );
+        expect(fail.runs).toHaveLength(1);
+        expect(fail.runs[0].payload.executionId).toBe(`exec-${i}`);
+        expect(fail.skippedByCooldown).toBeUndefined();
+
+        const appr = await service.dispatchEvent(
+          String(ALICE.id),
+          "approval_pending",
+          {
+            source: "agent.approval.requested",
+            approvalKey: `appr-${i}`,
+          },
+        );
+        expect(appr.runs).toHaveLength(1);
+        expect(appr.runs[0].payload.approvalKey).toBe(`appr-${i}`);
+      }
+      expect(runsRepo.rows).toHaveLength(6);
+    });
+
+    it("triggerConfig.cooldownMs 覆盖默认值（延长 mention / 缩短 task_failed / 0 关闭冷却）", async () => {
+      const { service, runsRepo } = makeService({
+        automations: [
+          seedAutomation({
+            id: R1,
+            triggerType: "mention",
+            triggerConfig: { cooldownMs: 5000 },
+          }),
+          seedAutomation({
+            id: R2,
+            triggerType: "task_failed",
+            triggerConfig: { cooldownMs: 2000 },
+          }),
+        ],
+      });
+      const clock = makeClock();
+      service.setCooldownNow(clock.now);
+
+      await service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "kb.comment.mentioned",
+      });
+      await service.dispatchEvent(String(ALICE.id), "task_failed", {
+        source: "execution.failed",
+      });
+      clock.advance(1000);
+      const blocked = await service.dispatchEvent(
+        String(ALICE.id),
+        "task_failed",
+        {
+          source: "execution.failed",
+        },
+      );
+      expect(blocked.runs).toEqual([]);
+      expect(blocked.skippedByCooldown).toBe(1);
+
+      clock.advance(4000); // 累计 5000ms
+      const both = await service.dispatchEvent(
+        String(ALICE.id),
+        "task_failed",
+        {
+          source: "execution.failed",
+        },
+      );
+      expect(both.runs).toHaveLength(1);
+      expect(runsRepo.rows).toHaveLength(3);
+
+      // cooldownMs=0 显式关闭冷却
+      const disabled = makeService({
+        automations: [
+          seedAutomation({
+            id: R1,
+            triggerType: "mention",
+            triggerConfig: { cooldownMs: 0 },
+          }),
+        ],
+      });
+      disabled.service.setCooldownNow(clock.now);
+      await disabled.service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "a",
+      });
+      await disabled.service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "b",
+      });
+      expect(disabled.runsRepo.rows).toHaveLength(2);
+    });
+
+    it("不同 owner 与不同 rule 的冷却互不影响", async () => {
+      const { service, runsRepo } = makeService({
+        automations: [
+          seedAutomation({
+            id: R1,
+            triggerType: "mention",
+            actionType: "record",
+          }),
+          seedAutomation({
+            id: R2,
+            triggerType: "mention",
+            actionType: "record",
+          }),
+          seedAutomation({
+            id: R1,
+            ownerUserId: String(BOB.id),
+            triggerType: "mention",
+            actionType: "record",
+          }),
+        ],
+      });
+      const clock = makeClock();
+      service.setCooldownNow(clock.now);
+
+      const first = await service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "kb.comment.mentioned",
+      });
+      expect(first.runs.map((r) => r.automationId)).toEqual([R1, R2]);
+
+      const bob = await service.dispatchEvent(String(BOB.id), "mention", {
+        source: "kb.comment.mentioned",
+      });
+      expect(bob.runs.map((r) => r.automationId)).toEqual([R1]);
+      expect(bob.skippedByCooldown).toBeUndefined();
+
+      const aliceRepeat = await service.dispatchEvent(
+        String(ALICE.id),
+        "mention",
+        {
+          source: "kb.comment.mentioned",
+        },
+      );
+      expect(aliceRepeat.runs).toEqual([]);
+      expect(aliceRepeat.skippedByCooldown).toBe(2);
+      expect(runsRepo.rows).toHaveLength(3);
+    });
+
+    it("手动 run 不受冷却影响，且不给同规则写入事件冷却态", async () => {
+      const { service, runsRepo } = makeService({
+        automations: [
+          seedAutomation({
+            id: R1,
+            triggerType: "mention",
+            actionType: "record",
+          }),
+        ],
+      });
+      const clock = makeClock();
+      service.setCooldownNow(clock.now);
+
+      await service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "kb.comment.mentioned",
+      });
+      await service.run(ALICE, R1);
+      await service.run(ALICE, R1);
+      expect(runsRepo.rows).toHaveLength(3);
+
+      // 手动执行没有写入冷却态，首次事件仍被窗口挡住，窗口结束后正常执行。
+      const blocked = await service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "kb.comment.mentioned",
+      });
+      expect(blocked.runs).toEqual([]);
+      clock.advance(1000);
+      const after = await service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "kb.comment.mentioned",
+      });
+      expect(after.runs).toHaveLength(1);
+      expect(runsRepo.rows).toHaveLength(4);
+    });
+
+    it("冷却 Map 达上限（10000 键）时淘汰最旧键，不抛错且新键正常生效", async () => {
+      const { service, runsRepo } = makeService();
+      const clock = makeClock();
+      service.setCooldownNow(clock.now);
+      const cooldownMap = (
+        service as unknown as {
+          cooldownUntilByRule: Map<string, number>;
+        }
+      ).cooldownUntilByRule;
+
+      for (let i = 0; i < PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX; i += 1) {
+        cooldownMap.set(`seed-${i}`, clock.now() + 60_000);
+      }
+      expect(cooldownMap.size).toBe(PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX);
+
+      await expect(
+        service.dispatchEvent(String(ALICE.id), "mention", {
+          source: "kb.comment.mentioned",
+        }),
+      ).resolves.toEqual({ matched: 0, runs: [] });
+
+      expect(runsRepo.rows).toHaveLength(0);
+
+      const rule = seedAutomation({
+        id: R1,
+        triggerType: "mention",
+        actionType: "record",
+        triggerConfig: { cooldownMs: 5000 },
+      });
+      (
+        service as unknown as { automations: { find: jest.Mock } }
+      ).automations.find = jest.fn(async () => [rule]);
+      const first = await service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "kb.comment.mentioned",
+      });
+      expect(first.runs).toHaveLength(1);
+      expect(cooldownMap.size).toBe(PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX);
+      expect(cooldownMap.has("seed-0")).toBe(false);
+      const second = await service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "kb.comment.mentioned",
+      });
+      expect(second.runs).toEqual([]);
+      expect(second.skippedByCooldown).toBe(1);
+      expect(cooldownMap.size).toBe(PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX);
+    });
+
+    it("create / update 校验 cooldownMs 为 0–300000 的整数", async () => {
+      const { service, automationsRepo } = makeService({
+        automations: [seedAutomation()],
+      });
+
+      const created = await service.create(ALICE, {
+        name: "自定义冷却",
+        triggerType: "mention",
+        triggerConfig: { cooldownMs: 2500 },
+        actionType: "record",
+      });
+      expect(created.triggerConfig.cooldownMs).toBe(2500);
+      expect(
+        automationsRepo.rows[automationsRepo.rows.length - 1].triggerConfig
+          .cooldownMs,
+      ).toBe(2500);
+
+      for (const bad of [-1, 300_001, 1.5, "1000"]) {
+        await expectAppError(
+          service.update(ALICE, AUTO_ID, {
+            triggerConfig: { cooldownMs: bad as unknown as number },
+          }),
+          "PERSONAL_AUTOMATION_INVALID_TRIGGER",
+          400,
+        );
+      }
+    });
   });
 });

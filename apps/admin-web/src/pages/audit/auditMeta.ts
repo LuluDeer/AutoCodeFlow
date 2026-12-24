@@ -26,6 +26,13 @@ export const operatorText = (r: AuditLog): string =>
  * 抹成"未知操作"。
  */
 export const ACTION_LABEL_KEYS: Record<string, string> = {
+  'compliance_evidence.drift_detected': 'audit.action.compliance_evidence_drift_detected',
+  'compliance_evidence.note': 'audit.action.compliance_evidence_note',
+  'compliance_evidence.snapshot': 'audit.action.compliance_evidence_snapshot',
+  'guardrail.tool_result_redacted': 'audit.action.guardrail_tool_result_redacted',
+  'kb_comment_annotation.validate': 'audit.action.kb_comment_annotation_validate',
+  'operation_quality.snapshot_generate': 'audit.action.operation_quality_snapshot_generate',
+
   'agent_eval.case_create': 'audit.action.agent_eval_case_create',
   'agent_eval.case_delete': 'audit.action.agent_eval_case_delete',
   'agent_eval.case_update': 'audit.action.agent_eval_case_update',
