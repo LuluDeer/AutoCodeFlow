@@ -387,6 +387,15 @@ export class AiKeyPoolService {
       keyFingerprint: fingerprint,
     });
     if (existing) return existing;
-    return this.stateRepo.create({ providerId, keyFingerprint: fingerprint });
+    // 新建实体必须显式初始化 bigint 字符串计数器：DB default 0 在 INSERT 前
+    // 不会回填到实体属性，直接 Number(row.totalCalls)+1 会算出 "NaN" 并触发
+    // PG 22P02（真执行器/LLM 链路实测抓出）。
+    return this.stateRepo.create({
+      providerId,
+      keyFingerprint: fingerprint,
+      totalCalls: "0",
+      totalFailures: "0",
+      consecutiveFailures: 0,
+    });
   }
 }

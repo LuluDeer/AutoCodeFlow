@@ -1,6 +1,7 @@
 import { UserRole } from "../../users/entities/user.entity";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { PersonalAutomationsService } from "../personal-automations.service";
+import { PersonalAutomationCooldownStore } from "../personal-automation-cooldown.store";
 import { PersonalAutomationsError } from "../personal-automations.errors";
 import { PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX } from "../personal-automations.constants";
 import { ListPersonalAutomationRunsQueryDto } from "../dto/list-personal-automation-runs-query.dto";
@@ -217,6 +218,7 @@ function makeService(
     runs?: PersonalAutomationRun[];
     notifications?: { create: jest.Mock } | null;
     audit?: { log: jest.Mock } | null;
+    cooldownStore?: PersonalAutomationCooldownStore | null;
   } = {},
 ) {
   const automationsRepo = makeAutomationsRepo(opts.automations ?? []);
@@ -253,6 +255,7 @@ function makeService(
     runsRepo as never,
     notifications as never,
     audit as never,
+    opts.cooldownStore === undefined ? null : opts.cooldownStore,
   );
   return { service, automationsRepo, runsRepo, notifications, audit, manager };
 }
@@ -1203,6 +1206,91 @@ describe("PersonalAutomationsService", () => {
         source: "b",
       });
       expect(disabled.runsRepo.rows).toHaveLength(2);
+    });
+
+    it("dispatchEvent · 注入 cooldownStore 时按 Redis 原子窗裁决并累加 skippedByCooldown", async () => {
+      const cooldownStore = {
+        tryAcquire: jest
+          .fn()
+          .mockResolvedValueOnce(true)
+          .mockResolvedValueOnce(false)
+          .mockResolvedValueOnce(true),
+      } as unknown as PersonalAutomationCooldownStore;
+      const { service, runsRepo } = makeService({
+        automations: [
+          seedAutomation({
+            id: R1,
+            triggerType: "mention",
+            actionType: "record",
+          }),
+        ],
+        cooldownStore,
+      });
+
+      const first = await service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "kb.comment.mentioned",
+        commentId: "c1",
+      });
+      expect(first.runs).toHaveLength(1);
+      expect(first.skippedByCooldown).toBeUndefined();
+      expect(cooldownStore.tryAcquire).toHaveBeenNthCalledWith(
+        1,
+        String(ALICE.id),
+        R1,
+        1000,
+      );
+
+      const second = await service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "kb.comment.mentioned",
+        commentId: "c2",
+      });
+      expect(second.runs).toEqual([]);
+      expect(second.skippedByCooldown).toBe(1);
+      expect(runsRepo.rows).toHaveLength(1);
+
+      const third = await service.dispatchEvent(String(ALICE.id), "mention", {
+        source: "kb.comment.mentioned",
+        commentId: "c3",
+      });
+      expect(third.runs).toHaveLength(1);
+      expect(third.skippedByCooldown).toBeUndefined();
+      expect(runsRepo.rows).toHaveLength(2);
+    });
+
+    it("dispatchEvent · cooldownStore 在场时不触碰进程内内存 Map；fail-open 时主链照常执行", async () => {
+      const cooldownStore = {
+        tryAcquire: jest.fn().mockResolvedValue(true), // Redis 失败 fail-open
+      } as unknown as PersonalAutomationCooldownStore;
+      const { service, runsRepo } = makeService({
+        automations: [
+          seedAutomation({
+            id: R1,
+            triggerType: "mention",
+            actionType: "record",
+          }),
+        ],
+        cooldownStore,
+      });
+      const clock = makeClock();
+      service.setCooldownNow(clock.now);
+      const cooldownMap = (
+        service as unknown as { cooldownUntilByRule: Map<string, number> }
+      ).cooldownUntilByRule;
+
+      for (let i = 0; i < 3; i += 1) {
+        const result = await service.dispatchEvent(
+          String(ALICE.id),
+          "mention",
+          {
+            source: "kb.comment.mentioned",
+            commentId: `c${i}`,
+          },
+        );
+        expect(result.runs).toHaveLength(1);
+        expect(result.skippedByCooldown).toBeUndefined();
+      }
+      expect(runsRepo.rows).toHaveLength(3);
+      expect(cooldownMap.size).toBe(0);
     });
 
     it("不同 owner 与不同 rule 的冷却互不影响", async () => {

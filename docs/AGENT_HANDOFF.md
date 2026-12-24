@@ -14,6 +14,18 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-25 · Wave 13 / R50 跨副本 Redis 去抖与执行器/LLM 真机链路）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 12 (`d4f3414f0`) 之上叠加本轮（本地未提交）。0 新迁移，总量仍 **271**；真 PG `autoflow_r50_pg` / `autoflow_r50_chain` 均实查 271 条已应用。 |
+| W13-1 跨副本 Redis 规则级去抖 | 新增 `PersonalAutomationCooldownStore`：键 `acf:pa:cooldown:<sha256(ownerUserId + '\0' + ruleId)>`，单 Lua `SET key <deadline> PX <cooldownMs> NX` 原子抢占；`1`=获得执行权、`0`=冷却跳过；`cooldownMs<=0` 不打 Redis；Redis 不可用/EVAL 抛错 **fail-open 返回 true**（有界 warn），内存 Map 仅在 ConfigService 缺席或显式 null client 时 fallback；`dispatchEvent` 接 `@Optional() cooldownStore`，跨副本不再共享进程内状态。单测 9 例 store + 2 例接线，personal-automations 4 suites / 59 例全绿。 |
+| W13-2 真 PG/Redis 双实例并发断言 | 新增 `personal-automation-cooldown-real-pg-redis.spec.ts` **3/3**：两个独立 Service + 独立 ioredis 连接共享真 PG/Redis，同 `(owner,rule,'mention')` 并发 `dispatchEvent` 后 `personal_automation_runs` **恰 1 行**、返回值 `runs` 合计 1 / `skippedByCooldown` 合计 1，Redis `PTTL ∈ (0,2000]`；窗口过期后再触发新增第 2 行且 `runCount=2`；显式 DEL 自有键恢复抢占仍只落 1 行；不同规则并行互不阻塞。**实测抓修 `enableOfflineQueue:false` 冷启动 EVAL 报 Stream isn't writeable 导致 fail-open 双执行的真实缺陷**。 |
+| W13-3 通知审计可靠写 | `notification.service.ts` / `notification-config.service.ts` 的脱敏审计从 fire-and-forget 改为 `await auditService.log(...)`（try/catch 仍 fail-open，payload 不变），`sendToChannels`/`sendWebhook`/`testChannel`/`sendTest`/模板副本全部等待；单测 375 例 + 真 PG `notification-redaction-audit-real-pg.spec.ts` **4/4**：方法返回后立即查 `audit_logs` 已落 `notification.payload_redacted` 行且 detail 无原文，无需 sleep/poll。 |
+| W13-4 执行器/LLM 真机链路（第 4 级） | 新增 `scripts/verify-r50-executor-llm.sh` + `.mjs`：独立库 `autoflow_r50_chain` DROP/CREATE + 271 迁移 → 真 Nest admin-api + 真 `executor-node`（RFC1918 注册 online）+ 可控 LLM HTTP stub（OpenAI 兼容，绑定宿主私网 IP 绕 SSRF 契约）→ 真实 API 建 active 任务并触发，执行行 `status=success`、`executorAddress` 匹配、日志含 `R50_EXECUTOR_CHAIN_SIDE_EFFECT_OK`；agent 会话经真实 API steer，LLM stub 收到 3 轮 `/chat/completions`（含 61 tools 与 `role=tool` 回灌），工具结果 canary `sk-r50canary…` 被护栏脱敏为 `[REDACTED]`、模型输入无原文、`audit_logs.guardrail.tool_result_redacted` 落库。**26/26 断言通过，32–36s**，`bash scripts/verify-r50-executor-llm.sh` EXIT=0，无残留进程/端口。实测抓出并修复两处生产缺陷：① `ai-key-pool.service.ts:ensureRow` 新建实体未初始化 bigint 计数器 ⇒ `totalCalls="NaN"` PG 22P02，已显式置 `"0"`；② `ai-fallback.service.ts:getFallbacks` 空库缺键抛 `CONFIG_ITEM_NOT_FOUND` ⇒ `PUT /ai/fallbacks` 404，已容错为空链。 |
+| 验收级别与实测 | **第 4 级（真构建产物 + 真 Nest + 真 PG/Redis + 真执行器 + 可控 LLM stub）**：W13-4 26/26。**第 3 级（真 PG/Redis 进程内）**：W13-2 双实例并发 3/3、W13-3 通知审计 4/4。**第 2 级**：personal-automations 59 例、AI 363 例、通知 375 例全绿；`make check` 7/7、web 全量 vitest 672/672 文件 / 5572 passed + 1 skipped；跨面守卫全绿；真名泄漏仅历史证据链 1 行（非新增）。 |
+| 已知边界 | ① 去抖 Redis 不可用期间 fail-open（会放过突发重复触发）为不阻断主链的有意取舍；② 未覆盖 Redis Cluster/哨兵切换与真实多容器进程部署；③ 可控 LLM stub 非真实外部模型，执行器链为真进程；④ 浏览器真机沿用 Wave 11/12 证据（9 条），本轮未新增浏览器用例；⑤ `ai.fallbacks.*` 空键容错已修，但 `POST /ai/test` 在未配置 provider 时仍需真实配置。 |
+
 ## 本次交接（2026-12-24 · Wave 12 / R49 W11-2/3/4 真 PG 断言与生产构建浏览器验收）
 
 | 项 | 内容 |

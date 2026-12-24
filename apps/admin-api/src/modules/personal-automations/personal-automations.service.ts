@@ -25,6 +25,7 @@ import {
   type PersonalAutomationRunStatus,
 } from "./entities/personal-automation-run.entity";
 import { PersonalAutomationsError } from "./personal-automations.errors";
+import { PersonalAutomationCooldownStore } from "./personal-automation-cooldown.store";
 import { isValidCron5Field } from "./personal-automation-schedule.cron";
 import {
   PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX,
@@ -77,10 +78,12 @@ interface AuditActor {
  *    手动 run 仍正常返回 run 结果；
  *  - 每次执行后以条件 UPDATE 原子递增 `runCount` 并刷新 `lastRunAt`。
  *
- * 事件分发冷却（`dispatchEvent`）：按 `(ownerUserId, rule.id)` 在进程内 Map
- * 记录最近一次触发时间，窗口内重复触发只合并、不执行；首次触发与手动 `run()`
- * 均不受冷却影响，事件溯源字段（`source` / `executionId` / `approvalKey`）保持原样。
- * 冷却 Map 仅**同进程内**生效，多副本不共享（不引入 Redis，避免多副本语义变化）。
+ * 事件分发冷却（`dispatchEvent`）：按 `(ownerUserId, rule.id)` 去抖，首次立即执行、
+ * 窗口内合并重复触发；手动 `run()` 不受影响，事件溯源字段（`source` /
+ * `executionId` / `approvalKey`）保持原样。
+ *  - 注入 `PersonalAutomationCooldownStore` 时走**跨副本 Redis 原子窗**
+ *    （单 Lua `SET ... PX ... NX`），Redis 不可用 / Lua 报错时 fail-open 放行
+ *    主链；内存 Map 仅在 `cooldownStore` 缺席的旧单测中保留为降级路径。
  *
  * 调度由 `PersonalAutomationScheduleService` 每分钟读取本表并认领到期计划；
  * 事件触发由 `PersonalAutomationEventsListener` 接线：
@@ -109,6 +112,8 @@ export class PersonalAutomationsService {
     private readonly notifications: UserNotificationService | null = null,
     @Optional()
     private readonly audit: AuditService | null = null,
+    @Optional()
+    private readonly cooldownStore?: PersonalAutomationCooldownStore | null,
   ) {}
 
   // ── 读面 ──────────────────────────────────────────────────────────────
@@ -310,7 +315,7 @@ export class PersonalAutomationsService {
   }
 
   /**
-   * 事件分发入口（供后续事件接线调用，本轮不接入其他模块）。
+   * 事件分发入口（供领域事件监听与新 cron 调度服务调用）。
    *
    * 查该 owner 的 enabled 且 triggerType 匹配的规则，逐条执行动作并写 run；
    * 单条动作失败记 `failed` run、不向外抛。未知 triggerType 返回
@@ -318,7 +323,9 @@ export class PersonalAutomationsService {
    *
    * 规则级冷却：按 `(ownerUserId, rule.id)` 合并窗口内的重复触发（只合并同 key
    * 的突发，不改变 `source` / `executionId` / `approvalKey` 等事件溯源字段）。
-   * 冷却状态仅存于本进程内存 Map，**多副本不共享**；手动 `run()` 与首次触发不受影响。
+   * `cooldownStore` 在场时走跨副本 Redis 原子窗（单 Lua `SET ... PX ... NX`，
+   * Redis 不可用 / Lua 失败 fail-open 放行不阻断主链）；`cooldownStore` 缺席时
+   * 降级为进程内内存 Map（仅兼容旧单测，多副本不共享）。手动 `run()` 不受影响。
    */
   async dispatchEvent(
     ownerUserId: string,
@@ -354,16 +361,29 @@ export class PersonalAutomationsService {
     const now = this.cooldownNow();
     for (const rule of rules) {
       const cooldownMs = this.resolveCooldownMs(rule);
-      const key = this.cooldownKey(ownerUserId, rule.id);
-      const previous = this.cooldownUntilByRule.get(key);
-      if (previous !== undefined && cooldownMs > 0 && now < previous) {
-        skippedByCooldown += 1;
-        continue;
-      }
-      if (cooldownMs > 0) {
-        this.touchCooldown(key, now + cooldownMs);
+      if (this.cooldownStore) {
+        const acquired = await this.cooldownStore.tryAcquire(
+          ownerUserId,
+          rule.id,
+          cooldownMs,
+        );
+        if (!acquired) {
+          skippedByCooldown += 1;
+          continue;
+        }
       } else {
-        this.cooldownUntilByRule.delete(key);
+        // 仅 cooldownStore 缺席时的降级路径（旧单测兼容，多副本不共享）。
+        const key = this.cooldownKey(ownerUserId, rule.id);
+        const previous = this.cooldownUntilByRule.get(key);
+        if (previous !== undefined && cooldownMs > 0 && now < previous) {
+          skippedByCooldown += 1;
+          continue;
+        }
+        if (cooldownMs > 0) {
+          this.touchCooldown(key, now + cooldownMs);
+        } else {
+          this.cooldownUntilByRule.delete(key);
+        }
       }
       try {
         const run = await this.executeAutomation(rule, eventPayload, null);

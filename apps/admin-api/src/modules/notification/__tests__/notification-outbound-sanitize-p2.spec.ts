@@ -356,3 +356,252 @@ describe("W11-1: 通知出站脱敏命中审计", () => {
     );
   });
 });
+
+/**
+ * W13-3: 通知脱敏审计从 fire-and-forget 升级为可靠等待写。
+ * 用 deferred Promise 钉住「审计 Promise 在发送方法返回前已 resolved」，
+ * 并确认 reject / 同步抛错都只 warn、不抛穿主链、不改变出站 payload。
+ */
+describe("W13-3: 通知脱敏审计可靠等待写", () => {
+  const REDACTION_ACTION = "notification.payload_redacted";
+  const SECRET_TITLE = "DB_PASSWORD=Sup3rSecret123";
+  const SECRET_CONTENT = "apiKey=sk-live-abc";
+
+  const createDeferred = <T = void>() => {
+    let resolve!: (value: T | PromiseLike<T>) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  let service: NotificationService;
+  let configService: NotificationConfigService;
+  let store: ChannelConfigStore;
+  let audit: { log: jest.Mock };
+  let slack: { send: jest.Mock };
+  let webhook: { send: jest.Mock };
+
+  beforeEach(async () => {
+    audit = { log: jest.fn().mockResolvedValue(undefined) };
+    const module = await Test.createTestingModule({
+      providers: [
+        NotificationService,
+        NotificationConfigService,
+        { provide: WecomChannel, useFactory: mockChannel },
+        { provide: DingtalkChannel, useFactory: mockChannel },
+        { provide: EmailChannel, useFactory: mockChannel },
+        { provide: SlackChannel, useFactory: mockChannel },
+        { provide: WebhookChannel, useFactory: mockChannel },
+        { provide: FeishuChannel, useFactory: mockChannel },
+        {
+          provide: ChannelConfigStore,
+          useFactory: () => new ChannelConfigStore(),
+        },
+        {
+          provide: ConfigService,
+          useValue: { get: jest.fn().mockReturnValue(undefined) },
+        },
+        { provide: AuditService, useValue: audit },
+      ],
+    }).compile();
+
+    service = module.get(NotificationService);
+    configService = module.get(NotificationConfigService);
+    store = module.get(ChannelConfigStore);
+    slack = module.get(SlackChannel);
+    webhook = module.get(WebhookChannel);
+    slack.send.mockResolvedValue("sent");
+    webhook.send.mockResolvedValue("sent");
+  });
+
+  const assertWhitelistDetail = (
+    detail: Record<string, unknown>,
+    expectedChannel?: string,
+  ) => {
+    const expectedKeys = ["matchCount", "payloadKind", "redactedFields"];
+    if (expectedChannel) expectedKeys.push("channel");
+    expect(Object.keys(detail).sort()).toEqual(expectedKeys.sort());
+    if (expectedChannel) expect(detail.channel).toBe(expectedChannel);
+    const serialized = JSON.stringify(detail);
+    for (const forbidden of [
+      "Sup3rSecret123",
+      "sk-live-abc",
+      "[REDACTED]",
+      "DB_PASSWORD",
+      "apiKey",
+      "vars",
+    ]) {
+      expect(serialized).not.toContain(forbidden);
+    }
+  };
+
+  it("sendToChannels：审计 Promise 未 settle 时方法不返回，settle 后才返回", async () => {
+    const gate = createDeferred<void>();
+    let auditSettled = false;
+    void gate.promise.then(() => {
+      auditSettled = true;
+    });
+    audit.log.mockReturnValue(gate.promise);
+
+    let returned = false;
+    const call = service
+      .sendToChannels(
+        {
+          title: SECRET_TITLE,
+          content: SECRET_CONTENT,
+          level: "error",
+          vars: { secret: "do-not-log" },
+        },
+        [AlertChannel.SLACK],
+      )
+      .then(() => {
+        returned = true;
+      });
+
+    // 刷几轮微任务，确认方法确实在等审计 Promise 而非 fire-and-forget。
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(returned).toBe(false);
+    expect(auditSettled).toBe(false);
+    expect(slack.send).not.toHaveBeenCalled();
+
+    gate.resolve();
+    await call;
+    expect(returned).toBe(true);
+    expect(auditSettled).toBe(true);
+    expect(audit.log).toHaveBeenCalledTimes(1);
+    expect(audit.log.mock.calls[0][0].action).toBe(REDACTION_ACTION);
+    assertWhitelistDetail(audit.log.mock.calls[0][0].detail);
+    expect(slack.send.mock.calls[0][0].title).toBe("DB_PASSWORD=[REDACTED]");
+    expect(slack.send.mock.calls[0][0].content).toBe("apiKey=[REDACTED]");
+  });
+
+  it("sendWebhook / testChannel / sendTest：审计 Promise 在方法返回前均 resolved", async () => {
+    configService.updateChannel("slack", { enabled: true });
+
+    for (const run of [
+      () =>
+        service.sendWebhook(
+          { title: SECRET_TITLE, content: "plain", level: "info" },
+          "https://example.com/hook",
+        ),
+      () =>
+        service.testChannel(
+          { title: "plain", content: SECRET_CONTENT, level: "info" },
+          AlertChannel.SLACK,
+        ),
+      () =>
+        configService.sendTest({
+          channels: ["slack"],
+          title: SECRET_TITLE,
+          content: SECRET_CONTENT,
+        }),
+    ]) {
+      const gate = createDeferred<void>();
+      let auditSettled = false;
+      void gate.promise.then(() => {
+        auditSettled = true;
+      });
+      audit.log.mockReset().mockReturnValue(gate.promise);
+
+      let returned = false;
+      const call = run().then(() => {
+        returned = true;
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(returned).toBe(false);
+      expect(auditSettled).toBe(false);
+
+      gate.resolve();
+      await call;
+      expect(returned).toBe(true);
+      expect(auditSettled).toBe(true);
+      expect(audit.log).toHaveBeenCalledTimes(1);
+      assertWhitelistDetail(
+        audit.log.mock.calls[0][0].detail,
+        audit.log.mock.calls[0][0].detail.channel,
+      );
+    }
+  });
+
+  it("applyChannelTemplates：模板副本审计 Promise 在 sendToChannels 返回前 resolved", async () => {
+    store.set(
+      "slack",
+      {
+        titleTemplate: "Alert: {{summary}}",
+        contentTemplate: "Detail: {{detail}}",
+      },
+      true,
+    );
+    const gate = createDeferred<void>();
+    audit.log.mockReturnValue(gate.promise);
+
+    let returned = false;
+    const call = service
+      .sendToChannels(
+        {
+          title: "hello",
+          content: "world",
+          level: "info",
+          vars: { summary: SECRET_TITLE, detail: SECRET_CONTENT },
+        },
+        [AlertChannel.SLACK],
+      )
+      .then(() => {
+        returned = true;
+      });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(returned).toBe(false);
+
+    gate.resolve();
+    await call;
+    expect(returned).toBe(true);
+    expect(audit.log).toHaveBeenCalledTimes(1);
+    expect(audit.log.mock.calls[0][0].detail).toMatchObject({
+      channel: "slack",
+      payloadKind: "channelTemplate",
+      redactedFields: ["title", "content"],
+    });
+    assertWhitelistDetail(audit.log.mock.calls[0][0].detail, "slack");
+    expect(slack.send.mock.calls[0][0].title).toBe(
+      "Alert: DB_PASSWORD=[REDACTED]",
+    );
+  });
+
+  it("审计 Promise reject 仍 fail-open：不抛穿主链、payload 不变、detail 严格白名单", async () => {
+    const gate = createDeferred<void>();
+    audit.log.mockReturnValue(gate.promise);
+
+    const call = service.sendToChannels(
+      { title: SECRET_TITLE, content: SECRET_CONTENT, level: "error" },
+      [AlertChannel.SLACK],
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    gate.reject(new Error("audit db down"));
+    await expect(call).resolves.toEqual({ slack: "sent" });
+
+    expect(slack.send.mock.calls[0][0].title).toBe("DB_PASSWORD=[REDACTED]");
+    expect(slack.send.mock.calls[0][0].content).toBe("apiKey=[REDACTED]");
+    expect(audit.log.mock.calls[0][0].action).toBe(REDACTION_ACTION);
+    assertWhitelistDetail(audit.log.mock.calls[0][0].detail);
+
+    // sendTest 同理：审计 reject 不影响测试发送结果与脱敏后 payload。
+    configService.updateChannel("slack", { enabled: true });
+    audit.log.mockReset().mockRejectedValue(new Error("audit db down"));
+    await expect(
+      configService.sendTest({
+        channels: ["slack"],
+        title: SECRET_TITLE,
+        content: SECRET_CONTENT,
+      }),
+    ).resolves.toMatchObject({ success: true, results: { slack: "sent" } });
+    expect(slack.send.mock.calls[1][0].title).toBe("DB_PASSWORD=[REDACTED]");
+    assertWhitelistDetail(audit.log.mock.calls[0][0].detail);
+  });
+});

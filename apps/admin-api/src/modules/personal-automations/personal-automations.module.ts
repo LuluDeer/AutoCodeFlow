@@ -6,6 +6,7 @@ import { PersonalAutomation } from "./entities/personal-automation.entity";
 import { PersonalAutomationRun } from "./entities/personal-automation-run.entity";
 import { PersonalAutomationSchedule } from "./entities/personal-automation-schedule.entity";
 import { PersonalAutomationsService } from "./personal-automations.service";
+import { PersonalAutomationCooldownStore } from "./personal-automation-cooldown.store";
 import { PersonalAutomationsController } from "./personal-automations.controller";
 import { PersonalAutomationEventsListener } from "./personal-automation-events.listener";
 import { PersonalAutomationScheduleService } from "./personal-automation-schedule.service";
@@ -20,6 +21,8 @@ import { PersonalAutomationScheduleController } from "./personal-automation-sche
  *  - 站内通知走 `@Optional()` 注入 UserNotificationService（UserNotificationModule
  *    为 @Global）；审计走 `@Optional()` AuditService（AuditModule 为 @Global）；
  *    两者缺席时服务降级（通知记 failed run、审计跳过）不抛错；
+ *  - PersonalAutomationCooldownStore 提供跨副本 Redis 原子窗（惰性建连、fail-open），
+ *    ConfigService 由 @Global 的 ConfigModule 提供；
  *  - cron 调度服务每分钟自动同步 schedule 规则并认领到期计划，LeaderGate
  *    为 @Global 且按 `@Optional()` 注入；
  *  - 不反向依赖其他业务模块，无环。
@@ -40,10 +43,15 @@ import { PersonalAutomationScheduleController } from "./personal-automation-sche
     PersonalAutomationScheduleController,
   ],
   providers: [
+    PersonalAutomationCooldownStore,
     PersonalAutomationsService,
     PersonalAutomationEventsListener,
     PersonalAutomationScheduleService,
   ],
-  exports: [PersonalAutomationsService, PersonalAutomationScheduleService],
+  exports: [
+    PersonalAutomationCooldownStore,
+    PersonalAutomationsService,
+    PersonalAutomationScheduleService,
+  ],
 })
 export class PersonalAutomationsModule {}

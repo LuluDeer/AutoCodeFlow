@@ -476,6 +476,8 @@ export class NotificationConfigService implements OnModuleInit {
     const { channels, title, content } = data;
     // P2: 与 sendToChannels A-5 同口径——测试发送同样不得把 secret 形态
     // 字符串原样发给目标渠道。W11-1: 命中时记一条只含白名单元数据的审计。
+    // W13-3: await 审计写入（try/catch 仍 fail-open，只 warn 不抛穿主链），
+    // 确保 sendTest 返回前 audit_logs 已落行。
     const { payload, signals } = sanitizeNotificationPayloadWithSignals({
       title,
       content,
@@ -483,21 +485,15 @@ export class NotificationConfigService implements OnModuleInit {
     });
     if (signals.redactedFields.length > 0 && this.auditService) {
       try {
-        void Promise.resolve(
-          this.auditService.log({
-            action: "notification.payload_redacted",
-            resource: "notification_channel",
-            resourceId: "outbound",
-            detail: {
-              redactedFields: signals.redactedFields.slice(0, 2),
-              matchCount: Math.trunc(signals.matchCount),
-              payloadKind: "sendTest",
-            },
-          }),
-        ).catch((err: unknown) => {
-          this.logger.warn(
-            `notification redaction audit append failed (fail-open): ${err instanceof Error ? err.message : String(err)}`,
-          );
+        await this.auditService.log({
+          action: "notification.payload_redacted",
+          resource: "notification_channel",
+          resourceId: "outbound",
+          detail: {
+            redactedFields: signals.redactedFields.slice(0, 2),
+            matchCount: Math.trunc(signals.matchCount),
+            payloadKind: "sendTest",
+          },
         });
       } catch (err: unknown) {
         this.logger.warn(

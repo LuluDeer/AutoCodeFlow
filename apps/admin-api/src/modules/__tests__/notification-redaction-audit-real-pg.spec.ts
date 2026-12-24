@@ -1,5 +1,6 @@
 /**
- * Wave 11 (R48) W11-1 通知出站脱敏命中审计真 PG 断言（验收级别：第 3 级 真实 PG + 生产 Service 直装）。
+ * Wave 11 (R48) W11-1 通知出站脱敏命中审计真 PG 断言（验收级别：第 3 级 真实 PG + 生产 Service 直装）；
+ * Wave 13 (R50) W13-3 升级为可靠等待写后的立即回查断言。
  *
  * 专属库 `autoflow_r48_pg`（127.0.0.1:5432，全量迁移已应用）；严禁触碰
  * autoflow / autoflow_test / autoflow_r48_browser 等库。
@@ -7,6 +8,8 @@
  * 直接实例化真 `AuditService` + 真 TypeORM `Repository<AuditLog>` + 真 DataSource，
  * 并把它注入真 `NotificationService`（仅渠道 transport 用 jest mock 替代真实网络），
  * 断言真实 `audit_logs` 行的落库副作用与 detail 白名单，不使用内存审计替身。
+ * W13-3: 发送方法返回后**立即**查 `audit_logs`（无 sleep / poll / 等 Promise 数组），
+ * 证明审计已在方法返回前落库。
  *
  * 运行（显式开 PG 门控）：
  *   cd apps/admin-api && DB_HOST=127.0.0.1 DB_DATABASE=autoflow_r48_pg \
@@ -57,21 +60,14 @@ describeWithPg("W11-1 通知出站脱敏命中审计真 PG 断言", () => {
   let dataSource: DataSource;
   let notificationService: NotificationService;
   let configService: NotificationConfigService;
-  let auditService: AuditService;
-  const auditWrites: Promise<void>[] = [];
   let slackSend: jest.Mock;
   let webhookSend: jest.Mock;
 
   const sql = (query: string, params?: unknown[]) =>
     dataSource.query(query, params ?? []);
 
-  /** 等待本 spec 触发的 fire-and-forget 审计 Promise 全部落库后再回查。 */
-  const flushAuditWrites = async (): Promise<void> => {
-    await Promise.all(auditWrites.splice(0));
-  };
-
+  /** 立即回查真实 audit_logs 行（W13-3: 不再 sleep/poll/flush）。 */
   const countRedactionRows = async (): Promise<number> => {
-    await flushAuditWrites();
     const rows = await sql(
       `SELECT count(*)::int AS n FROM audit_logs WHERE action = $1`,
       [AUDIT_ACTION],
@@ -101,18 +97,12 @@ describeWithPg("W11-1 通知出站脱敏命中审计真 PG 断言", () => {
     });
     await dataSource.initialize();
 
-    // 真 AuditService 落真 PG，但记录它返回的 fire-and-forget Promise，
-    // 让测试可等落库完成后再回查真实表行（而非靠定时器竞态）。
-    const realAudit = new AuditService(
+    // 真 AuditService 落真 PG，不包任何 Promise 收集器：发送方法返回时
+    // 审计必须已经完成落库，测试立即回查真实表行。
+    const auditService = new AuditService(
       dataSource.getRepository(AuditLog),
       dataSource,
     );
-    auditService = Object.create(realAudit) as AuditService;
-    auditService.log = (payload) => {
-      const write = realAudit.log(payload);
-      auditWrites.push(write);
-      return write;
-    };
     slackSend = jest.fn().mockResolvedValue("sent");
     webhookSend = jest.fn().mockResolvedValue("sent");
     const mockChannel = (
@@ -147,22 +137,21 @@ describeWithPg("W11-1 通知出站脱敏命中审计真 PG 断言", () => {
   });
 
   afterAll(async () => {
-    await flushAuditWrites();
     if (!dataSource?.isInitialized) return;
     // audit_logs 是 append-only（DELETE 触发器拒绝；仅维护任务走 bypass 事务），
     // 本 spec 使用独立专属库且只写白名单元数据，故保留落库行作为真实证据。
     await dataSource.destroy();
   });
 
-  it("含 DB_PASSWORD / apiKey 的 payload 脱敏后 audit_logs 真落行，detail 不含原文与正文", async () => {
+  it("sendToChannels 返回后立即查 audit_logs 即有真落行，detail 不含原文与正文", async () => {
     const before = await countRedactionRows();
     await notificationService.sendToChannels(
       { title: SECRET_DB, content: SECRET_API, level: "error" },
       [AlertChannel.SLACK],
     );
 
-    const after = await countRedactionRows();
-    expect(after).toBe(before + 1);
+    // 无 sleep / poll / flush：方法返回 ⇒ 审计已落库
+    expect(await countRedactionRows()).toBe(before + 1);
     expect(slackSend).toHaveBeenCalledTimes(1);
     expect(slackSend.mock.calls[0][0].title).toBe("DB_PASSWORD=[REDACTED]");
     expect(slackSend.mock.calls[0][0].content).toBe("apiKey=[REDACTED]");
@@ -194,7 +183,7 @@ describeWithPg("W11-1 通知出站脱敏命中审计真 PG 断言", () => {
     }
   });
 
-  it("sendTest 命中脱敏同样落真 PG 审计行（detail 严格白名单）", async () => {
+  it("sendTest 返回后立即查 audit_logs 即有真落行（detail 严格白名单）", async () => {
     configService.updateChannel("slack", { enabled: true });
     const before = await countRedactionRows();
     await configService.sendTest({
@@ -212,6 +201,45 @@ describeWithPg("W11-1 通知出站脱敏命中审计真 PG 断言", () => {
       redactedFields: ["title", "content"],
       matchCount: 2,
       payloadKind: "sendTest",
+    });
+    const detailText = JSON.stringify(rows[0].detail);
+    for (const forbidden of ["Sup3rSecret123", "sk-live-abc", "[REDACTED]"]) {
+      expect(detailText).not.toContain(forbidden);
+    }
+  });
+
+  it("sendWebhook 与 testChannel 返回后同样立即落真 PG 审计行", async () => {
+    const before = await countRedactionRows();
+    await notificationService.sendWebhook(
+      { title: SECRET_DB, content: "plain", level: "info" },
+      "https://example.com/hook",
+    );
+    expect(await countRedactionRows()).toBe(before + 1);
+    let rows = await sql(
+      `SELECT detail FROM audit_logs WHERE action = $1 ORDER BY id DESC LIMIT 1`,
+      [AUDIT_ACTION],
+    );
+    expect(rows[0].detail).toEqual({
+      redactedFields: ["title"],
+      matchCount: 1,
+      payloadKind: "sendWebhook",
+      channel: "webhook",
+    });
+
+    await notificationService.testChannel(
+      { title: "plain", content: SECRET_API, level: "info" },
+      AlertChannel.SLACK,
+    );
+    expect(await countRedactionRows()).toBe(before + 2);
+    rows = await sql(
+      `SELECT detail FROM audit_logs WHERE action = $1 ORDER BY id DESC LIMIT 1`,
+      [AUDIT_ACTION],
+    );
+    expect(rows[0].detail).toEqual({
+      redactedFields: ["content"],
+      matchCount: 1,
+      payloadKind: "testChannel",
+      channel: "slack",
     });
   });
 

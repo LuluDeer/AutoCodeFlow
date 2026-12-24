@@ -68,8 +68,15 @@ export class AiFallbackService {
 
   /** 读取某用途的已归一备选（空数组 = 无备选，现状行为不变）。 */
   async getFallbacks(purpose: AiPurpose): Promise<FallbackEntry[]> {
-    const raw = (await this.systemConfig.findOne(fallbackConfigKey(purpose)))
-      ?.value;
+    // 空库/未配置用途视为「无备选链」而不是 404：W13-4 真机验收在全新迁移库
+    // 上抓出 PUT /ai/fallbacks 因缺键读面抛 CONFIG_ITEM_NOT_FOUND 的缺口。
+    let raw: string | undefined;
+    try {
+      raw = (await this.systemConfig.findOne(fallbackConfigKey(purpose)))
+        ?.value;
+    } catch {
+      raw = undefined;
+    }
     return parseFallbackConfig(raw);
   }
 
