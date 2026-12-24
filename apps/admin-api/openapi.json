@@ -47552,7 +47552,7 @@
     },
     "/announcements/{id}/archive": {
       "post": {
-        "description": "条件写 status IN ('draft','published')；重复归档返回 409。",
+        "description": "条件写：仅草稿或已发布状态可归档；重复归档返回 409。",
         "operationId": "AnnouncementsController_archive",
         "parameters": [
           {
@@ -47586,7 +47586,7 @@
           "Announcements"
         ],
         "x-i18n-en": {
-          "description": "Conditional write of status IN ('draft','published'); archiving again returns 409.",
+          "description": "Conditional write: only draft or published announcements can be archived; archiving again returns 409.",
           "summary": "Archive an announcement (draft/published -> archived, ADMIN only)"
         }
       }
@@ -65363,7 +65363,7 @@
     },
     "/guardrails/hits": {
       "get": {
-        "description": "支持 policyId / direction / action / from / to 过滤，时间倒序。",
+        "description": "支持按策略、方向、动作与时间范围过滤，时间倒序。",
         "operationId": "GuardrailsController_listHits",
         "parameters": [
           {
@@ -65465,7 +65465,7 @@
           "Guardrails"
         ],
         "x-i18n-en": {
-          "description": "Supports policyId / direction / action / from / to filters, newest first.",
+          "description": "Supports filtering by policy, direction, action and time range, newest first.",
           "summary": "Paginated list of guardrail hit records (ADMIN)"
         }
       }
@@ -72961,7 +72961,7 @@
     },
     "/operation-quality/snapshots": {
       "get": {
-        "description": "支持 scope / status / from / to 过滤。",
+        "description": "支持按统计范围、结果状态与时间范围过滤。",
         "operationId": "OperationQualityController_listSnapshots",
         "parameters": [
           {
@@ -73058,7 +73058,7 @@
           "Operation Quality"
         ],
         "x-i18n-en": {
-          "description": "Supports filtering by scope / status / from / to.",
+          "description": "Supports filtering by scope, result status and time range.",
           "summary": "Paginated list of visible quality snapshots (all for ADMIN; only one's own for regular users)"
         }
       }

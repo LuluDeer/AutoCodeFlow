@@ -380,7 +380,7 @@ describe("PersonalAutomationEventsListener —— 事件目录与启动自检", 
         original.filter((b) => b.event !== DOMAIN_EVENTS.EXECUTION_FAILED),
       );
       expect(() => assertAutomationEventCatalog()).toThrow(
-        /missing=.*execution\.failed/,
+        /缺失=.*execution\.failed/,
       );
 
       setBindings([
@@ -392,7 +392,7 @@ describe("PersonalAutomationEventsListener —— 事件目录与启动自检", 
         },
       ]);
       expect(() => assertAutomationEventCatalog()).toThrow(
-        /extra=.*unknown\.event/,
+        /多余=.*unknown\.event/,
       );
 
       setBindings(
@@ -403,11 +403,11 @@ describe("PersonalAutomationEventsListener —— 事件目录与启动自检", 
         ),
       );
       expect(() => assertAutomationEventCatalog()).toThrow(
-        /invalid triggerType "bogus_trigger"/,
+        /触发器类型「bogus_trigger」/,
       );
 
       setBindings([...original, original[0]]);
-      expect(() => assertAutomationEventCatalog()).toThrow(/duplicate event/);
+      expect(() => assertAutomationEventCatalog()).toThrow(/重复事件/);
     } finally {
       setBindings(original);
     }

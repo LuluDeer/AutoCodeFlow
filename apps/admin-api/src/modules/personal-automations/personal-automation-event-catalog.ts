@@ -181,9 +181,7 @@ export function assertAutomationEventCatalog(): void {
 
   for (const binding of AUTOMATION_EVENT_BINDINGS) {
     if (catalogEvents.has(binding.event)) {
-      throw new Error(
-        `automation event catalog: duplicate event "${binding.event}"`,
-      );
+      throw new Error(`个人自动化事件目录存在重复事件：「${binding.event}」`);
     }
     catalogEvents.add(binding.event);
     if (
@@ -191,7 +189,7 @@ export function assertAutomationEventCatalog(): void {
       !validTriggers.has(binding.triggerType)
     ) {
       throw new Error(
-        `automation event catalog: invalid triggerType "${binding.triggerType}" for "${binding.event}"`,
+        `个人自动化事件目录中的触发器类型「${binding.triggerType}」对事件「${binding.event}」无效`,
       );
     }
   }
@@ -200,7 +198,7 @@ export function assertAutomationEventCatalog(): void {
   const extra = [...catalogEvents].filter((e) => !declaredEvents.has(e));
   if (missing.length > 0 || extra.length > 0) {
     throw new Error(
-      `automation event catalog out of sync with DOMAIN_EVENTS: missing=[${missing.join(", ")}], extra=[${extra.join(", ")}]`,
+      `个人自动化事件目录与 DOMAIN_EVENTS 不同步：缺失=[${missing.join(", ")}]，多余=[${extra.join(", ")}]`,
     );
   }
 }

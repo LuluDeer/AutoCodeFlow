@@ -1,0 +1,32 @@
+// i18n 分组词条（en）——单元 `personalAutomationSchedules`。
+// Personal automation cron schedule list / run-now copy; flat dotted keys, identical key set to personalAutomationSchedules.zh.ts.
+
+export default {
+  'personalAutomationSchedules.title': 'Automation Schedules',
+  'personalAutomationSchedules.description': 'View cron schedules for your personal automation rules, trigger a run immediately, or check next and last run status.',
+  'personalAutomationSchedules.cronHint': 'Schedules compute the next run from a 5-field cron expression and server timezone; running now advances nextRunAt.',
+  'personalAutomationSchedules.total': '{{total}} schedules in total',
+  'personalAutomationSchedules.refreshLabel': 'Refresh',
+  'personalAutomationSchedules.empty': 'No schedules yet. Enable a rule with the schedule trigger to create one.',
+  'personalAutomationSchedules.loadFailed': 'Failed to load schedules',
+  'personalAutomationSchedules.runNow': 'Run now',
+  'personalAutomationSchedules.runSuccess': 'Schedule run triggered',
+  'personalAutomationSchedules.runRecordedFailed': 'Run failed: {{detail}}',
+  'personalAutomationSchedules.runFailed': 'Failed to run schedule now',
+  'personalAutomationSchedules.cooldownMerged': 'No rule was matched in this run. The rule may be disabled or merged by its cooldown window.',
+  'personalAutomationSchedules.ruleMissing': 'Rule not found',
+  'personalAutomationSchedules.ruleLinked': 'Rule linked',
+  'personalAutomationSchedules.enabled': 'Enabled',
+  'personalAutomationSchedules.disabled': 'Disabled',
+  'personalAutomationSchedules.noLastError': 'No error detail provided',
+  'personalAutomationSchedules.columns.automation': 'Rule name',
+  'personalAutomationSchedules.columns.cron': 'Cron expression',
+  'personalAutomationSchedules.columns.enabled': 'Enabled status',
+  'personalAutomationSchedules.columns.nextRunAt': 'Next run at',
+  'personalAutomationSchedules.columns.lastRunAt': 'Last run at',
+  'personalAutomationSchedules.columns.lastStatus': 'Last status',
+  'personalAutomationSchedules.columns.actions': 'Actions',
+  'personalAutomationSchedules.status.ok': 'Succeeded',
+  'personalAutomationSchedules.status.failed': 'Failed',
+  'personalAutomationSchedules.status.skipped': 'Skipped',
+} as const;

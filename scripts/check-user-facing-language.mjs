@@ -290,6 +290,31 @@ export const FUNCTION_WORDS = new Set([
 ]);
 
 /**
+ * 只按**小写原样**放行的枚举 / 协议字面量。
+ *
+ * `failed` 等状态机枚举值出现在中文文案里（`状态：failed`）属接口取值域，应豁免；
+ * 但 `Failed to 保存` 里的首字母大写 `Failed` 是英文散文，必须继续被
+ * `residualEnglish()` 抓到（否则 A1/A5 自检出现空洞）。既有全局豁免表用 `gi`
+ * 匹配小写词，会连 `Failed` 一起抹掉，故把这些 token 单列并区分大小写。
+ */
+const CASE_SENSITIVE_EXEMPT_TOKENS = new Set([
+  'draft',
+  'published',
+  'archived',
+  'deprecated',
+  'active',
+  'revoked',
+  'done',
+  'failed',
+  'cancelled',
+  // N17 审批协议字面量（用户实际要敲的输入）
+  'allow',
+  'deny',
+  'reset',
+  'once',
+]);
+
+/**
  * 豁免词的匹配正则。
  *
  * ⚠️ **全大写标识必须区分大小写**（第 4 轮审计顺带发现的真实空洞）：首版对
@@ -301,11 +326,15 @@ export const FUNCTION_WORDS = new Set([
  * 用户界面里 `title="Delete task"` 这类硬编码英文正是 D6 要抓的形态，抹掉动词
  * 等于把判据做空。⇒ 全大写 token 走 `g`（区分大小写），其余（品牌名
  * `Redis`/`python` 这类大小写不敏感的专有名词）保持 `gi`。
+ * 小写枚举/协议字面量（`failed`/`allow`…）同样走 `g`，避免 `Failed`/`Allow`
+ * 这类散文首词被误豁免。
  */
 function exemptRe(token) {
   const esc = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const isConstToken = /^[A-Z][A-Z0-9_.-]*$/.test(token);
-  return new RegExp(`\\b${esc}\\b`, isConstToken ? 'g' : 'gi');
+  const caseSensitive =
+    isConstToken || CASE_SENSITIVE_EXEMPT_TOKENS.has(token);
+  return new RegExp(`\\b${esc}\\b`, caseSensitive ? 'g' : 'gi');
 }
 
 /**

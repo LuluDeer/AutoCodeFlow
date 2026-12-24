@@ -189,8 +189,7 @@ export class GuardrailsController {
   @Roles(UserRole.ADMIN)
   @ApiOperation({
     summary: "分页列出护栏命中记录（管理员）",
-    description:
-      "支持 policyId / direction / action / from / to 过滤，时间倒序。",
+    description: "支持按策略、方向、动作与时间范围过滤，时间倒序。",
   })
   @ApiOkResponse({ type: GuardrailHitListDto })
   listHits(

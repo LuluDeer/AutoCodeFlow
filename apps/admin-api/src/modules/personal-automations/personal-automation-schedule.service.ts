@@ -197,6 +197,27 @@ export class PersonalAutomationScheduleService {
     return this.schedules.findOne({ where: { automationId: automation.id } });
   }
 
+  /**
+   * 按规则 id 即时物化 / 清理计划（规则写路径 best-effort 调用）。
+   *
+   * 为什么需要：`syncAll` 只在每分钟 cron 拍上收敛，规则创建/启停后页面要等
+   * ≤ 1 分钟才看得到计划，用户体验上等于「保存了但没生效」。规则写成功后按 id
+   * 立即同步一次，失败由调用方吞掉（下一拍 cron 自愈），不改变原端点成功语义。
+   */
+  async syncByAutomationId(
+    automationId: string,
+    now: Date = new Date(),
+  ): Promise<void> {
+    const rule = await this.automations.findOne({
+      where: { id: automationId },
+    });
+    if (!rule) {
+      await this.schedules.delete({ automationId });
+      return;
+    }
+    await this.syncForAutomation(rule, now);
+  }
+
   /** 全量比对 `personal_automations` 与计划表，清理孤儿并补齐缺失 / 变更。 */
   async syncAll(now: Date = new Date()): Promise<void> {
     const rules = await this.automations.find({
@@ -366,18 +387,20 @@ export class PersonalAutomationScheduleService {
         "PERSONAL_AUTOMATION_SCHEDULE_INVALID_CRON",
       );
     }
-    // 条件 UPDATE + RETURNING：并发手动 / cron 轮次只让一方拿到该行。
-    // 用 `now() + interval '1 minute'` 作认领占位（<= 任何 5 字段 cron 的最小
-    // 下次落点），随后写回精确 nextRunAt。
+    // 乐观条件 UPDATE + RETURNING：手动运行**不要求计划已到期**（否则 */5 计划
+    // 只有在 1 分钟窗口内才允许手动触发），但用加载时读到的行版本 `xmin` 做
+    // 版本校验——并发手动点击或与 cron 轮次撞车时，只有一方能拿到该行，另一方
+    // 409 让前端刷新后重试。用系统列 xmin 而不是 updatedAt：PG timestamptz 是
+    // 微秒精度，node-postgres 解析成 JS Date 只有毫秒，等值比较会恒不命中。
     const result = await this.schedules.query(
       `UPDATE "personal_automation_schedules" AS s
-          SET "nextRunAt" = now() + interval '1 minute',
+          SET "nextRunAt" = $2,
               "updatedAt" = now()
         WHERE s."id" = $1
           AND s."enabled" = true
-          AND s."nextRunAt" <= now() + interval '1 minute'
+          AND s.xmin::text = $3
         RETURNING s.*`,
-      [row.id],
+      [row.id, nextRunAt, row.rowVersion],
     );
     const claimed = this.rowsOf(result)[0];
     if (!claimed) {
@@ -385,12 +408,7 @@ export class PersonalAutomationScheduleService {
         "PERSONAL_AUTOMATION_SCHEDULE_INVALID_STATE",
       );
     }
-    // adr-026-exempt: 手动 runNow 已由单条 FOR UPDATE SKIP LOCKED 条件 UPDATE 原子认领，与 cron 不撞车。
-    await this.schedules.update(
-      { id: claimed.id },
-      { nextRunAt, updatedAt: now },
-    );
-    const outcome = await this.execute({ ...claimed, nextRunAt }, "manual");
+    const outcome = await this.execute(claimed, "manual");
     return {
       schedule: this.toView(outcome.row),
       status: outcome.status,
@@ -459,12 +477,24 @@ export class PersonalAutomationScheduleService {
     };
   }
 
-  /** 按 id + 归属取计划；不存在 / 非本人一律 404。 */
+  /**
+   * 按 id + 归属取计划；不存在 / 非本人一律 404。
+   *
+   * 同时读出 PG 系统列 `xmin` 作为行版本，供 `runNow` 的乐观认领使用。
+   * `Repository.query` 对 SELECT 直接返回行数组；仍走 `rowsOf` 兼容两种形态。
+   */
   private async loadOwned(
     ownerUserId: string,
     id: string,
-  ): Promise<PersonalAutomationSchedule> {
-    const row = await this.schedules.findOne({ where: { id, ownerUserId } });
+  ): Promise<PersonalAutomationSchedule & { rowVersion: string }> {
+    const result = await this.schedules.query(
+      `SELECT s.*, s.xmin::text AS "rowVersion"
+         FROM "personal_automation_schedules" AS s
+        WHERE s."id" = $1 AND s."ownerUserId" = $2`,
+      [id, ownerUserId],
+    );
+    const row = this.rowsOf(result)[0] as
+      (PersonalAutomationSchedule & { rowVersion: string }) | undefined;
     if (!row) {
       throw new PersonalAutomationScheduleError(
         "PERSONAL_AUTOMATION_SCHEDULE_NOT_FOUND",

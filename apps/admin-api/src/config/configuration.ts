@@ -73,6 +73,50 @@ export function parseJwtExpiresIn(raw: string | undefined): number {
   return ms;
 }
 
+/** Redis Sentinel / Cluster 节点地址。 */
+export interface RedisEndpoint {
+  host: string;
+  port: number;
+}
+
+/**
+ * 解析逗号分隔的 `host:port` 列表（`REDIS_SENTINEL_HOSTS` / `REDIS_CLUSTER_NODES`）。
+ *
+ * 支持 `host:port`（IPv4 / 主机名）与 `[::1]:port`（IPv6）；端口须为 1~65535 整数。
+ * 防御性校验：非法条目逐条丢弃（单条手滑不让整台控制面启动失败），
+ * 未设置 / 空串 / 全部非法 → `undefined`（视为未配置，不触发拓扑切换）。
+ */
+export function parseRedisEndpointList(
+  raw: string | undefined,
+): RedisEndpoint[] | undefined {
+  if (typeof raw !== "string") return undefined;
+  const endpoints: RedisEndpoint[] = [];
+  for (const part of raw.split(",")) {
+    const item = part.trim();
+    if (!item) continue;
+    let host = "";
+    let portRaw = "";
+    if (item.startsWith("[")) {
+      const match = /^\[([0-9a-fA-F:.%]+)\]\s*:\s*(\S+)$/.exec(item);
+      if (!match) continue;
+      host = match[1];
+      portRaw = match[2];
+    } else {
+      const colon = item.indexOf(":");
+      if (colon <= 0 || item.indexOf(":", colon + 1) !== -1) continue;
+      host = item.slice(0, colon).trim();
+      portRaw = item.slice(colon + 1).trim();
+    }
+    if (!host || !/^\d+$/.test(portRaw)) continue;
+    // 拒绝非主机名字符（URL/凭据/空白混入如 `evil.com/path`、`user@host`）
+    if (/[\s/@?#]/.test(host)) continue;
+    const port = Number(portRaw);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) continue;
+    endpoints.push({ host, port });
+  }
+  return endpoints.length > 0 ? endpoints : undefined;
+}
+
 /**
  * admin-api 视角的 PyPI registry **基址**（不含 `/simple/`）。
  *
@@ -398,6 +442,11 @@ export default () => ({
     tls: process.env.REDIS_TLS === "true",
     tlsRejectUnauthorized:
       process.env.REDIS_TLS_REJECT_UNAUTHORIZED !== "false",
+    // R51 / W14-1：个人自动化冷却窗可选 Redis 拓扑（未配置 = undefined = 单节点）。
+    // 消费方优先级：clusterNodes > sentinelHosts > 单节点（其它消费者不受影响）。
+    sentinelHosts: parseRedisEndpointList(process.env.REDIS_SENTINEL_HOSTS),
+    sentinelName: process.env.REDIS_SENTINEL_NAME?.trim() || "mymaster",
+    clusterNodes: parseRedisEndpointList(process.env.REDIS_CLUSTER_NODES),
   },
   // ARCH-001: CORS 显式白名单 —— 优先 CORS_ALLOWED_ORIGINS，兼容旧的 CORS_ORIGINS。
   // 为空时仅开发环境默认放行 http://localhost:* / http://127.0.0.1:*（见 main.ts）；

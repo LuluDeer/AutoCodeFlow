@@ -207,6 +207,14 @@
       "why": "无 export 的可执行 CLI：不可被 import 复用，直接执行才有效"
     },
     {
+      "path": "scripts/verify-r51-multiprocess.mjs",
+      "why": "R51 双 API 副本真栈验收 CLI：由 verify-r51-multiprocess.sh 直接执行，无 export、不可被 import 复用"
+    },
+    {
+      "path": "scripts/verify-r51-redis-topologies.mjs",
+      "why": "R51 Redis 拓扑 worker CLI：由 verify-r51-redis-topologies.sh 在独立容器内执行，无 export、不可被 import 复用"
+    },
+    {
       "path": "scripts/ttfv-pg-integration.mjs",
       "why": "R310 无 export 的可执行 CLI：真 PG 验证脚本，需 --dsn 直接执行，不可被 import 复用"
     },

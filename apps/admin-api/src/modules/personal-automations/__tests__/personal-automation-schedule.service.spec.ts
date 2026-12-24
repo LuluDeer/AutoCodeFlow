@@ -100,15 +100,18 @@ function matches(
 }
 
 function makeScheduleRepo(source: PersonalAutomationSchedule[]) {
-  const rows = source.map((row) => ({ ...row }));
+  // xmin 模拟 PG 行版本：每次 UPDATE 递增，供 runNow 乐观认领断言。
+  const rows = source.map((row) => ({ ...row, xmin: 1 }));
   const repo: any = {
     rows,
     find: jest.fn(async ({ where }: any = {}) =>
       rows.filter((row) => matches(where ?? {}, row)),
     ),
-    findOne: jest.fn(
-      async ({ where }: any) => rows.find((row) => matches(where, row)) ?? null,
-    ),
+    findOne: jest.fn(async ({ where }: any) => {
+      const found = rows.find((row) => matches(where, row));
+      // 真 PG 每次查询返回新对象：拷贝一份，避免测试里两个并发请求共享同一引用。
+      return found ? { ...found } : null;
+    }),
     findAndCount: jest.fn(async ({ where, order, skip, take }: any = {}) => {
       const matched = rows.filter((row) => matches(where ?? {}, row));
       const sorted = [...matched].sort((a, b) => {
@@ -123,7 +126,7 @@ function makeScheduleRepo(source: PersonalAutomationSchedule[]) {
     }),
     create: jest.fn((row: PersonalAutomationSchedule) => ({ ...row })),
     insert: jest.fn(async (row: PersonalAutomationSchedule) => {
-      rows.push(row);
+      rows.push({ ...row, xmin: 1 });
       return { identifiers: [{ id: row.id }] };
     }),
     upsert: jest.fn(
@@ -135,8 +138,11 @@ function makeScheduleRepo(source: PersonalAutomationSchedule[]) {
               row[p as keyof PersonalAutomationSchedule],
           ),
         );
-        if (idx >= 0) rows[idx] = { ...rows[idx], ...row };
-        else rows.push({ ...row });
+        if (idx >= 0) {
+          rows[idx] = { ...rows[idx], ...row, xmin: rows[idx].xmin + 1 };
+        } else {
+          rows.push({ ...row, xmin: 1 });
+        }
         return { identifiers: [{ id: row.id }] };
       },
     ),
@@ -160,23 +166,45 @@ function makeScheduleRepo(source: PersonalAutomationSchedule[]) {
       return { affected };
     }),
     /**
-     * 模拟真 PG `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED)
-     * RETURNING s.*` 的 `[rows, rowCount]` 元组返回形态（Wave 8 抓过的坑）。
+     * 模拟真 PG 的两种原子 UPDATE：
+     *  1. `runDue` 的 `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED)
+     *     RETURNING s.*` → `[rows, rowCount]` 元组（Wave 8 抓过的坑）；
+     *  2. `runNow` 的乐观条件 UPDATE（nextRunAt + updatedAt 版本校验）→ 命中才返回行。
      */
-    query: jest.fn(async (_sql: string, params: any[] = []) => {
-      const [nowArg, limitArg] = params;
-      const now = nowArg instanceof Date ? nowArg : new Date();
-      const matched = rows
-        .filter(
-          (row) => row.enabled && row.nextRunAt.getTime() <= now.getTime(),
-        )
-        .sort((a, b) => a.nextRunAt.getTime() - b.nextRunAt.getTime())
-        .slice(0, limitArg ?? 50);
-      for (const row of matched) {
-        // 模拟 SQL 占位推进；真实服务随后按 cron 写精确 nextRunAt。
-        row.nextRunAt = now;
+    query: jest.fn(async (sql: string, params: any[] = []) => {
+      if (sql.includes("xmin::text AS")) {
+        const [id, ownerUserId] = params;
+        const row = rows.find(
+          (r) => r.id === id && r.ownerUserId === ownerUserId,
+        );
+        return row ? [{ ...row, rowVersion: String(row.xmin) }] : [];
       }
-      return [matched.map((row) => ({ ...row })), matched.length];
+      if (sql.includes("FOR UPDATE SKIP LOCKED")) {
+        const [nowArg, limitArg] = params;
+        const now = nowArg instanceof Date ? nowArg : new Date();
+        const matched = rows
+          .filter(
+            (row) => row.enabled && row.nextRunAt.getTime() <= now.getTime(),
+          )
+          .sort((a, b) => a.nextRunAt.getTime() - b.nextRunAt.getTime())
+          .slice(0, limitArg ?? 50);
+        for (const row of matched) {
+          // 模拟 SQL 占位推进；真实服务随后按 cron 写精确 nextRunAt。
+          row.nextRunAt = now;
+          row.xmin += 1;
+        }
+        return [matched.map((row) => ({ ...row })), matched.length];
+      }
+      const [id, nextRunAt, rowVersion] = params;
+      const row = rows.find(
+        (r) => r.id === id && r.enabled && String(r.xmin) === rowVersion,
+      );
+      if (!row) return [[], 0];
+      row.nextRunAt =
+        nextRunAt instanceof Date ? nextRunAt : new Date(nextRunAt);
+      row.updatedAt = new Date();
+      row.xmin += 1;
+      return [[{ ...row }], 1];
     }),
   };
   return repo;
@@ -364,6 +392,46 @@ describe("PersonalAutomationScheduleService", () => {
     );
   });
 
+  it("syncByAutomationId：规则写成功后即时物化计划，规则不存在时清理孤儿", async () => {
+    const { service, schedulesRepo } = makeService({
+      schedules: [seedSchedule({ id: SCHEDULE_2, automationId: AUTO_2 })],
+      automations: [seedAutomation()],
+    });
+    await service.syncByAutomationId(AUTO_ID, baseDate);
+    expect(schedulesRepo.rows.map((r) => r.automationId).sort()).toEqual(
+      [AUTO_ID, AUTO_2].sort(),
+    );
+    const created = schedulesRepo.rows.find((r) => r.automationId === AUTO_ID);
+    expect(created).toMatchObject({
+      automationId: AUTO_ID,
+      ownerUserId: String(ALICE.id),
+      cron: "*/5 * * * *",
+      enabled: true,
+    });
+    expect(created?.nextRunAt.toISOString()).toBe("2026-12-24T10:05:00.000Z");
+
+    await service.syncByAutomationId(AUTO_2, baseDate);
+    expect(schedulesRepo.rows.map((r) => r.automationId)).toEqual([AUTO_ID]);
+  });
+
+  it("syncByAutomationId：非 schedule / 禁用规则不留下计划", async () => {
+    const { service, schedulesRepo } = makeService({
+      schedules: [seedSchedule()],
+      automations: [
+        seedAutomation({ enabled: false }),
+        seedAutomation({
+          id: AUTO_2,
+          triggerType: "mention",
+          triggerConfig: {},
+        }),
+      ],
+    });
+    await service.syncByAutomationId(AUTO_ID, baseDate);
+    expect(schedulesRepo.rows).toHaveLength(0);
+    await service.syncByAutomationId(AUTO_2, baseDate);
+    expect(schedulesRepo.rows).toHaveLength(0);
+  });
+
   it("runDue：原子认领到期计划一次，dispatchEvent 收到 cron 溯源并写 ok 摘要", async () => {
     const { service, schedulesRepo, dispatchEvent } = makeService({
       schedules: [
@@ -467,6 +535,29 @@ describe("PersonalAutomationScheduleService", () => {
       new Date(nextRun.getTime()).toISOString(),
     );
     expect(schedulesRepo.rows[0].lastStatus).toBe("ok");
+  });
+
+  it("runNow：未来未到期的计划也能手动运行；并发第二次版本已变 409", async () => {
+    const future = new Date(Date.now() + 5 * 60_000);
+    const { service, dispatchEvent } = makeService({
+      schedules: [seedSchedule({ nextRunAt: future })],
+      automations: [seedAutomation()],
+    });
+
+    const results = await Promise.allSettled([
+      service.runNow(ALICE, SCHEDULE_ID),
+      service.runNow(ALICE, SCHEDULE_ID),
+    ]);
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter(
+      (r): r is PromiseRejectedResult => r.status === "rejected",
+    );
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].reason.errorCode).toBe(
+      "PERSONAL_AUTOMATION_SCHEDULE_INVALID_STATE",
+    );
+    expect(dispatchEvent).toHaveBeenCalledTimes(1);
   });
 
   it("list：按 ownerUserId 分页隔离，不泄露他人计划", async () => {

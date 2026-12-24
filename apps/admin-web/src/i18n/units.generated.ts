@@ -53,6 +53,7 @@ export type I18nUnit =
   | 'serviceRequests'
   | 'complianceChecks'
   | 'personalAutomations'
+  | 'personalAutomationSchedules'
   | 'operationQuality'
   | 'shell'
   | 'shared'
@@ -148,6 +149,7 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   serviceRequests: () => import('../locales/groups/bundle/serviceRequests'),
   complianceChecks: () => import('../locales/groups/bundle/complianceChecks'),
   personalAutomations: () => import('../locales/groups/bundle/personalAutomations'),
+  personalAutomationSchedules: () => import('../locales/groups/bundle/personalAutomationSchedules'),
   operationQuality: () => import('../locales/groups/bundle/operationQuality'),
   shared: () => import('../locales/groups/bundle/shared'),
   rest: () => import('../locales/groups/bundle/rest'),

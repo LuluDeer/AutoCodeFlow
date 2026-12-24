@@ -457,6 +457,7 @@ export default {
   'nav.serviceRequests': '服务台申请',
   'nav.complianceChecks': '合规巡检',
   'nav.personalAutomations': '个人自动化',
+  'nav.personalAutomationSchedules': '调度计划',
   'nav.operationQuality': '运行质量汇总',
   'nav.agentQuality': '回答质量分析',
   'nav.privacy': '隐私与合规',
@@ -490,6 +491,8 @@ export default {
   'palette.pageNav.serviceRequestsDesc': '动态表单服务申请与审批处理',
   'palette.pageNav.complianceChecksDesc': '合规检查项模板、巡检运行与结果',
   'palette.pageNav.personalAutomationsDesc': '个人「当…则…」规则与运行日志',
+  'palette.pageNav.personalAutomationSchedulesDesc':
+    '个人自动化 cron 计划、下次运行与手动触发',
   'palette.pageNav.operationQualityDesc': '客观执行成功率与 Top5 失败/降级工具汇总',
   'palette.pageNav.agentQualityDesc': 'AI 回答点赞点踩反馈与质量趋势分析',
   'palette.pageNav.privacyDesc': '员工数据导出与匿名化删除，双人审批留痕',

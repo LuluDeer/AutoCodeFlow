@@ -583,6 +583,10 @@ export const router = createBrowserRouter(
           element: gatedPage(['personalAutomations'], () => import('./pages/personal-automations/PersonalAutomationsPage')),
         },
         {
+          path: 'personal-automation-schedules',
+          element: gatedPage(['personalAutomationSchedules'], () => import('./pages/personal-automation-schedules/PersonalAutomationSchedulesPage')),
+        },
+        {
           path: 'asset-transfers',
           element: (
             <RequireAdmin>

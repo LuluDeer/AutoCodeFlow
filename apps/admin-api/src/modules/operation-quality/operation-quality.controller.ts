@@ -55,7 +55,7 @@ export class OperationQualityController {
   @Get("snapshots")
   @ApiOperation({
     summary: "分页列出可见质量快照（ADMIN 全量；普通用户仅本人）",
-    description: "支持 scope / status / from / to 过滤。",
+    description: "支持按统计范围、结果状态与时间范围过滤。",
   })
   @ApiOkResponse({ type: OperationQualitySnapshotListDto })
   listSnapshots(

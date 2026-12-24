@@ -1,6 +1,9 @@
 /**
  * R49 / Wave 12 (W12-3) 生产静态构建产物 · 第 4 级浏览器真机闭环验收。
  *
+ * CI-SKIP: 第 4 级生产构建用例需本机真 PG/Redis + 真 Nest admin-api + npm build/vite preview + Chromium，CI 无该夹具；手工执行见 docs/AGENT_HANDOFF.md。
+ * review_by: 2027-01-31 — 复查口径：迁入现有 PG/Redis/Chromium job 后摘除 CI-SKIP；未复查前不得到期静默保留。
+ *
  * 与 wave7-pages-real-stack.spec.ts（Vite dev 产物）不同，本 spec 专门验收
  * `npm run build` 产出的 `apps/admin-web/dist/` 静态资源经 `vite preview`
  * 提供服务后的真实用户路径：真实 Chromium + 真实静态 bundle + 真实 admin-api

@@ -18,7 +18,9 @@ import {
   PersonalAutomationCooldownRedisClient,
   PersonalAutomationCooldownStore,
   personalAutomationCooldownKey,
+  resolveCooldownRedisConnection,
 } from "../personal-automation-cooldown.store";
+import { parseRedisEndpointList } from "../../../config/configuration";
 import { PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX } from "../personal-automations.constants";
 
 interface EvalCall {
@@ -69,32 +71,59 @@ class LuaOnlyCooldownRedis implements PersonalAutomationCooldownRedisClient {
   }
 }
 
-const mockRedisInstances: Array<{
+interface MockRedisInstance {
+  kind: "standalone" | "cluster";
   opts: Record<string, unknown>;
+  args: unknown[];
   on: jest.Mock;
   connect: jest.Mock;
   quit: jest.Mock;
   disconnect: jest.Mock;
   eval: jest.Mock;
-}> = [];
+}
+
+const mockRedisInstances: MockRedisInstance[] = [];
+const mockClusterInstances: MockRedisInstance[] = [];
 
 jest.mock("ioredis", () => {
-  const RedisMock = jest.fn((opts: Record<string, unknown>) => {
-    const inst = {
-      opts,
+  const makeInstance = (
+    kind: "standalone" | "cluster",
+    args: unknown[],
+  ): MockRedisInstance => {
+    const inst: MockRedisInstance = {
+      kind,
+      opts: (args[args.length - 1] ?? {}) as Record<string, unknown>,
+      args,
       on: jest.fn(),
       connect: jest.fn().mockResolvedValue(undefined),
       quit: jest.fn().mockResolvedValue("OK"),
       disconnect: jest.fn(),
       eval: jest.fn().mockResolvedValue(1),
     };
-    mockRedisInstances.push(inst);
+    (kind === "cluster" ? mockClusterInstances : mockRedisInstances).push(inst);
     return inst;
-  });
-  return { __esModule: true, default: RedisMock };
+  };
+  const ClusterMock = jest.fn(
+    (nodes: unknown, options?: Record<string, unknown>) =>
+      makeInstance(
+        "cluster",
+        options === undefined ? [nodes] : [nodes, options],
+      ),
+  );
+  const RedisMock = jest.fn((opts: Record<string, unknown>) =>
+    makeInstance("standalone", [opts]),
+  );
+  (RedisMock as unknown as { Cluster: unknown }).Cluster = ClusterMock;
+  return {
+    __esModule: true,
+    default: RedisMock,
+    Cluster: ClusterMock,
+  };
 });
 
-function makeConfigService(): ConfigService {
+function makeConfigService(
+  overrides: Record<string, unknown> = {},
+): ConfigService {
   return {
     get: jest.fn((key: string, fallback?: unknown) => {
       const values: Record<string, unknown> = {
@@ -102,6 +131,7 @@ function makeConfigService(): ConfigService {
         "redis.port": 6380,
         "redis.password": "secret",
         "redis.db": 3,
+        ...overrides,
       };
       return key in values ? values[key] : fallback;
     }),
@@ -138,6 +168,7 @@ function captureWarn(store: PersonalAutomationCooldownStore): jest.SpyInstance {
 describe("PersonalAutomationCooldownStore（跨副本 Redis 原子窗）", () => {
   beforeEach(() => {
     mockRedisInstances.length = 0;
+    mockClusterInstances.length = 0;
   });
 
   it("键名为 acf:pa:cooldown:<sha256(ownerUserId + NUL + ruleId)>，裸 id 不进入键空间", () => {
@@ -319,5 +350,209 @@ describe("PersonalAutomationCooldownStore（跨副本 Redis 原子窗）", () =>
     expect((store as unknown as { testClient: unknown }).testClient).toBeNull();
     expect((store as unknown as { client: unknown }).client).toBeNull();
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("parseRedisEndpointList：解析 host:port / [IPv6]:port，丢弃非法/URL/凭据混入条目，空列表返回 undefined", () => {
+    expect(
+      parseRedisEndpointList(
+        " 10.0.0.1:26379 , [2001:db8::1]:26380 ,bad,bad:abc,host:0,host:70000,missingport,,host:6379 ,evil.com/path:6379,user@host:6379 ",
+      ),
+    ).toEqual([
+      { host: "10.0.0.1", port: 26379 },
+      { host: "2001:db8::1", port: 26380 },
+      { host: "host", port: 6379 },
+    ]);
+    expect(parseRedisEndpointList(undefined)).toBeUndefined();
+    expect(parseRedisEndpointList("")).toBeUndefined();
+    expect(parseRedisEndpointList(" , , bad ")).toBeUndefined();
+  });
+
+  it("resolveCooldownRedisConnection：优先级 cluster > sentinel > standalone，非法/空列表回落", () => {
+    const clusterPlan = resolveCooldownRedisConnection(
+      makeConfigService({
+        "redis.clusterNodes": [{ host: "c1", port: 7000 }],
+        "redis.sentinelHosts": [{ host: "s1", port: 26379 }],
+      }),
+    );
+    expect(clusterPlan.mode).toBe("cluster");
+
+    const sentinelPlan = resolveCooldownRedisConnection(
+      makeConfigService({
+        "redis.sentinelHosts": [{ host: "s1", port: 26379 }],
+        "redis.sentinelName": "  custom-master  ",
+      }),
+    );
+    expect(sentinelPlan.mode).toBe("sentinel");
+    if (sentinelPlan.mode === "sentinel") {
+      expect(sentinelPlan.options.name).toBe("custom-master");
+      expect(sentinelPlan.options.sentinels).toEqual([
+        { host: "s1", port: 26379 },
+      ]);
+      expect(sentinelPlan.options.db).toBe(3);
+    }
+
+    // sentinelName 空白时回落默认 mymaster
+    const defaultNamePlan = resolveCooldownRedisConnection(
+      makeConfigService({
+        "redis.sentinelHosts": "s1:26379",
+        "redis.sentinelName": "   ",
+      }),
+    );
+    expect(defaultNamePlan.mode).toBe("sentinel");
+    if (defaultNamePlan.mode === "sentinel") {
+      expect(defaultNamePlan.options.name).toBe("mymaster");
+      expect(defaultNamePlan.options.sentinels).toEqual([
+        { host: "s1", port: 26379 },
+      ]);
+    }
+
+    // 空数组 / 全非法条目 / 空白串均视为未配置，回落单节点
+    for (const bad of [[], "bad,host:0", "   ", [{ host: "", port: 6379 }]]) {
+      const fallbackPlan = resolveCooldownRedisConnection(
+        makeConfigService({
+          "redis.clusterNodes": bad,
+          "redis.sentinelHosts": bad,
+        }),
+      );
+      expect(fallbackPlan.mode).toBe("standalone");
+      if (fallbackPlan.mode === "standalone") {
+        expect(fallbackPlan.options.host).toBe("127.0.0.1");
+        expect(fallbackPlan.options.port).toBe(6380);
+        expect(fallbackPlan.options.db).toBe(3);
+        expect(fallbackPlan.options).not.toHaveProperty("sentinels");
+      }
+    }
+  });
+
+  it("Sentinel 模式：new Redis({ sentinels, name, ... })，保留密码/超时/lazyConnect/清理，tryAcquire 走单 Lua", async () => {
+    const store = new PersonalAutomationCooldownStore(
+      makeConfigService({
+        "redis.sentinelHosts": [
+          { host: "s1", port: 26379 },
+          { host: "s2", port: 26380 },
+        ],
+        "redis.sentinelName": "mymaster",
+      }),
+    );
+    expect(await store.tryAcquire("owner-1", "rule-1", 5000)).toBe(true);
+    expect(mockClusterInstances).toHaveLength(0);
+    expect(mockRedisInstances).toHaveLength(1);
+    const inst = mockRedisInstances[0];
+    expect(inst.opts).toMatchObject({
+      sentinels: [
+        { host: "s1", port: 26379 },
+        { host: "s2", port: 26380 },
+      ],
+      name: "mymaster",
+      password: "secret",
+      db: 3,
+      commandTimeout: 3000,
+      maxRetriesPerRequest: 1,
+      lazyConnect: true,
+    });
+    expect(inst.opts).not.toHaveProperty("host");
+    expect(inst.connect).toHaveBeenCalledTimes(1);
+    expect(inst.eval).toHaveBeenCalledWith(
+      expect.stringContaining("redis.call('SET'"),
+      1,
+      personalAutomationCooldownKey("owner-1", "rule-1"),
+      expect.any(String),
+      "5000",
+    );
+
+    await store.onModuleDestroy();
+    expect(inst.quit).toHaveBeenCalledTimes(1);
+    expect(inst.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("Cluster 模式：new Redis.Cluster(nodes, { redisOptions })，强制 db=0，支持 TLS 配置，onModuleDestroy 断开", async () => {
+    const store = new PersonalAutomationCooldownStore(
+      makeConfigService({
+        "redis.clusterNodes": [
+          { host: "c1", port: 17000 },
+          { host: "c2", port: 17001 },
+        ],
+        "redis.db": 5,
+        "redis.tls": true,
+        "redis.tlsRejectUnauthorized": false,
+      }),
+    );
+    expect(await store.tryAcquire("owner-2", "rule-c", 4000)).toBe(true);
+    expect(mockRedisInstances).toHaveLength(0);
+    expect(mockClusterInstances).toHaveLength(1);
+    const inst = mockClusterInstances[0];
+    expect(inst.args[0]).toEqual([
+      { host: "c1", port: 17000 },
+      { host: "c2", port: 17001 },
+    ]);
+    expect(inst.opts).toMatchObject({
+      lazyConnect: true,
+      redisOptions: expect.objectContaining({
+        db: 0,
+        password: "secret",
+        commandTimeout: 3000,
+        maxRetriesPerRequest: 1,
+        lazyConnect: true,
+        tls: { rejectUnauthorized: false },
+      }),
+    });
+    expect(inst.connect).toHaveBeenCalledTimes(1);
+    expect(inst.eval).toHaveBeenCalledWith(
+      expect.stringContaining("redis.call('SET'"),
+      1,
+      personalAutomationCooldownKey("owner-2", "rule-c"),
+      expect.any(String),
+      "4000",
+    );
+    const errHandler = inst.on.mock.calls.find((c) => c[0] === "error")?.[1] as
+      ((err: Error) => void) | undefined;
+    expect(errHandler).toBeDefined();
+    errHandler?.(new Error("cluster down"));
+
+    await store.onModuleDestroy();
+    expect(inst.quit).toHaveBeenCalledTimes(1);
+    expect(inst.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("configuration 工厂：REDIS_SENTINEL_HOSTS / REDIS_SENTINEL_NAME / REDIS_CLUSTER_NODES 解析进 redis.*", async () => {
+    const prev = {
+      REDIS_SENTINEL_HOSTS: process.env.REDIS_SENTINEL_HOSTS,
+      REDIS_SENTINEL_NAME: process.env.REDIS_SENTINEL_NAME,
+      REDIS_CLUSTER_NODES: process.env.REDIS_CLUSTER_NODES,
+      NODE_ENV: process.env.NODE_ENV,
+    };
+    try {
+      process.env.NODE_ENV = "development";
+      delete process.env.REDIS_SENTINEL_HOSTS;
+      delete process.env.REDIS_SENTINEL_NAME;
+      delete process.env.REDIS_CLUSTER_NODES;
+      const loadDefaults = (await import("../../../config/configuration"))
+        .default;
+      expect(loadDefaults().redis).toMatchObject({
+        sentinelHosts: undefined,
+        sentinelName: "mymaster",
+        clusterNodes: undefined,
+      });
+
+      process.env.REDIS_SENTINEL_HOSTS = "s1:26379, bad ,s2:26380";
+      process.env.REDIS_SENTINEL_NAME = "prod-master";
+      process.env.REDIS_CLUSTER_NODES = "c1:7000,c2:7001";
+      expect(loadDefaults().redis).toMatchObject({
+        sentinelHosts: [
+          { host: "s1", port: 26379 },
+          { host: "s2", port: 26380 },
+        ],
+        sentinelName: "prod-master",
+        clusterNodes: [
+          { host: "c1", port: 7000 },
+          { host: "c2", port: 7001 },
+        ],
+      });
+    } finally {
+      for (const [k, v] of Object.entries(prev)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 });

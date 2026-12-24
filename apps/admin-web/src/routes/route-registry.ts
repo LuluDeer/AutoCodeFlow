@@ -409,6 +409,14 @@ export const ROUTES: readonly RouteDescriptor[] = [
     adminOnly: false,
   },
   {
+    path: '/personal-automation-schedules',
+    labelKey: 'nav.personalAutomationSchedules',
+    descriptionKey: 'palette.pageNav.personalAutomationSchedulesDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
+  {
     path: '/agent-quality',
     labelKey: 'nav.agentQuality',
     descriptionKey: 'palette.pageNav.agentQualityDesc',
@@ -778,6 +786,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
       '/service-requests',
       '/compliance-checks',
       '/personal-automations',
+      '/personal-automation-schedules',
       '/operation-quality',
       '/onboarding',
       '/search',

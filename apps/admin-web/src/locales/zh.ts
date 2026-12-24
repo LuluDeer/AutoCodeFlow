@@ -62,6 +62,7 @@ import kbComments from './groups/kbComments.zh';
 import serviceRequests from './groups/serviceRequests.zh';
 import complianceChecks from './groups/complianceChecks.zh';
 import personalAutomations from './groups/personalAutomations.zh';
+import personalAutomationSchedules from './groups/personalAutomationSchedules.zh';
 import operationQuality from './groups/operationQuality.zh';
 import shell from './groups/shell.zh';
 import shared from './groups/shared.zh';
@@ -193,5 +194,6 @@ export default {
   ...serviceRequests,
   ...complianceChecks,
   ...personalAutomations,
+  ...personalAutomationSchedules,
   ...operationQuality,
 } as const;

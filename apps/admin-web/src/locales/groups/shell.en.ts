@@ -493,6 +493,7 @@ export default {
   'nav.serviceRequests': 'Service Requests',
   'nav.complianceChecks': 'Compliance Checks',
   'nav.personalAutomations': 'Personal Automations',
+  'nav.personalAutomationSchedules': 'Automation Schedules',
   'nav.operationQuality': 'Operation Quality',
   'nav.agentQuality': 'Answer Quality',
   'nav.privacy': 'Privacy & Compliance',
@@ -526,6 +527,8 @@ export default {
   'palette.pageNav.serviceRequestsDesc': 'Dynamic-form service requests and fulfillment',
   'palette.pageNav.complianceChecksDesc': 'Checklist templates, runs and results',
   'palette.pageNav.personalAutomationsDesc': 'Personal when-then rules and run history',
+  'palette.pageNav.personalAutomationSchedulesDesc':
+    'Personal automation cron schedules, next runs and manual triggers',
   'palette.pageNav.operationQualityDesc': 'Objective execution success rate and top failures',
   'palette.pageNav.agentQualityDesc': 'Thumbs up/down feedback and answer quality trends',
   'palette.pageNav.privacyDesc': 'Employee data export and anonymized erasure with dual approval',

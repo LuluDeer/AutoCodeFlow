@@ -108,7 +108,7 @@ export class PersonalAutomationEventsListener implements OnModuleInit {
       const handler = this.payloadHandlers[binding.event];
       if (!handler) {
         throw new Error(
-          `automation event catalog: missing listener handler for "${binding.event}"`,
+          `个人自动化事件目录缺少事件「${binding.event}」的监听处理器`,
         );
       }
       this.bus.on(binding.event, (event: unknown) => {

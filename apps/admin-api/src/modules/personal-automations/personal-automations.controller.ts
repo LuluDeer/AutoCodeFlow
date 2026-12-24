@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   HttpCode,
+  Logger,
   Param,
   Patch,
   Post,
@@ -25,6 +26,7 @@ import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { PersonalAutomationsService } from "./personal-automations.service";
+import { PersonalAutomationScheduleService } from "./personal-automation-schedule.service";
 import { CreatePersonalAutomationDto } from "./dto/create-personal-automation.dto";
 import { UpdatePersonalAutomationDto } from "./dto/update-personal-automation.dto";
 import { TogglePersonalAutomationDto } from "./dto/toggle-personal-automation.dto";
@@ -41,14 +43,20 @@ import {
  *
  * 全部端点只认 JWT 当前用户：规则与运行记录按 `ownerUserId = String(user.id)`
  * 隔离，非本人访问他人规则 / 运行记录一律 404（不泄露存在性）。
- * 规则触发配置本轮只存不调度；`dispatchEvent` 服务方法供后续事件接线。
+ * 规则写路径成功后 best-effort 即时收敛 cron 计划（失败不影响端点成功语义），
+ * 计划读面与手动运行在 `personal-automation-schedules` 控制器。
  */
 @ApiTags("Personal Automations")
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller("personal-automations")
 export class PersonalAutomationsController {
-  constructor(private readonly automations: PersonalAutomationsService) {}
+  private readonly logger = new Logger(PersonalAutomationsController.name);
+
+  constructor(
+    private readonly automations: PersonalAutomationsService,
+    private readonly schedules: PersonalAutomationScheduleService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -68,11 +76,13 @@ export class PersonalAutomationsController {
       "校验触发类型 / 动作类型白名单与配置；schedule 要求 5/6 段 cron；每用户最多 50 条。",
   })
   @ApiCreatedResponse({ type: PersonalAutomationViewDto })
-  create(
+  async create(
     @CurrentUser() user: AuthUser,
     @Body() dto: CreatePersonalAutomationDto,
   ): Promise<PersonalAutomationViewDto> {
-    return this.automations.create(user, dto);
+    const view = await this.automations.create(user, dto);
+    await this.syncScheduleQuietly(view.id);
+    return view;
   }
 
   // 静态段 `runs` 必须声明在 `:id` 之前，避免被动态段吞掉。
@@ -120,12 +130,14 @@ export class PersonalAutomationsController {
     description: "字段缺省保留旧值；生效触发类型 / 动作类型与配置重新校验。",
   })
   @ApiOkResponse({ type: PersonalAutomationViewDto })
-  update(
+  async update(
     @CurrentUser() user: AuthUser,
     @Param("id", ParseUuidShapePipe) id: string,
     @Body() dto: UpdatePersonalAutomationDto,
   ): Promise<PersonalAutomationViewDto> {
-    return this.automations.update(user, id, dto);
+    const view = await this.automations.update(user, id, dto);
+    await this.syncScheduleQuietly(view.id);
+    return view;
   }
 
   @Post(":id/toggle")
@@ -136,12 +148,14 @@ export class PersonalAutomationsController {
     description: "条件写：并发状态变更未命中时返回 409 INVALID_STATE。",
   })
   @ApiOkResponse({ type: PersonalAutomationViewDto })
-  toggle(
+  async toggle(
     @CurrentUser() user: AuthUser,
     @Param("id", ParseUuidShapePipe) id: string,
     @Body() dto: TogglePersonalAutomationDto,
   ): Promise<PersonalAutomationViewDto> {
-    return this.automations.toggle(user, id, dto);
+    const view = await this.automations.toggle(user, id, dto);
+    await this.syncScheduleQuietly(view.id);
+    return view;
   }
 
   @Delete(":id")
@@ -151,11 +165,12 @@ export class PersonalAutomationsController {
     summary: "删除个人自动化规则及其运行记录（仅本人）",
   })
   @ApiNoContentResponse({ description: "已删除" })
-  remove(
+  async remove(
     @CurrentUser() user: AuthUser,
     @Param("id", ParseUuidShapePipe) id: string,
   ): Promise<void> {
-    return this.automations.remove(user, id);
+    await this.automations.remove(user, id);
+    await this.syncScheduleQuietly(id);
   }
 
   @Post(":id/run")
@@ -172,5 +187,23 @@ export class PersonalAutomationsController {
     @Param("id", ParseUuidShapePipe) id: string,
   ): Promise<PersonalAutomationRunViewDto> {
     return this.automations.run(user, id);
+  }
+
+  /**
+   * 规则写成功后的计划即时收敛：失败只 warn，不影响端点已成功的结果。
+   *
+   * 非法 cron 在 `syncForAutomation` 内抛稳定错误码；此处吞掉后下一拍 cron 仍会
+   * 按同一校验跳过该规则，不会产生半成品计划。
+   */
+  private async syncScheduleQuietly(automationId: string): Promise<void> {
+    try {
+      await this.schedules.syncByAutomationId(automationId);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `personal automation schedule sync skipped for ${automationId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 }

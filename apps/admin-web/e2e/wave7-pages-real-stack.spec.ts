@@ -1,6 +1,9 @@
 /**
  * R46 Wave 6/7 企业场景页面 · 真栈浏览器路径验收（第 4 级）。
  *
+ * CI-SKIP: 第 4 级真栈用例需本机真 PG/Redis + 真 Nest admin-api + Vite dev + Chromium，CI 无该夹具；手工执行见 docs/AGENT_HANDOFF.md。
+ * review_by: 2027-01-31 — 复查口径：迁入现有 PG/Redis/Chromium job 后摘除 CI-SKIP；未复查前不得到期静默保留。
+ *
  * 真实 Chromium + 真实 admin-web Vite 产物 + 真实 admin-api + 真实 PG/Redis。
  * 只断言真实 DOM 与真实 HTTP 响应；不使用任何传输层 mock / 内存替身。
  *

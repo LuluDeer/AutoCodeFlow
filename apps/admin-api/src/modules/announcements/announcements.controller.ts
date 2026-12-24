@@ -129,7 +129,7 @@ export class AnnouncementsController {
   @HttpCode(200)
   @ApiOperation({
     summary: "归档公告（draft/published → archived，仅管理员）",
-    description: "条件写 status IN ('draft','published')；重复归档返回 409。",
+    description: "条件写：仅草稿或已发布状态可归档；重复归档返回 409。",
   })
   @ApiOkResponse({ type: AnnouncementViewDto })
   archive(

@@ -14,6 +14,19 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-25 · Wave 14 / R51 真 Redis 多拓扑多副本与调度计划页面）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 13 (`e4befc0ee`) 之上叠加本轮（本地未提交）。0 新迁移，总量仍 **271**；真 PG `autoflow_r51_e2e` 与 `autoflow_r51_replica` 均实查 271 条已应用。 |
+| W14-1 Redis Sentinel/Cluster 多容器验收 | `PersonalAutomationCooldownStore` 扩为三模式（cluster > sentinel > standalone，Cluster 强制 db=0），`configuration.ts` 新增 `REDIS_SENTINEL_HOSTS` / `REDIS_SENTINEL_NAME` / `REDIS_CLUSTER_NODES`（非法条目逐条丢弃）；新增 `scripts/verify-r51-redis-topologies.sh`：真 docker 起 Sentinel 1M+1R+3S 与 Cluster 3M+3R，4 个独立 `node:24-alpine` worker 进程跑编译后 store。最终 run 28s：Sentinel failover 前 **winners=1/losers=3**、PTTL 14482ms，stop master 后 **2977ms** 完成切主，换新 key 仍 **1/3**、PTTL 14457ms；Cluster 同 key **1/3**、PTTL 14495ms，3 个不同 key 并发 **3/0**（槽位 8082/2653/13612）。`hadFailOpen=false`，既有 `infra-redis-1` 前后 healthy、无 FLUSHALL、0 残留。 |
+| W14-2 双 API 副本进程级去抖 | 新增 `scripts/verify-r51-multiprocess.sh`：DROP/CREATE `autoflow_r51_replica` + 271 迁移 + 构建，起两个独立 `node dist/main.js`（3186/3187）共享真 PG/Redis，**未关 cron**（LeaderGate 正常选主）。真 HTTP 并发同一 mention 事件：轮 1 两侧各 201、`personal_automation_runs` **恰 1 行** / `runCount=1`，Redis `SET NX` 竞争 **2 次（相隔 3ms）**、PTTL 1570ms；冷却过期后轮 2 **runs=2**；`SIGKILL` 副本 A 后向 B 单发 **runs=3**。整脚本 32.4s，无残留进程。 |
+| W14-3 调度计划页面 + 即时物化 | 新增 `/personal-automation-schedules` 页面（`PersonalAutomationSchedulesPanel`：规则名关联、cron/下次/上次/状态、立即运行、分页、空/错态；30 个中英键，单测 5/5）与路由/侧栏/命令面板/i18n 单元接线。规则 create/update/toggle/remove 成功后 `syncByAutomationId` 即时 upsert/清理计划（best-effort，失败只 warn）。**实测抓修 `runNow` 真缺陷**：旧条件要求 `nextRunAt <= now()+1min`，`*/5` 计划 80% 时间手动运行 409；改为不要求到期 + PG `xmin` 行版本乐观锁（`updatedAt` 因微秒/毫秒精度不可作版本），并发双击只一方成功。schedule 单测 14/14、personal-automations **5 suites / 69 例**全绿。 |
+| W14-4 浏览器真机（第 4 级） | 新增 `apps/admin-web/e2e/wave14-pages-real-stack.spec.ts` **2/2**（真 Chromium + Vite dev + 真 Nest + 真 PG/Redis，3.1s）：`/operation-quality` API 播种快照 → 汇总卡数值与 HTTP 一致 → 历史行 → 详情抽屉（`成功率/成功` 与详情 HTTP 一致）；`/personal-automation-schedules` 建 `*/5` 规则 → 10s 内物化 → 页面行含规则名/cron/下次时间 → 立即运行 HTTP 2xx 且 `lastStatus=ok`、DOM 刷新。证据 `artifacts/verification/wave14-browser/`（2 JSON + 4 PNG + 日志，gitignored）。 |
+| 验收级别与实测 | **第 4 级**：W14-2 双真 API 进程 + 真 PG/Redis 32.4s、W14-4 真浏览器 2/2。**第 3 级**：W14-1 真 docker 多容器 + 4 进程 4 轮拓扑断言。**第 2 级**：personal-automations 69 例、cooldown store 14 例、schedule 14 例；`make check` **10/10**、web 全量 vitest **673/673 文件 / 5577 passed + 1 skipped**；跨面守卫全绿（`check:size-caps` 仅 5 个既有历史文件红，非本轮新增）；真名泄漏仅历史证据链（非新增）。 |
+| 顺带修 | `check-user-facing-language` 自检 29/29：枚举字面量豁免改为大小写敏感，`Failed to 保存` 不再被 `failed` 误吞；事件目录 4 条不变量错误中文化；3 条 OpenAPI 描述中文化并重导 `openapi.json` + 英文映射（5313 节点全有英文）；Wave 7/11/14 三个真栈 spec 补 `CI-SKIP` 头注，`check:admin-web-e2e-wired` 75/75 有归属。 |
+| 已知边界 | ① Sentinel/Cluster 支持仅覆盖个人自动化冷却窗，BullMQ 等其他 Redis 消费者仍单节点；② Sentinel 未测 TLS/`sentinelPassword`/多 replica，未测长连接客户端跨 failover 自动重连；③ Cluster 未测 slot 迁移与 master 故障；④ 多副本为同机多进程 + 独立容器端口，不覆盖跨主机网络分区；⑤ 浏览器用例为第 4 级本机真栈、CI 未跑（已按既有口径 CI-SKIP）；⑥ Redis 不可用期去抖仍 fail-open（有意取舍）。 |
+
 ## 本次交接（2026-12-25 · Wave 13 / R50 跨副本 Redis 去抖与执行器/LLM 真机链路）
 
 | 项 | 内容 |
