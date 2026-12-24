@@ -14,6 +14,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-24 · Wave 12 / R49 W11-2/3/4 真 PG 断言与生产构建浏览器验收）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 11 (`542bc159a`) 之上叠加本轮（本地未提交）。0 新迁移，总量仍 **271**；真 PG `autoflow_r49_pg` 与 `autoflow_r49_browser` 均实查 271 条已应用。 |
+| W12-1 W11-2/3 真 PG 断言 | 新增 `wave11-real-pg.spec.ts` **3/3**（真 PG + 真 TypeORM Repository + 生产 Service 直装 + 真 `AuditService`）：① `ApprovalPolicySnapshotService` 真插 `agent_sessions`/`agent_approvals`，`record` 落 64 位 hex 指纹 `policy_snapshot`、同指纹幂等、漂移追加 `policy_snapshot` + `drift_detected`（`policyJson` 仅 `{previousHash,currentHash}`），`verify` `matched=false`、`list` 3 行时间正序、越权 404/403；② `MeetingConclusionsService` 真插 `meeting_notes`，`generate` 落结构化结论（summary/decisions/risks/owners/nextSteps 一致、`degraded=false`）、重复 409、条件 UPDATE `upsert`、CAS `finalize` + 定稿后 409、无关键词纪要降级 `degraded=true` 不编造、真 `audit_logs` 落 3 类 action 且 detail 无正文原文。 |
+| W12-2 W11-4 审计单资源真 PG 断言 | 新增 `audit-resource-read-real-pg.spec.ts` **6/6**（真 `AuditService` / `AuditController` / `RolesGuard` 直装）：真插 `tasks` / `project_members` / `employee` / `employee_grant` / `audit_logs`，断言 task owner 仅读本任务 2 条且非 owner 403 不触审计表、project admin 可读 viewer 403、active grant 可读 revoked 403、未知 resource 仅 ADMIN、分页与 action 过滤精确、全局 `findAll` 仍 ADMIN-only（真 supertest HTTP 403/200）。未发现 W11-4 生产缺陷。 |
+| W12-3 生产静态构建第 4 级浏览器验收 | 新增 `apps/admin-web/e2e/wave11-production-build.spec.ts` **3/3**：真 `npm run build` hash chunk + `vite preview --host 127.0.0.1 --port 5176` + 真 Nest admin-api + 真 PG/Redis。断言静态产物无 `/@vite/client`；结构化护栏预览（`evaluate-structured` DOM 与 HTTP 200 一致）、公告草稿→发布闭环、`/operation-quality` + `/meeting-notes` + 命令面板入口渲染，全程 `pageerror === []`。证据 `artifacts/verification/wave11-prod-browser/`（3 JSON + 6 PNG，gitignored）。发现的部署配置注意：跨源静态预览需 `CORS_ALLOWED_ORIGINS=http://127.0.0.1:5176,http://localhost:5176`，macOS `vite preview --host localhost` 仅监听 IPv6 ⇒ 固定 `--host 127.0.0.1`；均非产品代码缺陷。 |
+| 验收级别与实测 | **第 4 级（生产静态构建 + 真 Chromium）已实测**：3/3；连同 Wave 9/11 的 Vite dev 真机 6/6，浏览器路径累计 9 条全绿。**第 3 级（真 PG 进程内）**：`wave11-real-pg.spec.ts` 3/3、`audit-resource-read-real-pg.spec.ts` 6/6，连同 Wave 8/9/10/11 真 PG 断言共 17 例全绿；271 迁移全应用。**第 2 级**：`make check` 9/9 全绿；跨面守卫全绿；真名泄漏仅历史证据链 1 行（非新增）。 |
+| 已知边界 | ① 规则级去抖仍为进程内内存态、多副本不共享；② 生产静态构建浏览器验收使用全新迁移库无执行/快照/纪要种子，质量卡与纪要列表为 0 值渲染；③ 未证明执行器/LLM 链路、公告跨用户已读回执与审批闭环；④ 通知审计为 fire-and-forget；⑤ W11-2 漂移证据链实际为 3 行（首次 1 + 漂移 2），与单测口径一致。 |
+
 ## 本次交接（2026-12-24 · Wave 11 / R48 通知脱敏审计与参考库候选 #4/#7/#8/#9 落地）
 
 | 项 | 内容 |
