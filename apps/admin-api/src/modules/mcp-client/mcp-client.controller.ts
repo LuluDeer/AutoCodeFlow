@@ -131,8 +131,14 @@ export class McpClientController {
     description:
       "成功落 status=connected；失败落 status=error 与脱敏 lastError，结果体同时返回。",
   })
-  connect(@Param("id", ParseUUIDPipe) id: string) {
-    return this.mcpClientService.connect(id);
+  connect(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.mcpClientService.connect(id, {
+      subjectKind: "user",
+      subjectId: String(user.id),
+    });
   }
 
   @Post(":id/invoke")
@@ -146,7 +152,11 @@ export class McpClientController {
   invoke(
     @Param("id", ParseUUIDPipe) id: string,
     @Body() dto: InvokeMcpToolDto,
+    @CurrentUser() user: AuthUser,
   ) {
-    return this.mcpClientService.invoke(id, dto.toolName, dto.args);
+    return this.mcpClientService.invoke(id, dto.toolName, dto.args, {
+      subjectKind: "user",
+      subjectId: String(user.id),
+    });
   }
 }

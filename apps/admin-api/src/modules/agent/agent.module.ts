@@ -268,6 +268,7 @@ import { McpClientModule } from "../mcp-client/mcp-client.module";
     AgentEventStreamService,
     // R40 统一审批中心：批量决策须经底层 grant/deny（保留 CAS / once 派生 / 事件）。
     AgentApprovalsService,
+    AgentApprovalWakeupService,
   ],
 })
 export class AgentModule implements OnModuleInit {

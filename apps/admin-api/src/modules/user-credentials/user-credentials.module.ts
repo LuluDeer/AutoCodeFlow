@@ -2,6 +2,8 @@ import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { SecretsCryptoModule } from "../../common/secrets/secrets-crypto.module";
 import { AuditModule } from "../audit/audit.module";
+import { SystemConfigModule } from "../config/config.module";
+import { CredentialRefreshService } from "./credential-refresh.service";
 import { CredentialGrant } from "./entities/credential-grant.entity";
 import { UserCredential } from "./entities/user-credential.entity";
 import { UserCredentialsController } from "./user-credentials.controller";
@@ -32,9 +34,10 @@ import { UserCredentialsService } from "./user-credentials.service";
     TypeOrmModule.forFeature([UserCredential, CredentialGrant]),
     SecretsCryptoModule,
     AuditModule,
+    SystemConfigModule,
   ],
   controllers: [UserCredentialsController],
-  providers: [UserCredentialsService],
+  providers: [UserCredentialsService, CredentialRefreshService],
   exports: [UserCredentialsService],
 })
 export class UserCredentialsModule {}

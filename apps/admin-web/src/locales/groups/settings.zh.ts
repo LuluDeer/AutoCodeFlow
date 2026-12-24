@@ -161,6 +161,12 @@ export default {
   'eventSub.eventType.orchestrationNodeRunCompleted':
     '编排节点完成（orchestration.node.run.completed）',
   'eventSub.eventType.orchestrationRunFinished': '编排运行结束（orchestration.run.finished）',
+  'eventSub.eventType.orchestrationGateDecided':
+    '闸门裁决（orchestration.gate.decided）',
+  'eventSub.eventType.orchestrationMergeDecided':
+    '汇合裁决（orchestration.merge.decided）',
+  'eventSub.eventType.orchestrationTaskCompleted':
+    '脚本/SOP 任务完成（orchestration.task.completed）',
   'eventSub.field.enabled': '启用',
   'eventSub.field.eventTypes': '订阅事件（1-10 个）',
   'eventSub.field.eventTypesPlaceholder': '选择要订阅的平台事件',

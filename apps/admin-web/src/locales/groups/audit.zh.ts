@@ -224,6 +224,7 @@ export default {
   'audit.action.authorization_token_issue': '签发应用授权令牌',
   'audit.action.credential_create': '新建个人凭据',
   'audit.action.credential_rotate': '轮换个人凭据',
+  'audit.action.credential_refresh_success': '手动刷新个人凭据',
   'audit.action.credential_revoke': '撤销个人凭据',
   'audit.action.credential_grant': '下发个人凭据授权',
   'audit.action.credential_grant_revoke': '收回个人凭据授权',

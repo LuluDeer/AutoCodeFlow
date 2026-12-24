@@ -1,5 +1,6 @@
 // ALLOW: P4-D 裁决节点单测：三策略判定 + 在途分支取消 + 等待期超时共 32 例集中在同一夹具（makeHarness 323 行）；按场景拆文件会复制三段替身 SQL，反而更难核对，拆分属独立测试重构（2026-12-15 实测 948 非注释行）。
 import { ErrorCode } from "../../../../common/errors/error-codes";
+import { DOMAIN_EVENTS } from "../../../../common/events/domain-events";
 import type { OrchestrationDispatchAgentNodeInput } from "../../dispatch/orchestration-dispatch.port";
 import type { OrchestrationBrainDecisionPort } from "../../join/dto/join.dto";
 import type { OrchestrationNodeRoute } from "../script-sop-transport.adapter";
@@ -397,18 +398,22 @@ function makeHarness(options: HarnessOptions = {}) {
     release: jest.fn(async () => ({})),
   };
   const leases = { release: jest.fn(async () => undefined) };
+  const eventBus = { emit: jest.fn() };
 
   const adapter = new MergeDecisionTransportAdapter(
     dataSource as never,
     budget as never,
     leases as never,
     options.brain ?? null,
+    null,
+    eventBus as never,
   );
   return {
     adapter,
     dataSource,
     budget,
     leases,
+    eventBus,
     state,
     /** 只保留非 SELECT 语句：断言「零写入」用。 */
     mutations: () =>
@@ -1117,5 +1122,126 @@ describe("MergeDecisionTransportAdapter · 在途兄弟分支短路取消", () =
     expect(h.state.cancelledAgentRuns).toEqual([BRANCH_B_ID]);
     expect(h.budget.release).toHaveBeenCalledTimes(budgetReleaseCalls);
     expect(h.leases.release).toHaveBeenCalledTimes(leaseReleaseCalls);
+  });
+});
+
+/**
+ * W3-7（R39 残余）：merge 裁决事件 `orchestration.merge.decided`。
+ * 钉四件：终局 success/failed 各发一次、needs_human 发（带 outcome）、pending 不发、
+ * 总线抛错 fail-open 不回滚主流程；重复裁决不重复发。
+ */
+describe("MergeDecisionTransportAdapter · W3-7 裁决事件", () => {
+  it("全部分支成功 ⇒ 发一次 merge.decided（outcome=success，载荷锚点齐全）", async () => {
+    const h = makeHarness({ joinPolicy: "all", forkBranches: TWO_SUCCESS });
+    await h.adapter.dispatchMergeDecisionNode(portInput(), ROUTE);
+
+    expect(h.eventBus.emit).toHaveBeenCalledTimes(1);
+    const [event, payload] = h.eventBus.emit.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(event).toBe(DOMAIN_EVENTS.ORCH_MERGE_DECIDED);
+    expect(payload).toMatchObject({
+      nodeRunId: NODE_RUN_ID,
+      runId: RUN_ID,
+      nodeId: NODE_ID,
+      policy: "all",
+      outcome: "success",
+      status: "decided",
+      chosen: "all",
+      decidedBy: "brain",
+      attempt: 1,
+      decidedAt: expect.any(String),
+    });
+    expect(payload.mergeDecisionId).toBe(h.state.merge?.id);
+    expect(typeof payload.reason).toBe("string");
+  });
+
+  it("存在失败分支 ⇒ 发一次 outcome=failed（chosen=none）", async () => {
+    const h = makeHarness({
+      joinPolicy: "all",
+      forkBranches: [
+        TWO_SUCCESS[0],
+        { nodeRunId: BRANCH_B_ID, nodeId: BRANCH_NODE_B, state: "failed" },
+      ],
+    });
+    await h.adapter.dispatchMergeDecisionNode(portInput(), ROUTE);
+
+    expect(h.eventBus.emit).toHaveBeenCalledTimes(1);
+    const [event, payload] = h.eventBus.emit.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(event).toBe(DOMAIN_EVENTS.ORCH_MERGE_DECIDED);
+    expect(payload).toMatchObject({
+      outcome: "failed",
+      status: "decided",
+      chosen: "none",
+    });
+  });
+
+  it("分支未齐备（pending）⇒ 不发 merge.decided", async () => {
+    const h = makeHarness({
+      joinPolicy: "all",
+      forkBranches: [
+        TWO_SUCCESS[0],
+        { nodeRunId: BRANCH_B_ID, state: "running" },
+      ],
+    });
+    await h.adapter.dispatchMergeDecisionNode(portInput(), ROUTE);
+
+    expect(h.eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it("needs_human ⇒ 发一次 outcome=needs_human（status=proposed，chosen/decidedBy=null）", async () => {
+    const brain: OrchestrationBrainDecisionPort = {
+      decide: jest.fn(async () => ({
+        decisionId: "22222222-2222-4222-8222-222222222222",
+        chosen: BRANCH_A_ID,
+        rationale: "红档需人工",
+        needsHuman: true,
+        slaAt: new Date(Date.now() + 60_000),
+      })),
+    };
+    const h = makeHarness({
+      joinPolicy: "brain",
+      forkBranches: TWO_SUCCESS,
+      brain,
+    });
+    await h.adapter.dispatchMergeDecisionNode(portInput(), ROUTE);
+
+    expect(h.eventBus.emit).toHaveBeenCalledTimes(1);
+    const [event, payload] = h.eventBus.emit.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(event).toBe(DOMAIN_EVENTS.ORCH_MERGE_DECIDED);
+    expect(payload).toMatchObject({
+      outcome: "needs_human",
+      status: "proposed",
+      chosen: null,
+      decidedBy: null,
+      decisionId: "22222222-2222-4222-8222-222222222222",
+    });
+  });
+
+  it("总线 emit 抛错 ⇒ 主流程仍成功（fail-open，不回滚终态）", async () => {
+    const h = makeHarness({ joinPolicy: "all", forkBranches: TWO_SUCCESS });
+    h.eventBus.emit.mockImplementationOnce(() => {
+      throw new Error("bus down");
+    });
+    await expect(
+      h.adapter.dispatchMergeDecisionNode(portInput(), ROUTE),
+    ).resolves.toBeUndefined();
+    expect(h.state.nodeRun.state).toBe("succeeded");
+    expect(h.budget.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("重复 dispatch ⇒ 事件只发一次（第二拍终态早退，不重复发）", async () => {
+    const h = makeHarness({ joinPolicy: "all", forkBranches: TWO_SUCCESS });
+    await h.adapter.dispatchMergeDecisionNode(portInput(), ROUTE);
+    await h.adapter.dispatchMergeDecisionNode(portInput(), ROUTE);
+
+    expect(h.eventBus.emit).toHaveBeenCalledTimes(1);
   });
 });

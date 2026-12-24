@@ -162,9 +162,7 @@ export function resolvePeriod(
   if (label) {
     const parsed = boundsFromLabel(periodType, label, timezone);
     if (parsed) return parsed;
-    throw new Error(
-      `Invalid period label ${label} for periodType ${periodType}`,
-    );
+    throw new Error(`无效的周期标签 ${label}（周期类型 ${periodType}）`);
   }
 
   const offset = getTimezoneOffsetMinutes(timezone, now);

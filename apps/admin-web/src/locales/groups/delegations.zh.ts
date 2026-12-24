@@ -74,6 +74,15 @@ export default {
   'delegations.completeSuccess': '已标记完成',
   'delegations.cancelSuccess': '委派已撤回',
 
+  'delegations.dispatch.status.pending_dispatch': '待派发',
+  'delegations.dispatch.status.dispatching': '派发中',
+  'delegations.dispatch.status.dispatched': '已派发',
+  'delegations.dispatch.status.dispatch_failed': '派发失败',
+  'delegations.dispatch.run': '派发执行',
+  'delegations.dispatch.retry': '重试派发',
+  'delegations.dispatch.fieldError': '失败摘要',
+  'delegations.dispatch.success': '已派发',
+
   'delegations.timelineTitle': '处理记录',
   'delegations.loading': '加载中…',
 };

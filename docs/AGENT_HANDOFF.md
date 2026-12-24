@@ -14,6 +14,23 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-23 · Wave 3 七切片企业能力扩容与 Web 全量挂载）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`（Wave 3 本地提交，未 push；基线 R40 `0cfa22d6e`；`main`/`develop` 未动） |
+| 最高验收级别 | **第 3 级（真实 PG + 真 Nest DI 进程内集成）**：6 个独立隔离库 `autoflow_w3_*` 复跑 33/33 验收用例全绿；真 AppModule + 隔离库 `autoflow_r40`（234 迁移全部应用）OpenAPI 导出 e2e 引导成功（532 路径 / 634 操作，`x-i18n-en` 注入 4305 处）。未达第 4 级浏览器真机与外部真实 IM/OAuth/推送渠道端到端联调 |
+| W3-1 凭据刷新与 MCP 绑定 | `CredentialRefreshService`（进程内互斥 + DB 行锁/version 租约 30s、60s 提前量、4xx 停止重试、瞬时故障可重试、SSRF 钉闸、脱敏）；MCP 连接支持 `credentialId` 与静态 `bearerToken` 互斥，Agent `call_mcp_tool` 桥补齐真实调用主体解析（优先 `ctx.actor.id`，否则按会话 `createdBy` 反查内部 userId，查不到 fail-closed 由 MCP 服务拒绝）；迁移 269、275 |
+| W3-2 AI 配额与 Key 池 | `ai_quota_rules`/`ai_quota_buckets`/`ai_usage_ledger` PG 条件 UPDATE 原子预占与用量结算/释放，聊天与流式三路过闸（无规则零开销、查询故障放行、超配额 fail-closed）；多 Key 密文存加密配置表、非密状态表按指纹记录冷却、401/403/429 轮换；流式候选切换限定在首块 yield 前；`/api/ai/ops` 管理面（ADMIN + API Key 禁入）；迁移 270、271 |
+| W3-3 子代理与定时投递 | `modules/agent/autonomy/`：会话内 spawn/list/get/messages/stop/result 与跨树 404，定时投递 once/cron 领取去重（真 PG 两副本并发只投 1 次）；内部工具 `spawn_subagent`/`control_subagent` 已注册并更新 agent-sop 映射；迁移 272（预留 278 未建表，直接以父会话列索引实现） |
+| W3-4 委派/审批/Goal | 委派 accept 事务内完成 CAS+建工作项+回写（审计 fail-open），新增 `POST /employee-delegations/:id/dispatch` 显式派发与 `pending_dispatch/dispatch_failed` 重试；批量审批 agent 决策后按既有口径入队恢复，入队失败保留成功+告警字段由 wakeup probe 兜底；Goal `expectedVersion` 乐观锁 CAS 冲突 409 `GOAL_VERSION_CONFLICT`，视图 DTO 已同步输出 `version`；迁移 274 |
+| W3-5 IM 审批与值班 | `OncallModule`（值班轮换/覆盖/路由规则/冷却去重/确认阻断与超时升级，迁移 276）与 `ApprovalImModule`（审批卡片 + `@Public()` 回调 HMAC-SHA256 ±5min + nonce 账本 + IM 身份绑定，只走 `ApprovalCenterService.batchDecide` 不旁路权限与四眼；未配 `APPROVAL_IM_CALLBACK_SECRET` 恒 503 fail-closed，迁移 277）；12 个新错误码并入 error-codes 与生成 locale |
+| W3-6 技能推荐与 DND | `SkillRecommendModule`（推荐与已装升级检测，同版本唯一提醒去重，迁移 279）与 `NotificationPrefsModule`（跨午夜 DND 窗口、手动免打扰、非关键通知延迟缓冲合并摘要，未设偏好用户行为与基线一致，迁移 280）；新增 `isPushAllowed(userId, severity)` 供外部推送查询 |
+| W3-7 A2A 事件扩充 | 事件目录 10→13：`orchestration.gate.decided`、`orchestration.merge.decided`、`orchestration.task.completed`（分别在 gate finalize / merge commit winner / script-sop 任务终态赢家提交后 fail-open 发布一次，pending 不发）；后端 DTO `@IsIn`、dispatcher 订阅、前端选项/i18n、`openapi.json` 与 `api-types.ts` 生成物七面一致（parity 守卫与 selftest 全绿，无迁移） |
+| Web 入口与路由 | `/oncall`（ADMIN「值班与告警」）、`/me/notification-prefs`（通知偏好）、`/me/agent-autonomy`（子代理与定时投递）三条新路由进 router/route-registry/菜单/palette；审批中心加第 3 Tab `approvalIm`；`/skill-hub` 加第 4 Tab 技能推荐；AI 模型设置桌面端（非移动端）挂 `AiOpsPanel`；委派详情抽屉加派发 Tag/重试按钮与 Goal 编辑/流转携带 `expectedVersion`。i18n 新单元 `aiOps`/`agentAutonomy`/`oncall`/`approvalIm`/`notificationPrefs`/`skillRecommend` 全部进 barrel 与懒加载 bundle（zh/en 键集完全一致，`lint:i18n` exit 0） |
+| 已跑验证 | `make check` 10/10 通过（含 web 652 测试文件 / 5502 用例全量 vitest 与产物 chunk 首屏守卫、后端聚焦与类型/ESLint/文档预算）；迁移四守卫（migrations/symmetry/index-drift/credential-columns）、Atlas（47 模块索引齐、234 迁移首尾一致）、REST 地图（100 controller/73 前缀）、事件 parity+selftest、条件写、枚举漂移、查询参数必填、面向用户语言、OpenAPI 响应 schema 基线（561/621）与审计文档（180 action/33 域）守卫全绿 |
+| 已知边界 / 后续 | ① 委派完整成功 `dispatched` 端到端需种子编排图与预算配置（本轮真 PG 覆盖 `dispatch_failed` 与 CAS/重试）；② 告警列表查询 API 未建，告警 Tab 以触发响应卡 + 按记录 id 确认收口；③ `isPushAllowed` 外部推送侧消费为可选深化；④ 多 Key RR 游标在进程内内存态；⑤ W3 部分新端点返回普通对象未建专用响应 View DTO（已在 `response-schema` 基线签字，后续补类型化 DTO 时须下调基线） |
+
 ## 本次交接（2026-12-23 · R40 企业真实场景与员工日常需求功能推进：16 纵切落地 + 4 路真 PG 验收收口）
 
 - **依据 / 分支**：参考库 R1–R14 对照调研形成 5 份报告（gitignored `artifacts/enterprise-r40/research-*.md`）；16 份切片报告同目录 `slice-*.md`。分支 `integration/r39`（起点 `5a437096b`），未 push、未动 `main`/`develop`。

@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, In, Repository } from "typeorm";
+import { DataSource, type EntityManager, In, Repository } from "typeorm";
 
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import { AppError } from "../../../common/errors/app-error";
@@ -95,13 +95,25 @@ export class WorkItemService {
     private readonly bus: DomainEventBus,
   ) {}
 
-  async create(dto: CreateWorkItemDto): Promise<CreateWorkItemResult> {
+  /**
+   * 创建工作项。
+   *
+   * 传入 `manager` 时，幂等查询、员工校验、业务对象取/建与落库全部走同一事务内的
+   * 仓储（调用方在自己的 `dataSource.transaction` 内落库，保证同回滚）；不传时
+   * 行为与 HEAD 完全一致（全局仓储）。
+   */
+  async create(
+    dto: CreateWorkItemDto,
+    manager?: EntityManager,
+  ): Promise<CreateWorkItemResult> {
+    const workRepo = manager?.getRepository(WorkItem) ?? this.workItems;
+    const employeeRepo = manager?.getRepository(Employee) ?? this.employees;
     const employeeId = normalizeRequiredText(dto.employeeId, "employeeId", 64);
     const dedupeKey = normalizeDedupeKey(dto.dedupeKey);
 
     // 幂等优先于一切副作用：命中时不得顺手建业务对象。
     if (dedupeKey) {
-      const existing = await this.workItems.findOne({
+      const existing = await workRepo.findOne({
         where: { employeeId, dedupeKey },
       });
       if (existing) {
@@ -109,15 +121,15 @@ export class WorkItemService {
       }
     }
 
-    const employee = await this.employees.findOne({
+    const employee = await employeeRepo.findOne({
       where: { id: employeeId },
     });
     if (!employee) {
       throw new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, { employeeId });
     }
 
-    const businessObjectId = await this.resolveBusinessObjectId(dto);
-    const row = this.workItems.create({
+    const businessObjectId = await this.resolveBusinessObjectId(dto, manager);
+    const row = workRepo.create({
       employeeId,
       cloneId: dto.cloneId ?? null,
       businessObjectId,
@@ -137,11 +149,11 @@ export class WorkItemService {
     });
 
     try {
-      const saved = await this.workItems.save(row);
+      const saved = await workRepo.save(row);
       return { deduped: false, row: await this.toEnrichedDto(saved) };
     } catch (err: unknown) {
       if (dedupeKey && isDuplicateOn(err, "uq_work_item_employee_dedupe")) {
-        const winner = await this.workItems.findOne({
+        const winner = await workRepo.findOne({
           where: { employeeId, dedupeKey },
         });
         if (winner) {
@@ -380,9 +392,13 @@ export class WorkItemService {
    */
   private async resolveBusinessObjectId(
     dto: CreateWorkItemDto,
+    manager?: EntityManager,
   ): Promise<string> {
     if (dto.businessObjectId) {
-      const object = await this.businessObjects.getEntity(dto.businessObjectId);
+      const object = await this.businessObjects.getEntity(
+        dto.businessObjectId,
+        manager,
+      );
       return object.id;
     }
     const objectType = dto.objectType;
@@ -400,6 +416,7 @@ export class WorkItemService {
         "externalRef",
         MAX_EXTERNAL_REF_LENGTH,
       ),
+      manager,
     );
     return object.id;
   }

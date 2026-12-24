@@ -1,8 +1,8 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-23 · 对应代码: apps/admin-api/src/modules/*（**94** 个 controller 文件，**68** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-23 · 对应代码: apps/admin-api/src/modules/*（**100** 个 controller 文件，**73** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
-> 本页是**地图**不是全量清单（全量 522 个操作 / 451 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
+> 本页是**地图**不是全量清单（全量 634 个操作 / 532 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
 
 ## 怎么调
 
@@ -525,6 +525,27 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | PUT | `/capability-activation/quota` | 配置按项目/能力的调用次数软/硬阈值（showback 配额） |
 | GET | `/capability-activation/quota` | 列出所有配额配置 |
 | GET | `/capability-activation/quota-status` | 用量 vs 配额状态（ok/warn/exceeded）+ 软阈值告警 |
+
+## Wave 3 新域：AI 运行治理、值班告警、IM 审批与个人触达偏好（2026-12-23 补登）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET/POST | `/ai/ops/quota-rules` | JWT+ADMIN | AI 配额规则列表与新建（token/次数预算与周期） |
+| PUT/DELETE | `/ai/ops/quota-rules/:id` | JWT+ADMIN | 配额规则修改/删除 |
+| GET | `/ai/ops/quota-ledger` | JWT+ADMIN | AI 用量消耗台账聚合查询 |
+| GET | `/ai/ops/health-dashboard`、POST `/ai/ops/health-probe` | JWT+ADMIN | Provider 健康看板与主动探测（`/ai/ops` 在 API Key 禁入表） |
+| GET/PUT | `/ai/ops/providers/:id/keys` | JWT+ADMIN | Provider 多 Key 池查询/替换（只回显指纹与掩码） |
+| DELETE | `/ai/ops/providers/:id/keys/:fingerprint`、POST `/ai/ops/providers/:id/keys/reset` | JWT+ADMIN | 移除指定指纹 Key 或重置 Key 池冷却 |
+| GET/POST | `/oncall/schedules` | JWT+ADMIN | 值班表列表/创建（`/oncall` 域其余见值班表与告警规则 CRUD） |
+| POST | `/oncall/overrides`、GET `/oncall/current` | JWT+ADMIN | 新增值班覆盖窗口 / 查询当前值班人 |
+| GET/POST | `/oncall/alert-rules` | JWT+ADMIN | 告警路由规则 CRUD（另有 `PATCH/DELETE /oncall/alert-rules/:id`） |
+| POST | `/oncall/alerts`、POST `/oncall/alerts/:id/ack` | JWT+ADMIN | 触发告警路由与确认告警阻断升级 |
+| GET/POST | `/approval-im/cards` | JWT+ADMIN | IM 审批卡片记录查询与发送（`/approval-im` 在 API Key 禁入表） |
+| POST | `/approval-im/callback` | 公开（HMAC+时间窗+nonce） | IM 卡片交互回调；未配密钥恒 503 fail-closed |
+| GET/PUT/PATCH | `/notification-prefs/me` | JWT | 查询/更新本人通知免打扰与摘要偏好（`/notification-prefs` 在 API Key 禁入表） |
+| POST | `/notification-prefs/me/clear-manual-dnd` | JWT | 清除手动免打扰截止时刻 |
+| GET | `/skill-recommend/recommendations`、`/skill-recommend/upgrades` | JWT | 团队技能推荐与已装可升级技能查询（`/skill-recommend`） |
+| POST | `/skill-recommend/upgrades/check` | JWT | 触发已装技能升级提醒去重投递 |
 
 ## 相关文档
 

@@ -22,12 +22,13 @@ import { DetailDrawer } from './DetailDrawer';
 import { DiscoverPanel } from './DiscoverPanel';
 import { FavoritesPanel } from './FavoritesPanel';
 import { InstalledPanel } from './InstalledPanel';
+import SkillRecommendPanel from '../skill-recommend/SkillRecommendPanel';
 import type { InstallationItem, ReviewSummary, SkillHubCapability } from './types';
 import { message } from '../../utils/toast';
 import { showApiError } from '../../utils/error';
 import './skill-hub.css';
 
-type TabKey = 'discover' | 'favorites' | 'installed';
+type TabKey = 'discover' | 'favorites' | 'installed' | 'recommend';
 
 const KIND_VALUES = ['skill', 'mcp', 'agent', 'provider', 'template'] as const;
 
@@ -276,6 +277,11 @@ export function SkillHubPage() {
           }}
         />
       ),
+    },
+    {
+      key: 'recommend',
+      label: t('skillRecommend.recommendationTitle'),
+      children: <SkillRecommendPanel />,
     },
   ];
 

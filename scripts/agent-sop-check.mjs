@@ -1285,6 +1285,9 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
     // R40 入站 MCP 桥：list_mcp_tools（read）/ call_mcp_tool（write，默认需审批）。
     "list_mcp_tools",
     "call_mcp_tool",
+    // W3-3：会话内子代理 spawn / control。
+    "spawn_subagent",
+    "control_subagent",
   ];
   check(
     `内部工具 ${EXPECTED_INTERNAL_TOOLS.length} 个且逐名登记（${EXPECTED_INTERNAL_TOOLS.join(", ")}）`,

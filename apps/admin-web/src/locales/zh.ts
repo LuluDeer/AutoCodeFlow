@@ -26,6 +26,12 @@ import mcpServers from './groups/mcpServers.zh';
 import a2aCallbacks from './groups/a2aCallbacks.zh';
 import employeeDigests from './groups/employeeDigests.zh';
 import approvalCenter from './groups/approvalCenter.zh';
+import agentAutonomy from './groups/agentAutonomy.zh';
+import oncall from './groups/oncall.zh';
+import approvalIm from './groups/approvalIm.zh';
+import aiOps from './groups/aiOps.zh';
+import notificationPrefs from './groups/notificationPrefs.zh';
+import skillRecommend from './groups/skillRecommend.zh';
 import shell from './groups/shell.zh';
 import shared from './groups/shared.zh';
 import rest from './groups/rest.zh';
@@ -120,4 +126,10 @@ export default {
   ...a2aCallbacks,
   ...employeeDigests,
   ...approvalCenter,
+  ...agentAutonomy,
+  ...oncall,
+  ...approvalIm,
+  ...aiOps,
+  ...notificationPrefs,
+  ...skillRecommend,
 } as const;

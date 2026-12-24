@@ -17,6 +17,7 @@ import { assertSafeHttpUrl } from "../../common/utils/safe-http.util";
 import { sanitizeSecrets } from "../../common/utils/sanitize-secrets.util";
 import { maskSecretsObject } from "../../common/utils/secret-crypto.util";
 import { AuditService } from "../audit/audit.service";
+import { CredentialRefreshService } from "./credential-refresh.service";
 import {
   grantAllowsHost,
   hostTargetToUrl,
@@ -61,6 +62,8 @@ export interface ResolveCredentialInput {
   subjectId: string;
   /** 目标主机（`host[:port]` 或 `http(s)://host[:port]`）。 */
   host: string;
+  /** 调用方声明的内网放行姿态（与 MCP 服务器 `allowPrivateNetwork` 对齐）；缺省按公网闸。 */
+  allowPrivateNetwork?: boolean;
 }
 
 /** 解密入口的返回值：**唯一**能拿到明文的地方。 */
@@ -167,6 +170,9 @@ export class UserCredentialsService {
     private readonly grantRepo: Repository<CredentialGrant>,
     private readonly secrets: SecretsCryptoService,
     private readonly audit: AuditService,
+    // W3-1 自动刷新：@Optional 姿态同 config/artifacts；单测装配缺席时
+    // 不触发刷新分支，既有内存替身用例不受影响。
+    private readonly refreshService?: CredentialRefreshService | null,
   ) {}
 
   /** 创建一个凭据（写入即加密；回显掩码）。 */
@@ -461,11 +467,18 @@ export class UserCredentialsService {
   }
 
   /**
-   * **唯一的解密入口**（P0-4 的消费点，本切片不接线）。
+   * **唯一的解密入口**（P0-4 的消费点）。
    *
-   * 校验顺序刻意从「最便宜且最不该泄露的」开始：存在/撤销/过期/refreshState → 授权主体
-   * → 主机白名单（纯比较）→ SSRF 闸（唯一一次 DNS）→ 解密。任一不满足抛错，
-   * **没有** 「看不出来就放行」的分支。
+   * 校验顺序刻意从「最便宜且最不该泄露的」开始：存在/撤销/refreshState → 授权主体
+   * → 主机白名单（纯比较）→ SSRF 闸（唯一一次 DNS）→ 解密 → 必要时自动刷新。
+   * 任一不满足抛错，**没有** 「看不出来就放行」的分支。
+   *
+   * ## W3-1 自动刷新
+   *
+   * `kind=oauth2` 且含 `refreshToken`、access token 已过期或距过期不足安全余量、
+   * 且 `refreshState !== 'failed'` 时，先经 `CredentialRefreshService` 续期再返回
+   * 新 access token；无 refreshToken 且已过期按原过期语义抛错。刷新前先完成授权
+   * 与白名单校验——不给没有 grant 的主体花一次远端刷新调用。
    */
   async resolveForSubject(
     input: ResolveCredentialInput,
@@ -477,7 +490,6 @@ export class UserCredentialsService {
       .getOne();
     if (!credential) return notFound(input.credentialId);
     if (credential.revokedAt) return notFound(input.credentialId);
-    if (isExpired(credential.expiresAt)) return notFound(input.credentialId);
     if (credential.refreshState === "failed") {
       // 不降级用旧 access token 继续打 provider：那会把「账号被踢」掩盖成一串 401。
       throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
@@ -502,8 +514,29 @@ export class UserCredentialsService {
     const url = hostTargetToUrl(input.host);
     if (!url) return invalid("host 形态非法");
     // 凭据出站前的主机闸（含 DNS 逐地址判内网）。「因为是我的凭据所以放行」不成立。
-    await assertSafeHttpUrl(url);
-    const payload = this.decryptPayload(credential.payloadEnc);
+    await assertSafeHttpUrl(url, {
+      allowPrivateNetwork: input.allowPrivateNetwork === true,
+    });
+    let payload = this.decryptPayload(credential.payloadEnc);
+    let expiresAt = credential.expiresAt;
+    let version = credential.version;
+
+    if (
+      this.refreshService?.needsRefresh(credential.kind, payload, expiresAt)
+    ) {
+      const auditActor = this.auditActorForSubject(input);
+      const refreshed = await this.refreshService.refresh(
+        credential,
+        auditActor,
+      );
+      payload = refreshed.payload;
+      expiresAt = refreshed.expiresAt;
+      version = refreshed.version;
+    }
+
+    // 刷新后仍过期（无 refreshToken / 刷新未落地）：按原过期语义拒绝，不回落旧令牌。
+    if (isExpired(expiresAt)) return notFound(input.credentialId);
+
     await this.touchLastUsed(credential, new Date());
     return {
       credentialId: credential.id,
@@ -511,9 +544,53 @@ export class UserCredentialsService {
       kind: credential.kind,
       scopes: credential.scopes,
       payload,
-      expiresAt: credential.expiresAt,
-      version: credential.version,
+      expiresAt,
+      version,
       grantId: grant.id,
+    };
+  }
+
+  /**
+   * 供 MCP 绑定侧校验：凭据存在且未撤销（不存在 / 已撤销同形 422）。
+   * 授权主体校验仍在调用时经 `resolveForSubject` 收口，这里只验行可用性。
+   */
+  async getForBinding(credentialId: string): Promise<UserCredential> {
+    const row = await this.repo.findOneBy({ id: credentialId });
+    if (!row || row.revokedAt) return notFound(credentialId);
+    return row;
+  }
+
+  /**
+   * 所有者手动刷新凭据（`POST /me/credentials/:id/refresh`）。
+   * 与自动刷新共用同一闭环；返回最新掩码视图。
+   */
+  async refreshOwned(
+    actor: CredentialActor,
+    credentialId: string,
+  ): Promise<UserCredentialView> {
+    this.assertEncryptionAvailable();
+    if (!this.refreshService) {
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {
+        reason: "凭据刷新服务未装配",
+      });
+    }
+    const row = await this.loadWithPayload(actor.userId, credentialId);
+    if (!row) return notFound(credentialId);
+    const payload = this.decryptPayload(row.payloadEnc);
+    if (!payload.refreshToken) {
+      return invalid("凭据缺少 refreshToken，无法手动刷新");
+    }
+    await this.refreshService.refresh(row, actor);
+    const reloaded = await this.loadWithPayload(actor.userId, credentialId);
+    if (!reloaded) return notFound(credentialId);
+    return this.toView(reloaded);
+  }
+
+  /** 由授权主体构造审计留痕用的操作者（resolve 路径无 HTTP actor）。 */
+  private auditActorForSubject(input: ResolveCredentialInput): CredentialActor {
+    return {
+      userId: input.subjectKind === "user" ? Number(input.subjectId) || 0 : 0,
+      username: `${input.subjectKind}:${input.subjectId}`,
     };
   }
 

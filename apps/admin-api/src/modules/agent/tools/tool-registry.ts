@@ -29,6 +29,7 @@ import { DISPATCH_TO_MY_NODE_SPEC } from "./dispatch-to-my-node";
  * 工具定义（喂给 LLM 的 function-calling schema + 本地执行信息）。
  */
 import { MCP_META_TOOL_SPECS } from "./mcp-meta-tools";
+import { AUTONOMY_TOOL_SPECS } from "../autonomy/autonomy-tool-specs";
 export interface AgentToolSpec {
   name: string;
   description: string;
@@ -1476,6 +1477,8 @@ export const AGENT_INTERNAL_TOOL_SPECS: readonly AgentToolSpec[] = [
     resourceKind: "none",
   },
   ...MCP_META_TOOL_SPECS,
+  // W3-3：会话内子代理（spawn/control）内部工具。
+  ...AUTONOMY_TOOL_SPECS,
 ];
 
 /** 闸门与 LLM 可见的全集：收编工具 + 内部工具（设计文档 10 §调整2）。 */
@@ -1541,6 +1544,8 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
           "kill_execution",
           "pause_task",
           "resume_task",
+          "spawn_subagent",
+          "control_subagent",
         ].includes(t.name),
     ).map((t) => t.name),
 
@@ -1563,6 +1568,8 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
           "sop_draft",
           "sop_publish",
           "sop_assign",
+          "spawn_subagent",
+          "control_subagent",
         ].includes(t.name),
     ).map((t) => t.name),
 
@@ -1595,6 +1602,8 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
           "deploy_application",
           "deploy_app",
           "trigger_task",
+          "spawn_subagent",
+          "control_subagent",
         ].includes(t.name),
     ).map((t) => t.name),
 

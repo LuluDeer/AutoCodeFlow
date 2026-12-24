@@ -458,6 +458,7 @@ export class AgentApprovalsService {
       status: "pending",
     });
     try {
+      // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
       return await this.approvals.save(row);
     } catch (err: unknown) {
       // 唯一约束冲突 = 同一 approvalKey 已申请过（重试/重放）：返回既有单，

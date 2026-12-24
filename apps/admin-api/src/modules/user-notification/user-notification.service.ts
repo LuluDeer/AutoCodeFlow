@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { randomUUID } from "node:crypto";
 import { IsNull, Repository } from "typeorm";
@@ -9,6 +9,8 @@ import {
   clampPage,
   clampPageSize,
 } from "../../common/utils/pagination-bounds.util";
+import type { NotificationSeverity } from "../notification-prefs/entities/notification-deferred-item.entity";
+import { NotificationPrefsService } from "../notification-prefs/notification-prefs.service";
 import {
   UserNotificationItemDto,
   UserNotificationListDto,
@@ -25,6 +27,10 @@ export interface CreateUserNotificationInput {
   userId: number;
   kind: string;
   payload: Record<string, unknown>;
+  /** 通知级别，默认 `info`；DND 期放行口径见 `NotificationPrefsService`。 */
+  severity?: NotificationSeverity;
+  /** 摘要预览标题（进入延迟缓冲时供摘要列表展示），可空。 */
+  summary?: string | null;
 }
 
 /** DB 行 → 响应行：不泄露 `userId`。 */
@@ -50,10 +56,27 @@ export class UserNotificationService {
   constructor(
     @InjectRepository(UserNotification)
     private readonly repo: Repository<UserNotification>,
+    // W3-6：个人 DND / 摘要偏好。`@Optional()` 保证 standalone / 裁剪装配缺席时
+    // 行为与 HEAD 一致（无偏好 ⇒ 不拦截、不记缓冲）。模块单向依赖：本模块 import
+    // NotificationPrefsModule；反向取通知服务在 prefs 模块经 ModuleRef 惰性解析。
+    @Optional()
+    private readonly prefs?: NotificationPrefsService | null,
   ) {}
 
-  /** 写入一条通知（由审批侧 best-effort 调用；失败由调用方 warn 降级）。 */
+  /**
+   * 写入一条通知（由审批侧 best-effort 调用；失败由调用方 warn 降级）。
+   *
+   * DND 挂钩语义（W3-6）：inbox 行始终落库（不破坏收件箱查询）；被 DND 拦下的
+   * 非 critical 项额外记入摘要缓冲，供到点合并摘要。无偏好 / 偏好服务缺席时
+   * 与 HEAD 逐字节一致。
+   */
   async create(input: CreateUserNotificationInput): Promise<UserNotification> {
+    const severity: NotificationSeverity = input.severity ?? "info";
+    let pushAllowed = true;
+    if (this.prefs) {
+      pushAllowed = await this.prefs.isPushAllowed(input.userId, severity);
+    }
+
     const row: UserNotification = {
       id: randomUUID(),
       userId: input.userId,
@@ -63,7 +86,29 @@ export class UserNotificationService {
       createdAt: new Date(),
     };
     await this.repo.insert(row);
+
+    if (!pushAllowed && this.prefs) {
+      await this.prefs.recordDeferred({
+        userId: input.userId,
+        kind: input.kind,
+        payload: row.payload,
+        severity,
+        summary: input.summary ?? null,
+      });
+    }
     return row;
+  }
+
+  /**
+   * 供外部推送方查询：某级别通知当前是否允许即时推送。
+   * 无偏好记录 / 偏好服务缺席 → true（HEAD 行为不变）。
+   */
+  async isPushAllowed(
+    userId: number,
+    severity: NotificationSeverity,
+  ): Promise<boolean> {
+    if (!this.prefs) return true;
+    return this.prefs.isPushAllowed(userId, severity);
   }
 
   /** 当前用户收件箱：createdAt DESC，分页 20/100。 */

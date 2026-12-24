@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 583 个操作，覆盖 495 个路径。
+共 634 个操作，覆盖 532 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1686,6 +1686,13 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent-collab/poll` | - |
 | GET | `/agent/approvals/pending` | 列出待我审批单（含总数、截断与降级标记） |
 | GET | `/agent/budget` | 获取生效的 Agent 预算设置 |
+| GET | `/agent/deliveries` | 列出本人名下的定时投递任务 |
+| DELETE | `/agent/deliveries/{id}` | 删除定时投递任务 |
+| GET | `/agent/deliveries/{id}` | 读取定时投递任务详情 |
+| PATCH | `/agent/deliveries/{id}` | 更新定时投递任务计划 / 正文 |
+| POST | `/agent/deliveries/{id}/pause` | 暂停定时投递任务 |
+| POST | `/agent/deliveries/{id}/resume` | 恢复定时投递任务 |
+| POST | `/agent/deliveries/{id}/run-now` | 手动立即触发一次定时投递 |
 | POST | `/agent/executions/{execId}/confirm` | 显式确认执行已被业务确认（北极星 business_confirmed 事件源） |
 | GET | `/agent/grants` | 列出活跃的会话级审批授权（全局，只读） |
 | GET | `/agent/grants/export` | 导出活跃的会话级审批授权为 CSV（全局，只读） |
@@ -1700,6 +1707,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/sessions/{id}/approvals/{approvalKey}/grant` | 批准 Agent 审批单并恢复会话 |
 | POST | `/agent/sessions/{id}/approvals/{approvalKey}/phrase` | 用审批短语处置 Agent 审批单（一次性授权） |
 | POST | `/agent/sessions/{id}/cancel` | 取消（中止）Agent 会话 |
+| POST | `/agent/sessions/{id}/deliveries` | 为会话创建定时投递任务 |
 | GET | `/agent/sessions/{id}/export` | 导出 Agent 会话完整转录（JSON） |
 | GET | `/agent/sessions/{id}/grant-revocations` | 列出会话内撤销会话级免审授权的审计历史（只读） |
 | GET | `/agent/sessions/{id}/grants` | 列出会话内生效的免审授权（只读） |
@@ -1709,9 +1717,15 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/sessions/{id}/resume` | 恢复挂起/失败的 Agent 会话 |
 | POST | `/agent/sessions/{id}/steer` | 向 waiting_input 会话追加 steer 意图（下一轮步边界注入） |
 | GET | `/agent/sessions/{id}/stream` | Agent 会话事件 SSE 流 |
+| GET | `/agent/sessions/{id}/subagents` | 列出指定会话的直接子代理 |
+| POST | `/agent/sessions/{id}/subagents` | 在指定会话下派生子代理 |
 | GET | `/agent/sessions/backlogged` | 列出「调度积压」的会话（pending 但队列里没有对应 job） |
 | GET | `/agent/sessions/queue-idle` | 队列是否空转（worker 在册却不再消费新 job） |
 | GET | `/agent/sessions/queue-stall` | 队列是否停摆（有活排队但结构上没人能消费） |
+| GET | `/agent/subagents/{id}` | 读取子代理状态摘要 |
+| POST | `/agent/subagents/{id}/messages` | 向在管子代理追加指令 |
+| GET | `/agent/subagents/{id}/result` | 读取子代理最后结论 |
+| POST | `/agent/subagents/{id}/stop` | 终止子代理（走既有取消路径） |
 | POST | `/agent/telemetry/consent` | 设置 TTFV 授权状态与系统总闸 |
 | GET | `/agent/telemetry/status` | 读取 TTFV 授权状态供管理端展示 |
 | GET | `/agent/trigger-config` | 读取定时环境巡检开关（中台优先 / env 兜底） |
@@ -1722,6 +1736,17 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PUT | `/ai/fallbacks` | 保存某用途的有序备选 provider 链（空数组 = 清空） |
 | POST | `/ai/media` | 上传视频（视频转 SOP 的输入；ADMIN） |
 | GET | `/ai/media/{mediaId}/{fileName}` | 按签名直链取视频字节（模型侧；无需 JWT） |
+| GET | `/ai/ops/health-dashboard` | Provider 健康 + Key 池 + 近窗口用量聚合看板 |
+| POST | `/ai/ops/health-probe` | 对启用的 provider 做有界并发连通性探测并回写健康状态 |
+| GET | `/ai/ops/providers/{id}/keys` | 查看 provider Key 池（指纹 / 掩码 / 冷却状态，不含明文） |
+| PUT | `/ai/ops/providers/{id}/keys` | 整体替换 provider 多 Key 池（加密落库） |
+| DELETE | `/ai/ops/providers/{id}/keys/{fingerprint}` | 删除指定指纹的 Key |
+| POST | `/ai/ops/providers/{id}/keys/reset` | 重置 Key 冷却（缺省 provider 全部 Key） |
+| GET | `/ai/ops/quota-ledger` | 最近消耗台账记录（可按 provider 过滤） |
+| GET | `/ai/ops/quota-rules` | 配额规则 + 当前周期已用量 / 剩余量 |
+| POST | `/ai/ops/quota-rules` | 新建配额规则 |
+| DELETE | `/ai/ops/quota-rules/{id}` | 删除配额规则 |
+| PUT | `/ai/ops/quota-rules/{id}` | 更新配额规则 |
 | GET | `/ai/providers` | 模型接入注册表 + 各用途当前指向 |
 | PUT | `/ai/providers` | 新增/更新一个模型接入（密钥 `***` = 不改） |
 | DELETE | `/ai/providers/{id}` | 删除一个模型接入（连同其密钥） |
@@ -1784,6 +1809,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/approval-center/sla-rules` | 新建 SLA 催办规则 |
 | DELETE | `/approval-center/sla-rules/{id}` | 删除 SLA 催办规则 |
 | PATCH | `/approval-center/sla-rules/{id}` | 更新 SLA 催办规则 |
+| POST | `/approval-im/callback` | IM 卡片按钮回调（HMAC 验签 + 防重放 + 身份绑定校验） |
+| GET | `/approval-im/cards` | 列出 IM 审批卡片投递记录 |
+| POST | `/approval-im/cards` | 为指定审批单推送 IM 交互卡片 |
 | GET | `/artifacts` | 分页查询执行产物索引（按归属收窄） |
 | GET | `/audit` | 分页查询审计日志（仅管理员） |
 | GET | `/audit-actions` | 分页查询求值审计（仅管理员） |
@@ -1868,6 +1896,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employee-delegations/{id}/accept` | 接收委派（pending → accepted；接受后创建工作项） |
 | POST | `/employee-delegations/{id}/cancel` | 撤回委派（仅 pending；发起人或 ADMIN） |
 | POST | `/employee-delegations/{id}/complete` | 标记委派完成（accepted → completed；不回写工作项状态） |
+| POST | `/employee-delegations/{id}/dispatch` | 显式派发 / 重试派发（accepted 委派单 → 编排 run + 根 node_run；幂等，失败可重试） |
 | POST | `/employee-delegations/{id}/reject` | 拒绝委派（pending → rejected，必填原因） |
 | GET | `/employee-desk` | 我的可用员工列表 |
 | POST | `/employee-desk/{employeeId}/access-requests` | 申请开通员工授权 |
@@ -2055,6 +2084,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/me/credentials/{id}/grants` | 列出某份我的凭据的授权记录（含已撤销历史，SQL 分页） |
 | POST | `/me/credentials/{id}/grants` | 把凭据授给某个主体（allow 主机白名单逐项校验，任一项不合格整请求拒） |
 | DELETE | `/me/credentials/{id}/grants/{grantId}` | 撤销一条授权（终态 revokedAt；重复撤销幂等） |
+| POST | `/me/credentials/{id}/refresh` | 手动刷新凭据（使用刷新令牌换取新访问令牌） |
 | POST | `/me/credentials/{id}/revoke` | 撤销凭据（终态；审计写失败则请求失败） |
 | POST | `/me/credentials/{id}/rotate` | 轮换凭据（version+1、refreshState 回 none；已撤销的行同形报错） |
 | GET | `/me/favorite-capabilities` | 列出我收藏的能力（市场页签的「收藏」列表） |
@@ -2084,6 +2114,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/nodes/{id}/revoke` | 吊销节点（ADMIN；revoked 不可恢复） |
 | GET | `/nodes/mine` | 当前用户的节点列表（含历史状态） |
 | POST | `/nodes/register` | 注册 personal 节点（设备指纹幂等；同 owner 复用并轮换设备令牌） |
+| GET | `/notification-prefs/me` | 我的通知偏好（无记录返回默认值） |
+| PATCH | `/notification-prefs/me` | 局部更新我的通知偏好 |
+| PUT | `/notification-prefs/me` | 新建 / 全量更新我的通知偏好 |
+| POST | `/notification-prefs/me/clear-manual-dnd` | 清除手动临时免打扰（dndUntil 置 NULL，窗口规则不变） |
 | GET | `/notification/channels` | 获取所有通知渠道配置 |
 | PATCH | `/notification/channels/{key}` | 更新通知渠道配置 |
 | POST | `/notification/channels/{key}/test` | 测试通知渠道 |
@@ -2096,6 +2130,20 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/oauth/authorize` | 同意或拒绝：allow 签发一次性授权码并返回回跳地址，deny 只带回 error |
 | POST | `/oauth/revoke` | 撤销一条授权（终态：清空令牌并写 revokedAt；幂等 204） |
 | POST | `/oauth/token` | 令牌端点：授权码换不透明访问令牌（PKCE S256；码一次性），或刷新令牌轮换（一次一换 + 重放族吊销） |
+| GET | `/oncall/alert-rules` | 列出告警路由规则（优先级降序） |
+| POST | `/oncall/alert-rules` | 新建告警路由规则 |
+| DELETE | `/oncall/alert-rules/{id}` | 删除告警路由规则 |
+| PATCH | `/oncall/alert-rules/{id}` | 更新告警路由规则 |
+| POST | `/oncall/alerts` | 上报告警：规则匹配 → 冷却去重 → 路由投递 |
+| POST | `/oncall/alerts/{id}/ack` | 确认告警（条件 UPDATE，阻断后续升级） |
+| GET | `/oncall/current` | 当前值班人（按 scheduleId 查单表，或缺省全部启用表） |
+| POST | `/oncall/overrides` | 新增值班覆盖窗口 |
+| GET | `/oncall/schedules` | 列出值班表（含成员顺序） |
+| POST | `/oncall/schedules` | 新建值班表（成员按数组顺序落位） |
+| DELETE | `/oncall/schedules/{id}` | 删除值班表（级联清理成员与覆盖窗口） |
+| GET | `/oncall/schedules/{id}` | 值班表详情（成员 + 覆盖窗口） |
+| PATCH | `/oncall/schedules/{id}` | 更新值班表 |
+| GET | `/oncall/schedules/{id}/overrides` | 列出值班表覆盖窗口 |
 | GET | `/orchestration-graphs` | 图定义列表（稳定分页 created_at DESC,id DESC） |
 | POST | `/orchestration-graphs` | 创建编排图（dedupeKey 命中则原样返回既有图） |
 | GET | `/orchestration-graphs/{id}` | 图定义 + 节点/边（可视化读模型） |
@@ -2146,6 +2194,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/registry/npm/packages` | - |
 | GET | `/registry/pypi/packages` | - |
 | POST | `/registry/pypi/upload` | - |
+| GET | `/skill-recommend/recommendations` | 团队技能推荐（同项目成员的高评分 / 高收藏 / 在装技能） |
+| GET | `/skill-recommend/upgrades` | 我已安装但有新版本的技能列表 |
+| POST | `/skill-recommend/upgrades/check` | 立即检查并向有新版本的订阅者投递升级提醒（去重） |
 | GET | `/sop` | SOP 列表（可按 status 过滤） |
 | POST | `/sop` | 起草 SOP（draft 态；slug 重复则覆盖草稿） |
 | GET | `/sop/{id}` | SOP 详情 |

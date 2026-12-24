@@ -11,6 +11,7 @@ import {
   DOMAIN_EVENTS,
   type OrchestrationNodeRunCompletedEventPayload,
   type OrchestrationRunFinishedEventPayload,
+  type OrchestrationTaskCompletedEventPayload,
 } from "../../../common/events/domain-events";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
@@ -510,6 +511,18 @@ export class AgentNodeCompletionService {
       fence,
       reason: input.reason,
     });
+    if (result.won) {
+      this.emitTaskCompleted({
+        nodeRunId,
+        runId: synthetic.runId,
+        taskId,
+        executionId: execution.executionId,
+        status: execution.status,
+        state: terminal.nodeState,
+        attempt,
+        errorCode: terminal.errorCode,
+      });
+    }
     const action: AgentNodeReconcileResult["action"] = !result.won
       ? "idempotent_terminal"
       : terminal.nodeState === "succeeded"
@@ -924,6 +937,45 @@ export class AgentNodeCompletionService {
             `${err instanceof Error ? err.message : String(err)}`,
         );
       }
+    }
+  }
+
+  /**
+   * A2A P0-2（W3-7）：发布 script/sop 任务执行终态事件（旁路，fail-open）。
+   *
+   * 与 `publishCompletion` 同一 fail-open 口径：emit 抛错只告警，不回滚已提交的
+   * 节点终态；只在条件写赢家分支调用一次。
+   */
+  private emitTaskCompleted(facts: {
+    nodeRunId: string;
+    runId: string;
+    taskId: string;
+    executionId: string;
+    status: string;
+    state: string;
+    attempt: number;
+    errorCode: string | null;
+  }): void {
+    const bus = this.eventBus;
+    if (!bus) return;
+    const payload: OrchestrationTaskCompletedEventPayload = {
+      nodeRunId: facts.nodeRunId,
+      runId: facts.runId,
+      taskId: facts.taskId,
+      executionId: facts.executionId,
+      status: facts.status,
+      state: facts.state,
+      attempt: facts.attempt,
+      ...(facts.errorCode ? { errorCode: facts.errorCode } : {}),
+      completedAt: new Date().toISOString(),
+    };
+    try {
+      bus.emit(DOMAIN_EVENTS.ORCH_TASK_COMPLETED, payload);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `orchestration.task.completed emit failed (bypass): nodeRun=${facts.nodeRunId} — ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 

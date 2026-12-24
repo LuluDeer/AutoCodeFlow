@@ -83,6 +83,7 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'authorization.token.issue': 'audit.action.authorization_token_issue',
   'credential.create': 'audit.action.credential_create',
   'credential.rotate': 'audit.action.credential_rotate',
+  'credential.refresh.success': 'audit.action.credential_refresh_success',
   'credential.revoke': 'audit.action.credential_revoke',
   'credential.grant': 'audit.action.credential_grant',
   'credential.grant.revoke': 'audit.action.credential_grant_revoke',

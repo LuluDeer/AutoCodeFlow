@@ -77,6 +77,9 @@ const ROUTE_ICON: Readonly<Record<string, ReactNode>> = {
   '/me/credentials': <KeyOutlined />,
   '/employee-digests': <ProfileOutlined />,
   '/approval-center': <AuditOutlined />,
+  '/oncall': <BellOutlined />,
+  '/me/notification-prefs': <BellOutlined />,
+  '/me/agent-autonomy': <RobotOutlined />,
   '/mcp-servers': <ApiOutlined />,
   '/a2a-callbacks': <LinkOutlined />,
 };

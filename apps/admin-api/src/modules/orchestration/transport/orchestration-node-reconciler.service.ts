@@ -503,6 +503,7 @@ export class OrchestrationNodeReconcilerService {
           budget: this.budget ?? OrchestrationNodeReconcilerService.NO_BUDGET,
           leases: this.leases,
           warn: (message: string) => this.logger.warn(message),
+          eventBus: this.eventBus ?? null,
         },
         { limit, now },
       );

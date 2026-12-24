@@ -62,10 +62,14 @@ export const employeeGoalsApi = {
   },
 
   /** 状态流转（pause / resume / markWaitingUser / complete / cancel）。 */
-  transition(id: string, action: GoalTransitionAction): Promise<GoalDetail> {
+  transition(
+    id: string,
+    action: GoalTransitionAction,
+    expectedVersion?: number,
+  ): Promise<GoalDetail> {
     return client.post<GoalDetail>(
       `/employee-goals/${encodeURIComponent(id)}/transition`,
-      { action },
+      { action, ...(expectedVersion !== undefined ? { expectedVersion } : {}) },
     );
   },
 

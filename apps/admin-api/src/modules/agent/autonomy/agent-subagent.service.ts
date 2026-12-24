@@ -1,0 +1,338 @@
+import { Injectable, Logger } from "@nestjs/common";
+import { AppError } from "../../../common/errors/app-error";
+import { ErrorCode } from "../../../common/errors/error-codes";
+import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import { assertAgentSessionAccess } from "../runtime/agent-session-ownership";
+import {
+  AGENT_TERMINAL_STATUSES,
+  type AgentBudget,
+  type AgentSession,
+} from "../entities/agent-session.entity";
+import { AgentSessionService } from "../runtime/agent-session.service";
+import { AgentEventStreamService } from "../runtime/agent-event-stream.service";
+
+/**
+ * W3-3：会话内技术子代理（spawn / control）后端闭环。
+ *
+ * ## 安全不变量
+ *
+ * - 父会话身份只能来自工具上下文 / 路由，**绝不**信任工具参数里传入的
+ *   `parentSessionId`；`control_subagent` 只允许操作 `child.parentSessionId`
+ *   等于当前父会话的子会话。
+ * - 嵌套深度封顶：根会话(0) → 子代理(1) → 孙代理(2)，第三层拒绝。
+ * - 子会话预算只能收窄：继承父会话预算快照，显式覆盖值逐项取 min，不自动
+ *   获得超出父会话的额度；scope 同样继承父会话（不放大）。
+ * - 内部可信调用（Agent 工具链路）viewer 传 `undefined` 跳过归属拦截；
+ *   HTTP 面必须传真实 viewer，非本人会话与不存在同形 404。
+ */
+@Injectable()
+export class AgentSubagentService {
+  private readonly logger = new Logger(AgentSubagentService.name);
+
+  /** 最大嵌套深度（根=0，允许到第 2 层）。 */
+  static readonly MAX_DEPTH = 2;
+
+  /** 任务指令 / 消息正文长度上限（与既有消息面同口径）。 */
+  static readonly MAX_TEXT_LENGTH = 4000;
+
+  constructor(
+    private readonly sessions: AgentSessionService,
+    private readonly stream: AgentEventStreamService,
+  ) {}
+
+  // ── spawn ──────────────────────────────────────────────────────────────
+
+  /**
+   * 在父会话下派生子代理。
+   *
+   * @param parentSessionId 父会话 id（来自上下文，不由调用方指定）
+   * @param input.task 任务指令；input.label 可选标题
+   * @param viewer 调用主体（HTTP 面传真实用户；内部可信调用传 undefined）
+   * @param budgetOverride 可选收窄预算（逐项 ≤ 父会话预算）
+   */
+  async spawn(
+    parentSessionId: string,
+    input: { task: string; label?: string },
+    viewer?: AuthUser | null,
+    budgetOverride?: Partial<AgentBudget>,
+  ): Promise<{ childSessionId: string; status: string; kind: string }> {
+    const task = input.task?.trim() ?? "";
+    if (!task) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "spawn_subagent: 任务指令不能为空",
+      });
+    }
+    if (task.length > AgentSubagentService.MAX_TEXT_LENGTH) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: `任务指令超出 ${AgentSubagentService.MAX_TEXT_LENGTH} 字上限`,
+      });
+    }
+
+    const parent = await this.sessions.requireById(parentSessionId);
+    assertAgentSessionAccess(viewer, parent);
+
+    if (AGENT_TERMINAL_STATUSES.includes(parent.status)) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: `父会话已处于终态（${parent.status}），不能再派生子代理`,
+      });
+    }
+
+    const depth = await this.ancestorDepth(parent.id);
+    if (depth >= AgentSubagentService.MAX_DEPTH) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: `子代理嵌套深度已达上限（${AgentSubagentService.MAX_DEPTH} 层），禁止继续派生`,
+      });
+    }
+
+    const budget = this.narrowBudget(parent, budgetOverride);
+
+    const child = await this.sessions.create({
+      kind: parent.kind,
+      triggerSource: `agent:${parent.id}`,
+      createdBy: parent.createdBy ?? null,
+      parentSessionId: parent.id,
+      title: input.label?.trim() ?? parent.title ?? null,
+      context: {
+        instruction: task,
+        label: input.label?.trim() ?? null,
+        parentSessionId: parent.id,
+        subagent: true,
+      },
+      scope: parent.scopeJson ?? {},
+      budget,
+    });
+
+    // 复用既有消息 / 入队链路把首条任务指令投递给子会话（不直写 run()、不绕过状态机）。
+    await this.stream.sendMessageAndResume(child.id, {
+      content: task,
+      actor: `agent:${parent.id}`,
+      // 内部可信调用：viewer 留空，归属由父会话上下文保证。
+      viewer: undefined,
+    });
+
+    this.logger.log(
+      `subagent spawned: parent=${parent.id} child=${child.id} depth=${depth + 1}`,
+    );
+    return { childSessionId: child.id, status: child.status, kind: child.kind };
+  }
+
+  // ── list ──────────────────────────────────────────────────────────────
+
+  /** 列出父会话的直接子代理。 */
+  async listChildren(
+    parentSessionId: string,
+    viewer?: AuthUser | null,
+  ): Promise<AgentSessionSummary[]> {
+    const parent = await this.sessions.requireById(parentSessionId);
+    assertAgentSessionAccess(viewer, parent);
+    const children = await this.sessions.findChildren(parentSessionId);
+    return children.map((c) => this.toSummary(c));
+  }
+
+  // ── status / control ──────────────────────────────────────────────────
+
+  /**
+   * 读取子代理状态摘要。
+   *
+   * @param expectedParentId 工具上下文给出的父会话 id；提供时要求子会话必须挂在
+   *   该父会话下（防跨会话操纵）。HTTP 面可省略，改用 viewer 归属判定。
+   */
+  async getStatus(
+    childSessionId: string,
+    viewer?: AuthUser | null,
+    expectedParentId?: string,
+  ): Promise<AgentSessionSummary> {
+    const child = await this.requireOwned(
+      childSessionId,
+      viewer,
+      expectedParentId,
+    );
+    return this.toSummary(child);
+  }
+
+  /** 向在管子代理追加指令（终态子会话拒绝投递）。 */
+  async sendInstruction(
+    childSessionId: string,
+    message: string,
+    viewer?: AuthUser | null,
+    expectedParentId?: string,
+  ): Promise<{ sessionId: string; status: string; action: string }> {
+    const text = message?.trim() ?? "";
+    if (!text) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "发给子代理的消息不能为空",
+      });
+    }
+    if (text.length > AgentSubagentService.MAX_TEXT_LENGTH) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: `消息超出 ${AgentSubagentService.MAX_TEXT_LENGTH} 字上限`,
+      });
+    }
+    const child = await this.requireOwned(
+      childSessionId,
+      viewer,
+      expectedParentId,
+    );
+    const result = await this.stream.sendMessageAndResume(child.id, {
+      content: text,
+      actor: `agent:${child.parentSessionId ?? child.id}`,
+      viewer: undefined,
+    });
+    return {
+      sessionId: child.id,
+      status: result.status,
+      action: result.action,
+    };
+  }
+
+  /** 终止子代理（走既有取消路径：清理 pending 审批、置终态、广播 worker 停止）。 */
+  async stop(
+    childSessionId: string,
+    viewer?: AuthUser | null,
+    expectedParentId?: string,
+  ): Promise<{ sessionId: string; status: string; aborted: boolean }> {
+    const child = await this.requireOwned(
+      childSessionId,
+      viewer,
+      expectedParentId,
+    );
+    const result = await this.stream.requestAbort(
+      child.id,
+      `agent:${child.parentSessionId ?? child.id}`,
+      undefined,
+    );
+    return {
+      sessionId: child.id,
+      status: result.status,
+      aborted: result.aborted,
+    };
+  }
+
+  /** 读取子代理最后结论（最后一条 assistant 步 + 会话摘要；不泄露完整历史）。 */
+  async readResult(
+    childSessionId: string,
+    viewer?: AuthUser | null,
+    expectedParentId?: string,
+  ): Promise<AgentSubagentResult> {
+    const child = await this.requireOwned(
+      childSessionId,
+      viewer,
+      expectedParentId,
+    );
+    const steps = await this.sessions.listSteps(child.id);
+    const lastAssistant = [...steps]
+      .reverse()
+      .find((s) => s.role === "assistant" && s.content != null);
+    return {
+      sessionId: child.id,
+      status: child.status,
+      summary: child.summary ?? null,
+      lastAssistant: lastAssistant
+        ? { seq: lastAssistant.seq, content: lastAssistant.content }
+        : null,
+      totalSteps: child.totalSteps,
+    };
+  }
+
+  // ── 内部 ──────────────────────────────────────────────────────────────
+
+  /**
+   * 归属校验：expectedParentId 优先（工具链路防越权）；其次 viewer 归属判定。
+   * 不满足一律 AGENT_SESSION_NOT_FOUND（不泄露会话存在性）。
+   */
+  private async requireOwned(
+    childSessionId: string,
+    viewer?: AuthUser | null,
+    expectedParentId?: string,
+  ): Promise<AgentSession> {
+    const child = await this.sessions.requireById(childSessionId);
+    if (expectedParentId !== undefined) {
+      if (child.parentSessionId !== expectedParentId) {
+        throw new AppError(ErrorCode.AGENT_SESSION_NOT_FOUND, {
+          sessionId: child.id,
+        });
+      }
+    } else {
+      assertAgentSessionAccess(viewer, child);
+    }
+    return child;
+  }
+
+  /** 沿 parentSessionId 向上走，返回祖先代数（根会话 = 0）。 */
+  private async ancestorDepth(sessionId: string): Promise<number> {
+    let depth = 0;
+    let currentId: string | null = sessionId;
+    const seen = new Set<string>();
+    while (currentId && depth <= AgentSubagentService.MAX_DEPTH) {
+      if (seen.has(currentId)) break;
+      seen.add(currentId);
+      const current = await this.sessions.findById(currentId);
+      if (!current || !current.parentSessionId) break;
+      depth += 1;
+      currentId = current.parentSessionId;
+    }
+    return depth;
+  }
+
+  /** 预算逐项收窄：继承父会话快照，覆盖值不得高于父会话。 */
+  private narrowBudget(
+    parent: AgentSession,
+    override?: Partial<AgentBudget>,
+  ): AgentBudget {
+    const base: AgentBudget = parent.budgetJson ?? {
+      maxSteps: 20,
+      maxTokens: 120_000,
+      wallClockMs: 600_000,
+      maxToolCalls: 40,
+    };
+    if (!override) return { ...base };
+    const pick = (key: keyof AgentBudget, value?: number): number =>
+      value === undefined ? base[key] : Math.min(base[key], Math.max(1, value));
+    return {
+      maxSteps: pick("maxSteps", override.maxSteps),
+      maxTokens: pick("maxTokens", override.maxTokens),
+      wallClockMs: pick("wallClockMs", override.wallClockMs),
+      maxToolCalls: pick("maxToolCalls", override.maxToolCalls),
+    };
+  }
+
+  private toSummary(session: AgentSession): AgentSessionSummary {
+    return {
+      id: session.id,
+      status: session.status,
+      kind: session.kind,
+      title: session.title ?? null,
+      parentSessionId: session.parentSessionId ?? null,
+      totalSteps: session.totalSteps,
+      totalToolCalls: session.totalToolCalls,
+      totalTokensIn: session.totalTokensIn,
+      totalTokensOut: session.totalTokensOut,
+      waitingFor: session.waitingFor ?? null,
+      createdAt: session.createdAt,
+    };
+  }
+}
+
+/** 子代理摘要（列表 / status 共用）。 */
+export interface AgentSessionSummary {
+  id: string;
+  status: string;
+  kind: string;
+  title: string | null;
+  parentSessionId: string | null;
+  totalSteps: number;
+  totalToolCalls: number;
+  totalTokensIn: number;
+  totalTokensOut: number;
+  waitingFor: string | null;
+  createdAt: Date;
+}
+
+/** readResult 返回形状。 */
+export interface AgentSubagentResult {
+  sessionId: string;
+  status: string;
+  summary: string | null;
+  lastAssistant: { seq: number; content: string | null } | null;
+  totalSteps: number;
+}

@@ -271,6 +271,20 @@ export const GATE_INVENTORY: readonly GateInventoryEntry[] = [
       "「操作者必须是 decision.employeeId 的 L2 直接主管」，manager 身份只从会话快照读取、模型不可自证；" +
       "该工具本身就是审批动作，故不挂逐工具 approvalRequired（避免审批套娃）。",
   },
+  {
+    name: "spawn_subagent",
+    kind: "create-only",
+    note:
+      "只新建子会话对象，不改任何既有会话的行为；子会话的 createdBy / scope / 预算快照继承父会话且预算只能收窄，" +
+      "嵌套深度封顶 2 层（autonomy/agent-subagent.service.ts）；首条任务经既有消息入口入队，不直写运行态。",
+  },
+  {
+    name: "control_subagent",
+    kind: "convergent",
+    note:
+      "只作用于当前父会话名下的子会话：service 强校验 child.parentSessionId === 当前会话，跨树同形 404；" +
+      "list/status/read_result 为只读，send_message 向在管子会话追加指令，stop 走既有取消路径终止子会话（清理 pending 审批、置终态）。",
+  },
 ];
 
 /** 审计结果：全为空才算绿。 */

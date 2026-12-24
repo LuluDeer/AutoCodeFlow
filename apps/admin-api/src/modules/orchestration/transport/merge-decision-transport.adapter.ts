@@ -2,6 +2,11 @@
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource, type EntityManager } from "typeorm";
 
+import type { DomainEventBus } from "../../../common/services/domain-event-bus.service";
+import {
+  DOMAIN_EVENTS,
+  type OrchestrationMergeDecidedEventPayload,
+} from "../../../common/events/domain-events";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import {
@@ -406,6 +411,12 @@ export class MergeDecisionTransportAdapter {
      */
     @Optional()
     private readonly escalationNotifier: OrchestrationEscalationNotifierService | null = null,
+    /**
+     * A2A P0-2（W3-7）：领域事件总线（缺席即不发布，与 escalationNotifier 同款
+     * fail-safe；事件是旁路，不影响裁决主链）。
+     */
+    @Optional()
+    private readonly eventBus?: DomainEventBus,
   ) {}
 
   /**
@@ -1122,6 +1133,7 @@ export class MergeDecisionTransportAdapter {
         budgetAllocationId: nodeRun.budgetAllocationId,
         budgetSnapshot: nodeRun.inputSnapshot,
         cancelledBranches,
+        mergeDecisionId,
       };
     });
 
@@ -1130,6 +1142,18 @@ export class MergeDecisionTransportAdapter {
         `Orchestration merge node settled by another writer: nodeRun=${nodeRun.id} state=${outcome.nodeState}`,
       );
       return;
+    }
+
+    // A2A P0-2（W3-7）：裁决事实已提交 —— 先发布事件，再做预算/租约旁路收口。
+    // pending（分支未齐备）不发：节点仍 running，等下一拍。
+    if (plan.outcome !== "pending") {
+      this.emitMergeDecided(
+        nodeRun,
+        attempt,
+        policy,
+        plan,
+        outcome.mergeDecisionId,
+      );
     }
 
     // 预算与租约在事务之后由赢家执行一次（与 AgentNodeCompletionService 同款：
@@ -1224,6 +1248,47 @@ export class MergeDecisionTransportAdapter {
       nodeKind: "merge",
       decision,
     });
+  }
+
+  /**
+   * A2A P0-2（W3-7）：发布汇合裁决事件（旁路，fail-open）。
+   *
+   * 只在条件写赢家分支调用（事务已提交）；总线缺席或 emit 抛错只告警，不回滚已提交
+   * 的终态/升级事实。载荷只带标识与裁决事实，不带分支产出原文。
+   */
+  private emitMergeDecided(
+    nodeRun: NodeRunRow,
+    attempt: number,
+    policy: JoinPolicy,
+    plan: MergePlan,
+    mergeDecisionId: string | null,
+  ): void {
+    const bus = this.eventBus;
+    if (!bus) return;
+    const payload: OrchestrationMergeDecidedEventPayload = {
+      nodeRunId: nodeRun.id,
+      runId: nodeRun.runId,
+      ...(nodeRun.nodeId ? { nodeId: nodeRun.nodeId } : {}),
+      mergeDecisionId,
+      policy,
+      outcome: plan.outcome as OrchestrationMergeDecidedEventPayload["outcome"],
+      status: plan.status,
+      chosen: plan.chosen,
+      decidedBy: plan.decidedBy,
+      ...(plan.decisionId ? { decisionId: plan.decisionId } : {}),
+      attempt,
+      reason: plan.reason,
+      decidedAt: new Date().toISOString(),
+    };
+    try {
+      bus.emit(DOMAIN_EVENTS.ORCH_MERGE_DECIDED, payload);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `orchestration.merge.decided emit failed (bypass): nodeRun=${nodeRun.id} — ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 
   /**

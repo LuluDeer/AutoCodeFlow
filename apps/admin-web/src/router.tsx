@@ -210,7 +210,7 @@ export const router = createBrowserRouter(
         },
         {
           path: 'settings',
-          element: gatedPage(['settings', 'aiFallback'], () => import('./pages/settings/index')),
+          element: gatedPage(['settings', 'aiFallback', 'aiOps'], () => import('./pages/settings/index')),
         },
         // R6 RBAC: 通知渠道配置（GET/PATCH /notification/channels）收紧为 ADMIN-only，
         // 页面整体为渠道配置表单，路由级门控（同 /audit 模式）
@@ -404,7 +404,7 @@ export const router = createBrowserRouter(
         },
         {
           path: 'skill-hub',
-          element: gatedPage(['skillHub'], () => import('./pages/skill-hub/SkillHubPage').then((m) => ({
+          element: gatedPage(['skillHub', 'skillRecommend'], () => import('./pages/skill-hub/SkillHubPage').then((m) => ({
               default: m.SkillHubPage,
             })),
           ),
@@ -449,12 +449,28 @@ export const router = createBrowserRouter(
           path: 'approval-center',
           element: (
             <RequireAdmin>
-              {gatedPage(['approvalCenter'], () => import('./pages/approval-center/ApprovalCenterPage').then(
+              {gatedPage(['approvalCenter', 'approvalIm'], () => import('./pages/approval-center/ApprovalCenterPage').then(
                   (m) => ({ default: m.ApprovalCenterPage }),
                 ),
               )}
             </RequireAdmin>
           ),
+        },
+        {
+          path: 'oncall',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['oncall'], () => import('./pages/oncall/OncallPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'me/notification-prefs',
+          element: gatedPage(['notificationPrefs'], () => import('./pages/notification-prefs/NotificationPrefsPanel')),
+        },
+        {
+          path: 'me/agent-autonomy',
+          element: gatedPage(['agentAutonomy'], () => import('./pages/agent-autonomy/AgentAutonomyPanel')),
         },
       ],
     },

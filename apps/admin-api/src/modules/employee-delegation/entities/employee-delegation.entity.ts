@@ -31,6 +31,24 @@ export const DELEGATION_STATUSES = [
 ] as const satisfies readonly DelegationStatus[];
 
 /**
+ * 显式派发链路状态（W3-4，与迁移 1790000000274 CHECK 同值）：
+ *  - `pending_dispatch`：已 accepted，等待派发（初始态）；
+ *  - `dispatching`：CAS 抢占中，另一请求正在派发；
+ *  - `dispatched`：编排 run + 根 node_run 已落库并移交编排引擎；
+ *  - `dispatch_failed`：派发失败（可重试），错误摘要见 `dispatchLastError`。
+ */
+export type DelegationDispatchStatus =
+  "pending_dispatch" | "dispatching" | "dispatched" | "dispatch_failed";
+
+/** 冻结的派发状态值域（与迁移 CHECK 同值）。 */
+export const DELEGATION_DISPATCH_STATUSES = [
+  "pending_dispatch",
+  "dispatching",
+  "dispatched",
+  "dispatch_failed",
+] as const satisfies readonly DelegationDispatchStatus[];
+
+/**
  * `employee_delegation` 表：租户内 / 平台内员工间的内部委派记录（S6）。
  *
  * 与对外 A2A 协议（`a2a/`）完全解耦：本表只记录「委派方员工 → 接收方员工 +
@@ -96,6 +114,36 @@ export class EmployeeDelegation {
   /** 期望截止时间（可空；透传到接受后创建的 work_item.dueAt）。 */
   @Column({ name: "due_at", type: "timestamptz", nullable: true })
   dueAt: Date | null;
+
+  /** 显式派发链路状态（W3-4）。 */
+  @Column({
+    name: "dispatch_status",
+    type: "varchar",
+    length: 32,
+    default: "pending_dispatch",
+  })
+  dispatchStatus: DelegationDispatchStatus;
+
+  /** 委派工作项启动的编排 `orchestration_run.id`；未派发为 NULL。 */
+  @Column({ name: "orchestration_run_id", type: "uuid", nullable: true })
+  orchestrationRunId: string | null;
+
+  /** 根节点实例 `orchestration_node_run.id`；未派发为 NULL。 */
+  @Column({ name: "node_run_id", type: "uuid", nullable: true })
+  nodeRunId: string | null;
+
+  /** 最近一次成功派发时刻；未派发为 NULL。 */
+  @Column({ name: "dispatched_at", type: "timestamptz", nullable: true })
+  dispatchedAt: Date | null;
+
+  /** 最近一次派发失败的脱敏摘要（截断 500 字符）；成功为 NULL。 */
+  @Column({
+    name: "dispatch_last_error",
+    type: "varchar",
+    length: 500,
+    nullable: true,
+  })
+  dispatchLastError: string | null;
 
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;

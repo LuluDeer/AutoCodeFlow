@@ -57,6 +57,8 @@ export interface Goal {
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** 乐观锁版本号（后端视图尚未稳定暴露时为 undefined，提交则不带 CAS）。 */
+  version?: number;
 }
 
 /** 目标详情（含里程碑 + 收口建议提示）。 */
@@ -97,6 +99,15 @@ export interface UpdateGoalBody {
   priority?: GoalPriority;
   dueAt?: string;
   latestSummary?: string;
+  /** 期望版本号（乐观锁 CAS；不传则不校验版本）。 */
+  expectedVersion?: number;
+}
+
+/** POST /employee-goals/:id/transition 请求体。 */
+export interface TransitionGoalBody {
+  action: GoalTransitionAction;
+  /** 期望版本号（乐观锁 CAS；不传则不校验版本）。 */
+  expectedVersion?: number;
 }
 
 /** POST /employee-goals/:id/milestones 请求体。 */

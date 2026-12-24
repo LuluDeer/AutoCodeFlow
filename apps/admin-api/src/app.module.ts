@@ -137,6 +137,11 @@ import { KnowledgeBaseModule } from "./modules/knowledge-base/knowledge-base.mod
 import { McpClientModule } from "./modules/mcp-client/mcp-client.module";
 import { EmployeeDigestModule } from "./modules/employee-digest/employee-digest.module";
 import { ApprovalCenterModule } from "./modules/approval-center/approval-center.module";
+import { AgentAutonomyModule } from "./modules/agent/autonomy/agent-autonomy.module";
+import { OncallModule } from "./modules/oncall/oncall.module";
+import { ApprovalImModule } from "./modules/approval-im/approval-im.module";
+import { SkillRecommendModule } from "./modules/skill-recommend/skill-recommend.module";
+import { NotificationPrefsModule } from "./modules/notification-prefs/notification-prefs.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 // N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
@@ -985,6 +990,11 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     McpClientModule,
     EmployeeDigestModule,
     ApprovalCenterModule,
+    AgentAutonomyModule,
+    OncallModule,
+    ApprovalImModule,
+    SkillRecommendModule,
+    NotificationPrefsModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

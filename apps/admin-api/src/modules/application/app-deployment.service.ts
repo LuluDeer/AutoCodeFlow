@@ -1325,6 +1325,7 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
       });
       let savedRequest: AppDeployment;
       try {
+        // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
         savedRequest = await this.repo.save(request);
       } catch (err: unknown) {
         if (this.isInFlightUniqueViolation(err)) {
@@ -1485,6 +1486,7 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
     // raises (409 instead of 400).
     let saved: AppDeployment;
     try {
+      // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
       saved = await this.repo.save(deployment);
     } catch (err: unknown) {
       if (this.isInFlightUniqueViolation(err)) {

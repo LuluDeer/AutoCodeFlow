@@ -95,6 +95,22 @@ export class EmployeeDelegationController {
     return this.delegations.accept(id, actor);
   }
 
+  @Post(":id/dispatch")
+  @WriteGuard("employee-delegation", { scope: "authenticated" })
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      "显式派发 / 重试派发（accepted 委派单 → 编排 run + 根 node_run；幂等，失败可重试）",
+  })
+  @ApiOkResponse({ type: DelegationDetailDto })
+  async dispatch(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: RequestUser,
+  ): Promise<DelegationDetailDto> {
+    const actor = EmployeeDelegationService.requireHuman(user as AuthUser);
+    return this.delegations.dispatch(id, actor);
+  }
+
   @Post(":id/reject")
   @WriteGuard("employee-delegation", { scope: "authenticated" })
   @HttpCode(200)

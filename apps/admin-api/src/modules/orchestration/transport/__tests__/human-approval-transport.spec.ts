@@ -1,4 +1,5 @@
 import { ErrorCode } from "../../../../common/errors/error-codes";
+import { DOMAIN_EVENTS } from "../../../../common/events/domain-events";
 import type { OrchestrationDispatchAgentNodeInput } from "../../dispatch/orchestration-dispatch.port";
 import type { OrchestrationNodeRoute } from "../script-sop-transport.adapter";
 import { HumanApprovalTransportAdapter } from "../human-approval-transport.adapter";
@@ -292,13 +293,15 @@ function makeHarness(init: FakeInit = {}) {
       leaseReleased: true,
     })),
   };
+  const eventBus = { emit: jest.fn() };
   const adapter = new HumanApprovalTransportAdapter(
     { query: fake.query, transaction: fake.transaction } as never,
     budget as never,
     leases as never,
     completion as never,
+    eventBus as never,
   );
-  return { fake, budget, leases, completion, adapter };
+  return { fake, budget, leases, completion, adapter, eventBus };
 }
 
 function portInput(
@@ -579,6 +582,100 @@ describe("HumanApprovalTransportAdapter", () => {
       ).rejects.toMatchObject({
         errorCode: ErrorCode.ORCH_NODE_NOT_RUNNABLE,
       });
+    });
+  });
+
+  /**
+   * W3-7（R39 残余）：闸门裁决事件 `orchestration.gate.decided`（human_approval 路径）。
+   * 钉：allow/deny 各发一次、载荷锚点齐全；总线抛错 fail-open；终态重放不重复发。
+   */
+  describe("W3-7 闸门裁决事件", () => {
+    it("approve ⇒ 发一次 gate.decided（gate=human_approval, decision=allow）", async () => {
+      const { fake, adapter, eventBus } = makeHarness({
+        ticket: { needsHuman: true },
+      });
+
+      await adapter.decide({
+        nodeRunId: NODE_RUN_ID,
+        decision: "allow",
+        rationale: "风险可控",
+        actor: { principal: "admin", role: "admin" },
+      });
+
+      expect(eventBus.emit).toHaveBeenCalledTimes(1);
+      const [event, payload] = eventBus.emit.mock.calls[0] as [
+        string,
+        Record<string, unknown>,
+      ];
+      expect(event).toBe(DOMAIN_EVENTS.ORCH_GATE_DECIDED);
+      expect(payload).toMatchObject({
+        nodeRunId: NODE_RUN_ID,
+        runId: RUN_ID,
+        nodeId: NODE_ID,
+        gate: "human_approval",
+        decision: "allow",
+        nodeState: "succeeded",
+        attempt: 1,
+        decisionId: TICKET_ID,
+        decidedAt: expect.any(String),
+      });
+      expect(fake.node.state).toBe("succeeded");
+    });
+
+    it("deny ⇒ 发一次 decision=deny（nodeState=failed）", async () => {
+      const { adapter, eventBus } = makeHarness({ ticket: {} });
+
+      await adapter.decide({
+        nodeRunId: NODE_RUN_ID,
+        decision: "deny",
+        rationale: "口径不符",
+      });
+
+      expect(eventBus.emit).toHaveBeenCalledTimes(1);
+      const [event, payload] = eventBus.emit.mock.calls[0] as [
+        string,
+        Record<string, unknown>,
+      ];
+      expect(event).toBe(DOMAIN_EVENTS.ORCH_GATE_DECIDED);
+      expect(payload).toMatchObject({
+        gate: "human_approval",
+        decision: "deny",
+        nodeState: "failed",
+      });
+    });
+
+    it("总线 emit 抛错 ⇒ 主流程仍成功（fail-open，不回滚终态）", async () => {
+      const { fake, adapter, eventBus } = makeHarness({
+        ticket: { needsHuman: true },
+      });
+      eventBus.emit.mockImplementationOnce(() => {
+        throw new Error("bus down");
+      });
+
+      await expect(
+        adapter.decide({
+          nodeRunId: NODE_RUN_ID,
+          decision: "allow",
+          rationale: "风险可控",
+          actor: { principal: "admin", role: "admin" },
+        }),
+      ).resolves.toMatchObject({ nodeState: "succeeded" });
+      expect(fake.node.state).toBe("succeeded");
+    });
+
+    it("终态重放 ⇒ 不重复发事件", async () => {
+      const { adapter, eventBus } = makeHarness({
+        ticket: { status: "applied", chosen: "allow" },
+        node: { state: "succeeded" },
+      });
+
+      await adapter.decide({
+        nodeRunId: NODE_RUN_ID,
+        decision: "allow",
+        rationale: "再点一次",
+      });
+
+      expect(eventBus.emit).not.toHaveBeenCalled();
     });
   });
 });

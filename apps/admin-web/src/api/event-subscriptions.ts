@@ -79,6 +79,11 @@ export const EVENT_TYPE_OPTIONS = [
   { value: 'agent.session.escalated' },
   { value: 'orchestration.node.run.completed' },
   { value: 'orchestration.run.finished' },
+  // W3-7：gate 裁决 / merge 裁决 / script-sop 任务执行——与后端
+  // SUBSCRIBABLE_EVENTS 逐字对齐（check-event-catalog-parity 守护）。
+  { value: 'orchestration.gate.decided' },
+  { value: 'orchestration.merge.decided' },
+  { value: 'orchestration.task.completed' },
 ] as const;
 
 export type EventSubscriptionEventType = (typeof EVENT_TYPE_OPTIONS)[number]['value'];

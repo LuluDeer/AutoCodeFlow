@@ -67,6 +67,13 @@ export function completeDelegation(
   );
 }
 
+/** 显式派发（accepted → 编排 run + 根 node_run；失败可重试）。 */
+export function dispatchDelegation(id: string): Promise<DelegationDetail> {
+  return client.post<DelegationDetail>(
+    `/employee-delegations/${encodeURIComponent(id)}/dispatch`,
+  );
+}
+
 /** 撤回委派（仅 pending；发起人或 ADMIN）。 */
 export function cancelDelegation(id: string): Promise<DelegationDetail> {
   return client.post<DelegationDetail>(

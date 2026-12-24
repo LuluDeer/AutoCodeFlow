@@ -23,6 +23,10 @@ import { MCP_CLIENT_CODES } from "./catalog/mcp-client-codes";
 import { A2A_CALLBACK_CODES } from "./catalog/a2a-callback-codes";
 import { EMPLOYEE_DIGEST_CODES } from "./catalog/employee-digest-codes";
 import { APPROVAL_CENTER_CODES } from "./catalog/approval-center-codes";
+import { AI_KEY_POOL_CODES } from "./catalog/ai-key-pool-codes";
+import { AI_QUOTA_CODES } from "./catalog/ai-quota-codes";
+import { APPROVAL_IM_CODES } from "./catalog/approval-im-codes";
+import { ONCALL_CODES } from "./catalog/oncall-codes";
 
 /**
  * LANG-ERR-01：**错误码目录（合并点）**。
@@ -88,6 +92,10 @@ export const ERROR_CATALOG = {
   ...A2A_CALLBACK_CODES,
   ...EMPLOYEE_DIGEST_CODES,
   ...APPROVAL_CENTER_CODES,
+  ...AI_KEY_POOL_CODES,
+  ...AI_QUOTA_CODES,
+  ...APPROVAL_IM_CODES,
+  ...ONCALL_CODES,
 } as const satisfies Record<string, ErrorCodeDef>;
 
 /** 全部错误码的联合类型——`AppError` 的入参用它，拼错码即**编译期**报错。 */

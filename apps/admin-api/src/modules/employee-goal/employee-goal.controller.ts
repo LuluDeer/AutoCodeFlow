@@ -129,7 +129,7 @@ export class EmployeeGoalController {
     @Body() dto: TransitionGoalDto,
     @CurrentUser() user: AuthUser,
   ): Promise<GoalDetailDto> {
-    return this.svc.transition(user, id, dto.action);
+    return this.svc.transition(user, id, dto);
   }
 
   @Post(":id/milestones")

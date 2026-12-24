@@ -125,6 +125,7 @@ export class A2aCallbackService {
       if (input.createdByUserId !== undefined) {
         existing.createdByUserId = input.createdByUserId ?? null;
       }
+      // adr-026-exempt: 回调订阅配置字段（url/events/密钥等）编辑覆盖，无状态机并发迁移谓词
       await this.callbacks.save(existing);
       return { callback: existing, plaintextSecret };
     }
@@ -145,6 +146,7 @@ export class A2aCallbackService {
       createdByApiKeyId: input.createdByApiKeyId ?? null,
       createdByUserId: input.createdByUserId ?? null,
     });
+    // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
     const saved = await this.callbacks.save(row);
     return { callback: saved, plaintextSecret };
   }
@@ -206,6 +208,7 @@ export class A2aCallbackService {
       attemptCount: 0,
       nextAttemptAt: null,
     });
+    // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
     return this.deliveries.save(row);
   }
 

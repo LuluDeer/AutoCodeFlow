@@ -1,9 +1,12 @@
+import { getQueueToken } from "@nestjs/bullmq";
+
 import { ApprovalCenterService } from "../approval-center.service";
 import { ApprovalEscalationService } from "../approval-escalation.service";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../users/entities/user.entity";
 import { AppError } from "../../../common/errors/app-error";
+import { AGENT_QUEUE_NAME } from "../../agent/runtime/agent.processor";
 
 const ADMIN: AuthUser = {
   id: 99,
@@ -13,10 +16,18 @@ const ADMIN: AuthUser = {
   isActive: true,
 };
 
-/** 按类名匹配 token 的 fake ModuleRef。 */
+const QUEUE_TOKEN = getQueueToken(AGENT_QUEUE_NAME);
+
+/** 按类名 / 字符串令牌匹配 token 的 fake ModuleRef（队列令牌是字符串）。 */
 function makeModuleRef(resolvers: Record<string, unknown>) {
   return {
-    get: jest.fn((token: { name: string }) => resolvers[token.name] ?? null),
+    get: jest.fn((token: unknown) => {
+      const key =
+        typeof token === "string"
+          ? token
+          : (token as { name?: string } | null)?.name;
+      return resolvers[key] ?? null;
+    }),
   };
 }
 
@@ -176,6 +187,152 @@ describe("ApprovalCenterService.batchDecide", () => {
     expect(listParams[5]).toBe(40);
     // 关键词被转义：% _ \ 前面加反斜杠
     expect(String(listParams[3])).toBe("%100\\%\\_x\\\\y%");
+  });
+});
+
+describe("ApprovalCenterService.batchDecide · 审批后会话恢复入队（W3-4）", () => {
+  const waitingSession = {
+    id: "sess-1",
+    status: "waiting_input",
+    totalSteps: 3,
+    createdBy: "user:alice",
+  };
+
+  function makeHarness(opts?: {
+    queueAddThrows?: boolean;
+    blockSelfApproval?: boolean;
+  }) {
+    const queue = {
+      add: jest.fn(async () => {
+        if (opts?.queueAddThrows) throw new Error("queue down");
+        return {};
+      }),
+    };
+    const probe = { probe: jest.fn(async () => undefined) };
+    const approvals = {
+      findByKey: jest.fn(async (id: string) => ({
+        approvalKey: id,
+        sessionId: waitingSession.id,
+        toolName: "update_task",
+      })),
+      decide: jest.fn(async (id: string) => ({
+        approvalKey: id,
+        status: "granted",
+      })),
+      hasPendingForSession: jest.fn(async () => false),
+    };
+    const sessions = {
+      findById: jest.fn(async () => waitingSession),
+      settleToolCallByApprovalId: jest.fn(async () => 1),
+      listToolCalls: jest.fn(async () => []),
+      findEventSeqByRef: jest.fn(async () => null),
+      tryAppendEvent: jest.fn(async () => undefined),
+    };
+    const config = {
+      get: jest.fn(
+        (key: string) =>
+          opts?.blockSelfApproval && key === "agent.policy.blockSelfApproval",
+      ),
+    };
+    const service = new ApprovalCenterService(
+      fakeRuleRepo() as any,
+      { query: jest.fn() } as any,
+      null,
+      config as any,
+      makeModuleRef({
+        AgentApprovalsService: approvals,
+        AgentSessionService: sessions,
+        AgentApprovalWakeupService: probe,
+        [QUEUE_TOKEN]: queue,
+      }) as any,
+    );
+    return { service, queue, probe, approvals, sessions };
+  }
+
+  it("approve 后会话 waiting_input 且无 pending 单 → 入队 resume:approval", async () => {
+    const { service, queue, approvals, sessions } = makeHarness();
+    const res = await service.batchDecide(ADMIN, {
+      decision: "approve",
+      items: [{ source: "agent_approval", id: "ap-1" }],
+    });
+    expect(res.results[0].ok).toBe(true);
+    expect(approvals.decide).toHaveBeenCalledWith(
+      "ap-1",
+      "granted",
+      ADMIN.username,
+      undefined,
+      { deriveSessionGrant: false },
+    );
+    expect(sessions.findById).toHaveBeenCalledWith(waitingSession.id);
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    const [jobName, jobData] = (
+      queue.add.mock.calls as unknown as Array<[string, { reason?: string }]>
+    )[0];
+    expect(jobName).toBe("run");
+    expect(jobData.reason).toBe("resume:approval");
+  });
+
+  it("deny 后先 settle 台账行，再入队 resume:approval_denied", async () => {
+    const { service, queue, sessions } = makeHarness();
+    const res = await service.batchDecide(ADMIN, {
+      decision: "deny",
+      items: [{ source: "agent_approval", id: "ap-1" }],
+    });
+    expect(res.results[0].ok).toBe(true);
+    expect(sessions.settleToolCallByApprovalId).toHaveBeenCalledWith(
+      "ap-1",
+      "denied",
+      expect.any(String),
+    );
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    expect(
+      (
+        queue.add.mock.calls as unknown as Array<[string, { reason?: string }]>
+      )[0][1].reason,
+    ).toBe("resume:approval_denied");
+  });
+
+  it("审批单不存在 → 不入队，结果失败", async () => {
+    const { service, queue, approvals } = makeHarness();
+    (approvals as unknown as { findByKey: unknown }).findByKey = jest.fn(
+      async () => null,
+    );
+    const res = await service.batchDecide(ADMIN, {
+      decision: "approve",
+      items: [{ source: "agent_approval", id: "ap-missing" }],
+    });
+    expect(res.results[0].ok).toBe(false);
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it("四眼自批拒绝 → 不 decide、不入队", async () => {
+    const { service, queue, approvals, sessions } = makeHarness({
+      blockSelfApproval: true,
+    });
+    sessions.findById = jest.fn(async () => ({
+      ...waitingSession,
+      createdBy: `user:${ADMIN.username}`,
+    }));
+    const res = await service.batchDecide(ADMIN, {
+      decision: "approve",
+      items: [{ source: "agent_approval", id: "ap-self" }],
+    });
+    expect(res.results[0].ok).toBe(false);
+    expect(res.results[0].errorCode).toBe("AGENT_APPROVAL_SELF_DENIED");
+    expect(approvals.decide).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it("恢复入队抛错 → 决定仍 ok:true，带 resumeWarning，probe 兜底", async () => {
+    const { service, queue, probe } = makeHarness({ queueAddThrows: true });
+    const res = await service.batchDecide(ADMIN, {
+      decision: "approve",
+      items: [{ source: "agent_approval", id: "ap-1" }],
+    });
+    expect(res.results[0].ok).toBe(true);
+    expect((res.results[0] as any).resumeWarning).toBeTruthy();
+    expect(probe.probe).toHaveBeenCalledWith(waitingSession.id);
+    expect(queue.add).toHaveBeenCalledTimes(1);
   });
 });
 

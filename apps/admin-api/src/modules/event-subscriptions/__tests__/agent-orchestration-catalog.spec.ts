@@ -25,6 +25,13 @@ const NEW_EVENTS = [
   "orchestration.run.finished",
 ] as const;
 
+/** W3-7 补齐 R39 残余三条：gate / merge / script-sop 发布点。 */
+const W3_EVENTS = [
+  "orchestration.gate.decided",
+  "orchestration.merge.decided",
+  "orchestration.task.completed",
+] as const;
+
 /** 扩目录之前的六条（向后兼容的基线，只增不减）。 */
 const EXISTING_EVENTS = [
   "execution.completed",
@@ -52,8 +59,8 @@ function validate(value: Record<string, unknown>) {
 }
 
 describe("A2A P0-2 出站订阅目录（agent / orchestration）", () => {
-  it("四条新事件都在 SUBSCRIBABLE_EVENTS 里", () => {
-    for (const name of NEW_EVENTS) {
+  it("A2A 新事件（含 W3-7 三条）都在 SUBSCRIBABLE_EVENTS 里", () => {
+    for (const name of [...NEW_EVENTS, ...W3_EVENTS]) {
       expect(SUBSCRIBABLE_EVENTS as readonly string[]).toContain(name);
       expect(isSubscribableEvent(name)).toBe(true);
     }
@@ -68,7 +75,14 @@ describe("A2A P0-2 出站订阅目录（agent / orchestration）", () => {
       "orchestration.node.run.completed",
     );
     expect(DOMAIN_EVENTS.ORCH_RUN_FINISHED).toBe("orchestration.run.finished");
-    for (const name of NEW_EVENTS) {
+    expect(DOMAIN_EVENTS.ORCH_GATE_DECIDED).toBe("orchestration.gate.decided");
+    expect(DOMAIN_EVENTS.ORCH_MERGE_DECIDED).toBe(
+      "orchestration.merge.decided",
+    );
+    expect(DOMAIN_EVENTS.ORCH_TASK_COMPLETED).toBe(
+      "orchestration.task.completed",
+    );
+    for (const name of [...NEW_EVENTS, ...W3_EVENTS]) {
       expect(SUBSCRIBABLE_EVENTS as readonly string[]).toContain(name);
     }
   });
@@ -77,19 +91,19 @@ describe("A2A P0-2 出站订阅目录（agent / orchestration）", () => {
     for (const name of EXISTING_EVENTS) {
       expect(SUBSCRIBABLE_EVENTS as readonly string[]).toContain(name);
     }
-    // 目录条数 = 6 既有 + 4 新增：多出来的值必须是本切片显式登记过的，
+    // 目录条数 = 6 既有 + 4 R39 + 3 W3-7：多出来的值必须是本切片显式登记过的，
     // 防止顺手塞进一个没人 emit、也没人认领的死事件。
     expect(new Set(SUBSCRIBABLE_EVENTS).size).toBe(
-      EXISTING_EVENTS.length + NEW_EVENTS.length,
+      EXISTING_EVENTS.length + NEW_EVENTS.length + W3_EVENTS.length,
     );
   });
 
-  it("订阅 DTO 接受四条新事件（@IsIn 值域与目录同源）", async () => {
+  it("订阅 DTO 接受全部 A2A 新事件（@IsIn 值域与目录同源）", async () => {
     const dto = await validate({
       url: "https://ci.example.com/hooks/autoflow",
-      eventTypes: [...NEW_EVENTS],
+      eventTypes: [...NEW_EVENTS, ...W3_EVENTS],
     });
-    expect(dto.eventTypes).toEqual([...NEW_EVENTS]);
+    expect(dto.eventTypes).toEqual([...NEW_EVENTS, ...W3_EVENTS]);
   });
 
   it.each([

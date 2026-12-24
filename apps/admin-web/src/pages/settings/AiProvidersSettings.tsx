@@ -28,6 +28,7 @@ import { showApiError, isFormValidationError } from '../../utils/error';
 import StateError from '../../components/StateError';
 import AiProvidersMobileList from './AiProvidersMobileList';
 import AiFallbackChainPanel from './ai-fallback/AiFallbackChainPanel';
+import AiOpsPanel from './ai-ops/AiOpsPanel';
 import UnitBoundary from '../../i18n/UnitBoundary';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useListTableCompact } from '../task-list/useListTableCompact';
@@ -255,6 +256,12 @@ export default function AiProvidersSettings() {
           <UnitBoundary unit="aiFallback">
             <AiFallbackChainPanel providers={providers} routes={routes ?? {}} />
           </UnitBoundary>
+
+          {!isMobile && (
+          <UnitBoundary unit="aiOps">
+                      <AiOpsPanel />
+                    </UnitBoundary>
+        )}
         </>
       )}
 

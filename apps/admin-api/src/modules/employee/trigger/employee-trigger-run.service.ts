@@ -190,6 +190,7 @@ export class EmployeeTriggerRunService {
 
   /** 成功记账：连续失败归 0，清失败时刻与暂停原因。 */
   async registerSuccess(trigger: EmployeeTrigger): Promise<void> {
+    // adr-026-exempt: 成功执行健康计数器清零（连续失败次数归零与清暂停标记），非业务状态机条件迁移
     await this.triggerRepo.update(
       { id: trigger.id },
       {

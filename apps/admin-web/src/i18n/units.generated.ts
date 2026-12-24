@@ -17,6 +17,12 @@ export type I18nUnit =
   | 'a2aCallbacks'
   | 'employeeDigests'
   | 'approvalCenter'
+  | 'agentAutonomy'
+  | 'oncall'
+  | 'approvalIm'
+  | 'aiOps'
+  | 'notificationPrefs'
+  | 'skillRecommend'
   | 'shell'
   | 'shared'
   | 'rest'
@@ -75,6 +81,12 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   a2aCallbacks: () => import('../locales/groups/bundle/a2aCallbacks'),
   employeeDigests: () => import('../locales/groups/bundle/employeeDigests'),
   approvalCenter: () => import('../locales/groups/bundle/approvalCenter'),
+  agentAutonomy: () => import('../locales/groups/bundle/agentAutonomy'),
+  oncall: () => import('../locales/groups/bundle/oncall'),
+  approvalIm: () => import('../locales/groups/bundle/approvalIm'),
+  aiOps: () => import('../locales/groups/bundle/aiOps'),
+  notificationPrefs: () => import('../locales/groups/bundle/notificationPrefs'),
+  skillRecommend: () => import('../locales/groups/bundle/skillRecommend'),
   shared: () => import('../locales/groups/bundle/shared'),
   rest: () => import('../locales/groups/bundle/rest'),
   sso: () => import('../locales/groups/bundle/sso'),

@@ -4,6 +4,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   MinLength,
 } from "class-validator";
@@ -34,7 +35,7 @@ export class CreateMcpClientDto {
   name: string;
 
   @ApiProperty({
-    description: "Streamable HTTP 端点（http/https，≤500 字符）",
+    description: "流式 MCP 传输端点 URL（仅支持 HTTP/HTTPS，不超过 500 字符）",
     maxLength: 500,
   })
   @IsString()
@@ -56,7 +57,8 @@ export class CreateMcpClientDto {
   allowPrivateNetwork?: boolean;
 
   @ApiPropertyOptional({
-    description: "Bearer Token（secret；省略 = 不存凭据）",
+    description:
+      "Bearer Token（secret；省略 = 不存凭据）。与 credentialId 互斥",
     maxLength: 1000,
   })
   @IsOptional()
@@ -66,7 +68,16 @@ export class CreateMcpClientDto {
 
   @ApiPropertyOptional({
     description:
-      "自定义静态 Header（键 ^[A-Za-z0-9-]{1,64}$；禁 Authorization/Cookie/Host）",
+      "绑定的用户凭据 UUID；出站 Bearer 由凭据受控代取。与静态 bearerToken 互斥",
+    format: "uuid",
+  })
+  @IsOptional()
+  @IsUUID()
+  credentialId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "自定义静态请求头键值对（键限字母数字与短横线，禁传 Authorization/Cookie/Host）",
     type: Object,
   })
   @IsOptional()
@@ -87,7 +98,7 @@ export class UpdateMcpClientDto {
   name?: string;
 
   @ApiPropertyOptional({
-    description: "Streamable HTTP 端点（http/https）",
+    description: "流式 MCP 传输端点 URL（仅支持 HTTP/HTTPS）",
     maxLength: 500,
   })
   @IsOptional()
@@ -108,7 +119,7 @@ export class UpdateMcpClientDto {
 
   @ApiPropertyOptional({
     description:
-      "Bearer Token；空串 / '***' 表示不改动既有 secret，省略 = 不提交该字段",
+      "Bearer Token；空串 / '***' 表示不改动既有 secret，省略 = 不提交该字段。与 credentialId 互斥",
     maxLength: 1000,
   })
   @IsOptional()
@@ -117,7 +128,16 @@ export class UpdateMcpClientDto {
   bearerToken?: string;
 
   @ApiPropertyOptional({
-    description: "整份替换自定义静态 Header（null/省略 = 保持原值）",
+    description:
+      "绑定的用户凭据 UUID；传 null 解除绑定。与静态 bearerToken 互斥",
+    format: "uuid",
+    nullable: true,
+  })
+  @IsOptional()
+  credentialId?: string | null;
+
+  @ApiPropertyOptional({
+    description: "整份替换自定义静态请求头（传 null 或省略表示保持原值）",
     type: Object,
   })
   @IsOptional()
@@ -149,7 +169,7 @@ export class McpToolViewDto {
   @ApiProperty({ nullable: true, description: "工具描述" })
   description: string | null;
 
-  @ApiProperty({ type: Object, description: "参数 JSON Schema" })
+  @ApiProperty({ type: Object, description: "参数 JSON 结构定义" })
   inputSchema: Record<string, unknown>;
 }
 
@@ -161,7 +181,7 @@ export class McpClientViewDto {
   @ApiProperty({ description: "名称" })
   name: string;
 
-  @ApiProperty({ description: "Streamable HTTP 端点" })
+  @ApiProperty({ description: "流式 MCP 传输端点 URL" })
   url: string;
 
   @ApiProperty({ description: "是否启用" })
@@ -187,6 +207,12 @@ export class McpClientViewDto {
 
   @ApiProperty({ description: "是否已配置 Bearer Token（永不下发明文）" })
   hasToken: boolean;
+
+  @ApiProperty({
+    nullable: true,
+    description: "绑定的用户凭据 UUID（可空；响应不回传任何令牌）",
+  })
+  credentialId: string | null;
 
   @ApiProperty({
     type: [McpToolViewDto],

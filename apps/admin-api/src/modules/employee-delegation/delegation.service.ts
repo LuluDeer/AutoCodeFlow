@@ -1,6 +1,8 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
+import { ModuleRef } from "@nestjs/core";
+import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, In, Repository } from "typeorm";
+import { DataSource, In, type EntityManager, Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
@@ -8,10 +10,12 @@ import {
   isApiKeyUser,
   type AuthUser,
 } from "../../common/interfaces/auth-user.interface";
+import { getEnvVar } from "../../config/env";
 import { UserRole } from "../users/entities/user.entity";
 import { User } from "../users/entities/user.entity";
 import { WorkItemService } from "../employee/objects/work-item.service";
 import { AuditService } from "../audit/audit.service";
+import { OrchestrationService } from "../orchestration/orchestration.service";
 import { Employee } from "../employee/entities/employee.entity";
 import { EmployeeGrant } from "../employee/entities/employee-grant.entity";
 import { EmployeeDelegation } from "./entities/employee-delegation.entity";
@@ -28,6 +32,23 @@ import {
 /** 详情接口返回的事件条数上限。 */
 const DETAIL_EVENT_LIMIT = 50;
 
+/** 派发失败摘要落库长度上限（与迁移列 varchar(500) 同口径）。 */
+const DISPATCH_ERROR_MAX_LENGTH = 500;
+
+/** 编排服务 / 运行时服务的跨模块令牌（惰性解析，避免静态 imports 成环）。 */
+type OrchestrationServiceLike = {
+  getGraph(id: string): Promise<{ version: number }>;
+  startRun(
+    graphId: string,
+    dto: {
+      graphVersion: number;
+      rootWorkItemId: string;
+      idempotencyKey: string;
+      contextSnapshot?: Record<string, unknown>;
+    },
+  ): Promise<{ id: string; nodeRuns?: Array<{ id: string }> }>;
+};
+
 const AUDIT_RESOURCE = "employee-delegation";
 const AUDIT_ACTIONS = {
   propose: "employee-delegation.propose",
@@ -35,6 +56,7 @@ const AUDIT_ACTIONS = {
   reject: "employee-delegation.reject",
   complete: "employee-delegation.complete",
   cancel: "employee-delegation.cancel",
+  dispatch: "employee-delegation.dispatch",
 } as const;
 
 /**
@@ -64,6 +86,9 @@ export class EmployeeDelegationService {
     private readonly workItems: WorkItemService,
     private readonly audit: AuditService,
     private readonly dataSource: DataSource,
+    @Optional()
+    private readonly config?: ConfigService | null,
+    private readonly moduleRef?: ModuleRef,
   ) {}
 
   // ── 发起 ──────────────────────────────────────────────────────────────
@@ -114,8 +139,17 @@ export class EmployeeDelegationService {
       dueAt: dto.dueAt ? new Date(dto.dueAt) : null,
       version: 1,
     });
+    // adr-026-exempt: 新建实体 INSERT（新主键首次落库），不覆盖任何既有行状态
     const saved = await this.delegations.save(delegation);
-    await this.recordEvent(saved.id, user.id, "propose", null, "pending", null);
+    await this.recordEvent(
+      null,
+      saved.id,
+      user.id,
+      "propose",
+      null,
+      "pending",
+      null,
+    );
     await this.writeAudit(AUDIT_ACTIONS.propose, saved.id, user, {
       fromEmployeeId: saved.fromEmployeeId,
       toEmployeeId: saved.toEmployeeId,
@@ -210,43 +244,156 @@ export class EmployeeDelegationService {
       });
     }
 
-    // CAS 抢占：只有一个赢家能把 pending → accepted；并发 0 行受影响 → 409。
-    const cas = await this.delegations.update(
-      { id, status: "pending", version: row.version },
-      {
-        status: "accepted",
-        decidedByUserId: user.id,
-        decidedAt: new Date(),
-        version: () => "version + 1",
-      },
-    );
-    if ((cas.affected ?? 0) === 0) {
+    // 同事务原子性（W3-4）：CAS 抢占 → 建工作项 → 回写 workItemId → 状态事件，
+    // 全部在同一 DB 事务内落库；任一步失败整体回滚，绝不留下 accepted 但无
+    // workItem 的半截行。审计日志是旁路，提交后 fail-open 写。
+    let workItemId: string;
+    await this.dataSource.transaction(async (m: EntityManager) => {
+      const cas = await m.getRepository(EmployeeDelegation).update(
+        { id, status: "pending", version: row.version },
+        {
+          status: "accepted",
+          decidedByUserId: user.id,
+          decidedAt: new Date(),
+          version: () => "version + 1",
+          dispatchStatus: "pending_dispatch",
+        },
+      );
+      if ((cas.affected ?? 0) === 0) {
+        throw new AppError(ErrorCode.DELEGATION_INVALID_STATE, {
+          status: row.status,
+        });
+      }
+
+      const work = await this.workItems.create(
+        {
+          employeeId: row.toEmployeeId,
+          source: "peer",
+          objectType: "internal",
+          externalRef: `delegation:${row.id}`,
+          dedupeKey: `delegation:${row.id}`,
+          acceptanceCriteria: {
+            delegationId: row.id,
+            title: row.title,
+            handoffNote: row.handoffNote,
+            expectedOutcome: row.expectedOutcome,
+          },
+          dueAt: row.dueAt ? row.dueAt.toISOString() : null,
+        },
+        m,
+      );
+      workItemId = work.row.id;
+
+      await m
+        .getRepository(EmployeeDelegation)
+        // adr-026-exempt: 外层 accept 事务已用 status CAS 锁定委派行并刚创建工作项，回写 workItemId 一对一外键无并发抢写
+        .update({ id }, { workItemId: workItemId });
+      await this.recordEvent(
+        m,
+        id,
+        user.id,
+        "accept",
+        "pending",
+        "accepted",
+        null,
+      );
+    });
+
+    await this.writeAudit(AUDIT_ACTIONS.accept, id, user, { workItemId });
+    // 事务提交后显式派发编排运行；失败如实落 dispatch_failed，不把 200 打成 500。
+    await this.dispatch(id, user);
+    return this.getDetail(id, user);
+  }
+
+  /**
+   * 显式派发闭环（W3-4）：为已 accepted 的委派工作项在编排图上启动 run + 根
+   * node_run，并把关联 id 回写到委派单。
+   *
+   * 幂等：CAS 只允许 `pending_dispatch` / `dispatch_failed` → `dispatching`；
+   * 抢不到锁（正在派发 / 已派发）直接返回当前详情，不重复派发。
+   *
+   * 失败边界：编排服务缺席 / 目标图未配置 / startRun 抛错 → 落 `dispatch_failed`
+   * + 脱敏摘要，可由 `POST :id/dispatch` 重试；不抛 500，DB 状态与返回详情一致。
+   */
+  async dispatch(id: string, user: AuthUser): Promise<DelegationDetailDto> {
+    const row = await this.requireVisible(id, user);
+    if (row.status !== "accepted") {
       throw new AppError(ErrorCode.DELEGATION_INVALID_STATE, {
         status: row.status,
       });
     }
+    if (!row.workItemId) {
+      // adr-026-exempt: 前置已校验 accepted 且缺少 workItemId 的确定性失败分支，写失败原因供重试，无并发状态机迁移
+      await this.delegations.update(
+        { id },
+        {
+          dispatchStatus: "dispatch_failed",
+          dispatchLastError: "accepted 委派单缺少关联工作项，无法派发",
+        },
+      );
+      return this.getDetail(id, user);
+    }
 
-    // 复用既有 WorkItemService 落工作项（source=peer，归属接收方员工）。
-    // 注意：接受后工作项处于 `created` 状态，不会被现有派发链自动拉起——
-    // 仅入库可见，后续如需执行要再走既有会话派发链路（见验收报告）。
-    const work = await this.workItems.create({
-      employeeId: row.toEmployeeId,
-      source: "peer",
-      objectType: "internal",
-      externalRef: `delegation:${row.id}`,
-      dedupeKey: `delegation:${row.id}`,
-      acceptanceCriteria: {
-        delegationId: row.id,
-        title: row.title,
-        handoffNote: row.handoffNote,
-        expectedOutcome: row.expectedOutcome,
+    const claim = await this.delegations.update(
+      {
+        id,
+        dispatchStatus: In(["pending_dispatch", "dispatch_failed"]),
       },
-      dueAt: row.dueAt ? row.dueAt.toISOString() : null,
-    });
-    await this.delegations.update(id, { workItemId: work.row.id });
-    await this.recordEvent(id, user.id, "accept", "pending", "accepted", null);
-    await this.writeAudit(AUDIT_ACTIONS.accept, id, user, {
-      workItemId: work.row.id,
+      { dispatchStatus: "dispatching" },
+    );
+    if ((claim.affected ?? 0) === 0) {
+      // 已在派发或已派发：幂等返回当前详情，不抢占、不重复启动 run。
+      return this.getDetail(id, user);
+    }
+
+    const orchestration = this.resolveOrchestration();
+    const graphId = this.resolveDefaultGraphId();
+
+    try {
+      if (!orchestration) {
+        throw new Error("编排服务未装配（OrchestrationService 不可用）");
+      }
+      if (!graphId) {
+        throw new Error("未配置派发目标编排图（DELEGATION_DEFAULT_GRAPH_ID）");
+      }
+      const graph = await orchestration.getGraph(graphId);
+      const run = await orchestration.startRun(graphId, {
+        graphVersion: graph.version,
+        rootWorkItemId: row.workItemId,
+        idempotencyKey: `delegation:${row.id}`,
+        contextSnapshot: {
+          delegationId: row.id,
+          employeeId: row.toEmployeeId,
+          title: row.title,
+          source: "delegation",
+        },
+      });
+      const nodeRunId = run.nodeRuns?.[0]?.id ?? null;
+      // adr-026-exempt: 前置已完成 pending_dispatch/dispatch_failed→dispatching 条件 CAS 独占派发权，此处回写派发成功 runId
+      await this.delegations.update(
+        { id },
+        {
+          dispatchStatus: "dispatched",
+          orchestrationRunId: run.id,
+          nodeRunId,
+          dispatchedAt: new Date(),
+          dispatchLastError: null,
+        },
+      );
+    } catch (err: unknown) {
+      const message = this.truncateDispatchError(
+        err instanceof Error ? err.message : String(err),
+      );
+      // adr-026-exempt: 前置 dispatching CAS 已独占派发权的 catch 分支，回写本次派发失败摘要，失败态可安全覆盖
+      await this.delegations.update(
+        { id },
+        { dispatchStatus: "dispatch_failed", dispatchLastError: message },
+      );
+      this.logger.warn(`delegation dispatch failed id=${id}: ${message}`);
+    }
+
+    await this.writeAudit(AUDIT_ACTIONS.dispatch, id, user, {
+      workItemId: row.workItemId,
     });
     return this.getDetail(id, user);
   }
@@ -282,6 +429,7 @@ export class EmployeeDelegationService {
       });
     }
     await this.recordEvent(
+      null,
       id,
       user.id,
       "reject",
@@ -323,6 +471,7 @@ export class EmployeeDelegationService {
     }
     // 不回写 work_item 状态：既有冻结状态机是否允许 done 迁移由工作项自身链路收口。
     await this.recordEvent(
+      null,
       id,
       user.id,
       "complete",
@@ -356,7 +505,15 @@ export class EmployeeDelegationService {
         status: row.status,
       });
     }
-    await this.recordEvent(id, user.id, "cancel", "pending", "cancelled", null);
+    await this.recordEvent(
+      null,
+      id,
+      user.id,
+      "cancel",
+      "pending",
+      "cancelled",
+      null,
+    );
     await this.writeAudit(AUDIT_ACTIONS.cancel, id, user, {});
     return this.getDetail(id, user);
   }
@@ -478,6 +635,11 @@ export class EmployeeDelegationService {
       expectedOutcome: r.expectedOutcome,
       status: r.status,
       workItemId: r.workItemId,
+      dispatchStatus: r.dispatchStatus,
+      orchestrationRunId: r.orchestrationRunId,
+      nodeRunId: r.nodeRunId,
+      dispatchedAt: r.dispatchedAt,
+      dispatchLastError: r.dispatchLastError,
       decidedByUserId: r.decidedByUserId,
       decidedAt: r.decidedAt,
       rejectReason: r.rejectReason,
@@ -501,6 +663,7 @@ export class EmployeeDelegationService {
   }
 
   private async recordEvent(
+    manager: EntityManager | null,
     delegationId: string,
     actorUserId: number | null,
     action: DelegationEventAction,
@@ -508,8 +671,9 @@ export class EmployeeDelegationService {
     toStatus: string | null,
     note: string | null,
   ): Promise<void> {
-    await this.events.save(
-      this.events.create({
+    const repo = manager?.getRepository(EmployeeDelegationEvent) ?? this.events;
+    await repo.save(
+      repo.create({
         delegationId,
         actorUserId,
         action,
@@ -518,6 +682,36 @@ export class EmployeeDelegationService {
         note,
       }),
     );
+  }
+
+  /** 跨模块惰性解析编排服务（ModuleRef 严格关闭，缺席返回 null，不静态 imports 成环）。 */
+  private resolveOrchestration(): OrchestrationServiceLike | null {
+    if (!this.moduleRef) return null;
+    try {
+      return (
+        this.moduleRef.get<OrchestrationServiceLike>(OrchestrationService, {
+          strict: false,
+        }) ?? null
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  /** 委派派发目标编排图 id：配置键 `delegation.defaultGraphId`，回退 env `DELEGATION_DEFAULT_GRAPH_ID`。 */
+  private resolveDefaultGraphId(): string | null {
+    const configured =
+      this.config?.get<string>("delegation.defaultGraphId") ??
+      getEnvVar("DELEGATION_DEFAULT_GRAPH_ID");
+    return typeof configured === "string" && configured.trim() !== ""
+      ? configured.trim()
+      : null;
+  }
+
+  private truncateDispatchError(message: string): string {
+    return message.length > DISPATCH_ERROR_MAX_LENGTH
+      ? `${message.slice(0, DISPATCH_ERROR_MAX_LENGTH - 1)}…`
+      : message;
   }
 
   private async writeAudit(

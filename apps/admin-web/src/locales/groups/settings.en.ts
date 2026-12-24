@@ -161,6 +161,12 @@ export default {
   'eventSub.eventType.orchestrationNodeRunCompleted':
     'Orchestration node completed (orchestration.node.run.completed)',
   'eventSub.eventType.orchestrationRunFinished': 'Orchestration run finished (orchestration.run.finished)',
+  'eventSub.eventType.orchestrationGateDecided':
+    'Gate decision (orchestration.gate.decided)',
+  'eventSub.eventType.orchestrationMergeDecided':
+    'Merge decision (orchestration.merge.decided)',
+  'eventSub.eventType.orchestrationTaskCompleted':
+    'Script/SOP task completed (orchestration.task.completed)',
   'eventSub.field.enabled': 'Enabled',
   'eventSub.field.eventTypes': 'Events to Subscribe (1-10)',
   'eventSub.field.eventTypesPlaceholder': 'Select platform events to subscribe',

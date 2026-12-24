@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import PageHeader from '../../components/PageHeader';
 import { PendingApprovalTable } from './components/PendingApprovalTable';
 import { RuleManagement } from './components/RuleManagement';
+import ApprovalImCardsPanel from '../approval-im/ApprovalImCardsPanel';
 
 /**
  * R40-W2 统一审批中心页面（ADMIN-only，路由挂载由 lead 包 `<RequireAdmin>`）。
@@ -37,6 +38,11 @@ export function ApprovalCenterPage() {
             key: 'rules',
             label: t('approvalCenter.tab.rules'),
             children: <RuleManagement />,
+          },
+          {
+            key: 'imCards',
+            label: t('approvalIm.title'),
+            children: <ApprovalImCardsPanel />,
           },
         ]}
       />

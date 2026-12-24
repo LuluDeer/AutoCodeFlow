@@ -263,6 +263,7 @@ export class EmployeeDigestService {
       existing.metrics = metrics;
       existing.generatedBy = generatedBy;
       existing.error = null;
+      // adr-026-exempt: 同周期简报行重生成 ready 内容（唯一周期约束幂等覆盖内容快照，非状态机并发迁移）
       digest = await this.digestRepo.save(existing);
     } else {
       const row = this.digestRepo.create({
@@ -296,6 +297,7 @@ export class EmployeeDigestService {
           winner.metrics = metrics;
           winner.generatedBy = generatedBy;
           winner.error = null;
+          // adr-026-exempt: 并发唯一键冲突后同周期赢家行重写 ready 内容快照（周期唯一幂等收敛）
           digest = await this.digestRepo.save(winner);
         } else {
           throw err;

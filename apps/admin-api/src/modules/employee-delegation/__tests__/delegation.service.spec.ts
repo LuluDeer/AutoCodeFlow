@@ -74,6 +74,7 @@ const matchEq = (where: any, row: any): boolean => {
     "employeeId",
     "userId",
     "principalKind",
+    "dispatchStatus",
   ].every((k) =>
     where[k] === undefined ? true : matchField(where[k], row[k]),
   );
@@ -226,7 +227,30 @@ describe("EmployeeDelegationService", () => {
     const userRepo: any = {
       find: jest.fn(async () => [{ id: ALICE.id, username: ALICE.username }]),
     };
-    dataSourceStub = { getRepository: jest.fn(() => userRepo) };
+    // W3-4：accept 的 CAS + 建工作项 + 回写 + 事件在同一事务内；fake manager 按
+    // 实体类名返回对应内存仓储，transaction 回调把 manager 透传下去；抛错时回滚
+    // 快照（模拟真 PG 事务回滚，验证半截状态不留存）。
+    const manager: any = {
+      getRepository: jest.fn((entity: any) =>
+        entity?.name === "EmployeeDelegationEvent"
+          ? repos.eventRepo
+          : repos.delegationRepo,
+      ),
+    };
+    dataSourceStub = {
+      getRepository: jest.fn(() => userRepo),
+      transaction: jest.fn(async (cb: any) => {
+        const snapDeleg = repos.delegations.map((r) => ({ ...r }));
+        const snapEvents = repos.events.map((e) => ({ ...e }));
+        try {
+          return await cb(manager);
+        } catch (err) {
+          repos.delegations.splice(0, repos.delegations.length, ...snapDeleg);
+          repos.events.splice(0, repos.events.length, ...snapEvents);
+          throw err;
+        }
+      }),
+    } as unknown as typeof dataSourceStub;
 
     service = new EmployeeDelegationService(
       repos.delegationRepo,
@@ -336,5 +360,32 @@ describe("EmployeeDelegationService", () => {
     await propose(ALICE);
     const result = await service.list({ box: "all" } as any, ADMIN);
     expect(result.total).toBe(1);
+  });
+
+  it("(f) 建工作项抛错 → 事务回滚：委派仍 pending，不留下 accepted 半截行", async () => {
+    await propose(ALICE);
+    const row = repos.delegations[0];
+    workItemStub.create = jest.fn(async () => {
+      throw new Error("boom: 工作项落库失败");
+    });
+    await expect(service.accept(row.id, BOB)).rejects.toMatchObject({
+      message: "boom: 工作项落库失败",
+    });
+    // 回滚后：状态仍是 pending、无 accept 事件、工作项未建。
+    const persisted = repos.delegations[0];
+    expect(persisted.status).toBe("pending");
+    expect(persisted.workItemId).toBeNull();
+    expect(repos.events.some((e) => e.action === "accept")).toBe(false);
+    expect(workItemStub.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("(f) accept 事务内工作项创建走事务 manager（第二参透传）", async () => {
+    await propose(ALICE);
+    const row = repos.delegations[0];
+    await service.accept(row.id, BOB);
+    expect(workItemStub.create).toHaveBeenCalledWith(
+      expect.objectContaining({ employeeId: EMP_B.id }),
+      expect.anything(),
+    );
   });
 });

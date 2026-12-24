@@ -3006,8 +3006,9 @@
             "x-i18n-en": "Most recent failure category (nullable)"
           },
           "providerId": {
-            "description": "provider id",
-            "type": "string"
+            "description": "AI 服务提供方标识",
+            "type": "string",
+            "x-i18n-en": "AI provider identifier"
           },
           "updatedAt": {
             "description": "最近更新时间（ISO，可空）",
@@ -5173,6 +5174,52 @@
             "x-i18n-en": "Optional decision reason (<=200 characters), recorded in the audit"
           }
         },
+        "type": "object"
+      },
+      "ApprovalImCallbackDto": {
+        "properties": {
+          "action": {
+            "description": "回调动作",
+            "enum": [
+              "approve",
+              "deny"
+            ],
+            "type": "string",
+            "x-i18n-en": "Callback action"
+          },
+          "nonce": {
+            "description": "卡片回调 nonce（与卡片记录绑定）",
+            "type": "string",
+            "x-i18n-en": "Card callback nonce (bound to the card record)"
+          },
+          "platform": {
+            "description": "来源平台（wecom/feishu/dingtalk 等）",
+            "maxLength": 16,
+            "type": "string",
+            "x-i18n-en": "Source platform (wecom/feishu/dingtalk, etc.)"
+          },
+          "reason": {
+            "description": "审批备注（可选）",
+            "maxLength": 500,
+            "type": "string",
+            "x-i18n-en": "Approval note (optional)"
+          },
+          "senderId": {
+            "description": "操作人外部 IM id",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Operator external IM id"
+          },
+          "value": {
+            "description": "按钮回调值（部分渠道嵌套在 value 内）",
+            "type": "object",
+            "x-i18n-en": "Button callback value (nested inside value on some channels)"
+          }
+        },
+        "required": [
+          "nonce",
+          "action"
+        ],
         "type": "object"
       },
       "ApprovalItemDto": {
@@ -7766,6 +7813,97 @@
         ],
         "type": "object"
       },
+      "CreateAlertRuleDto": {
+        "properties": {
+          "channels": {
+            "description": "投递渠道子集",
+            "items": {
+              "enum": [
+                "dingtalk",
+                "feishu",
+                "wecom",
+                "webhook",
+                "email",
+                "slack",
+                "inbox"
+              ],
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Subset of delivery channels"
+          },
+          "cooldownMinutes": {
+            "default": 15,
+            "description": "冷却去重窗口（分钟，≥0）",
+            "type": "number",
+            "x-i18n-en": "Cooldown dedup window (minutes, >=0)"
+          },
+          "enabled": {
+            "default": true,
+            "type": "boolean"
+          },
+          "escalateAfterMinutes": {
+            "default": 30,
+            "description": "升级阈值（分钟，≥1）",
+            "type": "number",
+            "x-i18n-en": "Escalation threshold (minutes, >=1)"
+          },
+          "escalateToUserId": {
+            "description": "升级接收人内部用户 id（可空）",
+            "type": "number",
+            "x-i18n-en": "Escalation recipient internal user id (nullable)"
+          },
+          "keywords": {
+            "description": "标题/摘要关键词表",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Title/summary keyword list"
+          },
+          "minSeverity": {
+            "default": "info",
+            "description": "最低命中级别",
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "type": "string",
+            "x-i18n-en": "Minimum match level"
+          },
+          "name": {
+            "description": "规则名称（≤100 字）",
+            "maxLength": 100,
+            "type": "string",
+            "x-i18n-en": "Rule name (<=100 characters)"
+          },
+          "priority": {
+            "default": 0,
+            "description": "优先级（越大越先匹配）",
+            "type": "number",
+            "x-i18n-en": "Priority (higher value matches first)"
+          },
+          "scheduleId": {
+            "description": "专属值班表 id（可空）",
+            "type": "string",
+            "x-i18n-en": "Dedicated schedule id (nullable)"
+          },
+          "sourcePrefixes": {
+            "description": "来源前缀表",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Source prefix list"
+          }
+        },
+        "required": [
+          "name",
+          "channels"
+        ],
+        "type": "object"
+      },
       "CreateApiKeyDto": {
         "properties": {
           "agentRef": {
@@ -8197,6 +8335,44 @@
         ],
         "type": "object"
       },
+      "CreateDeliveryDto": {
+        "properties": {
+          "cronExpression": {
+            "description": "cron 表达式（5 段；once 可省略）",
+            "type": "string",
+            "x-i18n-en": "cron expression (5 fields; may be omitted for once)"
+          },
+          "prompt": {
+            "description": "到点投递到会话的指令正文（1..4000 字）",
+            "type": "string",
+            "x-i18n-en": "Instruction body delivered to the session at the scheduled time (1..4000 characters)"
+          },
+          "runAt": {
+            "description": "once 触发时刻（ISO 8601；不得早于当前时间）",
+            "type": "string",
+            "x-i18n-en": "once trigger time (ISO 8601; must not be earlier than the current time)"
+          },
+          "scheduleType": {
+            "description": "计划类型：once 一次性 / cron 周期",
+            "enum": [
+              "once",
+              "cron"
+            ],
+            "type": "string",
+            "x-i18n-en": "Schedule type: once (one-time) / cron (periodic)"
+          },
+          "timezone": {
+            "description": "IANA 时区（如 Asia/Shanghai；缺省服务器时区）",
+            "type": "string",
+            "x-i18n-en": "IANA timezone (e.g. Asia/Shanghai; defaults to the server timezone)"
+          }
+        },
+        "required": [
+          "prompt",
+          "scheduleType"
+        ],
+        "type": "object"
+      },
       "CreateDeploymentDto": {
         "properties": {
           "env": {
@@ -8528,7 +8704,10 @@
                 "agent.session.finished",
                 "agent.session.escalated",
                 "orchestration.node.run.completed",
-                "orchestration.run.finished"
+                "orchestration.run.finished",
+                "orchestration.gate.decided",
+                "orchestration.merge.decided",
+                "orchestration.task.completed"
               ],
               "type": "string"
             },
@@ -8711,10 +8890,16 @@
             "x-i18n-en": "Whether private/loopback targets are allowed (ADMIN only; cloud metadata addresses always rejected)"
           },
           "bearerToken": {
-            "description": "Bearer Token（secret；省略 = 不存凭据）",
+            "description": "Bearer Token（secret；省略 = 不存凭据）。与 credentialId 互斥",
             "maxLength": 1000,
             "type": "string",
-            "x-i18n-en": "Bearer Token (secret; omitted = do not store credentials)"
+            "x-i18n-en": "Bearer Token (secret; omitted = do not store credentials). Mutually exclusive with credentialId"
+          },
+          "credentialId": {
+            "description": "绑定的用户凭据 UUID；出站 Bearer 由凭据受控代取。与静态 bearerToken 互斥",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Bound user credential UUID; outbound Bearer is retrieved via the credential in a controlled way. Mutually exclusive with the static bearerToken"
           },
           "enabled": {
             "default": true,
@@ -8723,9 +8908,9 @@
             "x-i18n-en": "Whether enabled (defaults to true)"
           },
           "headers": {
-            "description": "自定义静态 Header（键 ^[A-Za-z0-9-]{1,64}$；禁 Authorization/Cookie/Host）",
+            "description": "自定义静态请求头键值对（键限字母数字与短横线，禁传 Authorization/Cookie/Host）",
             "type": "object",
-            "x-i18n-en": "Custom static headers (keys ^[A-Za-z0-9-]{1,64}$; Authorization/Cookie/Host forbidden)"
+            "x-i18n-en": "Custom static header key-value pairs (alphanumeric/hyphen keys only; Authorization/Cookie/Host forbidden)"
           },
           "name": {
             "description": "人类可读名（全局限唯一，≤100 字符）",
@@ -8734,10 +8919,10 @@
             "x-i18n-en": "Human-readable name (globally unique, <=100 chars)"
           },
           "url": {
-            "description": "Streamable HTTP 端点（http/https，≤500 字符）",
+            "description": "流式 MCP 传输端点 URL（仅支持 HTTP/HTTPS，不超过 500 字符）",
             "maxLength": 500,
             "type": "string",
-            "x-i18n-en": "Streamable HTTP endpoint (http/https, <=500 chars)"
+            "x-i18n-en": "Streamable MCP transport endpoint URL (HTTP/HTTPS only, max 500 chars)"
           }
         },
         "required": [
@@ -8812,6 +8997,56 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "CreateOncallScheduleDto": {
+        "properties": {
+          "anchorAt": {
+            "description": "轮换锚点起始时刻（ISO 8601）",
+            "type": "string",
+            "x-i18n-en": "Rotation anchor start time (ISO 8601)"
+          },
+          "enabled": {
+            "default": true,
+            "description": "是否启用（默认 true）",
+            "type": "boolean",
+            "x-i18n-en": "Whether enabled (defaults to true)"
+          },
+          "members": {
+            "description": "值班成员内部用户 id（按顺序落位）",
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "x-i18n-en": "On-call member internal user id (placed in order)"
+          },
+          "name": {
+            "description": "值班表名称（≤100 字）",
+            "maxLength": 100,
+            "type": "string",
+            "x-i18n-en": "Schedule name (<=100 characters)"
+          },
+          "rotationPeriod": {
+            "description": "轮换周期",
+            "enum": [
+              "daily",
+              "weekly"
+            ],
+            "type": "string",
+            "x-i18n-en": "Rotation cycle"
+          },
+          "timezone": {
+            "description": "IANA 时区（默认 Asia/Shanghai）",
+            "type": "string",
+            "x-i18n-en": "IANA timezone (default Asia/Shanghai)"
+          }
+        },
+        "required": [
+          "name",
+          "rotationPeriod",
+          "anchorAt",
+          "members"
         ],
         "type": "object"
       },
@@ -8999,6 +9234,41 @@
         },
         "required": [
           "nodeKey"
+        ],
+        "type": "object"
+      },
+      "CreateOverrideDto": {
+        "properties": {
+          "endsAt": {
+            "description": "覆盖结束时刻（ISO 8601，不含）",
+            "type": "string",
+            "x-i18n-en": "Override end time (ISO 8601, exclusive)"
+          },
+          "reason": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "scheduleId": {
+            "description": "值班表 id（uuid）",
+            "type": "string",
+            "x-i18n-en": "Schedule id (uuid)"
+          },
+          "startsAt": {
+            "description": "覆盖开始时刻（ISO 8601，含）",
+            "type": "string",
+            "x-i18n-en": "Override start time (ISO 8601, inclusive)"
+          },
+          "userId": {
+            "description": "覆盖值班内部用户 id",
+            "type": "number",
+            "x-i18n-en": "Override on-call internal user id"
+          }
+        },
+        "required": [
+          "scheduleId",
+          "userId",
+          "startsAt",
+          "endsAt"
         ],
         "type": "object"
       },
@@ -10204,6 +10474,28 @@
             "nullable": true,
             "type": "number"
           },
+          "dispatchLastError": {
+            "description": "最近派发失败脱敏摘要",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Redacted summary of the most recent dispatch failure"
+          },
+          "dispatchStatus": {
+            "description": "显式派发链路状态（W3-4）",
+            "enum": [
+              "pending_dispatch",
+              "dispatching",
+              "dispatched",
+              "dispatch_failed"
+            ],
+            "type": "string",
+            "x-i18n-en": "Explicit dispatch chain status (W3-4)"
+          },
+          "dispatchedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "dueAt": {
             "format": "date-time",
             "nullable": true,
@@ -10246,6 +10538,20 @@
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "nodeRunId": {
+            "description": "编排根节点实例 id",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Orchestration root node instance id"
+          },
+          "orchestrationRunId": {
+            "description": "编排运行 id",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Orchestration run id"
           },
           "rejectReason": {
             "nullable": true,
@@ -10391,6 +10697,28 @@
             "nullable": true,
             "type": "number"
           },
+          "dispatchLastError": {
+            "description": "最近派发失败脱敏摘要",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Redacted summary of the most recent dispatch failure"
+          },
+          "dispatchStatus": {
+            "description": "显式派发链路状态（W3-4）",
+            "enum": [
+              "pending_dispatch",
+              "dispatching",
+              "dispatched",
+              "dispatch_failed"
+            ],
+            "type": "string",
+            "x-i18n-en": "Explicit dispatch chain status (W3-4)"
+          },
+          "dispatchedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "dueAt": {
             "format": "date-time",
             "nullable": true,
@@ -10427,6 +10755,20 @@
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "nodeRunId": {
+            "description": "编排根节点实例 id",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Orchestration root node instance id"
+          },
+          "orchestrationRunId": {
+            "description": "编排运行 id",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Orchestration run id"
           },
           "rejectReason": {
             "nullable": true,
@@ -14664,7 +15006,7 @@
             "x-i18n-en": "Whether delivery is enabled"
           },
           "eventTypes": {
-            "description": "订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed / agent.session.finished / agent.session.escalated / orchestration.node.run.completed / orchestration.run.finished",
+            "description": "订阅的事件名（稳定目录，只增不改）：execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed / agent.session.finished / agent.session.escalated / orchestration.node.run.completed / orchestration.run.finished / orchestration.gate.decided / orchestration.merge.decided / orchestration.task.completed",
             "example": [
               "execution.failed"
             ],
@@ -14672,7 +15014,7 @@
               "type": "string"
             },
             "type": "array",
-            "x-i18n-en": "Subscribed event names (stable catalog, append-only): execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed / agent.session.finished / agent.session.escalated / orchestration.node.run.completed / orchestration.run.finished"
+            "x-i18n-en": "Subscribed event names (stable catalog, additive-only): execution.completed / execution.failed / execution.killed / executor.offline / executor.online / deployment.completed / agent.session.finished / agent.session.escalated / orchestration.node.run.completed / orchestration.run.finished / orchestration.gate.decided / orchestration.merge.decided / orchestration.task.completed"
           },
           "id": {
             "description": "订阅 UUID",
@@ -18348,6 +18690,12 @@
           "updatedAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "version": {
+            "description": "乐观锁版本号（并发编辑校验用）",
+            "minimum": 0,
+            "type": "number",
+            "x-i18n-en": "Optimistic-lock version number (for concurrent edit CAS validation)"
           }
         },
         "required": [
@@ -18358,6 +18706,7 @@
           "status",
           "priority",
           "progress",
+          "version",
           "createdAt",
           "updatedAt",
           "milestones",
@@ -18478,6 +18827,12 @@
           "updatedAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "version": {
+            "description": "乐观锁版本号（并发编辑校验用）",
+            "minimum": 0,
+            "type": "number",
+            "x-i18n-en": "Optimistic-lock version number (for concurrent edit CAS validation)"
           }
         },
         "required": [
@@ -18488,6 +18843,7 @@
           "status",
           "priority",
           "progress",
+          "version",
           "createdAt",
           "updatedAt"
         ],
@@ -19649,6 +20005,12 @@
             "type": "number",
             "x-i18n-en": "Creator (users.id)"
           },
+          "credentialId": {
+            "description": "绑定的用户凭据 UUID（可空；响应不回传任何令牌）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Bound user credential UUID (nullable; no token is returned in the response)"
+          },
           "enabled": {
             "description": "是否启用",
             "type": "boolean",
@@ -19717,9 +20079,9 @@
             "type": "string"
           },
           "url": {
-            "description": "Streamable HTTP 端点",
+            "description": "流式 MCP 传输端点 URL",
             "type": "string",
-            "x-i18n-en": "Streamable HTTP endpoint"
+            "x-i18n-en": "Streamable MCP transport endpoint URL"
           }
         },
         "required": [
@@ -19734,6 +20096,7 @@
           "toolCount",
           "toolsHash",
           "hasToken",
+          "credentialId",
           "toolsCache",
           "createdBy",
           "createdAt",
@@ -19828,9 +20191,9 @@
             "x-i18n-en": "Tool description"
           },
           "inputSchema": {
-            "description": "参数 JSON Schema",
+            "description": "参数 JSON 结构定义",
             "type": "object",
-            "x-i18n-en": "Parameter JSON Schema"
+            "x-i18n-en": "Parameter JSON schema definition"
           },
           "name": {
             "description": "工具名",
@@ -23690,6 +24053,16 @@
         ],
         "type": "object"
       },
+      "ResetKeysDto": {
+        "properties": {
+          "fingerprint": {
+            "description": "指定指纹；缺省重置该 provider 全部 Key",
+            "type": "string",
+            "x-i18n-en": "Target fingerprint; defaults to resetting all Keys of that provider"
+          }
+        },
+        "type": "object"
+      },
       "ResolveCapabilityDto": {
         "properties": {
           "fieldRules": {
@@ -23935,6 +24308,36 @@
         ],
         "type": "object"
       },
+      "RouteAlertDto": {
+        "properties": {
+          "severity": {
+            "description": "告警级别",
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "type": "string",
+            "x-i18n-en": "Alert level"
+          },
+          "source": {
+            "description": "告警来源（任务 id / 模块名等）",
+            "type": "string",
+            "x-i18n-en": "Alert source (task id / module name, etc.)"
+          },
+          "title": {
+            "description": "告警标题",
+            "maxLength": 255,
+            "type": "string",
+            "x-i18n-en": "Alert title"
+          }
+        },
+        "required": [
+          "severity",
+          "title"
+        ],
+        "type": "object"
+      },
       "RuntimeVersionContractDto": {
         "properties": {
           "legacyDefaultInterpreter": {
@@ -24074,6 +24477,87 @@
         ],
         "type": "object"
       },
+      "SaveKeysDto": {
+        "properties": {
+          "keys": {
+            "description": "API Key 明文数组（加密落库；管理面只回显指纹与掩码）",
+            "items": {
+              "maxLength": 512,
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Plaintext API Key array (stored encrypted; management surface returns only fingerprints and masks)"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "type": "object"
+      },
+      "SaveQuotaRuleDto": {
+        "properties": {
+          "callBudget": {
+            "description": "可选调用次数预算（>0）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Optional call-count budget (>0)"
+          },
+          "enabled": {
+            "default": true,
+            "description": "是否启用；缺省 true",
+            "type": "boolean",
+            "x-i18n-en": "Whether enabled; defaults to true"
+          },
+          "period": {
+            "description": "配额周期",
+            "enum": [
+              "day",
+              "month"
+            ],
+            "type": "string",
+            "x-i18n-en": "Quota period"
+          },
+          "purpose": {
+            "description": "用途",
+            "enum": [
+              "analysis",
+              "agent",
+              "video"
+            ],
+            "type": "string",
+            "x-i18n-en": "Purpose"
+          },
+          "targetId": {
+            "description": "targetType=user/provider 时必填（调用方 id 或 provider id）",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Required when targetType=user/provider (caller id or provider id)"
+          },
+          "targetType": {
+            "default": "purpose",
+            "description": "作用域维度；缺省 purpose（用途全局）",
+            "enum": [
+              "purpose",
+              "user",
+              "provider"
+            ],
+            "type": "string",
+            "x-i18n-en": "Scope dimension; defaults to purpose (global scope)"
+          },
+          "tokenBudget": {
+            "description": "token 预算（>0）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Token budget (>0)"
+          }
+        },
+        "required": [
+          "purpose",
+          "period",
+          "tokenBudget"
+        ],
+        "type": "object"
+      },
       "ScanTextDto": {
         "properties": {
           "text": {
@@ -24156,6 +24640,46 @@
           "name",
           "semantic",
           "config"
+        ],
+        "type": "object"
+      },
+      "SendCardDto": {
+        "properties": {
+          "channel": {
+            "description": "投递渠道（缺省取首个已配置渠道）",
+            "enum": [
+              "dingtalk",
+              "feishu",
+              "webhook"
+            ],
+            "type": "string",
+            "x-i18n-en": "Delivery channel (defaults to the first configured channel)"
+          },
+          "id": {
+            "description": "审批决策键（approvalKey / 申请 id）",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Approval decision key (approvalKey / request id)"
+          },
+          "recipient": {
+            "description": "收件人标识（外部 id / 群备注，可空）",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Recipient identifier (external id / group note, nullable)"
+          },
+          "source": {
+            "description": "审批来源",
+            "enum": [
+              "agent_approval",
+              "employee_grant_request"
+            ],
+            "type": "string",
+            "x-i18n-en": "Approval source"
+          }
+        },
+        "required": [
+          "source",
+          "id"
         ],
         "type": "object"
       },
@@ -25335,6 +25859,24 @@
         ],
         "type": "object"
       },
+      "SpawnSubagentDto": {
+        "properties": {
+          "label": {
+            "description": "子会话标题/标签（可选，1..128 字）",
+            "type": "string",
+            "x-i18n-en": "Sub-session title/tag (optional, 1..128 characters)"
+          },
+          "task": {
+            "description": "交给子代理执行的任务指令（1..4000 字）",
+            "type": "string",
+            "x-i18n-en": "Task instruction to be executed by the sub-agent (1..4000 characters)"
+          }
+        },
+        "required": [
+          "task"
+        ],
+        "type": "object"
+      },
       "SseTicketResponseDto": {
         "properties": {
           "expiresAt": {
@@ -25456,6 +25998,19 @@
           "graphVersion",
           "rootWorkItemId",
           "idempotencyKey"
+        ],
+        "type": "object"
+      },
+      "SubagentMessageDto": {
+        "properties": {
+          "message": {
+            "description": "发给子代理的消息正文（1..4000 字）",
+            "type": "string",
+            "x-i18n-en": "Message body sent to the sub-agent (1..4000 characters)"
+          }
+        },
+        "required": [
+          "message"
         ],
         "type": "object"
       },
@@ -27442,6 +27997,12 @@
             ],
             "type": "string",
             "x-i18n-en": "Transition action: pause / resume / markWaitingUser / complete / cancel"
+          },
+          "expectedVersion": {
+            "description": "期望版本号（乐观锁 CAS；不传则不校验版本）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Expected version number (optimistic lock CAS; version is not checked if omitted)"
           }
         },
         "required": [
@@ -27721,6 +28282,68 @@
         },
         "type": "object"
       },
+      "UpdateAlertRuleDto": {
+        "properties": {
+          "channels": {
+            "items": {
+              "enum": [
+                "dingtalk",
+                "feishu",
+                "wecom",
+                "webhook",
+                "email",
+                "slack",
+                "inbox"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "cooldownMinutes": {
+            "type": "number"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "escalateAfterMinutes": {
+            "type": "number"
+          },
+          "escalateToUserId": {
+            "type": "number"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "minSeverity": {
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "priority": {
+            "type": "number"
+          },
+          "scheduleId": {
+            "type": "string"
+          },
+          "sourcePrefixes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "UpdateAppClientRedirectUrisDto": {
         "properties": {
           "redirectUris": {
@@ -27975,6 +28598,38 @@
         },
         "type": "object"
       },
+      "UpdateDeliveryDto": {
+        "properties": {
+          "cronExpression": {
+            "description": "cron 表达式（5 段）",
+            "type": "string",
+            "x-i18n-en": "cron expression (5 fields)"
+          },
+          "prompt": {
+            "description": "投递指令正文",
+            "type": "string",
+            "x-i18n-en": "Delivery instruction body"
+          },
+          "runAt": {
+            "description": "once 触发时刻（ISO 8601）",
+            "type": "string",
+            "x-i18n-en": "once trigger time (ISO 8601)"
+          },
+          "scheduleType": {
+            "enum": [
+              "once",
+              "cron"
+            ],
+            "type": "string"
+          },
+          "timezone": {
+            "description": "IANA 时区",
+            "type": "string",
+            "x-i18n-en": "IANA timezone"
+          }
+        },
+        "type": "object"
+      },
       "UpdateEmployeeCloneAutonomyDto": {
         "properties": {
           "rules": {
@@ -28180,6 +28835,12 @@
             "type": "string",
             "x-i18n-en": "Due time (ISO 8601; passing null is not accepted here, clearing is handled by a dedicated endpoint)"
           },
+          "expectedVersion": {
+            "description": "期望版本号（乐观锁 CAS；不传则不校验版本）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Expected version number (optimistic lock CAS; version is not checked if omitted)"
+          },
           "latestSummary": {
             "description": "最近进展小结",
             "maxLength": 2000,
@@ -28283,10 +28944,17 @@
             "x-i18n-en": "Whether private/loopback targets are allowed"
           },
           "bearerToken": {
-            "description": "Bearer Token；空串 / '***' 表示不改动既有 secret，省略 = 不提交该字段",
+            "description": "Bearer Token；空串 / '***' 表示不改动既有 secret，省略 = 不提交该字段。与 credentialId 互斥",
             "maxLength": 1000,
             "type": "string",
-            "x-i18n-en": "Bearer Token; empty string / '***' means keep existing secret unchanged, omitted = do not submit field"
+            "x-i18n-en": "Bearer Token; empty string / '***' means leave the existing secret unchanged, omitted = field not submitted. Mutually exclusive with credentialId"
+          },
+          "credentialId": {
+            "description": "绑定的用户凭据 UUID；传 null 解除绑定。与静态 bearerToken 互斥",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Bound user credential UUID; pass null to unbind. Mutually exclusive with the static bearerToken"
           },
           "enabled": {
             "description": "是否启用",
@@ -28294,9 +28962,9 @@
             "x-i18n-en": "Whether the provider is enabled"
           },
           "headers": {
-            "description": "整份替换自定义静态 Header（null/省略 = 保持原值）",
+            "description": "整份替换自定义静态请求头（传 null 或省略表示保持原值）",
             "type": "object",
-            "x-i18n-en": "Replace custom static headers wholesale (null/omitted = keep current)"
+            "x-i18n-en": "Replace all custom static headers (null or omitted keeps current values)"
           },
           "name": {
             "description": "人类可读名（全局限唯一，≤100 字符）",
@@ -28305,10 +28973,10 @@
             "x-i18n-en": "Human-readable name (globally unique, <=100 chars)"
           },
           "url": {
-            "description": "Streamable HTTP 端点（http/https）",
+            "description": "流式 MCP 传输端点 URL（仅支持 HTTP/HTTPS）",
             "maxLength": 500,
             "type": "string",
-            "x-i18n-en": "Streamable HTTP endpoint (http/https)"
+            "x-i18n-en": "Streamable MCP transport endpoint URL (HTTP/HTTPS only)"
           }
         },
         "type": "object"
@@ -28384,6 +29052,85 @@
             ],
             "type": "string",
             "x-i18n-en": "Group scope: device=single-point mutex (at most N at a time per device, concurrent across devices); global=global mutex (at most N at a time platform-wide, for single-sign-on / session takeover scenarios). Defaults to device"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateNotificationPrefsDto": {
+        "properties": {
+          "allowCritical": {
+            "description": "critical 级通知 DND 期间是否仍放行",
+            "type": "boolean",
+            "x-i18n-en": "Whether critical-level notifications are still allowed during DND"
+          },
+          "digestEnabled": {
+            "description": "是否启用每日摘要",
+            "type": "boolean",
+            "x-i18n-en": "Whether to enable the daily digest"
+          },
+          "digestTime": {
+            "description": "摘要发送本地时间 HH:MM",
+            "example": "09:00",
+            "type": "string",
+            "x-i18n-en": "Digest send local time HH:MM"
+          },
+          "dndEnabled": {
+            "description": "是否启用每日免打扰窗口",
+            "type": "boolean",
+            "x-i18n-en": "Whether to enable the daily do-not-disturb window"
+          },
+          "dndEnd": {
+            "description": "窗口终点本地时间 HH:MM",
+            "example": "08:00",
+            "type": "string",
+            "x-i18n-en": "Window end local time HH:MM"
+          },
+          "dndStart": {
+            "description": "窗口起点本地时间 HH:MM",
+            "example": "22:00",
+            "type": "string",
+            "x-i18n-en": "Window start local time HH:MM"
+          },
+          "dndUntil": {
+            "description": "手动临时免打扰截止时刻（ISO 8601）；传 null 清除",
+            "type": "string",
+            "x-i18n-en": "Manual temporary DND end time (ISO 8601); pass null to clear"
+          },
+          "timezone": {
+            "description": "IANA 时区，默认 Asia/Shanghai",
+            "type": "string",
+            "x-i18n-en": "IANA timezone, default Asia/Shanghai"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateOncallScheduleDto": {
+        "properties": {
+          "anchorAt": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "members": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "rotationPeriod": {
+            "enum": [
+              "daily",
+              "weekly"
+            ],
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -31539,6 +32286,248 @@
         }
       }
     },
+    "/agent/deliveries": {
+      "get": {
+        "operationId": "AgentAutonomyController_listDeliveries",
+        "parameters": [
+          {
+            "description": "分页上限（1..100，缺省 20）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "x-i18n-en": "Page size upper limit (1..100, default 20)"
+          },
+          {
+            "description": "偏移量（缺省 0）",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "x-i18n-en": "Offset (default 0)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出本人名下的定时投递任务",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "List the scheduled delivery tasks under the current user"
+        }
+      }
+    },
+    "/agent/deliveries/{id}": {
+      "delete": {
+        "operationId": "AgentAutonomyController_removeDelivery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "删除定时投递任务",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete the scheduled delivery task"
+        }
+      },
+      "get": {
+        "operationId": "AgentAutonomyController_delivery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取定时投递任务详情",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Read scheduled delivery task details"
+        }
+      },
+      "patch": {
+        "operationId": "AgentAutonomyController_updateDelivery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDeliveryDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "更新定时投递任务计划 / 正文",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Update the scheduled delivery task's schedule / body"
+        }
+      }
+    },
+    "/agent/deliveries/{id}/pause": {
+      "post": {
+        "operationId": "AgentAutonomyController_pauseDelivery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "暂停定时投递任务",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Pause the scheduled delivery task"
+        }
+      }
+    },
+    "/agent/deliveries/{id}/resume": {
+      "post": {
+        "operationId": "AgentAutonomyController_resumeDelivery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "恢复定时投递任务",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Resume the scheduled delivery task"
+        }
+      }
+    },
+    "/agent/deliveries/{id}/run-now": {
+      "post": {
+        "operationId": "AgentAutonomyController_runDelivery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "手动立即触发一次定时投递",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Manually trigger one scheduled delivery immediately"
+        }
+      }
+    },
     "/agent/executions/{execId}/confirm": {
       "post": {
         "operationId": "AgentController_confirmExecution",
@@ -32357,6 +33346,48 @@
         }
       }
     },
+    "/agent/sessions/{id}/deliveries": {
+      "post": {
+        "operationId": "AgentAutonomyController_createDelivery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDeliveryDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "为会话创建定时投递任务",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Create a scheduled delivery task for the session"
+        }
+      }
+    },
     "/agent/sessions/{id}/export": {
       "get": {
         "operationId": "AgentController_exportSession",
@@ -32833,6 +33864,216 @@
         }
       }
     },
+    "/agent/sessions/{id}/subagents": {
+      "get": {
+        "operationId": "AgentAutonomyController_listSubagents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出指定会话的直接子代理",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "List the direct sub-agents of the specified session"
+        }
+      },
+      "post": {
+        "operationId": "AgentAutonomyController_spawn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpawnSubagentDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "在指定会话下派生子代理",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Dispatch a sub-agent under the specified session"
+        }
+      }
+    },
+    "/agent/subagents/{id}": {
+      "get": {
+        "operationId": "AgentAutonomyController_subagentStatus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取子代理状态摘要",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Read the sub-agent status summary"
+        }
+      }
+    },
+    "/agent/subagents/{id}/messages": {
+      "post": {
+        "operationId": "AgentAutonomyController_subagentMessage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubagentMessageDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "向在管子代理追加指令",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Append an instruction to a managed sub-agent"
+        }
+      }
+    },
+    "/agent/subagents/{id}/result": {
+      "get": {
+        "operationId": "AgentAutonomyController_subagentResult",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取子代理最后结论",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Read the sub-agent's final conclusion"
+        }
+      }
+    },
+    "/agent/subagents/{id}/stop": {
+      "post": {
+        "operationId": "AgentAutonomyController_stopSubagent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "终止子代理（走既有取消路径）",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Terminate the sub-agent (via the existing cancellation path)"
+        }
+      }
+    },
     "/agent/telemetry/consent": {
       "post": {
         "operationId": "AgentController_setTelemetryConsent",
@@ -33178,6 +34419,387 @@
         ],
         "x-i18n-en": {
           "summary": "Fetch video bytes via a signed direct link (model side; no JWT required)"
+        }
+      }
+    },
+    "/ai/ops/health-dashboard": {
+      "get": {
+        "operationId": "AiOpsController_dashboard",
+        "parameters": [
+          {
+            "description": "统计窗口小时数（缺省 1）",
+            "in": "query",
+            "name": "windowHours",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Statistics window in hours (defaults to 1)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Provider 健康 + Key 池 + 近窗口用量聚合看板",
+        "tags": [
+          "AI Ops"
+        ],
+        "x-i18n-en": {
+          "summary": "Dashboard aggregating provider health, Key pool, and recent-window usage"
+        }
+      }
+    },
+    "/ai/ops/health-probe": {
+      "post": {
+        "operationId": "AiOpsController_probe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "对启用的 provider 做有界并发连通性探测并回写健康状态",
+        "tags": [
+          "AI Ops"
+        ],
+        "x-i18n-en": {
+          "summary": "Run bounded-concurrency connectivity probes against enabled providers and write back health status"
+        }
+      }
+    },
+    "/ai/ops/providers/{id}/keys": {
+      "get": {
+        "operationId": "AiOpsController_listKeys",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "查看 provider Key 池（指纹 / 掩码 / 冷却状态，不含明文）",
+        "tags": [
+          "AI Ops"
+        ],
+        "x-i18n-en": {
+          "summary": "View the provider Key pool (fingerprint / mask / cooldown status, no plaintext)"
+        }
+      },
+      "put": {
+        "operationId": "AiOpsController_saveKeys",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveKeysDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "整体替换 provider 多 Key 池（加密落库）",
+        "tags": [
+          "AI Ops"
+        ],
+        "x-i18n-en": {
+          "summary": "Replace the entire provider multi-Key pool (stored encrypted)"
+        }
+      }
+    },
+    "/ai/ops/providers/{id}/keys/reset": {
+      "post": {
+        "operationId": "AiOpsController_resetKeys",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetKeysDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "重置 Key 冷却（缺省 provider 全部 Key）",
+        "tags": [
+          "AI Ops"
+        ],
+        "x-i18n-en": {
+          "summary": "Reset Key cooldown (defaults to all Keys of the provider)"
+        }
+      }
+    },
+    "/ai/ops/providers/{id}/keys/{fingerprint}": {
+      "delete": {
+        "operationId": "AiOpsController_removeKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "fingerprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "删除指定指纹的 Key",
+        "tags": [
+          "AI Ops"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete the Key with the specified fingerprint"
+        }
+      }
+    },
+    "/ai/ops/quota-ledger": {
+      "get": {
+        "operationId": "AiOpsController_ledger",
+        "parameters": [
+          {
+            "description": "返回条数上限",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Maximum number of records to return"
+          },
+          {
+            "description": "按 AI 提供方标识过滤",
+            "in": "query",
+            "name": "providerId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by AI provider identifier"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "最近消耗台账记录（可按 provider 过滤）",
+        "tags": [
+          "AI Ops"
+        ],
+        "x-i18n-en": {
+          "summary": "Recent consumption ledger records (filterable by provider)"
+        }
+      }
+    },
+    "/ai/ops/quota-rules": {
+      "get": {
+        "operationId": "AiOpsController_listRules",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "配额规则 + 当前周期已用量 / 剩余量",
+        "tags": [
+          "AI Ops"
+        ],
+        "x-i18n-en": {
+          "summary": "Quota rules plus used/remaining amounts for the current period"
+        }
+      },
+      "post": {
+        "operationId": "AiOpsController_createRule",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveQuotaRuleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "新建配额规则",
+        "tags": [
+          "AI Ops"
+        ],
+        "x-i18n-en": {
+          "summary": "Create a quota rule"
+        }
+      }
+    },
+    "/ai/ops/quota-rules/{id}": {
+      "delete": {
+        "operationId": "AiOpsController_deleteRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "删除配额规则",
+        "tags": [
+          "AI Ops"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete a quota rule"
+        }
+      },
+      "put": {
+        "operationId": "AiOpsController_updateRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveQuotaRuleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "更新配额规则",
+        "tags": [
+          "AI Ops"
+        ],
+        "x-i18n-en": {
+          "summary": "Update a quota rule"
         }
       }
     },
@@ -36061,6 +37683,107 @@
         ],
         "x-i18n-en": {
           "summary": "Update SLA reminder rule"
+        }
+      }
+    },
+    "/approval-im/callback": {
+      "post": {
+        "description": "对 `${timestamp}.${rawBody}` 计算 HMAC-SHA256，携带 X-Hub-Signature-256 与 X-AutoCodeFlow-Timestamp 头；密钥 = APPROVAL_IM_CALLBACK_SECRET，未配置时 503。",
+        "operationId": "ApprovalImController_callback",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-hub-signature-256",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-autocodeflow-timestamp",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalImCallbackDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "IM 卡片按钮回调（HMAC 验签 + 防重放 + 身份绑定校验）",
+        "tags": [
+          "Approval IM"
+        ],
+        "x-i18n-en": {
+          "description": "Compute HMAC-SHA256 over `${timestamp}.${rawBody}`, sent with the X-Hub-Signature-256 and X-AutoCodeFlow-Timestamp headers; secret = APPROVAL_IM_CALLBACK_SECRET, returns 503 when not configured.",
+          "summary": "IM card button callback (HMAC signature verification + replay prevention + identity binding check)"
+        }
+      }
+    },
+    "/approval-im/cards": {
+      "get": {
+        "operationId": "ApprovalImController_listCards",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出 IM 审批卡片投递记录",
+        "tags": [
+          "Approval IM"
+        ],
+        "x-i18n-en": {
+          "summary": "List IM approval card delivery records"
+        }
+      },
+      "post": {
+        "operationId": "ApprovalImController_sendCard",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendCardDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "为指定审批单推送 IM 交互卡片",
+        "tags": [
+          "Approval IM"
+        ],
+        "x-i18n-en": {
+          "summary": "Push an IM interactive card for the specified approval request"
         }
       }
     },
@@ -40817,6 +42540,45 @@
         ],
         "x-i18n-en": {
           "summary": "Mark delegation complete (accepted -> completed; does not write back work item status)"
+        }
+      }
+    },
+    "/employee-delegations/{id}/dispatch": {
+      "post": {
+        "operationId": "EmployeeDelegationController_dispatch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelegationDetailDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "显式派发 / 重试派发（accepted 委派单 → 编排 run + 根 node_run；幂等，失败可重试）",
+        "tags": [
+          "EmployeeDelegation"
+        ],
+        "x-i18n-en": {
+          "summary": "Explicit dispatch / retry dispatch (accepted delegation -> orchestration run + root node_run; idempotent, retriable on failure)"
         }
       }
     },
@@ -50429,6 +52191,57 @@
         }
       }
     },
+    "/me/credentials/{id}/refresh": {
+      "post": {
+        "description": "与自动刷新共用同一闭环：租约去重、失败分级落库；响应仍只回掩码与元数据，不含令牌。",
+        "operationId": "UserCredentialsController_refresh",
+        "parameters": [
+          {
+            "description": "凭据行 UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Credential row UUID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserCredentialViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "API Key 主体不得代持刷新（API_KEY_JWT_ONLY_SURFACE）",
+            "x-i18n-en": "API Key principals must not hold refresh on behalf of others (API_KEY_JWT_ONLY_SURFACE)"
+          },
+          "404": {
+            "description": "RELATED_RESOURCE_NOT_FOUND（不存在 / 非本人，同形）",
+            "x-i18n-en": "RELATED_RESOURCE_NOT_FOUND (unknown / not mine all look the same)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "手动刷新凭据（使用刷新令牌换取新访问令牌）",
+        "tags": [
+          "User Credentials"
+        ],
+        "x-i18n-en": {
+          "description": "Shares the same loop as automatic refresh: lease deduplication, tiered failure persistence; the response still returns only masks and metadata, no tokens.",
+          "summary": "Manually refresh credential (exchange refresh token for new access token)"
+        }
+      }
+    },
     "/me/credentials/{id}/revoke": {
       "post": {
         "description": "置 revokedAt + version+1，审计 action `credential.revoke`。重复撤销幂等 204。原因经 sanitizeSecrets 脱敏后入库与写审计。",
@@ -51746,6 +53559,142 @@
         }
       }
     },
+    "/notification-prefs/me": {
+      "get": {
+        "operationId": "NotificationPrefsController_getMe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "我的通知偏好（无记录返回默认值）",
+        "tags": [
+          "NotificationPrefs"
+        ],
+        "x-i18n-en": {
+          "summary": "My notification preferences (defaults returned when no record exists)"
+        }
+      },
+      "patch": {
+        "operationId": "NotificationPrefsController_patchMe",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNotificationPrefsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "局部更新我的通知偏好",
+        "tags": [
+          "NotificationPrefs"
+        ],
+        "x-i18n-en": {
+          "summary": "Partially update my notification preferences"
+        }
+      },
+      "put": {
+        "operationId": "NotificationPrefsController_upsertMe",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNotificationPrefsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新建 / 全量更新我的通知偏好",
+        "tags": [
+          "NotificationPrefs"
+        ],
+        "x-i18n-en": {
+          "summary": "Create / fully update my notification preferences"
+        }
+      }
+    },
+    "/notification-prefs/me/clear-manual-dnd": {
+      "post": {
+        "operationId": "NotificationPrefsController_clearManualDnd",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "清除手动临时免打扰（dndUntil 置 NULL，窗口规则不变）",
+        "tags": [
+          "NotificationPrefs"
+        ],
+        "x-i18n-en": {
+          "summary": "Clear manual temporary DND (set dndUntil to NULL; window rules unchanged)"
+        }
+      }
+    },
     "/notification/channels": {
       "get": {
         "operationId": "NotificationConfigController_getChannels",
@@ -52288,6 +54237,453 @@
         "x-i18n-en": {
           "description": "authorization_code: client credentials -> code exists and belongs to client -> conditional consume (consumedAt IS NULL, 0 rows = invalid_grant) -> not expired -> redirect_uri byte-for-byte equal -> PKCE S256 -> consent not revoked. refresh_token: client credentials -> locate refresh token by hash -> bound/unrevoked/unexpired/family age within cap/consent unrevoked -> conditional claim old row -> insert successor token and rotate access token; replay of old token revokes the whole family.",
           "summary": "Token endpoint: exchange authorization code for opaque access token (PKCE S256; single-use code), or rotate refresh token (one-time rotation + replay family revocation)"
+        }
+      }
+    },
+    "/oncall/alert-rules": {
+      "get": {
+        "operationId": "OncallController_listRules",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出告警路由规则（优先级降序）",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "List alert routing rules (priority descending)"
+        }
+      },
+      "post": {
+        "operationId": "OncallController_createRule",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAlertRuleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新建告警路由规则",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "Create an alert routing rule"
+        }
+      }
+    },
+    "/oncall/alert-rules/{id}": {
+      "delete": {
+        "operationId": "OncallController_deleteRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "删除告警路由规则",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete an alert routing rule"
+        }
+      },
+      "patch": {
+        "operationId": "OncallController_updateRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAlertRuleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "更新告警路由规则",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "Update an alert routing rule"
+        }
+      }
+    },
+    "/oncall/alerts": {
+      "post": {
+        "operationId": "OncallController_routeAlert",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteAlertDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "上报告警：规则匹配 → 冷却去重 → 路由投递",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "Report an alert: rule matching -> cooldown dedup -> routed delivery"
+        }
+      }
+    },
+    "/oncall/alerts/{id}/ack": {
+      "post": {
+        "operationId": "OncallController_ackAlert",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "确认告警（条件 UPDATE，阻断后续升级）",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "Acknowledge an alert (conditional UPDATE, blocks further escalation)"
+        }
+      }
+    },
+    "/oncall/current": {
+      "get": {
+        "operationId": "OncallController_getCurrent",
+        "parameters": [
+          {
+            "description": "值班表 ID（缺省查全部启用值班表）",
+            "in": "query",
+            "name": "scheduleId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "On-call schedule ID (queries all enabled schedules if omitted)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "当前值班人（按 scheduleId 查单表，或缺省全部启用表）",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "Current on-call person (look up a single table by scheduleId, or all enabled tables by default)"
+        }
+      }
+    },
+    "/oncall/overrides": {
+      "post": {
+        "operationId": "OncallController_createOverride",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOverrideDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新增值班覆盖窗口",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "Add an on-call override window"
+        }
+      }
+    },
+    "/oncall/schedules": {
+      "get": {
+        "operationId": "OncallController_listSchedules",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "值班表列表",
+            "x-i18n-en": "Schedule list"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出值班表（含成员顺序）",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "List schedules (including member order)"
+        }
+      },
+      "post": {
+        "operationId": "OncallController_createSchedule",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOncallScheduleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新建值班表（成员按数组顺序落位）",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "Create a schedule (members placed in array order)"
+        }
+      }
+    },
+    "/oncall/schedules/{id}": {
+      "delete": {
+        "operationId": "OncallController_deleteSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "删除值班表（级联清理成员与覆盖窗口）",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete the schedule (cascades to clean up members and override windows)"
+        }
+      },
+      "get": {
+        "operationId": "OncallController_getSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "值班表详情（成员 + 覆盖窗口）",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "Schedule details (members + override windows)"
+        }
+      },
+      "patch": {
+        "operationId": "OncallController_updateSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOncallScheduleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "更新值班表",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "Update the schedule"
+        }
+      }
+    },
+    "/oncall/schedules/{id}/overrides": {
+      "get": {
+        "operationId": "OncallController_listOverrides",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出值班表覆盖窗口",
+        "tags": [
+          "Oncall"
+        ],
+        "x-i18n-en": {
+          "summary": "List schedule override windows"
         }
       }
     },
@@ -54479,6 +56875,120 @@
         "tags": [
           "Registry"
         ]
+      }
+    },
+    "/skill-recommend/recommendations": {
+      "get": {
+        "operationId": "SkillRecommendController_recommendations",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "团队技能推荐（同项目成员的高评分 / 高收藏 / 在装技能）",
+        "tags": [
+          "SkillRecommend"
+        ],
+        "x-i18n-en": {
+          "summary": "Team skill recommendations (highly rated / highly collected / installed skills of same-project members)"
+        }
+      }
+    },
+    "/skill-recommend/upgrades": {
+      "get": {
+        "operationId": "SkillRecommendController_upgrades",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "我已安装但有新版本的技能列表",
+        "tags": [
+          "SkillRecommend"
+        ],
+        "x-i18n-en": {
+          "summary": "List of skills I have installed that have new versions"
+        }
+      }
+    },
+    "/skill-recommend/upgrades/check": {
+      "post": {
+        "operationId": "SkillRecommendController_checkUpgrades",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "立即检查并向有新版本的订阅者投递升级提醒（去重）",
+        "tags": [
+          "SkillRecommend"
+        ],
+        "x-i18n-en": {
+          "summary": "Check now and deliver upgrade reminders to subscribers with new versions (deduplicated)"
+        }
       }
     },
     "/sop": {

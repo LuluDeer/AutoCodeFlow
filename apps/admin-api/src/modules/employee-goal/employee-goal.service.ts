@@ -23,6 +23,7 @@ import {
   type GoalTransitionAction,
   type ListGoalsQueryDto,
   type ToggleMilestoneDto,
+  type TransitionGoalDto,
   type UpdateGoalDto,
   type UpdateMilestoneDto,
 } from "./dto/goal.dto";
@@ -318,10 +319,17 @@ export class EmployeeGoalService {
       patch.latestSummary = dto.latestSummary.trim() || null;
     }
 
-    await this.goalRepo.update(
-      { id: goal.id },
+    // 期望版本 CAS（W3-4）：传了 expectedVersion 时把 version 条件并入 WHERE，
+    // 0 行受影响即版本冲突（目标已被他人并发推进）；不传保持原行为兼容。
+    const versionCondition =
+      dto.expectedVersion !== undefined ? { version: dto.expectedVersion } : {};
+    const updateResult = await this.goalRepo.update(
+      { id: goal.id, ...versionCondition },
       { ...patch, version: () => '"version" + 1' },
     );
+    if (dto.expectedVersion !== undefined && !updateResult.affected) {
+      throw new AppError(ErrorCode.GOAL_VERSION_CONFLICT, { goalId });
+    }
 
     await this.writeAudit({
       userId: user.id,
@@ -336,12 +344,13 @@ export class EmployeeGoalService {
     return this.toDetail(refreshed!, await this.listMilestones(goalId));
   }
 
-  /** 状态流转（CAS：期望当前状态必须匹配，否则 409）。 */
+  /** 状态流转（CAS：期望当前状态 / 版本必须匹配，否则 409）。 */
   async transition(
     user: AuthUser,
     goalId: string,
-    action: GoalTransitionAction,
+    dto: TransitionGoalDto,
   ): Promise<GoalDetailDto> {
+    const action = dto.action;
     const goal = await this.goalRepo.findOne({ where: { id: goalId } });
     if (!goal) {
       throw new AppError(ErrorCode.GOAL_NOT_FOUND, { goalId });
@@ -357,9 +366,12 @@ export class EmployeeGoalService {
       });
     }
 
+    // 期望版本 CAS（W3-4）：与状态条件并列；0 行受影响即版本冲突。
+    const versionCondition =
+      dto.expectedVersion !== undefined ? { version: dto.expectedVersion } : {};
     const now = new Date();
     const result = await this.goalRepo.update(
-      { id: goal.id, status: goal.status },
+      { id: goal.id, status: goal.status, ...versionCondition },
       {
         status: rule.to,
         version: () => '"version" + 1',
@@ -367,7 +379,7 @@ export class EmployeeGoalService {
       },
     );
     if (!result.affected) {
-      // 0 行：并发 CAS 冲突（别人已推进状态），不是目标不存在。
+      // 0 行：并发 CAS 冲突（别人已推进状态 / 版本），不是目标不存在。
       throw new AppError(ErrorCode.GOAL_VERSION_CONFLICT, { goalId });
     }
 
@@ -473,6 +485,7 @@ export class EmployeeGoalService {
     }
     if (dto.position !== undefined) patch.position = dto.position;
 
+    // adr-026-exempt: 里程碑非状态字段部分更新（note/dueAt/position），按主键 patch 无并发状态机条件
     await this.milestoneRepo.update({ id: milestone.id }, patch);
     await this.recalcProgress(goal.id);
 
@@ -547,6 +560,7 @@ export class EmployeeGoalService {
     recordOwnershipAssertion("employee-goal", "write");
 
     const status: MilestoneStatus = dto.done ? "done" : "pending";
+    // adr-026-exempt: 里程碑完成勾选幂等写（done 布尔映射 status），按里程碑主键写目标状态即幂等
     await this.milestoneRepo.update(
       { id: milestone.id },
       {
@@ -599,6 +613,7 @@ export class EmployeeGoalService {
     const skipped = milestones.filter((m) => m.status === "skipped").length;
     const effective = total - skipped;
     const progress = effective <= 0 ? 0 : Math.round((done / effective) * 100);
+    // adr-026-exempt: progress 为里程碑列表实时重算的派生汇总值（非源状态），按 goalId 重算覆盖幂等
     await this.goalRepo.update(
       { id: goalId },
       { progress: Math.min(100, Math.max(0, progress)) },
@@ -626,6 +641,7 @@ export class EmployeeGoalService {
       status: goal.status,
       priority: goal.priority,
       progress: goal.progress,
+      version: goal.version,
       dueAt: goal.dueAt,
       latestSummary: goal.latestSummary,
       creatorName: goal.creatorName,

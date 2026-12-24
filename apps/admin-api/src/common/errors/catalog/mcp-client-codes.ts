@@ -111,7 +111,7 @@ export const MCP_CLIENT_CODES = {
   /** 自定义静态 Header 不合法（键名形态 / 禁用了 Authorization/Cookie/Host）。 */
   MCP_CLIENT_HEADER_INVALID: {
     status: 400,
-    zh: "自定义 Header 不合法：{{reason}}",
+    zh: "自定义请求头不合法：{{reason}}",
     en: "Custom header is invalid: {{reason}}",
   },
 } as const satisfies Record<string, ErrorCodeDef>;

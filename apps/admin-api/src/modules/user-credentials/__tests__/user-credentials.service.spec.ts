@@ -5,6 +5,7 @@ import {
   grantAllowsHost,
 } from "../credential-host-allow.util";
 import { UserCredentialsService } from "../user-credentials.service";
+import { CredentialRefreshService } from "../credential-refresh.service";
 
 // 出站主机闸要真实 DNS，而这一层只该证明「白名单/状态位判定」，故打桩。
 jest.mock("../../../common/utils/safe-http.util", () => ({
@@ -254,7 +255,12 @@ const ACTOR = { userId: 7, username: "alice" };
 const EMPLOYEE_ID = "33333333-3333-4333-8333-333333333333";
 
 function build(
-  options: { credentials?: Row[]; grants?: Row[]; auditFail?: boolean } = {},
+  options: {
+    credentials?: Row[];
+    grants?: Row[];
+    auditFail?: boolean;
+    refreshService?: any;
+  } = {},
 ) {
   const credRepo = fakeUpdateCapableRepo(options.credentials ?? []);
   const grantRepo = fakeUpdateCapableRepo(options.grants ?? []);
@@ -268,6 +274,7 @@ function build(
     grantRepo as any,
     fakeSecrets as any,
     audit as any,
+    options.refreshService ?? null,
   );
   return { svc, credRepo, grantRepo, audit };
 }
@@ -383,6 +390,95 @@ describe("UserCredentialsService", () => {
         host: "jira.example.com",
       }),
     ).rejects.toMatchObject({ errorCode: "RELATED_RESOURCE_NOT_FOUND" });
+  });
+
+  describe("needsRefresh 判定矩阵（单测）", () => {
+    let refreshSvc: CredentialRefreshService;
+    beforeEach(() => {
+      refreshSvc = new CredentialRefreshService(
+        { manager: undefined } as any,
+        fakeSecrets as any,
+        { log: jest.fn() } as any,
+        null,
+      );
+    });
+
+    it("oauth2 + refreshToken + 已过期 → 需要刷新", () => {
+      expect(
+        refreshSvc.needsRefresh(
+          "oauth2",
+          { refreshToken: "rt" },
+          new Date(Date.now() - 60_000),
+        ),
+      ).toBe(true);
+    });
+
+    it("basic 凭据 → 不刷新", () => {
+      expect(
+        refreshSvc.needsRefresh(
+          "basic",
+          { refreshToken: "rt" },
+          new Date(Date.now() - 60_000),
+        ),
+      ).toBe(false);
+    });
+
+    it("oauth2 无 refreshToken → 不刷新（按原过期语义拒绝）", () => {
+      expect(
+        refreshSvc.needsRefresh("oauth2", {}, new Date(Date.now() - 60_000)),
+      ).toBe(false);
+    });
+
+    it("expiresAt 为 null → 不刷新", () => {
+      expect(
+        refreshSvc.needsRefresh("oauth2", { refreshToken: "rt" }, null),
+      ).toBe(false);
+    });
+
+    it("距到期仍在安全余量之外 → 不刷新", () => {
+      expect(
+        refreshSvc.needsRefresh(
+          "oauth2",
+          { refreshToken: "rt" },
+          new Date(Date.now() + 3_600_000),
+        ),
+      ).toBe(false);
+    });
+  });
+
+  it("resolveForSubject 命中自动刷新：授权/白名单通过后调用刷新服务并返回新令牌", async () => {
+    const expired = new Date(Date.now() - 5 * 60_000);
+    const oauthCred = credentialRow({
+      kind: "oauth2",
+      expiresAt: expired,
+      payloadEnc: {
+        accessToken: fakeSecrets.encryptValue("old-access"),
+        refreshToken: fakeSecrets.encryptValue("old-refresh"),
+      },
+    });
+    const refreshStub = {
+      needsRefresh: jest.fn(() => true),
+      refresh: jest.fn(async () => ({
+        payload: { accessToken: "new-access", refreshToken: "old-refresh" },
+        expiresAt: new Date(Date.now() + 3_600_000),
+        version: 2,
+      })),
+    };
+    const { svc } = build({
+      credentials: [oauthCred],
+      grants: [grantRow()],
+      refreshService: refreshStub,
+    });
+    const resolved = await svc.resolveForSubject({
+      credentialId: "11111111-1111-4111-8111-111111111111",
+      subjectKind: "employee",
+      subjectId: EMPLOYEE_ID,
+      host: "jira.example.com",
+    });
+    expect(refreshStub.needsRefresh).toHaveBeenCalled();
+    expect(refreshStub.refresh).toHaveBeenCalledTimes(1);
+    expect(resolved.payload.accessToken).toBe("new-access");
+    expect(resolved.version).toBe(2);
   });
 
   it("别人的凭据 id 与不存在同形（不泄露存在性）", async () => {

@@ -745,6 +745,7 @@ export class AgentSessionService {
     });
     let saved: AgentSession;
     try {
+      // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
       saved = await this.sessions.save(session);
     } catch (err: unknown) {
       // owner-session-dedup-db：23505 = 另一 pod 已建同一 sop_review 会话。
@@ -1655,6 +1656,7 @@ export class AgentSessionService {
         // 变一次**，而任何一侧都察觉不到。两处同规则是这件事唯一的收敛方式。
         summary: input.summary == null ? null : redactForStorage(input.summary),
       });
+      // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
       const saved = await em.save(step);
 
       // 用量累加与 step 写入同事务——分开写会出现「步数涨了用量没涨」
@@ -2317,6 +2319,7 @@ export class AgentSessionService {
       // 理由——不知道就是 NULL，不编）。
       stateChangedAt: input.stateChangedAt ?? new Date(),
     });
+    // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
     const saved = await this.toolCalls.save(row);
 
     // A3（P2）：`denied` 行只留审计，**不**占用 maxToolCalls 预算。

@@ -88,6 +88,8 @@ export default {
   'employeeGoals.state.emptyHint':
     'Adjust the filters, or create a goal for an employee',
   'employeeGoals.state.loadFailed': 'Failed to load goals',
+  'employeeGoals.state.versionConflict':
+    'The goal was updated by someone else; please refresh and retry',
 
   'employeeGoals.success.created': 'Goal created',
   'employeeGoals.success.updated': 'Goal updated',

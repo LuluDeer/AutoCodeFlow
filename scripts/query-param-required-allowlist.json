@@ -35,6 +35,10 @@
     "GET /oauth/authorize :: code_challenge_method": {
       "class": "semantic-required",
       "reason": "变换方法缺值即 missing_method、非 S256 即 unsupported_method ⇒ 同样 OAUTH_PKCE_REQUIRED（400），永不 200；plain 已从 OAuth 2.1 移除，本平台只签 S256，故契约必填与实现一致"
+    },
+    "GET /memory/experiences :: employeeId": {
+      "class": "semantic-required",
+      "reason": "ListExperiencesQueryDto.employeeId 声明为非可选 string 且 @ApiProperty 必填 + @IsUuidShape 校验；handler 用 @Query() query: ListExperiencesQueryDto 整体绑定 DTO，静态守卫只扫 @Query(\"param\") 形参故无法映射该属性名。契约与运行期均真必填，登记豁免。"
     }
   }
 }

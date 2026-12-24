@@ -73,10 +73,14 @@ function makeService(state: FakeState) {
       state.goals.push(saved);
       return saved;
     }),
-    update: jest.fn(async ({ id, status }: any, _patch: any) => {
+    update: jest.fn(async ({ id, status, version }: any, _patch: any) => {
       const goal = state.goals.find((r) => r.id === id);
       const affected =
-        goal && (status === undefined || goal.status === status) ? 1 : 0;
+        goal &&
+        (status === undefined || goal.status === status) &&
+        (version === undefined || goal.version === version)
+          ? 1
+          : 0;
       if (affected) {
         Object.assign(goal, _patch, {
           version: goal.version + 1,
@@ -288,7 +292,9 @@ describe("EmployeeGoalService", () => {
     const state = seedState();
     const { service } = makeService(state);
 
-    const detail = await service.transition(ALICE, "goal-1", "pause");
+    const detail = await service.transition(ALICE, "goal-1", {
+      action: "pause",
+    });
     expect(detail.status).toBe("paused");
     expect(state.goals[0].version).toBe(2);
   });
@@ -298,7 +304,7 @@ describe("EmployeeGoalService", () => {
     const { service } = makeService(state);
 
     await expect(
-      service.transition(ALICE, "goal-1", "resume"),
+      service.transition(ALICE, "goal-1", { action: "resume" }),
     ).rejects.toMatchObject({ errorCode: "GOAL_INVALID_STATE_TRANSITION" });
   });
 
@@ -308,7 +314,54 @@ describe("EmployeeGoalService", () => {
     goalRepo.update.mockResolvedValueOnce({ affected: 0 });
 
     await expect(
-      service.transition(ALICE, "goal-1", "complete"),
+      service.transition(ALICE, "goal-1", { action: "complete" }),
+    ).rejects.toMatchObject({ errorCode: "GOAL_VERSION_CONFLICT" });
+  });
+
+  // ── 期望版本 CAS（W3-4）──────────────────────────────────────────────────
+
+  it("update 传对 expectedVersion → 成功，version +1", async () => {
+    const state = seedState();
+    const { service } = makeService(state);
+
+    const detail = await service.update(ALICE, "goal-1", {
+      title: "回访客户 A（修订）",
+      expectedVersion: 1,
+    });
+    expect(detail.title).toBe("回访客户 A（修订）");
+    expect(state.goals[0].version).toBe(2);
+  });
+
+  it("update 传错 expectedVersion → GOAL_VERSION_CONFLICT，不落库", async () => {
+    const state = seedState();
+    const { service } = makeService(state);
+
+    await expect(
+      service.update(ALICE, "goal-1", {
+        title: "不应落库",
+        expectedVersion: 99,
+      }),
+    ).rejects.toMatchObject({ errorCode: "GOAL_VERSION_CONFLICT" });
+    expect(state.goals[0].title).toBe("回访客户 A");
+    expect(state.goals[0].version).toBe(1);
+  });
+
+  it("transition 传对 expectedVersion → 成功；传错 → GOAL_VERSION_CONFLICT", async () => {
+    const state = seedState();
+    const { service } = makeService(state);
+
+    const ok = await service.transition(ALICE, "goal-1", {
+      action: "pause",
+      expectedVersion: 1,
+    });
+    expect(ok.status).toBe("paused");
+    expect(state.goals[0].version).toBe(2);
+
+    await expect(
+      service.transition(ALICE, "goal-1", {
+        action: "resume",
+        expectedVersion: 1,
+      }),
     ).rejects.toMatchObject({ errorCode: "GOAL_VERSION_CONFLICT" });
   });
 

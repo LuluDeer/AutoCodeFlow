@@ -34,7 +34,7 @@ import {
   DeploymentApprovalStatus,
   DeploymentTriggerType,
 } from "../../application/entities/app-deployment.entity";
-import { UserRole } from "../../users/entities/user.entity";
+import { User, UserRole } from "../../users/entities/user.entity";
 import { ProjectsService } from "../../project/projects.service";
 import { ProjectAccessService } from "../../project/project-access.service";
 import { AuditService } from "../../audit/audit.service";
@@ -66,6 +66,9 @@ import { NodeService } from "../../node/node.service";
 // R40-W2：入站 MCP 客户端服务（ModuleRef 惰性解析；AgentModule 单向 import
 // McpClientModule，McpClientModule 不反向依赖 AgentModule ⇒ 无环）。
 import { McpClientService } from "../../mcp-client/mcp-client.service";
+// W3-3：会话内子代理服务（ModuleRef 惰性解析；AgentAutonomyModule 由 lead 登记，
+// AgentModule 不 import 它，避免装配期环）。
+import { AgentSubagentService } from "../autonomy/agent-subagent.service";
 
 /**
  * 逃生门：Agent 侧部署是否强制要求人工审批。
@@ -168,6 +171,8 @@ export class ToolBinderService implements OnModuleInit {
     this.bindDispatchTools();
     // R40-W2：入站 MCP 桥接（list_mcp_tools / call_mcp_tool）。
     this.bindMcpClientTools();
+    // W3-3：会话内子代理（spawn_subagent / control_subagent）。
+    this.bindAutonomyTools();
     // 剩余声明工具的收口绑定（此前「声明了却没人 register」的那一批）
     this.bindRemainingTools();
     this.logger.log(
@@ -1254,7 +1259,7 @@ export class ToolBinderService implements OnModuleInit {
         typeof args.serverId === "string" ? args.serverId : undefined;
       return mcp.listAgentTools(serverId);
     });
-    this.api.register("call_mcp_tool", async (args) => {
+    this.api.register("call_mcp_tool", async (args, ctx) => {
       const mcp = this.resolveAdjacent(McpClientService, "call_mcp_tool");
       const raw = args as Record<string, unknown>;
       const serverId = typeof raw.serverId === "string" ? raw.serverId : "";
@@ -1265,7 +1270,107 @@ export class ToolBinderService implements OnModuleInit {
         !Array.isArray(raw.arguments)
           ? (raw.arguments as Record<string, unknown>)
           : {};
-      return mcp.callAgentTool(serverId, toolName, toolArgs);
+      const subject = await this.resolveMcpCallSubject(ctx);
+      return mcp.callAgentTool(serverId, toolName, toolArgs, subject);
+    });
+  }
+
+  /**
+   * W3-1 接线补齐：为 MCP 凭据绑定解析**服务端可信**的调用主体（非模型参数）。
+   * 优先取工具上下文注入的 actor（审批重放路径），否则按 ctx.sessionId 读会话
+   * `createdBy`（`user:<username>`）反查内部 userId。查不到主体时返回 undefined，
+   * 由 `McpClientService` 对绑定 credentialId 的服务器 fail-closed 拒绝（静态 token
+   * 服务器不受影响）。
+   */
+  private async resolveMcpCallSubject(ctx?: {
+    sessionId?: string;
+    actor?: { id: number };
+  }): Promise<{ subjectKind: "user"; subjectId: string } | undefined> {
+    if (ctx?.actor && Number.isInteger(ctx.actor.id) && ctx.actor.id > 0) {
+      return { subjectKind: "user", subjectId: String(ctx.actor.id) };
+    }
+    if (!ctx?.sessionId || !this.sessionRepo) return undefined;
+    const session = await this.sessionRepo.findOne({
+      where: { id: ctx.sessionId },
+    });
+    const createdBy = session?.createdBy;
+    if (!createdBy || !createdBy.startsWith("user:")) return undefined;
+    const username = createdBy.slice(5).trim();
+    if (!username || username === "unknown") return undefined;
+    const userRepo = this.sessionRepo.manager?.getRepository?.(User);
+    if (!userRepo) return undefined;
+    const user = await userRepo.findOne({ where: { username } });
+    if (!user || !user.id) return undefined;
+    return { subjectKind: "user", subjectId: String(user.id) };
+  }
+
+  /**
+   * W3-3：会话内子代理工具。父会话身份只取 `ctx.sessionId`，参数不接受
+   * parentSessionId；control 系列由 service 强校验子会话挂在当前父会话下。
+   */
+  private bindAutonomyTools(): void {
+    this.api.register("spawn_subagent", async (args, ctx) => {
+      const sessionId = ctx?.sessionId;
+      if (!sessionId) {
+        throw new Error("spawn_subagent: 缺少会话上下文（内部装配异常）");
+      }
+      const task = typeof args.task === "string" ? args.task.trim() : "";
+      if (!task) throw new Error("spawn_subagent: task 为必填");
+      const label =
+        typeof args.label === "string" && args.label.trim()
+          ? args.label.trim()
+          : undefined;
+      const subagents = this.resolveAdjacent(
+        AgentSubagentService,
+        "spawn_subagent",
+      );
+      return subagents.spawn(sessionId, { task, label }, undefined);
+    });
+
+    this.api.register("control_subagent", async (args, ctx) => {
+      const sessionId = ctx?.sessionId;
+      if (!sessionId) {
+        throw new Error("control_subagent: 缺少会话上下文（内部装配异常）");
+      }
+      const action = typeof args.action === "string" ? args.action : "";
+      const childSessionId =
+        typeof args.childSessionId === "string" ? args.childSessionId : "";
+      const message = typeof args.message === "string" ? args.message : "";
+      const subagents = this.resolveAdjacent(
+        AgentSubagentService,
+        "control_subagent",
+      );
+      switch (action) {
+        case "list":
+          return {
+            children: await subagents.listChildren(sessionId, undefined),
+          };
+        case "status":
+          if (!childSessionId)
+            throw new Error("control_subagent: childSessionId 为必填");
+          return subagents.getStatus(childSessionId, undefined, sessionId);
+        case "send_message":
+          if (!childSessionId)
+            throw new Error("control_subagent: childSessionId 为必填");
+          if (!message.trim())
+            throw new Error("control_subagent: message 为必填");
+          return subagents.sendInstruction(
+            childSessionId,
+            message,
+            undefined,
+            sessionId,
+          );
+        case "stop":
+          if (!childSessionId)
+            throw new Error("control_subagent: childSessionId 为必填");
+          return subagents.stop(childSessionId, undefined, sessionId);
+        case "read_result":
+          if (!childSessionId)
+            throw new Error("control_subagent: childSessionId 为必填");
+          return subagents.readResult(childSessionId, undefined, sessionId);
+        default:
+          throw new Error(`control_subagent: 未知 action "${action}"`);
+      }
     });
   }
 

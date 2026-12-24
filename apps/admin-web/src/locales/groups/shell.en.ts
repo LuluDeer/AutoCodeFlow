@@ -468,6 +468,12 @@ export default {
   'nav.mcpServers': 'MCP servers',
   'nav.a2aCallbacks': 'A2A callbacks',
   'nav.approvalCenter': 'Approval center',
+  'nav.oncall': 'On-call & Alerts',
+  'nav.notificationPrefs': 'Notification Preferences',
+  'nav.agentAutonomy': 'Subagents & Scheduled Delivery',
+  'palette.pageNav.oncallDesc': 'On-call rotations, alert routing escalation, and acknowledgment',
+  'palette.pageNav.notificationPrefsDesc': 'Personal DND windows and daily digest preferences',
+  'palette.pageNav.agentAutonomyDesc': 'Session subagents and scheduled message delivery',
   'palette.pageNav.employeeGoalsDesc':
     'Track long-term employee goals and milestones',
   'palette.pageNav.employeeDelegationsDesc':

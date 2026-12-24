@@ -81,6 +81,7 @@ export default {
   'employeeGoals.state.empty': '暂无目标',
   'employeeGoals.state.emptyHint': '调整筛选条件，或为员工新建一个目标',
   'employeeGoals.state.loadFailed': '目标列表加载失败',
+  'employeeGoals.state.versionConflict': '目标已被他人更新，请刷新后重试',
 
   'employeeGoals.success.created': '目标已创建',
   'employeeGoals.success.updated': '目标已更新',

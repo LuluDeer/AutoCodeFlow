@@ -160,6 +160,42 @@ export function planCandidates(
 }
 
 /**
+ * 流式候选是否允许切换的纯决策：**只有尚未产出任何 chunk、且错误可重试**才切下一家。
+ *
+ * 一旦已向消费者吐出至少 1 个 chunk，后续流中错误只记账并上抛——绝不能静默换
+ * provider 重发（会产生重复 token / 错乱工具调用）。
+ *
+ * @param produced 本次尝试是否已经向消费者产出过 chunk。
+ * @param retryable 错误是否属于可重试类别（429/5xx/网络/超时）。
+ */
+export function shouldSwitchCandidate(
+  produced: boolean,
+  retryable: boolean,
+): boolean {
+  return !produced && retryable;
+}
+
+/** 错误标记：已产出后失败，禁止备选链切换（随错误对象透传）。 */
+export const NON_SWITCHABLE_ERROR = "nonSwitchable";
+
+/** 给错误打上"不可切换"标记（首块之后失败路径调用）。 */
+export function markNonSwitchable(err: unknown): unknown {
+  if (err && typeof err === "object") {
+    (err as Record<string, unknown>)[NON_SWITCHABLE_ERROR] = true;
+  }
+  return err;
+}
+
+/** 读取错误是否带"不可切换"标记。 */
+export function isNonSwitchable(err: unknown): boolean {
+  return (
+    !!err &&
+    typeof err === "object" &&
+    (err as Record<string, unknown>)[NON_SWITCHABLE_ERROR] === true
+  );
+}
+
+/**
  * 从错误里提取一个稳定短标签（供冷却记账 / 日志归因，不含密钥与正文）。
  *
  * 优先级：HTTP 状态码 → Node 错误码 → 文案关键词 → `unknown`。

@@ -69,6 +69,34 @@
         }
       ]
     },
+    "ai-key-pool-codes": {
+      "codes": [
+        {
+          "code": "AI_KEY_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AI_KEY_POOL_INVALID",
+          "status": 400
+        }
+      ]
+    },
+    "ai-quota-codes": {
+      "codes": [
+        {
+          "code": "AI_QUOTA_EXCEEDED",
+          "status": 429
+        },
+        {
+          "code": "AI_QUOTA_RULE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "AI_QUOTA_RULE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
     "app-client": {
       "codes": [
         {
@@ -894,6 +922,34 @@
         {
           "code": "APPROVAL_CENTER_UNSUPPORTED_SOURCE",
           "status": 400
+        }
+      ]
+    },
+    "approval-im-codes": {
+      "codes": [
+        {
+          "code": "APPROVAL_IM_CALLBACK_DISABLED",
+          "status": 503
+        },
+        {
+          "code": "APPROVAL_IM_CARD_EXPIRED",
+          "status": 410
+        },
+        {
+          "code": "APPROVAL_IM_CARD_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "APPROVAL_IM_DECISION_FAILED",
+          "status": 502
+        },
+        {
+          "code": "APPROVAL_IM_IDENTITY_UNBOUND",
+          "status": 403
+        },
+        {
+          "code": "APPROVAL_IM_SIGNATURE_INVALID",
+          "status": 401
         }
       ]
     },
@@ -2175,6 +2231,34 @@
     },
     "offboarding-codes": {
       "codes": []
+    },
+    "oncall-codes": {
+      "codes": [
+        {
+          "code": "ALERT_LOG_ALREADY_CLOSED",
+          "status": 409
+        },
+        {
+          "code": "ALERT_LOG_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ALERT_RULE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ONCALL_OVERRIDE_INVALID_WINDOW",
+          "status": 400
+        },
+        {
+          "code": "ONCALL_SCHEDULE_INVALID_MEMBERS",
+          "status": 400
+        },
+        {
+          "code": "ONCALL_SCHEDULE_NOT_FOUND",
+          "status": 404
+        }
+      ]
     },
     "project": {
       "codes": [

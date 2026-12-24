@@ -10,7 +10,9 @@ import {
 import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import { PageQueryDto } from "../../../common/dto/pagination.dto";
 import {
+  DELEGATION_DISPATCH_STATUSES,
   DELEGATION_STATUSES,
+  type DelegationDispatchStatus,
   type DelegationStatus,
 } from "../entities/employee-delegation.entity";
 
@@ -171,6 +173,32 @@ export class DelegationResponseDto {
 
   @ApiPropertyOptional({ format: "uuid", nullable: true })
   workItemId: string | null;
+
+  @ApiPropertyOptional({
+    enum: DELEGATION_DISPATCH_STATUSES,
+    description: "显式派发链路状态（W3-4）",
+  })
+  dispatchStatus: DelegationDispatchStatus;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    nullable: true,
+    description: "编排运行 id",
+  })
+  orchestrationRunId: string | null;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    nullable: true,
+    description: "编排根节点实例 id",
+  })
+  nodeRunId: string | null;
+
+  @ApiPropertyOptional({ type: String, format: "date-time", nullable: true })
+  dispatchedAt: Date | null;
+
+  @ApiPropertyOptional({ nullable: true, description: "最近派发失败脱敏摘要" })
+  dispatchLastError: string | null;
 
   @ApiPropertyOptional({ nullable: true })
   decidedByUserId: number | null;

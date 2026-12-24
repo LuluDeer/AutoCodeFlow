@@ -10,6 +10,10 @@
 export type DelegationStatus =
   'pending' | 'accepted' | 'completed' | 'rejected' | 'cancelled';
 
+/** 编排派发状态（与后端 DELEGATION_DISPATCH_STATUSES 同值）。 */
+export type DelegationDispatchStatus =
+  'pending_dispatch' | 'dispatching' | 'dispatched' | 'dispatch_failed';
+
 /** 列表视角：sent=我发起的，received=交给我有 grant 的员工，all=并集。 */
 export type DelegationBox = 'sent' | 'received' | 'all';
 
@@ -49,6 +53,16 @@ export interface Delegation {
   dueAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** 编排派发状态；旧记录缺字段时为 null。 */
+  dispatchStatus: DelegationDispatchStatus | null;
+  /** 派发落库的编排 run ID（派发成功后回填）。 */
+  orchestrationRunId: string | null;
+  /** 派发落库的根 node_run ID（派发成功后回填）。 */
+  nodeRunId: string | null;
+  /** 派发成功时间。 */
+  dispatchedAt: string | null;
+  /** 最近一次派发失败的脱敏摘要（截断 500 字）。 */
+  dispatchLastError: string | null;
 }
 
 /** 详情：委派单 + 事件时间线。 */

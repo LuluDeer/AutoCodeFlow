@@ -385,6 +385,11 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
     this.subscribe(DOMAIN_EVENTS.AGENT_SESSION_ESCALATED);
     this.subscribe(DOMAIN_EVENTS.ORCH_NODE_RUN_COMPLETED);
     this.subscribe(DOMAIN_EVENTS.ORCH_RUN_FINISHED);
+    // W3-7（R39 残余）：gate / merge / script-sop 三条发布点。少了这三行，
+    // 目录里新增的名字同样是死事件——订阅方能建订阅、校验通过，但派发器没挂监听。
+    this.subscribe(DOMAIN_EVENTS.ORCH_GATE_DECIDED);
+    this.subscribe(DOMAIN_EVENTS.ORCH_MERGE_DECIDED);
+    this.subscribe(DOMAIN_EVENTS.ORCH_TASK_COMPLETED);
   }
 
   onModuleDestroy(): void {

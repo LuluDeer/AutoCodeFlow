@@ -7,6 +7,8 @@ import { ErrorCode } from "../../common/errors/error-codes";
 import { paginate } from "../../common/dto/pagination.dto";
 import { SystemConfigService } from "../config/config.service";
 import { escapeLikePattern } from "../audit/audit.service";
+import { UserCredentialsService } from "../user-credentials/user-credentials.service";
+import type { GrantSubjectKind } from "../user-credentials/entities/credential-grant.entity";
 import {
   McpClientServer,
   type McpCachedTool,
@@ -52,6 +54,33 @@ const tokenKey = (id: string) => `${MCP_TOKEN_CONFIG_KEY_PREFIX}${id}.token`;
 const headersKey = (id: string) =>
   `${MCP_TOKEN_CONFIG_KEY_PREFIX}${id}.headers`;
 
+/** 凭据代取的授权主体（桥接工具侧由会话上下文补齐；管理面取当前登录用户）。 */
+export interface McpCallSubject {
+  subjectKind: GrantSubjectKind;
+  subjectId: string;
+}
+
+/** 从绝对 URL 提取 `host:port` 供凭据白名单逐字比较（白名单不收路径/查询串）。 */
+function hostOfUrl(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).host;
+  } catch {
+    return rawUrl;
+  }
+}
+
+/** 从解密凭据 payload 里取 Bearer 叶子（多命名口径兼容；取不到返回 null）。 */
+function bearerFromPayload(payload: Record<string, string>): string | null {
+  return (
+    payload.accessToken ??
+    payload.token ??
+    payload.apiKey ??
+    payload.key ??
+    payload.password ??
+    null
+  );
+}
+
 /** 工具清单缓存的单条截断上限（描述/schema 落库前封顶）。 */
 const MAX_DESC_CHARS = 4000;
 const MAX_SCHEMA_BYTES = 16_000;
@@ -70,6 +99,9 @@ export class McpClientService {
     // 缺席路径只在管理面 CRUD 上旁路 secret 存取；Agent 调用面在装配完整时才可达。
     @Optional()
     private readonly configService: SystemConfigService | null = null,
+    // W3-1 凭据受控代取：@Optional 缺席时，绑定凭据的服务器在调用面 fail-closed。
+    @Optional()
+    private readonly credentialsService: UserCredentialsService | null = null,
   ) {}
 
   // ───────────────────────── 读面 ─────────────────────────
@@ -122,6 +154,9 @@ export class McpClientService {
       });
     }
 
+    this.assertNoAuthConflict(dto.bearerToken, dto.credentialId);
+    await this.assertCredentialBindable(dto.credentialId);
+
     const headers = validateStaticHeaders(dto.headers);
     const entity = this.repo.create({
       name: trimmedName,
@@ -131,8 +166,10 @@ export class McpClientService {
       status: "disconnected",
       toolCount: 0,
       toolsCache: [],
+      credentialId: dto.credentialId ?? null,
       createdBy: actor.userId,
     });
+    // adr-026-exempt: 新建实体 INSERT（新主键首次落库），不覆盖任何既有行状态
     const saved = await this.repo.save(entity);
 
     if (dto.bearerToken && dto.bearerToken !== TOKEN_UNCHANGED_SENTINEL) {
@@ -145,6 +182,12 @@ export class McpClientService {
   async update(id: string, dto: UpdateMcpClientDto, _actor: McpClientActor) {
     const row = await this.getEntity(id);
     const next = { ...row };
+
+    this.assertNoAuthConflict(dto.bearerToken, dto.credentialId);
+    if (dto.credentialId !== undefined) {
+      await this.assertCredentialBindable(dto.credentialId);
+      next.credentialId = dto.credentialId;
+    }
 
     if (dto.name !== undefined) {
       const trimmed = dto.name.trim();
@@ -190,7 +233,10 @@ export class McpClientService {
    * 测试连接并刷新工具清单缓存。失败落 `status=error` 与脱敏 `lastError`，
    * 同时返回结构化结果供 UI 展示；不抛错（成功/失败都以结果体返回）。
    */
-  async connect(id: string): Promise<{
+  async connect(
+    id: string,
+    subject?: McpCallSubject,
+  ): Promise<{
     ok: boolean;
     status: McpClientStatus;
     tools: McpCachedTool[];
@@ -199,7 +245,10 @@ export class McpClientService {
   }> {
     const row = await this.getEntity(id);
     await validateMcpServerUrl(row.url, row.allowPrivateNetwork);
-    const { bearerToken, staticHeaders } = await this.loadCredentials(row.id);
+    const { bearerToken, staticHeaders } = await this.loadCredentials(
+      row,
+      subject,
+    );
 
     try {
       const { sessionId } = await handshake(row.url, {
@@ -248,6 +297,7 @@ export class McpClientService {
     id: string,
     toolName: string,
     args: Record<string, unknown> | undefined,
+    subject?: McpCallSubject,
   ) {
     const row = await this.getEntity(id);
     this.assertUsable(row);
@@ -261,11 +311,14 @@ export class McpClientService {
     }
 
     const cached = this.findCachedTool(row, toolName);
-    const { bearerToken, staticHeaders } = await this.loadCredentials(row.id);
+    const { bearerToken, staticHeaders } = await this.loadCredentials(
+      row,
+      subject,
+    );
     let sessionId: string | undefined;
     if (!cached) {
       // 未缓存：允许先刷新一次清单再核对。
-      const refreshed = await this.refreshCache(row);
+      const refreshed = await this.refreshCache(row, subject);
       sessionId = refreshed.sessionId;
       this.assertCached(refreshed.tools, toolName, row.id);
     }
@@ -336,6 +389,7 @@ export class McpClientService {
     serverId: string,
     toolName: string,
     args: Record<string, unknown>,
+    subject?: McpCallSubject,
   ): Promise<{ content: string; isError: boolean; truncated: boolean }> {
     const row = await this.getEntity(serverId);
     this.assertUsable(row);
@@ -348,10 +402,13 @@ export class McpClientService {
       });
     }
 
-    const { bearerToken, staticHeaders } = await this.loadCredentials(row.id);
+    const { bearerToken, staticHeaders } = await this.loadCredentials(
+      row,
+      subject,
+    );
     let sessionId: string | undefined;
     if (!this.findCachedTool(row, toolName)) {
-      const refreshed = await this.refreshCache(row);
+      const refreshed = await this.refreshCache(row, subject);
       sessionId = refreshed.sessionId;
       this.assertCached(refreshed.tools, toolName, row.id);
     }
@@ -454,12 +511,18 @@ export class McpClientService {
   }
 
   /** 刷新缓存（connect 失败时不落库，只返回本次清单供调用方核对）。 */
-  private async refreshCache(row: McpClientServer): Promise<{
+  private async refreshCache(
+    row: McpClientServer,
+    subject?: McpCallSubject,
+  ): Promise<{
     tools: McpCachedTool[];
     sessionId?: string;
   }> {
     await validateMcpServerUrl(row.url, row.allowPrivateNetwork);
-    const { bearerToken, staticHeaders } = await this.loadCredentials(row.id);
+    const { bearerToken, staticHeaders } = await this.loadCredentials(
+      row,
+      subject,
+    );
     const { sessionId } = await handshake(row.url, {
       bearerToken,
       staticHeaders,
@@ -471,6 +534,7 @@ export class McpClientService {
     row.toolsCache = tools;
     row.toolCount = tools.length;
     row.toolsHash = this.hashTools(tools);
+    // adr-026-exempt: MCP 工具列表缓存刷新（toolsCache/toolCount/toolsHash 派生缓存字段），按连接行主键覆盖
     await this.repo.save(row);
     return { tools, sessionId };
   }
@@ -576,21 +640,94 @@ export class McpClientService {
     });
   }
 
-  private async loadCredentials(id: string): Promise<{
+  /**
+   * 静态 Bearer Token 与凭据绑定互斥（DTO 层之外的服务收口，防两条写路径各漏一道）。
+   */
+  private assertNoAuthConflict(
+    bearerToken: string | undefined,
+    credentialId: string | null | undefined,
+  ): void {
+    const hasStatic = Boolean(
+      bearerToken && bearerToken !== TOKEN_UNCHANGED_SENTINEL,
+    );
+    const hasBound = Boolean(credentialId);
+    if (hasStatic && hasBound) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "静态 Bearer Token 与用户凭据绑定不可同时配置（二选一）",
+      });
+    }
+  }
+
+  /** 绑定前校验凭据存在且未撤销；不存在/已撤销同形 422。 */
+  private async assertCredentialBindable(
+    credentialId: string | null | undefined,
+  ): Promise<void> {
+    if (!credentialId) return;
+    if (!this.credentialsService) {
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {
+        reason: "凭据服务未装配",
+      });
+    }
+    await this.credentialsService.getForBinding(credentialId);
+  }
+
+  /**
+   * 凭据代取入口：
+   * - 绑定 `credentialId` → 经 `UserCredentialsService.resolveForSubject` 受控代取
+   *   （授权 / 白名单 / SSRF / 自动刷新全部在凭据域内收口）；缺主体、无授权、凭据
+   *   失效时直接抛错，**请求不发往目标 server**。
+   * - 未绑定 → 既有静态 token / 静态 headers 路径。
+   */
+  private async loadCredentials(
+    row: McpClientServer,
+    subject?: McpCallSubject,
+  ): Promise<{
     bearerToken: string | null;
     staticHeaders: Record<string, string>;
+    source: "static" | "credential" | "none";
   }> {
-    if (!this.configService) return { bearerToken: null, staticHeaders: {} };
+    if (row.credentialId) {
+      if (!subject) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, {
+          detail: "MCP 服务器绑定了用户凭据，但本次调用缺少授权主体",
+        });
+      }
+      if (!this.credentialsService) {
+        throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {
+          reason: "凭据服务未装配",
+        });
+      }
+      const resolved = await this.credentialsService.resolveForSubject({
+        credentialId: row.credentialId,
+        subjectKind: subject.subjectKind,
+        subjectId: subject.subjectId,
+        host: hostOfUrl(row.url),
+        allowPrivateNetwork: row.allowPrivateNetwork,
+      });
+      const bearer = bearerFromPayload(resolved.payload);
+      if (!bearer) {
+        throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
+          resource: "user_credential",
+          credentialId: row.credentialId,
+          reason: "missing_bearer_leaf",
+        });
+      }
+      return { bearerToken: bearer, staticHeaders: {}, source: "credential" };
+    }
+
+    if (!this.configService) {
+      return { bearerToken: null, staticHeaders: {}, source: "none" };
+    }
     let bearerToken: string | null = null;
     let staticHeaders: Record<string, string> = {};
     try {
-      const tokenCfg = await this.configService.findOne(tokenKey(id));
+      const tokenCfg = await this.configService.findOne(tokenKey(row.id));
       bearerToken = tokenCfg.value || null;
     } catch {
       bearerToken = null;
     }
     try {
-      const headersCfg = await this.configService.findOne(headersKey(id));
+      const headersCfg = await this.configService.findOne(headersKey(row.id));
       const parsed = JSON.parse(headersCfg.value || "{}") as Record<
         string,
         unknown
@@ -601,7 +738,11 @@ export class McpClientService {
     } catch {
       staticHeaders = {};
     }
-    return { bearerToken, staticHeaders };
+    return {
+      bearerToken,
+      staticHeaders,
+      source: bearerToken ? "static" : "none",
+    };
   }
 
   private async removeSecret(id: string): Promise<void> {
@@ -638,6 +779,7 @@ export class McpClientService {
       toolCount: row.toolCount,
       toolsHash: row.toolsHash,
       hasToken,
+      credentialId: row.credentialId,
       toolsCache: row.toolsCache,
       createdBy: row.createdBy,
       createdAt: row.createdAt,

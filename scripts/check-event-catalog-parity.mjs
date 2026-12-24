@@ -96,8 +96,9 @@ function parseApiTypes(text) {
     /eventTypes:\s*\(([^()]*)\)\[\]/g,
     FILES.apiTypes,
   );
+  // openapi-typescript 输出版本不同会用单/双引号，提取兼容两种引号。
   return validateNames(
-    [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]),
+    [...m[1].matchAll(/["']([^"']+)["']/g)].map((x) => x[1]),
     FILES.apiTypes,
   );
 }
@@ -293,16 +294,26 @@ function mutateOpenapi(text, kind) {
  *
  * 写死时的实测后果（R39 事件目录 6 → 10）：锚点 ` | "deployment.completed")[]`
  * 变成 0 处，**selftest 自己先红**——判据没坏，坏的是夹具。派生之后目录再扩容
- * 也只需后端改一处，夹具自动跟上。
+ * 也只需后端改一处，夹具自动跟上。引号同样从生成物取（openapi-typescript 不同
+ * 版本可能用单/双引号），不假定具体字符。
  */
-const API_TYPES_UNION_TAIL = (() => {
+const API_TYPES_UNION = (() => {
   const text = readText(REPO_DEFAULT, FILES.apiTypes);
-  const m = text.match(/eventTypes:\s*\(([^()]*)\)\[\]/);
-  const names = m ? [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]) : [];
+  const m = text.match(/eventTypes:\s*\(([\s\S]*?)\)\[\]/);
+  const matches = m ? [...m[1].matchAll(/["']([^"']+)["']/g)] : [];
+  const names = matches.map((x) => x[1]);
   if (names.length === 0) {
     throw new Error("selftest 夹具：api-types 里找不到 eventTypes union");
   }
-  return ` | "${names[names.length - 1]}")[]`;
+  const quote = matches[0][0][0];
+  const last = names[names.length - 1];
+  const token = `${quote}${last}${quote}`;
+  return {
+    quote,
+    last,
+    from: token,
+    to: `${token} | ${quote}extra.event${quote}`,
+  };
 })();
 
 const CASES = [
@@ -337,7 +348,7 @@ const CASES = [
       {
         file: FILES.apiTypes,
         kind: "replace",
-        from: '"execution.killed" | ',
+        from: `${API_TYPES_UNION.quote}execution.killed${API_TYPES_UNION.quote}`,
         to: "",
       },
     ],
@@ -350,8 +361,8 @@ const CASES = [
       {
         file: FILES.apiTypes,
         kind: "replace",
-        from: API_TYPES_UNION_TAIL,
-        to: API_TYPES_UNION_TAIL.replace('")[]', '" | "extra.event")[]'),
+        from: API_TYPES_UNION.from,
+        to: API_TYPES_UNION.to,
       },
     ],
     expectStatus: 1,

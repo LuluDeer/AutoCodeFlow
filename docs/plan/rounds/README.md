@@ -34,6 +34,7 @@
 | [2026-12-22-r37-release-sprint.md](2026-12-22-r37-release-sprint.md) | 2026-12-22 · R37 发布冲刺 | 活文件 | 清 R36 遗留 P2（C2/C3/C4/RT-03）、新一轮只读审计、集成验证与 GitHub 发版 |
 | [2026-12-23-r38-feature-push.md](2026-12-23-r38-feature-push.md) | 2026-12-23 · R38 功能推进与分支收口 | 活文件 | 接手 5 个功能分支合一收口、CI 红灯归因、技能市场 / A2A / 应用授权缺口调研与 P0 落地 |
 | [2026-12-23-r39-market-authz.md](2026-12-23-r39-market-authz.md) | 2026-12-23 · R39 技能市场 / 授权 / 凭据 | 活文件 | 发布物不可变 + 版本回滚、评价与收藏、OAuth 授权码 + PKCE 同意面、用户级凭据库、A2A 事件目录 6→10、API Key 调用方主体 |
+| Wave 3（企业能力扩容批） | 2026-12-23 | 凭据 OAuth 自动刷新与 MCP 凭据绑定、AI 配额/Key 池治理、会话内子代理与定时投递、委派事务与 Goal 乐观锁、IM 审批签名回调与值班升级、技能推荐与 DND 摘要、A2A 事件扩充至 13 项，Web 全部挂载并真 PG 33/33 验收 | [AGENT_HANDOFF.md](../../AGENT_HANDOFF.md) |
 | R40 企业场景与员工需求功能推进（交接与验收记录见 [AGENT_HANDOFF.md](../../AGENT_HANDOFF.md)，台账归档于 gitignored `artifacts/enterprise-r40/`） | 2026-12-23 · R40 | 已收口 | Wave 1（12 切片）+ Wave 2（4 切片）落地、6 新后端模块与 14 个前端入口接入、11 迁移 258–268、4 路真 PG 验收 48/48 通过 |
 
 ## 自治循环（常设，非历史归档）

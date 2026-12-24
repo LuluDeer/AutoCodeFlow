@@ -101,6 +101,8 @@ const BASELINE: Record<string, readonly string[]> = {
     "sop_list",
     "sop_get",
     "list_mcp_tools",
+    "spawn_subagent",
+    "control_subagent",
   ],
   sop_authoring: [
     "list_tasks",
@@ -143,6 +145,8 @@ const BASELINE: Record<string, readonly string[]> = {
     "sop_publish",
     "sop_assign",
     "list_mcp_tools",
+    "spawn_subagent",
+    "control_subagent",
   ],
   sop_review: [
     "list_tasks",
@@ -217,16 +221,18 @@ const BASELINE: Record<string, readonly string[]> = {
     "sop_list",
     "sop_get",
     "list_mcp_tools",
+    "spawn_subagent",
+    "control_subagent",
   ],
 };
 
 /** 每个 kind 的期望规模（= 冻结基线的长度；规模变化同样是工具面变化）。 */
 const EXPECTED_SIZE: Record<string, number> = {
   ops_watch: 31,
-  incident: 36,
-  sop_authoring: 40,
+  incident: 38,
+  sop_authoring: 42,
   sop_review: 33,
-  app_scaffold: 37,
+  app_scaffold: 39,
 };
 
 describe("会话工具面 · 类型维度（冻结基线 + 只收窄）", () => {

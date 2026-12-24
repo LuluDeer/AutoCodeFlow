@@ -32,6 +32,7 @@ import {
   parseFallbackConfig,
   planCandidates,
   describeErrorKind,
+  isNonSwitchable,
   type FallbackEntry,
 } from "./ai-fallback";
 import type { ResolvedRoute, RouteOverride } from "./ai-route";
@@ -51,6 +52,9 @@ export interface FallbackChainOptions<T> {
   /** 实际调用一个路由并返回归一化响应。 */
   invoke: (route: ResolvedRoute) => Promise<T>;
 }
+
+/** 流式编排入参：与非流式相同，但调用回调由 chainStream 第二参单独传入。 */
+export type StreamChainOptions<T> = Omit<FallbackChainOptions<T>, "invoke">;
 
 @Injectable()
 export class AiFallbackService {
@@ -177,11 +181,15 @@ export class AiFallbackService {
   }
 
   /**
-   * 非流式候选链编排（详见文件头语义）。
-   *
-   * 确定性错误原样上抛；retryable 错误才切候选并记冷却；全程不碰流式主循环。
+   * 规划候选顺序并解析为可用路由（非流式 / 流式共用）。
    */
-  async chainNonFallback<T>(opts: FallbackChainOptions<T>): Promise<T> {
+  private async resolveCandidates<T>(opts: StreamChainOptions<T>): Promise<
+    Array<{
+      route: ResolvedRoute;
+      source: "primary" | "fallback";
+      fallbackIndex: number;
+    }>
+  > {
     const fallbacks = await this.getFallbacks(opts.purpose);
     const candidateIds = [
       opts.primaryRoute.provider,
@@ -218,6 +226,16 @@ export class AiFallbackService {
         });
       }
     }
+    return candidates;
+  }
+
+  /**
+   * 非流式候选链编排（详见文件头语义）。
+   *
+   * 确定性错误原样上抛；retryable 错误才切候选并记冷却；全程不碰流式主循环。
+   */
+  async chainNonFallback<T>(opts: FallbackChainOptions<T>): Promise<T> {
+    const candidates = await this.resolveCandidates(opts);
 
     let lastError: unknown = null;
     for (const candidate of candidates) {
@@ -240,4 +258,50 @@ export class AiFallbackService {
     }
     throw lastError;
   }
+
+  /**
+   * 流式候选链编排（`chatMultimodalStream`）。
+   *
+   * 与非流式的唯一语义差异：首块之前失败（可重试）才切候选；一旦已产出 chunk，
+   * 后续流中错误只记冷却并上抛——严禁换 provider 重发导致重复 token / 错乱工具调用。
+   * 调用方通过 `markNonSwitchable` 标记首块后失败的错误。
+   */
+  async chainStream<T>(
+    opts: StreamChainOptions<T>,
+    invoke: (route: ResolvedRoute) => Promise<StreamChainInvocation<T>>,
+  ): Promise<T> {
+    const candidates = await this.resolveCandidates(opts);
+
+    let lastError: unknown = null;
+    for (const candidate of candidates) {
+      try {
+        const invocation = await invoke(candidate.route);
+        await this.health.recordSuccess(candidate.route.provider);
+        return invocation.result;
+      } catch (err) {
+        lastError = err;
+        // 已产出后失败（不可切换标记）或确定性错误：不换端点，原样上抛。
+        if (isNonSwitchable(err) || !isRetryableLlmError(err)) throw err;
+
+        const kind = describeErrorKind(err);
+        await this.health.recordFailure(candidate.route.provider, kind);
+        this.logger.warn(
+          `fallback-stream(${opts.purpose}): provider=${candidate.route.provider} ` +
+            `首块前失败（${kind}），切换下一候选`,
+        );
+      }
+    }
+    throw lastError;
+  }
+}
+
+/**
+ * 流式候选编排结果：归一化响应 + 是否已向消费者产出过 chunk。
+ *
+ * `produced` 是"首块边界"判据：false 表示本次尝试在吐出任何 chunk 前就失败了，
+ * 备选链可以切下一家；true 之后再失败，标记为不可切换并原样上抛。
+ */
+export interface StreamChainInvocation<T> {
+  result: T;
+  produced: boolean;
 }

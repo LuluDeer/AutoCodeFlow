@@ -604,6 +604,7 @@ export class OidcService {
         isActive: true,
         oidcSub: profile.sub,
       });
+      // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
       const saved = await this.usersRepo.save(created);
       this.logger.log(
         `OIDC JIT provisioned user '${profile.username}' (sub=${profile.sub.slice(0, 8)}…)`,

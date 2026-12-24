@@ -2,6 +2,8 @@ import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ModuleRef } from "@nestjs/core";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
+import { getQueueToken } from "@nestjs/bullmq";
+import type { Queue } from "bullmq";
 import { DataSource, Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
@@ -14,7 +16,18 @@ import {
 import { AuditService } from "../audit/audit.service";
 import { AgentSessionService } from "../agent/runtime/agent-session.service";
 import { AgentApprovalsService } from "../agent/runtime/agent-approvals.service";
-import { isApprovalSelfDecision } from "../agent/runtime/agent-approval-wakeup.service";
+import {
+  AgentApprovalWakeupService,
+  appendToolCallStatusChangedEvent,
+  isApprovalSelfDecision,
+} from "../agent/runtime/agent-approval-wakeup.service";
+import { maybeResumeAfterDeny } from "../agent/runtime/agent-deny-resume.collaborator";
+import {
+  AGENT_QUEUE_NAME,
+  type AgentJobData,
+} from "../agent/runtime/agent.processor";
+import { manualResumeJobOptions } from "../agent/runtime/agent-job-options";
+import type { AgentSession } from "../agent/entities/agent-session.entity";
 import { EmployeeGrantRequestService } from "../employee/employee-grant-request.service";
 import {
   APPROVAL_CENTER_SOURCES,
@@ -88,6 +101,107 @@ export class ApprovalCenterService {
       this.moduleRef?.get(EmployeeGrantRequestService, { strict: false }) ??
       null
     );
+  }
+
+  /** 惰性解析 agent-jobs 队列（W3-4：审批批量决策后显式恢复入队）。 */
+  private resolveAgentQueue(): Queue<AgentJobData> | null {
+    return (
+      this.moduleRef?.get<Queue<AgentJobData>>(
+        getQueueToken(AGENT_QUEUE_NAME),
+        { strict: false },
+      ) ?? null
+    );
+  }
+
+  /** 惰性解析审批唤醒补偿服务（显式恢复入队失败时的兜底 probe）。 */
+  private resolveWakeupProbe(): AgentApprovalWakeupService | null {
+    return (
+      this.moduleRef?.get(AgentApprovalWakeupService, { strict: false }) ?? null
+    );
+  }
+
+  /**
+   * 审批决策落地后的会话恢复入队（W3-4）：复刻 agent controller 单人口径——
+   *  · granted：重读会话，waiting_input 且无其它 pending 单 → 入队 `resume:approval`；
+   *  · denied：先按 approvalKey settle 台账行（命中才补状态事件），再按同一保守
+   *    判据决定是否入队 `resume:approval_denied`。
+   *
+   * 恢复是旁路：任何异常都不改变已落库的决定，只记录 warn / resumeWarning；
+   * 最后由 wakeup probe 兜底。返回是否入队及未恢复原因。
+   */
+  private async resumeAfterAgentDecision(input: {
+    approvalKey: string;
+    sessionId: string;
+    decision: "granted" | "denied";
+    decidedBy: string;
+  }): Promise<{ resumed: boolean; reason?: string }> {
+    const { approvalKey, sessionId, decision, decidedBy } = input;
+    const sessions = this.resolveAgentSessions();
+    const approvals = this.resolveAgentApprovals();
+    if (!sessions || !approvals) {
+      return { resumed: false, reason: "会话 / 审批服务未装配" };
+    }
+
+    const enqueue = async (session: AgentSession, reason: string) => {
+      const queue = this.resolveAgentQueue();
+      if (!queue) throw new Error("agent-jobs 队列未装配");
+      await queue.add(
+        "run",
+        {
+          sessionId: session.id,
+          reason,
+          expectTotalSteps: session.totalSteps,
+        } satisfies AgentJobData,
+        manualResumeJobOptions(
+          session.id,
+          session.totalSteps,
+          session.status === "failed",
+        ),
+      );
+    };
+
+    if (decision === "denied") {
+      const settled = await sessions.settleToolCallByApprovalId(
+        approvalKey,
+        "denied",
+        `已被 ${decidedBy} 人工拒绝（审批单 ${approvalKey}）——不得重试同一调用`,
+      );
+      if (settled > 0) {
+        await appendToolCallStatusChangedEvent(
+          sessions,
+          this.logger,
+          sessionId,
+          approvalKey,
+        );
+      }
+      const snapshot = await sessions.findById(sessionId);
+      return maybeResumeAfterDeny(
+        sessions,
+        approvals,
+        enqueue,
+        sessionId,
+        snapshot as AgentSession,
+      );
+    }
+
+    let session: AgentSession | null = null;
+    try {
+      session = await sessions.findById(sessionId);
+    } catch {
+      session = null;
+    }
+    if (
+      session &&
+      session.status === "waiting_input" &&
+      !(await approvals.hasPendingForSession(sessionId))
+    ) {
+      await enqueue(session, "resume:approval");
+      return { resumed: true };
+    }
+    return {
+      resumed: false,
+      reason: "会话未挂起 waiting_input 或仍有 pending 审批单",
+    };
   }
 
   // ── 统一待读列表 ──────────────────────────────────────────────────────────
@@ -289,7 +403,7 @@ export class ApprovalCenterService {
     id: string,
     decision: ApprovalDecision,
     reason?: string,
-  ): Promise<BatchDecisionItemResultDto> {
+  ): Promise<BatchDecisionItemResultDto & { resumeWarning?: string }> {
     const base = { source, id };
     try {
       if (source === "agent_approval") {
@@ -336,7 +450,39 @@ export class ApprovalCenterService {
             approvalKey: id,
           });
         }
-        return { ...base, ok: true };
+
+        // W3-4：复刻单人审批的会话恢复入队（granted / denied 两条路径）。
+        // 恢复是旁路：入队失败不推翻已落库的决定，只记 resumeWarning + warn，
+        // 再由 wakeup probe 兜底回读一次。
+        let resumeWarning: string | undefined;
+        try {
+          await this.resumeAfterAgentDecision({
+            approvalKey: id,
+            sessionId: approval.sessionId,
+            decision: decision === "approve" ? "granted" : "denied",
+            decidedBy: user.username,
+          });
+        } catch (err: unknown) {
+          resumeWarning = err instanceof Error ? err.message : String(err);
+          this.logger.warn(
+            `resume enqueue failed approval=${id}: ${resumeWarning}`,
+          );
+          try {
+            await this.resolveWakeupProbe()?.probe(approval.sessionId);
+          } catch (probeErr: unknown) {
+            this.logger.warn(
+              `wakeup probe fallback failed approval=${id}: ` +
+                (probeErr instanceof Error
+                  ? probeErr.message
+                  : String(probeErr)),
+            );
+          }
+        }
+        return {
+          ...base,
+          ok: true,
+          ...(resumeWarning ? { resumeWarning } : {}),
+        };
       }
 
       if (source === "employee_grant_request") {

@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { SystemConfigModule } from "../config/config.module";
+import { UserCredentialsModule } from "../user-credentials/user-credentials.module";
 import { McpClientServer } from "./entities/mcp-client-server.entity";
 import { McpClientService } from "./mcp-client.service";
 import { McpClientController } from "./mcp-client.controller";
@@ -19,7 +20,12 @@ import { McpClientController } from "./mcp-client.controller";
  * 接线（`app.module.ts` 归集成方改，一行）：imports 加 `McpClientModule`。
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([McpClientServer]), SystemConfigModule],
+  imports: [
+    TypeOrmModule.forFeature([McpClientServer]),
+    SystemConfigModule,
+    // W3-1：凭据受控代取（单向依赖；UserCredentialsModule 不反向依赖本模块，无环）。
+    UserCredentialsModule,
+  ],
   controllers: [McpClientController],
   providers: [McpClientService],
   exports: [McpClientService],

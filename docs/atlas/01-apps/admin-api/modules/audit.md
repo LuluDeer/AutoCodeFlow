@@ -70,7 +70,7 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 `writeApprovalAudit("deployment.reject", …)` 这类透传包装，**允许跨行**）。判据始终是"扫到的必须进表格"，
 不是"认了函数名就放行"。**代码里新增一个 action 而文档没同步，守卫会红**（反向不校验——文档可以记录历史动作）。
 
-共 **179** 个 action / **33** 个域（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
+共 **180** 个 action / **33** 个域（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
 （`grant` / `deny` / `revoke` / `token.issue`）、用户凭据库 P0-3 新增 `credential` 域
 （`create` / `rotate` / `revoke` / `grant` / `grant.revoke`）、技能市场 P0-2 / P1-1 给
 `capability` 域补 `version.publish` / `version.yank` / `version.rollback` / `review.upsert`、
@@ -104,7 +104,7 @@ A2A P0-4 给 `apikey` 域补 `set_principal` ⇒ 144→158 action、26→28 域�
 | `artifact` | `artifact.download` |
 | `auth` | `auth.login` · `auth.logout` · `auth.session.revoke` · `auth.session.revoke_others` · `auth.totp.challenge` · `auth.totp.disable` · `auth.totp.enable` · `auth.totp.setup` |
 | `config` | `config.create` · `config.delete` · `config.update` |
-| `credential` | `credential.create` · `credential.grant` · `credential.grant.revoke` · `credential.revoke` · `credential.rotate` |
+| `credential` | `credential.create` · `credential.grant` · `credential.grant.revoke` · `credential.revoke` · `credential.rotate` · `credential.refresh.success` |
 | `decision` | `decision.override` · `decision.raise` · `decision.resolve` |
 | `deployment` | `deployment.approve` · `deployment.cancel` · `deployment.delete` · `deployment.reject` · `deployment.rollback` · `deployment.stop` |
 | `executor` | `executor.cleanup_skipped` · `executor.delete` · `executor.install_cmd_viewed` · `executor.rotate_token` |

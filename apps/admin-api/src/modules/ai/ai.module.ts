@@ -19,13 +19,28 @@ import { AiMediaRetentionService } from "./ai-media-retention.service";
 import { AiFallbackController } from "./ai-fallback.controller";
 import { AiFallbackService } from "./ai-fallback.service";
 import { AiProviderHealthService } from "./ai-provider-health";
+import { AiQuotaRule } from "./entities/ai-quota-rule.entity";
+import { AiQuotaBucket } from "./entities/ai-quota-bucket.entity";
+import { AiUsageLedger } from "./entities/ai-usage-ledger.entity";
+import { AiProviderKeyState } from "./entities/ai-provider-key-state.entity";
+import { AiQuotaService } from "./ai-quota.service";
+import { AiKeyPoolService } from "./ai-key-pool.service";
+import { AiOpsService } from "./ai-ops.service";
+import { AiOpsController } from "./ai-ops.controller";
 
 @Module({
   imports: [
     SystemConfigModule,
     // ADR-044 / provider.use：出域 deny 命中时写审计（capability.provider_denied）
     AuditModule,
-    TypeOrmModule.forFeature([AiMedia, AiSopSession]),
+    TypeOrmModule.forFeature([
+      AiMedia,
+      AiSopSession,
+      AiQuotaRule,
+      AiQuotaBucket,
+      AiUsageLedger,
+      AiProviderKeyState,
+    ]),
   ],
   controllers: [
     AiController,
@@ -33,6 +48,7 @@ import { AiProviderHealthService } from "./ai-provider-health";
     AiSopDraftController,
     AiSopSessionController,
     AiFallbackController,
+    AiOpsController,
   ],
   providers: [
     AiService,
@@ -43,6 +59,9 @@ import { AiProviderHealthService } from "./ai-provider-health";
     AiMediaRetentionService,
     AiFallbackService,
     AiProviderHealthService,
+    AiQuotaService,
+    AiKeyPoolService,
+    AiOpsService,
   ],
   exports: [
     AiService,

@@ -57,7 +57,7 @@ export class SaveAiFallbackDto {
 
 /** 对外视图：单条备选。 */
 export class FallbackEntryResponseDto {
-  @ApiProperty({ description: "provider id" })
+  @ApiProperty({ description: "AI 服务提供方标识" })
   provider: string;
 
   @ApiPropertyOptional({ description: "覆盖模型名（可空）" })
@@ -69,7 +69,7 @@ export class FallbackEntryResponseDto {
 
 /** GET /ai/fallbacks：单条健康状态。 */
 export class AiFallbackHealthDto {
-  @ApiProperty({ description: "provider id" })
+  @ApiProperty({ description: "AI 服务提供方标识" })
   providerId: string;
 
   @ApiProperty({ description: "当前是否处于冷却中" })

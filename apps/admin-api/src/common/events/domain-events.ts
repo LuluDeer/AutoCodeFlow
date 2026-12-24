@@ -172,6 +172,31 @@ export const DOMAIN_EVENTS = {
    * 外部调用方通常只需要订阅后者（避免大图的事件风暴）。
    */
   ORCH_RUN_FINISHED: "orchestration.run.finished",
+  /**
+   * A2A P0-2（W3-7 补齐 R39 残余）：闸门节点**裁决落地**后发布。
+   *
+   * 覆盖两类闸门：`human_approval`（allow / deny）与 `wait_event`（事件到达
+   * delivered）。发布点在 `finalizeGateNode` 的条件写赢家分支（事务提交后），
+   * 人工处置、机器面上报、自愈收口三条路径共用同一处收敛。SLA 升级（running →
+   * escalated）不属于裁决终态，仍由 `agent.session.escalated` 承载，本事件不发。
+   */
+  ORCH_GATE_DECIDED: "orchestration.gate.decided",
+  /**
+   * A2A P0-2（W3-7 补齐 R39 残余）：汇合（merge_decision）节点**裁决落地**后发布。
+   *
+   * 覆盖终局 success / failed 与等人工 needs_human 三类；分支未齐备的 pending
+   * 不发（节点仍 running，等待下一拍）。needs_human 分支不重复发
+   * `agent.session.escalated`（R39 口径：merge 升级由本事件承载 outcome）。
+   */
+  ORCH_MERGE_DECIDED: "orchestration.merge.decided",
+  /**
+   * A2A P0-2（W3-7 补齐 R39 残余）：script / sop 节点的**任务执行**终态落地后发布。
+   *
+   * 与 `orchestration.node.run.completed` 的分工：后者回答「这一格节点收口了没有」，
+   * 本事件补执行级句柄（taskId / executionId / 执行状态字面值）。事实源是
+   * `task_executions`；只在 `reconcileTaskExecution` 的条件写赢家分支发布一次。
+   */
+  ORCH_TASK_COMPLETED: "orchestration.task.completed",
 } as const;
 
 export type DomainEventName =
@@ -408,6 +433,98 @@ export interface OrchestrationRunFinishedEventPayload extends AgentOrchestration
   state: string;
   /** run 终态落库时刻（ISO）。 */
   finishedAt: string;
+}
+
+/**
+ * A2A P0-2（W3-7）: orchestration.gate.decided 载荷（全原始类型，不 import 实体）。
+ *
+ * `gate` 区分两类闸门；`decision` 是该闸门的裁决结果（人工 allow/deny、等待事件
+ * delivered）。`decisionId`（审批单）与 `eventKey`（等待事件键）按闸门类型「有则带」，
+ * 缺省整个键不出现（与 AgentOrchestrationEventRefs 同一「有则带」契约）。
+ */
+export interface OrchestrationGateDecidedEventPayload extends AgentOrchestrationEventRefs {
+  nodeRunId: string;
+  runId: string;
+  /** 图内节点定义 id（同一图多次运行时稳定）。 */
+  nodeId?: string;
+  /** 闸门类型：human_approval 人工审批 / wait_event 等待事件。 */
+  gate: "human_approval" | "wait_event";
+  /** 裁决结果：allow / deny（人工），delivered（事件到达）。 */
+  decision: "allow" | "deny" | "delivered";
+  /** 节点终态字面值：succeeded / failed。 */
+  nodeState: string;
+  /** 节点第几次尝试（重试后同一节点会有多个 attempt）。 */
+  attempt: number;
+  /** 审批单 id（human_approval）；wait_event 缺省。 */
+  decisionId?: string;
+  /** 等待事件键（wait_event）；human_approval 缺省。 */
+  eventKey?: string;
+  /** 裁决归因（稳定机器值，如 human_approval_allow / wait_event_delivered）。 */
+  reason: string;
+  /** 裁决落库时刻（ISO）。 */
+  decidedAt: string;
+}
+
+/**
+ * A2A P0-2（W3-7）: orchestration.merge.decided 载荷（全原始类型，不 import 实体）。
+ *
+ * `outcome` 是裁决结果；`status` 是落库的 merge_decision 行状态（终局 decided /
+ * 等人工 proposed）。`chosen`/`decidedBy` 在等人工时为 null；`decisionId` 是关联的
+ * 外部 brain 决策 id，缺省不出现。不带分支产出原文与审批正文。
+ */
+export interface OrchestrationMergeDecidedEventPayload extends AgentOrchestrationEventRefs {
+  nodeRunId: string;
+  runId: string;
+  /** 图内节点定义 id（同一图多次运行时稳定）。 */
+  nodeId?: string;
+  /** merge_decision 行 id。 */
+  mergeDecisionId: string | null;
+  /** 汇合策略：all / any / brain。 */
+  policy: string;
+  /** 裁决结果：success / failed / needs_human（pending 不发）。 */
+  outcome: "success" | "failed" | "needs_human";
+  /** 落库状态：终局 decided；等人工 proposed。 */
+  status: "proposed" | "decided";
+  /** 胜出分支 id（any 胜出分支 / all='all' / 失败='none' / brain 给出值）。 */
+  chosen: string | null;
+  /** 裁决方：brain / human / manager；等人工为 null。 */
+  decidedBy: "brain" | "human" | "manager" | null;
+  /** 关联的外部决策 id（brain decisionId）；缺省不出现。 */
+  decisionId?: string | null;
+  /** 节点第几次尝试（重试后同一节点会有多个 attempt）。 */
+  attempt: number;
+  /** 裁决归因（稳定机器值）。 */
+  reason: string;
+  /** 裁决落库时刻（ISO）。 */
+  decidedAt: string;
+}
+
+/**
+ * A2A P0-2（W3-7）: orchestration.task.completed 载荷（全原始类型，不 import 实体）。
+ *
+ * script / sop 节点的执行级终态事实：`status` 是 task_executions.status 字面值，
+ * `state` 是映射后的节点终态字面值。`taskId` 由节点快照/锚点反查得到；拿不到
+ * 锚点时不会走到本事件（reconcileTaskExecution 在缺锚点分支早退）。
+ */
+export interface OrchestrationTaskCompletedEventPayload extends AgentOrchestrationEventRefs {
+  nodeRunId: string;
+  runId: string;
+  /** 图内节点定义 id（同一图多次运行时稳定）。 */
+  nodeId?: string;
+  /** 归属任务 id（script/sop 节点经 task 锚点）。 */
+  taskId: string;
+  /** 本次执行行 id。 */
+  executionId: string;
+  /** 执行终态字面值（与 task_executions.status 一致，如 success/failed/timeout/killed）。 */
+  status: string;
+  /** 映射后的节点终态字面值：succeeded / failed。 */
+  state: string;
+  /** 节点第几次尝试（重试后同一节点会有多个 attempt）。 */
+  attempt: number;
+  /** 失败分类/错误码；成功时为 null，缺省不出现。 */
+  errorCode?: string | null;
+  /** 终态落库时刻（ISO）。 */
+  completedAt: string;
 }
 
 /**

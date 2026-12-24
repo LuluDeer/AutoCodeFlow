@@ -245,14 +245,14 @@
     "apps/admin-api/src/modules/agent/tools/tool-registry.ts": {
       "owner": "guard-smith",
       "review_by": "2027-06-30",
-      "maxLines": 1252,
-      "why": "2026-11-04 实测 nonCommentLines=1108 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【第68轮(N11 plan kind，Lead 重签)：SESSION_TOOL_ALLOWLIST 增 plan 只读条目(+1 行)，与 ops_watch 同款纯只读面；回滚值 1108。】 【第68轮 prettier：plan 只读条目按 eslint --fix 折为多行(1109→1111)，仅格式；回滚值 1109。】 | 【2026-11-27 第二轮集成重签】stop/upgrade deployment 绑定 application scope 各新增必填 applicationId，修复跨 application 逃逸；非注释行 1111→1121。回滚值 1111。 【2026-11-28 切片 D1 重签 1121→1125：sop_review allowlist 注释补 VERDICT 约定说明 + sop_reply_clarification 工具描述补验收结论回写语义】 | 【R282 基线同步 1125→1160：R280/R281 新增 notify.send 工具规格与 employee_run allowlist 使本文件增长；R282 开工前实测 HEAD 已为 1160（本轮未改本文件，非 R282 引入），按实测值重签，回滚值 1125。】 | 【2026-12-12 P1 S2 重签】新增 `raise_decision` 控制面工具规格（含 read-tier 语义与 allowlist 注释），非注释行 1160→1212；最长函数体/exports/密度未变。该工具是员工向主脑请示的唯一升级通道，只新建内部决策记录与 ask 展示，不触达业务对象或外部系统，故刻意 read-tier、不需 capability 映射。回滚值 1160。 | 【2026-12-14 P2-B 重签】`AgentToolSpec` 新增可选 `resourceKeys` 契约（含语义/纯函数/试点范围注释）+ `update_task` 与 `notify.send` 两个试点声明，非注释行 1212→1218；租约只串行化副作用写面，不新增工具、不改既有工具语义。回滚值 1212。 【2026-12-14 P3-B 重签】新增 `resolve_subordinate_decision` 主管审批工具规格（tier write、session-allowlist、capability `decision.resolve`、参数与安全注释），非注释行 1218→1249；属受控安全接线，无函数体/构造器变化。回滚值 1218。 【2026-12-22 收尾复核续期】文件本轮未改动、实测仍在上限内，复核续期至 2027-06-30。 【2026-12-23 ADR-055 重签 1249→1252：新增 dispatch_to_my_node 工具登记（import+规格引用+employee_chat allowlist 各 1 行），规格本体与执行体在 dispatch-to-my-node.ts，未内联膨胀注册表；回滚值 1249。】",
+      "maxLines": 1258,
+      "why": "2026-11-04 实测 nonCommentLines=1108 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【第68轮(N11 plan kind，Lead 重签)：SESSION_TOOL_ALLOWLIST 增 plan 只读条目(+1 行)，与 ops_watch 同款纯只读面；回滚值 1108。】 【第68轮 prettier：plan 只读条目按 eslint --fix 折为多行(1109→1111)，仅格式；回滚值 1109。】 | 【2026-11-27 第二轮集成重签】stop/upgrade deployment 绑定 application scope 各新增必填 applicationId，修复跨 application 逃逸；非注释行 1111→1121。回滚值 1111。 【2026-11-28 切片 D1 重签 1121→1125：sop_review allowlist 注释补 VERDICT 约定说明 + sop_reply_clarification 工具描述补验收结论回写语义】 | 【R282 基线同步 1125→1160：R280/R281 新增 notify.send 工具规格与 employee_run allowlist 使本文件增长；R282 开工前实测 HEAD 已为 1160（本轮未改本文件，非 R282 引入），按实测值重签，回滚值 1125。】 | 【2026-12-12 P1 S2 重签】新增 `raise_decision` 控制面工具规格（含 read-tier 语义与 allowlist 注释），非注释行 1160→1212；最长函数体/exports/密度未变。该工具是员工向主脑请示的唯一升级通道，只新建内部决策记录与 ask 展示，不触达业务对象或外部系统，故刻意 read-tier、不需 capability 映射。回滚值 1160。 | 【2026-12-14 P2-B 重签】`AgentToolSpec` 新增可选 `resourceKeys` 契约（含语义/纯函数/试点范围注释）+ `update_task` 与 `notify.send` 两个试点声明，非注释行 1212→1218；租约只串行化副作用写面，不新增工具、不改既有工具语义。回滚值 1212。 【2026-12-14 P3-B 重签】新增 `resolve_subordinate_decision` 主管审批工具规格（tier write、session-allowlist、capability `decision.resolve`、参数与安全注释），非注释行 1218→1249；属受控安全接线，无函数体/构造器变化。回滚值 1218。 【2026-12-22 收尾复核续期】文件本轮未改动、实测仍在上限内，复核续期至 2027-06-30。 【2026-12-23 ADR-055 重签 1249→1252：新增 dispatch_to_my_node 工具登记（import+规格引用+employee_chat allowlist 各 1 行），规格本体与执行体在 dispatch-to-my-node.ts，未内联膨胀注册表；回滚值 1249。】 【Wave 3 重签 1252→1258：W3-3 新增 spawn_subagent / control_subagent 内部工具只读声明与 employee_chat allowlist 各数行（规格本体独立文件，非内联膨胀）。】",
       "ceiling": {
-        "nonCommentLines": 1252,
+        "nonCommentLines": 1258,
         "functionLines": 24,
         "ctorParams": 0,
         "exports": 9,
-        "branchDensity": 1.6
+        "branchDensity": 1.7
       },
       "firstRun": {
         "bad": [
@@ -354,10 +354,10 @@
       "owner": "guard-smith",
       "review_by": "2027-06-30",
       "maxLines": 2170,
-      "why": "2026-11-04 实测 nonCommentLines=3201、functionLines=307、ctorParams=9 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 2026-11-04 重签（历史偏松（文件拆小后未收紧））：{\"nonCommentLines\":[3201,1995],\"branchDensity\":[24.3,21]}。**阈值未动**（非注释行 900 / 函数体 300 / 密度 20），改的是被记错的实测值。 | 2026-11-04 全指标重签：{\"exports\":[16,12]}。**阈值未动**（非注释行 900 / 函数体 300 / export 25 / 密度 20），改的是被记错的实测值 —— 根因是剥注释状态机不认正则字面量（正则里的引号让状态机误入字符串态，而字符串态从不置 hasCode ⇒ 非注释行/export 双双少算）。 **【R179 重签：把「假乐观锁」换成真 CAS（+34 行）】** 本轮修掉一个**P1 数据一致性缺陷**：「重新部署」复用既有行时，两个并发请求各自 `save()` **整行写回** ⇒ 后写者静默覆盖前者，且两次都往执行器推了命令 ⇒ **表里的状态与执行器实际状态永久对不上**。而代码里声称的「@VersionColumn 保护」经三重源码取证**是假的**（TypeORM `save()` 不拼 `WHERE version`；该异常只由 `SelectQueryBuilder` 的 optimistic 分支抛，仓内无 `setLock`）。修法：照抄仓内**已验证**的先例（`stop()` 的条件 UPDATE）→ `claimReusableDeployment()`。⚠️ **增长不可压**：CAS 必须显式列出**该写的那 15 列**（`executorAddress`/`runMode`/`env`/`startCommand`/`status`/`statusMessage`/`triggerType`/`operator`/`pid`/`approvalStatus`/`approvalMeta`/`rolloutState`/`rolloutMeta`/`rolloutBatchClaimId`/`version`）——少写任何一列就是**行为变更**（该列不再被持久化）。已按纪律把 CAS **外提成私有方法**以守住 `deploy()` 的函数体上限（`functionLines` 未动、未破顶）。**其它度量一概不动**。 **【R179 重签：`deploy()` 函数体 307 → 310（+3）】** 这 3 行是 CAS 改造在 `deploy()` 里**不可移除的最小残留**：① `const originalStatus = reusable.status;`（CAS 谓词必须用**读到时**的 status，而此时入参对象已被改成 PENDING）；② 说明「不再整行 save」的一行注释；③ `await this.claimReusableDeployment(reusable, originalStatus);`（CAS 调用本身）。CAS 的**主体已外提**成私有方法（15 个 `.set()` 列 + 链式调用全部搬走），所以这 +3 不是「没做压缩」，而是**压缩后的真值**。⚠️ 也试过把「复用行字段重置」那 14 行一并外提以进一步压 `deploy()`，但那会把这 14 行搬到另一个函数里、**文件总行数不变**，收益为零且改动面更大 ⇒ 未采用。 **【R181 重签：调用点 #3 也改成条件 UPDATE（+16 行）】** `pushDeployToExecutor` 的落库从整行 `save()` 改成 `status`+`statusMessage`+`version` **三列条件 UPDATE** + `affected===0 ⇒ 409`（此前是**最后写入者静默胜出**：与并发 `stop()`/`heartbeat` 互相覆盖，无 409、无异常、无日志）。**前提已查证（R180）**：本方法只改这两列，`env` 写回的是库里原值（空操作，且会回滚并发改动），`env` 持久化在 push 之前已完成 ⇒ **不丢 env**。⚠️ **增长不可压**：三列 `.set()` + `version` 自增 + 谓词 + affected 判定是 CAS 的最小形态；`deploy()` 的函数体**未变**（仍 **310**）。**其它度量一概不动**。 **【R182 重签：调用点 #4 也改成条件 UPDATE（+19 行）】** `upgradeWithSnapshot` 的落库从整行 `save()` 改成 5 列条件 UPDATE（`startCommand`/`status`/`statusMessage`/`triggerType`/`operator`）+ `version` 自增 + 谓词 + `affected===0 ⇒ 409`（此前是**最后写入者静默胜出**：与并发 `stop()`/`heartbeat` 互相覆盖，无 409/无异常/无日志；而这条路径在**自动回滚**链上、异常还被上层 catch 吞成一行日志 ⇒ **改错极难察觉**）。**前提已查证（R180 方法）**：本方法只改那 5 个字段，`env` **一个字都没动**（快照的 `snapshot.env` 只进**推送载荷** `pushApp.env`、**不写部署行**）⇒ 窄列化**不丢任何东西**。⚠️ **增长不可压**：5 列 `.set()` + `version` 自增 + 谓词 + affected 判定是 CAS 的最小形态；**`deploy()` 函数体未变**（仍 **310**）。**其它度量一概不动**。 | 【2026-11-29 第十一轮跨用户部署授权】新增 requestDeployToExecutor（申请冻结分支复用）+ stampApproverKind（属主/管理员审计标记）+ 读面过滤参数；deploy/approve 主函数随属主授权扩展，按实测上调棘轮。 | 【2026-11-29 第十六轮红队安全修复】requestDeployToExecutor 加同用户同设备 pending 申请去重（防审批洪水）；按实测上调棘轮。 | 【2026-12-06 R139 getEventsByApp since>until 闸重签 nonCommentLines 2148→2161、branchDensity 21→21.2；回滚值 2148/21。】 | 【R265 体量重签】R252–R265 的控制面歧义、SSE 响应头、registry 代际锁、wrapper best-effort、日志/超时文本清洗与真栈回归均为受控正确性修复；lead 复核逐项 diff 与相关单测/真栈证据，按实测真值登记，未放宽全局阈值、未新增基线条目。回滚值见前一条 why 中的数值。 【R37 2026-12-22 复核续期至 2027-06-30：上述体量为既有存量棘轮，本轮无新增越界；避免 12-23 UTC 起 check-size-caps 结构红。】",
+      "why": "2026-11-04 实测 nonCommentLines=3201、functionLines=307、ctorParams=9 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 2026-11-04 重签（历史偏松（文件拆小后未收紧））：{\"nonCommentLines\":[3201,1995],\"branchDensity\":[24.3,21]}。**阈值未动**（非注释行 900 / 函数体 300 / 密度 20），改的是被记错的实测值。 | 2026-11-04 全指标重签：{\"exports\":[16,12]}。**阈值未动**（非注释行 900 / 函数体 300 / export 25 / 密度 20），改的是被记错的实测值 —— 根因是剥注释状态机不认正则字面量（正则里的引号让状态机误入字符串态，而字符串态从不置 hasCode ⇒ 非注释行/export 双双少算）。 **【R179 重签：把「假乐观锁」换成真 CAS（+34 行）】** 本轮修掉一个**P1 数据一致性缺陷**：「重新部署」复用既有行时，两个并发请求各自 `save()` **整行写回** ⇒ 后写者静默覆盖前者，且两次都往执行器推了命令 ⇒ **表里的状态与执行器实际状态永久对不上**。而代码里声称的「@VersionColumn 保护」经三重源码取证**是假的**（TypeORM `save()` 不拼 `WHERE version`；该异常只由 `SelectQueryBuilder` 的 optimistic 分支抛，仓内无 `setLock`）。修法：照抄仓内**已验证**的先例（`stop()` 的条件 UPDATE）→ `claimReusableDeployment()`。⚠️ **增长不可压**：CAS 必须显式列出**该写的那 15 列**（`executorAddress`/`runMode`/`env`/`startCommand`/`status`/`statusMessage`/`triggerType`/`operator`/`pid`/`approvalStatus`/`approvalMeta`/`rolloutState`/`rolloutMeta`/`rolloutBatchClaimId`/`version`）——少写任何一列就是**行为变更**（该列不再被持久化）。已按纪律把 CAS **外提成私有方法**以守住 `deploy()` 的函数体上限（`functionLines` 未动、未破顶）。**其它度量一概不动**。 **【R179 重签：`deploy()` 函数体 307 → 310（+3）】** 这 3 行是 CAS 改造在 `deploy()` 里**不可移除的最小残留**：① `const originalStatus = reusable.status;`（CAS 谓词必须用**读到时**的 status，而此时入参对象已被改成 PENDING）；② 说明「不再整行 save」的一行注释；③ `await this.claimReusableDeployment(reusable, originalStatus);`（CAS 调用本身）。CAS 的**主体已外提**成私有方法（15 个 `.set()` 列 + 链式调用全部搬走），所以这 +3 不是「没做压缩」，而是**压缩后的真值**。⚠️ 也试过把「复用行字段重置」那 14 行一并外提以进一步压 `deploy()`，但那会把这 14 行搬到另一个函数里、**文件总行数不变**，收益为零且改动面更大 ⇒ 未采用。 **【R181 重签：调用点 #3 也改成条件 UPDATE（+16 行）】** `pushDeployToExecutor` 的落库从整行 `save()` 改成 `status`+`statusMessage`+`version` **三列条件 UPDATE** + `affected===0 ⇒ 409`（此前是**最后写入者静默胜出**：与并发 `stop()`/`heartbeat` 互相覆盖，无 409、无异常、无日志）。**前提已查证（R180）**：本方法只改这两列，`env` 写回的是库里原值（空操作，且会回滚并发改动），`env` 持久化在 push 之前已完成 ⇒ **不丢 env**。⚠️ **增长不可压**：三列 `.set()` + `version` 自增 + 谓词 + affected 判定是 CAS 的最小形态；`deploy()` 的函数体**未变**（仍 **310**）。**其它度量一概不动**。 **【R182 重签：调用点 #4 也改成条件 UPDATE（+19 行）】** `upgradeWithSnapshot` 的落库从整行 `save()` 改成 5 列条件 UPDATE（`startCommand`/`status`/`statusMessage`/`triggerType`/`operator`）+ `version` 自增 + 谓词 + `affected===0 ⇒ 409`（此前是**最后写入者静默胜出**：与并发 `stop()`/`heartbeat` 互相覆盖，无 409/无异常/无日志；而这条路径在**自动回滚**链上、异常还被上层 catch 吞成一行日志 ⇒ **改错极难察觉**）。**前提已查证（R180 方法）**：本方法只改那 5 个字段，`env` **一个字都没动**（快照的 `snapshot.env` 只进**推送载荷** `pushApp.env`、**不写部署行**）⇒ 窄列化**不丢任何东西**。⚠️ **增长不可压**：5 列 `.set()` + `version` 自增 + 谓词 + affected 判定是 CAS 的最小形态；**`deploy()` 函数体未变**（仍 **310**）。**其它度量一概不动**。 | 【2026-11-29 第十一轮跨用户部署授权】新增 requestDeployToExecutor（申请冻结分支复用）+ stampApproverKind（属主/管理员审计标记）+ 读面过滤参数；deploy/approve 主函数随属主授权扩展，按实测上调棘轮。 | 【2026-11-29 第十六轮红队安全修复】requestDeployToExecutor 加同用户同设备 pending 申请去重（防审批洪水）；按实测上调棘轮。 | 【2026-12-06 R139 getEventsByApp since>until 闸重签 nonCommentLines 2148→2161、branchDensity 21→21.2；回滚值 2148/21。】 | 【R265 体量重签】R252–R265 的控制面歧义、SSE 响应头、registry 代际锁、wrapper best-effort、日志/超时文本清洗与真栈回归均为受控正确性修复；lead 复核逐项 diff 与相关单测/真栈证据，按实测真值登记，未放宽全局阈值、未新增基线条目。回滚值见前一条 why 中的数值。 【R37 2026-12-22 复核续期至 2027-06-30：上述体量为既有存量棘轮，本轮无新增越界；避免 12-23 UTC 起 check-size-caps 结构红。】 【Wave 3 集成补 ADR-026 豁免说明后按实测刷新 functionLines 棘轮值至 324 行】",
       "ceiling": {
         "nonCommentLines": 2170,
-        "functionLines": 322,
+        "functionLines": 324,
         "ctorParams": 9,
         "exports": 12,
         "branchDensity": 21.4
@@ -1750,6 +1750,96 @@
       },
       "owner": "owner-like-escape",
       "review_by": "2027-06-30"
+    },
+    "apps/admin-api/src/modules/employee-delegation/delegation.service.ts": {
+      "owner": "lead-w3",
+      "review_by": "2027-06-30",
+      "maxLines": 650,
+      "why": "Wave 3 集成重签：W3-4 委派 accept 事务 + 显式派发 + 审计与 runGraph 惰性解析增加跨源依赖注入，构造器参数 8→9；仅提交流程编排，拆 collaborator 留作后续非阻断项。 实测 nonCommentLines=650、ctorParams=9，登记供棘轮只减不增。 【Wave 3 集成补 ADR-026 豁免说明后按实测刷新 functionLines 棘轮值至 82 行】",
+      "ceiling": {
+        "nonCommentLines": 650,
+        "functionLines": 82,
+        "ctorParams": 9,
+        "exports": 1,
+        "branchDensity": 16
+      },
+      "firstRun": {
+        "bad": [
+          "ceiling"
+        ]
+      }
+    },
+    "apps/admin-api/src/modules/oncall/oncall.service.ts": {
+      "owner": "lead-w3",
+      "review_by": "2027-06-30",
+      "maxLines": 574,
+      "why": "Wave 3 集成重签：W3-5 值班/覆盖/路由规则/告警触发与升级扫描五个聚合仓储加 DataSource/通知依赖构造器注入共 10 参，业务边界清晰集中。 实测 nonCommentLines=574、ctorParams=10，登记供棘轮只减不增。 【Wave 3 集成补 ADR-026 豁免说明后按实测刷新 functionLines 棘轮值至 73 行】",
+      "ceiling": {
+        "nonCommentLines": 574,
+        "functionLines": 73,
+        "ctorParams": 10,
+        "exports": 1,
+        "branchDensity": 23.2
+      },
+      "firstRun": {
+        "bad": [
+          "ceiling"
+        ]
+      }
+    },
+    "apps/admin-api/src/modules/orchestration/transport/agent-node-completion.service.ts": {
+      "owner": "lead-w3",
+      "review_by": "2027-06-30",
+      "maxLines": 922,
+      "why": "Wave 3 集成重签：W3-7 在 script/sop 任务终态赢家分支接入 orchestration.task.completed fail-open 事件发布辅助，非注释行 900→922。 实测 nonCommentLines=922、ctorParams=5，登记供棘轮只减不增。",
+      "ceiling": {
+        "nonCommentLines": 922,
+        "functionLines": 184,
+        "ctorParams": 5,
+        "exports": 1,
+        "branchDensity": 19
+      },
+      "firstRun": {
+        "bad": [
+          "ceiling"
+        ]
+      }
+    },
+    "apps/admin-web/src/pages/employee-goals/EmployeeGoalsPage.tsx": {
+      "owner": "lead-w3",
+      "review_by": "2027-06-30",
+      "maxLines": 908,
+      "why": "Wave 3 集成重签：W3-4 在目标编辑/流转请求体携带 expectedVersion 乐观锁并在 409 冲突时提示刷新，非注释行小幅超 900。 按实测登记上限供棘轮只减不增。",
+      "ceiling": {
+        "nonCommentLines": 908,
+        "functionLines": 217,
+        "ctorParams": 0,
+        "exports": 2,
+        "branchDensity": 10.4
+      },
+      "firstRun": {
+        "bad": [
+          "ceiling"
+        ]
+      }
+    },
+    "apps/admin-web/src/pages/settings/ai-ops/AiOpsPanel.tsx": {
+      "owner": "lead-w3",
+      "review_by": "2027-06-30",
+      "maxLines": 661,
+      "why": "Wave 3 集成重签：W3-2 三 Tab 聚合面板单组件集中管理配额规则/台账/Key池/健康探测状态与表格列定义，函数体超 300 行，后续可拆 Tab 子组件。 按实测登记上限供棘轮只减不增。",
+      "ceiling": {
+        "nonCommentLines": 661,
+        "functionLines": 639,
+        "ctorParams": 0,
+        "exports": 1,
+        "branchDensity": 8.9
+      },
+      "firstRun": {
+        "bad": [
+          "ceiling"
+        ]
+      }
     }
   },
   "knownGaps": [
@@ -1773,7 +1863,7 @@
     }
   ],
   "$ratchet": {
-    "maxEntries": 94,
+    "maxEntries": 99,
     "note": " ｜ R139：撤销 execution-read.collaborator.spec 新登记（绝对上界 99 不可破），改为压缩测试行数至 900 以下。"
   }
 }

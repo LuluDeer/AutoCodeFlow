@@ -204,6 +204,7 @@ export const EXEMPT_TOKENS = [
   // 状态机枚举字面量（`draft / published / archived` 这类描述是接口合同的**取值域**，
   // 属技术标识而非英文散文；译成中文会让前端按枚举比较时对不上值）。
   'draft', 'published', 'archived', 'deprecated', 'active', 'revoked',
+  'done', 'failed', 'cancelled',
   // ⚠️ 这里**刻意不放 `Webhook`**（虽然它是常见技术词）：它是**可译的普通名词**
   //    （中文文案里一贯写作「Webhook」或「回调」，视上下文），不是品牌名。
   //

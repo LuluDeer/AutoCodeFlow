@@ -41,6 +41,11 @@
 import { randomUUID } from "node:crypto";
 import type { DataSource, EntityManager } from "typeorm";
 
+import type { DomainEventBus } from "../../../common/services/domain-event-bus.service";
+import {
+  DOMAIN_EVENTS,
+  type OrchestrationGateDecidedEventPayload,
+} from "../../../common/events/domain-events";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import type {
@@ -605,6 +610,8 @@ export interface GateFinalizeDeps {
   readonly budget: Pick<OrchBudgetPort, "settle" | "release">;
   readonly leases: Pick<OrchLeasePort, "release">;
   readonly warn: (message: string) => void;
+  /** A2A P0-2（W3-7）：领域事件总线（缺席即不发布，fail-safe，与既有端口同款可选）。 */
+  readonly eventBus?: DomainEventBus | null;
 }
 
 export interface GateFinalizeInput {
@@ -781,6 +788,9 @@ export async function finalizeGateNode(
       budgetAllocationId: node.budgetAllocationId,
       budgetAmount,
       sessionId: agentRun?.sessionId ?? null,
+      runId: node.runId,
+      nodeId: node.nodeId,
+      attempt,
     };
   });
 
@@ -793,6 +803,15 @@ export async function finalizeGateNode(
       leaseReleased: false,
     };
   }
+
+  // A2A P0-2（W3-7）：终态已提交 —— 先发布裁决事实，再做预算/租约旁路收口
+  // （与 AgentNodeCompletionService 同一顺序：订阅方不该被预算端口慢/失败拖住）。
+  emitGateDecided(deps, input, {
+    runId: outcome.runId ?? "",
+    nodeId: outcome.nodeId ?? null,
+    attempt: outcome.attempt ?? Number(input.attempt),
+    nodeState: outcome.nodeState ?? input.nodeState,
+  });
 
   const budgetOp = await applyGateBudget(
     deps,
@@ -923,5 +942,59 @@ async function releaseGateLease(
         (err instanceof Error ? err.message : String(err)),
     );
     return false;
+  }
+}
+
+/**
+ * A2A P0-2（W3-7）：发布闸门裁决事件（旁路，fail-open）。
+ *
+ * 只在条件写赢家分支调用（事务已提交）；总线缺席或 emit 抛错只告警，不回滚已提交
+ * 的终态。载荷只带标识与状态事实，不带审批正文与事件载荷原文。
+ */
+function emitGateDecided(
+  deps: GateFinalizeDeps,
+  input: GateFinalizeInput,
+  facts: {
+    runId: string;
+    nodeId: string | null;
+    attempt: number;
+    nodeState: string;
+  },
+): void {
+  const bus = deps.eventBus;
+  if (!bus) return;
+  const result = input.result ?? {};
+  const gateKind: OrchestrationGateDecidedEventPayload["gate"] =
+    asText(result.gate) === "wait_event" ? "wait_event" : "human_approval";
+  const decision: OrchestrationGateDecidedEventPayload["decision"] =
+    gateKind === "wait_event"
+      ? "delivered"
+      : asText(result.decision) === "deny"
+        ? "deny"
+        : "allow";
+  const decisionId = asText(result.decisionId);
+  const eventKey = asText(result.eventKey);
+  const payload: OrchestrationGateDecidedEventPayload = {
+    nodeRunId: input.nodeRunId,
+    runId: facts.runId,
+    ...(facts.nodeId ? { nodeId: facts.nodeId } : {}),
+    gate: gateKind,
+    decision,
+    nodeState: facts.nodeState,
+    attempt: facts.attempt,
+    ...(decisionId ? { decisionId } : {}),
+    ...(eventKey ? { eventKey } : {}),
+    reason: input.reason,
+    decidedAt: new Date().toISOString(),
+  };
+  try {
+    bus.emit(DOMAIN_EVENTS.ORCH_GATE_DECIDED, payload);
+  } catch (err: unknown) {
+    deps.warn(
+      "orchestration.gate.decided emit failed (bypass): nodeRun=" +
+        input.nodeRunId +
+        " — " +
+        (err instanceof Error ? err.message : String(err)),
+    );
   }
 }

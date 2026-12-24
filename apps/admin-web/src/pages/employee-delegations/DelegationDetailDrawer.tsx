@@ -27,6 +27,7 @@ import {
   completeDelegation,
   rejectDelegation,
 } from './api';
+import DelegationDispatchAction from './DelegationDispatchAction';
 import { actionLabel, statusLabel, statusTagColor } from './statusMeta';
 import type { DelegationDetail } from './types';
 
@@ -115,6 +116,8 @@ export default function DelegationDetailDrawer({
         <Tag color={statusTagColor(delegation.status)}>
           {statusLabel(t, delegation.status)}
         </Tag>
+
+        <DelegationDispatchAction delegation={delegation} onChanged={onChanged} />
 
         <Descriptions column={1} size="small" bordered>
           <Descriptions.Item label={t('delegations.fieldFromEmployee')}>

@@ -243,6 +243,7 @@ export default {
   'audit.action.authorization_token_issue': 'Issue app authorization token',
   'audit.action.credential_create': 'Create user credential',
   'audit.action.credential_rotate': 'Rotate user credential',
+  'audit.action.credential_refresh_success': 'Manually refresh user credential',
   'audit.action.credential_revoke': 'Revoke user credential',
   'audit.action.credential_grant': 'Grant user credential',
   'audit.action.credential_grant_revoke': 'Revoke credential grant',

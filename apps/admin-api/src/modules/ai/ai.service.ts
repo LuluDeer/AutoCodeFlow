@@ -80,6 +80,15 @@ import {
 } from "./ai-route";
 import { parseProviderModelVariant } from "./provider-ref";
 import { AiFallbackService } from "./ai-fallback.service";
+import {
+  AiQuotaService,
+  type QuotaHold,
+  type LedgerMeta,
+  type LedgerUsage,
+} from "./ai-quota.service";
+import { AiKeyPoolService } from "./ai-key-pool.service";
+import { estimateInputTokens } from "./ai-quota.util";
+import { markNonSwitchable, describeErrorKind } from "./ai-fallback";
 
 // ═══════════════════════════════════════════════════════════════════
 // P1（agent-and-deployment）：多模态消息契约
@@ -236,6 +245,9 @@ export class AiService {
     @Optional() private readonly fallback?: AiFallbackService,
     // ADR-044：出域 deny 审计（末尾 @Optional，缺席时 fail-open 不崩）
     @Optional() private readonly audit?: AuditService | null,
+    // W3-2：配额闸 / 台账 与 多 Key 池（@Optional 缺席时零行为退化）
+    @Optional() private readonly quota?: AiQuotaService,
+    @Optional() private readonly keyPool?: AiKeyPoolService,
   ) {
     this.secretsCrypto = new SecretsCryptoService(config);
   }
@@ -291,6 +303,50 @@ export class AiService {
       );
     }
     return plain;
+  }
+
+  /**
+   * 经 Key 池执行一次远端调用；无 Key 池服务时用传入兜底 key（旧 route.apiKey 路径）。
+   * Key 级错误（401/403/429）由池内轮换处理，非 Key 级错误原样上抛。
+   */
+  private async withKey<T>(
+    providerId: string,
+    fallbackKey: string,
+    fn: (bearer: string) => Promise<T>,
+  ): Promise<T> {
+    if (!this.keyPool) return fn(fallbackKey);
+    return this.keyPool.invokeWithKeys(providerId, async (key) =>
+      fn(key ?? fallbackKey),
+    );
+  }
+
+  /** 成功结算：修正预占桶 + 写成功台账；记账失败不影响主响应。 */
+  private async settleQuotaSuccess(
+    hold: QuotaHold | null,
+    usage: LedgerUsage,
+    meta: LedgerMeta,
+  ): Promise<void> {
+    try {
+      await this.quota?.settleSuccess(hold, usage, meta);
+    } catch (err) {
+      this.logger.warn(
+        `配额成功结算失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /** 失败结算：释放预占 + 写失败台账；记账失败不吞原始错误。 */
+  private async settleQuotaFailure(
+    hold: QuotaHold | null,
+    meta: LedgerMeta & { errorKind: string },
+  ): Promise<void> {
+    try {
+      await this.quota?.settleFailure(hold, meta);
+    } catch (err) {
+      this.logger.warn(
+        `配额失败结算失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /**
@@ -1018,15 +1074,50 @@ export class AiService {
     const route = resolved.route;
     for (const note of route.notes)
       this.logger.debug(`AI route(${route.purpose}): ${note}`);
+
+    // W3-2：配额闸（analysis 用途）。闸拒绝按既有 fail-open 姿态返回空，不上抛打断老路径。
+    const started = Date.now();
+    let hold: QuotaHold | null = null;
     try {
+      hold =
+        (await this.quota?.preflight({
+          purpose: "analysis",
+          providerId: route.provider,
+          estTokens:
+            route.maxTokens + Math.max(1, Math.ceil(prompt.length / 4)),
+        })) ?? null;
+    } catch (err) {
+      this.logger.warn(
+        `analysis 配额闸拒绝：${err instanceof Error ? err.message : String(err)}`,
+      );
+      return "";
+    }
+
+    try {
+      let content: string;
+      let usage: LedgerUsage = { tokensIn: 0, tokensOut: 0 };
       if (route.transport === "ollama") {
-        return await this.callGenerate(route, prompt);
+        content = await this.callGenerate(route, prompt);
+      } else {
+        const res = await this.callCompatible(route, {
+          messages: [{ role: "user", content: prompt }],
+        });
+        content = res.content;
+        usage = res.usage;
       }
-      const res = await this.callCompatible(route, {
-        messages: [{ role: "user", content: prompt }],
+      await this.settleQuotaSuccess(hold, usage, {
+        providerId: route.provider,
+        model: route.model,
+        latencyMs: Date.now() - started,
       });
-      return res.content;
+      return content;
     } catch (e: unknown) {
+      await this.settleQuotaFailure(hold, {
+        providerId: route.provider,
+        model: route.model,
+        latencyMs: Date.now() - started,
+        errorKind: describeErrorKind(e),
+      });
       this.logger.warn(
         `AI error: ${e instanceof Error ? e.message : String(e)}`,
       );
@@ -1087,17 +1178,52 @@ export class AiService {
       return emptyResponse();
     }
 
-    // R40-S12：非流式候选链（主用 → 有序备选）；确定性错误原样上抛，
-    // retryable 错误才切候选并记冷却。编排逻辑在 AiFallbackService。
-    if (!this.fallback) {
-      return this.callCompatible(route, req);
+    // W3-2：调用前配额预占（无规则命中 / 无配额服务时为 null 句柄，零开销放行）。
+    const started = Date.now();
+    let hold: QuotaHold | null = null;
+    try {
+      hold =
+        (await this.quota?.preflight({
+          purpose,
+          providerId: route.provider,
+          estTokens:
+            (req.maxTokens ?? route.maxTokens) +
+            estimateInputTokens(req.messages),
+          callerRef: req.provider,
+        })) ?? null;
+    } catch (err) {
+      // 配额闸拒绝：远端未被调用，原样上抛（台账已记 quota_rejected）。
+      throw err;
     }
-    return this.fallback.chainNonFallback<MultimodalResponse>({
-      purpose,
-      primaryRoute: route,
-      resolve: (override) => this.resolveRouteOverride(purpose, override),
-      invoke: (candidate) => this.callCompatible(candidate, req),
-    });
+
+    try {
+      // R40-S12：非流式候选链（主用 → 有序备选）；确定性错误原样上抛，
+      // retryable 错误才切候选并记冷却。编排逻辑在 AiFallbackService。
+      const invoke = (candidate: ResolvedRoute) =>
+        this.callCompatible(candidate, req);
+      const result = this.fallback
+        ? await this.fallback.chainNonFallback<MultimodalResponse>({
+            purpose,
+            primaryRoute: route,
+            resolve: (override) => this.resolveRouteOverride(purpose, override),
+            invoke,
+          })
+        : await invoke(route);
+      await this.settleQuotaSuccess(hold, result.usage, {
+        providerId: result.provider ?? route.provider,
+        model: result.model,
+        latencyMs: Date.now() - started,
+      });
+      return result;
+    } catch (err) {
+      await this.settleQuotaFailure(hold, {
+        providerId: route.provider,
+        model: route.model,
+        latencyMs: Date.now() - started,
+        errorKind: describeErrorKind(err),
+      });
+      throw err;
+    }
   }
 
   /**
@@ -1181,13 +1307,17 @@ export class AiService {
       body.response_format = { type: req.responseFormat };
     }
 
-    const r = await axios.post(`${route.baseUrl}/chat/completions`, body, {
-      headers: { Authorization: `Bearer ${route.apiKey}` },
-      timeout: route.timeoutMs,
-      // R3: maxRedirects=0 —— 3xx 不得绕过首跳 SSRF 校验。
-      maxRedirects: 0,
-      ...pinCfg,
-    });
+    // W3-2：多 Key 池轮换。池为空时退化为 route.apiKey 旧路径；Key 级错误
+    // （401/403/429）由 KeyPool 冷却当前 Key 后试下一把，其余错误原样上抛。
+    const r = await this.withKey(route.provider, route.apiKey, (bearer) =>
+      axios.post(`${route.baseUrl}/chat/completions`, body, {
+        headers: { Authorization: `Bearer ${bearer}` },
+        timeout: route.timeoutMs,
+        // R3: maxRedirects=0 —— 3xx 不得绕过首跳 SSRF 校验。
+        maxRedirects: 0,
+        ...pinCfg,
+      }),
+    );
 
     const choice = r.data?.choices?.[0];
     const usage = r.data?.usage ?? {};
@@ -1256,6 +1386,86 @@ export class AiService {
     if (!route.supportsVideo && hasVideoPart(req.messages))
       return emptyResponse();
 
+    // W3-2：调用前配额预占（无规则命中 / 无配额服务时为 null 句柄，零开销放行）。
+    const started = Date.now();
+    let hold: QuotaHold | null = null;
+    try {
+      hold =
+        (await this.quota?.preflight({
+          purpose,
+          providerId: route.provider,
+          estTokens:
+            (req.maxTokens ?? route.maxTokens) +
+            estimateInputTokens(req.messages),
+          callerRef: req.provider,
+        })) ?? null;
+    } catch (err) {
+      // 配额闸拒绝：远端未被调用，原样上抛（台账已记 quota_rejected）。
+      throw err;
+    }
+
+    // 首块边界追踪：产出任何 chunk 后置 produced=true；之后失败打不可切换标记。
+    const invoke = async (candidate: ResolvedRoute) => {
+      let produced = false;
+      const tracked: MultimodalStreamHandlers = {
+        ...handlers,
+        onDelta: (text) => {
+          produced = true;
+          handlers.onDelta?.(text);
+        },
+        onToolCallDelta: (delta) => {
+          produced = true;
+          handlers.onToolCallDelta?.(delta);
+        },
+        onReasoningDelta: (text) => handlers.onReasoningDelta?.(text),
+      };
+      try {
+        const result = await this.openStream(candidate, req, tracked);
+        return { result, produced };
+      } catch (err) {
+        if (produced) markNonSwitchable(err);
+        throw err;
+      }
+    };
+
+    try {
+      const result = this.fallback
+        ? await this.fallback.chainStream<MultimodalResponse>(
+            {
+              purpose,
+              primaryRoute: route,
+              resolve: (override) =>
+                this.resolveRouteOverride(purpose, override),
+            },
+            invoke,
+          )
+        : (await invoke(route)).result;
+      await this.settleQuotaSuccess(hold, result.usage, {
+        providerId: result.provider ?? route.provider,
+        model: result.model,
+        latencyMs: Date.now() - started,
+      });
+      return result;
+    } catch (err) {
+      await this.settleQuotaFailure(hold, {
+        providerId: route.provider,
+        model: route.model,
+        latencyMs: Date.now() - started,
+        errorKind: describeErrorKind(err),
+      });
+      throw err;
+    }
+  }
+
+  /**
+   * 打开一次 SSE 流并消费到底（chatMultimodalStream 的单候选执行体）。
+   * 与候选链解耦：首块边界 / 切换决策在调用方编排层。
+   */
+  private async openStream(
+    route: ResolvedRoute,
+    req: MultimodalRequest,
+    handlers: MultimodalStreamHandlers,
+  ): Promise<MultimodalResponse> {
     const pinned = await assertAndPinHttpUrl(route.baseUrl, {
       allowPrivateNetwork:
         this.config.get<boolean>("ai.allowPrivateNetwork") === true,
@@ -1280,15 +1490,17 @@ export class AiService {
     }
     if (req.responseFormat) body.response_format = { type: req.responseFormat };
 
-    const r = await axios.post(`${route.baseUrl}/chat/completions`, body, {
-      headers: { Authorization: `Bearer ${route.apiKey}` },
-      // 流式下 timeout 是"整条连接"的上限；视频推理本来慢，取路由分配值
-      timeout: route.timeoutMs,
-      responseType: "stream",
-      maxRedirects: 0,
-      ...(handlers.signal ? { signal: handlers.signal } : {}),
-      ...pinCfg,
-    });
+    const r = await this.withKey(route.provider, route.apiKey, (bearer) =>
+      axios.post(`${route.baseUrl}/chat/completions`, body, {
+        headers: { Authorization: `Bearer ${bearer}` },
+        // 流式下 timeout 是"整条连接"的上限；视频推理本来慢，取路由分配值
+        timeout: route.timeoutMs,
+        responseType: "stream",
+        maxRedirects: 0,
+        ...(handlers.signal ? { signal: handlers.signal } : {}),
+        ...pinCfg,
+      }),
+    );
 
     const streamed = await consumeOpenAiSseStream(
       r.data as NodeJS.ReadableStream,

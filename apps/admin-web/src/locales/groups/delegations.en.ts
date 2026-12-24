@@ -76,6 +76,15 @@ export default {
   'delegations.completeSuccess': 'Marked complete',
   'delegations.cancelSuccess': 'Delegation cancelled',
 
+  'delegations.dispatch.status.pending_dispatch': 'Pending dispatch',
+  'delegations.dispatch.status.dispatching': 'Dispatching',
+  'delegations.dispatch.status.dispatched': 'Dispatched',
+  'delegations.dispatch.status.dispatch_failed': 'Dispatch failed',
+  'delegations.dispatch.run': 'Dispatch now',
+  'delegations.dispatch.retry': 'Retry dispatch',
+  'delegations.dispatch.fieldError': 'Failure summary',
+  'delegations.dispatch.success': 'Delegation dispatched',
+
   'delegations.timelineTitle': 'Activity',
   'delegations.loading': 'Loading…',
 };

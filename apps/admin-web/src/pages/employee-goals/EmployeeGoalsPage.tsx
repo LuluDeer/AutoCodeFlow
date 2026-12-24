@@ -81,6 +81,16 @@ const MILESTONE_STATUS_TONE: Record<MilestoneStatus, string> = {
   skipped: 'default',
 };
 
+/** 判断错误是否为目标版本冲突（GOAL_VERSION_CONFLICT，HTTP 409）。 */
+function isGoalVersionConflict(err: unknown): boolean {
+  const data = err as {
+    errorCode?: string;
+    response?: { data?: { errorCode?: string } };
+  } | null;
+  const code = data?.errorCode ?? data?.response?.data?.errorCode;
+  return code === 'GOAL_VERSION_CONFLICT';
+}
+
 type ListState =
   { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; items: Goal[]; total: number };
 
@@ -510,13 +520,21 @@ export function EmployeeGoalsPage() {
   const handleTransition = useCallback(
     async (goal: Goal, action: GoalTransitionAction) => {
       try {
-        await employeeGoalsApi.transition(goal.id, action);
+        await employeeGoalsApi.transition(goal.id, action, goal.version);
         message.success(t('employeeGoals.success.transition'));
         await loadGoals(page);
         if (detailOpen && detail?.id === goal.id) {
           await refreshDetail(goal.id);
         }
       } catch (err) {
+        if (isGoalVersionConflict(err)) {
+          message.warning(t('employeeGoals.state.versionConflict'));
+          await loadGoals(page);
+          if (detailOpen && detail?.id === goal.id) {
+            await refreshDetail(goal.id);
+          }
+          return;
+        }
         showApiError(err);
       }
     },
@@ -639,7 +657,7 @@ interface GoalModalProps {
   onSaved: () => void | Promise<void>;
 }
 
-function GoalModal({ open, editing, employees, onClose, onSaved }: GoalModalProps) {
+export function GoalModal({ open, editing, employees, onClose, onSaved }: GoalModalProps) {
   const { t } = useTranslation();
   const [form] = Form.useForm<GoalFormValues>();
   const [submitting, setSubmitting] = useState(false);
@@ -678,6 +696,9 @@ function GoalModal({ open, editing, employees, onClose, onSaved }: GoalModalProp
           priority: values.priority,
           dueAt,
           latestSummary: values.latestSummary,
+          ...(editing.version !== undefined
+            ? { expectedVersion: editing.version }
+            : {}),
         });
         message.success(t('employeeGoals.success.updated'));
       } else {
@@ -693,7 +714,12 @@ function GoalModal({ open, editing, employees, onClose, onSaved }: GoalModalProp
       }
       await onSaved();
     } catch (err) {
-      showApiError(err);
+      if (isGoalVersionConflict(err)) {
+        message.warning(t('employeeGoals.state.versionConflict'));
+        await onSaved();
+      } else {
+        showApiError(err);
+      }
     } finally {
       setSubmitting(false);
     }

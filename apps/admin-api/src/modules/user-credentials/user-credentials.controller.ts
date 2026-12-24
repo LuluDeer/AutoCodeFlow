@@ -219,6 +219,31 @@ export class UserCredentialsController {
     await this.svc.revoke(actor, id, dto.reason);
   }
 
+  @Post("credentials/:id/refresh")
+  @HttpCode(200)
+  @WriteGuard("credential", { scope: "authenticated" })
+  @ApiOperation({
+    summary: "手动刷新凭据（使用刷新令牌换取新访问令牌）",
+    description:
+      "与自动刷新共用同一闭环：租约去重、失败分级落库；响应仍只回掩码与元数据，不含令牌。",
+  })
+  @ApiParam({ name: "id", description: "凭据行 UUID" })
+  @ApiOkResponse({ type: UserCredentialViewDto })
+  @ApiNotFoundResponse({
+    description: "RELATED_RESOURCE_NOT_FOUND（不存在 / 非本人，同形）",
+  })
+  @ApiForbiddenResponse({
+    description: "API Key 主体不得代持刷新（API_KEY_JWT_ONLY_SURFACE）",
+  })
+  async refresh(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: RequestUser,
+    @Req() req?: { ip?: string },
+  ): Promise<UserCredentialViewDto> {
+    const actor = credentialActor(user, req?.ip);
+    return this.svc.refreshOwned(actor, id);
+  }
+
   @Post("credentials/:id/grants")
   @WriteGuard("credential", { scope: "authenticated" })
   @ApiOperation({

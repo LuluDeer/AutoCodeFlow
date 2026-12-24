@@ -53,6 +53,8 @@ export const MCP_CACHED_TOOL_LIMIT = 200;
 
 @Entity("mcp_client_servers")
 @Index("idx_mcp_client_servers_status", ["status"])
+// 部分索引（迁移 275 的 `WHERE "credentialId" IS NOT NULL`）：只收录已绑定凭据的行。
+@Index("idx_mcp_client_servers_credential_id", ["credentialId"])
 export class McpClientServer {
   @PrimaryGeneratedColumn("uuid")
   id: string;
@@ -61,7 +63,7 @@ export class McpClientServer {
   @Column({ type: "varchar", length: 100 })
   name: string;
 
-  /** Streamable HTTP 端点（varchar 500；只接受 http/https，出站过 SSRF 闸）。 */
+  /** 流式 MCP 传输端点 URL（varchar 500；只接受 http/https，出站过 SSRF 闸）。 */
   @Column({ type: "varchar", length: 500 })
   url: string;
 
@@ -98,6 +100,14 @@ export class McpClientServer {
   /** `tools/list` 结果缓存（jsonb，默认空数组）。 */
   @Column({ type: "jsonb", default: () => "'[]'" })
   toolsCache: McpCachedTool[];
+
+  /**
+   * 绑定的用户凭据（`user_credentials.id`，可空；只留引用，存在性/授权在服务层校验）。
+   * 绑定后出站 `Authorization: Bearer` 由 `resolveForSubject` 受控代取，不再用静态
+   * bearerToken（二者互斥，DTO 层拒绝同时配置；迁移 275）。
+   */
+  @Column({ type: "uuid", nullable: true })
+  credentialId: string | null;
 
   /** 创建者（users.id，可空；只留痕，无外键）。 */
   @Column({ type: "integer", nullable: true })

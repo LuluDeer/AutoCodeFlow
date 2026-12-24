@@ -138,6 +138,15 @@ export class UpdateGoalDto {
   @IsString()
   @MaxLength(GOAL_NOTE_MAX)
   latestSummary?: string;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    description: "期望版本号（乐观锁 CAS；不传则不校验版本）",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  expectedVersion?: number;
 }
 
 /** POST /employee-goals/:id/transition：状态流转（CAS）。 */
@@ -149,6 +158,15 @@ export class TransitionGoalDto {
   })
   @IsIn(GOAL_TRANSITION_ACTIONS as readonly string[])
   action: GoalTransitionAction;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    description: "期望版本号（乐观锁 CAS；不传则不校验版本）",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  expectedVersion?: number;
 }
 
 /** GET /employee-goals：列表查询（SQL 分页 + 状态 / 员工过滤）。 */
@@ -303,6 +321,9 @@ export class GoalViewDto {
 
   @ApiProperty({ minimum: 0, maximum: 100, description: "完成进度（0..100）" })
   progress: number;
+
+  @ApiProperty({ minimum: 0, description: "乐观锁版本号（并发编辑校验用）" })
+  version: number;
 
   @ApiPropertyOptional({
     type: String,

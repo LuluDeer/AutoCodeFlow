@@ -26,6 +26,12 @@ import mcpServers from './groups/mcpServers.en';
 import a2aCallbacks from './groups/a2aCallbacks.en';
 import employeeDigests from './groups/employeeDigests.en';
 import approvalCenter from './groups/approvalCenter.en';
+import agentAutonomy from './groups/agentAutonomy.en';
+import oncall from './groups/oncall.en';
+import approvalIm from './groups/approvalIm.en';
+import aiOps from './groups/aiOps.en';
+import notificationPrefs from './groups/notificationPrefs.en';
+import skillRecommend from './groups/skillRecommend.en';
 import shell from './groups/shell.en';
 import shared from './groups/shared.en';
 import rest from './groups/rest.en';
@@ -120,4 +126,10 @@ export default {
   ...a2aCallbacks,
   ...employeeDigests,
   ...approvalCenter,
+  ...agentAutonomy,
+  ...oncall,
+  ...approvalIm,
+  ...aiOps,
+  ...notificationPrefs,
+  ...skillRecommend,
 } as const;

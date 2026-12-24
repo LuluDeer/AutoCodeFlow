@@ -101,6 +101,21 @@ export class UserCredential {
   @Column({ type: "integer", default: 1 })
   version: number;
 
+  /**
+   * 自动刷新租约截止时刻（NULL = 无人持有）。持有者崩溃后租约到期自动释放；
+   * 并发刷新去重：同一凭据多并发只触发一次远端 refresh（迁移 269）。
+   */
+  @Column({ type: "timestamptz", nullable: true })
+  refreshLeaseUntil: Date | null;
+
+  /** 最近一次刷新尝试时刻（成功 / 失败都记；排障与退避用，迁移 269）。 */
+  @Column({ type: "timestamptz", nullable: true })
+  refreshAttemptedAt: Date | null;
+
+  /** 最近失败原因（脱敏截断 200 字；不落令牌片段，迁移 269）。 */
+  @Column({ type: "varchar", length: 200, nullable: true })
+  refreshLastError: string | null;
+
   /** 撤销是**终态**：只写不清，恢复能力不提供（与 `agent-grant-governance` 同语义）。 */
   @Column({ type: "timestamptz", nullable: true })
   revokedAt: Date | null;

@@ -137,6 +137,10 @@ const EVENT_TYPE_T_KEY: Record<string, string> = {
   'orchestration.node.run.completed':
     'eventSub.eventType.orchestrationNodeRunCompleted',
   'orchestration.run.finished': 'eventSub.eventType.orchestrationRunFinished',
+  'orchestration.gate.decided': 'eventSub.eventType.orchestrationGateDecided',
+  'orchestration.merge.decided': 'eventSub.eventType.orchestrationMergeDecided',
+  'orchestration.task.completed':
+    'eventSub.eventType.orchestrationTaskCompleted',
 };
 
 function eventTypeLabelKey(v: string): string {

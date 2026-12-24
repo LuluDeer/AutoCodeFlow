@@ -343,6 +343,7 @@ export class EmployeeCloneService {
       lastActiveAt: null,
     });
     try {
+      // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
       return await this.cloneRepo.save(entity);
     } catch (err: unknown) {
       if (!isUniqueViolation(err)) throw err;

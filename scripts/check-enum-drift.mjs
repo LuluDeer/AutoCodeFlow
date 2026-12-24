@@ -380,6 +380,78 @@ const TS_TO_PG = {
  * 条目指向一个不存在的声明时，守卫会判红（豁免过期），防止清单腐烂成噪音。
  */
 const ALLOWLIST = [
+  {
+    name: "A2A_CALLBACK_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "AI_FALLBACK_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "AI_KEY_POOL_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "AI_QUOTA_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "APPROVAL_CENTER_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "APPROVAL_IM_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "DELEGATION_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "EMPLOYEE_DIGEST_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "GOAL_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "KB_DOC_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "MCP_CLIENT_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "MEMORY_EPISODE_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "OAUTH_REFRESH_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "OFFBOARDING_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "ONCALL_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "SKILL_HUB_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "TRIGGER_RUN_CODES",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
+  {
+    name: "AUDIT_ACTIONS",
+    reason: "字符串常量字典而非持久化枚举：值为返回给前端的稳定业务/审计字面量，数据库列为 varchar/text 且非 PG enum，PG 侧无枚举类型可比对",
+  },
   // ── 列是 varchar（非 PG enum），没有可比对的 PG 类型 ──────────────────────
   {
     name: "AGENT_RUN_ERROR_CODES",

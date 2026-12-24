@@ -800,7 +800,7 @@ describe('事件订阅写控件属主可见性', () => {
 });
 
 describe('事件类型选项目录（前后端一致性反证）', () => {
-  it('选项列表为 10 项且含 execution.killed / executor.online（目录与后端事件词表同步）', () => {
+  it('选项列表为 13 项且含 execution.killed / executor.online（目录与后端事件词表同步）', () => {
     expect(EVENT_TYPE_OPTIONS.map((o) => o.value)).toEqual([
       'execution.completed',
       'execution.failed',
@@ -812,6 +812,9 @@ describe('事件类型选项目录（前后端一致性反证）', () => {
       'agent.session.escalated',
       'orchestration.node.run.completed',
       'orchestration.run.finished',
+      'orchestration.gate.decided',
+      'orchestration.merge.decided',
+      'orchestration.task.completed',
     ]);
   });
 
@@ -827,6 +830,24 @@ describe('事件类型选项目录（前后端一致性反证）', () => {
     );
     expect(i18n.t('eventSub.eventType.executorOnline', { lng: 'en' })).toBe(
       'Executor online (executor.online)',
+    );
+    expect(i18n.t('eventSub.eventType.orchestrationGateDecided', { lng: 'zh' })).toBe(
+      '闸门裁决（orchestration.gate.decided）',
+    );
+    expect(i18n.t('eventSub.eventType.orchestrationMergeDecided', { lng: 'zh' })).toBe(
+      '汇合裁决（orchestration.merge.decided）',
+    );
+    expect(i18n.t('eventSub.eventType.orchestrationTaskCompleted', { lng: 'zh' })).toBe(
+      '脚本/SOP 任务完成（orchestration.task.completed）',
+    );
+    expect(i18n.t('eventSub.eventType.orchestrationGateDecided', { lng: 'en' })).toBe(
+      'Gate decision (orchestration.gate.decided)',
+    );
+    expect(i18n.t('eventSub.eventType.orchestrationMergeDecided', { lng: 'en' })).toBe(
+      'Merge decision (orchestration.merge.decided)',
+    );
+    expect(i18n.t('eventSub.eventType.orchestrationTaskCompleted', { lng: 'en' })).toBe(
+      'Script/SOP task completed (orchestration.task.completed)',
     );
   });
 

@@ -164,6 +164,137 @@ describe("McpClientService", () => {
     });
   });
 
+  describe("W3-1 用户凭据绑定", () => {
+    const credsMock = () => ({
+      getForBinding: jest.fn<any, any[]>(async () => ({ id: "c1" })),
+      resolveForSubject: jest.fn<any, any[]>(async () => ({
+        payload: { accessToken: "fresh-access-1" },
+      })),
+    });
+
+    it("静态 Bearer 与 credentialId 同时配置 → VALIDATION_FAILED，不落库", async () => {
+      repo.findOneBy.mockResolvedValueOnce(null);
+      const creds = credsMock();
+      const svcBound = new McpClientService(
+        repo as never,
+        config as never,
+        creds as never,
+      );
+      await expect(
+        svcBound.create(
+          {
+            name: "conflict",
+            url: "https://203.0.113.10/mcp",
+            bearerToken: "static-secret",
+            credentialId: "c1",
+          },
+          ACTOR,
+        ),
+      ).rejects.toMatchObject({ errorCode: "VALIDATION_FAILED" });
+      expect(repo.save).not.toHaveBeenCalled();
+      expect(creds.getForBinding).not.toHaveBeenCalled();
+    });
+
+    it("绑定凭据但凭据服务未装配 → DEPENDENCY_UNAVAILABLE，不落库", async () => {
+      repo.findOneBy.mockResolvedValueOnce(null);
+      const svcNoCreds = new McpClientService(
+        repo as never,
+        config as never,
+        null,
+      );
+      await expect(
+        svcNoCreds.create(
+          {
+            name: "nobind",
+            url: "https://203.0.113.10/mcp",
+            credentialId: "c1",
+          },
+          ACTOR,
+        ),
+      ).rejects.toMatchObject({ errorCode: "DEPENDENCY_UNAVAILABLE" });
+      expect(repo.save).not.toHaveBeenCalled();
+    });
+
+    it("create 绑定有效凭据：视图回显 credentialId，不回显静态 token", async () => {
+      repo.findOneBy.mockResolvedValueOnce(null);
+      const creds = credsMock();
+      const svcBound = new McpClientService(
+        repo as never,
+        config as never,
+        creds as never,
+      );
+      const view = await svcBound.create(
+        {
+          name: "bound",
+          url: "https://203.0.113.10/mcp",
+          credentialId: "c1",
+        },
+        ACTOR,
+      );
+      expect(view.credentialId).toBe("c1");
+      expect(view.hasToken).toBe(false);
+    });
+
+    it("绑定凭据但调用缺授权主体 → VALIDATION_FAILED，握手不发往远端", async () => {
+      repo.findOneBy.mockResolvedValueOnce(row({ credentialId: "c1" }));
+      const creds = credsMock();
+      const svcBound = new McpClientService(
+        repo as never,
+        config as never,
+        creds as never,
+      );
+      await expect(svcBound.connect(DEFAULT_ID)).rejects.toMatchObject({
+        errorCode: "VALIDATION_FAILED",
+      });
+      expect(handshake).not.toHaveBeenCalled();
+      expect(creds.resolveForSubject).not.toHaveBeenCalled();
+    });
+
+    it("凭据代取被拒（无授权/失效）→ 错误传播，握手不发往远端", async () => {
+      repo.findOneBy.mockResolvedValueOnce(row({ credentialId: "c1" }));
+      const creds = credsMock();
+      jest.mocked(creds.resolveForSubject).mockRejectedValueOnce({
+        errorCode: "RELATED_RESOURCE_NOT_FOUND",
+      });
+      const svcBound = new McpClientService(
+        repo as never,
+        config as never,
+        creds as never,
+      );
+      await expect(
+        svcBound.connect(DEFAULT_ID, { subjectKind: "user", subjectId: "1" }),
+      ).rejects.toMatchObject({ errorCode: "RELATED_RESOURCE_NOT_FOUND" });
+      expect(handshake).not.toHaveBeenCalled();
+    });
+
+    it("凭据代取成功：握手带上刷新后的新 Bearer", async () => {
+      repo.findOneBy.mockResolvedValueOnce(row({ credentialId: "c1" }));
+      const creds = credsMock();
+      const svcBound = new McpClientService(
+        repo as never,
+        config as never,
+        creds as never,
+      );
+      jest.mocked(handshake).mockResolvedValueOnce({ sessionId: "s1" });
+      jest.mocked(postJsonRpc).mockResolvedValueOnce({ result: { tools: [] } });
+      await svcBound.connect(DEFAULT_ID, {
+        subjectKind: "user",
+        subjectId: "1",
+      });
+      expect(creds.resolveForSubject).toHaveBeenCalledWith(
+        expect.objectContaining({
+          credentialId: "c1",
+          subjectKind: "user",
+          subjectId: "1",
+        }),
+      );
+      expect(handshake).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ bearerToken: "fresh-access-1" }),
+      );
+    });
+  });
+
   describe("callAgentTool", () => {
     it("未知 server → NOT_FOUND", async () => {
       repo.findOneBy.mockResolvedValueOnce(null);

@@ -219,6 +219,7 @@ export class EmployeeDecisionService {
       slaAt: new Date(now.getTime() + DECISION_SLA_MS),
       decidedAt: null,
     });
+    // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
     const saved = await this.decisions.save(row);
 
     // ask 展示 step：appendStep 自己写 step_appended 事件，不 resume / 不入队。
@@ -585,6 +586,7 @@ export class EmployeeDecisionService {
       slaAt: null,
       decidedAt: now,
     });
+    // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
     const saved = await this.decisions.save(replacement);
     await this.writeAudit("decision.override", superseded, {
       supersededId: superseded.id,

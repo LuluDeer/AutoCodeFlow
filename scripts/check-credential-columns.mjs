@@ -176,6 +176,96 @@ export const CREDENTIAL_EXEMPTION_KINDS = [
  * 两者都不做 ⇒ 守卫红（这是本守卫唯一的判据，没有别的出口）。
  */
 export const CREDENTIAL_COLUMN_EXEMPTIONS = [
+  {
+    file: "apps/admin-api/src/modules/a2a/entities/a2a-task-callback.entity.ts",
+    property: "secretCiphertext",
+    kind: "sanitized-at-write",
+    note: "\u5b58\u7684\u662f encryptSecret \u673a\u68b0\u4fe1\u5c01\u52a0\u5bc6\u7684 `enc:v1:` \u5bc6\u6587\uff08a2a-callback.service.ts:137\uff09\uff0c\u5217\u91cc\u4e0d\u662f\u660e\u6587\u51ed\u636e\uff1b\u89e3\u5bc6\u53ea\u5728\u6295\u9012\u7b7e\u540d\u5185\u90e8\u8def\u5f84\u4f7f\u7528\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/a2a/entities/a2a-task-callback.entity.ts",
+    property: "createdByApiKeyId",
+    kind: "not-a-credential",
+    note: "\u521b\u5efa\u8005 API Key \u7684 uuid \u5916\u952e id\uff08\u4e0d\u662f API Key \u5b57\u7b26\u4e32\u672c\u8eab\uff09\uff0c\u6cc4\u9732\u4e00\u4e2a\u8bb0\u5f55 UUID \u4e0d\u63d0\u4f9b\u9274\u6743\u80fd\u529b\uff0c\u4e14\u8bfb\u9762\u9700\u6309\u521b\u5efa\u6765\u6e90\u8fc7\u6ee4\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/agent/autonomy/entities/agent-scheduled-delivery.entity.ts",
+    property: "createdBy",
+    kind: "not-a-credential",
+    note: "\u521b\u5efa\u4e3b\u4f53\u6807\u8bc6\u5b57\u7b26\u4e32\uff08\u5982 user:<username>\uff09\uff0c\u7528\u4e8e\u6309\u521b\u5efa\u4eba\u8fc7\u6ee4\u4e0e\u9274\u6743\uff1b\u6ce8\u91ca\u4e2d\u4e3b\u4f53/\u51ed\u636e\u5173\u8054\u8bcd\u89e6\u53d1\u542f\u53d1\u5f0f\uff0c\u503c\u672c\u8eab\u975e\u51ed\u636e\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/ai/entities/ai-quota-bucket.entity.ts",
+    property: "usedTokens",
+    kind: "not-a-credential",
+    note: "LLM \u5df2\u6d88\u8017 token \u914d\u989d\u8ba1\u6570\u5668\uff08integer\uff09\uff0c\u540d\u79f0\u542b tokens \u88ab\u542f\u53d1\u5f0f\u8bef\u6355\uff1b\u5b83\u662f\u7528\u91cf\u8ba1\u91cf\uff0c\u6cc4\u9732\u8ba1\u6570\u4e0d\u63d0\u4f9b\u9274\u6743\u80fd\u529b\uff0c\u4e14\u5e38\u89c4\u67e5\u8be2\u4e0e\u770b\u677f\u5fc5\u987b\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/ai/entities/ai-quota-rule.entity.ts",
+    property: "tokenBudget",
+    kind: "not-a-credential",
+    note: "\u914d\u989d\u89c4\u5219 token \u9884\u7b97\u4e0a\u9650\uff08\u6574\u6570\u914d\u7f6e\uff09\uff0c\u4e0d\u662f\u8ba4\u8bc1 token\uff1b\u914d\u989d\u7ba1\u7406\u4e0e\u9884\u5360\u8ba1\u7b97\u5fc5\u987b\u5e38\u89c4\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/ai/entities/ai-usage-ledger.entity.ts",
+    property: "tokensIn",
+    kind: "not-a-credential",
+    note: "LLM \u8f93\u5165 token \u7528\u91cf\u6574\u6570\u7edf\u8ba1\uff0c\u975e\u8ba4\u8bc1\u51ed\u636e\uff1b\u7528\u91cf\u53f0\u8d26\u67e5\u8be2\u5fc5\u987b\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/ai/entities/ai-usage-ledger.entity.ts",
+    property: "tokensOut",
+    kind: "not-a-credential",
+    note: "LLM \u8f93\u51fa token \u7528\u91cf\u6574\u6570\u7edf\u8ba1\uff0c\u975e\u8ba4\u8bc1\u51ed\u636e\uff1b\u7528\u91cf\u53f0\u8d26\u67e5\u8be2\u5fc5\u987b\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/ai/entities/ai-usage-ledger.entity.ts",
+    property: "cachedTokens",
+    kind: "not-a-credential",
+    note: "LLM \u7f13\u5b58\u547d\u4e2d token \u7528\u91cf\u6574\u6570\u7edf\u8ba1\uff0c\u975e\u8ba4\u8bc1\u51ed\u636e\uff1b\u7528\u91cf\u53f0\u8d26\u67e5\u8be2\u5fc5\u987b\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/app-authorizations/entities/app-refresh-token.entity.ts",
+    property: "expiresAt",
+    kind: "not-a-credential",
+    note: "\u5237\u65b0\u4ee4\u724c\u8bb0\u5f55\u7684\u5230\u671f\u65f6\u95f4\u6233\uff08\u5143\u6570\u636e\uff0c\u975e\u4ee4\u724c\u503c\uff09\uff1b\u9274\u6743\u8fc7\u671f\u5224\u65ad\u4e0e\u6e05\u7406\u626b\u63cf\u5fc5\u987b\u5e38\u89c4\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/app-authorizations/entities/app-refresh-token.entity.ts",
+    property: "replacedByHash",
+    kind: "hashed",
+    note: "\u88ab\u8f6e\u6362\u53d6\u4ee3\u7684\u65b0 refresh token \u7684\u54c8\u5e0c\u6458\u8981\uff08\u5217\u540d Hash \u4e0e\u6ce8\u91ca\u89e6\u53d1\u4fe1\u53f7\uff09\uff0c\u5b58\u7684\u662f\u4e0d\u53ef\u9006\u6458\u8981\u975e\u660e\u6587 token\uff0c\u4f9b\u8f6e\u6362\u94fe\u8ffd\u8e2a\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/approval-im/entities/approval-im-card.entity.ts",
+    property: "recipient",
+    kind: "not-a-credential",
+    note: "\u6536\u4ef6\u4eba\u5916\u90e8 IM id / \u7fa4\u5907\u6ce8\u6807\u8bc6\uff1b\u6ce8\u91ca\u300c\u4e0d\u843d\u660e\u6587\u5bc6\u94a5\u300d\u4e2d\u7684\u300c\u5bc6\u94a5\u300d\u4e8c\u5b57\u89e6\u53d1 comment \u4fe1\u53f7\uff0c\u5217\u672c\u8eab\u662f\u6536\u4ef6\u4eba\u6807\u8bc6\uff0c\u8bfb\u9762\u5361\u7247\u5217\u8868\u9700\u5c55\u793a\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/employee/entities/employee-trigger-run.entity.ts",
+    property: "errorSummary",
+    kind: "convention-only",
+    note: "\u89e6\u53d1\u5668\u8fd0\u884c\u5931\u8d25\u6458\u8981\uff08varchar 500\uff0c\u6ce8\u91ca\u5199\u660e\u4e0d\u542b\u5bc6\u94a5\u4f46\u65e0\u673a\u68b0\u8131\u654f\u51fd\u6570\u515c\u5e95\u2014\u2014\u6309\u7ea6\u5b9a\u7ea7\u5982\u5b9e\u767b\u8bb0\uff09\uff1b\u8bfb\u9762\u8fd0\u884c\u8be6\u60c5\u9700\u8981\u5c55\u793a\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/mcp-client/entities/mcp-client-server.entity.ts",
+    property: "credentialId",
+    kind: "not-a-credential",
+    note: "\u7ed1\u5b9a\u7684\u7528\u6237\u51ed\u636e\u5e93\u8bb0\u5f55 uuid \u5916\u952e\uff08\u4e0d\u662f\u51ed\u636e\u5bc6\u6587\u6216 token\uff09\uff1b\u670d\u52a1\u7aef\u51ed\u636e\u7ed1\u5b9a\u5143\u6570\u636e\u56de\u663e\u4e0e\u5173\u8054\u67e5\u8be2\u9700\u5e38\u89c4\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/user-credentials/entities/user-credential.entity.ts",
+    property: "refreshLeaseUntil",
+    kind: "not-a-credential",
+    note: "OAuth \u81ea\u52a8\u5237\u65b0\u79df\u7ea6\u5230\u671f\u65f6\u95f4\u6233\uff08\u79df\u7ea6\u4e92\u65a5\u5143\u6570\u636e\uff0c\u975e\u51ed\u636e\u503c\uff09\uff1b\u5237\u65b0\u79df\u7ea6\u62a2\u5360\u4e0e\u6062\u590d\u903b\u8f91\u9700\u5e38\u89c4\u8bfb\u53d6\u3002",
+  },
+  {
+    file: "apps/admin-api/src/modules/user-credentials/entities/user-credential.entity.ts",
+    property: "refreshLastError",
+    kind: "sanitized-at-write",
+    note: "\u5237\u65b0\u5931\u8d25\u539f\u56e0\u5199\u5165\u524d\u5df2\u8fc7 `sanitizeSecrets` \u8131\u654f\u5e76\u622a\u65ad 200 \u5b57\uff08credential-refresh.service.ts:414\uff09\uff0c\u5217\u91cc\u4e0d\u662f\u660e\u6587\u51ed\u636e\uff1b\u8be6\u60c5\u5c55\u793a\u9700\u8bfb\u53d6\u3002",
+  },
   // P4-A：`leaseFencingToken` 是 fencing token（单调租约版本号），不是凭据。
   // 它必须能被常规查询读取以做条件写比对（ADR-053），泄露不提供鉴权能力。
   {
