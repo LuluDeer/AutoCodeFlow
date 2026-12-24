@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Tabs } from 'antd';
+import { Button, Tabs } from 'antd';
 import { useTranslation } from 'react-i18next';
 import PageHeader from '../../components/PageHeader';
 import { PendingApprovalTable } from './components/PendingApprovalTable';
 import { RuleManagement } from './components/RuleManagement';
 import ApprovalImCardsPanel from '../approval-im/ApprovalImCardsPanel';
+import PolicySnapshotDrawer from './PolicySnapshotDrawer';
 
 /**
  * R40-W2 统一审批中心页面（ADMIN-only，路由挂载由 lead 包 `<RequireAdmin>`）。
@@ -18,12 +19,18 @@ import ApprovalImCardsPanel from '../approval-im/ApprovalImCardsPanel';
 export function ApprovalCenterPage() {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState('pending');
+  const [policyDrawerOpen, setPolicyDrawerOpen] = useState(false);
 
   return (
     <div>
       <PageHeader
         title={t('approvalCenter.title')}
         description={t('approvalCenter.subtitle')}
+        extra={
+          <Button onClick={() => setPolicyDrawerOpen(true)}>
+            {t('approvalCenter.policySnapshot.entry')}
+          </Button>
+        }
       />
       <Tabs
         activeKey={activeTab}
@@ -45,6 +52,10 @@ export function ApprovalCenterPage() {
             children: <ApprovalImCardsPanel />,
           },
         ]}
+      />
+      <PolicySnapshotDrawer
+        open={policyDrawerOpen}
+        onClose={() => setPolicyDrawerOpen(false)}
       />
     </div>
   );

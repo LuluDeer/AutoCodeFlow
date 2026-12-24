@@ -2954,6 +2954,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/approval-policy-snapshots/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 校验审批单当前落库策略指纹与 expectedFingerprint 是否一致（ADMIN） */
+        get: operations["ApprovalPolicySnapshotController_verify"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approval-policy-snapshots/{approvalKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页读取审批策略指纹证据链（时间正序；ADMIN 或 session 创建者可见） */
+        get: operations["ApprovalPolicySnapshotController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approval-policy-snapshots/{approvalKey}/record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 记录审批策略指纹（幂等；指纹变化追加漂移证据）
+         * @description 按审批单的 policyFingerprint + scope + toolName + argsDigest 计算 canonical sha256（不含 args 原文）；同 approvalKey 同指纹不重复写，指纹变化时追加 drift_detected。
+         */
+        post: operations["ApprovalPolicySnapshotController_record"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/artifacts": {
         parameters: {
             query?: never;
@@ -3149,6 +3203,26 @@ export interface paths {
          * @description 返回 CSV 文件附件。支持与列表接口相同的过滤条件。
          */
         get: operations["AuditController_exportCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/audit/resource/{resource}/{resourceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 按单资源句柄查询审计轨迹（逐资源归属校验）
+         * @description 按 (resource, resourceId) 精确过滤审计日志（同 GET /audit 的 {data,total} 信封，排序 createdAt DESC, id DESC，复用分页与 action/actionLike/result 过滤）。登录用户可访问，但逐资源校验归属：task / task_execution 仅任务 ownerUserId 或 ADMIN；project / project_member 仅项目 admin/owner 或 ADMIN；employee / employee_grant / employee_grant_request 仅持有 status=active 的 employee_grant 或 ADMIN；其它 resource 仅 ADMIN（fail-closed）。无权与资源不存在同形返回 403，不泄露存在性。只读 append-only 审计表。
+         */
+        get: operations["AuditController_findByResource"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8241,6 +8315,67 @@ export interface paths {
         put?: never;
         /** 手动触发凭据临期提醒扫描（仅 ADMIN，供排障 / 验收） */
         post: operations["MyTodoController_runCredentialReminders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/meeting-conclusions/notes/{noteId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取会议结构化结论 */
+        get: operations["MeetingConclusionsController_get"];
+        /**
+         * 创建或更新会议结构化结论
+         * @description 仅纪要实现者 / ADMIN；已定稿返回 409 INVALID_STATE。
+         */
+        put: operations["MeetingConclusionsController_upsert"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/meeting-conclusions/notes/{noteId}/finalize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 定稿会议结构化结论（finalized=false → true）
+         * @description 条件写 CAS；已定稿或不存在返回 409 / 404。
+         */
+        post: operations["MeetingConclusionsController_finalize"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/meeting-conclusions/notes/{noteId}/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 从既有纪要规则提取结构化结论
+         * @description 仅依据 content / decisions / actionItems，不编造；无可解析条目时降级并标记 degraded。同一 noteId 已有结论返回 409 DUPLICATE。
+         */
+        post: operations["MeetingConclusionsController_generate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -15274,6 +15409,49 @@ export interface components {
              */
             phrase: string;
         };
+        ApprovalPolicySnapshotListDto: {
+            items: components["schemas"]["ApprovalPolicySnapshotViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        ApprovalPolicySnapshotRecordDto: {
+            /** @description 本次调用是否追加了 drift_detected 证据 */
+            driftDetected: boolean;
+            /** @description 本次记录（或幂等命中）的 canonical sha256 指纹 */
+            fingerprint: string;
+            /**
+             * Format: uuid
+             * @description 本次写入的证据行 id（幂等返回既有 snapshot id）
+             */
+            snapshotId: string;
+        };
+        ApprovalPolicySnapshotVerifyDto: {
+            /** @description 当前落库策略指纹（无快照时为 null） */
+            currentFingerprint: string;
+            driftCount: number;
+            expectedFingerprint: string;
+            matched: boolean;
+            snapshotCount: number;
+        };
+        ApprovalPolicySnapshotViewDto: {
+            actorUserId?: string | null;
+            /** @description 审批幂等键 */
+            approvalKey: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            /** @description 当时审批策略的 canonical sha256 指纹 */
+            policyFingerprint: string;
+            /** @description 只追加证据载荷（漂移行只记前/后 hash，不含正文） */
+            policyJson: Record<string, never>;
+            /** Format: uuid */
+            sessionId?: string | null;
+            /** @enum {string} */
+            snapshotKind: "policy_snapshot" | "drift_detected";
+        };
         ApproveCardDto: {
             /** @description 批准时收紧后的授权范围（须为提案范围子集） */
             allowedScope?: components["schemas"]["PlanScopeDto"];
@@ -16478,6 +16656,22 @@ export interface components {
             templateId: string;
             /** @description 当时模板 items + severity 的 canonical sha256 */
             templateVersionHash: string;
+        };
+        ConclusionItemDto: {
+            /** @description 截止时间（ISO 8601，可选） */
+            dueAt?: string | null;
+            /** @description 负责人用户 id（可选） */
+            ownerUserId?: string | null;
+            text: string;
+        };
+        ConclusionRiskDto: {
+            /** @description 截止时间（ISO 8601，可选） */
+            dueAt?: string | null;
+            /** @description 负责人用户 id（可选） */
+            ownerUserId?: string | null;
+            /** @enum {string|null} */
+            severity?: "low" | "medium" | "high" | null;
+            text: string;
         };
         ConfigDeleteResultDto: {
             /** @description 成功时恒为 true —— 键不存在是 404，绝不会是 {deleted:false} */
@@ -22412,6 +22606,35 @@ export interface components {
             taskId?: string | null;
             title: string;
         };
+        MeetingConclusionViewDto: {
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: string;
+            decisions: components["schemas"]["ConclusionItemDto"][];
+            /** @description 是否降级（摘要来自原文截断，未识别到结构化结论） */
+            degraded: boolean;
+            /**
+             * @description 降级原因（degraded=true 时非空）
+             * @example 未识别到结构化结论，请手动补充
+             */
+            degradedReason?: string | null;
+            /** @description 是否已定稿 */
+            finalized: boolean;
+            /**
+             * Format: date-time
+             * @description 定稿时间
+             */
+            finalizedAt?: string | null;
+            id: string;
+            nextSteps: components["schemas"]["ConclusionItemDto"][];
+            noteId: string;
+            owners: components["schemas"]["ConclusionItemDto"][];
+            risks: components["schemas"]["ConclusionRiskDto"][];
+            /** @description 决议摘要 */
+            summary: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         MeetingDecisionInputDto: {
             /** @description 决议负责人（JWT 用户 id 字符串，可选） */
             ownerUserId?: string | null;
@@ -24194,6 +24417,16 @@ export interface components {
             toCloneId?: string | null;
             /** @description 目标员工 id（不得跨级提权） */
             toEmployeeId: string;
+        };
+        RecordApprovalPolicySnapshotDto: {
+            /** @description 参数摘要 sha256（缺省从 agent_approvals 行读取） */
+            argsDigest?: string | null;
+            /** @description 审批单上的策略指纹（缺省从 agent_approvals 行读取） */
+            policyFingerprint?: string | null;
+            /** @description 授权范围 once / session（缺省从 agent_approvals 行读取） */
+            scope?: string | null;
+            /** @description 工具名（缺省从 agent_approvals 行读取） */
+            toolName?: string | null;
         };
         RefreshTokenDto: {
             refreshToken: string;
@@ -27172,6 +27405,19 @@ export interface components {
             maxActive?: number | null;
             /** @description 滚动 30 天会话上限；null 清除该规则，省略保持原值 */
             monthlyRuns?: number | null;
+        };
+        UpsertMeetingConclusionDto: {
+            decisions?: components["schemas"]["ConclusionItemDto"][];
+            /**
+             * @description 标记结果来自降级提取（未识别到结构化结论时写入原因）
+             * @default false
+             */
+            degradedReason?: string | null;
+            nextSteps?: components["schemas"]["ConclusionItemDto"][];
+            owners?: components["schemas"]["ConclusionItemDto"][];
+            risks?: components["schemas"]["ConclusionRiskDto"][];
+            /** @description 决议摘要（非空） */
+            summary: string;
         };
         UpsertProjectMemberDto: {
             /**
@@ -32296,6 +32542,122 @@ export interface operations {
             };
         };
     };
+    ApprovalPolicySnapshotController_verify: {
+        parameters: {
+            query: {
+                /** @description 审批幂等键 */
+                approvalKey: string;
+                /** @description 64 位小写十六进制 sha256 */
+                expectedFingerprint: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalPolicySnapshotVerifyDto"];
+                };
+            };
+            /** @description APPROVAL_POLICY_SNAPSHOT_INVALID_FINGERPRINT */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description APPROVAL_POLICY_SNAPSHOT_APPROVAL_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ApprovalPolicySnapshotController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                snapshotKind?: "policy_snapshot" | "drift_detected";
+            };
+            header?: never;
+            path: {
+                approvalKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalPolicySnapshotListDto"];
+                };
+            };
+            /** @description APPROVAL_POLICY_SNAPSHOT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ApprovalPolicySnapshotController_record: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approvalKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordApprovalPolicySnapshotDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalPolicySnapshotRecordDto"];
+                };
+            };
+            /** @description APPROVAL_POLICY_SNAPSHOT_INVALID_FINGERPRINT */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description APPROVAL_POLICY_SNAPSHOT_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description APPROVAL_POLICY_SNAPSHOT_APPROVAL_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     ArtifactsController_listArtifactRows: {
         parameters: {
             query?: {
@@ -32643,6 +33005,45 @@ export interface operations {
                 };
                 content: {
                     "text/csv": string;
+                };
+            };
+        };
+    };
+    AuditController_findByResource: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按任务名模糊搜索 */
+                name?: string;
+                /** @description 按任务状态过滤 */
+                status?: string;
+                /** @description 按 runtime 过滤（python/node/shell） */
+                runtime?: string;
+                /** @description 按操作动作精确过滤（枚举值，走索引快路径） */
+                action?: string;
+                /** @description 按操作动作子串过滤（走全表扫描，仅自由输入时使用） */
+                actionLike?: string;
+                /** @description 按操作结果过滤 */
+                result?: "success" | "failure";
+            };
+            header?: never;
+            path: {
+                /** @description 资源类型（见归属规则；未知类型仅 ADMIN） */
+                resource: string;
+                /** @description 资源标识（UUID / 十进制整数 id / 单连字符组合） */
+                resourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedAuditLogsDto"];
                 };
             };
         };
@@ -41958,6 +42359,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CredentialReminderScanResultDto"];
+                };
+            };
+        };
+    };
+    MeetingConclusionsController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingConclusionViewDto"];
+                };
+            };
+        };
+    };
+    MeetingConclusionsController_upsert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertMeetingConclusionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingConclusionViewDto"];
+                };
+            };
+        };
+    };
+    MeetingConclusionsController_finalize: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingConclusionViewDto"];
+                };
+            };
+        };
+    };
+    MeetingConclusionsController_generate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingConclusionViewDto"];
                 };
             };
         };

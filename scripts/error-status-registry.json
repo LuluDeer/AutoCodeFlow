@@ -895,6 +895,60 @@
       "from": 404,
       "to": 404,
       "reason": "R47 Wave 10 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "APPROVAL_POLICY_SNAPSHOT_APPROVAL_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "APPROVAL_POLICY_SNAPSHOT_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "APPROVAL_POLICY_SNAPSHOT_INVALID_FINGERPRINT",
+      "from": 400,
+      "to": 400,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "APPROVAL_POLICY_SNAPSHOT_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MEETING_CONCLUSION_DUPLICATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MEETING_CONCLUSION_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MEETING_CONCLUSION_INVALID_CONTENT",
+      "from": 400,
+      "to": 400,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MEETING_CONCLUSION_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "MEETING_CONCLUSION_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
     }
   ],
   "fragments": {
@@ -1999,6 +2053,26 @@
         {
           "code": "APPROVAL_IM_SIGNATURE_INVALID",
           "status": 401
+        }
+      ]
+    },
+    "approval-policy-snapshot-codes": {
+      "codes": [
+        {
+          "code": "APPROVAL_POLICY_SNAPSHOT_APPROVAL_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "APPROVAL_POLICY_SNAPSHOT_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "APPROVAL_POLICY_SNAPSHOT_INVALID_FINGERPRINT",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_POLICY_SNAPSHOT_NOT_FOUND",
+          "status": 404
         }
       ]
     },
@@ -3636,6 +3710,26 @@
     },
     "meeting-notes-codes": {
       "codes": [
+        {
+          "code": "MEETING_CONCLUSION_DUPLICATE",
+          "status": 409
+        },
+        {
+          "code": "MEETING_CONCLUSION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "MEETING_CONCLUSION_INVALID_CONTENT",
+          "status": 400
+        },
+        {
+          "code": "MEETING_CONCLUSION_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "MEETING_CONCLUSION_NOT_FOUND",
+          "status": 404
+        },
         {
           "code": "MEETING_NOTES_FORBIDDEN",
           "status": 403

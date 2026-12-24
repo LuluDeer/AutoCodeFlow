@@ -444,4 +444,10 @@ export default {
   'audit.action.guardrail_tool_result_redacted': 'Tool result redacted or blocked by guardrail',
   'audit.action.kb_comment_annotation_validate': 'Validate document comment anchor',
   'audit.action.operation_quality_snapshot_generate': 'Generate operation quality snapshot',
+  'audit.action.approval_policy_drift_detected': 'Approval policy fingerprint drift detected',
+  'audit.action.approval_policy_snapshot': 'Record approval policy snapshot',
+  'audit.action.meeting_conclusion_finalize': 'Finalize structured meeting conclusion',
+  'audit.action.meeting_conclusion_generate': 'Generate structured meeting conclusion',
+  'audit.action.meeting_conclusion_upsert': 'Update structured meeting conclusion',
+  'audit.action.notification_payload_redacted': 'Notification outbound payload redacted',
 } as const;

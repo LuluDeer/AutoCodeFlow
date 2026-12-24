@@ -34,6 +34,7 @@ import {
   listMeetingNotes,
 } from '../../api/meetingNotes';
 import MeetingNoteEditor from './MeetingNoteEditor';
+import ConclusionPanel from './ConclusionPanel';
 import type { MeetingNote, MeetingNoteExport, MeetingNoteStatus } from './types';
 
 type StatusFilter = MeetingNoteStatus | 'all';
@@ -56,6 +57,9 @@ export default function MeetingNotesPanel() {
 
   const [exporting, setExporting] = useState<MeetingNoteExport | null>(null);
   const [exportLoading, setExportLoading] = useState<string | null>(null);
+
+  const [conclusionNote, setConclusionNote] = useState<MeetingNote | null>(null);
+  const [conclusionOpen, setConclusionOpen] = useState(false);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -84,6 +88,11 @@ export default function MeetingNotesPanel() {
   const openCreate = useCallback(() => {
     setEditing(null);
     setEditorOpen(true);
+  }, []);
+
+  const openConclusion = useCallback((note: MeetingNote) => {
+    setConclusionNote(note);
+    setConclusionOpen(true);
   }, []);
 
   const openEdit = useCallback((note: MeetingNote) => {
@@ -192,11 +201,14 @@ export default function MeetingNotesPanel() {
       {
         title: t('meetingNotes.column.actions'),
         key: 'actions',
-        width: 300,
+        width: 360,
         render: (_: unknown, record: MeetingNote) => (
           <Space size="small" wrap>
             <Button size="small" onClick={() => openEdit(record)}>
               {t('meetingNotes.editLabel')}
+            </Button>
+            <Button size="small" onClick={() => openConclusion(record)}>
+              {t('meetingNotes.conclusion.label')}
             </Button>
             {record.status === 'draft' ? (
               <Popconfirm
@@ -229,7 +241,7 @@ export default function MeetingNotesPanel() {
         ),
       },
     ],
-    [t, openEdit, handleFinalize, handleDelete, handleExport, exportLoading],
+    [t, openEdit, openConclusion, handleFinalize, handleDelete, handleExport, exportLoading],
   );
 
   return (
@@ -305,6 +317,15 @@ export default function MeetingNotesPanel() {
         }}
         onChanged={() => void load()}
         onExport={(note) => void handleExport(note)}
+      />
+
+      <ConclusionPanel
+        open={conclusionOpen}
+        note={conclusionNote}
+        onClose={() => {
+          setConclusionOpen(false);
+          setConclusionNote(null);
+        }}
       />
 
       <Modal

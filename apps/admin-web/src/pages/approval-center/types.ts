@@ -99,3 +99,58 @@ export interface CreateSlaRuleBody {
 
 /** PATCH /approval-center/sla-rules/:id 请求体。 */
 export type UpdateSlaRuleBody = Partial<CreateSlaRuleBody>;
+
+/** 审批策略指纹快照类型（与后端 CHECK 约束同口径）。 */
+export type ApprovalPolicySnapshotKind = 'policy_snapshot' | 'drift_detected';
+
+/** 审批策略指纹证据链单行视图。 */
+export interface ApprovalPolicySnapshot {
+  id: string;
+  approvalKey: string;
+  sessionId: string | null;
+  policyFingerprint: string;
+  snapshotKind: ApprovalPolicySnapshotKind;
+  policyJson: Record<string, unknown>;
+  actorUserId: string | null;
+  createdAt: string;
+}
+
+/** GET /approval-policy-snapshots/:approvalKey 响应信封。 */
+export interface ApprovalPolicySnapshotList {
+  items: ApprovalPolicySnapshot[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+/** POST /approval-policy-snapshots/:approvalKey/record 响应。 */
+export interface ApprovalPolicySnapshotRecordResult {
+  fingerprint: string;
+  driftDetected: boolean;
+  snapshotId: string;
+}
+
+/** GET /approval-policy-snapshots/verify 响应。 */
+export interface ApprovalPolicySnapshotVerifyResult {
+  matched: boolean;
+  currentFingerprint: string | null;
+  expectedFingerprint: string;
+  snapshotCount: number;
+  driftCount: number;
+}
+
+/** POST /approval-policy-snapshots/:approvalKey/record 请求体（可选覆盖四元组）。 */
+export interface RecordApprovalPolicySnapshotBody {
+  policyFingerprint?: string | null;
+  scope?: string | null;
+  toolName?: string | null;
+  argsDigest?: string | null;
+}
+
+/** GET /approval-policy-snapshots/:approvalKey 查询参数。 */
+export interface ListApprovalPolicySnapshotsParams {
+  page?: number;
+  pageSize?: number;
+  snapshotKind?: ApprovalPolicySnapshotKind;
+}

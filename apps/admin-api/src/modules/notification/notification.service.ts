@@ -34,8 +34,9 @@ import {
 import { AuditService } from "../audit/audit.service";
 // A-5: 出站正文脱敏（与 ai.service sanitizeLogs 同源正则，见 util 头注）
 import {
-  sanitizeNotificationPayload,
+  sanitizeNotificationPayloadWithSignals,
   sanitizeNotificationText,
+  detectNotificationRedaction,
 } from "./sanitize-notification-text.util";
 // 日志注入：title 用户可控，进单行日志前净化控制字符。
 import { sanitizeLogText } from "../../common/utils/execution-summary.util";
@@ -53,6 +54,11 @@ const SILENCE_CLEANUP_INTERVAL_MS = 60_000;
  * 实例 B 不生效」的窗口压到秒级；周期可由 env `SILENCE_REFRESH_MS` 调整。
  */
 const SILENCE_REFRESH_INTERVAL_MS = 15_000;
+
+/** W11-1: 通知出站脱敏命中审计（仅元数据白名单，绝不记原文/正文/vars）。 */
+const NOTIFICATION_REDACTION_AUDIT_ACTION = "notification.payload_redacted";
+const NOTIFICATION_REDACTION_AUDIT_RESOURCE = "notification_channel";
+const NOTIFICATION_REDACTION_RESOURCE_ID_MAX_CHARS = 64;
 
 export enum AlertLevel {
   INFO = "info",
@@ -409,7 +415,7 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
     // A-5: 出站脱敏单一收口点——errorSummary/日志原文里的 env 赋值、Bearer
     // token、长 hex/base64 密钥进 IM/邮件前掩码（模板渲染副本在
     // applyChannelTemplates 内同款处理）；普通文本逐字保留。
-    const base = this.sanitizeOutbound(payload);
+    const base = this.sanitizeOutbound(payload, "sendToChannels");
     const rendered = this.applyChannelTemplates(base, channels);
 
     const entries: Array<{
@@ -581,9 +587,69 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
   /**
    * A-5: 出站载荷脱敏（title/content 同源掩码，vars 不出站无需处理）。
    * sendToChannels 与 applyChannelTemplates 的渲染副本统一走这里。
+   *
+   * W11-1: 实际发生脱敏时记一条 append-only 审计（detail 严格白名单，
+   * fail-open 只 warn）；每次调用最多一条，title/content 合并计数。
    */
-  private sanitizeOutbound(p: NotificationPayload): NotificationPayload {
-    return sanitizeNotificationPayload(p);
+  private sanitizeOutbound(
+    p: NotificationPayload,
+    payloadKind:
+      | "sendToChannels"
+      | "sendWebhook"
+      | "testChannel"
+      | "channelTemplate" = "sendToChannels",
+    channel?: string,
+  ): NotificationPayload {
+    const { payload, signals } = sanitizeNotificationPayloadWithSignals(p);
+    if (signals.redactedFields.length > 0) {
+      this.recordNotificationRedactionAudit(
+        signals.redactedFields,
+        signals.matchCount,
+        payloadKind,
+        channel,
+      );
+    }
+    return payload;
+  }
+
+  /**
+   * W11-1: 通知出站脱敏命中信号落证。只写白名单元数据，审计失败只 warn
+   * （fail-open，绝不改变已发出的 payload）。
+   */
+  private recordNotificationRedactionAudit(
+    redactedFields: string[],
+    matchCount: number,
+    payloadKind: string,
+    channel?: string,
+  ): void {
+    if (!this.auditService) return;
+    try {
+      const detail: Record<string, unknown> = {
+        redactedFields: redactedFields.slice(0, 2),
+        matchCount: Math.trunc(matchCount),
+        payloadKind,
+      };
+      if (channel) detail.channel = channel.slice(0, 64);
+      void Promise.resolve(
+        this.auditService.log({
+          action: NOTIFICATION_REDACTION_AUDIT_ACTION,
+          resource: NOTIFICATION_REDACTION_AUDIT_RESOURCE,
+          resourceId: (channel || "outbound").slice(
+            0,
+            NOTIFICATION_REDACTION_RESOURCE_ID_MAX_CHARS,
+          ),
+          detail,
+        }),
+      ).catch((err: unknown) => {
+        this.logger.warn(
+          `notification redaction audit append failed (fail-open): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `notification redaction audit append failed (fail-open): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /**
@@ -617,20 +683,38 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
         const config = this.channelStore?.get(channel);
         if (!hasChannelTemplate(config)) continue;
         const next: NotificationPayload = { ...payload };
+        const redactedFields: string[] = [];
+        let matchCount = 0;
         if (config!.titleTemplate) {
           // A-5: 模板渲染副本同样出站脱敏（{{content}} 等变量可能夹带日志原文）
-          next.title = sanitizeNotificationText(
-            renderTemplate(config!.titleTemplate, payload.vars),
-          );
+          const raw = renderTemplate(config!.titleTemplate, payload.vars);
+          next.title = sanitizeNotificationText(raw);
+          const titleSignal = detectNotificationRedaction(raw);
+          if (titleSignal.redacted) {
+            redactedFields.push("title");
+            matchCount += titleSignal.matchCount;
+          }
         }
         if (config!.contentTemplate) {
-          next.content = sanitizeNotificationText(
-            renderTemplate(config!.contentTemplate, payload.vars),
-          );
+          const raw = renderTemplate(config!.contentTemplate, payload.vars);
+          next.content = sanitizeNotificationText(raw);
+          const contentSignal = detectNotificationRedaction(raw);
+          if (contentSignal.redacted) {
+            redactedFields.push("content");
+            matchCount += contentSignal.matchCount;
+          }
         }
         // 渲染后的渠道专属副本不再携带 vars（下游渠道不做二次渲染）
         delete next.vars;
         out[channel] = next;
+        if (redactedFields.length > 0) {
+          this.recordNotificationRedactionAudit(
+            redactedFields,
+            matchCount,
+            "channelTemplate",
+            channel,
+          );
+        }
       } catch (e) {
         this.logger.warn(
           `[templates] rendering failed for channel ${channel} — falling back to the default content: ${e instanceof Error ? e.message : String(e)}`,
@@ -669,7 +753,7 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
   ): Promise<ChannelDeliveryStatus> {
     // P2: 人工测试发送与 sendToChannels 同口径——出站 title/content 先脱敏，
     // 否则测试通道会把 secret 形态字符串原样发到目标渠道。
-    const safe = this.sanitizeOutbound(payload);
+    const safe = this.sanitizeOutbound(payload, "testChannel", channel);
     switch (channel) {
       case AlertChannel.EMAIL:
         return this.email.send(safe, configOverride);
@@ -1240,7 +1324,7 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
   ): Promise<ChannelDeliveryStatus> {
     // P2: 直发路径也必须走 A-5 出站脱敏——此前只有失败审计用了 safe 副本，
     // 实际发送仍是原始 payload；secret 形态字符串会原样进第三方 webhook。
-    const safe = this.sanitizeOutbound(payload);
+    const safe = this.sanitizeOutbound(payload, "sendWebhook", "webhook");
     const status = await this.webhook.send(safe, url);
     // WEBHOOK-METRIC: 业务出站（quota.maybeAlert 配 URL 时的主路径）必须进统一计数。
     // 在 blocked 抛错前先记，blocked 与扇出路径一样落成 result="blocked"。

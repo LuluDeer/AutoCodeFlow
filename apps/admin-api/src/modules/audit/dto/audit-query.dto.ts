@@ -1,8 +1,71 @@
-import { ApiPropertyOptional } from "@nestjs/swagger";
-import { IsIn, IsInt, IsOptional, IsString } from "class-validator";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  MinLength,
+} from "class-validator";
 import { Type } from "class-transformer";
 import { IsCalendarDate } from "../../../common/decorators/is-calendar-date.constraint";
 import { PaginationDto } from "../../../common/dto/pagination.dto";
+
+/**
+ * W11-4：`GET /audit/resource/:resource/:resourceId` 支持的受控资源类型白名单。
+ *
+ * 只列有明确归属判据的 8 类；其余 resource 一律 fail-closed（仅 ADMIN）。
+ * 与 `AuditResourceOwnership` 的分支一一对应。
+ */
+export const AUDIT_SCOPED_RESOURCES = [
+  "task",
+  "task_execution",
+  "project",
+  "project_member",
+  "employee",
+  "employee_grant",
+  "employee_grant_request",
+] as const;
+export type AuditScopedResource = (typeof AUDIT_SCOPED_RESOURCES)[number];
+
+/**
+ * 资源标识格式白名单（防注入 + 防误查）。
+ *
+ * 仓内上述 8 类资源的 audit_logs.resourceId 实际只可能是：
+ *   · UUID（`tasks.id` / `task_executions.id` / `project.id` / `employee.id` /
+ *     授权与申请行的 id）；
+ *   · 十进制整数 id 串（部分历史员工/任务审计写整数 id）；
+ *   · 带一个连字符的 UUID 组合（如 `employeeId-grantId` / `employeeId-requestId`）。
+ * 故 `^[A-Za-z0-9][A-Za-z0-9-]{0,99}$` 既覆盖全部合法形态，又挡掉引号、
+ * 空格、SQL 元字符、路径分隔符与超长串；所有值仍以绑定参数进 SQL。
+ */
+export const AUDIT_RESOURCE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/;
+
+/** `GET /audit/resource/:resource/:resourceId` 的查询参数（分页 + 可选过滤）。 */
+export class AuditResourceQueryDto extends PaginationDto {
+  @ApiPropertyOptional({
+    description: "按操作动作精确过滤（枚举值，走索引快路径）",
+  })
+  @IsOptional()
+  @IsString()
+  action?: string;
+
+  @ApiPropertyOptional({
+    description: "按操作动作子串过滤（走全表扫描，仅自由输入时使用）",
+  })
+  @IsOptional()
+  @IsString()
+  actionLike?: string;
+
+  @ApiPropertyOptional({
+    enum: ["success", "failure"],
+    description: "按操作结果过滤",
+  })
+  @IsOptional()
+  @IsIn(["success", "failure"])
+  result?: "success" | "failure";
+}
 
 /**
  * Query DTO for GET /audit.
@@ -124,4 +187,31 @@ export class AuditQueryDto extends PaginationDto {
   @IsOptional()
   @IsString()
   cursor?: string;
+}
+
+/**
+ * W11-4：`GET /audit/resource/:resource/:resourceId` 的路径参数白名单。
+ *
+ * 与 `AuditResourceQueryDto` 并列放在本文件（而非另建 dto 文件）：
+ * 二者是同一个受控读面的入口契约，且 `AUDIT_SCOPED_RESOURCES` /
+ * `AUDIT_RESOURCE_ID_PATTERN` 由控制器与归属校验共用。
+ *
+ * `resource` 允许**全部**受控资源以外的字符串通过（仅限制长度与字符集），
+ * 由归属判定层 fail-closed 成「仅 ADMIN」——若在此用 @IsIn 拦截，未知
+ * resource 会返回 400 而非「仅 ADMIN 可读」，与契约不符。
+ */
+export class AuditResourceParamsDto {
+  @ApiProperty({ description: "资源类型（见归属规则；未知类型仅 ADMIN）" })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  @Matches(/^[a-z][a-z0-9_]*$/)
+  resource: string;
+
+  @ApiProperty({
+    description: "资源标识（UUID / 十进制整数 id / 单连字符组合）",
+  })
+  @IsString()
+  @Matches(AUDIT_RESOURCE_ID_PATTERN)
+  resourceId: string;
 }

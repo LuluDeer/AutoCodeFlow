@@ -305,6 +305,8 @@
 | 1790000000315 | CreateDocumentAnnotations | W9-7 文档批注锚点与未解决优先排序 | 本轮预留（R46 Wave 9；落盘 `1790000000315-CreateDocumentAnnotations.ts`） |
 | 1790000000316 | CreateComplianceEvidence | W9-8 合规巡检策略指纹与证据链 | 本轮预留（R46 Wave 9；落盘 `1790000000316-CreateComplianceEvidence.ts`） |
 | 1790000000317 | CreatePersonalAutomationSchedules | W10-2 个人自动化 schedule 定时计划与运行台账 | 本轮预留（R47 Wave 10；落盘 `1790000000317-CreatePersonalAutomationSchedules.ts`） |
+| 1790000000318 | CreateApprovalPolicySnapshots | W11-2 审批策略指纹与漂移复查 | 本轮预留（R48 Wave 11；落盘 `1790000000318-CreateApprovalPolicySnapshots.ts`） |
+| 1790000000319 | CreateMeetingConclusions | W11-3 会议结论结构化（决议/风险/负责人/后续步骤） | 本轮预留（R48 Wave 11；落盘 `1790000000319-CreateMeetingConclusions.ts`） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

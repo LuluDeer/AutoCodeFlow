@@ -10,10 +10,12 @@ import type {
   CreateMeetingNotePayload,
   ListMeetingNotesQuery,
   MeetingActionItemTaskResult,
+  MeetingConclusion,
   MeetingNote,
   MeetingNoteExport,
   MeetingNoteListResponse,
   UpdateMeetingNotePayload,
+  UpsertMeetingConclusionPayload,
 } from '../pages/meeting-notes/types';
 
 /** 分页列出可见纪要（非管理员只返回自己组织 / 创建 / 参与的）。 */
@@ -65,4 +67,38 @@ export function createTaskForActionItem(
 /** 导出 Markdown 文本（供复制 / 下载）。 */
 export function exportMeetingNote(id: string): Promise<MeetingNoteExport> {
   return client.get<MeetingNoteExport>(`/meeting-notes/${encodeURIComponent(id)}/export`);
+}
+
+/** 从既有纪要规则提取结构化结论；已存在返回 409 MEETING_CONCLUSION_DUPLICATE。 */
+export function generateMeetingConclusion(noteId: string): Promise<MeetingConclusion> {
+  return client.post<MeetingConclusion>(
+    `/meeting-conclusions/notes/${encodeURIComponent(noteId)}/generate`,
+    {},
+  );
+}
+
+/** 读取结构化结论；不可见 / 未生成均为 404。 */
+export function getMeetingConclusion(noteId: string): Promise<MeetingConclusion> {
+  return client.get<MeetingConclusion>(
+    `/meeting-conclusions/notes/${encodeURIComponent(noteId)}`,
+  );
+}
+
+/** 创建或更新结构化结论；已定稿返回 409 MEETING_CONCLUSION_INVALID_STATE。 */
+export function upsertMeetingConclusion(
+  noteId: string,
+  body: UpsertMeetingConclusionPayload,
+): Promise<MeetingConclusion> {
+  return client.put<MeetingConclusion>(
+    `/meeting-conclusions/notes/${encodeURIComponent(noteId)}`,
+    body,
+  );
+}
+
+/** 定稿结构化结论；重复定稿返回 409。 */
+export function finalizeMeetingConclusion(noteId: string): Promise<MeetingConclusion> {
+  return client.post<MeetingConclusion>(
+    `/meeting-conclusions/notes/${encodeURIComponent(noteId)}/finalize`,
+    {},
+  );
 }

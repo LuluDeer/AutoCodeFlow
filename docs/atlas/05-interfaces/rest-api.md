@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-24 · 对应代码: apps/admin-api/src/modules/*（**136** 个 controller 文件，**108** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-24 · 对应代码: apps/admin-api/src/modules/*（**139** 个 controller 文件，**111** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量操作与路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -595,6 +595,14 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 
 - [README.md](README.md)（鉴权速查、OpenAPI 链）· [mcp-tools.md](mcp-tools.md) · [cli.md](cli.md) · [sdks.md](sdks.md)
 - 手册全文：`docs/api-reference.md`；模块细节：[../01-apps/admin-api/modules/](../01-apps/admin-api/README.md)
+
+## R48 Wave 11 企业场景补登（2026-12-24）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/approval-policy-snapshots` | JWT（ADMIN 或审批 session 创建者；verify ADMIN） | 审批策略指纹快照、漂移检测与证据链复查 |
+| `/meeting-conclusions` | JWT（组织者/创建者/ADMIN 写；参与人只读） | 会议结构化结论（决议/风险/负责人/后续步骤）生成、编辑与定稿 |
+| `/audit/resource/:resource/:resourceId` | JWT（按单资源归属校验） | 审计单资源受控读面，全局列表仍 ADMIN-only |
 
 ## R47 Wave 10 企业场景补登（2026-12-24）
 

@@ -14,6 +14,20 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-24 · Wave 11 / R48 通知脱敏审计与参考库候选 #4/#7/#8/#9 落地）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 10 (`bc887f2da`) 之上叠加本轮（本地未提交）。迁移 `1790000000318`–`0319` 共 2 个新建，总量 269 → **271**；真 PG `autoflow_r48_pg` 实查 271 条已应用、最新 `CreateMeetingConclusions1790000000319`。 |
+| W11-1 通知侧脱敏命中入审计（候选 #4 剩余部分） | `sanitize-notification-text.util.ts` 新增 `sanitizeNotificationPayloadWithSignals` / `detectNotificationRedaction`（规则本体仍唯一在 `sanitize-secrets.util.ts`，`check-sanitize-parity.mjs` 全绿）；`NotificationService.sanitizeOutbound` / `applyChannelTemplates` 与 `NotificationConfigService.sendTest` 在发生实际脱敏时写 `notification.payload_redacted`（resource `notification_channel`），detail 严格白名单 `channel`/`redactedFields`/`matchCount`/`payloadKind`，绝不含原文与正文，fail-open。通知单测 371 例 + 真 PG `notification-redaction-audit-real-pg.spec.ts` 3/3。 |
+| W11-2 审批策略指纹与漂移复查（候选 #8） | 迁移 318 `approval_policy_snapshots`；canonical sha256 指纹（身份四元组不含 args 原文）；`POST /approval-policy-snapshots/:approvalKey/record`（同 hash 幂等、异 hash 追加 `drift_detected`）、`GET /:approvalKey`、`GET /verify`（ADMIN）；审批中心页「策略指纹」抽屉；`decideOne` 可选调用、fail-open。**OpenAPI 导出抓出并修复 DI 装配缺陷**：`ApprovalCenterModule` 补注册 `AgentApproval` / `AgentSession` 仓储（仍不 imports AgentModule，无新环）；22 例单测全绿。 |
+| W11-3 会议结论结构化（候选 #9） | 迁移 319 `meeting_conclusions`；`POST /meeting-conclusions/notes/:noteId/generate`（纯规则提取，识别「决议/风险/待办/下一步」→ 回退 decisions+actionItems → 降级不编造）、`PUT`、`GET`、`POST /finalize`（`finalized=false` CAS）；`ConclusionPanel` 编辑/定稿与降级提示；12 例单测全绿；upsert 已改为带 `finalized=false` 谓词的条件 UPDATE（无整行回写）。 |
+| W11-4 审计单资源受控读（候选 #7） | `GET /audit/resource/:resource/:resourceId`：按 `tasks.ownerUserId` / `project_members.role` / `employee_grant.status='active'` 归属放行，其它 resource fail-closed 仅 ADMIN；无权与不存在同形 403 固定文案、不触审计表；全局列表与导出仍 ADMIN-only；13 例单测、审计域 190 例全绿。 |
+| W11-5 第 4 级浏览器真机复验 | `wave7-pages-real-stack.spec.ts` 扩至 **6/6 通过**：追加 `POST /guardrails/evaluate-structured` 前端结构化预览（真实 DOM 脱敏 JSON + `redactedKeys` + HTTP 200 一致）与全新库内置策略种子（2 条 `builtin=true`）两条用例，证据 `artifacts/verification/wave7-browser/chromium-05-*` 与 `chromium-06-*`。 |
+| 共享契约收口 | `ERROR_CATALOG` 841 → **850**（+9：`APPROVAL_POLICY_SNAPSHOT_CODES` 4 + `MEETING_CONCLUSION_CODES` 5），登记表 850/850、zh/en 各 850 码；审计 310 → **316 action / 67 域**（+6 action、+3 域）；`check-enum-drift` ALLOWLIST +2；`JWT_ONLY_API_KEY_PATHS` +2；REST 地图 139 controller / 111 前缀；Atlas 271 迁移自述；OpenAPI 英文映射 +32 条、注入 **5313** 处 `x-i18n-en`，响应 schema 覆盖 **811/871（93.1%）**，`api-types.ts` 与 `docs/api-reference.md` 附录（723 路径）重生成；ADR-026 基线 49→51（2 处纯 INSERT）。 |
+| 验收级别与实测 | **第 4 级浏览器真机**：6/6。**第 3 级真 PG**：271 迁移全应用；`notification-redaction-audit-real-pg.spec.ts` 3/3 真落 `audit_logs` 且 detail 无原文。**第 2 级单测**：通知 371、审批 22、会议结论 22、审计 190 例全绿；`make check` 10/10、web 全量 vitest 672/672 文件 / 5572 passed + 1 skipped；跨面守卫（审计/接口图/Atlas/条件写/enum drift/错误格式与 i18n/cron/模块环/事件目录/OpenAPI 英文注入/API 参考/sanitize parity）全绿。 |
+| 已知边界 | ① 通知脱敏审计为 fire-and-forget（进程异常退出可能丢最后一条）；② W11-2/3 业务未做逐切片真 PG 进程内断言（仅迁移应用）；③ 审计单资源读面 `employee*` 走「存在任一 active grant」而非精确 resourceId 核对，detail 未逐字段脱敏；④ 浏览器为 Vite dev 产物而非生产静态构建，未覆盖执行器/LLM 链路；⑤ 规则级去抖仍为进程内内存态，多副本不共享。 |
+
 ## 本次交接（2026-12-24 · Wave 10 / R47 最小可验收闭环）
 
 | 项 | 内容 |

@@ -424,4 +424,10 @@ export default {
   'audit.action.guardrail_tool_result_redacted': '工具结果被安全护栏脱敏或阻断',
   'audit.action.kb_comment_annotation_validate': '校验文档批注锚点',
   'audit.action.operation_quality_snapshot_generate': '生成运行质量汇总快照',
+  'audit.action.approval_policy_drift_detected': '审批策略指纹漂移',
+  'audit.action.approval_policy_snapshot': '记录审批策略指纹快照',
+  'audit.action.meeting_conclusion_finalize': '定稿会议结构化结论',
+  'audit.action.meeting_conclusion_generate': '生成会议结构化结论',
+  'audit.action.meeting_conclusion_upsert': '更新会议结构化结论',
+  'audit.action.notification_payload_redacted': '通知出站载荷脱敏',
 } as const;

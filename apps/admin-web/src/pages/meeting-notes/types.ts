@@ -84,3 +84,43 @@ export interface MeetingNoteExport {
   fileName: string;
   content: string;
 }
+
+/** 结构化结论条目（对齐 `ConclusionItemDto`）。 */
+export interface MeetingConclusionItem {
+  text: string;
+  ownerUserId?: string | null;
+  dueAt?: string | null;
+}
+
+/** 风险条目（对齐 `ConclusionRiskDto`）。 */
+export interface MeetingConclusionRisk extends MeetingConclusionItem {
+  severity?: 'low' | 'medium' | 'high' | null;
+}
+
+/** 结构化结论视图（对齐 `MeetingConclusionViewDto`）。 */
+export interface MeetingConclusion {
+  id: string;
+  noteId: string;
+  summary: string;
+  decisions: MeetingConclusionItem[];
+  risks: MeetingConclusionRisk[];
+  owners: MeetingConclusionItem[];
+  nextSteps: MeetingConclusionItem[];
+  degraded: boolean;
+  degradedReason: string | null;
+  finalized: boolean;
+  finalizedAt: string | null;
+  createdByUserId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 结构化结论写入载荷（对齐 `UpsertMeetingConclusionDto`）。 */
+export interface UpsertMeetingConclusionPayload {
+  summary: string;
+  decisions?: MeetingConclusionItem[];
+  risks?: MeetingConclusionRisk[];
+  owners?: MeetingConclusionItem[];
+  nextSteps?: MeetingConclusionItem[];
+  degradedReason?: string | null;
+}

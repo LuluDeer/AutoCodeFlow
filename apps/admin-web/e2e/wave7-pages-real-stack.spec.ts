@@ -21,6 +21,11 @@
  * 这一产品缺口，再经真实 API 创建一条 `secret` 规则策略来驱动 UI 测试预览的
  * 命中/脱敏路径——不以「内置策略可见」作假绿。
  *
+ * ## R48 更新（W10-5 第 4 级复验）
+ * `GuardrailsService.onModuleInit` 现已幂等写入两条 `builtin=true` 策略，
+ * 用例 6 在全新迁移库上复验种子与页面「内置」标记；用例 5 复验
+ * `POST /api/guardrails/evaluate-structured` 的结构化容器前端预览闭环。
+ *
  * ## 验收级别（诚实标注）
  *   - 第 4 级：真浏览器 + 真 vite dev 产物 + 真 Nest API + 真 PG/Redis；
  *   - 不证明：执行器/LLM 链路、公告跨用户已读回执、审批闭环。
@@ -286,11 +291,15 @@ test.describe('R46 Wave 6/7 企业场景页面真栈浏览器验收', () => {
     await expect(page.getByTestId('guardrails-page')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('page-header')).toContainText('内容安全护栏');
     await expect(page.getByRole('tab', { name: '策略管理' })).toBeVisible();
-    const policiesTable = page.locator('.ant-table');
     // 页面「内置」标签仅在 builtin=true 的行渲染（GuardrailsPanel.tsx:145）。
+    // 若当前库同时存在已修复的内置策略种子，则严格断言「内置」标记；
+    // 否则如实记录 R46 缺口，不以「内置策略可见」作假绿。
+    const policiesTable = page.locator('.ant-table');
     const embeddedTagCount = await policiesTable.locator('tbody .ant-tag').filter({ hasText: /^内置$/ }).count();
     ev.domAssertions.builtinTagCount = embeddedTagCount;
-    if (embeddedTagCount === 0) {
+    if (initial.items.some((p) => p.builtin)) {
+      expect(embeddedTagCount, '存在 builtin=true 策略时页面必须渲染「内置」标签').toBeGreaterThanOrEqual(2);
+    } else {
       ev.gaps.push('策略列表未见「内置」标签：当前 admin-api 安装态无 builtin=true 策略种子（迁移只建表，createPolicy 恒写 builtin=false）；本用例经真实 API 创建 secret 策略驱动 UI 预览命中/脱敏路径，未假绿「内置策略可见」。');
       log(ev, 'gap: no builtin policy tag rendered in fresh DB');
     }
@@ -466,5 +475,190 @@ test.describe('R46 Wave 6/7 企业场景页面真栈浏览器验收', () => {
 
     expect(pageErrors, pageErrors.join('\n')).toEqual([]);
     saveEvidence(ev, '04-navigation.json');
+  });
+
+  test('5. /guardrails 结构化容器模式 → POST /evaluate-structured 200 → DOM 脱敏结论与路径', async ({ page, request }, testInfo) => {
+    const health = await requireRealStack(request);
+    const ev = makeEvidence(testInfo.project.name);
+    const pageErrors: Error[] = [];
+    page.on('pageerror', (e) => pageErrors.push(e));
+    await page.addInitScript(() => localStorage.setItem('autoflow-lang', 'zh'));
+
+    const token = await apiLogin(request, ADMIN_USER, ADMIN_PASS);
+    const hdr = authHeader(token);
+    log(ev, `admin login via ${health}`);
+
+    await browserLogin(page, ADMIN_USER, ADMIN_PASS);
+    await page.goto('/guardrails');
+    await expect(page.getByTestId('guardrails-page')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('page-header')).toContainText('内容安全护栏');
+
+    // 切到「测试预览」→「结构化容器」模式
+    await page.getByRole('tab', { name: '测试预览' }).click();
+    const previewPanel = page.getByRole('tabpanel', { name: '测试预览' });
+    await previewPanel.getByTestId('guardrail-preview-mode').getByText('结构化容器', { exact: true }).click();
+    await expect(previewPanel.getByText('容器类型')).toBeVisible({ timeout: 10_000 });
+
+    // 使用默认 JSON（含 API_KEY: sk-live-... / Authorization / DB_URL: postgres://u:pass@host/db），
+    // 并修改非敏感 NOTE 字段以证明 UI 输入确实进入真实请求体。
+    const recordBox = previewPanel.getByRole('textbox', { name: '容器 JSON' });
+    const defaultJson = await recordBox.inputValue();
+    expect(defaultJson).toContain('sk-live-');
+    expect(defaultJson).toContain('postgres://u:pass@host:5432/db');
+    const customNote = `R48 真机结构化预览 ${RUN_ID}`;
+    const submittedJson = JSON.stringify(
+      { ...(JSON.parse(defaultJson) as Record<string, unknown>), NOTE: customNote },
+      null,
+      2,
+    );
+    await recordBox.fill(submittedJson);
+    ev.domAssertions.structuredInput = {
+      apiKeyContainsSkLive: true,
+      dbUrlContainsPass: true,
+      note: customNote,
+    };
+
+    // 捕获真实前端发起的 POST /api/guardrails/evaluate-structured
+    const [evalResp] = await Promise.all([
+      page.waitForResponse(
+        (resp) =>
+          resp.url().includes('/api/guardrails/evaluate-structured') &&
+          resp.request().method() === 'POST',
+        { timeout: 20_000 },
+      ),
+      previewPanel.getByTestId('guardrail-evaluate').click(),
+    ]);
+    expect(evalResp.status(), 'POST /api/guardrails/evaluate-structured 必须为 200').toBe(200);
+    const evaluated = await apiData<{
+      action: string;
+      blocked: boolean;
+      redacted: Record<string, unknown>;
+      redactedKeys: string[];
+      hits: Array<{ ruleLabel: string; excerpt: string }>;
+    }>(evalResp);
+    expect(evaluated.action, '结构化预览结论必须为 redact').toBe('redact');
+    expect(evaluated.blocked).toBe(false);
+    for (const key of ['API_KEY', 'Authorization', 'DB_URL']) {
+      expect(evaluated.redactedKeys, `redactedKeys 必须含 ${key}`).toContain(key);
+    }
+    expect(evaluated.redacted.API_KEY).toBe('[REDACTED]');
+    expect(evaluated.redacted.Authorization).toBe('[REDACTED]');
+    expect(evaluated.redacted.NOTE).toBe(customNote);
+    expect(JSON.stringify(evaluated.redacted)).not.toContain('sk-live-');
+    expect(JSON.stringify(evaluated.redacted)).not.toContain('pass@host');
+    expect(evaluated.hits.every((h) => !h.excerpt.includes('sk-live-'))).toBe(true);
+    ev.httpAssertions.evaluateStructured = {
+      status: evalResp.status(),
+      action: evaluated.action,
+      blocked: evaluated.blocked,
+      redactedKeys: evaluated.redactedKeys,
+      redacted: evaluated.redacted,
+      hits: evaluated.hits.map((h) => h.ruleLabel),
+    };
+    log(ev, `POST /api/guardrails/evaluate-structured 200 action=${evaluated.action} keys=${evaluated.redactedKeys.join(',')}`);
+
+    // 真实 DOM 断言：结论 / 脱敏路径标签 / 脱敏后 JSON 与 HTTP 响应一致且不含原文
+    await expect(previewPanel.getByText('结论')).toBeVisible({ timeout: 15_000 });
+    await expect(previewPanel.getByText('脱敏', { exact: true }).first()).toBeVisible();
+    await expect(previewPanel.getByText('脱敏 / 截断路径')).toBeVisible();
+    for (const key of ['API_KEY', 'Authorization', 'DB_URL']) {
+      await expect(previewPanel.locator('.ant-tag').filter({ hasText: new RegExp(`^${key}$`) }).first(),
+        `脱敏路径标签 ${key} 必须在 DOM 可见`).toBeVisible();
+    }
+    const redactedBox = previewPanel.getByRole('textbox', { name: '脱敏后 JSON' });
+    await expect(redactedBox).toBeVisible();
+    const domRedactedJson = await redactedBox.inputValue();
+    expect(JSON.parse(domRedactedJson)).toEqual(evaluated.redacted);
+    expect(domRedactedJson).not.toContain('sk-live-');
+    expect(domRedactedJson).not.toContain('pass@host');
+    await expect(previewPanel.getByText('命中规则').first()).toBeVisible();
+    await expect(previewPanel.getByText('secret:sk', { exact: false }).first()).toBeVisible();
+    await shot(page, ev, '05-guardrails-structured-preview');
+    ev.domAssertions.structuredResult = {
+      actionTag: '脱敏',
+      redactedKeys: ['API_KEY', 'Authorization', 'DB_URL'],
+      redactedJsonMatchesHttp: true,
+      rawSecretLeaked: false,
+      hitRuleVisible: 'secret:sk',
+    };
+    log(ev, 'structured preview DOM shows action=redact, redactedKeys and redacted JSON without raw secret');
+
+    // 真实 HTTP 独立回读（与前端请求一致，persist=false 不写命中记录）
+    const verifyResp = await request.post(`${API_BASE}/api/guardrails/evaluate-structured`, {
+      headers: hdr,
+      data: { kind: 'env', record: JSON.parse(submittedJson), direction: 'input' },
+    });
+    expect(verifyResp.status()).toBe(200);
+    const verified = await apiData<{ action: string; redacted: Record<string, unknown>; redactedKeys: string[] }>(verifyResp);
+    expect(verified.action).toBe('redact');
+    expect(verified.redacted).toEqual(evaluated.redacted);
+    expect(verified.redactedKeys).toEqual(evaluated.redactedKeys);
+    ev.httpAssertions.evaluateStructuredReadback = {
+      status: verifyResp.status(),
+      action: verified.action,
+      redactedKeys: verified.redactedKeys,
+    };
+
+    expect(pageErrors, pageErrors.join('\n')).toEqual([]);
+    saveEvidence(ev, '05-guardrails-structured.json');
+  });
+
+  test('6. 全新迁移库护栏内置策略种子：GET /policies builtin=true + 页面「内置」标记', async ({ page, request }, testInfo) => {
+    const health = await requireRealStack(request);
+    const ev = makeEvidence(testInfo.project.name);
+    const pageErrors: Error[] = [];
+    page.on('pageerror', (e) => pageErrors.push(e));
+    await page.addInitScript(() => localStorage.setItem('autoflow-lang', 'zh'));
+
+    const token = await apiLogin(request, ADMIN_USER, ADMIN_PASS);
+    const hdr = authHeader(token);
+    log(ev, `admin login via ${health}`);
+
+    // 真实 HTTP：全新迁移库启动后 onModuleInit 幂等写入两条内置策略
+    const policiesResp = await request.get(`${API_BASE}/api/guardrails/policies`, { headers: hdr });
+    expect(policiesResp.status()).toBe(200);
+    const policies = await apiData<{
+      items: Array<{ id: string; name: string; builtin: boolean; action: string; enabled: boolean; priority: number }>;
+      total: number;
+    }>(policiesResp);
+    const builtins = policies.items.filter((p) => p.builtin);
+    expect(builtins.length, '全新迁移库必须存在 builtin=true 的内置策略').toBeGreaterThanOrEqual(2);
+    for (const name of ['内置：密钥与凭据脱敏', '内置：个人敏感信息脱敏']) {
+      const found = builtins.find((p) => p.name === name);
+      expect(found, `内置策略 ${name} 必须存在`).toBeTruthy();
+      expect(found!.action).toBe('redact');
+      expect(found!.enabled).toBe(true);
+    }
+    ev.httpAssertions.builtinPolicies = {
+      total: policies.total,
+      builtinCount: builtins.length,
+      items: builtins.map((p) => ({ id: p.id, name: p.name, action: p.action, priority: p.priority })),
+    };
+    log(ev, `GET /api/guardrails/policies builtin=${builtins.length} (${builtins.map((p) => p.name).join('; ')})`);
+
+    // 真实 DOM：策略列表可见「内置」标记与内置策略名
+    await browserLogin(page, ADMIN_USER, ADMIN_PASS);
+    await page.goto('/guardrails');
+    await expect(page.getByTestId('guardrails-page')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('page-header')).toContainText('内容安全护栏');
+    const policiesTable = page.locator('.ant-table');
+    const builtinTags = policiesTable.locator('tbody .ant-tag').filter({ hasText: /^内置$/ });
+    await expect(builtinTags.first(), '策略列表必须渲染「内置」标记').toBeVisible({ timeout: 15_000 });
+    expect(await builtinTags.count(), '至少两条内置策略行应带「内置」标记').toBeGreaterThanOrEqual(2);
+    for (const name of ['内置：密钥与凭据脱敏', '内置：个人敏感信息脱敏']) {
+      const row = tableRowWithText(page, policiesTable, name);
+      await expect(row, `策略列表必须可见 ${name}`).toBeVisible({ timeout: 15_000 });
+      await expect(row).toContainText('内置');
+      await expect(row).toContainText('脱敏');
+    }
+    await shot(page, ev, '06-guardrails-builtin-seed');
+    ev.domAssertions.builtinSeed = {
+      builtinTagCount: await builtinTags.count(),
+      names: ['内置：密钥与凭据脱敏', '内置：个人敏感信息脱敏'],
+    };
+    log(ev, 'guardrails policy list renders builtin tags and builtin policy names');
+
+    expect(pageErrors, pageErrors.join('\n')).toEqual([]);
+    saveEvidence(ev, '06-guardrails-builtin-seed.json');
   });
 });

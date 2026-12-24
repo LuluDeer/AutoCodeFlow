@@ -34,3 +34,72 @@ export function sanitizeNotificationPayload<
     content: sanitizeNotificationText(payload.content),
   };
 }
+
+/**
+ * W11-1：脱敏命中信号（只统计，不新增任何规则）。
+ *
+ * 以 `sanitizeNotificationText` 的输出与原文差值判定是否发生脱敏；`[REDACTED…]`
+ * 标记计数作为命中次数（原文自带标记时按差值扣除，至少为 1）。
+ * `changedFields` 仅含 `title`/`content` 中真正变化的字段；供通知出站写
+ * append-only 审计使用，绝不把正文带回审计。
+ */
+export interface NotificationRedactionSignals {
+  payload: { title: string; content: string };
+  redactedFields: string[];
+  matchCount: number;
+}
+
+const REDACTION_MARKER_RE = /\[REDACTED(?:_[A-Z_]+)?\]/g;
+
+function countRedactionMarkers(text: string): number {
+  return (text.match(REDACTION_MARKER_RE) ?? []).length;
+}
+
+export function sanitizeNotificationPayloadWithSignals<
+  T extends { title: string; content: string },
+>(payload: T): { payload: T; signals: NotificationRedactionSignals } {
+  const title = sanitizeNotificationText(payload.title);
+  const content = sanitizeNotificationText(payload.content);
+  const changedFields: string[] = [];
+  let matchCount = 0;
+  if (title !== payload.title) {
+    changedFields.push("title");
+    matchCount += Math.max(
+      1,
+      countRedactionMarkers(title) - countRedactionMarkers(payload.title),
+    );
+  }
+  if (content !== payload.content) {
+    changedFields.push("content");
+    matchCount += Math.max(
+      1,
+      countRedactionMarkers(content) - countRedactionMarkers(payload.content),
+    );
+  }
+  return {
+    payload: { ...payload, title, content },
+    signals: {
+      payload: { title, content },
+      redactedFields: changedFields,
+      matchCount,
+    },
+  };
+}
+
+/** 便捷只读判定：同一份规则下该文本是否会被脱敏。 */
+export function detectNotificationRedaction(input: string): {
+  redacted: boolean;
+  matchCount: number;
+} {
+  const output = sanitizeNotificationText(input);
+  const redacted = output !== input;
+  return {
+    redacted,
+    matchCount: redacted
+      ? Math.max(
+          1,
+          countRedactionMarkers(output) - countRedactionMarkers(input),
+        )
+      : 0,
+  };
+}

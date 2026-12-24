@@ -1,10 +1,12 @@
-import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
+import { Injectable, Logger, OnModuleInit, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { NotificationService, AlertChannel } from "./notification.service";
 import { ChannelConfigStore } from "./channel-config.store";
 import { ChannelDeliveryStatus } from "./channels/base.channel";
 // P2: 测试发送与 sendToChannels 共用同一份出站脱敏实现。
-import { sanitizeNotificationPayload } from "./sanitize-notification-text.util";
+import { sanitizeNotificationPayloadWithSignals } from "./sanitize-notification-text.util";
+// W11-1: 通知出站脱敏命中信号入 append-only 审计（fail-open）。
+import { AuditService } from "../audit/audit.service";
 // LANG-ERR-01: 用户可见报错改为稳定错误码（文案由前端按用户语言渲染）。
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
@@ -85,6 +87,8 @@ export class NotificationConfigService implements OnModuleInit {
     private configService: ConfigService,
     private notificationService: NotificationService,
     private store: ChannelConfigStore,
+    @Optional()
+    private readonly auditService?: AuditService,
   ) {
     this.loadFromEnv();
   }
@@ -471,12 +475,36 @@ export class NotificationConfigService implements OnModuleInit {
   }> {
     const { channels, title, content } = data;
     // P2: 与 sendToChannels A-5 同口径——测试发送同样不得把 secret 形态
-    // 字符串原样发给目标渠道。
-    const payload = sanitizeNotificationPayload({
+    // 字符串原样发给目标渠道。W11-1: 命中时记一条只含白名单元数据的审计。
+    const { payload, signals } = sanitizeNotificationPayloadWithSignals({
       title,
       content,
       level: "info" as const,
     });
+    if (signals.redactedFields.length > 0 && this.auditService) {
+      try {
+        void Promise.resolve(
+          this.auditService.log({
+            action: "notification.payload_redacted",
+            resource: "notification_channel",
+            resourceId: "outbound",
+            detail: {
+              redactedFields: signals.redactedFields.slice(0, 2),
+              matchCount: Math.trunc(signals.matchCount),
+              payloadKind: "sendTest",
+            },
+          }),
+        ).catch((err: unknown) => {
+          this.logger.warn(
+            `notification redaction audit append failed (fail-open): ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+      } catch (err: unknown) {
+        this.logger.warn(
+          `notification redaction audit append failed (fail-open): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
 
     try {
       // V2 (round-7): channels no longer throw on SSRF blocks / transport

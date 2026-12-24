@@ -1,9 +1,14 @@
 import { client } from '../../api/client';
 import type {
   ApprovalItemList,
+  ApprovalPolicySnapshotList,
+  ApprovalPolicySnapshotRecordResult,
+  ApprovalPolicySnapshotVerifyResult,
   BatchDecisionBody,
   BatchDecisionResult,
   CreateSlaRuleBody,
+  ListApprovalPolicySnapshotsParams,
+  RecordApprovalPolicySnapshotBody,
   SlaRule,
   SlaRuleList,
   UpdateSlaRuleBody,
@@ -58,4 +63,41 @@ export function updateSlaRule(
 /** DELETE /approval-center/sla-rules/:id 删除规则。 */
 export function deleteSlaRule(id: string): Promise<void> {
   return client.delete(`/approval-center/sla-rules/${encodeURIComponent(id)}`);
+}
+
+/** POST /approval-policy-snapshots/:approvalKey/record 记录策略指纹。 */
+export function recordApprovalPolicySnapshot(
+  approvalKey: string,
+  body?: RecordApprovalPolicySnapshotBody,
+  signal?: AbortSignal,
+): Promise<ApprovalPolicySnapshotRecordResult> {
+  return client.post<ApprovalPolicySnapshotRecordResult>(
+    `/approval-policy-snapshots/${encodeURIComponent(approvalKey)}/record`,
+    body ?? {},
+    { signal },
+  );
+}
+
+/** GET /approval-policy-snapshots/:approvalKey 分页读取证据链（时间正序）。 */
+export function listApprovalPolicySnapshots(
+  approvalKey: string,
+  params?: ListApprovalPolicySnapshotsParams,
+  signal?: AbortSignal,
+): Promise<ApprovalPolicySnapshotList> {
+  return client.get<ApprovalPolicySnapshotList>(
+    `/approval-policy-snapshots/${encodeURIComponent(approvalKey)}`,
+    { params, signal },
+  );
+}
+
+/** GET /approval-policy-snapshots/verify 校验当前落库策略指纹（ADMIN）。 */
+export function verifyApprovalPolicySnapshot(
+  approvalKey: string,
+  expectedFingerprint: string,
+  signal?: AbortSignal,
+): Promise<ApprovalPolicySnapshotVerifyResult> {
+  return client.get<ApprovalPolicySnapshotVerifyResult>(
+    '/approval-policy-snapshots/verify',
+    { params: { approvalKey, expectedFingerprint }, signal },
+  );
 }

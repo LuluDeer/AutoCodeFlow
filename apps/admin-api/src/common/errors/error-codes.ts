@@ -58,6 +58,7 @@ import { SERVICE_REQUEST_CODES } from "./catalog/service-requests-codes";
 import { COMPLIANCE_CHECK_CODES } from "./catalog/compliance-checks-codes";
 import { PERSONAL_AUTOMATION_CODES } from "./catalog/personal-automations-codes";
 import { PERSONAL_AUTOMATION_SCHEDULE_CODES } from "./catalog/personal-automation-schedules-codes";
+import { APPROVAL_POLICY_SNAPSHOT_CODES } from "./catalog/approval-policy-snapshot-codes";
 import { OPERATION_QUALITY_CODES } from "./catalog/operation-quality-codes";
 import { KB_COMMENT_ANNOTATION_CODES } from "./catalog/kb-comment-annotations-codes";
 import { COMPLIANCE_EVIDENCE_CODES } from "./catalog/compliance-evidence-codes";
@@ -164,6 +165,7 @@ export const ERROR_CATALOG = {
   ...COMPLIANCE_EVIDENCE_CODES,
   ...PERSONAL_AUTOMATION_CODES,
   ...PERSONAL_AUTOMATION_SCHEDULE_CODES,
+  ...APPROVAL_POLICY_SNAPSHOT_CODES,
 } as const satisfies Record<string, ErrorCodeDef>;
 
 /** 全部错误码的联合类型——`AppError` 的入参用它，拼错码即**编译期**报错。 */

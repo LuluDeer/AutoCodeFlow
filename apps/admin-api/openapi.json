@@ -6055,6 +6055,143 @@
         ],
         "type": "object"
       },
+      "ApprovalPolicySnapshotListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalPolicySnapshotViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "ApprovalPolicySnapshotRecordDto": {
+        "properties": {
+          "driftDetected": {
+            "description": "本次调用是否追加了 drift_detected 证据",
+            "type": "boolean",
+            "x-i18n-en": "Whether this call appended drift_detected evidence"
+          },
+          "fingerprint": {
+            "description": "本次记录（或幂等命中）的 canonical sha256 指纹",
+            "type": "string",
+            "x-i18n-en": "Canonical sha256 fingerprint of this record (or of the idempotent hit)"
+          },
+          "snapshotId": {
+            "description": "本次写入的证据行 id（幂等返回既有 snapshot id）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "ID of the evidence row written by this call (idempotently returns the existing snapshot id)"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "driftDetected",
+          "snapshotId"
+        ],
+        "type": "object"
+      },
+      "ApprovalPolicySnapshotVerifyDto": {
+        "properties": {
+          "currentFingerprint": {
+            "description": "当前落库策略指纹（无快照时为 null）",
+            "type": "string",
+            "x-i18n-en": "Current stored policy fingerprint (null when no snapshot exists)"
+          },
+          "driftCount": {
+            "type": "number"
+          },
+          "expectedFingerprint": {
+            "type": "string"
+          },
+          "matched": {
+            "type": "boolean"
+          },
+          "snapshotCount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "matched",
+          "currentFingerprint",
+          "expectedFingerprint",
+          "snapshotCount",
+          "driftCount"
+        ],
+        "type": "object"
+      },
+      "ApprovalPolicySnapshotViewDto": {
+        "properties": {
+          "actorUserId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "approvalKey": {
+            "description": "审批幂等键",
+            "type": "string",
+            "x-i18n-en": "Approval idempotency key"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "policyFingerprint": {
+            "description": "当时审批策略的 canonical sha256 指纹",
+            "type": "string",
+            "x-i18n-en": "Canonical sha256 fingerprint of the approval policy at that time"
+          },
+          "policyJson": {
+            "description": "只追加证据载荷（漂移行只记前/后 hash，不含正文）",
+            "type": "object",
+            "x-i18n-en": "Append-only evidence payload (drift rows record only the before/after hashes, not the body)"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "snapshotKind": {
+            "enum": [
+              "policy_snapshot",
+              "drift_detected"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "approvalKey",
+          "policyFingerprint",
+          "snapshotKind",
+          "policyJson",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "ApproveCardDto": {
         "properties": {
           "allowedScope": {
@@ -9448,6 +9585,63 @@
           "evidenceType",
           "payload",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "ConclusionItemDto": {
+        "properties": {
+          "dueAt": {
+            "description": "截止时间（ISO 8601，可选）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Due time (ISO 8601, optional)"
+          },
+          "ownerUserId": {
+            "description": "负责人用户 id（可选）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Owner user id (optional)"
+          },
+          "text": {
+            "maxLength": 1000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "ConclusionRiskDto": {
+        "properties": {
+          "dueAt": {
+            "description": "截止时间（ISO 8601，可选）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Due time (ISO 8601, optional)"
+          },
+          "ownerUserId": {
+            "description": "负责人用户 id（可选）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Owner user id (optional)"
+          },
+          "severity": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 1000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
         ],
         "type": "object"
       },
@@ -25917,6 +26111,95 @@
         ],
         "type": "object"
       },
+      "MeetingConclusionViewDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdByUserId": {
+            "type": "string"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ConclusionItemDto"
+            },
+            "type": "array"
+          },
+          "degraded": {
+            "description": "是否降级（摘要来自原文截断，未识别到结构化结论）",
+            "type": "boolean",
+            "x-i18n-en": "Whether extraction was degraded (the summary comes from truncating the source text; no structured conclusion was identified)"
+          },
+          "degradedReason": {
+            "description": "降级原因（degraded=true 时非空）",
+            "example": "未识别到结构化结论，请手动补充",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Degradation reason (non-empty when degraded=true)"
+          },
+          "finalized": {
+            "description": "是否已定稿",
+            "type": "boolean",
+            "x-i18n-en": "Whether it is finalized"
+          },
+          "finalizedAt": {
+            "description": "定稿时间",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Finalization time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "nextSteps": {
+            "items": {
+              "$ref": "#/components/schemas/ConclusionItemDto"
+            },
+            "type": "array"
+          },
+          "noteId": {
+            "type": "string"
+          },
+          "owners": {
+            "items": {
+              "$ref": "#/components/schemas/ConclusionItemDto"
+            },
+            "type": "array"
+          },
+          "risks": {
+            "items": {
+              "$ref": "#/components/schemas/ConclusionRiskDto"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "description": "决议摘要",
+            "type": "string",
+            "x-i18n-en": "Decision summary"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "noteId",
+          "summary",
+          "decisions",
+          "risks",
+          "owners",
+          "nextSteps",
+          "degraded",
+          "finalized",
+          "createdByUserId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "MeetingDecisionInputDto": {
         "properties": {
           "ownerUserId": {
@@ -31251,6 +31534,35 @@
           "idempotencyKey",
           "toEmployeeId"
         ],
+        "type": "object"
+      },
+      "RecordApprovalPolicySnapshotDto": {
+        "properties": {
+          "argsDigest": {
+            "description": "参数摘要 sha256（缺省从 agent_approvals 行读取）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Argument digest sha256 (if omitted, read from the agent_approvals row)"
+          },
+          "policyFingerprint": {
+            "description": "审批单上的策略指纹（缺省从 agent_approvals 行读取）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Policy fingerprint on the approval (if omitted, read from the agent_approvals row)"
+          },
+          "scope": {
+            "description": "授权范围 once / session（缺省从 agent_approvals 行读取）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Grant scope, once / session (if omitted, read from the agent_approvals row)"
+          },
+          "toolName": {
+            "description": "工具名（缺省从 agent_approvals 行读取）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Tool name (if omitted, read from the agent_approvals row)"
+          }
+        },
         "type": "object"
       },
       "RefreshTokenDto": {
@@ -39594,6 +39906,56 @@
             "x-i18n-en": "Rolling 30-day session cap; null clears the rule, omitting keeps the current value"
           }
         },
+        "type": "object"
+      },
+      "UpsertMeetingConclusionDto": {
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ConclusionItemDto"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "degradedReason": {
+            "default": false,
+            "description": "标记结果来自降级提取（未识别到结构化结论时写入原因）",
+            "maxLength": 500,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Flags that the result came from degraded extraction (provide the reason when no structured conclusion was identified)"
+          },
+          "nextSteps": {
+            "items": {
+              "$ref": "#/components/schemas/ConclusionItemDto"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "owners": {
+            "items": {
+              "$ref": "#/components/schemas/ConclusionItemDto"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "risks": {
+            "items": {
+              "$ref": "#/components/schemas/ConclusionRiskDto"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "summary": {
+            "description": "决议摘要（非空）",
+            "maxLength": 4000,
+            "type": "string",
+            "x-i18n-en": "Decision summary (non-empty)"
+          }
+        },
+        "required": [
+          "summary"
+        ],
         "type": "object"
       },
       "UpsertProjectMemberDto": {
@@ -50027,6 +50389,197 @@
         }
       }
     },
+    "/approval-policy-snapshots/verify": {
+      "get": {
+        "operationId": "ApprovalPolicySnapshotController_verify",
+        "parameters": [
+          {
+            "description": "审批幂等键",
+            "in": "query",
+            "name": "approvalKey",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Approval idempotency key"
+          },
+          {
+            "description": "64 位小写十六进制 sha256",
+            "in": "query",
+            "name": "expectedFingerprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "64 lowercase hex sha256"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalPolicySnapshotVerifyDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "APPROVAL_POLICY_SNAPSHOT_INVALID_FINGERPRINT"
+          },
+          "404": {
+            "description": "APPROVAL_POLICY_SNAPSHOT_APPROVAL_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "校验审批单当前落库策略指纹与 expectedFingerprint 是否一致（ADMIN）",
+        "tags": [
+          "Approval Policy Snapshots"
+        ],
+        "x-i18n-en": {
+          "summary": "Verify whether the approval's current stored policy fingerprint matches expectedFingerprint (ADMIN)"
+        }
+      }
+    },
+    "/approval-policy-snapshots/{approvalKey}": {
+      "get": {
+        "operationId": "ApprovalPolicySnapshotController_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approvalKey",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "snapshotKind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "policy_snapshot",
+                "drift_detected"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalPolicySnapshotListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "APPROVAL_POLICY_SNAPSHOT_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "分页读取审批策略指纹证据链（时间正序；ADMIN 或 session 创建者可见）",
+        "tags": [
+          "Approval Policy Snapshots"
+        ],
+        "x-i18n-en": {
+          "summary": "Read the paginated approval policy fingerprint evidence chain (chronological order; visible to ADMIN or the session creator)"
+        }
+      }
+    },
+    "/approval-policy-snapshots/{approvalKey}/record": {
+      "post": {
+        "description": "按审批单的 policyFingerprint + scope + toolName + argsDigest 计算 canonical sha256（不含 args 原文）；同 approvalKey 同指纹不重复写，指纹变化时追加 drift_detected。",
+        "operationId": "ApprovalPolicySnapshotController_record",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approvalKey",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordApprovalPolicySnapshotDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalPolicySnapshotRecordDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "APPROVAL_POLICY_SNAPSHOT_INVALID_FINGERPRINT"
+          },
+          "403": {
+            "description": "APPROVAL_POLICY_SNAPSHOT_FORBIDDEN"
+          },
+          "404": {
+            "description": "APPROVAL_POLICY_SNAPSHOT_APPROVAL_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "记录审批策略指纹（幂等；指纹变化追加漂移证据）",
+        "tags": [
+          "Approval Policy Snapshots"
+        ],
+        "x-i18n-en": {
+          "description": "Compute the canonical sha256 from the approval's policyFingerprint + scope + toolName + argsDigest (excluding the raw args); the same approvalKey and fingerprint is not written twice, and a fingerprint change appends drift_detected.",
+          "summary": "Record the approval policy fingerprint (idempotent; appends drift evidence when the fingerprint changes)"
+        }
+      }
+    },
     "/artifacts": {
       "get": {
         "description": "按应用/任务/文件名关键字/时间范围/扩展名维度分页查询执行产物索引（execution_artifacts 表；含跨执行的聚合视图）。ADMIN 全量；role=user 仅见本人属主或本人具 editor+ 项目的产物（无主行不可见）。mine=true / owner=me 再收窄到「属主=我」。存量执行（索引建立前终态化）无新表行，如实返回空——按执行的清单请走 GET /tasks/executions/:execId/artifacts。",
@@ -51024,6 +51577,143 @@
         "x-i18n-en": {
           "description": "Returns a CSV file attachment. Supports the same filters as the list endpoint.",
           "summary": "Export audit logs as CSV (up to 10,000 rows, admins only)"
+        }
+      }
+    },
+    "/audit/resource/{resource}/{resourceId}": {
+      "get": {
+        "description": "按 (resource, resourceId) 精确过滤审计日志（同 GET /audit 的 {data,total} 信封，排序 createdAt DESC, id DESC，复用分页与 action/actionLike/result 过滤）。登录用户可访问，但逐资源校验归属：task / task_execution 仅任务 ownerUserId 或 ADMIN；project / project_member 仅项目 admin/owner 或 ADMIN；employee / employee_grant / employee_grant_request 仅持有 status=active 的 employee_grant 或 ADMIN；其它 resource 仅 ADMIN（fail-closed）。无权与资源不存在同形返回 403，不泄露存在性。只读 append-only 审计表。",
+        "operationId": "AuditController_findByResource",
+        "parameters": [
+          {
+            "description": "资源类型（见归属规则；未知类型仅 ADMIN）",
+            "in": "path",
+            "name": "resource",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Resource type (see ownership rules; unknown types are ADMIN-only)"
+          },
+          {
+            "description": "资源标识（UUID / 十进制整数 id / 单连字符组合）",
+            "in": "path",
+            "name": "resourceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Resource identifier (UUID / decimal integer id / single-hyphen combination)"
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按任务名模糊搜索",
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Fuzzy search by task name"
+          },
+          {
+            "description": "按任务状态过滤",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by task status"
+          },
+          {
+            "description": "按 runtime 过滤（python/node/shell）",
+            "in": "query",
+            "name": "runtime",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by runtime (python/node/shell)"
+          },
+          {
+            "description": "按操作动作精确过滤（枚举值，走索引快路径）",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by exact action (enum value; uses the index fast path)"
+          },
+          {
+            "description": "按操作动作子串过滤（走全表扫描，仅自由输入时使用）",
+            "in": "query",
+            "name": "actionLike",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by action substring (full-table scan; only for free-text input)"
+          },
+          {
+            "description": "按操作结果过滤",
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "enum": [
+                "success",
+                "failure"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by operation result"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedAuditLogsDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "按单资源句柄查询审计轨迹（逐资源归属校验）",
+        "tags": [
+          "audit"
+        ],
+        "x-i18n-en": {
+          "description": "Filter audit logs exactly by (resource, resourceId) (same {data,total} envelope as GET /audit, ordered createdAt DESC, id DESC, reusing pagination and action/actionLike/result filters). Accessible to logged-in users, with per-resource ownership checks: task / task_execution requires the task's ownerUserId or ADMIN; project / project_member requires the project's admin/owner or ADMIN; employee / employee_grant / employee_grant_request requires holding an employee_grant with status=active, or ADMIN; any other resource is ADMIN-only (fail-closed). Unauthorized access and a nonexistent resource both return 403, without leaking existence. Read-only append-only audit table.",
+          "summary": "Query the audit trail by a single resource handle (per-resource ownership check)"
         }
       }
     },
@@ -68439,6 +69129,176 @@
         ],
         "x-i18n-en": {
           "summary": "Manually trigger the expiring-credential reminder scan (ADMIN only, for troubleshooting / acceptance)"
+        }
+      }
+    },
+    "/meeting-conclusions/notes/{noteId}": {
+      "get": {
+        "operationId": "MeetingConclusionsController_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "noteId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingConclusionViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "读取会议结构化结论",
+        "tags": [
+          "Meeting Conclusions"
+        ],
+        "x-i18n-en": {
+          "summary": "Read structured meeting conclusions"
+        }
+      },
+      "put": {
+        "description": "仅纪要实现者 / ADMIN；已定稿返回 409 INVALID_STATE。",
+        "operationId": "MeetingConclusionsController_upsert",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "noteId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertMeetingConclusionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingConclusionViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "创建或更新会议结构化结论",
+        "tags": [
+          "Meeting Conclusions"
+        ],
+        "x-i18n-en": {
+          "description": "Note organizer / creator or ADMIN only; returns 409 INVALID_STATE if already finalized.",
+          "summary": "Create or update structured meeting conclusions"
+        }
+      }
+    },
+    "/meeting-conclusions/notes/{noteId}/finalize": {
+      "post": {
+        "description": "条件写 CAS；已定稿或不存在返回 409 / 404。",
+        "operationId": "MeetingConclusionsController_finalize",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "noteId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingConclusionViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "定稿会议结构化结论（finalized=false → true）",
+        "tags": [
+          "Meeting Conclusions"
+        ],
+        "x-i18n-en": {
+          "description": "Conditional CAS write; returns 409 / 404 if already finalized or not found.",
+          "summary": "Finalize structured meeting conclusions (finalized=false → true)"
+        }
+      }
+    },
+    "/meeting-conclusions/notes/{noteId}/generate": {
+      "post": {
+        "description": "仅依据 content / decisions / actionItems，不编造；无可解析条目时降级并标记 degraded。同一 noteId 已有结论返回 409 DUPLICATE。",
+        "operationId": "MeetingConclusionsController_generate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "noteId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingConclusionViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "从既有纪要规则提取结构化结论",
+        "tags": [
+          "Meeting Conclusions"
+        ],
+        "x-i18n-en": {
+          "description": "Based only on content / decisions / actionItems, with no fabrication; when no entries can be parsed, degrade and set degraded. Returns 409 DUPLICATE if a conclusion already exists for the same noteId.",
+          "summary": "Extract structured conclusions from an existing note using rule-based extraction"
         }
       }
     },

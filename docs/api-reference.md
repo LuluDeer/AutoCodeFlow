@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 876 个操作，覆盖 716 个路径。
+共 884 个操作，覆盖 723 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1861,6 +1861,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/approval-im/callback` | IM 卡片按钮回调（HMAC 验签 + 防重放 + 身份绑定校验） |
 | GET | `/approval-im/cards` | 列出 IM 审批卡片投递记录 |
 | POST | `/approval-im/cards` | 为指定审批单推送 IM 交互卡片 |
+| GET | `/approval-policy-snapshots/{approvalKey}` | 分页读取审批策略指纹证据链（时间正序；ADMIN 或 session 创建者可见） |
+| POST | `/approval-policy-snapshots/{approvalKey}/record` | 记录审批策略指纹（幂等；指纹变化追加漂移证据） |
+| GET | `/approval-policy-snapshots/verify` | 校验审批单当前落库策略指纹与 expectedFingerprint 是否一致（ADMIN） |
 | GET | `/artifacts` | 分页查询执行产物索引（按归属收窄） |
 | GET | `/asset-transfers` | 移交记录分页（非管理员仅看与自己相关的报告） |
 | POST | `/asset-transfers` | 发起资产移交（待接收人确认，确认前资产归属不变） |
@@ -1873,6 +1876,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/audit-actions` | 分页查询求值审计（仅管理员） |
 | GET | `/audit/actions` | 审计动作清单（去重，仅管理员） |
 | GET | `/audit/export` | 导出审计日志为 CSV（最多 10 000 行，仅管理员） |
+| GET | `/audit/resource/{resource}/{resourceId}` | 按单资源句柄查询审计轨迹（逐资源归属校验） |
 | POST | `/auth/login` | 用户登录 |
 | POST | `/auth/logout` | 登出（撤销全部 Refresh Token） |
 | GET | `/auth/oidc/callback` | - |
@@ -2213,6 +2217,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/me/skill-hub/review-summary` | 批量评价摘要（技能大厅卡片按 key 合并评分均值/人数） |
 | GET | `/me/todo` | 聚合当前用户各类待办（审批 / 委派 / 任务 / 临期凭据 / 订阅死信 / 移交确认） |
 | POST | `/me/todo/credential-reminders/run` | 手动触发凭据临期提醒扫描（仅 ADMIN，供排障 / 验收） |
+| GET | `/meeting-conclusions/notes/{noteId}` | 读取会议结构化结论 |
+| PUT | `/meeting-conclusions/notes/{noteId}` | 创建或更新会议结构化结论 |
+| POST | `/meeting-conclusions/notes/{noteId}/finalize` | 定稿会议结构化结论（finalized=false → true） |
+| POST | `/meeting-conclusions/notes/{noteId}/generate` | 从既有纪要规则提取结构化结论 |
 | GET | `/meeting-notes` | 分页列出可见的会议纪要（时间倒序） |
 | POST | `/meeting-notes` | 新建会议纪要（默认 draft） |
 | DELETE | `/meeting-notes/{id}` | 删除会议纪要（仅组织者 / 创建者 / 管理员） |

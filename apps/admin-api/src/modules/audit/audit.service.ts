@@ -20,13 +20,32 @@ import {
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
 import {
+  AGENT_SESSION_GRANT_AUDIT_RESOURCE,
+  AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
+} from "../../common/constants/agent-audit-actions";
+import {
   clampPage,
   clampPageSize,
 } from "../../common/utils/pagination-bounds.util";
 import {
-  AGENT_SESSION_GRANT_AUDIT_RESOURCE,
-  AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
-} from "../../common/constants/agent-audit-actions";
+  AUDIT_RESOURCE_ID_PATTERN,
+  AUDIT_SCOPED_RESOURCES,
+} from "./dto/audit-query.dto";
+import { ProjectMember } from "../project/entities/project-member.entity";
+import { EmployeeGrant } from "../employee/entities/employee-grant.entity";
+import { Task } from "../task/entities/task.entity";
+import { TaskExecution } from "../task/entities/task-execution.entity";
+import { AuthUser } from "../../common/interfaces/auth-user.interface";
+import { UserRole } from "../users/entities/user.entity";
+import { ForbiddenException } from "@nestjs/common";
+
+/**
+ * W11-4（参考库候选 #7）：有明确归属判据的 8 类资源。
+ *
+ * 对这 8 类，单资源审计读面按「对该资源可见即可读」放行；其余 resource
+ * **fail-closed**（仅全局 ADMIN），不猜归属。
+ */
+const AUDIT_OWNED_RESOURCES: readonly string[] = AUDIT_SCOPED_RESOURCES;
 
 /**
  * SEC-10: append-only 语义开关——迁移 1790000000006 给 audit_logs 加了
@@ -164,6 +183,22 @@ export class AuditService {
     // ARCH-31 §5: 多实例下 @Cron 维护任务仅 cron Leader 执行（@Global 恒提供）。
     @Optional()
     private readonly leaderGate: LeaderGateService | null = null,
+    // W11-4：单资源归属判定所需的四张表。@Optional 置尾——既有单测直接
+    // `new AuditService(repo, dataSource)` / TestingModule 只注册 AuditLog 的
+    // 装配不受影响；缺席时非 ADMIN 的单资源读面 fail-closed（403），
+    // 不会因缺注入而误放行。生产 AuditModule 统一注册上述实体。
+    @Optional()
+    @InjectRepository(Task)
+    private readonly taskRepo?: Repository<Task> | null,
+    @Optional()
+    @InjectRepository(TaskExecution)
+    private readonly executionRepo?: Repository<TaskExecution> | null,
+    @Optional()
+    @InjectRepository(ProjectMember)
+    private readonly projectMemberRepo?: Repository<ProjectMember> | null,
+    @Optional()
+    @InjectRepository(EmployeeGrant)
+    private readonly employeeGrantRepo?: Repository<EmployeeGrant> | null,
   ) {}
 
   /**
@@ -864,5 +899,118 @@ export class AuditService {
         endTime: new Date(options.endTime),
       });
     }
+  }
+
+  /**
+   * W11-4（参考库候选 #7）：单资源审计读面的**逐资源归属校验**。
+   *
+   * 部门/项目负责人此前无法查本部门/本任务的轨迹，因为 `GET /audit` 全局列表
+   * ADMIN 专属。本方法在不放宽全局列表的前提下，把读权限收敛到「对该资源可见
+   * 即可读」：
+   *
+   *   · `task` / `task_execution` → `tasks.ownerUserId`（execution 先经
+   *     `task_executions.taskId` 反查 task），仅 owner 或全局 ADMIN；
+   *   · `project` / `project_member` → `project_members` 中 role=admin/owner，
+   *     或全局 ADMIN；
+   *   · `employee` / `employee_grant` / `employee_grant_request` →
+   *     `employee_grant` 中存在 `(userId=当前用户, status='active')` 行，
+   *     或全局 ADMIN；
+   *   · 其它 resource → 仅全局 ADMIN（fail-closed，不猜归属）。
+   *
+   * 安全口径：无权与不存在**同形**（统一 403 + 固定文案，不带资源 id、
+   * 不区分"无归属"与"查无此行"），不泄露资源存在性。所有查询条件均为
+   * 绑定参数，resource / resourceId 在进入本方法前已由白名单校验。
+   * 本方法只查归属表，**不写、不删审计表**。
+   */
+  async assertCanReadResourceAudit(
+    user: AuthUser,
+    resource: string,
+    resourceId: string,
+  ): Promise<void> {
+    const deny = (): never => {
+      throw new ForbiddenException("审计资源不存在或无权访问");
+    };
+    if (user?.role === UserRole.ADMIN) return;
+    if (!user || !Number.isInteger(user.id) || user.id <= 0) deny();
+    if (!AUDIT_OWNED_RESOURCES.includes(resource)) deny();
+    if (!AUDIT_RESOURCE_ID_PATTERN.test(resourceId)) deny();
+
+    if (resource === "task" || resource === "task_execution") {
+      if (!this.taskRepo) deny();
+      let taskId = resourceId;
+      if (resource === "task_execution") {
+        if (!this.executionRepo) deny();
+        const execution = await this.executionRepo.findOne({
+          where: { id: resourceId },
+          select: { taskId: true },
+        });
+        if (!execution) deny();
+        taskId = execution.taskId;
+      }
+      const task = await this.taskRepo.findOne({
+        where: { id: taskId },
+        select: { ownerUserId: true },
+      });
+      if (!task || task.ownerUserId !== user.id) deny();
+      return;
+    }
+
+    if (resource === "project" || resource === "project_member") {
+      if (!this.projectMemberRepo) deny();
+      const member = await this.projectMemberRepo.findOne({
+        where: { projectId: resourceId, userId: user.id },
+        select: { role: true },
+      });
+      // ProjectRole 值域是 viewer/editor/admin；role 列在库里为 varchar(16)，
+      // 脏数据可能为 "owner"，故非类型收窄比较只放行 admin/owner。
+      const role: string = member?.role;
+      if (!member || (role !== "admin" && role !== "owner")) deny();
+      return;
+    }
+
+    // employee / employee_grant / employee_grant_request
+    if (!this.employeeGrantRepo) deny();
+    const grant = await this.employeeGrantRepo.findOne({
+      where: { userId: user.id, status: "active" },
+      select: { id: true },
+    });
+    if (!grant) deny();
+  }
+
+  /**
+   * W11-4（参考库候选 #7）：按 `(resource, resourceId)` 精确过滤的受控审计只读面。
+   *
+   * 与 `findAll` 共用 `applyAuditFilters` 与 `clampPage*`；只读取 append-only
+   * `audit_logs` 表（createQueryBuilder + getMany/getCount），无写/删。
+   * 归属校验由 `assertCanReadResourceAudit` 在完成，调用方（控制器）必须先调用。
+   * 响应信封与 `GET /audit` 一致（`{ data, total }` / `AuditLogListDto`），
+   * 不带 `cursor` / `nextCursor`（有意收口，避免受控读面再开 keyset 分支）。
+   */
+  async findByResource(
+    resource: string,
+    resourceId: string,
+    options: AuditFilterOptions & { page?: number; pageSize?: number },
+  ): Promise<{ data: AuditLog[]; total: number }> {
+    const qb = this.repo
+      .createQueryBuilder("log")
+      .orderBy("log.createdAt", "DESC")
+      .addOrderBy("log.id", "DESC");
+    this.applyAuditFilters(qb, {
+      ...options,
+      resource,
+      resourceId,
+    });
+
+    const safePage = clampPage(options.page);
+    const safePageSize = clampPageSize(options.pageSize);
+    const countQb = qb.clone();
+    const [data, total] = await Promise.all([
+      qb
+        .skip((safePage - 1) * safePageSize)
+        .take(safePageSize)
+        .getMany(),
+      countQb.getCount(),
+    ]);
+    return { data, total };
   }
 }

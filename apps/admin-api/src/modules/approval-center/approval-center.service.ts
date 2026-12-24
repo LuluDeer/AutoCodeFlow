@@ -40,6 +40,7 @@ import {
   type ApprovalCenterSource,
   type ApprovalDecision,
 } from "./approval-center.constants";
+import { ApprovalPolicySnapshotService } from "./approval-policy-snapshot.service";
 import { ApprovalSlaRule } from "./entities/approval-sla-rule.entity";
 import {
   ApprovalItemDto,
@@ -87,6 +88,8 @@ export class ApprovalCenterService {
     private readonly moduleRef?: ModuleRef,
     @Optional()
     private readonly eventBus?: DomainEventBus | null,
+    @Optional()
+    private readonly policySnapshots?: ApprovalPolicySnapshotService | null,
   ) {}
 
   // ── 跨模块服务惰性解析 ────────────────────────────────────────────────────
@@ -488,6 +491,27 @@ export class ApprovalCenterService {
           );
         } catch {
           /* fail-open：事件总线异常不影响已落库的审批决定 */
+        }
+
+        // W11-2：审批决定落库后记录生效策略指纹（纯旁路、fail-open）；
+        // 不改变既有领域事件与审计。
+        try {
+          await this.policySnapshots?.record(
+            id,
+            {
+              policyFingerprint: approval.policyFingerprint,
+              scope: approval.scope,
+              toolName: approval.toolName,
+              argsDigest: approval.argsDigest,
+            },
+            String(user.id),
+            user,
+          );
+        } catch (err: unknown) {
+          this.logger.warn(
+            `policy snapshot failed (fail-open) approval=${id}: ` +
+              (err instanceof Error ? err.message : String(err)),
+          );
         }
 
         // W3-4：复刻单人审批的会话恢复入队（granted / denied 两条路径）。
