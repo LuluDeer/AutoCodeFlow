@@ -1210,6 +1210,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ai/llm-gateway/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取模型能力元数据（上下文窗口 / 视觉支持） */
+        get: operations["LlmGatewayAdminController_listCapabilities"];
+        /** 整体保存模型能力元数据表 */
+        put: operations["LlmGatewayAdminController_saveCapabilities"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ai/llm-gateway/logs": {
         parameters: {
             query?: never;
@@ -7053,6 +7071,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/memory-governance/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 待审记忆列表
+         * @description 列出处于 pending_review 待审状态的记忆，分页信封同治理列表。
+         */
+        get: operations["MemoryGovernanceController_listPending"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/memory-governance/stats": {
         parameters: {
             query?: never;
@@ -7067,6 +7105,26 @@ export interface paths {
         get: operations["MemoryGovernanceController_getStats"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory-governance/{id}/approve-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 审阅通过记忆
+         * @description 通过审阅：pending_review 记忆转为 active；其余状态拒绝。
+         */
+        post: operations["MemoryGovernanceController_approveReview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7093,6 +7151,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/memory-governance/{id}/reject-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 审阅驳回记忆
+         * @description 驳回审阅：pending_review 记忆转 archived；驳回即停用，不回退 active。
+         */
+        post: operations["MemoryGovernanceController_rejectReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/memory-governance/{id}/restore": {
         parameters: {
             query?: never;
@@ -7107,6 +7185,26 @@ export interface paths {
          * @description 仅 archived 记忆可恢复为 active；已被合并的记忆不能直接恢复。
          */
         post: operations["MemoryGovernanceController_restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory-governance/{id}/submit-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 提交记忆审阅
+         * @description 把一条正常记忆提交进入审阅门，置为 pending_review；已待审幂等返回。
+         */
+        post: operations["MemoryGovernanceController_submitReview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8561,6 +8659,59 @@ export interface paths {
         put?: never;
         /** 用临时参数模式一次性触发（不落库预设） */
         post: operations["RunPresetsController_runAdhoc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/run-presets/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出当前用户可见预设下的定时计划 */
+        get: operations["RunPresetScheduleController_list"];
+        put?: never;
+        /** 为某条预设新建定时计划 */
+        post: operations["RunPresetScheduleController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/run-presets/schedules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除定时计划（仅属主或管理员） */
+        delete: operations["RunPresetScheduleController_remove"];
+        options?: never;
+        head?: never;
+        /** 更新定时计划的 cron 或启停状态（仅属主或管理员） */
+        patch: operations["RunPresetScheduleController_update"];
+        trace?: never;
+    };
+    "/run-presets/schedules/{id}/toggle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 翻转定时计划启停状态（仅属主或管理员） */
+        post: operations["RunPresetScheduleController_toggle"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10146,6 +10297,64 @@ export interface paths {
          */
         post: operations["TaskWebhookController_trigger"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workbench-pins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询当前用户的置顶快捷入口（按排序序号升序） */
+        get: operations["WorkbenchPinsController_list"];
+        put?: never;
+        /**
+         * 新增置顶快捷入口（任务 / 任务模板 / 站内页面）
+         * @description 校验目标存在且当前用户可见；重复目标幂等返回已有条目；每用户上限 30 条。
+         */
+        post: operations["WorkbenchPinsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workbench-pins/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 批量重排置顶快捷入口
+         * @description 按提交 id 顺序落排序序号；提交集合必须与当前置顶集合一致且无重复。
+         */
+        put: operations["WorkbenchPinsController_reorder"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workbench-pins/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 取消置顶快捷入口 */
+        delete: operations["WorkbenchPinsController_remove"];
         options?: never;
         head?: never;
         patch?: never;
@@ -12849,6 +13058,10 @@ export interface components {
              */
             key: string;
         };
+        CapabilityEntryDto: {
+            contextWindow: number | null;
+            visionSupported: boolean;
+        };
         CapabilityFavoriteStateDto: {
             /**
              * @description 操作后的收藏状态
@@ -13166,6 +13379,8 @@ export interface components {
             stream?: boolean;
             /** @description 采样温度 */
             temperature?: number;
+            /** @description 终端用户标识（用作会话粘性键之一） */
+            user?: string;
         };
         ChatCompletionResponseDto: {
             choices: components["schemas"]["ChatCompletionChoiceDto"][];
@@ -13787,7 +14002,7 @@ export interface components {
         };
         CreateEmployeeDutyCharterDto: {
             /** @description 动作策略：动作类型 + 接收目标 + 模板参数 */
-            actionConfig: Record<string, never>;
+            actionConfig: components["schemas"]["DutyActionConfigDto"];
             /** @description 预算配额上限（单位计数，空 = 不限制） */
             budgetQuotaLimit?: number | null;
             /** @description 冷却窗口（分钟），缺省 30 */
@@ -14173,6 +14388,12 @@ export interface components {
              */
             visibility?: "private" | "team";
         };
+        CreateRunPresetScheduleDto: {
+            cronExpression?: string;
+            enabled?: boolean;
+            /** Format: uuid */
+            presetId: string;
+        };
         CreateSilenceDto: {
             /** @description scope=application 时必填：应用 UUID */
             applicationId?: string;
@@ -14551,6 +14772,12 @@ export interface components {
             prompt: string;
             /** @description 会话标题（可选；缺省由服务端按 prompt 截取） */
             title?: string;
+        };
+        CreateWorkbenchPinDto: {
+            targetRef: string;
+            /** @enum {string} */
+            targetType: "task" | "task_template" | "page";
+            title?: string | null;
         };
         CreateWorkbenchSessionDto: {
             /** @description 随会话携带的业务上下文（服务端脱敏后落库） */
@@ -15043,8 +15270,35 @@ export interface components {
             slug: string;
             title: string;
         };
+        DutyActionConfigDto: {
+            /**
+             * @description 动作类型
+             * @enum {string}
+             */
+            actionType: "notify" | "create_work_item" | "run_skill";
+            /** @description 技能调用参数（JSON 对象） */
+            params?: Record<string, never>;
+            /** @description 动作目标 */
+            target?: components["schemas"]["DutyActionTargetDto"];
+            /** @description 动作模板 */
+            template?: components["schemas"]["DutyActionTemplateDto"];
+        };
+        DutyActionTargetDto: {
+            /** @description 值班排班 ID */
+            oncallScheduleId?: string;
+            /** @description 目标技能标识（capabilities.key） */
+            skillKey?: string;
+            /** @description 通知接收人用户 ID */
+            userId?: number;
+        };
+        DutyActionTemplateDto: {
+            /** @description 模板摘要 */
+            summary?: string;
+            /** @description 模板标题 */
+            title?: string;
+        };
         DutyCharterDetailDto: {
-            actionConfig: Record<string, never>;
+            actionConfig: components["schemas"]["DutyActionConfigDto"];
             budgetQuotaLimit?: number | null;
             cooldownMinutes: number;
             /** Format: date-time */
@@ -15077,7 +15331,7 @@ export interface components {
             total: number;
         };
         DutyCharterResponseDto: {
-            actionConfig: Record<string, never>;
+            actionConfig: components["schemas"]["DutyActionConfigDto"];
             budgetQuotaLimit?: number | null;
             cooldownMinutes: number;
             /** Format: date-time */
@@ -19510,7 +19764,10 @@ export interface components {
             allowedModels: string[] | null;
             apiKeyId: number;
             enabled: boolean;
+            /** Format: date-time */
+            expiresAt: string | null;
             keyPrefix: string;
+            maxConcurrentRequests: number | null;
             name: string;
             requestsPerMinute: number | null;
             scope: string;
@@ -19832,6 +20089,7 @@ export interface components {
              */
             ttlSeconds?: number;
         };
+        ReorderWorkbenchPinsDto: Record<string, never>;
         ReplayDeadLetterResponseDto: {
             /** @description ok=false 时的失败摘要（该行会保留以便再次尝试） */
             error?: string;
@@ -20024,6 +20282,24 @@ export interface components {
             /** @enum {string} */
             kind: "sop_assignment" | "task";
         };
+        RunPresetScheduleListResponseDto: {
+            items: components["schemas"]["RunPresetScheduleResponseDto"][];
+            total: number;
+        };
+        RunPresetScheduleResponseDto: {
+            createdAt: string;
+            cronExpression: string;
+            enabled: boolean;
+            id: string;
+            lastError: string | null;
+            lastRunAt: string | null;
+            /** @enum {string|null} */
+            lastStatus: "triggered" | "failed" | "skipped" | null;
+            nextRunAt: string | null;
+            /** Format: uuid */
+            presetId: string;
+            updatedAt: string;
+        };
         RunPresetSchemaTemplateResponseDto: {
             paramsSchema: components["schemas"]["PresetParamFieldDto"][];
             targetId: string;
@@ -20103,6 +20379,11 @@ export interface components {
                 [key: string]: components["schemas"]["AliasTargetDto"];
             };
         };
+        SaveCapabilitiesDto: {
+            capabilities: {
+                [key: string]: components["schemas"]["CapabilityEntryDto"];
+            };
+        };
         SaveKeysDto: {
             /** @description API Key 明文数组（加密落库；管理面只回显指纹与掩码） */
             keys: string[];
@@ -20115,6 +20396,8 @@ export interface components {
              * @default true
              */
             enabled?: boolean;
+            /** @description 在途并发调用上限；NULL = 不限并发 */
+            maxConcurrentRequests?: number;
             /** @description 每分钟调用限额；NULL = 不限速 */
             requestsPerMinute?: number;
         };
@@ -21733,7 +22016,7 @@ export interface components {
             title?: string;
         };
         UpdateEmployeeDutyCharterDto: {
-            actionConfig?: Record<string, never>;
+            actionConfig?: components["schemas"]["DutyActionConfigDto"];
             budgetQuotaLimit?: number | null;
             cooldownMinutes?: number;
             /** @description 是否启用 */
@@ -21974,6 +22257,10 @@ export interface components {
              * @enum {string}
              */
             visibility?: "private" | "team";
+        };
+        UpdateRunPresetScheduleDto: {
+            cronExpression?: string;
+            enabled?: boolean;
         };
         UpdateSlaRuleDto: {
             /** @description 是否启用 */
@@ -22556,6 +22843,24 @@ export interface components {
             sessionId: string;
             /** @description 会话初始状态（pending） */
             status: string;
+        };
+        WorkbenchPinListDto: {
+            items: components["schemas"]["WorkbenchPinViewDto"][];
+        };
+        WorkbenchPinOrderResultDto: {
+            items: components["schemas"]["WorkbenchPinViewDto"][];
+        };
+        WorkbenchPinViewDto: {
+            /** Format: date-time */
+            createdAt: string;
+            id: string;
+            sortOrder: number;
+            targetRef: string;
+            targetType: string;
+            title?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+            userId: number;
         };
         WorkbenchSessionActionResponseDto: {
             /**
@@ -24568,6 +24873,52 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: components["schemas"]["AliasTargetDto"];
+                    };
+                };
+            };
+        };
+    };
+    LlmGatewayAdminController_listCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: components["schemas"]["CapabilityEntryDto"];
+                    };
+                };
+            };
+        };
+    };
+    LlmGatewayAdminController_saveCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveCapabilitiesDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: components["schemas"]["CapabilityEntryDto"];
                     };
                 };
             };
@@ -34795,8 +35146,8 @@ export interface operations {
             query?: {
                 page?: Record<string, never>;
                 pageSize?: Record<string, never>;
-                /** @description 按治理状态过滤：active / superseded / archived */
-                status?: "active" | "superseded" | "archived";
+                /** @description 按治理状态过滤：active / superseded / archived / pending_review */
+                status?: "active" | "superseded" | "archived" | "pending_review";
                 /** @description 按员工过滤（UUID 形态） */
                 employeeId?: string;
                 /** @description 重要性下限（0..1） */
@@ -34843,6 +35194,36 @@ export interface operations {
             };
         };
     };
+    MemoryGovernanceController_listPending: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按治理状态过滤：active / superseded / archived / pending_review */
+                status?: "active" | "superseded" | "archived" | "pending_review";
+                /** @description 按员工过滤（UUID 形态） */
+                employeeId?: string;
+                /** @description 重要性下限（0..1） */
+                minImportance?: number;
+                /** @description 重要性上限（0..1） */
+                maxImportance?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GovernanceMemoriesPageDto"];
+                };
+            };
+        };
+    };
     MemoryGovernanceController_getStats: {
         parameters: {
             query?: {
@@ -34861,6 +35242,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GovernanceStatsDto"];
+                };
+            };
+        };
+    };
+    MemoryGovernanceController_approveReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GovernanceMemorySummaryDto"];
                 };
             };
         };
@@ -34886,7 +35288,49 @@ export interface operations {
             };
         };
     };
+    MemoryGovernanceController_rejectReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GovernanceMemorySummaryDto"];
+                };
+            };
+        };
+    };
     MemoryGovernanceController_restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GovernanceMemorySummaryDto"];
+                };
+            };
+        };
+    };
+    MemoryGovernanceController_submitReview: {
         parameters: {
             query?: never;
             header?: never;
@@ -37700,6 +38144,116 @@ export interface operations {
             };
         };
     };
+    RunPresetScheduleController_list: {
+        parameters: {
+            query?: {
+                presetId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPresetScheduleListResponseDto"];
+                };
+            };
+        };
+    };
+    RunPresetScheduleController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRunPresetScheduleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPresetScheduleResponseDto"];
+                };
+            };
+        };
+    };
+    RunPresetScheduleController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 计划已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    RunPresetScheduleController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRunPresetScheduleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPresetScheduleResponseDto"];
+                };
+            };
+        };
+    };
+    RunPresetScheduleController_toggle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPresetScheduleResponseDto"];
+                };
+            };
+        };
+    };
     RunPresetsController_schemaTemplate: {
         parameters: {
             query: {
@@ -40340,6 +40894,91 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TaskWebhookTriggerResponseDto"];
                 };
+            };
+        };
+    };
+    WorkbenchPinsController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkbenchPinListDto"];
+                };
+            };
+        };
+    };
+    WorkbenchPinsController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkbenchPinDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkbenchPinViewDto"];
+                };
+            };
+        };
+    };
+    WorkbenchPinsController_reorder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderWorkbenchPinsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkbenchPinOrderResultDto"];
+                };
+            };
+        };
+    };
+    WorkbenchPinsController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已取消置顶 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

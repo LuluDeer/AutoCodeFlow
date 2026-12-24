@@ -24,3 +24,10 @@
 
 - 前端面板：`apps/admin-web/src/pages/settings/llm-gateway/LlmGatewayPanel.tsx`（独立 ADMIN 路由 `/settings/llm-gateway`，i18n 单元 `llmGateway`）。
 - 最高验收级别第 3 级（真实 PG 与并发计数断言）；外部真模型供应商未端到端联通（AiService 桩替换），未做浏览器验证。
+
+
+## Wave 5 增量（2026-12-24，R42）
+
+- **能力前置筛选与粘性路由**：`system_configs` 键 `llmGateway.capabilities` 存模型上下文窗口/视觉能力（未登记保守放行；视觉请求剔除 `visionSupported=false`、超窗剔除 `contextWindow` 不足模型）；`x-llm-session` 头 → `user` 字段 → Key 主体构造粘性键，绑定存 `system_configs` 的 `llmGateway.routeBindings`（TTL 默认 1800s，目标禁用/出域重选覆写，无进程内缓存）。
+- **Key 有效期与并发闸**：有效期复用 `api_keys.expiresAt`（过期 401）；`llm-gateway-key-policy` 新列 `maxConcurrentRequests`（迁移 `1790000000290`，`NULL` 不限）复用速率桶表 `windowKey='concurrency'` 做 PG 单行条件 UPDATE 原子认领、finally 释放（真 PG 实测 4 并发限 2 只放行 2，释放后计数归 0）。
+- **新增管理端点**：`GET/PUT /ai/llm-gateway/capabilities`；策略视图带并发上限与有效期；前端面板新增「模型能力」Tab。`temperature` 边界：下游 `MultimodalRequest` 无 `temperature` 字段，当前只透传 `max_tokens`→`maxTokens`，其余采样参数不转发（如实记边界）。多副本下绑定表 JSONB 整体 upsert 有 last-write-wins 窗口。真 PG 验收 `verify-w5-llm.spec.ts` 7/7（含本地 HTTP stub 非流式/SSE/上游 502）。

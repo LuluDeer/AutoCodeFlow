@@ -50,7 +50,7 @@ export default function RollbackModal({
       const errorCode =
         (err as { response?: { data?: { errorCode?: string } } })?.response?.data
           ?.errorCode;
-      if (errorCode === 'change_ledger.state_diverged') {
+      if (errorCode === 'CHANGE_LEDGER_STATE_DIVERGED') {
         setDiverged(true);
       } else {
         showApiError(err);

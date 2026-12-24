@@ -8,8 +8,8 @@ import {
   clampPageSize,
 } from "../../common/utils/pagination-bounds.util";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
+import { AppError } from "../../common/errors/app-error";
 import { Memory } from "../memory/entities/memory.entity";
-import { MemoryGovException } from "./memory-governance.errors";
 import type {
   AutoScoreMemoriesDto,
   ListConflictsQueryDto,
@@ -30,6 +30,8 @@ const AUTO_SCORE_MAX_LIMIT = 500;
 const CONTENT_MAX_LENGTH = 8000;
 /** 拼接分隔符。 */
 const CONCAT_DELIMITER = "\n——\n";
+/** 待审状态：写入审阅门，未通过前不进普通召回面（与迁移 0291 CHECK 同值域）。 */
+const STATUS_PENDING_REVIEW = "pending_review";
 
 /** 治理视角的记忆摘要（去掉内部列，供前端 / 冲突对 / 合并结果回显）。 */
 export interface GovernanceMemorySummary {
@@ -284,36 +286,27 @@ export class MemoryGovernanceService {
       });
 
       if (!source || !target) {
-        throw new MemoryGovException(
-          "memory_governance.not_found",
-          404,
-          "记忆不存在或已被归档，无法执行合并",
-          { sourceId: dto.sourceId, targetId: dto.targetId },
-        );
+        throw new AppError("MEMORY_GOVERNANCE_NOT_FOUND", {
+          sourceId: dto.sourceId,
+          targetId: dto.targetId,
+        });
       }
       if (source.id === target.id) {
-        throw new MemoryGovException(
-          "memory_governance.self_merge",
-          400,
-          "不能把一条记忆合并到它自己",
-          { id: source.id },
-        );
+        throw new AppError("MEMORY_GOVERNANCE_SELF_MERGE", {
+          id: source.id,
+        });
       }
       if (source.status !== "active") {
-        throw new MemoryGovException(
-          "memory_governance.already_superseded",
-          409,
-          "来源记忆已被合并或归档，不能再作为合并来源",
-          { id: source.id, status: source.status },
-        );
+        throw new AppError("MEMORY_GOVERNANCE_ALREADY_SUPERSEDED", {
+          id: source.id,
+          status: source.status,
+        });
       }
       if (target.status !== "active") {
-        throw new MemoryGovException(
-          "memory_governance.invalid_merge_target",
-          400,
-          "目标记忆必须处于正常状态才能作为合并保留项",
-          { id: target.id, status: target.status },
-        );
+        throw new AppError("MEMORY_GOVERNANCE_INVALID_TARGET", {
+          id: target.id,
+          status: target.status,
+        });
       }
 
       let winner: Memory;
@@ -339,12 +332,9 @@ export class MemoryGovernanceService {
         { status: "superseded", supersededById: winner.id },
       );
       if ((loserUpdate.affected ?? 0) !== 1) {
-        throw new MemoryGovException(
-          "memory_governance.version_conflict",
-          409,
-          "合并目标在并发操作中已被改动，请刷新后重试",
-          { id: loser.id },
-        );
+        throw new AppError("MEMORY_GOVERNANCE_VERSION_CONFLICT", {
+          id: loser.id,
+        });
       }
 
       const winnerContentChanged =
@@ -359,12 +349,9 @@ export class MemoryGovernanceService {
         },
       );
       if ((winnerUpdate.affected ?? 0) !== 1) {
-        throw new MemoryGovException(
-          "memory_governance.version_conflict",
-          409,
-          "保留记忆在并发操作中已被改动，请刷新后重试",
-          { id: winner.id },
-        );
+        throw new AppError("MEMORY_GOVERNANCE_VERSION_CONFLICT", {
+          id: winner.id,
+        });
       }
 
       await this.writeAudit({
@@ -403,20 +390,13 @@ export class MemoryGovernanceService {
   async archive(id: string, actor: AuthUser): Promise<GovernanceMemorySummary> {
     const existing = await this.repo.findOne({ where: { id } });
     if (!existing) {
-      throw new MemoryGovException(
-        "memory_governance.not_found",
-        404,
-        "记忆不存在，无法归档",
-        { id },
-      );
+      throw new AppError("MEMORY_GOVERNANCE_NOT_FOUND", { id });
     }
     if (existing.status === "superseded") {
-      throw new MemoryGovException(
-        "memory_governance.invalid_status",
-        409,
-        "已被合并的记忆不能再归档，如需留存请保留合并后的记忆",
-        { id, status: existing.status },
-      );
+      throw new AppError("MEMORY_GOVERNANCE_INVALID_STATUS", {
+        id,
+        status: existing.status,
+      });
     }
     if (existing.status === "archived") {
       return summarize(existing);
@@ -427,12 +407,7 @@ export class MemoryGovernanceService {
       { status: "archived" },
     );
     if ((res.affected ?? 0) !== 1) {
-      throw new MemoryGovException(
-        "memory_governance.version_conflict",
-        409,
-        "记忆在并发操作中状态已变更，请刷新后重试",
-        { id },
-      );
+      throw new AppError("MEMORY_GOVERNANCE_VERSION_CONFLICT", { id });
     }
 
     await this.writeAudit({
@@ -452,20 +427,13 @@ export class MemoryGovernanceService {
   async restore(id: string, actor: AuthUser): Promise<GovernanceMemorySummary> {
     const existing = await this.repo.findOne({ where: { id } });
     if (!existing) {
-      throw new MemoryGovException(
-        "memory_governance.not_found",
-        404,
-        "记忆不存在，无法恢复",
-        { id },
-      );
+      throw new AppError("MEMORY_GOVERNANCE_NOT_FOUND", { id });
     }
     if (existing.status === "superseded") {
-      throw new MemoryGovException(
-        "memory_governance.invalid_status",
-        409,
-        "已被合并的记忆不能直接恢复，如需保留请重新建立一条记忆",
-        { id, status: existing.status },
-      );
+      throw new AppError("MEMORY_GOVERNANCE_INVALID_STATUS", {
+        id,
+        status: existing.status,
+      });
     }
     if (existing.status === "active") {
       return summarize(existing);
@@ -476,16 +444,146 @@ export class MemoryGovernanceService {
       { status: "active" },
     );
     if ((res.affected ?? 0) !== 1) {
-      throw new MemoryGovException(
-        "memory_governance.version_conflict",
-        409,
-        "记忆在并发操作中状态已变更，请刷新后重试",
-        { id },
-      );
+      throw new AppError("MEMORY_GOVERNANCE_VERSION_CONFLICT", { id });
     }
 
     await this.writeAudit({
       action: "memory_governance.restore",
+      resource: "memory",
+      resourceId: existing.employeeId,
+      userId: actor.id,
+      username: actor.username,
+      detail: { memoryId: id },
+    });
+
+    const after = await this.repo.findOne({ where: { id } });
+    return summarize(after ?? existing);
+  }
+
+  // ---------------------------------------------------------------- 审阅门
+
+  /** 列出待审记忆（pending_review），分页信封同治理列表。 */
+  async listPending(query: ListGovernanceMemoriesDto): Promise<{
+    items: GovernanceMemorySummary[];
+    total: number;
+    page: number;
+    pageSize: number;
+  }> {
+    return this.listMemories({ ...query, status: STATUS_PENDING_REVIEW });
+  }
+
+  /**
+   * 提交审阅：`active` → `pending_review`；已待审幂等返回；
+   * `superseded` / `archived` 拒绝进入审阅流。
+   */
+  async submitReview(
+    id: string,
+    actor: AuthUser,
+  ): Promise<GovernanceMemorySummary> {
+    const existing = await this.repo.findOne({ where: { id } });
+    if (!existing) {
+      throw new AppError("MEMORY_GOVERNANCE_NOT_FOUND", { id });
+    }
+    if (existing.status === STATUS_PENDING_REVIEW) {
+      return summarize(existing);
+    }
+    if (existing.status !== "active") {
+      throw new AppError("MEMORY_GOVERNANCE_INVALID_STATUS", {
+        id,
+        status: existing.status,
+      });
+    }
+
+    const res = await this.repo.update(
+      { id, status: "active" },
+      { status: STATUS_PENDING_REVIEW },
+    );
+    if ((res.affected ?? 0) !== 1) {
+      throw new AppError("MEMORY_GOVERNANCE_VERSION_CONFLICT", { id });
+    }
+
+    await this.writeAudit({
+      action: "memory_governance.review_submit",
+      resource: "memory",
+      resourceId: existing.employeeId,
+      userId: actor.id,
+      username: actor.username,
+      detail: { memoryId: id },
+    });
+
+    const after = await this.repo.findOne({ where: { id } });
+    return summarize(after ?? existing);
+  }
+
+  /** 审阅通过：`pending_review` → `active`；已 active 幂等返回；其余状态拒绝。 */
+  async approveReview(
+    id: string,
+    actor: AuthUser,
+  ): Promise<GovernanceMemorySummary> {
+    const existing = await this.repo.findOne({ where: { id } });
+    if (!existing) {
+      throw new AppError("MEMORY_GOVERNANCE_NOT_FOUND", { id });
+    }
+    if (existing.status === "active") {
+      return summarize(existing);
+    }
+    if (existing.status !== STATUS_PENDING_REVIEW) {
+      throw new AppError("MEMORY_GOVERNANCE_INVALID_STATUS", {
+        id,
+        status: existing.status,
+      });
+    }
+
+    const res = await this.repo.update(
+      { id, status: STATUS_PENDING_REVIEW },
+      { status: "active" },
+    );
+    if ((res.affected ?? 0) !== 1) {
+      throw new AppError("MEMORY_GOVERNANCE_VERSION_CONFLICT", { id });
+    }
+
+    await this.writeAudit({
+      action: "memory_governance.review_approve",
+      resource: "memory",
+      resourceId: existing.employeeId,
+      userId: actor.id,
+      username: actor.username,
+      detail: { memoryId: id },
+    });
+
+    const after = await this.repo.findOne({ where: { id } });
+    return summarize(after ?? existing);
+  }
+
+  /**
+   * 审阅驳回：`pending_review` → `archived`。驳回即停用、召回面排除；
+   * 不走回 `active` 的路径（如需重新收录请重新提交审阅）。
+   */
+  async rejectReview(
+    id: string,
+    actor: AuthUser,
+  ): Promise<GovernanceMemorySummary> {
+    const existing = await this.repo.findOne({ where: { id } });
+    if (!existing) {
+      throw new AppError("MEMORY_GOVERNANCE_NOT_FOUND", { id });
+    }
+    if (existing.status !== STATUS_PENDING_REVIEW) {
+      throw new AppError("MEMORY_GOVERNANCE_INVALID_STATUS", {
+        id,
+        status: existing.status,
+      });
+    }
+
+    const res = await this.repo.update(
+      { id, status: STATUS_PENDING_REVIEW },
+      { status: "archived" },
+    );
+    if ((res.affected ?? 0) !== 1) {
+      throw new AppError("MEMORY_GOVERNANCE_VERSION_CONFLICT", { id });
+    }
+
+    await this.writeAudit({
+      action: "memory_governance.review_reject",
       resource: "memory",
       resourceId: existing.employeeId,
       userId: actor.id,

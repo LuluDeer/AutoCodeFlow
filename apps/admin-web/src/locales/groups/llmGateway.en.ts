@@ -7,6 +7,7 @@ export default {
 
   'llmGateway.tab.aliases': 'Model aliases',
   'llmGateway.tab.policies': 'Key policies',
+  'llmGateway.tab.capabilities': 'Model capabilities',
   'llmGateway.tab.logs': 'Call logs',
 
   // ── Model aliases ─────────────────────────────────────────────────────
@@ -26,7 +27,9 @@ export default {
   'llmGateway.policies.col.key': 'Key',
   'llmGateway.policies.col.allowedModels': 'Model allowlist',
   'llmGateway.policies.col.rateLimit': 'Calls / minute',
+  'llmGateway.policies.col.concurrency': 'Concurrency limit',
   'llmGateway.policies.col.enabled': 'Enabled',
+  'llmGateway.policies.expiresAt': 'Expires',
   'llmGateway.policies.col.actions': 'Actions',
   'llmGateway.policies.edit': 'Edit',
   'llmGateway.policies.delete': 'Delete',
@@ -37,6 +40,23 @@ export default {
   'llmGateway.policies.empty': 'No key policy yet',
   'llmGateway.policies.modelsPlaceholder': 'Type a model name and press Enter; empty means unrestricted',
   'llmGateway.policies.rateLimitPlaceholder': 'Empty means unlimited',
+  'llmGateway.policies.concurrencyPlaceholder': 'Empty means unlimited concurrency',
+
+  // ── Model capabilities ──────────────────────────────────────────────────
+  'llmGateway.capabilities.hint':
+    'Register context window and vision support per providerId/model. Unregistered targets are allowed by default.',
+  'llmGateway.capabilities.col.provider': 'Provider / model',
+  'llmGateway.capabilities.col.contextWindow': 'Context window',
+  'llmGateway.capabilities.col.vision': 'Vision support',
+  'llmGateway.capabilities.col.actions': 'Actions',
+  'llmGateway.capabilities.providerPlaceholder': 'Provider id',
+  'llmGateway.capabilities.modelPlaceholder': 'Model name',
+  'llmGateway.capabilities.windowPlaceholder': 'Empty means unknown',
+  'llmGateway.capabilities.add': 'Add entry',
+  'llmGateway.capabilities.remove': 'Remove',
+  'llmGateway.capabilities.save': 'Save capability table',
+  'llmGateway.capabilities.saved': 'Capability table saved',
+  'llmGateway.capabilities.empty': 'No model capability entries yet',
 
   // ── Call logs ─────────────────────────────────────────────────────────
   'llmGateway.logs.col.time': 'Time',

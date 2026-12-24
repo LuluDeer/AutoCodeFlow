@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 687 个操作，覆盖 576 个路径。
+共 702 个操作，覆盖 587 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1742,6 +1742,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PUT | `/ai/fallbacks` | 保存某用途的有序备选 provider 链（空数组 = 清空） |
 | GET | `/ai/llm-gateway/aliases` | 读取稳定模型别名映射 |
 | PUT | `/ai/llm-gateway/aliases` | 整体保存稳定模型别名映射（含环检测与目标校验） |
+| GET | `/ai/llm-gateway/capabilities` | 读取模型能力元数据（上下文窗口 / 视觉支持） |
+| PUT | `/ai/llm-gateway/capabilities` | 整体保存模型能力元数据表 |
 | GET | `/ai/llm-gateway/logs` | 分页查询网关调用台账（可按状态过滤） |
 | GET | `/ai/llm-gateway/policies` | 列出各 API Key 的网关策略 |
 | DELETE | `/ai/llm-gateway/policies/{apiKeyId}` | 删除指定 API Key 的网关策略（回落默认放行） |
@@ -2128,12 +2130,16 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/me/todo/credential-reminders/run` | 手动触发凭据临期提醒扫描（仅 ADMIN，供排障 / 验收） |
 | DELETE | `/memories/{id}` | 删除自己的私人记忆（非本人统一 404） |
 | PATCH | `/memories/{id}` | 修改本人私人记忆（非本人 / 非 private 统一 404） |
+| POST | `/memory-governance/{id}/approve-review` | 审阅通过记忆 |
 | POST | `/memory-governance/{id}/archive` | 归档一条记忆 |
+| POST | `/memory-governance/{id}/reject-review` | 审阅驳回记忆 |
 | POST | `/memory-governance/{id}/restore` | 恢复一条归档记忆 |
+| POST | `/memory-governance/{id}/submit-review` | 提交记忆审阅 |
 | POST | `/memory-governance/auto-score` | 一键智能打分 |
 | GET | `/memory-governance/conflicts` | 潜在重复 / 冲突记忆对 |
 | GET | `/memory-governance/memories` | 治理视角记忆列表 |
 | POST | `/memory-governance/merge` | 合并两条记忆 |
+| GET | `/memory-governance/pending` | 待审记忆列表 |
 | GET | `/memory-governance/stats` | 记忆治理概览统计 |
 | GET | `/memory/experiences` | 经验条目分页检索（ADMIN 或 active grant；q/outcome/tags 可选收窄） |
 | POST | `/memory/experiences` | 手动沉淀一条经验条目（ADMIN 或 active grant） |
@@ -2244,6 +2250,11 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PATCH | `/run-presets/{id}` | 更新预设（仅属主或管理员） |
 | POST | `/run-presets/{id}/run` | 用已保存预设触发一次真实工单 / 任务 |
 | POST | `/run-presets/run` | 用临时参数模式一次性触发（不落库预设） |
+| GET | `/run-presets/schedules` | 列出当前用户可见预设下的定时计划 |
+| POST | `/run-presets/schedules` | 为某条预设新建定时计划 |
+| DELETE | `/run-presets/schedules/{id}` | 删除定时计划（仅属主或管理员） |
+| PATCH | `/run-presets/schedules/{id}` | 更新定时计划的 cron 或启停状态（仅属主或管理员） |
+| POST | `/run-presets/schedules/{id}/toggle` | 翻转定时计划启停状态（仅属主或管理员） |
 | GET | `/run-presets/schema-template` | 按目标扫描占位符生成初始参数模式（一键带出表单） |
 | GET | `/skill-recommend/recommendations` | 团队技能推荐（同项目成员的高评分 / 高收藏 / 在装技能） |
 | GET | `/skill-recommend/upgrades` | 我已安装但有新版本的技能列表 |
@@ -2336,6 +2347,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/v1/chat/completions` | OpenAI 兼容聊天补全（非流式 / SSE 流式） |
 | GET | `/v1/models` | 列出网关允许的模型与稳定别名（按 Key 白名单过滤） |
 | POST | `/webhooks/tasks/{taskId}` | 通过入站 Webhook 触发任务 |
+| GET | `/workbench-pins` | 查询当前用户的置顶快捷入口（按排序序号升序） |
+| POST | `/workbench-pins` | 新增置顶快捷入口（任务 / 任务模板 / 站内页面） |
+| DELETE | `/workbench-pins/{id}` | 取消置顶快捷入口 |
+| PUT | `/workbench-pins/order` | 批量重排置顶快捷入口 |
 | POST | `/workbench/chat-sessions` | 发起工作台对话会话（prompt-first，无需先提交 SOP） |
 | POST | `/workbench/commit` | 确认方案卡并落成 SOP 草稿（N7 留痕 hash 校验；只 draft，不自动发布） |
 | POST | `/workbench/part/project` | N10：按服务端 Part 与会话归属投影可见面（大字段仅在可见时从 blob 读回） |

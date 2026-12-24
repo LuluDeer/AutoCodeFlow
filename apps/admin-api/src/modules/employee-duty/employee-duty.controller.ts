@@ -29,6 +29,9 @@ import { UserRole } from "../users/entities/user.entity";
 import { EmployeeDutyService } from "./employee-duty.service";
 import {
   CreateEmployeeDutyCharterDto,
+  DutyActionConfigDto,
+  DutyActionTargetDto,
+  DutyActionTemplateDto,
   DutyCharterDetailDto,
   DutyCharterListDto,
   DutyCharterResponseDto,
@@ -53,6 +56,9 @@ import {
   DutyCharterDetailDto,
   DutyRunResponseDto,
   DutyRunOutcomeDto,
+  DutyActionConfigDto,
+  DutyActionTargetDto,
+  DutyActionTemplateDto,
 )
 @UseGuards(JwtAuthGuard)
 @Roles(UserRole.ADMIN)

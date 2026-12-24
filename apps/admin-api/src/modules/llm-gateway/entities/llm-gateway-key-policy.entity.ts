@@ -36,6 +36,10 @@ export class LlmGatewayKeyPolicy {
   @Column({ type: "int", nullable: true })
   requestsPerMinute: number | null;
 
+  /** 在途并发调用上限；NULL / ≤0 = 不限并发。 */
+  @Column({ type: "int", nullable: true })
+  maxConcurrentRequests: number | null;
+
   /** 是否启用网关策略；缺省 true。 */
   @Column({ type: "boolean", default: true })
   enabled: boolean;

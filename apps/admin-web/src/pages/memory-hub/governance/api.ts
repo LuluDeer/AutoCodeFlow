@@ -44,6 +44,22 @@ export const memoryGovApi = {
   restore: (id: string) =>
     client.post<GovernanceMemory>(`/memory-governance/${id}/restore`),
 
+  /** 待审记忆分页列表（pending_review）。 */
+  pending: (query: GovernanceMemoriesQuery) =>
+    client.get<GovernanceMemoriesPage>('/memory-governance/pending', { params: query }),
+
+  /** 提交审阅：active → pending_review。 */
+  submitReview: (id: string) =>
+    client.post<GovernanceMemory>(`/memory-governance/${id}/submit-review`),
+
+  /** 审阅通过：pending_review → active。 */
+  approveReview: (id: string) =>
+    client.post<GovernanceMemory>(`/memory-governance/${id}/approve-review`),
+
+  /** 审阅驳回：pending_review → archived。 */
+  rejectReview: (id: string) =>
+    client.post<GovernanceMemory>(`/memory-governance/${id}/reject-review`),
+
   /** 治理视角分页列表。 */
   memories: (query: GovernanceMemoriesQuery) =>
     client.get<GovernanceMemoriesPage>('/memory-governance/memories', { params: query }),

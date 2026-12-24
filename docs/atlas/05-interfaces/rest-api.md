@@ -1,8 +1,8 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-24 · 对应代码: apps/admin-api/src/modules/*（**110** 个 controller 文件，**83** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-24 · 对应代码: apps/admin-api/src/modules/*（**112** 个 controller 文件，**85** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
-> 本页是**地图**不是全量清单（全量 634 个操作 / 532 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
+> 本页是**地图**不是全量清单（全量 702 个操作 / 587 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
 
 ## 怎么调
 
@@ -556,6 +556,12 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | GET | `/run-presets`、`/run-presets/schema-template` | JWT | 运行预设分页查询与参数模式模板（`/run-presets` 在 API Key 禁入表） |
 | POST/PATCH/DELETE | `/run-presets`、`/run-presets/:id` | JWT | 运行预设新建/更新/删除（更新与删除限属主或 ADMIN） |
 | POST | `/run-presets/run`、`/run-presets/:id/run` | JWT | 临时参数或已保存预设触发真实派发 |
+| GET/POST | `/run-presets/schedules` | JWT（属主/ADMIN 写） | 运行预设定时计划查询与新建（cron 校验、属主/ADMIN 写权限） |
+| PATCH/DELETE | `/run-presets/schedules/:id` | JWT（属主/ADMIN） | 定时计划改 cron/启停与删除（204 无体） |
+| POST | `/run-presets/schedules/:id/toggle` | JWT（属主/ADMIN） | 定时计划启停切换（200）；到期由 leader 副本原子条件认领触发，失败如实记 `lastStatus` |
+| GET/POST | `/workbench-pins` | JWT（本人隔离） | 个人跨对象置顶快捷入口列表（200，`items`）与新增（201，任务/任务模板/站内页面白名单，上限 30，重复幂等） |
+| PUT | `/workbench-pins/order` | JWT（本人隔离） | 批量重排本人置顶顺序（200，`sortOrder` 条件 UPDATE） |
+| DELETE | `/workbench-pins/:id` | JWT（本人隔离） | 删除本人置顶（204，非本人 404，错误码 `WORKBENCH_PIN_*`） |
 | POST | `/asset-transfers/preview`、`/asset-transfers` | JWT（本人或 ADMIN） | 资产盘点预览与发起移交（`/asset-transfers` 在 API Key 禁入表） |
 | POST | `/asset-transfers/:id/confirm`、`/asset-transfers/:id/reject`、`/asset-transfers/:id/cancel` | JWT（接收人/相关人/ADMIN） | 确认过户、拒绝或取消移交（事务 CAS） |
 | GET | `/asset-transfers`、`/asset-transfers/:id` | JWT（相关人/ADMIN） | 移交报告分页与详情 |
@@ -571,6 +577,7 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | POST | `/v1/chat/completions` | `acf_` API Key（`LlmGatewayKeyGuard`，免 JWT） | OpenAI 兼容聊天补全（非流式 / SSE 流式，模型别名解析、白名单与 PG 原子配额计数桶） |
 | GET | `/v1/models` | `acf_` API Key | 网关可用模型目录（按 Key 白名单过滤） |
 | GET/PUT | `/ai/llm-gateway/aliases` | JWT+ADMIN | 读取 / 整体保存稳定模型别名（链式解引用与环检测，`ai/llm-gateway` 在 API Key 禁入表） |
+| GET/PUT | `/ai/llm-gateway/capabilities` | JWT+ADMIN | 模型能力元数据表（`contextWindow`/`visionSupported`）读写，用于视觉与超窗前置筛选 |
 | GET/PUT/DELETE | `/ai/llm-gateway/policies`、`/ai/llm-gateway/policies/:apiKeyId` | JWT+ADMIN | API Key 模型白名单与速率策略查询、保存与删除 |
 | GET | `/ai/llm-gateway/logs` | JWT+ADMIN | 网关调用归因台账分页（只存归因字段，不落正文与密钥） |
 | POST | `/bulk-ops/work-items`、`/bulk-ops/notifications`、`/bulk-ops/delegations` | JWT（service 逐项 ACL） | 工作项、本人通知、本人发起的待接收委派批量处理（支持 `dryRun` 预览，权限外条目进失败明细，不跨权查询） |
@@ -581,6 +588,8 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | GET | `/employee-duty/:id/runs` | JWT（属主/ADMIN） | 职责运行记录查询 |
 | GET | `/memory-governance/stats`、`/memory-governance/conflicts`、`/memory-governance/memories` | JWT | 记忆治理统计、冲突候选与治理视图记忆分页 |
 | POST | `/memory-governance/auto-score`、`/memory-governance/merge`、`/memory-governance/:id/archive`、`/memory-governance/:id/restore` | JWT | 记忆重要度自动评分、冲突合并归档与恢复（召回仅取 `status='active'`） |
+| GET | `/memory-governance/pending` | JWT | 待审记忆列表（`status='pending_review'`，普通召回不命中） |
+| POST | `/memory-governance/:id/submit-review`、`/memory-governance/:id/approve-review`、`/memory-governance/:id/reject-review` | JWT | 提交审阅 / 审阅通过转 active / 驳回转 archived（均 200） |
 
 ## 相关文档
 

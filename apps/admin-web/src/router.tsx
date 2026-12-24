@@ -485,6 +485,10 @@ export const router = createBrowserRouter(
           element: gatedPage(['myTodo'], () => import('./pages/my-todo/MyTodoPage')),
         },
         {
+          path: 'workbench-pins',
+          element: gatedPage(['workbenchPins'], () => import('./pages/workbench-pins/WorkbenchPinsPage')),
+        },
+        {
           path: 'asset-transfers',
           element: (
             <RequireAdmin>

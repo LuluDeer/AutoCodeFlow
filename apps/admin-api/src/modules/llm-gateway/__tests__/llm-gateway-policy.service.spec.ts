@@ -5,6 +5,7 @@ interface FakePolicyRow {
   apiKeyId: number;
   allowedModels: string[] | null;
   requestsPerMinute: number | null;
+  maxConcurrentRequests: number | null;
   enabled: boolean;
 }
 
@@ -68,11 +69,16 @@ function makePolicyService() {
   };
 
   const bucketRepo = {
-    async query(_sql: string, params: [number, string, number]) {
+    async query(_sql: string, params: [number, string, number?]) {
       queryCalls += 1;
       const [apiKeyId, windowKey, limit] = params;
       const key = `${apiKeyId}:${windowKey}`;
       const existing = buckets.get(key);
+      // 释放语句：只带两个参数（apiKeyId, windowKey）。
+      if (limit === undefined) {
+        if (existing) existing.usedCalls = Math.max(0, existing.usedCalls - 1);
+        return [];
+      }
       if (!existing) {
         buckets.set(key, { usedCalls: 1 });
         return [{}];
@@ -110,6 +116,7 @@ describe("LlmGatewayPolicyService 策略 CRUD", () => {
     const view = await service.upsertPolicy(7, {
       allowedModels: ["gpt-4o-mini"],
       requestsPerMinute: 30,
+      maxConcurrentRequests: null,
       enabled: true,
     });
     expect(view.apiKeyId).toBe(7);
@@ -123,11 +130,13 @@ describe("LlmGatewayPolicyService 策略 CRUD", () => {
     await service.upsertPolicy(7, {
       allowedModels: null,
       requestsPerMinute: null,
+      maxConcurrentRequests: null,
       enabled: true,
     });
     await service.upsertPolicy(7, {
       allowedModels: ["fast"],
       requestsPerMinute: 10,
+      maxConcurrentRequests: null,
       enabled: false,
     });
     const row = policyRows[0];
@@ -141,6 +150,7 @@ describe("LlmGatewayPolicyService 策略 CRUD", () => {
     await service.upsertPolicy(7, {
       allowedModels: null,
       requestsPerMinute: null,
+      maxConcurrentRequests: null,
       enabled: true,
     });
     await service.deletePolicy(7);
@@ -179,6 +189,33 @@ describe("LlmGatewayPolicyService 速率闸", () => {
     });
     expect(logRows[0].promptTokens).toBe(0);
     expect(logRows[0].completionTokens).toBe(0);
+  });
+});
+
+describe("LlmGatewayPolicyService 并发闸", () => {
+  it("限额为空（不限并发）直接认领，不打并发桶", async () => {
+    const { service, getQueryCalls } = makePolicyService();
+    await expect(service.claimConcurrency(7, null)).resolves.toBe(true);
+    expect(getQueryCalls()).toBe(0);
+  });
+
+  it("并发限额内认领成功，超上限拒绝；释放后计数回落", async () => {
+    const { service } = makePolicyService();
+    const first = await Promise.all([
+      service.claimConcurrency(7, 2),
+      service.claimConcurrency(7, 2),
+    ]);
+    expect(first.every(Boolean)).toBe(true);
+    const third = await service.claimConcurrency(7, 2);
+    expect(third).toBe(false);
+
+    await service.releaseConcurrency(7);
+    const afterRelease = await service.claimConcurrency(7, 2);
+    expect(afterRelease).toBe(true);
+
+    // 释放幂等：计数不允许为负。
+    await service.releaseConcurrency(7);
+    await service.releaseConcurrency(7);
   });
 });
 

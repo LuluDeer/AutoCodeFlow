@@ -26,6 +26,7 @@ export type I18nUnit =
   | 'assetTransfers'
   | 'runPresets'
   | 'myTodo'
+  | 'workbenchPins'
   | 'llmGateway'
   | 'memoryGov'
   | 'changeLedger'
@@ -99,6 +100,7 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   assetTransfers: () => import('../locales/groups/bundle/assetTransfers'),
   runPresets: () => import('../locales/groups/bundle/runPresets'),
   myTodo: () => import('../locales/groups/bundle/myTodo'),
+  workbenchPins: () => import('../locales/groups/bundle/workbenchPins'),
   llmGateway: () => import('../locales/groups/bundle/llmGateway'),
   memoryGov: () => import('../locales/groups/bundle/memoryGov'),
   changeLedger: () => import('../locales/groups/bundle/changeLedger'),

@@ -11,6 +11,7 @@ import type { LlmGatewayLogStatus } from "./entities/llm-gateway-call-log.entity
 export interface LlmGatewayPolicyPayload {
   allowedModels: string[] | null;
   requestsPerMinute: number | null;
+  maxConcurrentRequests: number | null;
   enabled: boolean;
 }
 
@@ -20,6 +21,8 @@ export interface LlmGatewayPolicyView extends LlmGatewayPolicyPayload {
   name: string;
   keyPrefix: string;
   scope: string;
+  /** 凭据本体有效期（来自 `api_keys.expiresAt`）；NULL = 长期有效。 */
+  expiresAt: string | null;
 }
 
 /** 台账写入条目（不含请求 / 响应正文与密钥）。 */
@@ -39,6 +42,9 @@ export interface LlmGatewayLogPage {
   rows: LlmGatewayCallLog[];
   total: number;
 }
+
+/** 并发计数桶键：在途并发计数复用速率桶，`windowKey` 固定为该值。 */
+const CONCURRENCY_WINDOW_KEY = "concurrency";
 
 /** 分钟桶键（UTC+8 `YYYY-MM-DD HH:mm`，与 ai-quota 周期桶同口径）。 */
 function minuteBucketKey(now: Date = new Date()): string {
@@ -91,7 +97,9 @@ export class LlmGatewayPolicyService {
         scope: key?.scope ?? "",
         allowedModels: r.allowedModels,
         requestsPerMinute: r.requestsPerMinute,
+        maxConcurrentRequests: r.maxConcurrentRequests,
         enabled: r.enabled,
+        expiresAt: key?.expiresAt ? key.expiresAt.toISOString() : null,
       };
     });
   }
@@ -108,6 +116,7 @@ export class LlmGatewayPolicyService {
         apiKeyId,
         allowedModels: dto.allowedModels,
         requestsPerMinute: dto.requestsPerMinute,
+        maxConcurrentRequests: dto.maxConcurrentRequests,
         enabled: dto.enabled,
       });
       await this.policyRepo.save(row);
@@ -119,6 +128,7 @@ export class LlmGatewayPolicyService {
       {
         allowedModels: dto.allowedModels,
         requestsPerMinute: dto.requestsPerMinute,
+        maxConcurrentRequests: dto.maxConcurrentRequests,
         enabled: dto.enabled,
       },
     );
@@ -204,7 +214,49 @@ export class LlmGatewayPolicyService {
       scope: key?.scope ?? "",
       allowedModels: row.allowedModels,
       requestsPerMinute: row.requestsPerMinute,
+      maxConcurrentRequests: row.maxConcurrentRequests,
       enabled: row.enabled,
+      expiresAt: key?.expiresAt ? key.expiresAt.toISOString() : null,
     };
+  }
+
+  /**
+   * 在途并发闸：原子认领一个并发名额。限额 NULL / ≤0 = 不限并发，直接放行。
+   * 返回 true 认领成功；false 已达在途上限（不扣减）。
+   *
+   * 与速率桶同一张计数表：`windowKey='concurrency'`，单行 `ON CONFLICT` +
+   * `WHERE usedCalls < limit` 条件更新，多副本下不会超卖。
+   */
+  async claimConcurrency(
+    apiKeyId: number,
+    limit: number | null,
+  ): Promise<boolean> {
+    if (limit == null || limit <= 0) return true;
+    const rows = await this.bucketRepo.query(
+      `INSERT INTO "llm_gateway_rate_buckets"
+         ("apiKeyId", "windowKey", "usedCalls", "updatedAt")
+       VALUES ($1, $2, 1, now())
+       ON CONFLICT ("apiKeyId", "windowKey") DO UPDATE SET
+         "usedCalls" = "llm_gateway_rate_buckets"."usedCalls" + 1,
+         "updatedAt" = now()
+       WHERE "llm_gateway_rate_buckets"."usedCalls" < $3
+       RETURNING "id"`,
+      [apiKeyId, CONCURRENCY_WINDOW_KEY, Math.floor(limit)],
+    );
+    return Array.isArray(rows) && rows.length > 0;
+  }
+
+  /**
+   * 释放一个在途并发名额（请求结束 / 失败 finally 调用）。
+   * 计数不允许为负；表不存在该行时静默幂等。
+   */
+  async releaseConcurrency(apiKeyId: number): Promise<void> {
+    await this.bucketRepo.query(
+      `UPDATE "llm_gateway_rate_buckets"
+         SET "usedCalls" = GREATEST(0, "usedCalls" - 1),
+             "updatedAt" = now()
+       WHERE "apiKeyId" = $1 AND "windowKey" = $2 AND "usedCalls" > 0`,
+      [apiKeyId, CONCURRENCY_WINDOW_KEY],
+    );
   }
 }

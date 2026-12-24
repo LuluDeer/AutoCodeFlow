@@ -3,6 +3,7 @@ import { Space, Tabs, Typography } from 'antd';
 import AliasesCard from './AliasesCard';
 import PoliciesCard from './PoliciesCard';
 import LogsCard from './LogsCard';
+import CapabilitiesCard from './CapabilitiesCard';
 
 /**
  * W4-1：OpenAI 兼容 LLM 网关管理面板（自包含，路由与守卫由 lead 接线）。
@@ -34,6 +35,11 @@ export default function LlmGatewayPanel({ compact = false }: { compact?: boolean
             key: 'policies',
             label: t('llmGateway.tab.policies'),
             children: <PoliciesCard compact={compact} />,
+          },
+          {
+            key: 'capabilities',
+            label: t('llmGateway.tab.capabilities'),
+            children: <CapabilitiesCard compact={compact} />,
           },
           {
             key: 'logs',

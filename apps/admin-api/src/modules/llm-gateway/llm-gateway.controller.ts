@@ -23,6 +23,7 @@ import { WriteGuard } from "../../common/decorators/write-guard.decorator";
 import { AiService, type MultimodalRequest } from "../ai/ai.service";
 import { LlmGatewayAliasService } from "./llm-gateway-alias.service";
 import { LlmGatewayPolicyService } from "./llm-gateway-policy.service";
+import { LlmGatewayRoutingService } from "./llm-gateway-routing.service";
 import { LlmGatewayKeyGuard } from "./llm-gateway-key.guard";
 import type { LlmGatewayPrincipal } from "./llm-gateway-key.guard";
 import { LlmGatewayExceptionFilter } from "./llm-gateway.exception-filter";
@@ -42,11 +43,12 @@ import {
 } from "./llm-gateway.openai";
 
 /**
- * W4-1：OpenAI 兼容网关面。
+ * W5-1：OpenAI 兼容网关面。
  *
  * 对外路径：`/api/v1/chat/completions`、`/api/v1/models`（全局前缀 `/api`）。
  * 鉴权：`Authorization: Bearer <acf_...>`，由 `LlmGatewayKeyGuard` 校验；
- * 全局 JWT 闸已用 `@Public()` 跳过。模型白名单 / 每分钟限额 / 台账在本层落。
+ * 全局 JWT 闸已用 `@Public()` 跳过。模型白名单 / 并发与速率闸 / 能力筛选 /
+ * 会话粘性 / 台账在本层落。
  */
 @ApiTags("LLM 网关")
 @ApiBearerAuth()
@@ -59,19 +61,24 @@ export class LlmGatewayController {
     private readonly ai: AiService,
     private readonly aliases: LlmGatewayAliasService,
     private readonly policies: LlmGatewayPolicyService,
+    private readonly routing: LlmGatewayRoutingService,
   ) {}
 
   @Post("chat/completions")
   @WriteGuard("llm-gateway", {
     scope: "token",
     reason:
-      "OpenAI 兼容机器面：@Public() 跳过全局 JWT，由 LlmGatewayKeyGuard 校验 acf_ API Key 并执行网关白名单与配额策略",
+      "OpenAI 兼容机器面：@Public() 跳过全局 JWT，由 LlmGatewayKeyGuard 校验 acf_ API Key 并执行网关白名单、并发 / 速率策略与能力筛选",
   })
   @ApiOperation({ summary: "OpenAI 兼容聊天补全（非流式 / SSE 流式）" })
   @HttpCode(HttpStatus.OK)
   @ApiResponse({ status: 200, type: ChatCompletionResponseDto })
   async chatCompletions(
-    @Req() req: { gatewayPrincipal: LlmGatewayPrincipal },
+    @Req()
+    req: {
+      headers: Record<string, unknown>;
+      gatewayPrincipal: LlmGatewayPrincipal;
+    },
     @Res() res: Response,
     @Body() body: ChatCompletionRequestDto,
   ): Promise<void> {
@@ -81,15 +88,84 @@ export class LlmGatewayController {
 
     try {
       const policy = await this.policies.getPolicy(principal.apiKeyId);
-      const resolved = await this.aliases.resolve(modelRequested);
-      const modelResolved = resolved.model;
+      const messages = mapOpenAiMessages(body.messages);
+
+      // 粘性键：会话头 → 请求 user 字段 → Key 主体（前缀隔离命名空间）。
+      const stickyKey = stickyKeyOf(req, body, principal);
+      const sticky = await this.routing.resolveSticky(
+        stickyKey,
+        principal.apiKeyId,
+      );
+
+      // 别名 / 模型名解析 + 能力筛选；命中有效粘性绑定时复用既有目标。
+      const aliasResolved = await this.aliases.resolve(modelRequested);
+      const effective = {
+        providerId: aliasResolved.providerId,
+        model: aliasResolved.model,
+      };
+
+      if (sticky) {
+        const kept = await this.routing.assessTarget(
+          sticky.providerId,
+          sticky.model,
+          messages,
+        );
+        if (kept.eligible) {
+          effective.providerId = sticky.providerId;
+          effective.model = sticky.model;
+        } else {
+          const reselection = await this.routing.assessTarget(
+            effective.providerId,
+            effective.model,
+            messages,
+          );
+          if (!reselection.eligible) {
+            await this.denyCapability(
+              principal,
+              modelRequested,
+              effective.model,
+              started,
+              reselection.reason,
+            );
+            return;
+          }
+          await this.routing.saveBinding(
+            stickyKey,
+            principal.apiKeyId,
+            effective,
+            null,
+          );
+        }
+      } else {
+        const assessment = await this.routing.assessTarget(
+          effective.providerId,
+          effective.model,
+          messages,
+        );
+        if (!assessment.eligible) {
+          await this.denyCapability(
+            principal,
+            modelRequested,
+            effective.model,
+            started,
+            assessment.reason,
+          );
+          return;
+        }
+        await this.routing.saveBinding(
+          stickyKey,
+          principal.apiKeyId,
+          effective,
+          null,
+        );
+      }
 
       const allowed = policy?.allowedModels;
-      if (allowed && allowed.length > 0 && !allowed.includes(resolved.model)) {
+      if (allowed && allowed.length > 0 && !allowed.includes(effective.model)) {
         await this.policies.recordLog({
           apiKeyId: principal.apiKeyId,
           modelRequested,
-          modelResolved,
+          modelResolved: effective.model,
           status: "denied",
           promptTokens: 0,
           completionTokens: 0,
@@ -97,19 +173,24 @@ export class LlmGatewayController {
           errorCode: "LLM_GATEWAY_MODEL_DENIED",
         });
         throw new LlmGatewayError("LLM_GATEWAY_MODEL_DENIED", {
-          model: resolved.model,
+          model: effective.model,
         });
       }
 
-      const admitted = await this.policies.reserveCall(
-        principal.apiKeyId,
-        policy?.requestsPerMinute ?? null,
-      );
-      if (!admitted) {
+      // 在途并发闸：PG 原子认领，请求结束 finally 释放（不超卖 / 不泄漏）。
+      const concurrencyLimit = policy?.maxConcurrentRequests ?? null;
+      const concurrencyHeld =
+        concurrencyLimit != null && concurrencyLimit > 0
+          ? await this.policies.claimConcurrency(
+              principal.apiKeyId,
+              concurrencyLimit,
+            )
+          : true;
+      if (!concurrencyHeld) {
         await this.policies.recordLog({
           apiKeyId: principal.apiKeyId,
           modelRequested,
-          modelResolved,
+          modelResolved: effective.model,
           status: "rate_limited",
           promptTokens: 0,
           completionTokens: 0,
@@ -119,49 +200,73 @@ export class LlmGatewayController {
         throw new LlmGatewayError("LLM_GATEWAY_RATE_LIMITED");
       }
 
-      const messages = mapOpenAiMessages(body.messages);
+      const admitted = await this.policies.reserveCall(
+        principal.apiKeyId,
+        policy?.requestsPerMinute ?? null,
+      );
+      if (!admitted) {
+        await this.policies.releaseConcurrency(principal.apiKeyId);
+        await this.policies.recordLog({
+          apiKeyId: principal.apiKeyId,
+          modelRequested,
+          modelResolved: effective.model,
+          status: "rate_limited",
+          promptTokens: 0,
+          completionTokens: 0,
+          latencyMs: Date.now() - started,
+          errorCode: "LLM_GATEWAY_RATE_LIMITED",
+        });
+        throw new LlmGatewayError("LLM_GATEWAY_RATE_LIMITED");
+      }
+
       const aiReq: MultimodalRequest = {
         messages,
         purpose: "agent",
-        provider: resolved.providerId
-          ? `${resolved.providerId}/${resolved.model}`
+        provider: effective.providerId
+          ? `${effective.providerId}/${effective.model}`
           : undefined,
         maxTokens: body.max_tokens,
       };
 
-      if (body.stream) {
-        await this.streamChat(
-          res,
-          principal,
-          modelRequested,
-          modelResolved,
-          aiReq,
-          started,
-        );
-        return;
-      }
+      try {
+        if (body.stream) {
+          await this.streamChat(
+            res,
+            principal,
+            modelRequested,
+            effective.model,
+            aiReq,
+            started,
+          );
+          return;
+        }
 
-      const result = await this.ai.chatMultimodal(aiReq);
-      await this.policies.recordLog({
-        apiKeyId: principal.apiKeyId,
-        modelRequested,
-        modelResolved: result.model,
-        status: "ok",
-        promptTokens: result.usage.tokensIn,
-        completionTokens: result.usage.tokensOut,
-        latencyMs: Date.now() - started,
-        errorCode: null,
-      });
-      res.json(
-        buildCompletionResponse({
-          id: completionId(),
-          model: result.model,
-          created: nowEpoch(),
-          content: result.content,
+        const result = await this.ai.chatMultimodal(aiReq);
+        await this.policies.recordLog({
+          apiKeyId: principal.apiKeyId,
+          modelRequested,
+          modelResolved: result.model,
+          status: "ok",
           promptTokens: result.usage.tokensIn,
           completionTokens: result.usage.tokensOut,
-        }),
-      );
+          latencyMs: Date.now() - started,
+          errorCode: null,
+        });
+        res.json(
+          buildCompletionResponse({
+            id: completionId(),
+            model: result.model,
+            created: nowEpoch(),
+            content: result.content,
+            promptTokens: result.usage.tokensIn,
+            completionTokens: result.usage.tokensOut,
+          }),
+        );
+      } finally {
+        if (concurrencyHeld) {
+          await this.policies.releaseConcurrency(principal.apiKeyId);
+        }
+      }
     } catch (err) {
       throw await this.handleCallError(err, principal, modelRequested, started);
     }
@@ -246,6 +351,7 @@ export class LlmGatewayController {
       }),
     );
     res.write("data: [DONE]\n\n");
+    res.end();
 
     await this.policies.recordLog({
       apiKeyId: principal.apiKeyId,
@@ -256,6 +362,30 @@ export class LlmGatewayController {
       completionTokens: result.usage.tokensOut,
       latencyMs: Date.now() - started,
       errorCode: null,
+    });
+  }
+
+  /** 目标不满足请求能力（视觉 / 上下文窗口）：落 denied 台账并抛模型拒绝。 */
+  private async denyCapability(
+    principal: LlmGatewayPrincipal,
+    modelRequested: string,
+    modelResolved: string,
+    started: number,
+    reason: string | null,
+  ): Promise<never> {
+    await this.policies.recordLog({
+      apiKeyId: principal.apiKeyId,
+      modelRequested,
+      modelResolved,
+      status: "denied",
+      promptTokens: 0,
+      completionTokens: 0,
+      latencyMs: Date.now() - started,
+      errorCode: "LLM_GATEWAY_MODEL_DENIED",
+    });
+    throw new LlmGatewayError("LLM_GATEWAY_MODEL_DENIED", {
+      model: modelResolved,
+      reason: reason ?? "capability-mismatch",
     });
   }
 
@@ -297,4 +427,18 @@ export class LlmGatewayController {
       detail: err instanceof Error ? err.message : String(err),
     });
   }
+}
+
+/** 粘性键：会话头 `x-llm-session` → 请求 `user` → Key 主体。 */
+function stickyKeyOf(
+  req: { headers: Record<string, unknown> },
+  body: ChatCompletionRequestDto,
+  principal: LlmGatewayPrincipal,
+): string {
+  const header = req.headers?.["x-llm-session"];
+  if (typeof header === "string" && header.trim()) return `s:${header.trim()}`;
+  if (typeof body.user === "string" && body.user.trim()) {
+    return `u:${body.user.trim()}`;
+  }
+  return `k:${principal.apiKeyId}`;
 }

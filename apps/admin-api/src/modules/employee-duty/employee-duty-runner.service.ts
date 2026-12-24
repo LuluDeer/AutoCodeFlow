@@ -1,5 +1,8 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { ModuleRef } from "@nestjs/core";
 import { Cron } from "@nestjs/schedule";
+import { getQueueToken } from "@nestjs/bullmq";
+import type { Queue } from "bullmq";
 import { InjectRepository } from "@nestjs/typeorm";
 import { randomUUID } from "node:crypto";
 import { DataSource, Repository } from "typeorm";
@@ -9,9 +12,16 @@ import { guardedCron } from "../../common/utils/cron-guard.util";
 import { UserNotificationService } from "../user-notification/user-notification.service";
 import { OncallService } from "../oncall/oncall.service";
 import { WorkItemService } from "../employee/objects/work-item.service";
+import { AgentSessionService } from "../agent/runtime/agent-session.service";
+import {
+  AGENT_QUEUE_NAME,
+  type AgentJobData,
+} from "../agent/runtime/agent.processor";
 import {
   DUTY_ACTION_TYPES,
   DUTY_NOTIFICATION_KIND,
+  DUTY_SKILL_ACTOR,
+  DUTY_SKILL_SESSION_KIND,
   DUTY_TICK_CRON,
   DUTY_TERMINAL_RUN_STATUSES,
   DUTY_WORK_ITEM_SOURCE,
@@ -22,6 +32,12 @@ import {
 import { EmployeeDutyCharter } from "./entities/employee-duty-charter.entity";
 import { EmployeeDutyRun } from "./entities/employee-duty-run.entity";
 import { EmployeeDutyError } from "./employee-duty.errors";
+
+/** 错误原因落库长度上限（不回显密钥 / 超长堆栈）。 */
+const DUTY_ERROR_SUMMARY_MAX = 500;
+
+/** 技能入参 / 上下文落库长度上限（agent 上下文同样有 16 KiB 截断）。 */
+const DUTY_SKILL_PARAMS_MAX = 8_192;
 
 /** 工作项未关闭状态（与 work_item 状态机终态对齐）。 */
 const OPEN_WORK_ITEM_STATES = [
@@ -71,7 +87,28 @@ export class EmployeeDutyRunnerService {
     private readonly oncall?: OncallService | null,
     @Optional()
     private readonly leaderGate?: LeaderGateService | null,
+    @Optional()
+    private readonly moduleRef?: ModuleRef,
   ) {}
+
+  // ── 跨模块执行载体惰性解析（同 approval-center 先例，避免与 agent 巨型模块成环） ──
+
+  /** 惰性解析会话服务；容器未装配（裁剪 / 单测直装）时返回 null。 */
+  private resolveSessionService(): AgentSessionService | null {
+    return this.moduleRef?.get(AgentSessionService, { strict: false }) ?? null;
+  }
+
+  /** 惰性解析 agent-jobs 队列；未装配时返回 null。 */
+  private resolveAgentQueue(): Queue<AgentJobData> | null {
+    return (
+      this.moduleRef?.get<Queue<AgentJobData>>(
+        getQueueToken(AGENT_QUEUE_NAME),
+        {
+          strict: false,
+        },
+      ) ?? null
+    );
+  }
 
   /** 定时巡检节拍：Leader 门禁 + 异常闸；轮次内不抛未处理 rejection。 */
   @Cron(DUTY_TICK_CRON)
@@ -121,8 +158,9 @@ export class EmployeeDutyRunnerService {
       return { run: null, claimed: false };
     }
 
-    // ── 冷却门控 ──────────────────────────────────────────────────────────────
-    if (this.inCooldown(charter, now)) {
+    // ── 冷却门控（原子认领 lastRunAt，避免先 SELECT 再 INSERT 的并发竞态） ──
+    const reserved = await this.reserveCooldown(charter, now);
+    if (!reserved) {
       const run = await this.recordSkip(
         charter,
         "skipped_cooldown",
@@ -181,7 +219,6 @@ export class EmployeeDutyRunnerService {
           0,
           null,
         );
-        await this.touchLastRun(charter, now);
         const run = await this.runRepo.findOne({ where: { id: runId } });
         return { run: run!, claimed: true };
       }
@@ -190,6 +227,7 @@ export class EmployeeDutyRunnerService {
         charter,
         matches.length,
         runId,
+        triggerSource,
         now,
       );
       await this.finishRun(
@@ -200,11 +238,10 @@ export class EmployeeDutyRunnerService {
         actionSummary.unitUsage,
         null,
       );
-      await this.touchLastRun(charter, now);
       const run = await this.runRepo.findOne({ where: { id: runId } });
       return { run: run!, claimed: true };
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = this.sanitizeError(err);
       await this.finishRun(runId, "failed", 0, null, 0, message);
       const run = await this.runRepo.findOne({ where: { id: runId } });
       return { run: run!, claimed: true };
@@ -220,11 +257,39 @@ export class EmployeeDutyRunnerService {
     return elapsed >= charter.intervalMinutes * 60_000;
   }
 
-  /** 是否处于冷却窗口内。 */
-  private inCooldown(charter: EmployeeDutyCharter, now: Date): boolean {
-    if (!charter.lastRunAt) return false;
-    const elapsed = now.getTime() - new Date(charter.lastRunAt).getTime();
-    return elapsed < charter.cooldownMinutes * 60_000;
+  /**
+   * 原子认领冷却窗口：单行条件 UPDATE，只有 `lastRunAt` 已落在冷却期之外的
+   * charter 能被推进到新的 `lastRunAt`；并发请求由行序列化保证仅一个命中。
+   * 避免「先 SELECT lastRunAt 判冷却 → 再 INSERT 账本」的竞态窗口。
+   */
+  private async reserveCooldown(
+    charter: EmployeeDutyCharter,
+    now: Date,
+  ): Promise<boolean> {
+    const cutoff = new Date(
+      now.getTime() - charter.cooldownMinutes * 60_000,
+    ).toISOString();
+    const result = (await this.dataSource.query(
+      `UPDATE "employee_duty_charters"
+          SET "lastRunAt" = $2
+        WHERE "id" = $1
+          AND "enabled" = true
+          AND ("lastRunAt" IS NULL OR "lastRunAt" < $3)
+       RETURNING "id"`,
+      [charter.id, now.toISOString(), cutoff],
+    )) as Array<{ id: string }> | [Array<{ id: string }>, number];
+    // TypeORM postgres：写语句 query() 返回 [rows, affected] 元组。
+    const rows = Array.isArray(result[0]) ? result[0] : result;
+    return rows.length > 0;
+  }
+
+  /** 失败原因截断落库：去换行、压到长度上限，不回显密钥 / 长堆栈。 */
+  private sanitizeError(err: unknown): string {
+    const raw = err instanceof Error ? err.message : String(err);
+    const flat = raw.replace(/\s+/g, " ").trim();
+    return flat.length > DUTY_ERROR_SUMMARY_MAX
+      ? `${flat.slice(0, DUTY_ERROR_SUMMARY_MAX)}…`
+      : flat;
   }
 
   /** 上一小时窗口内的终态账本计数与单位消耗。 */
@@ -351,17 +416,6 @@ export class EmployeeDutyRunnerService {
     );
   }
 
-  /** 回写最近运行时刻（CAS 谓词带 version，非单键 update）。 */
-  private async touchLastRun(
-    charter: EmployeeDutyCharter,
-    now: Date,
-  ): Promise<void> {
-    await this.charterRepo.update(
-      { id: charter.id, version: charter.version },
-      { lastRunAt: now },
-    );
-  }
-
   // ── 条件扫描与动作执行 ──────────────────────────────────────────────────────
 
   /** 扫描归属数字员工范围内的未关闭工作项，按关键词 / 范围引用过滤（真实 SQL）。 */
@@ -405,6 +459,7 @@ export class EmployeeDutyRunnerService {
     charter: EmployeeDutyCharter,
     matchedCount: number,
     runId: string,
+    triggerSource: DutyTriggerSource,
     now: Date,
   ): Promise<{ summary: string; unitUsage: number }> {
     const config = charter.actionConfig ?? ({} as DutyActionConfig);
@@ -426,9 +481,13 @@ export class EmployeeDutyRunnerService {
           now,
         );
       case "run_skill":
-        throw new EmployeeDutyError("EMPLOYEE_DUTY_ACTION_UNSUPPORTED", {
-          actionType: "run_skill",
-        });
+        return this.executeRunSkill(
+          charter,
+          matchedCount,
+          runId,
+          triggerSource,
+          config,
+        );
     }
   }
 
@@ -533,5 +592,101 @@ export class EmployeeDutyRunnerService {
         : `已创建工作项 ${result.row.id}`,
       unitUsage: matchedCount,
     };
+  }
+
+  /**
+   * run_skill：校验技能目标 → 创建绑定该技能的值守会话（`agent_sessions` 真实落库）
+   * → 入 agent-jobs 队列作为异步执行载体。
+   *
+   * 语义：本同步链路只负责「真实落一条会话行 + 投递一个队列 job」，不在本轮等待
+   * Agent 执行结果。技能不存在 / 已停用 / 载体未装配 / 入队异常一律抛错，由上层
+   * 记 `failed`，绝不假报成功。
+   */
+  private async executeRunSkill(
+    charter: EmployeeDutyCharter,
+    matchedCount: number,
+    runId: string,
+    triggerSource: DutyTriggerSource,
+    config: DutyActionConfig,
+  ): Promise<{ summary: string; unitUsage: number }> {
+    const skillKey =
+      (config.target?.skillKey ?? "").trim() ||
+      (charter.scopeType === "skill" ? (charter.scopeRef?.trim() ?? "") : "");
+    if (!skillKey) {
+      throw new EmployeeDutyError("EMPLOYEE_DUTY_SKILL_TARGET_MISSING", {
+        charterId: charter.id,
+      });
+    }
+
+    const sessions = this.resolveSessionService();
+    const queue = this.resolveAgentQueue();
+    if (!sessions || !queue) {
+      throw new EmployeeDutyError("EMPLOYEE_DUTY_ACTION_UNSUPPORTED", {
+        actionType: "run_skill",
+        reason: "技能执行载体未装配",
+      });
+    }
+
+    const skillRows = (await this.dataSource.query(
+      `SELECT "key", "label", "enabled" FROM "capabilities" WHERE "key" = $1`,
+      [skillKey],
+    )) as Array<{ key: string; label: string; enabled: boolean }>;
+    const skill = skillRows[0];
+    if (!skill || !skill.enabled) {
+      throw new EmployeeDutyError("EMPLOYEE_DUTY_SKILL_NOT_FOUND", {
+        skillKey,
+      });
+    }
+
+    const params =
+      config.params && typeof config.params === "object" ? config.params : {};
+    const instruction =
+      config.template?.summary?.trim() ||
+      `值守职责「${charter.name}」触发技能 ${skillKey}`;
+
+    const session = await sessions.create({
+      kind: DUTY_SKILL_SESSION_KIND,
+      triggerSource: `${triggerSource}:employee_duty`,
+      createdBy: DUTY_SKILL_ACTOR,
+      title: `${charter.name} · 技能 ${skillKey}`,
+      context: {
+        charterId: charter.id,
+        charterName: charter.name,
+        runId,
+        employeeId: charter.employeeId,
+        skillKey,
+        skillLabel: skill.label,
+        matchedCount,
+        instruction,
+        params: this.truncateParams(params),
+      },
+      // 保守空作用域：值守会话只能触碰本职责上下文绑定的资源。
+      scope: {},
+    });
+
+    await queue.add(
+      "run",
+      { sessionId: session.id, reason: `duty:${charter.id}:${skillKey}` },
+      { jobId: session.id, attempts: 1 },
+    );
+
+    return {
+      summary: `已触发技能会话 ${session.id}`,
+      unitUsage: 1,
+    };
+  }
+
+  /** 技能入参超限：不落大段 JSON 进会话上下文，仅留截断标记。 */
+  private truncateParams(
+    params: Record<string, unknown>,
+  ): Record<string, unknown> {
+    let text: string;
+    try {
+      text = JSON.stringify(params);
+    } catch {
+      return { _unserializable: true };
+    }
+    if (text.length <= DUTY_SKILL_PARAMS_MAX) return params;
+    return { _truncated: true, originalLength: text.length };
   }
 }

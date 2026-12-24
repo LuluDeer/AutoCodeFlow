@@ -86,7 +86,7 @@ export default function MyTodoPage() {
           title={t('myTodo.degradedTitle')}
           description={
             partialErrors.length > 0
-              ? partialErrors.map((err) => err.source).join('、')
+              ? partialErrors.map((err) => err.source).join(t('common.listSep.comma'))
               : t('myTodo.degradedDesc')
           }
         />

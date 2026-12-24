@@ -151,6 +151,7 @@ import { EmployeeDutyModule } from "./modules/employee-duty/employee-duty.module
 import { AssetTransferModule } from "./modules/asset-transfer/asset-transfer.module";
 import { RunPresetsModule } from "./modules/run-presets/run-presets.module";
 import { MyTodoModule } from "./modules/my-todo/my-todo.module";
+import { WorkbenchPinsModule } from "./modules/workbench-pins/workbench-pins.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 // N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
@@ -1013,6 +1014,7 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     AssetTransferModule,
     RunPresetsModule,
     MyTodoModule,
+    WorkbenchPinsModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

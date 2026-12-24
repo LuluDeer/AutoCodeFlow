@@ -131,6 +131,8 @@ function harness(
       recordedToolCalls.push(input);
       return input;
     }),
+    findToolCall: jest.fn(async () => null),
+    updateToolCallByToolCallId: jest.fn(async () => true),
     listToolCalls: jest.fn(async () => opts.toolCallRows ?? []),
     // S7-G1：取证事件旁路口（只写不读）。替身把每次 append 记进 `events`，
     // 顺序即 seq 顺序——「provider 调用前落指纹」这类判据只能靠**顺序**证明。

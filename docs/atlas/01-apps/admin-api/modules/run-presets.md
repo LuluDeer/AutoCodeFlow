@@ -23,3 +23,10 @@
 
 - 前端面板：`apps/admin-web/src/pages/run-presets/RunPresetsPanel.tsx`（独立路由 `/run-presets`，也可嵌入 SOP/模板详情带 `targetKind`/`targetId`；i18n 单元 `runPresets`）。
 - 最高验收级别第 3 级（真实 PG 与任务表写入断言），未做浏览器点击路径验证。
+
+
+## Wave 5 增量（2026-12-24，R42）：预设定时触发计划
+
+- **新表与新子控制器**：迁移 `1790000000294-CreateRunPresetSchedules` 建表 `run_preset_schedules`（`presetId`、`cronExpression`、`enabled`、`nextRunAt`、`lastRunAt`、`lastStatus`、`lastError`、`createdBy` 等，索引 `(enabled, nextRunAt)` 与 `presetId`）；独立子控制器 `@Controller("run-presets/schedules")`（CRUD + `POST :id/toggle`，不与 `:id` 路由互抢），仅预设属主或 ADMIN 可写，错误码复用 `RUN_PRESET_INVALID_PARAMS/FORBIDDEN/NOT_FOUND`（0 新码）。
+- **定时认领与失败推进**：`@Cron("* * * * *")` 带 LeaderGate + `guardedCron` 顶层异常闸；认领用 SQL 区间谓词原子 UPDATE（`WHERE "id"=$1 AND "enabled"=true AND "nextRunAt" <= now()` 同事务推进 `nextRunAt`），避免 JS Date 对 `timestamptz` 等值比较失效——真 PG 实测 5 路并发 tick 仅认领 1 次、只落 1 行任务。认领先于执行，成败均推进 `nextRunAt` 不死循环；执行成功复用 `runById` 落真实任务记 `triggered`，失败记 `failed` + 截断 `lastError`（孤儿预设目标失效时不假成功）。审计 `run_preset.schedule_create/update/toggle/delete`（`resource="run_preset"`，fail-open 旁路）。
+- 前端 `ScheduleManager.tsx` 嵌入 `RunPresetsPanel`（复用 `runPresets` 词条 +22 键）。边界：按服务器默认时区计算，停机错过窗口只补当前一轮不回放历史。真 PG `verify-w5-preset.spec.ts` 5/5 通过。

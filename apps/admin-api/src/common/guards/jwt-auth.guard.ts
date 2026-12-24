@@ -77,6 +77,7 @@ export const JWT_ONLY_API_KEY_PATHS: readonly string[] = [
   "bulk-ops",
   "memory-governance",
   "employee-duty",
+  "workbench-pins",
   "asset-transfers",
   "run-presets",
   "me/todo",

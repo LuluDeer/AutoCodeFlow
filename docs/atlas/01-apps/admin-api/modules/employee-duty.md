@@ -24,3 +24,10 @@
 
 - 前端页面：`apps/admin-web/src/pages/employee-duty/EmployeeDutyPage.tsx`（default export，独立 ADMIN 路由 `/employee-duty`，含新建/编辑弹窗与运行记录抽屉；i18n 单元 `employeeDuty`）。
 - 最高验收级别第 3 级（真实 PG 落库与并发认领断言），未做浏览器点击路径验证。
+
+
+## Wave 5 增量（2026-12-24，R42）
+
+- **开放 `run_skill` 真实执行载体**：不再一律记 failed；`actionType='run_skill'` 先查 `capabilities` 技能存在且启用，再落一条 `ops_watch` 真实 `agent_sessions` 行并投递 `AGENT_QUEUE_NAME` 队列任务（`jobId=session.id`），同步链路不等 Agent 跑完即记触发成功；技能不存在/停用/载体异常如实记 `failed`（`sanitizeError` 截断 500 字、不回显密钥）。通过 `ModuleRef.get(..., { strict: false })` 惰性取 `AgentSessionService` 避免模块环（模块环数仍 1）。
+- **并发认领去重（0 新迁移，退还预留号 0292）**：`reserveCooldown` 单行原子条件 UPDATE 认领 `lastRunAt` 冷却窗口（处理 TypeORM UPDATE 返回元组 `[rows, affected]`），叠加运行账本 `dedupeKey` 唯一索引 `ON CONFLICT DO NOTHING`；真 PG 实测 3 并发手动 `/run` 仅 1 `succeeded` + 2 `skipped_cooldown`、只产 1 条会话行。边界：BullMQ 异步入队后由 Agent worker 执行的真实模型结果未在 standalone harness 内等待。
+- 动作配置拆分为嵌套 DTO（`DutyActionConfigDto`/`TargetDto`/`TemplateDto`）进 OpenAPI，前端表单开放 `run_skill` 目标配置；`toggle` 保持显式 200。真 PG `verify-w5-duty.spec.ts` 3/3 通过。

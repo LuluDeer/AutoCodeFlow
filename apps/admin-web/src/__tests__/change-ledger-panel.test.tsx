@@ -164,7 +164,7 @@ describe('W4-9 ChangeLedgerPanel', () => {
 
   it('409 状态漂移：先提示后续修改，二次确认携带 allowDiverged 重试', async () => {
     const divergedError = {
-      response: { data: { errorCode: 'change_ledger.state_diverged' } },
+      response: { data: { errorCode: 'CHANGE_LEDGER_STATE_DIVERGED' } },
     };
     mockedApi.rollback
       .mockRejectedValueOnce(divergedError)

@@ -18,8 +18,20 @@ export interface GatewayPolicyView {
   scope: string;
   allowedModels: string[] | null;
   requestsPerMinute: number | null;
+  maxConcurrentRequests: number | null;
   enabled: boolean;
+  /** 凭据本体有效期（来自 api_keys.expiresAt）；null = 长期有效。 */
+  expiresAt: string | null;
 }
+
+/** 单条模型能力元数据。 */
+export interface GatewayCapability {
+  contextWindow: number | null;
+  visionSupported: boolean;
+}
+
+/** 能力元数据表：key = providerId/model。 */
+export type GatewayCapabilityMap = Record<string, GatewayCapability>;
 
 /** 台账状态封闭值（与后端 CHECK 一致）。 */
 export type GatewayLogStatus = 'ok' | 'error' | 'denied' | 'rate_limited';
@@ -45,5 +57,6 @@ export interface GatewayLogPage {
 export interface SavePolicyPayload {
   allowedModels: string[] | null;
   requestsPerMinute: number | null;
+  maxConcurrentRequests: number | null;
   enabled: boolean;
 }

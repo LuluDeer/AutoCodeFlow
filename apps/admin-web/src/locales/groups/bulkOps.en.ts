@@ -30,6 +30,6 @@ export default {
   'bulkOps.panel.workItems': 'Work items',
   'bulkOps.panel.notifications': 'Notifications',
   'bulkOps.panel.delegations': 'Delegations',
-  'bulkOps.panel.ids': 'Item IDs (comma separated)',
+  'bulkOps.panel.ids': 'Entered IDs: ',
   'bulkOps.panel.idsPlaceholder': 'Paste multiple IDs separated by commas',
 };

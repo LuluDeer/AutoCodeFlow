@@ -21,6 +21,7 @@ export const MEMORY_GOV_STATUS_VALUES = [
   "active",
   "superseded",
   "archived",
+  "pending_review",
 ] as const;
 
 /** 一键智能打分入参。 */
@@ -72,11 +73,12 @@ export class MergeMemoriesDto {
 /** 治理视角记忆列表查询。 */
 export class ListGovernanceMemoriesDto extends PageQueryDto {
   @ApiPropertyOptional({
-    description: "按治理状态过滤：active / superseded / archived",
-    enum: ["active", "superseded", "archived"],
+    description:
+      "按治理状态过滤：active / superseded / archived / pending_review",
+    enum: ["active", "superseded", "archived", "pending_review"],
   })
   @IsOptional()
-  @IsIn(["active", "superseded", "archived"])
+  @IsIn(["active", "superseded", "archived", "pending_review"])
   status?: string;
 
   @ApiPropertyOptional({ description: "按员工过滤（UUID 形态）" })

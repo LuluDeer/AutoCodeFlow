@@ -295,6 +295,120 @@
       "from": 404,
       "to": 404,
       "reason": "Wave 4 (R41) 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "CHANGE_LEDGER_ALREADY_ROLLED_BACK",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_ROLLBACK_FAILED",
+      "from": 500,
+      "to": 500,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_ROLLBACK_NOT_ALLOWED",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_SECRET_KEY_FORBIDDEN",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_STATE_DIVERGED",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "CHANGE_LEDGER_UNSUPPORTED_ASSET",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "MEMORY_GOVERNANCE_ALREADY_SUPERSEDED",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "MEMORY_GOVERNANCE_INVALID_STATUS",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "MEMORY_GOVERNANCE_INVALID_TARGET",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "MEMORY_GOVERNANCE_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "MEMORY_GOVERNANCE_SELF_MERGE",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "MEMORY_GOVERNANCE_VERSION_CONFLICT",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "WORKBENCH_PIN_DUPLICATE",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "WORKBENCH_PIN_LIMIT_EXCEEDED",
+      "from": 409,
+      "to": 409,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "WORKBENCH_PIN_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "WORKBENCH_PIN_ORDER_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
+    },
+    {
+      "code": "WORKBENCH_PIN_TARGET_INVALID",
+      "from": 400,
+      "to": 400,
+      "reason": "Wave 5 (R42) 本地错误码收编进全局目录并首次登记入快照，HTTP status 保持原值不变"
     }
   ],
   "fragments": {
@@ -1698,6 +1812,42 @@
         }
       ]
     },
+    "change-ledger-codes": {
+      "codes": [
+        {
+          "code": "CHANGE_LEDGER_ALREADY_ROLLED_BACK",
+          "status": 409
+        },
+        {
+          "code": "CHANGE_LEDGER_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "CHANGE_LEDGER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "CHANGE_LEDGER_ROLLBACK_FAILED",
+          "status": 500
+        },
+        {
+          "code": "CHANGE_LEDGER_ROLLBACK_NOT_ALLOWED",
+          "status": 409
+        },
+        {
+          "code": "CHANGE_LEDGER_SECRET_KEY_FORBIDDEN",
+          "status": 400
+        },
+        {
+          "code": "CHANGE_LEDGER_STATE_DIVERGED",
+          "status": 409
+        },
+        {
+          "code": "CHANGE_LEDGER_UNSUPPORTED_ASSET",
+          "status": 400
+        }
+      ]
+    },
     "common": {
       "codes": [
         {
@@ -2686,6 +2836,34 @@
         }
       ]
     },
+    "memory-governance-codes": {
+      "codes": [
+        {
+          "code": "MEMORY_GOVERNANCE_ALREADY_SUPERSEDED",
+          "status": 409
+        },
+        {
+          "code": "MEMORY_GOVERNANCE_INVALID_STATUS",
+          "status": 409
+        },
+        {
+          "code": "MEMORY_GOVERNANCE_INVALID_TARGET",
+          "status": 400
+        },
+        {
+          "code": "MEMORY_GOVERNANCE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "MEMORY_GOVERNANCE_SELF_MERGE",
+          "status": 400
+        },
+        {
+          "code": "MEMORY_GOVERNANCE_VERSION_CONFLICT",
+          "status": 409
+        }
+      ]
+    },
     "my-todo-codes": {
       "codes": [
         {
@@ -3133,6 +3311,30 @@
         {
           "code": "TRIGGER_RUN_NOT_FOUND",
           "status": 404
+        }
+      ]
+    },
+    "workbench-pins-codes": {
+      "codes": [
+        {
+          "code": "WORKBENCH_PIN_DUPLICATE",
+          "status": 409
+        },
+        {
+          "code": "WORKBENCH_PIN_LIMIT_EXCEEDED",
+          "status": 409
+        },
+        {
+          "code": "WORKBENCH_PIN_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "WORKBENCH_PIN_ORDER_INVALID",
+          "status": 400
+        },
+        {
+          "code": "WORKBENCH_PIN_TARGET_INVALID",
+          "status": 400
         }
       ]
     },

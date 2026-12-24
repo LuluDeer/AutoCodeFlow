@@ -51,9 +51,15 @@ const POLICIES: GatewayPolicyView[] = [
     scope: 'trigger',
     allowedModels: ['gpt-4o-mini'],
     requestsPerMinute: 30,
+    maxConcurrentRequests: 5,
     enabled: true,
+    expiresAt: null,
   },
 ];
+
+const CAPABILITIES = {
+  'openai/gpt-4o-mini': { contextWindow: 32_000, visionSupported: false },
+};
 
 const LOGS: GatewayLogPage = {
   rows: [
@@ -90,6 +96,7 @@ const KEY_ROWS = [
 
 function fixtureFor(url: string): unknown {
   if (url.includes('/aliases')) return ALIASES;
+  if (url.includes('/capabilities')) return CAPABILITIES;
   if (url.includes('/policies')) return POLICIES;
   if (url.includes('/logs')) return LOGS;
   if (url.includes('/api-keys')) return KEY_ROWS;
@@ -128,6 +135,11 @@ describe('LlmGatewayPanel', () => {
       expect(client.get).toHaveBeenCalledWith('/ai/llm-gateway/aliases'),
     );
 
+    await waitFor(() =>
+      expect((document.querySelector('input') as HTMLInputElement).value).toBe(
+        'openai',
+      ),
+    );
     const saveLabel = await screen.findByText('保存别名映射');
     const saveButton = saveLabel.closest('button') as HTMLElement;
     fireEvent.click(saveButton);
@@ -147,6 +159,22 @@ describe('LlmGatewayPanel', () => {
       expect(client.get).toHaveBeenCalledWith('/ai/llm-gateway/policies'),
     );
     expect(await screen.findByText('ci-key')).toBeTruthy();
+  });
+
+  it('能力 Tab 拉取能力表并回显', async () => {
+    render(<LlmGatewayPanel />);
+    fireEvent.click(await screen.findByText('模型能力'));
+    await waitFor(() =>
+      expect(client.get).toHaveBeenCalledWith('/ai/llm-gateway/capabilities'),
+    );
+    const providerInput = document.querySelector(
+      "input[placeholder='提供方标识']",
+    ) as HTMLInputElement;
+    expect(providerInput.value).toBe('openai');
+    const modelInput = document.querySelector(
+      "input[placeholder='模型名']",
+    ) as HTMLInputElement;
+    expect(modelInput.value).toBe('gpt-4o-mini');
   });
 
   it('台账 Tab 渲染状态标签与 tokens', async () => {

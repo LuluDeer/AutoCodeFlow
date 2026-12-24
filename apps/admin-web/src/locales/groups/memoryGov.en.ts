@@ -16,12 +16,15 @@ export default {
 
   'memoryGov.tab.conflicts': 'Conflicts',
   'memoryGov.tab.memories': 'All memories',
+  'memoryGov.tab.pending': 'Pending review',
 
   'memoryGov.action.autoScore': 'Auto score',
   'memoryGov.action.scorePreview': 'Preview score',
   'memoryGov.action.merge': 'Merge',
   'memoryGov.action.archive': 'Archive',
   'memoryGov.action.restore': 'Restore',
+  'memoryGov.action.approve': 'Approve',
+  'memoryGov.action.reject': 'Reject',
   'memoryGov.action.keepA': 'Keep former',
   'memoryGov.action.keepB': 'Keep latter',
   'memoryGov.action.concat': 'Concatenate',
@@ -40,12 +43,15 @@ export default {
   'memoryGov.status.active': 'Active',
   'memoryGov.status.superseded': 'Superseded',
   'memoryGov.status.archived': 'Archived',
+  'memoryGov.status.pendingReview': 'Pending review',
 
   'memoryGov.message.scorePreview': 'Preview done: {total} memories, {updated} suggested to adjust',
   'memoryGov.message.scoreDone': 'Scoring done: {updated} updated',
   'memoryGov.message.merged': 'Merged',
   'memoryGov.message.archived': 'Archived',
   'memoryGov.message.restored': 'Restored to active',
+  'memoryGov.message.approved': 'Approved; included in recall',
+  'memoryGov.message.rejected': 'Rejected; memory disabled',
 
   'memoryGov.modal.mergeTitle': 'Confirm merge',
   'memoryGov.modal.mergeConfirm': 'After merging, the winner keeps both segments and the other entry is marked superseded and excluded from recall.',

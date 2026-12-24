@@ -9,6 +9,7 @@ export default {
 
   'llmGateway.tab.aliases': '模型别名',
   'llmGateway.tab.policies': 'Key 策略',
+  'llmGateway.tab.capabilities': '模型能力',
   'llmGateway.tab.logs': '调用台账',
 
   // ── 模型别名 ──────────────────────────────────────────────────────────
@@ -28,7 +29,9 @@ export default {
   'llmGateway.policies.col.key': 'Key',
   'llmGateway.policies.col.allowedModels': '模型白名单',
   'llmGateway.policies.col.rateLimit': '每分钟限额',
+  'llmGateway.policies.col.concurrency': '并发上限',
   'llmGateway.policies.col.enabled': '启用',
+  'llmGateway.policies.expiresAt': '有效期至',
   'llmGateway.policies.col.actions': '操作',
   'llmGateway.policies.edit': '编辑',
   'llmGateway.policies.delete': '删除',
@@ -38,6 +41,23 @@ export default {
   'llmGateway.policies.empty': '暂无 Key 策略',
   'llmGateway.policies.modelsPlaceholder': '输入模型名后回车添加，留空表示不限',
   'llmGateway.policies.rateLimitPlaceholder': '留空表示不限速',
+  'llmGateway.policies.concurrencyPlaceholder': '留空表示不限并发',
+
+  // ── 模型能力元数据 ──────────────────────────────────────────────────────
+  'llmGateway.capabilities.hint':
+    '按 providerId/model 登记上下文窗口与视觉支持；未登记的目标按保守放行处理。',
+  'llmGateway.capabilities.col.provider': '提供方 / 模型',
+  'llmGateway.capabilities.col.contextWindow': '上下文窗口',
+  'llmGateway.capabilities.col.vision': '支持视觉',
+  'llmGateway.capabilities.col.actions': '操作',
+  'llmGateway.capabilities.providerPlaceholder': '提供方标识',
+  'llmGateway.capabilities.modelPlaceholder': '模型名',
+  'llmGateway.capabilities.windowPlaceholder': '留空表示未知',
+  'llmGateway.capabilities.add': '添加条目',
+  'llmGateway.capabilities.remove': '移除',
+  'llmGateway.capabilities.save': '保存能力表',
+  'llmGateway.capabilities.saved': '能力表已保存',
+  'llmGateway.capabilities.empty': '暂无模型能力条目',
 
   // ── 调用台账 ──────────────────────────────────────────────────────────
   'llmGateway.logs.col.time': '时间',

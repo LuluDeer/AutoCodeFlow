@@ -1,5 +1,5 @@
 /**
- * W4-8 · 记忆治理服务单测（第 2 级：内存替身，不触网 / 不连 PG）。
+ * W5-2 · 记忆治理服务单测（第 2 级：内存替身，不触网 / 不连 PG）。
  *
  * 覆盖面：
  *  ① 统计聚合：按状态 / 低重要性 / 候选分组返回；
@@ -7,10 +7,14 @@
  *  ③ 冲突识别：相似命中、不相似不命中、跨员工不误配；
  *  ④ merge：keep_target / keep_source / concat 三策略；并发 0 行命中 → 409 回滚；
  *  ⑤ archive / restore：状态机边界（superseded 不可归档 / 不可恢复，幂等返回）；
- *  ⑥ 治理列表：过滤条件进 QB，分页回显。
+ *  ⑥ 审阅门：submit / approve / reject 状态机、幂等、并发 409、审计旁路；
+ *  ⑦ 治理列表：过滤条件进 QB，分页回显。
+ *
+ * 错误码断言：全局目录 `AppError`（原型挂 Nest 内置异常类，不按 instanceof 断言），
+ * 只断言 `errorCode`（标准 UPPER_SNAKE）与 `getStatus()`。
  */
 import { MemoryGovernanceService } from "../memory-governance.service";
-import { MemoryGovException } from "../memory-governance.errors";
+import { AppError } from "../../../common/errors/app-error";
 import type { Memory } from "../../memory/entities/memory.entity";
 
 const EMP_A = "11111111-1111-4111-8111-111111111111";
@@ -82,7 +86,7 @@ const actor = {
   isActive: true,
 } as never;
 
-describe("W4-8 记忆治理服务", () => {
+describe("W5-2 记忆治理服务", () => {
   it("统计：返回状态计数、低重要性、平均重要性与候选分组数", async () => {
     const query = jest.fn(async (sql: string) => {
       if (sql.includes("candidateGroups")) return [{ candidateGroups: 3 }];
@@ -273,14 +277,15 @@ describe("W4-8 记忆治理服务", () => {
     const update = jest.fn(async () => ({ affected: 0 }));
     const { service, manager } = makeService({ findOne, update });
 
-    await expect(
-      service.merge(
+    const err = await service
+      .merge(
         { sourceId: "src", targetId: "tar", strategy: "keep_target" },
         actor,
-      ),
-    ).rejects.toMatchObject({
-      errorCode: "memory_governance.version_conflict",
-    });
+      )
+      .catch((e: unknown) => e);
+    const govErr = err as AppError;
+    expect(govErr.errorCode).toBe("MEMORY_GOVERNANCE_VERSION_CONFLICT");
+    expect(govErr.getStatus()).toBe(409);
     expect(manager.update).toHaveBeenCalledTimes(1);
   });
 
@@ -299,7 +304,7 @@ describe("W4-8 记忆治理服务", () => {
         actor,
       ),
     ).rejects.toMatchObject({
-      errorCode: "memory_governance.already_superseded",
+      errorCode: "MEMORY_GOVERNANCE_ALREADY_SUPERSEDED",
     });
 
     const missing = jest.fn(async () => null);
@@ -309,7 +314,39 @@ describe("W4-8 记忆治理服务", () => {
         { sourceId: "x", targetId: "y", strategy: "keep_target" },
         actor,
       ),
-    ).rejects.toMatchObject({ errorCode: "memory_governance.not_found" });
+    ).rejects.toMatchObject({ errorCode: "MEMORY_GOVERNANCE_NOT_FOUND" });
+  });
+
+  it("merge：来源与目标为同一条 → 400 自合并", async () => {
+    const row = makeRow({ id: "same" });
+    const findOne = jest.fn(async () => row);
+    const { service } = makeService({ findOne });
+    await expect(
+      service.merge(
+        { sourceId: "same", targetId: "same", strategy: "keep_target" },
+        actor,
+      ),
+    ).rejects.toMatchObject({
+      errorCode: "MEMORY_GOVERNANCE_SELF_MERGE",
+    });
+  });
+
+  it("merge：目标非 active → 400 非法合并目标", async () => {
+    const source = makeRow({ id: "src" });
+    const target = makeRow({ id: "tar", status: "archived" });
+    const findOne = jest.fn(
+      async (_entity: unknown, criteria: { where: { id: string } }) =>
+        criteria.where.id === "src" ? source : target,
+    );
+    const { service } = makeService({ findOne });
+    await expect(
+      service.merge(
+        { sourceId: "src", targetId: "tar", strategy: "keep_target" },
+        actor,
+      ),
+    ).rejects.toMatchObject({
+      errorCode: "MEMORY_GOVERNANCE_INVALID_TARGET",
+    });
   });
 
   it("archive：active 归档成功；superseded 不可归档；不存在 404", async () => {
@@ -328,12 +365,12 @@ describe("W4-8 记忆治理服务", () => {
     const superseded = makeRow({ id: "b", status: "superseded" });
     const svc2 = makeService({ findOne: jest.fn(async () => superseded) });
     await expect(svc2.service.archive("b", actor)).rejects.toMatchObject({
-      errorCode: "memory_governance.invalid_status",
+      errorCode: "MEMORY_GOVERNANCE_INVALID_STATUS",
     });
 
     const svc3 = makeService({ findOne: jest.fn(async () => null) });
     await expect(svc3.service.archive("nope", actor)).rejects.toMatchObject({
-      errorCode: "memory_governance.not_found",
+      errorCode: "MEMORY_GOVERNANCE_NOT_FOUND",
     });
   });
 
@@ -356,7 +393,7 @@ describe("W4-8 记忆治理服务", () => {
     const superseded = makeRow({ id: "b", status: "superseded" });
     const svc2 = makeService({ findOne: jest.fn(async () => superseded) });
     await expect(svc2.service.restore("b", actor)).rejects.toMatchObject({
-      errorCode: "memory_governance.invalid_status",
+      errorCode: "MEMORY_GOVERNANCE_INVALID_STATUS",
     });
 
     const active = makeRow({ id: "c" });
@@ -364,6 +401,135 @@ describe("W4-8 记忆治理服务", () => {
     const idempotent = await svc3.service.restore("c", actor);
     expect(idempotent.status).toBe("active");
     expect(svc3.repo.update).not.toHaveBeenCalled();
+  });
+
+  // ─────────────────────────────── 审阅门 ───────────────────────────────
+
+  it("submitReview：active → pending_review，条件谓词带 active，落审计", async () => {
+    const row = makeRow({ id: "a" });
+    const update = jest.fn(defaultUpdate);
+    const auditLog = jest.fn().mockResolvedValue(undefined);
+    const { service, repo } = makeService({
+      findOne: jest.fn(async () => row),
+      update,
+      auditLog,
+    });
+    const done = await service.submitReview("a", actor);
+    expect(done.status).toBe("active");
+    expect(callArgs(repo.update, 0)[0]).toEqual({ id: "a", status: "active" });
+    expect(callArgs(repo.update, 0)[1]).toEqual({ status: "pending_review" });
+    expect(auditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "memory_governance.review_submit" }),
+    );
+  });
+
+  it("submitReview：已待审幂等返回；非 active（archived）拒绝进入审阅流", async () => {
+    const pending = makeRow({ id: "a", status: "pending_review" });
+    const svc1 = makeService({ findOne: jest.fn(async () => pending) });
+    const idempotent = await svc1.service.submitReview("a", actor);
+    expect(idempotent.status).toBe("pending_review");
+    expect(svc1.repo.update).not.toHaveBeenCalled();
+
+    const archived = makeRow({ id: "b", status: "archived" });
+    const svc2 = makeService({ findOne: jest.fn(async () => archived) });
+    await expect(svc2.service.submitReview("b", actor)).rejects.toMatchObject({
+      errorCode: "MEMORY_GOVERNANCE_INVALID_STATUS",
+    });
+
+    const svc3 = makeService({ findOne: jest.fn(async () => null) });
+    await expect(
+      svc3.service.submitReview("nope", actor),
+    ).rejects.toMatchObject({ errorCode: "MEMORY_GOVERNANCE_NOT_FOUND" });
+  });
+
+  it("submitReview：并发条件更新 0 行 → 409 版本冲突", async () => {
+    const row = makeRow({ id: "a" });
+    const update = jest.fn(async () => ({ affected: 0 }));
+    const { service } = makeService({
+      findOne: jest.fn(async () => row),
+      update,
+    });
+    await expect(service.submitReview("a", actor)).rejects.toMatchObject({
+      errorCode: "MEMORY_GOVERNANCE_VERSION_CONFLICT",
+    });
+  });
+
+  it("approveReview：pending_review → active，落审计；已 active 幂等", async () => {
+    const pending = makeRow({ id: "a", status: "pending_review" });
+    const update = jest.fn(defaultUpdate);
+    const auditLog = jest.fn().mockResolvedValue(undefined);
+    const { service, repo } = makeService({
+      findOne: jest.fn(async () => pending),
+      update,
+      auditLog,
+    });
+    const done = await service.approveReview("a", actor);
+    expect(done.status).toBe("pending_review");
+    expect(callArgs(repo.update, 0)[0]).toEqual({
+      id: "a",
+      status: "pending_review",
+    });
+    expect(callArgs(repo.update, 0)[1]).toEqual({ status: "active" });
+    expect(auditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "memory_governance.review_approve" }),
+    );
+
+    const active = makeRow({ id: "b" });
+    const svc2 = makeService({ findOne: jest.fn(async () => active) });
+    const idempotent = await svc2.service.approveReview("b", actor);
+    expect(idempotent.status).toBe("active");
+    expect(svc2.repo.update).not.toHaveBeenCalled();
+  });
+
+  it("approveReview：非 pending_review（archived）拒绝通过", async () => {
+    const archived = makeRow({ id: "b", status: "archived" });
+    const svc = makeService({ findOne: jest.fn(async () => archived) });
+    await expect(svc.service.approveReview("b", actor)).rejects.toMatchObject({
+      errorCode: "MEMORY_GOVERNANCE_INVALID_STATUS",
+    });
+  });
+
+  it("rejectReview：pending_review → archived，落审计；active 驳回被拒", async () => {
+    const pending = makeRow({ id: "a", status: "pending_review" });
+    const update = jest.fn(defaultUpdate);
+    const auditLog = jest.fn().mockResolvedValue(undefined);
+    const { service, repo } = makeService({
+      findOne: jest.fn(async () => pending),
+      update,
+      auditLog,
+    });
+    const done = await service.rejectReview("a", actor);
+    expect(done.status).toBe("pending_review");
+    expect(callArgs(repo.update, 0)[0]).toEqual({
+      id: "a",
+      status: "pending_review",
+    });
+    expect(callArgs(repo.update, 0)[1]).toEqual({ status: "archived" });
+    expect(auditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "memory_governance.review_reject" }),
+    );
+
+    const active = makeRow({ id: "b" });
+    const svc2 = makeService({ findOne: jest.fn(async () => active) });
+    await expect(svc2.service.rejectReview("b", actor)).rejects.toMatchObject({
+      errorCode: "MEMORY_GOVERNANCE_INVALID_STATUS",
+    });
+  });
+
+  it("listPending：复用治理列表并带 pending_review 谓词", async () => {
+    const qb = {
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      getManyAndCount: jest.fn(async () => [[], 0]),
+    };
+    const { service } = makeService({ qb: jest.fn(() => qb) });
+    await service.listPending({ page: 1, pageSize: 10 });
+    expect(qb.andWhere).toHaveBeenCalledWith("m.status = :status", {
+      status: "pending_review",
+    });
   });
 
   it("治理列表：过滤条件进 QB，分页回显", async () => {
@@ -388,13 +554,12 @@ describe("W4-8 记忆治理服务", () => {
     expect(qb.andWhere).toHaveBeenCalled();
   });
 
-  it("异常类携带 errorCode 与中文 message", () => {
-    const err = new MemoryGovException(
-      "memory_governance.not_found",
-      404,
-      "记忆不存在",
-    );
-    expect(err.errorCode).toBe("memory_governance.not_found");
+  it("AppError 携带标准码与正确 HTTP 状态", () => {
+    const err = new AppError("MEMORY_GOVERNANCE_NOT_FOUND");
+    expect(err.errorCode).toBe("MEMORY_GOVERNANCE_NOT_FOUND");
     expect(err.getStatus()).toBe(404);
+    const conflict = new AppError("MEMORY_GOVERNANCE_VERSION_CONFLICT");
+    expect(conflict.errorCode).toBe("MEMORY_GOVERNANCE_VERSION_CONFLICT");
+    expect(conflict.getStatus()).toBe(409);
   });
 });

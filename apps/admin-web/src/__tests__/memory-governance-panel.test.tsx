@@ -29,6 +29,10 @@ vi.mock('../pages/memory-hub/governance/api', () => ({
     merge: vi.fn(),
     archive: vi.fn(),
     restore: vi.fn(),
+    pending: vi.fn(),
+    submitReview: vi.fn(),
+    approveReview: vi.fn(),
+    rejectReview: vi.fn(),
     memories: vi.fn(),
   },
 }));
@@ -208,6 +212,50 @@ describe('W4-8 MemoryGovernancePanel', () => {
     fireEvent.click(screen.getAllByRole('button', { name: /恢\s*复/ })[0]);
     await waitFor(() => {
       expect(mocked.restore).toHaveBeenCalledWith(B_ID);
+    });
+  });
+
+  it('待审页签：pending_review 行展示通过/驳回，分别触发对应接口', async () => {
+    mocked.stats.mockResolvedValue({
+      active: 10,
+      superseded: 1,
+      archived: 2,
+      lowImportance: 3,
+      avgImportance: 0.6,
+      candidateGroups: 2,
+    });
+    mocked.conflicts.mockResolvedValue({ items: [] });
+    mocked.memories.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 });
+    mocked.pending.mockResolvedValue({
+      items: [
+        memoryRow({ id: A_ID, status: 'pending_review' }),
+        memoryRow({ id: B_ID, status: 'pending_review' }),
+      ],
+      total: 2,
+      page: 1,
+      pageSize: 20,
+    });
+    mocked.approveReview.mockResolvedValue(memoryRow({ id: A_ID, status: 'active' }));
+    mocked.rejectReview.mockResolvedValue(memoryRow({ id: B_ID, status: 'archived' }));
+
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole('tab', { name: '待审' }));
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /通\s*过/ })).toHaveLength(2);
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: /通\s*过/ })[0]);
+    await waitFor(() => {
+      expect(mocked.approveReview).toHaveBeenCalledWith(A_ID);
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /驳\s*回/ })).toHaveLength(2);
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: /驳\s*回/ })[1]);
+    await waitFor(() => {
+      expect(mocked.rejectReview).toHaveBeenCalledWith(B_ID);
     });
   });
 });

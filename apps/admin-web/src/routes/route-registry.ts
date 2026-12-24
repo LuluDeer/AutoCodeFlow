@@ -248,6 +248,14 @@ export const ROUTES: readonly RouteDescriptor[] = [
     adminOnly: false,
   },
   {
+    path: '/workbench-pins',
+    labelKey: 'nav.workbenchPins',
+    descriptionKey: 'palette.pageNav.workbenchPinsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
+  {
     path: '/memory-governance',
     labelKey: 'nav.memoryGov',
     descriptionKey: 'palette.pageNav.memoryGovDesc',
@@ -584,6 +592,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
       '/me/agent-autonomy',
       '/me/todo',
       '/bulk-ops',
+      '/workbench-pins',
       '/memory-governance',
       '/employee-digests',
     ],

@@ -49,6 +49,29 @@ export class SaveAliasesDto {
   aliases: Record<string, AliasTargetDto>;
 }
 
+/** 单条模型能力元数据（providerId/model → 窗口 / 视觉）。 */
+export class CapabilityEntryDto {
+  @ApiProperty({ type: Number, nullable: true })
+  @IsOptional()
+  @IsNumber()
+  contextWindow: number | null;
+
+  @ApiProperty({})
+  @IsBoolean()
+  visionSupported: boolean;
+}
+
+/** PUT /ai/llm-gateway/capabilities：整体保存模型能力元数据表。 */
+@ApiExtraModels(CapabilityEntryDto)
+export class SaveCapabilitiesDto {
+  @ApiProperty({
+    type: "object",
+    additionalProperties: { $ref: getSchemaPath(CapabilityEntryDto) },
+  })
+  @IsObject()
+  capabilities: Record<string, CapabilityEntryDto>;
+}
+
 /** PUT /ai/llm-gateway/policies/:apiKeyId：Key 策略载荷。 */
 export class SavePolicyDto {
   @ApiPropertyOptional({
@@ -71,6 +94,16 @@ export class SavePolicyDto {
   @IsInt()
   @Min(1)
   requestsPerMinute?: number | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description: "在途并发调用上限；NULL = 不限并发",
+    minimum: 1,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxConcurrentRequests?: number | null;
 
   @ApiPropertyOptional({
     type: Boolean,
@@ -112,6 +145,15 @@ export class ChatCompletionRequestDto {
   @IsInt()
   @Min(1)
   max_tokens?: number;
+
+  @ApiPropertyOptional({
+    description: "终端用户标识（用作会话粘性键之一）",
+    maxLength: 128,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  user?: string;
 }
 
 // ── 管理面响应 DTO ────────────────────────────────────────────────────────
@@ -136,8 +178,14 @@ export class PolicyViewDto {
   @ApiProperty({ type: Number, nullable: true })
   requestsPerMinute: number | null;
 
+  @ApiProperty({ type: Number, nullable: true })
+  maxConcurrentRequests: number | null;
+
   @ApiProperty({})
   enabled: boolean;
+
+  @ApiProperty({ type: String, format: "date-time", nullable: true })
+  expiresAt: string | null;
 }
 
 /** 台账条目视图。 */
@@ -266,4 +314,10 @@ export class ModelsListResponseDto {
 export const aliasMapResponseSchema = {
   type: "object",
   additionalProperties: { $ref: getSchemaPath(AliasTargetDto) },
+} as const;
+
+/** 能力元数据响应 schema（bare `Record<string, CapabilityEntryDto>`）。 */
+export const capabilitiesResponseSchema = {
+  type: "object",
+  additionalProperties: { $ref: getSchemaPath(CapabilityEntryDto) },
 } as const;

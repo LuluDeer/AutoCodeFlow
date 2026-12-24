@@ -15,6 +15,7 @@ import { useAuthStore } from '../../store/auth';
 import { runPresetsApi } from './api';
 import PresetFormModal from './PresetFormModal';
 import RunConfirmModal from './RunConfirmModal';
+import ScheduleManager from './ScheduleManager';
 import { showApiError } from '../../utils/error';
 import type { PresetParamSchema, PresetTargetKind, RunPreset, RunPresetRunResult } from './types';
 
@@ -55,6 +56,8 @@ export default function RunPresetsPanel({ targetKind, targetId, compact }: RunPr
   const [runModalOpen, setRunModalOpen] = useState(false);
   const [running, setRunning] = useState<RunPreset | null>(null);
   const [runResult, setRunResult] = useState<RunPresetRunResult | null>(null);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [schedulePreset, setSchedulePreset] = useState<RunPreset | null>(null);
 
   const effectiveTargetKind = boundKind ?? kind;
   const effectiveTargetId = boundTargetId ?? selectedTargetId;
@@ -139,6 +142,11 @@ export default function RunPresetsPanel({ targetKind, targetId, compact }: RunPr
     } catch (err) {
       showApiError(err);
     }
+  };
+
+  const openSchedule = (preset: RunPreset) => {
+    setSchedulePreset(preset);
+    setScheduleOpen(true);
   };
 
   const visiblePresets = presets.filter((preset) =>
@@ -227,6 +235,9 @@ export default function RunPresetsPanel({ targetKind, targetId, compact }: RunPr
                       <Button size="small" onClick={() => { setRunning(preset); setRunModalOpen(true); }}>
                         {t('runPresets.list.runButton')}
                       </Button>
+                      <Button size="small" onClick={() => openSchedule(preset)}>
+                        {t('runPresets.list.scheduleButton')}
+                      </Button>
                       {isOwner && (
                         <Button size="small" onClick={() => openEditModal(preset)}>
                           {t('runPresets.common.edit')}
@@ -260,6 +271,11 @@ export default function RunPresetsPanel({ targetKind, targetId, compact }: RunPr
         preset={running}
         onClose={() => setRunModalOpen(false)}
         onConfirm={handleRunConfirm}
+      />
+      <ScheduleManager
+        open={scheduleOpen}
+        preset={schedulePreset}
+        onClose={() => setScheduleOpen(false)}
       />
     </Card>
   );

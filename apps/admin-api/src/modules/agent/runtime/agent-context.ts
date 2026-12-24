@@ -1,4 +1,10 @@
 import type { MultimodalMessage, MultimodalPart } from "../../ai/ai.service";
+import {
+  readContextGuardConfig,
+  buildCheckpointContent,
+  extractConstraints,
+  isCheckpointContent,
+} from "../context-guard";
 
 /**
  * 推理质量轮（2026-10）：上下文窗口管理（设计文档 02 §4.3 的**滑动窗口**一格）。
@@ -159,6 +165,11 @@ export interface ContextWindowPlan {
   /** 生成的摘要文本（未折叠时为 null）。 */
   digest: string | null;
   /**
+   * 实际放进消息体的摘要内容（含 checkpoint 标记与约束索引；未开闸时与 `digest` 相同）。
+   * 账本 / 模型收到的是这一份，保证 hash 可按模型实际所见重算。
+   */
+  digestContent: string | null;
+  /**
    * 被折叠、且**摘要里仍留着 `#id` 句柄**的 tool_call id（顺序同摘要）。
    *
    * ## 为什么只记「摘要里还在的」
@@ -304,6 +315,11 @@ function truncateAtCodeUnitBoundary(
 /** 把一条消息压成摘要里的一行（确定性、不编造）。 */
 function renderLine(message: MultimodalMessage): string {
   const text = contentToText(message.content);
+  // checkpoint 摘要是压缩产物，不是原始事实：二次折叠时只留一句占位说明，
+  // 不把它的正文再当成普通对话条目叠加进新摘要。
+  if (isCheckpointContent(text)) {
+    return "用户：[此前上下文压缩摘要，已在更早摘要中保留要点]";
+  }
   const clipped =
     text.length > DIGEST_LINE_MAX_CHARS
       ? `${truncateAtCodeUnitBoundary(text, DIGEST_LINE_MAX_CHARS)}…`
@@ -465,6 +481,7 @@ export function planContextWindow(
     tokensBefore,
     tokensAfter: tokensBefore,
     digest: null,
+    digestContent: null,
     foldedToolCallIds: [],
   };
 
@@ -515,7 +532,21 @@ export function planContextWindow(
     opts.digestMaxChars,
   );
 
-  const digestMessage: MultimodalMessage = { role: "user", content: digest };
+  // W5-5：总闸开启时给压缩摘要消息带可机检 checkpoint 标记与关键约束索引；
+  // 总闸关闭则原样回退为纯摘要文本（与 Wave 4 行为一致）。
+  const guardCfg = readContextGuardConfig();
+  const constraintSources = [head?.content, ...kept.map((m) => m.content)]
+    .map((c) => contentToText(c))
+    .filter((s) => s.length > 0);
+  const constraints = extractConstraints(constraintSources);
+  const digestContent = guardCfg.enabled
+    ? buildCheckpointContent(digest, constraints)
+    : digest;
+
+  const digestMessage: MultimodalMessage = {
+    role: "user",
+    content: digestContent,
+  };
   const next: MultimodalMessage[] = [
     ...(head ? [head] : []),
     digestMessage,
@@ -528,6 +559,7 @@ export function planContextWindow(
     tokensBefore,
     tokensAfter: estimateTokens(next) + reserved,
     digest,
+    digestContent,
     foldedToolCallIds: toolCallIds,
   };
 }

@@ -1,8 +1,11 @@
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { RunPreset } from "./entities/run-preset.entity";
+import { RunPresetSchedule } from "./entities/run-preset-schedule.entity";
 import { RunPresetsController } from "./run-presets.controller";
+import { RunPresetScheduleController } from "./run-preset-schedule.controller";
 import { RunPresetsService } from "./run-presets.service";
+import { RunPresetScheduleService } from "./run-preset-schedule.service";
 import { SopModule } from "../sop/sop.module";
 import { TaskTemplateModule } from "../task-template/task-template.module";
 import { ExecutorModule } from "../executor/executor.module";
@@ -19,13 +22,13 @@ import { ExecutorModule } from "../executor/executor.module";
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([RunPreset]),
+    TypeOrmModule.forFeature([RunPreset, RunPresetSchedule]),
     SopModule,
     TaskTemplateModule,
     ExecutorModule,
   ],
-  controllers: [RunPresetsController],
-  providers: [RunPresetsService],
+  controllers: [RunPresetsController, RunPresetScheduleController],
+  providers: [RunPresetsService, RunPresetScheduleService],
   exports: [RunPresetsService],
 })
 export class RunPresetsModule {}

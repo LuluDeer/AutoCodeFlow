@@ -10,6 +10,7 @@ import {
   Space,
   Switch,
   Table,
+  Tag,
   Typography,
 } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
@@ -18,10 +19,12 @@ import { showApiError } from '../../../utils/error';
 import { gatewayApi } from './api';
 import { apiKeysApi } from '../../../api/api-keys';
 import type { GatewayPolicyView, SavePolicyPayload } from './types';
+import { formatDateTime } from '../../../utils/timeFormat';
 
 interface PolicyDraft {
   allowedModels: string[];
   requestsPerMinute: number | null;
+  maxConcurrentRequests: number | null;
   enabled: boolean;
 }
 
@@ -29,8 +32,17 @@ function toDraft(row: GatewayPolicyView): PolicyDraft {
   return {
     allowedModels: row.allowedModels ?? [],
     requestsPerMinute: row.requestsPerMinute ?? null,
+    maxConcurrentRequests: row.maxConcurrentRequests ?? null,
     enabled: row.enabled,
   };
+}
+
+function formatDate(iso: string): string {
+  return formatDateTime(iso);
+}
+
+function isExpired(iso: string): boolean {
+  return new Date(iso).getTime() <= Date.now();
 }
 
 /**
@@ -64,7 +76,9 @@ export default function PoliciesCard({ compact = false }: { compact?: boolean })
           scope: k.scope,
           allowedModels: null,
           requestsPerMinute: null,
+          maxConcurrentRequests: null,
           enabled: true,
+          expiresAt: k.expiresAt ?? null,
         })),
       );
       const next: Record<number, PolicyDraft> = {};
@@ -105,7 +119,9 @@ export default function PoliciesCard({ compact = false }: { compact?: boolean })
     scope: '',
     allowedModels: null,
     requestsPerMinute: null,
+    maxConcurrentRequests: null,
     enabled: true,
+    expiresAt: null,
   });
 
   const updateDraft = (apiKeyId: number, patch: Partial<PolicyDraft>) => {
@@ -121,6 +137,7 @@ export default function PoliciesCard({ compact = false }: { compact?: boolean })
     const payload: SavePolicyPayload = {
       allowedModels: draft.allowedModels.length > 0 ? draft.allowedModels : null,
       requestsPerMinute: draft.requestsPerMinute,
+      maxConcurrentRequests: draft.maxConcurrentRequests,
       enabled: draft.enabled,
     };
     setSavingId(row.apiKeyId);
@@ -142,6 +159,7 @@ export default function PoliciesCard({ compact = false }: { compact?: boolean })
       await gatewayApi.upsertPolicy(newKeyId, {
         allowedModels: null,
         requestsPerMinute: null,
+        maxConcurrentRequests: null,
         enabled: true,
       });
       message.success(t('llmGateway.policies.saved'));
@@ -207,6 +225,11 @@ export default function PoliciesCard({ compact = false }: { compact?: boolean })
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                     {row.keyPrefix} · {row.scope}
                   </Typography.Text>
+                  {row.expiresAt ? (
+                    <Tag color={isExpired(row.expiresAt) ? 'red' : 'default'}>
+                      {t('llmGateway.policies.expiresAt')} {formatDate(row.expiresAt)}
+                    </Tag>
+                  ) : null}
                 </div>
               ),
             },
@@ -235,6 +258,22 @@ export default function PoliciesCard({ compact = false }: { compact?: boolean })
                   onChange={(v) =>
                     updateDraft(row.apiKeyId, {
                       requestsPerMinute: v == null ? null : Number(v),
+                    })
+                  }
+                />
+              ),
+            },
+            {
+              title: t('llmGateway.policies.col.concurrency'),
+              render: (_: unknown, row) => (
+                <InputNumber
+                  min={1}
+                  step={1}
+                  value={drafts[row.apiKeyId]?.maxConcurrentRequests ?? undefined}
+                  placeholder={t('llmGateway.policies.concurrencyPlaceholder')}
+                  onChange={(v) =>
+                    updateDraft(row.apiKeyId, {
+                      maxConcurrentRequests: v == null ? null : Number(v),
                     })
                   }
                 />

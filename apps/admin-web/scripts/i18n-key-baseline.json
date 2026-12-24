@@ -97,6 +97,7 @@
     "pages/skill-recommend/SkillRecommendPanel.tsx",
     "pages/task-list-columns.tsx",
     "pages/task-list/lastExecution.tsx",
+    "pages/workbench-pins/WorkbenchPinsPanel.tsx",
     "utils/agent-label.ts",
     "utils/cron-desc.ts",
     "utils/error.ts",
@@ -121,6 +122,7 @@
     "pages/my-todo/TodoItemCard.tsx": "SEVERITY_LABEL_KEYS / KIND_LABEL_KEYS 显式映射表字面量键（myTodo 单元内已核验）",
     "pages/my-todo/TodoKindTabs.tsx": "KIND_LABEL_KEYS[kind] 显式映射表字面量键（myTodo.kind.* 6 键齐全）",
     "pages/run-presets/RunPresetsPanel.tsx": "条件表达式取固定字面量键 runPresets.targetKind.sop / taskTemplate / visibility.team / private",
-    "pages/settings/llm-gateway/AliasesCard.tsx": "ALIAS_LABEL 显式映射表字面量键（llmGateway 单元内已核验）"
+    "pages/settings/llm-gateway/AliasesCard.tsx": "ALIAS_LABEL 显式映射表字面量键（llmGateway 单元内已核验）",
+    "pages/workbench-pins/WorkbenchPinsPanel.tsx": "PIN_TYPE_LABEL_KEYS[type] 全部取自 workbenchPins.zh.ts 已存在的 workbenchPins.* 字面量键（lead 核验）"
   }
 }

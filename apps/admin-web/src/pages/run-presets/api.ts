@@ -6,12 +6,15 @@
 import { client } from '../../api/client';
 import type {
   CreateRunPresetPayload,
+  CreateSchedulePayload,
   RunPreset,
   RunPresetListQuery,
   RunPresetRunPayload,
   RunPresetRunResult,
+  RunPresetSchedule,
   SchemaTemplateResult,
   UpdateRunPresetPayload,
+  UpdateSchedulePayload,
 } from './types';
 
 interface RunPresetPage {
@@ -57,4 +60,27 @@ export const runPresetsApi = {
     paramsSchema: CreateRunPresetPayload['paramsSchema'];
     values?: Record<string, unknown>;
   }) => client.post<RunPresetRunResult>('/run-presets/run', payload),
+
+  /** 某条预设下的定时计划列表（对齐 `GET /run-presets/schedules`）。 */
+  listSchedules: (presetId?: string) =>
+    client.get<{ items: RunPresetSchedule[]; total: number }>(
+      '/run-presets/schedules',
+      { params: presetId ? { presetId } : {} },
+    ),
+
+  /** 为某条预设新建定时计划。 */
+  createSchedule: (payload: CreateSchedulePayload) =>
+    client.post<RunPresetSchedule>('/run-presets/schedules', payload),
+
+  /** 更新定时计划的 cron / 启停状态。 */
+  updateSchedule: (id: string, payload: UpdateSchedulePayload) =>
+    client.patch<RunPresetSchedule>(`/run-presets/schedules/${id}`, payload),
+
+  /** 翻转定时计划启停状态。 */
+  toggleSchedule: (id: string) =>
+    client.post<RunPresetSchedule>(`/run-presets/schedules/${id}/toggle`),
+
+  /** 删除定时计划。 */
+  removeSchedule: (id: string) =>
+    client.delete<void>(`/run-presets/schedules/${id}`),
 };

@@ -21,6 +21,7 @@ import { employeeDutyApi } from './api';
 import { showApiError } from '../../utils/error';
 import { ACTION_TYPE_LABELS, SCOPE_LABELS } from './labels';
 import type {
+  DutyActionConfig,
   DutyActionType,
   DutyScopeType,
   EmployeeDutyCharter,
@@ -48,11 +49,29 @@ interface FormValues {
   notifyTitle?: string;
   notifySummary?: string;
   targetUserId?: number;
+  skillKey?: string;
+  skillArgs?: string;
   enabled: boolean;
 }
 
 const SCOPE_OPTIONS: DutyScopeType[] = ['project', 'skill', 'queue', 'global_readonly'];
 const ACTION_OPTIONS: DutyActionType[] = ['notify', 'create_work_item', 'run_skill'];
+
+/** 解析技能入参 JSON；空串返回 undefined，非法 JSON 抛错交由表单提示。 */
+function parseSkillArgs(raw?: string): Record<string, unknown> | undefined {
+  const text = raw?.trim();
+  if (!text) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('invalid skill args JSON');
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('skill args must be a JSON object');
+  }
+  return parsed as Record<string, unknown>;
+}
 
 export default function CharterFormModal({
   open,
@@ -65,11 +84,15 @@ export default function CharterFormModal({
   const [busy, setBusy] = useState(false);
 
   const scopeType = Form.useWatch('scopeType', form);
+  const actionType = Form.useWatch('actionType', form);
 
   useEffect(() => {
     if (!open) return;
     const conditions = initial?.triggerConditions ?? {};
     const config = initial?.actionConfig ?? { actionType: 'notify' as DutyActionType };
+    const skillArgs = config.params && Object.keys(config.params).length > 0
+      ? JSON.stringify(config.params, null, 2)
+      : '';
     form.setFieldsValue({
       name: initial?.name ?? '',
       employeeId: initial?.employeeId ?? '',
@@ -84,6 +107,8 @@ export default function CharterFormModal({
       notifyTitle: config.template?.title ?? '',
       notifySummary: config.template?.summary ?? '',
       targetUserId: config.target?.userId,
+      skillKey: config.target?.skillKey ?? '',
+      skillArgs,
       enabled: initial?.enabled ?? true,
     });
   }, [open, initial, form]);
@@ -105,17 +130,31 @@ export default function CharterFormModal({
         .split(',')
         .map((k) => k.trim())
         .filter(Boolean);
-      const actionConfig = {
-        actionType: values.actionType,
-        target:
-          values.targetUserId != null && Number.isFinite(values.targetUserId)
-            ? { userId: values.targetUserId }
-            : undefined,
-        template:
-          values.notifyTitle || values.notifySummary
-            ? { title: values.notifyTitle, summary: values.notifySummary }
-            : undefined,
-      };
+
+      const actionConfig: DutyActionConfig = { actionType: values.actionType };
+  if (values.actionType === 'notify') {
+        if (values.targetUserId != null && Number.isFinite(values.targetUserId)) {
+          actionConfig.target = { userId: values.targetUserId };
+        }
+        if (values.notifyTitle || values.notifySummary) {
+          actionConfig.template = {
+            title: values.notifyTitle,
+            summary: values.notifySummary,
+          };
+        }
+      } else if (values.actionType === 'create_work_item') {
+        if (values.notifyTitle || values.notifySummary) {
+          actionConfig.template = {
+            title: values.notifyTitle,
+            summary: values.notifySummary,
+          };
+        }
+      } else {
+        actionConfig.target = { skillKey: values.skillKey?.trim() };
+        const args = parseSkillArgs(values.skillArgs);
+        if (args) actionConfig.params = args;
+      }
+
       const payload = {
         name: values.name.trim(),
         employeeId: values.employeeId,
@@ -228,15 +267,52 @@ export default function CharterFormModal({
         <Form.Item label={t('employeeDuty.form.keywords')} name="keywords">
           <Input placeholder="" />
         </Form.Item>
-        <Form.Item label={t('employeeDuty.form.notifyTitle')} name="notifyTitle">
-          <Input maxLength={128} />
-        </Form.Item>
-        <Form.Item label={t('employeeDuty.form.notifySummary')} name="notifySummary">
-          <Input maxLength={255} />
-        </Form.Item>
-        <Form.Item label={t('employeeDuty.form.targetUserId')} name="targetUserId">
-          <InputNumber min={1} />
-        </Form.Item>
+        {(actionType === 'notify' || actionType === 'create_work_item') && (
+          <>
+            <Form.Item label={t('employeeDuty.form.notifyTitle')} name="notifyTitle">
+              <Input maxLength={128} />
+            </Form.Item>
+            <Form.Item label={t('employeeDuty.form.notifySummary')} name="notifySummary">
+              <Input maxLength={255} />
+            </Form.Item>
+          </>
+        )}
+        {actionType === 'notify' && (
+          <Form.Item label={t('employeeDuty.form.targetUserId')} name="targetUserId">
+            <InputNumber min={1} />
+          </Form.Item>
+        )}
+        {actionType === 'run_skill' && (
+          <>
+            <Form.Item
+              label={t('employeeDuty.form.skillKey')}
+              name="skillKey"
+              tooltip={t('employeeDuty.form.skillKeyHint')}
+              rules={[{ required: true, whitespace: true }]}
+            >
+              <Input maxLength={128} />
+            </Form.Item>
+            <Form.Item
+              label={t('employeeDuty.form.skillArgs')}
+              name="skillArgs"
+              rules={[
+                {
+                  validator: (_rule, value: string | undefined) => {
+                    if (!value?.trim()) return Promise.resolve();
+                    try {
+                      parseSkillArgs(value);
+                      return Promise.resolve();
+                    } catch {
+                      return Promise.reject(new Error(t('employeeDuty.form.skillArgsInvalid')));
+                    }
+                  },
+                },
+              ]}
+            >
+              <Input.TextArea rows={4} placeholder='{"goal": "..."}' />
+            </Form.Item>
+          </>
+        )}
         <Form.Item label={t('employeeDuty.form.enabled')} name="enabled" valuePropName="checked">
           <Switch />
         </Form.Item>

@@ -22,3 +22,9 @@
 
 - 前端面板：`apps/admin-web/src/pages/change-ledger/ChangeLedgerPanel.tsx`（独立路由 `/change-ledger`，可选 `assetType`/`assetId` props 也可嵌入详情；i18n 单元 `changeLedger`）。
 - 审计 action `change_ledger.rollback`（resource `change-ledger`）已登记标签与 audit.md；最高验收级别第 3 级，HTTP 级采集链路与浏览器点击未端到端验证。
+
+
+## Wave 5 增量（2026-12-24，R42）
+
+- **错误码收编全局目录**：8 个本地 `change_ledger.*` 码 1:1 转为 `CHANGE_LEDGER_*`（如 `CHANGE_LEDGER_NOT_FOUND` 404、`CHANGE_LEDGER_FORBIDDEN` 403、`CHANGE_LEDGER_ALREADY_ROLLED_BACK` 409、`CHANGE_LEDGER_STATE_DIVERGED` 409 等，原 HTTP status 不变），分片 `catalog/change-ledger-codes.ts`（`satisfies` 保留字面量键），全部改抛全局 `AppError`；前端 `RollbackModal` 漂移码同步改 `CHANGE_LEDGER_STATE_DIVERGED`。
+- **真 HTTP 采集与回滚闭环 + 回滚白名单补强**：`verify-w5-change.spec.ts`（8/8 真 PG 通过）用真 Nest TestingModule 挂真实 `KbDocController` / `ConfigController` + `ChangeLedgerInterceptor` 以 supertest 打 HTTP，验证拦截器前缀与真实 `/api` 路由一致（无匹配 bug）：成功写落账 diff 一致、400/403 与 `/change-ledger` 自身不记、KB 与配置回滚真实恢复 DB 字段、二次回滚 409 与并发单赢家。KB 回滚白名单新增 `visibility` / `projectId` / `aclUserIds`（白名单外不含 `archivedAt`；未采集 KB `archive`/`restore/:version` 路由；配置回滚不还原 `isSecret`，敏感条目本身禁回滚）。

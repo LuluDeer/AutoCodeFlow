@@ -32,11 +32,14 @@ export interface DutyActionConfig {
   target?: {
     userId?: number;
     oncallScheduleId?: string;
+    /** `run_skill` 动作目标技能（capabilities.key）。 */
+    skillKey?: string;
   };
   template?: {
     title?: string;
     summary?: string;
   };
+  /** 技能调用入参 JSON 对象。 */
   params?: Record<string, unknown>;
 }
 

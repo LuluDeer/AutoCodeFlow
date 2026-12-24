@@ -4,7 +4,7 @@
  */
 
 /** 治理状态（与后端 CHECK 约束同口径）。 */
-export type GovMemoryStatus = 'active' | 'superseded' | 'archived';
+export type GovMemoryStatus = 'active' | 'superseded' | 'archived' | 'pending_review';
 
 /** 合并策略。 */
 export type MergeStrategy = 'keep_target' | 'keep_source' | 'concat';

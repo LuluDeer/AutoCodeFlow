@@ -277,7 +277,10 @@ export class EmployeeDutyService {
   }
 
   private assertActionConfigValid(config: unknown): void {
-    const candidate = config as { actionType?: string };
+    const candidate = config as {
+      actionType?: string;
+      target?: { skillKey?: string };
+    };
     if (!candidate || typeof candidate !== "object" || !candidate.actionType) {
       throw new EmployeeDutyError("EMPLOYEE_DUTY_INVALID_ACTION_TYPE");
     }
@@ -285,6 +288,12 @@ export class EmployeeDutyService {
       throw new EmployeeDutyError("EMPLOYEE_DUTY_INVALID_ACTION_TYPE", {
         actionType: candidate.actionType,
       });
+    }
+    if (candidate.actionType === "run_skill") {
+      const skillKey = (candidate.target?.skillKey ?? "").trim();
+      if (!skillKey) {
+        throw new EmployeeDutyError("EMPLOYEE_DUTY_SKILL_TARGET_MISSING");
+      }
     }
   }
 

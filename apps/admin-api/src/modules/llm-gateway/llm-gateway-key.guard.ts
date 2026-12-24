@@ -46,9 +46,12 @@ export class LlmGatewayKeyGuard implements CanActivate {
     if (!this.apiKeys) {
       throw new LlmGatewayError("LLM_GATEWAY_KEY_INVALID");
     }
-    const { apiKey } = await this.apiKeys.authenticate(credential);
+    const { apiKey, failure } = await this.apiKeys.authenticate(credential);
     if (!apiKey) {
-      throw new LlmGatewayError("LLM_GATEWAY_KEY_INVALID");
+      // 过期 / 吊销 / 属主失活 / 未知凭据统一 401；failure 仅作归因参数透出。
+      throw new LlmGatewayError("LLM_GATEWAY_KEY_INVALID", {
+        reason: failure ?? "unknown",
+      });
     }
 
     const policy = this.policy ? await this.policy.getPolicy(apiKey.id) : null;

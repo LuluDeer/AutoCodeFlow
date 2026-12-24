@@ -7012,6 +7012,22 @@
         ],
         "type": "object"
       },
+      "CapabilityEntryDto": {
+        "properties": {
+          "contextWindow": {
+            "nullable": true,
+            "type": "number"
+          },
+          "visionSupported": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "contextWindow",
+          "visionSupported"
+        ],
+        "type": "object"
+      },
       "CapabilityFavoriteStateDto": {
         "properties": {
           "favorited": {
@@ -7650,6 +7666,12 @@
             "minimum": 0,
             "type": "number",
             "x-i18n-en": "Sampling temperature"
+          },
+          "user": {
+            "description": "终端用户标识（用作会话粘性键之一）",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "End-user identifier (used as one of the sticky session keys)"
           }
         },
         "required": [
@@ -9248,8 +9270,12 @@
       "CreateEmployeeDutyCharterDto": {
         "properties": {
           "actionConfig": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DutyActionConfigDto"
+              }
+            ],
             "description": "动作策略：动作类型 + 接收目标 + 模板参数",
-            "type": "object",
             "x-i18n-en": "Action policy: action type + recipient target + template parameters."
           },
           "budgetQuotaLimit": {
@@ -10183,6 +10209,25 @@
         ],
         "type": "object"
       },
+      "CreateRunPresetScheduleDto": {
+        "properties": {
+          "cronExpression": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "presetId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "presetId"
+        ],
+        "type": "object"
+      },
       "CreateSilenceDto": {
         "properties": {
           "applicationId": {
@@ -11083,6 +11128,30 @@
         },
         "required": [
           "prompt"
+        ],
+        "type": "object"
+      },
+      "CreateWorkbenchPinDto": {
+        "properties": {
+          "targetRef": {
+            "type": "string"
+          },
+          "targetType": {
+            "enum": [
+              "task",
+              "task_template",
+              "page"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetType",
+          "targetRef"
         ],
         "type": "object"
       },
@@ -12481,10 +12550,90 @@
         ],
         "type": "object"
       },
+      "DutyActionConfigDto": {
+        "properties": {
+          "actionType": {
+            "description": "动作类型",
+            "enum": [
+              "notify",
+              "create_work_item",
+              "run_skill"
+            ],
+            "type": "string",
+            "x-i18n-en": "Action type"
+          },
+          "params": {
+            "description": "技能调用参数（JSON 对象）",
+            "type": "object",
+            "x-i18n-en": "Skill invocation parameters (JSON object)"
+          },
+          "target": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DutyActionTargetDto"
+              }
+            ],
+            "description": "动作目标",
+            "x-i18n-en": "Action target"
+          },
+          "template": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DutyActionTemplateDto"
+              }
+            ],
+            "description": "动作模板",
+            "x-i18n-en": "Action template"
+          }
+        },
+        "required": [
+          "actionType"
+        ],
+        "type": "object"
+      },
+      "DutyActionTargetDto": {
+        "properties": {
+          "oncallScheduleId": {
+            "description": "值班排班 ID",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "On-call schedule ID"
+          },
+          "skillKey": {
+            "description": "目标技能标识（capabilities.key）",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Target skill key (capabilities.key)"
+          },
+          "userId": {
+            "description": "通知接收人用户 ID",
+            "type": "number",
+            "x-i18n-en": "Notification recipient user ID"
+          }
+        },
+        "type": "object"
+      },
+      "DutyActionTemplateDto": {
+        "properties": {
+          "summary": {
+            "description": "模板摘要",
+            "maxLength": 255,
+            "type": "string",
+            "x-i18n-en": "Template summary"
+          },
+          "title": {
+            "description": "模板标题",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Template title"
+          }
+        },
+        "type": "object"
+      },
       "DutyCharterDetailDto": {
         "properties": {
           "actionConfig": {
-            "type": "object"
+            "$ref": "#/components/schemas/DutyActionConfigDto"
           },
           "budgetQuotaLimit": {
             "nullable": true,
@@ -12608,7 +12757,7 @@
       "DutyCharterResponseDto": {
         "properties": {
           "actionConfig": {
-            "type": "object"
+            "$ref": "#/components/schemas/DutyActionConfigDto"
           },
           "budgetQuotaLimit": {
             "nullable": true,
@@ -25077,8 +25226,17 @@
           "enabled": {
             "type": "boolean"
           },
+          "expiresAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "keyPrefix": {
             "type": "string"
+          },
+          "maxConcurrentRequests": {
+            "nullable": true,
+            "type": "number"
           },
           "name": {
             "type": "string"
@@ -25098,7 +25256,9 @@
           "scope",
           "allowedModels",
           "requestsPerMinute",
-          "enabled"
+          "maxConcurrentRequests",
+          "enabled",
+          "expiresAt"
         ],
         "type": "object"
       },
@@ -25995,6 +26155,10 @@
         ],
         "type": "object"
       },
+      "ReorderWorkbenchPinsDto": {
+        "properties": {},
+        "type": "object"
+      },
       "ReplayDeadLetterResponseDto": {
         "properties": {
           "error": {
@@ -26540,6 +26704,81 @@
         ],
         "type": "object"
       },
+      "RunPresetScheduleListResponseDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunPresetScheduleResponseDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "RunPresetScheduleResponseDto": {
+        "properties": {
+          "createdAt": {
+            "type": "string"
+          },
+          "cronExpression": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lastError": {
+            "nullable": true,
+            "type": "string"
+          },
+          "lastRunAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "lastStatus": {
+            "enum": [
+              "triggered",
+              "failed",
+              "skipped"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "nextRunAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "presetId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "presetId",
+          "cronExpression",
+          "enabled",
+          "nextRunAt",
+          "lastRunAt",
+          "lastStatus",
+          "lastError",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "RunPresetSchemaTemplateResponseDto": {
         "properties": {
           "paramsSchema": {
@@ -26725,6 +26964,20 @@
         ],
         "type": "object"
       },
+      "SaveCapabilitiesDto": {
+        "properties": {
+          "capabilities": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CapabilityEntryDto"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "capabilities"
+        ],
+        "type": "object"
+      },
       "SaveKeysDto": {
         "properties": {
           "keys": {
@@ -26758,6 +27011,12 @@
             "description": "是否启用；缺省 true",
             "type": "boolean",
             "x-i18n-en": "Whether enabled; defaults to true"
+          },
+          "maxConcurrentRequests": {
+            "description": "在途并发调用上限；NULL = 不限并发",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "In-flight concurrency limit; NULL = no concurrency cap"
           },
           "requestsPerMinute": {
             "description": "每分钟调用限额；NULL = 不限速",
@@ -31010,7 +31269,7 @@
       "UpdateEmployeeDutyCharterDto": {
         "properties": {
           "actionConfig": {
-            "type": "object"
+            "$ref": "#/components/schemas/DutyActionConfigDto"
           },
           "budgetQuotaLimit": {
             "nullable": true,
@@ -31609,6 +31868,18 @@
             ],
             "type": "string",
             "x-i18n-en": "Visibility"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateRunPresetScheduleDto": {
+        "properties": {
+          "cronExpression": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -33142,6 +33413,75 @@
           "status",
           "kind",
           "initialStepPersisted"
+        ],
+        "type": "object"
+      },
+      "WorkbenchPinListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkbenchPinViewDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "WorkbenchPinOrderResultDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkbenchPinViewDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "WorkbenchPinViewDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "sortOrder": {
+            "type": "number"
+          },
+          "targetRef": {
+            "type": "string"
+          },
+          "targetType": {
+            "type": "string"
+          },
+          "title": {
+            "nullable": true,
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "userId": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "targetType",
+          "targetRef",
+          "sortOrder",
+          "createdAt",
+          "updatedAt"
         ],
         "type": "object"
       },
@@ -37112,6 +37452,80 @@
         ],
         "x-i18n-en": {
           "summary": "Save the full stable model alias mapping (cycle detection and target validation)"
+        }
+      }
+    },
+    "/ai/llm-gateway/capabilities": {
+      "get": {
+        "operationId": "LlmGatewayAdminController_listCapabilities",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/CapabilityEntryDto"
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取模型能力元数据（上下文窗口 / 视觉支持）",
+        "tags": [
+          "LLM 网关管理"
+        ],
+        "x-i18n-en": {
+          "summary": "Read model capability metadata (context window / vision support)"
+        }
+      },
+      "put": {
+        "operationId": "LlmGatewayAdminController_saveCapabilities",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCapabilitiesDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/CapabilityEntryDto"
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "整体保存模型能力元数据表",
+        "tags": [
+          "LLM 网关管理"
+        ],
+        "x-i18n-en": {
+          "summary": "Save the full model capability metadata table"
         }
       }
     },
@@ -47619,8 +48033,8 @@
           "Employee Duty"
         ],
         "x-i18n-en": {
-          "description": "Filter by enabled state or owning employee; ordered by creation time descending.",
-          "summary": "List duty charters with pagination"
+          "description": "Filter by enabled state or owning digital employee; ordered by creation time descending.",
+          "summary": "List duty charter configurations (paged)"
         }
       },
       "post": {
@@ -47659,8 +48073,8 @@
           "Employee Duty"
         ],
         "x-i18n-en": {
-          "description": "Create a patrol strategy for an employee within a given scope: interval, trigger conditions, action policy, and cooldown / quota limits.",
-          "summary": "Create a duty charter"
+          "description": "Create an inspection policy for a digital employee within a given scope: cadence, trigger conditions, action strategy, cooldown and quota limits.",
+          "summary": "Create a duty charter configuration"
         }
       }
     },
@@ -47694,8 +48108,8 @@
           "Employee Duty"
         ],
         "x-i18n-en": {
-          "description": "Delete the charter and explicitly remove all its patrol run records.",
-          "summary": "Delete a duty charter"
+          "description": "Delete the charter and explicitly remove all its inspection run rows.",
+          "summary": "Delete duty charter configuration"
         }
       },
       "get": {
@@ -47733,8 +48147,8 @@
           "Employee Duty"
         ],
         "x-i18n-en": {
-          "description": "Returns the charter itself and the 10 most recent patrol run records.",
-          "summary": "View a duty charter detail"
+          "description": "Returns the charter plus the most recent 10 inspection run summaries.",
+          "summary": "View duty charter configuration details"
         }
       },
       "patch": {
@@ -47783,7 +48197,7 @@
         ],
         "x-i18n-en": {
           "description": "Optimistic-locking update: the request body carries the current `expectedVersion`; the record is persisted and its version is incremented only when they match. A conflict returns 409.",
-          "summary": "Update a duty charter"
+          "summary": "Update duty charter configuration"
         }
       }
     },
@@ -47823,8 +48237,8 @@
           "Employee Duty"
         ],
         "x-i18n-en": {
-          "description": "Goes through the same executor as scheduled patrols; the run record is marked manual. Cooldown, budget and idempotency rules apply the same way.",
-          "summary": "Manually trigger one patrol run"
+          "description": "Goes through the same executor as scheduled inspections; the run is marked manual; cooldown, quota and idempotency rules still apply.",
+          "summary": "Trigger one inspection run manually"
         }
       }
     },
@@ -47902,7 +48316,7 @@
         ],
         "x-i18n-en": {
           "description": "Filter by run status; ordered by claim time descending.",
-          "summary": "List patrol run records with pagination"
+          "summary": "View inspection run ledger (paged)"
         }
       }
     },
@@ -47953,7 +48367,7 @@
         ],
         "x-i18n-en": {
           "description": "Optimistic-locking toggle based on `expectedVersion`; a conflict returns 409.",
-          "summary": "Toggle a duty charter on or off"
+          "summary": "Toggle duty charter enabled state"
         }
       }
     },
@@ -56848,7 +57262,7 @@
             }
           },
           {
-            "description": "按治理状态过滤：active / superseded / archived",
+            "description": "按治理状态过滤：active / superseded / archived / pending_review",
             "in": "query",
             "name": "status",
             "required": false,
@@ -56856,11 +57270,12 @@
               "enum": [
                 "active",
                 "superseded",
-                "archived"
+                "archived",
+                "pending_review"
               ],
               "type": "string"
             },
-            "x-i18n-en": "Filter by governance status: active / superseded / archived"
+            "x-i18n-en": "Filter by governance status: active / superseded / archived / pending_review"
           },
           {
             "description": "按员工过滤（UUID 形态）",
@@ -56962,6 +57377,105 @@
         }
       }
     },
+    "/memory-governance/pending": {
+      "get": {
+        "description": "列出处于 pending_review 待审状态的记忆，分页信封同治理列表。",
+        "operationId": "MemoryGovernanceController_listPending",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按治理状态过滤：active / superseded / archived / pending_review",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "active",
+                "superseded",
+                "archived",
+                "pending_review"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by governance status: active / superseded / archived / pending_review"
+          },
+          {
+            "description": "按员工过滤（UUID 形态）",
+            "in": "query",
+            "name": "employeeId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by employee (UUID format)"
+          },
+          {
+            "description": "重要性下限（0..1）",
+            "in": "query",
+            "name": "minImportance",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "x-i18n-en": "Minimum importance (0..1)"
+          },
+          {
+            "description": "重要性上限（0..1）",
+            "in": "query",
+            "name": "maxImportance",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "x-i18n-en": "Maximum importance (0..1)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceMemoriesPageDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "待审记忆列表",
+        "tags": [
+          "Memory Governance"
+        ],
+        "x-i18n-en": {
+          "description": "Lists memories in pending_review status; the paged envelope matches the governance memory list.",
+          "summary": "Pending review memory list"
+        }
+      }
+    },
     "/memory-governance/stats": {
       "get": {
         "description": "按状态统计记忆数量、平均重要性与低重要性数量，并给出可候选合并的分组概览。",
@@ -57002,6 +57516,47 @@
         "x-i18n-en": {
           "description": "Counts memories by status, reports the average and low-importance counts, and gives an overview of candidate merge groups.",
           "summary": "Memory governance overview statistics"
+        }
+      }
+    },
+    "/memory-governance/{id}/approve-review": {
+      "post": {
+        "description": "通过审阅：pending_review 记忆转为 active；其余状态拒绝。",
+        "operationId": "MemoryGovernanceController_approveReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceMemorySummaryDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "审阅通过记忆",
+        "tags": [
+          "Memory Governance"
+        ],
+        "x-i18n-en": {
+          "description": "Approve review: a pending_review memory becomes active; other statuses are rejected.",
+          "summary": "Approve a memory"
         }
       }
     },
@@ -57046,6 +57601,47 @@
         }
       }
     },
+    "/memory-governance/{id}/reject-review": {
+      "post": {
+        "description": "驳回审阅：pending_review 记忆转 archived；驳回即停用，不回退 active。",
+        "operationId": "MemoryGovernanceController_rejectReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceMemorySummaryDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "审阅驳回记忆",
+        "tags": [
+          "Memory Governance"
+        ],
+        "x-i18n-en": {
+          "description": "Reject review: a pending_review memory becomes archived; rejection disables it and does not roll back to active.",
+          "summary": "Reject a memory"
+        }
+      }
+    },
     "/memory-governance/{id}/restore": {
       "post": {
         "description": "仅 archived 记忆可恢复为 active；已被合并的记忆不能直接恢复。",
@@ -57084,6 +57680,47 @@
         "x-i18n-en": {
           "description": "Only archived memories can be restored to active; superseded memories cannot be restored directly.",
           "summary": "Restore an archived memory"
+        }
+      }
+    },
+    "/memory-governance/{id}/submit-review": {
+      "post": {
+        "description": "把一条正常记忆提交进入审阅门，置为 pending_review；已待审幂等返回。",
+        "operationId": "MemoryGovernanceController_submitReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceMemorySummaryDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "提交记忆审阅",
+        "tags": [
+          "Memory Governance"
+        ],
+        "x-i18n-en": {
+          "description": "Submits an active memory to the review gate, setting it to pending_review; an already-pending memory returns idempotently.",
+          "summary": "Submit memory for review"
         }
       }
     },
@@ -61526,6 +62163,203 @@
         ],
         "x-i18n-en": {
           "summary": "One-off run with a temporary parameter schema (no preset persisted)"
+        }
+      }
+    },
+    "/run-presets/schedules": {
+      "get": {
+        "operationId": "RunPresetScheduleController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "presetId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPresetScheduleListResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出当前用户可见预设下的定时计划",
+        "tags": [
+          "Run Preset Schedules"
+        ],
+        "x-i18n-en": {
+          "summary": "List scheduled plans under presets visible to the current user"
+        }
+      },
+      "post": {
+        "operationId": "RunPresetScheduleController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRunPresetScheduleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPresetScheduleResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "为某条预设新建定时计划",
+        "tags": [
+          "Run Preset Schedules"
+        ],
+        "x-i18n-en": {
+          "summary": "Create a scheduled plan for a preset"
+        }
+      }
+    },
+    "/run-presets/schedules/{id}": {
+      "delete": {
+        "operationId": "RunPresetScheduleController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "计划已删除",
+            "x-i18n-en": "Schedule deleted"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "删除定时计划（仅属主或管理员）",
+        "tags": [
+          "Run Preset Schedules"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete a schedule (owner or admin only)"
+        }
+      },
+      "patch": {
+        "operationId": "RunPresetScheduleController_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRunPresetScheduleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPresetScheduleResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "更新定时计划的 cron 或启停状态（仅属主或管理员）",
+        "tags": [
+          "Run Preset Schedules"
+        ],
+        "x-i18n-en": {
+          "summary": "Update the cron or enabled state of a schedule (owner or admin only)"
+        }
+      }
+    },
+    "/run-presets/schedules/{id}/toggle": {
+      "post": {
+        "operationId": "RunPresetScheduleController_toggle",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPresetScheduleResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "翻转定时计划启停状态（仅属主或管理员）",
+        "tags": [
+          "Run Preset Schedules"
+        ],
+        "x-i18n-en": {
+          "summary": "Toggle the enabled state of a schedule (owner or admin only)"
         }
       }
     },
@@ -66674,6 +67508,151 @@
         "x-i18n-en": {
           "description": "Public machine-call endpoint. Requires X-AutoCodeFlow-Timestamp and X-Hub-Signature-256 headers; the signature is HMAC-SHA256 over `${timestamp}.${rawBody}` using the task's webhook secret (enable via POST /api/tasks/:id/webhook/enable). The `{ params }` body overrides the task's default params for this execution. Add `?wait=1&timeout=N` to hold the request until the execution reaches a terminal state (N ≤ 300 seconds; on timeout it returns `completed:false` with the latest snapshot). Unknown task / webhook disabled / bad signature all return the same 401. A duplicate delivery within the ±5 minute window returns `{deduplicated:true}` (no re-trigger; use `X-AutoFlow-Delivery` to supply a delivery idempotency key, otherwise the signature is used).",
           "summary": "Trigger a task via inbound Webhook"
+        }
+      }
+    },
+    "/workbench-pins": {
+      "get": {
+        "operationId": "WorkbenchPinsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchPinListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "查询当前用户的置顶快捷入口（按排序序号升序）",
+        "tags": [
+          "Workbench Pins"
+        ],
+        "x-i18n-en": {
+          "summary": "List the current user's pinned shortcuts (ordered by sort order)"
+        }
+      },
+      "post": {
+        "description": "校验目标存在且当前用户可见；重复目标幂等返回已有条目；每用户上限 30 条。",
+        "operationId": "WorkbenchPinsController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWorkbenchPinDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchPinViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新增置顶快捷入口（任务 / 任务模板 / 站内页面）",
+        "tags": [
+          "Workbench Pins"
+        ],
+        "x-i18n-en": {
+          "description": "Validate the target exists and is visible to the current user; duplicates return the existing pin idempotently; the per-user limit is 30 items.",
+          "summary": "Pin a shortcut (task / task template / internal page)"
+        }
+      }
+    },
+    "/workbench-pins/order": {
+      "put": {
+        "description": "按提交 id 顺序落排序序号；提交集合必须与当前置顶集合一致且无重复。",
+        "operationId": "WorkbenchPinsController_reorder",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReorderWorkbenchPinsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchPinOrderResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "批量重排置顶快捷入口",
+        "tags": [
+          "Workbench Pins"
+        ],
+        "x-i18n-en": {
+          "description": "Persist the sort order according to the submitted id order; the submitted set must match the current pinned set with no duplicates.",
+          "summary": "Reorder pinned shortcuts"
+        }
+      }
+    },
+    "/workbench-pins/{id}": {
+      "delete": {
+        "operationId": "WorkbenchPinsController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已取消置顶",
+            "x-i18n-en": "Shortcut unpinned"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "取消置顶快捷入口",
+        "tags": [
+          "Workbench Pins"
+        ],
+        "x-i18n-en": {
+          "summary": "Unpin a shortcut"
         }
       }
     },

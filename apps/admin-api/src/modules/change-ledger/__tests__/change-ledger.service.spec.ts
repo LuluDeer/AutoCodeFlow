@@ -1,5 +1,5 @@
 import { ChangeLedgerService } from "../change-ledger.service";
-import { ChangeLedgerError } from "../change-ledger.errors";
+import { AppError } from "../../../common/errors/app-error";
 import type { ChangeLedgerEntry } from "../entities/change-ledger-entry.entity";
 import { UserRole } from "../../../modules/users/entities/user.entity";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
@@ -135,7 +135,7 @@ describe("ChangeLedgerService 查询权限", () => {
     const { svc } = makeService([], null);
     await expect(
       svc.list(regular, { assetType: "system_config", page: 1, pageSize: 20 }),
-    ).rejects.toMatchObject({ errorCode: "change_ledger.forbidden" });
+    ).rejects.toMatchObject({ errorCode: "CHANGE_LEDGER_FORBIDDEN" });
   });
 
   it("非管理员读取系统配置条目详情被拒（403）", async () => {
@@ -145,7 +145,7 @@ describe("ChangeLedgerService 查询权限", () => {
     });
     const { svc } = makeService([entry], null);
     await expect(svc.getOne(regular, entry.id)).rejects.toMatchObject({
-      errorCode: "change_ledger.forbidden",
+      errorCode: "CHANGE_LEDGER_FORBIDDEN",
     });
   });
 
@@ -161,7 +161,7 @@ describe("ChangeLedgerService 回滚守卫分支", () => {
   it("条目不存在 → not_found", async () => {
     const { svc } = makeService([], null);
     await expect(svc.rollback(admin, "missing", {})).rejects.toMatchObject({
-      errorCode: "change_ledger.not_found",
+      errorCode: "CHANGE_LEDGER_NOT_FOUND",
     });
   });
 
@@ -169,7 +169,7 @@ describe("ChangeLedgerService 回滚守卫分支", () => {
     const entry = makeEntry({ action: "rollback", rollbackOfId: "orig-0" });
     const { svc } = makeService([entry], null);
     await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
-      errorCode: "change_ledger.rollback_not_allowed",
+      errorCode: "CHANGE_LEDGER_ROLLBACK_NOT_ALLOWED",
     });
   });
 
@@ -180,7 +180,7 @@ describe("ChangeLedgerService 回滚守卫分支", () => {
     });
     const { svc } = makeService([entry], null);
     await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
-      errorCode: "change_ledger.already_rolled_back",
+      errorCode: "CHANGE_LEDGER_ALREADY_ROLLED_BACK",
     });
   });
 
@@ -196,7 +196,7 @@ describe("ChangeLedgerService 回滚守卫分支", () => {
     });
     const { svc } = makeService([entry], null);
     await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
-      errorCode: "change_ledger.secret_key_forbidden",
+      errorCode: "CHANGE_LEDGER_SECRET_KEY_FORBIDDEN",
     });
   });
 
@@ -212,7 +212,7 @@ describe("ChangeLedgerService 回滚守卫分支", () => {
     });
     const { svc } = makeService([entry], null);
     await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
-      errorCode: "change_ledger.secret_key_forbidden",
+      errorCode: "CHANGE_LEDGER_SECRET_KEY_FORBIDDEN",
     });
   });
 
@@ -226,7 +226,7 @@ describe("ChangeLedgerService 回滚守卫分支", () => {
     };
     const { svc } = makeService([entry], diverged);
     await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
-      errorCode: "change_ledger.state_diverged",
+      errorCode: "CHANGE_LEDGER_STATE_DIVERGED",
     });
   });
 
@@ -236,7 +236,7 @@ describe("ChangeLedgerService 回滚守卫分支", () => {
     (entry.assetType as string) = "sop";
     const { svc } = makeService([entry], null);
     await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
-      errorCode: "change_ledger.unsupported_asset",
+      errorCode: "CHANGE_LEDGER_UNSUPPORTED_ASSET",
     });
   });
 });
@@ -302,16 +302,17 @@ describe("ChangeLedgerService.recordChange 脱敏落库", () => {
   });
 });
 
-// 守卫异常类类型断言：确保抛出的是 ChangeLedgerError 实例。
-describe("ChangeLedgerError 形态", () => {
-  it("携带 errorCode / params / 中文 message", async () => {
+// 守卫异常形态断言：全局 AppError 按状态码挂到内置异常原型（见 app-error.ts），
+// 这里断言 errorCode / status / 中文 message，不按 AppError 构造函数断言 instanceof。
+describe("AppError 形态", () => {
+  it("携带 errorCode / status / 中文 message", async () => {
     const { svc } = makeService([], null);
     const err = await svc
       .rollback(admin, "missing", {})
       .catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ChangeLedgerError);
-    expect((err as ChangeLedgerError).errorCode).toBe(
-      "change_ledger.not_found",
-    );
+    expect((err as AppError).errorCode).toBe("CHANGE_LEDGER_NOT_FOUND");
+    expect((err as AppError).getStatus()).toBe(404);
+    expect(typeof (err as AppError).message).toBe("string");
+    expect((err as AppError).message).toContain("变更记录");
   });
 });

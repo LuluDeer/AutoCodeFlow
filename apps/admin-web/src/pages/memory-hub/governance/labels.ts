@@ -8,6 +8,7 @@ export const STATUS_LABEL_KEYS: Record<GovMemoryStatus, string> = {
   active: 'memoryGov.status.active',
   superseded: 'memoryGov.status.superseded',
   archived: 'memoryGov.status.archived',
+  pending_review: 'memoryGov.status.pendingReview',
 };
 
 /** 状态 → antd Tag 颜色。 */
@@ -15,18 +16,19 @@ export const STATUS_COLORS: Record<GovMemoryStatus, string> = {
   active: 'green',
   superseded: 'orange',
   archived: 'default',
+  pending_review: 'processing',
 };
 
 /** 未知状态回落为 active 词条。 */
 export function statusLabelKey(status: string): string {
-  if (status === 'superseded' || status === 'archived') {
+  if (status === 'superseded' || status === 'archived' || status === 'pending_review') {
     return STATUS_LABEL_KEYS[status];
   }
   return STATUS_LABEL_KEYS.active;
 }
 
 export function statusColor(status: string): string {
-  if (status === 'superseded' || status === 'archived') {
+  if (status === 'superseded' || status === 'archived' || status === 'pending_review') {
     return STATUS_COLORS[status];
   }
   return STATUS_COLORS.active;

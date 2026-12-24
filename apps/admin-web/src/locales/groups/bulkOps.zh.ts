@@ -30,6 +30,6 @@ export default {
   'bulkOps.panel.workItems': '工作项',
   'bulkOps.panel.notifications': '通知',
   'bulkOps.panel.delegations': '委派单',
-  'bulkOps.panel.ids': '条目编号（逗号分隔）',
+  'bulkOps.panel.ids': '已填编号数：',
   'bulkOps.panel.idsPlaceholder': '粘贴多个编号，以逗号分隔',
 };

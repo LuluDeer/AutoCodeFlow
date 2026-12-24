@@ -66,6 +66,16 @@ export class MemoryGovernanceController {
     return this.service.getStats(employeeId);
   }
 
+  @Get("pending")
+  @ApiOperation({
+    summary: "待审记忆列表",
+    description: "列出处于 pending_review 待审状态的记忆，分页信封同治理列表。",
+  })
+  @ApiOkResponse({ type: GovernanceMemoriesPageDto })
+  listPending(@Query() query: ListGovernanceMemoriesDto) {
+    return this.service.listPending(query);
+  }
+
   @Post("auto-score")
   @HttpCode(HttpStatus.OK)
   @WriteGuard("memory-governance", { scope: "authenticated" })
@@ -145,6 +155,53 @@ export class MemoryGovernanceController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.service.restore(id, user);
+  }
+
+  @Post(":id/submit-review")
+  @HttpCode(HttpStatus.OK)
+  @WriteGuard("memory-governance", { scope: "authenticated" })
+  @ApiOperation({
+    summary: "提交记忆审阅",
+    description:
+      "把一条正常记忆提交进入审阅门，置为 pending_review；已待审幂等返回。",
+  })
+  @ApiOkResponse({ type: GovernanceMemorySummaryDto })
+  submitReview(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.service.submitReview(id, user);
+  }
+
+  @Post(":id/approve-review")
+  @HttpCode(HttpStatus.OK)
+  @WriteGuard("memory-governance", { scope: "authenticated" })
+  @ApiOperation({
+    summary: "审阅通过记忆",
+    description: "通过审阅：pending_review 记忆转为 active；其余状态拒绝。",
+  })
+  @ApiOkResponse({ type: GovernanceMemorySummaryDto })
+  approveReview(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.service.approveReview(id, user);
+  }
+
+  @Post(":id/reject-review")
+  @HttpCode(HttpStatus.OK)
+  @WriteGuard("memory-governance", { scope: "authenticated" })
+  @ApiOperation({
+    summary: "审阅驳回记忆",
+    description:
+      "驳回审阅：pending_review 记忆转 archived；驳回即停用，不回退 active。",
+  })
+  @ApiOkResponse({ type: GovernanceMemorySummaryDto })
+  rejectReview(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.service.rejectReview(id, user);
   }
 
   @Get("memories")

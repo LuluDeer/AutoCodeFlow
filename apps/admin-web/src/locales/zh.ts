@@ -35,6 +35,7 @@ import agentPlan from './groups/agentPlan.zh';
 import assetTransfers from './groups/assetTransfers.zh';
 import runPresets from './groups/runPresets.zh';
 import myTodo from './groups/myTodo.zh';
+import workbenchPins from './groups/workbenchPins.zh';
 import llmGateway from './groups/llmGateway.zh';
 import memoryGov from './groups/memoryGov.zh';
 import changeLedger from './groups/changeLedger.zh';
@@ -144,6 +145,7 @@ export default {
   ...assetTransfers,
   ...runPresets,
   ...myTodo,
+  ...workbenchPins,
   ...llmGateway,
   ...memoryGov,
   ...changeLedger,

@@ -30,6 +30,9 @@ import { ONCALL_CODES } from "./catalog/oncall-codes";
 import { LLM_GATEWAY_CODES } from "./catalog/llm-gateway-codes";
 import { BULK_OPS_CODES } from "./catalog/bulk-ops-codes";
 import { EMPLOYEE_DUTY_CODES } from "./catalog/employee-duty-codes";
+import { MEMORY_GOVERNANCE_CODES } from "./catalog/memory-governance-codes";
+import { CHANGE_LEDGER_CODES } from "./catalog/change-ledger-codes";
+import { WORKBENCH_PINS_CODES } from "./catalog/workbench-pins-codes";
 import { AGENT_PLAN_CODES } from "./catalog/agent-plan-codes";
 import { ASSET_TRANSFER_CODES } from "./catalog/asset-transfer-codes";
 import { RUN_PRESETS_CODES } from "./catalog/run-presets-codes";
@@ -106,6 +109,9 @@ export const ERROR_CATALOG = {
   ...LLM_GATEWAY_CODES,
   ...BULK_OPS_CODES,
   ...EMPLOYEE_DUTY_CODES,
+  ...MEMORY_GOVERNANCE_CODES,
+  ...CHANGE_LEDGER_CODES,
+  ...WORKBENCH_PINS_CODES,
   ...AGENT_PLAN_CODES,
   ...ASSET_TRANSFER_CODES,
   ...RUN_PRESETS_CODES,

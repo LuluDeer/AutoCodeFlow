@@ -33,3 +33,37 @@ export type {
 
 export { readContextGuardConfig } from "./config";
 export type { ContextGuardConfig } from "./config";
+
+export {
+  raceToolCall,
+  resolveToolTimeoutMs,
+  timeoutErrorMessage,
+  timeoutResultText,
+} from "./tool-timeout";
+export type { ToolTimeoutOutcome } from "./tool-timeout";
+
+export {
+  RepeatAdvisoryTracker,
+  argsDigest,
+  isEligibleAdvisoryResult,
+  advisoryReminder,
+} from "./repeat-advisory";
+export type { AdvisoryRecord } from "./repeat-advisory";
+
+export {
+  CHECKPOINT_PREFIX,
+  fnv1aHex,
+  extractConstraints,
+  buildCheckpointContent,
+  parseCheckpoint,
+  isCheckpointContent,
+  stripCheckpoint,
+} from "./checkpoint";
+export type { CheckpointInfo } from "./checkpoint";
+
+export { ToolGuardHooks } from "./tool-guard-hooks";
+export type {
+  ToolTier,
+  ToolLedgerPort,
+  ToolCallLike,
+} from "./tool-guard-hooks";

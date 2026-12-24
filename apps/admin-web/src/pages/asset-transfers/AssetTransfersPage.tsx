@@ -35,6 +35,7 @@ import ItemDetailList from './ItemDetailList';
 import TransferInitiateModal from './TransferInitiateModal';
 
 type TabKey = 'pending' | 'records';
+import { formatDateTime } from '../../utils/timeFormat';
 
 const STATUS_COLOR: Record<string, string> = {
   pending_confirmation: 'gold',
@@ -177,7 +178,7 @@ export default function AssetTransfersPage() {
     {
       title: t('assetTransfers.field.createdAt'),
       dataIndex: 'createdAt',
-      render: (value: string) => new Date(value).toLocaleString(),
+      render: (value: string) => formatDateTime(value),
     },
     {
       title: '',
@@ -238,7 +239,7 @@ export default function AssetTransfersPage() {
     {
       title: t('assetTransfers.field.createdAt'),
       dataIndex: 'createdAt',
-      render: (value: string) => new Date(value).toLocaleString(),
+      render: (value: string) => formatDateTime(value),
     },
     {
       title: '',

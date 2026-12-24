@@ -17,8 +17,11 @@ interface GovernanceMemoryTableProps {
   statusFilter: string | undefined;
   onStatusChange: (value: string | undefined) => void;
   onPageChange: (page: number, pageSize: number) => void;
-  onArchive: (id: string) => void;
-  onRestore: (id: string) => void;
+  onArchive?: (id: string) => void;
+  onRestore?: (id: string) => void;
+  onApprove?: (id: string) => void;
+  onReject?: (id: string) => void;
+  hideStatusFilter?: boolean;
   actingId: string | null;
 }
 
@@ -35,6 +38,9 @@ export default function GovernanceMemoryTable({
   onPageChange,
   onArchive,
   onRestore,
+  onApprove,
+  onReject,
+  hideStatusFilter,
   actingId,
 }: GovernanceMemoryTableProps) {
   const { t } = useTranslation();
@@ -43,6 +49,7 @@ export default function GovernanceMemoryTable({
     { value: 'active', label: t('memoryGov.status.active') },
     { value: 'superseded', label: t('memoryGov.status.superseded') },
     { value: 'archived', label: t('memoryGov.status.archived') },
+    { value: 'pending_review', label: t('memoryGov.status.pendingReview') },
   ];
 
   const columns: TableProps<GovernanceMemory>['columns'] = [
@@ -88,18 +95,40 @@ export default function GovernanceMemoryTable({
       width: 140,
       render: (_, record) => {
         const disabled = actingId !== null && actingId !== record.id;
-        if (record.status === 'active') {
+        if (record.status === 'active' && onArchive) {
           return (
             <Button size="small" danger disabled={disabled} onClick={() => onArchive(record.id)}>
               {t('memoryGov.action.archive')}
             </Button>
           );
         }
-        if (record.status === 'archived') {
+        if (record.status === 'archived' && onRestore) {
           return (
             <Button size="small" disabled={disabled} onClick={() => onRestore(record.id)}>
               {t('memoryGov.action.restore')}
             </Button>
+          );
+        }
+        if (record.status === 'pending_review' && onApprove && onReject) {
+          return (
+            <Space orientation="horizontal" wrap>
+              <Button
+                size="small"
+                type="primary"
+                disabled={disabled}
+                onClick={() => onApprove(record.id)}
+              >
+                {t('memoryGov.action.approve')}
+              </Button>
+              <Button
+                size="small"
+                danger
+                disabled={disabled}
+                onClick={() => onReject(record.id)}
+              >
+                {t('memoryGov.action.reject')}
+              </Button>
+            </Space>
           );
         }
         return <Text type="secondary">—</Text>;
@@ -109,14 +138,16 @@ export default function GovernanceMemoryTable({
 
   return (
     <Space orientation="vertical" style={{ width: '100%' }} size={12}>
-      <Select
-        allowClear
-        style={{ minWidth: 180 }}
-        placeholder={t('memoryGov.list.filterStatus')}
-        options={statusOptions}
-        value={statusFilter}
-        onChange={(value) => onStatusChange(value)}
-      />
+      {!hideStatusFilter && (
+        <Select
+          allowClear
+          style={{ minWidth: 180 }}
+          placeholder={t('memoryGov.list.filterStatus')}
+          options={statusOptions}
+          value={statusFilter}
+          onChange={(value) => onStatusChange(value)}
+        />
+      )}
       <Table<GovernanceMemory>
         rowKey="id"
         columns={columns}

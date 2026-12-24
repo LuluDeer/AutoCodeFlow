@@ -8,6 +8,7 @@ import { LlmGatewayCallLog } from "./entities/llm-gateway-call-log.entity";
 import { LlmGatewayRateBucket } from "./entities/llm-gateway-rate-bucket.entity";
 import { LlmGatewayAliasService } from "./llm-gateway-alias.service";
 import { LlmGatewayPolicyService } from "./llm-gateway-policy.service";
+import { LlmGatewayRoutingService } from "./llm-gateway-routing.service";
 import { LlmGatewayKeyGuard } from "./llm-gateway-key.guard";
 import { LlmGatewayController } from "./llm-gateway.controller";
 import { LlmGatewayAdminController } from "./llm-gateway-admin.controller";
@@ -35,8 +36,13 @@ import { LlmGatewayAdminController } from "./llm-gateway-admin.controller";
   providers: [
     LlmGatewayAliasService,
     LlmGatewayPolicyService,
+    LlmGatewayRoutingService,
     LlmGatewayKeyGuard,
   ],
-  exports: [LlmGatewayAliasService, LlmGatewayPolicyService],
+  exports: [
+    LlmGatewayAliasService,
+    LlmGatewayPolicyService,
+    LlmGatewayRoutingService,
+  ],
 })
 export class LlmGatewayModule {}

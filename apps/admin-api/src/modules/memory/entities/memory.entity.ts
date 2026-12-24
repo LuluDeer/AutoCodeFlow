@@ -31,12 +31,14 @@ export type MemoryOutcome = "succeeded" | "failed" | "cancelled";
 export type MemorySourceType = "work_item" | "goal" | "manual";
 
 /**
- * 治理状态（与迁移 `chk_memory_status` 同值域，W4-8）：
+ * 治理状态（与迁移 `chk_memory_status` 同值域，W4-8 / W5-2）：
  * - `active`：正常参与召回 / 注入；
  * - `superseded`：已被合并到另一条保留记忆，召回面排除；
- * - `archived`：归档停用，召回面排除，可恢复为 active。
+ * - `archived`：归档停用，召回面排除，可恢复为 active；
+ * - `pending_review`：写入审阅门待审，未通过前不进普通召回面。
  */
-export type MemoryGovernanceStatus = "active" | "superseded" | "archived";
+export type MemoryGovernanceStatus =
+  "active" | "superseded" | "archived" | "pending_review";
 
 /**
  * `memory` 表：员工 × 使用者四域记忆（Phase 1 仅 private 域接线）。

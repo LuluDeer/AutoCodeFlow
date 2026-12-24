@@ -39,9 +39,15 @@ export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePa
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [statusFilter, setStatusFilter] = useState<string | undefined>(undefined);
 
+  const [pendingItems, setPendingItems] = useState<GovernanceMemory[]>([]);
+  const [pendingTotal, setPendingTotal] = useState(0);
+  const [pendingPage, setPendingPage] = useState(1);
+  const [pendingPageSize, setPendingPageSize] = useState(DEFAULT_PAGE_SIZE);
+
   const [statsLoading, setStatsLoading] = useState(false);
   const [conflictsLoading, setConflictsLoading] = useState(false);
   const [listLoading, setListLoading] = useState(false);
+  const [pendingLoading, setPendingLoading] = useState(false);
   const [scoring, setScoring] = useState(false);
   const [actingId, setActingId] = useState<string | null>(null);
   const [mergingId, setMergingId] = useState<string | null>(null);
@@ -86,11 +92,39 @@ export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePa
     [],
   );
 
+  const loadPending = useCallback(
+    async (query: GovernanceMemoriesQuery) => {
+      setPendingLoading(true);
+      try {
+        const res = await memoryGovApi.pending(query);
+        setPendingItems(res.items);
+        setPendingTotal(res.total);
+      } catch (err) {
+        showApiError(err);
+      } finally {
+        setPendingLoading(false);
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     void loadStats();
     void loadConflicts();
     void loadMemories({ employeeId, status: statusFilter, page, pageSize });
-  }, [loadStats, loadConflicts, loadMemories, employeeId, statusFilter, page, pageSize]);
+    void loadPending({ employeeId, page: pendingPage, pageSize: pendingPageSize });
+  }, [
+    loadStats,
+    loadConflicts,
+    loadMemories,
+    loadPending,
+    employeeId,
+    statusFilter,
+    page,
+    pageSize,
+    pendingPage,
+    pendingPageSize,
+  ]);
 
   const handlePreview = useCallback(async () => {
     setScoring(true);
@@ -173,6 +207,47 @@ export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePa
     [employeeId, t, loadStats, loadMemories, statusFilter, page, pageSize],
   );
 
+  const handleApprove = useCallback(
+    async (id: string) => {
+      setActingId(id);
+      try {
+        await memoryGovApi.approveReview(id);
+        message.success(t('memoryGov.message.approved'));
+        void loadStats();
+        void loadPending({ employeeId, page: pendingPage, pageSize: pendingPageSize });
+        void loadMemories({ employeeId, status: statusFilter, page, pageSize });
+      } catch (err) {
+        showApiError(err);
+      } finally {
+        setActingId(null);
+      }
+    },
+    [employeeId, t, loadStats, loadPending, loadMemories, statusFilter, page, pageSize, pendingPage, pendingPageSize],
+  );
+
+  const handleReject = useCallback(
+    async (id: string) => {
+      setActingId(id);
+      try {
+        await memoryGovApi.rejectReview(id);
+        message.success(t('memoryGov.message.rejected'));
+        void loadStats();
+        void loadPending({ employeeId, page: pendingPage, pageSize: pendingPageSize });
+        void loadMemories({ employeeId, status: statusFilter, page, pageSize });
+      } catch (err) {
+        showApiError(err);
+      } finally {
+        setActingId(null);
+      }
+    },
+    [employeeId, t, loadStats, loadPending, loadMemories, statusFilter, page, pageSize, pendingPage, pendingPageSize],
+  );
+
+  const handlePendingPageChange = useCallback((nextPage: number, nextPageSize: number) => {
+    setPendingPage(nextPage);
+    setPendingPageSize(nextPageSize);
+  }, []);
+
   const handleStatusChange = useCallback((value: string | undefined) => {
     setStatusFilter(value);
     setPage(1);
@@ -222,6 +297,26 @@ export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePa
                   onPageChange={handlePageChange}
                   onArchive={handleArchive}
                   onRestore={handleRestore}
+                  actingId={actingId}
+                />
+              ),
+            },
+            {
+              key: 'pending',
+              label: t('memoryGov.tab.pending'),
+              children: (
+                <GovernanceMemoryTable
+                  items={pendingItems}
+                  total={pendingTotal}
+                  loading={pendingLoading}
+                  page={pendingPage}
+                  pageSize={pendingPageSize}
+                  statusFilter={undefined}
+                  onStatusChange={handleStatusChange}
+                  onPageChange={handlePendingPageChange}
+                  onApprove={handleApprove}
+                  onReject={handleReject}
+                  hideStatusFilter
                   actingId={actingId}
                 />
               ),

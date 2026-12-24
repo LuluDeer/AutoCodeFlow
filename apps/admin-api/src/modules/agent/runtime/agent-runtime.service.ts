@@ -41,8 +41,13 @@ import type {
   AgentToolTier,
 } from "../entities/agent-tool-call.entity";
 import { shapeToolResultForModel } from "../tools/tool-result-shaping";
-// W4-6：上下文守卫（分级修剪 / 回灌定界二次脱敏 / 循环补强），纯函数链。
-import { pruneForModel, sanitizeToolResultText } from "../context-guard";
+// W4-6 / W5-5：上下文守卫（分级修剪 / 脱敏定界 / 防循环 / 超时 / 重复 advisory），纯函数链。
+import {
+  pruneForModel,
+  sanitizeToolResultText,
+  ToolGuardHooks,
+} from "../context-guard";
+import type { ToolTier } from "../context-guard";
 import type { ReplayDeclaration } from "../tools/tool-call-context";
 // N8：steer inbox 只以注入口进入热路径——缺席时 drain 不调用，主链逐字不变。
 import type { StepBoundary } from "./steer-inbox";
@@ -529,7 +534,9 @@ export class AgentRuntimeService {
     private readonly sessionService: AgentSessionService,
     private readonly budgetService: AgentBudgetService,
     private readonly aiService: AiService,
-  ) {}
+  ) {
+    this.guardHooks = new ToolGuardHooks(this.sessionService);
+  }
 
   /** P3 装配点：注入工具执行器。 */
   setToolExecutor(executor: AgentToolExecutor): void {
@@ -571,6 +578,8 @@ export class AgentRuntimeService {
    */
   private eventStream: AgentEventStreamService | null = null;
   private doomGuard: AgentDoomLoopGuard | null = null;
+  /** W5-5：超时幂等认领 + 重复 advisory 的薄钩子（纯函数链，台账经结构化端口写入）。 */
+  private readonly guardHooks: ToolGuardHooks;
   setEventStream(s: AgentEventStreamService): void {
     this.eventStream = s;
   }
@@ -856,7 +865,9 @@ export class AgentRuntimeService {
               foldedToolCallIds: [...plan.foldedToolCallIds],
               // 摘要全文可达 digestMaxChars（4k）：账本只存 hash。空串 = 本轮
               // 没生成摘要（折不动），与「摘要恰好为空」在语义上不冲突。
-              digestHash: plan.digest ? digestHash(plan.digest) : "",
+              digestHash: plan.digest
+                ? digestHash(plan.digestContent ?? plan.digest)
+                : "",
               maxTokens: window.maxTokens,
               streakAfter: nextStreak,
             },
@@ -1212,6 +1223,7 @@ export class AgentRuntimeService {
         // 保留期（write/dangerous ≥180 天、read 30 天），猜错等于把一次写操作
         // 的审计记录提前 150 天删掉。
         const tierByName = new Map(tools.map((t) => [t.name, t.tier]));
+        const h = this.guardHooks;
 
         // W1-S2：整批 tool_calls 过死循环守卫。
         // 只依赖 doomGuard：即使 stream 未装配，守卫仍执行判定（不再被 realtimePorts 连带 fail-open）。
@@ -1286,12 +1298,19 @@ export class AgentRuntimeService {
             fresh,
             res.toolCalls,
             step.id,
+            tierByName,
           );
           for (let i = 0; i < res.toolCalls.length; i += 1) {
             messages = this.pushToolResult(
               messages,
               res.toolCalls[i],
               results[i].content,
+            );
+            messages = h.advisory(
+              sessionId,
+              res.toolCalls[i],
+              results[i],
+              messages,
             );
             if (results[i].needsApproval) waitingForApproval = true;
           }
@@ -1335,8 +1354,11 @@ export class AgentRuntimeService {
               fresh,
               call,
               step.id,
+              tierByName.get(call.function?.name ?? "unknown") ?? "read",
             );
             messages = this.pushToolResult(messages, call, result.content);
+            messages = h.advisory(sessionId, call, result, messages);
+
             if (result.needsApproval) waitingForApproval = true;
           }
         }
@@ -1456,6 +1478,7 @@ export class AgentRuntimeService {
     session: AgentSession,
     calls: ToolCall[],
     stepId: string | null,
+    tierByName: Map<string, ToolTier>,
   ): Promise<Batch[]> {
     const results = new Array<Batch>(calls.length);
     let cursor = 0;
@@ -1465,10 +1488,14 @@ export class AgentRuntimeService {
         while (cursor < calls.length) {
           const idx = cursor;
           cursor += 1;
+          const call = calls[idx];
+          const tier =
+            tierByName.get(call.function?.name ?? "unknown") ?? "read";
           results[idx] = await this.executeToolCallGuarded(
             session,
-            calls[idx],
+            call,
             stepId,
+            tier,
           );
         }
       },
@@ -1481,54 +1508,45 @@ export class AgentRuntimeService {
     session: AgentSession,
     call: ToolCall,
     stepId: string | null,
+    tier: ToolTier,
   ): Promise<{ content: string; truncated: boolean; needsApproval?: boolean }> {
-    const toolName = call.function?.name ?? "unknown";
-    try {
-      const result = await this.toolExecutor!.execute(session, call, stepId);
-      // r269：只在显式信号存在时补偿——绝不能靠「返回后查库发现仍是 in_flight」
-      // 来触发（那会误伤「结果未知」的重启护栏行，还每次多一次 DB 读）。
-      if (result.settle) {
-        // r272：先落持久标记再做有界重试——长 outage / 进程崩溃后由 sweep 收敛；
-        // enqueue 内部已 try/catch，这里再吞一层，入列失败绝不阻断补偿。
-        await this.deferredSettleOutbox
-          ?.enqueue(session.id, call.id, result.settle)
-          .catch(() => false);
-        await this.settleAfterConsumeWriteFailure(
-          session.id,
-          call,
-          result.settle,
-        );
-      }
-      // 回执不外泄给 run()/executeReadOnlyBatch：对外形状逐字不变。
-      const { settle: _drop, ...observation } = result;
-      return observation;
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
+    const outcome = await this.guardHooks.runGuarded(
+      session,
+      call,
+      stepId,
+      tier,
+      () => this.toolExecutor!.execute(session, call, stepId),
+    );
+    if (outcome.kind === "timeout") {
+      return { content: outcome.content, truncated: false };
+    }
+    if (outcome.kind === "error") {
       this.logger.error(
-        `Agent tool call threw unexpectedly: session=${session.id} tool=${toolName} — ${msg}`,
-        err instanceof Error ? err.stack : undefined,
+        `Agent tool call threw unexpectedly: session=${session.id} tool=${call.function?.name ?? "unknown"} — ${outcome.message}`,
       );
-      await this.sessionService
-        .recordToolCall({
-          sessionId: session.id,
-          stepId,
-          toolCallId: call.id,
-          toolName,
-          // RT-5：未知层级按**最长保留期**记（write ≥180 天），不按 read。
-          // 猜 read 等于把一次写操作的最后痕迹提前 150 天删掉；猜 write 的
-          // 代价只是多留几行。args 仍不落库：这里拿不到脱敏器，宁可少记
-          // 也不把可能含凭据的原始参数写进审计表。
-          tier: "write",
-          args: null,
-          status: "error",
-          errorMessage: `unexpected: ${msg}`.slice(0, 500),
-        })
-        .catch((): undefined => undefined);
       return {
-        content: `【调用失败】工具执行发生未预期异常：${msg}。请改用其他手段或说明需要人工介入。`,
+        content: `【调用失败】工具执行发生未预期异常：${outcome.message}。请改用其他手段或说明需要人工介入。`,
         truncated: false,
       };
     }
+    const result = outcome.value;
+    // r269：只在显式信号存在时补偿——绝不能靠「返回后查库发现仍是 in_flight」
+    // 来触发（那会误伤「结果未知」的重启护栏行，还每次多一次 DB 读）。
+    if (result.settle) {
+      // r272：先落持久标记再做有界重试——长 outage / 进程崩溃后由 sweep 收敛；
+      // enqueue 内部已 try/catch，这里再吞一层，入列失败绝不阻断补偿。
+      await this.deferredSettleOutbox
+        ?.enqueue(session.id, call.id, result.settle)
+        .catch(() => false);
+      await this.settleAfterConsumeWriteFailure(
+        session.id,
+        call,
+        result.settle,
+      );
+    }
+    // 回执不外泄给 run()/executeReadOnlyBatch：对外形状逐字不变。
+    const { settle: _drop, ...observation } = result;
+    return observation;
   }
 
   /**

@@ -75,7 +75,7 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
   { labelKey: 'audit.group.project', resources: ['project', 'project_member'] },
   {
     labelKey: 'audit.group.configExecutor',
-    resources: ['bulk_ops', 'change-ledger', 'memory', 'employee_duty_charter'],
+    resources: ['bulk_ops', 'change-ledger', 'memory', 'employee_duty_charter', 'workbench_pin'],
   },
   {
     labelKey: 'audit.group.notification',

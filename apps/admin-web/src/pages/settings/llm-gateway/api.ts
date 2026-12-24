@@ -1,6 +1,7 @@
 import { client } from '../../../api/client';
 import type {
   AliasMap,
+  GatewayCapabilityMap,
   GatewayLogPage,
   GatewayPolicyView,
   SavePolicyPayload,
@@ -15,6 +16,14 @@ export const gatewayApi = {
   listAliases: () => client.get<AliasMap>('/ai/llm-gateway/aliases'),
   saveAliases: (aliases: AliasMap) =>
     client.put<AliasMap>('/ai/llm-gateway/aliases', { aliases }),
+
+  // ── 模型能力元数据 ─────────────────────────────────────────────────────
+  listCapabilities: () =>
+    client.get<GatewayCapabilityMap>('/ai/llm-gateway/capabilities'),
+  saveCapabilities: (capabilities: GatewayCapabilityMap) =>
+    client.put<GatewayCapabilityMap>('/ai/llm-gateway/capabilities', {
+      capabilities,
+    }),
 
   // ── Key 策略 ─────────────────────────────────────────────────────────
   listPolicies: () => client.get<GatewayPolicyView[]>('/ai/llm-gateway/policies'),

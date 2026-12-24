@@ -18,11 +18,12 @@ export default function ItemDetailList({ items }: { items: AssetTransferItem[] }
       {items.map((item) => {
         const key = `assetTransfers.item.kind.${item.kind}`;
         const kindLabel = t(key) === key ? item.kind : t(key);
+        const sep = t('common.listSep.comma');
         return (
           <li key={item.kind}>
             {kindLabel} · {t('assetTransfers.column.count')} {item.count}
             {item.labels.length > 0
-              ? `（${item.labels.slice(0, 5).join('、')}）`
+              ? `（${item.labels.slice(0, 5).join(sep)}）`
               : ''}
           </li>
         );

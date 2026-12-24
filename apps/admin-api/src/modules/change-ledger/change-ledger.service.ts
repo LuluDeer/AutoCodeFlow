@@ -6,17 +6,18 @@ import { randomUUID } from "node:crypto";
 import { AuditService } from "../audit/audit.service";
 import { KbDocService } from "../knowledge-base/kb-doc.service";
 import { KbDoc } from "../knowledge-base/entities/kb-doc.entity";
+import type { KbDocVisibility } from "../knowledge-base/entities/kb-doc.entity";
 import { SystemConfigService } from "../config/config.service";
 import { SystemConfig } from "../config/entities/system-config.entity";
 import { UserRole } from "../users/entities/user.entity";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
+import { AppError } from "../../common/errors/app-error";
 
 import {
   ChangeLedgerEntry,
   type ChangeLedgerAction,
   type ChangeLedgerAssetType,
 } from "./entities/change-ledger-entry.entity";
-import { ChangeLedgerError } from "./change-ledger.errors";
 import {
   diffSnapshots,
   isSensitiveKey,
@@ -112,7 +113,7 @@ export class ChangeLedgerService {
 
     if (actor.role !== UserRole.ADMIN) {
       if (assetType === SYSTEM_CONFIG) {
-        throw new ChangeLedgerError("change_ledger.forbidden");
+        throw new AppError("CHANGE_LEDGER_FORBIDDEN");
       }
       assetType = KB_ARTICLE;
       qb.where("e.assetType = :at", { at: KB_ARTICLE });
@@ -158,7 +159,7 @@ export class ChangeLedgerService {
   async getOne(actor: AuthUser, id: string): Promise<ChangeLedgerEntry> {
     const row = await this.repo.findOne({ where: { id } });
     if (!row) {
-      throw new ChangeLedgerError("change_ledger.not_found", { id });
+      throw new AppError("CHANGE_LEDGER_NOT_FOUND", { id });
     }
     this.assertConfigReadable(actor, row.assetType);
     return row;
@@ -180,20 +181,20 @@ export class ChangeLedgerService {
   ): Promise<ChangeLedgerEntry> {
     const original = await this.repo.findOne({ where: { id } });
     if (!original) {
-      throw new ChangeLedgerError("change_ledger.not_found", { id });
+      throw new AppError("CHANGE_LEDGER_NOT_FOUND", { id });
     }
     if (original.action === "rollback") {
-      throw new ChangeLedgerError("change_ledger.rollback_not_allowed");
+      throw new AppError("CHANGE_LEDGER_ROLLBACK_NOT_ALLOWED");
     }
     if (original.rolledBackAt) {
-      throw new ChangeLedgerError("change_ledger.already_rolled_back");
+      throw new AppError("CHANGE_LEDGER_ALREADY_ROLLED_BACK");
     }
     this.assertConfigReadable(actor, original.assetType);
     if (
       original.assetType !== KB_ARTICLE &&
       original.assetType !== SYSTEM_CONFIG
     ) {
-      throw new ChangeLedgerError("change_ledger.unsupported_asset");
+      throw new AppError("CHANGE_LEDGER_UNSUPPORTED_ASSET");
     }
     if (original.assetType === SYSTEM_CONFIG) {
       this.assertConfigRollbackable(original);
@@ -204,7 +205,7 @@ export class ChangeLedgerService {
       original.assetId,
     );
     if (!currentSnapshot) {
-      throw new ChangeLedgerError("change_ledger.rollback_failed", {
+      throw new AppError("CHANGE_LEDGER_ROLLBACK_FAILED", {
         assetId: original.assetId,
       });
     }
@@ -213,7 +214,7 @@ export class ChangeLedgerService {
     const diverged =
       diffSnapshots(original.afterSnapshot, currentSnapshot).length > 0;
     if (diverged && !dto.allowDiverged) {
-      throw new ChangeLedgerError("change_ledger.state_diverged");
+      throw new AppError("CHANGE_LEDGER_STATE_DIVERGED");
     }
 
     // 原子抢占：事务内条件更新置 `rolledBackAt`；affected=0 说明并发请求已抢先。
@@ -227,7 +228,7 @@ export class ChangeLedgerService {
       return (res.affected ?? 0) > 0;
     });
     if (!claimed) {
-      throw new ChangeLedgerError("change_ledger.already_rolled_back");
+      throw new AppError("CHANGE_LEDGER_ALREADY_ROLLED_BACK");
     }
 
     let restoredSnapshot: Record<string, unknown> | null;
@@ -243,13 +244,13 @@ export class ChangeLedgerService {
         { id: original.id, rolledBackAt: IsNull() },
         { rolledBackAt: null },
       );
-      if (err instanceof ChangeLedgerError) throw err;
+      if (err instanceof AppError) throw err;
       this.logger.warn(
         `change-ledger rollback restore failed: ${original.id} — ${
           err instanceof Error ? err.message : String(err)
         }`,
       );
-      throw new ChangeLedgerError("change_ledger.rollback_failed");
+      throw new AppError("CHANGE_LEDGER_ROLLBACK_FAILED");
     }
 
     // 回滚事件另写一条账本条目；部分唯一索引兜底「一条原条目最多回滚一次」。
@@ -325,18 +326,18 @@ export class ChangeLedgerService {
 
   private assertConfigReadable(actor: AuthUser, assetType: string): void {
     if (assetType === SYSTEM_CONFIG && actor.role !== UserRole.ADMIN) {
-      throw new ChangeLedgerError("change_ledger.forbidden");
+      throw new AppError("CHANGE_LEDGER_FORBIDDEN");
     }
   }
 
   /** 配置回滚白名单：敏感键 / 已标记 secret / 值非基础可序列化类型一律拒绝。 */
   private assertConfigRollbackable(entry: ChangeLedgerEntry): void {
     if (isSensitiveKey(entry.assetId)) {
-      throw new ChangeLedgerError("change_ledger.secret_key_forbidden");
+      throw new AppError("CHANGE_LEDGER_SECRET_KEY_FORBIDDEN");
     }
     const snap = entry.afterSnapshot ?? entry.beforeSnapshot;
     if (snap?.isSecret === true) {
-      throw new ChangeLedgerError("change_ledger.secret_key_forbidden");
+      throw new AppError("CHANGE_LEDGER_SECRET_KEY_FORBIDDEN");
     }
     const value = snap?.value;
     const basic =
@@ -346,7 +347,7 @@ export class ChangeLedgerService {
       typeof value === "number" ||
       typeof value === "boolean";
     if (!basic) {
-      throw new ChangeLedgerError("change_ledger.secret_key_forbidden");
+      throw new AppError("CHANGE_LEDGER_SECRET_KEY_FORBIDDEN");
     }
   }
 
@@ -368,7 +369,7 @@ export class ChangeLedgerService {
   ): Promise<Record<string, unknown> | null> {
     const current = await this.readKbDocSnapshot(entry.assetId);
     if (!current) {
-      throw new ChangeLedgerError("change_ledger.not_found", {
+      throw new AppError("CHANGE_LEDGER_NOT_FOUND", {
         id: entry.assetId,
       });
     }
@@ -376,12 +377,30 @@ export class ChangeLedgerService {
     const content = String(before?.content ?? current.content);
     const folder = String(before?.folder ?? current.folder);
     const tags = (before?.tags as string[]) ?? (current.tags as string[]);
+    const visibility =
+      (before?.visibility as KbDocVisibility | undefined) ??
+      (current.visibility as KbDocVisibility);
+    const projectId =
+      (before?.projectId as string | null | undefined) ??
+      (current.projectId as string | null);
+    const aclUserIds =
+      (before?.aclUserIds as number[] | undefined) ??
+      (current.aclUserIds as number[]);
 
     if (this.kbDoc) {
       // 优先走 KB 公开更新方法：自身生成新版本快照，保留 KB 版本追踪语义。
       await this.kbDoc.update(
         entry.assetId,
-        { title, content, folder, tags, version: Number(current.version) },
+        {
+          title,
+          content,
+          folder,
+          tags,
+          visibility,
+          projectId,
+          aclUserIds,
+          version: Number(current.version),
+        },
         { id: actor.id, username: "change-ledger", role: UserRole.ADMIN },
       );
     } else {
@@ -394,6 +413,9 @@ export class ChangeLedgerService {
           content,
           folder,
           tags,
+          visibility,
+          projectId,
+          aclUserIds,
           version: () => '"version" + 1',
           updatedByUserId: actor.id ?? null,
         })

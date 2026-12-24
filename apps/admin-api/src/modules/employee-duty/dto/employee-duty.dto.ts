@@ -12,17 +12,19 @@ import {
   Min,
   MinLength,
   ValidateIf,
+  ValidateNested,
 } from "class-validator";
 
 import { PageQueryDto } from "../../../common/dto/pagination.dto";
 import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import {
+  DUTY_ACTION_TYPES,
   DUTY_INTERVAL_MAX,
   DUTY_INTERVAL_MIN,
   DUTY_RUN_STATUSES,
   DUTY_SCOPE_TYPES,
   DUTY_TRIGGER_SOURCES,
-  type DutyActionConfig,
+  type DutyActionType,
   type DutyScopeType,
   type DutyTriggerConditions,
 } from "../employee-duty.constants";
@@ -31,6 +33,87 @@ import {
 export const DUTY_NAME_MAX = 100;
 /** 范围引用长度上限。 */
 export const DUTY_SCOPE_REF_MAX = 128;
+/** 技能标识长度上限（对齐 capabilities.key varchar(128)）。 */
+export const DUTY_SKILL_KEY_MAX = 128;
+
+/** 动作目标：通知接收人或技能目标（按动作类型取用对应字段）。 */
+export class DutyActionTargetDto {
+  @ApiPropertyOptional({
+    type: Number,
+    description: "通知接收人用户 ID",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  userId?: number;
+
+  @ApiPropertyOptional({
+    maxLength: DUTY_SCOPE_REF_MAX,
+    description: "值班排班 ID",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(DUTY_SCOPE_REF_MAX)
+  oncallScheduleId?: string;
+
+  @ApiPropertyOptional({
+    maxLength: DUTY_SKILL_KEY_MAX,
+    description: "目标技能标识（capabilities.key）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(DUTY_SKILL_KEY_MAX)
+  skillKey?: string;
+}
+
+/** 动作模板：通知 / 工单标题与摘要。 */
+export class DutyActionTemplateDto {
+  @ApiPropertyOptional({ maxLength: 128, description: "模板标题" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  title?: string;
+
+  @ApiPropertyOptional({ maxLength: 255, description: "模板摘要" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  summary?: string;
+}
+
+/** 动作策略：动作类型 + 目标 + 模板 + 透传参数。 */
+export class DutyActionConfigDto {
+  @ApiProperty({ enum: DUTY_ACTION_TYPES, description: "动作类型" })
+  @IsIn([...DUTY_ACTION_TYPES])
+  actionType: DutyActionType;
+
+  @ApiPropertyOptional({
+    type: DutyActionTargetDto,
+    description: "动作目标",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DutyActionTargetDto)
+  target?: DutyActionTargetDto;
+
+  @ApiPropertyOptional({
+    type: DutyActionTemplateDto,
+    description: "动作模板",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DutyActionTemplateDto)
+  template?: DutyActionTemplateDto;
+
+  @ApiPropertyOptional({
+    type: Object,
+    description: "技能调用参数（JSON 对象）",
+  })
+  @IsOptional()
+  @IsObject()
+  params?: Record<string, unknown>;
+}
 
 /**
  * POST /employee-duty：新建值守职责 charter。
@@ -85,11 +168,12 @@ export class CreateEmployeeDutyCharterDto {
   triggerConditions?: DutyTriggerConditions;
 
   @ApiProperty({
-    type: Object,
+    type: DutyActionConfigDto,
     description: "动作策略：动作类型 + 接收目标 + 模板参数",
   })
-  @IsObject()
-  actionConfig: DutyActionConfig;
+  @ValidateNested()
+  @Type(() => DutyActionConfigDto)
+  actionConfig: DutyActionConfigDto;
 
   @ApiPropertyOptional({
     type: Number,
@@ -173,10 +257,11 @@ export class UpdateEmployeeDutyCharterDto {
   @IsObject()
   triggerConditions?: DutyTriggerConditions;
 
-  @ApiPropertyOptional({ type: Object })
+  @ApiPropertyOptional({ type: DutyActionConfigDto })
   @IsOptional()
-  @IsObject()
-  actionConfig?: DutyActionConfig;
+  @ValidateNested()
+  @Type(() => DutyActionConfigDto)
+  actionConfig?: DutyActionConfigDto;
 
   @ApiPropertyOptional({ type: Number })
   @IsOptional()
@@ -306,8 +391,8 @@ export class DutyCharterResponseDto {
   @ApiPropertyOptional({ type: Object })
   triggerConditions: DutyTriggerConditions;
 
-  @ApiProperty({ type: Object })
-  actionConfig: DutyActionConfig;
+  @ApiProperty({ type: DutyActionConfigDto })
+  actionConfig: DutyActionConfigDto;
 
   @ApiProperty({ type: Number })
   cooldownMinutes: number;

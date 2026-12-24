@@ -65,7 +65,7 @@ export default function BulkOpsPanel() {
           onChange={(e) => setIdsText(e.target.value)}
         />
         <Text type="secondary">
-          {t('bulkOps.panel.ids')}：{ids.length}
+          {t('bulkOps.panel.ids')}{ids.length}
         </Text>
         <Button
           type="primary"

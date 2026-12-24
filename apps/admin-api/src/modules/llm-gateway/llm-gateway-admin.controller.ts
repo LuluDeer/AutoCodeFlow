@@ -23,12 +23,16 @@ import { Roles } from "../../common/decorators/roles.decorator";
 import { UserRole } from "../users/entities/user.entity";
 import { LlmGatewayAliasService } from "./llm-gateway-alias.service";
 import { LlmGatewayPolicyService } from "./llm-gateway-policy.service";
+import { LlmGatewayRoutingService } from "./llm-gateway-routing.service";
+import { validateCapabilityKey } from "./llm-gateway-routing.service";
 import { LlmGatewayError } from "./llm-gateway.errors";
 import {
   aliasMapResponseSchema,
+  capabilitiesResponseSchema,
   LogPageDto,
   PolicyViewDto,
   SaveAliasesDto,
+  SaveCapabilitiesDto,
   SavePolicyDto,
 } from "./dto/llm-gateway.dto";
 
@@ -46,6 +50,7 @@ export class LlmGatewayAdminController {
   constructor(
     private readonly aliases: LlmGatewayAliasService,
     private readonly policies: LlmGatewayPolicyService,
+    private readonly routing: LlmGatewayRoutingService,
   ) {}
 
   // ── 别名映射 ──────────────────────────────────────────────────────────
@@ -73,6 +78,28 @@ export class LlmGatewayAdminController {
     return this.aliases.saveAliases(dto.aliases);
   }
 
+  // ── 模型能力元数据 ───────────────────────────────────────────────────────
+
+  @Get("capabilities")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "读取模型能力元数据（上下文窗口 / 视觉支持）" })
+  @ApiOkResponse({ schema: capabilitiesResponseSchema })
+  async listCapabilities() {
+    return this.routing.readCapabilities();
+  }
+
+  @Put("capabilities")
+  @Roles(UserRole.ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "整体保存模型能力元数据表" })
+  @ApiOkResponse({ schema: capabilitiesResponseSchema })
+  async saveCapabilities(@Body() dto: SaveCapabilitiesDto) {
+    for (const key of Object.keys(dto.capabilities ?? {})) {
+      validateCapabilityKey(key);
+    }
+    return this.routing.saveCapabilities(dto.capabilities);
+  }
+
   // ── Key 策略 ──────────────────────────────────────────────────────────
 
   @Get("policies")
@@ -96,6 +123,7 @@ export class LlmGatewayAdminController {
     return this.policies.upsertPolicy(id, {
       allowedModels: dto.allowedModels ?? null,
       requestsPerMinute: dto.requestsPerMinute ?? null,
+      maxConcurrentRequests: dto.maxConcurrentRequests ?? null,
       enabled: dto.enabled ?? true,
     });
   }

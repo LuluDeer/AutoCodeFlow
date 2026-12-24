@@ -49,6 +49,14 @@ const ERROR_DEFS: Record<string, { status: number; message: string }> = {
     status: 400,
     message: "该职责范围类型必须填写范围引用",
   },
+  EMPLOYEE_DUTY_SKILL_NOT_FOUND: {
+    status: 400,
+    message: "技能不存在或已停用",
+  },
+  EMPLOYEE_DUTY_SKILL_TARGET_MISSING: {
+    status: 400,
+    message: "run_skill 动作必须配置技能目标",
+  },
 };
 
 export class EmployeeDutyError extends HttpException {

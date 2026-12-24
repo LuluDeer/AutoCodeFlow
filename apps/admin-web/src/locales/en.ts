@@ -35,6 +35,7 @@ import agentPlan from './groups/agentPlan.en';
 import assetTransfers from './groups/assetTransfers.en';
 import runPresets from './groups/runPresets.en';
 import myTodo from './groups/myTodo.en';
+import workbenchPins from './groups/workbenchPins.en';
 import llmGateway from './groups/llmGateway.en';
 import memoryGov from './groups/memoryGov.en';
 import changeLedger from './groups/changeLedger.en';
@@ -144,6 +145,7 @@ export default {
   ...assetTransfers,
   ...runPresets,
   ...myTodo,
+  ...workbenchPins,
   ...llmGateway,
   ...memoryGov,
   ...changeLedger,

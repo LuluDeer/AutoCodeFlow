@@ -91,3 +91,32 @@ export interface SchemaTemplateResult {
   targetName: string;
   paramsSchema: PresetParamSchema[];
 }
+
+/** 计划最近一次执行结果（对齐后端 `SCHEDULE_LAST_STATUSES`）。 */
+export type ScheduleLastStatus = 'triggered' | 'failed' | 'skipped';
+
+/** 定时计划视图（对齐后端 `RunPresetScheduleView`）。 */
+export interface RunPresetSchedule {
+  id: string;
+  presetId: string;
+  cronExpression: string;
+  enabled: boolean;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  lastStatus: ScheduleLastStatus | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 新建计划请求体（对齐 `CreateRunPresetScheduleDto`）。 */
+export interface CreateSchedulePayload {
+  presetId: string;
+  cronExpression: string;
+  enabled?: boolean;
+}
+
+/** 局部更新计划请求体（对齐 `UpdateRunPresetScheduleDto`）。 */
+export type UpdateSchedulePayload = Partial<
+  Pick<CreateSchedulePayload, 'cronExpression' | 'enabled'>
+>;

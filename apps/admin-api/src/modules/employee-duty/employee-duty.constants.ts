@@ -75,16 +75,24 @@ export interface DutyTriggerConditions {
 /** 动作策略：动作类型 + 接收目标 + 模板参数。 */
 export interface DutyActionConfig {
   actionType: DutyActionType;
-  /** 通知接收人（可空；缺省回落当前值班人 / charter 创建人）。 */
+  /** 通知接收人 / 技能目标（可空；按动作类型取用对应字段）。 */
   target?: {
     userId?: number;
     oncallScheduleId?: string;
+    /** `run_skill` 动作要触发的技能（能力注册表 `capabilities.key`）。 */
+    skillKey?: string;
   };
   /** 通知 / 工单模板参数。 */
   template?: {
     title?: string;
     summary?: string;
   };
-  /** 动作透传参数（run_skill 预留）。 */
+  /** 动作透传参数（`run_skill` 的技能入参 JSON 对象）。 */
   params?: Record<string, unknown>;
 }
+
+/** `run_skill` 触发的值守会话类型（与 agent_sessions.kind 词表对齐）。 */
+export const DUTY_SKILL_SESSION_KIND = "ops_watch" as const;
+
+/** 值守会话发起人主体。 */
+export const DUTY_SKILL_ACTOR = "system:employee_duty";

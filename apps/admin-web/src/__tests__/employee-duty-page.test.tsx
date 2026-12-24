@@ -220,4 +220,57 @@ describe('W4-7 EmployeeDutyPage', () => {
     });
     expect(await screen.findByText('已向值班人投递通知')).toBeTruthy();
   });
+
+  it('run_skill：选择调用技能后提交技能标识与入参 JSON', async () => {
+    mocked.list.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 });
+    mocked.create.mockResolvedValue(charterRow());
+    renderPage();
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '新建职责' })).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '新建职责' }));
+
+    await screen.findByLabelText('职责名称');
+    fireEvent.change(screen.getByLabelText('职责名称'), {
+      target: { value: '技能巡检职责' },
+    });
+    fireEvent.change(screen.getByLabelText('归属数字员工'), {
+      target: { value: 'e1111111-1111-4111-8111-111111111111' },
+    });
+    fireEvent.change(screen.getByLabelText('范围引用'), {
+      target: { value: 'proj-001' },
+    });
+    fireEvent.change(screen.getByLabelText('巡检周期（分钟）'), {
+      target: { value: '45' },
+    });
+
+    // 动作类型 Select（弹窗内第二个 .ant-select）切换到「调用技能」
+    const modal = document.querySelector('.ant-modal') as HTMLElement;
+    const selects = modal.querySelectorAll('.ant-select');
+    fireEvent.mouseDown(selects[1]);
+    fireEvent.click(await screen.findByText('调用技能'));
+
+    await screen.findByLabelText('技能标识');
+    fireEvent.change(screen.getByLabelText('技能标识'), {
+      target: { value: 'skill-ops-check' },
+    });
+    fireEvent.change(screen.getByLabelText('技能入参（JSON 对象）'), {
+      target: { value: '{"goal": "巡检待办"}' },
+    });
+
+    fireEvent.click(screen.getByTestId('duty-charter-form-submit'));
+
+    await waitFor(() => {
+      expect(mocked.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actionConfig: expect.objectContaining({
+            actionType: 'run_skill',
+            target: { skillKey: 'skill-ops-check' },
+            params: { goal: '巡检待办' },
+          }),
+        }),
+      );
+    });
+  });
 });

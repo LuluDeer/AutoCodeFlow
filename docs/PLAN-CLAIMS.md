@@ -277,6 +277,11 @@
 | 1790000000287 | CreateEmployeeDutyCharters | W4-7 值守职责 charter 规则与执行账本两表 | 已建（W4 lead 核验落盘 `1790000000287-CreateEmployeeDutyCharters.ts`；各隔离库 up/down 实测对称） |
 | 1790000000288 | AddMemoryImportanceAndStatus | W4-8 memory 重要性/状态/supersededById 扩充列 | 已建（W4 lead 核验落盘 `1790000000288-AddMemoryImportanceAndStatus.ts`；各隔离库 up/down 实测对称） |
 | 1790000000289 | CreateChangeLedgerEntries | W4-9 变更账本字段级 diff 与回滚关联表 | 已建（W4 lead 核验落盘 `1790000000289-CreateChangeLedgerEntries.ts`；各隔离库 up/down 实测对称） |
+| 1790000000290 | ExtendLlmGatewayRoutingAndKeys | W5-1 网关模型能力/路由/Key 有效期与并发扩展 | 已建（W5-1 落盘 `1790000000290-ExtendLlmGatewayRoutingAndKeys.ts`；up/down 实测对称） |
+| 1790000000291 | AddMemoryPendingReviewStatus | W5-2 memory 待审状态 CHECK 扩展（down 先还原状态再重建约束） | 已建（W5-2 落盘 `1790000000291-AddMemoryPendingReviewStatus.ts`；含 pending_review 行 revert 实测通过） |
+| 1790000000292 | ExtendEmployeeDutyRunSkill | W5-4 值守 run_skill 扩展预留号（已退还，未建迁移文件） | 已退还预留号（W5-4 用现有列原子认领完成并发去重，0 新迁移；不建此号文件） |
+| 1790000000293 | CreateWorkbenchPins | W5-6 个人工作台跨对象置顶快捷入口表 | 已建（W5-6 落盘 `1790000000293-CreateWorkbenchPins.ts`；up/down 实测对称） |
+| 1790000000294 | CreateRunPresetSchedules | W5-7 运行预设定时触发计划表 | 已建（W5-7 落盘 `1790000000294-CreateRunPresetSchedules.ts`；up/down 实测对称） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 
