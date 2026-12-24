@@ -120,7 +120,6 @@ export default {
   'complianceChecks.evidence.type.drift_detected': 'Policy drift',
   'complianceChecks.evidence.hash': 'Template fingerprint',
   'complianceChecks.evidence.actor': 'Recorded by',
-  'complianceChecks.evidence.createdAt': 'Recorded at',
   'complianceChecks.evidence.note': 'Note',
   'complianceChecks.evidence.notePlaceholder': 'Enter a result note (required, max 2000 chars)',
   'complianceChecks.evidence.evidenceRef': 'Evidence reference (optional)',

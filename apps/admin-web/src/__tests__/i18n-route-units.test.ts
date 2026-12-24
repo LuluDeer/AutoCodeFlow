@@ -231,6 +231,16 @@ const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_R33_GRANT_SESSION_HONESTY,
   // R374：R7 移除重复「项目范围」chip 后零引用的死键（同既有死键口径）。
   ...['console.scope.label'],
+  // R47：Wave 9/10 清理 5 个零引用孤儿键 + 2 个历史带连字符的导航键（改为 camelCase）。
+  ...[
+    'complianceChecks.evidence.createdAt',
+    'kbComments.annotationHealth.needsAttentionTag',
+    'kbComments.annotationHealth.staleTag',
+    'operationQuality.detail.close',
+    'operationQuality.filter.status',
+    'nav.operation-quality',
+    'palette.pageNav.operation-qualityDesc',
+  ],
 ]);
 
 /** 读 `git show <ref>:apps/admin-web/src/locales/<rel>`，递归取键。 */

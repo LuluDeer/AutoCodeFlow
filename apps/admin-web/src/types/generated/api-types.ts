@@ -7058,6 +7058,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/guardrails/evaluate-structured": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 测试预览：结构化容器 fail-closed 脱敏
+         * @description 对 env / headers / args / dsn / unknown 容器按敏感键全量替换、DSN userinfo 密码段替换，再用启用策略评估非敏感叶子；不写命中记录，敏感键原文不进 hits.excerpt。
+         */
+        post: operations["GuardrailsController_evaluateStructured"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/guardrails/hits": {
         parameters: {
             query?: never;
@@ -10036,6 +10056,46 @@ export interface paths {
         put?: never;
         /** 恢复运行：仅 paused 可恢复，全部 blocked 节点重取租约与预算后回 queued */
         post: operations["OrchestrationInterventionController_resumeRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personal-automation-schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出当前用户的个人自动化 cron 调度计划（分页，创建时间倒序）
+         * @description 只返回当前 JWT 用户的计划，不接受调用方传入的用户标识。
+         */
+        get: operations["PersonalAutomationScheduleController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personal-automation-schedules/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 立即运行一次个人自动化调度计划（仅本人）
+         * @description 推进 nextRunAt 并分发一次 schedule 事件；执行失败记 failed 摘要并返回 200（不抛 500）。
+         */
+        post: operations["PersonalAutomationScheduleController_runNow"];
         delete?: never;
         options?: never;
         head?: never;
@@ -19838,6 +19898,19 @@ export interface components {
             /** @description 待评估文本（≤20000 字符） */
             text: string;
         };
+        EvaluateStructuredGuardrailDto: {
+            /**
+             * @default output
+             * @enum {string}
+             */
+            direction?: "input" | "output";
+            /** @enum {string} */
+            kind: "env" | "headers" | "args" | "dsn" | "unknown";
+            /** @description 结构化容器（支持嵌套对象/数组，受深度、键数、规模上限约束；敏感键按 fail-closed 全量替换） */
+            record: {
+                [key: string]: unknown;
+            };
+        };
         EventSubscriptionCreateResponseDto: {
             /** @description 服务端生成的 32 字节十六进制 secret —— 仅在本响应中返回一次。调用方自带 secret 时不出现。 */
             generatedSecret?: string;
@@ -21469,6 +21542,21 @@ export interface components {
             replacement?: string;
             /** @enum {string} */
             type: "keyword" | "regex" | "pii" | "secret";
+        };
+        GuardrailStructuredEvaluateResultDto: {
+            /**
+             * @description 整体结论：block > redact > flag > allow
+             * @enum {string}
+             */
+            action: "block" | "redact" | "flag" | "allow";
+            /** @description 是否命中任一 block 策略 */
+            blocked: boolean;
+            /** @description 与 evaluateText 同形的命中列表 */
+            hits: Record<string, never>[];
+            /** @description 脱敏后的结构化容器（键名保留，敏感值全量替换） */
+            redacted: Record<string, never>;
+            /** @description 被全量替换 / DSN 密码段替换 / 超限截断的路径 */
+            redactedKeys: string[];
         };
         HealthComponentDto: {
             details?: string;
@@ -23599,10 +23687,36 @@ export interface components {
             /** @enum {string} */
             triggerType: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual";
         };
+        PersonalAutomationScheduleListDto: {
+            items: components["schemas"]["PersonalAutomationScheduleViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        PersonalAutomationScheduleViewDto: {
+            automationId: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description 合法 5 字段 cron 表达式 */
+            cron: string;
+            enabled: boolean;
+            id: string;
+            lastError?: string | null;
+            /** Format: date-time */
+            lastRunAt?: string | null;
+            /** @enum {string|null} */
+            lastStatus?: "ok" | "failed" | null;
+            /** Format: date-time */
+            nextRunAt: string;
+            ownerUserId: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         PersonalAutomationTriggerConfigDto: {
             /** @description 事件分发规则级冷却窗（毫秒，0–300000）；覆盖按 triggerType 的默认值，0 表示不冷却 */
             cooldownMs?: number;
-            /** @description schedule 触发的 cron 表达式（5 或 6 段，仅存储不调度） */
+            /** @description schedule 触发的严格 5 字段 cron 表达式（分 时 日 月 周） */
             cron?: string;
             /** @description mention 触发可选的关键词 */
             keyword?: string;
@@ -24307,6 +24421,13 @@ export interface components {
         };
         RunKbIngestScheduleResultDto: {
             run: components["schemas"]["KbIngestScheduleRunViewDto"];
+        };
+        RunPersonalAutomationScheduleResultDto: {
+            lastError?: string | null;
+            matched: number;
+            schedule: components["schemas"]["PersonalAutomationScheduleViewDto"];
+            /** @enum {string} */
+            status: "ok" | "failed";
         };
         RunPresetListResponseDto: {
             items: components["schemas"]["RunPresetResponseDto"][];
@@ -39780,6 +39901,36 @@ export interface operations {
             };
         };
     };
+    GuardrailsController_evaluateStructured: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvaluateStructuredGuardrailDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardrailStructuredEvaluateResultDto"];
+                };
+            };
+            /** @description GUARDRAIL_INVALID_RULE */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     GuardrailsController_listHits: {
         parameters: {
             query?: {
@@ -45089,6 +45240,49 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    PersonalAutomationScheduleController_list: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAutomationScheduleListDto"];
+                };
+            };
+        };
+    };
+    PersonalAutomationScheduleController_runNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPersonalAutomationScheduleResultDto"];
+                };
             };
         };
     };

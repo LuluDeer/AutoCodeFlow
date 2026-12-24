@@ -175,7 +175,7 @@ export default function OperationQualityPanel() {
         title: t('operationQuality.column.period'),
         key: 'period',
         render: (_, record) => (
-          <Space direction="vertical" size={0}>
+          <Space orientation="vertical" size={0}>
             <Typography.Text>{formatDateTime(record.periodStart)}</Typography.Text>
             <Typography.Text type="secondary">
               {formatDateTime(record.periodEnd)}
@@ -442,7 +442,7 @@ export default function OperationQualityPanel() {
       <Drawer
         open={detail !== null}
         title={t('operationQuality.detail.title')}
-        width={640}
+        size={640}
         onClose={() => setDetail(null)}
       >
         {detail ? (
@@ -486,7 +486,7 @@ export default function OperationQualityPanel() {
             <Alert
               type="info"
               showIcon
-              message={t('operationQuality.summary.title')}
+              title={t('operationQuality.summary.title')}
               description={`${t('operationQuality.summary.snapshotCount')}: ${summary?.snapshotCount ?? 0}`}
             />
           </Space>

@@ -25,6 +25,7 @@ import {
   type PersonalAutomationRunStatus,
 } from "./entities/personal-automation-run.entity";
 import { PersonalAutomationsError } from "./personal-automations.errors";
+import { isValidCron5Field } from "./personal-automation-schedule.cron";
 import {
   PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX,
   PERSONAL_AUTOMATION_COOLDOWN_MAX_MS,
@@ -81,8 +82,10 @@ interface AuditActor {
  * 均不受冷却影响，事件溯源字段（`source` / `executionId` / `approvalKey`）保持原样。
  * 冷却 Map 仅**同进程内**生效，多副本不共享（不引入 Redis，避免多副本语义变化）。
  *
- * 本轮不接入定时调度与其他模块事件：schedule 的 cron 只存不调度；事件触发
- * 仅提供 `dispatchEvent` 方法供后续接线。
+ * 调度由 `PersonalAutomationScheduleService` 每分钟读取本表并认领到期计划；
+ * 事件触发由 `PersonalAutomationEventsListener` 接线：
+ *  - `/personal-automations` 的 CRUD 与手动执行；
+ *  - `dispatchEvent` 事件分发入口（供领域事件监听与新 cron 调度服务调用）。
  */
 @Injectable()
 export class PersonalAutomationsService {
@@ -664,16 +667,9 @@ export class PersonalAutomationsService {
     }
 
     if (triggerType === "schedule") {
-      const cron = config.cron;
-      if (!cron) {
+      if (!isValidCron5Field(config.cron)) {
         throw new PersonalAutomationsError(
-          "PERSONAL_AUTOMATION_INVALID_TRIGGER",
-        );
-      }
-      const segments = cron.split(/\s+/).filter(Boolean);
-      if (segments.length !== 5 && segments.length !== 6) {
-        throw new PersonalAutomationsError(
-          "PERSONAL_AUTOMATION_INVALID_TRIGGER",
+          "PERSONAL_AUTOMATION_SCHEDULE_INVALID_CRON",
         );
       }
     }

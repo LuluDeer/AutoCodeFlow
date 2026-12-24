@@ -304,6 +304,7 @@
 | 1790000000314 | CreateOperationQualitySnapshots | W9-6 客观运行质量汇总快照 | 本轮预留（R46 Wave 9；落盘 `1790000000314-CreateOperationQualitySnapshots.ts`） |
 | 1790000000315 | CreateDocumentAnnotations | W9-7 文档批注锚点与未解决优先排序 | 本轮预留（R46 Wave 9；落盘 `1790000000315-CreateDocumentAnnotations.ts`） |
 | 1790000000316 | CreateComplianceEvidence | W9-8 合规巡检策略指纹与证据链 | 本轮预留（R46 Wave 9；落盘 `1790000000316-CreateComplianceEvidence.ts`） |
+| 1790000000317 | CreatePersonalAutomationSchedules | W10-2 个人自动化 schedule 定时计划与运行台账 | 本轮预留（R47 Wave 10；落盘 `1790000000317-CreatePersonalAutomationSchedules.ts`） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

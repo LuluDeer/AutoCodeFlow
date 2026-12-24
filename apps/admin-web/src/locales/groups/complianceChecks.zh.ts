@@ -120,7 +120,6 @@ export default {
   'complianceChecks.evidence.type.drift_detected': '策略漂移',
   'complianceChecks.evidence.hash': '模板指纹',
   'complianceChecks.evidence.actor': '记录人',
-  'complianceChecks.evidence.createdAt': '记录时间',
   'complianceChecks.evidence.note': '备注内容',
   'complianceChecks.evidence.notePlaceholder': '填写巡检结论备注（必填，最多 2000 字）',
   'complianceChecks.evidence.evidenceRef': '证据引用（可选）',

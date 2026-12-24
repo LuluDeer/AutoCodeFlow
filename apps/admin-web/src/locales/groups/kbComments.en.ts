@@ -61,8 +61,6 @@ export default {
   'kbComments.annotationHealth.open': 'Open',
   'kbComments.annotationHealth.stale': 'Stale anchors',
   'kbComments.annotationHealth.needsAttention': 'Needs attention',
-  'kbComments.annotationHealth.staleTag': 'Stale anchor',
-  'kbComments.annotationHealth.needsAttentionTag': 'Needs attention',
   'kbComments.sortLabel': 'Sort by',
   'kbComments.sort.unresolvedFirst': 'Unresolved first',
   'kbComments.sort.newestFirst': 'Newest first',

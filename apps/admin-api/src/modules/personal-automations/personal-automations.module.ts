@@ -4,30 +4,46 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 
 import { PersonalAutomation } from "./entities/personal-automation.entity";
 import { PersonalAutomationRun } from "./entities/personal-automation-run.entity";
+import { PersonalAutomationSchedule } from "./entities/personal-automation-schedule.entity";
 import { PersonalAutomationsService } from "./personal-automations.service";
 import { PersonalAutomationsController } from "./personal-automations.controller";
 import { PersonalAutomationEventsListener } from "./personal-automation-events.listener";
+import { PersonalAutomationScheduleService } from "./personal-automation-schedule.service";
+import { PersonalAutomationScheduleController } from "./personal-automation-schedule.controller";
 
 /**
  * W7-10：个人自动化规则独立模块。
  *
  * 依赖面：
- *  - `forFeature` 只注册本模块两个实体（PersonalAutomation /
- *    PersonalAutomationRun）；
+ *  - `forFeature` 注册本模块三个实体（PersonalAutomation /
+ *    PersonalAutomationRun / PersonalAutomationSchedule）；
  *  - 站内通知走 `@Optional()` 注入 UserNotificationService（UserNotificationModule
  *    为 @Global）；审计走 `@Optional()` AuditService（AuditModule 为 @Global）；
  *    两者缺席时服务降级（通知记 failed run、审计跳过）不抛错；
+ *  - cron 调度服务每分钟自动同步 schedule 规则并认领到期计划，LeaderGate
+ *    为 @Global 且按 `@Optional()` 注入；
  *  - 不反向依赖其他业务模块，无环。
  *
  * 由 lead 集成时在 `app.module.ts` 的 `imports` 接入本模块。
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([PersonalAutomation, PersonalAutomationRun]),
+    TypeOrmModule.forFeature([
+      PersonalAutomation,
+      PersonalAutomationRun,
+      PersonalAutomationSchedule,
+    ]),
     DomainEventModule,
   ],
-  controllers: [PersonalAutomationsController],
-  providers: [PersonalAutomationsService, PersonalAutomationEventsListener],
-  exports: [PersonalAutomationsService],
+  controllers: [
+    PersonalAutomationsController,
+    PersonalAutomationScheduleController,
+  ],
+  providers: [
+    PersonalAutomationsService,
+    PersonalAutomationEventsListener,
+    PersonalAutomationScheduleService,
+  ],
+  exports: [PersonalAutomationsService, PersonalAutomationScheduleService],
 })
 export class PersonalAutomationsModule {}

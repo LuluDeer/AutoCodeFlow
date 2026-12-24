@@ -871,6 +871,30 @@
       "from": 404,
       "to": 404,
       "reason": "R46 Wave 9 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_SCHEDULE_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R47 Wave 10 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_SCHEDULE_INVALID_CRON",
+      "from": 400,
+      "to": 400,
+      "reason": "R47 Wave 10 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_SCHEDULE_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R47 Wave 10 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "PERSONAL_AUTOMATION_SCHEDULE_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R47 Wave 10 新增业务错误码首次登记入快照，非存量 status 变更"
     }
   ],
   "fragments": {
@@ -3785,6 +3809,26 @@
         },
         {
           "code": "OPERATION_QUALITY_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "personal-automation-schedules-codes": {
+      "codes": [
+        {
+          "code": "PERSONAL_AUTOMATION_SCHEDULE_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "PERSONAL_AUTOMATION_SCHEDULE_INVALID_CRON",
+          "status": 400
+        },
+        {
+          "code": "PERSONAL_AUTOMATION_SCHEDULE_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "PERSONAL_AUTOMATION_SCHEDULE_NOT_FOUND",
           "status": 404
         }
       ]

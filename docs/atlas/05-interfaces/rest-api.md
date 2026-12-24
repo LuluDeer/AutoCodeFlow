@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-24 · 对应代码: apps/admin-api/src/modules/*（**135** 个 controller 文件，**107** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-24 · 对应代码: apps/admin-api/src/modules/*（**136** 个 controller 文件，**108** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量操作与路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -595,6 +595,12 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 
 - [README.md](README.md)（鉴权速查、OpenAPI 链）· [mcp-tools.md](mcp-tools.md) · [cli.md](cli.md) · [sdks.md](sdks.md)
 - 手册全文：`docs/api-reference.md`；模块细节：[../01-apps/admin-api/modules/](../01-apps/admin-api/README.md)
+
+## R47 Wave 10 企业场景补登（2026-12-24）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/personal-automation-schedules` | JWT（本人隔离） | 个人自动化 schedule 定时计划查看与立即运行（5 字段 cron + LeaderGate 原子认领） |
 
 ## R46 Wave 9 企业场景新域（2026-12-24 补登）
 

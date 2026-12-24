@@ -34,7 +34,11 @@ import { GuardrailsService } from "./guardrails.service";
 import { CreateGuardrailPolicyDto } from "./dto/create-guardrail-policy.dto";
 import { UpdateGuardrailPolicyDto } from "./dto/update-guardrail-policy.dto";
 import { ListGuardrailPoliciesQueryDto } from "./dto/list-guardrail-policies-query.dto";
-import { EvaluateGuardrailDto } from "./dto/evaluate-guardrail.dto";
+import {
+  EvaluateGuardrailDto,
+  EvaluateStructuredGuardrailDto,
+  GuardrailStructuredEvaluateResultDto,
+} from "./dto/evaluate-guardrail.dto";
 import { ListGuardrailHitsQueryDto } from "./dto/list-guardrail-hits-query.dto";
 import {
   GuardrailEvaluateResultDto,
@@ -51,6 +55,8 @@ import {
  *  - 策略写面（POST / PATCH / DELETE）仅 ADMIN；
  *  - `POST /evaluate` 登录用户可调用测试预览，可能写命中记录，声明
  *    `@WriteGuard("guardrails", { scope: "authenticated" })`；
+ *  - `POST /evaluate-structured` 登录用户可调用结构化容器 fail-closed 脱敏预览，
+ *    不写命中记录，同样声明 `@WriteGuard("guardrails", { scope: "authenticated" })`；
  *  - `GET /hits` 命中记录仅 ADMIN。
  */
 @ApiTags("Guardrails")
@@ -157,6 +163,26 @@ export class GuardrailsController {
     @Body() dto: EvaluateGuardrailDto,
   ): Promise<GuardrailEvaluateResultDto> {
     return this.guardrails.evaluate(user, dto);
+  }
+
+  @Post("evaluate-structured")
+  @WriteGuard("guardrails", { scope: "authenticated" })
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "测试预览：结构化容器 fail-closed 脱敏",
+    description:
+      "对 env / headers / args / dsn / unknown 容器按敏感键全量替换、DSN userinfo 密码段替换，再用启用策略评估非敏感叶子；不写命中记录，敏感键原文不进 hits.excerpt。",
+  })
+  @ApiOkResponse({ type: GuardrailStructuredEvaluateResultDto })
+  @ApiBadRequestResponse({ description: "GUARDRAIL_INVALID_RULE" })
+  evaluateStructured(
+    @Body() dto: EvaluateStructuredGuardrailDto,
+  ): Promise<GuardrailStructuredEvaluateResultDto> {
+    return this.guardrails.evaluateStructured(
+      dto.kind,
+      dto.record,
+      dto.direction,
+    );
   }
 
   @Get("hits")

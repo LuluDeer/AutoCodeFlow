@@ -14,7 +14,7 @@ import { PERSONAL_AUTOMATION_COOLDOWN_MAX_MS } from "../personal-automations.con
  * 触发配置（写入面）。
  *
  * 字段全部可选，具体必填性由服务层按触发类型校验：`schedule` 要求 `cron`
- * 为非空 5/6 段字符串（仅格式校验，本轮不调度）。
+ * 为严格合法的 5 字段标准 cron（非法抛 PERSONAL_AUTOMATION_SCHEDULE_INVALID_CRON）。
  */
 export class PersonalAutomationTriggerConfigDto {
   @ApiPropertyOptional({
@@ -37,7 +37,7 @@ export class PersonalAutomationTriggerConfigDto {
 
   @ApiPropertyOptional({
     maxLength: 120,
-    description: "schedule 触发的 cron 表达式（5 或 6 段，仅存储不调度）",
+    description: "schedule 触发的严格 5 字段 cron 表达式（分 时 日 月 周）",
   })
   @IsOptional()
   @IsString()

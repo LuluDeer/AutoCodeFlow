@@ -85,6 +85,25 @@ export interface GuardrailEvaluatePayload {
   persist?: boolean;
 }
 
+/** 结构化容器来源类型（对齐 `GuardrailStructuredKind`）。 */
+export type GuardrailStructuredKind = 'env' | 'headers' | 'args' | 'dsn' | 'unknown';
+
+/** 结构化容器测试预览请求体（对齐 `EvaluateStructuredGuardrailDto`）。 */
+export interface GuardrailStructuredEvaluatePayload {
+  kind: GuardrailStructuredKind;
+  record: Record<string, unknown>;
+  direction?: GuardrailEvaluateDirection;
+}
+
+/** 结构化容器 fail-closed 评估结果（对齐 `GuardrailStructuredEvaluateResultDto`）。 */
+export interface GuardrailStructuredEvaluateResult {
+  action: GuardrailResultAction;
+  blocked: boolean;
+  redacted: Record<string, unknown>;
+  hits: GuardrailEvaluateHit[];
+  redactedKeys: string[];
+}
+
 /** 评估结果中的单条命中（对齐 `GuardrailEvaluateHitDto`）。 */
 export interface GuardrailEvaluateHit {
   policyId: string;

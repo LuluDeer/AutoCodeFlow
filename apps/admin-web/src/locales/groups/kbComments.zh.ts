@@ -59,8 +59,6 @@ export default {
   'kbComments.annotationHealth.open': '待处理',
   'kbComments.annotationHealth.stale': '锚点失效',
   'kbComments.annotationHealth.needsAttention': '需关注',
-  'kbComments.annotationHealth.staleTag': '锚点失效',
-  'kbComments.annotationHealth.needsAttentionTag': '需关注',
   'kbComments.sortLabel': '列表排序',
   'kbComments.sort.unresolvedFirst': '未解决优先',
   'kbComments.sort.newestFirst': '时间倒序',

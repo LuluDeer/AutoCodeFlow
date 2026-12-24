@@ -22,7 +22,7 @@ import {
  * 覆盖：
  *  (a) 规则 CRUD 与列表倒序；本人隔离（非本人一律 404）；
  *  (b) 每用户 50 条上限；
- *  (c) 触发类型 / 动作类型白名单与配置校验（schedule cron 5/6 段）；
+ *  (c) 触发类型 / 动作类型白名单与严格 5 字段 cron 校验；
  *  (d) toggle 启停与并发状态冲突；
  *  (e) 手动 run：record 成功、notify 成功 / 失败 / 服务缺失均落 run 且不抛；
  *  (f) dispatchEvent 仅匹配 owner + enabled + triggerType；
@@ -487,7 +487,7 @@ describe("PersonalAutomationsService", () => {
         triggerConfig: {},
         actionType: "record",
       }),
-      "PERSONAL_AUTOMATION_INVALID_TRIGGER",
+      "PERSONAL_AUTOMATION_SCHEDULE_INVALID_CRON",
       400,
     );
     await expectAppError(
@@ -497,7 +497,7 @@ describe("PersonalAutomationsService", () => {
         triggerConfig: { cron: "* * *" },
         actionType: "record",
       }),
-      "PERSONAL_AUTOMATION_INVALID_TRIGGER",
+      "PERSONAL_AUTOMATION_SCHEDULE_INVALID_CRON",
       400,
     );
     await expectAppError(
@@ -521,27 +521,49 @@ describe("PersonalAutomationsService", () => {
     );
     expect(automationsRepo.rows).toHaveLength(0);
 
-    const sixSegment = await service.create(ALICE, {
-      name: "6 段 cron",
+    const fiveSegment = await service.create(ALICE, {
+      name: "5 段 cron",
       triggerType: "schedule",
-      triggerConfig: { cron: "0 */5 * * * *" },
+      triggerConfig: { cron: "*/5 * * * *" },
       actionType: "record",
       actionConfig: { title: "会被归一化为空" },
     });
-    expect(sixSegment.triggerConfig).toEqual({ cron: "0 */5 * * * *" });
-    expect(sixSegment.actionConfig).toEqual({});
+    expect(fiveSegment.triggerConfig).toEqual({ cron: "*/5 * * * *" });
+    expect(fiveSegment.actionConfig).toEqual({});
 
-    // 更新切到 schedule 时，沿用旧配置缺 cron → 400。
+    // 6 段 cron / 越界字段均拒绝（本轮只接受 5 字段标准 cron）。
     await expectAppError(
-      service.update(ALICE, sixSegment.id, {
+      service.create(ALICE, {
+        name: "6 段 cron",
         triggerType: "schedule",
-        triggerConfig: {},
+        triggerConfig: { cron: "0 */5 * * * *" },
+        actionType: "record",
       }),
-      "PERSONAL_AUTOMATION_INVALID_TRIGGER",
+      "PERSONAL_AUTOMATION_SCHEDULE_INVALID_CRON",
       400,
     );
     await expectAppError(
-      service.update(ALICE, sixSegment.id, { actionType: "bad" }),
+      service.create(ALICE, {
+        name: "越界 cron",
+        triggerType: "schedule",
+        triggerConfig: { cron: "60 * * * *" },
+        actionType: "record",
+      }),
+      "PERSONAL_AUTOMATION_SCHEDULE_INVALID_CRON",
+      400,
+    );
+
+    // 更新切到 schedule 时，沿用旧配置缺 cron → 400。
+    await expectAppError(
+      service.update(ALICE, fiveSegment.id, {
+        triggerType: "schedule",
+        triggerConfig: {},
+      }),
+      "PERSONAL_AUTOMATION_SCHEDULE_INVALID_CRON",
+      400,
+    );
+    await expectAppError(
+      service.update(ALICE, fiveSegment.id, { actionType: "bad" }),
       "PERSONAL_AUTOMATION_INVALID_ACTION",
       400,
     );

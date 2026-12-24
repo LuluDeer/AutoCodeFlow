@@ -29,7 +29,8 @@ export type PersonalAutomationActionType =
  * - `task_failed`：可选 `taskId` / `projectId`；
  * - `approval_pending`：可选 `projectId`；
  * - `mention`：可选 `keyword`；
- * - `schedule`：必填 `cron`（仅校验 5/6 段非空字符串，本轮不调度）；
+ * - `schedule`：必填严格 5 字段 cron（分 时 日 月 周，`computeNextCronRun`
+ *   计算下次落点，`PersonalAutomationScheduleService` 每分钟认领执行）；
  * - `manual`：无必填字段。
  *
  * 所有触发类型均可配 `cooldownMs`（0–300000 毫秒）覆盖 `dispatchEvent` 的默认冷却。

@@ -128,8 +128,17 @@ function makeHarness(options?: {
   };
 
   const dataSource = {
-    query: jest.fn(async (text: string) => {
-      if (sql.error) throw sql.error;
+    query: jest.fn(async (text: string, params?: unknown[]) => {
+      if (text.includes('FROM "operation_quality_snapshots"')) {
+        const [scope, scopeId, periodStart] = params ?? [];
+        return rows.filter(
+          (r) =>
+            r.scope === scope &&
+            (r.scopeId ?? null) === (scopeId ?? null) &&
+            r.periodStart.getTime() ===
+              new Date(periodStart as string).getTime(),
+        );
+      }
       if (
         text.includes('FROM "task_executions"') &&
         text.includes('GROUP BY te."status"')
@@ -319,7 +328,7 @@ describe("OperationQualityService（W9-6 内存替身单测）", () => {
       const sqlTexts = h.dataSource.query.mock.calls.map((c: unknown[]) =>
         String(c[0]),
       );
-      expect(sqlTexts).toHaveLength(3);
+      expect(sqlTexts).toHaveLength(4);
     });
 
     it("无表 / 无数据时全 0 空结构不抛错", async () => {
@@ -420,8 +429,11 @@ describe("OperationQualityService（W9-6 内存替身单测）", () => {
         generateDto({ scope: "project", scopeId: "proj-1" }),
       );
       const calls = h.dataSource.query.mock.calls;
-      expect((calls[0] as unknown[])[1]).toEqual([START, END, "proj-1"]);
-      expect(calls[0][0]).toContain('t."projectId" = $3');
+      const execCall = (calls as unknown[][]).find((c) =>
+        String(c[0]).includes('FROM "task_executions"'),
+      )!;
+      expect(execCall[1]).toEqual([START, END, "proj-1"]);
+      expect(execCall[0]).toContain('t."projectId" = $3');
     });
   });
 

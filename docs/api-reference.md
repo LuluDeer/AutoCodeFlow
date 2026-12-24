@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 873 个操作，覆盖 713 个路径。
+共 876 个操作，覆盖 716 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -2136,6 +2136,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/executors/tags` | 获取全部执行器标签 |
 | POST | `/executors/token` | 获取动态令牌 |
 | POST | `/guardrails/evaluate` | 测试预览：评估文本是否触发护栏策略 |
+| POST | `/guardrails/evaluate-structured` | 测试预览：结构化容器 fail-closed 脱敏 |
 | GET | `/guardrails/hits` | 分页列出护栏命中记录（管理员） |
 | GET | `/guardrails/policies` | 列出内容安全护栏策略（priority DESC, createdAt ASC） |
 | POST | `/guardrails/policies` | 新建护栏策略（管理员） |
@@ -2335,6 +2336,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/orchestration/runs/{runId}/cancel` | 取消整个 run：全部在途节点置 cancelled、释放租约与预算切片 |
 | POST | `/orchestration/runs/{runId}/pause` | 暂停运行：该 run 下全部在途节点置 blocked，停派发并释放租约 |
 | POST | `/orchestration/runs/{runId}/resume` | 恢复运行：仅 paused 可恢复，全部 blocked 节点重取租约与预算后回 queued |
+| GET | `/personal-automation-schedules` | 列出当前用户的个人自动化 cron 调度计划（分页，创建时间倒序） |
+| POST | `/personal-automation-schedules/{id}/run` | 立即运行一次个人自动化调度计划（仅本人） |
 | GET | `/personal-automations` | 列出当前用户的个人自动化规则（创建时间倒序） |
 | POST | `/personal-automations` | 创建个人自动化规则 |
 | DELETE | `/personal-automations/{id}` | 删除个人自动化规则及其运行记录（仅本人） |

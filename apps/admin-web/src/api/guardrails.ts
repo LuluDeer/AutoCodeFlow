@@ -13,6 +13,8 @@ import type {
   GuardrailHitListResponse,
   GuardrailPolicy,
   GuardrailPolicyListResponse,
+  GuardrailStructuredEvaluatePayload,
+  GuardrailStructuredEvaluateResult,
   ListGuardrailHitsQuery,
   ListGuardrailPoliciesQuery,
   UpdateGuardrailPolicyPayload,
@@ -58,6 +60,16 @@ export function evaluateGuardrail(
   body: GuardrailEvaluatePayload,
 ): Promise<GuardrailEvaluateResult> {
   return client.post<GuardrailEvaluateResult>('/guardrails/evaluate', body);
+}
+
+/** 结构化容器 fail-closed 脱敏测试预览（不写命中记录）。 */
+export function evaluateStructuredGuardrail(
+  body: GuardrailStructuredEvaluatePayload,
+): Promise<GuardrailStructuredEvaluateResult> {
+  return client.post<GuardrailStructuredEvaluateResult>(
+    '/guardrails/evaluate-structured',
+    body,
+  );
 }
 
 /** 分页查询命中记录（管理员）。 */

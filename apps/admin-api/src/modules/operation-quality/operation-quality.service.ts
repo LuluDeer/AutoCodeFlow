@@ -148,9 +148,17 @@ export class OperationQualityService {
     const scope = dto.scope;
     const scopeId = assertScopeShape(scope, dto.scopeId);
 
-    const duplicate = await this.snapshots.findOne({
-      where: { scope, scopeId, periodStart: start },
-    });
+    // TypeORM 1.1.4 默认 `invalidWhereValuesBehavior.null = "throw"`：
+    // `scope='all'` 时 `scopeId=null` 直接进 where 会抛 TypeORMError，
+    // 使全量快照生成恒失败（真 PG 复现）。改用原生 SQL 的 IS NOT DISTINCT FROM
+    // 同时覆盖 NULL 与非 NULL 分支，与迁移 314 的唯一表达式索引口径一致。
+    const dupRows = await this.dataSource.query(
+      `SELECT "id" FROM "operation_quality_snapshots"
+        WHERE "scope" = $1 AND "scopeId" IS NOT DISTINCT FROM $2
+          AND "periodStart" = $3 LIMIT 1`,
+      [scope, scopeId, start],
+    );
+    const duplicate = dupRows?.[0] ?? null;
     if (duplicate) {
       throw new OperationQualityError("OPERATION_QUALITY_DUPLICATE_SNAPSHOT");
     }

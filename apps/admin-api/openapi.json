@@ -18983,6 +18983,39 @@
         ],
         "type": "object"
       },
+      "EvaluateStructuredGuardrailDto": {
+        "properties": {
+          "direction": {
+            "default": "output",
+            "enum": [
+              "input",
+              "output"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "env",
+              "headers",
+              "args",
+              "dsn",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "record": {
+            "additionalProperties": true,
+            "description": "结构化容器（支持嵌套对象/数组，受深度、键数、规模上限约束；敏感键按 fail-closed 全量替换）",
+            "type": "object",
+            "x-i18n-en": "Structured container (nested objects/arrays supported, bounded by depth, key count, and size limits; sensitive keys are fully replaced on a fail-closed basis)"
+          }
+        },
+        "required": [
+          "kind",
+          "record"
+        ],
+        "type": "object"
+      },
       "EventSubscriptionCreateResponseDto": {
         "properties": {
           "generatedSecret": {
@@ -23430,6 +23463,55 @@
         },
         "required": [
           "type"
+        ],
+        "type": "object"
+      },
+      "GuardrailStructuredEvaluateResultDto": {
+        "properties": {
+          "action": {
+            "description": "整体结论：block > redact > flag > allow",
+            "enum": [
+              "block",
+              "redact",
+              "flag",
+              "allow"
+            ],
+            "type": "string",
+            "x-i18n-en": "Overall verdict: block > redact > flag > allow"
+          },
+          "blocked": {
+            "description": "是否命中任一 block 策略",
+            "type": "boolean",
+            "x-i18n-en": "Whether any block policy matched"
+          },
+          "hits": {
+            "description": "与 evaluateText 同形的命中列表",
+            "items": {
+              "type": "object"
+            },
+            "type": "array",
+            "x-i18n-en": "List of hits with the same shape as evaluateText"
+          },
+          "redacted": {
+            "description": "脱敏后的结构化容器（键名保留，敏感值全量替换）",
+            "type": "object",
+            "x-i18n-en": "Redacted structured container (key names preserved; sensitive values fully replaced)"
+          },
+          "redactedKeys": {
+            "description": "被全量替换 / DSN 密码段替换 / 超限截断的路径",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Paths that were fully replaced, had their DSN password segment replaced, or were truncated for exceeding limits"
+          }
+        },
+        "required": [
+          "action",
+          "blocked",
+          "redacted",
+          "hits",
+          "redactedKeys"
         ],
         "type": "object"
       },
@@ -29565,6 +29647,97 @@
         ],
         "type": "object"
       },
+      "PersonalAutomationScheduleListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PersonalAutomationScheduleViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "PersonalAutomationScheduleViewDto": {
+        "properties": {
+          "automationId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cron": {
+            "description": "合法 5 字段 cron 表达式",
+            "type": "string",
+            "x-i18n-en": "Valid 5-field cron expression"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lastError": {
+            "nullable": true,
+            "type": "string"
+          },
+          "lastRunAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "lastStatus": {
+            "enum": [
+              "ok",
+              "failed"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "nextRunAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ownerUserId": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "automationId",
+          "ownerUserId",
+          "cron",
+          "enabled",
+          "nextRunAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "PersonalAutomationTriggerConfigDto": {
         "properties": {
           "cooldownMs": {
@@ -29575,10 +29748,10 @@
             "x-i18n-en": "Event dispatch rule-level cooldown window in milliseconds (0-300000); overrides the per-triggerType default, 0 means no cooldown"
           },
           "cron": {
-            "description": "schedule 触发的 cron 表达式（5 或 6 段，仅存储不调度）",
+            "description": "schedule 触发的严格 5 字段 cron 表达式（分 时 日 月 周）",
             "maxLength": 120,
             "type": "string",
-            "x-i18n-en": "Cron expression for the schedule trigger (5 or 6 fields; stored only, not scheduled)"
+            "x-i18n-en": "Strict 5-field cron expression (minute hour day month weekday) for the schedule trigger"
           },
           "keyword": {
             "description": "mention 触发可选的关键词",
@@ -31724,6 +31897,33 @@
         },
         "required": [
           "run"
+        ],
+        "type": "object"
+      },
+      "RunPersonalAutomationScheduleResultDto": {
+        "properties": {
+          "lastError": {
+            "nullable": true,
+            "type": "string"
+          },
+          "matched": {
+            "type": "number"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/PersonalAutomationScheduleViewDto"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "failed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "schedule",
+          "status",
+          "matched"
         ],
         "type": "object"
       },
@@ -64426,6 +64626,51 @@
         }
       }
     },
+    "/guardrails/evaluate-structured": {
+      "post": {
+        "description": "对 env / headers / args / dsn / unknown 容器按敏感键全量替换、DSN userinfo 密码段替换，再用启用策略评估非敏感叶子；不写命中记录，敏感键原文不进 hits.excerpt。",
+        "operationId": "GuardrailsController_evaluateStructured",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluateStructuredGuardrailDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardrailStructuredEvaluateResultDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "GUARDRAIL_INVALID_RULE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "测试预览：结构化容器 fail-closed 脱敏",
+        "tags": [
+          "Guardrails"
+        ],
+        "x-i18n-en": {
+          "description": "For env / headers / args / dsn / unknown containers, fully replace sensitive keys and the DSN userinfo password segment, then evaluate non-sensitive leaves with enabled policies; hit records are not persisted, and the original text of sensitive keys never appears in hits.excerpt.",
+          "summary": "Test preview: fail-closed redaction of a structured container"
+        }
+      }
+    },
     "/guardrails/hits": {
       "get": {
         "description": "支持 policyId / direction / action / from / to 过滤，时间倒序。",
@@ -73776,6 +74021,102 @@
         ],
         "x-i18n-en": {
           "summary": "Resume a run: only a paused run can resume; every blocked node re-acquires its lease and budget and returns to queued"
+        }
+      }
+    },
+    "/personal-automation-schedules": {
+      "get": {
+        "description": "只返回当前 JWT 用户的计划，不接受调用方传入的用户标识。",
+        "operationId": "PersonalAutomationScheduleController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAutomationScheduleListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出当前用户的个人自动化 cron 调度计划（分页，创建时间倒序）",
+        "tags": [
+          "Personal Automations"
+        ],
+        "x-i18n-en": {
+          "description": "Returns only schedules belonging to the current JWT user; does not accept a caller-supplied user identifier.",
+          "summary": "List the current user's personal automation cron schedules (paginated, creation time descending)"
+        }
+      }
+    },
+    "/personal-automation-schedules/{id}/run": {
+      "post": {
+        "description": "推进 nextRunAt 并分发一次 schedule 事件；执行失败记 failed 摘要并返回 200（不抛 500）。",
+        "operationId": "PersonalAutomationScheduleController_runNow",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPersonalAutomationScheduleResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "立即运行一次个人自动化调度计划（仅本人）",
+        "tags": [
+          "Personal Automations"
+        ],
+        "x-i18n-en": {
+          "description": "Advances nextRunAt and dispatches one schedule event; on execution failure, records a failed summary and returns 200 (does not throw 500).",
+          "summary": "Run a personal automation schedule immediately (owner only)"
         }
       }
     },

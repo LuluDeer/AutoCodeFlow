@@ -2,6 +2,7 @@ import { Transform } from "class-transformer";
 import {
   IsBoolean,
   IsIn,
+  IsObject,
   IsOptional,
   IsString,
   MaxLength,
@@ -48,7 +49,7 @@ export class EvaluateGuardrailDto {
   persist?: boolean;
 }
 
-/** W9-2：结构化容器 fail-closed 评估结果（服务层入口，未接 HTTP 端点）。 */
+/** W9-2：结构化容器 fail-closed 评估结果（`POST /guardrails/evaluate-structured`）。 */
 export class GuardrailStructuredEvaluateResultDto {
   @ApiProperty({
     enum: ["block", "redact", "flag", "allow"],
@@ -77,20 +78,27 @@ export class GuardrailStructuredEvaluateResultDto {
   redactedKeys: string[];
 }
 
-/** W9-2：结构化容器评估请求形状（预留给后续 HTTP 端点，不改变既有端点契约）。 */
+/** HTTP 测试预览：结构化容器 fail-closed 评估请求体（`POST /guardrails/evaluate-structured`）。 */
 export class EvaluateStructuredGuardrailDto {
   @ApiProperty({ enum: [...GUARDRAIL_STRUCTURED_KINDS] })
+  @IsIn([...GUARDRAIL_STRUCTURED_KINDS])
   kind: GuardrailStructuredKind;
 
   @ApiProperty({
-    description: "结构化容器（支持嵌套对象/数组，受深度与规模上限约束）",
+    type: "object",
+    additionalProperties: true,
+    description:
+      "结构化容器（支持嵌套对象/数组，受深度、键数、规模上限约束；敏感键按 fail-closed 全量替换）",
   })
+  @IsObject()
   record: Record<string, unknown>;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     enum: [...GUARDRAIL_EVALUATE_DIRECTIONS],
     default: "output",
     required: false,
   })
+  @IsOptional()
+  @IsIn([...GUARDRAIL_EVALUATE_DIRECTIONS])
   direction?: GuardrailEvaluateDirection;
 }
