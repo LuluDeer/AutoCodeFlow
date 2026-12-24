@@ -43,6 +43,16 @@ export type I18nUnit =
   | 'meetingNotes'
   | 'kbIngest'
   | 'onboarding'
+  | 'announcements'
+  | 'kbIngestSchedules'
+  | 'guardrails'
+  | 'agentEvals'
+  | 'shiftSwap'
+  | 'userFeedback'
+  | 'kbComments'
+  | 'serviceRequests'
+  | 'complianceChecks'
+  | 'personalAutomations'
   | 'shell'
   | 'shared'
   | 'rest'
@@ -127,6 +137,16 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   meetingNotes: () => import('../locales/groups/bundle/meetingNotes'),
   kbIngest: () => import('../locales/groups/bundle/kbIngest'),
   onboarding: () => import('../locales/groups/bundle/onboarding'),
+  announcements: () => import('../locales/groups/bundle/announcements'),
+  kbIngestSchedules: () => import('../locales/groups/bundle/kbIngestSchedules'),
+  guardrails: () => import('../locales/groups/bundle/guardrails'),
+  agentEvals: () => import('../locales/groups/bundle/agentEvals'),
+  shiftSwap: () => import('../locales/groups/bundle/shiftSwap'),
+  userFeedback: () => import('../locales/groups/bundle/userFeedback'),
+  kbComments: () => import('../locales/groups/bundle/kbComments'),
+  serviceRequests: () => import('../locales/groups/bundle/serviceRequests'),
+  complianceChecks: () => import('../locales/groups/bundle/complianceChecks'),
+  personalAutomations: () => import('../locales/groups/bundle/personalAutomations'),
   shared: () => import('../locales/groups/bundle/shared'),
   rest: () => import('../locales/groups/bundle/rest'),
   sso: () => import('../locales/groups/bundle/sso'),

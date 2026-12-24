@@ -164,6 +164,17 @@ import { PromptLibraryModule } from "./modules/prompt-library/prompt-library.mod
 import { DocReviewModule } from "./modules/doc-review/doc-review.module";
 import { PrivacyModule } from "./modules/privacy/privacy.module";
 import { MeetingNotesModule } from "./modules/meeting-notes/meeting-notes.module";
+// R44 Wave 7：企业场景与员工需求第二辑（公告回执 / 采集定时同步[挂 KnowledgeBaseModule] /
+// 内容护栏 / 员工评测 / 换班审批 / 反馈箱 / 文档评论 / 服务台 / 合规巡检 / 个人自动化）。
+import { AnnouncementsModule } from "./modules/announcements/announcements.module";
+import { GuardrailsModule } from "./modules/guardrails/guardrails.module";
+import { AgentEvalsModule } from "./modules/agent-evals/agent-evals.module";
+import { ShiftSwapModule } from "./modules/shift-swap/shift-swap.module";
+import { UserFeedbackModule } from "./modules/user-feedback/user-feedback.module";
+import { KbCommentsModule } from "./modules/kb-comments/kb-comments.module";
+import { ServiceRequestsModule } from "./modules/service-requests/service-requests.module";
+import { ComplianceChecksModule } from "./modules/compliance-checks/compliance-checks.module";
+import { PersonalAutomationsModule } from "./modules/personal-automations/personal-automations.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 // N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
@@ -1036,6 +1047,15 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     DocReviewModule,
     PrivacyModule,
     MeetingNotesModule,
+    AnnouncementsModule,
+    GuardrailsModule,
+    AgentEvalsModule,
+    ShiftSwapModule,
+    UserFeedbackModule,
+    KbCommentsModule,
+    ServiceRequestsModule,
+    ComplianceChecksModule,
+    PersonalAutomationsModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

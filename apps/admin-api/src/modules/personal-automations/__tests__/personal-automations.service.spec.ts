@@ -1,0 +1,852 @@
+import { UserRole } from "../../users/entities/user.entity";
+import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import { PersonalAutomationsService } from "../personal-automations.service";
+import { PersonalAutomationsError } from "../personal-automations.errors";
+import { ListPersonalAutomationRunsQueryDto } from "../dto/list-personal-automation-runs-query.dto";
+import {
+  PersonalAutomation,
+  type PersonalAutomationActionConfig,
+  type PersonalAutomationActionType,
+  type PersonalAutomationTriggerConfig,
+  type PersonalAutomationTriggerType,
+} from "../entities/personal-automation.entity";
+import {
+  PersonalAutomationRun,
+  type PersonalAutomationRunStatus,
+} from "../entities/personal-automation-run.entity";
+
+/**
+ * W7-10 个人自动化规则服务单测（内存替身 repo + 可选通知 / 审计替身，未接真实 PG / Nest）。
+ *
+ * 覆盖：
+ *  (a) 规则 CRUD 与列表倒序；本人隔离（非本人一律 404）；
+ *  (b) 每用户 50 条上限；
+ *  (c) 触发类型 / 动作类型白名单与配置校验（schedule cron 5/6 段）；
+ *  (d) toggle 启停与并发状态冲突；
+ *  (e) 手动 run：record 成功、notify 成功 / 失败 / 服务缺失均落 run 且不抛；
+ *  (f) dispatchEvent 仅匹配 owner + enabled + triggerType；
+ *  (g) 运行记录分页、状态过滤与本人隔离；
+ *  (h) 六个错误码状态映射。
+ */
+
+const ALICE: AuthUser = {
+  id: 2,
+  username: "alice",
+  email: "alice@x",
+  role: UserRole.USER,
+  isActive: true,
+};
+const BOB: AuthUser = {
+  id: 3,
+  username: "bob",
+  email: "bob@x",
+  role: UserRole.USER,
+  isActive: true,
+};
+
+const AUTO_ID = "11111111-1111-4111-8111-111111111111";
+const OTHER_ID = "22222222-2222-4222-8222-222222222222";
+const RUN_ID = "33333333-3333-4333-8333-333333333333";
+const baseDate = new Date("2026-12-24T10:00:00Z");
+
+function seedAutomation(
+  overrides: Partial<PersonalAutomation> = {},
+): PersonalAutomation {
+  return {
+    id: AUTO_ID,
+    name: "任务失败记录",
+    description: null,
+    ownerUserId: String(ALICE.id),
+    triggerType: "task_failed" as PersonalAutomationTriggerType,
+    triggerConfig: {} as PersonalAutomationTriggerConfig,
+    actionType: "record" as PersonalAutomationActionType,
+    actionConfig: {} as PersonalAutomationActionConfig,
+    enabled: true,
+    lastRunAt: null,
+    runCount: 0,
+    createdAt: baseDate,
+    updatedAt: baseDate,
+    ...overrides,
+  };
+}
+
+function seedRun(
+  overrides: Partial<PersonalAutomationRun> = {},
+): PersonalAutomationRun {
+  return {
+    id: RUN_ID,
+    automationId: AUTO_ID,
+    ownerUserId: String(ALICE.id),
+    triggerType: "task_failed",
+    actionType: "record",
+    status: "ok" as PersonalAutomationRunStatus,
+    detail: "recorded",
+    payload: {},
+    startedAt: baseDate,
+    finishedAt: baseDate,
+    createdAt: baseDate,
+    ...overrides,
+  };
+}
+
+function matches(
+  where: Record<string, unknown>,
+  row: Record<string, unknown>,
+): boolean {
+  return Object.entries(where).every(([key, value]) => {
+    if (value === undefined) return true;
+    return row[key] === value;
+  });
+}
+
+function sortRows<T extends Record<string, unknown>>(
+  rows: T[],
+  order?: Record<string, "ASC" | "DESC">,
+): T[] {
+  if (!order) return rows;
+  const entries = Object.entries(order);
+  return [...rows].sort((a, b) => {
+    for (const [key, dir] of entries) {
+      const av = a[key];
+      const bv = b[key];
+      let cmp = 0;
+      if (av instanceof Date && bv instanceof Date) {
+        cmp = av.getTime() - bv.getTime();
+      } else if (typeof av === "number" && typeof bv === "number") {
+        cmp = av - bv;
+      } else {
+        cmp = String(av ?? "").localeCompare(String(bv ?? ""));
+      }
+      if (cmp !== 0) return dir === "DESC" ? -cmp : cmp;
+    }
+    return 0;
+  });
+}
+
+function makeAutomationsRepo(source: PersonalAutomation[]) {
+  const rows = source.map((row) => ({
+    ...row,
+    triggerConfig: { ...row.triggerConfig },
+    actionConfig: { ...row.actionConfig },
+  }));
+  const repo: any = {
+    rows,
+    find: jest.fn(async ({ where, order }: any) =>
+      sortRows(
+        rows.filter((row) => matches(where, row)),
+        order,
+      ),
+    ),
+    findOne: jest.fn(
+      async ({ where }: any) => rows.find((row) => matches(where, row)) ?? null,
+    ),
+    count: jest.fn(
+      async ({ where }: any) =>
+        rows.filter((row) => matches(where, row)).length,
+    ),
+    insert: jest.fn(async (row: PersonalAutomation) => {
+      rows.push(row);
+      return { identifiers: [{ id: row.id }] };
+    }),
+    update: jest.fn(async (where: any, patch: any) => {
+      let affected = 0;
+      for (const row of rows) {
+        if (!matches(where, row)) continue;
+        for (const [key, value] of Object.entries(patch)) {
+          if (typeof value === "function") {
+            if (key === "runCount") {
+              row.runCount = (row.runCount ?? 0) + 1;
+            } else {
+              (row as any)[key] = value();
+            }
+          } else {
+            (row as any)[key] = value;
+          }
+        }
+        affected += 1;
+      }
+      return { affected };
+    }),
+    delete: jest.fn(async (where: any) => {
+      let affected = 0;
+      for (let i = rows.length - 1; i >= 0; i -= 1) {
+        if (matches(where, rows[i])) {
+          rows.splice(i, 1);
+          affected += 1;
+        }
+      }
+      return { affected };
+    }),
+  };
+  return repo;
+}
+
+function makeRunsRepo(source: PersonalAutomationRun[]) {
+  const rows = source.map((row) => ({ ...row }));
+  const repo: any = {
+    rows,
+    insert: jest.fn(async (row: PersonalAutomationRun) => {
+      rows.push(row);
+      return { identifiers: [{ id: row.id }] };
+    }),
+    findAndCount: jest.fn(async ({ where, order, skip, take }: any) => {
+      const matched = rows.filter((row) => matches(where, row));
+      const sorted = sortRows(matched, order);
+      const start = skip ?? 0;
+      const end = take === undefined ? sorted.length : start + take;
+      return [sorted.slice(start, end), matched.length] as const;
+    }),
+    delete: jest.fn(async (where: any) => {
+      let affected = 0;
+      for (let i = rows.length - 1; i >= 0; i -= 1) {
+        if (matches(where, rows[i])) {
+          rows.splice(i, 1);
+          affected += 1;
+        }
+      }
+      return { affected };
+    }),
+  };
+  return repo;
+}
+
+function makeService(
+  opts: {
+    automations?: PersonalAutomation[];
+    runs?: PersonalAutomationRun[];
+    notifications?: { create: jest.Mock } | null;
+    audit?: { log: jest.Mock } | null;
+  } = {},
+) {
+  const automationsRepo = makeAutomationsRepo(opts.automations ?? []);
+  const runsRepo = makeRunsRepo(opts.runs ?? []);
+  const notifications =
+    opts.notifications === undefined
+      ? { create: jest.fn(async () => ({ id: "notif-1" })) }
+      : opts.notifications;
+  const audit =
+    opts.audit === undefined
+      ? { log: jest.fn(async () => undefined) }
+      : opts.audit;
+  const manager = {
+    transaction: jest.fn(async (work: (em: any) => Promise<unknown>) => {
+      const em = {
+        delete: jest.fn(
+          async (entity: unknown, where: Record<string, unknown>) => {
+            if (entity === PersonalAutomationRun) {
+              return runsRepo.delete(where);
+            }
+            if (entity === PersonalAutomation) {
+              return automationsRepo.delete(where);
+            }
+            return { affected: 0 };
+          },
+        ),
+      };
+      return work(em);
+    }),
+  };
+  automationsRepo.manager = manager;
+  const service = new PersonalAutomationsService(
+    automationsRepo as never,
+    runsRepo as never,
+    notifications as never,
+    audit as never,
+  );
+  return { service, automationsRepo, runsRepo, notifications, audit, manager };
+}
+
+/** 构造运行记录查询 DTO（PageQueryDto 的 page/pageSize 有默认值，需实例化补齐类型）。 */
+function runsQuery(
+  patch: Partial<ListPersonalAutomationRunsQueryDto> = {},
+): ListPersonalAutomationRunsQueryDto {
+  return Object.assign(new ListPersonalAutomationRunsQueryDto(), patch);
+}
+
+/** 断言抛出的稳定码与 HTTP 状态（HttpException 用 getStatus 取码）。 */
+async function expectAppError(
+  promise: Promise<unknown>,
+  errorCode: string,
+  status: number,
+): Promise<void> {
+  const err = (await promise.then(
+    () => null,
+    (value: unknown) => value,
+  )) as { errorCode?: string; getStatus?: () => number } | null;
+  expect(err?.errorCode).toBe(errorCode);
+  expect(err?.getStatus?.()).toBe(status);
+}
+
+describe("PersonalAutomationsService", () => {
+  it("创建规则：默认启用、归属当前用户，列表仅返回本人且 createdAt 倒序", async () => {
+    const older = seedAutomation({
+      id: OTHER_ID,
+      name: "旧规则",
+      createdAt: new Date("2026-12-23T10:00:00Z"),
+    });
+    const bobRule = seedAutomation({
+      id: "44444444-4444-4444-8444-444444444444",
+      ownerUserId: String(BOB.id),
+      name: "Bob 规则",
+    });
+    const { service, automationsRepo, audit } = makeService({
+      automations: [older, bobRule],
+    });
+
+    const created = await service.create(ALICE, {
+      name: "  失败即记录  ",
+      description: "  描述  ",
+      triggerType: "manual",
+      actionType: "record",
+    });
+    expect(created).toMatchObject({
+      name: "失败即记录",
+      description: "描述",
+      ownerUserId: String(ALICE.id),
+      triggerType: "manual",
+      triggerConfig: {},
+      actionType: "record",
+      actionConfig: {},
+      enabled: true,
+      lastRunAt: null,
+      runCount: 0,
+    });
+    expect(automationsRepo.rows).toHaveLength(3);
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "personal_automation.create",
+        resource: "personal_automation",
+        resourceId: created.id,
+        userId: ALICE.id,
+      }),
+    );
+
+    const list = await service.list(ALICE);
+    expect(list.items.map((item) => item.id)).toEqual([created.id, OTHER_ID]);
+    expect(list.items.every((item) => item.ownerUserId === "2")).toBe(true);
+
+    const bobList = await service.list(BOB);
+    expect(bobList.items.map((item) => item.id)).toEqual([bobRule.id]);
+  });
+
+  it("本人隔离：非本人读 / 改 / 启停 / 删 / 执行 / 查运行记录一律 404", async () => {
+    const { service, automationsRepo, runsRepo } = makeService({
+      automations: [seedAutomation()],
+      runs: [seedRun()],
+    });
+
+    await expectAppError(
+      service.get(BOB, AUTO_ID),
+      "PERSONAL_AUTOMATION_NOT_FOUND",
+      404,
+    );
+    await expectAppError(
+      service.update(BOB, AUTO_ID, { name: "篡改" }),
+      "PERSONAL_AUTOMATION_NOT_FOUND",
+      404,
+    );
+    await expectAppError(
+      service.toggle(BOB, AUTO_ID, { enabled: false }),
+      "PERSONAL_AUTOMATION_NOT_FOUND",
+      404,
+    );
+    await expectAppError(
+      service.remove(BOB, AUTO_ID),
+      "PERSONAL_AUTOMATION_NOT_FOUND",
+      404,
+    );
+    await expectAppError(
+      service.run(BOB, AUTO_ID),
+      "PERSONAL_AUTOMATION_NOT_FOUND",
+      404,
+    );
+    await expectAppError(
+      service.listRunsForAutomation(BOB, AUTO_ID, runsQuery()),
+      "PERSONAL_AUTOMATION_NOT_FOUND",
+      404,
+    );
+    expect(automationsRepo.rows[0].name).toBe("任务失败记录");
+    expect(automationsRepo.rows[0].enabled).toBe(true);
+    expect(runsRepo.rows).toHaveLength(1);
+
+    const own = await service.get(ALICE, AUTO_ID);
+    expect(own.id).toBe(AUTO_ID);
+  });
+
+  it("更新规则：字段缺省保留旧值，生效类型 / 配置重新校验并落库", async () => {
+    const { service, automationsRepo, audit } = makeService({
+      automations: [seedAutomation()],
+    });
+
+    const updated = await service.update(ALICE, AUTO_ID, {
+      name: "  新名称  ",
+      description: "  新描述  ",
+      triggerType: "schedule",
+      triggerConfig: { cron: "*/5 * * * *" },
+      actionType: "notify",
+      actionConfig: { title: "  标题  ", body: "  正文  " },
+    });
+    expect(updated).toMatchObject({
+      name: "新名称",
+      description: "新描述",
+      triggerType: "schedule",
+      triggerConfig: { cron: "*/5 * * * *" },
+      actionType: "notify",
+      actionConfig: { title: "标题", body: "正文" },
+    });
+    expect(automationsRepo.rows[0]).toMatchObject({
+      name: "新名称",
+      triggerType: "schedule",
+      triggerConfig: { cron: "*/5 * * * *" },
+      actionType: "notify",
+      actionConfig: { title: "标题", body: "正文" },
+    });
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "personal_automation.update" }),
+    );
+
+    // 只改 description 时保留其余字段。
+    const partial = await service.update(ALICE, AUTO_ID, {
+      description: null,
+    });
+    expect(partial.name).toBe("新名称");
+    expect(partial.triggerType).toBe("schedule");
+    expect(partial.description).toBeNull();
+  });
+
+  it("删除规则：事务内删除 runs 与规则，保留其他规则运行记录", async () => {
+    const otherRun = seedRun({
+      id: "55555555-5555-4555-8555-555555555555",
+      automationId: OTHER_ID,
+    });
+    const { service, automationsRepo, runsRepo, manager, audit } = makeService({
+      automations: [
+        seedAutomation(),
+        seedAutomation({ id: OTHER_ID, name: "另一条" }),
+      ],
+      runs: [seedRun(), otherRun],
+    });
+
+    await service.remove(ALICE, AUTO_ID);
+    expect(manager.transaction).toHaveBeenCalledTimes(1);
+    expect(automationsRepo.rows.map((row) => row.id)).toEqual([OTHER_ID]);
+    expect(runsRepo.rows.map((row) => row.id)).toEqual([otherRun.id]);
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "personal_automation.delete",
+        resource: "personal_automation",
+        resourceId: AUTO_ID,
+      }),
+    );
+  });
+
+  it("每用户最多 50 条：超限 409 LIMIT_EXCEEDED，其他用户不受影响", async () => {
+    const many = Array.from({ length: 50 }, (_, index) =>
+      seedAutomation({
+        id: `auto-${index}`,
+        name: `规则 ${index}`,
+      }),
+    );
+    const { service } = makeService({ automations: many });
+
+    await expectAppError(
+      service.create(ALICE, {
+        name: "第 51 条",
+        triggerType: "manual",
+        actionType: "record",
+      }),
+      "PERSONAL_AUTOMATION_LIMIT_EXCEEDED",
+      409,
+    );
+
+    const bobCreated = await service.create(BOB, {
+      name: "Bob 第一条",
+      triggerType: "manual",
+      actionType: "record",
+    });
+    expect(bobCreated.ownerUserId).toBe(String(BOB.id));
+  });
+
+  it("触发类型 / 动作类型白名单与配置校验", async () => {
+    const { service, automationsRepo } = makeService();
+
+    await expectAppError(
+      service.create(ALICE, {
+        name: "坏触发",
+        triggerType: "unknown_trigger",
+        actionType: "record",
+      }),
+      "PERSONAL_AUTOMATION_INVALID_TRIGGER",
+      400,
+    );
+    await expectAppError(
+      service.create(ALICE, {
+        name: "schedule 缺 cron",
+        triggerType: "schedule",
+        triggerConfig: {},
+        actionType: "record",
+      }),
+      "PERSONAL_AUTOMATION_INVALID_TRIGGER",
+      400,
+    );
+    await expectAppError(
+      service.create(ALICE, {
+        name: "schedule 段数不对",
+        triggerType: "schedule",
+        triggerConfig: { cron: "* * *" },
+        actionType: "record",
+      }),
+      "PERSONAL_AUTOMATION_INVALID_TRIGGER",
+      400,
+    );
+    await expectAppError(
+      service.create(ALICE, {
+        name: "坏动作",
+        triggerType: "manual",
+        actionType: "exec_shell",
+      }),
+      "PERSONAL_AUTOMATION_INVALID_ACTION",
+      400,
+    );
+    await expectAppError(
+      service.create(ALICE, {
+        name: "坏动作配置",
+        triggerType: "manual",
+        actionType: "notify",
+        actionConfig: { title: 123 as unknown as string },
+      }),
+      "PERSONAL_AUTOMATION_INVALID_ACTION",
+      400,
+    );
+    expect(automationsRepo.rows).toHaveLength(0);
+
+    const sixSegment = await service.create(ALICE, {
+      name: "6 段 cron",
+      triggerType: "schedule",
+      triggerConfig: { cron: "0 */5 * * * *" },
+      actionType: "record",
+      actionConfig: { title: "会被归一化为空" },
+    });
+    expect(sixSegment.triggerConfig).toEqual({ cron: "0 */5 * * * *" });
+    expect(sixSegment.actionConfig).toEqual({});
+
+    // 更新切到 schedule 时，沿用旧配置缺 cron → 400。
+    await expectAppError(
+      service.update(ALICE, sixSegment.id, {
+        triggerType: "schedule",
+        triggerConfig: {},
+      }),
+      "PERSONAL_AUTOMATION_INVALID_TRIGGER",
+      400,
+    );
+    await expectAppError(
+      service.update(ALICE, sixSegment.id, { actionType: "bad" }),
+      "PERSONAL_AUTOMATION_INVALID_ACTION",
+      400,
+    );
+  });
+
+  it("toggle 启停：条件写更新 enabled；并发未命中 409 INVALID_STATE", async () => {
+    const { service, automationsRepo, audit } = makeService({
+      automations: [seedAutomation({ enabled: true })],
+    });
+
+    const disabled = await service.toggle(ALICE, AUTO_ID, { enabled: false });
+    expect(disabled.enabled).toBe(false);
+    expect(automationsRepo.rows[0].enabled).toBe(false);
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "personal_automation.toggle",
+        detail: { enabled: false },
+      }),
+    );
+
+    const enabled = await service.toggle(ALICE, AUTO_ID, { enabled: true });
+    expect(enabled.enabled).toBe(true);
+    expect(automationsRepo.rows[0].enabled).toBe(true);
+
+    automationsRepo.update.mockResolvedValueOnce({ affected: 0 });
+    await expectAppError(
+      service.toggle(ALICE, AUTO_ID, { enabled: false }),
+      "PERSONAL_AUTOMATION_INVALID_STATE",
+      409,
+    );
+  });
+
+  it("手动 run（record）：写 ok run、detail=recorded，原子递增 runCount 并刷新 lastRunAt", async () => {
+    const { service, automationsRepo, runsRepo, audit } = makeService({
+      automations: [seedAutomation({ actionType: "record" })],
+    });
+
+    const run = await service.run(ALICE, AUTO_ID);
+    expect(run).toMatchObject({
+      automationId: AUTO_ID,
+      ownerUserId: String(ALICE.id),
+      triggerType: "task_failed",
+      actionType: "record",
+      status: "ok",
+      detail: "recorded",
+      payload: { source: "manual" },
+    });
+    expect(runsRepo.rows).toHaveLength(1);
+    expect(automationsRepo.rows[0].runCount).toBe(1);
+    expect(automationsRepo.rows[0].lastRunAt).toBeInstanceOf(Date);
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "personal_automation.run",
+        resource: "personal_automation",
+        resourceId: AUTO_ID,
+        detail: expect.objectContaining({
+          status: "ok",
+          source: "manual",
+        }),
+      }),
+    );
+
+    await service.run(ALICE, AUTO_ID);
+    expect(automationsRepo.rows[0].runCount).toBe(2);
+    expect(runsRepo.rows).toHaveLength(2);
+  });
+
+  it("手动 run（notify）：成功写站内通知；失败 / 服务缺失记 failed 但不抛", async () => {
+    const okNotifications = {
+      create: jest.fn(async () => ({ id: "notif-1" })),
+    };
+    const ok = makeService({
+      automations: [
+        seedAutomation({
+          actionType: "notify",
+          actionConfig: { title: "告警标题", body: "告警正文" },
+        }),
+      ],
+      notifications: okNotifications,
+    });
+
+    const okRun = await ok.service.run(ALICE, AUTO_ID);
+    expect(okRun.status).toBe("ok");
+    expect(okRun.detail).toBe("notified");
+    expect(okNotifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: ALICE.id,
+        kind: "personal_automation.notify",
+        summary: "告警标题",
+        payload: expect.objectContaining({
+          automationId: AUTO_ID,
+          automationName: "任务失败记录",
+          title: "告警标题",
+          body: "告警正文",
+          event: { source: "manual" },
+        }),
+      }),
+    );
+    expect(ok.automationsRepo.rows[0].runCount).toBe(1);
+
+    const failingNotifications = {
+      create: jest.fn(async () => {
+        throw new Error("notify boom");
+      }),
+    };
+    const failed = makeService({
+      automations: [seedAutomation({ actionType: "notify" })],
+      notifications: failingNotifications,
+    });
+    const failedRun = await failed.service.run(ALICE, AUTO_ID);
+    expect(failedRun.status).toBe("failed");
+    expect(failedRun.detail).toContain("notify boom");
+    expect(failed.runsRepo.rows).toHaveLength(1);
+    expect(failed.automationsRepo.rows[0].runCount).toBe(1);
+
+    const missing = makeService({
+      automations: [seedAutomation({ actionType: "notify" })],
+      notifications: null,
+    });
+    const missingRun = await missing.service.run(ALICE, AUTO_ID);
+    expect(missingRun.status).toBe("failed");
+    expect(missingRun.detail).toContain("notification service unavailable");
+    expect(missing.runsRepo.rows).toHaveLength(1);
+    expect(missing.automationsRepo.rows[0].runCount).toBe(1);
+  });
+
+  it("dispatchEvent：仅匹配本人 enabled 且 triggerType 相同的规则，失败不抛", async () => {
+    const r1 = "11111111-1111-4111-8111-111111111111";
+    const r2 = "22222222-2222-4222-8222-222222222222";
+    const r3 = "33333333-3333-4333-8333-333333333333";
+    const r4 = "44444444-4444-4444-8444-444444444444";
+    const r5 = "55555555-5555-4555-8555-555555555555";
+    const notifications = { create: jest.fn(async () => ({ id: "notif-1" })) };
+    const { service, automationsRepo, runsRepo } = makeService({
+      automations: [
+        seedAutomation({ id: r1, name: "r1", actionType: "record" }),
+        seedAutomation({ id: r2, name: "r2", actionType: "notify" }),
+        seedAutomation({
+          id: r3,
+          name: "r3",
+          enabled: false,
+          actionType: "record",
+        }),
+        seedAutomation({
+          id: r4,
+          name: "r4",
+          triggerType: "mention",
+          actionType: "record",
+        }),
+        seedAutomation({
+          id: r5,
+          name: "r5",
+          ownerUserId: String(BOB.id),
+          actionType: "record",
+        }),
+      ],
+      notifications,
+    });
+
+    const result = await service.dispatchEvent(
+      String(ALICE.id),
+      "task_failed",
+      { taskId: "task-1" },
+    );
+    expect(result.matched).toBe(2);
+    expect(result.runs).toHaveLength(2);
+    expect(result.runs.map((run) => run.automationId)).toEqual([r1, r2]);
+    expect(result.runs.every((run) => run.status === "ok")).toBe(true);
+    expect(result.runs.every((run) => run.payload.taskId === "task-1")).toBe(
+      true,
+    );
+    expect(runsRepo.rows).toHaveLength(2);
+    expect(notifications.create).toHaveBeenCalledTimes(1);
+    expect(automationsRepo.rows.find((row) => row.id === r1)?.runCount).toBe(1);
+    expect(automationsRepo.rows.find((row) => row.id === r2)?.runCount).toBe(1);
+    expect(automationsRepo.rows.find((row) => row.id === r3)?.runCount).toBe(0);
+    expect(automationsRepo.rows.find((row) => row.id === r4)?.runCount).toBe(0);
+    expect(automationsRepo.rows.find((row) => row.id === r5)?.runCount).toBe(0);
+
+    const unknown = await service.dispatchEvent(
+      String(ALICE.id),
+      "not_a_trigger",
+      {},
+    );
+    expect(unknown).toEqual({ matched: 0, runs: [] });
+
+    const failing = makeService({
+      automations: [seedAutomation({ id: r2, actionType: "notify" })],
+      notifications: {
+        create: jest.fn(async () => {
+          throw new Error("dispatch notify failed");
+        }),
+      },
+    });
+    const failedResult = await failing.service.dispatchEvent(
+      String(ALICE.id),
+      "task_failed",
+      {},
+    );
+    expect(failedResult.matched).toBe(1);
+    expect(failedResult.runs[0].status).toBe("failed");
+    expect(failedResult.runs[0].detail).toContain("dispatch notify failed");
+  });
+
+  it("运行记录分页 / 状态过滤 / 本人隔离", async () => {
+    const t1 = new Date("2026-12-20T10:00:00Z");
+    const t2 = new Date("2026-12-21T10:00:00Z");
+    const t3 = new Date("2026-12-22T10:00:00Z");
+    const t4 = new Date("2026-12-23T10:00:00Z");
+    const run1 = seedRun({
+      id: "r-1",
+      automationId: AUTO_ID,
+      status: "ok",
+      createdAt: t1,
+    });
+    const run2 = seedRun({
+      id: "r-2",
+      automationId: AUTO_ID,
+      status: "failed",
+      detail: "notify failed",
+      createdAt: t2,
+    });
+    const run3 = seedRun({
+      id: "r-3",
+      automationId: OTHER_ID,
+      status: "ok",
+      createdAt: t3,
+    });
+    const bobRun = seedRun({
+      id: "r-4",
+      automationId: AUTO_ID,
+      ownerUserId: String(BOB.id),
+      status: "ok",
+      createdAt: t4,
+    });
+    const { service } = makeService({
+      automations: [
+        seedAutomation(),
+        seedAutomation({ id: OTHER_ID, name: "另一条" }),
+      ],
+      runs: [run1, run2, run3, bobRun],
+    });
+
+    const page1 = await service.listRuns(
+      ALICE,
+      runsQuery({ page: 1, pageSize: 2 }),
+    );
+    expect(page1.total).toBe(3);
+    expect(page1.items.map((item) => item.id)).toEqual(["r-3", "r-2"]);
+    expect(page1.totalPages).toBe(2);
+
+    const okOnly = await service.listRuns(ALICE, runsQuery({ status: "ok" }));
+    expect(okOnly.items.map((item) => item.id)).toEqual(["r-3", "r-1"]);
+
+    const bobRuns = await service.listRuns(BOB, runsQuery());
+    expect(bobRuns.items.map((item) => item.id)).toEqual(["r-4"]);
+
+    const forRule = await service.listRunsForAutomation(
+      ALICE,
+      AUTO_ID,
+      runsQuery({ status: "failed" }),
+    );
+    expect(forRule.items.map((item) => item.id)).toEqual(["r-2"]);
+
+    const otherRuleRuns = await service.listRunsForAutomation(
+      ALICE,
+      OTHER_ID,
+      runsQuery(),
+    );
+    expect(otherRuleRuns.items.map((item) => item.id)).toEqual(["r-3"]);
+  });
+
+  it("错误码与 HTTP 状态映射齐全", () => {
+    const cases: Array<[string, number]> = [
+      ["PERSONAL_AUTOMATION_NOT_FOUND", 404],
+      ["PERSONAL_AUTOMATION_FORBIDDEN", 403],
+      ["PERSONAL_AUTOMATION_INVALID_TRIGGER", 400],
+      ["PERSONAL_AUTOMATION_INVALID_ACTION", 400],
+      ["PERSONAL_AUTOMATION_LIMIT_EXCEEDED", 409],
+      ["PERSONAL_AUTOMATION_INVALID_STATE", 409],
+    ];
+    for (const [code, status] of cases) {
+      const err = new PersonalAutomationsError(code);
+      expect(err.errorCode).toBe(code);
+      expect(err.getStatus()).toBe(status);
+    }
+    const limitErr = new PersonalAutomationsError(
+      "PERSONAL_AUTOMATION_LIMIT_EXCEEDED",
+      { limit: 50 },
+    );
+    expect(limitErr.message).toContain("50");
+  });
+
+  it("审计 fail-open：审计写入抛错不影响规则创建", async () => {
+    const { service } = makeService({
+      audit: {
+        log: jest.fn(async () => {
+          throw new Error("audit down");
+        }),
+      },
+    });
+    const created = await service.create(ALICE, {
+      name: "审计失败仍可创建",
+      triggerType: "manual",
+      actionType: "record",
+    });
+    expect(created.id).toBeTruthy();
+  });
+});

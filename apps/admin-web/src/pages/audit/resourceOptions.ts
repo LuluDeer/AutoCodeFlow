@@ -48,6 +48,8 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
       'employee_goal',
       'employee_grant_request',
       'employee_decision',
+      'announcement',
+      'shift_swap',
       'asset_transfer_report',
       'meeting_note',
       'onboarding',
@@ -58,7 +60,14 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
     labelKey: 'audit.group.knowledge',
     // W6（R43）：知识库采集源 / 文档复审 / 团队提示词库与既有 kb-doc 同组，
     // 「知识」域的审计行集中在一个筛选分组里。
-    resources: ['kb-doc', 'kb_doc_review', 'kb_source', 'prompt_template'],
+    resources: [
+      'kb-doc',
+      'kb_doc_review',
+      'kb_comment',
+      'kb_ingest_schedule',
+      'kb_source',
+      'prompt_template',
+    ],
   },
   {
     labelKey: 'audit.group.sop',
@@ -85,7 +94,19 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
   { labelKey: 'audit.group.project', resources: ['project', 'project_member'] },
   {
     labelKey: 'audit.group.configExecutor',
-    resources: ['bulk_ops', 'change-ledger', 'memory', 'employee_duty_charter', 'workbench_pin'],
+    resources: [
+      'bulk_ops',
+      'change-ledger',
+      'memory',
+      'employee_duty_charter',
+      'workbench_pin',
+      'guardrail_policy',
+      'agent_eval',
+      'user_feedback',
+      'compliance_check',
+      'personal_automation',
+      'service_request',
+    ],
   },
   {
     labelKey: 'audit.group.notification',

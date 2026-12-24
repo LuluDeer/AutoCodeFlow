@@ -535,6 +535,50 @@ export const router = createBrowserRouter(
           element: gatedPage(['meetingNotes'], () => import('./pages/meeting-notes/MeetingNotesPage')),
         },
         {
+          path: 'announcements',
+          element: gatedPage(['announcements'], () => import('./pages/announcements/AnnouncementsPage')),
+        },
+        {
+          path: 'kb-ingest-schedules',
+          element: gatedPage(['kbIngestSchedules'], () => import('./pages/kb-ingest-schedules/KbIngestSchedulesPage')),
+        },
+        {
+          path: 'guardrails',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['guardrails'], () => import('./pages/guardrails/GuardrailsPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'agent-evals',
+          element: gatedPage(['agentEvals'], () => import('./pages/agent-evals/AgentEvalsPage')),
+        },
+        {
+          path: 'shift-swap',
+          element: gatedPage(['shiftSwap'], () => import('./pages/shift-swap/ShiftSwapPage')),
+        },
+        {
+          path: 'user-feedback',
+          element: gatedPage(['userFeedback'], () => import('./pages/user-feedback/UserFeedbackPage')),
+        },
+        {
+          path: 'kb-comments',
+          element: gatedPage(['kbComments'], () => import('./pages/kb-comments/KbCommentsPage')),
+        },
+        {
+          path: 'service-requests',
+          element: gatedPage(['serviceRequests'], () => import('./pages/service-requests/ServiceRequestsPage')),
+        },
+        {
+          path: 'compliance-checks',
+          element: gatedPage(['complianceChecks'], () => import('./pages/compliance-checks/ComplianceChecksPage')),
+        },
+        {
+          path: 'personal-automations',
+          element: gatedPage(['personalAutomations'], () => import('./pages/personal-automations/PersonalAutomationsPage')),
+        },
+        {
           path: 'asset-transfers',
           element: (
             <RequireAdmin>

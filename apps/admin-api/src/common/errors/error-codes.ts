@@ -47,6 +47,16 @@ import { KB_INGEST_CODES } from "./catalog/kb-ingest-codes";
 import { DOC_REVIEW_CODES } from "./catalog/doc-review-codes";
 import { PRIVACY_CODES } from "./catalog/privacy-codes";
 import { MEETING_NOTES_CODES } from "./catalog/meeting-notes-codes";
+import { ANNOUNCEMENT_CODES } from "./catalog/announcements-codes";
+import { KB_INGEST_SCHEDULE_CODES } from "./catalog/kb-ingest-schedule-codes";
+import { GUARDRAIL_CODES } from "./catalog/guardrails-codes";
+import { AGENT_EVAL_CODES } from "./catalog/agent-evals-codes";
+import { SHIFT_SWAP_CODES } from "./catalog/shift-swap-codes";
+import { USER_FEEDBACK_CODES } from "./catalog/user-feedback-codes";
+import { KB_COMMENT_CODES } from "./catalog/kb-comments-codes";
+import { SERVICE_REQUEST_CODES } from "./catalog/service-requests-codes";
+import { COMPLIANCE_CHECK_CODES } from "./catalog/compliance-checks-codes";
+import { PERSONAL_AUTOMATION_CODES } from "./catalog/personal-automations-codes";
 
 /**
  * LANG-ERR-01：**错误码目录（合并点）**。
@@ -136,6 +146,16 @@ export const ERROR_CATALOG = {
   ...DOC_REVIEW_CODES,
   ...PRIVACY_CODES,
   ...MEETING_NOTES_CODES,
+  ...ANNOUNCEMENT_CODES,
+  ...KB_INGEST_SCHEDULE_CODES,
+  ...GUARDRAIL_CODES,
+  ...AGENT_EVAL_CODES,
+  ...SHIFT_SWAP_CODES,
+  ...USER_FEEDBACK_CODES,
+  ...KB_COMMENT_CODES,
+  ...SERVICE_REQUEST_CODES,
+  ...COMPLIANCE_CHECK_CODES,
+  ...PERSONAL_AUTOMATION_CODES,
 } as const satisfies Record<string, ErrorCodeDef>;
 
 /** 全部错误码的联合类型——`AppError` 的入参用它，拼错码即**编译期**报错。 */

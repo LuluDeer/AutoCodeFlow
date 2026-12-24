@@ -52,6 +52,16 @@ import privacy from './groups/privacy.en';
 import meetingNotes from './groups/meetingNotes.en';
 import kbIngest from './groups/kbIngest.en';
 import onboarding from './groups/onboarding.en';
+import announcements from './groups/announcements.en';
+import kbIngestSchedules from './groups/kbIngestSchedules.en';
+import guardrails from './groups/guardrails.en';
+import agentEvals from './groups/agentEvals.en';
+import shiftSwap from './groups/shiftSwap.en';
+import userFeedback from './groups/userFeedback.en';
+import kbComments from './groups/kbComments.en';
+import serviceRequests from './groups/serviceRequests.en';
+import complianceChecks from './groups/complianceChecks.en';
+import personalAutomations from './groups/personalAutomations.en';
 import shell from './groups/shell.en';
 import shared from './groups/shared.en';
 import rest from './groups/rest.en';
@@ -172,4 +182,14 @@ export default {
   ...meetingNotes,
   ...kbIngest,
   ...onboarding,
+  ...announcements,
+  ...kbIngestSchedules,
+  ...guardrails,
+  ...agentEvals,
+  ...shiftSwap,
+  ...userFeedback,
+  ...kbComments,
+  ...serviceRequests,
+  ...complianceChecks,
+  ...personalAutomations,
 } as const;

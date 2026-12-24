@@ -185,6 +185,41 @@ export class KbIngestService {
     }
   }
 
+  /**
+   * 定时同步入口（系统身份）：按来源 id 重抓，不要求调用方是来源所有者。
+   *
+   * 复用 `syncOrRecordFailure` 的全部失败语义（来源落 failed + errorMessage），
+   * 写文档时以来源创建者的身份调用 `KbDocService`（文档归属校验按用户 id，
+   * 来源创建者即文档 owner）。不改变既有 HTTP 端点行为与错误语义。
+   *
+   * 返回值 `documentsUpserted`：内容指纹变化（新建 / 更新文档）记 1，未变化记 0。
+   */
+  async resyncById(sourceId: string): Promise<{ documentsUpserted: number }> {
+    const row = await this.sources.findOne({ where: { id: sourceId } });
+    if (!row) throw new AppError("KB_INGEST_NOT_FOUND", { id: sourceId });
+    const actor = this.actorForSource(row);
+    const outcome = await this.syncOrRecordFailure(row, actor);
+    return { documentsUpserted: outcome.changed ? 1 : 0 };
+  }
+
+  /** 以来源创建者身份构造执行主体；历史脏数据（非数字 id）直接失败。 */
+  private actorForSource(row: KbSource): AuthUser {
+    const ownerId = Number(row.createdByUserId);
+    if (!Number.isInteger(ownerId) || ownerId <= 0) {
+      throw new AppError("KB_INGEST_FETCH_FAILED", {
+        url: row.url,
+        detail: "SOURCE_OWNER_INVALID",
+      });
+    }
+    return {
+      id: ownerId,
+      username: "system",
+      email: "",
+      role: UserRole.USER,
+      isActive: true,
+    };
+  }
+
   /** 删除来源行；`purgeDoc` 时额外归档文档（仅 ADMIN）。 */
   async remove(
     user: AuthUser,

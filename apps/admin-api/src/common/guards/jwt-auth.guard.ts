@@ -95,6 +95,18 @@ export const JWT_ONLY_API_KEY_PATHS: readonly string[] = [
   "kb-doc-reviews",
   "privacy-requests",
   "meeting-notes",
+  // R44 Wave 7：企业场景第二辑——公告/反馈/服务台/个人规则等均为「人或管理面身份」
+  // 语义；内容护栏、合规巡检、评测集与文档评论同样是组织治理动作，不向 acf_ Key 开放。
+  "announcements",
+  "kb-ingest-schedules",
+  "guardrails",
+  "agent-evals",
+  "shift-swaps",
+  "user-feedback",
+  "kb-comments",
+  "service-requests",
+  "compliance-checks",
+  "personal-automations",
 ];
 
 /** Extract the raw bearer credential from the Authorization header. */

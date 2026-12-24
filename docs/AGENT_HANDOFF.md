@@ -14,6 +14,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-24 · Wave 7 / R44 企业场景与员工需求十切片第二辑）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 6 之上叠加 Wave 7（本地未提交）。迁移 `1790000000304`–`1790000000313` 共 10 个新建，总量 255 → **265**；`check-migrations` / `check-migration-symmetry` / `check-index-drift` 全绿。 |
+| 十切片交付 | **W7-1 公司公告与已读回执**（`announcements`，9 端点 + 304）：all/role/project 定向发布、未读计数、已读幂等回执；**W7-2 采集定时同步**（`knowledge-base/ingest/schedules`，6 端点 + 305）：`@Cron` + LeaderGate + `FOR UPDATE SKIP LOCKED` 原子认领、手动 run-now 与运行记录；**W7-3 内容安全护栏**（`guardrails`，7 端点 + 306）：关键词/正则/PII/密钥策略、block/redact/flag 测试预览、脱敏命中记录；**W7-4 员工评测集与回归**（`agent-evals`，15 端点 + 307）：数据集/用例/手动运行、加权通过率与趋势；**W7-5 换班申请与审批**（`shift-swap`，7 端点 + 308）：员工发起→同事同意→管理员批准并事务落 `oncall_overrides`；**W7-6 员工建议与问题反馈箱**（`user-feedback`，8 端点 + 309）：匿名裁剪、投票 toggle、管理员分诊；**W7-7 知识库文档评论**（`kb-comments`，8 端点 + 310）：一层回复、@提及、解决/重开、按文档统计；**W7-8 服务台申请单**（`service-requests`，13 端点 + 311）：动态表单模板、表单校验、审批/处理/完成时间线；**W7-9 合规巡检**（`compliance-checks`，11 端点 + 312）：巡检模板、快照结果行、逐项填写与聚合收口；**W7-10 个人自动化**（`personal-automations`，9 端点 + 313）：「当…则…」规则、启停、手动运行、`dispatchEvent` 与运行日志。 |
+| 错误码与契约收口 | `ERROR_CATALOG` 760 → **825**（+65，10 个新分片），`error-status-registry.json` 825/825 覆盖、changes 仅追加 65 条新码理由；`gen:error-i18n` zh/en 各 825 码；`check-enum-drift` ALLOWLIST +10。审计 **304 action / 60 域**（+44 action、+10 域）：`audit.zh`/`audit.en` +44 动作词条 +10 资源词条、`auditMeta` +58 映射、`resourceOptions` +10 资源、`audit.md` 头部与表格同步。OpenAPI 重导：**702 路径 / 849 响应（789 有 schema，92.9%）**，英文映射 +297 条、注入 **5195** 处 `x-i18n-en`；`api-types.ts` 与 `docs/api-reference.md` 附录已重生成。 |
+| 共享接线 | 9 个新 Nest 模块挂 `app.module.ts`（采集定时同步并入既有 `KnowledgeBaseModule`），`check-module-cycles` 环数 1 ≤ 基线；`JWT_ONLY_API_KEY_PATHS` 加 10 个新前缀；10 条前端路由进 `router.tsx` / `route-registry.ts` / shell 导航与命令面板，10 个 i18n 单元（共 **89** 单元）全进 barrel/bundle/`units.generated.ts`，`i18n-orphans` 新增 0、动态键基线 +14 文件；Atlas 模块索引与迁移自述、`docs/atlas/05-interfaces/rest-api.md`（132 controller / 104 前缀）已同步。 |
+| 最高验收级别与实测 | **第 3 级仅限 schema 层**：真 PG `autoflow_r44` 实查 **265 条迁移已应用**、最新 `CreatePersonalAutomations1790000000313`，22 张新表全部存在。业务逻辑为**第 2 级（单测 / 内存替身）**：10 个新模块 service spec 共 **176 例全绿**（公告 17 / 采集调度 22 / 护栏 27 / 评测 14 / 换班 20 / 反馈 10 / 评论 11 / 服务台 21 / 巡检 13 / 自动化 13）+ 公告页面 3 例。`make check` **10/10 通过**；web 全量 vitest **672/672 文件 / 5572 passed + 1 skipped（5573）**；跨面守卫（审计动作 / 接口地图 / Atlas / 条件写 / enum drift / 错误格式与 i18n / API 参考 / OpenAPI 英文注入 / cron / 模块环）全绿；前端 `npm run build` 通过。 |
+| 已知边界（诚实声明） | ① 本轮业务逻辑仅到「单测 / 内存替身」，未逐切片做真 PG 进程内业务断言、未达第 4 级浏览器真机；② W7-2 cron 精度 1 分钟、进程内串行抓取，同实例批量超过 1 分钟可能与下一拍重叠；③ W7-3 护栏未接 agent runtime 实时拦截，只提供 `evaluateText` 与测试预览；④ W7-4 仅 `manual` 评测模式，未接真实模型自动执行；⑤ W7-5 未校验覆盖窗口重叠、无通知投递；⑥ W7-6 反馈箱团队公开、投票无防刷；⑦ W7-7 未复制 KB 文档 ACL，@提及只存 id 不推送；⑧ W7-8 动态表单为同步静态校验、无附件与 SLA 提醒；⑨ W7-9 检查项人工填写、未自动对接系统指标；⑩ W7-10 `schedule` 仅存 cron 不调度、`dispatchEvent` 未接入其他模块、50 条上限为服务层计数；⑪ 条件写基线 `wholeRowSaves` 46→48（公告创建与已读插入两处纯 INSERT）。 |
+
 ## 本次交接（2026-12-24 · Wave 6 / R43 企业场景与员工需求十切片）
 
 | 项 | 内容 |

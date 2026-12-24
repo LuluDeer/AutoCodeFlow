@@ -322,6 +322,196 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent-evals/cases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除评测用例（所属评测集创建者或管理员；历史运行快照不受影响） */
+        delete: operations["AgentEvalsController_removeCase"];
+        options?: never;
+        head?: never;
+        /** 更新评测用例（所属评测集创建者或管理员） */
+        patch: operations["AgentEvalsController_updateCase"];
+        trace?: never;
+    };
+    "/agent-evals/datasets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页列出可见评测集（team 全员可见 + private 仅创建者/管理员） */
+        get: operations["AgentEvalsController_listDatasets"];
+        put?: never;
+        /**
+         * 新建评测集（登录用户；名称全局唯一）
+         * @description 默认 scope=team 全员可见；private 仅创建者与管理员可见。
+         */
+        post: operations["AgentEvalsController_createDataset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/datasets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取评测集详情（含用例数与最近运行摘要） */
+        get: operations["AgentEvalsController_getDataset"];
+        put?: never;
+        post?: never;
+        /** 删除评测集（创建者或管理员；事务级联删用例/运行/结果） */
+        delete: operations["AgentEvalsController_removeDataset"];
+        options?: never;
+        head?: never;
+        /** 更新评测集（创建者或管理员） */
+        patch: operations["AgentEvalsController_updateDataset"];
+        trace?: never;
+    };
+    "/agent-evals/datasets/{id}/cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出评测集下的全部用例（按 orderIndex 升序） */
+        get: operations["AgentEvalsController_listCases"];
+        put?: never;
+        /**
+         * 新建评测用例（评测集创建者或管理员）
+         * @description orderIndex 缺省自动追加到末尾；weight 缺省 1（1~100）。
+         */
+        post: operations["AgentEvalsController_createCase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/datasets/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 发起评测运行（评测集创建者或管理员）
+         * @description 要求评测集至少有一条用例，否则 400 AGENT_EVAL_EMPTY_DATASET；创建运行时快照全部用例生成结果行。
+         */
+        post: operations["AgentEvalsController_createRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/datasets/{id}/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 评测集最近 N 次已完成运行的通过率趋势（时间升序） */
+        get: operations["AgentEvalsController_getDatasetStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页列出运行（按评测集可见性过滤；可按 datasetId / status 收窄） */
+        get: operations["AgentEvalsController_listRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取运行详情（含逐条结果快照与提交状态） */
+        get: operations["AgentEvalsController_getRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 取消运行（运行创建者或管理员；running → cancelled）
+         * @description 已完成 / 已取消运行重复取消返回 409 AGENT_EVAL_INVALID_STATE。
+         */
+        post: operations["AgentEvalsController_cancelRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/runs/{runId}/results/{resultId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 提交单条评测结果（运行创建者或管理员）
+         * @description 运行必须为 running，否则 409 AGENT_EVAL_INVALID_STATE；提交后按权重重算通过率，全部结算后自动完成运行并返回最新详情。
+         */
+        patch: operations["AgentEvalsController_submitResult"];
+        trace?: never;
+    };
     "/agent-feedback": {
         parameters: {
             query?: never;
@@ -1739,6 +1929,138 @@ export interface paths {
          * @description 入站 Alertmanager v2 告警回调。对 `${timestamp}.${rawBody}` 计算 HMAC-SHA256，需携带 X-AutoCodeFlow-Timestamp 与 X-Hub-Signature-256 头（secret = ALERT_WEBHOOK_SECRET，未配置时 503）。alerts[] 为空数组返回 400。
          */
         post: operations["AlertsController_webhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页列出公告（默认只返回当前用户可见的已发布公告）
+         * @description 普通用户只返回 published 且未过期且受众匹配的公告；ADMIN 传 `scope=all` 可看全部含草稿 / 归档。支持 `status` / `category` / `pinned` / `page` / `pageSize`。
+         */
+        get: operations["AnnouncementsController_list"];
+        put?: never;
+        /**
+         * 创建公告草稿（仅管理员）
+         * @description 校验受众字段：role 受众须提供 audienceRoles，project 受众须提供 audienceProjectIds；expiresAt 若提供须晚于当前时间。
+         */
+        post: operations["AnnouncementsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/announcements/unread-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 当前用户可见公告的未读数量
+         * @description 只统计已发布、未过期且受众匹配的公告中当前用户尚未写已读回执的条数。
+         */
+        get: operations["AnnouncementsController_unreadCount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/announcements/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取公告详情
+         * @description 普通用户对不可见公告一律 404（不泄露存在性）；ADMIN 可见任意。
+         */
+        get: operations["AnnouncementsController_get"];
+        put?: never;
+        post?: never;
+        /**
+         * 删除公告及其已读回执（仅管理员）
+         * @description 事务内先删已读回执再删公告。
+         */
+        delete: operations["AnnouncementsController_remove"];
+        options?: never;
+        head?: never;
+        /**
+         * 更新公告（仅管理员）
+         * @description 字段缺省保留旧值；已归档（archived）公告一律 409。
+         */
+        patch: operations["AnnouncementsController_update"];
+        trace?: never;
+    };
+    "/announcements/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 归档公告（draft/published → archived，仅管理员）
+         * @description 条件写 status IN ('draft','published')；重复归档返回 409。
+         */
+        post: operations["AnnouncementsController_archive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/announcements/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 发布公告（draft → published，仅管理员）
+         * @description 条件写 status='draft' 并写 publishedAt；非 draft 返回 409。
+         */
+        post: operations["AnnouncementsController_publish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/announcements/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 标记公告已读（幂等）
+         * @description 仅对当前用户可见的公告生效；不可见与不存在同形 404。重复调用返回首次已读时间。
+         */
+        post: operations["AnnouncementsController_markRead"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3628,6 +3950,138 @@ export interface paths {
         put?: never;
         /** 回滚一条普通变更（漂移保护、敏感键白名单、并发防二次回滚） */
         post: operations["ChangeLedgerController_rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/compliance-checks/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 巡检运行列表（分页；ADMIN 看全部，普通用户只看自己发起的） */
+        get: operations["ComplianceChecksController_listRuns"];
+        put?: never;
+        /**
+         * 按模板发起一次合规巡检
+         * @description 校验模板存在且启用；事务内创建运行并按模板 items 快照生成结果行（passed 初始为空）。
+         */
+        post: operations["ComplianceChecksController_startRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/compliance-checks/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 巡检运行详情（含结果项列表；仅发起人或 ADMIN 可见） */
+        get: operations["ComplianceChecksController_getRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/compliance-checks/runs/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动完成巡检（要求所有结果项均已填写；重复完成 409） */
+        post: operations["ComplianceChecksController_completeRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/compliance-checks/runs/{runId}/results/{resultId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 提交单项巡检结果（通过 / 不通过 + 备注 / 证据）
+         * @description 运行必须进行中（否则 409）；结果项必须属于该运行（否则 404）；全部填写后自动完成运行。
+         */
+        patch: operations["ComplianceChecksController_patchResult"];
+        trace?: never;
+    };
+    "/compliance-checks/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 合规巡检模板列表（非管理员只看启用模板；ADMIN 可含停用） */
+        get: operations["ComplianceChecksController_listTemplates"];
+        put?: never;
+        /**
+         * 新建合规巡检模板（ADMIN）
+         * @description 检查项至少 1 项、最多 100 项，key 不得重复，severity 只允许 low / medium / high；name 唯一。
+         */
+        post: operations["ComplianceChecksController_createTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/compliance-checks/templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取合规巡检模板详情 */
+        get: operations["ComplianceChecksController_getTemplate"];
+        put?: never;
+        post?: never;
+        /** 删除合规巡检模板（ADMIN；历史运行保留模板名称快照） */
+        delete: operations["ComplianceChecksController_removeTemplate"];
+        options?: never;
+        head?: never;
+        /** 更新合规巡检模板（ADMIN；传 items 即整组替换） */
+        patch: operations["ComplianceChecksController_updateTemplate"];
+        trace?: never;
+    };
+    "/compliance-checks/templates/{id}/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 模板巡检统计（最近 20 次已完成运行通过率 + 累计运行数） */
+        get: operations["ComplianceChecksController_templateStats"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6513,6 +6967,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/guardrails/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 测试预览：评估文本是否触发护栏策略
+         * @description 按启用且方向匹配的策略评估；persist=true 时写入命中记录（默认不落库）。
+         */
+        post: operations["GuardrailsController_evaluate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/guardrails/hits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页列出护栏命中记录（管理员）
+         * @description 支持 policyId / direction / action / from / to 过滤，时间倒序。
+         */
+        get: operations["GuardrailsController_listHits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/guardrails/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出内容安全护栏策略（priority DESC, createdAt ASC）
+         * @description 支持 enabled 过滤；登录用户可读。
+         */
+        get: operations["GuardrailsController_listPolicies"];
+        put?: never;
+        /**
+         * 新建护栏策略（管理员）
+         * @description name 全局唯一；rules 非空且逐条校验；regex 无法编译返回 400 GUARDRAIL_INVALID_PATTERN。
+         */
+        post: operations["GuardrailsController_createPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/guardrails/policies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取护栏策略详情 */
+        get: operations["GuardrailsController_getPolicy"];
+        put?: never;
+        post?: never;
+        /**
+         * 删除护栏策略（管理员）
+         * @description 内置策略不可删除，返回 409 GUARDRAIL_INVALID_STATE。
+         */
+        delete: operations["GuardrailsController_deletePolicy"];
+        options?: never;
+        head?: never;
+        /**
+         * 更新护栏策略（管理员）
+         * @description 字段缺省保留旧值；内置策略仅允许修改 enabled / priority，其余字段返回 409 GUARDRAIL_INVALID_STATE。
+         */
+        patch: operations["GuardrailsController_updatePolicy"];
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -6750,6 +7293,112 @@ export interface paths {
         post?: never;
         /** 卸载安装（软删：写卸载时刻，重装可成功） */
         delete: operations["CapabilityInstallationController_uninstall"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页列出知识库文档评论（按创建时间倒序）
+         * @description docId 可选（推荐必填，给出时校验文档存在并按文档过滤）；支持 status 与 mine 过滤。列表项附直接回复数 replyCount。
+         */
+        get: operations["KbCommentsController_list"];
+        put?: never;
+        /**
+         * 新建评论或一层回复
+         * @description 校验文档存在；parentId 非空时要求父评论存在、同文档且本身为顶层评论；mentionUserIds 去重后最多 20 个。
+         */
+        post: operations["KbCommentsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-comments/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 文档评论统计（total / open / resolved / participants）
+         * @description docId 必填；文档不存在返回 KB_COMMENT_DOC_NOT_FOUND。
+         */
+        get: operations["KbCommentsController_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-comments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取评论详情 */
+        get: operations["KbCommentsController_get"];
+        put?: never;
+        post?: never;
+        /** 删除评论及其直接回复（作者或管理员，事务） */
+        delete: operations["KbCommentsController_remove"];
+        options?: never;
+        head?: never;
+        /**
+         * 编辑评论正文 / 锚点（作者或管理员）
+         * @description 已解决（resolved）评论不可编辑，返回 409 KB_COMMENT_INVALID_STATE。
+         */
+        patch: operations["KbCommentsController_update"];
+        trace?: never;
+    };
+    "/kb-comments/{id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 重开评论（resolved → open，作者或管理员）
+         * @description 条件写 status=resolved 并清空 resolvedByUserId / resolvedAt；非 resolved 返回 409。
+         */
+        post: operations["KbCommentsController_reopen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-comments/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 解决评论（open → resolved，作者或管理员）
+         * @description 条件写 status=open；非 open 返回 409 KB_COMMENT_INVALID_STATE。
+         */
+        post: operations["KbCommentsController_resolve"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7042,6 +7691,94 @@ export interface paths {
         };
         /** 历史版本快照详情 */
         get: operations["KbDocController_getVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-ingest-schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页列出采集定时同步计划
+         * @description 非管理员只返回自己创建的计划；ADMIN 可看全部。
+         */
+        get: operations["KbIngestScheduleController_list"];
+        put?: never;
+        /**
+         * 为网页来源创建定时同步计划
+         * @description 来源需存在且归属当前用户（或 ADMIN）；同一来源已有计划返回 409。下次运行时间 = 当前时间 + intervalMinutes。
+         */
+        post: operations["KbIngestScheduleController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-ingest-schedules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除计划及其运行记录（事务）
+         * @description 仅创建者或 ADMIN；越权 / 不存在统一 404。
+         */
+        delete: operations["KbIngestScheduleController_remove"];
+        options?: never;
+        head?: never;
+        /**
+         * 更新计划的同步间隔 / 启停 / 下次运行时间
+         * @description 仅创建者或 ADMIN；enabled 重新开启且 nextRunAt 已过期时重算为 now + intervalMinutes。
+         */
+        patch: operations["KbIngestScheduleController_update"];
+        trace?: never;
+    };
+    "/kb-ingest-schedules/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 立即运行一次同步
+         * @description 成功 / 失败都写一条运行记录并更新计划摘要，返回 { run }；抓取失败不抛 500。
+         */
+        post: operations["KbIngestScheduleController_runNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-ingest-schedules/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页列出某计划的运行记录（时间倒序）
+         * @description 仅创建者或 ADMIN；计划不存在 / 不可见 404。
+         */
+        get: operations["KbIngestScheduleController_listRuns"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9100,6 +9837,132 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/personal-automations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出当前用户的个人自动化规则（创建时间倒序）
+         * @description 只返回当前 JWT 用户的规则，不接受调用方传入的用户标识。
+         */
+        get: operations["PersonalAutomationsController_list"];
+        put?: never;
+        /**
+         * 创建个人自动化规则
+         * @description 校验触发类型 / 动作类型白名单与配置；schedule 要求 5/6 段 cron；每用户最多 50 条。
+         */
+        post: operations["PersonalAutomationsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personal-automations/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 当前用户全部规则的运行记录（分页，时间倒序）
+         * @description 可按 status（ok / failed / skipped）过滤。
+         */
+        get: operations["PersonalAutomationsController_listAllRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personal-automations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取个人自动化规则详情（仅本人） */
+        get: operations["PersonalAutomationsController_get"];
+        put?: never;
+        post?: never;
+        /** 删除个人自动化规则及其运行记录（仅本人） */
+        delete: operations["PersonalAutomationsController_remove"];
+        options?: never;
+        head?: never;
+        /**
+         * 更新个人自动化规则（仅本人）
+         * @description 字段缺省保留旧值；生效触发类型 / 动作类型与配置重新校验。
+         */
+        patch: operations["PersonalAutomationsController_update"];
+        trace?: never;
+    };
+    "/personal-automations/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 手动执行一次个人自动化规则（仅本人）
+         * @description record 记录 ok 运行；notify 经站内通知服务写入，注入缺失或失败时记录 failed 运行但本端点仍返回 run 结果（不抛 500）。
+         */
+        post: operations["PersonalAutomationsController_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personal-automations/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 某条本人规则的运行记录（分页，时间倒序）
+         * @description 仅规则所有者可读；非本人或不存在一律 404。
+         */
+        get: operations["PersonalAutomationsController_listRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personal-automations/{id}/toggle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 启用 / 停用个人自动化规则（仅本人）
+         * @description 条件写：并发状态变更未命中时返回 409 INVALID_STATE。
+         */
+        post: operations["PersonalAutomationsController_toggle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/privacy-requests": {
         parameters: {
             query?: never;
@@ -9693,6 +10556,184 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/service-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 服务台申请分页列表（默认只看自己；ADMIN 可 scope=all 看全量） */
+        get: operations["ServiceRequestsController_list"];
+        put?: never;
+        /**
+         * 按模板提交服务台申请（登录用户）
+         * @description 模板必须存在且启用；按模板 fields 校验 formData（必填 / 选项 / 数字 / 日期 / 勾选），失败返回 SERVICE_REQUEST_INVALID_FORM（带 field 与 reason）。
+         */
+        post: operations["ServiceRequestsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-requests/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 服务台申请模板列表（登录用户看启用模板；ADMIN 可含停用） */
+        get: operations["ServiceRequestsController_listTemplates"];
+        put?: never;
+        /**
+         * 新建申请模板（ADMIN）
+         * @description fields 为动态字段数组：key 非空唯一、type 白名单、select 必须有非空 options；结构非法返回 SERVICE_REQUEST_INVALID_TEMPLATE。
+         */
+        post: operations["ServiceRequestsController_createTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-requests/templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取申请模板详情（非管理员读已停用模板 404） */
+        get: operations["ServiceRequestsController_getTemplate"];
+        put?: never;
+        post?: never;
+        /** 删除申请模板（ADMIN；既有申请保留模板名快照） */
+        delete: operations["ServiceRequestsController_removeTemplate"];
+        options?: never;
+        head?: never;
+        /** 更新申请模板（ADMIN；传 fields 即整组替换） */
+        patch: operations["ServiceRequestsController_updateTemplate"];
+        trace?: never;
+    };
+    "/service-requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 服务台申请详情（含时间线；仅申请人 / 审批人 / 处理人 / ADMIN） */
+        get: operations["ServiceRequestsController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-requests/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 审批通过（ADMIN；submitted → approved）
+         * @description 条件写：仅 submitted 可批，否则 409 SERVICE_REQUEST_INVALID_STATE。
+         */
+        post: operations["ServiceRequestsController_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-requests/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 取消申请（申请人本人；submitted / approved → cancelled）
+         * @description 非本人与不存在同形 404；状态不符 409。
+         */
+        post: operations["ServiceRequestsController_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-requests/{id}/fulfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 完成处理（ADMIN 或当前处理人；in_progress → fulfilled）
+         * @description 越权 403 SERVICE_REQUEST_FORBIDDEN；状态不符 409。
+         */
+        post: operations["ServiceRequestsController_fulfill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-requests/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 驳回申请（ADMIN；submitted → rejected）
+         * @description 条件写：仅 submitted 可驳，否则 409 SERVICE_REQUEST_INVALID_STATE。
+         */
+        post: operations["ServiceRequestsController_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-requests/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 开始处理（ADMIN；approved → in_progress）
+         * @description 可指定 assigneeUserId，缺省为当前管理员；仅 approved 可开始，否则 409。
+         */
+        post: operations["ServiceRequestsController_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/shift-handoffs": {
         parameters: {
             query?: never;
@@ -9797,6 +10838,127 @@ export interface paths {
         put?: never;
         /** 发布交接单（draft → published，要求已指定有效接班人） */
         post: operations["ShiftHandoffController_publish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shift-swaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 换班申请分页（按创建时间倒序）
+         * @description scope=mine（默认，我发起或参与）/ to_review（待我确认：target 且 pending_peer）/ all（仅管理员）。
+         */
+        get: operations["ShiftSwapController_list"];
+        put?: never;
+        /**
+         * 发起换班申请（申请人恒为当前用户）
+         * @description 校验目标人不是自己、窗口 endsAt > startsAt、值班表存在、目标用户存在且启用；初始状态 pending_peer。
+         */
+        post: operations["ShiftSwapController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shift-swaps/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 换班申请详情（申请人 / 目标人 / 管理员可见） */
+        get: operations["ShiftSwapController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shift-swaps/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 目标人同意换班（pending_peer → pending_admin）
+         * @description 仅目标人本人；非 pending_peer 一律 409。
+         */
+        post: operations["ShiftSwapController_accept"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shift-swaps/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 申请人撤销换班（pending_peer | pending_admin → cancelled）
+         * @description 仅申请人本人；已终态一律 409。
+         */
+        post: operations["ShiftSwapController_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shift-swaps/{id}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 管理员审批（approve 落值班覆盖 / reject 驳回）
+         * @description 仅 ADMIN；要求当前状态 pending_admin。approve 在同一事务内条件更新状态并写入 oncall_overrides，失败整笔回滚（SHIFT_SWAP_OVERRIDE_FAILED）；重复审批 409。
+         */
+        post: operations["ShiftSwapController_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shift-swaps/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 目标人拒绝换班（pending_peer → rejected）
+         * @description 仅目标人本人；非 pending_peer 一律 409。
+         */
+        post: operations["ShiftSwapController_reject"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11118,6 +12280,115 @@ export interface paths {
          * @description 旧密钥立即失效；新密钥只展示一次。
          */
         post: operations["TaskController_webhookRotate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/user-feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页列出反馈箱条目（所有登录用户可见）
+         * @description 支持 status / category / mine=true 过滤，sort=recent|votes 排序；每条返回当前用户是否已投票（voted）与可编辑标记（canEdit）。匿名条目对非创建者且非 ADMIN 隐藏提交人与联系方式。
+         */
+        get: operations["UserFeedbackController_list"];
+        put?: never;
+        /**
+         * 提交反馈（登录用户）
+         * @description body: title / content / category? / anonymous? / contact?；category 缺省 other，状态初始 open，优先级 normal。
+         */
+        post: operations["UserFeedbackController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/user-feedback/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 反馈箱看板统计（按状态 / 类别计数）
+         * @description 所有登录用户可见；返回 total 与按 status / category 的计数（缺省 0）。
+         */
+        get: operations["UserFeedbackController_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/user-feedback/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 反馈详情（登录用户可见） */
+        get: operations["UserFeedbackController_get"];
+        put?: never;
+        post?: never;
+        /**
+         * 删除反馈（事务内连同投票一起删除）
+         * @description 创建者仅可删除 status=open 的条目；ADMIN 可删除任意条目。
+         */
+        delete: operations["UserFeedbackController_remove"];
+        options?: never;
+        head?: never;
+        /**
+         * 编辑反馈基础字段
+         * @description 创建者仅可编辑 status=open 的条目（否则 409）；ADMIN 可编辑任意状态；其余用户 403。可改字段：title / content / category / contact。
+         */
+        patch: operations["UserFeedbackController_update"];
+        trace?: never;
+    };
+    "/user-feedback/{id}/triage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 管理员分诊（状态流转 / 优先级 / 备注）
+         * @description 目标状态 triaged|planned|in_progress|resolved|closed；closed 为终态，再分诊 409；非法迁移 409。首次分诊写 triagedBy/triagedAt，resolved/closed 写 resolvedAt。
+         */
+        post: operations["UserFeedbackController_triage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/user-feedback/{id}/vote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 投票 toggle（已投取消 / 未投新增）
+         * @description 事务内行锁 + 唯一约束兜底，票数按 votes 表 count(*) 重算后回写；返回 { voted, voteCount }。
+         */
+        post: operations["UserFeedbackController_vote"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13062,6 +14333,48 @@ export interface components {
             /** @description AI 提供方注册表标识 */
             providerId: string;
         };
+        AnnouncementListDto: {
+            items: components["schemas"]["AnnouncementViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        AnnouncementReadResultDto: {
+            announcementId: string;
+            /** Format: date-time */
+            readAt: string;
+        };
+        AnnouncementUnreadCountDto: {
+            /** @description 当前用户可见的已发布未过期公告中未读数量 */
+            count: number;
+        };
+        AnnouncementViewDto: {
+            audienceProjectIds: string[];
+            audienceRoles: string[];
+            /** @enum {string} */
+            audienceType: "all" | "role" | "project";
+            category?: string | null;
+            content: string;
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: string;
+            /** Format: date-time */
+            expiresAt?: string | null;
+            id: string;
+            pinned: boolean;
+            /** @enum {string} */
+            priority: "normal" | "important" | "urgent";
+            /** Format: date-time */
+            publishedAt?: string | null;
+            /** @description 当前用户是否已读 */
+            read: boolean;
+            /** @enum {string} */
+            status: "draft" | "published" | "archived";
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         ApiKeyCreateResponseDto: {
             /** @description 外部集成方标识（仅 principalKind='agent' 非空），如 org:acme/agent:planner */
             agentRef: string | null;
@@ -14732,6 +16045,133 @@ export interface components {
              */
             state?: "succeeded" | "failed";
         };
+        ComplianceCheckResultViewDto: {
+            /** Format: date-time */
+            checkedAt?: string | null;
+            checkedByUserId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            description?: string | null;
+            evidence?: string | null;
+            id: string;
+            itemKey: string;
+            note?: string | null;
+            /** @description null = 未填写；true = 通过；false = 不通过 */
+            passed?: boolean | null;
+            runId: string;
+            /** @enum {string} */
+            severity: "low" | "medium" | "high";
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ComplianceCheckRunDetailDto: {
+            /** Format: date-time */
+            completedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            failedItems: number;
+            id: string;
+            passedItems: number;
+            results: components["schemas"]["ComplianceCheckResultViewDto"][];
+            /** Format: date-time */
+            startedAt: string;
+            startedByUserId: string;
+            /** @enum {string} */
+            status: "in_progress" | "completed";
+            templateId: string;
+            templateName: string;
+            totalItems: number;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ComplianceCheckRunListDto: {
+            items: components["schemas"]["ComplianceCheckRunViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        ComplianceCheckRunSummaryDto: {
+            /** Format: date-time */
+            completedAt?: string | null;
+            failedItems: number;
+            /** @description 通过率（0-100，保留 2 位小数） */
+            passRate: number;
+            passedItems: number;
+            runId: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** @enum {string} */
+            status: "in_progress" | "completed";
+            totalItems: number;
+        };
+        ComplianceCheckRunViewDto: {
+            /** Format: date-time */
+            completedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            failedItems: number;
+            id: string;
+            passedItems: number;
+            /** Format: date-time */
+            startedAt: string;
+            startedByUserId: string;
+            /** @enum {string} */
+            status: "in_progress" | "completed";
+            templateId: string;
+            templateName: string;
+            totalItems: number;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ComplianceCheckTemplateItemDto: {
+            /** @description 检查项说明 */
+            description?: string | null;
+            /** @description 检查项稳定标识（模板内唯一） */
+            key: string;
+            /**
+             * @description 严重级别：low / medium / high
+             * @enum {string}
+             */
+            severity: "low" | "medium" | "high";
+            /** @description 检查项标题（如「管理员账号开启 MFA」） */
+            title: string;
+        };
+        ComplianceCheckTemplateItemViewDto: {
+            description?: string | null;
+            key: string;
+            /** @enum {string} */
+            severity: "low" | "medium" | "high";
+            title: string;
+        };
+        ComplianceCheckTemplateListDto: {
+            items: components["schemas"]["ComplianceCheckTemplateViewDto"][];
+        };
+        ComplianceCheckTemplateStatsDto: {
+            /** @description 该模板累计已完成运行数 */
+            completedRuns: number;
+            /** @description 最近一次运行（按创建时间倒序，任意状态） */
+            lastRun?: components["schemas"]["ComplianceCheckRunSummaryDto"] | null;
+            /** @description 最近 20 次已完成运行（completedAt 倒序） */
+            recentRuns: components["schemas"]["ComplianceCheckRunSummaryDto"][];
+            templateId: string;
+            /** @description 该模板累计巡检运行数（含进行中） */
+            totalRuns: number;
+        };
+        ComplianceCheckTemplateViewDto: {
+            category?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: string;
+            description?: string | null;
+            enabled: boolean;
+            id: string;
+            items: components["schemas"]["ComplianceCheckTemplateItemViewDto"][];
+            name: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         ConfigDeleteResultDto: {
             /** @description 成功时恒为 true —— 键不存在是 404，绝不会是 {deleted:false} */
             deleted: boolean;
@@ -14883,6 +16323,30 @@ export interface components {
             scheduleId?: string;
             /** @description 来源前缀表 */
             sourcePrefixes?: string[];
+        };
+        CreateAnnouncementDto: {
+            /** @description audienceType=project 时必填：项目 id 集合 */
+            audienceProjectIds?: string[];
+            /** @description audienceType=role 时必填：角色名集合 */
+            audienceRoles?: string[];
+            /**
+             * @description 受众类型：all 全员 / role 按角色 / project 按项目
+             * @default all
+             * @enum {string}
+             */
+            audienceType?: "all" | "role" | "project";
+            category?: string | null;
+            content: string;
+            /** @description 过期时间（ISO 8601）；若提供必须晚于当前时间 */
+            expiresAt?: string | null;
+            /** @default false */
+            pinned?: boolean;
+            /**
+             * @default normal
+             * @enum {string}
+             */
+            priority?: "normal" | "important" | "urgent";
+            title: string;
         };
         CreateApiKeyDto: {
             /** @description 外部集成方标识（仅 principalKind='agent' 允许非空），如 org:acme/agent:planner。首字符须为小写字母/数字，其后仅 [a-z0-9:._/-] */
@@ -15058,6 +16522,25 @@ export interface components {
              * @enum {string}
              */
             visibility: "global" | "project" | "private";
+        };
+        CreateComplianceCheckRunDto: {
+            /**
+             * Format: uuid
+             * @description 巡检模板 id（必须存在且启用）
+             */
+            templateId: string;
+        };
+        CreateComplianceCheckTemplateDto: {
+            /** @description 模板分类（如 security / ops） */
+            category?: string | null;
+            /** @description 模板说明 */
+            description?: string | null;
+            /** @description 是否启用，缺省 true */
+            enabled?: boolean;
+            /** @description 检查项（至少 1 项、最多 100 项，key 不得重复） */
+            items: components["schemas"]["ComplianceCheckTemplateItemDto"][];
+            /** @description 模板名称 */
+            name: string;
         };
         CreateCredentialGrantDto: {
             /**
@@ -15283,6 +16766,37 @@ export interface components {
             /** @description 触发器配置列表 */
             triggerConfig?: components["schemas"]["TriggerConfigDto"][];
         };
+        CreateEvalCaseDto: {
+            /** @description 期望输出（可选） */
+            expectedOutput?: string | null;
+            /** @description 用例输入（提示词 / 测试问题） */
+            input: string;
+            /** @description 排序号；缺省自动追加到当前最大值之后 */
+            orderIndex?: number;
+            /** @description 评分标准 / 检查要点（可选） */
+            rubric?: string | null;
+            /**
+             * @description 权重（1~100，加权通过率用）
+             * @default 1
+             */
+            weight?: number;
+        };
+        CreateEvalDatasetDto: {
+            /** @description 评测集说明 */
+            description?: string | null;
+            /** @description 评测集名称（全局唯一） */
+            name: string;
+            /**
+             * @description 可见范围：team 全员可见；private 仅创建者与管理员可见
+             * @default team
+             * @enum {string}
+             */
+            scope?: "private" | "team";
+        };
+        CreateEvalRunDto: {
+            /** @description 本次运行备注（可选） */
+            note?: string | null;
+        };
         CreateEventSubscriptionDto: {
             /**
              * @description 要订阅的事件名
@@ -15339,6 +16853,49 @@ export interface components {
             /** @description 目标标题（服务端 trim 后非空） */
             title: string;
         };
+        CreateGuardrailPolicyDto: {
+            /**
+             * @description 命中动作：block / redact / flag
+             * @default block
+             * @enum {string}
+             */
+            action?: "block" | "redact" | "flag";
+            description?: string | null;
+            /**
+             * @description 作用方向：input / output / both
+             * @default both
+             * @enum {string}
+             */
+            direction?: "input" | "output" | "both";
+            /** @default true */
+            enabled?: boolean;
+            name: string;
+            /**
+             * @description 优先级，越大越先评估
+             * @default 0
+             */
+            priority?: number;
+            /** @description 规则数组（非空） */
+            rules: components["schemas"]["GuardrailRuleDto"][];
+        };
+        CreateKbCommentDto: {
+            /** @description 引用片段 / 章节锚点（可空） */
+            anchor?: string | null;
+            /** @description 评论正文 */
+            content: string;
+            /**
+             * Format: uuid
+             * @description 所属知识库文档 id
+             */
+            docId: string;
+            /** @description 被 @ 提及的用户 id 列表（服务层去重，最多 20 个） */
+            mentionUserIds?: string[];
+            /**
+             * Format: uuid
+             * @description 父评论 id（非空表示回复，仅支持一层回复）
+             */
+            parentId?: string | null;
+        };
         CreateKbDocDto: {
             /** @description private 文档额外授权用户 id 列表（users.id 整数） */
             aclUserIds?: number[];
@@ -15360,6 +16917,20 @@ export interface components {
              * @enum {string}
              */
             visibility: "private" | "project" | "authenticated";
+        };
+        CreateKbIngestScheduleDto: {
+            /**
+             * @description 是否启用（缺省 true）
+             * @default true
+             */
+            enabled?: boolean;
+            /** @description 同步间隔（分钟，5~10080） */
+            intervalMinutes: number;
+            /**
+             * Format: uuid
+             * @description 网页来源 id（`kb_sources.id`，需归属当前用户或当前用户为管理员）
+             */
+            sourceId: string;
         };
         CreateMcpClientDto: {
             /**
@@ -15572,6 +17143,18 @@ export interface components {
             /** @description 覆盖值班内部用户 id */
             userId: number;
         };
+        CreatePersonalAutomationDto: {
+            /** @description 动作配置（notify 的 title / body；record 为空对象） */
+            actionConfig?: components["schemas"]["PersonalAutomationActionConfigDto"];
+            /** @enum {string} */
+            actionType: "notify" | "record";
+            description?: string | null;
+            name: string;
+            /** @description 触发配置（如 taskId / projectId / cron / keyword） */
+            triggerConfig?: components["schemas"]["PersonalAutomationTriggerConfigDto"];
+            /** @enum {string} */
+            triggerType: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual";
+        };
         CreatePrivacyRequestDto: {
             /**
              * @description erasure 必填二次确认串："ERASE <subjectUserId>"
@@ -15655,6 +17238,30 @@ export interface components {
             /** Format: uuid */
             presetId: string;
         };
+        CreateServiceRequestDto: {
+            /** @description 按模板 fields 填写的表单值（key → value） */
+            formData: Record<string, never>;
+            /**
+             * Format: uuid
+             * @description 来源模板 id
+             */
+            templateId: string;
+            /** @description 申请标题 */
+            title: string;
+        };
+        CreateServiceRequestTemplateDto: {
+            category?: string | null;
+            description?: string | null;
+            /** @description 是否启用，缺省 true */
+            enabled?: boolean;
+            /** @description 动态字段定义数组 */
+            fields: components["schemas"]["ServiceRequestFieldDto"][];
+            icon?: string | null;
+            /** @description 模板名称（全局唯一） */
+            name: string;
+            /** @description 服务承诺时长（小时）；null = 未设置 */
+            slaHours?: number | null;
+        };
         CreateShiftHandoffDto: {
             /** @description 交接时刻（ISO 8601）；缺省取服务端当前时间 */
             handoffAt?: string;
@@ -15666,6 +17273,20 @@ export interface components {
             teamKey?: string | null;
             /** @description 接班人（users.id 或用户名）；可在 publish 前补填，发布时必填 */
             toUserId?: string;
+        };
+        CreateShiftSwapDto: {
+            /** @description 换班窗口结束时间（ISO 8601，必须晚于开始时间） */
+            endsAt: string;
+            reason?: string | null;
+            /**
+             * Format: uuid
+             * @description 所属值班表 id
+             */
+            scheduleId: string;
+            /** @description 换班窗口开始时间（ISO 8601） */
+            startsAt: string;
+            /** @description 被请求接班的用户 id（不能是自己） */
+            targetUserId: number;
         };
         CreateSilenceDto: {
             /** @description scope=application 时必填：应用 UUID */
@@ -15952,6 +17573,23 @@ export interface components {
             /** @example admin */
             username: string;
         };
+        CreateUserFeedbackDto: {
+            /**
+             * @description 匿名提交；匿名条目仅创建者与管理员可见提交人 / 联系方式
+             * @default false
+             */
+            anonymous?: boolean;
+            /**
+             * @description 反馈类别
+             * @default other
+             * @enum {string}
+             */
+            category?: "bug" | "feature" | "improvement" | "question" | "other";
+            /** @description 可选联系方式 */
+            contact?: string | null;
+            content: string;
+            title: string;
+        };
         CreateWorkItemDto: {
             /** @description 验收标准（JSON object） */
             acceptanceCriteria?: {
@@ -16137,6 +17775,11 @@ export interface components {
             fencingToken?: string;
             /** @description 处置理由（审计必填，1~2000 字） */
             rationale: string;
+        };
+        DecideShiftSwapDto: {
+            /** @enum {string} */
+            decision: "approve" | "reject";
+            note?: string | null;
         };
         DecideWorkbenchApprovalDto: {
             /**
@@ -17787,6 +19430,154 @@ export interface components {
             /** @description 待处置总数（与列表同谓词，不是当前页条数） */
             total: number;
         };
+        EvalCaseListDto: {
+            items: components["schemas"]["EvalCaseViewDto"][];
+            total: number;
+        };
+        EvalCaseResultViewDto: {
+            actualOutput?: string | null;
+            /** Format: uuid */
+            caseId: string;
+            /** Format: date-time */
+            createdAt: string;
+            expectedSnapshot?: string | null;
+            id: string;
+            inputSnapshot: string;
+            note?: string | null;
+            passed?: boolean | null;
+            rubricSnapshot?: string | null;
+            /** Format: uuid */
+            runId: string;
+            score?: number | null;
+            /** Format: date-time */
+            settledAt?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+            weight: number;
+        };
+        EvalCaseViewDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            datasetId: string;
+            expectedOutput?: string | null;
+            id: string;
+            input: string;
+            orderIndex: number;
+            rubric?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+            weight: number;
+        };
+        EvalDatasetListDto: {
+            items: components["schemas"]["EvalDatasetViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        EvalDatasetStatsDto: {
+            /** Format: uuid */
+            datasetId: string;
+            items: components["schemas"]["EvalRunTrendPointDto"][];
+        };
+        EvalDatasetViewDto: {
+            /** @description 用例数量 */
+            caseCount: number;
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: string;
+            description?: string | null;
+            id: string;
+            /** @description 最近一次运行摘要（无运行时为 null） */
+            latestRun?: components["schemas"]["EvalRunViewDto"] | null;
+            name: string;
+            /** @enum {string} */
+            scope: "private" | "team";
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        EvalRunDetailDto: {
+            /** Format: date-time */
+            completedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: string;
+            /** Format: uuid */
+            datasetId: string;
+            failedCases: number;
+            id: string;
+            /** @enum {string} */
+            mode: "manual";
+            note?: string | null;
+            /** @description 加权通过率（0~100，两位小数）；无已结算样本时为 null */
+            passRate?: number | null;
+            passedCases: number;
+            results: components["schemas"]["EvalCaseResultViewDto"][];
+            settledCases: number;
+            /** Format: date-time */
+            startedAt: string;
+            /** @enum {string} */
+            status: "running" | "completed" | "cancelled";
+            totalCases: number;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        EvalRunListDto: {
+            items: components["schemas"]["EvalRunViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        EvalRunTrendPointDto: {
+            /** Format: date-time */
+            completedAt?: string | null;
+            /** @description 加权通过率（0~100，两位小数） */
+            passRate?: number | null;
+            passedCases: number;
+            runId: string;
+            totalCases: number;
+        };
+        EvalRunViewDto: {
+            /** Format: date-time */
+            completedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: string;
+            /** Format: uuid */
+            datasetId: string;
+            failedCases: number;
+            id: string;
+            /** @enum {string} */
+            mode: "manual";
+            note?: string | null;
+            /** @description 加权通过率（0~100，两位小数）；无已结算样本时为 null */
+            passRate?: number | null;
+            passedCases: number;
+            settledCases: number;
+            /** Format: date-time */
+            startedAt: string;
+            /** @enum {string} */
+            status: "running" | "completed" | "cancelled";
+            totalCases: number;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        EvaluateGuardrailDto: {
+            /**
+             * @description 内容方向：input（用户输入）/ output（模型输出）
+             * @enum {string}
+             */
+            direction: "input" | "output";
+            /**
+             * @description true 时把本次命中写入 guardrail_hits；默认只预览不落库
+             * @default false
+             */
+            persist?: boolean;
+            /** @description 待评估文本（≤20000 字符） */
+            text: string;
+        };
         EventSubscriptionCreateResponseDto: {
             /** @description 服务端生成的 32 字节十六进制 secret —— 仅在本响应中返回一次。调用方自带 secret 时不出现。 */
             generatedSecret?: string;
@@ -19134,6 +20925,10 @@ export interface components {
             /** @description 父运行 id（必须与 nodeRunId 同属一条 run） */
             runId: string;
         };
+        FulfillServiceRequestDto: {
+            /** @description 完成说明 */
+            note?: string | null;
+        };
         GateApprovalDecideResponseDto: {
             /**
              * @description 处置动作：succeeded=允许并落 succeeded / failed=拒绝并落 failed / idempotent_terminal=重复同向处置（幂等，未再写库）
@@ -19310,6 +21105,91 @@ export interface components {
             candidateGroups: number;
             lowImportance: number;
             superseded: number;
+        };
+        GuardrailEvaluateHitDto: {
+            /** @enum {string} */
+            action: "block" | "redact" | "flag";
+            /** @description 脱敏后的命中片段（≤500 字符） */
+            excerpt: string;
+            policyId: string;
+            policyName: string;
+            ruleLabel: string;
+        };
+        GuardrailEvaluateResultDto: {
+            /**
+             * @description 整体结论：block > redact > flag > allow
+             * @enum {string}
+             */
+            action: "block" | "redact" | "flag" | "allow";
+            /** @description 是否命中任一 block 策略 */
+            blocked: boolean;
+            hits: components["schemas"]["GuardrailEvaluateHitDto"][];
+            /** @description 输出文本（仅 redact 结论为脱敏后文本） */
+            output: string;
+        };
+        GuardrailHitListDto: {
+            items: components["schemas"]["GuardrailHitViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        GuardrailHitViewDto: {
+            /** @enum {string} */
+            action: "block" | "redact" | "flag";
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            direction: "input" | "output" | "both";
+            excerpt: string;
+            id: string;
+            policyId?: string | null;
+            policyName: string;
+            ruleLabel: string;
+            source: string;
+            userId?: string | null;
+        };
+        GuardrailPolicyListDto: {
+            items: components["schemas"]["GuardrailPolicyViewDto"][];
+            total: number;
+        };
+        GuardrailPolicyViewDto: {
+            /** @enum {string} */
+            action: "block" | "redact" | "flag";
+            builtin: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: string;
+            description?: string | null;
+            /** @enum {string} */
+            direction: "input" | "output" | "both";
+            enabled: boolean;
+            id: string;
+            name: string;
+            priority: number;
+            rules: components["schemas"]["GuardrailRuleViewDto"][];
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        GuardrailRuleDto: {
+            /** @description keyword / regex 是否区分大小写；缺省 false */
+            caseSensitive?: boolean;
+            /** @description 命中记录展示的规则标签 */
+            label?: string;
+            /** @description keyword / regex 的匹配模式；pii / secret 忽略 */
+            pattern?: string;
+            /** @description redact 动作下的替换文本；缺省 [REDACTED] */
+            replacement?: string;
+            /** @enum {string} */
+            type: "keyword" | "regex" | "pii" | "secret";
+        };
+        GuardrailRuleViewDto: {
+            caseSensitive?: boolean;
+            label?: string;
+            pattern?: string;
+            replacement?: string;
+            /** @enum {string} */
+            type: "keyword" | "regex" | "pii" | "secret";
         };
         HealthComponentDto: {
             details?: string;
@@ -19670,6 +21550,65 @@ export interface components {
             /** @description 要调用的工具名 */
             toolName: string;
         };
+        KbCommentListDto: {
+            items: components["schemas"]["KbCommentListItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        KbCommentListItemDto: {
+            anchor?: string | null;
+            authorUserId: string;
+            content: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            docId: string;
+            id: string;
+            mentionUserIds: string[];
+            /** Format: uuid */
+            parentId?: string | null;
+            /** @description 直接回复（子评论）数量 */
+            replyCount: number;
+            /** Format: date-time */
+            resolvedAt?: string | null;
+            resolvedByUserId?: string | null;
+            /** @enum {string} */
+            status: "open" | "resolved";
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        KbCommentSummaryDto: {
+            /** @description 待处理（open）数量 */
+            open: number;
+            /** @description 参与评论的去重作者数 */
+            participants: number;
+            /** @description 已解决（resolved）数量 */
+            resolved: number;
+            /** @description 评论总数（含回复） */
+            total: number;
+        };
+        KbCommentViewDto: {
+            anchor?: string | null;
+            authorUserId: string;
+            content: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            docId: string;
+            id: string;
+            mentionUserIds: string[];
+            /** Format: uuid */
+            parentId?: string | null;
+            /** Format: date-time */
+            resolvedAt?: string | null;
+            resolvedByUserId?: string | null;
+            /** @enum {string} */
+            status: "open" | "resolved";
+            /** Format: date-time */
+            updatedAt: string;
+        };
         KbDocPageDto: {
             data: components["schemas"]["KbDocResponseDto"][];
             /** @description 当前页码 */
@@ -19798,6 +21737,65 @@ export interface components {
             /** @description 生成或更新的知识文档 id */
             docId?: string | null;
             source: components["schemas"]["KbSourceViewDto"];
+        };
+        KbIngestScheduleListDto: {
+            items: components["schemas"]["KbIngestScheduleViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        KbIngestScheduleRunListDto: {
+            items: components["schemas"]["KbIngestScheduleRunViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        KbIngestScheduleRunViewDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** @description 本次 upsert 的知识文档数 */
+            documentsUpserted: number;
+            errorMessage?: string | null;
+            /** Format: date-time */
+            finishedAt: string;
+            id: string;
+            /** Format: uuid */
+            scheduleId: string;
+            /** Format: uuid */
+            sourceId: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** @enum {string} */
+            status: "ok" | "failed";
+        };
+        KbIngestScheduleViewDto: {
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: string;
+            enabled: boolean;
+            id: string;
+            /** @description 同步间隔（分钟） */
+            intervalMinutes: number;
+            lastError?: string | null;
+            /** Format: date-time */
+            lastRunAt?: string | null;
+            /**
+             * @description 最近一次运行状态；从未运行为 null
+             * @enum {string|null}
+             */
+            lastStatus?: "ok" | "failed" | null;
+            /** Format: date-time */
+            nextRunAt: string;
+            /** Format: uuid */
+            sourceId: string;
+            /** @description 来源标题摘要（来源未命名或已删除时为 null） */
+            sourceTitle?: string | null;
+            /** @description 来源 URL 摘要（来源已删除时为 null） */
+            sourceUrl?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
         };
         KbSourceListDto: {
             items: components["schemas"]["KbSourceViewDto"][];
@@ -21188,11 +23186,82 @@ export interface components {
             total: number;
             totalPages: number;
         };
+        PatchComplianceCheckResultDto: {
+            /** @description 证据链接或说明（null / 空串 = 清空；缺省 = 保留原值） */
+            evidence?: string | null;
+            /** @description 备注（null / 空串 = 清空；缺省 = 保留原值） */
+            note?: string | null;
+            /** @description 是否通过（true 通过 / false 不通过） */
+            passed: boolean;
+        };
         PatchOnboardingRunItemDto: {
             /** @description 是否已完成 */
             done?: boolean;
             /** @description 备注（null / 空串 = 清空） */
             note?: string | null;
+        };
+        PersonalAutomationActionConfigDto: {
+            body?: string;
+            title?: string;
+        };
+        PersonalAutomationListDto: {
+            items: components["schemas"]["PersonalAutomationViewDto"][];
+        };
+        PersonalAutomationRunListDto: {
+            items: components["schemas"]["PersonalAutomationRunViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        PersonalAutomationRunViewDto: {
+            /** @enum {string} */
+            actionType: "notify" | "record";
+            automationId: string;
+            /** Format: date-time */
+            createdAt: string;
+            detail?: string | null;
+            /** Format: date-time */
+            finishedAt: string;
+            id: string;
+            ownerUserId: string;
+            payload: Record<string, never>;
+            /** Format: date-time */
+            startedAt: string;
+            /** @enum {string} */
+            status: "ok" | "failed" | "skipped";
+            /** @enum {string} */
+            triggerType: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual";
+        };
+        PersonalAutomationTriggerConfigDto: {
+            /** @description schedule 触发的 cron 表达式（5 或 6 段，仅存储不调度） */
+            cron?: string;
+            /** @description mention 触发可选的关键词 */
+            keyword?: string;
+            /** @description task_failed / approval_pending 触发可选的关联项目 id */
+            projectId?: string;
+            /** @description task_failed 触发可选的关联任务 id */
+            taskId?: string;
+        };
+        PersonalAutomationViewDto: {
+            actionConfig: Record<string, never>;
+            /** @enum {string} */
+            actionType: "notify" | "record";
+            /** Format: date-time */
+            createdAt: string;
+            description?: string | null;
+            enabled: boolean;
+            id: string;
+            /** Format: date-time */
+            lastRunAt?: string | null;
+            name: string;
+            ownerUserId: string;
+            runCount: number;
+            triggerConfig: Record<string, never>;
+            /** @enum {string} */
+            triggerType: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual";
+            /** Format: date-time */
+            updatedAt: string;
         };
         PlanCardAiSuggestionsDto: {
             /** @description 大模型建议的验收说明 */
@@ -21868,6 +23937,9 @@ export interface components {
              */
             dryRun?: boolean;
         };
+        RunKbIngestScheduleResultDto: {
+            run: components["schemas"]["KbIngestScheduleRunViewDto"];
+        };
         RunPresetListResponseDto: {
             items: components["schemas"]["RunPresetResponseDto"][];
             page: number;
@@ -22192,6 +24264,120 @@ export interface components {
             /** @description 测试通知标题 */
             title: string;
         };
+        ServiceRequestDecisionDto: {
+            /** @description 审批 / 驳回说明 */
+            note?: string | null;
+        };
+        ServiceRequestDetailViewDto: {
+            /** Format: date-time */
+            approvedAt?: string | null;
+            approverUserId?: string | null;
+            assigneeUserId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            decisionNote?: string | null;
+            events: components["schemas"]["ServiceRequestEventViewDto"][];
+            formData: Record<string, never>;
+            fulfillNote?: string | null;
+            /** Format: date-time */
+            fulfilledAt?: string | null;
+            id: string;
+            requesterUserId: string;
+            /** @enum {string} */
+            status: "submitted" | "approved" | "rejected" | "in_progress" | "fulfilled" | "cancelled";
+            templateId: string;
+            /** @description 提交时的模板名快照 */
+            templateName: string;
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ServiceRequestEventViewDto: {
+            /** @enum {string} */
+            action: "submitted" | "approved" | "rejected" | "started" | "fulfilled" | "cancelled";
+            actorUserId: string;
+            /** Format: date-time */
+            createdAt: string;
+            id: string;
+            note?: string | null;
+            requestId: string;
+        };
+        ServiceRequestFieldDto: {
+            /** @description 字段 key（模板内唯一） */
+            key: string;
+            /** @description 字段展示名 */
+            label: string;
+            /** @description 下拉选项（仅 type=select 必填） */
+            options?: string[];
+            /** @description 输入占位提示 */
+            placeholder?: string;
+            /** @description 是否必填，缺省 false */
+            required?: boolean;
+            /**
+             * @description 字段类型
+             * @enum {string}
+             */
+            type: "text" | "textarea" | "number" | "select" | "date" | "checkbox";
+        };
+        ServiceRequestFieldViewDto: {
+            key: string;
+            label: string;
+            /** @description 下拉选项；非 select 字段为空数组 */
+            options: string[];
+            placeholder?: string | null;
+            required: boolean;
+            /** @enum {string} */
+            type: "text" | "textarea" | "number" | "select" | "date" | "checkbox";
+        };
+        ServiceRequestListDto: {
+            items: components["schemas"]["ServiceRequestViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        ServiceRequestTemplateListDto: {
+            items: components["schemas"]["ServiceRequestTemplateViewDto"][];
+        };
+        ServiceRequestTemplateViewDto: {
+            category?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: string;
+            description?: string | null;
+            enabled: boolean;
+            fields: components["schemas"]["ServiceRequestFieldViewDto"][];
+            icon?: string | null;
+            id: string;
+            name: string;
+            /** @description SLA 小时数；null = 未设置 */
+            slaHours?: number | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ServiceRequestViewDto: {
+            /** Format: date-time */
+            approvedAt?: string | null;
+            approverUserId?: string | null;
+            assigneeUserId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            decisionNote?: string | null;
+            formData: Record<string, never>;
+            fulfillNote?: string | null;
+            /** Format: date-time */
+            fulfilledAt?: string | null;
+            id: string;
+            requesterUserId: string;
+            /** @enum {string} */
+            status: "submitted" | "approved" | "rejected" | "in_progress" | "fulfilled" | "cancelled";
+            templateId: string;
+            /** @description 提交时的模板名快照 */
+            templateName: string;
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         SessionRevokeResponseDto: {
             /** @description false = 非法 id（非整数）；true = 已吊销或本就不属于该用户路径的幂等结果 */
             success: boolean;
@@ -22326,6 +24512,37 @@ export interface components {
             summary: string;
             teamKey: string | null;
             toUserId: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ShiftSwapListDto: {
+            items: components["schemas"]["ShiftSwapViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        ShiftSwapViewDto: {
+            /** Format: date-time */
+            adminDecidedAt?: string | null;
+            adminDecidedByUserId?: number | null;
+            adminNote?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            id: string;
+            overrideId?: string | null;
+            /** Format: date-time */
+            peerRespondedAt?: string | null;
+            reason?: string | null;
+            requesterUserId: number;
+            scheduleId: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** @enum {string} */
+            status: "pending_peer" | "pending_admin" | "approved" | "rejected" | "cancelled";
+            targetUserId: number;
             /** Format: date-time */
             updatedAt: string;
         };
@@ -22699,6 +24916,12 @@ export interface components {
             /** @description 跨 run trace ID（入口未传时由服务生成） */
             traceId?: string;
         };
+        StartServiceRequestDto: {
+            /** @description 处理人用户 id；缺省为当前管理员 */
+            assigneeUserId?: string | null;
+            /** @description 开始处理说明 */
+            note?: string | null;
+        };
         SubagentMessageDto: {
             /** @description 发给子代理的消息正文（1..4000 字） */
             message: string;
@@ -22724,6 +24947,16 @@ export interface components {
             reasonTags?: ("irrelevant" | "incorrect" | "slow" | "verbose" | "format" | "other")[];
             /** @description 会话 id；与 messageRef 必须成对出现（只给一个由服务层返回 AGENT_FEEDBACK_PAIR_INVALID） */
             sessionId?: string | null;
+        };
+        SubmitEvalResultDto: {
+            /** @description 模型实际输出（可选；运行未完成前可覆盖提交） */
+            actualOutput?: string | null;
+            /** @description 备注 / 失败原因（可选） */
+            note?: string | null;
+            /** @description 是否通过（必填） */
+            passed: boolean;
+            /** @description 人工评分 0~100（可选） */
+            score?: number | null;
         };
         SubscriptionListDto: {
             data: components["schemas"]["SubscriptionViewDto"][];
@@ -23419,6 +25652,10 @@ export interface components {
             /** @description true = 勾选完成；false = 回到待办 */
             done: boolean;
         };
+        TogglePersonalAutomationDto: {
+            /** @description 目标启用状态 */
+            enabled: boolean;
+        };
         TotpCodeDto: {
             /**
              * @description 6 位 TOTP 动态验证码
@@ -23496,6 +25733,14 @@ export interface components {
             slaAt?: string | null;
             /** @enum {string} */
             to: "created" | "assigned" | "running" | "blocked" | "escalated" | "done" | "failed" | "cancelled";
+        };
+        TriageUserFeedbackDto: {
+            /** @description 管理员处理备注；传 null 或空串清空 */
+            adminNote?: string | null;
+            /** @enum {string} */
+            priority?: "low" | "normal" | "high" | "urgent";
+            /** @enum {string} */
+            status: "triaged" | "planned" | "in_progress" | "resolved" | "closed";
         };
         TriggerConfigDto: {
             /** @description cron 表达式 */
@@ -23602,6 +25847,20 @@ export interface components {
             priority?: number;
             scheduleId?: string;
             sourcePrefixes?: string[];
+        };
+        UpdateAnnouncementDto: {
+            audienceProjectIds?: string[];
+            audienceRoles?: string[];
+            /** @enum {string} */
+            audienceType?: "all" | "role" | "project";
+            category?: string | null;
+            content?: string;
+            /** @description 过期时间（ISO 8601）；null 表示清除过期时间；若提供必须晚于当前时间 */
+            expiresAt?: string | null;
+            pinned?: boolean;
+            /** @enum {string} */
+            priority?: "normal" | "important" | "urgent";
+            title?: string;
         };
         UpdateAppClientRedirectUrisDto: {
             /** @description 新的完整回调白名单（整份替换）。空数组 = 清空，之后任何回调都不匹配 */
@@ -23746,6 +26005,15 @@ export interface components {
             /** @description 启用/停用该渠道 */
             enabled?: boolean;
         };
+        UpdateComplianceCheckTemplateDto: {
+            category?: string | null;
+            description?: string | null;
+            /** @description 是否启用 */
+            enabled?: boolean;
+            /** @description 整组替换检查项（key 不得重复） */
+            items?: components["schemas"]["ComplianceCheckTemplateItemDto"][];
+            name?: string;
+        };
         UpdateDeliveryDto: {
             /** @description cron 表达式（5 段） */
             cronExpression?: string;
@@ -23821,6 +26089,19 @@ export interface components {
             /** @description 触发器配置列表 */
             triggerConfig?: components["schemas"]["TriggerConfigDto"][];
         };
+        UpdateEvalCaseDto: {
+            expectedOutput?: string | null;
+            input?: string;
+            orderIndex?: number;
+            rubric?: string | null;
+            weight?: number;
+        };
+        UpdateEvalDatasetDto: {
+            description?: string | null;
+            name?: string;
+            /** @enum {string} */
+            scope?: "private" | "team";
+        };
         UpdateExecutorPackageDto: {
             /** @description 校验和 */
             checksum?: string;
@@ -23867,6 +26148,23 @@ export interface components {
             /** @description 目标标题 */
             title?: string;
         };
+        UpdateGuardrailPolicyDto: {
+            /** @enum {string} */
+            action?: "block" | "redact" | "flag";
+            description?: string | null;
+            /** @enum {string} */
+            direction?: "input" | "output" | "both";
+            enabled?: boolean;
+            name?: string;
+            priority?: number;
+            rules?: components["schemas"]["GuardrailRuleDto"][];
+        };
+        UpdateKbCommentDto: {
+            /** @description 引用片段 / 章节锚点（传 null 清空） */
+            anchor?: string | null;
+            /** @description 评论正文 */
+            content?: string;
+        };
         UpdateKbDocDto: {
             /** @description 额外授权用户 id 列表 */
             aclUserIds?: number[];
@@ -23901,6 +26199,17 @@ export interface components {
             notes?: string | null;
             /** @description 新负责人用户 id（十进制用户主键字符串） */
             ownerUserId?: string;
+        };
+        UpdateKbIngestScheduleDto: {
+            /** @description 是否启用 */
+            enabled?: boolean;
+            /** @description 同步间隔（分钟，5~10080） */
+            intervalMinutes?: number;
+            /**
+             * Format: date-time
+             * @description 显式指定下次运行时间（ISO 8601）；缺省按当前状态推导
+             */
+            nextRunAt?: string;
         };
         UpdateMcpClientDto: {
             /** @description 是否允许私网/回环目标 */
@@ -24014,6 +26323,16 @@ export interface components {
             rotationPeriod?: "daily" | "weekly";
             timezone?: string;
         };
+        UpdatePersonalAutomationDto: {
+            actionConfig?: components["schemas"]["PersonalAutomationActionConfigDto"];
+            /** @enum {string} */
+            actionType?: "notify" | "record";
+            description?: string | null;
+            name?: string;
+            triggerConfig?: components["schemas"]["PersonalAutomationTriggerConfigDto"];
+            /** @enum {string} */
+            triggerType?: "task_failed" | "approval_pending" | "mention" | "schedule" | "manual";
+        };
         UpdatePrivateMemoryDto: {
             /** @description 新记忆正文（服务端 trim 后非空；不传则不改） */
             content?: string;
@@ -24075,6 +26394,17 @@ export interface components {
         UpdateRunPresetScheduleDto: {
             cronExpression?: string;
             enabled?: boolean;
+        };
+        UpdateServiceRequestTemplateDto: {
+            category?: string | null;
+            description?: string | null;
+            /** @description 是否启用 */
+            enabled?: boolean;
+            /** @description 整组替换字段定义数组 */
+            fields?: components["schemas"]["ServiceRequestFieldDto"][];
+            icon?: string | null;
+            name?: string;
+            slaHours?: number | null;
         };
         UpdateShiftHandoffDto: {
             /** @description 交接摘要（纯文本） */
@@ -24267,6 +26597,14 @@ export interface components {
             /** @example admin */
             username?: string;
         };
+        UpdateUserFeedbackDto: {
+            /** @enum {string} */
+            category?: "bug" | "feature" | "improvement" | "question" | "other";
+            /** @description 可选联系方式；传 null 或空串清空 */
+            contact?: string | null;
+            content?: string;
+            title?: string;
+        };
         UpgradeAllCoverageDto: {
             /** @description FAILED 行数（恒排除，应走显式重新部署） */
             failed: number;
@@ -24443,6 +26781,63 @@ export interface components {
         UserDeleteResponseDto: {
             /** @enum {boolean} */
             deleted: true;
+        };
+        UserFeedbackListDto: {
+            items: components["schemas"]["UserFeedbackViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        UserFeedbackStatsDto: {
+            /** @description 按类别计数 */
+            byCategory: {
+                [key: string]: number;
+            };
+            /** @description 按状态计数 */
+            byStatus: {
+                [key: string]: number;
+            };
+            total: number;
+        };
+        UserFeedbackViewDto: {
+            adminNote?: string | null;
+            /** @description 是否匿名提交 */
+            anonymous: boolean;
+            /** @description 当前用户是否可编辑 / 删除（创建者且 status=open，或 ADMIN） */
+            canEdit: boolean;
+            /** @enum {string} */
+            category: "bug" | "feature" | "improvement" | "question" | "other";
+            /** @description 联系方式；匿名条目仅创建者与 ADMIN 可见，其余为 null */
+            contact?: string | null;
+            content: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description 提交人用户 id；匿名条目仅创建者与 ADMIN 可见，其余为 null */
+            createdByUserId?: string | null;
+            id: string;
+            /** @enum {string} */
+            priority: "low" | "normal" | "high" | "urgent";
+            /** Format: date-time */
+            resolvedAt?: string | null;
+            /** @enum {string} */
+            status: "open" | "triaged" | "planned" | "in_progress" | "resolved" | "closed";
+            title: string;
+            /** Format: date-time */
+            triagedAt?: string | null;
+            triagedByUserId?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description 投票数 */
+            voteCount: number;
+            /** @description 当前用户是否已投票 */
+            voted: boolean;
+        };
+        UserFeedbackVoteResultDto: {
+            /** @description 操作后的总票数（votes 表 count(*) 重算） */
+            voteCount: number;
+            /** @description 操作后当前用户是否处于已投状态 */
+            voted: boolean;
         };
         UserNotificationItemDto: {
             /**
@@ -25398,6 +27793,353 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CollabPollResponseDto"];
+                };
+            };
+        };
+    };
+    AgentEvalsController_removeCase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentEvalsController_updateCase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEvalCaseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalCaseViewDto"];
+                };
+            };
+        };
+    };
+    AgentEvalsController_listDatasets: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按可见范围过滤 */
+                scope?: "private" | "team";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalDatasetListDto"];
+                };
+            };
+        };
+    };
+    AgentEvalsController_createDataset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEvalDatasetDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalDatasetViewDto"];
+                };
+            };
+        };
+    };
+    AgentEvalsController_getDataset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalDatasetViewDto"];
+                };
+            };
+        };
+    };
+    AgentEvalsController_removeDataset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentEvalsController_updateDataset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEvalDatasetDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalDatasetViewDto"];
+                };
+            };
+        };
+    };
+    AgentEvalsController_listCases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalCaseListDto"];
+                };
+            };
+        };
+    };
+    AgentEvalsController_createCase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEvalCaseDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalCaseViewDto"];
+                };
+            };
+        };
+    };
+    AgentEvalsController_createRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEvalRunDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunDetailDto"];
+                };
+            };
+        };
+    };
+    AgentEvalsController_getDatasetStats: {
+        parameters: {
+            query?: {
+                /** @description 返回最近 N 次已完成运行（默认 20） */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalDatasetStatsDto"];
+                };
+            };
+        };
+    };
+    AgentEvalsController_listRuns: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按评测集过滤；不传时返回当前用户可见评测集的运行 */
+                datasetId?: string;
+                /** @description 按运行状态过滤 */
+                status?: "running" | "completed" | "cancelled";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunListDto"];
+                };
+            };
+        };
+    };
+    AgentEvalsController_getRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunDetailDto"];
+                };
+            };
+        };
+    };
+    AgentEvalsController_cancelRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunViewDto"];
+                };
+            };
+        };
+    };
+    AgentEvalsController_submitResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+                resultId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitEvalResultDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunDetailDto"];
                 };
             };
         };
@@ -27505,6 +30247,205 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AlertsWebhookResponseDto"];
+                };
+            };
+        };
+    };
+    AnnouncementsController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                status?: "draft" | "published" | "archived";
+                category?: string;
+                /** @description true 时只返回置顶公告 */
+                pinned?: boolean;
+                /** @description all 仅 ADMIN 生效：查看全部公告（含草稿 / 归档） */
+                scope?: "visible" | "all";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementListDto"];
+                };
+            };
+        };
+    };
+    AnnouncementsController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAnnouncementDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementViewDto"];
+                };
+            };
+        };
+    };
+    AnnouncementsController_unreadCount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementUnreadCountDto"];
+                };
+            };
+        };
+    };
+    AnnouncementsController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementViewDto"];
+                };
+            };
+        };
+    };
+    AnnouncementsController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AnnouncementsController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAnnouncementDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementViewDto"];
+                };
+            };
+        };
+    };
+    AnnouncementsController_archive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementViewDto"];
+                };
+            };
+        };
+    };
+    AnnouncementsController_publish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementViewDto"];
+                };
+            };
+        };
+    };
+    AnnouncementsController_markRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementReadResultDto"];
                 };
             };
         };
@@ -30720,6 +33661,297 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LedgerEntryDto"];
                 };
+            };
+        };
+    };
+    ComplianceChecksController_listRuns: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按状态过滤 */
+                status?: "in_progress" | "completed";
+                /** @description 按模板 id 过滤 */
+                templateId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceCheckRunListDto"];
+                };
+            };
+        };
+    };
+    ComplianceChecksController_startRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateComplianceCheckRunDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceCheckRunDetailDto"];
+                };
+            };
+        };
+    };
+    ComplianceChecksController_getRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceCheckRunDetailDto"];
+                };
+            };
+            /** @description COMPLIANCE_CHECK_RUN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ComplianceChecksController_completeRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceCheckRunDetailDto"];
+                };
+            };
+            /** @description COMPLIANCE_CHECK_RUN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ComplianceChecksController_patchResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+                resultId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchComplianceCheckResultDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceCheckRunDetailDto"];
+                };
+            };
+        };
+    };
+    ComplianceChecksController_listTemplates: {
+        parameters: {
+            query?: {
+                /** @description ADMIN 为 true 时包含已停用模板；非管理员始终只看启用模板 */
+                includeDisabled?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceCheckTemplateListDto"];
+                };
+            };
+        };
+    };
+    ComplianceChecksController_createTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateComplianceCheckTemplateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceCheckTemplateViewDto"];
+                };
+            };
+        };
+    };
+    ComplianceChecksController_getTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceCheckTemplateViewDto"];
+                };
+            };
+            /** @description COMPLIANCE_CHECK_TEMPLATE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ComplianceChecksController_removeTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COMPLIANCE_CHECK_TEMPLATE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ComplianceChecksController_updateTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateComplianceCheckTemplateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceCheckTemplateViewDto"];
+                };
+            };
+            /** @description COMPLIANCE_CHECK_TEMPLATE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ComplianceChecksController_templateStats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceCheckTemplateStatsDto"];
+                };
+            };
+            /** @description COMPLIANCE_CHECK_TEMPLATE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -35997,6 +39229,240 @@ export interface operations {
             };
         };
     };
+    GuardrailsController_evaluate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvaluateGuardrailDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardrailEvaluateResultDto"];
+                };
+            };
+            /** @description GUARDRAIL_INVALID_RULE */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GuardrailsController_listHits: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按策略 id 过滤 */
+                policyId?: string;
+                direction?: "input" | "output" | "both";
+                action?: "block" | "redact" | "flag";
+                /** @description 命中时间下界（含） */
+                from?: string;
+                /** @description 命中时间上界（含） */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardrailHitListDto"];
+                };
+            };
+        };
+    };
+    GuardrailsController_listPolicies: {
+        parameters: {
+            query?: {
+                /** @description true 只看启用，false 只看停用 */
+                enabled?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardrailPolicyListDto"];
+                };
+            };
+        };
+    };
+    GuardrailsController_createPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGuardrailPolicyDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardrailPolicyViewDto"];
+                };
+            };
+            /** @description GUARDRAIL_INVALID_RULE / GUARDRAIL_INVALID_PATTERN */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description GUARDRAIL_DUPLICATE_NAME */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GuardrailsController_getPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardrailPolicyViewDto"];
+                };
+            };
+            /** @description GUARDRAIL_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GuardrailsController_deletePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 非管理员 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description GUARDRAIL_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description GUARDRAIL_INVALID_STATE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GuardrailsController_updatePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateGuardrailPolicyDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardrailPolicyViewDto"];
+                };
+            };
+            /** @description GUARDRAIL_INVALID_RULE / GUARDRAIL_INVALID_PATTERN */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description GUARDRAIL_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description GUARDRAIL_DUPLICATE_NAME / GUARDRAIL_INVALID_STATE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HealthController_health: {
         parameters: {
             query?: never;
@@ -36296,6 +39762,187 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    KbCommentsController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按知识库文档 id 过滤（给出时校验文档存在） */
+                docId?: string;
+                /** @description 按评论状态过滤 */
+                status?: "open" | "resolved";
+                /** @description true 时只返回当前用户作者的评论 */
+                mine?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbCommentListDto"];
+                };
+            };
+        };
+    };
+    KbCommentsController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateKbCommentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbCommentViewDto"];
+                };
+            };
+        };
+    };
+    KbCommentsController_summary: {
+        parameters: {
+            query: {
+                /** @description 知识库文档 id */
+                docId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbCommentSummaryDto"];
+                };
+            };
+        };
+    };
+    KbCommentsController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbCommentViewDto"];
+                };
+            };
+        };
+    };
+    KbCommentsController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbCommentsController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateKbCommentDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbCommentViewDto"];
+                };
+            };
+        };
+    };
+    KbCommentsController_reopen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbCommentViewDto"];
+                };
+            };
+        };
+    };
+    KbCommentsController_resolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbCommentViewDto"];
+                };
             };
         };
     };
@@ -36765,6 +40412,183 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["KbDocVersionResponseDto"];
                 };
+            };
+        };
+    };
+    KbIngestScheduleController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbIngestScheduleListDto"];
+                };
+            };
+        };
+    };
+    KbIngestScheduleController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateKbIngestScheduleDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbIngestScheduleViewDto"];
+                };
+            };
+            /** @description KB_INGEST_SCHEDULE_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_INGEST_SCHEDULE_SOURCE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbIngestScheduleController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_INGEST_SCHEDULE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbIngestScheduleController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateKbIngestScheduleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbIngestScheduleViewDto"];
+                };
+            };
+            /** @description KB_INGEST_SCHEDULE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbIngestScheduleController_runNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunKbIngestScheduleResultDto"];
+                };
+            };
+            /** @description KB_INGEST_SCHEDULE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbIngestScheduleController_listRuns: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbIngestScheduleRunListDto"];
+                };
+            };
+            /** @description KB_INGEST_SCHEDULE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -40550,6 +44374,208 @@ export interface operations {
             };
         };
     };
+    PersonalAutomationsController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAutomationListDto"];
+                };
+            };
+        };
+    };
+    PersonalAutomationsController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePersonalAutomationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAutomationViewDto"];
+                };
+            };
+        };
+    };
+    PersonalAutomationsController_listAllRuns: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                status?: "ok" | "failed" | "skipped";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAutomationRunListDto"];
+                };
+            };
+        };
+    };
+    PersonalAutomationsController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAutomationViewDto"];
+                };
+            };
+        };
+    };
+    PersonalAutomationsController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PersonalAutomationsController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePersonalAutomationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAutomationViewDto"];
+                };
+            };
+        };
+    };
+    PersonalAutomationsController_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAutomationRunViewDto"];
+                };
+            };
+        };
+    };
+    PersonalAutomationsController_listRuns: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                status?: "ok" | "failed" | "skipped";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAutomationRunListDto"];
+                };
+            };
+        };
+    };
+    PersonalAutomationsController_toggle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TogglePersonalAutomationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAutomationViewDto"];
+                };
+            };
+        };
+    };
     PrivacyController_list: {
         parameters: {
             query?: {
@@ -41645,6 +45671,359 @@ export interface operations {
             };
         };
     };
+    ServiceRequestsController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 视角：mine = 我提交的（默认）；all = 全量（仅 ADMIN 生效） */
+                scope?: "mine" | "all";
+                /** @description 按状态过滤 */
+                status?: "submitted" | "approved" | "rejected" | "in_progress" | "fulfilled" | "cancelled";
+                /** @description 按模板过滤 */
+                templateId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceRequestListDto"];
+                };
+            };
+        };
+    };
+    ServiceRequestsController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceRequestDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceRequestViewDto"];
+                };
+            };
+        };
+    };
+    ServiceRequestsController_listTemplates: {
+        parameters: {
+            query?: {
+                /** @description ADMIN 传 true 时包含已停用模板；非管理员恒只看启用模板 */
+                includeDisabled?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceRequestTemplateListDto"];
+                };
+            };
+        };
+    };
+    ServiceRequestsController_createTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceRequestTemplateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceRequestTemplateViewDto"];
+                };
+            };
+        };
+    };
+    ServiceRequestsController_getTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceRequestTemplateViewDto"];
+                };
+            };
+            /** @description SERVICE_REQUEST_TEMPLATE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ServiceRequestsController_removeTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description SERVICE_REQUEST_TEMPLATE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ServiceRequestsController_updateTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateServiceRequestTemplateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceRequestTemplateViewDto"];
+                };
+            };
+            /** @description SERVICE_REQUEST_TEMPLATE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ServiceRequestsController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceRequestDetailViewDto"];
+                };
+            };
+            /** @description SERVICE_REQUEST_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ServiceRequestsController_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceRequestDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceRequestViewDto"];
+                };
+            };
+            /** @description SERVICE_REQUEST_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ServiceRequestsController_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceRequestViewDto"];
+                };
+            };
+        };
+    };
+    ServiceRequestsController_fulfill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillServiceRequestDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceRequestViewDto"];
+                };
+            };
+        };
+    };
+    ServiceRequestsController_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceRequestDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceRequestViewDto"];
+                };
+            };
+            /** @description SERVICE_REQUEST_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ServiceRequestsController_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartServiceRequestDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceRequestViewDto"];
+                };
+            };
+            /** @description SERVICE_REQUEST_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     ShiftHandoffController_list: {
         parameters: {
             query?: {
@@ -41821,6 +46200,162 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShiftHandoffViewDto"];
+                };
+            };
+        };
+    };
+    ShiftSwapController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description mine=我发起或参与；to_review=待我确认（target 且 pending_peer）；all=全部（仅 ADMIN） */
+                scope?: "mine" | "to_review" | "all";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftSwapListDto"];
+                };
+            };
+        };
+    };
+    ShiftSwapController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateShiftSwapDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftSwapViewDto"];
+                };
+            };
+        };
+    };
+    ShiftSwapController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftSwapViewDto"];
+                };
+            };
+        };
+    };
+    ShiftSwapController_accept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftSwapViewDto"];
+                };
+            };
+        };
+    };
+    ShiftSwapController_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftSwapViewDto"];
+                };
+            };
+        };
+    };
+    ShiftSwapController_decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideShiftSwapDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftSwapViewDto"];
+                };
+            };
+        };
+    };
+    ShiftSwapController_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftSwapViewDto"];
                 };
             };
         };
@@ -43999,6 +48534,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebhookSecretResponseDto"];
+                };
+            };
+        };
+    };
+    UserFeedbackController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                status?: "open" | "triaged" | "planned" | "in_progress" | "resolved" | "closed";
+                category?: "bug" | "feature" | "improvement" | "question" | "other";
+                /** @description true 时只返回当前用户提交的反馈 */
+                mine?: boolean;
+                /** @description recent = 按创建时间倒序；votes = 按票数倒序 */
+                sort?: "recent" | "votes";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserFeedbackListDto"];
+                };
+            };
+        };
+    };
+    UserFeedbackController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserFeedbackDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserFeedbackViewDto"];
+                };
+            };
+        };
+    };
+    UserFeedbackController_stats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserFeedbackStatsDto"];
+                };
+            };
+        };
+    };
+    UserFeedbackController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserFeedbackViewDto"];
+                };
+            };
+        };
+    };
+    UserFeedbackController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserFeedbackController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUserFeedbackDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserFeedbackViewDto"];
+                };
+            };
+        };
+    };
+    UserFeedbackController_triage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TriageUserFeedbackDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserFeedbackViewDto"];
+                };
+            };
+        };
+    };
+    UserFeedbackController_vote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserFeedbackVoteResultDto"];
                 };
             };
         };

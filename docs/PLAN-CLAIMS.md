@@ -291,6 +291,16 @@
 | 1790000000301 | CreateKbDocReviews | W6-8 知识库文档复审 | 已建（W6-8 落盘 `1790000000301-CreateKbDocReviews.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
 | 1790000000302 | CreatePrivacyRequests | W6-9 数据合规导出与匿名化删除 | 已建（W6-9 落盘 `1790000000302-CreatePrivacyRequests.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
 | 1790000000303 | CreateMeetingNotes | W6-10 会议纪要与行动项 | 已建（W6-10 落盘 `1790000000303-CreateMeetingNotes.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
+| 1790000000304 | CreateAnnouncements | W7-1 公司公告与已读回执 | 本轮预留（R44 Wave 7；落盘 `1790000000304-CreateAnnouncements.ts`） |
+| 1790000000305 | CreateKbSourceSchedules | W7-2 知识库采集定时同步计划 | 本轮预留（R44 Wave 7；落盘 `1790000000305-CreateKbSourceSchedules.ts`） |
+| 1790000000306 | CreateGuardrails | W7-3 内容安全护栏策略与命中记录 | 本轮预留（R44 Wave 7；落盘 `1790000000306-CreateGuardrails.ts`） |
+| 1790000000307 | CreateAgentEvals | W7-4 数字员工评测集与回归运行 | 本轮预留（R44 Wave 7；落盘 `1790000000307-CreateAgentEvals.ts`） |
+| 1790000000308 | CreateShiftSwaps | W7-5 换班申请与审批 | 本轮预留（R44 Wave 7；落盘 `1790000000308-CreateShiftSwaps.ts`） |
+| 1790000000309 | CreateUserFeedback | W7-6 员工建议与问题反馈箱 | 本轮预留（R44 Wave 7；落盘 `1790000000309-CreateUserFeedback.ts`） |
+| 1790000000310 | CreateKbComments | W7-7 知识库文档评论与批注 | 本轮预留（R44 Wave 7；落盘 `1790000000310-CreateKbComments.ts`） |
+| 1790000000311 | CreateServiceRequests | W7-8 服务台申请单模板与申请 | 本轮预留（R44 Wave 7；落盘 `1790000000311-CreateServiceRequests.ts`） |
+| 1790000000312 | CreateComplianceChecks | W7-9 合规巡检模板、运行与结果 | 本轮预留（R44 Wave 7；落盘 `1790000000312-CreateComplianceChecks.ts`） |
+| 1790000000313 | CreatePersonalAutomations | W7-10 个人自动化规则与运行日志 | 本轮预留（R44 Wave 7；落盘 `1790000000313-CreatePersonalAutomations.ts`） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 
