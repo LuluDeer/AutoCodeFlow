@@ -3,6 +3,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { IsNull, type EntityManager, type Repository } from "typeorm";
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+import { skillScanBlockedException } from "../../common/errors/catalog/skill-scan-codes";
 import {
   isUniqueViolation,
   uniqueConstraintName,
@@ -14,6 +15,7 @@ import {
 import { DomainEventBus } from "../../common/services/domain-event-bus.service";
 import { AuditService } from "../audit/audit.service";
 import { capabilityContentHash } from "./capability-content-hash";
+import { scanCapabilityManifest } from "./skill-security-scan.util";
 import { Capability } from "./entities/capability.entity";
 import {
   CapabilityVersion,
@@ -167,6 +169,24 @@ export class CapabilityVersionService {
       scope: cap.scope,
       source: cap.source,
     });
+    const scanResult = scanCapabilityManifest(cap.manifest);
+    if (scanResult.state === "blocked") {
+      const blocked = scanResult.findings.filter(
+        (finding) => finding.severity === "blocked",
+      ).length;
+      await this.writeAudit("capability.version.publish_blocked", cap, actor, {
+        version,
+        blocked,
+        codes: scanResult.findings
+          .filter((finding) => finding.severity === "blocked")
+          .map((finding) => finding.code),
+      });
+      throw skillScanBlockedException({
+        capabilityId: cap.id,
+        version,
+        blocked,
+      });
+    }
 
     // 预检只为给出干净的 409（不必等唯一索引报错）；并发窗口由下面的 23505 兜住。
     const existing = await this.versions.findOne({
@@ -185,6 +205,8 @@ export class CapabilityVersionService {
         capabilityId: cap.id,
         version,
         contentHash,
+        scanState: scanResult.state,
+        scanFindings: scanResult.findings,
         manifest: cap.manifest,
         scope: cap.scope,
         source: cap.source,
@@ -232,6 +254,7 @@ export class CapabilityVersionService {
     await this.writeAudit("capability.version.publish", cap, actor, {
       version: saved.version,
       contentHash: saved.contentHash,
+      scanState: saved.scanState,
       publishedVersionId: saved.id,
       changelog,
     });
@@ -418,6 +441,8 @@ export class CapabilityVersionService {
       capabilityId: row.capabilityId,
       version: row.version,
       contentHash: row.contentHash,
+      scanState: row.scanState ?? "clean",
+      scanFindings: Array.isArray(row.scanFindings) ? row.scanFindings : [],
       changelog: row.changelog ?? null,
       publishedBy: row.publishedBy ?? null,
       publishedAt: row.publishedAt,

@@ -306,6 +306,7 @@ export default {
   'audit.action.memory_governance_archive': 'Archive memory',
   'audit.action.memory_governance_auto_score': 'Recalculate memory importance',
   'audit.action.memory_governance_merge': 'Merge conflicting memories',
+  'audit.action.memory_governance_memory_consolidate': 'Memory consolidation',
   'audit.action.memory_governance_restore': 'Restore archived memory',
   'audit.action.bulk_ops_delegations_cancel': 'Bulk cancel delegations',
   'audit.action.bulk_ops_notifications': 'Bulk process notifications',

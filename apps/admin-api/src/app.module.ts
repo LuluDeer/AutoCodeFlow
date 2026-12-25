@@ -138,6 +138,12 @@ import { McpClientModule } from "./modules/mcp-client/mcp-client.module";
 import { EmployeeDigestModule } from "./modules/employee-digest/employee-digest.module";
 import { ApprovalCenterModule } from "./modules/approval-center/approval-center.module";
 import { AgentAutonomyModule } from "./modules/agent/autonomy/agent-autonomy.module";
+import { CompactionModule } from "./modules/agent/compaction/compaction.module";
+import { AgentCheckpointsModule } from "./modules/agent/checkpoints/checkpoints.module";
+import { AgentTeamTaskModule } from "./modules/agent/team-task/team-task.module";
+import { KillSwitchModule } from "./modules/agent/kill-switch/kill-switch.module";
+import { AgentTokenMeterModule } from "./modules/agent/token-meter/token-meter.module";
+import { AgentAutoResumeModule } from "./modules/agent/auto-resume/auto-resume.module";
 import { OncallModule } from "./modules/oncall/oncall.module";
 import { ApprovalImModule } from "./modules/approval-im/approval-im.module";
 import { SkillRecommendModule } from "./modules/skill-recommend/skill-recommend.module";
@@ -1025,6 +1031,12 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     EmployeeDigestModule,
     ApprovalCenterModule,
     AgentAutonomyModule,
+    CompactionModule,
+    AgentCheckpointsModule,
+    AgentTeamTaskModule,
+    KillSwitchModule,
+    AgentTokenMeterModule,
+    AgentAutoResumeModule,
     OncallModule,
     ApprovalImModule,
     SkillRecommendModule,

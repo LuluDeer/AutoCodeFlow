@@ -5469,6 +5469,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/capabilities/{id}/versions/{versionId}/security-scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取能力版本的内容安全扫描结论 */
+        get: operations["CapabilitySecurityScanController_getScan"];
+        put?: never;
+        /** 对能力版本做内容安全扫描并保存 scanState/scanFindings（ADMIN） */
+        post: operations["CapabilitySecurityScanController_runScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/a2a/tasks": {
         parameters: {
             query?: never;
@@ -9641,6 +9659,361 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/sessions/{id}/compactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出某会话的上下文压缩账本 */
+        get: operations["AgentCompactionController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/sessions/{id}/compactions/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 触发一次上下文压缩判定（达到阈值才写账本） */
+        post: operations["AgentCompactionController_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/sessions/{id}/checkpoints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出会话的检查点（createdAt 倒序） */
+        get: operations["AgentCheckpointController_list"];
+        put?: never;
+        /** 为会话创建一个步级检查点（快照当前 steps） */
+        post: operations["AgentCheckpointController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/sessions/{id}/checkpoints/{checkpointId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看单个检查点（含 snapshotJson） */
+        get: operations["AgentCheckpointController_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/sessions/{id}/checkpoints/rewind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从检查点 rewind：新会话承载该时点的快照前缀，原会话零改动 */
+        post: operations["AgentCheckpointController_rewind"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/sessions/{id}/checkpoints/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从当前状态或某个检查点 fork 前缀到新会话（原会话零改动） */
+        post: operations["AgentCheckpointController_fork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/team-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出根会话的团队任务（默认排除已删除） */
+        get: operations["AgentTeamTaskController_list"];
+        put?: never;
+        /** 创建团队任务（初始待认领，版本号 1） */
+        post: operations["AgentTeamTaskController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/team-tasks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取单个团队任务（含可认领状态与写作用域告警） */
+        get: operations["AgentTeamTaskController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/team-tasks/{id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按版本号条件认领团队任务 */
+        post: operations["AgentTeamTaskController_claim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/team-tasks/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 完成任务（仅 in_progress 的 owner session） */
+        post: operations["AgentTeamTaskController_complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/team-tasks/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 释放任务：in_progress → pending，清 ownerSessionId */
+        post: operations["AgentTeamTaskController_release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/team-tasks/{id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 重开任务：completed → pending */
+        post: operations["AgentTeamTaskController_reopen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/kill-switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取 Agent 全局紧急停机闸状态（任何登录用户）
+         * @description 返回 global 闸（从未设置过为 null）与项目级闸列表（含已恢复的行）。
+         */
+        get: operations["KillSwitchController_getState"];
+        put?: never;
+        /**
+         * 设置 Agent 全局紧急停机闸（仅 ADMIN）
+         * @description body {scope?, scopeId?, paused, reason}。paused=true 拉闸，paused=false 恢复；reason 必填。
+         */
+        post: operations["KillSwitchController_setSwitch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/kill-switch/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 恢复 Agent 全局紧急停机闸（仅 ADMIN）
+         * @description 等价于 POST / 的 paused:false；body {scope?, scopeId?, reason}。
+         */
+        post: operations["KillSwitchController_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/sessions/{id}/context-pressure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 获取 Agent 会话的上下文压力投影
+         * @description 按最近一次 provider usage 锚定并逐节点计价，返回 pressureTokens（最近一次 prompt 实测）、projectedTokens（下一次请求预估）、contextWindow 与 usedRatio 等。
+         */
+        get: operations["AgentTokenMeterController_getContextPressure"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-auto-resume/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取会话自动恢复策略（policy/settleMs/concurrency） */
+        get: operations["AgentAutoResumeController_getPolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-auto-resume/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按当前 policy 列出可恢复的会话候选（只读） */
+        get: operations["AgentAutoResumeController_getCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-auto-resume/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动触发一轮会话自动恢复扫描 */
+        post: operations["AgentAutoResumeController_scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-auto-resume/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 不再继续：把该会话的未结算恢复标记置为已结算 */
+        post: operations["AgentAutoResumeController_dismiss"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-auto-resume/continue-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 继续全部：对给定（缺省当前全部）候选执行自动续跑 */
+        post: operations["AgentAutoResumeController_continueAll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/oncall/schedules": {
         parameters: {
             query?: never;
@@ -10567,6 +10940,46 @@ export interface paths {
          * @description 按状态、员工、重要性区间过滤的分页列表，按重要性与创建时间倒序。
          */
         get: operations["MemoryGovernanceController_listMemories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory-governance/consolidate/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 运行记忆衰减、自动整合与归档
+         * @description 确定性执行 decay → 低 vitality 归档 → 超 maxActiveAtoms 近重复合并 → 低 confidence 闲置 GC；dryRun 为真时只预览不写库。
+         */
+        post: operations["MemoryConsolidateController_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory-governance/consolidate/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 记忆整合配置与上次结果
+         * @description 返回当前生效阈值配置与本实例上一次 consolidate 的结果。
+         */
+        get: operations["MemoryConsolidateController_getStatus"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11863,6 +12276,114 @@ export interface paths {
          * @description pending 候选转为 rejected；已接受候选不可驳回（409），重复驳回幂等。
          */
         post: operations["EvalCandidatesController_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/judge/run/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 对一次评测运行执行自动评审评分（评测集创建者或管理员）
+         * @description 遍历该运行的 case results 调可注入评测模型，解析 {passed, reason, evidenceQuote} 并写 eval_judge_results；解析失败降级 passed=null。
+         */
+        post: operations["EvalAutomationController_judgeRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出可见评测集的评测定时计划 */
+        get: operations["EvalAutomationController_listSchedules"];
+        put?: never;
+        /** 新建评测定时计划（评测集创建者或管理员） */
+        post: operations["EvalAutomationController_createSchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/schedules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除评测定时计划（评测集创建者或管理员） */
+        delete: operations["EvalAutomationController_removeSchedule"];
+        options?: never;
+        head?: never;
+        /** 更新评测定时计划（评测集创建者或管理员） */
+        patch: operations["EvalAutomationController_updateSchedule"];
+        trace?: never;
+    };
+    "/agent-evals/alert-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出可见评测集的阈值告警规则 */
+        get: operations["EvalAutomationController_listAlertRules"];
+        put?: never;
+        /** 新建阈值告警规则（评测集创建者或管理员） */
+        post: operations["EvalAutomationController_createAlertRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/alert-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 更新阈值告警规则（评测集创建者或管理员） */
+        patch: operations["EvalAutomationController_updateAlertRule"];
+        trace?: never;
+    };
+    "/agent-evals/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页列出可见评测集的阈值告警 */
+        get: operations["EvalAutomationController_listAlerts"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -19812,6 +20333,17 @@ export interface components {
              */
             backer: string;
         };
+        CapabilitySecurityScanFindingDto: {
+            /** @description 稳定 finding 码（不是 ErrorCode） */
+            code: string;
+            /** @enum {string} */
+            severity: "warn" | "blocked";
+            /** @description 1-based 行号；0 = 文件级汇总提示 */
+            line: number;
+            message: string;
+            /** @description 目录扫描时的相对路径 */
+            file?: string;
+        };
         CapabilityVersionViewDto: {
             /**
              * @description 版本行 UUID
@@ -19849,6 +20381,13 @@ export interface components {
             yankedAt?: string | null;
             /** @description 撤下原因（单行、<=200 字符）；NULL = 未填写 */
             yankReason?: string | null;
+            /**
+             * @description 内容安全扫描状态：干净、警告或阻断
+             * @enum {string}
+             */
+            scanState: "clean" | "warn" | "blocked";
+            /** @description 内容安全扫描发现项 */
+            scanFindings: components["schemas"]["CapabilitySecurityScanFindingDto"][];
         };
         CapabilityVersionListDto: {
             /** @description 版本行（按发布时间倒序） */
@@ -19887,6 +20426,20 @@ export interface components {
             capability: components["schemas"]["CapabilityViewDto"];
             /** @description 被回滚到的版本行 */
             version: components["schemas"]["CapabilityVersionViewDto"];
+        };
+        CapabilitySecurityScanViewDto: {
+            /** @description 所属能力 UUID */
+            capabilityId: string;
+            /** @description capability_versions.id */
+            versionId: string;
+            /** @description 版本号 */
+            version: string;
+            /**
+             * @description 最近一次内容安全扫描状态（默认 clean）
+             * @enum {string}
+             */
+            scanState: "clean" | "warn" | "blocked";
+            scanFindings: components["schemas"]["CapabilitySecurityScanFindingDto"][];
         };
         A2aTaskTargetDto: {
             /**
@@ -24888,6 +25441,191 @@ export interface components {
             /** @description IANA 时区 */
             timezone?: string;
         };
+        CompactionViewDto: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            sessionId: string;
+            /** @description 被摘要替换的区间首 seq */
+            startSeq: number;
+            /** @description 被摘要替换的区间尾 seq */
+            endSeq: number;
+            /** @description 被 shadow 的 seq 列表 */
+            shadowedSeqs: number[];
+            summaryText: string;
+            tokenBefore: number;
+            tokenAfter: number;
+            model?: string | null;
+            /** @description 状态（默认 ok） */
+            status: string;
+            createdBy?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        CompactionListResponseDto: {
+            items: components["schemas"]["CompactionViewDto"][];
+            total: number;
+        };
+        RunCompactionDto: {
+            /** @description 调用方（LLM）生成的摘要文本；缺省用确定性 fallback 摘要 */
+            summaryText?: string;
+            /** @description 生成摘要的模型标识（可空） */
+            model?: string;
+            /** @description 只计算计划，不写账本 */
+            dryRun?: boolean;
+            /** @description 阈值比例 (0,1]，默认 0.8 */
+            thresholdRatio?: number;
+            /** @description 至少保留的尾部消息条数，默认 8 */
+            retainTail?: number;
+        };
+        CompactionPlanDto: {
+            needed: boolean;
+            startSeq?: number | null;
+            endSeq?: number | null;
+            shadowedSeqs: number[];
+            tokenBefore: number;
+            tokenAfter: number;
+            thresholdTokens: number;
+            retainedSeqs: number[];
+            reason?: string | null;
+        };
+        CompactionRunResponseDto: {
+            /** @enum {string} */
+            status: "compacted" | "skipped" | "dry_run";
+            skipped: boolean;
+            reason?: string | null;
+            plan: components["schemas"]["CompactionPlanDto"];
+            compaction?: components["schemas"]["CompactionViewDto"] | null;
+            dryRun: boolean;
+        };
+        CreateAgentCheckpointDto: {
+            /** @description 可选检查点标签 */
+            label?: string;
+        };
+        AgentCheckpointDto: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            sessionId: string;
+            /** @description 创建时源会话的最大 step seq */
+            seq: number;
+            label: string | null;
+            snapshotJson: {
+                [key: string]: unknown;
+            };
+            createdBy: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        RewindAgentCheckpointDto: {
+            /**
+             * Format: uuid
+             * @description 要回退到的检查点 id（必须属于该会话）
+             */
+            checkpointId: string;
+            /** @description 新会话的可选标签 */
+            label?: string;
+        };
+        AgentCheckpointBranchResultDto: {
+            /** Format: uuid */
+            newSessionId: string;
+            /** Format: uuid */
+            sourceSessionId: string;
+            /** @enum {string} */
+            kind: "rewind" | "fork";
+            /** Format: uuid */
+            checkpointId: string | null;
+            checkpointSeq: number;
+            copiedSteps: number;
+            messageCount: number;
+            truncated: boolean;
+        };
+        ForkAgentCheckpointDto: {
+            /**
+             * Format: uuid
+             * @description 从该检查点的前缀 fork；缺省 = 从当前全量前缀 fork
+             */
+            checkpointId?: string;
+            /** @description 新会话标题/标签 */
+            label?: string;
+        };
+        CreateTeamTaskDto: {
+            /** @description 任务板归属的根会话 id（uuid） */
+            rootSessionId: string;
+            /** @description 任务标题（1..200 字） */
+            subject: string;
+            /** @description 任务说明（可为空，≤16384 字） */
+            description?: string;
+            /** @description 前置任务 id（uuid）数组；所有依赖 completed 后才可认领 */
+            blockedBy?: string[];
+            /** @description 建议性写作用域（路径前缀）数组；仅用于重叠告警，不阻断 */
+            writeScopes?: string[];
+        };
+        TeamTaskActionDto: {
+            /** @description 执行该操作的 session id（uuid） */
+            sessionId: string;
+            /** @description 调用方读到的任务 revision（CAS 期望值，从 1 起） */
+            expectedRevision: number;
+        };
+        KillSwitchStateEntryDto: {
+            /** @description 是否处于暂停（拉闸）状态 */
+            paused: boolean;
+            /** @description 最近一次操作的原因 */
+            reason: string;
+            /** @description 最近一次操作的操作者（用户名） */
+            by: string;
+            /** @description 最近一次操作的时间（ISO 8601） */
+            at: string;
+        };
+        KillSwitchProjectStateDto: {
+            /** @description 是否处于暂停（拉闸）状态 */
+            paused: boolean;
+            /** @description 最近一次操作的原因 */
+            reason: string;
+            /** @description 最近一次操作的操作者（用户名） */
+            by: string;
+            /** @description 最近一次操作的时间（ISO 8601） */
+            at: string;
+            /** @description 项目标识（scopeId） */
+            scopeId: string;
+        };
+        KillSwitchStateDto: {
+            /** @description 全局闸状态；从未设置过 global 闸时为 null */
+            global: components["schemas"]["KillSwitchStateEntryDto"] | null;
+            /** @description 项目级闸状态列表 */
+            projects: components["schemas"]["KillSwitchProjectStateDto"][];
+        };
+        SetKillSwitchDto: {
+            /**
+             * @description 作用域：global=全局停机；project=只停指定项目（默认 global）
+             * @default global
+             * @enum {string}
+             */
+            scope?: "global" | "project";
+            /** @description scope=project 时必填的项目标识（1..128 字符） */
+            scopeId?: string;
+            /** @description true=拉闸（暂停）；false=解除暂停 */
+            paused: boolean;
+            /**
+             * @description 操作原因（必填，trim 后 1..500 字符）
+             * @example 事故应急：停止全部 Agent 运行
+             */
+            reason: string;
+        };
+        ResumeKillSwitchDto: {
+            /**
+             * @description 作用域：global 或 project（默认 global）
+             * @default global
+             * @enum {string}
+             */
+            scope?: "global" | "project";
+            /** @description scope=project 时必填的项目标识 */
+            scopeId?: string;
+            /** @description 恢复原因（必填，trim 后 1..500 字符） */
+            reason: string;
+        };
+        DismissAutoResumeDto: Record<string, never>;
+        ContinueAllAutoResumeDto: Record<string, never>;
         CreateOncallScheduleDto: {
             /** @description 值班表名称（≤100 字） */
             name: string;
@@ -25513,6 +26251,13 @@ export interface components {
         MergeResultDto: {
             winner: components["schemas"]["GovernanceMemorySummaryDto"];
             loser: components["schemas"]["GovernanceMemorySummaryDto"];
+        };
+        RunMemoryConsolidateDto: {
+            /**
+             * @description 只算不写库的预览模式
+             * @default false
+             */
+            dryRun?: boolean;
         };
         DutyActionTargetDto: {
             /** @description 通知接收人用户 ID */
@@ -26480,7 +27225,7 @@ export interface components {
             /** @enum {string} */
             status: "running" | "completed" | "cancelled";
             /** @enum {string} */
-            mode: "manual";
+            mode: "manual" | "auto";
             totalCases: number;
             settledCases: number;
             passedCases: number;
@@ -26625,7 +27370,7 @@ export interface components {
             /** @enum {string} */
             status: "running" | "completed" | "cancelled";
             /** @enum {string} */
-            mode: "manual";
+            mode: "manual" | "auto";
             totalCases: number;
             settledCases: number;
             passedCases: number;
@@ -26722,6 +27467,137 @@ export interface components {
              * @description 目标评测集 id；缺省时自动选择或创建默认候选池评测集
              */
             datasetId?: string | null;
+        };
+        EvalJudgeResultViewDto: {
+            id: string;
+            /** Format: uuid */
+            datasetId: string;
+            /** Format: uuid */
+            runId: string;
+            /** Format: uuid */
+            caseResultId: string;
+            /** @description true / false / null=未判定 */
+            passed?: boolean | null;
+            reason?: string | null;
+            evidenceQuote?: string | null;
+            judgeModel?: string | null;
+            source: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        EvalJudgeRunResultDto: {
+            /** Format: uuid */
+            runId: string;
+            /** @description 本次遍历的评测结果数 */
+            total: number;
+            /** @description 给出明确 passed verdict 的条数 */
+            judged: number;
+            passed: number;
+            failed: number;
+            /** @description 解析失败降级为 passed=null 的条数 */
+            undetermined: number;
+            results: components["schemas"]["EvalJudgeResultViewDto"][];
+        };
+        EvalScheduleViewDto: {
+            id: string;
+            /** Format: uuid */
+            datasetId: string;
+            cron: string;
+            enabled: boolean;
+            /** Format: date-time */
+            lastRunAt?: string | null;
+            /** Format: date-time */
+            nextRunAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        EvalScheduleListDto: {
+            items: components["schemas"]["EvalScheduleViewDto"][];
+            total: number;
+            page: number;
+            pageSize: number;
+            totalPages: number;
+        };
+        CreateEvalScheduleDto: {
+            /**
+             * Format: uuid
+             * @description 所属评测集
+             */
+            datasetId: string;
+            /** @description 5 字段标准 cron 表达式 */
+            cron: string;
+            /**
+             * @description 是否启用
+             * @default true
+             */
+            enabled?: boolean;
+        };
+        UpdateEvalScheduleDto: {
+            /** @description 5 字段标准 cron 表达式 */
+            cron?: string;
+            /** @description 是否启用 */
+            enabled?: boolean;
+        };
+        EvalAlertRuleViewDto: {
+            id: string;
+            /** Format: uuid */
+            datasetId: string;
+            minPassRate: number;
+            window: number;
+            enabled: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        EvalAlertRuleListDto: {
+            items: components["schemas"]["EvalAlertRuleViewDto"][];
+            total: number;
+            page: number;
+            pageSize: number;
+            totalPages: number;
+        };
+        CreateEvalAlertRuleDto: {
+            /**
+             * Format: uuid
+             * @description 所属评测集
+             */
+            datasetId: string;
+            /** @description 通过率阈值（0~100，两位小数）；窗口通过率低于它即告警 */
+            minPassRate: number;
+            /**
+             * @description 回看最近 N 次已完成运行的通过率均值
+             * @default 1
+             */
+            window?: number;
+            /** @default true */
+            enabled?: boolean;
+        };
+        UpdateEvalAlertRuleDto: {
+            minPassRate?: number;
+            window?: number;
+            enabled?: boolean;
+        };
+        EvalAlertViewDto: {
+            id: string;
+            /** Format: uuid */
+            ruleId: string;
+            /** Format: uuid */
+            runId: string;
+            passRate: number;
+            message: string;
+            /** Format: date-time */
+            createdAt: string;
+            notified: boolean;
+        };
+        EvalAlertListDto: {
+            items: components["schemas"]["EvalAlertViewDto"][];
+            total: number;
+            page: number;
+            pageSize: number;
+            totalPages: number;
         };
         ComplianceCheckTemplateItemViewDto: {
             key: string;
@@ -36726,6 +37602,68 @@ export interface operations {
             };
         };
     };
+    CapabilitySecurityScanController_getScan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description capability UUID */
+                id: string;
+                /** @description capability_versions.id (UUID) */
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilitySecurityScanViewDto"];
+                };
+            };
+            /** @description 能力或该版本不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CapabilitySecurityScanController_runScan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description capability UUID */
+                id: string;
+                /** @description capability_versions.id (UUID) */
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilitySecurityScanViewDto"];
+                };
+            };
+            /** @description 能力或该版本不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     A2aTaskController_create: {
         parameters: {
             query?: never;
@@ -44562,6 +45500,574 @@ export interface operations {
             };
         };
     };
+    AgentCompactionController_list: {
+        parameters: {
+            query?: {
+                /** @description 最多返回条数（默认全部） */
+                limit?: number;
+                /** @description 跳过条数（默认 0） */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactionListResponseDto"];
+                };
+            };
+        };
+    };
+    AgentCompactionController_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunCompactionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactionRunResponseDto"];
+                };
+            };
+            /** @description 参数非法：COMPACTION_INVALID_INPUT */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentCheckpointController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCheckpointDto"][];
+                };
+            };
+        };
+    };
+    AgentCheckpointController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAgentCheckpointDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCheckpointDto"];
+                };
+            };
+        };
+    };
+    AgentCheckpointController_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                checkpointId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCheckpointDto"];
+                };
+            };
+        };
+    };
+    AgentCheckpointController_rewind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RewindAgentCheckpointDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCheckpointBranchResultDto"];
+                };
+            };
+        };
+    };
+    AgentCheckpointController_fork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForkAgentCheckpointDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCheckpointBranchResultDto"];
+                };
+            };
+        };
+    };
+    AgentTeamTaskController_list: {
+        parameters: {
+            query: {
+                /** @description 任务板归属的根会话 id（uuid） */
+                rootSessionId: string;
+                status?: "pending" | "in_progress" | "completed" | "deleted";
+                /** @description 按 ownerSessionId 过滤（uuid） */
+                ownerSessionId?: string;
+                /** @description 是否包含 deleted 墓碑（默认 false） */
+                includeDeleted?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 团队任务视图列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentTeamTaskController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTeamTaskDto"];
+            };
+        };
+        responses: {
+            /** @description 创建后的团队任务视图 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentTeamTaskController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 团队任务视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentTeamTaskController_claim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamTaskActionDto"];
+            };
+        };
+        responses: {
+            /** @description 认领后的团队任务视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentTeamTaskController_complete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamTaskActionDto"];
+            };
+        };
+        responses: {
+            /** @description 完成后的团队任务视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentTeamTaskController_release: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamTaskActionDto"];
+            };
+        };
+        responses: {
+            /** @description 释放后的团队任务视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentTeamTaskController_reopen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamTaskActionDto"];
+            };
+        };
+        responses: {
+            /** @description 重开后的团队任务视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KillSwitchController_getState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KillSwitchStateDto"];
+                };
+            };
+        };
+    };
+    KillSwitchController_setSwitch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetKillSwitchDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KillSwitchStateDto"];
+                };
+            };
+            /** @description 参数无效：KILL_SWITCH_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 非管理员：KILL_SWITCH_ADMIN_ONLY */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KillSwitchController_resume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResumeKillSwitchDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KillSwitchStateDto"];
+                };
+            };
+            /** @description 参数无效：KILL_SWITCH_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 非管理员：KILL_SWITCH_ADMIN_ONLY */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentTokenMeterController_getContextPressure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话 ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 上下文压力投影（TokenMeasurement + usedRatio） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        anchor?: "usage" | "heuristic";
+                        anchorSeq?: number | null;
+                        totalTokens?: number;
+                        pressureTokens?: number;
+                        projectedTokens?: number;
+                        contextWindow?: number;
+                        usedRatio?: number;
+                        pressureRatio?: number;
+                        remainingTokens?: number;
+                        nodes?: {
+                            [key: string]: unknown;
+                        }[];
+                    };
+                };
+            };
+        };
+    };
+    AgentAutoResumeController_getPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前策略快照 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentAutoResumeController_getCandidates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前 policy 下的候选列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentAutoResumeController_scan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 本轮扫描结果：candidates/resumed/skipped */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentAutoResumeController_dismiss: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissAutoResumeDto"];
+            };
+        };
+        responses: {
+            /** @description 实际结算的 marker 数 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentAutoResumeController_continueAll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContinueAllAutoResumeDto"];
+            };
+        };
+        responses: {
+            /** @description 本轮续跑结果：candidates/resumed/skipped */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     OncallController_listSchedules: {
         parameters: {
             query?: never;
@@ -45965,6 +47471,44 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["GovernanceMemoriesPageDto"];
                 };
+            };
+        };
+    };
+    MemoryConsolidateController_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunMemoryConsolidateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MemoryConsolidateController_getStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -48112,6 +49656,217 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EvalCandidateViewDto"];
+                };
+            };
+        };
+    };
+    EvalAutomationController_judgeRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalJudgeRunResultDto"];
+                };
+            };
+        };
+    };
+    EvalAutomationController_listSchedules: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按评测集过滤 */
+                datasetId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalScheduleListDto"];
+                };
+            };
+        };
+    };
+    EvalAutomationController_createSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEvalScheduleDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalScheduleViewDto"];
+                };
+            };
+        };
+    };
+    EvalAutomationController_removeSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EvalAutomationController_updateSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEvalScheduleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalScheduleViewDto"];
+                };
+            };
+        };
+    };
+    EvalAutomationController_listAlertRules: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按评测集过滤 */
+                datasetId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalAlertRuleListDto"];
+                };
+            };
+        };
+    };
+    EvalAutomationController_createAlertRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEvalAlertRuleDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalAlertRuleViewDto"];
+                };
+            };
+        };
+    };
+    EvalAutomationController_updateAlertRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEvalAlertRuleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalAlertRuleViewDto"];
+                };
+            };
+        };
+    };
+    EvalAutomationController_listAlerts: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按规则过滤 */
+                ruleId?: string;
+                /** @description 按运行过滤 */
+                runId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalAlertListDto"];
                 };
             };
         };

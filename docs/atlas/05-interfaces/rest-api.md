@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-25 · 对应代码: apps/admin-api/src/modules/*（**139** 个 controller 文件，**111** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-25 · 对应代码: apps/admin-api/src/modules/*（**148** 个 controller 文件，**118** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量操作与路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -676,3 +676,14 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | 域前缀 | 鉴权 | 说明 |
 |---|---|---|
 | `/loop-guard` | JWT（ADMIN） | A2A 与个人自动化回环防护：窗口上限 / 冷却配置与命中记录 |
+
+## R56 Wave 19 Agent 运行内核新域（2026-12-25 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/agent/sessions/:id/compactions` | JWT（会话归属） | 模型摘要式上下文压缩账本：列表与手动触发判定 |
+| `/agent/sessions/:id/checkpoints` | JWT（会话归属） | 步级会话检查点：创建/列表/详情/回退(rewind)/分叉(fork) |
+| `/agent/team-tasks` | JWT（根会话归属） | 多 Agent 共享任务板：DAG 依赖、revision CAS 认领/完成/释放/重开 |
+| `/agent/kill-switch` | JWT 读 / ADMIN 写 | Agent 全局与项目级紧急停机闸（全停/恢复、原因与操作者） |
+| `/agent/session-auto-resume` | JWT | 崩溃后会话自动恢复：策略、候选、扫描、不再继续、继续全部 |
+| `/memory-governance/consolidate` | JWT | 记忆衰减、自动整合、低 vitality 归档与 GC（支持 dryRun） |

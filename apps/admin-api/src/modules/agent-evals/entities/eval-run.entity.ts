@@ -11,8 +11,8 @@ import {
 export const EVAL_RUN_STATUSES = ["running", "completed", "cancelled"] as const;
 export type EvalRunStatus = (typeof EVAL_RUN_STATUSES)[number];
 
-/** 评测运行模式封闭枚举（当前仅人工提交结果）。 */
-export const EVAL_RUN_MODES = ["manual"] as const;
+/** 评测运行模式封闭枚举：manual 人工发起 / auto 定时调度自动评分。 */
+export const EVAL_RUN_MODES = ["manual", "auto"] as const;
 export type EvalRunMode = (typeof EVAL_RUN_MODES)[number];
 
 /**

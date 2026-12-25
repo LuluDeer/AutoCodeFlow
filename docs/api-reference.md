@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 866 个操作，覆盖 716 个路径。
+共 902 个操作，覆盖 745 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1691,6 +1691,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent-collab/clarifications` | - |
 | POST | `/agent-collab/llm` | - |
 | POST | `/agent-collab/poll` | - |
+| GET | `/agent-evals/alert-rules` | 列出可见评测集的阈值告警规则 |
+| POST | `/agent-evals/alert-rules` | 新建阈值告警规则（评测集创建者或管理员） |
+| PATCH | `/agent-evals/alert-rules/{id}` | 更新阈值告警规则（评测集创建者或管理员） |
+| GET | `/agent-evals/alerts` | 分页列出可见评测集的阈值告警 |
 | GET | `/agent-evals/candidates` | 分页查询评测候选池与来源分布统计 |
 | POST | `/agent-evals/candidates/{id}/accept` | 接受候选并转为一条评测用例 |
 | POST | `/agent-evals/candidates/{id}/reject` | 驳回评测候选 |
@@ -1706,10 +1710,15 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent-evals/datasets/{id}/cases` | 新建评测用例（评测集创建者或管理员） |
 | POST | `/agent-evals/datasets/{id}/runs` | 发起评测运行（评测集创建者或管理员） |
 | GET | `/agent-evals/datasets/{id}/stats` | 评测集最近 N 次已完成运行的通过率趋势（时间升序） |
+| POST | `/agent-evals/judge/run/{runId}` | 对一次评测运行执行自动评审评分（评测集创建者或管理员） |
 | GET | `/agent-evals/runs` | 分页列出运行（按评测集可见性过滤；可按 datasetId / status 收窄） |
 | GET | `/agent-evals/runs/{id}` | 读取运行详情（含逐条结果快照与提交状态） |
 | POST | `/agent-evals/runs/{id}/cancel` | 取消运行（运行创建者或管理员；running → cancelled） |
 | PATCH | `/agent-evals/runs/{runId}/results/{resultId}` | 提交单条评测结果（运行创建者或管理员） |
+| GET | `/agent-evals/schedules` | 列出可见评测集的评测定时计划 |
+| POST | `/agent-evals/schedules` | 新建评测定时计划（评测集创建者或管理员） |
+| DELETE | `/agent-evals/schedules/{id}` | 删除评测定时计划（评测集创建者或管理员） |
+| PATCH | `/agent-evals/schedules/{id}` | 更新评测定时计划（评测集创建者或管理员） |
 | POST | `/agent-feedback` | 提交 / 更新自己对某条 AI 回答的反馈 |
 | DELETE | `/agent-feedback/{id}` | 删除自己的反馈 |
 | GET | `/agent-feedback/mine` | 查询自己的反馈（可按会话过滤，按时间倒序） |
@@ -1734,8 +1743,16 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/agent/grants` | 列出活跃的会话级审批授权（全局，只读） |
 | GET | `/agent/grants/export` | 导出活跃的会话级审批授权为 CSV（全局，只读） |
 | GET | `/agent/inbox/counts` | 收件箱各项计数（读不到时为 null，绝不伪装成 0） |
+| GET | `/agent/kill-switch` | 读取 Agent 全局紧急停机闸状态（任何登录用户） |
+| POST | `/agent/kill-switch` | 设置 Agent 全局紧急停机闸（仅 ADMIN） |
+| POST | `/agent/kill-switch/resume` | 恢复 Agent 全局紧急停机闸（仅 ADMIN） |
 | GET | `/agent/north-star/metrics` | 北极星双口径周报（严格 business_confirmed + 代理值，绝不混用） |
 | GET | `/agent/policy/snapshot` | 读取当前审批策略快照（布尔开关 + 同源策略指纹） |
+| GET | `/agent/session-auto-resume/candidates` | 按当前 policy 列出可恢复的会话候选（只读） |
+| POST | `/agent/session-auto-resume/continue-all` | 继续全部：对给定（缺省当前全部）候选执行自动续跑 |
+| POST | `/agent/session-auto-resume/dismiss` | 不再继续：把该会话的未结算恢复标记置为已结算 |
+| GET | `/agent/session-auto-resume/policy` | 读取会话自动恢复策略（policy/settleMs/concurrency） |
+| POST | `/agent/session-auto-resume/scan` | 手动触发一轮会话自动恢复扫描 |
 | GET | `/agent/sessions` | 列出 Agent 会话（最新在前） |
 | POST | `/agent/sessions` | 创建一个 Agent 会话并入队执行 |
 | GET | `/agent/sessions/{id}` | 获取某个 Agent 会话及其步骤 |
@@ -1744,6 +1761,14 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/sessions/{id}/approvals/{approvalKey}/grant` | 批准 Agent 审批单并恢复会话 |
 | POST | `/agent/sessions/{id}/approvals/{approvalKey}/phrase` | 用审批短语处置 Agent 审批单（一次性授权） |
 | POST | `/agent/sessions/{id}/cancel` | 取消（中止）Agent 会话 |
+| GET | `/agent/sessions/{id}/checkpoints` | 列出会话的检查点（createdAt 倒序） |
+| POST | `/agent/sessions/{id}/checkpoints` | 为会话创建一个步级检查点（快照当前 steps） |
+| GET | `/agent/sessions/{id}/checkpoints/{checkpointId}` | 查看单个检查点（含 snapshotJson） |
+| POST | `/agent/sessions/{id}/checkpoints/fork` | 从当前状态或某个检查点 fork 前缀到新会话（原会话零改动） |
+| POST | `/agent/sessions/{id}/checkpoints/rewind` | 从检查点 rewind：新会话承载该时点的快照前缀，原会话零改动 |
+| GET | `/agent/sessions/{id}/compactions` | 列出某会话的上下文压缩账本 |
+| POST | `/agent/sessions/{id}/compactions/run` | 触发一次上下文压缩判定（达到阈值才写账本） |
+| GET | `/agent/sessions/{id}/context-pressure` | 获取 Agent 会话的上下文压力投影 |
 | POST | `/agent/sessions/{id}/deliveries` | 为会话创建定时投递任务 |
 | GET | `/agent/sessions/{id}/export` | 导出 Agent 会话完整转录（JSON） |
 | GET | `/agent/sessions/{id}/grant-revocations` | 列出会话内撤销会话级免审授权的审计历史（只读） |
@@ -1766,6 +1791,13 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/agent/subagents/{id}/result` | 读取子代理最后结论 |
 | POST | `/agent/subagents/{id}/stop` | 终止子代理（走既有取消路径） |
 | POST | `/agent/subagents/{id}/wait` | 等待子代理到达终态（或超时） |
+| GET | `/agent/team-tasks` | 列出根会话的团队任务（默认排除已删除） |
+| POST | `/agent/team-tasks` | 创建团队任务（初始待认领，版本号 1） |
+| GET | `/agent/team-tasks/{id}` | 读取单个团队任务（含可认领状态与写作用域告警） |
+| POST | `/agent/team-tasks/{id}/claim` | 按版本号条件认领团队任务 |
+| POST | `/agent/team-tasks/{id}/complete` | 完成任务（仅 in_progress 的 owner session） |
+| POST | `/agent/team-tasks/{id}/release` | 释放任务：in_progress → pending，清 ownerSessionId |
+| POST | `/agent/team-tasks/{id}/reopen` | 重开任务：completed → pending |
 | POST | `/agent/telemetry/consent` | 设置 TTFV 授权状态与系统总闸 |
 | GET | `/agent/telemetry/status` | 读取 TTFV 授权状态供管理端展示 |
 | GET | `/agent/trigger-config` | 读取定时环境巡检开关（中台优先 / env 兜底） |
@@ -1921,6 +1953,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/capabilities/{id}/transfer` | 移交 capability 所有权（ADMIN；新 owner + backer 双签） |
 | GET | `/capabilities/{id}/versions` | 列出某能力的版本历史（缺省只看在架版本；includeYanked=true 含已撤） |
 | POST | `/capabilities/{id}/versions/{version}/yank` | 撤下某个已发布版本（ADMIN；已撤再撤幂等返回） |
+| GET | `/capabilities/{id}/versions/{versionId}/security-scan` | 读取能力版本的内容安全扫描结论 |
+| POST | `/capabilities/{id}/versions/{versionId}/security-scan` | 对能力版本做内容安全扫描并保存 scanState/scanFindings（ADMIN） |
 | GET | `/capabilities/{key}` | 按 key 查 capability 详情（受可见性约束） |
 | GET | `/capabilities/{key}/dump` | 导出 capability 三栏配置审计（JWT 只读，凭据脱敏） |
 | DELETE | `/capabilities/{key}/favorite` | 取消收藏（幂等：本来没收藏也返回 200） |
@@ -2257,6 +2291,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/memory-governance/{id}/submit-review` | 提交记忆审阅 |
 | POST | `/memory-governance/auto-score` | 一键智能打分 |
 | GET | `/memory-governance/conflicts` | 潜在重复 / 冲突记忆对 |
+| POST | `/memory-governance/consolidate/run` | 运行记忆衰减、自动整合与归档 |
+| GET | `/memory-governance/consolidate/status` | 记忆整合配置与上次结果 |
 | GET | `/memory-governance/memories` | 治理视角记忆列表 |
 | POST | `/memory-governance/merge` | 合并两条记忆 |
 | GET | `/memory-governance/pending` | 待审记忆列表 |

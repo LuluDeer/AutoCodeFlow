@@ -2532,6 +2532,22 @@
         }
       ]
     },
+    "auto-resume-codes": {
+      "codes": [
+        {
+          "code": "AUTO_RESUME_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "AUTO_RESUME_INVALID_REQUEST",
+          "status": 400
+        },
+        {
+          "code": "AUTO_RESUME_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
     "bulk-ops-codes": {
       "codes": [
         {
@@ -2629,6 +2645,26 @@
         {
           "code": "CHANGE_LEDGER_UNSUPPORTED_ASSET",
           "status": 400
+        }
+      ]
+    },
+    "checkpoint-codes": {
+      "codes": [
+        {
+          "code": "AGENT_CHECKPOINT_INVALID_INPUT",
+          "status": 400
+        },
+        {
+          "code": "AGENT_CHECKPOINT_INVALID_LABEL",
+          "status": 400
+        },
+        {
+          "code": "AGENT_CHECKPOINT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "AGENT_CHECKPOINT_SNAPSHOT_INVALID",
+          "status": 500
         }
       ]
     },
@@ -2777,6 +2813,18 @@
         {
           "code": "VALIDATION_FAILED_NO_DETAIL",
           "status": 400
+        }
+      ]
+    },
+    "compaction-codes": {
+      "codes": [
+        {
+          "code": "COMPACTION_INVALID_INPUT",
+          "status": 400
+        },
+        {
+          "code": "COMPACTION_NOT_FOUND",
+          "status": 404
         }
       ]
     },
@@ -3253,6 +3301,30 @@
         {
           "code": "WORK_ITEM_STATE_INVALID",
           "status": 409
+        }
+      ]
+    },
+    "eval-automation-codes": {
+      "codes": [
+        {
+          "code": "EVAL_AUTOMATION_ALERT_RULE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EVAL_AUTOMATION_INVALID_CRON",
+          "status": 400
+        },
+        {
+          "code": "EVAL_AUTOMATION_JUDGE_UNAVAILABLE",
+          "status": 503
+        },
+        {
+          "code": "EVAL_AUTOMATION_RUN_NOT_JUDGEABLE",
+          "status": 409
+        },
+        {
+          "code": "EVAL_AUTOMATION_SCHEDULE_NOT_FOUND",
+          "status": 404
         }
       ]
     },
@@ -3820,6 +3892,18 @@
         }
       ]
     },
+    "kill-switch-codes": {
+      "codes": [
+        {
+          "code": "KILL_SWITCH_ADMIN_ONLY",
+          "status": 403
+        },
+        {
+          "code": "KILL_SWITCH_INVALID",
+          "status": 400
+        }
+      ]
+    },
     "llm-budget-codes": {
       "codes": [
         {
@@ -4282,6 +4366,14 @@
     "skill-hub-codes": {
       "codes": []
     },
+    "skill-scan-codes": {
+      "codes": [
+        {
+          "code": "SKILL_SCAN_BLOCKED",
+          "status": 409
+        }
+      ]
+    },
     "sod-codes": {
       "codes": [
         {
@@ -4619,6 +4711,42 @@
         {
           "code": "TASK_WEBHOOK_PARAMS_TOO_LARGE",
           "status": 400
+        }
+      ]
+    },
+    "team-task-codes": {
+      "codes": [
+        {
+          "code": "TEAM_TASK_BLOCKED",
+          "status": 409
+        },
+        {
+          "code": "TEAM_TASK_DEPENDENCY_CYCLE",
+          "status": 409
+        },
+        {
+          "code": "TEAM_TASK_INVALID_ARGUMENT",
+          "status": 400
+        },
+        {
+          "code": "TEAM_TASK_INVALID_TRANSITION",
+          "status": 409
+        },
+        {
+          "code": "TEAM_TASK_LIMIT",
+          "status": 409
+        },
+        {
+          "code": "TEAM_TASK_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "TEAM_TASK_NOT_OWNER",
+          "status": 403
+        },
+        {
+          "code": "TEAM_TASK_REVISION_CONFLICT",
+          "status": 409
         }
       ]
     },

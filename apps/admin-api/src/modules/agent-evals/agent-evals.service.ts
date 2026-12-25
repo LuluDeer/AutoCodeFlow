@@ -17,6 +17,7 @@ import { EvalCaseResult } from "./entities/eval-case-result.entity";
 import { EvalDataset } from "./entities/eval-dataset.entity";
 import { EvalRun } from "./entities/eval-run.entity";
 import { AgentEvalsError } from "./agent-evals.errors";
+import { EvalJudgeService } from "./eval-judge.service";
 import type {
   CreateEvalDatasetDto,
   ListEvalDatasetsQueryDto,
@@ -89,6 +90,8 @@ export class AgentEvalsService {
     private readonly dataSource: DataSource,
     @Optional()
     private readonly audit: AuditService | null = null,
+    @Optional()
+    private readonly evalJudge: EvalJudgeService | null = null,
   ) {}
 
   // ── 评测集 ────────────────────────────────────────────────────────────
@@ -602,6 +605,16 @@ export class AgentEvalsService {
         totalCases: outcome.run.totalCases,
         passedCases: outcome.run.passedCases,
       });
+      // 运行完成即评估阈值告警（Wave 19）：失败 fail-open，不影响结果提交。
+      if (this.evalJudge) {
+        try {
+          await this.evalJudge.evaluateAlerts(outcome.run);
+        } catch (err: unknown) {
+          this.logger.warn(
+            `eval alert evaluation failed (fail-open): ${String(err)}`,
+          );
+        }
+      }
     }
     return {
       ...this.toRunView(outcome.run),

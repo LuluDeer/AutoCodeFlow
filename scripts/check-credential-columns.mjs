@@ -566,6 +566,18 @@ export const CREDENTIAL_COLUMN_EXEMPTIONS = [
       "这一列只承载归属与幂等键拼接（uq_a2a_task_caller_idempotency），" +
       "泄露它等于知道「这个句柄是哪个 key 建的」，不提供任何越权能力。",
   },
+  {
+    file: "apps/admin-api/src/modules/agent/compaction/entities/agent-session-compaction.entity.ts",
+    property: "tokenBefore",
+    kind: "not-a-credential",
+    note: "上下文压缩前的 token 计数指标（非凭据 token），压缩账本展示需要返回。",
+  },
+  {
+    file: "apps/admin-api/src/modules/agent/compaction/entities/agent-session-compaction.entity.ts",
+    property: "tokenAfter",
+    kind: "not-a-credential",
+    note: "上下文压缩后的 token 计数指标（非凭据 token），压缩账本展示需要返回。",
+  },
 ];
 
 // ── 文本工具 ────────────────────────────────────────────────────────────────

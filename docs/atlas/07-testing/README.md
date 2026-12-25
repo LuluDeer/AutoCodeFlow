@@ -24,7 +24,7 @@
 
 | 层 | 位置 | 规模（2026-12-09 人工复核） | 运行命令 |
 |---|---|---|---|
-| admin-api 单测 | `apps/admin-api/src/**/__tests__`（1015 个 `*.spec.ts`） | jest，`it/test` 13217 处（静态统计，实跑数以 CI 输出为准） | `npm run test:api` |
+| admin-api 单测 | `apps/admin-api/src/**/__tests__`（1035 个 `*.spec.ts`） | jest，`it/test` 13363 处（静态统计，实跑数以 CI 输出为准） | `npm run test:api` |
 | admin-api e2e | `apps/admin-api/test/*.e2e-spec.ts`（49 个） | jest-e2e 配置，含真实 PG/Redis 的连续审批及迁移回退 | `npm run test:e2e -- --runInBand` |
 | executor-node | `apps/executor-node/src`（103 个 `*.spec.ts`） | jest，`it/test` 1665 处（静态） | `npm run test:node` |
 | executor-python | `apps/executor-python/tests/`（89 个 `test_*.py`） | pytest，`def test_` 1341 个（静态；另有 197 处 `async def test_` 未计入此列；两类合计 1519） | `npm run test:python` |
@@ -45,8 +45,8 @@
 采样时点 2026-11-25，工作区在动，数字会跟着变，请以命令输出为准）：
 
 ```bash
-find apps/admin-api/src -path '*__tests__*' -name '*.spec.ts' | wc -l                       # 1015
-grep -rhoE '^\s*(it|test)\(' apps/admin-api/src --include=*.spec.ts | wc -l                 # 13217
+find apps/admin-api/src -path '*__tests__*' -name '*.spec.ts' | wc -l                       # 1035
+grep -rhoE '^\s*(it|test)\(' apps/admin-api/src --include=*.spec.ts | wc -l                 # 13363
 find apps/executor-node/src -name '*.spec.ts' | wc -l                                       # 103
 grep -rhoE '^\s*(it|test)\(' apps/executor-node/src --include=*.spec.ts | wc -l             # 1665
 ls apps/executor-python/tests/test_*.py | wc -l                                             # 89

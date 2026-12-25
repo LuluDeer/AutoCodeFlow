@@ -2,6 +2,8 @@ import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
 import { Memory } from "../memory/entities/memory.entity";
+import { MemoryConsolidateController } from "./memory-consolidate.controller";
+import { MemoryConsolidateService } from "./memory-consolidate.service";
 import { MemoryGovernanceController } from "./memory-governance.controller";
 import { MemoryGovernanceService } from "./memory-governance.service";
 
@@ -14,8 +16,8 @@ import { MemoryGovernanceService } from "./memory-governance.service";
  */
 @Module({
   imports: [TypeOrmModule.forFeature([Memory])],
-  controllers: [MemoryGovernanceController],
-  providers: [MemoryGovernanceService],
-  exports: [MemoryGovernanceService],
+  controllers: [MemoryGovernanceController, MemoryConsolidateController],
+  providers: [MemoryGovernanceService, MemoryConsolidateService],
+  exports: [MemoryGovernanceService, MemoryConsolidateService],
 })
 export class MemoryGovernanceModule {}

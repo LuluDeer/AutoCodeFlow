@@ -8,6 +8,8 @@ import {
   MaxLength,
 } from "class-validator";
 import { CapabilityViewDto } from "./capability-view.dto";
+import { CapabilitySecurityScanFindingDto } from "./capability-security-scan.dto";
+import type { SkillScanState } from "../skill-security-scan.util";
 
 /** `yankReason` 的列宽与 service 清洗上限（varchar(200)，见迁移 1790000000253）。 */
 export const YANK_REASON_MAX_LENGTH = 200;
@@ -76,6 +78,18 @@ export class CapabilityVersionViewDto {
     description: "撤下原因（单行、<=200 字符）；NULL = 未填写",
   })
   yankReason: string | null;
+
+  @ApiProperty({
+    enum: ["clean", "warn", "blocked"],
+    description: "内容安全扫描状态：干净、警告或阻断",
+  })
+  scanState: SkillScanState;
+
+  @ApiProperty({
+    type: [CapabilitySecurityScanFindingDto],
+    description: "内容安全扫描发现项",
+  })
+  scanFindings: CapabilitySecurityScanFindingDto[];
 }
 
 /**

@@ -312,6 +312,14 @@
 | 1790000000335 | CreatePairLoopGuards | LoopGuardModule | W17-3 A2A / 自动化回环防护窗口计数与冷却（R54 Wave 17；落盘 `1790000000335-CreatePairLoopGuards.ts`） |
 | 1790000000336 | AddLlmGatewayRoutingVariants | LlmGatewayModule | W17-4 模型路由 A/B 变体与决策留痕（R54 Wave 17；落盘 `1790000000336-AddLlmGatewayRoutingVariants.ts`） |
 | 1790000000337 | AddSubagentTimeoutAt | AgentAutonomyModule | W18-core 子代理超时回收：`agent_sessions.subagentTimeoutAt` + 部分索引（R54 Wave 18；落盘 `1790000000337-AddSubagentTimeoutAt.ts`） |
+| 1790000000338 | CreateAgentSessionCompactions | CompactionModule | W19-1 模型摘要式上下文压缩账本（R56 Wave 19） |
+| 1790000000339 | CreateAgentSessionCheckpoints | AgentCheckpointsModule | W19-2 会话检查点快照（R56 Wave 19） |
+| 1790000000340 | CreateAgentTeamTasks | AgentTeamTaskModule | W19-3 多 Agent 共享任务板 DAG（R56 Wave 19） |
+| 1790000000341 | AddMemoryVitality | MemoryGovernanceModule | W19-4 记忆 vitality/lastAccessedAt/accessCount 三列（R56 Wave 19） |
+| 1790000000342 | AddEvalJudgeSchedules | AgentEvalsModule | W19-5 评测自动评分/定时/告警四表+run mode 扩 auto（R56 Wave 19） |
+| 1790000000343 | CreateRuntimeKillSwitches | KillSwitchModule | W19-6 Agent 全局紧急停机闸（R56 Wave 19） |
+| 1790000000344 | CreateAgentSessionResumeMarkers | AgentAutoResumeModule | W19-8 崩溃后会话自动恢复 markers（R56 Wave 19） |
+| 1790000000345 | AddCapabilityScanFields | CapabilityModule | W19-9 能力版本安全扫描 scanState/scanFindings（R56 Wave 19） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

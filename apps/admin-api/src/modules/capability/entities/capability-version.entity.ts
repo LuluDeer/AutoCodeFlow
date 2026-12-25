@@ -6,6 +6,10 @@ import {
   PrimaryGeneratedColumn,
 } from "typeorm";
 import type { CapabilityScope, CapabilitySource } from "./capability.entity";
+import type {
+  SkillScanFinding,
+  SkillScanState,
+} from "../skill-security-scan.util";
 
 /**
  * R39 / 技能市场 P0-2：能力发布物的**不可变快照**——表 `capability_versions`。
@@ -96,6 +100,21 @@ export class CapabilityVersion {
   @Column({ type: "varchar", length: 200, nullable: true })
   yankReason: string | null;
 
+  /**
+   * Wave 19 / w19-skill-scan：内容安全扫描结论（clean | warn | blocked）。
+   *
+   * 与 `yankedAt` 一样是**审计态**而不是内容快照：发布时由
+   * `CapabilityVersionService.publish` 写入（blocked 不落库、直接 409），
+   * `POST .../security-scan` 可按需重扫并覆盖这一对字段。默认 clean = 未扫过
+   * （历史行）。
+   */
+  @Column({ type: "varchar", length: 16, default: "clean" })
+  scanState: SkillScanState;
+
+  /** 扫描发现项数组（默认空数组；结构见 skill-security-scan.util.ts 的 SkillScanFinding）。 */
+  @Column({ type: "jsonb", default: () => "'[]'::jsonb" })
+  scanFindings: SkillScanFinding[];
+
   @CreateDateColumn({ type: "timestamptz" })
   createdAt: Date;
 }
@@ -105,7 +124,7 @@ export class CapabilityVersion {
  *
  * 刻意没有 `manifest`/`scope`/`source`：见实体头注"manifest 只进库、不进响应"。
  * 前端契约（字段名不许改）：id / capabilityId / version / contentHash / changelog /
- * publishedBy / publishedAt / yankedAt / yankReason。
+ * publishedBy / publishedAt / yankedAt / yankReason / scanState / scanFindings。
  */
 export interface CapabilityVersionView {
   id: string;
@@ -118,4 +137,8 @@ export interface CapabilityVersionView {
   publishedAt: Date;
   yankedAt: Date | null;
   yankReason: string | null;
+  /** Wave 19：内容安全扫描状态（clean | warn | blocked）。 */
+  scanState: SkillScanState;
+  /** Wave 19：内容安全扫描发现项。 */
+  scanFindings: SkillScanFinding[];
 }

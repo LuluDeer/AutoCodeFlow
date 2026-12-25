@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
 import type { EvalDatasetScope } from "../entities/eval-dataset.entity";
+import { EVAL_RUN_MODES } from "../entities/eval-run.entity";
 import type { EvalRunMode, EvalRunStatus } from "../entities/eval-run.entity";
 
 /** 评测运行摘要视图（列表 / 评测集最近运行）。 */
@@ -14,7 +15,7 @@ export class EvalRunViewDto {
   @ApiProperty({ enum: ["running", "completed", "cancelled"] })
   status: EvalRunStatus;
 
-  @ApiProperty({ enum: ["manual"] })
+  @ApiProperty({ enum: [...EVAL_RUN_MODES] })
   mode: EvalRunMode;
 
   @ApiProperty()

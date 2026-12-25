@@ -10,6 +10,8 @@ import { CapabilityService } from "./capability.service";
 import { CapabilityController } from "./capability.controller";
 import { CapabilityVersionService } from "./capability-version.service";
 import { CapabilityVersionController } from "./capability-version.controller";
+import { CapabilitySecurityScanService } from "./capability-security-scan.service";
+import { CapabilitySecurityScanController } from "./capability-security-scan.controller";
 import { CapabilityGenerationRegistry } from "./capability-generation.registry";
 import { ExternalAgentBypassWriteService } from "./external-agent-bypass.service";
 import { ReachabilityProbeService } from "./reachability-probe.service";
@@ -40,11 +42,17 @@ import { InProcessCapabilityService } from "./inprocess-gate.service";
     AuditModule,
     NotificationModule,
   ],
-  controllers: [CapabilityController, CapabilityVersionController],
+  controllers: [
+    CapabilityController,
+    CapabilityVersionController,
+    CapabilitySecurityScanController,
+  ],
   providers: [
     CapabilityService,
     // R39 / P0-2：发布/撤下/回滚三个写动作与版本历史读面。
     CapabilityVersionService,
+    // Wave 19 / w19-skill-scan：内容安全扫描读面与 run-on-demand 重扫。
+    CapabilitySecurityScanService,
     CapabilityGenerationRegistry,
     ExternalAgentBypassWriteService,
     {

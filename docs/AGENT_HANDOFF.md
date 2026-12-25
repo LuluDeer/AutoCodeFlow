@@ -14,6 +14,23 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-25 · R56 / Wave 19 Agent 运行时内核九切片）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 18（`c9e7f0f4d`）之上。8 新迁移 338–345（276 → **284**）；错误码 844 → **869**；新 Module 6 个 + 既有 3 个扩展。 |
+| W19-1 上下文压缩 | `modules/agent/compaction/**`（迁移 338）：`agent_session_compactions` 账本 + `planCompaction`（阈值 0.8/retainTail 8/不拆 tool-call）+ `runCompaction` dryRun/fallback；`GET/POST /agent/sessions/:id/compactions{,/run}`。 |
+| W19-2 检查点回退/分叉 | `modules/agent/checkpoints/**`（339）：`agent_session_checkpoints`（≤200 步/≤1MB 快照）、create/list/detail/rewind/fork（新会话承载前缀，原会话零改动）。 |
+| W19-3 团队任务板 | `modules/agent/team-task/**`（340）：`agent_team_tasks` blockedBy DAG + revision CAS claim/complete/release/reopen + writeScopes 告警；`/agent/team-tasks`。 |
+| W19-4 记忆整合 | `memory` 加 vitality/accessCount/lastAccessedAt（341）；`memory-governance/memory-consolidate` 衰减/低 vitality 归档/近重复合并/GC/dryRun；`/memory-governance/consolidate/{run,status}`。 |
+| W19-5 评测自动评分 | `agent-evals`（342）4 表 + `EVAL_RUN_MODES` 加 auto；EvalJudgeService（caller 可注入、passed=null 降级）、eval-schedules（cron+leader gate）、alert rules/alerts。 |
+| W19-6 全局停机闸 | `modules/agent/kill-switch/**`（343）：runtime_kill_switches global/project、isPaused、ADMIN 写 / 登录读、`/agent/kill-switch`。 |
+| W19-7 Token 计量 | `modules/agent/token-meter/**`（无迁移）：measureSessionTokens（usage 锚定+逐节点）、`GET /agent/sessions/:id/context-pressure`。 |
+| W19-8 自动恢复 | `modules/agent/auto-resume/**`（344）：agent_session_resume_markers、policy resume\|ask\|off、settleMs/concurrency/selectionLimit、`/agent/session-auto-resume/*`。 |
+| W19-9 能力安全扫描 | `capability` 扩展（345）：capability_versions.scanState/scanFindings、scanSkillContent/dir、publish blocked 409、`GET/POST /capabilities/:id/versions/:versionId/security-scan`。 |
+| 验收 | `make check` 9/9；新增单测 ~165 例 + 相邻回归通过；api-i18n 5433 节点 / api-reference 915 行 / response-schema 801-888（90.2%） / audit 210 action-39 域 / REST 148 controller-118 prefix 全绿；真 PG `autoflow_w19_verify` 实跑 338–345，297 迁移 + 9 新表存在。 |
+| 未做 | 9 切片均第 2 级单测级；未做前端页面与浏览器；未做逐切片真 PG 业务断言；compaction→context 消费、token 阈值、kill-switch runtime 检查、auto-resume 自动调用等既有文件接线留待后续轮。全量守卫链仍有 12 段上一轮既有存量欠账。 |
+
 ## 本次交接（2026-12-25 · R55 / Wave 18 子代理并发、超时与等待聚合）
 
 | 项 | 内容 |

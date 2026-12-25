@@ -17,7 +17,7 @@
     "updateIdOnly": 0,
     "queryBuilderStateWrite": 0,
     "rawSqlStateWrite": 0,
-    "wholeRowSaves": 46,
+    "wholeRowSaves": 49,
     "saveReadThenWrite": 1
   },
   "known": [],

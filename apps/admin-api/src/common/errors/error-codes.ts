@@ -69,6 +69,13 @@ import { EXECUTOR_NETWORK_POLICY_CODES } from "./catalog/executor-network-policy
 import { KB_RETRIEVAL_CODES } from "./catalog/kb-retrieval-codes";
 import { APPROVAL_COSIGN_CODES } from "./catalog/approval-cosign-codes";
 import { SUBAGENT_CODES } from "./catalog/subagent-codes";
+import { AUTO_RESUME_CODES } from "./catalog/auto-resume-codes";
+import { CHECKPOINT_CODES } from "./catalog/checkpoint-codes";
+import { COMPACTION_CODES } from "./catalog/compaction-codes";
+import { EVAL_AUTOMATION_CODES } from "./catalog/eval-automation-codes";
+import { KILL_SWITCH_CODES } from "./catalog/kill-switch-codes";
+import { SKILL_SCAN_CODES } from "./catalog/skill-scan-codes";
+import { TEAM_TASK_CODES } from "./catalog/team-task-codes";
 
 /**
  * LANG-ERR-01：**错误码目录（合并点）**。
@@ -180,6 +187,13 @@ export const ERROR_CATALOG = {
   ...PERSONAL_AUTOMATION_SCHEDULE_CODES,
   ...APPROVAL_POLICY_SNAPSHOT_CODES,
   ...SUBAGENT_CODES,
+  ...AUTO_RESUME_CODES,
+  ...CHECKPOINT_CODES,
+  ...COMPACTION_CODES,
+  ...EVAL_AUTOMATION_CODES,
+  ...KILL_SWITCH_CODES,
+  ...SKILL_SCAN_CODES,
+  ...TEAM_TASK_CODES,
 } as const satisfies Record<string, ErrorCodeDef>;
 
 /** 全部错误码的联合类型——`AppError` 的入参用它，拼错码即**编译期**报错。 */

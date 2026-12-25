@@ -132,6 +132,18 @@ export class Memory {
   @Column({ type: "uuid", nullable: true })
   supersededById: string | null;
 
+  /** 上次被访问时间；NULL 时 idle 判定回退 updatedAt / createdAt。 */
+  @Column({ name: "lastAccessedAt", type: "timestamptz", nullable: true })
+  lastAccessedAt: Date | null;
+
+  /** 累计被访问次数（0 起）；访问热度是合并时的次级排序依据。 */
+  @Column({ name: "accessCount", type: "int", default: 0 })
+  accessCount: number;
+
+  /** 活力值 0..1，缺省 1；每次 decay 乘 decayFactor，<= archiveVitality 时归档。 */
+  @Column({ name: "vitality", type: "double precision", default: 1 })
+  vitality: number;
+
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;
 

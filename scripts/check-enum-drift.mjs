@@ -501,6 +501,42 @@ const ALLOWLIST = [
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },
   {
+    name: "AUTO_RESUME_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "CHECKPOINT_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "COMPACTION_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "EVAL_AUTOMATION_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "KILL_SWITCH_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "SKILL_SCAN_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "TEAM_TASK_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "AGENT_CHECKPOINT_AUDIT_ACTIONS",
+    reason: "W19-2 检查点审计动作字面量集合（agent.session_checkpoint.*），非 PG enum 列",
+  },
+  {
+    name: "DEFAULT_MEMORY_CONSOLIDATE_CONFIG",
+    reason: "W19-4 记忆整合默认配置常量（数值阈值），非枚举列，不落 PG enum",
+  },
+  {
     name: "COST_ATTRIBUTION_CODES",
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },

@@ -1144,6 +1144,96 @@
         ],
         "type": "object"
       },
+      "AgentCheckpointBranchResultDto": {
+        "properties": {
+          "checkpointId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "checkpointSeq": {
+            "type": "number"
+          },
+          "copiedSteps": {
+            "type": "number"
+          },
+          "kind": {
+            "enum": [
+              "rewind",
+              "fork"
+            ],
+            "type": "string"
+          },
+          "messageCount": {
+            "type": "number"
+          },
+          "newSessionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sourceSessionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "newSessionId",
+          "sourceSessionId",
+          "kind",
+          "checkpointId",
+          "checkpointSeq",
+          "copiedSteps",
+          "messageCount",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "AgentCheckpointDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "seq": {
+            "description": "创建时源会话的最大 step seq",
+            "type": "number",
+            "x-i18n-en": "Maximum step seq of the source session at creation"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "snapshotJson": {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "sessionId",
+          "seq",
+          "label",
+          "snapshotJson",
+          "createdBy",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "AgentCollabAckReplyDto": {
         "properties": {
           "address": {
@@ -8347,6 +8437,84 @@
         ],
         "type": "object"
       },
+      "CapabilitySecurityScanFindingDto": {
+        "properties": {
+          "code": {
+            "description": "稳定 finding 码（不是 ErrorCode）",
+            "type": "string",
+            "x-i18n-en": "Stable finding code (not an ErrorCode)"
+          },
+          "file": {
+            "description": "目录扫描时的相对路径",
+            "type": "string",
+            "x-i18n-en": "Relative path during directory scan"
+          },
+          "line": {
+            "description": "1-based 行号；0 = 文件级汇总提示",
+            "type": "number",
+            "x-i18n-en": "1-based line number; 0 = file-level summary"
+          },
+          "message": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "warn",
+              "blocked"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "line",
+          "message"
+        ],
+        "type": "object"
+      },
+      "CapabilitySecurityScanViewDto": {
+        "properties": {
+          "capabilityId": {
+            "description": "所属能力 UUID",
+            "type": "string",
+            "x-i18n-en": "Capability UUID"
+          },
+          "scanFindings": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilitySecurityScanFindingDto"
+            },
+            "type": "array"
+          },
+          "scanState": {
+            "description": "最近一次内容安全扫描状态（默认 clean）",
+            "enum": [
+              "clean",
+              "warn",
+              "blocked"
+            ],
+            "type": "string",
+            "x-i18n-en": "Latest content security scan state (default clean)"
+          },
+          "version": {
+            "description": "版本号",
+            "type": "string",
+            "x-i18n-en": "Version number"
+          },
+          "versionId": {
+            "description": "capability_versions.id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "capabilityId",
+          "versionId",
+          "version",
+          "scanState",
+          "scanFindings"
+        ],
+        "type": "object"
+      },
       "CapabilityVersionListDto": {
         "properties": {
           "items": {
@@ -8407,6 +8575,24 @@
             "type": "string",
             "x-i18n-en": "Publisher identity key (user:<id>|<username>); NULL = written by the system"
           },
+          "scanFindings": {
+            "description": "内容安全扫描发现项",
+            "items": {
+              "$ref": "#/components/schemas/CapabilitySecurityScanFindingDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Content security scan findings"
+          },
+          "scanState": {
+            "description": "内容安全扫描状态：干净、警告或阻断",
+            "enum": [
+              "clean",
+              "warn",
+              "blocked"
+            ],
+            "type": "string",
+            "x-i18n-en": "Content security scan state: clean, warn, or blocked"
+          },
           "version": {
             "description": "发布版本号（同能力内唯一；写入口不可覆盖，修订只能发新号）",
             "example": "1.2.0",
@@ -8432,7 +8618,9 @@
           "capabilityId",
           "version",
           "contentHash",
-          "publishedAt"
+          "publishedAt",
+          "scanState",
+          "scanFindings"
         ],
         "type": "object"
       },
@@ -9249,6 +9437,183 @@
         ],
         "type": "object"
       },
+      "CompactionListResponseDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CompactionViewDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "CompactionPlanDto": {
+        "properties": {
+          "endSeq": {
+            "nullable": true,
+            "type": "number"
+          },
+          "needed": {
+            "type": "boolean"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "retainedSeqs": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "shadowedSeqs": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "startSeq": {
+            "nullable": true,
+            "type": "number"
+          },
+          "thresholdTokens": {
+            "type": "number"
+          },
+          "tokenAfter": {
+            "type": "number"
+          },
+          "tokenBefore": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "needed",
+          "shadowedSeqs",
+          "tokenBefore",
+          "tokenAfter",
+          "thresholdTokens",
+          "retainedSeqs"
+        ],
+        "type": "object"
+      },
+      "CompactionRunResponseDto": {
+        "properties": {
+          "compaction": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CompactionViewDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/CompactionPlanDto"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "skipped": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "compacted",
+              "skipped",
+              "dry_run"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "skipped",
+          "plan",
+          "dryRun"
+        ],
+        "type": "object"
+      },
+      "CompactionViewDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "endSeq": {
+            "description": "被摘要替换的区间尾 seq",
+            "type": "number",
+            "x-i18n-en": "Last seq of the range replaced by the summary"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "model": {
+            "nullable": true,
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shadowedSeqs": {
+            "description": "被 shadow 的 seq 列表",
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "x-i18n-en": "List of shadowed seqs"
+          },
+          "startSeq": {
+            "description": "被摘要替换的区间首 seq",
+            "type": "number",
+            "x-i18n-en": "First seq of the range replaced by the summary"
+          },
+          "status": {
+            "description": "状态（默认 ok）",
+            "type": "string",
+            "x-i18n-en": "Status (default ok)"
+          },
+          "summaryText": {
+            "type": "string"
+          },
+          "tokenAfter": {
+            "type": "number"
+          },
+          "tokenBefore": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "sessionId",
+          "startSeq",
+          "endSeq",
+          "shadowedSeqs",
+          "summaryText",
+          "tokenBefore",
+          "tokenAfter",
+          "status",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "CompleteNodeRunDto": {
         "properties": {
           "errorCode": {
@@ -10031,6 +10396,10 @@
         ],
         "type": "object"
       },
+      "ContinueAllAutoResumeDto": {
+        "properties": {},
+        "type": "object"
+      },
       "ConvertWorkbenchSessionToSopDto": {
         "properties": {
           "cadence": {
@@ -10334,6 +10703,17 @@
         "required": [
           "capabilityKey"
         ],
+        "type": "object"
+      },
+      "CreateAgentCheckpointDto": {
+        "properties": {
+          "label": {
+            "description": "可选检查点标签",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "Optional checkpoint label"
+          }
+        },
         "type": "object"
       },
       "CreateAgentSessionDto": {
@@ -11458,6 +11838,40 @@
         },
         "type": "object"
       },
+      "CreateEvalAlertRuleDto": {
+        "properties": {
+          "datasetId": {
+            "description": "所属评测集",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Evaluation dataset"
+          },
+          "enabled": {
+            "default": true,
+            "type": "boolean"
+          },
+          "minPassRate": {
+            "description": "通过率阈值（0~100，两位小数）；窗口通过率低于它即告警",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number",
+            "x-i18n-en": "Pass-rate threshold (0~100, two decimals); alert when window pass rate is below it"
+          },
+          "window": {
+            "default": 1,
+            "description": "回看最近 N 次已完成运行的通过率均值",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Average pass rate over the last N completed runs"
+          }
+        },
+        "required": [
+          "datasetId",
+          "minPassRate"
+        ],
+        "type": "object"
+      },
       "CreateEvalCaseDto": {
         "properties": {
           "expectedOutput": {
@@ -11541,6 +11955,33 @@
             "x-i18n-en": "Notes for this run (optional)"
           }
         },
+        "type": "object"
+      },
+      "CreateEvalScheduleDto": {
+        "properties": {
+          "cron": {
+            "description": "5 字段标准 cron 表达式",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Standard 5-field cron expression"
+          },
+          "datasetId": {
+            "description": "所属评测集",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Evaluation dataset"
+          },
+          "enabled": {
+            "default": true,
+            "description": "是否启用",
+            "type": "boolean",
+            "x-i18n-en": "Whether enabled"
+          }
+        },
+        "required": [
+          "datasetId",
+          "cron"
+        ],
         "type": "object"
       },
       "CreateEventSubscriptionDto": {
@@ -13111,6 +13552,47 @@
         "required": [
           "name",
           "config"
+        ],
+        "type": "object"
+      },
+      "CreateTeamTaskDto": {
+        "properties": {
+          "blockedBy": {
+            "description": "前置任务 id（uuid）数组；所有依赖 completed 后才可认领",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Array of prerequisite task ids (uuid); claimable only after all dependencies are completed"
+          },
+          "description": {
+            "description": "任务说明（可为空，≤16384 字）",
+            "type": "string",
+            "x-i18n-en": "Task description (optional, no more than 16384 chars)"
+          },
+          "rootSessionId": {
+            "description": "任务板归属的根会话 id（uuid）",
+            "type": "string",
+            "x-i18n-en": "Root session id of the task board (uuid)"
+          },
+          "subject": {
+            "description": "任务标题（1..200 字）",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "Task subject (1..200 chars)"
+          },
+          "writeScopes": {
+            "description": "建议性写作用域（路径前缀）数组；仅用于重叠告警，不阻断",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Suggested write scopes (path prefixes); used for overlap warnings only, not blocking"
+          }
+        },
+        "required": [
+          "rootSessionId",
+          "subject"
         ],
         "type": "object"
       },
@@ -14939,6 +15421,10 @@
           "error",
           "createdAt"
         ],
+        "type": "object"
+      },
+      "DismissAutoResumeDto": {
+        "properties": {},
         "type": "object"
       },
       "DraftSopDto": {
@@ -18772,6 +19258,142 @@
         ],
         "type": "object"
       },
+      "EvalAlertListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EvalAlertViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "EvalAlertRuleListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EvalAlertRuleViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "EvalAlertRuleViewDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "datasetId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "minPassRate": {
+            "type": "number"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "window": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "datasetId",
+          "minPassRate",
+          "window",
+          "enabled",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "EvalAlertViewDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "notified": {
+            "type": "boolean"
+          },
+          "passRate": {
+            "type": "number"
+          },
+          "ruleId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ruleId",
+          "runId",
+          "passRate",
+          "message",
+          "createdAt",
+          "notified"
+        ],
+        "type": "object"
+      },
       "EvalCandidateListDto": {
         "properties": {
           "distribution": {
@@ -19147,6 +19769,104 @@
         ],
         "type": "object"
       },
+      "EvalJudgeResultViewDto": {
+        "properties": {
+          "caseResultId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "datasetId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "evidenceQuote": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "judgeModel": {
+            "nullable": true,
+            "type": "string"
+          },
+          "passed": {
+            "description": "true / false / null=未判定",
+            "nullable": true,
+            "type": "boolean",
+            "x-i18n-en": "true / false / null=undetermined"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "datasetId",
+          "runId",
+          "caseResultId",
+          "source",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "EvalJudgeRunResultDto": {
+        "properties": {
+          "failed": {
+            "type": "number"
+          },
+          "judged": {
+            "description": "给出明确 passed verdict 的条数",
+            "type": "number",
+            "x-i18n-en": "Count with an explicit passed verdict"
+          },
+          "passed": {
+            "type": "number"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/EvalJudgeResultViewDto"
+            },
+            "type": "array"
+          },
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "total": {
+            "description": "本次遍历的评测结果数",
+            "type": "number",
+            "x-i18n-en": "Number of evaluation results traversed this run"
+          },
+          "undetermined": {
+            "description": "解析失败降级为 passed=null 的条数",
+            "type": "number",
+            "x-i18n-en": "Count downgraded to passed=null after a parse failure"
+          }
+        },
+        "required": [
+          "runId",
+          "total",
+          "judged",
+          "passed",
+          "failed",
+          "undetermined",
+          "results"
+        ],
+        "type": "object"
+      },
       "EvalRunDetailDto": {
         "properties": {
           "completedAt": {
@@ -19173,7 +19893,8 @@
           },
           "mode": {
             "enum": [
-              "manual"
+              "manual",
+              "auto"
             ],
             "type": "string"
           },
@@ -19322,7 +20043,8 @@
           },
           "mode": {
             "enum": [
-              "manual"
+              "manual",
+              "auto"
             ],
             "type": "string"
           },
@@ -19373,6 +20095,80 @@
           "failedCases",
           "createdByUserId",
           "startedAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "EvalScheduleListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EvalScheduleViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "EvalScheduleViewDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cron": {
+            "type": "string"
+          },
+          "datasetId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lastRunAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "nextRunAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "datasetId",
+          "cron",
+          "enabled",
           "createdAt",
           "updatedAt"
         ],
@@ -23116,6 +23912,23 @@
         ],
         "type": "object"
       },
+      "ForkAgentCheckpointDto": {
+        "properties": {
+          "checkpointId": {
+            "description": "从该检查点的前缀 fork；缺省 = 从当前全量前缀 fork",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Fork the prefix from this checkpoint; omitted = fork the full current prefix"
+          },
+          "label": {
+            "description": "新会话标题/标签",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "New session title / label"
+          }
+        },
+        "type": "object"
+      },
       "ForkChildDto": {
         "properties": {
           "budgetRu": {
@@ -26118,6 +26931,102 @@
         "required": [
           "success",
           "message"
+        ],
+        "type": "object"
+      },
+      "KillSwitchProjectStateDto": {
+        "properties": {
+          "at": {
+            "description": "最近一次操作的时间（ISO 8601）",
+            "type": "string",
+            "x-i18n-en": "Time of the latest operation (ISO 8601)"
+          },
+          "by": {
+            "description": "最近一次操作的操作者（用户名）",
+            "type": "string",
+            "x-i18n-en": "Operator of the latest operation (username)"
+          },
+          "paused": {
+            "description": "是否处于暂停（拉闸）状态",
+            "type": "boolean",
+            "x-i18n-en": "Whether the switch is paused (tripped)"
+          },
+          "reason": {
+            "description": "最近一次操作的原因",
+            "type": "string",
+            "x-i18n-en": "Reason of the latest operation"
+          },
+          "scopeId": {
+            "description": "项目标识（scopeId）",
+            "type": "string",
+            "x-i18n-en": "Project identifier (scopeId)"
+          }
+        },
+        "required": [
+          "paused",
+          "reason",
+          "by",
+          "at",
+          "scopeId"
+        ],
+        "type": "object"
+      },
+      "KillSwitchStateDto": {
+        "properties": {
+          "global": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/KillSwitchStateEntryDto"
+              }
+            ],
+            "description": "全局闸状态；从未设置过 global 闸时为 null",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "Global switch state; null if the global switch was never set"
+          },
+          "projects": {
+            "description": "项目级闸状态列表",
+            "items": {
+              "$ref": "#/components/schemas/KillSwitchProjectStateDto"
+            },
+            "type": "array",
+            "x-i18n-en": "List of project-level switch states"
+          }
+        },
+        "required": [
+          "global",
+          "projects"
+        ],
+        "type": "object"
+      },
+      "KillSwitchStateEntryDto": {
+        "properties": {
+          "at": {
+            "description": "最近一次操作的时间（ISO 8601）",
+            "type": "string",
+            "x-i18n-en": "Time of the latest operation (ISO 8601)"
+          },
+          "by": {
+            "description": "最近一次操作的操作者（用户名）",
+            "type": "string",
+            "x-i18n-en": "Operator of the latest operation (username)"
+          },
+          "paused": {
+            "description": "是否处于暂停（拉闸）状态",
+            "type": "boolean",
+            "x-i18n-en": "Whether the switch is paused (tripped)"
+          },
+          "reason": {
+            "description": "最近一次操作的原因",
+            "type": "string",
+            "x-i18n-en": "Reason of the latest operation"
+          }
+        },
+        "required": [
+          "paused",
+          "reason",
+          "by",
+          "at"
         ],
         "type": "object"
       },
@@ -32033,6 +32942,36 @@
         ],
         "type": "object"
       },
+      "ResumeKillSwitchDto": {
+        "properties": {
+          "reason": {
+            "description": "恢复原因（必填，trim 后 1..500 字符）",
+            "maxLength": 500,
+            "type": "string",
+            "x-i18n-en": "Resume reason (required, 1..500 chars after trim)"
+          },
+          "scope": {
+            "default": "global",
+            "description": "作用域：global 或 project（默认 global）",
+            "enum": [
+              "global",
+              "project"
+            ],
+            "type": "string",
+            "x-i18n-en": "Scope: global or project (default global)"
+          },
+          "scopeId": {
+            "description": "scope=project 时必填的项目标识",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Project identifier required when scope=project"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "RetentionPolicyViewDto": {
         "properties": {
           "createdAt": {
@@ -32198,6 +33137,26 @@
             "x-i18n-en": "Revocation reason (<=200 chars; the server redacts it before storing and auditing)"
           }
         },
+        "type": "object"
+      },
+      "RewindAgentCheckpointDto": {
+        "properties": {
+          "checkpointId": {
+            "description": "要回退到的检查点 id（必须属于该会话）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Checkpoint id to rewind to (must belong to this session)"
+          },
+          "label": {
+            "description": "新会话的可选标签",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "Optional label for the new session"
+          }
+        },
+        "required": [
+          "checkpointId"
+        ],
         "type": "object"
       },
       "RewindRequestDto": {
@@ -32483,6 +33442,36 @@
         ],
         "type": "object"
       },
+      "RunCompactionDto": {
+        "properties": {
+          "dryRun": {
+            "description": "只计算计划，不写账本",
+            "type": "boolean",
+            "x-i18n-en": "Plan only, do not write the ledger"
+          },
+          "model": {
+            "description": "生成摘要的模型标识（可空）",
+            "type": "string",
+            "x-i18n-en": "Model identifier that generated the summary (nullable)"
+          },
+          "retainTail": {
+            "description": "至少保留的尾部消息条数，默认 8",
+            "type": "number",
+            "x-i18n-en": "Number of tail messages to keep, default 8"
+          },
+          "summaryText": {
+            "description": "调用方（LLM）生成的摘要文本；缺省用确定性 fallback 摘要",
+            "type": "string",
+            "x-i18n-en": "Summary text generated by the caller (LLM); omitted = deterministic fallback summary"
+          },
+          "thresholdRatio": {
+            "description": "阈值比例 (0,1]，默认 0.8",
+            "type": "number",
+            "x-i18n-en": "Threshold ratio (0,1], default 0.8"
+          }
+        },
+        "type": "object"
+      },
       "RunCredentialRemindersDto": {
         "properties": {
           "dryRun": {
@@ -32503,6 +33492,17 @@
         "required": [
           "run"
         ],
+        "type": "object"
+      },
+      "RunMemoryConsolidateDto": {
+        "properties": {
+          "dryRun": {
+            "default": false,
+            "description": "只算不写库的预览模式",
+            "type": "boolean",
+            "x-i18n-en": "Preview mode: compute only, do not write to the database"
+          }
+        },
         "type": "object"
       },
       "RunPersonalAutomationScheduleResultDto": {
@@ -33695,6 +34695,43 @@
           "version",
           "versionId",
           "updatedApp"
+        ],
+        "type": "object"
+      },
+      "SetKillSwitchDto": {
+        "properties": {
+          "paused": {
+            "description": "true=拉闸（暂停）；false=解除暂停",
+            "type": "boolean",
+            "x-i18n-en": "true=tripped (paused); false=resumed"
+          },
+          "reason": {
+            "description": "操作原因（必填，trim 后 1..500 字符）",
+            "example": "事故应急：停止全部 Agent 运行",
+            "maxLength": 500,
+            "type": "string",
+            "x-i18n-en": "Operation reason (required, 1..500 chars after trim)"
+          },
+          "scope": {
+            "default": "global",
+            "description": "作用域：global=全局停机；project=只停指定项目（默认 global）",
+            "enum": [
+              "global",
+              "project"
+            ],
+            "type": "string",
+            "x-i18n-en": "Scope: global=global stop; project=stop the specified project only (default global)"
+          },
+          "scopeId": {
+            "description": "scope=project 时必填的项目标识（1..128 字符）",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Project identifier required when scope=project (1..128 chars)"
+          }
+        },
+        "required": [
+          "paused",
+          "reason"
         ],
         "type": "object"
       },
@@ -36645,6 +37682,26 @@
         ],
         "type": "object"
       },
+      "TeamTaskActionDto": {
+        "properties": {
+          "expectedRevision": {
+            "description": "调用方读到的任务 revision（CAS 期望值，从 1 起）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Task revision observed by the caller (CAS expected value, starts at 1)"
+          },
+          "sessionId": {
+            "description": "执行该操作的 session id（uuid）",
+            "type": "string",
+            "x-i18n-en": "Session id performing this action (uuid)"
+          }
+        },
+        "required": [
+          "sessionId",
+          "expectedRevision"
+        ],
+        "type": "object"
+      },
       "TelemetryOptinInstallViewDto": {
         "properties": {
           "installId": {
@@ -37968,6 +39025,24 @@
         },
         "type": "object"
       },
+      "UpdateEvalAlertRuleDto": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "minPassRate": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          },
+          "window": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
       "UpdateEvalCaseDto": {
         "properties": {
           "expectedOutput": {
@@ -38014,6 +39089,22 @@
               "team"
             ],
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateEvalScheduleDto": {
+        "properties": {
+          "cron": {
+            "description": "5 字段标准 cron 表达式",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Standard 5-field cron expression"
+          },
+          "enabled": {
+            "description": "是否启用",
+            "type": "boolean",
+            "x-i18n-en": "Whether enabled"
           }
         },
         "type": "object"
@@ -42344,6 +43435,228 @@
         ]
       }
     },
+    "/agent-evals/alert-rules": {
+      "get": {
+        "operationId": "EvalAutomationController_listAlertRules",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按评测集过滤",
+            "in": "query",
+            "name": "datasetId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by evaluation dataset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalAlertRuleListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出可见评测集的阈值告警规则",
+        "tags": [
+          "Agent Evals"
+        ],
+        "x-i18n-en": {
+          "summary": "List threshold alert rules for visible evaluation datasets"
+        }
+      },
+      "post": {
+        "operationId": "EvalAutomationController_createAlertRule",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEvalAlertRuleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalAlertRuleViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新建阈值告警规则（评测集创建者或管理员）",
+        "tags": [
+          "Agent Evals"
+        ],
+        "x-i18n-en": {
+          "summary": "Create a threshold alert rule (dataset creator or admin)"
+        }
+      }
+    },
+    "/agent-evals/alert-rules/{id}": {
+      "patch": {
+        "operationId": "EvalAutomationController_updateAlertRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEvalAlertRuleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalAlertRuleViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "更新阈值告警规则（评测集创建者或管理员）",
+        "tags": [
+          "Agent Evals"
+        ],
+        "x-i18n-en": {
+          "summary": "Update a threshold alert rule (dataset creator or admin)"
+        }
+      }
+    },
+    "/agent-evals/alerts": {
+      "get": {
+        "operationId": "EvalAutomationController_listAlerts",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按规则过滤",
+            "in": "query",
+            "name": "ruleId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by rule"
+          },
+          {
+            "description": "按运行过滤",
+            "in": "query",
+            "name": "runId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by run"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalAlertListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "分页列出可见评测集的阈值告警",
+        "tags": [
+          "Agent Evals"
+        ],
+        "x-i18n-en": {
+          "summary": "List threshold alerts for visible evaluation datasets (paginated)"
+        }
+      }
+    },
     "/agent-evals/candidates": {
       "get": {
         "description": "支持 status / source 过滤；distribution 反映全池来源分布。",
@@ -43029,6 +44342,47 @@
         }
       }
     },
+    "/agent-evals/judge/run/{runId}": {
+      "post": {
+        "description": "遍历该运行的 case results 调可注入评测模型，解析 {passed, reason, evidenceQuote} 并写 eval_judge_results；解析失败降级 passed=null。",
+        "operationId": "EvalAutomationController_judgeRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalJudgeRunResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "对一次评测运行执行自动评审评分（评测集创建者或管理员）",
+        "tags": [
+          "Agent Evals"
+        ],
+        "x-i18n-en": {
+          "description": "Walks the run's case results, calls the injectable judge model, parses {passed, reason, evidenceQuote} and writes eval_judge_results; parse failures degrade to passed=null.",
+          "summary": "Run automatic judge scoring for an evaluation run (dataset creator or admin)"
+        }
+      }
+    },
     "/agent-evals/runs": {
       "get": {
         "operationId": "AgentEvalsController_listRuns",
@@ -43242,6 +44596,186 @@
         "x-i18n-en": {
           "description": "The run must be running, otherwise 409 AGENT_EVAL_INVALID_STATE; after submission the pass rate is recomputed by weight, and once all results are settled the run completes automatically and returns the latest details.",
           "summary": "Submit a single evaluation result (run creator or ADMIN)"
+        }
+      }
+    },
+    "/agent-evals/schedules": {
+      "get": {
+        "operationId": "EvalAutomationController_listSchedules",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按评测集过滤",
+            "in": "query",
+            "name": "datasetId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by evaluation dataset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalScheduleListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出可见评测集的评测定时计划",
+        "tags": [
+          "Agent Evals"
+        ],
+        "x-i18n-en": {
+          "summary": "List evaluation schedule plans for visible datasets"
+        }
+      },
+      "post": {
+        "operationId": "EvalAutomationController_createSchedule",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEvalScheduleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalScheduleViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新建评测定时计划（评测集创建者或管理员）",
+        "tags": [
+          "Agent Evals"
+        ],
+        "x-i18n-en": {
+          "summary": "Create an evaluation schedule plan (dataset creator or admin)"
+        }
+      }
+    },
+    "/agent-evals/schedules/{id}": {
+      "delete": {
+        "operationId": "EvalAutomationController_removeSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已删除",
+            "x-i18n-en": "Deleted"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "删除评测定时计划（评测集创建者或管理员）",
+        "tags": [
+          "Agent Evals"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete an evaluation schedule plan (dataset creator or admin)"
+        }
+      },
+      "patch": {
+        "operationId": "EvalAutomationController_updateSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEvalScheduleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalScheduleViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "更新评测定时计划（评测集创建者或管理员）",
+        "tags": [
+          "Agent Evals"
+        ],
+        "x-i18n-en": {
+          "summary": "Update an evaluation schedule plan (dataset creator or admin)"
         }
       }
     },
@@ -44322,6 +45856,136 @@
         }
       }
     },
+    "/agent/kill-switch": {
+      "get": {
+        "description": "返回 global 闸（从未设置过为 null）与项目级闸列表（含已恢复的行）。",
+        "operationId": "KillSwitchController_getState",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KillSwitchStateDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取 Agent 全局紧急停机闸状态（任何登录用户）",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "description": "Returns the global switch (null if never set) and the project-level switch list (including resumed rows).",
+          "summary": "Read Agent global kill switch state (any signed-in user)"
+        }
+      },
+      "post": {
+        "description": "body {scope?, scopeId?, paused, reason}。paused=true 拉闸，paused=false 恢复；reason 必填。",
+        "operationId": "KillSwitchController_setSwitch",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetKillSwitchDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KillSwitchStateDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "参数无效：KILL_SWITCH_INVALID",
+            "x-i18n-en": "Invalid argument: KILL_SWITCH_INVALID"
+          },
+          "403": {
+            "description": "非管理员：KILL_SWITCH_ADMIN_ONLY",
+            "x-i18n-en": "Non-admin: KILL_SWITCH_ADMIN_ONLY"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "设置 Agent 全局紧急停机闸（仅 ADMIN）",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "description": "body {scope?, scopeId?, paused, reason}. paused=true trips the switch, paused=false resumes; reason required.",
+          "summary": "Set the Agent global kill switch (ADMIN only)"
+        }
+      }
+    },
+    "/agent/kill-switch/resume": {
+      "post": {
+        "description": "等价于 POST / 的 paused:false；body {scope?, scopeId?, reason}。",
+        "operationId": "KillSwitchController_resume",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeKillSwitchDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KillSwitchStateDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "参数无效：KILL_SWITCH_INVALID",
+            "x-i18n-en": "Invalid argument: KILL_SWITCH_INVALID"
+          },
+          "403": {
+            "description": "非管理员：KILL_SWITCH_ADMIN_ONLY",
+            "x-i18n-en": "Non-admin: KILL_SWITCH_ADMIN_ONLY"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "恢复 Agent 全局紧急停机闸（仅 ADMIN）",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "description": "Equivalent to POST / with paused:false; body {scope?, scopeId?, reason}.",
+          "summary": "Resume the Agent global kill switch (ADMIN only)"
+        }
+      }
+    },
     "/agent/north-star/metrics": {
       "get": {
         "operationId": "AgentController_northStarReport",
@@ -44390,6 +46054,146 @@
         ],
         "x-i18n-en": {
           "summary": "Read the current approval policy snapshot (boolean switches + same-source policy fingerprint)"
+        }
+      }
+    },
+    "/agent/session-auto-resume/candidates": {
+      "get": {
+        "operationId": "AgentAutoResumeController_getCandidates",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "当前 policy 下的候选列表",
+            "x-i18n-en": "Candidate list under the current policy"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "按当前 policy 列出可恢复的会话候选（只读）",
+        "tags": [
+          "Agent Session Auto Resume"
+        ],
+        "x-i18n-en": {
+          "summary": "List recoverable session candidates under the current policy (read-only)"
+        }
+      }
+    },
+    "/agent/session-auto-resume/continue-all": {
+      "post": {
+        "operationId": "AgentAutoResumeController_continueAll",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinueAllAutoResumeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "本轮续跑结果：candidates/resumed/skipped",
+            "x-i18n-en": "Resume result: candidates/resumed/skipped"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "继续全部：对给定（缺省当前全部）候选执行自动续跑",
+        "tags": [
+          "Agent Session Auto Resume"
+        ],
+        "x-i18n-en": {
+          "summary": "Continue all: auto-resume the given candidates (default: all current candidates)"
+        }
+      }
+    },
+    "/agent/session-auto-resume/dismiss": {
+      "post": {
+        "operationId": "AgentAutoResumeController_dismiss",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissAutoResumeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "实际结算的 marker 数",
+            "x-i18n-en": "Number of markers actually settled"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "不再继续：把该会话的未结算恢复标记置为已结算",
+        "tags": [
+          "Agent Session Auto Resume"
+        ],
+        "x-i18n-en": {
+          "summary": "Do not continue: mark the session's unsettled resume marker as settled"
+        }
+      }
+    },
+    "/agent/session-auto-resume/policy": {
+      "get": {
+        "operationId": "AgentAutoResumeController_getPolicy",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "当前策略快照",
+            "x-i18n-en": "Current policy snapshot"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取会话自动恢复策略（policy/settleMs/concurrency）",
+        "tags": [
+          "Agent Session Auto Resume"
+        ],
+        "x-i18n-en": {
+          "summary": "Read the session auto-resume policy (policy/settleMs/concurrency)"
+        }
+      }
+    },
+    "/agent/session-auto-resume/scan": {
+      "post": {
+        "operationId": "AgentAutoResumeController_scan",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "本轮扫描结果：candidates/resumed/skipped",
+            "x-i18n-en": "Scan result: candidates/resumed/skipped"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "手动触发一轮会话自动恢复扫描",
+        "tags": [
+          "Agent Session Auto Resume"
+        ],
+        "x-i18n-en": {
+          "summary": "Manually trigger a session auto-resume scan"
         }
       }
     },
@@ -44907,6 +46711,438 @@
         "x-i18n-en": {
           "description": "A conditional DB write sets a non-terminal session to aborted (idempotent; an existing conclusion is never overwritten) and notifies the running worker to stop via Redis and the local event channel. Terminal sessions keep their status and the aborted field returns false.",
           "summary": "Cancel (abort) an Agent session"
+        }
+      }
+    },
+    "/agent/sessions/{id}/checkpoints": {
+      "get": {
+        "operationId": "AgentCheckpointController_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentCheckpointDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出会话的检查点（createdAt 倒序）",
+        "tags": [
+          "Agent Session Checkpoints"
+        ],
+        "x-i18n-en": {
+          "summary": "List checkpoints for a session (createdAt descending)"
+        }
+      },
+      "post": {
+        "operationId": "AgentCheckpointController_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAgentCheckpointDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCheckpointDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "为会话创建一个步级检查点（快照当前 steps）",
+        "tags": [
+          "Agent Session Checkpoints"
+        ],
+        "x-i18n-en": {
+          "summary": "Create a step-level checkpoint for a session (snapshot current steps)"
+        }
+      }
+    },
+    "/agent/sessions/{id}/checkpoints/fork": {
+      "post": {
+        "operationId": "AgentCheckpointController_fork",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkAgentCheckpointDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCheckpointBranchResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "从当前状态或某个检查点 fork 前缀到新会话（原会话零改动）",
+        "tags": [
+          "Agent Session Checkpoints"
+        ],
+        "x-i18n-en": {
+          "summary": "Fork the current state or a checkpoint prefix into a new session (original session untouched)"
+        }
+      }
+    },
+    "/agent/sessions/{id}/checkpoints/rewind": {
+      "post": {
+        "operationId": "AgentCheckpointController_rewind",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RewindAgentCheckpointDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCheckpointBranchResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "从检查点 rewind：新会话承载该时点的快照前缀，原会话零改动",
+        "tags": [
+          "Agent Session Checkpoints"
+        ],
+        "x-i18n-en": {
+          "summary": "Rewind from a checkpoint: a new session carries the snapshot prefix at that point, the original session is untouched"
+        }
+      }
+    },
+    "/agent/sessions/{id}/checkpoints/{checkpointId}": {
+      "get": {
+        "operationId": "AgentCheckpointController_detail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "checkpointId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCheckpointDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "查看单个检查点（含 snapshotJson）",
+        "tags": [
+          "Agent Session Checkpoints"
+        ],
+        "x-i18n-en": {
+          "summary": "View one checkpoint (including snapshotJson)"
+        }
+      }
+    },
+    "/agent/sessions/{id}/compactions": {
+      "get": {
+        "operationId": "AgentCompactionController_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "最多返回条数（默认全部）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "x-i18n-en": "Maximum number of rows to return (default all)"
+          },
+          {
+            "description": "跳过条数（默认 0）",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "x-i18n-en": "Number of rows to skip (default 0)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompactionListResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出某会话的上下文压缩账本",
+        "tags": [
+          "Agent Compaction"
+        ],
+        "x-i18n-en": {
+          "summary": "List the context compaction ledger for a session"
+        }
+      }
+    },
+    "/agent/sessions/{id}/compactions/run": {
+      "post": {
+        "operationId": "AgentCompactionController_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunCompactionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompactionRunResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "参数非法：COMPACTION_INVALID_INPUT",
+            "x-i18n-en": "Invalid argument: COMPACTION_INVALID_INPUT"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "触发一次上下文压缩判定（达到阈值才写账本）",
+        "tags": [
+          "Agent Compaction"
+        ],
+        "x-i18n-en": {
+          "summary": "Trigger a context compaction check (ledger written only when the threshold is reached)"
+        }
+      }
+    },
+    "/agent/sessions/{id}/context-pressure": {
+      "get": {
+        "description": "按最近一次 provider usage 锚定并逐节点计价，返回 pressureTokens（最近一次 prompt 实测）、projectedTokens（下一次请求预估）、contextWindow 与 usedRatio 等。",
+        "operationId": "AgentTokenMeterController_getContextPressure",
+        "parameters": [
+          {
+            "description": "会话 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Session ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "anchor": {
+                      "enum": [
+                        "usage",
+                        "heuristic"
+                      ],
+                      "type": "string"
+                    },
+                    "anchorSeq": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "contextWindow": {
+                      "type": "number"
+                    },
+                    "nodes": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "pressureRatio": {
+                      "type": "number"
+                    },
+                    "pressureTokens": {
+                      "type": "number"
+                    },
+                    "projectedTokens": {
+                      "type": "number"
+                    },
+                    "remainingTokens": {
+                      "type": "number"
+                    },
+                    "totalTokens": {
+                      "type": "number"
+                    },
+                    "usedRatio": {
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "上下文压力投影（TokenMeasurement + usedRatio）",
+            "x-i18n-en": "Context pressure projection (TokenMeasurement + usedRatio)"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "获取 Agent 会话的上下文压力投影",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "description": "Anchored to the latest provider usage with per-node accounting; returns pressureTokens (last prompt actual), projectedTokens (next request estimate), contextWindow, usedRatio, etc.",
+          "summary": "Get the context pressure projection for an Agent session"
         }
       }
     },
@@ -45749,6 +47985,312 @@
         ],
         "x-i18n-en": {
           "summary": "Wait until the subagent reaches a terminal state (or times out)"
+        }
+      }
+    },
+    "/agent/team-tasks": {
+      "get": {
+        "operationId": "AgentTeamTaskController_list",
+        "parameters": [
+          {
+            "description": "任务板归属的根会话 id（uuid）",
+            "in": "query",
+            "name": "rootSessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Root session id of the task board (uuid)"
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "in_progress",
+                "completed",
+                "deleted"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "按 ownerSessionId 过滤（uuid）",
+            "in": "query",
+            "name": "ownerSessionId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by ownerSessionId (uuid)"
+          },
+          {
+            "description": "是否包含 deleted 墓碑（默认 false）",
+            "in": "query",
+            "name": "includeDeleted",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "x-i18n-en": "Whether to include deleted tombstones (default false)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "团队任务视图列表",
+            "x-i18n-en": "Team task view list"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出根会话的团队任务（默认排除已删除）",
+        "tags": [
+          "Agent Team Tasks"
+        ],
+        "x-i18n-en": {
+          "summary": "List team tasks for the root session (deleted excluded by default)"
+        }
+      },
+      "post": {
+        "operationId": "AgentTeamTaskController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTeamTaskDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "创建后的团队任务视图",
+            "x-i18n-en": "Team task view after creation"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "创建团队任务（初始待认领，版本号 1）",
+        "tags": [
+          "Agent Team Tasks"
+        ],
+        "x-i18n-en": {
+          "summary": "Create a team task (initially pending, revision 1)"
+        }
+      }
+    },
+    "/agent/team-tasks/{id}": {
+      "get": {
+        "operationId": "AgentTeamTaskController_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "团队任务视图",
+            "x-i18n-en": "Team task view"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "读取单个团队任务（含可认领状态与写作用域告警）",
+        "tags": [
+          "Agent Team Tasks"
+        ],
+        "x-i18n-en": {
+          "summary": "Read a single team task (including claimable state and write-scope warnings)"
+        }
+      }
+    },
+    "/agent/team-tasks/{id}/claim": {
+      "post": {
+        "operationId": "AgentTeamTaskController_claim",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamTaskActionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "认领后的团队任务视图",
+            "x-i18n-en": "Team task view after claim"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "按版本号条件认领团队任务",
+        "tags": [
+          "Agent Team Tasks"
+        ],
+        "x-i18n-en": {
+          "summary": "Conditionally claim a team task by revision"
+        }
+      }
+    },
+    "/agent/team-tasks/{id}/complete": {
+      "post": {
+        "operationId": "AgentTeamTaskController_complete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamTaskActionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "完成后的团队任务视图",
+            "x-i18n-en": "Team task view after completion"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "完成任务（仅 in_progress 的 owner session）",
+        "tags": [
+          "Agent Team Tasks"
+        ],
+        "x-i18n-en": {
+          "summary": "Complete a task (only the in_progress owner session)"
+        }
+      }
+    },
+    "/agent/team-tasks/{id}/release": {
+      "post": {
+        "operationId": "AgentTeamTaskController_release",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamTaskActionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "释放后的团队任务视图",
+            "x-i18n-en": "Team task view after release"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "释放任务：in_progress → pending，清 ownerSessionId",
+        "tags": [
+          "Agent Team Tasks"
+        ],
+        "x-i18n-en": {
+          "summary": "Release a task: in_progress → pending, clears ownerSessionId"
+        }
+      }
+    },
+    "/agent/team-tasks/{id}/reopen": {
+      "post": {
+        "operationId": "AgentTeamTaskController_reopen",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamTaskActionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "重开后的团队任务视图",
+            "x-i18n-en": "Team task view after reopen"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "重开任务：completed → pending",
+        "tags": [
+          "Agent Team Tasks"
+        ],
+        "x-i18n-en": {
+          "summary": "Reopen a task: completed → pending"
         }
       }
     },
@@ -53208,6 +55750,110 @@
         ],
         "x-i18n-en": {
           "summary": "List the version history of a capability (by default only available versions; includeYanked=true also includes yanked ones)"
+        }
+      }
+    },
+    "/capabilities/{id}/versions/{versionId}/security-scan": {
+      "get": {
+        "operationId": "CapabilitySecurityScanController_getScan",
+        "parameters": [
+          {
+            "description": "capability UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "capability_versions.id (UUID)",
+            "in": "path",
+            "name": "versionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilitySecurityScanViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "能力或该版本不存在",
+            "x-i18n-en": "Capability or that version not found"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取能力版本的内容安全扫描结论",
+        "tags": [
+          "Capabilities"
+        ],
+        "x-i18n-en": {
+          "summary": "Read the content security scan verdict for a capability version"
+        }
+      },
+      "post": {
+        "operationId": "CapabilitySecurityScanController_runScan",
+        "parameters": [
+          {
+            "description": "capability UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "capability_versions.id (UUID)",
+            "in": "path",
+            "name": "versionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilitySecurityScanViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "能力或该版本不存在",
+            "x-i18n-en": "Capability or that version not found"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "对能力版本做内容安全扫描并保存 scanState/scanFindings（ADMIN）",
+        "tags": [
+          "Capabilities"
+        ],
+        "x-i18n-en": {
+          "summary": "Run a content security scan for a capability version and save scanState/scanFindings (ADMIN)"
         }
       }
     },
@@ -70399,6 +73045,66 @@
         "x-i18n-en": {
           "description": "Active memory pairs within the same employee and scope whose content similarity reaches the threshold, returned by similarity.",
           "summary": "Potential duplicate / conflicting memory pairs"
+        }
+      }
+    },
+    "/memory-governance/consolidate/run": {
+      "post": {
+        "description": "确定性执行 decay → 低 vitality 归档 → 超 maxActiveAtoms 近重复合并 → 低 confidence 闲置 GC；dryRun 为真时只预览不写库。",
+        "operationId": "MemoryConsolidateController_run",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunMemoryConsolidateDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "运行记忆衰减、自动整合与归档",
+        "tags": [
+          "Memory Governance"
+        ],
+        "x-i18n-en": {
+          "description": "Deterministically runs decay → low-vitality archive → near-duplicate merge above maxActiveAtoms → low-confidence idle GC; dryRun previews without writing.",
+          "summary": "Run memory decay, auto-consolidation and archiving"
+        }
+      }
+    },
+    "/memory-governance/consolidate/status": {
+      "get": {
+        "description": "返回当前生效阈值配置与本实例上一次 consolidate 的结果。",
+        "operationId": "MemoryConsolidateController_getStatus",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "记忆整合配置与上次结果",
+        "tags": [
+          "Memory Governance"
+        ],
+        "x-i18n-en": {
+          "description": "Returns the effective threshold configuration and the last consolidate result of this instance.",
+          "summary": "Memory consolidation configuration and last result"
         }
       }
     },
