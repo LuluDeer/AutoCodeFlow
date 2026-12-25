@@ -69,7 +69,39 @@ describe("AgentMessageResponseDto 三值 action + 可选 reason", () => {
       mode: undefined,
       actor: "admin",
       viewer: { username: "admin" },
+      // C6：未带幂等键时原样下传 undefined（缺省=不做幂等，与旧行为等价）。
+      clientMessageId: undefined,
     });
+  });
+
+  it("C6：clientMessageId 原样下传到 stream（响应 deduplicated 可直接穿过 DTO）", async () => {
+    const deduplicated: AgentMessageResponseDto = {
+      sessionId: SID,
+      status: "pending",
+      stepSeq: 4,
+      action: "enqueued",
+      deduplicated: true,
+    };
+    const sendMessageAndResume = jest.fn(async () => deduplicated);
+    const ctl = new AgentInteractionController({
+      sendMessageAndResume,
+    } as never);
+
+    const out = await ctl.postMessage(
+      SID,
+      { content: "补一句", clientMessageId: "o1m9z3-2" },
+      { username: "alice" } as never,
+    );
+
+    expect(sendMessageAndResume).toHaveBeenCalledWith(SID, {
+      content: "补一句",
+      mode: undefined,
+      actor: "alice",
+      viewer: { username: "alice" },
+      clientMessageId: "o1m9z3-2",
+    });
+    expect(out.deduplicated).toBe(true);
+    expect(out.stepSeq).toBe(4);
   });
 });
 

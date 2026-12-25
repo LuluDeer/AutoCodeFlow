@@ -55,6 +55,8 @@ import { registerEmployeeSessionSearchIpcHandlers } from './employee-session-sea
 import { registerEmployeeSessionArchiveIpcHandlers } from './employee-session-archive';
 import { registerEmployeeSessionApprovalsIpcHandlers } from './employee-session-approvals';
 import { registerEmployeeSessionTitleIpcHandlers } from './employee-session-title';
+import { registerEmployeeWindowIpcHandlers } from './employee-window-ipc';
+import { getEmployeeWindowOpener } from './deps';
 import { registerEmployeeAuditIpcHandlers } from './employee-audit';
 import { registerEmployeeWorkScheduleIpcHandlers } from './employee-work-schedule';
 import { registerDiagnosticsBundleIpcHandlers } from '../diagnostics-ipc';
@@ -320,6 +322,11 @@ export function registerAcfConsoleIpcHandlers(): void {
   registerEmployeeSessionArchiveIpcHandlers(acfIpc);
   registerEmployeeSessionApprovalsIpcHandlers(acfIpc);
   registerEmployeeSessionTitleIpcHandlers(acfIpc);
+  // C12：独立窗口入口（窗口层从 deps 注入缝取，不反向 import window-manager）。
+  registerEmployeeWindowIpcHandlers(acfIpc, {
+    openEmployeeSessionWindow: (input: unknown) =>
+      getEmployeeWindowOpener()?.(input) ?? { action: 'rejected', reason: 'create-failed' },
+  });
   registerEmployeeAuditIpcHandlers(acfIpc);
   registerEmployeeWorkScheduleIpcHandlers(acfIpc);
   registerDiagnosticsBundleIpcHandlers(acfIpc);

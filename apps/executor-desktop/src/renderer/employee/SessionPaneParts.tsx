@@ -1,9 +1,10 @@
 /**
+ * ALLOW: SessionComposer 聚合历史/常用语/附件摘录/离线队列/@ 引用五组交互，共享同一份草稿与光标状态；拆分需先抽出 mention hook 与 outbox 面板，属独立重构任务。
  * SessionPane 的子组件（从 SessionPane.tsx 拆出，函数体上限）：
  * 消息列表（含工具调用折叠/运行指示）、审批卡区、输入区（含 steer）。
  * 纯渲染 + 回调转发，状态与轮询仍归 SessionPane，行为/UI 不变。
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import {
   Check,
@@ -51,6 +52,21 @@ import {
 } from './artifact-actions';
 import { tArtifact } from './artifact-texts';
 import { describeRevealOutcome, tArtifactReveal } from './artifact-reveal-texts';
+import { EmployeeMentionPopover } from './EmployeeMentionPopover';
+import {
+  EMPLOYEE_MENTION_DRAFT_MAX,
+  acceptMentionArtifacts,
+  employeeMentionGroups,
+  employeeMentionKey,
+  findMentionQuery,
+  flattenEmployeeMentionGroups,
+  insertMentionRow,
+  isComposingEvent,
+  mentionMoveIndex,
+  type EmployeeMentionArtifactState,
+  type EmployeeMentionRow,
+} from './employee-mention';
+import { describeMentionRejected, type MentionNotice } from './employee-mention-texts';
 
 /** SessionPane 的动作执行器：busy 闸 + 成功后 refresh + 错误落 state。 */
 export type SessionRunAction = (
@@ -719,6 +735,14 @@ export interface SessionComposerProps {
   run: SessionRunAction;
   /** C4：不经 busy 闸的直发（供 outbox FIFO 补发使用；成功后内部已 refresh）。 */
   sendDirect: (text: string) => Promise<boolean>;
+  /**
+   * C8：本会话**已加载**的产物（SessionArtifactsSection 成功回传后在 SessionPane
+   * 里暂存）。`null` = 还没加载 / 加载失败 → 浮层显示「暂无可引用产物」；
+   * `[]` = 确实没有产物。
+   */
+  artifacts?: readonly EmployeeArtifactView[] | null;
+  /** C8：本会话步骤（`detail.steps`），取最近若干步作为候选。 */
+  steps?: readonly SessionStepView[];
 }
 
 export function SessionComposer({
@@ -733,6 +757,8 @@ export function SessionComposer({
   onSteerDraftChange,
   run,
   sendDirect,
+  artifacts = null,
+  steps,
 }: SessionComposerProps): React.JSX.Element {
   const setDraft = onDraftChange;
   const setSteerDraft = onSteerDraftChange;
@@ -743,6 +769,35 @@ export function SessionComposer({
     setHistory(readPromptHistory(employeeId));
   }, [employeeId]);
 
+  // C8：@ 引用（本会话产物 / 最近步骤）。候选只由 props 派生，composer **不取数**。
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const pendingCaretRef = useRef<number | null>(null);
+  const [caret, setCaret] = useState(draft.length);
+  const [composing, setComposing] = useState(false);
+  const [mentionActive, setMentionActive] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
+  const [mentionNotice, setMentionNotice] = useState<MentionNotice | null>(null);
+  /**
+   * 产物候选的会话闸门：切会话时先丢弃上一会话的值（父组件在切换瞬间仍会
+   * 传旧数组），等本次会话回传后才重新可用（见 `acceptMentionArtifacts`）。
+   */
+  const [mentionArtifacts, setMentionArtifacts] = useState<EmployeeMentionArtifactState>(() => ({
+    sessionId,
+    artifacts: artifacts ?? null,
+    seen: artifacts ?? null,
+  }));
+
+  useEffect(() => {
+    setMentionArtifacts((prev) => acceptMentionArtifacts(prev, { sessionId, artifacts }));
+  }, [sessionId, artifacts]);
+
+  // 切会话：清空高亮行 / 关闭态 / 旧提示，避免把上一会话的候选状态带过来。
+  useEffect(() => {
+    setMentionActive(0);
+    setMentionDismissed(false);
+    setMentionNotice(null);
+  }, [sessionId]);
+
   // C4：离线发送队列（每会话 FIFO、24h TTL、上限 20、只重放 followup）。
   const outbox = useEmployeeOutbox({ sessionId, sendText: sendDirect });
 
@@ -752,6 +807,63 @@ export function SessionComposer({
     draft,
     setDraft: onDraftChange,
   });
+
+  const mentionCaret = Math.min(Math.max(caret, 0), draft.length);
+  const mentionRange = useMemo(() => findMentionQuery(draft, mentionCaret), [draft, mentionCaret]);
+  const mentionQuery = mentionRange ? mentionRange.query : '';
+  const mentionGroups = useMemo(
+    () => employeeMentionGroups({ artifacts: mentionArtifacts.artifacts, steps }, mentionQuery),
+    [mentionArtifacts.artifacts, steps, mentionQuery],
+  );
+  const mentionRows = useMemo(() => flattenEmployeeMentionGroups(mentionGroups), [mentionGroups]);
+  // 无候选（含「本会话既无产物也无步骤」）→ 不打开浮层，也不留空壳。
+  const mentionOpen = !composing && !mentionDismissed && mentionRange !== null && mentionGroups.total > 0;
+  const mentionIndex = mentionRows.length === 0 ? 0 : Math.min(mentionActive, mentionRows.length - 1);
+
+  // 过滤词/起点变化：高亮回到第一行（避免沿用上一串查询的旧位置）。
+  useEffect(() => {
+    setMentionActive(0);
+  }, [mentionRange === null ? null : mentionRange.start, mentionQuery]);
+
+  // 插入后把光标落到 token 之后（空格之后）：DOM 光标不会随受控值自己走。
+  useEffect(() => {
+    const el = textareaRef.current;
+    const pending = pendingCaretRef.current;
+    if (!el || pending === null) return;
+    pendingCaretRef.current = null;
+    el.focus();
+    el.setSelectionRange(pending, pending);
+    setCaret(pending);
+  }, [draft]);
+
+  const syncCaret = (el: HTMLTextAreaElement): void => {
+    const next = typeof el.selectionStart === 'number' ? el.selectionStart : el.value.length;
+    setCaret(next);
+  };
+
+  const onDraftInput = (el: HTMLTextAreaElement, value: string): void => {
+    setDraft(value);
+    syncCaret(el);
+    setMentionDismissed(false);
+    setMentionNotice(null);
+  };
+
+  /** 选中一条候选：替换 `[@ … 光标]` 为纯文本 token + 一个空格；**不发送**。 */
+  const pickMention = (row: EmployeeMentionRow): void => {
+    if (!mentionRange) return;
+    const inserted = insertMentionRow(draft, mentionRange, row, EMPLOYEE_MENTION_DRAFT_MAX);
+    if (!inserted.ok) {
+      setMentionNotice(
+        describeMentionRejected(inserted.reason ?? 'invalid', EMPLOYEE_MENTION_DRAFT_MAX),
+      );
+      return;
+    }
+    pendingCaretRef.current = inserted.caret;
+    setMentionNotice(null);
+    setMentionDismissed(true);
+    setMentionActive(0);
+    setDraft(inserted.draft);
+  };
 
   const send = async (): Promise<void> => {
     const text = draft.trim();
@@ -764,6 +876,40 @@ export function SessionComposer({
     }
     // 发送失败：入队。入队成功才清草稿（内容已在面板里，不丢）；被拒（满 20/重复/非法）保留草稿。
     if (outbox.enqueue(text)) setDraft('');
+  };
+
+  const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
+    // IME 组合态一律放行给输入法：不移动候选、不插入、也不发送。
+    if (isComposingEvent(e)) return;
+    const mentionKey = employeeMentionKey(e.key, {
+      composing: false,
+      open: mentionOpen,
+      itemCount: mentionRows.length,
+      shiftKey: e.shiftKey,
+    });
+    if (mentionKey.handled) {
+      e.preventDefault();
+      if (mentionKey.move !== undefined) {
+        setMentionActive(mentionMoveIndex(mentionIndex, mentionKey.move, mentionRows.length));
+        return;
+      }
+      if (mentionKey.confirm) {
+        const row = mentionRows[mentionIndex];
+        if (row) pickMention(row);
+        return;
+      }
+      if (mentionKey.close) setMentionDismissed(true);
+      return;
+    }
+    if (e.key === 'ArrowUp' && draft.trim() === '' && history.length > 0) {
+      e.preventDefault();
+      setDraft(history[0]);
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void send();
+    }
   };
 
   return (
@@ -848,25 +994,34 @@ export function SessionComposer({
         >
           <Paperclip className="size-3.5" aria-hidden="true" />
         </Button>
-        <Textarea
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowUp' && draft.trim() === '' && history.length > 0) {
-              e.preventDefault();
-              setDraft(history[0]);
-              return;
-            }
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-          placeholder={employeeName ? tEmployee('employee.composer.for', employeeName) : tEmployee('employee.composer.placeholder')}
-          rows={2}
-          maxLength={4000}
-          className="min-h-0 flex-1 text-ui-sm"
-        />
+        <div className="relative min-w-0 flex-1">
+          <EmployeeMentionPopover
+            open={mentionOpen}
+            query={mentionQuery}
+            groups={mentionGroups}
+            activeIndex={mentionIndex}
+            onHoverIndex={(index) => setMentionActive(index)}
+            onSelect={pickMention}
+            onClose={() => setMentionDismissed(true)}
+          />
+          <Textarea
+            ref={textareaRef}
+            value={draft}
+            onChange={(e) => onDraftInput(e.currentTarget, e.target.value)}
+            onSelect={(e) => syncCaret(e.currentTarget)}
+            onClick={(e) => syncCaret(e.currentTarget)}
+            onKeyDown={handleComposerKeyDown}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={(e) => {
+              setComposing(false);
+              syncCaret(e.currentTarget);
+            }}
+            placeholder={employeeName ? tEmployee('employee.composer.for', employeeName) : tEmployee('employee.composer.placeholder')}
+            rows={2}
+            maxLength={4000}
+            className="min-h-0 w-full text-ui-sm"
+          />
+        </div>
         <Button
           type="button"
           variant="primary"
@@ -892,6 +1047,18 @@ export function SessionComposer({
           )}
         >
           {attachment.notice.message}
+        </p>
+      ) : null}
+      {mentionNotice ? (
+        <p
+          role={mentionNotice.tone === 'danger' ? 'alert' : 'status'}
+          data-testid="employee-mention-notice"
+          className={cn(
+            'text-ui-xs',
+            mentionNotice.tone === 'danger' ? 'text-danger' : 'text-fg-muted',
+          )}
+        >
+          {mentionNotice.message}
         </p>
       ) : null}
       <div className="flex items-center justify-between text-ui-xs text-fg-subtle">

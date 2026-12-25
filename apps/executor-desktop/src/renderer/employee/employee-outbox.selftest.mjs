@@ -11,7 +11,10 @@
  *     online 事件补发、unmount 后不再 setState；
  *  ④ OutboxPanel：空则 null、徽标/摘要/时间/重试/删除/全部重试/notice 的 data-testid；
  *  ⑤ 静态护栏：纯模型零 React / hook 只注入 sendText（不 import api/electronAPI）、
- *     OutboxItem 只有四个字段、steer 不入队。
+ *     OutboxItem 只有四个字段、steer 不入队；
+ *  ⑥ C6 发送幂等键：条目 id 原样复用为 `clientMessageId`（重试不换键）、非法 id 返回
+ *     null（退化为不带键发送）、直发幂等键形状/纯函数/同毫秒不撞；`employee-send-direct`
+ *     透传调用方的键、缺省现场生成、失败走 onError。
  * ALLOW: C4 outbox 纯模型与 hook 共用同一份内存 runner / 假存储 / 假定时器夹具，拆文件会复制夹具；拆分属独立测试重构任务。
  */
 import assert from 'node:assert/strict';
@@ -373,6 +376,68 @@ test('存储降级：抛错静默退内存 Map；无 window 也走内存；读�
   } finally {
     if (hadWindow) globalThis.window = previousWindow;
   }
+});
+
+// ── C6 发送幂等键（纯模型）──────────────────────────────────────────────────
+
+test('C6 幂等键：条目 id 原样复用；非法/超长 id 返回 null（绝不发注定 400 的值）', () => {
+  const item = { id: 'o1m9z3-ab12cd', sessionId: S1, text: '正文', createdAt: T0 };
+  assert.equal(model.outboxClientMessageIdOf(item), 'o1m9z3-ab12cd');
+  // enqueue 生成的 id 天然满足服务端字符集（`o<base36>[-n]`）：这里把两个口径钉在一起。
+  const { item: fresh } = model.enqueueOutbox([], { sessionId: S1, text: 'x' }, T0);
+  assert.match(fresh.id, /^[A-Za-z0-9_-]{1,64}$/);
+  assert.equal(model.outboxClientMessageIdOf(fresh), fresh.id);
+
+  for (const bad of [
+    { id: 'a b' },
+    { id: 'a/b' },
+    { id: '消息' },
+    { id: '' },
+    { id: 'a'.repeat(65) },
+    { id: 42 },
+    {},
+    null,
+  ]) {
+    assert.equal(
+      model.outboxClientMessageIdOf(bad),
+      null,
+      `${JSON.stringify(bad)} 不得当幂等键`,
+    );
+  }
+  // 存储往返可能带前后空白：trim 后合法即可用（但不能把空白本身发出去）。
+  assert.equal(model.outboxClientMessageIdOf({ id: '  o1-2  ' }), 'o1-2');
+});
+
+test('C6 直发幂等键：od<36进制时间>-<6位随机>，纯函数且同毫秒两次不撞', () => {
+  const a = model.newOutboxClientMessageId(T0, () => 0.5);
+  const b = model.newOutboxClientMessageId(T0, () => 0.5);
+  assert.equal(a, b, '同样的 (now, rand) 恒得同样的键（纯函数可断言）');
+  assert.match(a, /^od[0-9a-z]+-[0-9a-z]{6}$/);
+  assert.match(a, /^[A-Za-z0-9_-]{1,64}$/, '必须满足服务端字符集/长度');
+  // 同一毫秒连点两次：随机后缀不同 ⇒ 键不同（否则第二条会被服务端当重放吞掉）。
+  const c = model.newOutboxClientMessageId(T0, () => 0.500001);
+  assert.notEqual(a, c);
+  // rand=1 会溢出成 7 位：仍取末 6 位，形状不变（不产生超长键）。
+  const edge = model.newOutboxClientMessageId(T0, () => 1);
+  assert.match(edge, /^od[0-9a-z]+-[0-9a-z]{6}$/);
+  // 非法 now 归零而不是 NaN，键始终可用。
+  assert.match(model.newOutboxClientMessageId(Number.NaN, () => 0), /^od0-/);
+});
+
+test('C6 入队可指定 id（直发失败后复用同一把键）；非法/已被占用则退回自动生成', () => {
+  const r1 = model.enqueueOutbox([], { sessionId: S1, text: '带键入队', id: 'od1m9z3-abc' }, T0);
+  assert.equal(r1.added, true);
+  assert.equal(r1.item.id, 'od1m9z3-abc', '调用方给的键必须被沿用（否则补发就是新消息）');
+
+  // 已被队列占用 → 退回自动生成（调用方的 id 不是破坏队列唯一性的特权）。
+  const r2 = model.enqueueOutbox(r1.items, { sessionId: S1, text: '第二条', id: 'od1m9z3-abc' }, T0 + 1);
+  assert.equal(r2.added, true);
+  assert.notEqual(r2.item.id, 'od1m9z3-abc');
+  assert.match(r2.item.id, /^o[0-9a-z]+/);
+
+  // 非法 id（含空格）→ 退回自动生成，不让注定的 400 进队列。
+  const r3 = model.enqueueOutbox([], { sessionId: S1, text: '非法id', id: 'a b' }, T0);
+  assert.match(r3.item.id, /^o[0-9a-z]+/);
 });
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -1036,6 +1101,108 @@ async function hookTests() {
       assert.deepEqual(view.items.map((item) => item.text), ['a', 'c']);
       h.runner.unmount();
     });
+
+    await testAsync(
+      'C6 hook：补发/重试复用同一条目 id 作幂等键；直发走注入的生成器',
+      async () => {
+        const store = makeStorage();
+        const keys = [];
+        let succeed = false;
+        const h = createHookHarness({
+          sessionId: S1,
+          sendText: async (text, clientMessageId) => {
+            keys.push({ text, clientMessageId });
+            return succeed;
+          },
+          online: () => true,
+          storage: store,
+          now: () => T0,
+          makeClientMessageId: () => "od-direct-1",
+        });
+        let view = await mountHook(h);
+        assert.equal(view.enqueue('重试要复用 id'), true);
+        view = await refresh(h);
+        const item = view.items[0];
+        assert.equal(keys.length, 1);
+        assert.equal(keys[0].clientMessageId, item.id, 'flush 用条目 id 作幂等键');
+
+        // 手动重试两次：每次都必须带**同一个**键（服务端据此去重，不再多写一轮）。
+        assert.equal(await view.retryItem(item.id), false);
+        assert.equal(await view.retryItem(item.id), false);
+        assert.equal(keys.length, 3);
+        assert.equal(keys[1].clientMessageId, item.id);
+        assert.equal(keys[2].clientMessageId, item.id);
+        assert.equal(
+          new Set(keys.map((entry) => entry.clientMessageId)).size,
+          1,
+          '重试不得换键（换键 = 声明这是一条新消息）',
+        );
+
+        // 成功后出队，键仍然不变。
+        succeed = true;
+        assert.equal(await view.retryItem(item.id), true);
+        view = await refresh(h);
+        assert.deepEqual(view.items, []);
+        assert.equal(keys[3].clientMessageId, item.id);
+
+        // 直发：不经队列，用注入的生成器现场生成一个键（只生成一次）。
+        assert.equal(await view.trySendNow('直发一句'), true);
+        assert.deepEqual(keys[4], {
+          text: '直发一句',
+          clientMessageId: 'od-direct-1',
+        });
+        h.runner.unmount();
+      },
+    );
+
+    await testAsync(
+      'C6 hook：直发失败 → enqueue 同一段文本沿用那次直发的键（补发不是新消息）',
+      async () => {
+        const store = makeStorage();
+        const keys = [];
+        let succeed = false;
+        const h = createHookHarness({
+          sessionId: S1,
+          sendText: async (text, clientMessageId) => {
+            keys.push({ text, clientMessageId });
+            return succeed;
+          },
+          online: () => true,
+          storage: store,
+          now: () => T0,
+          makeClientMessageId: () => 'od-direct-keep',
+        });
+        let view = await mountHook(h);
+
+        assert.equal(await view.trySendNow('同一条'), false, '直发失败');
+        assert.deepEqual(keys, [{ text: '同一条', clientMessageId: 'od-direct-keep' }]);
+
+        assert.equal(view.enqueue('同一条'), true);
+        view = await refresh(h);
+        assert.equal(view.items.length, 1);
+        assert.equal(view.items[0].id, 'od-direct-keep', '入队条目沿用直发那把键');
+        // 入队触发的 flush 已经用同一把键重试过一次（失败保留）。
+        assert.equal(keys.length, 2);
+        assert.equal(keys[1].clientMessageId, 'od-direct-keep');
+        assert.equal(
+          JSON.parse(store.raw(model.outboxStorageKey(S1)))[0].id,
+          'od-direct-keep',
+          '存储里的 id 也是那把键（刷新后仍是同一条消息）',
+        );
+
+        succeed = true;
+        await view.flush(true);
+        view = await refresh(h);
+        assert.deepEqual(view.items, []);
+        assert.equal(keys[2].clientMessageId, 'od-direct-keep');
+        assert.equal(
+          new Set(keys.map((entry) => entry.clientMessageId)).size,
+          1,
+          '从直发到补发全程同一个幂等键',
+        );
+        h.runner.unmount();
+      },
+    );
   } finally {
     timers.restore();
   }
@@ -1166,6 +1333,115 @@ function panelTests() {
 // ④ 静态护栏
 // ────────────────────────────────────────────────────────────────────────────
 
+// ────────────────────────────────────────────────────────────────────────────
+// ③′ employee-send-direct（C6）：直发带幂等键
+// ────────────────────────────────────────────────────────────────────────────
+
+function createSendDirectHarness() {
+  const runner = makeHookRunner();
+  const calls = [];
+  const errors = [];
+  const alive = { current: true };
+  let fail = false;
+  let refreshed = 0;
+  const apiStub = {
+    async sendMessage(sessionId, content, clientMessageId) {
+      calls.push({ sessionId, content, clientMessageId });
+      if (fail) throw new Error('network down');
+    },
+    employeeErrorMessage: (err) => `E:${err?.message ?? err}`,
+  };
+  const hook = loadTsModule(resolve(here, 'employee-send-direct.ts'), {
+    react: makeReactStub(runner),
+    './api': apiStub,
+    './employee-outbox': model,
+  }).useEmployeeSendDirect;
+  let view = null;
+  return {
+    calls,
+    errors,
+    alive,
+    get refreshed() {
+      return refreshed;
+    },
+    setFail(value) {
+      fail = value;
+    },
+    get view() {
+      return view;
+    },
+    render() {
+      view = runner.render(() =>
+        hook({
+          sessionId: S1,
+          refresh: async () => {
+            refreshed += 1;
+          },
+          onError: (message) => errors.push(message),
+          alive,
+        }),
+      );
+      return view;
+    },
+  };
+}
+
+async function sendDirectTests() {
+  await testAsync(
+    'C6 直发：调用方的键原样透传（同一条消息的重发才对得上）',
+    async () => {
+      const h = createSendDirectHarness();
+      const send = h.render();
+      assert.equal(await send('补一句', 'o1m9z3-ab12cd'), true);
+      assert.deepEqual(h.calls, [
+        { sessionId: S1, content: '补一句', clientMessageId: 'o1m9z3-ab12cd' },
+      ]);
+      assert.equal(h.refreshed, 1, '成功后刷新一次');
+      // 带空白也要 trim 后再透传（不能把空白发成另一个键）。
+      await send('再补', '  o1m9z3-2  ');
+      assert.equal(h.calls[1].clientMessageId, 'o1m9z3-2');
+    },
+  );
+
+  await testAsync(
+    'C6 直发：未传/空键时现场生成合法键（不把空串当键）',
+    async () => {
+      const h = createSendDirectHarness();
+      const send = h.render();
+      await send('没有键');
+      await send('空键', '');
+      await send('空串键', null);
+      for (const call of h.calls) {
+        assert.match(
+          call.clientMessageId,
+          /^od[0-9a-z]+-[0-9a-z]{6}$/,
+          '缺省必须生成合法幂等键',
+        );
+      }
+      assert.equal(
+        new Set(h.calls.map((call) => call.clientMessageId)).size,
+        3,
+        '每次直发生成独立的键（三次是不同的消息）',
+      );
+    },
+  );
+
+  await testAsync(
+    'C6 直发：失败返回 false 并走 onError；alive=false 时不回调',
+    async () => {
+      const h = createSendDirectHarness();
+      const send = h.render();
+      h.setFail(true);
+      assert.equal(await send('会失败', 'k-1'), false);
+      assert.deepEqual(h.errors, ['E:network down']);
+      assert.equal(h.refreshed, 0, '失败不刷新');
+      h.alive.current = false;
+      assert.equal(await send('仍然失败'), false);
+      assert.equal(h.errors.length, 1, 'unmount 后不再回调 onError');
+    },
+  );
+}
+
 function sourceGuardTests() {
   test('静态护栏：纯模型零 React；hook 只注入 sendText（不 import api/electronAPI）；四字段；steer 拒绝', () => {
     const modelSrc = stripComments(readFileSync(resolve(here, 'employee-outbox.ts'), 'utf8'));
@@ -1220,6 +1496,7 @@ function sourceGuardTests() {
 }
 
 await hookTests();
+await sendDirectTests();
 panelTests();
 sourceGuardTests();
 

@@ -1,4 +1,5 @@
 /**
+ * ALLOW: 离线队列的入队/补发/重试/幂等键复用/trySendNow 单飞同属一个状态机（互斥与 FIFO 语义不可分）；拆分属独立重构任务。
  * C4 员工会话离线发送队列 hook（React，无 electron 依赖）。
  *
  * 职责：把纯函数模型（employee-outbox.ts）投影成组件状态，并驱动发送。
@@ -14,7 +15,9 @@
  *  - unmount 后不再 setState（mountedRef + 定时器/事件清理）。
  *
  * 注入契约：
- *  - `sendText(text)` 返回 `Promise<boolean>`，`true` = 确认送达；抛错按 false 处理。
+ *  - `sendText(text, clientMessageId)` 返回 `Promise<boolean>`，`true` = 确认送达；抛错按
+ *    false 处理。`clientMessageId` 是该条目的**稳定幂等键**（见 `outboxClientMessageIdOf`），
+ *    `null` = 这个 id 不能当键（发不带键的请求，退化为旧行为）。
  *    该函数**不要**用调用方自身以渲染闭包为闸的 busy 包装（例如 SessionPane 的 `run`
  *    会 `if (busy) return false`，上一次发送后闭包里的 busy 仍是 'send'，下一次会被
  *    直接判 false 停住整条 FIFO）——建议传「直发 + 成功后 refresh」的稳定函数。
@@ -28,6 +31,8 @@ import {
   OUTBOX_TTL_MS,
   enqueueOutbox,
   isOutboxTextValid,
+  newOutboxClientMessageId,
+  outboxClientMessageIdOf,
   outboxItemCount,
   readOutbox,
   removeOutboxItem,
@@ -58,8 +63,12 @@ export const OUTBOX_NOTICES = {
 
 export interface UseEmployeeOutboxOptions {
   sessionId: string;
-  /** 确认送达返回 true；失败返回 false（或抛错，按 false 处理）。 */
-  sendText: (text: string) => Promise<boolean>;
+  /**
+   * 确认送达返回 true；失败返回 false（或抛错，按 false 处理）。
+   *
+   * C6：第二个参数是幂等键（同一条目每次重试都相同；`null` = 发不带键的请求）。
+   */
+  sendText: (text: string, clientMessageId: string | null) => Promise<boolean>;
   /** 缺省读 navigator.onLine（读不到按在线处理）。 */
   online?: () => boolean;
   /** selftest 注入：存储替身（省略用 window.localStorage → 内存兜底）。 */
@@ -68,6 +77,8 @@ export interface UseEmployeeOutboxOptions {
   now?: () => number;
   /** selftest 注入：自动重试间隔（毫秒），默认 15s。 */
   retryIntervalMs?: number;
+  /** selftest 注入：直发幂等键生成器（省略用 `now + Math.random`）。 */
+  makeClientMessageId?: (now: number) => string;
 }
 
 export interface UseEmployeeOutboxResult {
@@ -131,7 +142,15 @@ function noticeForReject(reason?: OutboxRejectReason): string {
 }
 
 export function useEmployeeOutbox(options: UseEmployeeOutboxOptions): UseEmployeeOutboxResult {
-  const { sessionId, sendText, online, storage = null, now, retryIntervalMs = OUTBOX_RETRY_INTERVAL_MS } = options;
+  const {
+    sessionId,
+    sendText,
+    online,
+    storage = null,
+    now,
+    retryIntervalMs = OUTBOX_RETRY_INTERVAL_MS,
+    makeClientMessageId,
+  } = options;
   const nowFn = now ?? Date.now;
 
   const [items, setItems] = useState<OutboxItem[]>(() => readOutbox(sessionId, storage, nowFn()));
@@ -150,8 +169,21 @@ export function useEmployeeOutbox(options: UseEmployeeOutboxOptions): UseEmploye
   const reflushRef = useRef(false);
   const reflushForceRef = useRef(false);
   const mountedRef = useRef(true);
+  /**
+   * C6：直发失败时已用掉的那个幂等键（按 trim 后的正文索引）。
+   *
+   * 为什么需要它：`trySendNow` 失败后调用方会把同一段文本 `enqueue`，而入队默认生成
+   * **新** id ⇒ 补发会带一个新键，服务端就当它是一条新消息（响应丢失时正好多写一轮）。
+   * 记住那次直发的键、入队时复用，才让「先直发再补发」落在同一个幂等域里。
+   * 上限与队列同量级：条目用完即删，异常积累时丢最旧的（`Map` 保持插入序）。
+   */
+  const directKeysRef = useRef(new Map<string, string>());
 
   const sendTextRef = useLatest(sendText);
+  /** C6：直发幂等键生成器（省略时用 now + Math.random 的默认实现）。 */
+  const makeKeyRef = useLatest(
+    makeClientMessageId ?? ((at: number) => newOutboxClientMessageId(at)),
+  );
   const onlineRef = useLatest(online ?? defaultOnline);
   const storageRef = useLatest(storage);
   const nowRef = useLatest(nowFn);
@@ -202,7 +234,12 @@ export function useEmployeeOutbox(options: UseEmployeeOutboxOptions): UseEmploye
         if (!taken.item) break;
         let ok = false;
         try {
-          ok = (await sendTextRef.current(taken.item.text)) === true;
+          // C6：队列条目的 `id` 原样复用为幂等键——重放因此不会多写一轮。
+          ok =
+            (await sendTextRef.current(
+              taken.item.text,
+              outboxClientMessageIdOf(taken.item),
+            )) === true;
         } catch {
           ok = false;
         }
@@ -244,7 +281,14 @@ export function useEmployeeOutbox(options: UseEmployeeOutboxOptions): UseEmploye
       return false;
     }
     const at = nowRef.current();
-    const result = enqueueOutbox(itemsRef.current, { sessionId: sid, text }, at);
+    // C6：若这段文本刚刚直发失败，入队时沿用那次已经发给服务端的键（见 directKeysRef）。
+    const carry = directKeysRef.current.get(text.trim()) ?? null;
+    const result = carry
+      ? enqueueOutbox(itemsRef.current, { sessionId: sid, text, id: carry }, at)
+      : enqueueOutbox(itemsRef.current, { sessionId: sid, text }, at);
+    if (carry && (result.added || result.reason === "duplicate")) {
+      directKeysRef.current.delete(text.trim());
+    }
     if (!outboxListsEqual(result.items, itemsRef.current)) {
       itemsRef.current = result.items;
       writeOutbox(sid, result.items, storageRef.current, at);
@@ -269,14 +313,29 @@ export function useEmployeeOutbox(options: UseEmployeeOutboxOptions): UseEmploye
     if (outboxItemCount(itemsRef.current, sid) > 0) return false;
     busyRef.current = true;
     if (mountedRef.current) setSending(true);
+    // C6：直发没有队列条目可复用 id，现场生成一个稳定键（同一次点击的重发才对得上）。
+    const key = makeKeyRef.current(nowRef.current());
     let ok = false;
     try {
-      ok = (await sendTextRef.current(trimmed)) === true;
+      ok = (await sendTextRef.current(trimmed, key)) === true;
     } catch {
       ok = false;
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setSending(false);
+    }
+    // 失败：把这把键留给随后同一段文本的 enqueue（否则补发会被当成一条「新消息」）。
+    // 成功：键用完即弃，避免同一段文本以后被误认成这次发送。
+    const pendingKeys = directKeysRef.current;
+    if (ok) {
+      pendingKeys.delete(trimmed);
+    } else {
+      pendingKeys.set(trimmed, key);
+      while (pendingKeys.size > OUTBOX_LIMIT) {
+        const oldest = pendingKeys.keys().next().value;
+        if (oldest === undefined) break;
+        pendingKeys.delete(oldest);
+      }
     }
     drainRequeue();
     return ok;
@@ -301,7 +360,12 @@ export function useEmployeeOutbox(options: UseEmployeeOutboxOptions): UseEmploye
     let ok = false;
     try {
       try {
-        ok = (await sendTextRef.current(item.text)) === true;
+        // C6：手动重试**复用同一条目的 id**（不是新生成）——这正是「重试不重复落库」的关键。
+        ok =
+          (await sendTextRef.current(
+            item.text,
+            outboxClientMessageIdOf(item),
+          )) === true;
       } catch {
         ok = false;
       }

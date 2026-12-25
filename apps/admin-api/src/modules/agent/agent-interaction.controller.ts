@@ -122,6 +122,9 @@ export class AgentInteractionController {
       mode: dto.mode,
       actor: user?.username ?? "unknown",
       viewer: user ?? null,
+      // C6：客户端幂等键原样下传（controller 不做二次校验——DTO 的 @Matches 已判 400，
+      // 服务层落库前还会再归一化一次；两处共用 `client-message-id.ts` 的同一份口径）。
+      clientMessageId: dto.clientMessageId,
     });
   }
 

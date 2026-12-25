@@ -457,6 +457,9 @@ const windowingView = loadTsModule(resolve(here, 'session-windowing-view.ts'), {
   './session-windowing': w,
 });
 
+// C8：`@` 引用纯函数层（SessionComposer 新接线）——真函数，只做静态渲染替身。
+const mentionPure = loadTsModule(resolve(here, 'employee-mention.ts'));
+
 const parts = loadTsxModule(resolve(here, 'SessionPaneParts.tsx'), {
   react: reactStub,
   'lucide-react': lucideStub,
@@ -497,6 +500,13 @@ const parts = loadTsxModule(resolve(here, 'SessionPaneParts.tsx'), {
   './employee-local-attachment-texts': {
     tLocalAttachment: (key) => key,
   },
+  // C8：SessionComposer 新挂的 `@` 引用（候选浮层在内存替身里只做静态渲染）。
+  './employee-mention': mentionPure,
+  './employee-mention-texts': loadTsModule(resolve(here, 'employee-mention-texts.ts'), {
+    '../i18n': { resolveRendererLocale: () => 'zh' },
+    './employee-mention': mentionPure,
+  }),
+  './EmployeeMentionPopover': { EmployeeMentionPopover: () => null },
 });
 
 function makeDetail(count) {

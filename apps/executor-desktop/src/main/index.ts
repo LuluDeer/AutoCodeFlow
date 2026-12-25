@@ -39,6 +39,7 @@ import { resolveRendererIndex } from './window-manager';
 import { readLocalFileSelection, WORKBENCH_EVENT_REPLAY_MAX } from './workbench-window-helpers';
 import { PersonalNodeLifecycle } from './personal-node/lifecycle';
 import { setPersonalNodeManager } from './personal-node/manager';
+import { setEmployeeWindowOpener } from './acf-console/deps';
 import { getActiveContext } from './acf-console/auth';
 import { heartbeatNode, offlineNode, registerPersonalNode } from './personal-node/node-client';
 // FR-09：托盘「打开配置」与 second-instance 共用的主进程判据（纯函数，零 electron 依赖）。
@@ -126,6 +127,8 @@ export const executorProcess = new ExecutorProcess();
 export const heartbeat = new HeartbeatMonitor();
 export const trayManager = new TrayManager();
 export const windowManager = new WindowManager();
+// C12（Wave 29）：把独立窗口入口注入 acf-console（渲染层 IPC 只到这一层）。
+setEmployeeWindowOpener((input) => windowManager.openEmployeeSessionWindow(input));
 // ⑤ 启动首窗底色：读后端镜像 config.theme 解析；system 跟随 nativeTheme 偏好兜底，
 // 避免显式浅/暗用户重启后首窗边框/首绘闪错色。运行中切换走 theme:apply IPC 即时更新。
 windowManager.setResolvedTheme(
@@ -392,6 +395,8 @@ app.whenReady().then(async () => {
   trayManager.onOpenHistory = () => windowManager.openHistory();
   // V4-4：托盘菜单补齐第四 Tab（X-04）
   trayManager.onOpenApps = () => windowManager.openApps();
+  // C11（Wave 29）：托盘「打开数字员工」——只调用既有入口，不改 window-manager。
+  trayManager.onOpenEmployeeTab = () => windowManager.openEmployeeTab();
   // V4 审计 P2：托盘菜单拓展——「检查更新」走用户主动检查链路（与设置页
   // 按钮同口径：错误经 updater:error 广播显性化，dev 未打包时静默 no-op）；
   // 「打开日志文件夹」与 IPC history:open-log-folder 共用同一实现，托盘态
@@ -490,10 +495,13 @@ app.whenReady().then(async () => {
   // inbox/counts + approvals/pending，按本地员工会话目录求交后只推计数；
   // 通知文案只带员工名 + 通用动作（不含正文）。点击通知聚焦主窗。
   notifier.onOpenEmployeeCallback = () => windowManager.openEmployeeTab();
-  startEmployeeAttentionPolling({
+  const employeeAttention = startEmployeeAttentionPolling({
     notify: (notice) => notifier.notifyEmployeeAttention(notice),
     isNotificationAllowed: () => !notifier.isSuppressed(),
   });
+  // C11（Wave 29）：同一份 attention 视图驱动托盘「数字员工」段——数值不变时
+  // tray 侧判据不发重建（见 tray-employee.ts 的 shouldRebuildEmployeeTray）。
+  employeeAttention.subscribe((view) => trayManager.setEmployeeAttention(view));
   // F-27（UIUX 审计 2026-10-25）：通知文案随设置页 uiLanguage 走（同托盘
   // getUiLanguage 的注入先例——每次构造通知实时读，保存语言后无需重启）。
   notifier.getUiLanguage = () => savedUiLanguage();

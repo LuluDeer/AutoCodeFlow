@@ -630,6 +630,11 @@ async function componentHarness() {
   const stubComponent = (name) => function Stub() {
     return null;
   };
+  // C15（Wave 29）：中栏新增「本机置顶」星标（注入真模块；本用例不关心置顶行为）。
+  const pinsFn = loadTsModule(resolve(here, 'employee-session-pins.ts'));
+  const pinsTexts = loadTsModule(resolve(here, 'employee-session-pins-texts.ts'), {
+    '../i18n': { resolveRendererLocale: () => 'zh' },
+  });
   const Center = loadTsModule(resolve(here, 'EmployeeCenter.tsx'), {
     react: reactStub,
     'lucide-react': createLucideStub(React.createElement),
@@ -652,6 +657,8 @@ async function componentHarness() {
     './employee-session-archive-texts': { tSessionArchive: (key) => key },
     './session-title': titlePure,
     './session-title-texts': titleTexts,
+    './employee-session-pins': pinsFn,
+    './employee-session-pins-texts': pinsTexts,
   }).default;
 
   globalThis.window = { setTimeout: () => 0, clearTimeout: () => {} };

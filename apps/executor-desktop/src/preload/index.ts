@@ -3183,6 +3183,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
         (data) => data,
       );
     },
+    // C12（Wave 29）：把当前员工会话开到独立窗口（主进程单例窗 + 深链）。
+    employeeSessionPopout: (input: { sessionId: string; employeeId?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionPopout', {
+            sessionId: asString(value.sessionId, 64),
+            ...(typeof value.employeeId === 'string' && value.employeeId.trim()
+              ? { employeeId: asString(value.employeeId, 64) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
     // C9（Wave 28）：本会话全部审批行（含已决）；USER 仅本人会话。
     employeeSessionApprovals: (input: { sessionId: string }) => {
       const value = acfInput(input);

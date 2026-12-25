@@ -52,6 +52,10 @@ export interface TabSwitchDetail extends HistoryDeepLinkFields {
   executorId?: string;
   /** R24：工作台会话定位：切到 workbench 后由 shell 选中并打开该会话。 */
   workbenchSessionId?: string;
+  /** C12：员工会话定位（独立窗口与主窗同一形状）：切到 employee 后选中该会话。 */
+  employeeSessionId?: string;
+  /** C12：该会话所属员工（缺省时按当前选中的员工打开）。 */
+  employeeId?: string;
 }
 
 const TAB_WHITELIST: readonly SwitchableTab[] = ['status', 'workbench', 'history', 'apps', 'console', 'config', 'employee'];
@@ -86,6 +90,10 @@ export function normalizeTabSwitchDetail(raw: unknown): TabSwitchDetail | null {
   if (query) detail.historyTaskQuery = query;
   if (executorId) detail.executorId = executorId;
   if (workbenchSessionId) detail.workbenchSessionId = workbenchSessionId;
+  const employeeSessionId = readDetailString(obj, 'employeeSessionId');
+  const employeeId = readDetailString(obj, 'employeeId');
+  if (employeeSessionId) detail.employeeSessionId = employeeSessionId;
+  if (employeeId) detail.employeeId = employeeId;
   if ((STATUS_FILTER_WHITELIST as readonly string[]).includes(String(status))) {
     detail.historyStatusFilter = status as HistoryStatusFilter;
   }

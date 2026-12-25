@@ -14,6 +14,21 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-26 · R66 / Wave 29 幂等发送、@引用与多窗口）
+
+| 项 | 内容 |
+|---|---|
+| 范围 | 59 个文件，+5,632 / -65：`apps/executor-desktop` 36 + `apps/admin-api`（幂等键 + 迁移 362 + spec）+ OpenAPI 生成物 + 文档（handoff 轮转、迁移登记表、infra 计数、size 基线重签）。 |
+| C6 幂等发送 | `agent_steps.clientMessageId varchar(64) NULL` + **部分**唯一索引 `uq_agent_steps_client_message(sessionId, clientMessageId) WHERE clientMessageId IS NOT NULL`（迁移 `1790000000362`）。为什么用 DB 唯一：重试与首次可能落在两副本，读-写有窗口，唯一索引把「判定+写入」压成原子；撞 23505 且属于本索引 ⇒ 回读首次行按幂等成功返回 `deduplicated: true`，**别的冲突原样外抛**。幂等早退放在**终态判定之前**（首次可能已把会话跑到终态，按 `rejected_terminal` 回会让客户端永久重试）。客户端 `OutboxItem.id` 入队即生成、重试原样复用，直发也生成一个；字符集 `[A-Za-z0-9_-]{1,64}`。后端 3 suites / 35 tests。 |
+| C8 @ 引用 | `employee-mention.ts` 纯函数（触发判据/过滤/分组/token/插入位置/IME）+ `EmployeeMentionPopover.tsx` + SessionComposer 接线；候选只由 props 派生（产物来自会话、步骤来自 `detail.steps`），插入纯文本 `@artifact:<name>` / `@step:<seq>`，**不新增后端、不改发送协议**；无候选不开空浮层。34 例。 |
+| C11 托盘入口 | `main/tray-employee.ts` 把 attention 视图映射成「数字员工：待审批 N · 待生效 M」+「打开数字员工」；`degraded`/未知显示「—」**不显示 0**；只在数值变化时 rebuild。selftest 覆盖计数归一/信息行/菜单片段/重建判据/接线锚点。 |
+| C12 独立窗口 | `main/employee-window.ts` 单例窗（复用 sharedWebPreferences + hardenWindow + 导航守卫，加载同一 renderer + `#employee`，did-finish-load 投白名单 `{sessionId, employeeId?}`）；窗口层经 `acf-console/deps.ts` 的注入缝交给 IPC（直接 import 会成环），未注入回 `rejected/create-failed`；channel `acfConsole:employeeSessionPopout`。主进程 13+4 例、渲染 14 例。 |
+| C15 会话置顶 | `acf.employee.pinned.<employeeId>`（去重、上限 50、FIFO 淘汰）+ 星标切换 + 置顶排最前且保持组内原序 + 清空二次确认 + 损坏回退；不改后端。16 例。 |
+| 接线 | `ipc.ts` 注册 popout（其余三个模块自注册或在既有处）；`preload/index.ts` + `electron-api.d.ts` 加 `employeeSessionPopout`；`package.json` 登记 3 条 main + 3 条 renderer selftest；`tsconfig.selftest.json` 加 4 个 include。 |
+| 验证 | `make check` **18/18**；三套 tsc 0 错；`test:renderer` / `test:main` exit 0；接线守卫 133 main / 160 renderer；OpenAPI 链重跑（补 2 条英文 → x-i18n-en 5745、API 参考 973 行）；`check:migrations` 通过（301 个迁移全注册，下一可用 `1790000000363`）；`check:infra-doc-counts` 同步 301；`check:mutation-residue` 通过（12 行豁免）；`check:size-caps` 本轮新增清零（agent-session.service 按口径重签 1341→1348 并写明理由；SessionPaneParts/useEmployeeOutbox 加 ALLOW）。 全量 `test:guards:chain` 复跑 **12/157 段失败全部为既有存量**（首跑多出的 `check:atlas-counts` 已随迁移自述同步修绿）。 |
+| 调研 | `notes/客户端与执行器缺口-r66.md`（200 行，14 候选 P1 7 / P2 7）：macOS 自更新签名判据死通道、原生通知点击不定位会话、员工会话草稿不持久化、会话内查找缺失、SSE 降级无可见状态、覆盖层缺 dialog 语义、运行时下载无操作面、通知已读多窗口不一致、产物不能批量保存、诊断包三件套、执行器能力键无漂移守卫、已下载包清单不可见、常用语不能改、长列表虚拟化剩余热点。 |
+| 边界 | **未做第 4 级验收**：真 PG 并发压测（单测覆盖唯一冲突分支）、真托盘与 Linux 菜单分支、真多窗口/多显示器、@ 浮层真输入法、置顶重启持久化，均只到第 2 级。迁移未做 revert drill。`deduplicated` 为新增可选字段（旧客户端忽略）。C12 窗口尺寸不持久化、`setWindowOpenHandler` 仍一律 deny。C15 多窗口不同步（r66 C8）。本机真实 PG 的 2 套 employee quota spec 仍因 `column Capability.publishedVersionId does not exist` 红，与本轮无关。 |
+
 ## 本次交接（2026-12-25 · R65 / Wave 28 通知归属、会话标题与运行时清单）
 
 | 项 | 内容 |
@@ -339,23 +354,12 @@
 | 最高验收级别与实测 | **第 3 级（真实进程内集成，真 PG + 真 Nest/supertest + 本地 HTTP stub）**；**未达第 4 级**（未做浏览器真机、未接外部真实付费模型供应商端到端）。lead 独立串行复跑 7 隔离库（`autoflow_w4_llm`/`_mem`/`_change`/`_duty`/`_harden`、`autoflow_w5_pins`、`autoflow_w4_preset`）`verify-w5-*.spec.ts`：**39/39 通过**（llm 7、mem 4、change 8、duty 3、harden 5、pins 7、preset 5），含迁移 up/down/up、0291 有 pending_review 行 revert、并发不超卖/不重复触发/账本单行等 DB 副作用断言。静态守卫：13 项契约/语言/迁移/cron/Atlas 守卫全绿、响应 schema 629/689、`typecheck:all`（含 web `tsc -b`）0 error、`make check` **10/10 通过**、前端 `npm run build` 通过、`test:docs` 通过。 |
 | 已知边界（诚实声明） | ① LLM `temperature`/`top_p` 未透传：下游 `MultimodalRequest` 无对应字段（只透传 `max_tokens`→`maxTokens`），未改 `modules/ai/`；② 粘性绑定与能力表存 `system_configs` JSONB 整体 upsert，多副本存在 last-write-wins 窗口，粘性路由内存外多副本语义受限于 JSONB 覆盖；③ `run_skill` 投递 BullMQ 后真实 Agent 模型执行结果未在 standalone PG harness 内等待（验证到真实 `agent_sessions` 落行与队列投递）；④ W5-5 工具超时是 `Promise.race` 逻辑超时（执行器接口不收 `AbortSignal`，底层不可取消），超时后若底层迟到成功，账本行被条件回填为 `ok` 而终态仍只 1 行，模型侧已收到 timeout 提示；重复 advisory 计数为单进程内存态（1000 键有界，多副本不共享）；⑤ 预设定时计划按服务器默认时区、错过窗口只补当前一轮不回放；⑥ `WORKBENCH_PIN_DUPLICATE` 码已登记但当前重复 pin 走幂等返回不抛；审计写入统一 `@Optional` fail-open；⑦ KB 回滚不覆盖 `archivedAt` 与 `archive`/`restore/:version` 采集，配置回滚不还原 `isSecret`；⑧ `WORKBENCH_PIN` / 审阅 / 账本等权限与并发均经 service/真 PG 验证，浏览器点击链未做第 4 级验收。 |
 
-## 本次交接（2026-12-24 · Wave 4 / R41 企业扩容 10 切片落地与收口）
-
-| 项 | 内容 |
-|---|---|
-| 分支 / 提交 | `integration/r39`（Wave 4 本地提交，未 push；父提交 Wave 3 `4dc4c2790`；`main`/`develop` 未动） |
-| 最高验收级别 | **第 3 级（真实 PG + 真 Nest 进程内集成）**：lead 在 10 个独立隔离库 `autoflow_w4_*` 串行复跑 10 份 `verify-w4-*.spec.ts` **49/49 用例全过**；`role-task-memory.real-pg.spec.ts` 在临时隔离库 `autoflow_r40_z`（用后已删库）**9/9 全过**；全量 `AppModule` 真 PG 隔离库 `autoflow_r40`（242 迁移全部应用）OpenAPI e2e 导出成功（576 路径）。未达第 4 级浏览器真机验收，未接外部真实模型供应商端到端联调 |
-| 十片范围 | W4-1 OpenAI 兼容 LLM 网关（`modules/llm-gateway/`，`acf_` API Key 鉴权 `POST /api/v1/chat/completions` 非流式/SSE 与 `GET /api/v1/models` + `ai/llm-gateway` 管理面，PG 原子配额桶，迁移 281）；W4-2 我的待办聚合（`me/todo` 6 源聚合 + 凭据临期扫描去重账本，迁移 283）；W4-3 运行预设（`run-presets` 8 端点，SOP/模板参数模式扫描与共享运行，迁移 284）；W4-4 资产移交（`asset-transfers` 7 端点，盘点快照、confirm/reject/cancel CAS 与逐项过户，迁移 285）；W4-5 Plan 计划卡（`agent-plan` 6 端点，审批后签发带 `allowedScope` 与 HMAC 的 grant 并挂进 `tool-executor`，迁移 286）；W4-6 上下文分级修剪 / 工具结果脱敏与不可信定界包裹 / 周期 2–3 震荡检测（`modules/agent/context-guard/` 纯函数 + `agent-runtime` / doom-loop 挂钩，0 迁移）；W4-7 值守职责 charter（`employee-duty` 8 端点，版本 CAS、冷却与执行账本 `employee_duty_runs`，迁移 287）；W4-8 记忆治理（`memory-governance` 7 端点 + `memory` 加 `importance`/`status`/`supersededById` 列，召回默认过滤非 active 并按重要性同分决胜，迁移 288）；W4-9 变更账本与回滚（`change-ledger` 4 端点 + 模块内 `APP_INTERCEPTOR` 全局采集 kb-docs/config 写操作、防二次回滚唯一索引，迁移 289）；W4-10 批量操作与命令面板（`bulk-ops` 3 POST 端点逐项 ACL 允许部分成功 + `dryRun`，前端批量工具栏/对话框/命令面板补充入口/编辑器草稿 hook，0 迁移） |
-| 共享接线与契约收口 | 9 个新 Nest 模块挂入 `app.module.ts`（`check-module-cycles` 环数 1 ≤ 基线 1）；`JWT_ONLY_API_KEY_PATHS` 加 9 个 JWT-only 前缀（刻意不加 `v1` 以免拦截 `acf_` Key）；`ERROR_CATALOG` 681 码（7 个分片 spread，`error-status-registry.json` 633→681 纯新增 48 码、0 存量 status 变更）；审计标签/文档/资源分组补齐（`audit.md` 206 action / 40 域）；i18n 68 单元（67 懒加载，zh/en 各 8617 键）全进 barrel/bundle，0 新增孤儿；9 条主路由 + 深链 `/agent-sessions/:sessionId/plan` 进 router/route-registry/菜单图标；Atlas 新增 9 篇模块页（56 模块索引，242 迁移自述，`NEW_MD_BUDGET` 6→9 系 Atlas 一模块一页结构页）；REST 地图 110 controller / 83 前缀；OpenAPI 响应 schema 覆盖 614/674（91.1%，基线已更新至 614 覆盖键）；`asset-transfers` 原 Swagger 误标数组的 preview/list 修正为真实信封响应 DTO，`api/assetTransfers.ts` 全部改为 `components['schemas']` 合同派生（字段/名字双漂移守卫全绿）；`write-guard-coverage` 11/11 通过 |
-| 已跑验证 | `make check` **10/10 全过**（codegraph sync、api/web 4 项 typecheck、双端 lint、后端相邻 24 套件 402 例与前端全量 vitest、docs 守卫/样式/新增 md 预算）；额外全量 `tsc -p tsconfig.spec.json` / `tsconfig.e2e.json` 与 `npm run typecheck:all` 0 error；`npm run lint:i18n`、`i18n-orphans`、响应 schema、web-type-drift / field-drift、面向用户语言（欠账 1 ≤ 基线 1）、错误格式（681/681）与 `--selftest`、enum-drift、迁移四守卫、条件写、体量上限、Atlas/REST 地图、事件 parity、OpenAPI 英文注入 `--check` 与附录 `--check` 全绿；前端 `npm run build` 通过 |
-| 已知边界 / 生产前置 | ① **`AGENT_PLAN_GRANT_SECRET` 生产必须配置强随机值**（未配置回落弱常量，仅够本地联调）；② 上下文守卫默认开启（`AGENT_CONTEXT_GUARD_ENABLED=1`，设 `0` 原样回退），默认预算 32000 字符、保留最近 6 个用户轮 / 2 个工具结果轮、周期重复阈值 3；开启后工具结果消息带 `<untrusted_tool_result>` 定界包裹（`agent-runtime.service.spec.ts` 已同步断言包裹+原文内容）；③ W4-7 `run_skill` 动作未开放（记 `failed` 不假成功，仅支持已开放执行类型），9 个 UPPER_SNAKE 码已入全局目录；④ W4-3 SOP 指派已接 `SopService.assign` 但隔离库无执行器未跑端到端完成态（任务模板实例化落 `tasks` 行已实测）；⑤ W4-9 全局采集拦截器随模块挂载即生效（采集 kb-docs/config 指定写路由、跳过 `/change-ledger`、异常只 warn），未做 HTTP 级并发回滚 e2e；⑥ W4-8 `memory_governance.*`（6 码）与 W4-9 `change_ledger.*`（8 码）走本地自包含异常字面量未入 `ERROR_CATALOG`，前端按本地 message 展示（后续可收编目录）；⑦ W4-10 `BULK_OPS_*` 6 码是逐项 `results[].errorCode` 而非 HTTP 异常码；⑧ LLM 网关 `/v1/chat/completions` `temperature` 接收未下传 `MultimodalRequest`，OpenAPI 200 schema 描述非流式 JSON 形态（SSE 流式帧不另建 schema），`chatCompletions` 以 `@WriteGuard(scope:"token")` + `@Public()` 登记在 `openIds` |
-
 
 ## 历史交接归档
 
 按月份滚动归档（原文逐字保留、只重写相对链接；归档区不再更新）：
 
 - [agent-handoff-2026-11.md](archive/handoffs/agent-handoff-2026-11.md)（2026-09-19 ~ 2026-11-30）
-- [agent-handoff-2026-12.md](archive/handoffs/agent-handoff-2026-12.md)（2026-12-03 ~ 2026-12-23）
+- [agent-handoff-2026-12.md](archive/handoffs/agent-handoff-2026-12.md)（2026-12-03 ~ 2026-12-24）
 
 （历史快照，仅供追溯；当前事实以本文件上半部分为准。）

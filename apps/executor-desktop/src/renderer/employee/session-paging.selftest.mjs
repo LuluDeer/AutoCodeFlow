@@ -681,6 +681,11 @@ function mountCenter(overrides = {}) {
   const archiveTexts = loadTsModule(resolve(here, 'employee-session-archive-texts.ts'), {
     '../i18n': { resolveRendererLocale: () => 'zh' },
   });
+  // C15（Wave 29）：中栏新增「本机置顶」星标 + 排序接线（注入真模块）。
+  const pinsFn = loadTsModule(resolve(here, 'employee-session-pins.ts'));
+  const pinsTexts = loadTsModule(resolve(here, 'employee-session-pins-texts.ts'), {
+    '../i18n': { resolveRendererLocale: () => 'zh' },
+  });
   const Center = loadTsModule(resolve(here, 'EmployeeCenter.tsx'), {
     react: reactStub,
     'lucide-react': createLucideStub(React.createElement),
@@ -706,6 +711,8 @@ function mountCenter(overrides = {}) {
     './employee-session-archive-texts': archiveTexts,
     './session-title': titlePure,
     './session-title-texts': titleTexts,
+    './employee-session-pins': pinsFn,
+    './employee-session-pins-texts': pinsTexts,
   }).default;
   const props = {
     active: true,

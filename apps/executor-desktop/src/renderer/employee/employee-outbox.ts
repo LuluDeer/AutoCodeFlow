@@ -6,6 +6,8 @@
  *    四个字段，不存服务端返回、审批、产物或附件内容。
  *  - **只重放 followup**：`enqueueOutbox` 的入参可带 `kind`（缺省 `followup`），
  *    任何非 `followup`（尤其 `steer`）一律拒绝——steer 有时序语义，重放会改语义。
+ *  - **C6 幂等键**：`OutboxItem.id` 在入队时生成，重试/补发时**原样复用**为后端的
+ *    `clientMessageId`（见 `outboxClientMessageIdOf`）——重放因此不再多写一轮。
  *  - **每会话上限 20 条**：满了**拒绝新入队**（不淘汰旧条目）并回执 `reason: 'full'`。
  *    这样不会悄悄删掉已经排队的消息；调用方保留草稿即可不丢内容。
  *  - **TTL 24h**：`now - createdAt >= OUTBOX_TTL_MS` 即过期；读取 / 入队 / 取队首
@@ -38,6 +40,15 @@ export const OUTBOX_TTL_MS = 24 * 60 * 60 * 1000;
 export const OUTBOX_TEXT_MAX = 4000;
 /** 列表摘要的默认截断长度（OutboxPanel 展示用）。 */
 export const OUTBOX_SUMMARY_MAX = 72;
+/**
+ * C6：后端 `AgentMessageDto.clientMessageId` 的长度/字符集上限。
+ *
+ * 必须与服务端 `apps/admin-api/src/modules/agent/client-message-id.ts` 保持同一个口径
+ * （`[A-Za-z0-9_-]{1,64}`）：本地放行一个服务端判 400 的值，等于一次发送直接失败；
+ * 本地收紧又会让合法的键被丢掉（退化成非幂等重发）。
+ */
+export const CLIENT_MESSAGE_ID_MAX = 64;
+const CLIENT_MESSAGE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 /** 存储 key 前缀：完整 key = 前缀 + sessionId（每会话隔离）。 */
 export const OUTBOX_KEY_PREFIX = 'acf.employee.outbox.';
 
@@ -60,6 +71,17 @@ export interface OutboxEnqueueInput {
   sessionId: string;
   text: string;
   kind?: OutboxKind | string;
+  /**
+   * C6：调用方指定的条目 id（= 幂等键）。
+   *
+   * 场景：**直发失败后调用方把同一段文本转入队**。直发那次已经生成过一个键，此时
+   * 用同一个键当条目 id，后续补发就与那次直发携带同一个幂等键——服务端据此只落一条，
+   * 不会因为「先直发（响应丢了）再入队补发」多出一轮。
+   *
+   * 非法（不满足 `[A-Za-z0-9_-]{1,64}`）或与队列里已有条目撞 id ⇒ **退回自动生成**
+   * （`outboxItemId`）：调用方给的 id 只是线索，不是可以破坏队列唯一性的特权。
+   */
+  id?: string;
 }
 
 /** 入队被拒的原因（回执给调用方，用于文案提示）。 */
@@ -162,6 +184,50 @@ export function outboxItemId(items: readonly OutboxItem[], now: number): string 
 }
 
 /**
+ * C6：把 outbox 条目的 `id` 当作发送幂等键——**入队时生成、重试/补发时原样复用**。
+ *
+ * 为什么复用条目 id 而不是每次重试新生成：幂等键的全部意义是「同一条消息的重试携带
+ * 同一个键」。新生成等于每次都声明「这是一条新消息」，服务端就会再写一条用户步、再跑
+ * 一轮——正是这条切片要修的那个 bug。
+ *
+ * 返回 `null` = 这个 id 不能当幂等键（历史/被篡改的存储里可能有含空格、超长的 id）。
+ * 调用方必须退化为「不带键发送」（= 旧行为），绝不发一个注定被服务端判 400 的值：
+ * 那会让一条本来能送达的消息因为键不合法而永久卡在队列里。
+ */
+export function outboxClientMessageIdOf(item: unknown): string | null {
+  if (!item || typeof item !== "object") return null;
+  const id = (item as { id?: unknown }).id;
+  const trimmed = typeof id === "string" ? id.trim() : "";
+  return CLIENT_MESSAGE_ID_RE.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * C6：**直发**（不经队列）用的幂等键：`od<now 的 36 进制>-<6 位随机 36 进制>`。
+ *
+ * 为什么直发也要带键：直发没有队列条目可复用，但「请求已落库、响应在回程丢了」照样会
+ * 发生；带上键至少让同一次点击的**重发**（用户手动再点、上层重试）能被服务端识别。
+ * 为什么不是纯时间戳：同一毫秒内连点两次是**两条不同的消息**，只靠时间戳会撞成同一个
+ * 键——服务端会把它当重放，第二条静默消失。后缀取 6 位随机（36^6 ≈ 21 亿）足够把
+ * 「同毫秒两次点击」的碰撞概率压到可忽略。
+ *
+ * 纯函数（`now` 与 `rand` 都可注入）：同样的入参恒得同样的键，便于 selftest 逐值断言。
+ */
+export function newOutboxClientMessageId(
+  now: number,
+  rand: () => number = Math.random,
+): string {
+  const stamp = Math.max(
+    0,
+    Math.floor(Number.isFinite(now) ? now : 0),
+  ).toString(36);
+  const noise = Math.floor(Math.abs(rand()) * 36 ** 6)
+    .toString(36)
+    .padStart(6, "0")
+    .slice(-6);
+  return `od${stamp}-${noise}`;
+}
+
+/**
  * 入队一条（纯函数，返回新列表与回执）：
  *  - 入参 kind 缺省 = followup；任何非 followup（含 steer）→ `not-followup`；
  *  - 正文 trim 后为空 / > 4000 → `invalid-text`；
@@ -194,8 +260,15 @@ export function enqueueOutbox(
     if (item.sessionId === sessionId) count += 1;
   }
   if (count >= OUTBOX_LIMIT) return { items: current, item: null, added: false, reason: 'full' };
+  // C6：调用方指定了合法且未被占用的 id 就沿用（见 OutboxEnqueueInput.id），否则自动生成。
+  const requested = typeof input?.id === 'string' ? input.id.trim() : '';
+  const id =
+    CLIENT_MESSAGE_ID_RE.test(requested) &&
+    !current.some((entry) => entry.id === requested)
+      ? requested
+      : outboxItemId(current, time);
   const item: OutboxItem = {
-    id: outboxItemId(current, time),
+    id,
     sessionId,
     text,
     createdAt: time,

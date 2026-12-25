@@ -15079,6 +15079,8 @@ export interface components {
             uploadedBy: string;
         };
         AgentMessageDto: {
+            /** @description 客户端幂等键（1..64，字符集 [A-Za-z0-9_-]）。同一会话内相同键重复提交只落一条用户消息、不重复续跑，响应带 deduplicated: true；content 不同也以首次落库为准。缺省=不做幂等。 */
+            clientMessageId?: string;
             /** @description 用户消息正文（写入前由服务端统一脱敏，长度 1..4000） */
             content: string;
             /**
@@ -15093,6 +15095,8 @@ export interface components {
              * @enum {string}
              */
             action: "steered" | "enqueued" | "rejected_terminal";
+            /** @description 幂等重放标记：true 表示同 (会话, clientMessageId) 已在库，本次零写入零续跑（stepSeq 为首次那条）；缺省=本次确实新写入 */
+            deduplicated?: boolean;
             /** @description 仅 action=rejected_terminal 时出现：终态拒绝续跑的原因（可直接展示） */
             reason?: string;
             /**

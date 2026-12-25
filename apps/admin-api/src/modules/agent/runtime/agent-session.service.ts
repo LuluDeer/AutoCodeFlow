@@ -17,6 +17,8 @@ import {
   type AgentContextFoldLedgerEntry,
 } from "../entities/agent-session.entity";
 import { AgentStep, type AgentStepRole } from "../entities/agent-step.entity";
+// C6 发送幂等键：字符集/长度口径的唯一实现（DTO 的 @Matches 用的是同一份）。
+import { normalizeClientMessageId } from "../client-message-id";
 import { buildStalledPredicate } from "./agent-stalled-thresholds";
 import type { RunOptions } from "./agent-job-options";
 import { clampPagination } from "./agent-pagination";
@@ -258,6 +260,14 @@ export interface AppendStepInput {
   provider?: string | null;
   model?: string | null;
   summary?: string | null;
+  /**
+   * C6：客户端幂等键（仅 `role = "user"` 的步会带）。写入口再归一化一次：
+   * 非法/空 ⇒ NULL（不做幂等，与未带该字段等价），绝不把非法值塞进 `varchar(64)`。
+   *
+   * 唯一性由部分唯一索引 `uq_agent_steps_client_message` 兜底：并发重放会以 23505
+   * 逃出本方法（不重试——重算 seq 改变不了它），由 `sendMessageAndResume` 回读首次行。
+   */
+  clientMessageId?: string | null;
 }
 
 /**
@@ -955,6 +965,24 @@ export class AgentSessionService {
 
   async listSteps(sessionId: string): Promise<AgentStep[]> {
     return this.steps.find({ where: { sessionId }, order: { seq: "ASC" } });
+  }
+
+  /**
+   * C6：按 `(sessionId, clientMessageId)` 回读**首次落库**的那一行（幂等重放面）。
+   *
+   * 为什么单独一个方法而不是让调用方自己查：判据（归一化 + 会话内唯一）与写入口必须
+   * 同一份口径，否则「写入时被判为非法键、回读时又能命中」这类不对称会让重放静默失效。
+   *
+   * 非法/空键 ⇒ `null`（= 没有可命中的键），绝不退化成「按会话取最近一条 user 步」——
+   * 那是时间邻近推断，会把另一次请求写成同一个键的首次结果。
+   */
+  async findStepByClientMessageId(
+    sessionId: string,
+    clientMessageId: string,
+  ): Promise<AgentStep | null> {
+    const id = normalizeClientMessageId(clientMessageId);
+    if (!id || !sessionId) return null;
+    return this.steps.findOne({ where: { sessionId, clientMessageId: id } });
   }
 
   /**
@@ -1658,6 +1686,11 @@ export class AgentSessionService {
         // 折叠摘要给出两份不同的文本：切换读路径那一刻，模型看到的上下文会**悄悄
         // 变一次**，而任何一侧都察觉不到。两处同规则是这件事唯一的收敛方式。
         summary: input.summary == null ? null : redactForStorage(input.summary),
+        // C6：幂等键**不脱敏、不改写**——它是客户端的同一性声明，改一个字就会让同一次
+        // 重试变成两个键（去重静默失效）。只做格式归一化：非法/空 ⇒ NULL（= 不做幂等）。
+        // 唯一性由部分唯一索引 uq_agent_steps_client_message 判定；撞上时本事务整体回滚
+        // （step 不落、用量不涨、也没有 step_appended 事件），由调用方按幂等回读首次行。
+        clientMessageId: normalizeClientMessageId(input.clientMessageId),
       });
       // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
       const saved = await em.save(step);

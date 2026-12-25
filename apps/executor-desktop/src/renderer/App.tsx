@@ -3,6 +3,7 @@ import { TooltipProvider } from './ui';
 import { ToastProvider } from './components/feedback/ToastProvider';
 import { subscribeLocalWorkbenchOpen } from './local-agent/events';
 import { drainPendingWorkbenchFocus, requestWorkbenchFocus } from './local-agent/workbench-focus-pending';
+import { drainPendingEmployeePopoutOpen, queueEmployeePopoutOpen } from './employee/employee-popout';
 import {
   WORKBENCH_FOCUS_SESSION_EVENT,
   useWorkbenchAttention,
@@ -299,6 +300,19 @@ function useAppTabSwitchListener(setTab: (tab: Tab) => void): void {
         window.requestAnimationFrame(() => {
           window.requestAnimationFrame(() => {
             drainPendingWorkbenchFocus();
+          });
+        });
+      }
+      if (detail.tab === 'employee' && detail.employeeSessionId) {
+        // C12：独立窗口（与主窗的托盘/快捷键深链）定位到具体员工会话。与 R24 同形态：
+        // 先入队再双帧补发，EmployeeModule 的监听注册完成才派发，冷启动不丢。
+        queueEmployeePopoutOpen({
+          sessionId: detail.employeeSessionId,
+          employeeId: detail.employeeId,
+        });
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            drainPendingEmployeePopoutOpen();
           });
         });
       }

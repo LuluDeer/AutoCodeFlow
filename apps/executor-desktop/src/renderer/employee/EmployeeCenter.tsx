@@ -5,7 +5,7 @@
  * 已开会话交给 SessionPane。数据与动作在 useEmployeeDesk。
  */
 import React, { useEffect, useState } from 'react';
-import { Archive, Brain, RefreshCw, Search, Users } from 'lucide-react';
+import { Archive, Brain, RefreshCw, Search, Star, Users } from 'lucide-react';
 import { WorkbenchEmptyState } from '@autocodeflow/workbench-ui';
 import { Button, Input, NativeSelect, Spinner, Textarea, cn } from '../ui';
 import type { EmployeeSessionItemView, EmployeeView } from './model';
@@ -31,6 +31,28 @@ import {
   validateSessionTitleDraft,
 } from './session-title';
 import { tSessionTitle } from './session-title-texts';
+import {
+  clearPins,
+  isPinned,
+  readPinsState,
+  reorderWithPins,
+  togglePin,
+  type PinsStorage,
+} from './employee-session-pins';
+import { tSessionPins } from './employee-session-pins-texts';
+
+/**
+ * C15（Wave 29）：本机置顶用的存储。**每次调用时取**（隐私模式/设置切换后仍准确）；
+ * 取不到（无 window / localStorage 被禁用 / 访问抛错）一律 null —— 纯函数据此降级到内存。
+ */
+function resolvePinsStorage(): PinsStorage | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
 
 export interface EmployeeCenterProps {
   active: boolean;
@@ -122,15 +144,36 @@ export default function EmployeeCenter({
   const [titleEditing, setTitleEditing] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [titleError, setTitleError] = useState<string | null>(null);
+  // C15：本机置顶 —— 集合只在 localStorage（`acf.employee.pinned.<employeeId>`），不写后端。
+  const [pinnedIds, setPinnedIds] = useState<string[]>([]);
+  /** 存储健康提示：'none' 正常｜'degraded' 无持久化存储/写失败｜'corrupt' 记录损坏已重置。 */
+  const [pinsNotice, setPinsNotice] = useState<'none' | 'degraded' | 'corrupt'>('none');
+  const [confirmClearPins, setConfirmClearPins] = useState(false);
   const employeeId = selected?.employeeId ?? null;
   useEffect(() => { setSessionQuery(''); setSessionStatus(''); setConfirmArchiveId(null); }, [employeeId]);
+  // C15：切员工即按新键读置顶（互不串）；损坏/不可用只给提示，不影响列表渲染。
+  useEffect(() => {
+    const snapshot = readPinsState(employeeId ?? '', resolvePinsStorage());
+    setPinnedIds(snapshot.ids);
+    setPinsNotice(
+      snapshot.storage === 'corrupt'
+        ? 'corrupt'
+        : snapshot.storage === 'unavailable'
+          ? 'degraded'
+          : 'none',
+    );
+    setConfirmClearPins(false);
+  }, [employeeId]);
   useEffect(() => {
     setTitleEditing(false);
     setTitleDraft('');
     setTitleError(null);
   }, [openSessionId, employeeId]);
   const loadedSessions = sessions.data ?? [];
-  const visibleSessions = filterLoadedSessions(loadedSessions, { query: sessionQuery, status: sessionStatus });
+  const filteredSessions = filterLoadedSessions(loadedSessions, { query: sessionQuery, status: sessionStatus });
+  // C15：置顶**只改渲染顺序** —— 过滤/分页语义不变；置顶项仍参与搜索且命中后仍排最前，
+  // 组内相对顺序（含非置顶项）保持原样。
+  const visibleSessions = reorderWithPins(filteredSessions, pinnedIds);
   const loadedStatuses = loadedSessionStatuses(loadedSessions);
   const pageSummary = sessionPageSummary(loadedSessions, sessionsTotal);
   // C3：当前会话行 = 标题栏的唯一数据源（列表行带 titleSource，未加载时按未知处理）。
@@ -168,6 +211,19 @@ export default function EmployeeCenter({
     setTitleError(null);
     const result = await onRegenerateSessionTitle(openSessionId);
     if (!result.ok) setTitleError(result.error);
+  };
+  /** C15：切换一条会话的置顶（即时更新排序；写不进去也只在提示行降级，不报错）。 */
+  const toggleSessionPin = (sessionId: string) => {
+    const result = togglePin(employeeId ?? '', sessionId, resolvePinsStorage());
+    setPinnedIds(result.ids);
+    setPinsNotice(result.persisted && result.storage === 'ok' ? 'none' : 'degraded');
+  };
+  /** C15：清空该员工的全部置顶（二次确认后调用；只动本机列表顺序）。 */
+  const clearAllPins = () => {
+    const persisted = clearPins(employeeId ?? '', resolvePinsStorage());
+    setPinnedIds([]);
+    setConfirmClearPins(false);
+    setPinsNotice(persisted ? 'none' : 'degraded');
   };
   return (
     <section className="flex min-h-0 min-w-0 flex-col">
@@ -252,8 +308,31 @@ export default function EmployeeCenter({
                   archivedSessionIds?.includes(session.sessionId) === true;
                 const confirming = confirmArchiveId === session.sessionId;
                 const canArchive = Boolean(onArchiveSession && session.threadId);
+                const pinned = isPinned(pinnedIds, session.sessionId);
+                const pinLabel = tSessionPins(
+                  pinned ? 'pin.aria.remove' : 'pin.aria.add',
+                  session.title ?? tEmployee('employee.center.untitled'),
+                );
                 return (
                   <div key={session.sessionId} className="flex shrink-0 items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      data-testid="employee-session-pin"
+                      data-pinned={pinned ? 'true' : 'false'}
+                      aria-pressed={pinned}
+                      aria-label={pinLabel}
+                      title={tSessionPins(pinned ? 'pin.remove' : 'pin.add')}
+                      className={cn('px-1', pinned ? 'text-warning' : 'text-fg-subtle')}
+                      onClick={() => toggleSessionPin(session.sessionId)}
+                    >
+                      <Star
+                        className="size-3"
+                        aria-hidden="true"
+                        fill={pinned ? 'currentColor' : 'none'}
+                      />
+                    </Button>
                     <button
                       type="button"
                       data-testid="employee-session-row"
@@ -326,6 +405,58 @@ export default function EmployeeCenter({
               })
             )}
           </div>
+          {pinsNotice === 'none' ? null : (
+            <div
+              data-testid="employee-session-pins-notice"
+              className="shrink-0 px-4 pb-1 text-ui-xs text-warning"
+            >
+              {pinsNotice === 'corrupt' ? tSessionPins('pins.corrupt') : tSessionPins('pins.degraded')}
+            </div>
+          )}
+          {pinnedIds.length > 0 ? (
+            <div
+              data-testid="employee-session-pins-bar"
+              className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pb-1"
+            >
+              <Star className="size-3 text-warning" aria-hidden="true" fill="currentColor" />
+              <span className="text-ui-xs tabular-nums text-fg-subtle">
+                {tSessionPins('pins.count', pinnedIds.length)}
+              </span>
+              {confirmClearPins ? (
+                <>
+                  <span className="text-ui-xs text-fg-muted">{tSessionPins('pins.clearHint')}</span>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    data-testid="employee-session-pins-clear-confirm"
+                    onClick={clearAllPins}
+                  >
+                    {tSessionPins('pins.clearConfirm')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    data-testid="employee-session-pins-clear-cancel"
+                    onClick={() => setConfirmClearPins(false)}
+                  >
+                    {tSessionPins('pins.clearCancel')}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-testid="employee-session-pins-clear"
+                  onClick={() => setConfirmClearPins(true)}
+                >
+                  {tSessionPins('pins.clear')}
+                </Button>
+              )}
+            </div>
+          ) : null}
           {loadedSessions.length > 0 ? (
               <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pb-2">
               <Input

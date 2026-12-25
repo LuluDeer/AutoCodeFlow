@@ -33,6 +33,10 @@ import {
   rememberEmployeeLastTarget,
   resolveEmployeeShortcutEffect,
 } from '../shortcuts/employee-shortcuts';
+import {
+  EMPLOYEE_POPOUT_OPEN_EVENT,
+  normalizeEmployeePopoutTarget,
+} from './employee-popout';
 
 export interface EmployeeModuleProps {
   active?: boolean;
@@ -60,6 +64,23 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
     };
     window.addEventListener(EMPLOYEE_SHORTCUT_EVENT, onShortcut);
     return () => window.removeEventListener(EMPLOYEE_SHORTCUT_EVENT, onShortcut);
+  }, []);
+
+  // C12：独立窗口（或主窗）收到主进程深链后，App 经 acf:employee-popout-open 把
+  // 「打开哪个会话」送到这里——与 C10 快捷键同一条「事件驱动、不改 props」的路子。
+  // 有 employeeId 就先选中该员工再开会话（会话在别人的名下也能直开）；
+  // 只给 sessionId 时按当前员工打开（best-effort，找不到就停在员工面板）。
+  useEffect(() => {
+    const onPopoutOpen = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: unknown; employeeId?: unknown }>).detail;
+      const target = normalizeEmployeePopoutTarget(detail);
+      if (!target) return;
+      const current = deskRef.current;
+      if (target.employeeId) current.openSessionAt(target.employeeId, target.sessionId);
+      else current.openSession(target.sessionId);
+    };
+    window.addEventListener(EMPLOYEE_POPOUT_OPEN_EVENT, onPopoutOpen);
+    return () => window.removeEventListener(EMPLOYEE_POPOUT_OPEN_EVENT, onPopoutOpen);
   }, []);
 
   // 记录「上次员工/会话」：employee-last 唯一的数据来源（仅本机 localStorage）。

@@ -5,6 +5,11 @@ import { ExecutorStatus } from './executor-process';
 import type { RuntimeProvisionSnapshot } from './runtime-provisioner';
 import { agentActivityLabel, agentOutcomeLabel, agentStatusSignature, type AgentStatusSnapshot } from './agent-status-view';
 import { TRAY_TEXTS, resolveTrayLocale, traySupportsClick, type TrayLocale, type TrayTexts } from './tray-texts';
+import {
+  employeeTrayMenuItems,
+  shouldRebuildEmployeeTray,
+  type EmployeeTrayView,
+} from './tray-employee';
 import { isTrayStopActive, trayStopGate } from './tray-stop-gate';
 import { TrayAutoLaunchState } from './tray-autolaunch';
 import { getWorkbenchWindow } from './workbench-window';
@@ -58,6 +63,14 @@ export class TrayManager {
    */
   private runtimeStatus: RuntimeProvisionSnapshot | null = null;
 
+  /**
+   * C11（Wave 29）：数字员工待办视图（`acf-console` 的 attention 轮询推送）。
+   *
+   * null = 视图还没到（托盘菜单显示占位 `—`，**不显示 0**）。本层只存值 + 渲染，
+   * 业务语义（求交 / 降级 / 通知）全在 employee-attention.ts，托盘不改它。
+   */
+  private employeeAttention: EmployeeTrayView | null = null;
+
   // 这些回调由 index.ts 注入，避免循环引用
   onStart: (() => Promise<void>) | null = null;
   onStop: (() => Promise<void>) | null = null;
@@ -69,6 +82,11 @@ export class TrayManager {
   onOpenConfig: (() => void) | null = null;
   onOpenHistory: (() => void) | null = null;
   onOpenApps: (() => void) | null = null;
+  /**
+   * C11（Wave 29）：托盘「打开数字员工」——由 index.ts 注入
+   * `windowManager.openEmployeeTab()`（**只调用，不改 window-manager**）。
+   */
+  onOpenEmployeeTab: (() => void) | null = null;
   // V4 审计 P2：托盘菜单拓展——「检查更新」（updater 用户主动检查链路）与
   // 「打开日志文件夹」（ipc-handlers openTaskLogFolder，与 history:open-log-folder
   // 同一实现）；逻辑在各自模块，这里只注入回调。
@@ -286,6 +304,22 @@ export class TrayManager {
     this.rebuildMenu();
   }
 
+  /**
+   * C11（Wave 29）：注入数字员工待办视图（由 index.ts 挂在 attention 的
+   * `subscribe` 上）。
+   *
+   * 重建纪律沿用托盘既有口径：**只有展示内容变化才重建**——attention 每 30s 推
+   * 一次，数值不变也 rebuild 会让原生菜单无谓闪烁。托盘未就绪（`init()` 之前）
+   * 或已销毁时空转：值照存，`init()` 里的第一次 rebuildMenu 天然带上它。
+   */
+  setEmployeeAttention(view: EmployeeTrayView | null): void {
+    const previous = this.employeeAttention;
+    this.employeeAttention = view;
+    if (!shouldRebuildEmployeeTray(previous, view)) return;
+    if (!this.tray || this.tray.isDestroyed()) return;
+    this.rebuildMenu();
+  }
+
   /** T3：运行时状态的菜单段（未触发过下载时为空，不占菜单位置）。 */
   private runtimeMenuItems(t: TrayTexts): Electron.MenuItemConstructorOptions[] {
     const snapshot = this.runtimeStatus;
@@ -350,6 +384,16 @@ export class TrayManager {
         ),
         enabled: false,
       },
+      // C11（Wave 29）：数字员工常驻入口 + 待办计数（未知段显示「—」）。
+      // 段内两项（信息行 + 打开）成对出现，因此整段自带前置分隔线；后面既有的
+      // `{ type: 'separator' }` 继续承接启停段，不出现连续分隔线。
+      { type: 'separator' },
+      ...employeeTrayMenuItems({
+        view: this.employeeAttention,
+        locale,
+        openEnabled: this.onOpenEmployeeTab !== null,
+        onOpen: () => this.onOpenEmployeeTab?.(),
+      }),
       // T3：按需下载的运行时状态（未触发过下载时整段不出现）。
       ...(this.runtimeStatus ? [separator, ...this.runtimeMenuItems(t)] : []),
       { type: 'separator' },

@@ -336,6 +336,7 @@
 | 1790000000359 | CreateAgentLifecycleHooks | AgentHooksModule | W21-8 Agent 生命周期 Hooks（R58 Wave 21） |
 | 1790000000360 | CreateMemoryProvenance | MemoryProvenanceModule | W21-9 记忆来源血缘与按源遗忘（R58 Wave 21） |
 | 1790000000361 | AddEmployeeLocalFileAccessScope | EmployeeLocalFileAccessModule | W24 C6 目录级本地授权：`employee_local_file_access` 新增 `scope`（file 缺省 / directory），旧票据零回填 |
+| 1790000000362 | AddAgentStepClientMessageId | AgentInteractionModule | W29 C6 发送幂等键：`agent_steps` 新增 `clientMessageId`（varchar 64，NULL 不参与）+ 部分唯一索引 `uq_agent_steps_client_message(sessionId, clientMessageId) WHERE clientMessageId IS NOT NULL`，存量行零回填 |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

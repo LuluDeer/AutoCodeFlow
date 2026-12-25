@@ -34,6 +34,14 @@ import {
   serializeCloseTipMarker,
   shouldInterceptClose,
 } from './close-tip-texts';
+// C12（Wave 29）：员工会话独立窗口的单例/白名单/生命周期（零 electron 依赖的端口层）。
+import {
+  openEmployeeSessionWindow as openEmployeeWindow,
+  type EmployeeSessionDeepLink,
+  type EmployeeSessionTarget,
+  type EmployeeSessionWindowHandle,
+  type EmployeeSessionWindowResult,
+} from './employee-window';
 
 const PRELOAD_PATH = path.join(__dirname, '../preload/index.js');
 
@@ -443,6 +451,9 @@ export class WindowManager {
   private appQuitting = false;
   /** TR-07：向导窗正在构造（browser-window-created 同步触发时用于跳过教育）。 */
   private creatingWizardWindow = false;
+  /** C12：员工独立窗口正在构造（同上；独立窗口的关闭是「收起一个会话窗」而不是
+   *  「最小化到托盘」，弹一次性关闭教育只会把再开——关的验收路径挡住）。 */
+  private creatingEmployeeWindow = false;
 
   constructor() {
     // index.ts 的 before-quit 会 preventDefault 并异步停机；只要事件一到就
@@ -456,6 +467,8 @@ export class WindowManager {
     // （此时 this.wizardWindow 尚未赋值）。
     app.on('browser-window-created', (_event, win) => {
       if (this.creatingWizardWindow) return;
+      // C12：员工独立窗口同样跳过（向导与独立窗口都不是「唯一主窗」）。
+      if (this.creatingEmployeeWindow) return;
       this.installCloseEducation(win);
     });
   }
@@ -736,6 +749,98 @@ export class WindowManager {
     const win = this.statusWindow;
     if (!win) return;
     if (!isNew) sendTabWhenReady(win, 'employee');
+  }
+
+  /**
+   * C12（Wave 29）：把员工会话开到**独立窗口**（单例）。
+   *
+   * 与 openEmployeeTab 是两条路：这条**不动主窗**（不切页签、不抢焦点），只把会话
+   * 交给独立窗口；已有独立窗口时聚焦并再发一次深链（换会话不必关窗重开）。
+   * 入参白名单、单例语义与 closed 清理在 employee-window.ts；本方法只做转调。
+   */
+  openEmployeeSessionWindow(input: unknown): EmployeeSessionWindowResult {
+    return openEmployeeWindow(
+      {
+        create: (target) => this.createEmployeeSessionWindow(target),
+        log: { info: (message) => log.info(message), warn: (message) => log.warn(message) },
+      },
+      input,
+    );
+  }
+
+  /**
+   * C12 真机适配器：本 slice 唯一碰 electron 的地方。
+   *
+   * 与 openStatus 同一套纪律：sharedWebPreferences（同一 preload / sandbox）→
+   * hardenWindow（导航/弹窗/webview 三道守卫）→ 同一入口页 + `#employee`。
+   * 差别只在尺寸/位置：不读也不写 status-window.json（session 级窗口，重启不回放），
+   * 以工作区 62% × 80% 居中后向右下错开 32px，避免与主窗完全重叠。
+   * 会话定位**不进 URL**：深链在 did-finish-load 后由 employee-window 投递。
+   */
+  private createEmployeeSessionWindow(_target: EmployeeSessionTarget): EmployeeSessionWindowHandle | null {
+    installSessionPermissionPolicy();
+    const workArea = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+    const minWidth = Math.min(760, workArea.width);
+    const minHeight = Math.min(560, workArea.height);
+    const width = Math.min(Math.max(Math.round(workArea.width * 0.62), minWidth), workArea.width);
+    const height = Math.min(Math.max(Math.round(workArea.height * 0.8), minHeight), workArea.height);
+    const centered = centerInArea(workArea, width, height);
+    const offset = 32;
+    const x = Math.min(Math.max(centered.x + offset, workArea.x), workArea.x + workArea.width - width);
+    const y = Math.min(Math.max(centered.y + offset, workArea.y), workArea.y + workArea.height - height);
+
+    let win: BrowserWindow;
+    this.creatingEmployeeWindow = true;
+    try {
+      win = new BrowserWindow({
+        width,
+        height,
+        x,
+        y,
+        minWidth,
+        minHeight,
+        show: false,
+        frame: false,
+        resizable: true,
+        // 与主窗同一底色来源（⑤ 暗色分面）。独立窗口不参与后续 setResolvedTheme
+        // 的镜像：那是主窗/向导的分面，独立窗口的渲染层切主题由 CSS 承担。
+        backgroundColor: windowBackground(this.resolvedTheme),
+        webPreferences: sharedWebPreferences(),
+      });
+    } catch (error) {
+      log.warn('Employee session window failed to create:', error);
+      return null;
+    } finally {
+      this.creatingEmployeeWindow = false;
+    }
+
+    // SEC-DSK-01：导航/弹窗/webview 守卫（每个窗口都必须挂）
+    hardenWindow(win);
+    showWhenReady(win);
+    // 同一入口页 + `#employee`：会话 id 绝不进 URL query（走下面的深链）。
+    loadPage(win, 'employee');
+    // UIAUD-B1-P1-1：崩溃恢复（同一本地入口页，恢复语义与四页一致）
+    installRendererCrashRecovery(win, 'employee', 'employee');
+    // 渲染层标题栏的最大化图标靠这条事件跟随（缺了只是图标不同步，无功能影响）。
+    win.on('maximize', () => { if (!win.isDestroyed()) win.webContents.send('window:maximize-change', true); });
+    win.on('unmaximize', () => { if (!win.isDestroyed()) win.webContents.send('window:maximize-change', false); });
+
+    return {
+      isDestroyed: () => win.isDestroyed(),
+      show: () => { if (!win.isDestroyed()) win.show(); },
+      focus: () => { if (!win.isDestroyed()) win.focus(); },
+      onLoaded: (callback) => { win.webContents.once('did-finish-load', () => callback()); },
+      onClosed: (callback) => { win.once('closed', () => callback()); },
+      sendDeepLink: (payload: EmployeeSessionDeepLink) => {
+        // 句柄内部吞掉销毁期异常：调用方与投递之间仍有竞态，深链失败不得打断窗口操作。
+        if (win.isDestroyed()) return;
+        try {
+          win.webContents.send('switch-tab', payload);
+        } catch (error) {
+          log.warn('Employee session deep link failed:', error);
+        }
+      },
+    };
   }
 
   /**

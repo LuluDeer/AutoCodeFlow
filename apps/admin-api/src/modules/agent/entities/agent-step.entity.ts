@@ -33,6 +33,16 @@ export type AgentStepRole = (typeof AGENT_STEP_ROLES)[number];
 // 会话内按 seq 顺序读取是唯一高频访问模式（重建 messages / UI 时间线）
 @Index("idx_agent_steps_sessionId_seq", ["sessionId", "seq"], { unique: true })
 @Index("idx_agent_steps_createdAt", ["createdAt"])
+// C6 发送幂等键：`(sessionId, clientMessageId)` **部分**唯一（`clientMessageId IS NOT NULL`）。
+// 为什么是部分索引而不是普通唯一索引：绝大多数步（模型回复、工具结果）没有幂等键，
+// 普通唯一索引会把它们也算进索引条目（PG 里 NULL 不参与唯一判定，不会误伤，但每会话
+// 白存一条 NULL 记录）；显式 `IS NOT NULL` 让索引只覆盖「客户端声明了幂等键」的行。
+// 名字以 migration `1790000000362` 为准：`AGENT_UNIQUE_CONSTRAINTS.stepClientMessageId`
+// 靠它在 23505 上归因，改名必须同步该常量与迁移，否则并发重放会落到 `unknown`。
+@Index("uq_agent_steps_client_message", ["sessionId", "clientMessageId"], {
+  unique: true,
+  where: '"clientMessageId" IS NOT NULL',
+})
 export class AgentStep {
   @PrimaryGeneratedColumn("uuid")
   id: string;
@@ -117,6 +127,20 @@ export class AgentStep {
    */
   @Column({ type: "text", nullable: true })
   summary: string | null;
+
+  /**
+   * C6：客户端幂等键（`AgentMessageDto.clientMessageId` 原样落库，1..64，
+   * `[A-Za-z0-9_-]`，已在写入口归一化）。
+   *
+   * 语义：**同会话内唯一**（部分唯一索引见类装饰器）。它是「这条用户消息的客户端身份」，
+   * 与 `seq` 正交——`seq` 是服务端分配的顺序，键是客户端声明的同一性。重复请求撞上
+   * 它时返回**首次落库的这行**，绝不覆盖 `content`（用户改了几个字再重发仍是同一条
+   * 意图；改写会让服务端悄悄替换掉一份已提交的事实）。
+   *
+   * 只有 `role = "user"` 的步会写它；模型/工具步恒为 NULL。
+   */
+  @Column({ type: "varchar", length: 64, nullable: true })
+  clientMessageId: string | null;
 
   @CreateDateColumn()
   createdAt: Date;

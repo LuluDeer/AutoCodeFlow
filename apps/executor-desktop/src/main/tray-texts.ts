@@ -95,6 +95,15 @@ export interface TrayTexts {
   checkUpdate: string;
   /** V4 审计 P2：托盘「打开日志文件夹」（任务日志目录直达入口）。 */
   openLogFolder: string;
+  /**
+   * C11（Wave 29）：托盘「数字员工」信息行。
+   *
+   * 两个计数由调用方（tray-employee.ts）先归一成文本：未知/降级时传占位符
+   * `—`，**绝不传 0**——0 是「确实是零」，两者在托盘上必须看得出区别。
+   */
+  employeeLine: (pendingApproval: string, pendingEffect: string) => string;
+  /** C11：托盘「打开数字员工」（聚焦主窗的数字员工页签）。 */
+  employeeOpen: string;
   autoLaunch: string;
   quit: string;
 }
@@ -157,6 +166,9 @@ export const TRAY_TEXTS: Record<TrayLocale, TrayTexts> = {
     openApps: '打开应用...',
     checkUpdate: '检查更新...',
     openLogFolder: '打开日志文件夹',
+    employeeLine: (pendingApproval, pendingEffect) =>
+      `数字员工：待审批 ${pendingApproval} · 待生效 ${pendingEffect}`,
+    employeeOpen: '打开数字员工',
     autoLaunch: '开机自启',
     quit: '退出',
   },
@@ -217,6 +229,9 @@ export const TRAY_TEXTS: Record<TrayLocale, TrayTexts> = {
     openApps: 'Open Apps...',
     checkUpdate: 'Check for Updates...',
     openLogFolder: 'Open Log Folder',
+    employeeLine: (pendingApproval, pendingEffect) =>
+      `Employees: ${pendingApproval} awaiting approval · ${pendingEffect} awaiting effect`,
+    employeeOpen: 'Open Employees',
     autoLaunch: 'Launch at Login',
     quit: 'Quit',
   },

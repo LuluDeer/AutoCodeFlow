@@ -5419,5 +5419,7 @@
   "取消归档（删除归档记录，线程恢复为未归档）": "Unarchive (delete the archive record and restore the thread to unarchived)",
   "标题来源；user = 用户手工命名（钉住）": "Title source; user = manually named by the user (pinned)",
   "列出会话的全部审批单（普通用户仅本人会话）": "List all approvals of a session (regular users only for their own sessions)",
-  "返回白名单投影：审批键/状态/范围/工具/理由/预览/摘要/处置人/处置时间/申请时间；不含策略指纹等管理面字段。非本人会话与不存在同形 404。": "Returns a whitelisted projection: approval key/status/scope/tool/reason/preview/digest/decided-by/decided-at/created-at; management fields such as the policy fingerprint are excluded. Sessions owned by other users return the same 404 as a missing session."
+  "返回白名单投影：审批键/状态/范围/工具/理由/预览/摘要/处置人/处置时间/申请时间；不含策略指纹等管理面字段。非本人会话与不存在同形 404。": "Returns a whitelisted projection: approval key/status/scope/tool/reason/preview/digest/decided-by/decided-at/created-at; management fields such as the policy fingerprint are excluded. Sessions owned by other users return the same 404 as a missing session.",
+  "客户端幂等键（1..64，字符集 [A-Za-z0-9_-]）。同一会话内相同键重复提交只落一条用户消息、不重复续跑，响应带 deduplicated: true；content 不同也以首次落库为准。缺省=不做幂等。": "Client idempotency key (1..64 chars, charset [A-Za-z0-9_-]). Within one session, resubmitting the same key stores only one user message and does not resume twice; the response carries deduplicated: true, and a different content still resolves to the first stored message. Omitted = no idempotency.",
+  "幂等重放标记：true 表示同 (会话, clientMessageId) 已在库，本次零写入零续跑（stepSeq 为首次那条）；缺省=本次确实新写入": "Idempotent replay flag: true means the same (session, clientMessageId) already exists, so nothing was written or resumed this time (stepSeq is the first stored step); omitted = this request did write a new message."
 }

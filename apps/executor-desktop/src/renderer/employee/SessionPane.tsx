@@ -24,7 +24,7 @@
  * 「导出 Markdown/JSON」。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Square } from 'lucide-react';
+import { Maximize2, Square } from 'lucide-react';
 import { Badge, Button, Spinner } from '../ui';
 import * as api from './api';
 import {
@@ -43,6 +43,7 @@ import {
   type SessionApprovalHistoryRow,
 } from './session-approval-history-view';
 import { tEmployee, type EmployeeTextKey } from './texts';
+import { isEmployeePopoutSupported, requestEmployeePopout } from './employee-popout';
 import {
   emptyEmployeeStreamState,
   reduceEmployeeStreamFrame,
@@ -193,6 +194,11 @@ export default function SessionPane({
 
   // C1：detail 到达后按 focusSeq 定位滚动 + 短暂高亮（细节见独立 hook）。
   const { scrollRef, highlightSeq } = useEmployeeSessionFocus(focusSeq, detail);
+  /**
+   * C12：桥缺或旧客户端没有这枚方法时不显示按钮（点一次没反应是最差的反馈）。
+   * 只在挂载时判一次：桥在窗口生命周期内不会变。
+   */
+  const [popoutSupported] = useState<boolean>(() => isEmployeePopoutSupported());
 
   const applyStream = useCallback((next: EmployeeStreamState): void => {
     streamRef.current = next;
@@ -367,6 +373,21 @@ export default function SessionPane({
           {detail?.session.title ?? tEmployee('employee.center.untitled')}
         </span>
         {status ? <Badge tone={statusTone(status)}>{sessionStatusText(status)}</Badge> : null}
+        {popoutSupported ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            title={tEmployee('employee.popout.open')}
+            onClick={() => {
+              // 会话 id 只走 IPC（不拼 URL）；投递失败不打断会话（静默，UI 不伪造成功）。
+              requestEmployeePopout({ sessionId, employeeId });
+            }}
+          >
+            <Maximize2 className="size-3" aria-hidden="true" />
+            {tEmployee('employee.popout.open')}
+          </Button>
+        ) : null}
         <EmployeeSessionExportButton
           detail={detail}
           // C9 + C14：审批段 = 待决 ∪ 已决（按 approvalKey 去重，已决覆盖待决），
@@ -485,6 +506,8 @@ export default function SessionPane({
         onSteerDraftChange={setSteerDraft}
         run={run}
         sendDirect={sendDirect}
+        artifacts={artifacts}
+        steps={detail?.steps ?? []}
       />
     </div>
   );

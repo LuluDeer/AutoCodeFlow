@@ -328,8 +328,26 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
   return view;
 }
 
-export async function sendMessage(sessionId: string, content: string): Promise<void> {
-  await callData('employeeSendMessage', [{ sessionId, content }]);
+/**
+ * 追加一条用户消息。
+ *
+ * C6：`clientMessageId` 是**发送幂等键**（1..64，`[A-Za-z0-9_-]`）。同一次发送的重试
+ * 必须传同一个值——服务端据此只落一条用户消息、只续跑一轮。缺省不传 = 不做幂等
+ * （与旧行为逐字一致）。
+ *
+ * 注意：本字段要到达后端，还依赖 preload/main 的两跳透传（`employeeSendMessage` 与
+ * `sendEmployeeSessionMessage` 目前只转发 sessionId/content/mode）；未接线前这里传的键
+ * 会被丢弃，行为退化为旧版非幂等发送。
+ */
+export async function sendMessage(
+  sessionId: string,
+  content: string,
+  clientMessageId?: string | null,
+): Promise<void> {
+  const key = typeof clientMessageId === 'string' ? clientMessageId.trim() : '';
+  await callData('employeeSendMessage', [
+    { sessionId, content, ...(key ? { clientMessageId: key } : {}) },
+  ]);
 }
 
 export async function cancelSession(sessionId: string): Promise<void> {
