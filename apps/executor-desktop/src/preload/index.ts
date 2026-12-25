@@ -2991,6 +2991,59 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     // C12（Wave 22）：本机个人节点只读（node/mine，含 capabilityProfile）。
     listMyNodes: () => invokeAcfConsole(() => ipcRenderer.invoke('acfConsole:listMyNodes'), (data) => data),
+    // C5（Wave 23）：原生员工模块本地文件问答（票据/选择/确认/读取全在主进程）。
+    employeeLocalFileAsk: (input: { sessionId: string; question: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeLocalFileAsk', {
+            sessionId: asString(value.sessionId, 64),
+            question: asString(value.question, 4000),
+          }),
+        (data) => data,
+      );
+    },
+    // C14（Wave 23）：产物 → 本机执行日志只读查找。
+    employeeLocalExecutionLookup: (input: { executionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeLocalExecutionLookup', {
+            executionId: asString(value.executionId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    // C13（Wave 23）：员工会话离线缓存（主进程 userData 持久化）。
+    employeeSessionCacheGet: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionCacheGet', {
+            sessionId: asString(value.sessionId, 120),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionCachePut: (input: { detail: unknown }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:employeeSessionCachePut', { detail: value.detail }),
+        (data) => data,
+      );
+    },
+    employeeSessionCacheClear: (input?: { sessionId?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionCacheClear', {
+            ...(typeof value.sessionId === 'string'
+              ? { sessionId: asString(value.sessionId, 120) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
   },
 
   // ── S9-BRIDGE：设置资源（S9 UI BridgeMethod 一一对应；target 为可选尾参）──

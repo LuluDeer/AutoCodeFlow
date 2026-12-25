@@ -8,6 +8,16 @@
 
 export type AgentMatrixAxis = 'codeExecution' | 'hostAccess' | 'taskExecution';
 
+/**
+ * 本机 GUI 自动化的**平台口径**（C15 诚实边界）：判据与主进程
+ * `main/agent/gui-capability.ts` 相同（win32 / linux 支持，darwin 与其它平台不支持），
+ * 但这里**不 import 主进程模块**：本文件被 `agent-matrix.selftest.mjs` 用 node
+ * 直接执行，跨目录的相对 import 在 node 的 ESM 解析下没有 `.ts` 扩展名可解析。
+ * 因此这是一份极小的同判据副本，由 `agent-matrix.selftest.mjs` **逐平台对拍主进程
+ * 真值**——改一边漏另一边会红，不靠"记得同步"。
+ */
+export type HostPlatformHint = 'win32' | 'linux' | 'darwin' | 'other';
+
 const PRESET_DEFAULTS: Record<'minimal' | 'standard', Record<AgentMatrixAxis, string>> = {
   minimal: { codeExecution: 'off', hostAccess: 'none', taskExecution: 'deploy-only' },
   standard: { codeExecution: 'sandbox', hostAccess: 'none', taskExecution: 'deploy-only' },
@@ -18,6 +28,33 @@ const IMPLEMENTED_VALUES: Record<AgentMatrixAxis, readonly string[]> = {
   hostAccess: ['none', 'app-scoped'],
   taskExecution: ['deploy-only', 'isolated-runner'],
 };
+
+/** 平台串归一：接受 `process.platform`（darwin/win32/linux）与 UA 平台串（MacIntel/Win32/Linux x86_64）。 */
+export function normalizeHostPlatform(hint: unknown): HostPlatformHint {
+  const raw = typeof hint === 'string' ? hint.trim().toLowerCase() : '';
+  if (raw === '') return 'other';
+  // 先判 Apple：macOS 的 UA 里同时含 "Macintosh" 与（Intel 机型的）平台串 "MacIntel"，
+  // 但也可能在某些 UA 里同时出现 "Linux"（Android）——按最具体的线索优先。
+  if (/darwin|mac|iphone|ipad|ipod/.test(raw)) return 'darwin';
+  if (/^win/.test(raw)) return 'win32';
+  if (/linux/.test(raw)) return 'linux';
+  return 'other';
+}
+
+/** 本版本是否在该平台提供 GUI 驱动（darwin 与未知平台 ⇒ false）。 */
+export function guiSupportedOnHostPlatform(hint: unknown): boolean {
+  const platform = normalizeHostPlatform(hint);
+  return platform === 'win32' || platform === 'linux';
+}
+
+/** renderer 可用的只读平台线索（Electron 下 UA 平台串：MacIntel / Win32 / Linux x86_64）。 */
+export function currentHostPlatformHint(): HostPlatformHint {
+  if (typeof navigator === 'undefined') return 'other';
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const clues = [nav.platform, nav.userAgentData?.platform, nav.userAgent]
+    .filter((value): value is string => typeof value === 'string' && value !== '');
+  return normalizeHostPlatform(clues.join(' '));
+}
 
 /** 归一化预设名：与主进程 resolveLocalPermissions 同口径（未实现或非法一律回落 minimal）。 */
 export function resolveEffectivePreset(presetRaw: unknown): 'minimal' | 'standard' {

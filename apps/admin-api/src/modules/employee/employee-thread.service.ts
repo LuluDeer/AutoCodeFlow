@@ -466,7 +466,7 @@ export class EmployeeThreadService {
           AND t."user_id" = $2
           AND t."principal_kind" = 'user'
           AND t."session_id" IS NOT NULL
-        ORDER BY t."last_active_at" DESC
+        ORDER BY t."last_active_at" DESC, t."id" DESC
         LIMIT $3 OFFSET $4`,
       [employeeId, userId, pageSize, (page - 1) * pageSize],
     )) as EmployeeDeskSessionHistoryRow[];
@@ -474,6 +474,7 @@ export class EmployeeThreadService {
     const countRows = (await this.dataSource.query(
       `SELECT COUNT(*)::int AS "total"
          FROM "agent_thread" t
+         INNER JOIN "agent_sessions" s ON s."id" = t."session_id"
         WHERE t."employee_id" = $1
           AND t."user_id" = $2
           AND t."principal_kind" = 'user'

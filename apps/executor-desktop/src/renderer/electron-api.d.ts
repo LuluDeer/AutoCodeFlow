@@ -496,6 +496,22 @@ export interface AcfConsoleBridge {
     muted: boolean;
   }) => Promise<AcfConsoleResult<unknown>>;
   listMyNodes: () => Promise<AcfConsoleResult<unknown>>;
+  employeeLocalFileAsk: (input: {
+    sessionId: string;
+    question: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeLocalExecutionLookup: (input: {
+    executionId: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionCacheGet: (input: {
+    sessionId: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionCachePut: (input: {
+    detail: unknown;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionCacheClear: (input?: {
+    sessionId?: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
 }
 
 /** C-CORE 文件上下文的投影形状（相对路径 + 有界内容 + 主进程 size）。 */

@@ -37,8 +37,8 @@
 import { ensureWorkspace, isValidAssignmentId } from './workspace';
 import { collectEnvironmentReport } from './perception';
 import { probePlaywright } from './browser';
-import { WindowsGuiDriver } from './gui-windows';
-import { X11GuiDriver } from './gui-x11';
+import { guiSupportedOnPlatform, guiUnavailableReason } from './gui-capability';
+import { createGuiDriver } from './gui-capability-driver';
 import {
   buildCandidatePackage,
   interpreterToRuntime,
@@ -835,9 +835,12 @@ export class AgentHost {
     );
     const capabilities = ['agent:sop', 'filesystem', 'http'];
     if (probePlaywright().available) capabilities.push('browser');
-    if (includeGui && effective.hostAccess === 'app-scoped' &&
+    // 平台判据前置：macOS / 其它平台**直接判不可用**，不构造驱动、不 probe
+    // （C15：原来 macOS 落 X11 驱动，probe 必失败，用户看到的是"客户端坏了"）。
+    if (includeGui && guiSupportedOnPlatform(process.platform) &&
+        effective.hostAccess === 'app-scoped' &&
         effective.allowedApps.length > 0 &&
-        await (process.platform === 'win32' ? new WindowsGuiDriver() : new X11GuiDriver()).probe()) {
+        await createGuiDriver(process.platform).probe()) {
       capabilities.push('gui');
     }
     const effectiveProfile = `${effective.preset}(ce=${effective.codeExecution},sb=${effective.sandboxBackend},ha=${effective.hostAccess},te=${effective.taskExecution})`;
@@ -1117,8 +1120,10 @@ export class AgentHost {
       if (probePlaywright().available) capabilities.push('browser');
       // GUI 驱动按平台选择：win32 → PowerShell/Win32 后端；linux → X11/XWayland
       // 后端（Wayland 原生窗口如实不支持，probe 失败即不报 gui——12 号侦察稿）。
-      const guiDriver = process.platform === 'win32' ? new WindowsGuiDriver() : new X11GuiDriver();
-      const guiAvailable = effective.hostAccess === 'app-scoped' &&
+      // macOS 与其它平台 → 占位驱动（probe 恒 false、零系统调用），如实不报 gui。
+      const guiPlatformSupported = guiSupportedOnPlatform(process.platform);
+      const guiDriver = createGuiDriver(process.platform);
+      const guiAvailable = guiPlatformSupported && effective.hostAccess === 'app-scoped' &&
         effective.allowedApps.length > 0 && await guiDriver.probe();
       if (guiAvailable) capabilities.push('gui');
       const required = Array.isArray(journal.sop.frontMatter.capabilities)
@@ -1129,11 +1134,16 @@ export class AgentHost {
         // 的工单不能继续进入 LLM/GUI 循环，必须明确回报不可执行。
         this.stats.lastOutcome = 'permission_denied';
         this.stats.processed += 1;
+        // 平台不支持 gui 时把原因带上：否则中台/用户只看到"gui 缺失"，
+        // 与"本机配了白名单但后端坏了"无法区分（C15 的诚实边界）。
+        const guiPlatformReason = missing.includes('gui') && !guiPlatformSupported
+          ? `（${guiUnavailableReason(process.platform)}）`
+          : '';
         await this.reportTerminalResult(journal, {
           status: 'failed',
           result: {
             outcome: 'permission_denied',
-            stopMessage: `SOP 所需能力当前不可用：${missing.join(', ')}`,
+            stopMessage: `SOP 所需能力当前不可用：${missing.join(', ')}${guiPlatformReason}`,
             effectiveProfile: this.stats.lastEffectiveProfile,
           },
         });

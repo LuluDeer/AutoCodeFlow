@@ -18,14 +18,12 @@ import {
   normalizePendingApprovals,
   normalizeSessionArtifact,
   normalizeSessionDetail,
-  normalizeSessionItem,
   normalizeTaskBoardItem,
   startedSessionId,
   type AccessRequestView,
   type DirectoryEmployeeView,
   type EmployeeArtifactView,
   type EmployeeMemoryView,
-  type EmployeeSessionItemView,
   type EmployeeView,
   type PagedView,
   type PendingApprovalView,
@@ -33,6 +31,12 @@ import {
   type TaskBoardItemView,
 } from './model';
 import { tEmployee } from './texts';
+import {
+  normalizeSessionPage,
+  SESSION_PAGE_SIZE,
+  type SessionPageInput,
+  type SessionPageView,
+} from './session-paging';
 
 type InvokeFn = (...args: unknown[]) => Promise<unknown>;
 
@@ -122,13 +126,23 @@ export async function cancelAccessRequest(requestId: string): Promise<void> {
   await callData('employeeCancelAccessRequest', [{ requestId }]);
 }
 
+/**
+ * 该员工的会话历史（C9：page/pageSize 透传给后端既有分页）。
+ * 省略入参时沿用旧口径 page 1 / pageSize 50；返回信封显式带 page/pageSize，
+ * 供 hook 判断「还有下一页」，不再由渲染层猜。
+ */
 export async function listSessions(
   employeeId: string,
-): Promise<PagedView<EmployeeSessionItemView>> {
-  return paged(
-    await callData('employeeListSessions', [{ employeeId, page: 1, pageSize: 50 }]),
-    normalizeSessionItem,
+  input?: SessionPageInput,
+): Promise<SessionPageView> {
+  const page = input?.page ?? 1;
+  const pageSize = input?.pageSize ?? SESSION_PAGE_SIZE;
+  const view = normalizeSessionPage(
+    await callData('employeeListSessions', [{ employeeId, page, pageSize }]),
+    { page, pageSize },
   );
+  if (!view) throw new Error(tEmployee('employee.error.badShape'));
+  return view;
 }
 
 export async function getTaskBoard(employeeId: string): Promise<PagedView<TaskBoardItemView>> {

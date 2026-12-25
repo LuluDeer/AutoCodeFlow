@@ -107,6 +107,10 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
             active={active}
             selected={selected}
             sessions={desk.sessions}
+            sessionsTotal={desk.sessionsTotal}
+            sessionsHasMore={desk.sessionsHasMore}
+            sessionsLoadingMore={desk.sessionsLoadingMore}
+            sessionsLoadMoreError={desk.sessionsLoadMoreError}
             openSessionId={desk.openSessionId}
             draft={desk.draft}
             busy={desk.busy}
@@ -114,6 +118,7 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
             onOpenSession={desk.setOpenSessionId}
             onNewSession={desk.newSession}
             onRefresh={refreshSelected}
+            onLoadMoreSessions={() => void desk.loadMoreSessions()}
             onStartDraft={() => void desk.startDraft()}
             onSessionStatus={desk.onSessionStatus}
           />

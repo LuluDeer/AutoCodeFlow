@@ -16,8 +16,10 @@ import {
   type SessionDetailView,
 } from './model';
 import { clearPromptHistoryEntry, pushPromptHistoryEntry, readPromptHistory } from './promptHistory';
+import { PromptLibraryMenu } from './PromptLibraryMenu';
 import { tEmployee } from './texts';
 import { ArtifactPreviewDialog } from './artifact-preview';
+import { LocalExecutionLink } from './LocalExecutionLink';
 import {
   artifactActionAvailability,
   describeSaveOutcome,
@@ -483,6 +485,7 @@ export function SessionArtifactsSection({
                       ? tEmployee('employee.artifacts.copied')
                       : tEmployee('employee.artifacts.copyPath')}
                   </Button>
+                  <LocalExecutionLink executionId={artifact.executionId} name={artifact.name} />
                 </div>
               </li>
             );
@@ -621,6 +624,11 @@ export function SessionComposer({
             )}
           </PopoverContent>
         </Popover>
+        <PromptLibraryMenu
+          employeeId={employeeId}
+          draft={draft}
+          onPick={(text) => setDraft(text)}
+        />
         <Textarea
           value={draft}
           onChange={(e) => setDraft(e.target.value)}

@@ -3,10 +3,10 @@
  * 未开会话时是招呼 + 派活输入（Enter 发送、Shift+Enter 换行），
  * 已开会话交给 SessionPane。数据与动作在 useEmployeeDesk。
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Brain, RefreshCw, Users } from 'lucide-react';
 import { WorkbenchEmptyState } from '@autocodeflow/workbench-ui';
-import { Button, Spinner, Textarea, cn } from '../ui';
+import { Button, Input, NativeSelect, Spinner, Textarea, cn } from '../ui';
 import type { EmployeeSessionItemView, EmployeeView } from './model';
 import EmployeeAvatar from './Avatar';
 import EmployeeMemoriesDialog from './EmployeeMemoriesDialog';
@@ -14,12 +14,26 @@ import SessionPane, { sessionStatusText } from './SessionPane';
 import EmployeeTaskBoardProgress from './EmployeeTaskBoardProgress';
 import * as api from './api';
 import { InlineError, activityLine, type LoadState } from './shared';
+import {
+  filterLoadedSessions,
+  loadedSessionStatuses,
+  sessionPageSummary,
+  sessionPageSummaryText,
+  tSessionPaging,
+} from './session-paging';
 import { tEmployee } from './texts';
 
 export interface EmployeeCenterProps {
   active: boolean;
   selected: EmployeeView | null;
   sessions: LoadState<EmployeeSessionItemView[]>;
+  /** 该员工会话总数（后端 total，已加载项另见 sessions.data）。 */
+  sessionsTotal: number;
+  /** 后端还有下一页且「加载更多」可用。 */
+  sessionsHasMore: boolean;
+  sessionsLoadingMore: boolean;
+  /** 「加载更多」独立错误：失败时旧列表仍在，不遮蔽主列表错误。 */
+  sessionsLoadMoreError: string | null;
   openSessionId: string | null;
   draft: string;
   busy: string | null;
@@ -27,6 +41,7 @@ export interface EmployeeCenterProps {
   onOpenSession: (sessionId: string) => void;
   onNewSession: () => void;
   onRefresh: () => void;
+  onLoadMoreSessions: () => void;
   onStartDraft: () => void;
   onSessionStatus: (sessionId: string, status: string) => void;
 }
@@ -35,6 +50,10 @@ export default function EmployeeCenter({
   active,
   selected,
   sessions,
+  sessionsTotal,
+  sessionsHasMore,
+  sessionsLoadingMore,
+  sessionsLoadMoreError,
   openSessionId,
   draft,
   busy,
@@ -42,10 +61,26 @@ export default function EmployeeCenter({
   onOpenSession,
   onNewSession,
   onRefresh,
+  onLoadMoreSessions,
   onStartDraft,
   onSessionStatus,
 }: EmployeeCenterProps): React.JSX.Element {
   const [memoriesOpen, setMemoriesOpen] = useState(false);
+  // C9：过滤只作用于已加载项（标题关键词 + 状态），切换员工即清空，避免串号。
+  const [sessionQuery, setSessionQuery] = useState('');
+  const [sessionStatus, setSessionStatus] = useState('');
+  const employeeId = selected?.employeeId ?? null;
+  useEffect(() => {
+    setSessionQuery('');
+    setSessionStatus('');
+  }, [employeeId]);
+  const loadedSessions = sessions.data ?? [];
+  const visibleSessions = filterLoadedSessions(loadedSessions, {
+    query: sessionQuery,
+    status: sessionStatus,
+  });
+  const loadedStatuses = loadedSessionStatuses(loadedSessions);
+  const pageSummary = sessionPageSummary(loadedSessions, sessionsTotal);
   return (
     <section className="flex min-h-0 min-w-0 flex-col">
       {!selected ? (
@@ -93,12 +128,28 @@ export default function EmployeeCenter({
             </span>
             {sessions.loading && !sessions.data ? (
               <Spinner size="xs" />
-            ) : (sessions.data ?? []).length === 0 ? (
+            ) : loadedSessions.length === 0 ? (
               <span className="py-1 text-ui-xs text-fg-muted">
                 {tEmployee('employee.center.historyEmpty')}
               </span>
+            ) : visibleSessions.length === 0 ? (
+              // 已加载项过滤无结果：与「真没有会话」区分，并给一键清除。
+              <div className="flex shrink-0 items-center gap-1.5 py-1 text-ui-xs text-fg-muted">
+                <span>{tSessionPaging('employee.paging.filterEmpty')}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    setSessionQuery('');
+                    setSessionStatus('');
+                  }}
+                >
+                  {tSessionPaging('employee.paging.clearFilter')}
+                </Button>
+              </div>
             ) : (
-              (sessions.data ?? []).map((session) => (
+              visibleSessions.map((session) => (
                 <button
                   key={session.sessionId}
                   type="button"
@@ -119,8 +170,57 @@ export default function EmployeeCenter({
               ))
             )}
           </div>
+          {loadedSessions.length > 0 ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pb-2">
+              <Input
+                inputSize="sm"
+                value={sessionQuery}
+                onChange={(e) => setSessionQuery(e.target.value)}
+                placeholder={tSessionPaging('employee.paging.filterPlaceholder')}
+                aria-label={tSessionPaging('employee.paging.filterPlaceholder')}
+                className="w-40"
+              />
+              <NativeSelect
+                selectSize="sm"
+                value={sessionStatus}
+                onChange={(e) => setSessionStatus(e.target.value)}
+                aria-label={tSessionPaging('employee.paging.statusLabel')}
+                className="w-28"
+              >
+                <option value="">{tSessionPaging('employee.paging.statusAll')}</option>
+                {loadedStatuses.map((status) => (
+                  <option key={status} value={status}>
+                    {sessionStatusText(status)}
+                  </option>
+                ))}
+              </NativeSelect>
+              <span className="text-ui-xs text-fg-subtle">
+                {tSessionPaging('employee.paging.filterOnlyLoaded')}
+              </span>
+              <div className="ml-auto flex items-center gap-1.5">
+                <span className="text-ui-xs tabular-nums text-fg-subtle">
+                  {sessionPageSummaryText(pageSummary)}
+                </span>
+                {sessionsHasMore ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={sessionsLoadingMore}
+                    loading={sessionsLoadingMore}
+                    onClick={onLoadMoreSessions}
+                  >
+                    {sessionsLoadingMore
+                      ? tSessionPaging('employee.paging.loadingMore')
+                      : tSessionPaging('employee.paging.loadMore')}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
           <div className="px-4">
             <InlineError message={sessions.error} onRetry={onRefresh} />
+            <InlineError message={sessionsLoadMoreError} onRetry={onLoadMoreSessions} />
           </div>
           {!openSessionId ? (
             <div className="px-4 pb-2">

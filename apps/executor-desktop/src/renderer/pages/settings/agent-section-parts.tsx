@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import { AlertTriangle, Plus, X } from 'lucide-react';
 import { Badge, Button, Input, StatusDot } from '../../ui';
-import { resolveAgentAxis } from '../config/agent-matrix';
+import {
+  currentHostPlatformHint,
+  guiSupportedOnHostPlatform,
+  resolveAgentAxis,
+} from '../config/agent-matrix';
 import { DOMAIN_RE } from './model';
 import { CollapsibleGroup, SegmentedControl, SettingsGroup, SettingsRow } from './SettingsPrimitives';
 import type { ConfigState } from './use-config-state';
@@ -152,6 +156,12 @@ export function AgentCapabilitySummary({ state }: { state: ConfigState }) {
   const effectiveHost = resolveAgentAxis(form.agentPermissionProfile, form.agentHostAccess, 'hostAccess');
   const effectiveTask = resolveAgentAxis(form.agentPermissionProfile, form.agentTaskExecution, 'taskExecution');
 
+  // C15：GUI 能力按平台是否真的支持呈现。macOS 上本版本没有 GUI 驱动，
+  // 就算配了 app-scoped + 白名单也不会报 gui —— 这里如实标注，而不是显示一个
+  // "白名单 N 个"看起来可用的假绿格。
+  const hostPlatform = currentHostPlatformHint();
+  const guiMacUnsupported = hostPlatform === 'darwin' && !guiSupportedOnHostPlatform(hostPlatform);
+
   const allowedApps = Array.isArray(form.agentAllowedApps)
     ? form.agentAllowedApps.map(String).filter(Boolean)
     : [];
@@ -167,13 +177,14 @@ export function AgentCapabilitySummary({ state }: { state: ConfigState }) {
     },
     {
       label: t('settings.agent.capApps'),
-      value:
-        effectiveHost.value === 'none'
+      value: guiMacUnsupported
+        ? t('settings.agent.capAppsUnsupportedMac')
+        : effectiveHost.value === 'none'
           ? t('settings.agent.hostShortNone')
           : allowedApps.length > 0
             ? t('settings.agent.capAppsAllowed', allowedApps.length)
             : t('settings.agent.capAppsBlocked'),
-      active: isEnabled && effectiveHost.value !== 'none' && allowedApps.length > 0,
+      active: !guiMacUnsupported && isEnabled && effectiveHost.value !== 'none' && allowedApps.length > 0,
     },
     {
       label: t('settings.agent.capWeb'),
@@ -191,19 +202,29 @@ export function AgentCapabilitySummary({ state }: { state: ConfigState }) {
   ];
 
   return (
-    <div
-      data-testid="agent-capability-summary"
-      className="grid grid-cols-2 divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-default/80 bg-surface shadow-2xs sm:grid-cols-4 sm:divide-x sm:divide-y-0"
-    >
-      {capabilityCells.map((cell) => (
-        <div key={cell.label} className="px-3.5 py-2.5">
-          <div className="text-[11px] text-fg-muted">{cell.label}</div>
-          <div className="mt-1 flex items-center gap-1.5 text-ui-xs font-medium text-fg-primary">
-            <StatusDot tone={cell.active ? 'success' : 'neutral'} className="size-1.5" />
-            <span className="truncate">{cell.value}</span>
+    <div className="space-y-2">
+      <div
+        data-testid="agent-capability-summary"
+        className="grid grid-cols-2 divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-default/80 bg-surface shadow-2xs sm:grid-cols-4 sm:divide-x sm:divide-y-0"
+      >
+        {capabilityCells.map((cell) => (
+          <div key={cell.label} className="px-3.5 py-2.5">
+            <div className="text-[11px] text-fg-muted">{cell.label}</div>
+            <div className="mt-1 flex items-center gap-1.5 text-ui-xs font-medium text-fg-primary">
+              <StatusDot tone={cell.active ? 'success' : 'neutral'} className="size-1.5" />
+              <span className="truncate">{cell.value}</span>
+            </div>
           </div>
-        </div>
-      ))}
+        ))}
+      </div>
+      {guiMacUnsupported && (
+        <p
+          data-testid="agent-gui-platform-note"
+          className="px-1 text-ui-xs leading-relaxed text-fg-muted"
+        >
+          {t('settings.agent.guiUnsupportedNote')}
+        </p>
+      )}
     </div>
   );
 }

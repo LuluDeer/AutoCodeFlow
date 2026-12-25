@@ -48,6 +48,9 @@ import { registerEmployeeIpcHandlers } from './employee-ipc';
 import { registerEmployeeArtifactIpcHandlers } from './employee-artifact-ipc';
 import { registerEmployeeAttentionIpcHandlers } from './employee-attention-wiring';
 import { registerEmployeeStreamIpcHandlers } from './employee-stream-ipc';
+import { registerEmployeeLocalFileAccessIpcHandlers } from './employee-local-file-access';
+import { registerEmployeeLocalExecutionIpcHandlers } from './employee-local-execution';
+import { registerEmployeeSessionCacheIpcHandlers } from './employee-session-cache';
 import { stopAllEmployeeStreamSubscriptions } from './employee-stream';
 
 /** 过 IPC 的统一包络（与 A-CORE 的 AcfResult 同形，但错误串额外脱敏）。 */
@@ -298,4 +301,7 @@ export function registerAcfConsoleIpcHandlers(): void {
   registerEmployeeArtifactIpcHandlers(acfIpc);
   registerEmployeeAttentionIpcHandlers(acfIpc);
   registerEmployeeStreamIpcHandlers(acfIpc);
+  registerEmployeeLocalFileAccessIpcHandlers(acfIpc);
+  registerEmployeeLocalExecutionIpcHandlers(acfIpc);
+  registerEmployeeSessionCacheIpcHandlers(acfIpc);
 }

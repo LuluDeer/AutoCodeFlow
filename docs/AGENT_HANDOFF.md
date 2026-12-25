@@ -14,6 +14,22 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-25 · R60 / Wave 23 客户端数字员工二期）
+
+| 项 | 内容 |
+|---|---|
+| 范围 | 48 个文件（46 个 `apps/executor-desktop` + 2 个 `apps/admin-api` 为 C9 分页正确性的极小修复）；+10,555 / -71；无新错误码、无新迁移、无 OpenAPI 变化。 |
+| W23-1 C5 本地文件问答 | `employee-local-file-access*.ts`（channel `acfConsole:employeeLocalFileAsk`：建票 → bind → 原生选文件/确认 → decision → 读文件 → answer，fail-closed）+ `employee-local-file-ask.tsx`/`local-file-ask-view.ts`，已挂 `SessionPane`（`SessionArtifactsSection` 之后）。7+11 selftest。**未跑真 Electron/真中台**。 |
+| W23-2 C9 历史分页 | `api.listSessions` 透传 page/pageSize；`useEmployeeDesk` 加载更多（并发锁、切员工重置、seq 作废）；`EmployeeCenter` 加载更多 + 已加载摘要 + 仅已加载项过滤；`session-paging.ts` 纯函数。20 selftest。`admin-api employee-thread.service.ts`：`ORDER BY last_active_at DESC, id DESC` + total 计数同 `INNER JOIN agent_sessions`；既有 spec 18/18。 |
+| W23-3 C11 常用语库 | `prompt-library.ts`（50 条上限、清洗、淘汰最旧、每员工 localStorage key、异常退化内存）+ `PromptLibraryMenu.tsx`（搜索/插入/保存当前输入/删除二次确认）+ `prompt-library-texts.ts`，挂 `SessionComposer`。22 selftest。 |
+| W23-4 C13 离线缓存 | `employee-session-cache*.ts`（userData JSON、0600、原子 rename、条数/大小上限、清洗）；channel `employeeSessionCacheGet/Put/Clear`；`SessionPane` 首屏缓存、失败托底 + 「本机缓存」提示、成功回写（签名去重）。主进程 16 selftest。 |
+| W23-5 C14 本机日志跳转 | `employee-local-execution.ts`（channel `employeeLocalExecutionLookup`：读本机 meta 历史查 executionId，命中返回原样 id/taskId；读不了返回 error 不冒充 not found）+ `LocalExecutionLink.tsx`/`local-execution-link.ts`，已挂产物行（found → `requestTabSwitch('history',{historyExecutionId})`；not found 明说）。16+15 selftest。 |
+| W23-6 C15 macOS gui | `gui-capability.ts` 平台判据 + `gui-capability-driver.ts` 工厂（darwin 用 `UnsupportedGuiDriver`，不 probe）；`agent-host.ts` 两处入口接线；`agent-matrix.ts`/`agent-section-parts.tsx`/settings texts 显示「不可用（macOS）」与替代能力。本机 macOS 真进程内取证；`gui.selftest` 扩展反证。 |
+| W23-7 C7 运行时归档 | `runtime-archive.ts`（纯 Node zip 解压：stored/deflate、路径逃逸/重复/符号链接/加密/ZIP64/方法/限额闸门、CRC32、权限位、逐文件 sha256 校验、暂存换入）；`runtime-downloader.ts` manifest `type:'archive'` 校验；`runtime-provisioner.ts` archive 分支（复用命中零网络 → 下载 → 解压 → 校验 → 换入 → 清 staging；归档违规归 integrity）。18 段 selftest；既有 provisioner 7 段 / downloader 43 条不回归。 |
+| 验证（最高第 2 级） | `typecheck:renderer` / `tsc -p tsconfig.json --noEmit` / `tsc -p tsconfig.selftest.json --noEmit` exit 0；`npm run test:renderer` exit 0；`npm run test:main` exit 0；`check-desktop-selftests-wired` 通过（117/142）；新增 selftest **8 套 125 例**；`make check` **6/6**；`check:user-facing-language`、`check:mutation-residue` 通过；`check:size-caps` 本轮新增清零（缓存 selftest 拆三段、SessionPane 缓存提示条抽组件、useEmployeeDesk 头部 ALLOW）；admin-api `employee-thread.service.spec.ts` 18/18；`check:desktop-bundle-drift` 因 C15 改了 worker bundle 输入曾报源码摘要漂移 → 已 `build:agent-worker` 重打并回填 `agent-worker-bundle.sha256`（source-digest + 字节哈希，28 输入）；全量 `test:guards:chain` 复跑 **12/157 段失败全部为既有存量**，本轮无新增红。**未做**真 Electron / 真中台 / 真 PG / 真 CDN 第 4 级验收。 |
+| 边界 | C5 未真机验证（静态认为 console 会话可建票，线上拒则 unavailable）；C13 无渲染层独立 selftest；C14 每次点击全量读 meta；C15 只做诚实边界（macOS 驱动未实现，未在打包后看设置页）；C7 未改 electron-builder.yml/release、未产 runtime-manifest.json、CDN archive 粒度未核实、ZIP64 明确拒绝、整包入内存；C9 未真 PG 验证两页不重不漏。 |
+| 补位/异常 | `w23-offline` 收尾消息内容跑题，lead 已人工核验其落盘文件（缓存纯逻辑/IPC/桥/SessionPane 接线）并通过 typecheck + selftest 后才采信；其余切片回报正常。 |
+
 ## 本次交接（2026-12-25 · R59 / Wave 22 客户端个人节点优先）
 
 | 项 | 内容 |

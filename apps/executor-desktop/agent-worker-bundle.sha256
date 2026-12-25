@@ -99,5 +99,11 @@ source-digest: 78b70f497638997ee810bdc291f7b4d2e7ec3af7e32772b0566261ba6d215604
 # 2026-12-23（吸收 dependabot PR #251：executor-desktop minor/patch 组升级）：
 #   esbuild 内联依赖树 ⇒ 仅依赖变更、worker 输入源码零改动，source-digest 不变，
 #   字节哈希按 CI run 51223427284 desktop-bundle-drift 实测回填（actual=5e4514e6…）。
-source-digest: 78b70f497638997ee810bdc291f7b4d2e7ec3af7e32772b0566261ba6d215604
+source-digest: b334da81f120ded39b4235a02d578f921cc5c8fd3d2f649d277593a9960689dc
 5e4514e6536c8bf5576d3c942f29b72d4c2ee502a39cfbf89844bdf58fa8d4c5  index.js
+
+# 2026-12-25（R60 / Wave 23 C15）：main/agent/gui-capability.ts、gui-capability-driver.ts、agent-host.ts
+#   属 worker bundle 输入（gui.selftest.ts 按口径排除）；按维护规则同 commit 重打回填。
+#   回填环境：本机 macOS（node 26 / 同仓锁版 esbuild）。
+source-digest: b334da81f120ded39b4235a02d578f921cc5c8fd3d2f649d277593a9960689dc
+669b79bbea0543bf247fddcc841f7e404b0c9b5ea0e801cd881626a3b05fca99  index.js

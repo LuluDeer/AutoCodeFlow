@@ -3,6 +3,7 @@
  * 选中员工的会话/任务板与全部动作。面板常驻挂载：非 active 不发请求；
  * 切回本模块时复查登录态（console 登录后回来即生效）。
  * 视图拆分见 EmployeeModule（组装）/ EmployeeList / EmployeeCenter / EmployeeDrawer。
+ * ALLOW: 员工模块单一数据流 hook：登录态、左栏三页签、会话分页与动作编排同源，拆分属独立重构任务。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from './api';
@@ -15,6 +16,7 @@ import type {
 } from './model';
 import { initialLoad, type LeftTab, type LoadState } from './shared';
 import { pushPromptHistoryEntry } from './promptHistory';
+import { mergeSessionPages, sessionPageSummary, SESSION_PAGE_SIZE } from './session-paging';
 import { rememberEmployeeAttentionSessions } from '../components/shell/employee-attention';
 import { tEmployee } from './texts';
 
@@ -30,6 +32,11 @@ export function useEmployeeDesk(active: boolean) {
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<LoadState<EmployeeSessionItemView[]>>(initialLoad);
+  // C9：会话历史分页游标与摘要。`sessions` 只存「已加载项」，下列状态与它同源更新。
+  const [sessionsTotal, setSessionsTotal] = useState(0);
+  const [sessionsHasMore, setSessionsHasMore] = useState(false);
+  const [sessionsLoadingMore, setSessionsLoadingMore] = useState(false);
+  const [sessionsLoadMoreError, setSessionsLoadMoreError] = useState<string | null>(null);
   const [taskBoard, setTaskBoard] = useState<LoadState<TaskBoardItemView[]>>(initialLoad);
   const [openSessionId, setOpenSessionId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -38,6 +45,14 @@ export function useEmployeeDesk(active: boolean) {
   const [applyFor, setApplyFor] = useState<string | null>(null);
   const [applyReason, setApplyReason] = useState('');
   const aliveRef = useRef(true);
+  // 会话分页：seq 防先发后到（切员工/刷新即递增），items/page/hasMore 用 ref 镜像
+  // 以便「加载更多」在闭包里读到最新值（state 会在两次渲染间落后）。
+  const sessionsSeqRef = useRef(0);
+  const sessionsPageRef = useRef(0);
+  const sessionsHasMoreRef = useRef(false);
+  const sessionsItemsRef = useRef<EmployeeSessionItemView[]>([]);
+  const sessionsLoadingMoreRef = useRef(false);
+  const sessionsEmployeeRef = useRef<string | null>(null);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -139,15 +154,53 @@ export function useEmployeeDesk(active: boolean) {
     );
   }, [selectedName, sessions.data]);
 
+  /**
+   * 提交一页已加载项：写回 ref 镜像 + 「已加载 N / 共 M」摘要。
+   * `previousCount` 用于判断这一页是否真的带来了新会话——没有新行就停掉
+   * 「加载更多」，避免后端重复分页（游标被并发写入顶掉）时按钮无限循环。
+   */
+  const commitSessions = useCallback(
+    (items: EmployeeSessionItemView[], previousCount: number, total: number) => {
+      sessionsItemsRef.current = items;
+      const summary = sessionPageSummary(items, total);
+      const hasMore = summary.hasMore && items.length > previousCount;
+      sessionsHasMoreRef.current = hasMore;
+      setSessionsTotal(summary.total);
+      setSessionsHasMore(hasMore);
+    },
+    [],
+  );
+
+  /** 切员工/刷新一律回到第一页：递进 seq 让在飞的请求作废，摘要归零。 */
+  const resetSessionPaging = useCallback(() => {
+    sessionsSeqRef.current += 1;
+    sessionsPageRef.current = 0;
+    sessionsHasMoreRef.current = false;
+    sessionsItemsRef.current = [];
+    sessionsLoadingMoreRef.current = false;
+    setSessionsLoadingMore(false);
+    setSessionsHasMore(false);
+    setSessionsTotal(0);
+    setSessionsLoadMoreError(null);
+  }, []);
+
   const loadEmployeeSide = useCallback(async (employeeId: string) => {
-    setSessions((prev) => ({ ...prev, loading: true, error: null }));
+    sessionsEmployeeRef.current = employeeId;
+    resetSessionPaging();
+    const seq = sessionsSeqRef.current;
+    setSessions({ data: null, loading: true, error: null });
     setTaskBoard((prev) => ({ ...prev, loading: true, error: null }));
     try {
-      const page = await api.listSessions(employeeId);
-      if (aliveRef.current) setSessions({ data: page.items, loading: false, error: null });
+      const page = await api.listSessions(employeeId, { page: 1, pageSize: SESSION_PAGE_SIZE });
+      if (aliveRef.current && sessionsSeqRef.current === seq) {
+        sessionsPageRef.current = page.page;
+        commitSessions(page.items, 0, page.total);
+        setSessions({ data: page.items, loading: false, error: null });
+      }
     } catch (err) {
-      if (aliveRef.current) {
-        setSessions((prev) => ({ ...prev, loading: false, error: api.employeeErrorMessage(err) }));
+      if (aliveRef.current && sessionsSeqRef.current === seq) {
+        sessionsItemsRef.current = [];
+        setSessions({ data: null, loading: false, error: api.employeeErrorMessage(err) });
       }
     }
     try {
@@ -162,7 +215,49 @@ export function useEmployeeDesk(active: boolean) {
         }));
       }
     }
-  }, []);
+  }, [commitSessions, resetSessionPaging]);
+
+  /**
+   * 「加载更多」：向后端要下一页并合并去重，失败**保留旧列表**只置 loadMoreError
+   * （主列表、已打开会话、任务板都不受影响）。并发/无下一页时不发请求。
+   */
+  const loadMoreSessions = useCallback(async () => {
+    const employeeId = sessionsEmployeeRef.current;
+    if (!employeeId || sessionsLoadingMoreRef.current || !sessionsHasMoreRef.current) return;
+    const seq = sessionsSeqRef.current;
+    const nextPage = sessionsPageRef.current + 1;
+    sessionsLoadingMoreRef.current = true;
+    setSessionsLoadingMore(true);
+    setSessionsLoadMoreError(null);
+    try {
+      const page = await api.listSessions(employeeId, {
+        page: nextPage,
+        pageSize: SESSION_PAGE_SIZE,
+      });
+      if (!aliveRef.current || sessionsSeqRef.current !== seq) return;
+      sessionsPageRef.current = Math.max(nextPage, page.page);
+      const previous = sessionsItemsRef.current;
+      const merged = mergeSessionPages(previous, page.items);
+      commitSessions(merged, previous.length, page.total);
+      setSessions((prev) => ({ ...prev, data: merged, error: null }));
+    } catch (err) {
+      if (aliveRef.current && sessionsSeqRef.current === seq) {
+        setSessionsLoadMoreError(api.employeeErrorMessage(err));
+      }
+    } finally {
+      sessionsLoadingMoreRef.current = false;
+      if (aliveRef.current) setSessionsLoadingMore(false);
+    }
+  }, [commitSessions]);
+
+  // 取消选中（返回左栏空态）时清空会话面，别让上一位员工的标题留在屏上。
+  useEffect(() => {
+    if (selectedId) return;
+    sessionsEmployeeRef.current = null;
+    resetSessionPaging();
+    setSessions(initialLoad());
+    setTaskBoard(initialLoad());
+  }, [selectedId, resetSessionPaging]);
 
   useEffect(() => {
     if (!active || auth !== 'authed' || !selectedId) return;
@@ -246,10 +341,12 @@ export function useEmployeeDesk(active: boolean) {
   };
 
   const onSessionStatus = useCallback((sessionId: string, status: string) => {
-    setSessions((prev) => ({
-      ...prev,
-      data: (prev.data ?? []).map((s) => (s.sessionId === sessionId ? { ...s, status } : s)),
-    }));
+    const current = sessionsItemsRef.current;
+    if (!current.some((s) => s.sessionId === sessionId)) return;
+    const next = current.map((s) => (s.sessionId === sessionId ? { ...s, status } : s));
+    // ref 与 state 同源更新：后续「加载更多」合并时不会把旧状态的行带回来。
+    sessionsItemsRef.current = next;
+    setSessions((prev) => ({ ...prev, data: next }));
   }, []);
 
   return {
@@ -265,6 +362,10 @@ export function useEmployeeDesk(active: boolean) {
     selected,
     selectedId,
     sessions,
+    sessionsTotal,
+    sessionsHasMore,
+    sessionsLoadingMore,
+    sessionsLoadMoreError,
     taskBoard,
     openSessionId,
     setOpenSessionId,
@@ -280,6 +381,7 @@ export function useEmployeeDesk(active: boolean) {
     loadDirectory,
     loadRequests,
     loadEmployeeSide,
+    loadMoreSessions,
     selectEmployee,
     newSession,
     toggleFavorite,

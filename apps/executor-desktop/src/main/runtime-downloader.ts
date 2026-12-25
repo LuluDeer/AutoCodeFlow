@@ -94,6 +94,11 @@ import * as fs from 'node:fs';
 import { mkdir, open, rename, stat, unlink } from 'node:fs/promises';
 import { BlockList, isIP } from 'node:net';
 import * as path from 'node:path';
+import {
+  type ArchiveContentExpectation,
+  normalizeArchiveRelativePath,
+  normalizeArchiveSha256,
+} from './runtime-archive';
 
 /** 单次下载的总时长上限（含建连与传输）。 */
 export const RUNTIME_DOWNLOAD_DEFAULT_TIMEOUT_MS = 10 * 60_000;
@@ -123,7 +128,33 @@ export interface RuntimeManifestFile {
   readonly sha256: string;
   /** 可选：期望字节数。给了就一并校验（比 sha256 更早失败、错误信息更具体）。 */
   readonly sizeBytes?: number;
+  /**
+   * 条目类型；缺省（或显式 `'file'`）= 普通文件，落 `<revision>/<name>`。
+   *
+   * `'archive'` 表示该条目是 zip 归档：下载校验通过后由
+   * `runtime-archive.ts` 安全解压到 revision 目录（见 `target` / `contents`）。
+   * 历史清单（只有 name/url/sha256/sizeBytes）语义完全不变。
+   */
+  readonly type?: RuntimeManifestFileType;
+  /**
+   * 仅 archive：解压落点，相对 revision 目录的安全相对路径；
+   * 缺省或 `''` = 归档根直接落到 revision 目录本身（playwright 的 registry 布局）。
+   */
+  readonly target?: string;
+  /**
+   * 仅 archive：逐文件期望（路径相对**归档根**）。
+   *
+   * 提供了才具备「进程重启后按 sha256 直接复用、不重复下载」的能力；不提供只能整包
+   * 重下（revision 目录在盘上仍有内容也不认）。强烈建议清单生成侧填写（见
+   * runtime-provisioner.ts 的 archive 注释与桌面瘦身计划的 runtime-manifest 约定）。
+   */
+  readonly contents?: readonly RuntimeManifestArchiveContent[];
 }
+
+export type RuntimeManifestFileType = 'file' | 'archive';
+
+/** archive 条目里一条「解压后必须对得上」的记录（与解压器的期望类型同一个类型）。 */
+export type RuntimeManifestArchiveContent = ArchiveContentExpectation;
 
 export interface RuntimeManifest {
   /** 运行时节名（单段，如 playwright / uv）。 */
@@ -267,7 +298,86 @@ export function parseRuntimeManifest(raw: unknown): RuntimeManifestParse {
       if (!Number.isInteger(n) || n <= 0) return fail(where + '（' + name + '）的 sizeBytes 非法：须为正整数');
       sizeBytes = n;
     }
-    files.push(sizeBytes === undefined ? { name, url, sha256 } : { name, url, sha256, sizeBytes });
+
+    // R57 C7：条目类型。缺省 = 'file'（历史清单一字不改地继续可用）。
+    let type: RuntimeManifestFileType = 'file';
+    if (file.type !== undefined) {
+      if (file.type !== 'file' && file.type !== 'archive') {
+        return fail(where + '（' + name + '）的 type 非法：只允许 file / archive');
+      }
+      type = file.type;
+    }
+    if (type === 'file') {
+      if (file.target !== undefined || file.contents !== undefined) {
+        return fail(where + '（' + name + '）是 file 条目，不支持 target / contents（那是 archive 独有的字段）');
+      }
+      files.push(sizeBytes === undefined ? { name, url, sha256 } : { name, url, sha256, sizeBytes });
+      continue;
+    }
+
+    // archive：target / contents 与 sha256 一样，必须在**任何网络请求之前**校验完
+    // （一个会逃出 revision 目录的 target 不该先花 96 MB 带宽才发现）。
+    let target: string | undefined;
+    if (file.target !== undefined) {
+      const canonicalTarget = normalizeArchiveRelativePath(file.target);
+      if (canonicalTarget === null) {
+        return fail(
+          where + '（' + name + '）的 target 非法：须为 revision 目录内的安全相对路径（禁止 ..、绝对路径、盘符、反斜杠逃逸）',
+        );
+      }
+      target = canonicalTarget;
+    }
+    let contents: RuntimeManifestArchiveContent[] | undefined;
+    if (file.contents !== undefined) {
+      const rawContents = file.contents;
+      if (!Array.isArray(rawContents) || rawContents.length === 0) {
+        return fail(where + '（' + name + '）的 contents 必须是非空数组（不提供则每次进程启动都会整包重下）');
+      }
+      const seenPaths = new Set<string>();
+      const parsedContents: RuntimeManifestArchiveContent[] = [];
+      for (let contentIndex = 0; contentIndex < rawContents.length; contentIndex += 1) {
+        const whereContent = where + '（' + name + '）的 contents[' + String(contentIndex) + ']';
+        const rawContent: unknown = rawContents[contentIndex];
+        if (!rawContent || typeof rawContent !== 'object' || Array.isArray(rawContent)) {
+          return fail(whereContent + ' 不是对象');
+        }
+        const content = rawContent as Record<string, unknown>;
+        const contentPath = normalizeArchiveRelativePath(content.path);
+        if (contentPath === null || contentPath === '') {
+          return fail(whereContent + ' 的 path 非法：须为非空的归档内相对路径');
+        }
+        if (seenPaths.has(contentPath)) return fail(whereContent + ' 的 path 重复：' + contentPath);
+        seenPaths.add(contentPath);
+        const contentSha = normalizeArchiveSha256(content.sha256);
+        if (!contentSha) {
+          return fail(whereContent + '（' + contentPath + '）缺 sha256 或格式非法');
+        }
+        let contentSize: number | undefined;
+        if (content.sizeBytes !== undefined) {
+          const n = Number(content.sizeBytes);
+          if (!Number.isInteger(n) || n <= 0) {
+            return fail(whereContent + '（' + contentPath + '）的 sizeBytes 非法：须为正整数');
+          }
+          contentSize = n;
+        }
+        parsedContents.push(
+          contentSize === undefined
+            ? { path: contentPath, sha256: contentSha }
+            : { path: contentPath, sha256: contentSha, sizeBytes: contentSize },
+        );
+      }
+      contents = parsedContents;
+    }
+    const archiveEntry: RuntimeManifestFile = {
+      name,
+      url,
+      sha256,
+      type: 'archive',
+      ...(sizeBytes === undefined ? {} : { sizeBytes }),
+      ...(target === undefined ? {} : { target }),
+      ...(contents === undefined ? {} : { contents }),
+    };
+    files.push(archiveEntry);
   }
 
   return {

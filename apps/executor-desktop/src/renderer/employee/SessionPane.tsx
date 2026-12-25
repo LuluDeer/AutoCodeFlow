@@ -7,12 +7,24 @@
  * 首帧 synced 后停 3s 轮询；SSE 连续失败 3 次回退轮询兜底（SSE 仍在后台
  * 退避重连，恢复 synced 后再停轮询）；离开/切会话/终态即 stop。
  * 桥缺失或启动失败时与旧行为一致：继续轮询，不空白。
+ *
+ * 断线恢复（C13）：每会话最后一次成功 detail 由主进程清洗后落在本机 userData
+ * （见 main/acf-console/employee-session-cache.ts）。这里只做三件事：
+ *  1. 首屏先读缓存立刻出内容，网络成功再覆盖（避免断网/重启后一片空白）；
+ *  2. 拉取失败且当前**没有**任何 detail 时用缓存托底，并显示「这是本机缓存」提示条；
+ *  3. 每次成功拿到 detail 写回缓存（fire-and-forget，内容未变则不重复写盘）。
+ * 发送/审批仍 fail-closed：缓存里没有发送队列，也不缓存审批。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Square } from 'lucide-react';
 import { Badge, Button, Spinner } from '../ui';
 import * as api from './api';
-import { isTerminalStatus, shouldPollDetail, type PendingApprovalView } from './model';
+import {
+  isTerminalStatus,
+  shouldPollDetail,
+  type PendingApprovalView,
+  type SessionDetailView,
+} from './model';
 import { tEmployee, type EmployeeTextKey } from './texts';
 import {
   emptyEmployeeStreamState,
@@ -23,7 +35,13 @@ import {
   type EmployeeStreamState,
 } from './employee-stream-merge';
 import { subscribeEmployeeSessionStream } from './employee-stream-client';
+import {
+  readCachedEmployeeSession,
+  writeCachedEmployeeSession,
+} from './employee-session-cache';
+import { employeeSessionCacheTexts } from './employee-session-cache-texts';
 import { EmployeeSessionExportButton } from './employee-session-export-button';
+import { EmployeeLocalFileAsk } from './employee-local-file-ask';
 import {
   SessionApprovalSection,
   SessionArtifactsSection,
@@ -32,6 +50,46 @@ import {
 } from './SessionPaneParts';
 
 const POLL_MS = 3000;
+
+/**
+ * 缓存写入判据（C13）：只有内容真的变了才落盘。
+ * 3s 轮询下同一份 detail 会被重复拉取，不加这道闸就等于每 3 秒整份重写一次
+ * userData 里的缓存文件；这里用「状态 + 条数 + 正文总长」做廉价签名。
+ */
+function cacheSignature(detail: SessionDetailView): string {
+  let chars = 0;
+  for (const step of detail.steps) {
+    chars += (step.content ?? '').length + (step.summary ?? '').length;
+  }
+  return [
+    detail.session.id,
+    detail.session.status,
+    detail.steps.length,
+    detail.toolCalls.length,
+    chars,
+    (detail.session.summary ?? '').length,
+    (detail.session.errorMessage ?? '').length,
+    detail.childrenCount,
+  ].join('|');
+}
+
+function SessionCacheNotice({
+  texts,
+}: {
+  texts: ReturnType<typeof employeeSessionCacheTexts>;
+}): React.JSX.Element {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="employee-session-cache-notice"
+      className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-soft/40 px-3 py-2 text-ui-caption text-fg-primary"
+    >
+      <Badge tone="warning">{texts.badge}</Badge>
+      <span className="min-w-0 flex-1">{texts.notice}</span>
+    </div>
+  );
+}
 
 export function sessionStatusText(status: string): string {
   const key = `employee.session.status.${status}` as EmployeeTextKey;
@@ -78,8 +136,14 @@ export default function SessionPane({
   const [scope, setScope] = useState<'once' | 'session'>('once');
   const [denyReasons, setDenyReasons] = useState<Record<string, string>>({});
   const [phrases, setPhrases] = useState<Record<string, string>>({});
+  /** true = 当前 detail 来自本机缓存快照（需显式标注，不能冒充最新）。 */
+  const [showingCache, setShowingCache] = useState(false);
   const aliveRef = useRef(true);
   const statusRef = useRef<string | null>(null);
+  /** 「当前会话」游标：异步回调据此丢弃串号的缓存读写。 */
+  const sessionRef = useRef(sessionId);
+  /** 上一次写盘内容签名（避免轮询重复写盘）。 */
+  const cacheSigRef = useRef<string | null>(null);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -88,15 +152,34 @@ export default function SessionPane({
     };
   }, []);
 
+  // 切会话即更新游标：任何在途的缓存读取/回写都要先核对它。
+  useEffect(() => {
+    sessionRef.current = sessionId;
+  }, [sessionId]);
+
   // 流式草稿（未落 step 的 token 累积）以尾部合成 assistant step 呈现。
   const detail = useMemo(() => withStreamingStep(stream), [stream]);
   const status = detail?.session.status ?? null;
   const terminal = status !== null && isTerminalStatus(status);
+  const cacheTexts = employeeSessionCacheTexts();
 
   const applyStream = useCallback((next: EmployeeStreamState): void => {
     streamRef.current = next;
     setStream(next);
   }, []);
+
+  /**
+   * C13 托底：拉取失败且当前**没有**任何 detail 时读本机缓存填上。
+   * 只填空、不覆盖已展示的内容（缓存比当前画面旧）；读失败/无缓存一律静默。
+   */
+  const fillFromCache = useCallback(async (): Promise<void> => {
+    const cached = await readCachedEmployeeSession(sessionId);
+    if (!cached) return;
+    if (!aliveRef.current || sessionRef.current !== sessionId) return; // 切会话不串号
+    if (streamRef.current.detail !== null) return; // 已有内容：不倒退成旧快照
+    applyStream({ ...streamRef.current, detail: cached, streaming: '' });
+    setShowingCache(true);
+  }, [sessionId, applyStream]);
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
@@ -105,12 +188,23 @@ export default function SessionPane({
       // 服务端 detail 是权威：整拉后丢弃流式草稿（后续 delta 会重新累积）。
       applyStream({ ...streamRef.current, detail: next, streaming: '' });
       setError(null);
+      // 新鲜 detail 到手 → 撤掉「本机缓存」提示（不论它来自首屏预读还是失败托底）。
+      setShowingCache(false);
+      // C13：成功一次就写回缓存；内容未变则跳过（写入本身 fire-and-forget，失败忽略）。
+      const signature = cacheSignature(next);
+      if (cacheSigRef.current !== signature) {
+        cacheSigRef.current = signature;
+        void writeCachedEmployeeSession(next);
+      }
       if (statusRef.current !== next.session.status) {
         statusRef.current = next.session.status;
         onStatusChange?.(sessionId, next.session.status);
       }
     } catch (err) {
-      if (aliveRef.current) setError(api.employeeErrorMessage(err));
+      if (!aliveRef.current) return;
+      setError(api.employeeErrorMessage(err));
+      // 没有任何 detail 可显示 → 用本机缓存托底（提示条会说明“这是缓存”）。
+      if (streamRef.current.detail === null) await fillFromCache();
     }
     try {
       const pending = await api.listSessionApprovals(sessionId);
@@ -121,19 +215,31 @@ export default function SessionPane({
     } catch (err) {
       if (aliveRef.current) setApprovalError(api.employeeErrorMessage(err));
     }
-  }, [sessionId, onStatusChange, applyStream]);
+  }, [sessionId, onStatusChange, applyStream, fillFromCache]);
 
   // 首次/切换会话加载；非 active 不发请求。
   useEffect(() => {
+    sessionRef.current = sessionId;
     statusRef.current = null;
+    cacheSigRef.current = null;
     applyStream(emptyEmployeeStreamState());
     setSse({ live: false, failures: 0 });
     setApprovals([]);
+    setShowingCache(false);
     if (!active) return;
     setLoading(true);
-    void refresh().finally(() => {
-      if (aliveRef.current) setLoading(false);
-    });
+    void (async () => {
+      // 首屏先渲染本机缓存快照（断网/重启后不空白），随后网络结果覆盖它。
+      const cached = await readCachedEmployeeSession(sessionId);
+      if (!aliveRef.current || sessionRef.current !== sessionId) return;
+      if (cached && streamRef.current.detail === null) {
+        applyStream({ ...streamRef.current, detail: cached, streaming: '' });
+        setShowingCache(true);
+      }
+      await refresh().finally(() => {
+        if (aliveRef.current && sessionRef.current === sessionId) setLoading(false);
+      });
+    })();
   }, [active, sessionId, refresh, applyStream]);
 
   const handleStreamFrame = useCallback(
@@ -242,6 +348,8 @@ export default function SessionPane({
           </div>
         ) : null}
 
+        {showingCache ? <SessionCacheNotice texts={cacheTexts} /> : null}
+
         {detail?.session.waitingFor ? (
           <p className="text-ui-xs text-warning">
             {tEmployee('employee.session.waitingFor', detail.session.waitingFor)}
@@ -266,6 +374,7 @@ export default function SessionPane({
           employeeAvatar={employeeAvatar}
         />
         <SessionArtifactsSection sessionId={sessionId} active={active} />
+        <EmployeeLocalFileAsk sessionId={sessionId} active={active} />
         {detail?.session.summary ? (
           <div className="mx-auto w-full max-w-3xl rounded-card border border-success/30 bg-success-soft/30 px-4 py-3">
             <div className="mb-1 text-ui-xs font-medium text-fg-secondary">
