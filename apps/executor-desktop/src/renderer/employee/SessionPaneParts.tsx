@@ -419,12 +419,20 @@ async function copyToClipboard(text: string): Promise<boolean> {
 export interface SessionArtifactsSectionProps {
   sessionId: string;
   active: boolean;
+  /**
+   * C14：加载成功后的回传（SessionPane 用它把产物交给导出按钮）。
+   *
+   * 只在**成功**路径调用：失败时保持上一次的回传值不变，绝不用空数组冒充
+   * 「这个会话没有产物」——否则一次网络抖动就会让导出的产物清单凭空清空。
+   */
+  onArtifactsLoaded?: (items: EmployeeArtifactView[]) => void;
 }
 
 /** 会话云端产物区块（R40-S9 + C2）：进入/切换会话时拉取，手动刷新；可预览 / 保存到本机 / 复制路径。 */
 export function SessionArtifactsSection({
   sessionId,
   active,
+  onArtifactsLoaded,
 }: SessionArtifactsSectionProps): React.JSX.Element {
   const [items, setItems] = useState<EmployeeArtifactView[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -445,13 +453,15 @@ export function SessionArtifactsSection({
     try {
       const page = await api.listSessionArtifacts(sessionId);
       setItems(page.items);
+      // C14：把已取到的产物回传给上层（导出用它，不再导出「产物数：0」）。
+      onArtifactsLoaded?.(page.items);
     } catch (err) {
       setError(api.employeeErrorMessage(err));
       setItems(null);
     } finally {
       setLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, onArtifactsLoaded]);
 
   useEffect(() => {
     if (!active) return undefined;

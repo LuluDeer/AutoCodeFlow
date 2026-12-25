@@ -5416,5 +5416,8 @@
   "查询 Agent 钩子执行账本（ADMIN）": "Query the Agent Hook execution ledger (ADMIN)",
   "按创建时间倒序的钩子执行记录": "Hook execution records ordered by createdAt descending",
   "本地访问范围：file=单个文件（缺省），directory=整个目录": "Local access scope: file=single file (default), directory=whole directory",
-  "取消归档（删除归档记录，线程恢复为未归档）": "Unarchive (delete the archive record and restore the thread to unarchived)"
+  "取消归档（删除归档记录，线程恢复为未归档）": "Unarchive (delete the archive record and restore the thread to unarchived)",
+  "标题来源；user = 用户手工命名（钉住）": "Title source; user = manually named by the user (pinned)",
+  "列出会话的全部审批单（普通用户仅本人会话）": "List all approvals of a session (regular users only for their own sessions)",
+  "返回白名单投影：审批键/状态/范围/工具/理由/预览/摘要/处置人/处置时间/申请时间；不含策略指纹等管理面字段。非本人会话与不存在同形 404。": "Returns a whitelisted projection: approval key/status/scope/tool/reason/preview/digest/decided-by/decided-at/created-at; management fields such as the policy fingerprint are excluded. Sessions owned by other users return the same 404 as a missing session."
 }

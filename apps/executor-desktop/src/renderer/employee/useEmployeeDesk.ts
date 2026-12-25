@@ -28,6 +28,11 @@ import { tSessionSearch } from './employee-session-search-texts';
 import { tSessionArchive } from './employee-session-archive-texts';
 import { rememberEmployeeAttentionSessions } from '../components/shell/employee-attention';
 import { tEmployee } from './texts';
+import {
+  applySessionTitleToItems,
+  validateSessionTitleDraft,
+} from './session-title';
+import { tSessionTitle } from './session-title-texts';
 
 export type AuthState = 'unknown' | 'authed' | 'unauthed';
 
@@ -81,6 +86,10 @@ export function useEmployeeDesk(active: boolean) {
   const [archivedSessionIds, setArchivedSessionIds] = useState<string[]>([]);
   const [archivingThreadId, setArchivingThreadId] = useState<string | null>(null);
   const [unarchivingArchiveId, setUnarchivingArchiveId] = useState<string | null>(null);
+  /** C3：正在改名的会话（UI 据此禁用「保存/取消」并显示提交中）。 */
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  /** C3：正在重新生成标题的会话（UI 据此禁用「重新生成」）。 */
+  const [regeneratingSessionId, setRegeneratingSessionId] = useState<string | null>(null);
 
   const aliveRef = useRef(true);
   // 会话分页：seq 防先发后到（切员工/刷新即递增），items/page/hasMore 用 ref 镜像
@@ -105,6 +114,9 @@ export function useEmployeeDesk(active: boolean) {
   const archivedIdsEmployeeRef = useRef<string | null>(null);
   const archivingRef = useRef(false);
   const unarchivingRef = useRef(false);
+  // C3（Wave 28）会话标题：改名/重新生成各自互斥（同一时刻只允许一条在飞）。
+  const renamingRef = useRef(false);
+  const regeneratingRef = useRef(false);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -780,6 +792,96 @@ export function useEmployeeDesk(active: boolean) {
     setSessions((prev) => ({ ...prev, data: next }));
   }, []);
 
+  /**
+   * C3：把一次标题操作的结果写回**已加载**的会话行（ref 与 state 同源，避免
+   * 「加载更多」合并时把旧标题带回来）。只按 sessionId 命中，不新增行、不重排；
+   * 列表尚未加载时不写（避免凭空造一行）。
+   */
+  const commitSessionTitle = useCallback(
+    (sessionId: string, view: { title: string | null; titleSource: string | null }) => {
+      if (!sessionsItemsRef.current.some((item) => item.sessionId === sessionId)) return;
+      const next = applySessionTitleToItems(sessionsItemsRef.current, sessionId, {
+        title: view.title,
+        titleSource: view.titleSource,
+      });
+      sessionsItemsRef.current = next;
+      setSessions((prev) => ({ ...prev, data: next }));
+    },
+    [],
+  );
+
+  /**
+   * C3：重命名会话标题（用户手工命名 = 后端把 `titleSource` 置 `user` 钉住）。
+   *
+   * 纪律：
+   *  - 标题先本地校验（trim 后 1..255，双向口径同主进程）：非法**零请求**，
+   *    直接回可读错误；
+   *  - 成功后只更新本地对应行的 title/titleSource（不整体刷新、不重排）；
+   *  - **失败不改原值**：不写 sessions，只把可读错误回给调用方（UI 保留编辑态）；
+   *  - 并发互斥：同一时刻只允许一条改名在飞，第二条原样回报失败文案。
+   */
+  const renameSession = useCallback(
+    async (
+      sessionId: string,
+      title: string,
+    ): Promise<{ ok: true } | { ok: false; error: string }> => {
+      const draft = validateSessionTitleDraft(title);
+      if (!draft.valid || !sessionId) {
+        return { ok: false, error: draft.hint ?? tSessionTitle('title.renameFailed') };
+      }
+      if (typeof api.setEmployeeSessionTitle !== 'function') {
+        return { ok: false, error: tSessionTitle('title.renameUnavailable') };
+      }
+      if (renamingRef.current) return { ok: false, error: tSessionTitle('title.renameFailed') };
+      renamingRef.current = true;
+      setRenamingSessionId(sessionId);
+      try {
+        const view = await api.setEmployeeSessionTitle(sessionId, draft.title);
+        if (!aliveRef.current) return { ok: true };
+        commitSessionTitle(sessionId, view);
+        return { ok: true };
+      } catch (err) {
+        const raw = api.employeeErrorMessage(err).trim();
+        return { ok: false, error: raw || tSessionTitle('title.renameFailed') };
+      } finally {
+        renamingRef.current = false;
+        if (aliveRef.current) setRenamingSessionId(null);
+      }
+    },
+    [commitSessionTitle],
+  );
+
+  /**
+   * C3：重新生成自动标题（后端在 titleSource === 'user' 时原样返回，不覆盖 pin）。
+   * 成功用返回视图更新本地行；失败不改原值，只回可读错误。
+   */
+  const regenerateSessionTitle = useCallback(
+    async (sessionId: string): Promise<{ ok: true } | { ok: false; error: string }> => {
+      if (!sessionId) return { ok: false, error: tSessionTitle('title.regenerateFailed') };
+      if (typeof api.regenerateEmployeeSessionTitle !== 'function') {
+        return { ok: false, error: tSessionTitle('title.regenerateUnavailable') };
+      }
+      if (regeneratingRef.current) {
+        return { ok: false, error: tSessionTitle('title.regenerateFailed') };
+      }
+      regeneratingRef.current = true;
+      setRegeneratingSessionId(sessionId);
+      try {
+        const view = await api.regenerateEmployeeSessionTitle(sessionId);
+        if (!aliveRef.current) return { ok: true };
+        commitSessionTitle(sessionId, view);
+        return { ok: true };
+      } catch (err) {
+        const raw = api.employeeErrorMessage(err).trim();
+        return { ok: false, error: raw || tSessionTitle('title.regenerateFailed') };
+      } finally {
+        regeneratingRef.current = false;
+        if (aliveRef.current) setRegeneratingSessionId(null);
+      }
+    },
+    [commitSessionTitle],
+  );
+
   return {
     auth,
     authError,
@@ -861,5 +963,10 @@ export function useEmployeeDesk(active: boolean) {
     loadMoreArchives,
     archiveSession,
     unarchiveSession,
+    // C3：会话标题（重命名 = 钉住 / 重新生成）
+    renamingSessionId,
+    regeneratingSessionId,
+    renameSession,
+    regenerateSessionTitle,
   };
 }

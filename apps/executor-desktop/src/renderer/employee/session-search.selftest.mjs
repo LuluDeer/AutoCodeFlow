@@ -57,6 +57,21 @@ const paging = loadTsModule(resolve(here, 'session-paging.ts'), {
   './model': model,
   '../i18n': zhI18n,
 });
+// C3（Wave 28）：useEmployeeDesk 新增会话标题接线，注入真模块（不伪造行为）。
+const titleTexts = loadTsModule(resolve(here, 'session-title-texts.ts'), { '../i18n': zhI18n });
+const titlePure = loadTsModule(resolve(here, 'session-title.ts'), {
+  './model': model,
+  './session-title-texts': titleTexts,
+});
+// Wave 28 C9（w28-approval-history，并发切片）：api.ts 另引审批历史视图，同表注入。
+let approvalHistoryView = {};
+try {
+  approvalHistoryView = loadTsModule(resolve(here, 'session-approval-history-view.ts'), {
+    '../i18n': zhI18n,
+  });
+} catch {
+  approvalHistoryView = {}; // 并发切片模块尚未定型：只需依赖可解析，本文件不测它
+}
 
 let passed = 0;
 function test(name, fn) {
@@ -197,6 +212,8 @@ async function apiTests() {
       './employee-session-search-view': searchView,
     }),
     './session-paging': paging,
+    './session-title': titlePure,
+    './session-approval-history-view': approvalHistoryView,
   });
 
   await api.searchEmployeeSessionMessages({ q: '  预算  ', role: 'user', limit: 99 });
@@ -526,6 +543,8 @@ async function hookTest() {
     './employee-session-archive-view': archiveView,
     './employee-session-search-texts': searchTexts,
     './employee-session-archive-texts': archiveTexts,
+    './session-title': titlePure,
+    './session-title-texts': titleTexts,
     '../components/shell/employee-attention': { rememberEmployeeAttentionSessions: () => {} },
   });
   const Hook = desk.useEmployeeDesk;

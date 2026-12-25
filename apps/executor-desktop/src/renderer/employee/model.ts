@@ -69,6 +69,13 @@ export interface EmployeeSessionItemView {
   /** 员工线程 id（后端 EmployeeDeskSessionItemDto 已有；旧数据缺省）。归档按它归属。 */
   threadId?: string;
   title: string | null;
+  /**
+   * C3（Wave 28）：标题来源 —— `auto` | `fallback` | `user` | null。
+   * `user` = 用户手工命名（钉住）：UI 显示「已手动命名」且不显示「重新生成」。
+   * 中台 `EmployeeDeskSessionItemDto.titleSource` 投影补口后才有；此前的存量
+   * 响应没有该键 ⇒ undefined（UI 按「未知来源」处理，不显示标记）。
+   */
+  titleSource?: string;
   status: string;
   createdAt: string | null;
   lastActiveAt: string | null;
@@ -106,6 +113,12 @@ export interface SessionDetailView {
     id: string;
     status: string;
     title: string | null;
+    /**
+     * C3（Wave 28）：详情面 `GET /api/agent/sessions/:id` 直接回 `AgentSession`
+     * 实体（只剥 reviewKey），因此**本就带** `titleSource`；此前模型没声明它。
+     * 列表面要靠中台投影补口（见 `EmployeeSessionItemView.titleSource`）。
+     */
+    titleSource?: string | null;
     summary: string | null;
     errorMessage: string | null;
     waitingFor: string | null;
@@ -236,10 +249,13 @@ export function normalizeSessionItem(row: Record<string, unknown>): EmployeeSess
   const sessionId = str(row.sessionId);
   if (!sessionId) return null;
   const threadId = str(row.threadId);
+  // C3：来源列缺席（旧响应/旧数据）⇒ 不带该键，绝不猜 'auto'。
+  const titleSource = str(row.titleSource);
   return {
     sessionId,
     ...(threadId ? { threadId } : {}),
     title: str(row.title),
+    ...(titleSource ? { titleSource } : {}),
     status: str(row.status) ?? 'unknown',
     createdAt: str(row.createdAt),
     lastActiveAt: str(row.lastActiveAt),
@@ -305,6 +321,7 @@ export function normalizeSessionDetail(raw: unknown): SessionDetailView | null {
       id,
       status: str(s.status) ?? 'unknown',
       title: str(s.title),
+      titleSource: str(s.titleSource),
       summary: str(s.summary),
       errorMessage: str(s.errorMessage),
       waitingFor: str(s.waitingFor),

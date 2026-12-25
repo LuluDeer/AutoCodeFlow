@@ -137,6 +137,7 @@ import { NorthStarMetricsService } from "./runtime/north-star-metrics.service";
 import { AgentNorthStarResponseDto } from "./dto/agent-north-star.dto";
 // N8：waiting_input 期 steer 意图的 inbox（本地 Map + 跨副本 Redis list）。
 import { SteerInboxService } from "./runtime/steer-inbox.service";
+import { projectApprovalHistoryRow } from "./approval-history-projection.util";
 import { assertAgentSessionAccess } from "./runtime/agent-session-ownership";
 // R292：同步策略快照只读面（R291 新增服务；本端点只做投影 + 同源指纹）。
 import {
@@ -1247,21 +1248,61 @@ export class AgentController {
     return response;
   }
 
+  /**
+   * C9：会话审批**历史**（只读）。放行 USER（本人会话），ADMIN 全量不变。
+   *
+   * ## 为什么需要方法级放行
+   *
+   * 类级 `@Roles(ADMIN)` 此前把普通员工挡在外面：一张单被批准/拒绝后就从待办
+   * 消失，「我当时批了什么、范围 once 还是 session、什么时候批的、谁批的」在
+   * 员工侧再也查不到——审计可见性在普通用户侧是空的。归属判据**复用**
+   * `assertAgentSessionAccess`（与 detail/steer/审批处置、pending 视域同源）：
+   * ADMIN 全量；USER 仅 `createdBy` 命中本人；非本人与不存在**同形**
+   * `AGENT_SESSION_NOT_FOUND`（不泄露会话存在性）。
+   *
+   * ## 为什么改成白名单投影（不再是 `...row`）
+   *
+   * 放行 USER 后，原本只在管理面流动的整行会成为员工侧读面。逐字段取：
+   *
+   *  · `policyFingerprint` **出域**——它是「批这份授权时所依据策略」的内容摘要
+   *    （`sha256`），只对核准面有意义，对员工没有可读信息，属管理面；
+   *  · `revokedAt` / `revokedBy` 只属于派生的会话级授权行，而 `listForSession`
+   *    本就只列 `scope='once'` 源单（两列恒 NULL）⇒ 不出域；
+   *  · `requiredApprovers` / `cosignStatus` 是会签管理面，读面在 approval-center
+   *    的专用端点，这里不重复透出；
+   *  · `preview` / `argsDigest` **保留**：admin-web 的审批「入参」列
+   *    （`pages/AgentSessionsPage.tsx` 的 `ApprovalArgsCell`）依赖它们，且这两列
+   *    已通过 `GET /agent/approvals/pending`（同为 USER 可读、同一份「脱敏 +
+   *    截断」实现）对会话所有者可见 ⇒ 本投影不新增泄密面；
+   *  · `status` / `scope` 原样透出：员工侧「审批历史」要能分清批准 / 拒绝 /
+   *    已执行与授权范围（导出文档的 decision/scope 直接取这两列）。
+   */
   @Get("sessions/:id/approvals")
-  @ApiOperation({ summary: "列出会话的全部审批单" })
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({
+    summary: "列出会话的全部审批单（普通用户仅本人会话）",
+    description:
+      "返回白名单投影：审批键/状态/范围/工具/理由/预览/摘要/处置人/处置时间/申请时间；不含策略指纹等管理面字段。非本人会话与不存在同形 404。",
+  })
   @ApiOkResponse({
     schema: {
       type: "array",
       items: { type: "object", additionalProperties: true },
     },
   })
-  async listApprovals(@Param("id", ParseUuidShapePipe) id: string) {
-    await this.sessions.requireById(id);
+  async listApprovals(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const session = await this.sessions.requireById(id);
+    assertAgentSessionAccess(user, session);
     const rows = await this.approvals.listForSession(id);
-    return rows.map((row) => ({
-      ...row,
-      sessionGrantEligible: this.approvals.isSessionGrantEligible(row.toolName),
-    }));
+    return rows.map((row) =>
+      projectApprovalHistoryRow(
+        row,
+        this.approvals.isSessionGrantEligible(row.toolName),
+      ),
+    );
   }
 
   /**

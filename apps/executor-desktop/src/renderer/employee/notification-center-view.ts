@@ -1,14 +1,19 @@
 /**
  * C6（Wave 26）员工抽屉「通知中心」—— 渲染层纯函数（无 React / 无 IPC / 无 window）。
  *
- * 三源合并成一条可读列表：
+ * 四类合并成一条可读列表：
  *  ① 待审批（main 透传的 approvals/pending 行，kind='approval'）；
- *  ② 员工主动汇报（kind='proactive'）；
- *  ③ 待办计数（`counts` 摘要条；**只有「计数已知但审批列表读不到」时才合成一条
+ *  ② 审批已通过待生效（同响应的 `stalled` 行，kind='stalled'，原因是 consumeFailure）；
+ *  ③ 员工主动汇报（kind='proactive'）；
+ *  ④ 待办计数（`counts` 摘要条；**只有「计数已知但审批列表读不到」时才合成一条
  *     kind='summary' 的说明行**，其余情况绝不强行造条目）。
  *
  * 合并口径（C6 边界明确要求）：三源时间戳先各自归一到 ISO 再排同一时钟，
  * 缺失时间的行放最后（不是「当成现在」）；同 key 去重；未知 ≠ 0。
+ *
+ * 归属口径（C2）：`scope === 'employee'` 表示审批/卡点行已按当前员工会话收口；
+ * 但 `counts` / `stalledTotal` **仍是全平台计数**，文案必须标注「全平台」，不得
+ * 冒充「该员工的待办数」。
  *
  * 已读水位：**纯客户端** localStorage 集合 `acf.employee.notifications.seen.<employeeId>`
  * （记录「上次查看时见过的 key」），读写一律 try/catch，存储不可用时退化成本进程
@@ -27,6 +32,10 @@ export const NOTIFICATION_TEXT_MAX = 240;
 export type NotificationSourceState = 'ok' | 'degraded';
 export type NotificationProactiveSourceState = 'ok' | 'degraded' | 'skipped';
 export type NotificationSourceName = 'approvals' | 'proactive' | 'counts';
+/** main 聚合口径：employee = 审批/卡点行已按当前员工会话收口。 */
+export type NotificationFeedScope = 'global' | 'employee';
+/** 会话归属集合获取结果：skipped = 未收口；degraded = 归属不可知（审批行已隐藏）。 */
+export type NotificationScopeState = 'ok' | 'degraded' | 'skipped';
 
 export interface NotificationCenterSources {
   approvals: NotificationSourceState;
@@ -42,7 +51,7 @@ export interface NotificationCenterCounts {
 
 /** main 透传的一行（未合并）。 */
 export interface NotificationFeedRow {
-  source: 'approval' | 'proactive';
+  source: 'approval' | 'proactive' | 'stalled';
   key: string;
   sessionId: string | null;
   employeeId: string | null;
@@ -57,15 +66,21 @@ export interface NotificationFeedData {
   rows: NotificationFeedRow[];
   sources: NotificationCenterSources;
   counts: NotificationCenterCounts | null;
+  /** 全平台卡点单总数；null = 未知（不是 0）。 */
+  stalledTotal: number | null;
+  /** 审批/卡点行是否已按当前员工收口（见 `NotificationFeedScope`）。 */
+  scope: NotificationFeedScope;
+  /** 会话集合获取结果；degraded 时组件要明确说明「审批行已隐藏」。 */
+  employeeScope: NotificationScopeState;
   fetchedAt: string | null;
 }
 
-export type NotificationKind = 'approval' | 'proactive' | 'summary';
+export type NotificationKind = 'approval' | 'stalled' | 'proactive' | 'summary';
 
 export interface NotificationItemView {
   key: string;
   kind: NotificationKind;
-  /** kind 中文标签（待审批 / 汇报 / 摘要）。 */
+  /** kind 中文标签（待审批 / 待生效 / 汇报 / 摘要）。 */
   kindLabel: string;
   /** 主标题（后端无标题时用稳定的兜底文案，不伪造会话 id 当标题）。 */
   title: string;
@@ -82,6 +97,12 @@ export interface NotificationCenterView {
   items: NotificationItemView[];
   sources: NotificationCenterSources;
   counts: NotificationCenterCounts | null;
+  /** 全平台卡点单总数；null = 未知（不是 0）。 */
+  stalledTotal: number | null;
+  /** 'employee' ⇒ 审批/卡点行已按当前员工收口，counts 仍是全平台口径。 */
+  scope: NotificationFeedScope;
+  /** 会话集合获取结果（degraded = 归属不可知）。 */
+  employeeScope: NotificationScopeState;
   fetchedAt: string | null;
 }
 
@@ -249,6 +270,7 @@ export function newNotificationCount(
 /** kind 标签。 */
 export function notificationKindLabel(kind: NotificationKind): string {
   if (kind === 'approval') return '待审批';
+  if (kind === 'stalled') return '待生效';
   if (kind === 'proactive') return '汇报';
   return '摘要';
 }
@@ -273,27 +295,57 @@ export function notificationApprovalSubtitle(
   return parts.join(' · ');
 }
 
+/**
+ * 卡点原因 → 人话。main 已把 `consumeFailure` 归一成中文；这里再做一层防御：
+ * 万一上层直接给了原始码，仍翻成中文；真正未知的码原样显示（不假装已知）。
+ */
+export function notificationStalledFailureLabel(detail: string | null): string {
+  if (detail === null) return '审批已通过但尚未生效';
+  if (detail === 'policy_changed') return '审批策略已变更，需重新审批';
+  if (detail === 'not_granted') return '审批已失效（不再处于可生效状态）';
+  if (detail === 'missing') return '审批记录已不存在（可能已过期或被清理）';
+  return detail;
+}
+
+/** 卡点副标题：「审批已通过待生效」+ 工具名 + 原因（原因缺失给通用文案）。 */
+export function notificationStalledSubtitle(label: string | null, detail: string | null): string {
+  const head = label ? `审批已通过待生效（工具 ${label}）` : '审批已通过待生效';
+  return detail ? `${head}：${detail}` : head;
+}
+
 /** 单行归一：缺 key 的坏行丢弃（不猜、不占位）。 */
 export function normalizeNotificationRow(raw: unknown): NotificationItemView | null {
   if (!isRecord(raw)) return null;
   const key = textOrNull(raw.key, NOTIFICATION_KEY_MAX);
   if (!key) return null;
-  const source = raw.source === 'proactive' ? 'proactive' : 'approval';
-  const kind: NotificationKind = source === 'proactive' ? 'proactive' : 'approval';
+  const source: 'approval' | 'proactive' | 'stalled' =
+    raw.source === 'proactive'
+      ? 'proactive'
+      : raw.source === 'stalled'
+        ? 'stalled'
+        : 'approval';
+  const kind: NotificationKind = source;
   const title = textOrNull(raw.title);
   const label = textOrNull(raw.label, 120);
   const detail = textOrNull(raw.detail);
+  const fallbackTitle =
+    kind === 'proactive'
+      ? '员工汇报'
+      : kind === 'stalled'
+        ? '审批已通过待生效'
+        : '待审批（会话无标题）';
+  const subtitle =
+    kind === 'proactive'
+      ? notificationProactiveStatusLabel(label)
+      : kind === 'stalled'
+        ? notificationStalledSubtitle(label, notificationStalledFailureLabel(detail))
+        : notificationApprovalSubtitle(label, detail);
   return {
     key,
     kind,
     kindLabel: notificationKindLabel(kind),
-    title:
-      title ??
-      (kind === 'proactive' ? '员工汇报' : '待审批（会话无标题）'),
-    subtitle:
-      kind === 'proactive'
-        ? notificationProactiveStatusLabel(label)
-        : notificationApprovalSubtitle(label, detail),
+    title: title ?? fallbackTitle,
+    subtitle,
     sessionId: textOrNull(raw.sessionId, 120),
     employeeId: textOrNull(raw.employeeId, 120),
     createdAt: isoOrNull(raw.createdAt),
@@ -317,10 +369,15 @@ export function notificationFeedDataOf(raw: unknown): NotificationFeedData | nul
           pendingApprovals: countOrNull(countsRaw.pendingApprovals),
           degraded: countsRaw.degraded === true,
         };
+  const scope: NotificationFeedScope = raw.scope === 'employee' ? 'employee' : 'global';
   return {
     rows: raw.items,
     sources,
     counts,
+    stalledTotal: countOrNull(raw.stalledTotal),
+    scope,
+    employeeScope:
+      scope === 'employee' ? (raw.employeeScope === 'ok' ? 'ok' : 'degraded') : 'skipped',
     fetchedAt: textOrNull(raw.fetchedAt, 120),
   };
 }
@@ -331,19 +388,25 @@ export function notificationFeedDataOf(raw: unknown): NotificationFeedData | nul
  * 其它情况（列表 ok / 列表有行 / 计数未知）一律不合成。
  */
 export function summaryNotificationItem(
-  data: Pick<NotificationFeedData, 'counts' | 'sources'>,
+  data: Pick<NotificationFeedData, 'counts' | 'sources'> & {
+    scope?: NotificationFeedScope;
+  },
   items: readonly NotificationItemView[],
 ): NotificationItemView | null {
   if (data.sources.approvals !== 'degraded') return null;
   if (items.some((item) => item.kind === 'approval')) return null;
   const pending = data.counts?.pendingApprovals ?? null;
   if (pending === null || pending <= 0) return null;
+  const employeeScope = data.scope === 'employee';
   return {
     key: 'summary:pending-approvals',
     kind: 'summary',
     kindLabel: notificationKindLabel('summary'),
-    title: `${pending} 条待审批`,
-    subtitle: '审批列表暂不可用，仅显示计数',
+    // 员工视图里的 counts 是全平台口径：合成行也必须说清，不冒充该员工专属。
+    title: `${employeeScope ? '全平台 ' : ''}${pending} 条待审批`,
+    subtitle: employeeScope
+      ? '全平台审批列表暂不可用，仅显示全平台计数'
+      : '审批列表暂不可用，仅显示计数',
     sessionId: null,
     employeeId: null,
     createdAt: null,
@@ -358,8 +421,9 @@ function sortKeyOf(item: NotificationItemView): number | null {
 
 const KIND_RANK: Readonly<Record<NotificationKind, number>> = {
   approval: 0,
-  proactive: 1,
-  summary: 2,
+  stalled: 1,
+  proactive: 2,
+  summary: 3,
 };
 
 /**
@@ -405,6 +469,9 @@ export function buildNotificationCenterView(data: NotificationFeedData): Notific
     items,
     sources: data.sources,
     counts: data.counts,
+    stalledTotal: data.stalledTotal,
+    scope: data.scope,
+    employeeScope: data.employeeScope,
     fetchedAt: data.fetchedAt,
   };
 }
@@ -438,12 +505,41 @@ export function notificationDegradedLabel(
   return `部分来源暂不可用（${degraded.map((name) => SOURCE_LABELS[name]).join('、')}）`;
 }
 
-/** 待办计数摘要条：未知就明说未知，不回落 0。 */
-export function notificationCountsLabel(counts: NotificationCenterCounts | null): string {
-  if (counts === null) return '待办计数暂不可用';
-  const note = counts.degraded ? '（部分子查询读失败）' : '';
-  if (counts.pendingApprovals === null) return `待审批数量未知${note}`;
-  return `待审批 ${counts.pendingApprovals} 条${note}`;
+/**
+ * 归属边界说明（只有「给了员工但会话集合读不到 / 超过 500 条上限」时出现）：
+ * 用户必须知道审批/待生效行为什么空了，以及上方计数是全平台而非本员工。
+ */
+export function notificationScopeLabel(
+  scope: NotificationFeedScope,
+  employeeScope: NotificationScopeState,
+): string | null {
+  if (scope !== 'employee' || employeeScope !== 'degraded') return null;
+  return '审批归属暂不可确认（本员工会话读取失败或超过 500 条上限），已隐藏审批/待生效行；上方计数为全平台口径';
+}
+
+/**
+ * 待办计数摘要条：未知就明说未知，不回落 0。
+ * 员工视图（scope='employee'）里这些计数是**全平台**口径 ⇒ 前缀「全平台」，
+ * 不冒充「该员工的待办数」。
+ * `stalledTotal` 已知时追加「待生效 N 条」；null（未知）时不追加，绝不写成 0。
+ */
+export function notificationCountsLabel(
+  counts: NotificationCenterCounts | null,
+  scope: NotificationFeedScope = 'global',
+  stalledTotal: number | null = null,
+): string {
+  let label: string;
+  if (counts === null) {
+    label = '待办计数暂不可用';
+  } else {
+    const note = counts.degraded ? '（部分子查询读失败）' : '';
+    label =
+      counts.pendingApprovals === null
+        ? `待审批数量未知${note}`
+        : `待审批 ${counts.pendingApprovals} 条${note}`;
+  }
+  if (stalledTotal !== null) label += ` · 待生效 ${stalledTotal} 条`;
+  return scope === 'employee' ? `全平台${label}` : label;
 }
 
 /** 条目时间展示（无时间 ⇒ 空串，组件据此隐藏时间列）。 */

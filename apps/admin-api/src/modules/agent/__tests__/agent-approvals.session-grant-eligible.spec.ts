@@ -13,6 +13,8 @@
  * 断言层级：单测 / 内存替身——只证明「读面投影与判定透传」这一分支成立，
  * 不证明真实进程内持久化与浏览器路径。
  */
+import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import { UserRole } from "../../users/entities/user.entity";
 import { AgentController } from "../agent.controller";
 import type { AgentApproval } from "../entities/agent-approval.entity";
 import {
@@ -114,21 +116,49 @@ describe("R295-B · GET sessions/:id/approvals 投影 sessionGrantEligible", () 
     policyFingerprint: "c".repeat(64),
   };
 
+  /**
+   * C9：读面改成**白名单投影**（方法级放行 USER 后，整行不再随 `...row` 出域）。
+   * 这里逐字段钉住「保留了哪些」：admin-web 审批表读 approvalKey/status/toolName/
+   * reason/preview/argsDigest/decidedBy/decidedAt/consumedAt/createdAt/
+   * sessionGrantEligible，缺一个页面就退化；多一个就是管理面外溢。
+   */
   const ROW_FIELDS = [
+    "id",
     "approvalKey",
     "status",
+    "scope",
     "toolName",
     "sessionId",
     "reason",
-    "scope",
     "argsDigest",
     "preview",
-    "policyFingerprint",
+    "decidedBy",
+    "decidedAt",
+    "consumedAt",
+    "createdAt",
   ] as const;
 
-  it("两条行各带匹配的 sessionGrantEligible，原有字段一个不少", async () => {
+  /** 管理面字段：白名单投影后**不允许**出现在响应里。 */
+  const MANAGEMENT_FIELDS = [
+    "policyFingerprint",
+    "revokedAt",
+    "revokedBy",
+    "requiredApprovers",
+    "cosignStatus",
+    "expiresAt",
+  ] as const;
+
+  const ADMIN = {
+    id: 1,
+    username: "admin",
+    email: "admin@example.test",
+    role: UserRole.ADMIN,
+    isActive: true,
+  } as AuthUser;
+
+  it("两条行各带匹配的 sessionGrantEligible，白名单字段齐全、管理面字段不出域", async () => {
     const { ctl, approvals } = harness([eligibleRow, excludedRow]);
-    const out = await ctl.listApprovals("s-1");
+    const out = await ctl.listApprovals("s-1", ADMIN);
 
     expect(approvals.listForSession).toHaveBeenCalledWith("s-1");
     expect(out).toHaveLength(2);
@@ -137,13 +167,31 @@ describe("R295-B · GET sessions/:id/approvals 投影 sessionGrantEligible", () 
     expect(first.sessionGrantEligible).toBe(true);
     expect(second.sessionGrantEligible).toBe(false);
 
-    // 原有字段逐值保留（spread 投影，不挑字段丢字段）。
-    expect(first).toMatchObject(eligibleRow);
-    expect(second).toMatchObject(excludedRow);
+    // 白名单字段逐值保留（理由/预览/摘要/工具名都还在）。
+    expect(first).toMatchObject({
+      approvalKey: eligibleRow.approvalKey,
+      toolName: eligibleRow.toolName,
+      reason: eligibleRow.reason,
+      status: eligibleRow.status,
+      scope: eligibleRow.scope,
+      argsDigest: eligibleRow.argsDigest,
+      preview: eligibleRow.preview,
+    });
+    expect(second).toMatchObject({
+      approvalKey: excludedRow.approvalKey,
+      toolName: excludedRow.toolName,
+      scope: excludedRow.scope,
+    });
     for (const field of ROW_FIELDS) {
       expect(first).toHaveProperty(field);
       expect(second).toHaveProperty(field);
     }
+    // 管理面字段显式剔除（策略指纹曾是 `...row` 顺带出域的字段）。
+    for (const field of MANAGEMENT_FIELDS) {
+      expect(first).not.toHaveProperty(field);
+      expect(second).not.toHaveProperty(field);
+    }
+    expect(first).not.toHaveProperty("policyFingerprint");
 
     // 新字段是只读投影，不回写源行对象。
     expect(eligibleRow).not.toHaveProperty("sessionGrantEligible");
@@ -152,7 +200,7 @@ describe("R295-B · GET sessions/:id/approvals 投影 sessionGrantEligible", () 
 
   it("判定随工具名走：update_task 落在 false 位，toolName 原样回传", async () => {
     const { ctl } = harness([excludedRow]);
-    const [out] = await ctl.listApprovals("s-1");
+    const [out] = await ctl.listApprovals("s-1", ADMIN);
     expect(out.toolName).toBe("update_task");
     expect(out.sessionGrantEligible).toBe(false);
   });

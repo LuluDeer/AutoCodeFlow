@@ -1,5 +1,6 @@
 /**
  * 数字员工中栏（ADR-054）：选中员工的身份条、历史会话片与对话面；
+ * ALLOW: 中栏同时在位地聚合身份条 / 历史会话分页 / 会话标题编辑 / 派活输入四组交互，共用同一份选中员工与分页状态；拆分需先抽出会话行组件，属独立重构任务。
  * 未开会话时是招呼 + 派活输入（Enter 发送、Shift+Enter 换行），
  * 已开会话交给 SessionPane。数据与动作在 useEmployeeDesk。
  */
@@ -24,6 +25,12 @@ import {
 import { tEmployee } from './texts';
 import { tSessionSearch } from './employee-session-search-texts';
 import { tSessionArchive } from './employee-session-archive-texts';
+import {
+  isManuallyNamedTitle,
+  sessionTitleCountText,
+  validateSessionTitleDraft,
+} from './session-title';
+import { tSessionTitle } from './session-title-texts';
 
 export interface EmployeeCenterProps {
   active: boolean;
@@ -57,6 +64,22 @@ export interface EmployeeCenterProps {
   archivedSessionIds?: readonly string[];
   /** C1：检索命中定位的步骤序号（交给 SessionPane 滚动 + 高亮）。 */
   focusSeq?: number | null;
+  /**
+   * C3：重命名会话标题（父级 hook 负责 API；未接线时入口隐藏并说明）。
+   * 返回 `{ok:false,error}` 表示失败：UI 保留编辑态与原始标题，只显示错误。
+   */
+  onRenameSession?: (
+    sessionId: string,
+    title: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** C3：重新生成自动标题（`titleSource === 'user'` 时不显示该入口）。 */
+  onRegenerateSessionTitle?: (
+    sessionId: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** C3：正在提交改名的会话（提交中输入/按钮禁用）。 */
+  renamingSessionId?: string | null;
+  /** C3：正在重新生成标题的会话。 */
+  regeneratingSessionId?: string | null;
 }
 
 export default function EmployeeCenter({
@@ -84,6 +107,10 @@ export default function EmployeeCenter({
   archivedThreadIds,
   archivedSessionIds,
   focusSeq,
+  onRenameSession,
+  onRegenerateSessionTitle,
+  renamingSessionId,
+  regeneratingSessionId,
 }: EmployeeCenterProps): React.JSX.Element {
   const [memoriesOpen, setMemoriesOpen] = useState(false);
   /** C2：哪一条会话正在等二次确认（点「归档」→「确认归档 / 取消」）。 */
@@ -91,12 +118,57 @@ export default function EmployeeCenter({
   // C9：过滤只作用于已加载项（标题关键词 + 状态），切换员工即清空，避免串号。
   const [sessionQuery, setSessionQuery] = useState('');
   const [sessionStatus, setSessionStatus] = useState('');
+  // C3：当前会话标题的内联编辑态（草稿/错误；成功收起，失败保留原值 + 编辑态）。
+  const [titleEditing, setTitleEditing] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [titleError, setTitleError] = useState<string | null>(null);
   const employeeId = selected?.employeeId ?? null;
   useEffect(() => { setSessionQuery(''); setSessionStatus(''); setConfirmArchiveId(null); }, [employeeId]);
+  useEffect(() => {
+    setTitleEditing(false);
+    setTitleDraft('');
+    setTitleError(null);
+  }, [openSessionId, employeeId]);
   const loadedSessions = sessions.data ?? [];
   const visibleSessions = filterLoadedSessions(loadedSessions, { query: sessionQuery, status: sessionStatus });
   const loadedStatuses = loadedSessionStatuses(loadedSessions);
   const pageSummary = sessionPageSummary(loadedSessions, sessionsTotal);
+  // C3：当前会话行 = 标题栏的唯一数据源（列表行带 titleSource，未加载时按未知处理）。
+  const openSessionRow = openSessionId
+    ? loadedSessions.find((item) => item.sessionId === openSessionId) ?? null
+    : null;
+  const manuallyNamed = isManuallyNamedTitle(openSessionRow?.titleSource);
+  const titleDraftState = validateSessionTitleDraft(titleDraft);
+  const titleSubmitting = Boolean(openSessionId) && renamingSessionId === openSessionId;
+  const titleRegenerating = Boolean(openSessionId) && regeneratingSessionId === openSessionId;
+  const titleControlsAvailable = Boolean(onRenameSession || onRegenerateSessionTitle);
+  const beginTitleEdit = () => {
+    setTitleDraft(openSessionRow?.title ?? '');
+    setTitleError(null);
+    setTitleEditing(true);
+  };
+  const cancelTitleEdit = () => {
+    setTitleEditing(false);
+    setTitleDraft('');
+    setTitleError(null);
+  };
+  const saveTitleEdit = async () => {
+    if (!openSessionId || !onRenameSession || titleSubmitting) return;
+    if (!titleDraftState.valid) return;
+    const result = await onRenameSession(openSessionId, titleDraftState.title);
+    if (result.ok) {
+      cancelTitleEdit();
+      return;
+    }
+    // 失败：保留编辑态与草稿（原列表值也没被改），只显示可读错误。
+    setTitleError(result.error);
+  };
+  const regenerateTitle = async () => {
+    if (!openSessionId || !onRegenerateSessionTitle || titleRegenerating) return;
+    setTitleError(null);
+    const result = await onRegenerateSessionTitle(openSessionId);
+    if (!result.ok) setTitleError(result.error);
+  };
   return (
     <section className="flex min-h-0 min-w-0 flex-col">
       {!selected ? (
@@ -184,6 +256,7 @@ export default function EmployeeCenter({
                   <div key={session.sessionId} className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
+                      data-testid="employee-session-row"
                       onClick={() => onOpenSession(session.sessionId)}
                       aria-current={openSessionId === session.sessionId}
                       className={cn(
@@ -197,6 +270,15 @@ export default function EmployeeCenter({
                         {session.title ?? tEmployee('employee.center.untitled')}
                       </span>
                       <span className="text-fg-subtle">{sessionStatusText(session.status)}</span>
+                      {isManuallyNamedTitle(session.titleSource) ? (
+                        <span
+                          data-testid="employee-session-title-row-manual"
+                          title={tSessionTitle('title.manualHint')}
+                          className="rounded bg-accent-soft px-1 text-ui-xs text-accent"
+                        >
+                          {tSessionTitle('title.manualBadge')}
+                        </span>
+                      ) : null}
                       {archived ? (
                         <span className="rounded bg-warning-soft px-1 text-ui-xs text-warning">
                           {tSessionArchive('archive.badge')}
@@ -245,7 +327,7 @@ export default function EmployeeCenter({
             )}
           </div>
           {loadedSessions.length > 0 ? (
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pb-2">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pb-2">
               <Input
                 inputSize="sm"
                 value={sessionQuery}
@@ -290,6 +372,134 @@ export default function EmployeeCenter({
                   </Button>
                 ) : null}
               </div>
+            </div>
+          ) : null}
+          {openSessionId && openSessionRow ? (
+            <div
+              data-testid="employee-session-title-bar"
+              className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border-subtle px-4 py-2"
+            >
+              {titleEditing ? (
+                <>
+                  <Input
+                    inputSize="sm"
+                    data-testid="employee-session-title-input"
+                    aria-label={tSessionTitle('title.inputLabel')}
+                    placeholder={tSessionTitle('title.placeholder')}
+                    value={titleDraft}
+                    disabled={titleSubmitting}
+                    onChange={(e) => {
+                      setTitleDraft(e.target.value);
+                      setTitleError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      // Enter 保存 / Esc 取消（输入法组合期间的 Enter 不触发保存）。
+                      if (e.key === 'Enter') {
+                        if (e.nativeEvent.isComposing) return;
+                        e.preventDefault();
+                        void saveTitleEdit();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        cancelTitleEdit();
+                      }
+                    }}
+                    className="w-64"
+                  />
+                  <span className="text-ui-xs tabular-nums text-fg-subtle">
+                    {sessionTitleCountText(titleDraftState.length)}
+                  </span>
+                  {titleDraftState.hint ? (
+                    <span data-testid="employee-session-title-hint" className="text-ui-xs text-warning">
+                      {titleDraftState.hint}
+                    </span>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="xs"
+                    data-testid="employee-session-title-save"
+                    disabled={!titleDraftState.valid || titleSubmitting}
+                    loading={titleSubmitting}
+                    onClick={() => void saveTitleEdit()}
+                  >
+                    {titleSubmitting ? tSessionTitle('title.saving') : tSessionTitle('title.save')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    data-testid="employee-session-title-cancel"
+                    disabled={titleSubmitting}
+                    onClick={cancelTitleEdit}
+                  >
+                    {tSessionTitle('title.cancel')}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <span
+                    data-testid="employee-session-title-current"
+                    className="min-w-0 max-w-80 truncate text-ui-xs text-fg-secondary"
+                  >
+                    {tSessionTitle(
+                      'title.current',
+                      openSessionRow.title ?? tSessionTitle('title.untitled'),
+                    )}
+                  </span>
+                  {manuallyNamed ? (
+                    <span
+                      data-testid="employee-session-title-manual"
+                      title={tSessionTitle('title.manualHint')}
+                      className="rounded bg-accent-soft px-1 text-ui-xs text-accent"
+                    >
+                      {tSessionTitle('title.manualBadge')}
+                    </span>
+                  ) : null}
+                  {onRenameSession ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      data-testid="employee-session-title-rename"
+                      onClick={beginTitleEdit}
+                    >
+                      {tSessionTitle('title.rename')}
+                    </Button>
+                  ) : null}
+                  {manuallyNamed || !onRegenerateSessionTitle ? null : (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      data-testid="employee-session-title-regenerate"
+                      title={tSessionTitle('title.regenerateHint')}
+                      disabled={titleRegenerating}
+                      loading={titleRegenerating}
+                      onClick={() => void regenerateTitle()}
+                    >
+                      {titleRegenerating
+                        ? tSessionTitle('title.regenerating')
+                        : tSessionTitle('title.regenerate')}
+                    </Button>
+                  )}
+                  {titleControlsAvailable ? null : (
+                    <span
+                      data-testid="employee-session-title-unavailable"
+                      className="text-ui-xs text-fg-subtle"
+                    >
+                      {tSessionTitle('title.renameUnavailable')}
+                    </span>
+                  )}
+                </>
+              )}
+              {titleError ? (
+                <span
+                  data-testid="employee-session-title-error"
+                  className="min-w-0 max-w-80 truncate text-ui-xs text-danger"
+                >
+                  {titleError}
+                </span>
+              ) : null}
             </div>
           ) : null}
           <div className="px-4">

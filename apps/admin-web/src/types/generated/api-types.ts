@@ -2013,7 +2013,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 列出会话的全部审批单 */
+        /**
+         * 列出会话的全部审批单（普通用户仅本人会话）
+         * @description 返回白名单投影：审批键/状态/范围/工具/理由/预览/摘要/处置人/处置时间/申请时间；不含策略指纹等管理面字段。非本人会话与不存在同形 404。
+         */
         get: operations["AgentController_listApprovals"];
         put?: never;
         post?: never;
@@ -20598,6 +20601,11 @@ export interface components {
             threadId: string;
             /** @description 会话标题 */
             title?: string | null;
+            /**
+             * @description 标题来源；user = 用户手工命名（钉住）
+             * @enum {string|null}
+             */
+            titleSource?: "auto" | "fallback" | "user" | null;
         };
         EmployeeDeskSessionListDto: {
             data: components["schemas"]["EmployeeDeskSessionItemDto"][];

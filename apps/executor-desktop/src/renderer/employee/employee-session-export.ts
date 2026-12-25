@@ -48,7 +48,12 @@ const MIN_PERSONA_LINE = 6;
 
 // ── 导出输入（`SessionDetailView` 结构上可直接传入）────────────────────────
 
-export type EmployeeSessionExportDecision = 'grant' | 'deny' | 'pending';
+/**
+ * 审批决定。`expired`（C9）与 `pending` 刻意分开：前者是「有人申请、系统按 TTL
+ * 收口」的**结论**，后者是「还在等人」。合成一个值会让导出文档把
+ * 「没人处理、已过期」写成「待决」，读者会以为还有人在等这件事。
+ */
+export type EmployeeSessionExportDecision = 'grant' | 'deny' | 'pending' | 'expired';
 export type EmployeeSessionExportScope = 'once' | 'session';
 export type EmployeeSessionExportFormat = 'markdown' | 'json';
 
@@ -65,6 +70,8 @@ export interface EmployeeSessionExportApproval {
   preview?: string | null;
   createdAt?: string | null;
   decidedAt?: string | null;
+  /** C9：处置人（谁批/拒的）。缺省表示「未记录」，不假设是当前用户。 */
+  decidedBy?: string | null;
 }
 
 /** 产物行。`EmployeeArtifactView` 结构上可直接传入。 */
@@ -124,6 +131,8 @@ export interface EmployeeSessionExportApprovalRow {
   preview: string;
   createdAt: string | null;
   decidedAt: string | null;
+  /** C9：处置人；空串 = 未记录（渲染层给占位，不编造用户名）。 */
+  decidedBy: string;
 }
 
 export interface EmployeeSessionExportArtifactRow {
@@ -298,6 +307,7 @@ const DECISION_LABELS: Record<EmployeeSessionExportDecision, string> = {
   grant: '批准',
   deny: '拒绝',
   pending: '待决',
+  expired: '已超时',
 };
 
 const SCOPE_LABELS: Record<EmployeeSessionExportScope, string> = {
@@ -336,7 +346,8 @@ function formatSize(bytes: number): string {
 }
 
 function decisionOf(value: unknown): EmployeeSessionExportDecision {
-  return value === 'grant' || value === 'deny' ? value : 'pending';
+  // 非法/未知决定一律回落 pending（历史读面会给「未知状态」，这里不猜）。
+  return value === 'grant' || value === 'deny' || value === 'expired' ? value : 'pending';
 }
 
 function scopeOf(value: unknown): EmployeeSessionExportScope | null {
@@ -400,6 +411,7 @@ export function employeeSessionView(
       preview: clean(str(row.preview)),
       createdAt: cleanOptional(row.createdAt),
       decidedAt: cleanOptional(row.decidedAt),
+      decidedBy: clean(str(row.decidedBy)),
     };
   });
 
@@ -475,6 +487,8 @@ function renderApprovalLines(row: EmployeeSessionExportApprovalRow): string[] {
   if (row.preview !== '') lines.push(`  - 影响预览：${row.preview}`);
   if (row.createdAt) lines.push(`  - 申请时间：${row.createdAt}`);
   if (row.decidedAt) lines.push(`  - 决定时间：${row.decidedAt}`);
+  // 谁批的：审批是「人替系统看一眼」的证据，缺了操作者的导出文档追不了责。
+  if (row.decidedBy !== '') lines.push(`  - 处置人：${row.decidedBy}`);
   return lines;
 }
 

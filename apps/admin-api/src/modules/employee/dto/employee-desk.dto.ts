@@ -175,6 +175,18 @@ export class EmployeeDeskSessionItemDto {
   @ApiPropertyOptional({ nullable: true, description: "会话标题" })
   title: string | null;
 
+  /**
+   * 标题来源（Wave 28 C3 投影补口）：`auto` | `fallback` | `user` | null。
+   * `user` = 用户手工命名（钉住，自动标题不再覆盖）——桌面端据此显示
+   * 「已手动命名」并隐藏「重新生成」。存量行/未生成标题为 null。
+   */
+  @ApiPropertyOptional({
+    nullable: true,
+    enum: ["auto", "fallback", "user"],
+    description: "标题来源；user = 用户手工命名（钉住）",
+  })
+  titleSource: string | null;
+
   @ApiProperty({ description: "会话状态" })
   status: string;
 

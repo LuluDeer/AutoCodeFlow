@@ -3161,6 +3161,39 @@ contextBridge.exposeInMainWorld('electronAPI', {
         (data) => data,
       );
     },
+    // C3（Wave 28）：会话重命名（PATCH）与重新生成自动标题（POST）。
+    employeeSessionTitleSet: (input: { sessionId: string; title: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionTitleSet', {
+            sessionId: asString(value.sessionId, 64),
+            title: asString(value.title, 255),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionTitleRegenerate: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionTitleRegenerate', {
+            sessionId: asString(value.sessionId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    // C9（Wave 28）：本会话全部审批行（含已决）；USER 仅本人会话。
+    employeeSessionApprovals: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionApprovals', {
+            sessionId: asString(value.sessionId, 64),
+          }),
+        (data) => data,
+      );
+    },
     // Wave 25 C3：员工/授权维度审计时间线（只读；403 独立态）。
     employeeAuditResource: (input: {
       resource: 'employee' | 'employee_grant' | 'employee_grant_request';

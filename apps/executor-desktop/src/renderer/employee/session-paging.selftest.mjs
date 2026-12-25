@@ -56,6 +56,14 @@ const pagingEn = loadTsModule(resolve(here, 'session-paging.ts'), {
   './model': model,
   '../i18n': { resolveRendererLocale: () => 'en' },
 });
+// C3（Wave 28）：EmployeeCenter / useEmployeeDesk 新增会话标题接线，注入真模块。
+const titleTexts = loadTsModule(resolve(here, 'session-title-texts.ts'), {
+  '../i18n': { resolveRendererLocale: () => 'zh' },
+});
+const titlePure = loadTsModule(resolve(here, 'session-title.ts'), {
+  './model': model,
+  './session-title-texts': titleTexts,
+});
 
 let passed = 0;
 function test(name, fn) {
@@ -459,6 +467,8 @@ async function hookTest() {
     './employee-session-archive-view': archiveView,
     './employee-session-search-texts': searchTexts,
     './employee-session-archive-texts': archiveTexts,
+    './session-title': titlePure,
+    './session-title-texts': titleTexts,
     '../components/shell/employee-attention': { rememberEmployeeAttentionSessions: () => {} },
   });
   const Hook = desk.useEmployeeDesk;
@@ -694,6 +704,8 @@ function mountCenter(overrides = {}) {
     './session-paging': paging,
     './employee-session-search-texts': searchTexts,
     './employee-session-archive-texts': archiveTexts,
+    './session-title': titlePure,
+    './session-title-texts': titleTexts,
   }).default;
   const props = {
     active: true,
@@ -751,7 +763,9 @@ test('中栏渲染：加载更多/摘要/仅已加载声明/状态筛选/既有�
 test('中栏过滤：无匹配与「真没有会话」区分，可一键清除', () => {
   const center = mountCenter();
   let markup = center.ui();
-  assert.ok(markup.includes('会话 1'), '未过滤时应列出已加载会话');
+  // Wave 28 C3：打开会话的标题栏也会显示当前会话标题，故按「会话行」标记判定，
+  // 而不是按标题文本出现次数（避免标题栏把断言撑成永真/永假）。
+  assert.ok(markup.includes('data-testid="employee-session-row"'), '未过滤时应列出已加载会话');
 
   const [input] = findByTypeName(center.render(), 'Input');
   assert.ok(input, '应有过滤输入框');
@@ -759,7 +773,10 @@ test('中栏过滤：无匹配与「真没有会话」区分，可一键清除',
   markup = renderToStaticMarkup(center.render());
   assert.ok(markup.includes('已加载的会话里没有匹配项'), '过滤无结果应有专属文案');
   assert.ok(markup.includes('清除筛选'), '应给一键清除');
-  assert.ok(!markup.includes('会话 1'), '过滤无结果时不应渲染任何已加载行');
+  assert.ok(
+    !markup.includes('data-testid="employee-session-row"'),
+    '过滤无结果时不应渲染任何已加载行',
+  );
   assert.ok(
     !markup.includes('与该员工还没有会话记录'),
     '过滤无结果不得冒充「真没有会话」的空态',

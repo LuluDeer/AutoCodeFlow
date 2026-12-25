@@ -1,4 +1,5 @@
 /**
+ * ALLOW: 会话面聚合消息流 / 待办审批 / 审批历史 / 产物与导出多个小节，共享同一会话订阅与滚动锚点；拆分属独立重构任务。
  * 员工会话对话面（ADR-054 一期）：detail 轮询渲染 steps/toolCalls、
  * 多轮发送、steer、取消、审批卡（grant/deny + scope + phrase）。
  *
@@ -29,9 +30,18 @@ import * as api from './api';
 import {
   isTerminalStatus,
   shouldPollDetail,
+  type EmployeeArtifactView,
   type PendingApprovalView,
   type SessionDetailView,
 } from './model';
+import {
+  SessionApprovalHistory,
+  type ApprovalHistoryState,
+} from './SessionApprovalHistory';
+import {
+  mergeApprovalsForExport,
+  type SessionApprovalHistoryRow,
+} from './session-approval-history-view';
 import { tEmployee, type EmployeeTextKey } from './texts';
 import {
   emptyEmployeeStreamState,
@@ -140,6 +150,15 @@ export default function SessionPane({
   const streamRef = useRef<EmployeeStreamState>(stream);
   const [sse, setSse] = useState<{ live: boolean; failures: number }>({ live: false, failures: 0 });
   const [approvals, setApprovals] = useState<PendingApprovalView[]>([]);
+  /**
+   * C9：本会话审批**历史**（含已决行）。与 pending 分开存：一个是「还要我点什么」，
+   * 一个是「当时批成什么」，合成一个数组就分不清哪行还能操作了。
+   */
+  const [approvalHistory, setApprovalHistory] = useState<SessionApprovalHistoryRow[]>([]);
+  const [historyState, setHistoryState] = useState<ApprovalHistoryState>('loading');
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  /** C14：产物由 SessionArtifactsSection 自取后回传，导出按钮据此写产物清单。 */
+  const [artifacts, setArtifacts] = useState<EmployeeArtifactView[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [approvalError, setApprovalError] = useState<string | null>(null);
@@ -227,6 +246,21 @@ export default function SessionPane({
     } catch (err) {
       if (aliveRef.current) setApprovalError(api.employeeErrorMessage(err));
     }
+    // C9：审批历史单独取、单独失败——历史读不到不该让 pending 区块也变成错误，
+    // 反之亦然（两个区块各自可重试）。
+    try {
+      const history = await api.listSessionApprovalHistory(sessionId);
+      if (aliveRef.current) {
+        setApprovalHistory(history);
+        setHistoryState('ready');
+        setHistoryError(null);
+      }
+    } catch (err) {
+      if (aliveRef.current) {
+        setHistoryState('error');
+        setHistoryError(api.employeeErrorMessage(err));
+      }
+    }
   }, [sessionId, onStatusChange, applyStream, fillFromCache]);
 
   // C4：outbox 补发专用直发（抽到 employee-send-direct.ts，避免主组件函数体超限）。
@@ -240,6 +274,11 @@ export default function SessionPane({
     applyStream(emptyEmployeeStreamState());
     setSse({ live: false, failures: 0 });
     setApprovals([]);
+    // 切会话：历史与产物都不许串号（产物回传值一并清空，由新会话重新加载）。
+    setApprovalHistory([]);
+    setHistoryState(active ? 'loading' : 'ready');
+    setHistoryError(null);
+    setArtifacts(null);
     setShowingCache(false);
     if (!active) return;
     setLoading(true);
@@ -330,7 +369,11 @@ export default function SessionPane({
         {status ? <Badge tone={statusTone(status)}>{sessionStatusText(status)}</Badge> : null}
         <EmployeeSessionExportButton
           detail={detail}
-          approvals={approvals}
+          // C9 + C14：审批段 = 待决 ∪ 已决（按 approvalKey 去重，已决覆盖待决），
+          // 产物段 = SessionArtifactsSection 回传的已加载列表；两者缺一，导出的
+          // 「审批数/产物数」就会在用户看得出有内容时显示 0。
+          approvals={mergeApprovalsForExport(approvals, approvalHistory)}
+          artifacts={artifacts}
           employee={{ name: employeeName ?? null }}
           label={tEmployee('employee.export.markdown')}
           jsonLabel={tEmployee('employee.export.json')}
@@ -389,7 +432,11 @@ export default function SessionPane({
           employeeAvatar={employeeAvatar}
           highlightSeq={highlightSeq} scrollRef={scrollRef} focusSeq={focusSeq ?? null} sessionKey={sessionId}
         />
-        <SessionArtifactsSection sessionId={sessionId} active={active} />
+        <SessionArtifactsSection
+          sessionId={sessionId}
+          active={active}
+          onArtifactsLoaded={setArtifacts}
+        />
         <EmployeeLocalFileAsk sessionId={sessionId} active={active} />
         <EmployeeLocalDirectoryAsk sessionId={sessionId} active={active} />
         {detail?.session.summary ? (
@@ -415,6 +462,14 @@ export default function SessionPane({
           phrases={phrases}
           onPhrasesChange={setPhrases}
           run={run}
+        />
+
+        {/* C9：已决审批只读历史（写入口仍在上面「待审批」区块，这里没有按钮）。 */}
+        <SessionApprovalHistory
+          rows={approvalHistory}
+          state={historyState}
+          error={historyError}
+          onRetry={() => void refresh()}
         />
       </div>
 

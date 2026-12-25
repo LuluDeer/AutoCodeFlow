@@ -105,11 +105,16 @@ export interface EmployeeThreadEvaluationSnapshot {
 /**
  * 工位历史读面（§2.2C）：某员工 × 当前用户的会话历史行。
  * 只关联有 `session_id` 的 user 主体线程，join `agent_sessions` 取标题/状态/时间。
+ * `titleSource`（Wave 28 C3 投影补口）：客户端要靠它区分「用户手工命名」（
+ * `'user'`，钉住、不显示「重新生成」）与自动标题；详情面（AgentSession 实体）
+ * 本就带该列，列表面此前只 select 了 title/status/时间，故在此补一列，其余不变。
  */
 export interface EmployeeDeskSessionHistoryRow {
   sessionId: string;
   threadId: string;
   title: string | null;
+  /** `agent_sessions.titleSource`：`auto` | `fallback` | `user` | null（存量/未生成）。 */
+  titleSource: string | null;
   status: string;
   createdAt: Date;
   lastActiveAt: Date | null;
@@ -458,6 +463,7 @@ export class EmployeeThreadService {
               t."session_id" AS "sessionId",
               t."last_active_at" AS "lastActiveAt",
               s."title" AS "title",
+              s."titleSource" AS "titleSource",
               s."status" AS "status",
               s."createdAt" AS "createdAt"
          FROM "agent_thread" t

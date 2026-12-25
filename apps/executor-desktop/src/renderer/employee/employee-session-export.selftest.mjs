@@ -801,5 +801,46 @@ await test('结构护栏：不读 provider/apiKey、无 href 字面量、复用 
   eq(withApprovals.artifacts[0].executionId, 'e', 'EmployeeArtifactView 结构兼容');
 });
 
+// ── ②b C9：已决审批的导出补全（处置人 + 超时决定） ──────────────────────────
+await test('C9：审批段带处置人、expired 独立成「已超时」，且不带审批键', () => {
+  const detail = {
+    session: { id: SESSION_ID, status: 'succeeded', title: 'T', summary: '', errorMessage: '', waitingFor: '' },
+    steps: [],
+    toolCalls: [],
+    childrenCount: 0,
+    approvals: [
+      // 历史读面（session-approval-history-view）合并出来的行：多带 approvalKey。
+      { approvalKey: 'apr-1', toolName: 'update_task', decision: 'grant', scope: 'once', reason: 'r', createdAt: '2026-01-02T03:00:00.000Z', decidedAt: '2026-01-02T03:01:00.000Z', decidedBy: 'u1' },
+      { approvalKey: 'apr-2', toolName: 'notify.send', decision: 'expired', scope: 'session', reason: 'r2', createdAt: '2026-01-02T03:02:00.000Z', decidedBy: null },
+    ],
+    artifacts: [],
+  };
+  const md = X.employeeSessionMarkdown(detail, { exportedAt: '2026-01-02T05:00:00.000Z' });
+  check(md.includes('处置人：u1'), '处置人进 Markdown 审批段');
+  check(md.includes('决定：已超时（expired）'), 'expired 有独立中文标签，不写成待决');
+  check(!md.includes('apr-1') && !md.includes('apr-2'), '审批键不因新增字段而泄漏');
+  // 未记录处置人时不写空的「处置人：」行（留白会被读成「系统批的」）。
+  eq((md.match(/处置人：/g) ?? []).length, 1, '缺 decidedBy 的行不输出处置人行');
+
+  const json = X.employeeSessionJson(detail, { exportedAt: '2026-01-02T05:00:00.000Z' });
+  eq(json.approvals.map((a) => a.decision), ['grant', 'expired'], 'JSON 决定序列');
+  eq(json.approvals.map((a) => a.decisionLabel), ['批准', '已超时'], 'JSON 中文标签');
+  eq(json.approvals[0].decidedBy, 'u1', 'JSON 带处置人');
+  eq(json.approvals[1].decidedBy, '', '缺处置人 → 空串（未记录）');
+  check(!('approvalKey' in json.approvals[0]), 'JSON 审批行仍不带 approvalKey');
+});
+
+await test('C9：非法/未知 decision 仍回落 pending（向后兼容旧调用方）', () => {
+  const view = X.employeeSessionView({
+    session: { id: SESSION_ID, status: 'succeeded', title: '', summary: '', errorMessage: '', waitingFor: '' },
+    steps: [],
+    toolCalls: [],
+    childrenCount: 0,
+    approvals: [{ toolName: 't', decision: 'maybe', decidedBy: 'u9' }],
+  }, { exportedAt: '2026-01-02T05:00:00.000Z' });
+  eq(view.approvals[0].decision, 'pending', '未知 decision → pending');
+  eq(view.approvals[0].decidedBy, 'u9', '处置人原样保留（旧调用方也能带）');
+});
+
 // ── 汇总 ──────────────────────────────────────────────────────────────────
 console.log(`employee-session-export selftest: ${passed} passed`);

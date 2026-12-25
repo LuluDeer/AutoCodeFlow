@@ -52,6 +52,14 @@ import {
   type SessionPageInput,
   type SessionPageView,
 } from './session-paging';
+import {
+  normalizeApprovalHistoryView,
+  type SessionApprovalHistoryRow,
+} from './session-approval-history-view';
+import {
+  normalizeEmployeeSessionTitleView,
+  type EmployeeSessionTitleView,
+} from './session-title';
 
 type InvokeFn = (...args: unknown[]) => Promise<unknown>;
 
@@ -328,6 +336,37 @@ export async function cancelSession(sessionId: string): Promise<void> {
   await callData('employeeCancelSession', [{ sessionId }]);
 }
 
+/**
+ * C3：重命名会话标题（主进程 PATCH /api/agent/session-title/:sessionId）。
+ * 成功返回后端视图 `{title,titleSource:'user',titleGeneratedAt}`；坏形状抛
+ * 「响应格式异常」而不是伪造标题。校验/trim 在调用方（hook）与主进程各做一次。
+ */
+export async function setEmployeeSessionTitle(
+  sessionId: string,
+  title: string,
+): Promise<EmployeeSessionTitleView> {
+  const view = normalizeEmployeeSessionTitleView(
+    await callData('employeeSessionTitleSet', [{ sessionId, title }]),
+  );
+  if (!view) throw new Error(tEmployee('employee.error.badShape'));
+  return view;
+}
+
+/**
+ * C3：重新生成自动标题（主进程 POST /api/agent/session-title/:sessionId/regenerate）。
+ * 后端在 `titleSource === 'user'` 时原样返回当前视图（不覆盖手工标题）——
+ * 渲染层据此隐藏入口，本函数不额外拦截。
+ */
+export async function regenerateEmployeeSessionTitle(
+  sessionId: string,
+): Promise<EmployeeSessionTitleView> {
+  const view = normalizeEmployeeSessionTitleView(
+    await callData('employeeSessionTitleRegenerate', [{ sessionId }]),
+  );
+  if (!view) throw new Error(tEmployee('employee.error.badShape'));
+  return view;
+}
+
 export async function steerSession(sessionId: string, content: string): Promise<void> {
   await callData('employeeSteerSession', [{ sessionId, content }]);
 }
@@ -336,6 +375,21 @@ export async function listSessionApprovals(sessionId: string): Promise<PendingAp
   const view = normalizePendingApprovals(await callData('listPendingApprovals', [100]), sessionId);
   if (!view) throw new Error(tEmployee('employee.error.badShape'));
   return view;
+}
+
+/**
+ * C9：本会话**全部**审批行（含已决）。与 listSessionApprovals（待办，来自
+ * `/agent/approvals/pending` 再按会话过滤）是两条不同的面：待办回答「还要我点什么」，
+ * 这条回答「当时批成什么」。后端权限：ADMIN 全量 / USER 仅本人会话。
+ */
+export async function listSessionApprovalHistory(
+  sessionId: string,
+): Promise<SessionApprovalHistoryRow[]> {
+  const rows = normalizeApprovalHistoryView(
+    await callData('employeeSessionApprovals', [{ sessionId }]),
+  );
+  if (!rows) throw new Error(tEmployee('employee.error.badShape'));
+  return rows;
 }
 
 export async function decideApproval(input: {

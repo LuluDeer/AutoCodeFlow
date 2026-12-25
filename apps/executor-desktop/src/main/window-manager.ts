@@ -21,6 +21,11 @@ import { normalizeHistoryNotificationLink } from './notifier-rules';
 // R31：acf:// 系统深链的白名单 detail（与 renderer TabSwitchDetail 同形）。
 import type { TabSwitchDetailLike } from './deeplink';
 import { resolveUiLanguage } from './ui-language';
+// C5：渲染进程崩溃恢复的**次数闸门**（纯决策层，selftest 直接驱动）。
+import {
+  createRendererCrashRecovery,
+  type RendererCrashRecovery,
+} from './renderer-crash-recovery';
 import {
   CLOSE_TIP_MARKER_FILE,
   CLOSE_TIP_STORAGE_KEY,
@@ -204,21 +209,68 @@ function sendTabWhenReady(win: BrowserWindow, payload: unknown): void {
 }
 
 /**
- * UIAUD-B1-P1-1：渲染进程崩溃自动恢复。
+ * UIAUD-B1-P1-1 / C5：渲染进程崩溃恢复（**带次数闸门**）。
  *
  * 四页窗口只有一份本地入口页（dev = VITE_DEV_SERVER_URL+hash，prod =
  * loadFile index.html）——崩溃后直接按**创建时的同一入口**重新加载即可，
- * Tab 由渲染层 localStorage 记忆自行恢复。这里没有 data: fallback 页，
- * 因此「reload 当前 URL」与「重载入口页」语义一致且安全；独立工作台窗口
- * （workbench-window.ts）有 data: fallback，恢复策略不同，勿合并。
- * 重复崩溃则交回用户（窗口保留、可手动重启应用），主进程不做无限重载循环。
+ * Tab 由渲染层 localStorage 记忆自行恢复；重试目标（`rendererPageUrl`）与
+ * 首次加载是**同一份基址**，因此用户点 fallback 页的「重新载入」过的也是
+ * 既有 `will-navigate` 白名单（入口页本身）。
+ *
+ * 头注此前写着「重复崩溃则交回用户、不做无限重载循环」，代码却是无条件
+ * `loadPage` —— 确定性的渲染崩溃于是变成「崩 → reload → 崩」无限循环。现在
+ * 决策下沉到 `renderer-crash-recovery.ts`（纯模块，selftest 逐值驱动）：
+ * 30s 内最多自动重载 2 次；超限改为**本地静态 `data:` fallback 页**（崩溃
+ * 原因 + 手动「重新载入」按钮，用户点击才导航回入口页）+ 一条明确「已停止
+ * 自动恢复」的 warn；`did-finish-load` 后稳定 30s 才清空计数；窗口 `closed`
+ * 时 `dispose()` 清定时器。独立工作台窗口（workbench-window.ts）加载的是远端
+ * 工作台地址、已有自己的 `data:` fallback，恢复策略不同，**勿合并**。
  */
+function rendererPageUrl(page: string): string {
+  const base = rendererBaseUrl();
+  // 与 loadPage 的两个分支逐字对齐：dev = `${base}#${page}`，prod = 入口页 `loadFile` + hash。
+  return base ? `${base}#${page}` : `${pathToFileURL(resolveRendererIndex()).toString()}#${page}`;
+}
+
+/** 静态 fallback 页（`data:text/html`，无远程资源；HTML 由纯模块转义后给出）。 */
+function loadRendererFallbackPage(win: BrowserWindow, html: string): void {
+  void win
+    .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+    .catch((error: unknown) => {
+      log.warn(
+        `Renderer fallback page failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+}
+
 function installRendererCrashRecovery(win: BrowserWindow, label: string, page: string): void {
+  const recovery: RendererCrashRecovery = createRendererCrashRecovery({
+    label,
+    retryUrl: rendererPageUrl(page),
+    // 两个原语都再判一次销毁：事件可能排在一个已 closed 的窗后面。
+    loadPage: () => {
+      if (!win.isDestroyed()) loadPage(win, page);
+    },
+    loadFallback: (html) => {
+      if (!win.isDestroyed()) loadRendererFallbackPage(win, html);
+    },
+    log: { warn: (message: string) => log.warn(message) },
+  });
+
   win.webContents.on('render-process-gone', (_event, details) => {
+    // 每次都留一行（销毁后的崩溃同样值得排障，与旧行为一致），但**动作前先判销毁**：
+    // 已 closed 的窗口不再 loadPage / loadFallback。
     log.warn(`Renderer process gone (${label}): reason=${details.reason} exitCode=${details.exitCode}`);
     if (win.isDestroyed()) return;
-    loadPage(win, page);
+    recovery.onCrash(details.reason, details.exitCode);
   });
+  // 稳定加载：did-finish-load 之后 30s 没再崩才清计数；传当前 URL 让控制器区分
+  // 「回到入口页」与「停在 fallback 页」（后者不该把闸门重新打开）。
+  win.webContents.on('did-finish-load', () => {
+    if (win.isDestroyed()) return;
+    recovery.onStableLoad(win.webContents.getURL());
+  });
+  win.once('closed', () => recovery.dispose());
 }
 
 /**

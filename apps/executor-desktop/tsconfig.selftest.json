@@ -161,6 +161,8 @@
     "src/main/acf-console/acf-console.selftest.ts",
     "src/main/acf-console/employee-session.ts",
     "src/main/acf-console/employee-session.selftest.ts",
+    "src/main/acf-console/employee-session-approvals.ts",
+    "src/main/acf-console/employee-session-approvals.selftest.ts",
     "src/main/acf-console/employee-desk.ts",
     "src/main/acf-console/employee-desk.selftest.ts",
     "src/main/acf-console/employee-proactive.selftest.ts",
@@ -241,8 +243,12 @@
     "src/main/acf-console/employee-notification-feed.selftest.ts",
     "src/main/acf-console/employee-taskboard-write.ts",
     "src/main/acf-console/employee-taskboard-write.selftest.ts",
+    "src/main/acf-console/employee-session-title.ts",
+    "src/main/acf-console/employee-session-title.selftest.ts",
     "src/main/global-shortcut.ts",
-    "src/main/global-shortcut.selftest.ts"
+    "src/main/global-shortcut.selftest.ts",
+    "src/main/renderer-crash-recovery.ts",
+    "src/main/renderer-crash-recovery.selftest.ts"
   ],
   "exclude": []
 }

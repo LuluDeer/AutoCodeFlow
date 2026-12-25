@@ -549,6 +549,9 @@ export interface AcfConsoleBridge {
   }) => Promise<AcfConsoleResult<unknown>>;
   employeeSessionArchiveGet: (input: { id: string }) => Promise<AcfConsoleResult<unknown>>;
   employeeSessionArchiveDelete: (input: { id: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionApprovals: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionTitleSet: (input: { sessionId: string; title: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionTitleRegenerate: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
   employeeAuditResource: (input: {
     resource: 'employee' | 'employee_grant' | 'employee_grant_request';
     resourceId: string;

@@ -2,12 +2,13 @@
  * C6（Wave 26）员工抽屉「通知中心」小节（**只读**）。
  *
  * 数据源：acfConsole:employeeNotificationFeed（main/acf-console/employee-notification-feed.ts）
- * 三源合并：待审批 + 员工主动汇报 + 待办计数摘要；合并/排序/去重/已读水位全在
- * notification-center-view.ts 的纯函数里。
+ * 合并：待审批 + 审批已通过待生效 + 员工主动汇报 + 待办计数摘要；合并/排序/去重/
+ * 已读水位全在 notification-center-view.ts 的纯函数里。
  *
  * 纪律（与 EmployeeProactiveSection / EmployeeAuditSection 同源）：
  *  - active=false 不发请求；切员工先清空并 ++seq 作废在途响应（防串号）；
  *  - 来源降级显示「部分来源暂不可用」，**绝不显示 0**；空态才显示「暂无通知」；
+ *  - counts / stalledTotal 是全平台口径：员工视图里加「全平台」前缀，不冒充该员工；
  *  - 只读：没有业务写按钮；「全部已读」只写本机 localStorage 水位（标题里说明）；
  *  - 点条目只有在「有 sessionId 且调用方传了 onOpenSession」时才跳转，否则只展示。
  */
@@ -23,6 +24,7 @@ import {
   notificationCountsLabel,
   notificationDegradedLabel,
   notificationFeedOutcome,
+  notificationScopeLabel,
   notificationTimeLabel,
   readNotificationSeenKeys,
   unreadNotificationKeys,
@@ -73,8 +75,10 @@ function errorText(err: unknown): string {
   return '加载通知中心失败';
 }
 
-function kindTone(kind: NotificationKind): 'warning' | 'neutral' | 'info' {
+function kindTone(kind: NotificationKind): 'warning' | 'danger' | 'neutral' | 'info' {
   if (kind === 'approval') return 'warning';
+  // 待生效 = 审批已通过但尚未生效（用户必须处理的卡点），用 danger 与待审批区分。
+  if (kind === 'stalled') return 'danger';
   if (kind === 'proactive') return 'neutral';
   return 'info';
 }
@@ -206,6 +210,7 @@ export default function EmployeeNotificationCenter({
   const unreadKeys = new Set(unreadNotificationKeys(items, seenKeys));
   const unreadCount = newNotificationCount(items, seenKeys);
   const degradedLabel = view === null ? null : notificationDegradedLabel(view.sources);
+  const scopeLabel = view === null ? null : notificationScopeLabel(view.scope, view.employeeScope);
   const initialLoading = view === null && loading && error === null;
 
   return (
@@ -254,17 +259,22 @@ export default function EmployeeNotificationCenter({
         </Button>
       </div>
       <p className="text-ui-xs text-fg-subtle">
-        只读聚合：待审批 + 主动汇报按时间合并，不改变任何业务状态。
+        只读聚合：待审批 + 待生效 + 主动汇报按时间合并，不改变任何业务状态。
       </p>
 
       {view !== null ? (
         <p data-testid="notification-counts" className="text-ui-xs text-fg-secondary">
-          {notificationCountsLabel(view.counts)}
+          {notificationCountsLabel(view.counts, view.scope, view.stalledTotal)}
         </p>
       ) : null}
       {degradedLabel !== null ? (
         <p data-testid="notification-degraded" className="text-ui-xs text-fg-muted">
           {degradedLabel}
+        </p>
+      ) : null}
+      {scopeLabel !== null ? (
+        <p data-testid="notification-scope" className="text-ui-xs text-fg-muted">
+          {scopeLabel}
         </p>
       ) : null}
 

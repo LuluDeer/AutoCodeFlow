@@ -1,17 +1,19 @@
 /**
+ * ALLOW: 三源聚合 / 已读水位 / 员工归属收口共用同一份磁盘与桥替身夹具，拆分需先抽共享夹具，属独立测试重构任务。
  * C6（Wave 26）通知中心渲染层 selftest（裸 Node，ts.transpileModule 逐文件求值，无 DOM）。
  *
  * 运行：node src/renderer/employee/notification-center.selftest.mjs
  * 覆盖：
- *  ① 归一：kind 标签 / 汇报状态 / 审批副标题；坏行丢弃、坏信封 null；
+ *  ① 归一：kind 标签 / 汇报状态 / 审批副标题 / 待生效副标题（consumeFailure 人话）；
+ *     坏行丢弃、坏信封 null、scope / stalledTotal 保守归一（未知不当 0）；
  *  ② 合并排序：同一 ISO 时钟倒序、缺失时间排最后、同 key 去重（保留有时间的）；
  *  ③ 计数摘要与降级展示：未知 ≠ 0、skipped 不算降级、摘要行只在「计数已知但列表
- *    读不到」时合成；
+ *    读不到」时合成；员工视图的 counts / stalledTotal 标「全平台」，不冒充员工计数；
  *  ④ 已读水位：storage key 命名、JSON 解析、try/catch 内存兜底、按员工隔离、
  *    上限淘汰、markAllSeen / markSeen / unread / 未读计数；
  *  ⑤ IPC 包络三态：坏数据/错误给错误态，绝不用空列表冒充「没有通知」；
  *  ⑥ 组件护栏：active 门禁、切员工作废在途、未读点、全部已读只写本地、点条目
- *    跳转（无 sessionId / 无 onOpenSession 时不跳）、降级文案、空态、错误重试；
+ *    跳转（含待生效行；无 sessionId / 无 onOpenSession 时不跳）、降级文案、空态、错误重试；
  *  ⑦ 静态：组件/纯函数不直连 channel，抽屉已挂载。
  */
 import assert from 'node:assert/strict';
@@ -88,6 +90,7 @@ function feed(overrides = {}) {
 
 test('kind / 状态 / 副标题文案：未知状态显示原始码，不假装已知', () => {
   assert.equal(view.notificationKindLabel('approval'), '待审批');
+  assert.equal(view.notificationKindLabel('stalled'), '待生效');
   assert.equal(view.notificationKindLabel('proactive'), '汇报');
   assert.equal(view.notificationKindLabel('summary'), '摘要');
   assert.equal(view.notificationProactiveStatusLabel('sent'), '已送达');
@@ -99,6 +102,16 @@ test('kind / 状态 / 副标题文案：未知状态显示原始码，不假装�
   assert.equal(view.notificationApprovalSubtitle(null, '需要写文件权限'), '需要写文件权限');
   assert.equal(view.notificationApprovalSubtitle('bash', null), '工具 bash');
   assert.equal(view.notificationApprovalSubtitle(null, null), '');
+  assert.equal(view.notificationStalledFailureLabel('policy_changed'), '审批策略已变更，需重新审批');
+  assert.equal(view.notificationStalledFailureLabel('not_granted'), '审批已失效（不再处于可生效状态）');
+  assert.equal(view.notificationStalledFailureLabel('missing'), '审批记录已不存在（可能已过期或被清理）');
+  assert.equal(view.notificationStalledFailureLabel('weird_code'), 'weird_code', '未知码保守显示原文');
+  assert.equal(view.notificationStalledFailureLabel(null), '审批已通过但尚未生效');
+  assert.equal(
+    view.notificationStalledSubtitle('bash', '审批策略已变更，需重新审批'),
+    '审批已通过待生效（工具 bash）：审批策略已变更，需重新审批',
+  );
+  assert.equal(view.notificationStalledSubtitle(null, null), '审批已通过待生效');
 });
 
 test('行归一：审批/汇报标题兜底、坏行丢弃、坏时间归 null', () => {
@@ -121,6 +134,33 @@ test('行归一：审批/汇报标题兜底、坏行丢弃、坏时间归 null',
   assert.equal(proactive.subtitle, '已送达');
   assert.equal(proactive.sessionId, null);
 
+  const stalled = view.normalizeNotificationRow(
+    row({
+      source: 'stalled',
+      key: 'stalled:apr-1',
+      title: '整理会议纪要',
+      label: 'bash',
+      detail: 'policy_changed',
+      createdAt: '2026-12-25T09:30:00.000Z',
+    }),
+  );
+  assert.equal(stalled.kind, 'stalled');
+  assert.equal(stalled.kindLabel, '待生效');
+  assert.equal(stalled.title, '整理会议纪要');
+  assert.equal(
+    stalled.subtitle,
+    '审批已通过待生效（工具 bash）：审批策略已变更，需重新审批',
+    '原始 consumeFailure 码在渲染层也翻成人话',
+  );
+  assert.equal(stalled.sessionId, 's-1');
+  assert.equal(stalled.createdAt, '2026-12-25T09:30:00.000Z');
+
+  const stalledNoTitle = view.normalizeNotificationRow(
+    row({ source: 'stalled', title: null, label: null, detail: null }),
+  );
+  assert.equal(stalledNoTitle.title, '审批已通过待生效', '无标题用固定文案，不退回 sessionId');
+  assert.equal(stalledNoTitle.subtitle, '审批已通过待生效：审批已通过但尚未生效');
+
   assert.equal(view.normalizeNotificationRow(row({ createdAt: 'bad' })).createdAt, null);
   assert.equal(view.normalizeNotificationRow(row({ key: '   ' })), null, '缺 key 的坏行丢弃');
   assert.equal(view.normalizeNotificationRow(null), null);
@@ -137,14 +177,50 @@ test('载荷解析：坏信封 null；sources/counts 保守归一（未知不当
   assert.deepEqual(data.sources, { approvals: 'ok', proactive: 'ok', counts: 'ok' });
   assert.deepEqual(data.counts, { pendingApprovals: 1, degraded: false }); // mutation-residue-ok: 测试夹具：degraded 为响应真实字段的期望值，非钉死常量
   assert.equal(data.fetchedAt, '2026-12-25T12:00:00.000Z');
+  assert.equal(data.scope, 'global', 'main 没给 scope ⇒ 保守按未收口');
+  assert.equal(data.stalledTotal, null, 'stalledTotal 缺失 ⇒ 未知（不是 0）');
+
+  const scoped = view.notificationFeedDataOf(
+    feed({ scope: 'employee', employeeScope: 'ok', stalledTotal: 2 }),
+  );
+  assert.equal(scoped.scope, 'employee');
+  assert.equal(scoped.employeeScope, 'ok');
+  assert.equal(scoped.stalledTotal, 2);
+  assert.equal(
+    view.notificationFeedDataOf(feed({ scope: 'employee' })).employeeScope,
+    'degraded',
+    'main 没给 employeeScope（但已收口）⇒ 保守按归属不可知',
+  );
+  assert.equal(
+    view.notificationFeedDataOf(feed()).employeeScope,
+    'skipped',
+    '未收口 ⇒ skipped',
+  );
+  assert.equal(
+    view.notificationFeedDataOf(feed({ scope: 'weird', stalledTotal: -1 })).stalledTotal,
+    null,
+    '坏计数 ⇒ 未知',
+  );
+  assert.equal(
+    view.notificationFeedDataOf(feed({ scope: 'weird' })).scope,
+    'global',
+    '未知 scope 保守按全局',
+  );
+  assert.equal(
+    view.notificationFeedDataOf(feed({ scope: 'weird' })).employeeScope,
+    'skipped',
+  );
 
   const loose = view.notificationFeedDataOf({
     items: [],
     sources: { approvals: 'weird', proactive: 'skipped', counts: 'weird' },
     counts: { pendingApprovals: -3, degraded: 'yes' },
+    scope: 'employee',
+    stalledTotal: 'nope',
   });
   assert.deepEqual(loose.sources, { approvals: 'degraded', proactive: 'skipped', counts: 'degraded' });
   assert.deepEqual(loose.counts, { pendingApprovals: null, degraded: false }, '负数坏值 ⇒ null'); // mutation-residue-ok: 测试夹具：degraded 为响应真实字段的期望值，非钉死常量
+  assert.equal(loose.stalledTotal, null, 'stalledTotal 坏值 ⇒ null');
 
   const noCounts = view.notificationFeedDataOf({ items: [], sources: {}, counts: null });
   assert.equal(noCounts.counts, null);
@@ -171,6 +247,23 @@ test('合并排序：ISO 时钟倒序、缺时间排最后、同 key 去重保�
   );
   assert.equal(view.mergeNotificationItems([same, same2]).length, 1);
 
+  // 同一时刻：待审批 → 待生效 → 汇报 → 摘要（kind 稳定排序）
+  const sameTime = '2026-12-25T09:00:00.000Z';
+  const tie = view.mergeNotificationItems([
+    view.normalizeNotificationRow(
+      row({ source: 'proactive', key: 'proactive:tie', createdAt: sameTime }),
+    ),
+    view.normalizeNotificationRow(
+      row({ source: 'stalled', key: 'stalled:tie', createdAt: sameTime }),
+    ),
+    view.normalizeNotificationRow(row({ key: 'approval:tie', createdAt: sameTime })),
+  ]);
+  assert.deepEqual(
+    tie.map((item) => item.kind),
+    ['approval', 'stalled', 'proactive'],
+    '同一时刻按 kind 稳定排序（审批优先，待生效其次）',
+  );
+
   assert.deepEqual(view.mergeNotificationItems([]), []);
 });
 
@@ -188,6 +281,28 @@ test('计数摘要条：未知就明说未知，永不回落 0', () => {
   assert.equal(
     view.notificationCountsLabel({ pendingApprovals: 0, degraded: true }), // mutation-residue-ok: 测试夹具：degraded 为响应真实字段的期望值，非钉死常量
     '待审批 0 条（部分子查询读失败）',
+  );
+  // 员工视图：counts / stalledTotal 是全平台口径 ⇒ 必须标注，不冒充该员工
+  assert.equal(
+    view.notificationCountsLabel({ pendingApprovals: 3, degraded: false }, 'employee'), // mutation-residue-ok: 测试夹具：degraded 为响应真实字段的期望值，非钉死常量
+    '全平台待审批 3 条',
+  );
+  assert.equal(
+    view.notificationCountsLabel(
+      { pendingApprovals: 3, degraded: false }, // mutation-residue-ok: 测试夹具：degraded 为响应真实字段的期望值，非钉死常量
+      'employee',
+      2,
+    ),
+    '全平台待审批 3 条 · 待生效 2 条',
+  );
+  assert.equal(
+    view.notificationCountsLabel({ pendingApprovals: null, degraded: false }, 'employee', null), // mutation-residue-ok: 测试夹具：degraded 为响应真实字段的期望值，非钉死常量
+    '全平台待审批数量未知',
+    'stalledTotal 未知 ⇒ 不追加数字（绝不写 0）',
+  );
+  assert.equal(
+    view.notificationCountsLabel(null, 'employee', null),
+    '全平台待办计数暂不可用',
   );
 });
 
@@ -248,6 +363,19 @@ test('摘要行：只在「审批列表读不到 + 计数已知 > 0」时合成�
   );
   const nodes = view.buildNotificationCenterView(withRows).items;
   assert.equal(nodes.filter((item) => item.kind === 'summary').length, 0);
+
+  // 员工视图：合成的摘要行也必须说清是全平台计数，不冒充该员工
+  const employeeFeed = view.notificationFeedDataOf(
+    feed({
+      items: [],
+      scope: 'employee',
+      sources: { approvals: 'degraded', proactive: 'ok', counts: 'ok' },
+      counts: { pendingApprovals: 3, degraded: false }, // mutation-residue-ok: 测试夹具：degraded 为响应真实字段的期望值，非钉死常量
+    }),
+  );
+  const employeeSummary = view.summaryNotificationItem(employeeFeed, []);
+  assert.equal(employeeSummary.title, '全平台 3 条待审批');
+  assert.equal(employeeSummary.subtitle, '全平台审批列表暂不可用，仅显示全平台计数');
 });
 
 test('合并视图：三源合并顺序 + sources/counts 透传 + 时间标签', () => {
@@ -268,6 +396,57 @@ test('合并视图：三源合并顺序 + sources/counts 透传 + 时间标签',
   assert.equal(view.notificationTimeLabel('2026-12-25T10:00:00.000Z'), '2026-12-25T10:00:00.000Z');
   assert.equal(view.notificationTimeLabel(null), '');
   assert.equal(view.notificationTimeLabel('bad'), '');
+});
+
+test('合并视图：待生效行同列，scope / stalledTotal 透传且未知不显示 0', () => {
+  const data = view.notificationFeedDataOf(
+    feed({
+      scope: 'employee',
+      employeeScope: 'ok',
+      stalledTotal: 2,
+      items: [
+        row({ key: 'approval:a', createdAt: '2026-12-25T08:00:00.000Z' }),
+        row({
+          source: 'stalled',
+          key: 'stalled:st-1',
+          title: '部署上线',
+          label: 'bash',
+          detail: 'not_granted',
+          createdAt: '2026-12-25T09:30:00.000Z',
+        }),
+      ],
+    }),
+  );
+  const built = view.buildNotificationCenterView(data);
+  assert.deepEqual(built.items.map((item) => item.key), ['stalled:st-1', 'approval:a'], '新到旧');
+  assert.equal(built.items[0].kind, 'stalled');
+  assert.equal(built.scope, 'employee', 'scope 透传到视图');
+  assert.equal(built.stalledTotal, 2);
+  assert.equal(
+    built.items[0].subtitle,
+    '审批已通过待生效（工具 bash）：审批已失效（不再处于可生效状态）',
+  );
+
+  const unknownStalled = view.buildNotificationCenterView(
+    view.notificationFeedDataOf(feed({ scope: 'employee', employeeScope: 'ok', stalledTotal: null })),
+  );
+  assert.equal(unknownStalled.stalledTotal, null, '未知保持 null');
+  assert.ok(
+    !view.notificationCountsLabel(unknownStalled.counts, unknownStalled.scope, unknownStalled.stalledTotal).includes(
+      '待生效 0 条',
+    ),
+    '未知卡点数不得渲染成 0',
+  );
+});
+
+test('归属边界说明：只有「已收口但会话集合不可知」才出现，且说明 500 条上限', () => {
+  assert.equal(view.notificationScopeLabel('global', 'skipped'), null, '未收口不提示');
+  assert.equal(view.notificationScopeLabel('employee', 'ok'), null, '收口成功不提示');
+  const label = view.notificationScopeLabel('employee', 'degraded');
+  assert.ok(label.includes('审批归属暂不可确认'));
+  assert.ok(label.includes('500 条上限'));
+  assert.ok(label.includes('已隐藏审批/待生效行'));
+  assert.ok(label.includes('全平台'), '计数口径必须说清');
 });
 
 test('水位 key 命名与集合归一：按员工分键、坏项丢弃、超上限保留最近', () => {
@@ -645,6 +824,160 @@ async function componentTests() {
   });
 }
 
+async function stalledComponentTests() {
+  const storageBox = seenStorage();
+  const opened = [];
+  const props = {
+    employeeId: 'emp-stalled',
+    active: true,
+    storage: storageBox.storage,
+    api: {
+      loadFeed: async () => ({
+        ok: true,
+        data: feed({
+          scope: 'employee',
+          employeeScope: 'ok',
+          stalledTotal: 2,
+          counts: { pendingApprovals: 4, degraded: false }, // mutation-residue-ok: 测试夹具：degraded 为响应真实字段的期望值，非钉死常量
+          items: [
+            row({
+              key: 'approval:a1',
+              sessionId: 's-a',
+              title: '整理会议纪要',
+              createdAt: '2026-12-25T09:00:00.000Z',
+            }),
+            row({
+              source: 'stalled',
+              key: 'stalled:st-1',
+              sessionId: 's-b',
+              title: '部署上线',
+              label: 'bash',
+              detail: 'not_granted',
+              createdAt: '2026-12-25T09:30:00.000Z',
+            }),
+            row({
+              source: 'proactive',
+              key: 'proactive:r1',
+              sessionId: null,
+              title: '任务失败',
+              label: 'sent',
+              createdAt: '2026-12-25T07:00:00.000Z',
+            }),
+          ],
+        }),
+      }),
+    },
+    onOpenSession: (sessionId) => opened.push(sessionId),
+  };
+  const render = () => runner.render(() => Center({ ...props }));
+
+  let tree = render();
+  runner.flush();
+  await settle();
+  tree = render();
+
+  await testAsync('组件：待生效行渲染（标签/原因/时间）+ 全平台计数 + 点击跳会话', async () => {
+    const items = walk(tree).filter(
+      (node) => node.props?.['data-testid'] === 'notification-item',
+    );
+    assert.deepEqual(
+      items.map((node) => node.props['data-kind']),
+      ['stalled', 'approval', 'proactive'],
+      '待生效行按 decidedAt 排在待审批之前',
+    );
+    const text = textOf(tree);
+    assert.ok(text.includes('待生效'), 'kind 标签');
+    assert.ok(
+      text.includes('审批已通过待生效（工具 bash）：审批已失效（不再处于可生效状态）'),
+      '待生效行显示原因人话',
+    );
+    const counts = walk(tree).find(
+      (node) => node.props?.['data-testid'] === 'notification-counts',
+    );
+    assert.equal(
+      textOf(counts),
+      '全平台待审批 4 条 · 待生效 2 条',
+      '员工视图的计数标注全平台（不冒充该员工）',
+    );
+    assert.ok(
+      !text.includes('待生效 0 条'),
+      'stalledTotal 已知 2，不出现 0',
+    );
+    const openStalled = walk(tree).find(
+      (node) => node.props?.['aria-label'] === '打开通知：部署上线',
+    );
+    assert.ok(openStalled, '有 sessionId 的待生效行应可点击');
+    openStalled.props.onClick();
+    assert.deepEqual(opened, ['s-b'], '点击待生效行打开对应会话');
+    tree = render();
+    assert.equal(
+      walk(tree).filter(
+        (node) =>
+          node.props?.['data-testid'] === 'notification-item' &&
+          node.props['data-kind'] === 'stalled',
+      )[0].props['data-unread'],
+      'false',
+      '点击后该行记为已读（水位兼容新 kind）',
+    );
+    const allRead = walk(tree).find(
+      (node) => node.props?.['data-testid'] === 'notification-mark-all-read',
+    );
+    assert.equal(allRead.props.disabled, false, '仍有未读（审批/汇报）');
+  });
+}
+
+async function scopeComponentTests() {
+  const storageBox = seenStorage();
+  const props = {
+    employeeId: 'emp-scope',
+    active: true,
+    storage: storageBox.storage,
+    api: {
+      loadFeed: async () => ({
+        ok: true,
+        data: feed({
+          items: [],
+          scope: 'employee',
+          employeeScope: 'degraded',
+          sources: { approvals: 'degraded', proactive: 'skipped', counts: 'ok' },
+          counts: { pendingApprovals: 2, degraded: false }, // mutation-residue-ok: 测试夹具：degraded 为响应真实字段的期望值，非钉死常量
+          stalledTotal: 1,
+        }),
+      }),
+    },
+  };
+  const render = () => runner.render(() => Center({ ...props }));
+
+  let tree = render();
+  runner.flush();
+  await settle();
+  tree = render();
+
+  await testAsync('组件：归属不可知 → 明说已隐藏审批行 + 计数标全平台，不当空态', async () => {
+    const scope = walk(tree).find(
+      (node) => node.props?.['data-testid'] === 'notification-scope',
+    );
+    assert.ok(scope, '归属不可知必须给用户说明');
+    const scopeText = textOf(scope);
+    assert.ok(scopeText.includes('500 条上限'), '注明上限边界');
+    assert.ok(scopeText.includes('已隐藏审批/待生效行'));
+    const counts = walk(tree).find(
+      (node) => node.props?.['data-testid'] === 'notification-counts',
+    );
+    assert.equal(textOf(counts), '全平台待审批 2 条 · 待生效 1 条');
+    assert.ok(
+      !walk(tree).some((node) => node.props?.['data-testid'] === 'notification-empty'),
+      '降级时不得用「暂无通知」冒充空',
+    );
+    const summary = walk(tree).filter(
+      (node) => node.props?.['data-testid'] === 'notification-item',
+    );
+    assert.equal(summary.length, 1);
+    assert.equal(summary[0].props['data-kind'], 'summary', '全平台计数合成行');
+    assert.ok(textOf(tree).includes('全平台 2 条待审批'));
+  });
+}
+
 async function degradedComponentTests() {
   const storageBox = seenStorage();
   const props = {
@@ -875,6 +1208,21 @@ function staticGuards() {
     assert.ok(mainSrc.includes("'acfConsole:employeeNotificationFeed'"), 'channel 字面量');
     assert.ok(mainSrc.includes('/api/agent/approvals/pending?limit='), '审批读面');
     assert.ok(mainSrc.includes('/api/agent/inbox/counts'), '计数读面');
+    assert.ok(mainSrc.includes('stalledFeedItemsOf'), '待生效行解析');
+    assert.ok(mainSrc.includes('stalledTotal'), '待生效计数（未知不当 0）');
+    assert.ok(mainSrc.includes('/sessions?page='), '归属收口：员工会话读面');
+    assert.ok(
+      mainSrc.includes("employeeId === null ? 'global' : 'employee'"),
+      '聚合口径字段',
+    );
+    assert.ok(viewSrc.includes("'stalled'"), '渲染层有待生效 kind');
+    assert.ok(viewSrc.includes('全平台'), '员工视图计数标注全平台');
+    assert.ok(mainSrc.includes('employeeScope'), '归属边界状态');
+    assert.ok(componentSrc.includes('notificationScopeLabel'), '归属不可知的 UI 说明');
+    assert.ok(
+      componentSrc.includes('view.counts, view.scope, view.stalledTotal'),
+      '组件把 scope / stalledTotal 传进计数文案',
+    );
     assert.ok(
       !mainSrc.includes("method: 'POST'") && !mainSrc.includes("method: 'PUT'"),
       '主进程只发 GET（只读）',
@@ -884,6 +1232,8 @@ function staticGuards() {
 
 async function main() {
   await componentTests();
+  await stalledComponentTests();
+  await scopeComponentTests();
   await degradedComponentTests();
   await switchEmployeeTest();
   staticGuards();
