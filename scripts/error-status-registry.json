@@ -4084,6 +4084,22 @@
         }
       ]
     },
+    "mind-map-codes": {
+      "codes": [
+        {
+          "code": "MIND_MAP_CYCLE_DETECTED",
+          "status": 409
+        },
+        {
+          "code": "MIND_MAP_INVALID_OPS",
+          "status": 400
+        },
+        {
+          "code": "MIND_MAP_LIMIT_EXCEEDED",
+          "status": 409
+        }
+      ]
+    },
     "model-routing-codes": {
       "codes": [
         {
@@ -4360,6 +4376,86 @@
         {
           "code": "SEARCH_QUERY_TOO_SHORT",
           "status": 400
+        }
+      ]
+    },
+    "session-query-codes": {
+      "codes": [
+        {
+          "code": "SESSION_QUERY_INVALID_ARGUMENT",
+          "status": 400
+        },
+        {
+          "code": "SESSION_QUERY_INVALID_CURSOR",
+          "status": 400
+        },
+        {
+          "code": "SESSION_QUERY_INVALID_TIME",
+          "status": 400
+        },
+        {
+          "code": "SESSION_QUERY_QUERY_REQUIRED",
+          "status": 400
+        }
+      ]
+    },
+    "session-reference-codes": {
+      "codes": [
+        {
+          "code": "SESSION_REFERENCE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "SESSION_REFERENCE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "session-telemetry-codes": {
+      "codes": [
+        {
+          "code": "SESSION_TELEMETRY_INVALID_SHARING",
+          "status": 400
+        }
+      ]
+    },
+    "session-title-codes": {
+      "codes": [
+        {
+          "code": "SESSION_TITLE_EMPTY",
+          "status": 400
+        },
+        {
+          "code": "SESSION_TITLE_TOO_LONG",
+          "status": 400
+        }
+      ]
+    },
+    "session-worktree-codes": {
+      "codes": [
+        {
+          "code": "SESSION_WORKTREE_GIT_FAILED",
+          "status": 500
+        },
+        {
+          "code": "SESSION_WORKTREE_INVALID_ARGUMENT",
+          "status": 400
+        },
+        {
+          "code": "SESSION_WORKTREE_INVALID_REPO",
+          "status": 400
+        },
+        {
+          "code": "SESSION_WORKTREE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SESSION_WORKTREE_PATH_ESCAPE",
+          "status": 400
+        },
+        {
+          "code": "SESSION_WORKTREE_STATE_CONFLICT",
+          "status": 409
         }
       ]
     },

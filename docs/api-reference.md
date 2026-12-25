@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 902 个操作，覆盖 745 个路径。
+共 920 个操作，覆盖 759 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1753,6 +1753,24 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/session-auto-resume/dismiss` | 不再继续：把该会话的未结算恢复标记置为已结算 |
 | GET | `/agent/session-auto-resume/policy` | 读取会话自动恢复策略（policy/settleMs/concurrency） |
 | POST | `/agent/session-auto-resume/scan` | 手动触发一轮会话自动恢复扫描 |
+| GET | `/agent/session-mind-map/{sessionId}` | 读取会话的探索图（目标、节点与连线） |
+| POST | `/agent/session-mind-map/{sessionId}/ops` | 按顺序应用一批探索图操作并返回最新图 |
+| GET | `/agent/session-query/search` | 跨会话消息全文检索 |
+| POST | `/agent/session-query/sessions/{id}/sync` | 重建单个会话的检索文档 |
+| GET | `/agent/session-references` | 列出目标会话的跨会话引用（createdAt 倒序） |
+| POST | `/agent/session-references` | 创建跨会话引用（把源会话的若干步冻结成只读快照注入目标会话） |
+| DELETE | `/agent/session-references/{id}` | 删除一条跨会话引用 |
+| GET | `/agent/session-references/{id}` | 查看单条跨会话引用（含只读快照与引用块） |
+| GET | `/agent/session-telemetry/preview/{sessionId}` | 预览某会话的脱敏遥测事件 |
+| POST | `/agent/session-telemetry/record` | 记录一条会话遥测事件（服务端脱敏后写入） |
+| GET | `/agent/session-telemetry/settings` | 读取会话遥测的共享级别与字节上限 |
+| PUT | `/agent/session-telemetry/sharing` | 设置会话遥测共享级别（仅管理员） |
+| GET | `/agent/session-title/{sessionId}` | 读取会话标题、标题来源与生成时间 |
+| PATCH | `/agent/session-title/{sessionId}` | 用户手工设置会话标题并钉住，不再自动覆盖 |
+| POST | `/agent/session-title/{sessionId}/regenerate` | 重新生成会话标题（不覆盖用户手工设置的标题） |
+| GET | `/agent/session-worktrees` | 列出会话的工作树（含已移除的软删记录） |
+| POST | `/agent/session-worktrees` | 为会话创建隔离工作树（已有 active 时幂等返回） |
+| DELETE | `/agent/session-worktrees/{id}` | 移除工作树并把记录软删为 removed |
 | GET | `/agent/sessions` | 列出 Agent 会话（最新在前） |
 | POST | `/agent/sessions` | 创建一个 Agent 会话并入队执行 |
 | GET | `/agent/sessions/{id}` | 获取某个 Agent 会话及其步骤 |

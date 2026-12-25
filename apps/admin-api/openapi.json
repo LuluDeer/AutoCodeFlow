@@ -6022,6 +6022,22 @@
         ],
         "type": "object"
       },
+      "ApplyMindMapOpsDto": {
+        "properties": {
+          "ops": {
+            "description": "按顺序应用的探索图操作（1..100 条）",
+            "items": {
+              "$ref": "#/components/schemas/MindMapOpDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Exploration graph operations to apply in order (1..100)"
+          }
+        },
+        "required": [
+          "ops"
+        ],
+        "type": "object"
+      },
       "ApprovalActionDto": {
         "properties": {
           "reason": {
@@ -13025,6 +13041,70 @@
         ],
         "type": "object"
       },
+      "CreateSessionReferenceDto": {
+        "properties": {
+          "fromSessionId": {
+            "description": "被引用的源会话 id",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Source session id being referenced"
+          },
+          "label": {
+            "description": "可选展示标签（写在快照正文首行）",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "Optional display label (written on the first line of the snapshot text)"
+          },
+          "messageSeqs": {
+            "description": "要引用的源会话步骤 seq（正整数，乱序/重复会被归一）；缺省 = 最近若干条",
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "x-i18n-en": "Source session step seqs to reference (positive integers; unordered/duplicates normalized); default = the most recent steps"
+          },
+          "toSessionId": {
+            "description": "被注入的目标会话 id",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Target session id to inject into"
+          }
+        },
+        "required": [
+          "toSessionId",
+          "fromSessionId"
+        ],
+        "type": "object"
+      },
+      "CreateSessionWorktreeDto": {
+        "properties": {
+          "baseBranch": {
+            "description": "基线分支名（可空，与 baseCommit 二选一）",
+            "type": "string",
+            "x-i18n-en": "Base branch name (nullable; either this or baseCommit)"
+          },
+          "baseCommit": {
+            "description": "基线提交（可空，优先于 baseBranch）",
+            "type": "string",
+            "x-i18n-en": "Base commit (nullable; takes precedence over baseBranch)"
+          },
+          "repoPath": {
+            "description": "主仓库根目录（绝对路径，≤1024 字）",
+            "type": "string",
+            "x-i18n-en": "Repository root (absolute path, <=1024 chars)"
+          },
+          "sessionId": {
+            "description": "会话 id（uuid）",
+            "type": "string",
+            "x-i18n-en": "Session id (uuid)"
+          }
+        },
+        "required": [
+          "sessionId",
+          "repoPath"
+        ],
+        "type": "object"
+      },
       "CreateSilenceDto": {
         "properties": {
           "applicationId": {
@@ -14698,6 +14778,24 @@
           "status",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "DeleteSessionReferenceDto": {
+        "properties": {
+          "deleted": {
+            "description": "删除成功标记（恒为 true）",
+            "type": "boolean",
+            "x-i18n-en": "Deletion marker (always true)"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "deleted"
         ],
         "type": "object"
       },
@@ -28432,6 +28530,190 @@
         ],
         "type": "object"
       },
+      "MindMapEdgeDto": {
+        "properties": {
+          "fromKey": {
+            "description": "起点节点键",
+            "type": "string",
+            "x-i18n-en": "Source node key"
+          },
+          "rel": {
+            "description": "关系标签",
+            "type": "string",
+            "x-i18n-en": "Relation label"
+          },
+          "toKey": {
+            "description": "终点节点键",
+            "type": "string",
+            "x-i18n-en": "Target node key"
+          }
+        },
+        "required": [
+          "fromKey",
+          "toKey",
+          "rel"
+        ],
+        "type": "object"
+      },
+      "MindMapGraphDto": {
+        "properties": {
+          "edges": {
+            "description": "连线列表",
+            "items": {
+              "$ref": "#/components/schemas/MindMapEdgeDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Edge list"
+          },
+          "goal": {
+            "description": "目标文本（未设置时为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Goal text (null when not set)"
+          },
+          "nodes": {
+            "description": "节点列表",
+            "items": {
+              "$ref": "#/components/schemas/MindMapNodeDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Node list"
+          }
+        },
+        "required": [
+          "goal",
+          "nodes",
+          "edges"
+        ],
+        "type": "object"
+      },
+      "MindMapNodeDto": {
+        "properties": {
+          "body": {
+            "description": "节点正文",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Node body"
+          },
+          "kind": {
+            "description": "节点类型",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Node type"
+          },
+          "nodeKey": {
+            "description": "节点键（会话内唯一）",
+            "type": "string",
+            "x-i18n-en": "Node key (unique within the session)"
+          },
+          "parentKey": {
+            "description": "父节点键",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Parent node key"
+          },
+          "status": {
+            "description": "节点状态",
+            "enum": [
+              "open",
+              "verified",
+              "solved",
+              "refuted"
+            ],
+            "type": "string",
+            "x-i18n-en": "Node status"
+          },
+          "title": {
+            "description": "节点标题",
+            "type": "string",
+            "x-i18n-en": "Node title"
+          }
+        },
+        "required": [
+          "nodeKey",
+          "title",
+          "body",
+          "kind",
+          "status",
+          "parentKey"
+        ],
+        "type": "object"
+      },
+      "MindMapOpDto": {
+        "properties": {
+          "body": {
+            "description": "add_node 的节点正文（≤2000 字）",
+            "type": "string",
+            "x-i18n-en": "add_node node body (<=2000 chars)"
+          },
+          "fromKey": {
+            "description": "link 的起点节点键（≤64 位）",
+            "type": "string",
+            "x-i18n-en": "link source node key (<=64 chars)"
+          },
+          "kind": {
+            "description": "add_node 的节点类型（≤32 字）",
+            "type": "string",
+            "x-i18n-en": "add_node node kind (<=32 chars)"
+          },
+          "nodeKey": {
+            "description": "add_node / update_status 的节点键（≤64 位）",
+            "type": "string",
+            "x-i18n-en": "Node key for add_node / update_status (<=64 chars)"
+          },
+          "op": {
+            "description": "操作类型",
+            "enum": [
+              "set_goal",
+              "add_node",
+              "link",
+              "update_status"
+            ],
+            "type": "string",
+            "x-i18n-en": "Operation type"
+          },
+          "parentKey": {
+            "description": "add_node 的父节点键（≤64 位）",
+            "type": "string",
+            "x-i18n-en": "add_node parent node key (<=64 chars)"
+          },
+          "rel": {
+            "description": "link 的关系标签（≤32 字，默认 relates）",
+            "type": "string",
+            "x-i18n-en": "link relation label (<=32 chars, default relates)"
+          },
+          "status": {
+            "description": "add_node / update_status 的节点状态",
+            "enum": [
+              "open",
+              "verified",
+              "solved",
+              "refuted"
+            ],
+            "type": "string",
+            "x-i18n-en": "Node status for add_node / update_status"
+          },
+          "text": {
+            "description": "set_goal 的目标文本（≤2000 字）",
+            "type": "string",
+            "x-i18n-en": "set_goal text (<=2000 chars)"
+          },
+          "title": {
+            "description": "add_node 的节点标题（≤200 字）",
+            "type": "string",
+            "x-i18n-en": "add_node node title (<=200 chars)"
+          },
+          "toKey": {
+            "description": "link 的终点节点键（≤64 位）",
+            "type": "string",
+            "x-i18n-en": "link target node key (<=64 chars)"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
       "ModelEntryDto": {
         "properties": {
           "created": {
@@ -32494,6 +32776,45 @@
         },
         "type": "object"
       },
+      "RecordSessionTelemetryDto": {
+        "properties": {
+          "kind": {
+            "description": "事件类型（服务端白名单内的取值）",
+            "enum": [
+              "session.started",
+              "session.finished",
+              "session.failed",
+              "tool.error",
+              "feedback.rating",
+              "feedback.comment",
+              "quality.signal",
+              "eval.signal"
+            ],
+            "type": "string",
+            "x-i18n-en": "Event kind (value from the server allowlist)"
+          },
+          "occurredAt": {
+            "description": "事件发生时间（可空；留空时按入库时间排序）",
+            "type": "string",
+            "x-i18n-en": "Event occurrence time (nullable; defaults to the record time when omitted)"
+          },
+          "payload": {
+            "description": "事件载荷（服务端写入前按脱敏瀑布处理）",
+            "type": "object",
+            "x-i18n-en": "Event payload (redacted by the sanitization waterfall before storage)"
+          },
+          "sessionId": {
+            "description": "所属会话编号",
+            "type": "string",
+            "x-i18n-en": "Owning session id"
+          }
+        },
+        "required": [
+          "sessionId",
+          "kind"
+        ],
+        "type": "object"
+      },
       "RefreshTokenDto": {
         "properties": {
           "refreshToken": {
@@ -34631,6 +34952,169 @@
         ],
         "type": "object"
       },
+      "SessionQueryItemDto": {
+        "properties": {
+          "createdAt": {
+            "description": "步骤创建时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Step creation time"
+          },
+          "role": {
+            "description": "消息角色",
+            "type": "string",
+            "x-i18n-en": "Message role"
+          },
+          "seq": {
+            "description": "会话内步骤序号",
+            "type": "number",
+            "x-i18n-en": "Step sequence number within the session"
+          },
+          "sessionId": {
+            "description": "所属会话编号",
+            "type": "string",
+            "x-i18n-en": "Owning session id"
+          },
+          "snippet": {
+            "description": "命中片段（命中词以双方括号标出，纯文本）",
+            "type": "string",
+            "x-i18n-en": "Matched snippet (matched terms are marked with double brackets in plain text)"
+          },
+          "toolName": {
+            "description": "工具名（无工具调用时为空）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Tool name (empty when there is no tool call)"
+          }
+        },
+        "required": [
+          "sessionId",
+          "seq",
+          "role",
+          "snippet",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "SessionQueryResultDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SessionQueryItemDto"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "下一页游标；没有更多时为 null",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Next page cursor; null when there are no more"
+          },
+          "total": {
+            "description": "命中总数（仅首页返回）",
+            "type": "number",
+            "x-i18n-en": "Total number of matches (returned on the first page only)"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SessionQuerySyncResultDto": {
+        "properties": {
+          "indexed": {
+            "description": "本次写入的检索文档条数",
+            "type": "number",
+            "x-i18n-en": "Number of search documents written this run"
+          },
+          "sessionId": {
+            "description": "被重建的会话编号",
+            "type": "string",
+            "x-i18n-en": "Rebuilt session id"
+          },
+          "skipped": {
+            "description": "没有正文而跳过的步骤条数",
+            "type": "number",
+            "x-i18n-en": "Number of steps skipped because they have no text"
+          }
+        },
+        "required": [
+          "sessionId",
+          "indexed",
+          "skipped"
+        ],
+        "type": "object"
+      },
+      "SessionReferenceDto": {
+        "properties": {
+          "block": {
+            "description": "注入目标会话时使用的固定引用块",
+            "type": "string",
+            "x-i18n-en": "Fixed reference block used when injecting into the target session"
+          },
+          "capturedThroughSeq": {
+            "description": "快照覆盖到源会话的哪一步",
+            "type": "number",
+            "x-i18n-en": "The source step through which the snapshot is captured"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "fromSessionId": {
+            "description": "被引用的源会话",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Referenced source session"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "messageSeqs": {
+            "description": "引用的源步骤 seq（升序去重）",
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "x-i18n-en": "Referenced source step seqs (ascending, deduplicated)"
+          },
+          "snapshotText": {
+            "description": "冻结的只读快照正文",
+            "type": "string",
+            "x-i18n-en": "Frozen read-only snapshot text"
+          },
+          "toSessionId": {
+            "description": "被注入的目标会话",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Target session to inject into"
+          },
+          "truncated": {
+            "description": "快照是否被上限裁剪过",
+            "type": "boolean",
+            "x-i18n-en": "Whether the snapshot was truncated by the limit"
+          }
+        },
+        "required": [
+          "id",
+          "fromSessionId",
+          "toSessionId",
+          "messageSeqs",
+          "snapshotText",
+          "capturedThroughSeq",
+          "truncated",
+          "createdBy",
+          "createdAt",
+          "block"
+        ],
+        "type": "object"
+      },
       "SessionRevokeResponseDto": {
         "properties": {
           "success": {
@@ -34641,6 +35125,142 @@
         },
         "required": [
           "success"
+        ],
+        "type": "object"
+      },
+      "SessionTelemetryPreviewDto": {
+        "properties": {
+          "items": {
+            "description": "脱敏后的遥测事件预览",
+            "items": {
+              "$ref": "#/components/schemas/SessionTelemetryPreviewItemDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Preview of redacted telemetry events"
+          },
+          "sessionId": {
+            "description": "会话编号",
+            "type": "string",
+            "x-i18n-en": "Session number"
+          },
+          "sharing": {
+            "description": "当前共享级别",
+            "type": "string",
+            "x-i18n-en": "Current sharing level"
+          },
+          "total": {
+            "description": "预览条数",
+            "type": "number",
+            "x-i18n-en": "Preview count"
+          }
+        },
+        "required": [
+          "sessionId",
+          "sharing",
+          "total",
+          "items"
+        ],
+        "type": "object"
+      },
+      "SessionTelemetryPreviewItemDto": {
+        "properties": {
+          "createdAt": {
+            "description": "入库时间",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Record time"
+          },
+          "id": {
+            "description": "事件编号",
+            "type": "string",
+            "x-i18n-en": "Event id"
+          },
+          "kind": {
+            "description": "事件类型",
+            "type": "string",
+            "x-i18n-en": "Event kind"
+          },
+          "occurredAt": {
+            "description": "事件发生时间（可为空）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Event occurrence time (nullable)"
+          },
+          "payload": {
+            "description": "脱敏后的载荷预览",
+            "type": "object",
+            "x-i18n-en": "Preview of the redacted payload"
+          },
+          "sizeBytes": {
+            "description": "脱敏后载荷的字节数",
+            "type": "number",
+            "x-i18n-en": "Byte size of the redacted payload"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "sizeBytes",
+          "payload"
+        ],
+        "type": "object"
+      },
+      "SessionTelemetryRecordResponseDto": {
+        "properties": {
+          "accepted": {
+            "description": "是否已接受并写入该条记录",
+            "type": "boolean",
+            "x-i18n-en": "Whether this record was accepted and written"
+          },
+          "id": {
+            "description": "写入成功时的事件编号",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Event id when accepted"
+          },
+          "reason": {
+            "description": "未接受时的丢弃原因",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Reason for dropping the record when not accepted"
+          }
+        },
+        "required": [
+          "accepted"
+        ],
+        "type": "object"
+      },
+      "SessionTelemetrySettingsDto": {
+        "properties": {
+          "allowedKinds": {
+            "description": "当前共享级别下允许上报的事件类型",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Event kinds allowed for reporting at the current sharing level"
+          },
+          "maxBytes": {
+            "description": "单条事件载荷的字节上限",
+            "type": "number",
+            "x-i18n-en": "Byte limit of a single event payload"
+          },
+          "sharing": {
+            "description": "当前共享级别",
+            "type": "string",
+            "x-i18n-en": "Current sharing level"
+          },
+          "source": {
+            "description": "共享级别的来源：运行时设置、环境变量或缺省值",
+            "type": "string",
+            "x-i18n-en": "Source of the sharing level: runtime setting, environment variable, or default"
+          }
+        },
+        "required": [
+          "sharing",
+          "allowedKinds",
+          "maxBytes",
+          "source"
         ],
         "type": "object"
       },
@@ -34839,6 +35459,38 @@
           "softLimit",
           "hardLimit",
           "windowDays"
+        ],
+        "type": "object"
+      },
+      "SetSessionTelemetrySharingDto": {
+        "properties": {
+          "sharing": {
+            "description": "共享级别：完全共享、仅反馈或停用",
+            "enum": [
+              "full",
+              "feedback-only",
+              "disabled"
+            ],
+            "type": "string",
+            "x-i18n-en": "Sharing level: full, feedback-only or disabled"
+          }
+        },
+        "required": [
+          "sharing"
+        ],
+        "type": "object"
+      },
+      "SetSessionTitleDto": {
+        "properties": {
+          "title": {
+            "description": "新的会话标题，去除首尾空白后 1 到 255 个字",
+            "maxLength": 255,
+            "type": "string",
+            "x-i18n-en": "New session title, 1 to 255 characters after trimming"
+          }
+        },
+        "required": [
+          "title"
         ],
         "type": "object"
       },
@@ -46194,6 +46846,781 @@
         ],
         "x-i18n-en": {
           "summary": "Manually trigger a session auto-resume scan"
+        }
+      }
+    },
+    "/agent/session-mind-map/{sessionId}": {
+      "get": {
+        "operationId": "AgentMindMapController_getGraph",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MindMapGraphDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取会话的探索图（目标、节点与连线）",
+        "tags": [
+          "Agent Session Mind Map"
+        ],
+        "x-i18n-en": {
+          "summary": "Read a session's exploration graph (goal, nodes and edges)"
+        }
+      }
+    },
+    "/agent/session-mind-map/{sessionId}/ops": {
+      "post": {
+        "operationId": "AgentMindMapController_applyOps",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyMindMapOpsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MindMapGraphDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "按顺序应用一批探索图操作并返回最新图",
+        "tags": [
+          "Agent Session Mind Map"
+        ],
+        "x-i18n-en": {
+          "summary": "Apply a batch of exploration graph operations in order and return the latest graph"
+        }
+      }
+    },
+    "/agent/session-query/search": {
+      "get": {
+        "description": "按关键词检索本人可访问会话的消息正文，可按角色、工具名与时间范围过滤，返回命中片段与下一页游标；管理员可检索全部会话。",
+        "operationId": "AgentSessionQueryController_search",
+        "parameters": [
+          {
+            "description": "检索关键词（去除首尾空白后不能为空）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Search keyword (non-empty after trimming)"
+          },
+          {
+            "description": "按消息角色过滤：系统 / 用户 / 助手 / 工具",
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "enum": [
+                "system",
+                "user",
+                "assistant",
+                "tool"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by message role: system / user / assistant / tool"
+          },
+          {
+            "description": "按工具名过滤（精确匹配）",
+            "in": "query",
+            "name": "tool",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by tool name (exact match)"
+          },
+          {
+            "description": "起始时间（含边界，标准时间格式）",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Start time (inclusive, standard time format)"
+          },
+          {
+            "description": "截止时间（含边界，标准时间格式）",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "End time (inclusive, standard time format)"
+          },
+          {
+            "description": "分页游标（上一页原样返回的不透明串）",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Paging cursor (opaque value previously returned)"
+          },
+          {
+            "description": "每页条数（1 到 100，缺省 20）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Page size (1 to 100, default 20)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionQueryResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "跨会话消息全文检索",
+        "tags": [
+          "会话消息检索"
+        ],
+        "x-i18n-en": {
+          "description": "Search message bodies of sessions the caller can access by keyword, optionally filtered by role, tool name and time range, returning snippets and a next cursor; admins can search all sessions.",
+          "summary": "Cross-session message full-text search"
+        }
+      }
+    },
+    "/agent/session-query/sessions/{id}/sync": {
+      "post": {
+        "description": "按会话内步骤重建检索文档（幂等覆盖写入）；仅本人会话或管理员可执行。",
+        "operationId": "AgentSessionQueryController_sync",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionQuerySyncResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "重建单个会话的检索文档",
+        "tags": [
+          "会话消息检索"
+        ],
+        "x-i18n-en": {
+          "description": "Rebuild search documents from the session's steps (idempotent upsert); only the owner or an admin may run.",
+          "summary": "Rebuild search documents for one session"
+        }
+      }
+    },
+    "/agent/session-references": {
+      "get": {
+        "operationId": "AgentSessionReferenceController_list",
+        "parameters": [
+          {
+            "description": "目标会话 id",
+            "in": "query",
+            "name": "toSessionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Target session id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SessionReferenceDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出目标会话的跨会话引用（createdAt 倒序）",
+        "tags": [
+          "Agent Session References"
+        ],
+        "x-i18n-en": {
+          "summary": "List cross-session references for the target session (createdAt descending)"
+        }
+      },
+      "post": {
+        "operationId": "AgentSessionReferenceController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSessionReferenceDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionReferenceDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "请求不合法：seq 无效、自引用或无可引用正文",
+            "x-i18n-en": "Invalid request: invalid seq, self-reference, or no referenceable text"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "创建跨会话引用（把源会话的若干步冻结成只读快照注入目标会话）",
+        "tags": [
+          "Agent Session References"
+        ],
+        "x-i18n-en": {
+          "summary": "Create a cross-session reference (freeze some source session steps as a read-only snapshot for the target session)"
+        }
+      }
+    },
+    "/agent/session-references/{id}": {
+      "delete": {
+        "operationId": "AgentSessionReferenceController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteSessionReferenceDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "不存在或不可见",
+            "x-i18n-en": "Not found or not visible"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "删除一条跨会话引用",
+        "tags": [
+          "Agent Session References"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete a cross-session reference"
+        }
+      },
+      "get": {
+        "operationId": "AgentSessionReferenceController_detail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionReferenceDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "引用不存在或对调用方不可见",
+            "x-i18n-en": "Reference not found or not visible to the caller"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "查看单条跨会话引用（含只读快照与引用块）",
+        "tags": [
+          "Agent Session References"
+        ],
+        "x-i18n-en": {
+          "summary": "View a single cross-session reference (with read-only snapshot and reference block)"
+        }
+      }
+    },
+    "/agent/session-telemetry/preview/{sessionId}": {
+      "get": {
+        "operationId": "SessionTelemetryController_preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionTelemetryPreviewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "预览某会话的脱敏遥测事件",
+        "tags": [
+          "Agent Session Telemetry"
+        ],
+        "x-i18n-en": {
+          "summary": "Preview redacted telemetry events for a session"
+        }
+      }
+    },
+    "/agent/session-telemetry/record": {
+      "post": {
+        "operationId": "SessionTelemetryController_record",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordSessionTelemetryDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionTelemetryRecordResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "记录一条会话遥测事件（服务端脱敏后写入）",
+        "tags": [
+          "Agent Session Telemetry"
+        ],
+        "x-i18n-en": {
+          "summary": "Record a session telemetry event (stored after server-side redaction)"
+        }
+      }
+    },
+    "/agent/session-telemetry/settings": {
+      "get": {
+        "operationId": "SessionTelemetryController_getSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionTelemetrySettingsDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "读取会话遥测的共享级别与字节上限",
+        "tags": [
+          "Agent Session Telemetry"
+        ],
+        "x-i18n-en": {
+          "summary": "Read the session telemetry sharing level and byte limit"
+        }
+      }
+    },
+    "/agent/session-telemetry/sharing": {
+      "put": {
+        "operationId": "SessionTelemetryController_setSharing",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSessionTelemetrySharingDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionTelemetrySettingsDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "共享级别取值无效",
+            "x-i18n-en": "Invalid sharing level value"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "设置会话遥测共享级别（仅管理员）",
+        "tags": [
+          "Agent Session Telemetry"
+        ],
+        "x-i18n-en": {
+          "summary": "Set the session telemetry sharing level (admin only)"
+        }
+      }
+    },
+    "/agent/session-title/{sessionId}": {
+      "get": {
+        "operationId": "AgentSessionTitleController_getTitle",
+        "parameters": [
+          {
+            "description": "会话编号",
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Session number"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "会话标题视图",
+            "x-i18n-en": "Session title view"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "读取会话标题、标题来源与生成时间",
+        "tags": [
+          "会话标题"
+        ],
+        "x-i18n-en": {
+          "summary": "Read the session title, title source and generated time"
+        }
+      },
+      "patch": {
+        "operationId": "AgentSessionTitleController_setUserTitle",
+        "parameters": [
+          {
+            "description": "会话编号",
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Session number"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSessionTitleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "设置后的会话标题视图",
+            "x-i18n-en": "Session title view after setting"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "用户手工设置会话标题并钉住，不再自动覆盖",
+        "tags": [
+          "会话标题"
+        ],
+        "x-i18n-en": {
+          "summary": "Manually set and pin the session title so it is no longer overwritten"
+        }
+      }
+    },
+    "/agent/session-title/{sessionId}/regenerate": {
+      "post": {
+        "operationId": "AgentSessionTitleController_regenerate",
+        "parameters": [
+          {
+            "description": "会话编号",
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Session number"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "重新生成后的会话标题视图",
+            "x-i18n-en": "Session title view after regeneration"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "重新生成会话标题（不覆盖用户手工设置的标题）",
+        "tags": [
+          "会话标题"
+        ],
+        "x-i18n-en": {
+          "summary": "Regenerate the session title (never overwrites a user-set title)"
+        }
+      }
+    },
+    "/agent/session-worktrees": {
+      "get": {
+        "operationId": "AgentSessionWorktreeController_list",
+        "parameters": [
+          {
+            "description": "会话 id（uuid）",
+            "in": "query",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Session id (uuid)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "工作树视图列表",
+            "x-i18n-en": "Worktree view list"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出会话的工作树（含已移除的软删记录）",
+        "tags": [
+          "Agent Session Worktrees"
+        ],
+        "x-i18n-en": {
+          "summary": "List a session's worktrees (including removed soft-deleted rows)"
+        }
+      },
+      "post": {
+        "operationId": "AgentSessionWorktreeController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSessionWorktreeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "创建后的工作树视图",
+            "x-i18n-en": "Worktree view after creation"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "为会话创建隔离工作树（已有 active 时幂等返回）",
+        "tags": [
+          "Agent Session Worktrees"
+        ],
+        "x-i18n-en": {
+          "summary": "Create an isolated worktree for a session (idempotent when an active one exists)"
+        }
+      }
+    },
+    "/agent/session-worktrees/{id}": {
+      "delete": {
+        "operationId": "AgentSessionWorktreeController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "移除后的工作树视图",
+            "x-i18n-en": "Worktree view after removal"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "移除工作树并把记录软删为 removed",
+        "tags": [
+          "Agent Session Worktrees"
+        ],
+        "x-i18n-en": {
+          "summary": "Remove a worktree and soft-delete its row to removed"
         }
       }
     },

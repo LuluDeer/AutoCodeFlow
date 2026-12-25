@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-25 · 对应代码: apps/admin-api/src/modules/*（**148** 个 controller 文件，**118** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-25 · 对应代码: apps/admin-api/src/modules/*（**154** 个 controller 文件，**124** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量操作与路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -687,3 +687,14 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | `/agent/kill-switch` | JWT 读 / ADMIN 写 | Agent 全局与项目级紧急停机闸（全停/恢复、原因与操作者） |
 | `/agent/session-auto-resume` | JWT | 崩溃后会话自动恢复：策略、候选、扫描、不再继续、继续全部 |
 | `/memory-governance/consolidate` | JWT | 记忆衰减、自动整合、低 vitality 归档与 GC（支持 dryRun） |
+
+## R57 Wave 20 会话体验新域（2026-12-25 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/agent/session-query` | JWT（会话归属） | 跨会话消息全文检索：查询 / 同步索引 / 游标分页 |
+| `/agent/session-title` | JWT（会话归属） | 会话自动标题：读取 / 修改（用户钉住）/ 重新生成 |
+| `/agent/session-telemetry` | JWT（本人或 ADMIN） | 会话遥测采集：record / settings / sharing / preview |
+| `/agent/session-worktrees` | JWT（会话归属） | 会话隔离工作树：创建 / 列表 / 移除（git worktree 封装） |
+| `/agent/session-references` | JWT（双方会话归属） | 跨会话引用快照：创建 / 列表 / 详情 / 删除 |
+| `/agent/session-mind-map` | JWT（会话归属） | 任务探索图 / 思维导图：读图 / 批量 ops 应用 |

@@ -14,6 +14,20 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-25 · R57 / Wave 20 会话体验六切片）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 19（`fa88ed65c`）之上。6 新迁移 346–351（284 → **290**）；错误码 869 → **887**；6 新 Module。 |
+| W20-1 跨会话检索 | `modules/agent/session-query/**`（346）：`agent_session_search_docs` + `GET /agent/session-query/search` + sync；LIKE 转义/snippet/cursor 分页。 |
+| W20-2 会话自动标题 | `modules/agent/session-title/**`（347）：titleSource/titleGeneratedAt/titleMessageSeqs；auto/fallback/user pin；regenerate。 |
+| W20-3 会话遥测 | `modules/agent/session-telemetry/**`（348）：session_telemetry_events；sharing 三态；sanitizeSecrets 深脱敏 fail-closed；4MB 预算；record/settings/preview。 |
+| W20-4 隔离工作树 | `modules/agent/session-worktree/**`（349）：agent_session_worktrees；git worktree add/remove 可注入 runner；路径逃逸拒绝；软删。 |
+| W20-5 跨会话引用 | `modules/agent/session-reference/**`（350）：agent_session_references；≤4000 快照/capturedThroughSeq/引用块/越权404。 |
+| W20-6 思维导图 | `modules/agent/mind-map/**`（351）：agent_mind_map_nodes/edges；ops、环检测、200/400 上限；MIND_MAP_TOOL_SPECS 待接。 |
+| 接线与验收 | `make check` 9/9；新增单测 **183 例**；api-i18n 5549 节点；API 参考 933 行；response 813/906；REST 154 controller/124 prefix；真 PG `autoflow_w20_verify` 303 迁移 + 6 新表。 |
+| 未做 | 前端/浏览器未做；第3级仅迁移层；字段接线与 tool registry 留待后续。新调研 `企业功能缺口-r56.md`（15 候选）。 |
+
 ## 本次交接（2026-12-25 · R56 / Wave 19 Agent 运行时内核九切片）
 
 | 项 | 内容 |

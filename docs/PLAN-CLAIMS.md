@@ -320,6 +320,12 @@
 | 1790000000343 | CreateRuntimeKillSwitches | KillSwitchModule | W19-6 Agent 全局紧急停机闸（R56 Wave 19） |
 | 1790000000344 | CreateAgentSessionResumeMarkers | AgentAutoResumeModule | W19-8 崩溃后会话自动恢复 markers（R56 Wave 19） |
 | 1790000000345 | AddCapabilityScanFields | CapabilityModule | W19-9 能力版本安全扫描 scanState/scanFindings（R56 Wave 19） |
+| 1790000000346 | CreateAgentSessionSearchDocs | SessionQueryModule | W20-1 跨会话消息全文检索文档表（R57 Wave 20） |
+| 1790000000347 | AddAgentSessionTitleMeta | SessionTitleModule | W20-2 会话自动标题 titleSource/titleGeneratedAt（R57 Wave 20） |
+| 1790000000348 | CreateSessionTelemetryEvents | SessionTelemetryModule | W20-3 会话遥测事件表（R57 Wave 20） |
+| 1790000000349 | CreateAgentSessionWorktrees | AgentSessionWorktreeModule | W20-4 会话隔离工作树（R57 Wave 20） |
+| 1790000000350 | CreateAgentSessionReferences | AgentSessionReferenceModule | W20-5 跨会话引用快照（R57 Wave 20） |
+| 1790000000351 | CreateAgentMindMap | AgentMindMapModule | W20-6 任务探索图/思维导图节点边（R57 Wave 20） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

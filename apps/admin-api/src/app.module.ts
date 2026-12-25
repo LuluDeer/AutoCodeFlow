@@ -144,6 +144,12 @@ import { AgentTeamTaskModule } from "./modules/agent/team-task/team-task.module"
 import { KillSwitchModule } from "./modules/agent/kill-switch/kill-switch.module";
 import { AgentTokenMeterModule } from "./modules/agent/token-meter/token-meter.module";
 import { AgentAutoResumeModule } from "./modules/agent/auto-resume/auto-resume.module";
+import { AgentSessionQueryModule } from "./modules/agent/session-query/session-query.module";
+import { SessionTitleModule } from "./modules/agent/session-title/session-title.module";
+import { SessionTelemetryModule } from "./modules/agent/session-telemetry/session-telemetry.module";
+import { AgentSessionWorktreeModule } from "./modules/agent/session-worktree/session-worktree.module";
+import { AgentSessionReferenceModule } from "./modules/agent/session-reference/session-reference.module";
+import { AgentMindMapModule } from "./modules/agent/mind-map/mind-map.module";
 import { OncallModule } from "./modules/oncall/oncall.module";
 import { ApprovalImModule } from "./modules/approval-im/approval-im.module";
 import { SkillRecommendModule } from "./modules/skill-recommend/skill-recommend.module";
@@ -1037,6 +1043,12 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     KillSwitchModule,
     AgentTokenMeterModule,
     AgentAutoResumeModule,
+    AgentSessionQueryModule,
+    SessionTitleModule,
+    SessionTelemetryModule,
+    AgentSessionWorktreeModule,
+    AgentSessionReferenceModule,
+    AgentMindMapModule,
     OncallModule,
     ApprovalImModule,
     SkillRecommendModule,

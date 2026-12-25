@@ -181,6 +181,22 @@ export class AgentSession {
   title: string | null;
 
   /**
+   * Wave 20（w20-session-title）：标题来源。
+   * `auto` = 模型生成；`fallback` = 首条用户文本截断；`user` = 用户手工设置
+   * （钉住，不再自动覆盖）；NULL = 尚未生成。
+   */
+  @Column({ type: "varchar", length: 16, nullable: true })
+  titleSource: string | null;
+
+  /** Wave 20（w20-session-title）：最近一次自动生成标题的时间；用户手工设置后清空。 */
+  @Column({ type: "timestamptz", nullable: true })
+  titleGeneratedAt: Date | null;
+
+  /** Wave 20（w20-session-title）：生成标题所采纳的首轮消息序号列表。 */
+  @Column({ type: "jsonb", default: () => "'[]'::jsonb" })
+  titleMessageSeqs: number[];
+
+  /**
    * 触发来源：`cron` / `event:<name>` / `user:<id>` / `agent:<sessionId>`。
    *
    * 存字符串而非外键：触发源是**描述性元数据**（供审计与列表筛选），

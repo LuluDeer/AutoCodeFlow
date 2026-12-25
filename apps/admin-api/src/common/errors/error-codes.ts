@@ -76,6 +76,12 @@ import { EVAL_AUTOMATION_CODES } from "./catalog/eval-automation-codes";
 import { KILL_SWITCH_CODES } from "./catalog/kill-switch-codes";
 import { SKILL_SCAN_CODES } from "./catalog/skill-scan-codes";
 import { TEAM_TASK_CODES } from "./catalog/team-task-codes";
+import { SESSION_QUERY_CODES } from "./catalog/session-query-codes";
+import { SESSION_TITLE_CODES } from "./catalog/session-title-codes";
+import { SESSION_TELEMETRY_CODES } from "./catalog/session-telemetry-codes";
+import { SESSION_WORKTREE_CODES } from "./catalog/session-worktree-codes";
+import { SESSION_REFERENCE_CODES } from "./catalog/session-reference-codes";
+import { MIND_MAP_CODES } from "./catalog/mind-map-codes";
 
 /**
  * LANG-ERR-01：**错误码目录（合并点）**。
@@ -194,6 +200,12 @@ export const ERROR_CATALOG = {
   ...KILL_SWITCH_CODES,
   ...SKILL_SCAN_CODES,
   ...TEAM_TASK_CODES,
+  ...SESSION_QUERY_CODES,
+  ...SESSION_TITLE_CODES,
+  ...SESSION_TELEMETRY_CODES,
+  ...SESSION_WORKTREE_CODES,
+  ...SESSION_REFERENCE_CODES,
+  ...MIND_MAP_CODES,
 } as const satisfies Record<string, ErrorCodeDef>;
 
 /** 全部错误码的联合类型——`AppError` 的入参用它，拼错码即**编译期**报错。 */
