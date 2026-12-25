@@ -1288,6 +1288,10 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
     // W3-3：会话内子代理 spawn / control。
     "spawn_subagent",
     "control_subagent",
+    // R70 / Wave 33：知识库检索（tier=read，主体由会话推导）与运行期写记忆
+    // （tier=write，默认只 private 域；SOP 会话无员工主体 ⇒ 绑定期即空结果 + note）。
+    "kb_search",
+    "remember",
   ];
   check(
     `内部工具 ${EXPECTED_INTERNAL_TOOLS.length} 个且逐名登记（${EXPECTED_INTERNAL_TOOLS.join(", ")}）`,

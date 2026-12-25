@@ -285,6 +285,19 @@ export const GATE_INVENTORY: readonly GateInventoryEntry[] = [
       "只作用于当前父会话名下的子会话：service 强校验 child.parentSessionId === 当前会话，跨树同形 404；" +
       "list/status/read_result 为只读，send_message 向在管子会话追加指令，stop 走既有取消路径终止子会话（清理 pending 审批、置终态）。",
   },
+  {
+    name: "remember",
+    kind: "upstream-gated",
+    note:
+      "写的是**员工私有记忆**（装配处 allowedScopes 只开 private；role 域是全员可见话术面、" +
+      "task 域会挂进线程上下文，两者放开都要能力 + 审批配套——本轮刻意不放开）。发放面由上游两道收窄：" +
+      "① 只进 employee_chat 白名单，employee_run 刻意不给（无人值守会话 + 写进未来提示面 = " +
+      "持久化 prompt injection）；② write tier ⇒ employee_chat 门禁按 CAPABILITY_TO_TOOLS 求 " +
+      "memory.write，员工版本未授予即 fail-closed，投影侧同样按能力裁掉这个工具。" +
+      "逐条 approvalRequired 刻意不挂：模型记笔记要人逐条点头，无人值守会话就永远沉淀不了" +
+      "（与 notify.send 同一理由）；effectBound=persisted 已如实声明「写入的内容会进后续提示」。" +
+      "落库口径见 memory/remember-fact.service.ts（sha256 去重 / sourceSessionId 必填 / 审计 fail-open）。",
+  },
 ];
 
 /** 审计结果：全为空才算绿。 */

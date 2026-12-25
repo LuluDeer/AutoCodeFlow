@@ -30,6 +30,15 @@ import {
   makeSnippet,
   scoreChunk,
 } from "./kb-retrieval.util";
+import {
+  EMPLOYEE_NO_OWNER_REASON,
+  subjectAuditIdentity,
+  subjectIsAdmin,
+  subjectUserId,
+  toRetrievalSubject,
+  userSubject,
+  type RetrievalSubject,
+} from "./kb-retrieval-subject";
 
 const UUID_SHAPE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -58,6 +67,22 @@ interface CandidateRow {
 }
 
 type KbRetrievalCode = keyof typeof KB_RETRIEVAL_CODES;
+
+/**
+ * 读面返回：既有 DTO 的**超集**，只多一个可选 note 字段。
+ *
+ * 为什么不直接把 note 加进 DTO 类：DTO 带 Swagger 装饰器，加字段等于改 HTTP
+ * 契约并要求重新导出 openapi.json。而 note 只在「员工主体无 owner」这类
+ * fail-closed 分支上有值——controller 恒以 AuthUser 调用，该分支在 HTTP 面上
+ * 不可达，响应体与本改造前逐字节相同；消费方是 agent 工具层。
+ */
+export interface KbRetrievalQueryOutcome extends KbRetrievalQueryResultDto {
+  note?: string;
+}
+
+export interface KbRetrievalAnswerOutcome extends KbRetrievalAnswerResultDto {
+  note?: string;
+}
 
 @Injectable()
 export class KbRetrievalService {
@@ -124,7 +149,7 @@ export class KbRetrievalService {
       endOffset: piece.endOffset,
     }));
     await this.writeAudit({
-      user,
+      subject: userSubject(user),
       action: "kb_retrieval.chunks_rebuilt",
       resourceId: docId,
       detail: {
@@ -138,19 +163,33 @@ export class KbRetrievalService {
 
   /* ─────────────────────────── 读面 ─────────────────────────── */
 
-  /** 关键词检索：返回带编号的引用卡片（仅调用者可见文档）。 */
+  /**
+   * 关键词检索：返回带编号的引用卡片（仅**主体可见**文档）。
+   *
+   * C04：旧签名保留为重载——AuthUser 入参由 toRetrievalSubject 包成
+   * { kind: "user" }，现有 controller / 调用方零改动且行为不变。
+   */
   async query(
     user: AuthUser,
     dto: KbRetrievalQueryDto,
-  ): Promise<KbRetrievalQueryResultDto> {
-    const { citations, detail } = await this.retrieve(user, dto);
+  ): Promise<KbRetrievalQueryOutcome>;
+  async query(
+    subject: RetrievalSubject,
+    dto: KbRetrievalQueryDto,
+  ): Promise<KbRetrievalQueryOutcome>;
+  async query(
+    subjectOrUser: AuthUser | RetrievalSubject,
+    dto: KbRetrievalQueryDto,
+  ): Promise<KbRetrievalQueryOutcome> {
+    const subject = toRetrievalSubject(subjectOrUser);
+    const { citations, detail, note } = await this.retrieve(subject, dto);
     await this.writeAudit({
-      user,
+      subject,
       action: "kb_retrieval.query",
       resourceId: citations[0]?.docId ?? undefined,
-      detail,
+      detail: note ? { ...detail, note } : detail,
     });
-    return { citations };
+    return note ? { citations, note } : { citations };
   }
 
   /**
@@ -160,19 +199,33 @@ export class KbRetrievalService {
   async answer(
     user: AuthUser,
     dto: KbRetrievalQueryDto,
-  ): Promise<KbRetrievalAnswerResultDto> {
-    const { citations, detail } = await this.retrieve(user, dto);
+  ): Promise<KbRetrievalAnswerOutcome>;
+  async answer(
+    subject: RetrievalSubject,
+    dto: KbRetrievalQueryDto,
+  ): Promise<KbRetrievalAnswerOutcome>;
+  async answer(
+    subjectOrUser: AuthUser | RetrievalSubject,
+    dto: KbRetrievalQueryDto,
+  ): Promise<KbRetrievalAnswerOutcome> {
+    const subject = toRetrievalSubject(subjectOrUser);
+    const { citations, detail, note } = await this.retrieve(subject, dto);
     await this.writeAudit({
-      user,
+      subject,
       action: "kb_retrieval.answer",
       resourceId: citations[0]?.docId ?? undefined,
-      detail: { ...detail, grounded: citations.length > 0 },
+      detail: {
+        ...detail,
+        grounded: citations.length > 0,
+        ...(note ? { note } : {}),
+      },
     });
     if (citations.length === 0) {
       return {
         answer: KB_RETRIEVAL_NO_GROUNDING_ANSWER,
         citations: [],
         grounded: false,
+        ...(note ? { note } : {}),
       };
     }
     const answer = citations
@@ -184,11 +237,13 @@ export class KbRetrievalService {
   /* ─────────────────────────── 内部 ─────────────────────────── */
 
   private async retrieve(
-    user: AuthUser,
+    subject: RetrievalSubject,
     dto: KbRetrievalQueryDto,
   ): Promise<{
     citations: KbRetrievalCitationDto[];
     detail: Record<string, unknown>;
+    /** 仅 fail-closed（员工主体无 owner）时有值。 */
+    note?: string;
   }> {
     const queryText = typeof dto?.query === "string" ? dto.query.trim() : "";
     const limit =
@@ -223,8 +278,26 @@ export class KbRetrievalService {
       });
     }
 
-    const isAdmin = user.role === UserRole.ADMIN;
-    const projectIds = isAdmin ? [] : await this.getProjectIds(user.id);
+    // C04：主体 → 可见性身份。员工主体无 owner 时**不查库**直接空结果，并把
+    // 可读原因交给调用方（工具层据此给模型 note）。上面的参数校验先于本闸门，
+    // 所以「参数非法」在任何主体下都是同一个错误码，不会被 fail-closed 掩盖。
+    const visibility = this.resolveVisibility(subject);
+    if (!visibility) {
+      return {
+        citations: [],
+        detail: {
+          queryLength: queryText.length,
+          termCount: terms.length,
+          docIdsCount: docIds ? docIds.length : null,
+          limit,
+          citationCount: 0,
+          subjectKind: subject.kind,
+        },
+        note: EMPLOYEE_NO_OWNER_REASON,
+      };
+    }
+    const { userId, isAdmin } = visibility;
+    const projectIds = isAdmin ? [] : await this.getProjectIds(userId);
     const params: unknown[] = [];
     const bind = (value: unknown): string => {
       params.push(value);
@@ -233,8 +306,8 @@ export class KbRetrievalService {
 
     const visibilityClauses = [
       `d."visibility" = 'authenticated'`,
-      `d."ownerUserId" = ${bind(user.id)}`,
-      `d."aclUserIds" @> CAST(${bind(JSON.stringify([user.id]))} AS jsonb)`,
+      `d."ownerUserId" = ${bind(userId)}`,
+      `d."aclUserIds" @> CAST(${bind(JSON.stringify([userId]))} AS jsonb)`,
     ];
     if (projectIds.length > 0) {
       visibilityClauses.push(
@@ -318,6 +391,23 @@ export class KbRetrievalService {
     };
   }
 
+  /**
+   * 主体 → 可见性身份（userId + 是否 ADMIN）。null = 主体不可证明，调用方 fail-closed。
+   *
+   * 口径（C04）：
+   *  - user 主体**逐字保留原行为**：role === ADMIN ⇒ visibilitySql = TRUE；
+   *  - employee 主体恒非 ADMIN——这里**不查 users.role**，也不读会话里自述的
+   *    owner，owner 只认调用方在服务端解析出来的 ownerUserId（正整数）；
+   *    缺失/非法 ⇒ null ⇒ 空结果 + EMPLOYEE_NO_OWNER_REASON，绝不退化成全库。
+   */
+  private resolveVisibility(
+    subject: RetrievalSubject,
+  ): { userId: number; isAdmin: boolean } | null {
+    const userId = subjectUserId(subject);
+    if (userId === null) return null;
+    return { userId, isAdmin: subjectIsAdmin(subject) };
+  }
+
   private async loadDocRow(docId: string): Promise<KbDocRow | null> {
     const rows = (await this.dataSource.query(
       `SELECT "id", "title", "content", "ownerUserId", "visibility", "projectId", "archivedAt" ` +
@@ -352,20 +442,21 @@ export class KbRetrievalService {
 
   /** 审计旁路：失败只 warn，不阻断业务；detail 不记正文原文。 */
   private async writeAudit(payload: {
-    user: AuthUser;
+    subject: RetrievalSubject;
     action: string;
     resourceId?: string;
     detail: Record<string, unknown>;
   }): Promise<void> {
     if (!this.audit) return;
+    const identity = subjectAuditIdentity(payload.subject);
     try {
       await this.audit.log({
-        userId: payload.user?.id,
-        username: payload.user?.username,
+        userId: identity.userId,
+        username: identity.username,
         action: payload.action,
         resource: "kb-retrieval",
         resourceId: payload.resourceId,
-        detail: payload.detail,
+        detail: this.auditSubjectDetail(payload.subject, payload.detail),
       });
     } catch (err: unknown) {
       this.logger.warn(
@@ -373,5 +464,18 @@ export class KbRetrievalService {
           `err=${err instanceof Error ? err.message : String(err)}`,
       );
     }
+  }
+
+  /** 员工主体的审计 detail 额外记主体来源，便于区分「谁读的 / 代谁读的」。 */
+  private auditSubjectDetail(
+    subject: RetrievalSubject,
+    detail: Record<string, unknown>,
+  ): Record<string, unknown> {
+    if (subject.kind !== "employee") return detail;
+    return {
+      ...detail,
+      subjectKind: "employee",
+      employeeId: subject.employeeId,
+    };
   }
 }

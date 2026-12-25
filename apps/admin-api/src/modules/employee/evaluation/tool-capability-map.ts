@@ -9,6 +9,17 @@
  * 按 `NOT_IN_EMPLOYEE` + `details.reasonDetail='UNMAPPED_TOOL'` fail-closed 拒绝，
  * 并在 `audit_action` 以 `tool:<name>` 留下可检索的拒绝行。
  *
+ * ## 表从哪来（Wave 33 · C01：只留一处真值）
+ *
+ * 本文件的「工具 → 能力」表是**派生**的，唯一的字面量在
+ * `agent/tools/tool-surface-projection.ts` 的 `CAPABILITY_TO_TOOLS`（能力 → 工具）。
+ *
+ * 为什么不再手写第二张表：能力面与工具面要的是**同一份**映射的两个方向——
+ * 求值侧读「这次调用需要什么能力」（工具 → 能力），投影侧读「这份授予能看见哪些工具」
+ * （能力 → 工具）。两张手写表一旦有人只改一边，就会出现「求值放行 A 能力、
+ * 投影却按 B 能力裁剪」的静默漂移，而两边的测试都各自绿。派生保证：改一处，
+ * 两个方向同时变，且 `__tests__/tool-capability-map.spec.ts` 的白名单覆盖断言仍然有效。
+ *
  * 为什么是显式静态表而不是「工具名即能力 key」的隐式推导：
  *   · 工具名与能力 key 是两个命名空间（今天恰好同名只是历史巧合），未来一个
  *     能力可能对应多个工具（如 `notify.send` / `notify.broadcast` 同属一个能力）；
@@ -19,17 +30,32 @@
  * 纯函数、零 Nest / IO / DB 依赖，可直接单测（见同目录 __tests__）。
  */
 
-/** 工具 → `Capability.key`。key 严格等于能力注册表里的 `capabilities.key`。 */
-const TOOL_CAPABILITY_MAP: Readonly<Record<string, string>> = {
-  // P1.2 受控外发例外；能力注册表 key 同名为 `notify.send`（ADR-047 §3 用例同款）。
-  "notify.send": "notify.send",
-  // P3-B 主管裁决：L2 主管员工的发布版本 capability_set 必须包含该 key，
-  // 才可能通过 employee_run/employee_chat 的 E 层能力求值。
-  resolve_subordinate_decision: "decision.resolve",
-  // ADR-055：派活到本人 personal 执行器；员工发布版本 capability_set 必须
-  // 包含该 key（管理员先在能力注册表登记），否则 employee_chat 门禁拒绝。
-  dispatch_to_my_node: "node.dispatch",
-};
+import { CAPABILITY_TO_TOOLS } from "../../agent/tools/tool-surface-projection";
+
+/**
+ * 由 {@link CAPABILITY_TO_TOOLS} 反演出的「工具 → `Capability.key`」。
+ *
+ * 反函数要求**一个工具只挂一个能力**：若两个能力都映射到同一个工具，这里无法
+ * 决定该用哪个 key 求值——那种歧义必须在模块加载时炸掉（装配错误应当显式失败），
+ * 而不是按 `Object.entries` 的顺序静默取最后一个。
+ */
+const TOOL_CAPABILITY_MAP: Readonly<Record<string, string>> = (() => {
+  const out: Record<string, string> = {};
+  for (const [capabilityKey, tools] of Object.entries(CAPABILITY_TO_TOOLS)) {
+    for (const toolName of tools) {
+      const existing = out[toolName];
+      if (existing !== undefined && existing !== capabilityKey) {
+        throw new Error(
+          `CAPABILITY_TO_TOOLS 不自洽：工具 ${toolName} 同时挂在能力 ` +
+            `${existing} 与 ${capabilityKey} 上——「工具 → 能力」不是反函数，` +
+            `求值侧无法判定该用哪个 key。`,
+        );
+      }
+      out[toolName] = capabilityKey;
+    }
+  }
+  return Object.freeze(out);
+})();
 
 export type ToolCapabilityResolution =
   | { status: "not-required" }

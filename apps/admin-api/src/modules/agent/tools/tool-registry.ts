@@ -30,6 +30,8 @@ import { DISPATCH_TO_MY_NODE_SPEC } from "./dispatch-to-my-node";
  */
 import { MCP_META_TOOL_SPECS } from "./mcp-meta-tools";
 import { AUTONOMY_TOOL_SPECS } from "../autonomy/autonomy-tool-specs";
+import { KB_SEARCH_TOOL_SPEC } from "./kb-search-tool";
+import { REMEMBER_TOOL_SPEC } from "./remember-tool";
 export interface AgentToolSpec {
   name: string;
   description: string;
@@ -1476,6 +1478,10 @@ export const AGENT_INTERNAL_TOOL_SPECS: readonly AgentToolSpec[] = [
     effectBound: "call",
     resourceKind: "none",
   },
+  // Wave 33 · C03/C04：知识库检索（员工可用的只读工具；主体由服务端会话推导）。
+  KB_SEARCH_TOOL_SPEC,
+  // Wave 33 · C05：运行期写记忆（写面；默认只 private 域，暴露面由白名单与能力投影收窄）。
+  REMEMBER_TOOL_SPEC,
   ...MCP_META_TOOL_SPECS,
   // W3-3：会话内子代理（spawn/control）内部工具。
   ...AUTONOMY_TOOL_SPECS,
@@ -1639,6 +1645,18 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
       ...READ_ONLY_TOOL_NAMES,
       "notify.send",
       "dispatch_to_my_node", // ADR-055 派活到本人 personal 节点
+      // Wave 33 · C05：有人值守会话可把一条受控记忆写进 private 域。
+      //
+      // 只给 employee_chat、**不给** employee_run：无人值守会话 + 「写进未来提示面」
+      // = 持久化 prompt injection 通道，放开前必须先接上入站内容护栏（C10 已落地，
+      // 但 employee_run 侧的记忆写入治理尚未定稿）。employee_chat 有人在场，用户
+      // 能立刻纠正一条坏记忆。
+      //
+      // 放行不等于无条件执行：remember 是 write tier，employee_chat 门禁会按
+      // CAPABILITY_TO_TOOLS 求出 memory.write 并要求该员工版本持有此能力，否则
+      // fail-closed 拒绝；投影侧同样按能力裁剪，未授予时模型根本看不见这个工具
+      // （不是「看得见但必然被拒」）。域由装配处的 allowedScopes 再收一次：只放 private。
+      "remember",
       "raise_decision",
       // P3-B：主管裁决（同上；模型参数不能指定 manager）。
       "resolve_subordinate_decision",

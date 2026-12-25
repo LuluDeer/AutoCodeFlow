@@ -70,7 +70,7 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 `writeApprovalAudit("deployment.reject", …)` 这类透传包装，**允许跨行**）。判据始终是"扫到的必须进表格"，
 不是"认了函数名就放行"。**代码里新增一个 action 而文档没同步，守卫会红**（反向不校验——文档可以记录历史动作）。
 
-共 **212** 个 action / **40** 个域（2026-12-25 R52 Wave 15 补 1 个域 10 个 action：授权复核活动、合规风险接受单、个人自动化通知载荷脱敏；2026-12-24 R48 Wave 11 补 2 个域 6 个 action：通知脱敏审计、审批策略指纹与会议结论；2026-12-24 R46 Wave 9 补 3 个域 6 个 action：运行质量汇总、文档批注锚点、合规证据链、护栏脱敏审计；2026-12-24 R44 Wave 7 补 10 个域 44 个 action：公司公告、采集定时同步、内容安全护栏、员工评测、换班申请、意见反馈箱、文档评论、服务台申请、合规巡检、个人自动化；2026-12-24 R43 Wave 6 补 9 个域 44 个 action：审批外出委托、班次交接、入职清单、回答反馈、提示词库、知识库网页导入、文档复审、隐私请求、会议纪要；同期 `kb-doc` 与 `workbench_pin` 先例已随表登记（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
+共 **214** 个 action / **41** 个域（2026-12-26 R70 Wave 33 补 1 个域 2 个 action：员工写私有记忆、入站内容被护栏拦截；2026-12-25 R52 Wave 15 补 1 个域 10 个 action：授权复核活动、合规风险接受单、个人自动化通知载荷脱敏；2026-12-24 R48 Wave 11 补 2 个域 6 个 action：通知脱敏审计、审批策略指纹与会议结论；2026-12-24 R46 Wave 9 补 3 个域 6 个 action：运行质量汇总、文档批注锚点、合规证据链、护栏脱敏审计；2026-12-24 R44 Wave 7 补 10 个域 44 个 action：公司公告、采集定时同步、内容安全护栏、员工评测、换班申请、意见反馈箱、文档评论、服务台申请、合规巡检、个人自动化；2026-12-24 R43 Wave 6 补 9 个域 44 个 action：审批外出委托、班次交接、入职清单、回答反馈、提示词库、知识库网页导入、文档复审、隐私请求、会议纪要；同期 `kb-doc` 与 `workbench_pin` 先例已随表登记（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
 （`grant` / `deny` / `revoke` / `token.issue`）、用户凭据库 P0-3 新增 `credential` 域
 （`create` / `rotate` / `revoke` / `grant` / `grant.revoke`）、技能市场 P0-2 / P1-1 给
 `capability` 域补 `version.publish` / `version.yank` / `version.rollback` / `review.upsert`、
@@ -113,10 +113,11 @@ A2A P0-4 给 `apikey` 域补 `set_principal` ⇒ 144→158 action、26→28 域�
 | `data_retention` | `data_retention.hold_create` · `data_retention.hold_release` · `data_retention.policy_update` · `data_retention.sweep` |
 | `decision` | `decision.override` · `decision.raise` · `decision.resolve` |
 | `deployment` | `deployment.approve` · `deployment.cancel` · `deployment.delete` · `deployment.reject` · `deployment.rollback` · `deployment.stop` |
-| `employee` | `employee.archive` · `employee.create` · `employee.grant.batch_create` · `employee.grant.batch_revoke` · `employee.grant.create` · `employee.grant.expire` · `employee.grant.quota.updated` · `employee.grant.request.approve` · `employee.grant.request.cancel` · `employee.grant.request.create` · `employee.grant.request.reject` · `employee.grant.revoke` · `employee.memory.create` · `employee.memory.delete` · `employee.memory.episode` · `employee.memory.experience` · `employee.memory.promote` · `employee.memory.promote_reject` · `employee.memory.promote_request` · `employee.memory.update` · `employee.run` · `employee.session.start` · `employee.task_board.create` · `employee.task_board.update` · `employee.version.publish` |
+| `employee` | `employee.archive` · `employee.create` · `employee.grant.batch_create` · `employee.grant.batch_revoke` · `employee.grant.create` · `employee.grant.expire` · `employee.grant.quota.updated` · `employee.grant.request.approve` · `employee.grant.request.cancel` · `employee.grant.request.create` · `employee.grant.request.reject` · `employee.grant.revoke` · `employee.memory.create` · `employee.memory.delete` · `employee.memory.episode` · `employee.memory.experience` · `employee.memory.promote` · `employee.memory.promote_reject` · `employee.memory.promote_request` · `employee.memory.remember` · `employee.memory.update` · `employee.run` · `employee.session.start` · `employee.task_board.create` · `employee.task_board.update` · `employee.version.publish` |
 | `employee_goal` | `employee_goal.create` · `employee_goal.milestone.add` · `employee_goal.milestone.remove` · `employee_goal.milestone.toggle` · `employee_goal.milestone.update` · `employee_goal.update` |
 | `executor` | `executor.cleanup_skipped` · `executor.delete` · `executor.install_cmd_viewed` · `executor.rotate_token` |
 | `executor_network_policy` | `executor_network_policy.upsert` |
+| `guardrails` | `guardrails.inbound_blocked` |
 | `im_identity` | `im_identity.bind` |
 | `kb_retrieval` | `kb_retrieval.answer` · `kb_retrieval.chunks_rebuilt` · `kb_retrieval.query` |
 | `member` | `member.grant` · `member.revoke` · `member.update` |

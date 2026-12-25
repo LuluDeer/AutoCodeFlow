@@ -413,4 +413,6 @@ export default {
   'audit.action.scim_group_sync': 'SCIM 组同步',
   'audit.action.llm_gateway_routing_variants_upsert': '保存模型路由变体',
   'audit.action.loop_guard_suppressed': '回环防护命中抑制',
+  'audit.action.employee_memory_remember': '员工写入私有记忆',
+  'audit.action.guardrails_inbound_blocked': '入站内容被护栏拦截',
 } as const;

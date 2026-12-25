@@ -69,6 +69,31 @@ import { McpClientService } from "../../mcp-client/mcp-client.service";
 // W3-3：会话内子代理服务（ModuleRef 惰性解析；AgentAutonomyModule 由 lead 登记，
 // AgentModule 不 import 它，避免装配期环）。
 import { AgentSubagentService } from "../autonomy/agent-subagent.service";
+// Wave 33 · C02：MCP 内层工具授权的执法（端口未装配 ⇒ 逐字放行，行为不变）。
+import {
+  enforceMcpToolCallGrant,
+  filterMcpToolListingByGrants,
+  McpToolGrantPort,
+} from "./mcp-tool-grant";
+// Wave 33 · C03/C04：知识库检索工具（主体由服务端会话/审批上下文推导）。
+import {
+  executeKbSearch,
+  KB_SEARCH_NO_SUBJECT_NOTE,
+  KB_SEARCH_TOOL_NAME,
+} from "./kb-search-tool";
+import {
+  actorSubject,
+  employeeSubject,
+  type RetrievalSubject,
+} from "../../kb-retrieval/kb-retrieval-subject";
+import { KbRetrievalService } from "../../kb-retrieval/kb-retrieval.service";
+// Wave 33 · C05：运行期写记忆（写面收窄在 remember-tool，落库口径在 service）。
+import { executeRememberTool, REMEMBER_TOOL_SPEC } from "./remember-tool";
+import { RememberFactService } from "../../memory/remember-fact.service";
+import { resolvePrivateMemorySubject } from "../../memory/private-memory-context";
+
+/** 会话 createdBy 的用户主体前缀（与 private-memory-context 逐字一致，那边未导出）。 */
+const USER_PRINCIPAL_PREFIX = "user:";
 
 /**
  * 逃生门：Agent 侧部署是否强制要求人工审批。
@@ -169,6 +194,10 @@ export class ToolBinderService implements OnModuleInit {
     this.bindDecisionTools();
     // ADR-055：员工会话派活到本人 personal 执行器（仅 employee_chat）。
     this.bindDispatchTools();
+    // Wave 33 · C03/C04：知识库检索（只读面，已进入通用只读白名单）。
+    this.bindKbTools();
+    // Wave 33 · C05：运行期写记忆（仅 employee_chat 白名单放行 + 能力投影裁剪）。
+    this.bindMemoryTools();
     // R40-W2：入站 MCP 桥接（list_mcp_tools / call_mcp_tool）。
     this.bindMcpClientTools();
     // W3-3：会话内子代理（spawn_subagent / control_subagent）。
@@ -1253,11 +1282,20 @@ export class ToolBinderService implements OnModuleInit {
    * 参数形状闸在 handler 入口做：serverId/toolName 必须是字符串，arguments 归一成对象。
    */
   private bindMcpClientTools(): void {
-    this.api.register("list_mcp_tools", async (args) => {
+    this.api.register("list_mcp_tools", async (args, ctx) => {
       const mcp = this.resolveAdjacent(McpClientService, "list_mcp_tools");
       const serverId =
         typeof args.serverId === "string" ? args.serverId : undefined;
-      return mcp.listAgentTools(serverId);
+      // Wave 33 · C02：按 grant 过滤。端口未装配 ⇒ note 缺省、listing 原样
+      // （逐字等于改造前）。端口返回 null 与「未装配」同义；返回 [] 才是全拒。
+      const filtered = await filterMcpToolListingByGrants({
+        port: this.mcpToolGrantPort(),
+        ctx,
+        listing: await mcp.listAgentTools(serverId),
+      });
+      return filtered.note
+        ? { ...filtered.listing, note: filtered.note }
+        : filtered.listing;
     });
     this.api.register("call_mcp_tool", async (args, ctx) => {
       const mcp = this.resolveAdjacent(McpClientService, "call_mcp_tool");
@@ -1270,8 +1308,192 @@ export class ToolBinderService implements OnModuleInit {
         !Array.isArray(raw.arguments)
           ? (raw.arguments as Record<string, unknown>)
           : {};
+      // Wave 33 · C02：内层工具授权执法（在真正发请求之前）。判据必须写
+      // allowed === false——strictNullChecks:false 下布尔字面量判别式的真值
+      // 收窄不生效，取不到 .message。抛 Error 是刻意：AgentApiClient.invoke
+      // catch 后回 {isError:true} 并把 message 原样交给模型。
+      const verdict = await enforceMcpToolCallGrant({
+        port: this.mcpToolGrantPort(),
+        ctx,
+        serverId,
+        toolName,
+      });
+      if (verdict.allowed === false) throw new Error(verdict.message);
       const subject = await this.resolveMcpCallSubject(ctx);
       return mcp.callAgentTool(serverId, toolName, toolArgs, subject);
+    });
+  }
+
+  /**
+   * Wave 33 · C02：MCP 内层工具授权的真相源端口（ModuleRef 惰性解析）。
+   *
+   * 今天**没有任何 provider 注册 McpToolGrantPort**——「员工被授权哪些 MCP 内层
+   * 工具」这条事实在库里不存在（employee_versions.capability_set 与
+   * agent_thread.session_capabilities 都是扁平能力 key，没有 server/tool 结构）。
+   * 所以这里恒返回 null ⇒ 执法函数走「未配置」分支 ⇒ 行为与本切片之前逐字相同。
+   *
+   * 故意不返回 NoMcpToolGrantPort 实例：那个类返回 null 与这里等价，多一层实例
+   * 只是把「没有真相源」包装成「有端口」。
+   */
+  private mcpToolGrantPort(): McpToolGrantPort | null {
+    if (!this.moduleRef) return null;
+    try {
+      return this.moduleRef.get(McpToolGrantPort, { strict: false }) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Wave 33 · C03：kb_search 的检索主体。
+   *
+   * 只认服务端事实，绝不从模型参数取 owner：
+   *  · 审批重放路径注入的 ctx.actor（执行器从审批上下文填的真实操作人）⇒ 用户主体；
+   *  · 否则按 ctx.sessionId 读会话行：
+   *      - contextJson.employeeId 存在 ⇒ 员工主体（owner 从 createdBy 推导，
+   *        推导不出即 null ⇒ service fail-closed，不放大到全库）；
+   *      - 否则（管理员 chat）⇒ 按 createdBy=user:<username|id> 反查该用户，
+   *        role 取库里的真实值（ADMIN 才看全库）。
+   *
+   * 返回 null = 主体不可证明，工具侧给 KB_SEARCH_NO_SUBJECT_NOTE 且不查库。
+   */
+  private async resolveKbSearchSubject(
+    ctx?: ToolInvokeContext,
+  ): Promise<RetrievalSubject | null> {
+    if (ctx?.actor && Number.isInteger(ctx.actor.id) && ctx.actor.id > 0) {
+      return actorSubject({
+        id: ctx.actor.id,
+        role: ctx.actor.role === "admin" ? "admin" : "user",
+        username: ctx.actor.username,
+      });
+    }
+    if (!ctx?.sessionId || !this.sessionRepo) return null;
+    const session = await this.sessionRepo.findOne({
+      where: { id: ctx.sessionId },
+    });
+    if (!session) return null;
+
+    // 员工会话：与私有记忆上下文同一套主体判据（只认服务端写的 createdBy +
+    // contextJson.employeeId），不新造第二份解析。
+    const employee = resolvePrivateMemorySubject({
+      createdBy: session.createdBy ?? null,
+      contextJson: session.contextJson ?? null,
+    });
+    if (employee) {
+      const ownerUserId =
+        employee.ownerUserId ??
+        (await this.lookupSessionOwnerId(employee.ownerUsername));
+      return employeeSubject(employee.employeeId, ownerUserId ?? null);
+    }
+
+    // 管理员/普通用户会话：主体仍取会话 createdBy 指向的那个人。
+    const createdBy = session.createdBy;
+    if (!createdBy || !createdBy.startsWith(USER_PRINCIPAL_PREFIX)) return null;
+    const owner = createdBy.slice(USER_PRINCIPAL_PREFIX.length).trim();
+    // 同上：前缀常量与 private-memory-context 逐字一致（那边未导出）。
+    if (!owner || owner === "unknown") return null;
+    const user = await this.lookupSessionUser(owner);
+    if (!user || user.isActive === false) return null;
+    return actorSubject({
+      id: user.id,
+      role: user.role === UserRole.ADMIN ? "admin" : "user",
+      username: user.username,
+    });
+  }
+
+  /** owner 段 → userId（员工主体的 ownerUserId；查不到即 null）。 */
+  private async lookupSessionOwnerId(owner: string): Promise<number | null> {
+    const user = await this.lookupSessionUser(owner);
+    return user?.id ?? null;
+  }
+
+  /**
+   * 按 user:<owner> 的 owner 段反查用户行。数字形态只按 id 查（不退化成
+   * username，避免「畸形数字 id 恰好匹配到某个用户名」），与
+   * private-memory-context 的判据一致。查不到/仓储不可用返回 null。
+   */
+  private async lookupSessionUser(owner: string): Promise<User | null> {
+    const userRepo = this.sessionRepo?.manager?.getRepository?.(User);
+    if (!userRepo) return null;
+    const name = owner.trim();
+    if (!name) return null;
+    if (/^[+-]?\d/.test(name)) {
+      if (!/^\d+$/.test(name)) return null;
+      const id = Number(name);
+      if (!Number.isSafeInteger(id) || id <= 0) return null;
+      return (await userRepo.findOne({ where: { id } })) ?? null;
+    }
+    return (await userRepo.findOne({ where: { username: name } })) ?? null;
+  }
+
+  /**
+   * Wave 33 · C03/C04：知识库检索工具。
+   *
+   * 不用 createKbSearchHandler（它的 resolveSubject 是同步的，而主体解析要读
+   * 会话行与用户表），改为在这里 await 一次——两处都走同一个 executeKbSearch，
+   * 参数校验/失败语义/note 口径没有第二份实现。
+   */
+  private bindKbTools(): void {
+    this.api.register(KB_SEARCH_TOOL_NAME, async (args, ctx) => {
+      const subject = await this.resolveKbSearchSubject(ctx);
+      if (!subject) {
+        return {
+          results: [],
+          truncated: false, // mutation-residue-ok: 无主体时结果集必为空，truncated 恒 false 是语义常量
+          note: KB_SEARCH_NO_SUBJECT_NOTE,
+        };
+      }
+      const service = this.resolveAdjacent(
+        KbRetrievalService,
+        KB_SEARCH_TOOL_NAME,
+      );
+      return executeKbSearch(service, subject, args);
+    });
+  }
+
+  /**
+   * Wave 33 · C05：remember。
+   *
+   * 归属收窄全部在 executeRememberTool（createdBy + contextJson.employeeId，
+   * 与上下文注入同一套判据）；这里只装配端口：会话快照、写入服务（ModuleRef
+   * 惰性解析，MemoryModule 已在 AppModule 装配但 AgentModule 不 import 它）、
+   * 以及 user:<username> 形态的属主反查。
+   *
+   * allowedScopes: ["private"] 是治理决定，不是省事：role 域是全员可见话术面、
+   * task 域会挂进线程上下文，两者放开都需要「能力 + 审批」配套，本轮只开 private。
+   */
+  private bindMemoryTools(): void {
+    this.api.register(REMEMBER_TOOL_SPEC.name, async (args, ctx) => {
+      const repo = this.sessionRepo;
+      if (!repo) {
+        throw new Error("remember: 会话仓储未装配（内部装配错误），未写入");
+      }
+      return executeRememberTool(
+        args,
+        { sessionId: ctx?.sessionId, stepId: null },
+        {
+          loadSession: async (sessionId) => {
+            const session = await repo.findOne({ where: { id: sessionId } });
+            return session
+              ? {
+                  kind: session.kind,
+                  createdBy: session.createdBy ?? null,
+                  contextJson: session.contextJson ?? null,
+                }
+              : null;
+          },
+          rememberFact: (input) =>
+            this.resolveAdjacent(
+              RememberFactService,
+              REMEMBER_TOOL_SPEC.name,
+            ).rememberFact(input),
+          resolveOwnerUserId: async (owner) => {
+            const user = await this.lookupSessionUser(owner);
+            return user && user.isActive ? user.id : null;
+          },
+          allowedScopes: ["private"],
+        },
+      );
     });
   }
 

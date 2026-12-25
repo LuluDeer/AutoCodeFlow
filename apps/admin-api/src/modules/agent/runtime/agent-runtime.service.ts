@@ -6,6 +6,8 @@ import {
   type ToolCall,
 } from "../../ai/ai.service";
 import { AgentSessionService, redactForStorage } from "./agent-session.service";
+// Wave 33 · C10：入站内容护栏（纯函数 + 端口；未装配即放行，行为不变）。
+import { screenInboundText } from "../../guardrails/inbound-screen";
 import type { RunOptions } from "./agent-job-options";
 export type { RunOptions } from "./agent-job-options";
 import { AgentBudgetService, DEFAULT_BUDGET } from "./agent-budget.service";
@@ -730,6 +732,36 @@ export class AgentRuntimeService {
         sessionId,
         err,
       );
+    }
+
+    // ── 入站内容护栏（Wave 33 · C10）────────────────────────────────
+    //
+    // 用户这一轮的文本在**进模型之前**过一道内容判定，用的是与出站/上下文
+    // 脱敏同一份 GuardrailsService 配置。位置刻意放在 pre-loop 之后：重放已
+    // 批准调用也会产出 user 消息，护栏要看的是模型真正会读到的最后一条。
+    //
+    // 失败语义全部在 inbound-screen.ts：未接线 ⇒ 放行；求值异常 ⇒ fail-open
+    // + degraded + warn（护栏不可用不该让所有会话停摆）；只有判定 block 才
+    // 阻断。这里复用 convergePreLoopFailure，把"这一轮被拦"收敛成可判定的
+    // failed 终态——直接 return 会留下一个僵尸 running 会话（30 分钟后被陈旧
+    // 清扫写成"进程崩溃"，那是假原因）。
+    const inboundUser = [...messages]
+      .reverse()
+      .find((message) => message.role === "user");
+    if (inboundUser && typeof inboundUser.content === "string") {
+      const inbound = await screenInboundText(inboundUser.content, {
+        stage: "user_turn",
+        sessionId,
+        source: "agent.runtime.run",
+      });
+      if (inbound.blocked) {
+        return convergePreLoopFailure(
+          this.sessionService,
+          this.logger,
+          sessionId,
+          new Error(inbound.reason),
+        );
+      }
     }
 
     // 跨副本 abort 消费：本地 requestAbort 与 relay abort 都走 subscribeAbort。

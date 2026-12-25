@@ -14,6 +14,23 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-26 · R70 / Wave 33 员工能力面：工具投影、知识库工具、记忆回写、能力闸与入站护栏）
+
+| 项 | 内容 |
+|---|---|
+| 范围 | `apps/admin-api` 22 个文件（12 新增 / 10 修改）+ 文档。**不动**客户端与 OpenAPI 链（本轮无 DTO 形状变化，`kb_search` 的 `note` 只走 agent 侧）。 |
+| C01+C16 工具面投影 | 新增 `agent/tools/tool-surface-projection.ts`：`CAPABILITY_TO_TOOLS` 是**唯一真值**（`tool-capability-map.ts` 的反向表由它派生，不再手写第二张），`CAPABILITY_FREE_TOOLS` 由 `tier==="read"` 派生。投影**只做减法**（`tools ⊆ kind 白名单`），`capabilitySet == null` ⇒ 与改造前逐字相同。上限 **80** 而非任务书的 60：HEAD 实测 chat 全量 61 条，60 会立刻裁掉一条既有工具。 |
+| C02 MCP 内层授权 | 新增 `agent/tools/mcp-tool-grant.ts`。判据：server 精确匹配、`tools:"*"` 全放、数组白名单（大小写敏感）、**deny 优先**、多条 grant 放行面取并集、非法项进 `invalid` 且计数出现在拒绝理由与列表 note 里。关键：**`null` ≠ `[]`**——未配置=放行、显式 `[]`=全拒；端口读不到必须返回 `null`，抛错原样上抛不 catch 成放行。 |
+| C03+C04 知识库 | 新增 `kb-retrieval/kb-retrieval-subject.ts`（`RetrievalSubject` = user / employee）与 `agent/tools/kb-search-tool.ts`。员工主体**恒非 ADMIN**、`ownerUserId` 只收正整数、无 owner ⇒ 不查库直接空结果 + note；`kb-retrieval.service.ts` 用重载保持 controller 与 openapi **零 churn**。 |
+| C05+C06 记忆 | 新增 `memory/remember-fact.service.ts`（sha256 去重、`sourceSessionId` 必填、role 需 active grant、task 需会话线程 + 7d TTL、审计 fail-open）与 `agent/tools/remember-tool.ts`；`private-memory-context.ts` 增岗位/任务两段（四段累计预算 800/1400/2000/2600，单条 ≤200 字符，按整行停止）。 |
+| C09 能力闸 | 新增 `capability/capability-call-gate.ts`。**放行优先**：只有 `judged === "deny"` 且能力行声明了合法 scope 才拦（「没配 scope」≠「显式拒绝」）；未装配 ⇒ 恒 allow。接在 executor 的 **boundary 闸门之前**——能力不允许不该产生审批单、更不该消费已批准的单。`failOpenOnError: true`：它读「有没有配置」，不是授权证据，与 boundary「策略不可读即 fail-closed」不同源。 |
+| C10 入站护栏 | 新增 `guardrails/inbound-screen.ts`。未接线 ⇒ 放行；求值异常 ⇒ fail-open + `degraded` + warn；`redact` 不阻断；`flag` 只留痕；只有 `block` 阻断且**不回灌原文**。接在 runtime 的 pre-loop 之后、循环之前，判的是**最后一条 user 消息**；block 走既有 `convergePreLoopFailure` 落 failed（直接 return 会留僵尸 running）。审计 `guardrails.inbound_blocked` 抛错不改阻断结论。 |
+| 接线 | `tool-registry.ts` 注册 `kb_search`（read）/ `remember`（write），employee_chat 放行 `remember`（**employee_run 刻意不给**：无人值守 + 写进未来提示面 = 持久化 prompt injection）；`CAPABILITY_TO_TOOLS` 增 `memory.write → [remember]`（写工具无映射会被 employee_chat 门禁按 `UNMAPPED_TOOL` 一律拒）；binder 加 `bindKbTools` / `bindMemoryTools` / `mcpToolGrantPort` 与 list+call 的 grant 执法；`agent.module.ts` 装 `setCapabilityCallGate` 与 `setInboundScreenDeps`。 |
+| 门禁同批 | `gate-inventory.ts` 登记 `remember`（`upstream-gated`，判据①要求「write 且无 approvalRequired」全集双向一致，现 15 条）；`tool-registry.session-tools.spec.ts` 五个 kind 基线与规模各 +1（`kb_search`）；`gate-inventory.spec.ts` 注释 14→15。 |
+| 验证 | admin-api 七个相关目录 **158 套 / 2376 例全过**；两组**接线反证**各 4 例（撤掉闸/护栏调用即红）；`typecheck` 与 `typecheck:specs` exit 0；eslint 全绿；`check-size-caps` 三处棘轮重签（`tool-executor` 961→1062/694→720、`agent-runtime` 1362→1381/821→851、`tool-registry` 1258→1263，理由与回滚值写进 `why`；`ctorParams 6→7` 为**存量漂移**，按 HEAD 实测对齐）；与 HEAD 对拍 106→103 行红，**零新增**；`check-mutation-residue` 14 行带理由豁免；`check-source-text-contracts` 161 个读源码 spec 全部已登记；`make check` **9/9**；admin-web `tsc -b` + `check:i18n:units` + `i18n-key-check` + eslint 全绿（其 `audit-action-labels.test.ts` 有 **2 例存量红**：8 个 `agent_eval.*` / `capability.version.*` 动作无标签、3 个 resource 无筛选项，写入点均不在本轮改动内）。 |
+| 守卫链 | 全量 `npm run test:guards:chain` **12/157**，红名单与 R69 的 12 条**逐条相同**（零新增）。首跑 16 条，多出的 4 条是本轮改动引出的真红，全部按守卫写明的修法收口、**未改判据**：① `check:enum-drift` —— `CAPABILITY_TO_TOOLS` 登记进 `ALLOWLIST`（投影字典不落库，取值面由两个 spec 双向钉死）；② `check:audit-actions-doc` + `check:interface-maps` —— 两个新审计动作进「谁在写审计」表（212→214 action / 40→41 域）并补 `ACTION_LABEL_KEYS` 与 zh/en 词条（168 动作全覆盖、325 键双语）；③ `test:sop` —— `kb_search`/`remember` 在运行期内部工具组，清单 14→16、合流集 49+16=65。 |
+| 边界 | 最高只到**单测 / 内存替身**：真 PG、真 Nest DI、真 MCP 远端未跑。MCP grants 的**真相源在库里不存在**（employee↔server 这条边没有表），端口未装配 ⇒ 行为不变；`remember` 需要能力注册表有 `memory.write` 且员工版本持有才可见可执行；C09 只接权限半程（预算/背压仍在 `invoke()` 内未接）；入站护栏只检纯文本，派单 task / SOP 正文 / KB 片段未接；每次工具调用多一次 `capabilities` 全表查询（未加缓存）。 |
+| 下一轮 | r70 报的五条 P0 里，本轮只吃了「能力面」下游。建议先做**工作项读取通道**（员工拿不到被派的那张单子：`handoffNote`/`expectedOutcome` 与 `work_item.acceptanceCriteria` 都落了库但 58 个工具零读取通道），再做委派链治理（depth/root/链内回环，形状可照抄 `org-tree.util.ts` 的 `assertNoCycle` + `depthOf`）。 |
 ## 本次交接（2026-12-26 · R69 / Wave 32 会话事实与员工可见性）
 
 | 项 | 内容 |
@@ -370,17 +387,6 @@
 | 验收级别与实测 | **第 3 级（真实进程内集成，真 PG + 真 TypeORM Repository + 真生产 Service）**：`wave7-real-pg（已随撤销清理删除）` 在专属库 `autoflow_r45_pg` **3/3 通过**，覆盖 Wave 7 全部 10 个切片的真实落库副作用（条件写、事务、唯一约束、聚合计数、时间线与运行记录）；不带 `DB_HOST` 时整组 skip，不污染常规单测。**第 2 级（单测/内存替身）**：新增 `personal-automation-events.listener.spec.ts` 8 例、`agent-runtime-guardrail.spec.ts` 5 例、追加 `matchesTriggerConfig` 3 例，合计 16 例全绿；受影响既有 116 例回归全绿。 |
 | 参考库调研 | 在 `/Users/zou/project/opensource/notes/` 新增 4 篇借鉴记录（`内容护栏与凭据脱敏-r45.md`、`事件驱动个人自动化-r45.md`、`企业治理审计与质量度量-r45.md`、`文档协作与多端通知-r45.md`），覆盖 13 个查询角度、R2/R4/R6/R8/R9/R11/R12/R13/R14 的 18 处源码/文档定位，收敛出 9 条下一轮候选（P0 三条：审批裁决 owner 补齐[本轮已完成]、事件目录与启动自检、护栏结构化容器 fail-closed 脱敏）。主仓库新增内容 0 真名泄漏。 |
 | 已知边界 | ① 个人自动化 `schedule` 仍只存 cron 不调度；② 事件触发无规则级去抖/冷却（突发失败可能产生重复 run，见借鉴记录）；③ 护栏未对结构化容器（env/headers/args/DSN）做 fail-closed 脱敏，仅串级文本；④ 真 PG 断言为第 3 级专属库，未达第 4 级浏览器真机；⑤ 新增 4 个内部领域事件未进 `SUBSCRIBABLE_EVENTS` 外部 webhook 目录（刻意隔离）。 |
-
-## 本次交接（2026-12-24 · Wave 7 / R44 企业场景与员工需求十切片第二辑）
-
-| 项 | 内容 |
-|---|---|
-| 分支 / 提交 | `integration/r39`，在 Wave 6 之上叠加 Wave 7（本地未提交）。迁移 `1790000000304`–`1790000000313` 共 10 个新建，总量 255 → **265**；`check-migrations` / `check-migration-symmetry` / `check-index-drift` 全绿。 |
-| 十切片交付 | **W7-1 公司公告与已读回执**（`announcements`，9 端点 + 304）：all/role/project 定向发布、未读计数、已读幂等回执；**W7-2 采集定时同步**（`knowledge-base/ingest/schedules`，6 端点 + 305）：`@Cron` + LeaderGate + `FOR UPDATE SKIP LOCKED` 原子认领、手动 run-now 与运行记录；**W7-3 内容安全护栏**（`guardrails`，7 端点 + 306）：关键词/正则/PII/密钥策略、block/redact/flag 测试预览、脱敏命中记录；**W7-4 员工评测集与回归**（`agent-evals`，15 端点 + 307）：数据集/用例/手动运行、加权通过率与趋势；**W7-5 换班申请与审批**（`shift-swap`，7 端点 + 308）：员工发起→同事同意→管理员批准并事务落 `oncall_overrides`；**W7-6 员工建议与问题反馈箱**（`user-feedback`，8 端点 + 309）：匿名裁剪、投票 toggle、管理员分诊；**W7-7 知识库文档评论**（`kb-comments`，8 端点 + 310）：一层回复、@提及、解决/重开、按文档统计；**W7-8 服务台申请单**（`service-requests`，13 端点 + 311）：动态表单模板、表单校验、审批/处理/完成时间线；**W7-9 合规巡检**（`compliance-checks`，11 端点 + 312）：巡检模板、快照结果行、逐项填写与聚合收口；**W7-10 个人自动化**（`personal-automations`，9 端点 + 313）：「当…则…」规则、启停、手动运行、`dispatchEvent` 与运行日志。 |
-| 错误码与契约收口 | `ERROR_CATALOG` 760 → **825**（+65，10 个新分片），`error-status-registry.json` 825/825 覆盖、changes 仅追加 65 条新码理由；`gen:error-i18n` zh/en 各 825 码；`check-enum-drift` ALLOWLIST +10。审计 **304 action / 60 域**（+44 action、+10 域）：`audit.zh`/`audit.en` +44 动作词条 +10 资源词条、`auditMeta` +58 映射、`resourceOptions` +10 资源、`audit.md` 头部与表格同步。OpenAPI 重导：**702 路径 / 849 响应（789 有 schema，92.9%）**，英文映射 +297 条、注入 **5195** 处 `x-i18n-en`；`api-types.ts` 与 `docs/api-reference.md` 附录已重生成。 |
-| 共享接线 | 9 个新 Nest 模块挂 `app.module.ts`（采集定时同步并入既有 `KnowledgeBaseModule`），`check-module-cycles` 环数 1 ≤ 基线；`JWT_ONLY_API_KEY_PATHS` 加 10 个新前缀；10 条前端路由进 `router.tsx` / `route-registry.ts` / shell 导航与命令面板，10 个 i18n 单元（共 **89** 单元）全进 barrel/bundle/`units.generated.ts`，`i18n-orphans` 新增 0、动态键基线 +14 文件；Atlas 模块索引与迁移自述、`docs/atlas/05-interfaces/rest-api.md`（132 controller / 104 前缀）已同步。 |
-| 最高验收级别与实测 | **第 3 级仅限 schema 层**：真 PG `autoflow_r44` 实查 **265 条迁移已应用**、最新 `CreatePersonalAutomations1790000000313`，22 张新表全部存在。业务逻辑为**第 2 级（单测 / 内存替身）**：10 个新模块 service spec 共 **176 例全绿**（公告 17 / 采集调度 22 / 护栏 27 / 评测 14 / 换班 20 / 反馈 10 / 评论 11 / 服务台 21 / 巡检 13 / 自动化 13）+ 公告页面 3 例。`make check` **10/10 通过**；web 全量 vitest **672/672 文件 / 5572 passed + 1 skipped（5573）**；跨面守卫（审计动作 / 接口地图 / Atlas / 条件写 / enum drift / 错误格式与 i18n / API 参考 / OpenAPI 英文注入 / cron / 模块环）全绿；前端 `npm run build` 通过。 |
-| 已知边界（诚实声明） | ① 本轮业务逻辑仅到「单测 / 内存替身」，未逐切片做真 PG 进程内业务断言、未达第 4 级浏览器真机；② W7-2 cron 精度 1 分钟、进程内串行抓取，同实例批量超过 1 分钟可能与下一拍重叠；③ W7-3 护栏未接 agent runtime 实时拦截，只提供 `evaluateText` 与测试预览；④ W7-4 仅 `manual` 评测模式，未接真实模型自动执行；⑤ W7-5 未校验覆盖窗口重叠、无通知投递；⑥ W7-6 反馈箱团队公开、投票无防刷；⑦ W7-7 未复制 KB 文档 ACL，@提及只存 id 不推送；⑧ W7-8 动态表单为同步静态校验、无附件与 SLA 提醒；⑨ W7-9 检查项人工填写、未自动对接系统指标；⑩ W7-10 `schedule` 仅存 cron 不调度、`dispatchEvent` 未接入其他模块、50 条上限为服务层计数；⑪ 条件写基线 `wholeRowSaves` 46→48（公告创建与已读插入两处纯 INSERT）。 |
 
 
 ## 历史交接归档

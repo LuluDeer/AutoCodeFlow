@@ -128,6 +128,14 @@ import { McpClientModule } from "../mcp-client/mcp-client.module";
  */
 import { AuditService } from "../audit/audit.service";
 import { GuardrailsService } from "../guardrails/guardrails.service";
+// Wave 33 · C10：入站内容护栏端口（纯函数 + setter 注入，不 import 服务类）。
+import { setInboundScreenDeps } from "../guardrails/inbound-screen";
+// Wave 33 · C09：能力调用闸的工厂与端口（capabilities 经 ModuleRef 惰性解析）。
+import { CapabilityService } from "../capability/capability.service";
+import {
+  createCapabilityCallGate,
+  setCapabilityCallGate,
+} from "../capability/capability-call-gate";
 
 @Module({
   imports: [
@@ -357,6 +365,16 @@ export class AgentModule implements OnModuleInit {
         // 让 active grant 校验始终生效，无权限时由上下文层 fail-closed 吞掉。
         listTeam: (employeeId, ownerUserId, page, pageSize) =>
           memory.listTeam(employeeId, ownerUserId, false, page, pageSize),
+        // C06：岗位记忆段（scope='role'）。role 行没有属主列，可见性完全由
+        // 「该员工的有效授权」决定，所以 isAdmin 固定 false——这里的调用方是
+        // 运行期会话，不是管理员面板，不能借 ADMIN 旁路读别人的岗位记忆。
+        listRole: (employeeId, ownerUserId, page, pageSize) =>
+          memory.listRole(employeeId, ownerUserId, false, page, pageSize),
+        // C06：任务记忆段（scope='task' + 线程归属 + TTL 未过期）。不传 taskId
+        // 即「该用户在该员工下的全部未过期任务记忆」；线程谓词与 TTL 谓词都在
+        // listTasks 的 SQL 里，上下文层不做二次过滤。
+        listTask: (employeeId, ownerUserId, page, pageSize, taskId) =>
+          memory.listTasks(employeeId, ownerUserId, page, pageSize, taskId),
         // R290：workbench 会话的 createdBy 是服务端写入的 `user:<数字id>`，
         // agent 会话则是 `user:<username>`。两者都只认服务端主体；数字 id 必须
         // 校验存在且 isActive（findIdentitiesByIds 不抛，查不到返回空 Map）。
@@ -409,6 +427,28 @@ export class AgentModule implements OnModuleInit {
         evaluateText: (direction, text) =>
           guardrails.evaluateText(direction, text),
       });
+      // Wave 33 · C10：入站内容护栏（用户这一轮进模型之前的一判断）。
+      //
+      // 与 setGuardrails 同一个实例、同一份策略：两条路的差别只在方向
+      // （inbound=用户输入，output=工具结果回模型）。放行条件由
+      // inbound-screen.ts 决定（未装配 ⇒ 放行；求值抛错 ⇒ fail-open +
+      // degraded + warn；只有 block 才阻断），所以这里不需要 try/catch。
+      //
+      // audit 取不到也不影响阻断：审计失败只 warn + auditFailures++。
+      setInboundScreenDeps({
+        guardrails: {
+          evaluateText: (direction, text) =>
+            guardrails.evaluateText(direction, text),
+        },
+        audit: (() => {
+          try {
+            return this.moduleRef.get(AuditService, { strict: false });
+          } catch {
+            return null;
+          }
+        })(),
+        warn: (message) => this.logger.warn(message),
+      });
       // R46-W9-4：护栏脱敏/阻断信号入 append-only 审计（只含策略标签与计数，
       // 不含原文/excerpt）；AuditService 为 @Global，缺席即 fail-open。
       try {
@@ -424,6 +464,44 @@ export class AgentModule implements OnModuleInit {
     } catch (err: unknown) {
       this.logger.warn(
         `GuardrailsService 未装配（agent runtime 护栏 fail-open）: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+    // ── Wave 33 · C09：能力调用闸 ──────────────────────────────────
+    //
+    // 接在 executor.execute() 的最前面（见 tool-executor.service.ts 的
+    // "能力调用闸" 段）。能力源经 ModuleRef 惰性解析：CapabilityModule 在
+    // AppModule 装配，AgentModule 不 import 它（与 GuardrailsService 同姿态）。
+    //
+    // failOpenOnError 刻意置 true：这道闸读的是"有没有配置"，不是授权证据。
+    // 读不到能力表就不收紧——与 boundary 闸门"策略不可读即 fail-closed"判据
+    // 不同源，绝不能混用（那边守的是副作用，这边守的是能力目录）。
+    //
+    // 解析失败 ⇒ 不装配（端口缺席 ⇒ check 恒 allow）⇒ 行为逐字回退到改造前。
+    try {
+      const capabilities = this.moduleRef.get(CapabilityService, {
+        strict: false,
+      });
+      setCapabilityCallGate(
+        createCapabilityCallGate({
+          capabilities,
+          options: {
+            failOpenOnError: true,
+            defaultMode: "write",
+            onDecision: (decision) => {
+              if (decision.verdict === "deny") {
+                this.logger.warn(
+                  `能力调用闸拒绝 tool=${decision.toolName} capability=${decision.capabilityKey ?? "-"}: ${decision.reason}`,
+                );
+              }
+            },
+          },
+        }),
+      );
+    } catch (err: unknown) {
+      setCapabilityCallGate(null);
+      this.logger.warn(
+        `CapabilityService 未装配（能力调用闸不生效，行为回退到改造前）: ` +
           (err instanceof Error ? err.message : String(err)),
       );
     }

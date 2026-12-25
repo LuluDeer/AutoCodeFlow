@@ -433,4 +433,6 @@ export default {
   'audit.action.scim_group_sync': 'SCIM group sync',
   'audit.action.llm_gateway_routing_variants_upsert': 'Update model routing variants',
   'audit.action.loop_guard_suppressed': 'Loop guard suppressed',
+  'audit.action.employee_memory_remember': 'Employee saved private memory',
+  'audit.action.guardrails_inbound_blocked': 'Inbound content blocked by guardrail',
 } as const;

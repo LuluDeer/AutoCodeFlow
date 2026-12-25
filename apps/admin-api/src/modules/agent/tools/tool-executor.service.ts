@@ -27,6 +27,12 @@ import {
   toolsForSessionKind,
   type AgentToolSpec,
 } from "./tool-registry";
+// Wave 33 · C01/C16：能力集 → 工具面的纯投影（含确定性排序与上限）。
+import {
+  MAX_PROJECTED_TOOLS,
+  projectToolsForCapabilities,
+  type CapabilityToolProjection,
+} from "./tool-surface-projection";
 import type {
   AgentToolDefinition,
   AgentToolExecutor,
@@ -78,6 +84,8 @@ import type { EmployeeRunEvaluator } from "../../employee/evaluation/employee-ru
 import { backfillEmployeeAuditOutcome } from "../../employee/evaluation/employee-run-ask-approval";
 // v2 切片 D：employee_run / employee_chat 两条平行门禁的薄装配与分发在 evaluation 侧。
 import { employeeSessionGate } from "../../employee/evaluation/employee-chat-gate";
+// Wave 33 · C09：能力调用闸的纯函数入口（端口未装配 ⇒ 恒 allow，行为不变）。
+import { checkCapabilityCall } from "../../capability/capability-call-gate";
 
 /**
  * R38（2026-11-05，Lead 已裁定 I3 维持 fail-closed）：**消费失败提示**的纯函数。
@@ -284,21 +292,34 @@ export class ToolExecutorService implements AgentToolExecutor {
     this.employeeEvaluator = evaluator;
   }
 
-  /** 本次会话可用的工具（白名单过滤后的定义，喂给 LLM）。 */
+  /**
+   * C16：下发给模型的工具数上限（缺省 `MAX_PROJECTED_TOOLS`，可注入）。
+   *
+   * 为什么是 setter 而不是构造器参数：与 `setEmployeeEvaluator` 同款理由
+   * （ctorParams 已在 size baseline 顶格），且这里只需要一个标量。
+   */
+  private maxProjectedTools: number = MAX_PROJECTED_TOOLS;
+
+  setMaxProjectedTools(limit: number): void {
+    // 非法上限**直接抛**：静默退化成「无上限」正是这个上限存在的反面。
+    if (!Number.isInteger(limit) || limit <= 0) {
+      throw new Error(
+        `setMaxProjectedTools: 上限必须是正整数（收到 ${String(limit)}）`,
+      );
+    }
+    this.maxProjectedTools = limit;
+  }
+
+  /** 本次会话可用的工具（白名单 ∩ 能力集投影后的定义，喂给 LLM）。 */
   async availableTools(session: AgentSession): Promise<AgentToolDefinition[]> {
-    const specs = this.specsForSession(session);
-    return (
-      specs
-        // 硬禁用的工具**不暴露给模型**——连看都看不到，就不会尝试。
-        // 这是纵深防御的第一层（L1），比「暴露但拒绝」更干净。
-        .filter((s) => !s.hardDisabled)
-        .map((s) => ({
-          name: s.name,
-          description: s.description,
-          parameters: s.parameters,
-          tier: s.tier,
-        }))
-    );
+    // 白名单、硬禁用、能力投影、排序与上限全在 specsForSession 里收口——这里只做
+    // 「spec → 函数定义」的整形，保持「暴露面只有一个出口」。
+    return this.specsForSession(session).map((s) => ({
+      name: s.name,
+      description: s.description,
+      parameters: s.parameters,
+      tier: s.tier,
+    }));
   }
 
   /**
@@ -581,6 +602,34 @@ export class ToolExecutorService implements AgentToolExecutor {
     // 领取分支，否则这张常驻授权会被一次调用吃掉。
     const approvedBySessionGrant =
       approvedKey !== null && approvedKey === sessionGrant?.approvalKey;
+
+    // ── 能力调用闸（Wave 33 · C09）──────────────────────────────────
+    //
+    // 位置刻意在 boundary 闸门**之前**：能力策略回答"这个员工能不能用这个
+    // 工具"，边界闸门管"当前会话状态允不允许这次调用"。前者不通过就不该再
+    // 产生审批单、更不该消费掉一张已批准的单（那是"能力不允许却把票用掉"）。
+    //
+    // 端口未装配 ⇒ checkCapabilityCall 恒 allow ⇒ 行为逐字不变。闸内异常向
+    // 外抛是刻意的：它读的是"有没有配置"而不是授权证据，与 boundary 的
+    // "策略读不到即 fail-closed"不同源，装配处传 failOpenOnError: true。
+    const capabilityCall = await checkCapabilityCall(toolName, args);
+    if (capabilityCall.allowed === false) {
+      const capabilityReason = sanitize.sanitizeString(capabilityCall.reason);
+      await persist(
+        deniedRow(
+          rowIds,
+          tierOf(toolName),
+          this.sanitizeArgs(args),
+          capabilityReason,
+        ),
+      );
+      this.logger.warn(
+        `Agent tool call denied by capability gate: session=${session.id} ` +
+          `tool=${toolName} capability=${capabilityCall.capabilityKey ?? "-"} ` +
+          `verdict=${capabilityCall.verdict}`,
+      );
+      return { content: `【调用被拒绝】${capabilityReason}`, truncated: false }; // mutation-residue-ok: 能力闸拒绝路径不产出任何结果，truncated 恒 false
+    }
 
     // ── 闸门（唯一入口）──
     //
@@ -1130,6 +1179,21 @@ export class ToolExecutorService implements AgentToolExecutor {
     return null;
   }
 
+  /**
+   * 本次会话的**暴露面**：kind 白名单 ∩ 能力集投影，已排序并截断到上限。
+   *
+   * 三道判据的顺序是刻意的：
+   *   ① **kind 白名单**（第一维，与闸门读同一份 `SESSION_TOOL_ALLOWLIST`）；
+   *   ② **硬禁用过滤**：硬禁用工具**不暴露给模型**——连看都看不到，就不会尝试
+   *      （纵深防御第一层 L1）。放在投影**之前**，上限必须按真正下发的条数算，
+   *      否则被硬禁用的两条会白占名额；
+   *   ③ **C01 能力集投影**：员工会话的工具面再与「被授予能力映射到的工具 ∪
+   *      基础工具」求交——**只做减法**，永远不放宽 ①。非员工会话 / 存量行
+   *      没有能力集快照 ⇒ 投影不介入，成员集合与改造前逐字相同。
+   *
+   * 排序与上限（C16）也在投影里：基础工具在前、其余按名字典序，超过
+   * `maxProjectedTools` 截断。
+   */
   private specsForSession(session: AgentSession): AgentToolSpec[] {
     // 复用注册表的白名单判定——与闸门读**同一份**数据源，不会漂移。
     //
@@ -1143,8 +1207,105 @@ export class ToolExecutorService implements AgentToolExecutor {
     // 行为不变。阶段维度只在**暴露侧**收窄；闸门（agent-boundary.service.ts）
     // 仍按类型判，两者是「暴露 ⊆ 放行」的关系（收窄不会放宽任何闸门）。
     const allowed = toolsForSessionKind(session.kind, null);
-    if (allowed === null) return [...ALL_AGENT_TOOL_SPECS];
-    return ALL_AGENT_TOOL_SPECS.filter((s) => allowed.includes(s.name));
+    const candidates = (
+      allowed === null
+        ? [...ALL_AGENT_TOOL_SPECS]
+        : ALL_AGENT_TOOL_SPECS.filter((s) => allowed.includes(s.name))
+    ).filter((s) => !s.hardDisabled);
+
+    const projection = projectToolsForCapabilities(
+      candidates,
+      this.sessionCapabilitySet(session),
+      { maxTools: this.maxProjectedTools },
+    );
+    this.reportToolProjection(session, candidates, projection);
+    return projection.tools;
+  }
+
+  /**
+   * C01：从会话快照取员工能力集（投影的唯一输入）。
+   *
+   * ## 真相源核实结论（Wave 33，HEAD 8ce4128a8 逐行核对）
+   *
+   * 两条员工会话路径**都已经**把能力集快照进 `agent_sessions.context_json.capabilitySet`：
+   *   · `employee-run.service.ts:159`（kind=`employee_run`，值 = 锁定版本的 `capability_set`，
+   *     与写进线程的 `sessionCapabilities` 同源同值）；
+   *   · `employee-desk.service.ts:742`（kind=`employee_chat`，值 = E∩G 的 `effective`）。
+   *
+   * 所以这里**直接读会话快照**，不新增 port、不伪造数据源（另建一条「能力集端口」
+   * 只会造出第二个真值，且默认 null 时与今天等价、纯属多余）。
+   *
+   * ## 为什么快照够用（不会因此放宽任何门禁）
+   * 快照只可能比求值侧的**实时**集合更宽（例如线程后来收窄了 sessionCapabilities，
+   * 或员工版本被换版）。而投影只做「暴露侧」减法，真正能不能执行仍由
+   * `employee-chat-gate` / `employee-run-tool-evaluator` 按 E∩G∩S 逐调用求值
+   * ⇒ 偏宽的最坏结果是「模型看到一个必被拒的工具」，不是越权执行。
+   * 反过来，快照偏窄只会少暴露工具，安全。
+   *
+   * 返回：
+   *   · 键不存在 / 值为 null ⇒ `null`（非员工会话、存量行、或未来别的 kind）⇒ 投影不介入；
+   *   · 数组 ⇒ 归一后的 key 列表（可能是 `[]`）；
+   *   · 键存在但形状非法 ⇒ `[]` + warn（fail-closed：字段存在就说明这是员工会话，
+   *     坏形状不能退化成「不裁剪」）。
+   */
+  private sessionCapabilitySet(
+    session: AgentSession,
+  ): readonly string[] | null {
+    const context = (session.contextJson ?? {}) as Record<string, unknown>;
+    if (!Object.prototype.hasOwnProperty.call(context, "capabilitySet")) {
+      return null;
+    }
+    const value = context["capabilitySet"];
+    if (value === null || value === undefined) return null;
+    if (!Array.isArray(value)) {
+      this.logger.warn(
+        `会话 ${session.id} 的 context.capabilitySet 不是数组（形状非法）——` +
+          `按空集投影，只保留基础工具（fail-closed，不退化成「不裁剪」）`,
+      );
+      return [];
+    }
+    const keys: string[] = [];
+    for (const item of value) {
+      if (typeof item !== "string") continue;
+      const key = item.trim();
+      if (key) keys.push(key);
+    }
+    return keys;
+  }
+
+  /**
+   * 投影结果的可观测面（C01 最小切片的第 ③ 条：被裁掉的工具名要留痕）。
+   *
+   * 三级：截断（warn，模型看不到工具是**行为变更**）、未映射能力 key
+   * （warn，能力注册表比工具侧新，是配置问题）、能力裁掉的工具（debug，每轮都会有，
+   * 用 warn 会淹没日志）。
+   */
+  private reportToolProjection(
+    session: AgentSession,
+    candidates: readonly AgentToolSpec[],
+    projection: CapabilityToolProjection<AgentToolSpec>,
+  ): void {
+    if (projection.truncated) {
+      this.logger.warn(
+        `工具面按上限 ${this.maxProjectedTools} 截断：session=${session.id} ` +
+          `kind=${session.kind} 候选 ${candidates.length} 条——被截掉的工具模型看不到，` +
+          `也就不会调用（上限可经 setMaxProjectedTools 调整）`,
+      );
+    }
+    if (projection.unmapped.length > 0) {
+      this.logger.warn(
+        `会话能力集含未映射的能力 key（不授予任何工具）：session=${session.id} ` +
+          `keys=${projection.unmapped.join(",")}`,
+      );
+    }
+    const kept = new Set(projection.tools.map((t) => t.name));
+    const cut = candidates.filter((s) => !kept.has(s.name)).map((s) => s.name);
+    if (cut.length > 0) {
+      this.logger.debug(
+        `能力集投影裁掉工具：session=${session.id} kind=${session.kind} ` +
+          `cut=${cut.join(",")}`,
+      );
+    }
   }
 
   private async countPriorCalls(

@@ -999,6 +999,13 @@ const ALLOWLIST = [
       "词表是**白名单**：不在表内的信号在 EmployeeProactiveReportService.ingest 里直接返回 ignored（零落行、零通知），" +
       "由 proactive-signal.util.spec 与 employee-proactive.report.service.spec 逐值钉死",
   },
+  {
+    name: "CAPABILITY_TO_TOOLS",
+    reason:
+      "能力 key → 工具名的**投影映射表**（进程内只读字典，决定模型能看见哪些工具），不落库、没有对应列，" +
+      "PG 侧无枚举类型可比；键集合来自能力注册表的扁平能力 key（开放命名空间），加一条映射不重建任何 PG enum。" +
+      "取值面由 tool-surface-projection.spec 与 tool-capability-map.spec 双向钉死（反向表由同一份映射派生）",
+  },
 ];
 
 

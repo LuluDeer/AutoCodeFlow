@@ -378,6 +378,8 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'scim.user_provisioned': 'audit.action.scim_user_provisioned',
   'scim.user_deactivated': 'audit.action.scim_user_deactivated',
   'scim.group_sync': 'audit.action.scim_group_sync',
+  'employee.memory.remember': 'audit.action.employee_memory_remember',
+  'guardrails.inbound_blocked': 'audit.action.guardrails_inbound_blocked',
 };
 
 /**

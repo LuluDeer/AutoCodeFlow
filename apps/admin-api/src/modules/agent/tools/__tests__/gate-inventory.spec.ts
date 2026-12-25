@@ -73,7 +73,7 @@ describe("门判据清单（gate inventory）— 真实注册表", () => {
   });
 
   it("② 清单非空且每条理由逐条成立（空/占位/known-gap 缺 ref 都红）", () => {
-    // 空清单会让 ① 变红，但那样失败信息是「14 个漏登记」而不是「清单被清空了」，
+    // 空清单会让 ① 变红，但那样失败信息是「15 个漏登记」而不是「清单被清空了」，
     // 所以这里单独钉一次，让「把清单删光以求解红」这条歪路走不通。
     expect(GATE_INVENTORY.length).toBeGreaterThan(0);
     const audit = auditGateInventory(ALL_AGENT_TOOL_SPECS);
@@ -182,7 +182,7 @@ describe("门判据清单（gate inventory）— 红队：守卫必须真的会�
     expect(audit.unregistered).toEqual(["trigger_task"]);
     expect(isGateInventoryClean(audit)).toBe(false);
 
-    // 极端情形：清单被整个删光 ⇒ 每个无门写工具都算漏登记（14 条），
+    // 极端情形：清单被整个删光 ⇒ 每个无门写工具都算漏登记（15 条：2026-12-26 起含 remember），
     // 绝不是「没有要检查的东西」
     const auditEmpty = auditGateInventory(realSpecs, []);
     expect(auditEmpty.unregistered).toHaveLength(GATE_INVENTORY.length);
