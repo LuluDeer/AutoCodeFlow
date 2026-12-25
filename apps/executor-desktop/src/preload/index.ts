@@ -3230,6 +3230,37 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.removeListener('acfConsole:employeeNotificationSeenChanged', listener);
       };
     },
+    // W32（Wave 32）：会话三条只读事实（队列成因 / 折叠账本 / 交付物分组）。
+    employeeSessionQueue: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionQueue', {
+            sessionId: asString(value.sessionId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionContextFolds: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionContextFolds', {
+            sessionId: asString(value.sessionId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionDeliverables: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionDeliverables', {
+            sessionId: asString(value.sessionId, 64),
+          }),
+        (data) => data,
+      );
+    },
     // C12（Wave 29）：把当前员工会话开到独立窗口（主进程单例窗 + 深链）。
     employeeSessionPopout: (input: { sessionId: string; employeeId?: string }) => {
       const value = acfInput(input);

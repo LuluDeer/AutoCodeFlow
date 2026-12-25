@@ -1463,6 +1463,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/session-deliverables/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出本会话全部轮次的交付物摘要（按轮聚合，不回文件清单） */
+        get: operations["AgentDeliverablesController_getSessionDeliverableTurns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/session-deliverables/{sessionId}/turns/{turnSeq}": {
         parameters: {
             query?: never;
@@ -1945,7 +1962,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 列出「调度积压」的会话（pending 但队列里没有对应 job） */
+        /** 列出「调度积压」的会话（pending 但队列里没有对应 job）；普通用户按归属收窄 */
         get: operations["AgentController_backlogged"];
         put?: never;
         post?: never;
@@ -2203,6 +2220,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/sessions/{id}/context-folds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取某会话的运行中上下文折叠账本（只读，最近 N 条） */
+        get: operations["AgentController_contextFolds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/sessions/{id}/context-pressure": {
         parameters: {
             query?: never;
@@ -2342,6 +2376,23 @@ export interface paths {
          * @description 持久化一条 user 步（正文服务端统一脱敏）后，按会话状态注入运行中的步边界（steered）或转 pending 重新入队 agent-jobs（enqueued）。会话仍有未处置审批单时不自动恢复，消息以 steer 形式等待处置。
          */
         post: operations["AgentInteractionController_postMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/sessions/{id}/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 某个会话的队列事实（还有没有 job / 是否积压 / 停摆成因） */
+        get: operations["AgentController_sessionQueueFacts"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -14895,6 +14946,58 @@ export interface components {
             };
             targetAgentSessionId?: string;
         };
+        AgentContextFoldAttributionDto: {
+            /**
+             * @description 受控失败码（取自写入口的 errorMessage 前缀白名单）
+             * @enum {string}
+             */
+            code: "context_not_converging" | "context_unrecoverable";
+            /** @description 该前缀之后的原文（人读的成因说明；客户端不许对它做正则解析） */
+            detail?: string | null;
+        };
+        AgentContextFoldEntryDto: {
+            /** @description 被折内容的摘要指纹（sha256 前若干字节；只出摘要，不出正文）；坏值 ⇒ null */
+            digestHash?: string | null;
+            /** @description 本轮被折掉的消息条数（0 = 折叠没生效，仍是超窗） */
+            foldedMessages?: number | null;
+            /** @description 被折掉那批工具调用的 id（可回读核对，不含正文） */
+            foldedToolCallIds: string[];
+            /** @description 本轮判据用的窗口上限 */
+            maxTokens?: number | null;
+            /** @description 这一行落库后会话的连续不收敛计数（收敛证据本身） */
+            streakAfter?: number | null;
+            /** @description 折叠后估算 token */
+            tokensAfter?: number | null;
+            /** @description 折叠前估算 token；缺失或坏值 ⇒ null（绝不填 0 冒充实测） */
+            tokensBefore?: number | null;
+            /** @description 折叠发生的轮次（= 本轮追加的 assistant 步 seq） */
+            turnSeq: number;
+        };
+        AgentContextFoldResponseDto: {
+            /** @description 上下文类失败的成因归因；会话不是上下文失败时为 null */
+            attribution?: components["schemas"]["AgentContextFoldAttributionDto"] | null;
+            /** @description 会话是否已因「折叠不收敛」收敛为终态（读 failed + context_not_converging 前缀） */
+            converged: boolean;
+            /** @description 因形状坏/缺 turnSeq 被丢弃的行数（> 0 说明账本里有不可投影的行） */
+            dropped: number;
+            /** @description 最近 N 行（按落库顺序，最新在末尾；N 见 limit） */
+            entries: components["schemas"]["AgentContextFoldEntryDto"][];
+            /** @description 本次实际生效的条数上限（默认 5，最大 20） */
+            limit: number;
+            /**
+             * @description 账本列三态：absent = 从未落过（列 NULL）/ empty = 空数组 / present = 有行
+             * @enum {string}
+             */
+            state: "absent" | "empty" | "present";
+            /** @description 会话当前的连续不收敛计数（0 = 无历史或已清零） */
+            streak: number;
+            /** @description 连续几轮不收敛即收敛为终态（阈值取自运行时熔断常量） */
+            streakLimit: number;
+            /** @description 账本列里的原始行数（含被投影丢弃的坏行） */
+            total: number;
+            /** @description 是否因 limit 只返回了最近 N 行（total > entries.length + dropped） */
+            truncated: boolean;
+        };
         AgentFeedbackDayPointDto: {
             /** @description UTC 日期（YYYY-MM-DD） */
             date: string;
@@ -15205,6 +15308,11 @@ export interface components {
              * @description 申请时刻（ISO）
              */
             createdAt: string;
+            /**
+             * Format: date-time
+             * @description 时效到期时刻（**服务端算好的绝对值** = `createdAt` + 服务端 TTL）；客户端只做倒计时展示，**不要自己按天加**——口径变更时会静默算错
+             */
+            expiresAt: string;
             /** @description 人类可读的参数预览（**写入侧已脱敏 + 已截断**，本端点只透出，不新增序列化面）；null = 旧单无预览或本次调用无参数 */
             preview: string | null;
             /** @description 闸门给出的审批理由（原样透传） */
@@ -15311,6 +15419,26 @@ export interface components {
             /** @description 创建时恒为 'pending' */
             status: string;
         };
+        AgentSessionDeliverableTurnDto: {
+            /** @description 该轮 changed 记录的增行合计；**该轮没有任何 changed 记录时为 null**（「没有变更记录」不等于「变更了 0 行」） */
+            added: number | null;
+            /** @description 该轮被判定的工作区变更文件条数（去重后的行数） */
+            changedCount: number;
+            /** @description 该轮 `present` 工具声明过的交付文件条数（去重后的行数） */
+            declaredCount: number;
+            /** @description 同上，删行合计；该轮没有任何 changed 记录时为 null */
+            deleted: number | null;
+            /** @description 该轮最后一次落库时间（RFC3339）；不可解析时为 null */
+            recordedAt: string | null;
+            /** @description 轮次序号（会话内从 1 开始，与 agent_steps 的步骤序号同一起点） */
+            turnSeq: number;
+        };
+        AgentSessionDeliverableTurnsViewDto: {
+            /** @description 更早的轮次被切掉了（不是「只有这些轮」）；空态恒为 false */
+            truncated: boolean;
+            /** @description 按 turnSeq 升序的轮次摘要（最多 100 轮）；**没有任何交付物记录时为空数组**，不代表零产出 */
+            turns: components["schemas"]["AgentSessionDeliverableTurnDto"][];
+        };
         AgentSessionDetailResponseDto: {
             /** @description 子会话（parentSessionId = 本会话） */
             children: components["schemas"]["AgentSessionDto"][];
@@ -15320,6 +15448,10 @@ export interface components {
             toolCalls: components["schemas"]["AgentToolCallDto"][];
         };
         AgentSessionDto: {
+            /** @description 自动续跑次数（LLM 瞬态耗尽后的延迟补跑，服务端每会话最多自动补 1 次）；0 = 未用过。与 backlogReenqueueCount 语义不同，不要合并读数 */
+            autoResumeCount: number;
+            /** @description 自动补入队次数（会话 pending 却无队列 job 时的自动修复）；0 = 未用过。列可空（存量行），读数按 0 处理 */
+            backlogReenqueueCount: number | null;
             /** @description 入队时取的预算快照（审计看到的是当时被允许的额度） */
             budgetJson: {
                 maxSteps?: number;
@@ -15327,6 +15459,27 @@ export interface components {
                 maxToolCalls?: number;
                 wallClockMs?: number;
             } | null;
+            /** @description 上下文折叠账本（最近若干轮，写入侧已封顶）。null = 无历史；[] = 有历史但一轮都没折过。口径：只落派生，不参与重建 */
+            contextFoldLedger: {
+                /** @description 摘要全文的 sha256（全文不落库，可由同输入重算） */
+                digestHash?: string;
+                /** @description 本轮折掉的消息条数（0 = 折叠静默 no-op） */
+                foldedMessages?: number;
+                /** @description 被折进摘要的工具调用 id 列表 */
+                foldedToolCallIds?: string[];
+                /** @description 当时的窗口上限（判据是相对配置的） */
+                maxTokens?: number;
+                /** @description 本行落库后会话的连续不收敛计数 */
+                streakAfter?: number;
+                /** @description 折叠后的上下文 token 数 */
+                tokensAfter?: number;
+                /** @description 折叠前的上下文 token 数 */
+                tokensBefore?: number;
+                /** @description 第几轮（对应 agent_steps.seq） */
+                turnSeq?: number;
+            }[] | null;
+            /** @description 连续「上下文折叠了但仍超窗」的轮数；0 = 无历史。⚠️ 0 不等于「没压缩过」——本轮是否折过看 contextFoldLedger */
+            contextFoldStreak: number;
             /** @description 会话目标/上下文对象 */
             contextJson: {
                 [key: string]: unknown;
@@ -15351,6 +15504,11 @@ export interface components {
             resultJson: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Format: date-time
+             * @description 自动续跑的预定恢复时刻（updatedAt + 60s，RFC3339）。**仅 waitingKind=auto_resume 时非 null**；只用于「还有几秒」倒计时，不承诺 job 的精确触发时刻（入队早于挂起数毫秒）
+             */
+            resumeAt: string | null;
             /** @description 资源范围约束（03 §5.3）；为空 = 无资源访问权限 */
             scopeJson: {
                 [key: string]: unknown;
@@ -15359,9 +15517,26 @@ export interface components {
             startedAt: string | null;
             /** @enum {string} */
             status: "pending" | "running" | "waiting_input" | "succeeded" | "failed" | "aborted" | "budget_exceeded";
+            /**
+             * Format: date-time
+             * @description 子代理超时截止时刻（RFC3339）；null = 不设超时
+             */
+            subagentTimeoutAt: string | null;
             /** @description 由 LLM 撰写的收尾摘要 */
             summary: string | null;
             title: string | null;
+            /**
+             * Format: date-time
+             * @description 最近一次自动生成标题的时间（RFC3339）；用户手工命名后清空 ⇒ null
+             */
+            titleGeneratedAt: string | null;
+            /** @description 生成标题所采纳的首轮消息序号列表；[] = 有标题但没有可核对的消息序号 */
+            titleMessageSeqs: number[];
+            /**
+             * @description 标题来源：auto=模型生成 / fallback=首条用户文本截断 / user=用户手工命名（钉住，自动标题不再覆盖）；null = 尚未生成或存量行
+             * @enum {string|null}
+             */
+            titleSource: "auto" | "fallback" | "user" | null;
             totalSteps: number;
             totalTokensIn: number;
             totalTokensOut: number;
@@ -15372,6 +15547,11 @@ export interface components {
             updatedAt: string;
             /** @description 会话当前等待的事项（审批/澄清/...） */
             waitingFor: string | null;
+            /**
+             * @description 在等什么（由 waitingFor 服务端派生）：approval=等人批（有 approvalKey）/auto_resume=系统 60 秒后自动重试（**不需要人**）/ other=其它或未知
+             * @enum {string}
+             */
+            waitingKind: "approval" | "auto_resume" | "other";
         };
         AgentSessionGrantDto: {
             /** @description 会话级授权业务键（前缀 aprs-） */
@@ -15501,6 +15681,23 @@ export interface components {
         AgentSessionListResponseDto: {
             items: components["schemas"]["AgentSessionDto"][];
             total: number;
+        };
+        AgentSessionQueueFactsResponseDto: {
+            /** @description 会话是 pending 且 hasLiveJob=false ⇒ 没有任何任务会再消费它（需要重新入队）。非 pending 会话恒 false（waiting_input 等审批、running 在跑，本来就不该有待消费的 job）。 */
+            backlogged: boolean;
+            /** @description 本次读数不完整（观测读失败 / 判据服务缺席）⇒ 客户端必须显示「未知」，既不敢报也不敢说正常。 */
+            degraded: boolean;
+            /** @description 该会话是否还有一个可能被 worker 消费的 job（active/waiting/delayed；覆盖首跑 job 与 resume/补跑 job 两种形态）。⚠️ 租约判据的 fail-safe 方向是「读不到 ⇒ true」⇒ 本字段为 true **不保证**真有 job，必须结合 degraded 读（degraded=false 才可作为事实）。 */
+            hasLiveJob: boolean;
+            /** @description 初始 job（jobId = 会话 id）的原始 BullMQ 状态；null = 队列里没有这个 id 的 job。⚠️ 不能单独拿它判积压：resume/补跑 job 的 id 由 BullMQ 生成，只有 hasLiveJob 覆盖那些形态。degraded=true 时本字段为 null 表示「读不到」，不是「没有 job」。 */
+            jobState: string | null;
+            /**
+             * @description 全局结构性成因；null = 不停摆/不空转，**或**本次读数不可信（degraded=true 时一律 null ⇒ 客户端显示「未知」）。paused=队列被暂停；no-worker=没有 worker 注册；idle-stuck=worker 在册却不再消费。三者处置不同。
+             * @enum {string|null}
+             */
+            stalledReason: "paused" | "no-worker" | "idle-stuck" | null;
+            /** @description workers 是否读到了。false ⇒ 「workers === 0」**不是事实**（只是回落值），不能据此断言「没人消费」。 */
+            workersKnown: boolean;
         };
         AgentSessionResumeResponseDto: {
             /** @description false = 会话已终态，应新建一个会话 */
@@ -20597,6 +20794,8 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             lastActiveAt?: string | null;
+            /** @description 是否在等我处理（waitingFor 分类为 approval）。false 也包括「系统 60 秒后自己重试」 */
+            needsMe: boolean;
             /** @description 会话 ID（uuid） */
             sessionId: string;
             /** @description 会话状态 */
@@ -20610,6 +20809,8 @@ export interface components {
              * @enum {string|null}
              */
             titleSource?: "auto" | "fallback" | "user" | null;
+            /** @description 会话当前在等什么（原始串；判据见 needsMe） */
+            waitingFor?: string | null;
         };
         EmployeeDeskSessionListDto: {
             data: components["schemas"]["EmployeeDeskSessionItemDto"][];
@@ -32299,6 +32500,28 @@ export interface operations {
             };
         };
     };
+    AgentDeliverablesController_getSessionDeliverableTurns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按 (sessionId, turnSeq) 聚合的轮次摘要与截断标记；无记录时 turns 为空数组且 truncated=false */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSessionDeliverableTurnsViewDto"];
+                };
+            };
+        };
+    };
     AgentDeliverablesController_getTurnDeliverables: {
         parameters: {
             query?: never;
@@ -33600,6 +33823,30 @@ export interface operations {
             };
         };
     };
+    AgentController_contextFolds: {
+        parameters: {
+            query?: {
+                /** @description 最多返回最近多少条（默认 5，最大 20；非法或越界一律安全回落，不返回 400） */
+                limit?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentContextFoldResponseDto"];
+                };
+            };
+        };
+    };
     AgentTokenMeterController_getContextPressure: {
         parameters: {
             query?: never;
@@ -33806,6 +34053,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentMessageResponseDto"];
+                };
+            };
+        };
+    };
+    AgentController_sessionQueueFacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSessionQueueFactsResponseDto"];
                 };
             };
         };

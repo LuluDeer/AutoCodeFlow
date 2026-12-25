@@ -1414,6 +1414,167 @@
         ],
         "type": "object"
       },
+      "AgentContextFoldAttributionDto": {
+        "properties": {
+          "code": {
+            "description": "受控失败码（取自写入口的 errorMessage 前缀白名单）",
+            "enum": [
+              "context_not_converging",
+              "context_unrecoverable"
+            ],
+            "type": "string",
+            "x-i18n-en": "Controlled failure code (from the write path's errorMessage prefix allowlist)"
+          },
+          "detail": {
+            "description": "该前缀之后的原文（人读的成因说明；客户端不许对它做正则解析）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Text after that prefix (human-readable cause; clients must not regex-parse it)"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "AgentContextFoldEntryDto": {
+        "properties": {
+          "digestHash": {
+            "description": "被折内容的摘要指纹（sha256 前若干字节；只出摘要，不出正文）；坏值 ⇒ null",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Digest of the folded content (leading sha256 bytes; digest only, never the body); invalid ⇒ null"
+          },
+          "foldedMessages": {
+            "description": "本轮被折掉的消息条数（0 = 折叠没生效，仍是超窗）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Messages folded out this turn (0 = folding had no effect, still over the window)"
+          },
+          "foldedToolCallIds": {
+            "description": "被折掉那批工具调用的 id（可回读核对，不含正文）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "IDs of the tool calls folded out (auditable, no bodies)"
+          },
+          "maxTokens": {
+            "description": "本轮判据用的窗口上限",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Window limit used by this turn's criterion"
+          },
+          "streakAfter": {
+            "description": "这一行落库后会话的连续不收敛计数（收敛证据本身）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Consecutive non-converging count after this row was written (the convergence evidence itself)"
+          },
+          "tokensAfter": {
+            "description": "折叠后估算 token",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Estimated tokens after folding"
+          },
+          "tokensBefore": {
+            "description": "折叠前估算 token；缺失或坏值 ⇒ null（绝不填 0 冒充实测）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Estimated tokens before folding; missing or invalid ⇒ null (never filled with 0 to fake a measurement)"
+          },
+          "turnSeq": {
+            "description": "折叠发生的轮次（= 本轮追加的 assistant 步 seq）",
+            "type": "number",
+            "x-i18n-en": "Turn in which the fold happened (= seq of the assistant step appended this turn)"
+          }
+        },
+        "required": [
+          "turnSeq",
+          "foldedToolCallIds"
+        ],
+        "type": "object"
+      },
+      "AgentContextFoldResponseDto": {
+        "properties": {
+          "attribution": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AgentContextFoldAttributionDto"
+              }
+            ],
+            "description": "上下文类失败的成因归因；会话不是上下文失败时为 null",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "Cause attribution for context failures; null when the session did not fail for a context reason"
+          },
+          "converged": {
+            "description": "会话是否已因「折叠不收敛」收敛为终态（读 failed + context_not_converging 前缀）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the session already ended because folding could not converge (failed + context_not_converging prefix)"
+          },
+          "dropped": {
+            "description": "因形状坏/缺 turnSeq 被丢弃的行数（> 0 说明账本里有不可投影的行）",
+            "type": "number",
+            "x-i18n-en": "Rows dropped for bad shape or missing turnSeq (> 0 means the ledger holds unprojectable rows)"
+          },
+          "entries": {
+            "description": "最近 N 行（按落库顺序，最新在末尾；N 见 limit）",
+            "items": {
+              "$ref": "#/components/schemas/AgentContextFoldEntryDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Latest N rows (in write order, newest last; N comes from limit)"
+          },
+          "limit": {
+            "description": "本次实际生效的条数上限（默认 5，最大 20）",
+            "type": "number",
+            "x-i18n-en": "Row limit actually applied (default 5, max 20)"
+          },
+          "state": {
+            "description": "账本列三态：absent = 从未落过（列 NULL）/ empty = 空数组 / present = 有行",
+            "enum": [
+              "absent",
+              "empty",
+              "present"
+            ],
+            "type": "string",
+            "x-i18n-en": "Ledger column tri-state: absent = never written (column NULL) / empty = empty array / present = has rows"
+          },
+          "streak": {
+            "description": "会话当前的连续不收敛计数（0 = 无历史或已清零）",
+            "type": "number",
+            "x-i18n-en": "The session's current consecutive non-converging count (0 = no history or cleared)"
+          },
+          "streakLimit": {
+            "description": "连续几轮不收敛即收敛为终态（阈值取自运行时熔断常量）",
+            "type": "number",
+            "x-i18n-en": "How many consecutive non-converging turns end the session (threshold comes from the runtime breaker constant)"
+          },
+          "total": {
+            "description": "账本列里的原始行数（含被投影丢弃的坏行）",
+            "type": "number",
+            "x-i18n-en": "Raw row count in the ledger column (including rows the projection dropped)"
+          },
+          "truncated": {
+            "description": "是否因 limit 只返回了最近 N 行（total > entries.length + dropped）",
+            "type": "boolean",
+            "x-i18n-en": "Whether only the latest N rows were returned because of limit (total > entries.length + dropped)"
+          }
+        },
+        "required": [
+          "state",
+          "streak",
+          "streakLimit",
+          "converged",
+          "entries",
+          "total",
+          "limit",
+          "truncated",
+          "dropped"
+        ],
+        "type": "object"
+      },
       "AgentFeedbackDayPointDto": {
         "properties": {
           "date": {
@@ -2418,6 +2579,12 @@
             "type": "string",
             "x-i18n-en": "Time of request (ISO)"
           },
+          "expiresAt": {
+            "description": "时效到期时刻（**服务端算好的绝对值** = `createdAt` + 服务端 TTL）；客户端只做倒计时展示，**不要自己按天加**——口径变更时会静默算错",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Expiry instant (an absolute value computed server-side = createdAt + server TTL); clients only render a countdown and must not add days themselves, which silently breaks when the TTL changes"
+          },
           "preview": {
             "description": "人类可读的参数预览（**写入侧已脱敏 + 已截断**，本端点只透出，不新增序列化面）；null = 旧单无预览或本次调用无参数",
             "nullable": true,
@@ -2455,6 +2622,7 @@
           "toolName",
           "reason",
           "createdAt",
+          "expiresAt",
           "preview",
           "argsDigest"
         ],
@@ -2737,6 +2905,74 @@
         ],
         "type": "object"
       },
+      "AgentSessionDeliverableTurnDto": {
+        "properties": {
+          "added": {
+            "description": "该轮 changed 记录的增行合计；**该轮没有任何 changed 记录时为 null**（「没有变更记录」不等于「变更了 0 行」）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Lines added across this turn changed records; null when the turn has no changed record at all (no record is not the same as zero lines changed)"
+          },
+          "changedCount": {
+            "description": "该轮被判定的工作区变更文件条数（去重后的行数）",
+            "type": "number",
+            "x-i18n-en": "Number of workspace-changed files attributed to this turn (deduplicated rows)"
+          },
+          "declaredCount": {
+            "description": "该轮 `present` 工具声明过的交付文件条数（去重后的行数）",
+            "type": "number",
+            "x-i18n-en": "Number of deliverable files this turn declared via the present tool (deduplicated rows)"
+          },
+          "deleted": {
+            "description": "同上，删行合计；该轮没有任何 changed 记录时为 null",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Same as above, lines deleted; null when the turn has no changed record at all"
+          },
+          "recordedAt": {
+            "description": "该轮最后一次落库时间（RFC3339）；不可解析时为 null",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "When this turn was last recorded (RFC3339); null when unparsable"
+          },
+          "turnSeq": {
+            "description": "轮次序号（会话内从 1 开始，与 agent_steps 的步骤序号同一起点）",
+            "type": "number",
+            "x-i18n-en": "Turn sequence number (1-based within the session, starting at the same point as agent_steps step numbers)"
+          }
+        },
+        "required": [
+          "turnSeq",
+          "declaredCount",
+          "changedCount",
+          "added",
+          "deleted",
+          "recordedAt"
+        ],
+        "type": "object"
+      },
+      "AgentSessionDeliverableTurnsViewDto": {
+        "properties": {
+          "truncated": {
+            "description": "更早的轮次被切掉了（不是「只有这些轮」）；空态恒为 false",
+            "type": "boolean",
+            "x-i18n-en": "Earlier turns were cut off (not a complete list); always false for the empty state"
+          },
+          "turns": {
+            "description": "按 turnSeq 升序的轮次摘要（最多 100 轮）；**没有任何交付物记录时为空数组**，不代表零产出",
+            "items": {
+              "$ref": "#/components/schemas/AgentSessionDeliverableTurnDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Turn summaries in ascending turnSeq order (at most 100 turns); an empty array means no deliverable records exist and does not imply zero output"
+          }
+        },
+        "required": [
+          "turns",
+          "truncated"
+        ],
+        "type": "object"
+      },
       "AgentSessionDetailResponseDto": {
         "properties": {
           "children": {
@@ -2775,6 +3011,17 @@
       },
       "AgentSessionDto": {
         "properties": {
+          "autoResumeCount": {
+            "description": "自动续跑次数（LLM 瞬态耗尽后的延迟补跑，服务端每会话最多自动补 1 次）；0 = 未用过。与 backlogReenqueueCount 语义不同，不要合并读数",
+            "type": "number",
+            "x-i18n-en": "Automatic resume count (delayed retry after transient LLM exhaustion; at most one automatic resume per session); 0 = never used. Different from backlogReenqueueCount; do not merge the two readings"
+          },
+          "backlogReenqueueCount": {
+            "description": "自动补入队次数（会话 pending 却无队列 job 时的自动修复）；0 = 未用过。列可空（存量行），读数按 0 处理",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Automatic re-enqueue count (self-healing when a session is pending but has no queue job); 0 = never used. The column is nullable for legacy rows; read as 0"
+          },
           "budgetJson": {
             "description": "入队时取的预算快照（审计看到的是当时被允许的额度）",
             "nullable": true,
@@ -2794,6 +3041,65 @@
             },
             "type": "object",
             "x-i18n-en": "Budget snapshot taken at enqueue time (audit sees the quota that was allowed then)"
+          },
+          "contextFoldLedger": {
+            "description": "上下文折叠账本（最近若干轮，写入侧已封顶）。null = 无历史；[] = 有历史但一轮都没折过。口径：只落派生，不参与重建",
+            "items": {
+              "properties": {
+                "digestHash": {
+                  "description": "摘要全文的 sha256（全文不落库，可由同输入重算）",
+                  "type": "string",
+                  "x-i18n-en": "sha256 of the full summary text (the text itself is not stored; it can be recomputed from the same input)"
+                },
+                "foldedMessages": {
+                  "description": "本轮折掉的消息条数（0 = 折叠静默 no-op）",
+                  "type": "number",
+                  "x-i18n-en": "Messages folded in this turn (0 = folding was a silent no-op)"
+                },
+                "foldedToolCallIds": {
+                  "description": "被折进摘要的工具调用 id 列表",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "x-i18n-en": "Tool call ids folded into the summary"
+                },
+                "maxTokens": {
+                  "description": "当时的窗口上限（判据是相对配置的）",
+                  "type": "number",
+                  "x-i18n-en": "The window limit in effect at that time (the criterion is relative to configuration)"
+                },
+                "streakAfter": {
+                  "description": "本行落库后会话的连续不收敛计数",
+                  "type": "number",
+                  "x-i18n-en": "The session consecutive non-convergence counter after this row was written"
+                },
+                "tokensAfter": {
+                  "description": "折叠后的上下文 token 数",
+                  "type": "number",
+                  "x-i18n-en": "Context tokens after folding"
+                },
+                "tokensBefore": {
+                  "description": "折叠前的上下文 token 数",
+                  "type": "number",
+                  "x-i18n-en": "Context tokens before folding"
+                },
+                "turnSeq": {
+                  "description": "第几轮（对应 agent_steps.seq）",
+                  "type": "number",
+                  "x-i18n-en": "Which turn (maps to agent_steps.seq)"
+                }
+              },
+              "type": "object"
+            },
+            "nullable": true,
+            "type": "array",
+            "x-i18n-en": "Context fold ledger (most recent turns, capped at write time). null = no history; [] = history exists but no turn ever folded. Derived data only; never used for rebuilds"
+          },
+          "contextFoldStreak": {
+            "description": "连续「上下文折叠了但仍超窗」的轮数；0 = 无历史。⚠️ 0 不等于「没压缩过」——本轮是否折过看 contextFoldLedger",
+            "type": "number",
+            "x-i18n-en": "Consecutive turns where context was folded but still exceeded the window; 0 = no history. Note: 0 does not mean no compaction ever happened; check contextFoldLedger for whether this turn folded"
           },
           "contextJson": {
             "additionalProperties": true,
@@ -2853,6 +3159,13 @@
             "type": "object",
             "x-i18n-en": "The final structured result on success"
           },
+          "resumeAt": {
+            "description": "自动续跑的预定恢复时刻（updatedAt + 60s，RFC3339）。**仅 waitingKind=auto_resume 时非 null**；只用于「还有几秒」倒计时，不承诺 job 的精确触发时刻（入队早于挂起数毫秒）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Scheduled resume time for auto-resume (updatedAt + 60s, RFC3339). Non-null only when waitingKind=auto_resume; used for the countdown only and carries no authorization semantics"
+          },
           "scopeJson": {
             "additionalProperties": true,
             "description": "资源范围约束（03 §5.3）；为空 = 无资源访问权限",
@@ -2877,6 +3190,13 @@
             ],
             "type": "string"
           },
+          "subagentTimeoutAt": {
+            "description": "子代理超时截止时刻（RFC3339）；null = 不设超时",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Subagent timeout deadline (RFC3339); null = no timeout configured"
+          },
           "summary": {
             "description": "由 LLM 撰写的收尾摘要",
             "nullable": true,
@@ -2886,6 +3206,32 @@
           "title": {
             "nullable": true,
             "type": "string"
+          },
+          "titleGeneratedAt": {
+            "description": "最近一次自动生成标题的时间（RFC3339）；用户手工命名后清空 ⇒ null",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "When the title was last auto-generated (RFC3339); cleared to null once the user names it manually"
+          },
+          "titleMessageSeqs": {
+            "description": "生成标题所采纳的首轮消息序号列表；[] = 有标题但没有可核对的消息序号",
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "x-i18n-en": "Sequence numbers of the first-turn messages the title was generated from; [] = a title exists but no verifiable message sequence"
+          },
+          "titleSource": {
+            "description": "标题来源：auto=模型生成 / fallback=首条用户文本截断 / user=用户手工命名（钉住，自动标题不再覆盖）；null = 尚未生成或存量行",
+            "enum": [
+              "auto",
+              "fallback",
+              "user"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Title source: auto = model-generated / fallback = truncated first user text / user = manually named by the user (pinned, auto titles never overwrite); null = not generated yet or legacy row"
           },
           "totalSteps": {
             "type": "number"
@@ -2913,6 +3259,16 @@
             "nullable": true,
             "type": "string",
             "x-i18n-en": "What the session is currently waiting on (approval/clarification/...)"
+          },
+          "waitingKind": {
+            "description": "在等什么（由 waitingFor 服务端派生）：approval=等人批（有 approvalKey）/auto_resume=系统 60 秒后自动重试（**不需要人**）/ other=其它或未知",
+            "enum": [
+              "approval",
+              "auto_resume",
+              "other"
+            ],
+            "type": "string",
+            "x-i18n-en": "What it is waiting for (derived server-side from waitingFor): approval = waiting for a human (with approvalKey) / auto_resume = the system retries automatically in 60 seconds (no human needed) / other = unknown or unparsed"
           }
         },
         "required": [
@@ -2937,7 +3293,17 @@
           "startedAt",
           "finishedAt",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "titleSource",
+          "titleGeneratedAt",
+          "titleMessageSeqs",
+          "autoResumeCount",
+          "backlogReenqueueCount",
+          "contextFoldStreak",
+          "contextFoldLedger",
+          "subagentTimeoutAt",
+          "waitingKind",
+          "resumeAt"
         ],
         "type": "object"
       },
@@ -3275,6 +3641,56 @@
         "required": [
           "items",
           "total"
+        ],
+        "type": "object"
+      },
+      "AgentSessionQueueFactsResponseDto": {
+        "properties": {
+          "backlogged": {
+            "description": "会话是 pending 且 hasLiveJob=false ⇒ 没有任何任务会再消费它（需要重新入队）。非 pending 会话恒 false（waiting_input 等审批、running 在跑，本来就不该有待消费的 job）。",
+            "type": "boolean",
+            "x-i18n-en": "The session is pending with hasLiveJob=false, so no job will consume it again (re-enqueue required). Always false for non-pending sessions (e.g. waiting_input awaiting approval)"
+          },
+          "degraded": {
+            "description": "本次读数不完整（观测读失败 / 判据服务缺席）⇒ 客户端必须显示「未知」，既不敢报也不敢说正常。",
+            "type": "boolean",
+            "x-i18n-en": "This reading is incomplete (observation read failed / criterion service absent), so clients must show unknown rather than reporting either healthy or broken."
+          },
+          "hasLiveJob": {
+            "description": "该会话是否还有一个可能被 worker 消费的 job（active/waiting/delayed；覆盖首跑 job 与 resume/补跑 job 两种形态）。⚠️ 租约判据的 fail-safe 方向是「读不到 ⇒ true」⇒ 本字段为 true **不保证**真有 job，必须结合 degraded 读（degraded=false 才可作为事实）。",
+            "type": "boolean",
+            "x-i18n-en": "Whether the session still has a job that a worker may consume (active/waiting/delayed; covers both the first-run job and resume/re-enqueue jobs). Note: the lease criterion is identical to the resume/reclaim path"
+          },
+          "jobState": {
+            "description": "初始 job（jobId = 会话 id）的原始 BullMQ 状态；null = 队列里没有这个 id 的 job。⚠️ 不能单独拿它判积压：resume/补跑 job 的 id 由 BullMQ 生成，只有 hasLiveJob 覆盖那些形态。degraded=true 时本字段为 null 表示「读不到」，不是「没有 job」。",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Raw BullMQ state of the initial job (jobId = session id); null = no job with this id in the queue. Do not use it alone to judge backlog: resume/re-enqueue jobs have different ids"
+          },
+          "stalledReason": {
+            "description": "全局结构性成因；null = 不停摆/不空转，**或**本次读数不可信（degraded=true 时一律 null ⇒ 客户端显示「未知」）。paused=队列被暂停；no-worker=没有 worker 注册；idle-stuck=worker 在册却不再消费。三者处置不同。",
+            "enum": [
+              "paused",
+              "no-worker",
+              "idle-stuck"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Global structural cause; null = not stalled/idle, or this reading is unreliable (always null when degraded=true, so clients show unknown). paused = queue paused; no-worker = no worker consuming"
+          },
+          "workersKnown": {
+            "description": "workers 是否读到了。false ⇒ 「workers === 0」**不是事实**（只是回落值），不能据此断言「没人消费」。",
+            "type": "boolean",
+            "x-i18n-en": "Whether workers could be read. false means workers === 0 is not a fact (it is a fallback value), so do not conclude that nobody is consuming"
+          }
+        },
+        "required": [
+          "hasLiveJob",
+          "jobState",
+          "backlogged",
+          "stalledReason",
+          "degraded",
+          "workersKnown"
         ],
         "type": "object"
       },
@@ -17324,6 +17740,11 @@
             "nullable": true,
             "type": "string"
           },
+          "needsMe": {
+            "description": "是否在等我处理（waitingFor 分类为 approval）。false 也包括「系统 60 秒后自己重试」",
+            "type": "boolean",
+            "x-i18n-en": "Whether it is waiting for me to act (waitingFor classified as approval). false also covers the automatic 60-second retry"
+          },
           "sessionId": {
             "description": "会话 ID（uuid）",
             "type": "string",
@@ -17355,12 +17776,19 @@
             "nullable": true,
             "type": "string",
             "x-i18n-en": "Title source; user = manually named by the user (pinned)"
+          },
+          "waitingFor": {
+            "description": "会话当前在等什么（原始串；判据见 needsMe）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "What the session is currently waiting for (raw string; see needsMe for the criterion)"
           }
         },
         "required": [
           "sessionId",
           "threadId",
           "status",
+          "needsMe",
           "createdAt"
         ],
         "type": "object"
@@ -48054,6 +48482,46 @@
         }
       }
     },
+    "/agent/session-deliverables/{sessionId}": {
+      "get": {
+        "operationId": "AgentDeliverablesController_getSessionDeliverableTurns",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionDeliverableTurnsViewDto"
+                }
+              }
+            },
+            "description": "按 (sessionId, turnSeq) 聚合的轮次摘要与截断标记；无记录时 turns 为空数组且 truncated=false",
+            "x-i18n-en": "Per-turn summary aggregated by (sessionId, turnSeq) with a truncation flag; with no records, turns is an empty array and truncated is false"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出本会话全部轮次的交付物摘要（按轮聚合，不回文件清单）",
+        "tags": [
+          "Agent Session Deliverables"
+        ],
+        "x-i18n-en": {
+          "summary": "List deliverable summaries for every turn of this session (aggregated per turn; the file list is not returned)"
+        }
+      }
+    },
     "/agent/session-deliverables/{sessionId}/turns/{turnSeq}": {
       "get": {
         "operationId": "AgentDeliverablesController_getTurnDeliverables",
@@ -49732,12 +50200,12 @@
             "JWT": []
           }
         ],
-        "summary": "列出「调度积压」的会话（pending 但队列里没有对应 job）",
+        "summary": "列出「调度积压」的会话（pending 但队列里没有对应 job）；普通用户按归属收窄",
         "tags": [
           "Agent"
         ],
         "x-i18n-en": {
-          "summary": "List the sessions with a scheduling backlog (pending, but with no matching job in the queue)"
+          "summary": "List sessions that are backlogged (pending with no matching queue job); regular users are narrowed to their own sessions"
         }
       }
     },
@@ -50451,6 +50919,55 @@
         }
       }
     },
+    "/agent/sessions/{id}/context-folds": {
+      "get": {
+        "operationId": "AgentController_contextFolds",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "最多返回最近多少条（默认 5，最大 20；非法或越界一律安全回落，不返回 400）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "How many of the latest rows to return (default 5, max 20; invalid or out-of-range values fall back safely instead of returning 400)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentContextFoldResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取某会话的运行中上下文折叠账本（只读，最近 N 条）",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "summary": "Read a session's live context-folding ledger (read-only, latest N rows)"
+        }
+      }
+    },
     "/agent/sessions/{id}/context-pressure": {
       "get": {
         "description": "按最近一次 provider usage 锚定并逐节点计价，返回 pressureTokens（最近一次 prompt 实测）、projectedTokens（下一次请求预估）、contextWindow 与 usedRatio 等。",
@@ -50897,6 +51414,45 @@
         "x-i18n-en": {
           "description": "Persists a user step (content is redacted server-side), then injects a step boundary into the running session (steered) or sets it to pending and re-enqueues it in agent-jobs (enqueued), depending on session state. A session with unresolved approval requests is not resumed automatically; the message waits for resolution as a steer.",
           "summary": "Append a user message and resume an Agent session"
+        }
+      }
+    },
+    "/agent/sessions/{id}/queue": {
+      "get": {
+        "operationId": "AgentController_sessionQueueFacts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionQueueFactsResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "某个会话的队列事实（还有没有 job / 是否积压 / 停摆成因）",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "summary": "Queue facts for one session (whether a job exists / whether it is backlogged / why it stalled)"
         }
       }
     },

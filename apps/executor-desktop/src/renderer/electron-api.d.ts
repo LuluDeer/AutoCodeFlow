@@ -553,6 +553,9 @@ export interface AcfConsoleBridge {
   employeeSessionTitleSet: (input: { sessionId: string; title: string }) => Promise<AcfConsoleResult<unknown>>;
   employeeSessionTitleRegenerate: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
   employeeSessionPopout: (input: { sessionId: string; employeeId?: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionQueue: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionContextFolds: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionDeliverables: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
   employeeNotificationSeenGet: (input: { employeeId: string }) => Promise<AcfConsoleResult<unknown>>;
   employeeNotificationSeenSet: (input: {
     employeeId: string;

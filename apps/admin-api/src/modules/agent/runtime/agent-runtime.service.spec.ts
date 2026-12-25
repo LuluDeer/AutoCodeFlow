@@ -23,6 +23,13 @@ import {
   computePromptFingerprint,
 } from "./agent-runtime.service";
 import { redactForStorage } from "./agent-session.service";
+// C5（Wave 32）：失败/续跑步骤的受控前缀——用例按**同一份常量**断言形状，
+// 而不是在 spec 里抄一遍字面量（抄一遍就等于第二份契约）。
+import {
+  LLM_FAILURE_STEP_HEAD,
+  parseAutoResumeStepContent,
+  parseLlmFailureStepContent,
+} from "./agent-llm-retry";
 import type { AgentStep } from "../entities/agent-step.entity";
 import { createHash } from "node:crypto";
 import {
@@ -532,9 +539,10 @@ describe("AgentRuntimeService.run —— 失败归因不混淆", () => {
 
     expect(out.status).toBe("failed");
     expect(out.reason).toBe("401 invalid api key");
-    // 失败也要留 step（可重入重建上下文时能看到"上次是链路坏"）
-    expect(h.appended[0].content).toContain(
-      "[模型调用失败] 401 invalid api key",
+    // 失败也要留 step（可重入重建上下文时能看到"上次是链路坏"）。
+    // C5（Wave 32）：正文带受控前缀 —— 401 是确定性失败 ⇒ 首次即放弃（attempt=1/3）。
+    expect(h.appended[0].content).toBe(
+      "[模型调用失败·attempt=1/3·kind=auth] 401 invalid api key",
     );
     expect(h.finished[0]).toMatchObject({
       status: "failed",
@@ -1084,8 +1092,11 @@ describe("AgentRuntimeService —— LLM 分类重试（推理质量轮）", () 
 
     expect(out.status).toBe("succeeded");
     expect(h.chatMultimodal).toHaveBeenCalledTimes(2);
+    // C5：恢复的那条路径**不**落失败 step（前缀只能出现在真失败上）。
     expect(
-      h.appended.filter((s) => String(s.content).includes("[模型调用失败]")),
+      h.appended.filter((s) =>
+        String(s.content).includes(LLM_FAILURE_STEP_HEAD),
+      ),
     ).toHaveLength(0);
   });
 
@@ -1585,8 +1596,11 @@ describe("AgentRuntimeService.run —— GAP-3 瞬态耗尽自动续跑", () => 
     );
     expect(h.waiting).toEqual(["auto_resume"]);
     expect(h.finished).toHaveLength(0);
-    // 失败事实仍然留痕（下一轮重建上下文时模型能看到「上次链路坏」）
-    expect(h.appended[0].content).toContain("[模型调用失败] bad gateway");
+    // 失败事实仍然留痕（下一轮重建上下文时模型能看到「上次链路坏」）。
+    // C5：耗尽的 502 ⇒ 三次尝试后放弃 ⇒ `attempt=3/3·kind=server`。
+    expect(h.appended[0].content).toBe(
+      "[模型调用失败·attempt=3/3·kind=server] bad gateway",
+    );
   });
 
   it("确定性失败（401）→ 不领额度、不排 job，直接 failed", async () => {
@@ -3112,5 +3126,166 @@ describe("AgentRuntimeService · S7-G1 prompt 指纹（provider 调用前落事�
     expect(out.status).toBe("succeeded");
     expect(h.events).toHaveLength(0);
     expect(h.chatMultimodal).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * C5（Wave 32）· **重试过程可见**：失败步骤的受控前缀 + 自动续跑说明步骤。
+ *
+ * 缺口：分类重试做全了，但副作用只有一个指标与一行日志；失败落库只有
+ * `[模型调用失败] ${msg}`——「试过 3 次都 502」与「401 密钥失效」在员工侧落成同
+ * 一句「它失败了」，而两者的运维动作完全相反（等一等 vs 改配置）。自动续跑更只剩
+ * 一个 `auto_resume` 字符串：员工只看到会话突然停下，看不出「它在等 60 秒」。
+ *
+ * 这一组用例走**真实的 run() 分支**（注入可重试/确定性错误替身），断言写出来的是
+ * 结构化事实，而不是文案碰巧包含某个词：
+ *   · 3×502 ⇒ `attempt=3/3·kind=server` + 第二条自动续跑说明（第 1 次、上次 server）；
+ *   · 401 ⇒ `attempt=1/3·kind=auth`（首次即放弃）+ **不**写续跑说明；
+ *   · 429 ⇒ `kind=rate_limit`（限流与上游故障是两种人话）；
+ *   · 400 上下文超长 ⇒ `kind=context_length`（该清历史，不该重试）；
+ *   · 流式路径（不经过重试循环）⇒ attempt 段**缺席**，绝不写 `1/1` 冒充策略。
+ */
+describe("C5（Wave 32）· RT 失败前缀与自动续跑说明", () => {
+  const kinds = (status: number, message: string) =>
+    Object.assign(new Error(message), { response: { status } });
+
+  it("3×502 耗尽 ⇒ 失败步骤带 attempt=3/3·kind=server，并追加一条自动续跑说明", async () => {
+    const h = harness({
+      llm: [
+        kinds(502, "bad gateway"),
+        kinds(502, "bad gateway"),
+        kinds(502, "bad gateway"),
+      ],
+    });
+    h.service.enqueueLlmResume = jest.fn(async () => true);
+
+    const out = await h.service.run("sess-1");
+
+    expect(out.status).toBe("waiting_input");
+    expect(h.chatMultimodal).toHaveBeenCalledTimes(3);
+    // ① 第一条：失败事实
+    expect(h.appended[0].content).toBe(
+      "[模型调用失败·attempt=3/3·kind=server] bad gateway",
+    );
+    expect(parseLlmFailureStepContent(h.appended[0].content)).toMatchObject({
+      attempt: 3,
+      maxAttempts: 3,
+      kind: "server",
+      detail: "bad gateway",
+    });
+    // ② 第二条：我等下自己再试（自足的一行，含上次错因）
+    expect(h.appended).toHaveLength(2);
+    expect(h.appended[1].role).toBe("assistant");
+    expect(h.appended[1].content).toBe(
+      "[自动续跑] 60s 后第 1 次重试（上次：server）",
+    );
+    expect(parseAutoResumeStepContent(h.appended[1].content)).toMatchObject({
+      delaySeconds: 60,
+      retryNumber: 1,
+      previousKind: "server",
+    });
+  });
+
+  it("续跑次序按会话已有的 autoResumeCount 推导（不写死第 1 次）", async () => {
+    const h = harness({
+      llm: [
+        kinds(502, "bad gateway"),
+        kinds(502, "bad gateway"),
+        kinds(502, "bad gateway"),
+      ],
+    });
+    h.session.autoResumeCount = 1; // 此前已经用掉一次额度
+    h.service.enqueueLlmResume = jest.fn(async () => true);
+
+    await h.service.run("sess-1");
+
+    expect(h.appended[1].content).toBe(
+      "[自动续跑] 60s 后第 2 次重试（上次：server）",
+    );
+  });
+
+  it("确定性失败 401 ⇒ attempt=1/3·kind=auth，且**不**写自动续跑说明", async () => {
+    const h = harness({ llm: [kinds(401, "invalid api key")] });
+    h.service.enqueueLlmResume = jest.fn(async () => true);
+
+    const out = await h.service.run("sess-1");
+
+    expect(out.status).toBe("failed");
+    expect(h.chatMultimodal).toHaveBeenCalledTimes(1);
+    expect(h.appended).toHaveLength(1);
+    expect(h.appended[0].content).toBe(
+      "[模型调用失败·attempt=1/3·kind=auth] invalid api key",
+    );
+  });
+
+  it("429 限流 ⇒ kind=rate_limit（人话与 502 的「上游故障」不同）", async () => {
+    const h = harness({
+      llm: [
+        kinds(429, "too many requests"),
+        kinds(429, "too many requests"),
+        kinds(429, "too many requests"),
+      ],
+    });
+    h.service.enqueueLlmResume = jest.fn(async () => true);
+
+    await h.service.run("sess-1");
+
+    expect(h.appended[0].content).toBe(
+      "[模型调用失败·attempt=3/3·kind=rate_limit] too many requests",
+    );
+    expect(
+      parseAutoResumeStepContent(h.appended[1].content)?.previousKind,
+    ).toBe("rate_limit");
+  });
+
+  it("400 上下文超长 ⇒ kind=context_length（该清历史，重试是白烧钱）", async () => {
+    const h = harness({
+      llm: [kinds(400, "maximum context length is 32768 tokens")],
+    });
+
+    const out = await h.service.run("sess-1");
+
+    expect(out.status).toBe("failed");
+    expect(h.appended[0].content).toBe(
+      "[模型调用失败·attempt=1/3·kind=context_length] maximum context length is 32768 tokens",
+    );
+    expect(h.appended).toHaveLength(1);
+  });
+
+  it("流式路径不经过重试循环 ⇒ attempt 段缺席，不写 1/1 冒充策略", async () => {
+    const h = harness({});
+    h.service.setEventStream({
+      publishDelta: jest.fn(),
+      drainSteers: jest.fn(async () => []),
+      subscribeAbort: jest.fn(() => () => undefined),
+    } as never);
+    (h.aiService as Any).chatMultimodalStream = jest.fn(async () => {
+      throw kinds(401, "invalid api key");
+    });
+
+    const out = await h.service.run("sess-1");
+
+    expect(out.status).toBe("failed");
+    expect(h.chatMultimodal).not.toHaveBeenCalled();
+    expect(h.appended[0].content).toBe(
+      "[模型调用失败·kind=auth] invalid api key",
+    );
+    expect(parseLlmFailureStepContent(h.appended[0].content)).toMatchObject({
+      attempt: null,
+      maxAttempts: null,
+      kind: "auth",
+    });
+  });
+
+  it("前缀只出现在真失败上：成功轮次的 steps 里没有它", async () => {
+    const h = harness({ llm: [{ content: "结论", toolCalls: [], usage: {} }] });
+
+    await h.service.run("sess-1");
+
+    expect(
+      h.appended.every(
+        (s) => !String(s.content).includes(LLM_FAILURE_STEP_HEAD),
+      ),
+    ).toBe(true);
   });
 });

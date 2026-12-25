@@ -26,6 +26,7 @@ import {
   RecordDeclaredDeliverablesDto,
   RecordWorkspaceChangesDto,
 } from "./dto/deliverables.dto";
+import { AgentSessionDeliverableTurnsViewDto } from "./dto/session-deliverables-turns.dto";
 import {
   AgentDeliverablesService,
   type AgentTurnDeliverablesView,
@@ -46,6 +47,30 @@ import {
 @Controller("agent/session-deliverables")
 export class AgentDeliverablesController {
   constructor(private readonly deliverables: AgentDeliverablesService) {}
+
+  /**
+   * Wave 32（C16）：本会话全部轮次的交付物摘要（按轮分组读面）。
+   *
+   * 会话步骤只能按 `turnSeq` 单点读时，客户端拿不到「这个会话一共产出了几轮
+   * 文件」。本端点补这一层**分组摘要**，不回全量文件清单（明细仍走
+   * `:sessionId/turns/:turnSeq`）。空态是 `turns: []` + `truncated: false` ——
+   * 「没有记录」不等于「零产出」。
+   */
+  @Get(":sessionId")
+  @ApiOperation({
+    summary: "列出本会话全部轮次的交付物摘要（按轮聚合，不回文件清单）",
+  })
+  @ApiOkResponse({
+    type: AgentSessionDeliverableTurnsViewDto,
+    description:
+      "按 (sessionId, turnSeq) 聚合的轮次摘要与截断标记；无记录时 turns 为空数组且 truncated=false",
+  })
+  getSessionDeliverableTurns(
+    @Param("sessionId", ParseUuidShapePipe) sessionId: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<AgentSessionDeliverableTurnsViewDto> {
+    return this.deliverables.getSessionDeliverableTurns(sessionId, user);
+  }
 
   @Get(":sessionId/turns/:turnSeq")
   @ApiOperation({ summary: "读取某轮交付物与工作区变更摘要" })

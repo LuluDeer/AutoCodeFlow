@@ -4,7 +4,10 @@ import {
   AGENT_SESSION_STATUSES,
   AgentSessionStatus,
 } from "../entities/agent-session.entity";
-import type { AgentBudget } from "../entities/agent-session.entity";
+import type {
+  AgentBudget,
+  AgentContextFoldLedgerEntry,
+} from "../entities/agent-session.entity";
 import { AGENT_STEP_ROLES, AgentStepRole } from "../entities/agent-step.entity";
 import {
   AGENT_TOOL_CALL_STATUSES,
@@ -124,6 +127,140 @@ export class AgentSessionDto {
 
   @ApiProperty()
   updatedAt: Date;
+
+  // ── R68-C1（Wave 32）：运行时早已回传、Schema 漏登记的 8 列 ────────────────
+  //
+  // `toSessionReadView` 只剥 `reviewKey`（唯一防止去重键出网的闸，见 controller），
+  // 其余**实体整行**出网；而本 DTO 此前只声明 22 列 ⇒ 运行时会回
+  // `autoResumeCount`/`contextFoldLedger` 等，生成类型（admin-web `api-types.ts`）
+  // 与客户端白名单却拿不到。以下按实体列逐条补登记，语义与实体列注一致。
+  //
+  // 契约对拍单测钉住：实体列集合 ⊆ 本类声明列 ∪ {reviewKey}，新增列未登记即红
+  // （`__tests__/agent-session-dto-contract.spec.ts`）。
+
+  @ApiProperty({
+    nullable: true,
+    enum: ["auto", "fallback", "user"],
+    description:
+      "标题来源：auto=模型生成 / fallback=首条用户文本截断 / user=用户手工命名" +
+      "（钉住，自动标题不再覆盖）；null = 尚未生成或存量行",
+  })
+  titleSource: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    format: "date-time",
+    description:
+      "最近一次自动生成标题的时间（RFC3339）；用户手工命名后清空 ⇒ null",
+  })
+  titleGeneratedAt: Date | null;
+
+  @ApiProperty({
+    type: [Number],
+    description:
+      "生成标题所采纳的首轮消息序号列表；[] = 有标题但没有可核对的消息序号",
+  })
+  titleMessageSeqs: number[];
+
+  @ApiProperty({
+    description:
+      "自动续跑次数（LLM 瞬态耗尽后的延迟补跑，服务端每会话最多自动补 1 次）；" +
+      "0 = 未用过。与 backlogReenqueueCount 语义不同，不要合并读数",
+  })
+  autoResumeCount: number;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      "自动补入队次数（会话 pending 却无队列 job 时的自动修复）；0 = 未用过。" +
+      "列可空（存量行），读数按 0 处理",
+  })
+  backlogReenqueueCount: number | null;
+
+  @ApiProperty({
+    description:
+      "连续「上下文折叠了但仍超窗」的轮数；0 = 无历史。" +
+      "⚠️ 0 不等于「没压缩过」——本轮是否折过看 contextFoldLedger",
+  })
+  contextFoldStreak: number;
+
+  @ApiProperty({
+    nullable: true,
+    type: "array",
+    description:
+      "上下文折叠账本（最近若干轮，写入侧已封顶）。null = 无历史；" +
+      "[] = 有历史但一轮都没折过。口径：只落派生，不参与重建",
+    items: {
+      type: "object",
+      properties: {
+        turnSeq: {
+          type: "number",
+          description: "第几轮（对应 agent_steps.seq）",
+        },
+        tokensBefore: {
+          type: "number",
+          description: "折叠前的上下文 token 数",
+        },
+        tokensAfter: { type: "number", description: "折叠后的上下文 token 数" },
+        foldedMessages: {
+          type: "number",
+          description: "本轮折掉的消息条数（0 = 折叠静默 no-op）",
+        },
+        foldedToolCallIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "被折进摘要的工具调用 id 列表",
+        },
+        digestHash: {
+          type: "string",
+          description: "摘要全文的 sha256（全文不落库，可由同输入重算）",
+        },
+        maxTokens: {
+          type: "number",
+          description: "当时的窗口上限（判据是相对配置的）",
+        },
+        streakAfter: {
+          type: "number",
+          description: "本行落库后会话的连续不收敛计数",
+        },
+      },
+    },
+  })
+  contextFoldLedger: AgentContextFoldLedgerEntry[] | null;
+
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    format: "date-time",
+    description: "子代理超时截止时刻（RFC3339）；null = 不设超时",
+  })
+  subagentTimeoutAt: Date | null;
+
+  // ── R68-C2（Wave 32）：`waitingFor` 的**服务端派生**读面 ──────────────────
+  //
+  // 客户端此前只能原样打印 `waitingFor`（桌面 `等待：auto_resume`），把「系统 60 秒
+  // 后自己重试」渲染成「卡住等你说句话」。分类与到期时刻都在服务端派生：
+  // 前缀字面量只存在于 `runtime/agent-approval-waiting.ts`，客户端不再猜。
+
+  @ApiProperty({
+    enum: ["approval", "auto_resume", "other"],
+    description:
+      "在等什么（由 waitingFor 服务端派生）：approval=等人批（有 approvalKey）/" +
+      "auto_resume=系统 60 秒后自动重试（**不需要人**）/ other=其它或未知",
+  })
+  waitingKind: "approval" | "auto_resume" | "other";
+
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    format: "date-time",
+    description:
+      "自动续跑的预定恢复时刻（updatedAt + 60s，RFC3339）。" +
+      "**仅 waitingKind=auto_resume 时非 null**；只用于「还有几秒」倒计时，" +
+      "不承诺 job 的精确触发时刻（入队早于挂起数毫秒）",
+  })
+  resumeAt: Date | null;
 }
 
 /** agent_steps 行（推理轨迹逐帧）。 */

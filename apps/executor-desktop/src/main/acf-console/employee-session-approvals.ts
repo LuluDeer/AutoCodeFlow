@@ -55,6 +55,15 @@ export interface EmployeeSessionApprovalRow {
   decidedAt: string | null;
   consumedAt: string | null;
   createdAt: string | null;
+  /**
+   * C8：时效到期时刻——中台算好的**绝对值**（= 申请时刻 + 服务端 TTL）。
+   *
+   * 渲染层只拿它做倒计时展示，**不自己按天加**：口径一变，硬编码的一方会静默算错。
+   * null = 旧中台没给（存量/降级），不是「没有时效」。
+   */
+  expiresAt: string | null;
+  /** C8：系统收口时刻；仅 `status='expired'` 的行非 null（= 后端 `expiredAt`）。 */
+  expiredAt: string | null;
 }
 
 export interface EmployeeSessionApprovalsDeps {
@@ -124,6 +133,9 @@ export function normalizeApprovalHistoryRow(
     decidedAt: timeText(src.decidedAt),
     consumedAt: timeText(src.consumedAt),
     createdAt: timeText(src.createdAt),
+    // C8：时效两列同样走 timeText（坏时间 → null，不拿当前时间兜底）。
+    expiresAt: timeText(src.expiresAt),
+    expiredAt: timeText(src.expiredAt),
   };
 }
 

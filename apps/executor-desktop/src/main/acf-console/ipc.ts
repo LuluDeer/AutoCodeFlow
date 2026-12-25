@@ -56,6 +56,7 @@ import { registerEmployeeSessionArchiveIpcHandlers } from './employee-session-ar
 import { registerEmployeeSessionApprovalsIpcHandlers } from './employee-session-approvals';
 import { registerEmployeeSessionTitleIpcHandlers } from './employee-session-title';
 import { registerEmployeeWindowIpcHandlers } from './employee-window-ipc';
+import { registerEmployeeSessionFactsIpcHandlers } from './employee-session-facts';
 import { registerEmployeeNotificationSeenIpcHandlers } from './employee-notification-seen-ipc';
 import { getEmployeeWindowOpener } from './deps';
 import { registerEmployeeAuditIpcHandlers } from './employee-audit';
@@ -323,6 +324,8 @@ export function registerAcfConsoleIpcHandlers(): void {
   registerEmployeeSessionArchiveIpcHandlers(acfIpc);
   registerEmployeeSessionApprovalsIpcHandlers(acfIpc);
   registerEmployeeSessionTitleIpcHandlers(acfIpc);
+  // W32：会话三条只读事实（队列成因 / 折叠账本 / 交付物分组）。
+  registerEmployeeSessionFactsIpcHandlers(acfIpc);
   // C12：独立窗口入口（窗口层从 deps 注入缝取，不反向 import window-manager）。
   registerEmployeeWindowIpcHandlers(acfIpc, {
     openEmployeeSessionWindow: (input: unknown) =>

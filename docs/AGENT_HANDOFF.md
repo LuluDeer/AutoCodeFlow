@@ -14,6 +14,24 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-26 · R69 / Wave 32 会话事实与员工可见性）
+
+| 项 | 内容 |
+|---|---|
+| 范围 | 73 个文件，+11,082 / -101：`apps/admin-api`（agent 读面 + spec）+ `apps/executor-desktop`（渲染层与主进程薄封装）+ `apps/admin-web`（手写类型与夹具）+ 生成物 + 文档。 |
+| C1 契约补列 | `AgentSessionDto` 按实体补齐 8 列（titleSource/titleGeneratedAt/titleMessageSeqs/autoResumeCount/backlogReenqueueCount/contextFoldStreak/contextFoldLedger/subagentTimeoutAt），并加**契约对拍单测**（实体列 ⊆ DTO 声明列 ∪ {reviewKey}，未登记即红）。`reviewKey` 剥列逻辑保持（唯一防去重键出网闸）。 |
+| C2 等待原因 | `classifyWaitingFor(raw)` 与 `WAITING_FOR_APPROVAL_PREFIX` 同源；服务端派生 `waitingKind`（approval/auto_resume/other）与 `resumeAt`（updatedAt+60s，不改表）；员工列表行加 `waitingFor`/`needsMe`；桌面按分类渲染（`auto_resume` 显示「N 秒后自动重试」，不再说「等待」），**客户端不准用正则猜前缀**。 |
+| C3 折叠账本 | `GET agent/sessions/:id/context-folds` → `{streak, entries, truncated, converged}`，白名单投影 + 有界；`context_not_converging` 有可读归因。背景：快照行从不改写 ⇒ 客户端看到的上下文比模型多，「怎么忘了我刚说的」原本无解。 |
+| C5 失败可读 | 失败步骤改受控前缀 `[模型调用失败·attempt=n/m·kind=…]`，自动续跑追加 `[自动续跑] 60s 后第 1 次重试（上次：kind）`；拼装与解析同源常量，客户端只解析这一个前缀。等价把「试了 3 次 502」与「401 密钥失效」分开。 |
+| C10 队列成因 | 三个队列端点加方法级 `@Roles(ADMIN,USER)` 并**按 owner 收窄**（普通用户只拿到自己会话的交集，**不给全局 count**）；新增 `GET agent/sessions/:id/queue`（复用 `hasLiveJob` 判据 + `assertAgentSessionAccess`）；桌面 `session-queue-view` 显示四态成因，degraded ⇒ 「未知」不冒充 false/0。 |
+| C16 交付物分组 | `GET agent/session-deliverables/:sessionId` → 按轮摘要（≤100 轮、`truncated`、空态空数组）+ 桌面 step 行徽标；`added`/`deleted` 在无 changed 记录时为 `null`（「没记录」≠「0 行」）。 |
+| C8 审批时效 | pending 与历史投影下发**服务端算好的** `expiresAt`（`expired` 时加 `expiredAt`），管理面列仍不出域；桌面 `approval-expiry` 三态文案（还有 N 天/今天到期/系统已关闭），`approval-link` 把工具调用与审批单关联。 |
+| 接线 | 新 `main/acf-console/employee-session-facts.ts`（三条只读通道：queue/contextFolds/deliverables + 7 组 selftest）→ `ipc.ts`、`preload/index.ts`、`electron-api.d.ts`；`package.json` 登记 1 main + 7 renderer selftest。 |
+| 守卫链 | 全量 `npm run test:guards:chain` **12/157**，红名单与开工前存量**逐条相同**（零新增）；`check:source-text-contracts` 签约 3 条新条目（STC-156/157/158）后 **158 条已登记 / 扫描发现 161 个读源码 spec 全登记**；`check:size-caps` 按棘轮重签 `agent-runtime.service.ts`（1323→1362 / 最长函数 785→821，理由：失败步骤受控前缀与自动续跑说明的组装点，回滚值已写）。 |
+| 验证 | `make check` **19/19**；admin-api `src/modules/agent` 全量 **125 套 / 1434 例**通过；桌面 7 套新渲染 selftest + 主进程 facts 7 组；admin-web `tsc -b` 0 错（补 10 列手写类型与夹具 `expiresAt`）；OpenAPI 链重跑（39 条英文 → x-i18n-en **5805**、response-schema **825/949**、API 参考 976 行）；接线守卫 137 main / 172 renderer；size 基线按棘轮重签两处并写理由；mutation 17 行豁免。 |
+| 调研 | `notes/digital-employee-capability-gaps-r69.md`（457 行，16 候选 P0 6 / P1 7 / P2 3）——换轴到**员工能力面**：能力集→工具面投影、MCP 工具按 server/tool 粒度授权、知识库检索做成 agent 工具、检索主体抽象（员工无 AuthUser）、员工运行期写记忆、岗位/任务记忆进上下文、记忆召回打分与记账、能力调用闸接线、入站内容护栏、多知识库、委派链深度与回环。 |
+| 边界 | **未做第 4 级**：真 502 续跑倒计时、真 Redis backlogged/stalled、分钟级 TTL 超时收敛、折叠账本与模型实际上下文对拍均未实测。C10 未做「部分可信」中间态；C5 历史旧格式失败步骤不回溯；admin-web 仅补类型未改页面。 |
+
 ## 本次交接（2026-12-26 · R68 / Wave 31 执行器健康与协议契约）
 
 | 项 | 内容 |

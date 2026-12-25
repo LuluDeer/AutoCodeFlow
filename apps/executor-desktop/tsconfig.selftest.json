@@ -168,6 +168,8 @@
     "src/main/acf-console/employee-session.selftest.ts",
     "src/main/acf-console/employee-session-approvals.ts",
     "src/main/acf-console/employee-session-approvals.selftest.ts",
+    "src/main/acf-console/employee-session-facts.ts",
+    "src/main/acf-console/employee-session-facts.selftest.ts",
     "src/main/acf-console/employee-desk.ts",
     "src/main/acf-console/employee-desk.selftest.ts",
     "src/main/acf-console/employee-proactive.selftest.ts",

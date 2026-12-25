@@ -52,6 +52,13 @@ export class AgentPendingApprovalItemDto {
   createdAt: string;
 
   @ApiProperty({
+    format: "date-time",
+    description:
+      "时效到期时刻（**服务端算好的绝对值** = `createdAt` + 服务端 TTL）；客户端只做倒计时展示，**不要自己按天加**——口径变更时会静默算错",
+  })
+  expiresAt: string;
+
+  @ApiProperty({
     nullable: true,
     description:
       "人类可读的参数预览（**写入侧已脱敏 + 已截断**，本端点只透出，不新增序列化面）；null = 旧单无预览或本次调用无参数",

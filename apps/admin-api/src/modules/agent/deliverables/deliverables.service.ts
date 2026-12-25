@@ -8,6 +8,11 @@ import { assertAgentSessionAccess } from "../runtime/agent-session-ownership";
 import { deliverablesError } from "./deliverables.errors";
 import { AgentTurnDeliverable } from "./entities/agent-turn-deliverable.entity";
 import {
+  DELIVERABLES_SUMMARY_SCAN_ROWS,
+  summarizeDeliverableTurns,
+  type AgentSessionDeliverableTurnsView,
+} from "./deliverables-turns.util";
+import {
   capText,
   DELIVERABLES_DIFF_UNAVAILABLE_NOTE,
   DELIVERABLES_MAX_DISPLAY_LENGTH,
@@ -392,6 +397,47 @@ export class AgentDeliverablesService {
     await this.assertSessionAccess(sessionId, viewer);
     this.assertTurnSeq(turnSeq);
     return this.loadTurnView(sessionId, turnSeq);
+  }
+
+  /**
+   * Wave 32（C16）：本会话**全部轮次**的交付物摘要（按 `(sessionId, turnSeq)`
+   * 聚合）。
+   *
+   * 三条与被 slices 一致的口径（逐条有单测钉住）：
+   *   · **不回全量文件清单**：只回每轮的 `declaredCount/changedCount/added/
+   *     deleted/recordedAt`，明细仍走按轮端点 `getTurnDeliverables`；
+   *   · **无记录 ≠ 零产出**：该会话一行交付物都没有时返回空 turns
+   *     且 truncated 为 false，不合成一行零计数；
+   *   · **有界**：SQL 侧按 `(turnSeq, source)` 分组、按 `turnSeq DESC` 只取
+   *     `DELIVERABLES_SUMMARY_SCAN_ROWS` 行（= 最新 N+1 轮），纯函数层再按
+   *     `DELIVERABLES_SUMMARY_MAX_TURNS` 切一次；被切掉的旧轮次置
+   *     `truncated: true`。
+   *
+   * 归属校验复用 `assertSessionAccess`（`requireById` +
+   * `assertAgentSessionAccess`），与会话详情同口径：非本人与不存在同形
+   * `AGENT_SESSION_NOT_FOUND` 404，不泄露会话存在性。
+   */
+  async getSessionDeliverableTurns(
+    sessionId: string,
+    viewer?: AuthUser | null,
+  ): Promise<AgentSessionDeliverableTurnsView> {
+    await this.assertSessionAccess(sessionId, viewer);
+    const rows = await this.deliverables
+      .createQueryBuilder("d")
+      .select("d.turnSeq", "turnSeq")
+      .addSelect("d.source", "source")
+      .addSelect("COUNT(*)", "count")
+      .addSelect("COALESCE(SUM(d.added), 0)", "added")
+      .addSelect("COALESCE(SUM(d.deleted), 0)", "deleted")
+      .addSelect("MAX(d.createdAt)", "recordedAt")
+      .where("d.sessionId = :sessionId", { sessionId })
+      .groupBy("d.turnSeq")
+      .addGroupBy("d.source")
+      // DESC + LIMIT ⇒ 截断丢的是**最旧**的轮次，最新一轮必然在结果里。
+      .orderBy("d.turnSeq", "DESC")
+      .limit(DELIVERABLES_SUMMARY_SCAN_ROWS)
+      .getRawMany();
+    return summarizeDeliverableTurns(rows);
   }
 
   /**

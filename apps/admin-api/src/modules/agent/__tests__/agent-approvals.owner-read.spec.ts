@@ -13,9 +13,14 @@
  *    且越权时**零仓储读**（不因为报错路径去查审批行）；
  *  ③ ADMIN 行为不变（他人会话照常可达）；
  *  ④ 响应是**白名单投影**：键集逐字固定，`policyFingerprint` / `revokedAt` /
- *    `revokedBy` / `requiredApprovers` / `cosignStatus` / `expiresAt` 一律不出域；
+ *    `revokedBy` / `requiredApprovers` / `cosignStatus` 一律不出域；
  *    admin-web 审批表依赖的 `preview` / `argsDigest` 保留（同一份脱敏+截断实现
- *    已通过 `GET /agent/approvals/pending` 对会话所有者可见，不新增泄密面）。
+ *    已通过 `GET /agent/approvals/pending` 对会话所有者可见，不新增泄密面）；
+ *  ⑤ C8：`expiresAt` **改为一并下发**，但只给服务端算好的**绝对值**
+ *    （= `createdAt` + `AGENT_APPROVAL_TTL_MS`），期限口径本身仍不出域；
+ *    `status='expired'` 时再给 `expiredAt`（= `decidedAt`）。
+ *    上一轮把 `expiresAt` 列进「管理面」的理由是「客户端拿到只会误读成还能用多久」
+ *    ——那条理由针对的是「让客户端自己按天加」，而不是「给到期那一刻」。
  *
  * 断言层级：**单测 / 内存替身**——只证明权限判定与投影这一分支成立，不证明真实
  * PG 持久化与桌面/浏览器路径（那需要第 3 / 4 级验证）。
@@ -26,7 +31,10 @@ import { AppError } from "../../../common/errors/app-error";
 import { UserRole } from "../../users/entities/user.entity";
 import { AgentController } from "../agent.controller";
 import type { AgentApproval } from "../entities/agent-approval.entity";
-import { AgentApprovalsService } from "../runtime/agent-approvals.service";
+import {
+  AGENT_APPROVAL_TTL_MS,
+  AgentApprovalsService,
+} from "../runtime/agent-approvals.service";
 
 const SID = "11111111-1111-4111-8111-111111111111";
 const OTHER_SID = "22222222-2222-4222-8222-222222222222";
@@ -80,6 +88,8 @@ const PROJECTED_KEYS = [
   "createdAt",
   "decidedAt",
   "decidedBy",
+  "expiredAt",
+  "expiresAt",
   "id",
   "preview",
   "reason",
@@ -93,7 +103,6 @@ const PROJECTED_KEYS = [
 /** 管理面字段：投影后一个都不能出现。 */
 const MANAGEMENT_KEYS = [
   "policyFingerprint",
-  "expiresAt",
   "revokedAt",
   "revokedBy",
   "requiredApprovers",
@@ -242,6 +251,46 @@ describe("C9 · listApprovals 白名单投影", () => {
     expect(row.decidedAt).toEqual(new Date("2026-01-02T03:04:05.000Z"));
     expect(row.createdAt).toEqual(new Date("2026-01-02T03:00:00.000Z"));
     expect(row.consumedAt).toEqual(new Date("2026-01-02T03:05:00.000Z"));
+  });
+
+  /**
+   * C8：`expiresAt` 从「管理面」改成「员工读面」——但只给服务端算好的绝对值。
+   *
+   * 反证两件事：① 它就是 `createdAt + AGENT_APPROVAL_TTL_MS` 那一刻（不是客户端
+   * 自己加出来的）；② 口径本身（`ttlMs` / `ttlDays`）**没有**跟着下发，客户端
+   * 无从「自己按天加」。
+   */
+  it("C8：expiresAt = createdAt + TTL（服务端绝对值），口径本身不下发", async () => {
+    const { ctl } = harness();
+    const [row] = await ctl.listApprovals(SID, OWNER);
+
+    expect(row.expiresAt).toEqual(
+      new Date(
+        new Date("2026-01-02T03:00:00.000Z").getTime() + AGENT_APPROVAL_TTL_MS,
+      ),
+    );
+    expect(row).not.toHaveProperty("ttlMs");
+    expect(row).not.toHaveProperty("ttlDays");
+    // granted 且已被执行过 ⇒ 没被系统关掉，expiredAt 必须是 null（不猜）。
+    expect(row.expiredAt).toBeNull();
+  });
+
+  it("C8：只有 status='expired' 的行给 expiredAt（= decidedAt）", async () => {
+    const decidedAt = new Date("2026-01-09T00:00:02.000Z");
+    const expired = harness({
+      rows: [
+        decidedRow({
+          status: "expired",
+          decidedBy: "system:approval-ttl",
+          decidedAt,
+          consumedAt: null,
+        }),
+      ],
+    });
+
+    const [row] = await expired.ctl.listApprovals(SID, OWNER);
+    expect(row.expiredAt).toEqual(decidedAt);
+    expect(row.decidedBy).toBe("system:approval-ttl");
   });
 
   it("保留 admin-web「入参」列依赖的 preview/argsDigest（兼容性约束）", async () => {

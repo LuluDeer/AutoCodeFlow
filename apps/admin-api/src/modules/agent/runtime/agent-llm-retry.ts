@@ -313,3 +313,308 @@ export async function withLlmRetry<T>(
   // 不可达（循环内必 return 或 throw）；仅为类型收敛
   throw lastError;
 }
+
+// ── C5（Wave 32）：失败归因与自动续跑的**可读前缀** ─────────────────────────
+//
+// 为什么是「受控前缀」而不是给 `agent_steps` 加一列 `failureJson`：
+// 这一段要回答的三个问题（试了几次 / 为什么放弃 / 续跑排在第几次）在失败发生
+// **当场**就已经全部有了——缺的只是「把它变成客户端能读的事实」。加列要迁移 +
+// 回填 + 新投影，而步骤正文本来就是客户端渲染的那一面：用**格式固定**的一个
+// 前缀写进去，零迁移、零新表，详情 / 导出 / 桌面 / 管理面自动就带上了。
+//
+// 代价与纪律（三条，缺一条这个方案就是错的）：
+//   ① **格式只有一个常量，不许两处各拼一遍**：下面的 `build*` / `parse*` 在同一
+//      文件里互为逆运算，单测逐字钉住（`__tests__/agent-llm-retry-notice.spec.ts`）。
+//      客户端不能 import 本模块（跨进程/跨包），它的解析器是**这份格式的镜像**，
+//      由两侧同一组字面量用例锁住 —— 漂移会在测试里红，而不是在界面上静默失效。
+//   ② **只解析这一个前缀**：`parse*` 以 `[` 开头**整串锚定**，正文里出现「模型
+//      调用失败」字样但形态不同的自由文本一律返回 `null` ⇒ 客户端不许拿正则去猜
+//      自由文本（那会把「唯一事实源」复制一份，并随文案漂移静默失效）。
+//   ③ **attempt 允许缺席**：流式路径（`chatMultimodalStream`）根本不经过重试循环，
+//      那里没有「尝试次数」可言。缺席就**不写** attempt 段，绝不写 `1/1` 假装
+//      「策略只允许一次」—— 那是伪造事实，比缺字段更糟。
+//
+// 词表（`LLM_FAILURE_KINDS`）是**受控**的：分类器只会产出这些值，客户端据此渲染
+// 人话（限流/超时/鉴权/…）。写进正文的是英文令牌而不是中文文案——中文文案属于
+// 渲染层，改文案不该改历史事实（历史 step 永远是写入当时那个令牌）。
+
+/** 失败分类受控词表（分类器只会产出这些值）。 */
+export const LLM_FAILURE_KINDS = [
+  "rate_limit",
+  "timeout",
+  "auth",
+  "context_length",
+  "bad_request",
+  "server",
+  "network",
+  "canceled",
+  "unknown",
+] as const;
+
+export type LlmFailureKind = (typeof LLM_FAILURE_KINDS)[number];
+
+/** 令牌是否是受控词表内的一类（未知令牌按 `unknown` 渲染，绝不猜）。 */
+export function isLlmFailureKind(v: unknown): v is LlmFailureKind {
+  return (
+    typeof v === "string" &&
+    (LLM_FAILURE_KINDS as readonly string[]).includes(v)
+  );
+}
+
+/**
+ * 「上下文超长」的**窄**文案判据。
+ *
+ * 只认明确表达「窗口装不下」的短语：400 有几十种成因（参数错、schema 错、
+ * 图片过大…），把它们一律叫 `context_length` 会让「该清历史」与「该改参数」
+ * 两个方向相反的处置混成一句话。
+ */
+const CONTEXT_LENGTH_TEXT_RES: ReadonlyArray<RegExp> = [
+  /context(?:_| )length/i,
+  /maximum context/i,
+  /prompt is too long/i,
+  /too many tokens/i,
+  /reduce the length/i,
+];
+
+/** 鉴权类文案兜底（没有状态码时才会走到）。 */
+const AUTH_TEXT_RES: ReadonlyArray<RegExp> = [
+  /invalid[_\s-]?api[_\s-]?key/i,
+  /\bunauthori[sz]ed\b/i,
+  /\bforbidden\b/i,
+  /authenticat(?:e|ion) (?:failed|required)/i,
+];
+
+/**
+ * 一次失败的**受控分类**（与 `isRetryableLlmError` 同一套读取器：状态码 → 错误码
+ * → 文案，顺序固定，同一份错误永远得到同一个结论）。
+ *
+ * 与 `isRetryableLlmError` 的关系：那个回答「要不要再试一次」（二值），本函数
+ * 回答「是哪一类失败」（可读归类）。两者**不是**同一判据——429 与 500 都可重试，
+ * 但前者该限流退避、后者该查上游；401 都不可重试，但它是**配置错**，与 400 的
+ * 「请求错」运维动作也不同。
+ */
+export function describeLlmErrorKind(err: unknown): LlmFailureKind {
+  if (!err) return "unknown";
+
+  const name = (err as { name?: unknown }).name;
+  // 主动中止不是「失败」：调用方收手了，把它归成任何一类故障都会误导排查方向。
+  if (name === "AbortError" || name === "CanceledError") return "canceled";
+
+  const status = readStatus(err);
+  const message = readMessage(err);
+  if (status !== null) {
+    if (status === 429) return "rate_limit";
+    if (status === 401 || status === 403) return "auth";
+    if (status === 408 || status === 425) return "timeout";
+    if (status >= 500 && status <= 599) return "server";
+    if (CONTEXT_LENGTH_TEXT_RES.some((re) => re.test(message))) {
+      return "context_length";
+    }
+    if (status >= 400 && status <= 499) return "bad_request";
+    return "unknown";
+  }
+
+  const code = readCode(err);
+  if (code) {
+    if (code === "ETIMEDOUT" || code === "ESOCKETTIMEDOUT") return "timeout";
+    if (RETRYABLE_NET_CODES.has(code)) return "network";
+  }
+
+  if (/rate limit|too many requests/i.test(message)) return "rate_limit";
+  if (CONTEXT_LENGTH_TEXT_RES.some((re) => re.test(message))) {
+    return "context_length";
+  }
+  if (AUTH_TEXT_RES.some((re) => re.test(message))) return "auth";
+  if (/\btimed out\b|\btimeout\b/i.test(message)) return "timeout";
+  if (/bad gateway|service unavailable|gateway timeout/i.test(message)) {
+    return "server";
+  }
+  if (/internal server error/i.test(message)) return "server";
+  if (/socket hang up|connection reset|network error/i.test(message)) {
+    return "network";
+  }
+  return "unknown";
+}
+
+/** 失败步骤的受控前缀开头。 */
+export const LLM_FAILURE_STEP_HEAD = "[模型调用失败";
+/** 自动续跑步骤的受控前缀。 */
+export const AUTO_RESUME_STEP_HEAD = "[自动续跑] ";
+
+/**
+ * kind 令牌形状：受控词表之外的令牌也按这个形状读出来，但标 `kindRecognized=false`
+ * （词表漂移必须可见，不许当成一条已知分类静默渲染）。
+ */
+const KIND_TOKEN_SOURCE = "([a-z_][a-z0-9_]{0,31})";
+
+/**
+ * 失败步骤前缀的解析结果（客户端据此渲染徽标；`detail` 是前缀之后的原文）。
+ *
+ * 这个形状与 `apps/executor-desktop/src/renderer/employee/session-step-notice.ts`
+ * 的 `LlmFailureNotice` **逐字段同构**：两侧各有一份实现（跨包不能共享代码），
+ * 由同一组字面量用例钉住。
+ */
+export interface LlmFailureStepNotice {
+  /** 第几次尝试失败（1 起）；`null` = 写入侧不知道（流式路径无重试循环）。 */
+  attempt: number | null;
+  /** 策略允许的总尝试次数；与 `attempt` 同时缺席。 */
+  maxAttempts: number | null;
+  /** 受控分类；未知令牌收敛为 `unknown`（原令牌见 `rawKind`）。 */
+  kind: LlmFailureKind;
+  /** 正文里写的原令牌（与 `kind` 不同 ⇒ 词表漂移）。 */
+  rawKind: string;
+  kindRecognized: boolean;
+  /** 前缀之后的原文（已去掉分隔空格；可能为空串）。 */
+  detail: string;
+}
+
+/**
+ * 失败步骤正文的**唯一**构造点。
+ *
+ * 形状：`[模型调用失败·attempt=3/3·kind=rate_limit] <原文>`
+ *       attempt 缺席时：`[模型调用失败·kind=rate_limit] <原文>`
+ *
+ * attempt 只在**两段都合法**时才写：只写一个数字（例如 `attempt=3/?`）比不写
+ * 更糟——读者会以为「总次数未知」，实际是我们自己的调用方没拿到策略值。
+ */
+export function buildLlmFailureStepContent(input: {
+  attempt?: number | null;
+  maxAttempts?: number | null;
+  kind: unknown;
+  detail?: string | null;
+}): string {
+  const attempt = toBoundedInt(input.attempt, 999);
+  const maxAttempts = toBoundedInt(input.maxAttempts, 999);
+  const kind: LlmFailureKind = isLlmFailureKind(input.kind)
+    ? input.kind
+    : "unknown";
+  const detail = typeof input.detail === "string" ? input.detail : "";
+  if (attempt === null || maxAttempts === null) {
+    const head = `${LLM_FAILURE_STEP_HEAD}·kind=${kind}]`;
+    return detail === "" ? head : `${head} ${detail}`;
+  }
+  const head = `${LLM_FAILURE_STEP_HEAD}·attempt=${attempt}/${maxAttempts}·kind=${kind}]`;
+  return detail === "" ? head : `${head} ${detail}`;
+}
+
+/** `buildLlmFailureStepContent` 的逆运算（只认这一个前缀，自由文本一律 `null`）。 */
+export function parseLlmFailureStepContent(
+  content: unknown,
+): LlmFailureStepNotice | null {
+  if (typeof content !== "string") return null;
+  const re = new RegExp(
+    `^\\[模型调用失败(?:·attempt=(\\d{1,3})\\/(\\d{1,3}))?·kind=${KIND_TOKEN_SOURCE}\\](?: ([\\s\\S]*))?$`,
+  );
+  const m = re.exec(content);
+  if (!m) return null;
+  const attempt = m[1] ? Number(m[1]) : null;
+  const maxAttempts = m[2] ? Number(m[2]) : null;
+  // 次数边界是判据的一部分：「第 0 次尝试」与「第 4 次 / 共 3 次」都不可能来自
+  // 本仓写入侧 ⇒ 出现它们说明有人在拼别的东西。宁可不渲染徽标，也不渲染一个
+  // 读起来像事实的假数字。
+  if (attempt !== null && (attempt < 1 || maxAttempts === null)) return null;
+  if (maxAttempts !== null && maxAttempts < 1) return null;
+  if (attempt !== null && maxAttempts !== null && attempt > maxAttempts) {
+    return null;
+  }
+  const rawKind = m[3] as string;
+  const recognized = isLlmFailureKind(rawKind);
+  return {
+    attempt,
+    maxAttempts,
+    kind: recognized ? (rawKind as LlmFailureKind) : "unknown",
+    rawKind,
+    kindRecognized: recognized,
+    detail: m[4] ?? "",
+  };
+}
+
+/**
+ * 自动续跑步骤前缀的解析结果（与桌面侧 `AutoResumeNotice` 逐字段同构）。
+ *
+ * 为什么把「上次错因」也写在这一行：`[模型调用失败]` 那条已经写了 kind，但它在
+ * **上一条**步骤里；客户端要回答「它现在为什么还没回话」必须两行拼一起，而拼接
+ * 规则一旦散在两处就会漂移。写在同一行里，这条前言不自足的事实就变成自足的。
+ */
+export interface AutoResumeStepNotice {
+  delaySeconds: number;
+  retryNumber: number;
+  previousKind: LlmFailureKind;
+  rawPreviousKind: string;
+  kindRecognized: boolean;
+  detail: string;
+}
+
+/** 自动续跑步骤正文的**唯一**构造点。 */
+export function buildAutoResumeStepContent(input: {
+  delayMs: number;
+  retryNumber: number;
+  previousKind: unknown;
+}): string {
+  const ms = Number.isFinite(Number(input.delayMs))
+    ? Math.max(0, Math.trunc(Number(input.delayMs)))
+    : 0;
+  // 秒是最小现实单位：60_000 → `60s`。文案是「大约什么时候」，不是精确时刻
+  // （精确时刻在 job 的延迟与 `agent_sessions.waitingFor` 里）。
+  const seconds = Math.round(ms / 1000);
+  const retryNumber = toBoundedInt(input.retryNumber, 999) ?? 1;
+  const previousKind: LlmFailureKind = isLlmFailureKind(input.previousKind)
+    ? input.previousKind
+    : "unknown";
+  return `${AUTO_RESUME_STEP_HEAD}${seconds}s 后第 ${retryNumber} 次重试（上次：${previousKind}）`;
+}
+
+/** `buildAutoResumeStepContent` 的逆运算（只认这一个前缀）。 */
+export function parseAutoResumeStepContent(
+  content: unknown,
+): AutoResumeStepNotice | null {
+  if (typeof content !== "string") return null;
+  const re = new RegExp(
+    `^\\[自动续跑\\] (\\d{1,5})s 后第 (\\d{1,5}) 次重试（上次：${KIND_TOKEN_SOURCE}）(?: ([\\s\\S]*))?$`,
+  );
+  const m = re.exec(content);
+  if (!m) return null;
+  const rawKind = m[3] as string;
+  const recognized = isLlmFailureKind(rawKind);
+  return {
+    delaySeconds: Number(m[1]),
+    retryNumber: Number(m[2]),
+    previousKind: recognized ? (rawKind as LlmFailureKind) : "unknown",
+    rawPreviousKind: rawKind,
+    kindRecognized: recognized,
+    detail: m[4] ?? "",
+  };
+}
+
+/**
+ * 一次 LLM 调用的重试观测**盒子**（调用方创建、`callLlmWithRetry` 填入）。
+ *
+ * 为什么是盒子而不是给 `withLlmRetry` 加返回值：最终失败时它**抛出原始错误**，
+ * 不包装是既有契约（401/502 的原话是运维判读的第一手事实）。要在 catch 里拿到
+ * 尝试次数，只有三条路——改抛出契约（不可）、给错误对象挂属性（污染调用方的
+ * 错误对象）、或由调用方传入一个可变盒子。盒子是唯一无副作用的那个，且天然按
+ * 「这次调用」隔离（并发会话互不串号）。
+ */
+export interface LlmAttemptInfo {
+  /** 实际尝试次数（1 起；1 = 首次即放弃）。 */
+  attempt: number;
+  maxAttempts: number;
+  giveUp: RetryGiveUpReason;
+  kind: LlmFailureKind;
+}
+
+export interface LlmAttemptBox {
+  info: LlmAttemptInfo | null;
+}
+
+export function createLlmAttemptBox(): LlmAttemptBox {
+  return { info: null };
+}
+
+/** 有限正整数收敛（超界/非数 ⇒ `null`，绝不四舍五入成一个假数字）。 */
+function toBoundedInt(v: unknown, max: number): number | null {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return null;
+  const i = Math.trunc(n);
+  return i >= 1 && i <= max ? i : null;
+}

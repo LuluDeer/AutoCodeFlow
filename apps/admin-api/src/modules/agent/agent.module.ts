@@ -36,6 +36,9 @@ import { AgentSessionReclaimService } from "./runtime/agent-session-reclaim.serv
 import { AgentOrphanedRunningSweepService } from "./runtime/agent-orphaned-running-sweep.service";
 import { AgentQueueStallService } from "./runtime/agent-queue-stall.service";
 import { AgentQueueIdleService } from "./runtime/agent-queue-idle.service";
+// C10（Wave 32）：队列事实接线层（三读端点按 owner 收窄 + per-session `/queue`）。
+// 只读、不写任何状态；判定全部委托上面三个既有服务（不新造判据）。
+import { AgentQueueFactsService } from "./runtime/agent-queue-facts.service";
 import { AgentApprovalsService } from "./runtime/agent-approvals.service";
 import { AgentBudgetService } from "./runtime/agent-budget.service";
 import {
@@ -189,6 +192,8 @@ import { GuardrailsService } from "../guardrails/guardrails.service";
     // R207：队列「空转」观测（worker 在册却不再消费 —— 停摆判据的互补格）。
     // 与 stall 服务并列注册：两者读同一队列、但问的是不同问题（R399 互补纪律）。
     AgentQueueIdleService,
+    // C10：把上面三个判据按「员工可读」的视角收窄（owner 过滤 + per-session 事实）。
+    AgentQueueFactsService,
     AgentApprovalsService,
     // R309：全局会话级免审授权只读盘点（GET /agent/grants；独立 provider，不碰顶格 controller）。
     AgentGrantInventoryService,

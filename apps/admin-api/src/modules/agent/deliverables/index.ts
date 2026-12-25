@@ -6,3 +6,5 @@ export * from "./deliverables.module";
 export * from "./deliverables.service";
 export * from "./deliverables.tool-specs";
 export * from "./deliverables.util";
+export * from "./deliverables-turns.util";
+export * from "./dto/session-deliverables-turns.dto";

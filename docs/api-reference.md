@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 960 个操作，覆盖 786 个路径。
+共 963 个操作，覆盖 789 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1759,6 +1759,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/session-auto-resume/dismiss` | 不再继续：把该会话的未结算恢复标记置为已结算 |
 | GET | `/agent/session-auto-resume/policy` | 读取会话自动恢复策略（policy/settleMs/concurrency） |
 | POST | `/agent/session-auto-resume/scan` | 手动触发一轮会话自动恢复扫描 |
+| GET | `/agent/session-deliverables/{sessionId}` | 列出本会话全部轮次的交付物摘要（按轮聚合，不回文件清单） |
 | GET | `/agent/session-deliverables/{sessionId}/turns/{turnSeq}` | 读取某轮交付物与工作区变更摘要 |
 | POST | `/agent/session-deliverables/{sessionId}/turns/{turnSeq}/changes` | 记录本轮工作区变更摘要 |
 | POST | `/agent/session-deliverables/{sessionId}/turns/{turnSeq}/declared` | 记录 present 工具声明的本轮交付文件 |
@@ -1809,6 +1810,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/sessions/{id}/checkpoints/rewind` | 从检查点 rewind：新会话承载该时点的快照前缀，原会话零改动 |
 | GET | `/agent/sessions/{id}/compactions` | 列出某会话的上下文压缩账本 |
 | POST | `/agent/sessions/{id}/compactions/run` | 触发一次上下文压缩判定（达到阈值才写账本） |
+| GET | `/agent/sessions/{id}/context-folds` | 读取某会话的运行中上下文折叠账本（只读，最近 N 条） |
 | GET | `/agent/sessions/{id}/context-pressure` | 获取 Agent 会话的上下文压力投影 |
 | POST | `/agent/sessions/{id}/deliveries` | 为会话创建定时投递任务 |
 | GET | `/agent/sessions/{id}/export` | 导出 Agent 会话完整转录（JSON） |
@@ -1817,13 +1819,14 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/sessions/{id}/grants/{approvalKey}/revoke` | 撤销会话内生效的免审授权（收回同参免审通行证） |
 | POST | `/agent/sessions/{id}/grants/revoke-stale` | 批量撤销会话内策略已失效的免审授权 |
 | POST | `/agent/sessions/{id}/messages` | 追加用户消息并续跑 Agent 会话 |
+| GET | `/agent/sessions/{id}/queue` | 某个会话的队列事实（还有没有 job / 是否积压 / 停摆成因） |
 | POST | `/agent/sessions/{id}/resume` | 恢复挂起/失败的 Agent 会话 |
 | POST | `/agent/sessions/{id}/steer` | 向 waiting_input 会话追加 steer 意图（下一轮步边界注入） |
 | GET | `/agent/sessions/{id}/stream` | Agent 会话事件 SSE 流 |
 | GET | `/agent/sessions/{id}/subagents` | 列出指定会话的直接子代理 |
 | POST | `/agent/sessions/{id}/subagents` | 在指定会话下派生子代理 |
 | POST | `/agent/sessions/{id}/subagents/wait` | 等待指定会话的全部直接子代理（聚合） |
-| GET | `/agent/sessions/backlogged` | 列出「调度积压」的会话（pending 但队列里没有对应 job） |
+| GET | `/agent/sessions/backlogged` | 列出「调度积压」的会话（pending 但队列里没有对应 job）；普通用户按归属收窄 |
 | GET | `/agent/sessions/queue-idle` | 队列是否空转（worker 在册却不再消费新 job） |
 | GET | `/agent/sessions/queue-stall` | 队列是否停摆（有活排队但结构上没人能消费） |
 | POST | `/agent/spill` | 保存一段大工具结果（未超阈值返回 spilled=false） |

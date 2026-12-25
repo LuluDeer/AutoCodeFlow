@@ -477,6 +477,20 @@ const parts = loadTsxModule(resolve(here, 'SessionPaneParts.tsx'), {
   './LocalExecutionLink': { LocalExecutionLink: () => null },
   './session-windowing-view': windowingView,
   './session-windowing-texts': texts,
+  // C8/C6（Wave 32）：审批卡时效与工具调用关联展示 —— 加载真模块（纯函数，零 React）。
+  './approval-expiry': loadTsModule(resolve(here, 'approval-expiry.ts'), {
+    '../i18n': { resolveRendererLocale: () => 'zh' },
+  }),
+  './approval-link': loadTsModule(resolve(here, 'approval-link.ts'), {
+    '../i18n': { resolveRendererLocale: () => 'zh' },
+  }),
+  // Wave 32 另一切片（步骤提示）新接进来的模块：只依赖 ./texts，这里给它真模块，
+  // 否则本 selftest 会在 SessionPaneParts 的 import 处就抛「未注入依赖」。
+  './session-step-notice': loadTsModule(resolve(here, 'session-step-notice.ts'), {
+    './texts': sessionTexts,
+  }),
+  // 同一切片的折叠账本纯模块（零依赖）。
+  './session-context-fold': loadTsModule(resolve(here, 'session-context-fold.ts')),
   './artifact-actions': loadTsModule(resolve(here, 'artifact-actions.ts'), {
     './artifact-texts': loadTsModule(resolve(here, 'artifact-texts.ts'), {
       '../i18n': { resolveRendererLocale: () => 'zh' },
@@ -507,6 +521,21 @@ const parts = loadTsxModule(resolve(here, 'SessionPaneParts.tsx'), {
     './employee-mention': mentionPure,
   }),
   './EmployeeMentionPopover': { EmployeeMentionPopover: () => null },
+  // C16：SessionMessageList 挂「本轮交付物」摘要条与 step 徽标（只做静态渲染替身）。
+  './session-deliverables-badge': {
+    bridgeAvailable: () => false,
+    fetchSessionDeliverables: async () => ({ state: 'unwired', snapshot: null }),
+    describeSessionDeliverablesStrip: () => ({
+      visible: false,
+      state: 'idle',
+      headline: '',
+      rows: [],
+      truncatedNote: null,
+      detailHint: '',
+    }),
+    deliverableBadgesBySeq: () => new Map(),
+  },
+  './session-deliverables-texts': { tSessionDeliverables: (key) => key },
 });
 
 function makeDetail(count) {

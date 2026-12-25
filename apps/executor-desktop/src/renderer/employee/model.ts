@@ -18,6 +18,12 @@
  * 归一纪律：形状非法返回 null（UI 显式报错），绝不伪造空列表；
  * 单行缺关键字段（id/name）整行丢弃并计数由调用方决定是否提示，
  * 这里只保留可安全渲染的行。
+ *
+ * R68-C2（Wave 32）：等待原因的三态（`waitingKind`）与自动续跑到期时刻
+ * （`resumeAt`）在中台派生后下发。本文件**只做形状归一**（字符串/数字/null），
+ * 值域校验与倒计时换算都在 `session-waiting.ts`（纯函数 + 传入 now）——
+ * 这里刻意**不** import 它：本模块被多个 selftest 以「无依赖注入」方式直接求值，
+ * 多一条 import 就会让那些自检在 requireShim 上抛错。
  */
 
 export interface EmployeeCapabilityView {
@@ -79,6 +85,13 @@ export interface EmployeeSessionItemView {
   status: string;
   createdAt: string | null;
   lastActiveAt: string | null;
+  /**
+   * R68-C2（Wave 32）：**这条会话在等我**——中台按 `classifyWaitingFor` 派生的
+   * 布尔值（`kind === 'approval'`）。`auto_resume` 期间会话同样是 `waiting_input`，
+   * 用 status 或原始串都分不出来，所以判据只在服务端一份。
+   * 缺键（旧中台/旧响应）⇒ 不带该键，列表行不显示「在等我」徽标（不猜）。
+   */
+  needsMe?: boolean;
 }
 
 export interface TaskBoardItemView {
@@ -106,6 +119,14 @@ export interface SessionToolCallView {
   errorMessage: string | null;
   durationMs: number | null;
   createdAt: string | null;
+  /**
+   * C6（Wave 32）：这条调用关联的审批业务键（语义 = `agent_approvals.approvalKey`，
+   * 中台 `AgentToolCallDto.approvalId` 早有该列，是桌面白名单把它丢了）。
+   *
+   * null = **没有关联**（这条调用本来就不经过审批，或拒绝不可归因到某张单）；
+   * 缺键 = 旧中台，按 null 处理。**不要按 toolName 猜配对**：同名调用是常见形态。
+   */
+  approvalId?: string | null;
 }
 
 export interface SessionDetailView {
@@ -119,6 +140,22 @@ export interface SessionDetailView {
      * 列表面要靠中台投影补口（见 `EmployeeSessionItemView.titleSource`）。
      */
     titleSource?: string | null;
+    /**
+     * R68-C2（Wave 32）：等待原因的三态分类，**中台派生**（`AgentSessionDto.waitingKind`）。
+     *
+     * 渲染层**不解析** `waitingFor` 的前缀（前缀字面量只在中台
+     * `agent-approval-waiting.ts` 一处）——旧中台不给该键时为 null，
+     * 此时只能如实显示原始串。
+     */
+    waitingKind?: string | null;
+    /**
+     * R68-C2：自动续跑的预定恢复时刻（RFC3339，服务端 = `updatedAt + 60s`）。
+     * 仅 `waitingKind === 'auto_resume'` 时非 null；倒计时由
+     * `resolveAutoResumeCountdown` 用**当前时刻**换算（到期即消失）。
+     */
+    resumeAt?: string | null;
+    /** R68-C2：自动续跑次数（= 窗口内「第 N 次」的 N）。缺键按第 1 次。 */
+    autoResumeCount?: number | null;
     summary: string | null;
     errorMessage: string | null;
     waitingFor: string | null;
@@ -136,6 +173,13 @@ export interface PendingApprovalView {
   reason: string | null;
   preview: string | null;
   createdAt: string | null;
+  /**
+   * C8（Wave 32）：时效到期时刻——**服务端算好的绝对值**（= 申请时刻 + 服务端 TTL）。
+   *
+   * 客户端**不**拿 `createdAt + 7 天` 自己加：口径在服务端（可配置/可缩窄），硬编码
+   * 会在口径变更那天静默算错。缺键（旧中台）⇒ null ⇒ 展示「未提供时效」，不猜。
+   */
+  expiresAt?: string | null;
 }
 
 export interface PagedView<T> {
@@ -251,6 +295,8 @@ export function normalizeSessionItem(row: Record<string, unknown>): EmployeeSess
   const threadId = str(row.threadId);
   // C3：来源列缺席（旧响应/旧数据）⇒ 不带该键，绝不猜 'auto'。
   const titleSource = str(row.titleSource);
+  // R68-C2：只认服务端布尔值 true；缺键/false/'true' 字符串一律不标（不猜）。
+  const needsMe = row.needsMe === true;
   return {
     sessionId,
     ...(threadId ? { threadId } : {}),
@@ -259,6 +305,7 @@ export function normalizeSessionItem(row: Record<string, unknown>): EmployeeSess
     status: str(row.status) ?? 'unknown',
     createdAt: str(row.createdAt),
     lastActiveAt: str(row.lastActiveAt),
+    ...(needsMe ? { needsMe: true } : {}),
   };
 }
 
@@ -313,6 +360,8 @@ export function normalizeSessionDetail(raw: unknown): SessionDetailView | null {
         errorMessage: str(row.errorMessage),
         durationMs: num(row.durationMs),
         createdAt: str(row.createdAt),
+        // C6：原样取关联键（null 就是 null，不按工具名兜底猜一张单）。
+        approvalId: str(row.approvalId),
       });
     }
   }
@@ -322,6 +371,12 @@ export function normalizeSessionDetail(raw: unknown): SessionDetailView | null {
       status: str(s.status) ?? 'unknown',
       title: str(s.title),
       titleSource: str(s.titleSource),
+      // R68-C2：三态分类原样透出，值域校验在 resolveWaitingBanner 里做（非法/缺席
+      // ⇒ 不猜成 approval）；resumeAt / autoResumeCount 同样只归一形状，
+      // 是否显示与显示几秒由纯函数按当前时刻判。
+      waitingKind: str(s.waitingKind),
+      resumeAt: str(s.resumeAt),
+      autoResumeCount: num(s.autoResumeCount),
       summary: str(s.summary),
       errorMessage: str(s.errorMessage),
       waitingFor: str(s.waitingFor),
@@ -354,6 +409,8 @@ export function normalizePendingApprovals(
       reason: str(row.reason),
       preview: str(row.preview),
       createdAt: str(row.createdAt),
+      // C8：时效只认服务端给的绝对值；缺键（旧中台）⇒ null，展示「未提供时效」。
+      expiresAt: str(row.expiresAt),
     });
   }
   return out;

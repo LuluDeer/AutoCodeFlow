@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatLocaleDateTime } from '../i18n';
-import { Button, Input, Popover, PopoverContent, PopoverTrigger, Textarea, cn } from '../ui';
+import { Badge, Button, Input, Popover, PopoverContent, PopoverTrigger, Textarea, cn } from '../ui';
 import * as api from './api';
 import EmployeeAvatar from './Avatar';
 import {
@@ -38,7 +38,14 @@ import { useEmployeeLocalAttachment } from './employee-local-attachment-hook';
 import { tLocalAttachment } from './employee-local-attachment-texts';
 import { OutboxPanel } from './OutboxPanel';
 import { useEmployeeOutbox } from './useEmployeeOutbox';
-import { tEmployee } from './texts';
+import { tContextFoldCode, tEmployee } from './texts';
+import { parseSessionStepNotice, stepNoticeView } from './session-step-notice';
+import {
+  contextFoldParts,
+  isContextFoldVisible,
+  type ContextFoldLoadResult,
+  type ContextFoldPart,
+} from './session-context-fold';
 import { ArtifactPreviewDialog } from './artifact-preview';
 import { LocalExecutionLink } from './LocalExecutionLink';
 import { useSessionWindowing } from './session-windowing-view';
@@ -67,6 +74,21 @@ import {
   type EmployeeMentionRow,
 } from './employee-mention';
 import { describeMentionRejected, type MentionNotice } from './employee-mention-texts';
+import { describeApprovalExpiry, tApprovalExpiry } from './approval-expiry';
+import {
+  approvalPendingAnchorId,
+  buildApprovalLinkIndex,
+  describeToolCallApprovalLink,
+} from './approval-link';
+import {
+  bridgeAvailable,
+  deliverableBadgesBySeq,
+  describeSessionDeliverablesStrip,
+  fetchSessionDeliverables,
+  type SessionDeliverablesSnapshot,
+  type SessionDeliverablesState,
+} from './session-deliverables-badge';
+import { tSessionDeliverables } from './session-deliverables-texts';
 
 /** SessionPane 的动作执行器：busy 闸 + 成功后 refresh + 错误落 state。 */
 export type SessionRunAction = (
@@ -111,6 +133,78 @@ export interface SessionMessageListProps {
   findCurrentSeq?: number | null;
   /** C4：当前命中落在工具调用上时高亮该条（步骤行不参与）。 */
   findCurrentToolCallId?: string | null;
+  /**
+   * C6：本会话「能跳到哪里」的审批键集合（待审批 + 已决历史），由 SessionPane 传入。
+   * 不传 ⇒ 工具调用行不显示关联（旧调用点/单测安全），**不猜**。
+   */
+  approvalPendingKeys?: readonly string[] | null;
+  approvalHistoryKeys?: readonly string[] | null;
+  /**
+   * C16：本轮交付物摘要。缺省（或 `null`）⇒ 本组件自己走桥取数；
+   * 传对象则**完全按注入值渲染**（selftest / SessionPane 预取用）。
+   */
+  deliverables?: DeliverablesFeedView | null;
+}
+
+/** C16：摘要素材（七态 + 快照）；`state === 'ready'` 时快照必有轮次。 */
+export interface DeliverablesFeedView {
+  state: SessionDeliverablesState;
+  snapshot: SessionDeliverablesSnapshot | null;
+}
+
+const IDLE_DELIVERABLES: DeliverablesFeedView = { state: 'idle', snapshot: null };
+
+/**
+ * C16 取数 hook：缺桥 ⇒ `unwired`（**不报错**，也不伪造空列表）；
+ * 有桥 ⇒ 拉一次按轮摘要。「取不到」一律落成显式状态，绝不用空数组冒充「零产出」。
+ */
+function useSessionDeliverablesFeed(
+  sessionId: string | null,
+  injected: DeliverablesFeedView | null,
+): DeliverablesFeedView {
+  const [feed, setFeed] = useState<DeliverablesFeedView>(() => {
+    if (injected) return injected;
+    if (!sessionId) return IDLE_DELIVERABLES;
+    return bridgeAvailable()
+      ? { state: 'loading', snapshot: null }
+      : { state: 'unwired', snapshot: null };
+  });
+
+  useEffect(() => {
+    if (injected) return;
+    if (!sessionId) {
+      setFeed(IDLE_DELIVERABLES);
+      return;
+    }
+    if (!bridgeAvailable()) {
+      setFeed({ state: 'unwired', snapshot: null });
+      return;
+    }
+    let alive = true;
+    setFeed({ state: 'loading', snapshot: null });
+    void fetchSessionDeliverables(sessionId).then((outcome) => {
+      if (!alive) return;
+      setFeed({ state: outcome.state, snapshot: outcome.snapshot });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [sessionId, injected]);
+
+  return injected ?? feed;
+}
+
+/**
+ * C6：跳到页面内某个审批锚点（待审批卡或历史行）。
+ *
+ * 用 `scrollIntoView` 而不是 `href="#id"`：Electron 里改 `location.hash` 会与
+ * 路由/深链处理交叉，这里只要「滚过去」这一个效果。
+ */
+function jumpToAnchor(anchorId: string | null): void {
+  if (!anchorId || typeof document === 'undefined') return;
+  const target = document.getElementById(anchorId);
+  if (!target || typeof target.scrollIntoView !== 'function') return;
+  target.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
 /**
@@ -141,7 +235,15 @@ export function SessionMessageList({
   findHitSeqs,
   findCurrentSeq,
   findCurrentToolCallId,
+  approvalPendingKeys,
+  approvalHistoryKeys,
+  deliverables,
 }: SessionMessageListProps): React.JSX.Element {
+  // C6：审批关联索引（待审批优先于历史）；键集变化才重建。
+  const approvalIndex = useMemo(
+    () => buildApprovalLinkIndex({ pendingKeys: approvalPendingKeys, historyKeys: approvalHistoryKeys }),
+    [approvalPendingKeys, approvalHistoryKeys],
+  );
   // C7：只窗口化步骤列表。短会话（<= 60 行）走全量渲染，DOM 与窗口化前一致。
   const rows = useMemo(() => renderableSteps(detail), [detail]);
   // C4：命中集合只用于行样式（O(1) 查表，不用每行扫数组）。
@@ -152,6 +254,24 @@ export function SessionMessageList({
     sessionKey: sessionKey ?? '',
     focusSeq,
   });
+  // C16：按轮交付物摘要（缺桥 ⇒ unwired；空数组 ⇒ empty，绝不渲染成「0 个文件」）。
+  const deliverablesFeed = useSessionDeliverablesFeed(
+    detail?.session.id ?? null,
+    deliverables ?? null,
+  );
+  const deliverablesStrip = useMemo(
+    () => describeSessionDeliverablesStrip(deliverablesFeed.state, deliverablesFeed.snapshot),
+    [deliverablesFeed.state, deliverablesFeed.snapshot],
+  );
+  // C16：只有 state=ready 的快照才允许挂 step 徽标（其余态没有可信计数）。
+  const deliverableBadges = useMemo(
+    () =>
+      deliverableBadgesBySeq(
+        deliverablesFeed.state === 'ready' ? deliverablesFeed.snapshot : null,
+        rows,
+      ),
+    [deliverablesFeed.state, deliverablesFeed.snapshot, rows],
+  );
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-5">
@@ -179,9 +299,16 @@ export function SessionMessageList({
           <div className="space-y-5">
             {windowing.visibleSteps.map((step) => {
               const body = step.content ?? step.summary;
+              // C5（Wave 32）：失败/续跑步骤带**受控前缀**。只在服务端真正写下的那一行
+              // 命中（解析器整串锚定）⇒ 渲染成「徽标 + 副标题 + 剥掉前缀的原文」；
+              // 未命中 ⇒ 一字不改地按普通文本渲染（不允许客户端猜自由文本）。
+              const notice = step.role === 'user' ? null : parseSessionStepNotice(body);
+              const noticeView = notice ? stepNoticeView(notice) : null;
               const highlighted = highlightSeq === step.seq;
               const findHit = findHitSet.has(step.seq);
               const findCurrent = findCurrentSeq === step.seq;
+              // C16：该步命中某一轮的交付物摘要才挂徽标（对不上就不挂，不猜归属）。
+              const stepDeliverable = deliverableBadges.get(step.seq) ?? null;
               if (step.role === 'user') {
                 return (
                   <div
@@ -230,12 +357,35 @@ export function SessionMessageList({
                     {employeeName ? (
                       <p className="mb-0.5 text-ui-xs font-medium text-fg-secondary">{employeeName}</p>
                     ) : null}
-                    <p className="whitespace-pre-wrap break-words text-ui-sm leading-7 text-fg-primary">
-                      {body}
-                    </p>
+                    {noticeView ? (
+                      <div
+                        className="mb-1 flex flex-wrap items-center gap-1.5"
+                        data-step-notice={notice?.type}
+                      >
+                        <Badge tone={noticeView.tone}>{noticeView.badge}</Badge>
+                        {noticeView.subtitle ? (
+                          <span className="text-ui-xs text-fg-muted">{noticeView.subtitle}</span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {noticeView && noticeView.body === '' ? null : (
+                      <p className="whitespace-pre-wrap break-words text-ui-sm leading-7 text-fg-primary">
+                        {noticeView ? noticeView.body : body}
+                      </p>
+                    )}
                     {step.createdAt ? (
                       <p className="mt-1 text-ui-xs tabular-nums text-fg-subtle">
                         {timeText(step.createdAt)}
+                      </p>
+                    ) : null}
+                    {stepDeliverable ? (
+                      <p
+                        data-turn-deliverable={stepDeliverable.turnSeq}
+                        data-turn-deliverable-kind={stepDeliverable.kind}
+                        className="mt-1 inline-flex items-center gap-1 rounded-md bg-accent-soft/60 px-1.5 py-0.5 text-ui-xs text-fg-secondary"
+                      >
+                        <FileText className="size-3" aria-hidden="true" />
+                        {stepDeliverable.text}
                       </p>
                     ) : null}
                   </div>
@@ -248,6 +398,58 @@ export function SessionMessageList({
           ) : null}
         </div>
       )}
+
+      {deliverablesStrip.visible ? (
+        <div
+          data-session-deliverables={deliverablesStrip.state}
+          className="rounded-xl border border-border-subtle bg-card/60 px-3 py-2"
+        >
+          <details
+            className="group"
+            data-session-deliverables-details={deliverablesStrip.state}
+          >
+            <summary
+              className="flex w-fit cursor-pointer select-none flex-wrap items-center gap-1.5 rounded-md text-ui-xs text-fg-muted hover:text-fg-primary"
+              title={tSessionDeliverables('employee.deliverables.openHint')}
+            >
+              <ChevronRight
+                className="size-3 transition-transform group-open:rotate-90"
+                aria-hidden="true"
+              />
+              <FileText className="size-3" aria-hidden="true" />
+              <span className="font-medium text-fg-secondary">
+                {tSessionDeliverables('employee.deliverables.title')}
+              </span>
+              <span data-session-deliverables-headline="true">{deliverablesStrip.headline}</span>
+            </summary>
+            {deliverablesStrip.rows.length > 0 ? (
+              <ul className="mt-1.5 space-y-1 border-l border-border-subtle pl-4">
+                {deliverablesStrip.rows.map((row) => (
+                  <li
+                    key={row.turnSeq}
+                    data-turn-deliverable-turn={row.turnSeq}
+                    className="flex flex-wrap items-center gap-2 text-ui-xs text-fg-muted"
+                  >
+                    <span className="tabular-nums text-fg-subtle">{row.label}</span>
+                    <span>{row.badge.text}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {deliverablesStrip.truncatedNote ? (
+              <p data-session-deliverables-truncated="true" className="mt-1 text-ui-xs text-warning">
+                {deliverablesStrip.truncatedNote}
+              </p>
+            ) : null}
+            <p
+              data-session-deliverables-detail-pending="true"
+              className="mt-1 text-ui-xs text-fg-subtle"
+            >
+              {deliverablesStrip.detailHint}
+            </p>
+          </details>
+        </div>
+      ) : null}
 
       {detail && detail.toolCalls.length > 0 ? (
         // C4：工具调用命中滚到这里（折叠时外层容器本身仍然在 DOM 里）；当前命中落在
@@ -268,6 +470,11 @@ export function SessionMessageList({
           <ul className="mt-1.5 space-y-1 border-l border-border-subtle pl-4">
             {detail.toolCalls.map((call) => {
               const findCurrent = findCurrentToolCallId === call.id;
+              // C6：这条调用在等哪张审批单（三态：待审批/历史/查不到），查不到就不给跳转。
+              const approvalLink = describeToolCallApprovalLink({
+                approvalId: call.approvalId,
+                index: approvalIndex,
+              });
               return (
                 <li
                   key={call.id}
@@ -280,6 +487,28 @@ export function SessionMessageList({
                 >
                   <code className="font-mono text-fg-secondary">{call.toolName}</code>
                   <span>{call.status}</span>
+                  {/*
+                   * C6：有 approvalId 才显示关联事实。没有 approvalId 的行（绝大多数调用）
+                   * 不盖「未关联」印章——那会把一条正常记录写成缺失态；而**有键却查不到**
+                   * 的行必须明说，且不给死链。
+                   */}
+                  {approvalLink.state !== 'none' ? (
+                    approvalLink.anchorId ? (
+                      <button
+                        type="button"
+                        title={approvalLink.jumpTitle ?? undefined}
+                        data-approval-link={approvalLink.state}
+                        onClick={() => jumpToAnchor(approvalLink.anchorId)}
+                        className="font-mono text-accent underline decoration-dotted underline-offset-2 hover:text-accent-hover"
+                      >
+                        {approvalLink.label}
+                      </button>
+                    ) : (
+                      <span data-approval-link={approvalLink.state} className="text-fg-subtle">
+                        {approvalLink.label}
+                      </span>
+                    )
+                  ) : null}
                   {call.durationMs !== null ? (
                     <span className="tabular-nums text-fg-subtle">
                       {(call.durationMs / 1000).toFixed(1)}s
@@ -300,6 +529,104 @@ export function SessionMessageList({
         </p>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * C3（Wave 32）：会话面的「上下文折叠」只读小节。
+ *
+ * 三种输入，三种**不同**的渲染（这是本切片最容易写错的地方）：
+ *  · `unavailable`（桥/端点不在本客户端生命周期内）⇒ **不渲染**（不伪造「未折叠」）；
+ *  · `error`（读了但没读懂/读失败）⇒ 一行可重试的提示（**不**渲染成「没有折叠」）；
+ *  · `ready` 且**确实有折叠事实**（行 / 连续未收敛计数 / 已终止 / 成因归因）⇒ 小节；
+ *    否则一字不渲染——「本次会话没折叠过」是常态，常态不占位。
+ *
+ * 全小节只读：没有任何按钮能改变折叠行为（折叠是运行时每轮自己算的）。
+ */
+export interface SessionContextFoldSectionProps {
+  state: ContextFoldLoadResult;
+  onRetry: () => void;
+}
+
+/** 片段 → 人话（纯文本，不做正则解析；`detail` 原样展示）。 */
+function renderContextFoldPart(part: ContextFoldPart): React.ReactNode {
+  switch (part.kind) {
+    case 'converged':
+      return (
+        <>
+          <span className="text-danger">{tEmployee('employee.fold.converged')}</span>
+          {' · '}
+          {tContextFoldCode(part.code)}
+          {part.detail ? `：${part.detail}` : ''}
+        </>
+      );
+    case 'streak':
+      return part.limit > 0
+        ? tEmployee('employee.fold.streak', part.streak, part.limit, part.remaining)
+        : tEmployee('employee.fold.streakNoLimit', part.streak);
+    case 'entry':
+      if (
+        part.foldedMessages !== null &&
+        part.tokensBefore !== null &&
+        part.tokensAfter !== null
+      ) {
+        return tEmployee(
+          'employee.fold.entry',
+          part.turnSeq,
+          part.foldedMessages,
+          part.tokensBefore,
+          part.tokensAfter,
+        );
+      }
+      return part.foldedMessages !== null
+        ? tEmployee('employee.fold.entryPartial', part.turnSeq, part.foldedMessages)
+        : tEmployee('employee.fold.entryBare', part.turnSeq);
+    case 'truncated':
+      return tEmployee('employee.fold.truncated', part.shown, part.total);
+    case 'dropped':
+      return tEmployee('employee.fold.dropped', part.dropped);
+    default:
+      // 新片段类型必须显式处理：返回 null 而不是空串，让遗漏在类型/渲染上都可见。
+      return null;
+  }
+}
+
+export function SessionContextFoldSection({
+  state,
+  onRetry,
+}: SessionContextFoldSectionProps): React.JSX.Element | null {
+  if (state.kind === 'unavailable') return null;
+  if (state.kind === 'error') {
+    return (
+      <div
+        data-context-fold="error"
+        className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 rounded-lg border border-border-subtle bg-card/50 px-3 py-1.5 text-ui-xs text-fg-muted"
+      >
+        <span>{tEmployee('employee.fold.loadFailed')}</span>
+        <Button type="button" variant="ghost" size="xs" onClick={onRetry}>
+          {tEmployee('employee.action.retry')}
+        </Button>
+      </div>
+    );
+  }
+  if (!isContextFoldVisible(state.view)) return null;
+  const parts = contextFoldParts(state.view);
+  return (
+    <section
+      data-context-fold="present"
+      className="mx-auto w-full max-w-3xl rounded-card border border-border-subtle bg-card/60 px-4 py-3"
+    >
+      <div className="mb-1 text-ui-xs font-medium text-fg-secondary">
+        {tEmployee('employee.fold.title')}
+      </div>
+      <ul className="space-y-1 text-ui-xs text-fg-muted">
+        {parts.map((part, index) => (
+          <li key={`${part.kind}-${index}`} data-fold-part={part.kind}>
+            {renderContextFoldPart(part)}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -345,9 +672,18 @@ export function SessionApprovalSection({
           {approvalError}
         </p>
       ) : approvals.length === 0 ? null : (
-        approvals.map((item) => (
+        approvals.map((item) => {
+          // C8：时效只认服务端给的 expiresAt（= 申请时刻 + 服务端 TTL），客户端不加天数。
+          const expiry = describeApprovalExpiry({
+            expiresAt: item.expiresAt,
+            now: Date.now(),
+          });
+          return (
           <div
             key={item.approvalKey}
+            // C6：工具调用行的「审批 apr-…」按这个锚点跳到这里。
+            id={approvalPendingAnchorId(item.approvalKey)}
+            data-approval-key={item.approvalKey}
             className="space-y-2 rounded-card border border-warning/30 bg-warning-soft/30 px-3 py-2.5"
           >
             <div className="flex flex-wrap items-center gap-2 text-ui-xs">
@@ -355,6 +691,17 @@ export function SessionApprovalSection({
               {item.createdAt ? (
                 <span className="tabular-nums text-fg-subtle">{timeText(item.createdAt)}</span>
               ) : null}
+              {/* C8：还能等多久（服务端算好的绝对值倒计时；缺键 → 明说未提供）。 */}
+              <span
+                className={expiry.state === 'expired' ? 'text-danger' : expiry.state === 'dueSoon' ? 'text-warning' : 'text-fg-subtle'}
+                data-testid="employee-approval-expiry"
+                data-expiry-state={expiry.state}
+              >
+                {expiry.label}
+                {expiry.closedAt
+                  ? ` · ${tApprovalExpiry('employee.approvalExpiry.closedAt', timeText(expiry.closedAt))}`
+                  : ''}
+              </span>
             </div>
             <p className="text-ui-xs leading-relaxed text-fg-secondary">{tEmployee('employee.approval.impact')}</p>
             {item.reason ? <p className="text-ui-xs text-fg-secondary">{item.reason}</p> : null}
@@ -462,7 +809,8 @@ export function SessionApprovalSection({
               </div>
             </details>
           </div>
-        ))
+          );
+        })
       )}
     </section>
   );

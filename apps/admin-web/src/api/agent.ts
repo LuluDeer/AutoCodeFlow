@@ -51,6 +51,26 @@ export interface AgentSession {
   totalTokensOut: number;
   totalToolCalls: number;
   waitingFor: string | null;
+  /** W32：服务端派生的等待分类（approval / auto_resume / other）；客户端据此决定显示「在等我」还是「系统会自动重试」。 */
+  waitingKind?: 'approval' | 'auto_resume' | 'other' | null;
+  /** W32：自动续跑的预定恢复时刻（RFC3339），仅 waitingKind=auto_resume 时非 null。 */
+  resumeAt?: string | null;
+  /** W32：标题来源 auto/fallback/user（user = 手工命名钉住）。 */
+  titleSource?: 'auto' | 'fallback' | 'user' | null;
+  /** W32：最近一次自动生成标题的时间（RFC3339）。 */
+  titleGeneratedAt?: string | null;
+  /** W32：生成标题采纳的首轮消息序号。 */
+  titleMessageSeqs?: number[] | null;
+  /** W32：自动续跑次数（与自动补入队不同）。 */
+  autoResumeCount?: number | null;
+  /** W32：自动补入队次数（pending 却无 job 时的自愈）。 */
+  backlogReenqueueCount?: number | null;
+  /** W32：连续「折叠了但仍超窗」的轮数。 */
+  contextFoldStreak?: number | null;
+  /** W32：上下文折叠账本（只落派生，不参与重建）。 */
+  contextFoldLedger?: Array<Record<string, unknown>> | null;
+  /** W32：子代理超时截止时刻（RFC3339）。 */
+  subagentTimeoutAt?: string | null;
   startedAt: string | null;
   finishedAt: string | null;
   createdAt: string;

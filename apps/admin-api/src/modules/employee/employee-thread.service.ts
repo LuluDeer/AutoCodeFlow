@@ -9,6 +9,10 @@ import {
   clampPageSize,
 } from "../../common/utils/pagination-bounds.util";
 import { AGENT_TERMINAL_STATUSES } from "../agent/entities/agent-session.entity";
+// R68-C2（Wave 32）：列表行的「在等我」判据复用审批等待前缀的唯一事实源，
+// 不在本文件重写 `等待审批` 字面量（那会让前缀在两处漂移）。
+// 该模块只导出纯函数/常量，无 Nest 依赖，不引入初始化负担。
+import { classifyWaitingFor } from "../agent/runtime/agent-approval-waiting";
 import { parseResourceScope } from "./evaluation/employee-scope-evaluator";
 import {
   AgentThread,
@@ -118,6 +122,16 @@ export interface EmployeeDeskSessionHistoryRow {
   status: string;
   createdAt: Date;
   lastActiveAt: Date | null;
+  /**
+   * R68-C2（Wave 32）：`agent_sessions.waitingFor` 原始串（`等待审批 <key>` /
+   * `auto_resume` / 其它自由文本 / null）。
+   *
+   * 为什么下发**原文**而不是只给 `needsMe`：员工看到「在等审批」时还需要知道
+   * 「等的是什么」；而分类判据只放服务端（`needsMe`），客户端不解析前缀。
+   */
+  waitingFor: string | null;
+  /** 服务端派生：`classifyWaitingFor(waitingFor).kind === "approval"` ⇒ 这条在等人。 */
+  needsMe: boolean;
 }
 
 const MAX_SESSION_RESOURCE_SCOPE_LENGTH = 256;
@@ -465,6 +479,7 @@ export class EmployeeThreadService {
               s."title" AS "title",
               s."titleSource" AS "titleSource",
               s."status" AS "status",
+              s."waitingFor" AS "waitingFor",
               s."createdAt" AS "createdAt"
          FROM "agent_thread" t
          INNER JOIN "agent_sessions" s ON s."id" = t."session_id"
@@ -475,7 +490,7 @@ export class EmployeeThreadService {
         ORDER BY t."last_active_at" DESC, t."id" DESC
         LIMIT $3 OFFSET $4`,
       [employeeId, userId, pageSize, (page - 1) * pageSize],
-    )) as EmployeeDeskSessionHistoryRow[];
+    )) as Array<Omit<EmployeeDeskSessionHistoryRow, "needsMe">>;
 
     const countRows = (await this.dataSource.query(
       `SELECT COUNT(*)::int AS "total"
@@ -489,7 +504,18 @@ export class EmployeeThreadService {
     )) as { total: number }[];
     const total = Number(countRows[0]?.total ?? 0);
 
-    return { data: rows, total, page, pageSize };
+    // R68-C2：`needsMe` 在服务端派生（`kind === "approval"`），SQL 只多取一列
+    // `waitingFor`。放在 SQL 之外而不是 `CASE WHEN`：前缀判据必须与
+    // `waitingForApproval` 同源，SQL 里再写一遍字面量就是第二个事实源。
+    return {
+      data: rows.map((row) => ({
+        ...row,
+        needsMe: classifyWaitingFor(row.waitingFor).kind === "approval",
+      })),
+      total,
+      page,
+      pageSize,
+    };
   }
 
   /**

@@ -26,8 +26,14 @@ import {
 // TS import() 加载，无扩展名的相对 re-export 会触发 ERR_MODULE_NOT_FOUND。
 import { withPrivateMemoryContext } from "../../memory/private-memory-context";
 import {
+  buildAutoResumeStepContent,
+  buildLlmFailureStepContent,
+  createLlmAttemptBox,
+  describeLlmErrorKind,
   isRetryableLlmError,
+  normalizeRetryPolicy,
   withLlmRetry,
+  type LlmAttemptBox,
   type LlmRetryOptions,
 } from "./agent-llm-retry";
 import { recordRuntime } from "../../metrics/runtime-metrics-entry";
@@ -1079,6 +1085,9 @@ export class AgentRuntimeService {
         );
         if (abortedBeforeLlm) return abortedBeforeLlm;
 
+        // C5：本次调用的重试观测盒子（失败时 catch 里据此写 attempt/kind）。
+        // 每轮循环新建一份 ⇒ 与并发会话天然隔离，且不会把上一轮的成功次数带下来。
+        const attemptBox = createLlmAttemptBox();
         let res: Awaited<ReturnType<AiService["chatMultimodal"]>>;
         const t0 = Date.now();
         try {
@@ -1088,15 +1097,26 @@ export class AgentRuntimeService {
             this.realtimePorts,
             request,
             sessionId,
-            () => this.callLlmWithRetry(request, deadlineAt),
+            () => this.callLlmWithRetry(request, deadlineAt, attemptBox),
           );
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
+          // C5：失败事实带**受控前缀**（`[模型调用失败·attempt=a/b·kind=k] 原文`）。
+          // 为什么不是另开一列：见 `agent-llm-retry.ts` 该段头注——零迁移，而读面
+          // （详情/导出/桌面/管理面）本来就渲染 step 正文。attempt 缺席（流式路径
+          // 不经过重试循环）就**不写**次数，绝不写 `1/1` 冒充策略只允许一次。
+          const failureKind =
+            attemptBox.info?.kind ?? describeLlmErrorKind(err);
           // 模型调用失败 → 记 step 后收敛（不是 budget_exceeded：预算没超，
           // 是链路坏了，两者的运维含义不同）。
           const failedStep = await this.sessionService.appendStep(sessionId, {
             role: "assistant",
-            content: `[模型调用失败] ${msg}`,
+            content: buildLlmFailureStepContent({
+              attempt: attemptBox.info?.attempt ?? null,
+              maxAttempts: attemptBox.info?.maxAttempts ?? null,
+              kind: failureKind,
+              detail: msg,
+            }),
             latencyMs: Date.now() - t0,
           });
           // A2：这一条 step_appended 也会成为「下一个 prompt 的输入步」——若下面
@@ -1120,6 +1140,13 @@ export class AgentRuntimeService {
           const deadline = this.retryDeadline(freshAfterFail);
           const wallClockLeft =
             deadline === null ? null : deadline - Date.now();
+          // C5：这是本会话的第几次自动续跑（读的是**claim 之前**的值 ⇒ 排队的这次
+          // 是 `已有的 + 1`）。不额外查一次库：`freshAfterFail` 刚读过。
+          const autoResumeNumber =
+            Number.isFinite(freshAfterFail.autoResumeCount) &&
+            (freshAfterFail.autoResumeCount as number) > 0
+              ? Math.trunc(freshAfterFail.autoResumeCount as number) + 1
+              : 1;
           if (
             isRetryableLlmError(err) &&
             wallClockLeft !== null &&
@@ -1142,6 +1169,21 @@ export class AgentRuntimeService {
                   sessionId,
                   AUTO_RESUME_WAITING_FOR,
                 );
+                // C5：把「我等下自己再试」写成一条**可见步骤**。此前这条判定在会话行
+                // 上只剩一个 `auto_resume` 字符串——员工侧看不出「它在等 60 秒」，
+                // 只看到会话突然停下。文案与错因同源（`agent-llm-retry.ts` 的
+                // build/parse 是一对），客户端据此渲染「即将自动重试」徽标。
+                // 旁路纪律：记账失败不得把**已经排好队**的续跑弄死（同 prompt_fingerprint）。
+                await this.sessionService
+                  .appendStep(sessionId, {
+                    role: "assistant",
+                    content: buildAutoResumeStepContent({
+                      delayMs: RESUME_LLM_DELAY_MS,
+                      retryNumber: autoResumeNumber,
+                      previousKind: failureKind,
+                    }),
+                  })
+                  .catch((): null => null);
                 recordRuntime(LLM_RETRY_METRIC, { result: "resume_queued" });
                 this.logger.warn(
                   `Agent LLM transient failure, auto-resume in ` +
@@ -1689,9 +1731,13 @@ export class AgentRuntimeService {
   private async callLlmWithRetry(
     request: Parameters<AiService["chatMultimodal"]>[0],
     deadlineAt: number | null,
+    attemptBox?: LlmAttemptBox,
   ): ReturnType<AiService["chatMultimodal"]> {
     const injected = this.llmRetryOptions;
     let retried = false;
+    // C5：策略上限取**归一化之后**的值（与 `withLlmRetry` 内部用的同一份），
+    // 否则写进 step 的 `attempt=a/b` 的 b 会与真正允许的次数不一致。
+    const maxAttempts = normalizeRetryPolicy(injected.policy).maxAttempts;
 
     const res = await withLlmRetry(
       () => this.aiService.chatMultimodal(request),
@@ -1722,6 +1768,17 @@ export class AgentRuntimeService {
           injected.onRetry?.(evt);
         },
         onGiveUp: (info) => {
+          // C5：把「试了几次 / 为什么放弃 / 哪一类失败」交给调用方（盒子）。
+          // 不抛包装错误、不给错误对象挂属性——原始错误必须原样上抛（401/502 的
+          // 原话是运维判读的第一手事实）。
+          if (attemptBox) {
+            attemptBox.info = {
+              attempt: info.attempts,
+              maxAttempts,
+              giveUp: info.reason,
+              kind: describeLlmErrorKind(info.error),
+            };
+          }
           recordRuntime(LLM_RETRY_METRIC, { result: info.reason });
           if (info.reason !== "fatal") {
             // fatal 的成因（密钥失效/参数错）由上层收敛为 failed 并落库，

@@ -62,6 +62,7 @@ import type {
   StalledApprovalConsumeFailure,
 } from "../dto/agent-inbox.dto";
 import {
+  AGENT_APPROVAL_TTL_MS,
   AgentApprovalsService,
   computeApprovalPolicyFingerprint,
   explainConsumeFailureFromRow,
@@ -383,6 +384,13 @@ export class AgentInboxService {
       toolName: row.toolName,
       reason: row.reason ?? null,
       createdAt: row.createdAt.toISOString(),
+      // C8：时效给**服务端算好的绝对值**（= 申请时刻 + 本服务端 TTL），不下发口径
+      // 本身——客户端自己按 7 天加，口径一改就静默算错，而且没有任何一处会报错。
+      // 与 `expireStalePending` 的 cutoff（`now - AGENT_APPROVAL_TTL_MS`）同源：
+      // 这条时刻**到点即被扫成 expired**，不是「建议等待时长」。
+      expiresAt: new Date(
+        row.createdAt.getTime() + AGENT_APPROVAL_TTL_MS,
+      ).toISOString(),
       // 既有实体列，写入侧已脱敏 + 已截断（`sanitizeArgs`）⇒ 直接透出，
       // **不新增序列化逻辑**（第二套脱敏规则迟早与第一套漂移）。
       preview: row.preview ?? null,

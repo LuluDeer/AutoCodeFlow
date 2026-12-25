@@ -83,6 +83,13 @@ const exportMod = loadTsModule(
 
 const UI = createUiStub(React.createElement);
 
+// C8/C6：审批行现在还要时效结论与锚点 id ⇒ 加载**真实**模块（不给替身，避免
+// 「替身同意、真实现不同意」）。
+const expiryZh = loadTsModule(resolve(here, 'approval-expiry.ts'), { '../i18n': i18nZh });
+const expiryEn = loadTsModule(resolve(here, 'approval-expiry.ts'), { '../i18n': i18nEn });
+const linkZh = loadTsModule(resolve(here, 'approval-link.ts'), { '../i18n': i18nZh });
+const linkEn = loadTsModule(resolve(here, 'approval-link.ts'), { '../i18n': i18nEn });
+
 function loadComponent(i18n) {
   const viewModule = i18n === i18nEn ? viewEn : view;
   return loadTsModule(
@@ -92,6 +99,8 @@ function loadComponent(i18n) {
       '../ui': UI,
       'lucide-react': createLucideStub(React.createElement),
       './session-approval-history-view': viewModule,
+      './approval-expiry': i18n === i18nEn ? expiryEn : expiryZh,
+      './approval-link': i18n === i18nEn ? linkEn : linkZh,
     },
     ts.JsxEmit.React,
   ).SessionApprovalHistory;
@@ -111,6 +120,9 @@ function row(overrides = {}) {
     decidedAt: '2026-01-02T03:04:05.000Z',
     consumedAt: '2026-01-02T03:05:00.000Z',
     createdAt: '2026-01-02T03:00:00.000Z',
+    // C8：默认「服务端没给时效」（存量行），需要时按行覆盖。
+    expiresAt: null,
+    expiredAt: null,
     ...overrides,
   };
 }
@@ -159,6 +171,24 @@ test('归一：非数组 → null；缺键/缺工具名整行丢弃；坏列降�
   assert.equal(broken.decidedAt, null, '坏时间不得兜底成当前时间');
   assert.equal(broken.decidedBy, null);
   assert.equal(broken.reason, null);
+});
+
+// C8：时效两列同样**逐列**归一 —— 只有合法 ISO 时间才留，坏值/缺键 → null
+// （「未提供时效」是事实，不能拿 createdAt 现算一个出来）。
+test('归一：时效两列只认合法时间，坏值/缺键 → null', () => {
+  const kept = view.normalizeApprovalHistoryRowView(
+    row({ expiresAt: '2026-01-09T03:00:00.000Z', expiredAt: '2026-01-09T03:00:00.000Z' }),
+  );
+  assert.equal(kept.expiresAt, '2026-01-09T03:00:00.000Z');
+  assert.equal(kept.expiredAt, '2026-01-09T03:00:00.000Z');
+
+  const missing = view.normalizeApprovalHistoryRowView(row({ expiresAt: undefined, expiredAt: undefined }));
+  assert.equal(missing.expiresAt, null);
+  assert.equal(missing.expiredAt, null);
+
+  const broken = view.normalizeApprovalHistoryRowView(row({ expiresAt: 'not-a-date', expiredAt: 42 }));
+  assert.equal(broken.expiresAt, null);
+  assert.equal(broken.expiredAt, null);
 });
 
 test('归一：超长文本按列截断（preview 2KB / 短文本 500）', () => {
@@ -360,6 +390,52 @@ test('组件：列表渲染工具名/决定/范围/处置人/决定时间/理由
   const buttons = walk(tree).filter((node) => node.type === UI.Button);
   assert.equal(buttons.length, 0, `历史小节不得渲染按钮，实际 ${buttons.length} 个`);
   assert.ok(!text.includes('仅此一次'), '不得出现批准弹窗里的范围选项文案');
+});
+
+// ── C8：历史行展示时效（服务端给的绝对值倒计时）─────────────────────────────
+
+test('组件：行内有「还有 N 天 / 今天到期 / 系统已关闭 / 未提供时效」四态', () => {
+  const now = Date.now();
+  const inThreeDays = new Date(now + 3 * 24 * 60 * 60 * 1000).toISOString();
+  const inOneHour = new Date(now + 60 * 60 * 1000).toISOString();
+  const longPast = new Date(now - 60 * 1000).toISOString();
+
+  const tree = SessionApprovalHistory({
+    rows: [
+      row({ approvalKey: 'a', status: 'granted', expiresAt: inThreeDays }),
+      row({ approvalKey: 'b', status: 'granted', expiresAt: inOneHour }),
+      row({ approvalKey: 'c', status: 'expired', expiresAt: longPast, expiredAt: longPast, consumedAt: null, decidedBy: 'system:approval-ttl' }),
+      row({ approvalKey: 'd', status: 'denied', expiresAt: null, expiredAt: null, consumedAt: null }),
+    ],
+    state: 'ready',
+  });
+
+  const spans = findByTestId(tree, 'employee-session-approval-history-expiry');
+  assert.equal(spans.length, 4, '每一行都要给出时效结论（缺字段也要明说）');
+  assert.deepEqual(
+    spans.map((node) => node.props['data-expiry-state']),
+    ['normal', 'dueSoon', 'expired', 'unknown'],
+  );
+
+  const text = textOf(tree);
+  assert.ok(text.includes('还有 3 天'), text);
+  assert.ok(text.includes('今天到期'), text);
+  assert.ok(text.includes('系统已关闭（超时）'), 'expired 行必须明说被系统关掉');
+  assert.ok(text.includes('未提供时效'), '缺字段行必须明说没给时效，不能猜');
+
+  // 「到期」不等于「系统已关闭」：status 不是 expired 的行不得说被关掉。
+  const grantedLongPast = SessionApprovalHistory({
+    rows: [row({ approvalKey: 'e', status: 'granted', expiresAt: longPast, expiredAt: longPast })],
+    state: 'ready',
+  });
+  assert.ok(textOf(grantedLongPast).includes('已过有效期'), '过期的 granted 行只能说已过有效期');
+  assert.ok(!textOf(grantedLongPast).includes('系统已关闭'), '不得把过有效期渲染成系统关闭');
+});
+
+test('组件：历史行挂稳定锚点 id（供工具调用行跳转）', () => {
+  const tree = SessionApprovalHistory({ rows: [row({ approvalKey: 'apr-x' })], state: 'ready' });
+  const [item] = findByTestId(tree, 'employee-session-approval-history-item');
+  assert.equal(item.props.id, 'approval-history-apr-x');
 });
 
 // ── ⑦ 接线（静态） ──────────────────────────────────────────────────────────

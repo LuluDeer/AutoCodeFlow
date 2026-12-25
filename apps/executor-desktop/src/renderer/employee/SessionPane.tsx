@@ -55,6 +55,8 @@ import {
   type SessionApprovalHistoryRow,
 } from './session-approval-history-view';
 import { tEmployee, type EmployeeTextKey } from './texts';
+// R68-C2（Wave 32）：等待原因 → 人话一行。三态由中台派生，本文件不解析前缀。
+import { resolveWaitingBanner } from './session-waiting';
 import { isEmployeePopoutSupported, requestEmployeePopout } from './employee-popout';
 import {
   emptyEmployeeStreamState,
@@ -88,6 +90,14 @@ import { SessionFindBar } from './SessionFindBar';
 import { SessionStreamStatus } from './SessionStreamStatus';
 import { useEmployeeSessionFocus } from './employee-session-focus';
 import {
+  deriveSessionQueueLine,
+  QUEUE_FACTS_POLL_MS,
+  readEmployeeSessionQueue,
+  SESSION_QUEUE_STATUSES,
+  type EmployeeSessionQueueFacts,
+} from './session-queue-view';
+import { tSessionQueue } from './session-queue-texts';
+import {
   readCachedEmployeeSession,
   writeCachedEmployeeSession,
 } from './employee-session-cache';
@@ -100,8 +110,13 @@ import {
   SessionApprovalSection,
   SessionArtifactsSection,
   SessionComposer,
+  SessionContextFoldSection,
   SessionMessageList,
 } from './SessionPaneParts';
+import {
+  loadSessionContextFolds,
+  type ContextFoldLoadResult,
+} from './session-context-fold';
 
 const POLL_MS = 3000;
 
@@ -175,6 +190,25 @@ export function sessionStatusText(status: string): string {
   return text === key ? tEmployee('employee.session.status.unknown') : text;
 }
 
+/**
+ * R68-C2（Wave 32）：自动续跑倒计时的 1s 秒针。
+ *
+ * `active` 为假时**不挂 timer**（不空转、不因无关会话持续 render）；
+ * 为真时每秒推进一次 now，纯函数据此算"还有几秒"。
+ * 为什么不用 `time-tick.ts` 的 `useNowTicker`：那个 hook 的判定要求
+ * `status === 'running'`，而自动续跑期间会话恰恰是 `waiting_input`。
+ */
+function useWaitingClock(active: boolean): number {
+  const [now, setNow] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
 function statusTone(status: string): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
   if (status === 'succeeded') return 'success';
   if (status === 'running') return 'info';
@@ -219,10 +253,28 @@ export default function SessionPane({
    * 一个是「当时批成什么」，合成一个数组就分不清哪行还能操作了。
    */
   const [approvalHistory, setApprovalHistory] = useState<SessionApprovalHistoryRow[]>([]);
+  /**
+   * C6：把两处审批行投影成「能跳到哪里」的键集，供工具调用行按 `approvalId` 查表。
+   * 只传键（不传整行）：工具调用行只需要判定「这张单在不在本会话视图里」。
+   */
+  const approvalPendingKeys = useMemo(
+    () => approvals.map((row) => row.approvalKey),
+    [approvals],
+  );
+  const approvalHistoryKeys = useMemo(
+    () => approvalHistory.map((row) => row.approvalKey),
+    [approvalHistory],
+  );
   const [historyState, setHistoryState] = useState<ApprovalHistoryState>('loading');
   const [historyError, setHistoryError] = useState<string | null>(null);
   /** C14：产物由 SessionArtifactsSection 自取后回传，导出按钮据此写产物清单。 */
   const [artifacts, setArtifacts] = useState<EmployeeArtifactView[] | null>(null);
+  /**
+   * C3（Wave 32）：上下文折叠账本（会话面的只读小节）。
+   * `unavailable` = 桥缺席（旧客户端/未接线）⇒ 不渲染；`error` = 读了但信封非法
+   * ⇒ 一行可重试的提示。两者都**不得**渲染成「未折叠」。
+   */
+  const [folds, setFolds] = useState<ContextFoldLoadResult>({ kind: 'unavailable' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [approvalError, setApprovalError] = useState<string | null>(null);
@@ -323,6 +375,64 @@ export default function SessionPane({
 
   // C1：detail 到达后按 focusSeq 定位滚动 + 短暂高亮（细节见独立 hook）。
   const { scrollRef, highlightSeq } = useEmployeeSessionFocus(focusSeq, detail);
+
+  /**
+   * C10：`pending` / `waiting_input` 会话的「为什么还没开始跑」成因行。
+   *
+   * 只在两种状态出海（运行中/终态不需要成因）；`QUEUE_FACTS_POLL_MS` 比 detail 的
+   * 3s 轮询慢一档——队列变化的尺度是分钟，而一次 `/queue` 在服务端要读六个观测量。
+   * 桥缺失/读数失败 ⇒ 由纯模块判成「未知」：**不**把读不到渲染成「正在排队」，
+   * 也**不**渲染成「队列里没有它的任务」（两者都是假事实）。
+   */
+  const [queueFacts, setQueueFacts] = useState<EmployeeSessionQueueFacts | null>(null);
+  const [queueProbeFailed, setQueueProbeFailed] = useState(false);
+  useEffect(() => {
+    if (!active || status === null || !SESSION_QUEUE_STATUSES.includes(status)) {
+      setQueueFacts(null);
+      setQueueProbeFailed(false);
+      return undefined;
+    }
+    let cancelled = false;
+    const load = async (): Promise<void> => {
+      const probe = await readEmployeeSessionQueue(sessionId);
+      if (cancelled) return;
+      setQueueFacts(probe.facts);
+      setQueueProbeFailed(probe.failed);
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), QUEUE_FACTS_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [active, sessionId, status]);
+  const queueLine = deriveSessionQueueLine({
+    status,
+    facts: queueFacts,
+    failed: queueProbeFailed,
+  });
+
+  /**
+   * R68-C2（Wave 32）：自动续跑倒计时的秒针。
+   *
+   * 只在 `waitingKind === 'auto_resume'` 时走 1s tick，其余状态完全不动
+   * （不新增 IPC、不依赖 detail 的轮询节奏——轮询间隔 3s 会让倒计时跳字）。
+   * 到期那一刻**不**在这里吞掉文案：`resolveAutoResumeCountdown` 返回 null，
+   * 渲染退化为「系统会自动重试」，下一帧服务端把 waitingFor 清掉后整行消失。
+   */
+  const autoResumeActive = detail?.session.waitingKind === 'auto_resume';
+  const waitingNow = useWaitingClock(autoResumeActive);
+  const waitingBanner = useMemo(
+    () =>
+      resolveWaitingBanner({
+        waitingKind: detail?.session.waitingKind ?? null,
+        waitingFor: detail?.session.waitingFor ?? null,
+        resumeAt: detail?.session.resumeAt ?? null,
+        autoResumeCount: detail?.session.autoResumeCount ?? null,
+        now: waitingNow,
+      }),
+    [detail, waitingNow],
+  );
   /**
    * C12：桥缺或旧客户端没有这枚方法时不显示按钮（点一次没反应是最差的反馈）。
    * 只在挂载时判一次：桥在窗口生命周期内不会变。
@@ -504,6 +614,26 @@ export default function SessionPane({
   // C5：连接健康态 → 会话头那一行（`null` = 不占位）。
   const streamStatus = useMemo(() => streamConnectionStatus(sse), [sse]);
 
+  /**
+   * C3：读一次折叠账本。次要小节 ⇒ **永不抛出**，失败也只是这一块降级；
+   * 非 active 时清成 `unavailable`（不因为看不见的面板去发请求）。
+   */
+  const reloadFolds = useCallback((): void => {
+    if (!active) {
+      setFolds({ kind: 'unavailable' });
+      return;
+    }
+    void loadSessionContextFolds(sessionId).then((next) => {
+      if (!aliveRef.current || sessionRef.current !== sessionId) return; // 切会话不串号
+      setFolds(next);
+    });
+  }, [active, sessionId]);
+
+  // 读时机：进/切会话，以及**状态变化**那一刻（终止时要补上成因归因与收敛标记）。
+  useEffect(() => {
+    reloadFolds();
+  }, [reloadFolds, status]);
+
   // ── C4 会话内查找 ──────────────────────────────────────────────────────
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
@@ -678,6 +808,21 @@ export default function SessionPane({
       {/* C5：SSE 连接状态（健康/首连时不占位；恢复后自己消失）。 */}
       <SessionStreamStatus status={streamStatus} />
 
+      {/* C10：队列成因行（只说「为什么还没开始跑」，读到不知道就写不知道）。 */}
+      {queueLine ? (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-label={tSessionQueue('employee.queue.ariaLabel')}
+          data-testid="employee-session-queue-line"
+          data-state={queueLine.state}
+          className="flex shrink-0 items-center gap-2 border-b border-border-subtle/70 px-4 py-1 text-ui-xs text-fg-secondary"
+        >
+          <Badge tone={queueLine.tone}>{tSessionQueue('employee.queue.badge')}</Badge>
+          <span className="min-w-0 flex-1 truncate">{tSessionQueue(queueLine.textKey)}</span>
+        </div>
+      ) : null}
+
       {/* C4：会话内查找条（Ctrl/Cmd+F 打开，Esc 关闭）。 */}
       {findOpen ? (
         <SessionFindBar
@@ -706,9 +851,23 @@ export default function SessionPane({
 
         {showingCache ? <SessionCacheNotice texts={cacheTexts} /> : null}
 
-        {detail?.session.waitingFor ? (
-          <p className="text-ui-xs text-warning">
-            {tEmployee('employee.session.waitingFor', detail.session.waitingFor)}
+        {/*
+          R68-C2（Wave 32）：等待原因不再原样打印机器码。
+          `waitingKind` 由中台派生（本文件**不**解析前缀）：approval ⇒ 「在等你批准」、
+          auto_resume ⇒ 倒计时/静态「系统会自动重试」、其余 ⇒ 如实显示原始串。
+          `waitingBanner` 为 null（没有任何等待）时整行不渲染，不留空行。
+        */}
+        {waitingBanner ? (
+          <p
+            data-testid="employee-session-waiting"
+            data-waiting-banner={waitingBanner.key}
+            className={
+              waitingBanner.tone === 'warning'
+                ? 'text-ui-xs text-warning'
+                : 'text-ui-xs text-fg-secondary'
+            }
+          >
+            {tEmployee(waitingBanner.key, ...waitingBanner.args)}
           </p>
         ) : null}
         {detail?.session.errorMessage ? (
@@ -735,7 +894,11 @@ export default function SessionPane({
           findCurrentSeq={findFocusSeq}
           findCurrentToolCallId={findToolCallId}
           focusSeq={findFocusSeq ?? focusSeq ?? null}
+          approvalPendingKeys={approvalPendingKeys}
+          approvalHistoryKeys={approvalHistoryKeys}
         />
+        {/* C3：上下文折叠只读小节（未折叠 / 读不到时**不占位**，读失败才显式提示）。 */}
+        <SessionContextFoldSection state={folds} onRetry={reloadFolds} />
         <SessionArtifactsSection
           sessionId={sessionId}
           active={active}

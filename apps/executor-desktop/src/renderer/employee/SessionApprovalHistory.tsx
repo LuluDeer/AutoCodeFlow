@@ -15,6 +15,8 @@
  */
 import React from 'react';
 import { Badge, Button } from '../ui';
+import { approvalExpiryTone, describeApprovalExpiry, tApprovalExpiry } from './approval-expiry';
+import { approvalHistoryAnchorId } from './approval-link';
 import {
   describeApprovalHistoryRow,
   selectDecidedApprovals,
@@ -38,6 +40,14 @@ function decisionTone(
   if (decision === 'deny') return 'danger';
   if (decision === 'expired') return 'neutral';
   return 'info';
+}
+
+/** C8：时效语气 → 文字配色（未知按最保守的一档，不冒充「正常」）。 */
+function expiryClass(state: 'expired' | 'dueSoon' | 'normal' | 'unknown'): string {
+  const tone = approvalExpiryTone(state);
+  if (tone === 'danger') return 'text-danger';
+  if (tone === 'warning') return 'text-warning';
+  return 'text-fg-subtle';
 }
 
 /** 时间只做到「年月日 时:分」（与其余员工面板同口径）；解析失败原样显示。 */
@@ -106,9 +116,18 @@ export function SessionApprovalHistory({
         <ul className="space-y-2" data-testid="employee-session-approval-history-list">
           {decided.map((row) => {
             const view = describeApprovalHistoryRow(row);
+            // C8：时效只按服务端给的 expiresAt 判（不拿 createdAt 自己加天数）。
+            const expiry = describeApprovalExpiry({
+              expiresAt: row.expiresAt,
+              now: Date.now(),
+              status: row.status,
+              expiredAt: row.expiredAt,
+            });
             return (
               <li
                 key={row.approvalKey}
+                // C6：工具调用行的「审批 apr-…」链接按该锚点跳到这里。
+                id={approvalHistoryAnchorId(row.approvalKey)}
                 data-testid="employee-session-approval-history-item"
                 className="space-y-1 rounded-card border border-border-subtle bg-surface-raised/40 px-3 py-2"
               >
@@ -130,6 +149,20 @@ export function SessionApprovalHistory({
                 <div className="flex flex-wrap items-center gap-3 text-ui-xs text-fg-subtle">
                   <span>
                     {tApprovalHistory('employee.approvalHistory.operator')}：{view.operator}
+                  </span>
+                  {/*
+                   * C8：「到期」与「系统已关闭」分开说——只有后端说 expired 才敢说被关掉，
+                   * 否则 granted 但过了有效期的行会被渲染成假事实。
+                   */}
+                  <span
+                    className={expiryClass(expiry.state)}
+                    data-testid="employee-session-approval-history-expiry"
+                    data-expiry-state={expiry.state}
+                  >
+                    {expiry.label}
+                    {expiry.closedAt
+                      ? ` · ${tApprovalExpiry('employee.approvalExpiry.closedAt', approvalTimeText(expiry.closedAt))}`
+                      : ''}
                   </span>
                   {view.decidedAt ? (
                     <span className="tabular-nums">

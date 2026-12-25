@@ -1,10 +1,15 @@
 import type { Repository } from "typeorm";
 
+import { AppError } from "../../../../common/errors/app-error";
 import type { AuthUser } from "../../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../../users/entities/user.entity";
 import type { AgentSessionService } from "../../runtime/agent-session.service";
 import { AgentTurnDeliverable } from "../entities/agent-turn-deliverable.entity";
 import { AgentDeliverablesService } from "../deliverables.service";
+import {
+  DELIVERABLES_SUMMARY_SCAN_ROWS,
+  type DeliverableTurnAggregateRow,
+} from "../deliverables-turns.util";
 
 const SID = "11111111-1111-4111-8111-111111111111";
 
@@ -90,6 +95,52 @@ function buildService() {
     sessions as unknown as AgentSessionService,
   );
   return { service, repo, sessions };
+}
+
+/**
+ * 聚合查询的最小替身：只记录链上参数并回预置 raw 行。
+ * 真 SQL（GROUP BY / LIMIT 的 PG 语义）不在单测范围——本 spec 证明的是
+ * 「service 把哪条查询发出去」与「raw 行怎么投影」，不是第 3 级的真库行为。
+ */
+class AggregateQueryBuilder {
+  calls: Array<{ method: string; args: unknown[] }> = [];
+  private readonly record =
+    (method: string) =>
+    (...args: unknown[]): AggregateQueryBuilder => {
+      this.calls.push({ method, args });
+      return this;
+    };
+
+  select = this.record("select");
+  addSelect = this.record("addSelect");
+  where = this.record("where");
+  groupBy = this.record("groupBy");
+  addGroupBy = this.record("addGroupBy");
+  orderBy = this.record("orderBy");
+  limit = this.record("limit");
+
+  constructor(private readonly rows: DeliverableTurnAggregateRow[]) {}
+
+  async getRawMany(): Promise<DeliverableTurnAggregateRow[]> {
+    return this.rows;
+  }
+
+  method(name: string): Array<unknown[]> {
+    return this.calls
+      .filter((call) => call.method === name)
+      .map((call) => call.args);
+  }
+}
+
+function buildAggregateService(rows: DeliverableTurnAggregateRow[]) {
+  const base = buildService();
+  const builder = new AggregateQueryBuilder(rows);
+  (
+    base.repo as unknown as {
+      createQueryBuilder: (alias: string) => AggregateQueryBuilder;
+    }
+  ).createQueryBuilder = () => builder;
+  return { ...base, builder };
 }
 
 describe("AgentDeliverablesService · recordDeclared 去重", () => {
@@ -328,5 +379,207 @@ describe("AgentDeliverablesService · getDiff 不编造", () => {
     await expect(
       service.getDiff(SID, 1, "src/none.ts", alice),
     ).resolves.toBeNull();
+  });
+});
+
+// ── Wave 32（C16）：本会话全部轮次的交付物摘要 ────────────────────────────────
+describe("AgentDeliverablesService · getSessionDeliverableTurns 聚合投影", () => {
+  it("空会话 ⇒ {turns: [], truncated: false}：不编造一行零计数", async () => {
+    const { service } = buildAggregateService([]);
+    const view = await service.getSessionDeliverableTurns(SID, alice);
+    expect(view).toEqual({ turns: [], truncated: false });
+    expect(view.turns).toHaveLength(0);
+  });
+
+  it("多轮 / 同一轮多条：raw 行按 turnSeq 聚合，declared 与 changed 合并成一行", async () => {
+    const { service } = buildAggregateService([
+      {
+        turnSeq: 2,
+        source: "changed",
+        count: 2,
+        added: 9,
+        deleted: 3,
+        recordedAt: "2026-12-26T02:00:00Z",
+      },
+      {
+        turnSeq: 1,
+        source: "declared",
+        count: 3,
+        added: 0,
+        deleted: 0,
+        recordedAt: "2026-12-26T01:00:00Z",
+      },
+      {
+        turnSeq: 1,
+        source: "changed",
+        count: 1,
+        added: 4,
+        deleted: 1,
+        recordedAt: "2026-12-26T01:30:00Z",
+      },
+    ]);
+    const view = await service.getSessionDeliverableTurns(SID, alice);
+    expect(view.truncated).toBe(false);
+    expect(view.turns.map((turn) => turn.turnSeq)).toEqual([1, 2]);
+    expect(view.turns[0]).toEqual({
+      turnSeq: 1,
+      declaredCount: 3,
+      changedCount: 1,
+      added: 4,
+      deleted: 1,
+      recordedAt: "2026-12-26T01:30:00.000Z",
+    });
+    expect(view.turns[1]).toMatchObject({
+      declaredCount: 0,
+      changedCount: 2,
+      added: 9,
+      deleted: 3,
+    });
+  });
+
+  it("只有 declared 记录的轮次：added/deleted 为 null（没有变更记录 ≠ 变更 0 行）", async () => {
+    const { service } = buildAggregateService([
+      {
+        turnSeq: 1,
+        source: "declared",
+        count: 2,
+        added: 0,
+        deleted: 0,
+        recordedAt: "2026-12-26T01:00:00Z",
+      },
+    ]);
+    const view = await service.getSessionDeliverableTurns(SID, alice);
+    expect(view.turns[0]).toMatchObject({
+      declaredCount: 2,
+      changedCount: 0,
+      added: null,
+      deleted: null,
+    });
+  });
+
+  it("SQL 形状：按 (turnSeq, source) 分组、DESC 排序取最新、行数有界、select 不含路径列", async () => {
+    const { service, builder } = buildAggregateService([]);
+    await service.getSessionDeliverableTurns(SID, alice);
+
+    expect(builder.method("where")).toEqual([
+      ["d.sessionId = :sessionId", { sessionId: SID }],
+    ]);
+    expect(builder.method("groupBy")).toEqual([["d.turnSeq"]]);
+    expect(builder.method("addGroupBy")).toEqual([["d.source"]]);
+    expect(builder.method("orderBy")).toEqual([["d.turnSeq", "DESC"]]);
+    expect(builder.method("limit")).toEqual([[DELIVERABLES_SUMMARY_SCAN_ROWS]]);
+
+    const selected = JSON.stringify(
+      builder.method("select").concat(builder.method("addSelect")),
+    );
+    expect(selected).toContain("d.turnSeq");
+    expect(selected).toContain("d.source");
+    expect(selected).toContain("COUNT(*)");
+    expect(selected).toContain("COALESCE(SUM(d.added), 0)");
+    expect(selected).toContain("COALESCE(SUM(d.deleted), 0)");
+    expect(selected).toContain("MAX(d.createdAt)");
+    // 不回全量文件清单：整条查询不得出现 path / display / beforeHash / afterHash。
+    for (const banned of [
+      "d.path",
+      "d.display",
+      "beforeHash",
+      "afterHash",
+      "binary",
+      "d.id",
+    ]) {
+      expect(selected).not.toContain(banned);
+    }
+  });
+
+  it("超界截断：raw 行超过上限时只留最新轮次并置 truncated: true", async () => {
+    const rows = Array.from({ length: 101 }, (_, index) => ({
+      turnSeq: index + 1,
+      source: "changed" as const,
+      count: 1,
+      added: 1,
+      deleted: 0,
+      recordedAt: "2026-12-26T00:00:00Z",
+    }));
+    const { service } = buildAggregateService(rows);
+    const view = await service.getSessionDeliverableTurns(SID, alice);
+    expect(view.truncated).toBe(true);
+    expect(view.turns).toHaveLength(100);
+    expect(view.turns[view.turns.length - 1].turnSeq).toBe(101);
+  });
+});
+
+describe("AgentDeliverablesService · getSessionDeliverableTurns 归属（与会话详情同口径）", () => {
+  function buildSameShapeSessions() {
+    // 真 requireById 对不存在抛 AGENT_SESSION_NOT_FOUND；这里用同一个 AppError 复现，
+    // 才能断言「非本人」与「不存在」是**同形**响应而不是两种错误。
+    const sessions = {
+      requireById: jest.fn(async (id: string) => {
+        if (id === SID) return { id: SID, createdBy: "user:alice" };
+        throw new AppError("AGENT_SESSION_NOT_FOUND", { sessionId: id });
+      }),
+    };
+    const repo = new InMemoryDeliverableRepository();
+    const builder = new AggregateQueryBuilder([]);
+    const createQueryBuilder = jest.fn(() => builder);
+    Object.assign(repo as unknown as Record<string, unknown>, {
+      createQueryBuilder,
+    });
+    const service = new AgentDeliverablesService(
+      repo as unknown as Repository<AgentTurnDeliverable>,
+      sessions as unknown as AgentSessionService,
+    );
+    return { service, createQueryBuilder };
+  }
+
+  it("本人/管理员/内部调用可读；他人与不存在同形 AGENT_SESSION_NOT_FOUND", async () => {
+    const { service } = buildSameShapeSessions();
+    await expect(
+      service.getSessionDeliverableTurns(SID, alice),
+    ).resolves.toEqual({
+      turns: [],
+      truncated: false,
+    });
+    await expect(
+      service.getSessionDeliverableTurns(SID, admin),
+    ).resolves.toBeTruthy();
+    await expect(service.getSessionDeliverableTurns(SID)).resolves.toBeTruthy();
+
+    const otherViewer = await service
+      .getSessionDeliverableTurns(SID, bob)
+      .catch((err: unknown) => err);
+    const missingSession = await service
+      .getSessionDeliverableTurns("22222222-2222-4222-8222-222222222222", alice)
+      .catch((err: unknown) => err);
+    for (const error of [otherViewer, missingSession]) {
+      const appError = error as AppError;
+      expect(appError.errorCode).toBe("AGENT_SESSION_NOT_FOUND");
+      expect(appError.getStatus()).toBe(404);
+      // 载荷字段集合完全一致：只差 sessionId 取值（不泄露存在性）。
+      expect(Object.keys(appError.params ?? {}).sort()).toEqual(["sessionId"]);
+    }
+    // 显式 null 主体一律拒绝（fail-closed）。
+    await expect(
+      service.getSessionDeliverableTurns(SID, null),
+    ).rejects.toMatchObject({
+      errorCode: "AGENT_SESSION_NOT_FOUND",
+    });
+  });
+
+  it("归属校验在查询之前：被拒时一条聚合查询都不发", async () => {
+    const { service, createQueryBuilder } = buildSameShapeSessions();
+    await expect(
+      service.getSessionDeliverableTurns(SID, bob),
+    ).rejects.toMatchObject({
+      errorCode: "AGENT_SESSION_NOT_FOUND",
+    });
+    expect(createQueryBuilder).not.toHaveBeenCalled();
+
+    await expect(
+      service.getSessionDeliverableTurns(
+        "22222222-2222-4222-8222-222222222222",
+        alice,
+      ),
+    ).rejects.toMatchObject({ errorCode: "AGENT_SESSION_NOT_FOUND" });
+    expect(createQueryBuilder).not.toHaveBeenCalled();
   });
 });

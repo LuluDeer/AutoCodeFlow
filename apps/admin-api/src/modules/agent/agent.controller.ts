@@ -51,11 +51,18 @@ import {
   classifyGrantPolicyState,
   AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
   AGENT_SESSION_GRANT_AUDIT_RESOURCE,
+  AGENT_APPROVAL_TTL_MS,
 } from "./runtime/agent-approvals.service";
 import {
   normalizeRevokeReason,
   readRevokeReason,
 } from "./runtime/agent-grant-revoke-reason";
+// R68-C2（Wave 32）：`waitingFor` → 三态 + 自动续跑到期时刻的**服务端派生**。
+// 分类口径（含 `等待审批` 前缀）只在 agent-approval-waiting.ts 出现一次。
+import {
+  deriveSessionWaitingState,
+  type SessionWaitingState,
+} from "./runtime/agent-approval-waiting";
 // R300-A：撤销结果回写通用 append-only 审计（best-effort，缺席/失败不影响撤销落库）。
 import { AuditService } from "../audit/audit.service";
 // R288-A：人工拒绝后回填 employee 审计终态（ModuleRef 惰性解析，best-effort）。
@@ -71,6 +78,12 @@ import {
   AgentSessionGrantRevokeStaleRequestDto,
 } from "./dto/agent-session-grant-revoke-reason.dto";
 import { parseApprovalPhrase } from "./runtime/approval-phrases";
+// R68-C3（Wave 32）：上下文折叠账本的**只读投影**（白名单 + 三态 + 有界读侧）。
+// 投影是纯函数、放在 dto 文件里，控制器只做「取会话 → 校验归属 → 调投影」。
+import {
+  AgentContextFoldResponseDto,
+  projectContextFolds,
+} from "./dto/agent-context-fold.dto";
 import {
   appendToolCallStatusChangedEvent,
   isApprovalSelfDecision,
@@ -104,6 +117,15 @@ import {
   AgentSessionListResponseDto,
   AgentSessionResumeResponseDto,
 } from "./dto/agent-response.dto";
+// C10（Wave 32）：per-session 队列事实（「为什么还没开始跑」）的响应契约。
+// 单开一个 DTO 文件：`agent-response.dto.ts` 属其它切片，本切片不碰。
+import { AgentSessionQueueFactsResponseDto } from "./dto/agent-session-queue-facts.dto";
+import {
+  AgentQueueFactsService,
+  type BacklogResponse,
+  type QueueIdleResponse,
+  type QueueStallResponse,
+} from "./runtime/agent-queue-facts.service";
 // 审批处置响应（grant/deny/phrase 共用）：resumeReason 需在 OpenAPI 中声明。
 import { AgentApprovalDecisionResponseDto } from "./dto/agent-interaction.dto";
 // 终态屏障恢复口：resume 成功 reopen 后必须显式清理，否则后到 running 帧被吞。
@@ -182,17 +204,30 @@ function parseSinceParam(raw?: string): Date | undefined {
 }
 
 /**
+ * 会话读面视图：实体整行（只剥 `reviewKey`）+ R68-C2 的等待语义派生字段。
+ *
+ * `waitingKind`/`approvalKey`/`resumeAt` 均**不落库**，由 `waitingFor` 与
+ * `updatedAt` 纯函数派生（`runtime/agent-approval-waiting.ts`）。放在这里而不是
+ * service：三个读面（列表 / 详情 / 导出）共同经过本函数，加一处即三处一致。
+ */
+// 用 `Omit<AgentSession & SessionWaitingState, "reviewKey">` 而不是
+// `Omit<...> & SessionWaitingState`：后者是**交叉类型**，TS 不会给它隐式索引签名，
+// 于是既有 spec 里的 `as { session: Record<string, unknown> }` 会报 TS2352
+// （"neither type sufficiently overlaps"）。Omit 是映射类型，保留隐式索引签名。
+type SessionReadView = Omit<AgentSession & SessionWaitingState, "reviewKey">;
+
+/**
  * R-RL-01（响应 DTO 投影）：`reviewKey` 是 sop_review 会话的**服务端去重键**
  * （`AgentSession` 实体头注明确「本列不进 DTO/前端，纯服务端去重基础设施」，
  * `AgentSessionDto` 亦未声明该列）。列表/详情此前直接回传 TypeORM 实体，而全局
  * ClassSerializerInterceptor 只裁 `@Exclude()` 字段——`reviewKey` 无该装饰器 ⇒
  * 去重键随会话行明文出网。这里只剥这一列，其余字段逐字保留，既有响应形状不变。
  */
-function toSessionReadView(
-  session: AgentSession,
-): Omit<AgentSession, "reviewKey"> {
+function toSessionReadView(session: AgentSession): SessionReadView {
   const { reviewKey: _reviewKey, ...view } = session;
-  return view;
+  // ⚠️ 上面这行剥列**不要**改成黑名单/白名单——它是去重键出网的唯一闸。
+  // 下面只**追加**派生字段（不改表、不改既有列形状）。
+  return { ...view, ...deriveSessionWaitingState(view) };
 }
 
 export class CreateAgentSessionDto {
@@ -383,6 +418,17 @@ export class AgentController {
      */
     @Optional()
     private readonly audit?: AuditService | null,
+    /**
+     * C10（Wave 32）：队列事实接线层 —— 三个全局队列读端点**按 owner 收窄**，
+     * 以及 per-session `GET /agent/sessions/:id/queue`。
+     *
+     * ⚠️ **继续追加在构造器末尾且 `@Optional`**（R202/R205/R207/R278/R308/R325/
+     * R327/N8/R283-C/R292/R300 多次教训）：既有 20+ spec 用**定位参数**装配本
+     * controller，插在中间会让它们整体错位。生产由 AgentModule 注册 provider；
+     * 缺席时相关端点显式 503，绝不回 200 空信封（「读不到」≠「队列正常」）。
+     */
+    @Optional()
+    private readonly queueFacts?: AgentQueueFactsService | null,
   ) {}
 
   /**
@@ -552,23 +598,24 @@ export class AgentController {
    * 若截断了却不说，运营看到 `count = 3` 会以为「一共就 3 条」，而实际可能有几百条。
    */
   @Get("sessions/backlogged")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({
-    summary: "列出「调度积压」的会话（pending 但队列里没有对应 job）",
+    summary:
+      "列出「调度积压」的会话（pending 但队列里没有对应 job）；普通用户按归属收窄",
   })
   // R221：补 response schema（此前只有 {"200":{"description":""}}）。
   @ApiOkResponse({ type: AgentBacklogResponseDto })
-  async backlogged(): Promise<{
-    sessionIds: string[];
-    count: number;
-    probed: number;
-    truncated: boolean;
-  }> {
+  async backlogged(
+    @CurrentUser() user?: AuthUser | null,
+  ): Promise<BacklogResponse> {
     // ⚠️ 服务缺席（只可能发生在测试装配里）⇒ **显式报不可用**，绝不谎报「0 条积压」
     //   （「没读到」渲染成「没有」是本仓主导缺陷类，见 R188–R201）。
-    if (!this.backlog) {
+    if (!this.backlog || !this.queueFacts) {
       throw new AppError(ErrorCode.AGENT_BACKLOG_CHECK_UNAVAILABLE, {});
     }
-    return this.backlog.findBacklogged();
+    // C10：ADMIN/内部调用逐字沿用 `findBacklogged()` 的现有报告；
+    // USER 只拿「自己名下 ∩ 积压集合」，且**不给** `probed`（全局 pending 量）。
+    return this.queueFacts.backlogForViewer(user);
   }
 
   /**
@@ -587,32 +634,21 @@ export class AgentController {
    * 三者的方向差异见判据文档 §3.5。
    */
   @Get("sessions/queue-stall")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({ summary: "队列是否停摆（有活排队但结构上没人能消费）" })
   // R211：补 response schema —— 此前该端点只有 `{"200":{"description":""}}`，
   // 新增字段在契约面**完全不可见**（前端只能手写类型，且漂移无人发现）。
   @ApiOkResponse({ type: AgentQueueStallResponseDto })
-  async inspectQueueStall(): Promise<{
-    stalled: boolean;
-    reason: string | null;
-    pendingJobs: number;
-    degraded: boolean;
-    degradedCounts: boolean;
-    workersKnown: boolean;
-  }> {
-    if (!this.queueStall) {
+  async inspectQueueStall(
+    @CurrentUser() user?: AuthUser | null,
+  ): Promise<QueueStallResponse> {
+    if (!this.queueStall || !this.queueFacts) {
       // ⚠️ 服务缺席 ⇒ **显式报不可用**，绝不谎报「队列正常」。
       throw new AppError(ErrorCode.AGENT_QUEUE_STALL_CHECK_UNAVAILABLE, {});
     }
-    const r = await this.queueStall.inspect();
-    return {
-      stalled: r.stalled,
-      reason: r.reason,
-      pendingJobs: r.pendingJobs,
-      // R211：三个位**都要透出**，少一个前端就没法区分「可能误报」/「可能漏报」/「workers 未知」。
-      degraded: r.degraded,
-      degradedCounts: r.degradedCounts,
-      workersKnown: r.workersKnown,
-    };
+    // C10：R211 三个「不完整」位对两种视角**都**必须透出（少一个前端就没法区分
+    // 「可能误报」/「可能漏报」/「workers 未知」）；普通用户分支只去掉全局在排队数。
+    return this.queueFacts.stallForViewer(user);
   }
 
   /**
@@ -629,31 +665,22 @@ export class AgentController {
    * ② 只给阈值不给推导依据，下一次调参就会变成改魔法数（R403）。
    */
   @Get("sessions/queue-idle")
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({
     summary: "队列是否空转（worker 在册却不再消费新 job）",
   })
   @ApiOkResponse({ type: AgentQueueIdleResponseDto })
-  async inspectQueueIdle(): Promise<{
-    idleStuck: boolean;
-    oldestAgeMs: number;
-    thresholdMs: number;
-    waitingCount: number;
-    retried: boolean;
-    suppressedBy: "queue-stall" | null;
-    degraded: boolean;
-    basis: {
-      wallClockMs: number;
-      concurrency: number;
-      tickMs: number;
-      thresholdMs: number;
-      formula: string;
-    };
-  }> {
-    if (!this.queueIdle) {
+  async inspectQueueIdle(
+    @CurrentUser() user?: AuthUser | null,
+  ): Promise<QueueIdleResponse> {
+    if (!this.queueIdle || !this.queueFacts) {
       // ⚠️ 服务缺席 ⇒ **显式报不可用**，绝不谎报「队列在正常消费」。
       throw new AppError(ErrorCode.AGENT_QUEUE_IDLE_CHECK_UNAVAILABLE, {});
     }
-    return this.queueIdle.inspect();
+    // C10：普通用户分支不看「别人/全队列的 job」属性（waitingCount、最老 job 年龄、
+    // 是否重试过）。`thresholdMs` 与 `suppressedBy` 保留：前者是配置推导（不是他人数据），
+    // 后者是本格与停摆判据的关系。
+    return this.queueFacts.idleForViewer(user);
   }
 
   @Get("sessions/:id")
@@ -677,6 +704,77 @@ export class AgentController {
       toolCalls,
       children: children.map(toSessionReadView),
     };
+  }
+
+  /**
+   * R68-C3（Wave 32）：**运行中上下文折叠账本**的只读读面。
+   *
+   * 为什么单开一个端点而不塞进 `detail`：账本写入侧有界（最近 100 行，每行 ~300B），
+   * 但详情页每 3 秒轮询一次，把账本塞进去等于把「一个时代性事实」变成「每次刷新都
+   * 带上的负载」。这里单独给一个可限长的读面（默认最近 5 条）。
+   *
+   * 三条边界（与 `compaction` 那条账本同款）：
+   *  · **归属**：`requireById` + `assertAgentSessionAccess` —— 不存在与非本人同形
+   *    `AGENT_SESSION_NOT_FOUND`，不泄露会话存在性；
+   *  · **白名单**：逐列投影（`projectContextFolds`），不整行、不整表出网；
+   *  · **有界**：`limit` 默认 5 / 上限 20，非法值安全回落（**不 400**——一个坏 query
+   *    不该让整页 500），越界时 `truncated` 如实标出。
+   *
+   * 失败归因：会话因上下文问题收敛时 `errorMessage` 的行首前缀会投影成
+   * `attribution.code`（受控码），客户端读码、不读自由文本。
+   */
+  @Get("sessions/:id/context-folds")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({
+    summary: "读取某会话的运行中上下文折叠账本（只读，最近 N 条）",
+  })
+  @ApiOkResponse({ type: AgentContextFoldResponseDto })
+  // 口径与 dto 的 CONTEXT_FOLD_DEFAULT_LIMIT / CONTEXT_FOLD_MAX_LIMIT 相同。文档串刻意
+  // **写死**而不是插值：`scripts/api-i18n/data/openapi-en-map.json` 以中文原文为键，
+  // 插值会让映射表每次改常量就漂移出一条「缺英文」。
+  @ApiQuery({
+    name: "limit",
+    required: false,
+    type: String,
+    description:
+      "最多返回最近多少条（默认 5，最大 20；非法或越界一律安全回落，不返回 400）",
+  })
+  async contextFolds(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Query("limit") limit?: string,
+    @CurrentUser() user?: AuthUser | null,
+  ): Promise<AgentContextFoldResponseDto> {
+    const session = await this.sessions.requireById(id);
+    assertAgentSessionAccess(user, session);
+    return projectContextFolds(session, limit);
+  }
+
+  /**
+   * C10（Wave 32）：**per-session** 队列事实 —— 员工最常问的那句「它怎么不动了」。
+   *
+   * 归属与 `detail` **逐字同口径**（不存在与非本人同形 `AGENT_SESSION_NOT_FOUND`，
+   * 不泄露会话存在性）；判定全部复用既有服务（`AgentJobLeaseService.hasLiveJob`、
+   * `AgentQueueStallService.inspect`、`AgentQueueIdleService.inspect`），本端点不新造
+   * 任何判据。
+   *
+   * ⚠️ 三态纪律：`degraded: true` 时前端**必须**显示「未知」（既不敢报成因，也不敢
+   * 说「正在排队」）；`workersKnown: false` 时「没有 worker」也不是事实。
+   */
+  @Get("sessions/:id/queue")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({
+    summary: "某个会话的队列事实（还有没有 job / 是否积压 / 停摆成因）",
+  })
+  @ApiOkResponse({ type: AgentSessionQueueFactsResponseDto })
+  async sessionQueueFacts(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: AuthUser | null,
+  ) {
+    if (!this.queueFacts) {
+      // ⚠️ 接线层缺席 ⇒ 显式 503，绝不回 200 空信封（「读不到」≠「队列正常」）。
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    }
+    return this.queueFacts.sessionFacts(user, id);
   }
 
   /**
@@ -1275,7 +1373,11 @@ export class AgentController {
    *    已通过 `GET /agent/approvals/pending`（同为 USER 可读、同一份「脱敏 +
    *    截断」实现）对会话所有者可见 ⇒ 本投影不新增泄密面；
    *  · `status` / `scope` 原样透出：员工侧「审批历史」要能分清批准 / 拒绝 /
-   *    已执行与授权范围（导出文档的 decision/scope 直接取这两列）。
+   *    已执行与授权范围（导出文档的 decision/scope 直接取这两列）；
+   *  · `expiresAt` / `expiredAt` **下发**（C8）：前者是 `createdAt + AGENT_APPROVAL_TTL_MS`
+   *    这个**绝对时刻**（服务端算好），后者只在 `status='expired'` 时给（系统收口
+   *    时刻）。客户端只做倒计时展示、**不自己加天数**：口径变更时不会静默算错，
+   *    而「这张单还能再等多久」从猜测变成事实。
    */
   @Get("sessions/:id/approvals")
   @Roles(UserRole.ADMIN, UserRole.USER)
@@ -1298,9 +1400,12 @@ export class AgentController {
     assertAgentSessionAccess(user, session);
     const rows = await this.approvals.listForSession(id);
     return rows.map((row) =>
+      // C8：expiresAt 由服务端算（= createdAt + 本常量），客户端只展示倒计时、
+      // 不自己加天数——口径只有这一处来源，扫 TTL 的 expireStalePending 用的也是它。
       projectApprovalHistoryRow(
         row,
         this.approvals.isSessionGrantEligible(row.toolName),
+        AGENT_APPROVAL_TTL_MS,
       ),
     );
   }

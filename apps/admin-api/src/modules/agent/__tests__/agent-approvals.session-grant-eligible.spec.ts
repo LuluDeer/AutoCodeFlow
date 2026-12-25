@@ -136,6 +136,9 @@ describe("R295-B · GET sessions/:id/approvals 投影 sessionGrantEligible", () 
     "decidedAt",
     "consumedAt",
     "createdAt",
+    // C8：时效（服务端算好的绝对值）+ 系统收口时刻（仅 expired 行非空）。
+    "expiresAt",
+    "expiredAt",
   ] as const;
 
   /** 管理面字段：白名单投影后**不允许**出现在响应里。 */
@@ -145,7 +148,6 @@ describe("R295-B · GET sessions/:id/approvals 投影 sessionGrantEligible", () 
     "revokedBy",
     "requiredApprovers",
     "cosignStatus",
-    "expiresAt",
   ] as const;
 
   const ADMIN = {

@@ -40,6 +40,15 @@ export interface SessionApprovalHistoryRow {
   decidedAt: string | null;
   consumedAt: string | null;
   createdAt: string | null;
+  /**
+   * C8：时效到期时刻（中台算好的绝对值）。
+   *
+   * 与 `createdAt` 分开两个字段：`createdAt + 7 天` 是**客户端的猜测**，而口径在
+   * 服务端；只有服务端给的 `expiresAt` 才能当事实用。null = 旧中台没给。
+   */
+  expiresAt: string | null;
+  /** C8：系统收口时刻；仅 `status='expired'` 时非 null（后端 `expiredAt`）。 */
+  expiredAt: string | null;
 }
 
 /** 历史小节里的一句话结论（只描述**已决**行）。 */
@@ -165,6 +174,9 @@ export function normalizeApprovalHistoryRowView(row: unknown): SessionApprovalHi
     decidedAt: timeText(row.decidedAt),
     consumedAt: timeText(row.consumedAt),
     createdAt: timeText(row.createdAt),
+    // C8：时效两列逐列白名单；坏值/缺键 → null（「未提供时效」，不猜）。
+    expiresAt: timeText(row.expiresAt),
+    expiredAt: timeText(row.expiredAt),
   };
 }
 

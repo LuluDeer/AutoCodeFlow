@@ -59,6 +59,9 @@ function serverRow(overrides: Record<string, unknown> = {}): Record<string, unkn
     decidedAt: '2026-01-02T03:04:05.000Z',
     consumedAt: '2026-01-02T03:05:00.000Z',
     createdAt: '2026-01-02T03:00:00.000Z',
+    // C8：中台已经下发服务端算好的绝对值（= createdAt + TTL）；本层只做归一。
+    expiresAt: '2026-01-09T03:00:00.000Z',
+    expiredAt: null,
     sessionGrantEligible: true,
     // 理论上后端已剔除；万一回归也不能在本层复活。
     policyFingerprint: 'c'.repeat(64),
@@ -107,6 +110,9 @@ async function main(): Promise<void> {
       'createdAt',
       'decidedAt',
       'decidedBy',
+      // C8：时效（服务端绝对值）与系统收口时刻从这一层起就要带出来。
+      'expiredAt',
+      'expiresAt',
       'preview',
       'reason',
       'scope',
@@ -168,6 +174,8 @@ async function main(): Promise<void> {
         reason: '',
         preview: null,
         consumedAt: undefined,
+        expiresAt: 'not-a-date',
+        expiredAt: 'not-a-date',
       }),
     ) as EmployeeSessionApprovalRow;
     assert.equal(row.status, 'unknown', '缺状态 → unknown，不假设 pending');
@@ -178,6 +186,9 @@ async function main(): Promise<void> {
     assert.equal(row.preview, null);
     assert.equal(row.consumedAt, null);
     assert.equal(row.createdAt, '2026-01-02T03:00:00.000Z', '合法时间保留');
+    // C8：时效两列同样逐列降级——坏时间 → null（不是「没有时效」，是「读不出来」）。
+    assert.equal(row.expiresAt, null, '坏 expiresAt 不得拿当前时间兜底');
+    assert.equal(row.expiredAt, null);
   });
 
   await check('Date 实例时间归一为 ISO 字符串（容器直连与序列化两条路同形）', () => {

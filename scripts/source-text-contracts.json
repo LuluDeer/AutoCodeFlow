@@ -2685,6 +2685,54 @@
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
       "dispositionNote": "**这条的源文本断言就是判据本身**，不是「顺手读源码」：C8 的缺陷形态是「协议登记了但实现没有 / 实现了但没登记」，而协议与实现之间没有任何编译期耦合 —— 只有把两侧的**文本集合**取出来才能对拍（import 符号做不到：路由注册是 express 运行时字符串）。故 keep-and-accept。⚠️ 脆弱点已被显式兜住：① 扫描器带结构下界（挂载数 / router 数 / 路由数 / desktop 文件数 / 字面量数），改扫描面会让它**红**而不是静默变空；② 变异自检证明「删一条登记」「多打一条路由」「retryable: false」都会红。若将来把 /api 路由搬进别的模块形态（如路由表常量），必须同批改 parseMounts / parseRouterSource 的正则与本次 specLine/needle。"
+    },
+    {
+      "id": "STC-156",
+      "tier": "P1",
+      "spec": "apps/admin-api/src/modules/agent/__tests__/agent-context-folds-endpoint.spec.ts",
+      "specLine": 489,
+      "needle": "const runtimeSource = readFileSync(",
+      "reads": [
+        "modules/agent/runtime/agent-runtime.service.ts"
+      ],
+      "asserts": "读 agent-runtime.service.ts 源文本，断言折叠失败两类错误前缀（context_not_converging / context_unrecoverable）确实写进 errorMessage，投影码表不是凭空造的",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "断言对象就是「写入口用了哪个字面量前缀」：投影侧按前缀分类，而前缀是拼进 errorMessage 的字符串，没有编译期符号可分（导出常量会把「历史数据里已有的旧前缀」与「新代码用的前缀」混成一个，反而失去对拍意义）⇒ 保留源文本扫描；若将来把前缀收进导出常量并断值，本条目可降级为 no-debt。",
+      "owner": "agent-runtime",
+      "reviewBy": "2027-03-31",
+      "triageStatus": "triaged"
+    },
+    {
+      "id": "STC-157",
+      "tier": "P2",
+      "spec": "apps/admin-api/src/modules/agent/__tests__/agent-session-queue-roles.spec.ts",
+      "specLine": 74,
+      "needle": "const source = readFileSync(",
+      "reads": [
+        "modules/agent/agent.controller.ts"
+      ],
+      "asserts": "读 agent.controller.ts 源文本，断言四个队列端点只委托 AgentQueueFactsService（端点层不许自己算全局数字），收窄只有一处",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "「端点层不许出现全局计数」是形态约束，运行时断言不出来（同一份 controller 算出的数字在运行时看起来完全正常）⇒ 只能读源码断调用形态；代价是 controller 重构换调用写法时会红，属可接受（改的是同一处，信号明确）。",
+      "owner": "arch-core",
+      "reviewBy": "2027-03-31",
+      "triageStatus": "triaged"
+    },
+    {
+      "id": "STC-158",
+      "tier": "P2",
+      "spec": "apps/admin-api/src/modules/employee/__tests__/employee-session-waiting-readface.spec.ts",
+      "specLine": 130,
+      "needle": "const source = readFileSync(",
+      "reads": [
+        "modules/employee/dto/employee-desk.dto.ts"
+      ],
+      "asserts": "读 employee-desk.dto.ts 源文本，断言 waitingFor: string | null 与 needsMe: boolean（必填、非可选）两列存在",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "ES2021 + useDefineForClassFields=false 下，无初始化器的 DTO 字段不是实例自有属性 ⇒ `new Dto()` 读不到键，只能读声明文本（与 agent 侧 DTO 契约 spec 同口径）；替代方案是给 DTO 加初始化器，但会改变序列化形态，不值得为一条断言改产物。",
+      "owner": "arch-core",
+      "reviewBy": "2027-03-31",
+      "triageStatus": "triaged"
     }
   ],
   "discipline": [

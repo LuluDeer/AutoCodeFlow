@@ -28,9 +28,10 @@ describe("AgentDeliverablesController · 路由与鉴权元数据", () => {
     );
   });
 
-  it("暴露 GET :sessionId/turns/:turnSeq、POST .../declared、POST .../changes", () => {
+  it("暴露 GET :sessionId（全部轮次摘要）、GET :sessionId/turns/:turnSeq、两个 POST", () => {
     const proto = AgentDeliverablesController.prototype;
     const routes: Array<[unknown, string, RequestMethod]> = [
+      [proto.getSessionDeliverableTurns, ":sessionId", RequestMethod.GET],
       [
         proto.getTurnDeliverables,
         ":sessionId/turns/:turnSeq",
@@ -53,15 +54,22 @@ describe("AgentDeliverablesController · 路由与鉴权元数据", () => {
     }
   });
 
-  it("三个 handler 把 sessionId/turnSeq/files/viewer 透传给 service", async () => {
+  it("四个 handler 把 sessionId/turnSeq/files/viewer 透传给 service", async () => {
     const view = { summary: { total: 0 }, items: [] };
+    const turnsView = { turns: [], truncated: false };
     const service = {
+      getSessionDeliverableTurns: jest.fn().mockResolvedValue(turnsView),
       getTurnDeliverables: jest.fn().mockResolvedValue(view),
       recordDeclared: jest.fn().mockResolvedValue(view),
       recordWorkspaceChanges: jest.fn().mockResolvedValue(view),
     };
     const controller = new AgentDeliverablesController(service as never);
     const files = [{ path: "src/a.ts" }];
+
+    await expect(
+      controller.getSessionDeliverableTurns(SID, alice),
+    ).resolves.toEqual(turnsView);
+    expect(service.getSessionDeliverableTurns).toHaveBeenCalledWith(SID, alice);
 
     await controller.getTurnDeliverables(SID, 3, alice);
     expect(service.getTurnDeliverables).toHaveBeenCalledWith(SID, 3, alice);

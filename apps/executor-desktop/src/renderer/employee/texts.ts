@@ -74,6 +74,13 @@ const ZH = {
   'employee.session.summary': '结果摘要',
   'employee.session.errorLabel': '错误',
   'employee.session.waitingFor': (v: string | number | boolean) => `等待：${v}`,
+  // R68-C2（Wave 32）：等待原因三态的人话（`waitingKind` 由中台派生）。
+  // 「在等你」与「系统自己会走」必须能一眼分开——同屏出现时这是唯一的区分点。
+  'employee.session.waitingApproval': '在等你批准后继续',
+  'employee.session.autoResumeCountdown': (sec: string | number | boolean, attempt: string | number | boolean) =>
+    `${sec} 秒后自动重试（第 ${attempt} 次）`,
+  'employee.session.autoResumePending': '系统会自动重试（无需你操作）',
+  'employee.session.needsMe': '在等我',
   'employee.session.toolCall': '工具调用',
   'employee.session.role.user': '我',
   'employee.session.role.assistant': '员工',
@@ -144,6 +151,41 @@ const ZH = {
   'employee.history.empty': '还没有历史提示词。',
   'employee.history.clear': '清空历史',
   'employee.history.cleared': '历史已清空',
+  // C3（Wave 32）：上下文折叠只读小节。全部是**事实描述**，不说「已优化」这类
+  // 让人以为模型记得更多的词——折叠就是「模型看到的变少了」。
+  'employee.fold.title': '上下文折叠',
+  'employee.fold.streak': (streak: string | number | boolean, limit: string | number | boolean, remaining: string | number | boolean) =>
+    `已连续 ${streak} 轮折叠后仍超窗（阈值 ${limit} 轮，再 ${remaining} 轮将终止会话）`,
+  'employee.fold.streakNoLimit': (streak: string | number | boolean) => `已连续 ${streak} 轮折叠后仍超窗`,
+  'employee.fold.converged': '会话已因「折叠后仍超窗」终止，不再调用模型',
+  'employee.fold.code.context_not_converging': '连续折叠仍超窗',
+  'employee.fold.code.context_unrecoverable': '上下文已超窗且折叠无效',
+  'employee.fold.code.unknown': '上下文问题',
+  'employee.fold.entry': (round: string | number | boolean, folded: string | number | boolean, before: string | number | boolean, after: string | number | boolean) =>
+    `第 ${round} 轮：折叠 ${folded} 条 → 摘要，token ${before} → ${after}`,
+  'employee.fold.entryPartial': (round: string | number | boolean, folded: string | number | boolean) =>
+    `第 ${round} 轮：折叠 ${folded} 条 → 摘要（token 计数缺失）`,
+  'employee.fold.entryBare': (round: string | number | boolean) => `第 ${round} 轮发生了折叠（明细字段缺失）`,
+  'employee.fold.truncated': (shown: string | number | boolean, total: string | number | boolean) =>
+    `仅显示最近 ${shown} 次折叠（本会话共 ${total} 次）`,
+  'employee.fold.dropped': (n: string | number | boolean) => `另有 ${n} 条账本记录无法解析，已略过`,
+  'employee.fold.loadFailed': '折叠账本读取失败',
+  // C5（Wave 32）：失败步骤徽标 + 自动续跑徽标（人话，不暴露 ·attempt= 这种结构）。
+  'employee.retry.failure': '模型调用失败',
+  'employee.retry.attempt': (a: string | number | boolean, b: string | number | boolean) => `第 ${a}/${b} 次尝试后放弃`,
+  'employee.retry.attemptUnknown': '放弃前的尝试次数未知',
+  'employee.retry.autoResume': '即将自动重试',
+  'employee.retry.autoResumeDetail': (seconds: string | number | boolean, n: string | number | boolean, kind: string | number | boolean) =>
+    `${seconds} 秒后第 ${n} 次重试（上次：${kind}）`,
+  'employee.retry.kind.rate_limit': '限流',
+  'employee.retry.kind.timeout': '超时',
+  'employee.retry.kind.auth': '鉴权失败',
+  'employee.retry.kind.context_length': '上下文超长',
+  'employee.retry.kind.bad_request': '请求被拒',
+  'employee.retry.kind.server': '服务端故障',
+  'employee.retry.kind.network': '网络中断',
+  'employee.retry.kind.canceled': '已取消',
+  'employee.retry.kind.unknown': '原因未知',
 } satisfies Record<string, TextEntry>;
 
 const EN = {
@@ -213,6 +255,12 @@ const EN = {
   'employee.session.summary': 'Result summary',
   'employee.session.errorLabel': 'Error',
   'employee.session.waitingFor': (v: string | number | boolean) => `Waiting: ${v}`,
+  // R68-C2（Wave 32）：waitingFor three states — "waiting on you" vs "it will retry by itself".
+  'employee.session.waitingApproval': 'Waiting for your approval to continue',
+  'employee.session.autoResumeCountdown': (sec: string | number | boolean, attempt: string | number | boolean) =>
+    `Retrying automatically in ${sec}s (attempt ${attempt})`,
+  'employee.session.autoResumePending': 'Retrying automatically (no action needed)',
+  'employee.session.needsMe': 'Needs me',
   'employee.session.toolCall': 'Tool call',
   'employee.session.role.user': 'Me',
   'employee.session.role.assistant': 'Employee',
@@ -283,6 +331,40 @@ const EN = {
   'employee.history.empty': 'No prompt history yet.',
   'employee.history.clear': 'Clear history',
   'employee.history.cleared': 'History cleared',
+  // C3 (Wave 32): context-folding read-only section — facts only.
+  'employee.fold.title': 'Context folding',
+  'employee.fold.streak': (streak: string | number | boolean, limit: string | number | boolean, remaining: string | number | boolean) =>
+    `Folded for ${streak} turns in a row and still over the window (threshold ${limit}; the session stops in ${remaining})`,
+  'employee.fold.streakNoLimit': (streak: string | number | boolean) => `Folded for ${streak} turns in a row and still over the window`,
+  'employee.fold.converged': 'Session stopped because folding could not fit the window; no further model calls',
+  'employee.fold.code.context_not_converging': 'Still over the window after folding',
+  'employee.fold.code.context_unrecoverable': 'Over the window and folding had no effect',
+  'employee.fold.code.unknown': 'Context issue',
+  'employee.fold.entry': (round: string | number | boolean, folded: string | number | boolean, before: string | number | boolean, after: string | number | boolean) =>
+    `Turn ${round}: folded ${folded} message(s) into a summary, tokens ${before} → ${after}`,
+  'employee.fold.entryPartial': (round: string | number | boolean, folded: string | number | boolean) =>
+    `Turn ${round}: folded ${folded} message(s) into a summary (token counts unavailable)`,
+  'employee.fold.entryBare': (round: string | number | boolean) => `Folding happened on turn ${round} (details unavailable)`,
+  'employee.fold.truncated': (shown: string | number | boolean, total: string | number | boolean) =>
+    `Showing the latest ${shown} fold(s) only (${total} in this session)`,
+  'employee.fold.dropped': (n: string | number | boolean) => `${n} ledger row(s) were unreadable and skipped`,
+  'employee.fold.loadFailed': 'Could not read the folding ledger',
+  // C5 (Wave 32): failure badge + auto-resume badge (plain words, no raw prefix).
+  'employee.retry.failure': 'Model call failed',
+  'employee.retry.attempt': (a: string | number | boolean, b: string | number | boolean) => `Gave up after attempt ${a}/${b}`,
+  'employee.retry.attemptUnknown': 'Number of attempts before giving up is unknown',
+  'employee.retry.autoResume': 'Retrying automatically soon',
+  'employee.retry.autoResumeDetail': (seconds: string | number | boolean, n: string | number | boolean, kind: string | number | boolean) =>
+    `Retry #${n} in ${seconds}s (last failure: ${kind})`,
+  'employee.retry.kind.rate_limit': 'rate limited',
+  'employee.retry.kind.timeout': 'timed out',
+  'employee.retry.kind.auth': 'authentication failed',
+  'employee.retry.kind.context_length': 'context too long',
+  'employee.retry.kind.bad_request': 'request rejected',
+  'employee.retry.kind.server': 'server error',
+  'employee.retry.kind.network': 'network interrupted',
+  'employee.retry.kind.canceled': 'cancelled',
+  'employee.retry.kind.unknown': 'unknown reason',
 } satisfies Record<keyof typeof ZH, TextEntry>;
 
 export type EmployeeTextKey = keyof typeof ZH;
@@ -300,4 +382,52 @@ export function tEmployee(key: EmployeeTextKey, ...args: (string | number | bool
   const entry = EMPLOYEE_TEXTS[locale][key] as TextEntry;
   if (typeof entry === 'function') return entry(...args);
   return entry ?? key;
+}
+
+/**
+ * C5（Wave 32）：失败分类令牌 → 人话。
+ *
+ * 为什么要一个**函数**而不是让调用点自己查表：词表外的令牌（服务端将来新增一类）
+ * 必须落到「原因未知」，而不是把 `quota_exhausted` 这种内部令牌直接显示给员工。
+ * 词表本身在两个模块里各有一份（服务端 `LLM_FAILURE_KINDS` / 桌面
+ * `CLIENT_LLM_FAILURE_KINDS`），这里只负责「令牌 → 文案」，不参与分类判定。
+ */
+export function tRetryKind(kind: string): string {
+  switch (kind) {
+    case 'rate_limit':
+      return tEmployee('employee.retry.kind.rate_limit');
+    case 'timeout':
+      return tEmployee('employee.retry.kind.timeout');
+    case 'auth':
+      return tEmployee('employee.retry.kind.auth');
+    case 'context_length':
+      return tEmployee('employee.retry.kind.context_length');
+    case 'bad_request':
+      return tEmployee('employee.retry.kind.bad_request');
+    case 'server':
+      return tEmployee('employee.retry.kind.server');
+    case 'network':
+      return tEmployee('employee.retry.kind.network');
+    case 'canceled':
+      return tEmployee('employee.retry.kind.canceled');
+    default:
+      return tEmployee('employee.retry.kind.unknown');
+  }
+}
+
+/**
+ * C3（Wave 32）：上下文失败**受控码** → 人话。
+ *
+ * 只认服务端投影出来的两个码；正文（`detail`）原样展示、**不做**正则解析——
+ * 受控的是码，不是那句话。
+ */
+export function tContextFoldCode(code: string): string {
+  switch (code) {
+    case 'context_not_converging':
+      return tEmployee('employee.fold.code.context_not_converging');
+    case 'context_unrecoverable':
+      return tEmployee('employee.fold.code.context_unrecoverable');
+    default:
+      return tEmployee('employee.fold.code.unknown');
+  }
 }
