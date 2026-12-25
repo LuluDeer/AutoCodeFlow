@@ -17,6 +17,15 @@ import type {
 import { initialLoad, type LeftTab, type LoadState } from './shared';
 import { pushPromptHistoryEntry } from './promptHistory';
 import { mergeSessionPages, sessionPageSummary, SESSION_PAGE_SIZE } from './session-paging';
+import { prepareSessionSearchInput, type EmployeeSessionSearchHitView } from './employee-session-search-view';
+import {
+  archivedSessionIdsOf,
+  archivedThreadIdsOf,
+  SESSION_ARCHIVE_PAGE_SIZE,
+  type EmployeeSessionArchiveView,
+} from './employee-session-archive-view';
+import { tSessionSearch } from './employee-session-search-texts';
+import { tSessionArchive } from './employee-session-archive-texts';
 import { rememberEmployeeAttentionSessions } from '../components/shell/employee-attention';
 import { tEmployee } from './texts';
 
@@ -44,6 +53,34 @@ export function useEmployeeDesk(active: boolean) {
   const [notice, setNotice] = useState<string | null>(null);
   const [applyFor, setApplyFor] = useState<string | null>(null);
   const [applyReason, setApplyReason] = useState('');
+
+  // ── C1 会话全文检索（跨员工）状态 ─────────────────────────────────────────
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchRole, setSearchRole] = useState('');
+  const [searchItems, setSearchItems] = useState<EmployeeSessionSearchHitView[]>([]);
+  const [searchNextCursor, setSearchNextCursor] = useState<string | null>(null);
+  const [searchTotal, setSearchTotal] = useState<number | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchLoadingMore, setSearchLoadingMore] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchSearched, setSearchSearched] = useState(false);
+  const [searchResolving, setSearchResolving] = useState(false);
+  const [searchResolveError, setSearchResolveError] = useState<string | null>(null);
+  /** 命中定位后的目标步骤：传给 SessionPane 滚动 + 短暂高亮。 */
+  const [focusSeq, setFocusSeq] = useState<number | null>(null);
+
+  // ── C2 会话归档状态（只读归档视图；无撤销） ──────────────────────────────
+  const [archivesOpen, setArchivesOpen] = useState(false);
+  const [archives, setArchives] = useState<LoadState<EmployeeSessionArchiveView[]>>(initialLoad);
+  const [archivesTotal, setArchivesTotal] = useState(0);
+  const [archivesHasMore, setArchivesHasMore] = useState(false);
+  const [archivesLoadingMore, setArchivesLoadingMore] = useState(false);
+  const [archivesLoadMoreError, setArchivesLoadMoreError] = useState<string | null>(null);
+  const [archivedThreadIds, setArchivedThreadIds] = useState<string[]>([]);
+  const [archivedSessionIds, setArchivedSessionIds] = useState<string[]>([]);
+  const [archivingThreadId, setArchivingThreadId] = useState<string | null>(null);
+
   const aliveRef = useRef(true);
   // 会话分页：seq 防先发后到（切员工/刷新即递增），items/page/hasMore 用 ref 镜像
   // 以便「加载更多」在闭包里读到最新值（state 会在两次渲染间落后）。
@@ -53,6 +90,19 @@ export function useEmployeeDesk(active: boolean) {
   const sessionsItemsRef = useRef<EmployeeSessionItemView[]>([]);
   const sessionsLoadingMoreRef = useRef(false);
   const sessionsEmployeeRef = useRef<string | null>(null);
+  // C1 检索：seq 防先发后到（新检索作废旧响应）；并发/解析标记用 ref 镜像。
+  const searchSeqRef = useRef(0);
+  const searchLoadingMoreRef = useRef(false);
+  const searchResolvingRef = useRef(false);
+  const resolvedEmployeeIdsRef = useRef<Map<string, string>>(new Map());
+  // C2 归档：seq + 员工游标 + 分页 + 归档中互斥。
+  const archivesSeqRef = useRef(0);
+  const archivesEmployeeRef = useRef<string | null>(null);
+  const archivesPageRef = useRef(0);
+  const archivesHasMoreRef = useRef(false);
+  const archivesLoadingMoreRef = useRef(false);
+  const archivedIdsEmployeeRef = useRef<string | null>(null);
+  const archivingRef = useRef(false);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -250,6 +300,301 @@ export function useEmployeeDesk(active: boolean) {
     }
   }, [commitSessions]);
 
+  // ── C1：会话全文检索（跨员工）动作 ────────────────────────────────────────
+
+  const openSearch = useCallback(() => {
+    setSearchResolveError(null);
+    setSearchOpen(true);
+  }, []);
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    setSearchResolveError(null);
+  }, []);
+
+  /** 新检索：重置列表/游标，旧的在飞响应按 seq 丢弃；空 q 不发请求。 */
+  const runSearch = useCallback(async () => {
+    const prepared = prepareSessionSearchInput({
+      q: searchQuery,
+      role: searchRole || undefined,
+      limit: 20,
+    });
+    if (!prepared) {
+      searchSeqRef.current += 1;
+      setSearchError(tSessionSearch('search.noQuery'));
+      setSearchSearched(false);
+      setSearchItems([]);
+      setSearchNextCursor(null);
+      setSearchTotal(null);
+      return;
+    }
+    searchSeqRef.current += 1;
+    const seq = searchSeqRef.current;
+    setSearchLoading(true);
+    setSearchError(null);
+    setSearchResolveError(null);
+    setSearchSearched(true);
+    try {
+      const page = await api.searchEmployeeSessionMessages(prepared);
+      if (!aliveRef.current || searchSeqRef.current !== seq) return;
+      setSearchItems(page.items);
+      setSearchNextCursor(page.nextCursor);
+      setSearchTotal(typeof page.total === 'number' ? page.total : null);
+    } catch (err) {
+      if (!aliveRef.current || searchSeqRef.current !== seq) return;
+      setSearchError(api.employeeErrorMessage(err));
+      setSearchItems([]);
+      setSearchNextCursor(null);
+      setSearchTotal(null);
+    } finally {
+      if (aliveRef.current && searchSeqRef.current === seq) setSearchLoading(false);
+    }
+  }, [searchQuery, searchRole]);
+
+  /** 加载更多：nextCursor 原样透传，按 sessionId+seq 去重追加，失败保留旧列表。 */
+  const loadMoreSearch = useCallback(async () => {
+    const cursor = searchNextCursor;
+    if (!cursor || searchLoadingMoreRef.current) return;
+    const prepared = prepareSessionSearchInput({
+      q: searchQuery,
+      role: searchRole || undefined,
+      cursor,
+      limit: 20,
+    });
+    if (!prepared) return;
+    const seq = searchSeqRef.current;
+    searchLoadingMoreRef.current = true;
+    setSearchLoadingMore(true);
+    setSearchError(null);
+    try {
+      const page = await api.searchEmployeeSessionMessages(prepared);
+      if (!aliveRef.current || searchSeqRef.current !== seq) return;
+      setSearchItems((prev) => {
+        const seen = new Set(prev.map((item) => `${item.sessionId}:${item.seq}`));
+        const merged = [...prev];
+        for (const item of page.items) {
+          const key = `${item.sessionId}:${item.seq}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          merged.push(item);
+        }
+        return merged;
+      });
+      setSearchNextCursor(page.nextCursor);
+      if (typeof page.total === 'number') setSearchTotal(page.total);
+    } catch (err) {
+      if (aliveRef.current && searchSeqRef.current === seq) {
+        setSearchError(api.employeeErrorMessage(err));
+      }
+    } finally {
+      searchLoadingMoreRef.current = false;
+      if (aliveRef.current) setSearchLoadingMore(false);
+    }
+  }, [searchQuery, searchRole, searchNextCursor]);
+
+  /**
+   * 打开会话并（可选）定位到 seq：设置 selectedId / leftTab / openSessionId，
+   * 并把 focusSeq 交给 SessionPane。搜索命中只有 sessionId，调用前必须先解析 employeeId。
+   */
+  const openSessionAt = useCallback(
+    (employeeId: string, sessionId: string, seq?: number | null) => {
+      if (!employeeId || !sessionId) return;
+      setSelectedId(employeeId);
+      setLeftTab('mine');
+      setOpenSessionId(sessionId);
+      setFocusSeq(typeof seq === 'number' && Number.isFinite(seq) && seq >= 0 ? seq : null);
+      setDraft('');
+    },
+    [],
+  );
+
+  /** 普通打开历史会话：清掉上一次检索定位的 focusSeq，避免误滚。 */
+  const openSession = useCallback((sessionId: string) => {
+    setOpenSessionId(sessionId);
+    setFocusSeq(null);
+    setDraft('');
+  }, []);
+
+  /**
+   * 点击搜索命中：先用会话详情原始响应解析 employeeId（session.contextJson.employeeId），
+   * 拿不到 → 明确提示且不跳转；解析到但不在我的员工列表 → 刷新一次列表再判断。
+   */
+  const openSearchHit = useCallback(
+    async (hit: EmployeeSessionSearchHitView): Promise<void> => {
+      if (searchResolvingRef.current) return;
+      searchResolvingRef.current = true;
+      setSearchResolving(true);
+      setSearchResolveError(null);
+      try {
+        let employeeId = resolvedEmployeeIdsRef.current.get(hit.sessionId) ?? null;
+        if (!employeeId) {
+          employeeId = await api.resolveEmployeeSessionEmployeeId(hit.sessionId);
+          if (employeeId) resolvedEmployeeIdsRef.current.set(hit.sessionId, employeeId);
+        }
+        if (!aliveRef.current) return;
+        if (!employeeId) {
+          setSearchResolveError(tSessionSearch('search.resolveFailed'));
+          return;
+        }
+        let mineItems = mine.data ?? [];
+        if (!mineItems.some((employee) => employee.employeeId === employeeId)) {
+          const page = await api.listMyEmployees();
+          if (!aliveRef.current) return;
+          setMine({ data: page.items, loading: false, error: null });
+          mineItems = page.items;
+        }
+        if (!mineItems.some((employee) => employee.employeeId === employeeId)) {
+          setSearchResolveError(tSessionSearch('search.resolveFailed'));
+          return;
+        }
+        setSearchOpen(false);
+        setSearchResolveError(null);
+        openSessionAt(employeeId, hit.sessionId, hit.seq);
+      } catch (err) {
+        if (aliveRef.current) setSearchResolveError(api.employeeErrorMessage(err));
+      } finally {
+        searchResolvingRef.current = false;
+        if (aliveRef.current) setSearchResolving(false);
+      }
+    },
+    [mine.data, openSessionAt],
+  );
+
+  // ── C2：会话归档动作（create / list / get；后端无撤销端点，不做 undo） ────
+
+  /** 按当前员工加载归档列表第 1 页；切员工/刷新时旧响应按 seq 丢弃。 */
+  const loadArchives = useCallback(
+    async (employeeId?: string | null): Promise<void> => {
+      const target = employeeId ?? selectedId;
+      if (!target) return;
+      archivesEmployeeRef.current = target;
+      archivesSeqRef.current += 1;
+      const seq = archivesSeqRef.current;
+      archivesPageRef.current = 0;
+      archivesHasMoreRef.current = false;
+      archivesLoadingMoreRef.current = false;
+      setArchivesHasMore(false);
+      setArchivesLoadingMore(false);
+      setArchivesLoadMoreError(null);
+      setArchives({ data: null, loading: true, error: null });
+      try {
+        const page = await api.listEmployeeSessionArchives(
+          target,
+          1,
+          SESSION_ARCHIVE_PAGE_SIZE,
+        );
+        if (!aliveRef.current || archivesSeqRef.current !== seq) return;
+        archivesPageRef.current = page.page;
+        const more = page.items.length > 0 && page.page * page.pageSize < page.total;
+        archivesHasMoreRef.current = more;
+        setArchives({ data: page.items, loading: false, error: null });
+        setArchivesTotal(page.total);
+        setArchivesHasMore(more);
+      } catch (err) {
+        if (aliveRef.current && archivesSeqRef.current === seq) {
+          setArchives({ data: null, loading: false, error: api.employeeErrorMessage(err) });
+        }
+      }
+    },
+    [selectedId],
+  );
+
+  /** 归档列表「加载更多」：page+1，按归档 id 去重追加；失败保留旧列表只置错误。 */
+  const loadMoreArchives = useCallback(async () => {
+    const employeeId = archivesEmployeeRef.current;
+    if (!employeeId || archivesLoadingMoreRef.current || !archivesHasMoreRef.current) return;
+    const seq = archivesSeqRef.current;
+    const nextPage = archivesPageRef.current + 1;
+    archivesLoadingMoreRef.current = true;
+    setArchivesLoadingMore(true);
+    setArchivesLoadMoreError(null);
+    try {
+      const page = await api.listEmployeeSessionArchives(
+        employeeId,
+        nextPage,
+        SESSION_ARCHIVE_PAGE_SIZE,
+      );
+      if (!aliveRef.current || archivesSeqRef.current !== seq) return;
+      archivesPageRef.current = Math.max(nextPage, page.page);
+      setArchives((prev) => {
+        const prevItems = prev.data ?? [];
+        const seen = new Set(prevItems.map((item) => item.id));
+        const merged = [...prevItems];
+        for (const item of page.items) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+          merged.push(item);
+        }
+        return { ...prev, data: merged, error: null };
+      });
+      setArchivesTotal(page.total);
+      const more = page.items.length > 0 && page.page * page.pageSize < page.total;
+      archivesHasMoreRef.current = more;
+      setArchivesHasMore(more);
+    } catch (err) {
+      if (aliveRef.current && archivesSeqRef.current === seq) {
+        setArchivesLoadMoreError(api.employeeErrorMessage(err));
+      }
+    } finally {
+      archivesLoadingMoreRef.current = false;
+      if (aliveRef.current) setArchivesLoadingMore(false);
+    }
+  }, []);
+
+  /**
+   * 已归档徽标集合：按当前员工拉一页归档（最多 100 条）。徽标是增强信息，
+   * 失败/旧 api 替身缺方法都静默，不打断会话列表。
+   */
+  const refreshArchivedIds = useCallback(async (employeeId: string): Promise<void> => {
+    if (typeof api.listEmployeeSessionArchives !== 'function') return;
+    archivedIdsEmployeeRef.current = employeeId;
+    setArchivedThreadIds([]);
+    setArchivedSessionIds([]);
+    try {
+      const page = await api.listEmployeeSessionArchives(employeeId, 1, 100);
+      if (!aliveRef.current || archivedIdsEmployeeRef.current !== employeeId) return;
+      setArchivedThreadIds(archivedThreadIdsOf(page.items));
+      setArchivedSessionIds(archivedSessionIdsOf(page.items));
+    } catch {
+      // 徽标失败静默：会话列表照常可用。
+    }
+  }, []);
+
+  /** 归档一个会话线程（调用方已做二次确认）。成功后本地标记 + 刷新归档视图。 */
+  const archiveSession = useCallback(
+    async (session: EmployeeSessionItemView): Promise<boolean> => {
+      const threadId = session.threadId;
+      if (!threadId) {
+        flashNotice(tSessionArchive('archive.missingThread'));
+        return false;
+      }
+      if (archivingRef.current) return false;
+      archivingRef.current = true;
+      setArchivingThreadId(threadId);
+      try {
+        await api.archiveEmployeeSession(threadId);
+        if (!aliveRef.current) return false;
+        setArchivedThreadIds((prev) => (prev.includes(threadId) ? prev : [...prev, threadId]));
+        setArchivedSessionIds((prev) =>
+          prev.includes(session.sessionId) ? prev : [...prev, session.sessionId],
+        );
+        flashNotice(tSessionArchive('archive.success'));
+        if (archivesOpen) void loadArchives(selectedId);
+        return true;
+      } catch (err) {
+        flashNotice(api.employeeErrorMessage(err));
+        return false;
+      } finally {
+        archivingRef.current = false;
+        if (aliveRef.current) setArchivingThreadId(null);
+      }
+    },
+    [archivesOpen, flashNotice, loadArchives, selectedId],
+  );
+
+  const openArchives = useCallback(() => setArchivesOpen(true), []);
+  const closeArchives = useCallback(() => setArchivesOpen(false), []);
+
   // 取消选中（返回左栏空态）时清空会话面，别让上一位员工的标题留在屏上。
   useEffect(() => {
     if (selectedId) return;
@@ -264,14 +609,28 @@ export function useEmployeeDesk(active: boolean) {
     void loadEmployeeSide(selectedId);
   }, [active, auth, selectedId, loadEmployeeSide]);
 
+  // C2：切员工时刷新「已归档」徽标集合（静默增强，不阻塞主列表）。
+  useEffect(() => {
+    if (!active || auth !== 'authed' || !selectedId) return;
+    void refreshArchivedIds(selectedId);
+  }, [active, auth, selectedId, refreshArchivedIds]);
+
+  // 归档抽屉打开 / 当前员工变化 → 拉第 1 页（关闭时不请求）。
+  useEffect(() => {
+    if (!archivesOpen || !selectedId) return;
+    void loadArchives(selectedId);
+  }, [archivesOpen, selectedId, loadArchives]);
+
   const selectEmployee = (employeeId: string) => {
     setSelectedId(employeeId);
     setOpenSessionId(null);
+    setFocusSeq(null);
     setDraft('');
   };
 
   const newSession = () => {
     setOpenSessionId(null);
+    setFocusSeq(null);
     setDraft('');
   };
 
@@ -332,6 +691,7 @@ export function useEmployeeDesk(active: boolean) {
       pushPromptHistoryEntry(selected.employeeId, prompt);
       setDraft('');
       setOpenSessionId(sessionId);
+      setFocusSeq(null);
       await loadEmployeeSide(selected.employeeId);
     } catch (err) {
       flashNotice(api.employeeErrorMessage(err));
@@ -390,5 +750,43 @@ export function useEmployeeDesk(active: boolean) {
     cancelRequest,
     startDraft,
     onSessionStatus,
+    // C1：会话检索 + 命中定位
+    focusSeq,
+    searchOpen,
+    openSearch,
+    closeSearch,
+    searchQuery,
+    setSearchQuery,
+    searchRole,
+    setSearchRole,
+    searchItems,
+    searchNextCursor,
+    searchTotal,
+    searchLoading,
+    searchLoadingMore,
+    searchError,
+    searchSearched,
+    searchResolving,
+    searchResolveError,
+    runSearch,
+    loadMoreSearch,
+    openSearchHit,
+    openSessionAt,
+    openSession,
+    // C2：会话归档（只读归档视图，无撤销）
+    archivesOpen,
+    openArchives,
+    closeArchives,
+    archives,
+    archivesTotal,
+    archivesHasMore,
+    archivesLoadingMore,
+    archivesLoadMoreError,
+    archivedThreadIds,
+    archivedSessionIds,
+    archivingThreadId,
+    loadArchives,
+    loadMoreArchives,
+    archiveSession,
   };
 }

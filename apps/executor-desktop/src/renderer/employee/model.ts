@@ -66,6 +66,8 @@ export interface AccessRequestView {
 
 export interface EmployeeSessionItemView {
   sessionId: string;
+  /** 员工线程 id（后端 EmployeeDeskSessionItemDto 已有；旧数据缺省）。归档按它归属。 */
+  threadId?: string;
   title: string | null;
   status: string;
   createdAt: string | null;
@@ -233,8 +235,10 @@ export function normalizeAccessRequest(row: Record<string, unknown>): AccessRequ
 export function normalizeSessionItem(row: Record<string, unknown>): EmployeeSessionItemView | null {
   const sessionId = str(row.sessionId);
   if (!sessionId) return null;
+  const threadId = str(row.threadId);
   return {
     sessionId,
+    ...(threadId ? { threadId } : {}),
     title: str(row.title),
     status: str(row.status) ?? 'unknown',
     createdAt: str(row.createdAt),

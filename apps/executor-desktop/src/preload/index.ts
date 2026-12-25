@@ -865,7 +865,7 @@ async function invokeSettings<T>(invoke: () => Promise<unknown>): Promise<Settin
 // A-BRIDGE：连接中台高级操作（用户 JWT 管理面）。与 localAgent 同款 envelope
 // 归一 + 字段白名单投影；channel 一律在下方具名方法里以字面量绑定 thunk。
 // ─────────────────────────────────────────────────────────────────────────────
-type AcfConsoleResult<T> = { ok: true; data: T } | { ok: false; error: string };
+type AcfConsoleResult<T> = { ok: true; data: T } | { ok: false; error: string; status?: number };
 interface AcfSessionViewLike {
   username: string;
   role: string;
@@ -936,7 +936,12 @@ async function invokeAcfConsole<T>(
     const res: unknown = await invoke();
     if (!isLocalRecord(res) || res.ok !== true) {
       const error = isLocalRecord(res) ? safeLocalText(res.error, 300) : '';
-      return { ok: false, error: error || 'acf_console_failed' };
+      const status = isLocalRecord(res) && typeof res.status === 'number' ? res.status : undefined;
+      return {
+        ok: false,
+        error: error || 'acf_console_failed',
+        ...(status === undefined ? {} : { status }),
+      };
     }
     return { ok: true, data: project(res.data) };
   } catch {
@@ -1477,6 +1482,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // runtime / health / workDir 三段（不带 config 与 recentLogs）；渲染层
   // 因此不必自己探 /health 或 statfs（那会形成第二套真值源）。
   getHealthPanel: () => ipcRenderer.invoke('diagnostics:health-panel'),
+  // Wave 25 C12：诊断包导出（脱敏 zip，本地保存，不上传）。
+  exportDiagnosticsBundle: () => ipcRenderer.invoke('acfConsole:diagnosticsExportBundle'),
   // TR-08：最近一次系统通知不可用的原因（isSupported=false / show() 抛错）。
   // 只读布尔级状态；设置页据此在「系统通知」下方显示应用内降级提示。
   getNotifierFailure: () => ipcRenderer.invoke('notifier:get-last-failure'),
@@ -2999,6 +3006,123 @@ contextBridge.exposeInMainWorld('electronAPI', {
           ipcRenderer.invoke('acfConsole:employeeLocalFileAsk', {
             sessionId: asString(value.sessionId, 64),
             question: asString(value.question, 4000),
+          }),
+        (data) => data,
+      );
+    },
+    // Wave 25 C1：员工会话全文检索（跨会话命中 + seq 定位）。
+    employeeSessionSearch: (input: {
+      q: string;
+      role?: string;
+      tool?: string;
+      from?: string;
+      to?: string;
+      cursor?: string;
+      limit?: number;
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionSearch', {
+            q: asString(value.q, 100),
+            ...(typeof value.role === 'string' ? { role: asString(value.role, 40) } : {}),
+            ...(typeof value.tool === 'string' ? { tool: asString(value.tool, 120) } : {}),
+            ...(typeof value.from === 'string' ? { from: asString(value.from, 64) } : {}),
+            ...(typeof value.to === 'string' ? { to: asString(value.to, 64) } : {}),
+            ...(typeof value.cursor === 'string' ? { cursor: asString(value.cursor, 512) } : {}),
+            ...(typeof value.limit === 'number' && Number.isFinite(value.limit)
+              ? { limit: Math.max(1, Math.min(50, Math.trunc(value.limit))) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    // Wave 25 C2：员工会话归档（创建/列表/详情；后端无撤销端点）。
+    employeeSessionArchiveCreate: (input: { threadId: string; summary?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionArchiveCreate', {
+            threadId: asString(value.threadId, 64),
+            ...(typeof value.summary === 'string' ? { summary: asString(value.summary, 4000) } : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionArchiveList: (input?: {
+      employeeId?: string;
+      page?: number;
+      pageSize?: number;
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionArchiveList', {
+            ...(typeof value.employeeId === 'string'
+              ? { employeeId: asString(value.employeeId, 64) }
+              : {}),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeSessionArchiveGet: (input: { id: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionArchiveGet', {
+            id: asString(value.id, 64),
+          }),
+        (data) => data,
+      );
+    },
+    // Wave 25 C3：员工/授权维度审计时间线（只读；403 独立态）。
+    employeeAuditResource: (input: {
+      resource: 'employee' | 'employee_grant' | 'employee_grant_request';
+      resourceId: string;
+      page?: number;
+      pageSize?: number;
+      action?: string;
+      result?: 'success' | 'failure';
+    }) => {
+      const value = acfInput(input);
+      const resource =
+        value.resource === 'employee' ||
+        value.resource === 'employee_grant' ||
+        value.resource === 'employee_grant_request'
+          ? value.resource
+          : '';
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeAuditResource', {
+            resource,
+            resourceId: asString(value.resourceId, 64),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+            ...(typeof value.action === 'string' ? { action: asString(value.action, 120) } : {}),
+            ...(value.result === 'success' || value.result === 'failure'
+              ? { result: value.result }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    // Wave 25 C8：员工在岗时段只读。
+    employeeWorkScheduleGet: (input: { employeeId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeWorkScheduleGet', {
+            employeeId: asString(value.employeeId, 64),
           }),
         (data) => data,
       );

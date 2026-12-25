@@ -495,6 +495,8 @@ async def register_executor() -> bool:
                 response.status_code,
                 body_summary,
             )
+            # F-2: 结构化注册判定（/health/admin-status 据此给 desktop 消费）。
+            health.record_registration(False)
             return False
         # R9 (round-9, W3 parity with executor-node main.ts): the
         # register response carries the stored tokenHash (N26) — adopt
@@ -512,11 +514,13 @@ async def register_executor() -> bool:
             pass
         logger.info('Registered to admin-api')
         _register_succeeded = True  # E-15: 成功置位 → 补注册收敛
+        health.record_registration(True)
         return True
     except Exception as e:
         # SEC-NEW-3 (N41 parity): register failure is recoverable — the
         # on_token_acquired hook re-registers once _fetch_token succeeds.
         logger.warning(f'Register failed (will re-register with rich metadata on next token acquisition): {e}')
+        health.record_registration(False)
         return False
 
 

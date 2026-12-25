@@ -31,6 +31,20 @@ import {
   type TaskBoardItemView,
 } from './model';
 import { tEmployee } from './texts';
+import { tSessionSearch } from './employee-session-search-texts';
+import {
+  employeeIdFromSessionDetail,
+  normalizeSessionSearchResult,
+  prepareSessionSearchInput,
+  type EmployeeSessionSearchInput,
+  type EmployeeSessionSearchResultView,
+} from './employee-session-search-view';
+import {
+  normalizeEmployeeSessionArchivePage,
+  normalizeEmployeeSessionArchiveView,
+  type EmployeeSessionArchivePageView,
+  type EmployeeSessionArchiveView,
+} from './employee-session-archive-view';
 import {
   normalizeSessionPage,
   SESSION_PAGE_SIZE,
@@ -140,6 +154,74 @@ export async function listSessions(
   const view = normalizeSessionPage(
     await callData('employeeListSessions', [{ employeeId, page, pageSize }]),
     { page, pageSize },
+  );
+  if (!view) throw new Error(tEmployee('employee.error.badShape'));
+  return view;
+}
+
+/**
+ * C1：跨员工会话的消息全文检索（走新桥 `employeeSessionSearch`）。
+ * q 去空白后为空 → 直接报错不发请求；limit 钳 1..50；cursor 原样透传。
+ */
+export async function searchEmployeeSessionMessages(
+  input: EmployeeSessionSearchInput,
+): Promise<EmployeeSessionSearchResultView> {
+  const prepared = prepareSessionSearchInput(input);
+  if (!prepared) throw new Error(tSessionSearch('search.noQuery'));
+  const view = normalizeSessionSearchResult(await callData('employeeSessionSearch', [prepared]));
+  if (!view) throw new Error(tEmployee('employee.error.badShape'));
+  return view;
+}
+
+/**
+ * C1：搜索命中只有 sessionId —— 从会话详情原始响应解析 employeeId
+ * （`session.contextJson.employeeId`，employee_chat 建会话时服务端写入）。
+ * 取不到 → null；调用方必须给明确提示且不得跳转。
+ */
+export async function resolveEmployeeSessionEmployeeId(
+  sessionId: string,
+): Promise<string | null> {
+  const raw = await callData('employeeSessionDetail', [{ sessionId }]);
+  return employeeIdFromSessionDetail(raw);
+}
+
+/** C2：归档一个自己的员工线程（threadId 必填；summary 省略由后端生成确定性摘要）。 */
+export async function archiveEmployeeSession(
+  threadId: string,
+  summary?: string,
+): Promise<EmployeeSessionArchiveView> {
+  const input: Record<string, unknown> = { threadId };
+  if (typeof summary === 'string' && summary.trim()) input.summary = summary.trim();
+  const view = normalizeEmployeeSessionArchiveView(
+    await callData('employeeSessionArchiveCreate', [input]),
+  );
+  if (!view) throw new Error(tEmployee('employee.error.badShape'));
+  return view;
+}
+
+/** C2：我的员工会话归档列表（可按 employeeId 过滤；只读，无撤销）。 */
+export async function listEmployeeSessionArchives(
+  employeeId?: string,
+  page?: number,
+  pageSize?: number,
+): Promise<EmployeeSessionArchivePageView> {
+  const input: Record<string, unknown> = {};
+  if (employeeId) input.employeeId = employeeId;
+  if (typeof page === 'number') input.page = page;
+  if (typeof pageSize === 'number') input.pageSize = pageSize;
+  const view = normalizeEmployeeSessionArchivePage(
+    await callData('employeeSessionArchiveList', [input]),
+  );
+  if (!view) throw new Error(tEmployee('employee.error.badShape'));
+  return view;
+}
+
+/** C2：归档详情（他人线程与不存在同形 404，错误文案原样透传）。 */
+export async function getEmployeeSessionArchive(
+  id: string,
+): Promise<EmployeeSessionArchiveView> {
+  const view = normalizeEmployeeSessionArchiveView(
+    await callData('employeeSessionArchiveGet', [{ id }]),
   );
   if (!view) throw new Error(tEmployee('employee.error.badShape'));
   return view;

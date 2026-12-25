@@ -313,7 +313,7 @@ type _WorkspaceFileChangePayloadIsClosed = Assert<
 
 // ── A-BRIDGE：连接中台高级操作（用户 JWT 管理面）────────────────────────────
 /** 与 preload/main 同形的统一包络；error 恒不含 token/password 原文。 */
-export type AcfConsoleResult<T> = { ok: true; data: T } | { ok: false; error: string };
+export type AcfConsoleResult<T> = { ok: true; data: T } | { ok: false; error: string; status?: number };
 /** 脱敏会话：恒无 token / refreshToken / user.id 等字段。 */
 export interface AcfSessionView {
   username: string;
@@ -496,6 +496,36 @@ export interface AcfConsoleBridge {
     muted: boolean;
   }) => Promise<AcfConsoleResult<unknown>>;
   listMyNodes: () => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionSearch: (input: {
+    q: string;
+    role?: string;
+    tool?: string;
+    from?: string;
+    to?: string;
+    cursor?: string;
+    limit?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionArchiveCreate: (input: {
+    threadId: string;
+    summary?: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionArchiveList: (input?: {
+    employeeId?: string;
+    page?: number;
+    pageSize?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionArchiveGet: (input: { id: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeAuditResource: (input: {
+    resource: 'employee' | 'employee_grant' | 'employee_grant_request';
+    resourceId: string;
+    page?: number;
+    pageSize?: number;
+    action?: string;
+    result?: 'success' | 'failure';
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeWorkScheduleGet: (input: {
+    employeeId: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
   employeeLocalFileAsk: (input: {
     sessionId: string;
     question: string;
@@ -693,6 +723,11 @@ export interface ElectronApiBridge {
   // ── 诊断 ──
   exportDiagnosticReport: () => Promise<any>;
   getHealthPanel: () => Promise<any>;
+  // Wave 25 C12：诊断包导出（脱敏 zip，本地保存，不上传）。
+  exportDiagnosticsBundle?: () => Promise<
+    | { ok: true; data: { saved: boolean; fileName?: string; bytes?: number } }
+    | { ok: false; error: string }
+  >;
   /** TR-08：最近一次系统通知不可用的失败（null=无失败）；旧版 preload 可能缺失。 */
   getNotifierFailure?: () => Promise<{ reason: string; time: number } | null>;
 

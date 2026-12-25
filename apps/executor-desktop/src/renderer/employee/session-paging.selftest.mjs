@@ -399,6 +399,17 @@ async function hookTest() {
     '../ui': uiStub,
     './texts': texts,
   });
+  // W25 C1/C2：useEmployeeDesk 新增检索/归档状态所依赖的纯函数与局部文案。
+  const searchView = loadTsModule(resolve(here, 'employee-session-search-view.ts'));
+  const archiveView = loadTsModule(resolve(here, 'employee-session-archive-view.ts'), {
+    './employee-session-search-view': searchView,
+  });
+  const searchTexts = loadTsModule(resolve(here, 'employee-session-search-texts.ts'), {
+    '../i18n': { resolveRendererLocale: () => 'zh' },
+  });
+  const archiveTexts = loadTsModule(resolve(here, 'employee-session-archive-texts.ts'), {
+    '../i18n': { resolveRendererLocale: () => 'zh' },
+  });
 
   // 假 api：与真实 api.listSessions 的返回契约一致（items/total/page/pageSize）。
   const employees = { 'emp-1': 130, 'emp-2': 5 };
@@ -444,6 +455,10 @@ async function hookTest() {
     './promptHistory': { pushPromptHistoryEntry: () => {} },
     './session-paging': paging,
     './texts': texts,
+    './employee-session-search-view': searchView,
+    './employee-session-archive-view': archiveView,
+    './employee-session-search-texts': searchTexts,
+    './employee-session-archive-texts': archiveTexts,
     '../components/shell/employee-attention': { rememberEmployeeAttentionSessions: () => {} },
   });
   const Hook = desk.useEmployeeDesk;
@@ -649,6 +664,13 @@ function mountCenter(overrides = {}) {
     '../ui': ui,
     './texts': texts,
   });
+  // W25 C1/C2：中栏新增「搜索 / 归档」入口与归档确认文案（模块局部 texts）。
+  const searchTexts = loadTsModule(resolve(here, 'employee-session-search-texts.ts'), {
+    '../i18n': { resolveRendererLocale: () => 'zh' },
+  });
+  const archiveTexts = loadTsModule(resolve(here, 'employee-session-archive-texts.ts'), {
+    '../i18n': { resolveRendererLocale: () => 'zh' },
+  });
   const Center = loadTsModule(resolve(here, 'EmployeeCenter.tsx'), {
     react: reactStub,
     'lucide-react': createLucideStub(React.createElement),
@@ -670,6 +692,8 @@ function mountCenter(overrides = {}) {
     './shared': shared,
     './texts': texts,
     './session-paging': paging,
+    './employee-session-search-texts': searchTexts,
+    './employee-session-archive-texts': archiveTexts,
   }).default;
   const props = {
     active: true,

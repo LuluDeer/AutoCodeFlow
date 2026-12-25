@@ -50,6 +50,11 @@ import { registerEmployeeAttentionIpcHandlers } from './employee-attention-wirin
 import { registerEmployeeStreamIpcHandlers } from './employee-stream-ipc';
 import { registerEmployeeLocalFileAccessIpcHandlers } from './employee-local-file-access';
 import { registerEmployeeLocalDirectoryAccessIpcHandlers } from './employee-local-directory-access';
+import { registerEmployeeSessionSearchIpcHandlers } from './employee-session-search';
+import { registerEmployeeSessionArchiveIpcHandlers } from './employee-session-archive';
+import { registerEmployeeAuditIpcHandlers } from './employee-audit';
+import { registerEmployeeWorkScheduleIpcHandlers } from './employee-work-schedule';
+import { registerDiagnosticsBundleIpcHandlers } from '../diagnostics-ipc';
 import { registerEmployeeLocalExecutionIpcHandlers } from './employee-local-execution';
 import { registerEmployeeSessionCacheIpcHandlers } from './employee-session-cache';
 import { stopAllEmployeeStreamSubscriptions } from './employee-stream';
@@ -304,6 +309,11 @@ export function registerAcfConsoleIpcHandlers(): void {
   registerEmployeeStreamIpcHandlers(acfIpc);
   registerEmployeeLocalFileAccessIpcHandlers(acfIpc);
   registerEmployeeLocalDirectoryAccessIpcHandlers(acfIpc);
+  registerEmployeeSessionSearchIpcHandlers(acfIpc);
+  registerEmployeeSessionArchiveIpcHandlers(acfIpc);
+  registerEmployeeAuditIpcHandlers(acfIpc);
+  registerEmployeeWorkScheduleIpcHandlers(acfIpc);
+  registerDiagnosticsBundleIpcHandlers(acfIpc);
   registerEmployeeLocalExecutionIpcHandlers(acfIpc);
   registerEmployeeSessionCacheIpcHandlers(acfIpc);
 }

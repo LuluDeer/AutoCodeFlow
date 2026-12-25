@@ -14,6 +14,22 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-25 · R62 / Wave 25 会话检索归档与离线发送）
+
+| 项 | 内容 |
+|---|---|
+| 范围 | 49 个文件（32 新 / 17 改），+11,068 / -59；`apps/executor-desktop`（46）+ `apps/executor-python`（3）；无中台改动、无迁移、无错误码、无 OpenAPI 变化。 |
+| C1 会话全文检索 | 新 channel `acfConsole:employeeSessionSearch` → `GET /api/agent/session-query/search`（q 1..100、limit 1..50、cursor 原样）；`EmployeeSearchDrawer`（片段仅文本渲染、分页、ESC、错误态）；命中解析 `session.contextJson.employeeId` 后打开会话并 `focusSeq` 滚动高亮（`SessionPaneParts` 加 `data-step-seq`）；`EmployeeSessionItemView` 保留可选 `threadId`。主进程 10 + 渲染 10 例。 |
+| C2 会话归档 | 新 channels `employeeSessionArchiveCreate/List/Get`；历史行归档（二次确认、已归档徽标按 threadId）+ `EmployeeArchiveDrawer` 归档视图；**无撤销端点，不做撤销**；404 同形不区分。主进程 7 + 渲染 7 例。 |
+| C3 审计时间线 | 新 channel `acfConsole:employeeAuditResource`（resource 白名单 employee/employee_grant/employee_grant_request）→ `GET /api/audit/resource/:resource/:resourceId`；403 独立态（`AcfConsoleResult` 加可选 `status`，preload 透传）；`EmployeeAuditSection` 分页 20 + 加载更多，文案「员工与授权的活动记录（不含会话审计）」。主进程 11 + 渲染 17 例。 |
+| C8 在岗时段 | 新 channel `acfConsole:employeeWorkScheduleGet` → `GET /api/employees/:id/work-schedule`；`work-schedule-view.ts` 纯函数（时区/跨日/周末/边界秒/非法时区），`WorkScheduleLine` 一行只读（null/disabled 按全时；注明时区与「在岗≠算力」）。主进程 4 + 渲染 20 例。 |
+| C4 离线发送队列 | `employee-outbox.ts`（每会话 20、TTL 24h、4000 字、四字段落盘、steer 拒绝、FIFO）+ `useEmployeeOutbox.ts`（FIFO 补发、busy 锁、online/15s 重试、切会话 generation）+ `OutboxPanel.tsx`；lead 接入 `SessionPane`（`useEmployeeSendDirect` 不经 busy 闭包闸）与 `SessionComposer`（`trySendNow` → 失败 `enqueue`，入队成功才清草稿）。28 例 selftest。**无 exactly-once**（响应丢失可能重发一次）。 |
+| C12 诊断包 | 新 channel `acfConsole:diagnosticsExportBundle`：固定 3 个 zip 条目 `health.json`/`logs.txt`/`config.json`（store-only zip + `extractZipArchive` roundtrip 自测）；逐值脱敏反证；日志尾 500 行/512KB；`config.json` 投影 + 逐值脱敏；零网络请求（探针行 unknown，`networkProbes:'skipped'`）；HealthPanelCard 加「导出诊断包」按钮（桥缺失隐藏）。 |
+| C13 python 状态面 | `apps/executor-python/routers/health.py` 新增 `GET /health/admin-status`，10 字段与 node 同形；未注册 `unknown` 不当 offline；`record_registration`/`record_heartbeat` 接入 `main.py`；`registrationConflict` 同源；pytest 12 passed（既有 47+35 回归通过）。 |
+| 接线 | ipc.ts 注册 5 组新 handler；preload 加 7 个方法 + `AcfConsoleResult.status` 透传；electron-api.d.ts 同步；package.json test:main/test:renderer 登记 10 个新 selftest；`check-desktop-selftests-wired` 通过（123/148）。 |
+| 验证（最高第 2 级） | `make check` **6/6**；typecheck renderer/main/selftest 0 错；`test:renderer`、`test:main` exit 0；新增主进程 5 套 + 渲染层 5 套 selftest（10/7/11/4/diag + 10/7/17/20/28）；pytest 12 passed；`check:user-facing-language`、`check:mutation-residue` 通过；`check:size-caps` 本轮新增清零（`sendDirect` 抽 hook、SessionPane 压回 300 行、outbox selftest 头部 ALLOW）；全量 `test:guards:chain` 复跑 **12/157 段失败全部为既有存量**，本轮无新增红。**未做**真 Electron / 真中台 / 真 PG 第 4 级验收。 |
+| 边界 | 搜索/归档/审计/在岗时段/滚动高亮未真栈验证；C4 无 exactly-once、无跨标签页锁；审计仅 3 种资源（不含 agent session）；归档只取前 100 条做徽标；诊断包零网络探测、仅当天主日志；python `adminApiReachable` 首个心跳前为 null。 |
+
 ## 本次交接（2026-12-25 · R61 / Wave 24 客户端目录级本地授权）
 
 | 项 | 内容 |

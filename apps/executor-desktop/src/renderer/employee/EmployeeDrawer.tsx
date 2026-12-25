@@ -7,7 +7,9 @@ import React from 'react';
 import { Spinner } from '../ui';
 import type { EmployeeView, TaskBoardItemView } from './model';
 import EmployeeAvatar from './Avatar';
+import EmployeeAuditSection from './EmployeeAuditSection';
 import EmployeeProactiveSection from './EmployeeProactiveSection';
+import WorkScheduleLine from './WorkScheduleLine';
 import { InlineError, activityLine, type LoadState } from './shared';
 import { tEmployee } from './texts';
 
@@ -48,6 +50,7 @@ export default function EmployeeDrawer({
               ? tEmployee('employee.mine.unlimited')
               : tEmployee('employee.mine.remaining', selected.remainingDailyRuns)}
           </p>
+          <WorkScheduleLine employeeId={selected.employeeId} active={active} />
           <section>
             <h3 className="mb-2 text-ui-xs font-semibold text-fg-secondary">
               {tEmployee('employee.detail.canDo')}
@@ -113,6 +116,7 @@ export default function EmployeeDrawer({
               </ul>
             )}
           </section>
+          <EmployeeAuditSection employeeId={selected.employeeId} active={active} />
         </>
       )}
     </aside>

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Download,
   RefreshCw,
   XCircle,
 } from 'lucide-react';
@@ -44,10 +45,48 @@ interface HealthApi {
   getHealthPanel?: () => Promise<{ ok: boolean; report?: HealthPanelPayload; error?: string }>;
   getPythonEnvStatus?: () => Promise<PythonEnvPanelSlice>;
   testConnection?: (url: string) => Promise<{ ok: boolean; message: string }>;
+  /** C12：主进程脱敏诊断包导出（只回 saved / fileName(basename) / bytes）。 */
+  exportDiagnosticsBundle?: () => Promise<DiagnosticsExportResponse>;
+}
+
+interface DiagnosticsExportResponse {
+  ok: boolean;
+  data?: { saved: boolean; fileName?: string; bytes?: number };
+  error?: string;
 }
 
 function api(): HealthApi {
   return (window.electronAPI ?? {}) as HealthApi;
+}
+
+/** C12 诊断包按钮/状态文案（本地表：不占用共享 i18n 键，避免跨 slice 冲突）。 */
+const HEALTH_EXPORT_TEXTS = {
+  zh: {
+    button: '导出诊断包',
+    exporting: '导出中…',
+    saved: (name: string, size: string) =>
+      name ? `已导出：${name}${size ? `（${size}）` : ''}` : '诊断包已导出',
+    cancelled: '已取消导出',
+    failed: (err: string) => `导出失败：${err}`,
+  },
+  en: {
+    button: 'Export diagnostics',
+    exporting: 'Exporting…',
+    saved: (name: string, size: string) =>
+      name ? `Exported: ${name}${size ? ` (${size})` : ''}` : 'Diagnostic bundle exported',
+    cancelled: 'Export cancelled',
+    failed: (err: string) => `Export failed: ${err}`,
+  },
+} as const;
+
+const HEALTH_EXPORT_LOCALE = resolveRendererLocale(() => navigator.language);
+const exportText = HEALTH_EXPORT_TEXTS[HEALTH_EXPORT_LOCALE];
+
+function exportSizeLabel(bytes: number | undefined): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 const STATE_TONE: Record<HealthRowState, StatusTone> = {
@@ -173,7 +212,13 @@ export default function HealthPanelCard({
   const [loading, setLoading] = useState(false);
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const [exporting, setExporting] = useState(false);
+  const [exportNotice, setExportNotice] = useState<{
+    tone: 'success' | 'neutral' | 'error';
+    text: string;
+  } | null>(null);
   const supported = typeof api().getHealthPanel === 'function';
+  const canExport = typeof api().exportDiagnosticsBundle === 'function';
 
   const sortedRows = useMemo(
     () => (rows ? [...rows].sort((a, b) => SEVERITY_RANK[a.state] - SEVERITY_RANK[b.state]) : null),
@@ -219,6 +264,35 @@ export default function HealthPanelCard({
       setLoading(false);
     }
   }, [apiUrl, loading]);
+
+  const exportBundle = useCallback(async () => {
+    const run = api().exportDiagnosticsBundle;
+    if (typeof run !== 'function' || exporting) return;
+    setExporting(true);
+    setExportNotice(null);
+    try {
+      const res = await run();
+      if (!res || res.ok !== true) {
+        setExportNotice({ tone: 'error', text: exportText.failed(res?.error ?? '') });
+        return;
+      }
+      if (res.data?.saved === true) {
+        const name = typeof res.data.fileName === 'string' ? res.data.fileName : '';
+        // 不展示绝对路径：主进程只回 basename；这里再防御一次（含分隔符就丢弃）。
+        const safeName = name !== '' && !/[\\/]/.test(name) ? name : '';
+        setExportNotice({
+          tone: 'success',
+          text: exportText.saved(safeName, exportSizeLabel(res.data.bytes)),
+        });
+        return;
+      }
+      setExportNotice({ tone: 'neutral', text: exportText.cancelled });
+    } catch (err) {
+      setExportNotice({ tone: 'error', text: exportText.failed(ipcErrorMessage(err)) });
+    } finally {
+      setExporting(false);
+    }
+  }, [exporting]);
 
   useEffect(() => {
     if (!supported) return;
@@ -294,18 +368,60 @@ export default function HealthPanelCard({
             {t(`health.overall.${overall}`)}
           </Badge>
         </div>
-        <Button
-          type="button"
-          variant={compact ? 'ghost' : 'secondary'}
-          size={compact ? 'xs' : 'sm'}
-          onClick={() => void refresh()}
-          disabled={loading}
-          className="shrink-0"
-        >
-          <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} aria-hidden="true" />
-          {loading ? t('health.refreshing') : t('health.refresh')}
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          {canExport && (
+            <Button
+              type="button"
+              variant={compact ? 'ghost' : 'secondary'}
+              size={compact ? 'xs' : 'sm'}
+              onClick={() => void exportBundle()}
+              disabled={exporting}
+              data-testid="health-export-bundle"
+            >
+              <Download
+                className={cn('size-3.5', exporting && 'animate-pulse')}
+                aria-hidden="true"
+              />
+              {exporting ? exportText.exporting : exportText.button}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant={compact ? 'ghost' : 'secondary'}
+            size={compact ? 'xs' : 'sm'}
+            onClick={() => void refresh()}
+            disabled={loading}
+            className="shrink-0"
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} aria-hidden="true" />
+            {loading ? t('health.refreshing') : t('health.refresh')}
+          </Button>
+        </div>
       </div>
+
+      {showBody && exportNotice && (
+        <div
+          role={exportNotice.tone === 'error' ? 'alert' : 'status'}
+          data-testid="health-export-status"
+          className={cn(
+            'flex items-center gap-2 border-b px-4 py-2 text-xs',
+            exportNotice.tone === 'error'
+              ? 'border-danger/20 bg-danger-soft text-danger'
+              : exportNotice.tone === 'success'
+                ? 'border-success/20 bg-success-soft text-success'
+                : 'border-border-subtle bg-subtle/30 text-fg-muted',
+          )}
+        >
+          {exportNotice.tone === 'error' ? (
+            <XCircle className="size-3.5 shrink-0" aria-hidden="true" />
+          ) : exportNotice.tone === 'success' ? (
+            <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <Clock className="size-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span className="min-w-0 flex-1 break-words">{exportNotice.text}</span>
+        </div>
+      )}
 
       {showBody && loadError && (
         <div

@@ -69,6 +69,8 @@
     "src/main/export-flows.selftest.ts",
     "src/main/health-panel.ts",
     "src/main/health-panel.selftest.ts",
+    "src/main/diagnostics-bundle.ts",
+    "src/main/diagnostics-bundle.selftest.ts",
     "src/main/heartbeat.ts",
     "src/main/heartbeat.selftest.ts",
     "src/main/history-watcher.ts",
@@ -172,6 +174,10 @@
     "src/main/acf-console/employee-session-cache-pure.ts",
     "src/main/acf-console/employee-session-cache.ts",
     "src/main/acf-console/employee-session-cache.selftest.ts",
+    "src/main/acf-console/employee-session-search.ts",
+    "src/main/acf-console/employee-session-search.selftest.ts",
+    "src/main/acf-console/employee-session-archive.ts",
+    "src/main/acf-console/employee-session-archive.selftest.ts",
     "src/main/local-agent/workspace.ts",
     "src/main/local-agent/workspace.selftest.ts",
     "src/main/local-agent/relay-llm.ts",
@@ -224,7 +230,11 @@
     "src/main/local-agent/subsession.selftest.ts",
     "src/main/local-agent/workspace-open-external.ts",
     "src/main/local-agent/workspace-open-external.selftest.ts",
-    "src/main/deeplink.selftest.ts"
+    "src/main/deeplink.selftest.ts",
+    "src/main/acf-console/employee-audit.ts",
+    "src/main/acf-console/employee-audit.selftest.ts",
+    "src/main/acf-console/employee-work-schedule.ts",
+    "src/main/acf-console/employee-work-schedule.selftest.ts"
   ],
   "exclude": []
 }

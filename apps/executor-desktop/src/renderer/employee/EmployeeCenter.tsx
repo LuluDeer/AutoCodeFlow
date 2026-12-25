@@ -4,7 +4,7 @@
  * 已开会话交给 SessionPane。数据与动作在 useEmployeeDesk。
  */
 import React, { useEffect, useState } from 'react';
-import { Brain, RefreshCw, Users } from 'lucide-react';
+import { Archive, Brain, RefreshCw, Search, Users } from 'lucide-react';
 import { WorkbenchEmptyState } from '@autocodeflow/workbench-ui';
 import { Button, Input, NativeSelect, Spinner, Textarea, cn } from '../ui';
 import type { EmployeeSessionItemView, EmployeeView } from './model';
@@ -22,6 +22,8 @@ import {
   tSessionPaging,
 } from './session-paging';
 import { tEmployee } from './texts';
+import { tSessionSearch } from './employee-session-search-texts';
+import { tSessionArchive } from './employee-session-archive-texts';
 
 export interface EmployeeCenterProps {
   active: boolean;
@@ -44,6 +46,17 @@ export interface EmployeeCenterProps {
   onLoadMoreSessions: () => void;
   onStartDraft: () => void;
   onSessionStatus: (sessionId: string, status: string) => void;
+  /** C1：打开「搜索会话」抽屉。 */
+  onOpenSearch?: () => void;
+  /** C2：打开「已归档」视图。 */
+  onOpenArchives?: () => void;
+  /** C2：归档一个会话线程（二次确认后调用；父级负责 API）。 */
+  onArchiveSession?: (session: EmployeeSessionItemView) => void | Promise<unknown>;
+  archivingThreadId?: string | null;
+  archivedThreadIds?: readonly string[];
+  archivedSessionIds?: readonly string[];
+  /** C1：检索命中定位的步骤序号（交给 SessionPane 滚动 + 高亮）。 */
+  focusSeq?: number | null;
 }
 
 export default function EmployeeCenter({
@@ -64,8 +77,17 @@ export default function EmployeeCenter({
   onLoadMoreSessions,
   onStartDraft,
   onSessionStatus,
+  onOpenSearch,
+  onOpenArchives,
+  onArchiveSession,
+  archivingThreadId,
+  archivedThreadIds,
+  archivedSessionIds,
+  focusSeq,
 }: EmployeeCenterProps): React.JSX.Element {
   const [memoriesOpen, setMemoriesOpen] = useState(false);
+  /** C2：哪一条会话正在等二次确认（点「归档」→「确认归档 / 取消」）。 */
+  const [confirmArchiveId, setConfirmArchiveId] = useState<string | null>(null);
   // C9：过滤只作用于已加载项（标题关键词 + 状态），切换员工即清空，避免串号。
   const [sessionQuery, setSessionQuery] = useState('');
   const [sessionStatus, setSessionStatus] = useState('');
@@ -73,6 +95,7 @@ export default function EmployeeCenter({
   useEffect(() => {
     setSessionQuery('');
     setSessionStatus('');
+    setConfirmArchiveId(null);
   }, [employeeId]);
   const loadedSessions = sessions.data ?? [];
   const visibleSessions = filterLoadedSessions(loadedSessions, {
@@ -117,6 +140,18 @@ export default function EmployeeCenter({
               <Brain className="size-3" aria-hidden="true" />
               {tEmployee('employee.memories.open')}
             </Button>
+            {onOpenSearch ? (
+              <Button type="button" variant="ghost" size="xs" onClick={onOpenSearch}>
+                <Search className="size-3" aria-hidden="true" />
+                {tSessionSearch('search.entry')}
+              </Button>
+            ) : null}
+            {onOpenArchives ? (
+              <Button type="button" variant="ghost" size="xs" onClick={onOpenArchives}>
+                <Archive className="size-3" aria-hidden="true" />
+                {tSessionArchive('archive.entry')}
+              </Button>
+            ) : null}
             <Button type="button" variant="secondary" size="xs" onClick={onNewSession}>
               {tEmployee('employee.center.newSession')}
             </Button>
@@ -149,25 +184,74 @@ export default function EmployeeCenter({
                 </Button>
               </div>
             ) : (
-              visibleSessions.map((session) => (
-                <button
-                  key={session.sessionId}
-                  type="button"
-                  onClick={() => onOpenSession(session.sessionId)}
-                  aria-current={openSessionId === session.sessionId}
-                  className={cn(
-                    'flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-ui-xs transition-colors',
-                    openSessionId === session.sessionId
-                      ? 'border-accent/40 bg-accent-soft text-accent'
-                      : 'border-border-subtle text-fg-secondary hover:bg-subtle',
-                  )}
-                >
-                  <span className="max-w-36 truncate">
-                    {session.title ?? tEmployee('employee.center.untitled')}
-                  </span>
-                  <span className="text-fg-subtle">{sessionStatusText(session.status)}</span>
-                </button>
-              ))
+              visibleSessions.map((session) => {
+                const archived =
+                  (session.threadId ? archivedThreadIds?.includes(session.threadId) === true : false) ||
+                  archivedSessionIds?.includes(session.sessionId) === true;
+                const confirming = confirmArchiveId === session.sessionId;
+                const canArchive = Boolean(onArchiveSession && session.threadId);
+                return (
+                  <div key={session.sessionId} className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onOpenSession(session.sessionId)}
+                      aria-current={openSessionId === session.sessionId}
+                      className={cn(
+                        'flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-ui-xs transition-colors',
+                        openSessionId === session.sessionId
+                          ? 'border-accent/40 bg-accent-soft text-accent'
+                          : 'border-border-subtle text-fg-secondary hover:bg-subtle',
+                      )}
+                    >
+                      <span className="max-w-36 truncate">
+                        {session.title ?? tEmployee('employee.center.untitled')}
+                      </span>
+                      <span className="text-fg-subtle">{sessionStatusText(session.status)}</span>
+                      {archived ? (
+                        <span className="rounded bg-warning-soft px-1 text-ui-xs text-warning">
+                          {tSessionArchive('archive.badge')}
+                        </span>
+                      ) : null}
+                    </button>
+                    {canArchive && confirming ? (
+                      <>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="xs"
+                          title={tSessionArchive('archive.confirmHint')}
+                          disabled={archivingThreadId === session.threadId}
+                          onClick={() => {
+                            setConfirmArchiveId(null);
+                            void onArchiveSession?.(session);
+                          }}
+                        >
+                          {tSessionArchive('archive.confirm')}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => setConfirmArchiveId(null)}
+                        >
+                          {tSessionArchive('archive.cancel')}
+                        </Button>
+                      </>
+                    ) : canArchive ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={archivingThreadId === session.threadId}
+                        loading={archivingThreadId === session.threadId}
+                        onClick={() => setConfirmArchiveId(session.sessionId)}
+                      >
+                        {tSessionArchive('archive.action')}
+                      </Button>
+                    ) : null}
+                  </div>
+                );
+              })
             )}
           </div>
           {loadedSessions.length > 0 ? (
@@ -241,6 +325,7 @@ export default function EmployeeCenter({
               employeeName={selected.name}
               employeeAvatar={selected.avatar}
               onStatusChange={onSessionStatus}
+              focusSeq={focusSeq ?? null}
             />
           ) : (
             <div className="flex min-h-0 flex-1 flex-col justify-end px-4 pb-4">

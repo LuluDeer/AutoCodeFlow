@@ -22,6 +22,8 @@ import { Button, Spinner } from '../ui';
 import EmployeeCenter from './EmployeeCenter';
 import EmployeeDrawer from './EmployeeDrawer';
 import EmployeeList from './EmployeeList';
+import EmployeeSearchDrawer from './EmployeeSearchDrawer';
+import EmployeeArchiveDrawer from './EmployeeArchiveDrawer';
 import { tEmployee } from './texts';
 import { useEmployeeDesk } from './useEmployeeDesk';
 
@@ -35,6 +37,10 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
   const refreshSelected = () => {
     if (selected) void desk.loadEmployeeSide(selected.employeeId);
   };
+  /** 归档行没有 title 字段：用已加载会话的标题补齐展示（缺失时由组件用短 id 兜底）。 */
+  const sessionTitles: Record<string, string | null> = Object.fromEntries(
+    (desk.sessions.data ?? []).map((session) => [session.sessionId, session.title]),
+  );
 
   return (
     <div
@@ -77,6 +83,7 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
           </Button>
         </div>
       ) : (
+        <>
         <div className="grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_260px]">
           <EmployeeList
             active={active}
@@ -115,15 +122,61 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
             draft={desk.draft}
             busy={desk.busy}
             onDraftChange={desk.setDraft}
-            onOpenSession={desk.setOpenSessionId}
+            onOpenSession={desk.openSession}
             onNewSession={desk.newSession}
             onRefresh={refreshSelected}
             onLoadMoreSessions={() => void desk.loadMoreSessions()}
             onStartDraft={() => void desk.startDraft()}
             onSessionStatus={desk.onSessionStatus}
+            onOpenSearch={desk.openSearch}
+            onOpenArchives={desk.openArchives}
+            onArchiveSession={(session) => desk.archiveSession(session)}
+            archivingThreadId={desk.archivingThreadId}
+            archivedThreadIds={desk.archivedThreadIds}
+            archivedSessionIds={desk.archivedSessionIds}
+            focusSeq={desk.focusSeq}
           />
           <EmployeeDrawer active={active} selected={selected} taskBoard={desk.taskBoard} onRetry={refreshSelected} />
         </div>
+        <EmployeeSearchDrawer
+          open={desk.searchOpen}
+          onOpenChange={(open) => (open ? desk.openSearch() : desk.closeSearch())}
+          query={desk.searchQuery}
+          onQueryChange={desk.setSearchQuery}
+          role={desk.searchRole}
+          onRoleChange={desk.setSearchRole}
+          items={desk.searchItems}
+          total={desk.searchTotal}
+          nextCursor={desk.searchNextCursor}
+          loading={desk.searchLoading}
+          loadingMore={desk.searchLoadingMore}
+          error={desk.searchError}
+          searched={desk.searchSearched}
+          resolving={desk.searchResolving}
+          resolveError={desk.searchResolveError}
+          onSubmit={() => void desk.runSearch()}
+          onLoadMore={() => void desk.loadMoreSearch()}
+          onOpenHit={(hit) => void desk.openSearchHit(hit)}
+        />
+        <EmployeeArchiveDrawer
+          open={desk.archivesOpen}
+          onOpenChange={(open) => (open ? desk.openArchives() : desk.closeArchives())}
+          employeeId={desk.selectedId}
+          employeeName={selected?.name ?? null}
+          archives={desk.archives}
+          total={desk.archivesTotal}
+          hasMore={desk.archivesHasMore}
+          loadingMore={desk.archivesLoadingMore}
+          loadMoreError={desk.archivesLoadMoreError}
+          sessionTitles={sessionTitles}
+          onRefresh={() => void desk.loadArchives(desk.selectedId)}
+          onLoadMore={() => void desk.loadMoreArchives()}
+          onOpenSession={(archive) => {
+            desk.closeArchives();
+            desk.openSessionAt(archive.employeeId, archive.sessionId);
+          }}
+        />
+        </>
       )}
     </div>
   );

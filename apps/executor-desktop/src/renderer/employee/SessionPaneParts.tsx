@@ -6,7 +6,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, ChevronRight, Copy, Download, Eye, FileText, History, Send, Wrench, X } from 'lucide-react';
 import { formatLocaleDateTime } from '../i18n';
-import { Button, Input, Popover, PopoverContent, PopoverTrigger, Textarea } from '../ui';
+import { Button, Input, Popover, PopoverContent, PopoverTrigger, Textarea, cn } from '../ui';
 import * as api from './api';
 import EmployeeAvatar from './Avatar';
 import {
@@ -17,6 +17,8 @@ import {
 } from './model';
 import { clearPromptHistoryEntry, pushPromptHistoryEntry, readPromptHistory } from './promptHistory';
 import { PromptLibraryMenu } from './PromptLibraryMenu';
+import { OutboxPanel } from './OutboxPanel';
+import { useEmployeeOutbox } from './useEmployeeOutbox';
 import { tEmployee } from './texts';
 import { ArtifactPreviewDialog } from './artifact-preview';
 import { LocalExecutionLink } from './LocalExecutionLink';
@@ -51,6 +53,8 @@ export interface SessionMessageListProps {
   status: string | null;
   employeeName?: string;
   employeeAvatar?: string | null;
+  /** C1：检索定位到的那一步短暂高亮（仅样式，不改结构/内容）。 */
+  highlightSeq?: number | null;
 }
 
 export function SessionMessageList({
@@ -58,16 +62,28 @@ export function SessionMessageList({
   status,
   employeeName,
   employeeAvatar,
+  highlightSeq,
 }: SessionMessageListProps): React.JSX.Element {
   return (
     <div className="mx-auto w-full max-w-3xl space-y-5">
       {detail?.steps.map((step) => {
         const body = step.content ?? step.summary;
         if (!body || step.role === 'system') return null;
+        const highlighted = highlightSeq === step.seq;
         if (step.role === 'user') {
           return (
-            <div key={step.id} className="flex justify-end">
-              <div className="max-w-[80%] rounded-2xl rounded-br-md bg-accent-soft px-4 py-2.5">
+            <div
+              key={step.id}
+              data-step-seq={step.seq}
+              data-highlighted={highlighted ? 'true' : undefined}
+              className="flex justify-end"
+            >
+              <div
+                className={cn(
+                  'max-w-[80%] rounded-2xl rounded-br-md bg-accent-soft px-4 py-2.5',
+                  highlighted && 'ring-2 ring-accent/50',
+                )}
+              >
                 <p className="whitespace-pre-wrap break-words text-ui-sm leading-relaxed text-fg-primary">
                   {body}
                 </p>
@@ -76,11 +92,16 @@ export function SessionMessageList({
           );
         }
         return (
-          <div key={step.id} className="flex gap-2.5">
+          <div
+            key={step.id}
+            data-step-seq={step.seq}
+            data-highlighted={highlighted ? 'true' : undefined}
+            className="flex gap-2.5"
+          >
             {employeeName ? (
               <EmployeeAvatar name={employeeName} avatar={employeeAvatar} size="sm" />
             ) : null}
-            <div className="min-w-0 flex-1">
+            <div className={cn('min-w-0 flex-1', highlighted && 'rounded-lg ring-2 ring-accent/40')}>
               {employeeName ? (
                 <p className="mb-0.5 text-ui-xs font-medium text-fg-secondary">{employeeName}</p>
               ) : null}
@@ -538,6 +559,8 @@ export interface SessionComposerProps {
   steerDraft: string;
   onSteerDraftChange: (value: string) => void;
   run: SessionRunAction;
+  /** C4：不经 busy 闸的直发（供 outbox FIFO 补发使用；成功后内部已 refresh）。 */
+  sendDirect: (text: string) => Promise<boolean>;
 }
 
 export function SessionComposer({
@@ -551,6 +574,7 @@ export function SessionComposer({
   steerDraft,
   onSteerDraftChange,
   run,
+  sendDirect,
 }: SessionComposerProps): React.JSX.Element {
   const setDraft = onDraftChange;
   const setSteerDraft = onSteerDraftChange;
@@ -561,18 +585,32 @@ export function SessionComposer({
     setHistory(readPromptHistory(employeeId));
   }, [employeeId]);
 
+  // C4：离线发送队列（每会话 FIFO、24h TTL、上限 20、只重放 followup）。
+  const outbox = useEmployeeOutbox({ sessionId, sendText: sendDirect });
+
   const send = async (): Promise<void> => {
     const text = draft.trim();
-    if (!text || busy !== null) return;
-    const ok = await run('send', () => api.sendMessage(sessionId, text));
-    if (ok) {
+    if (!text || busy !== null || outbox.sending) return;
+    // 队列为空且无 flush 才直发；队列非空/正在补发 → false → 走 enqueue 追加队尾，保持 FIFO 不插队。
+    if (await outbox.trySendNow(text)) {
       setHistory(pushPromptHistoryEntry(employeeId, text));
       setDraft('');
+      return;
     }
+    // 发送失败：入队。入队成功才清草稿（内容已在面板里，不丢）；被拒（满 20/重复/非法）保留草稿。
+    if (outbox.enqueue(text)) setDraft('');
   };
 
   return (
     <div className="shrink-0 space-y-2 border-t border-border-subtle px-4 py-3"><div className="mx-auto w-full max-w-3xl space-y-2">
+      <OutboxPanel
+        items={outbox.items}
+        sending={outbox.sending}
+        notice={outbox.notice}
+        onRetryItem={(id) => void outbox.retryItem(id)}
+        onRemoveItem={outbox.removeItem}
+        onRetryAll={() => void outbox.retryAll()}
+      />
       <div className="flex items-end gap-2">
         <Popover open={historyOpen} onOpenChange={setHistoryOpen}>
           <PopoverTrigger asChild>
@@ -652,7 +690,7 @@ export function SessionComposer({
           type="button"
           variant="primary"
           size="sm"
-          disabled={busy !== null || !draft.trim()}
+          disabled={busy !== null || outbox.sending || !draft.trim()}
           onClick={() => void send()}
         >
           <Send className="size-3.5" aria-hidden="true" />

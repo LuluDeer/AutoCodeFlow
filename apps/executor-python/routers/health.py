@@ -1,12 +1,15 @@
+import math
+import time
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from datetime import datetime, timezone
-from pydantic import ValidationError
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, ValidationError
 import psutil
 import os
 from admin_api import build_admin_api_url, get_admin_api_base_url
-from auth import has_dynamic_token
-from config import settings
+from auth import has_dynamic_token, is_registration_conflict_active
+from config import settings, EXECUTOR_VERSION, PROTOCOL_VERSION
 # A3-C：就绪出参必经生成的协议 schema（契约不再只是被测试引用的产物）
 from generated.protocol_schemas import HealthReadyResponse as ProtocolHealthReadyResponse
 
@@ -15,6 +18,30 @@ router = APIRouter()
 # Module-level state updated by heartbeat task
 _last_heartbeat_time: str | None = None
 _admin_api_reachable: bool | None = None
+# F-2（与 executor-node heartbeat-state.ts 同义）：结构化 admin 连通性状态。
+# `unknown` = 启动早期或从未得到结论——调用方不得把它当 offline。
+_heartbeat_status: Literal['ok', 'failed', 'unknown'] = 'unknown'
+_registration_status: Literal['unknown', 'registered', 'failed'] = 'unknown'
+
+def _process_start_monotonic() -> float:
+    """进程启动时刻的 monotonic 锚点（对齐 node process.uptime() 的起点）。"""
+    try:
+        return time.monotonic() - max(0.0, time.time() - psutil.Process().create_time())
+    except Exception:  # pragma: no cover - psutil 不可用/权限受限时退回模块加载时刻
+        return time.monotonic()
+
+
+_PROCESS_START_MONOTONIC = _process_start_monotonic()
+
+
+def _iso_utc_now() -> str:
+    """UTC ISO-8601，毫秒精度 + Z 后缀（对齐 node `new Date().toISOString()`）。"""
+    return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+def _uptime_sec() -> int:
+    """进程运行秒数，取整方式对齐 node 的 Math.round(process.uptime())。"""
+    return max(0, math.floor(time.monotonic() - _PROCESS_START_MONOTONIC + 0.5))
 
 
 def _get_health_token() -> str:
@@ -24,10 +51,31 @@ def _get_health_token() -> str:
 
 def record_heartbeat(success: bool) -> None:
     """Called by the heartbeat task to update last heartbeat state."""
-    global _last_heartbeat_time, _admin_api_reachable
+    global _last_heartbeat_time, _admin_api_reachable, _heartbeat_status
     _admin_api_reachable = success
+    _heartbeat_status = 'ok' if success else 'failed'
     if success:
-        _last_heartbeat_time = datetime.now(timezone.utc).isoformat()
+        _last_heartbeat_time = _iso_utc_now()
+
+
+def record_registration(success: bool) -> None:
+    """Record the latest registration verdict (writer: main.register_executor).
+
+    Mirrors executor-node heartbeat-state.recordRegistration: before the first
+    verdict the state stays 'unknown'; a rejected/failed register flips it to
+    'failed' (desktop treats that as a structured offline signal).
+    """
+    global _registration_status
+    _registration_status = 'registered' if success else 'failed'
+
+
+def reset_admin_status_for_test() -> None:
+    """Reset structured admin-status state (mirror node resetAdminStatusForTest)."""
+    global _last_heartbeat_time, _admin_api_reachable, _heartbeat_status, _registration_status
+    _last_heartbeat_time = None
+    _admin_api_reachable = None
+    _heartbeat_status = 'unknown'
+    _registration_status = 'unknown'
 
 
 async def _check_admin_api():
@@ -63,6 +111,63 @@ async def health():
         'dynamicTokenActive': has_dynamic_token(),
         'lastHeartbeat': _last_heartbeat_time,
     }
+
+
+class AdminStatusResponse(BaseModel):
+    """`/health/admin-status` 出参（字段/枚举/缺省值与 executor-node 逐字段对齐）。"""
+
+    model_config = ConfigDict(extra='forbid')
+
+    registered: bool
+    registration: Literal['unknown', 'registered', 'failed']
+    heartbeatStatus: Literal['ok', 'failed', 'unknown']
+    lastHeartbeatTime: str | None
+    adminApiReachable: bool | None
+    registrationConflict: bool
+    executorVersion: str
+    protocolVersion: int
+    uptimeSec: int
+    timestamp: str
+
+
+def _admin_status_json(content: dict) -> JSONResponse:
+    """构造方自校验（同 /health/ready 的 model_validate 纪律）：形状漂移直接抛错。"""
+    try:
+        AdminStatusResponse.model_validate(content)
+    except ValidationError as exc:  # pragma: no cover - 仅在本模块改漂移时触发
+        first = exc.errors()[0]
+        where = '.'.join(str(p) for p in first['loc']) or '(root)'
+        raise RuntimeError(
+            f'admin-status 响应违反 /health/admin-status 契约，位置 {where}：{first["msg"]}'
+        ) from exc
+    return JSONResponse(status_code=200, content=content)
+
+
+@router.get('/health/admin-status')
+async def admin_status():
+    """F-2: 结构化 admin 连通性视图（desktop 在线/离线判据，与 node 同形同义）。
+
+    判定契约（desktop 侧按此消费）：
+    - `registration === 'failed'` 或 `heartbeatStatus === 'failed'` → 离线；
+    - `heartbeatStatus === 'ok'` → 在线（admin 面心跳已确认）；
+    - `unknown`（启动早期或从未成功）→ 维持现状，不得据「未知」降级为离线。
+
+    纯读端点：**不**做网络探测（/health 与 /health/ready 才探），只回读
+    心跳/注册/冲突状态。`registrationConflict` 与心跳上报同源（auth.py）。
+    """
+    content = {
+        'registered': _registration_status == 'registered',
+        'registration': _registration_status,
+        'heartbeatStatus': _heartbeat_status,
+        'lastHeartbeatTime': _last_heartbeat_time,
+        'adminApiReachable': _admin_api_reachable,
+        'registrationConflict': is_registration_conflict_active(),
+        'executorVersion': EXECUTOR_VERSION,
+        'protocolVersion': PROTOCOL_VERSION,
+        'uptimeSec': _uptime_sec(),
+        'timestamp': _iso_utc_now(),
+    }
+    return _admin_status_json(content)
 
 
 # A3（executor-protocol）：就绪判定维度与 executor-node 对齐为「资源 + admin 连通性」

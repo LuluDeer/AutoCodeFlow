@@ -35,6 +35,7 @@ import {
   type EmployeeStreamState,
 } from './employee-stream-merge';
 import { subscribeEmployeeSessionStream } from './employee-stream-client';
+import { useEmployeeSessionFocus } from './employee-session-focus';
 import {
   readCachedEmployeeSession,
   writeCachedEmployeeSession,
@@ -42,6 +43,7 @@ import {
 import { employeeSessionCacheTexts } from './employee-session-cache-texts';
 import { EmployeeSessionExportButton } from './employee-session-export-button';
 import { EmployeeLocalFileAsk } from './employee-local-file-ask';
+import { useEmployeeSendDirect } from './employee-send-direct';
 import { EmployeeLocalDirectoryAsk } from './employee-local-directory-ask';
 import {
   SessionApprovalSection,
@@ -114,6 +116,8 @@ export interface SessionPaneProps {
   employeeAvatar?: string | null;
   /** 会话状态变化回调（父级刷新历史列表状态徽标）。 */
   onStatusChange?: (sessionId: string, status: string) => void;
+  /** C1：检索命中定位 —— detail 加载后滚到该 seq 的步骤并短暂高亮（找不到则不滚）。 */
+  focusSeq?: number | null;
 }
 
 export default function SessionPane({
@@ -123,6 +127,7 @@ export default function SessionPane({
   employeeName,
   employeeAvatar,
   onStatusChange,
+  focusSeq,
 }: SessionPaneProps): React.JSX.Element {
   const [stream, setStream] = useState<EmployeeStreamState>(() => emptyEmployeeStreamState());
   const streamRef = useRef<EmployeeStreamState>(stream);
@@ -148,21 +153,20 @@ export default function SessionPane({
 
   useEffect(() => {
     aliveRef.current = true;
-    return () => {
-      aliveRef.current = false;
-    };
+    return () => { aliveRef.current = false; };
   }, []);
 
   // 切会话即更新游标：任何在途的缓存读取/回写都要先核对它。
-  useEffect(() => {
-    sessionRef.current = sessionId;
-  }, [sessionId]);
+  useEffect(() => { sessionRef.current = sessionId; }, [sessionId]);
 
   // 流式草稿（未落 step 的 token 累积）以尾部合成 assistant step 呈现。
   const detail = useMemo(() => withStreamingStep(stream), [stream]);
   const status = detail?.session.status ?? null;
   const terminal = status !== null && isTerminalStatus(status);
   const cacheTexts = employeeSessionCacheTexts();
+
+  // C1：detail 到达后按 focusSeq 定位滚动 + 短暂高亮（细节见独立 hook）。
+  const { scrollRef, highlightSeq } = useEmployeeSessionFocus(focusSeq, detail);
 
   const applyStream = useCallback((next: EmployeeStreamState): void => {
     streamRef.current = next;
@@ -217,6 +221,9 @@ export default function SessionPane({
       if (aliveRef.current) setApprovalError(api.employeeErrorMessage(err));
     }
   }, [sessionId, onStatusChange, applyStream, fillFromCache]);
+
+  // C4：outbox 补发专用直发（抽到 employee-send-direct.ts，避免主组件函数体超限）。
+  const sendDirect = useEmployeeSendDirect({ sessionId, refresh, onError: setError, alive: aliveRef });
 
   // 首次/切换会话加载；非 active 不发请求。
   useEffect(() => {
@@ -336,7 +343,7 @@ export default function SessionPane({
         ) : null}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
+      <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
         {error ? (
           <div
             role="alert"
@@ -373,6 +380,7 @@ export default function SessionPane({
           status={status}
           employeeName={employeeName}
           employeeAvatar={employeeAvatar}
+          highlightSeq={highlightSeq}
         />
         <SessionArtifactsSection sessionId={sessionId} active={active} />
         <EmployeeLocalFileAsk sessionId={sessionId} active={active} />
@@ -414,6 +422,7 @@ export default function SessionPane({
         steerDraft={steerDraft}
         onSteerDraftChange={setSteerDraft}
         run={run}
+        sendDirect={sendDirect}
       />
     </div>
   );
