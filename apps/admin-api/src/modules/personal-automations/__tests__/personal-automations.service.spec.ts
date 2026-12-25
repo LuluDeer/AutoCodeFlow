@@ -260,6 +260,14 @@ function makeService(
   return { service, automationsRepo, runsRepo, notifications, audit, manager };
 }
 
+/** 读取通知 mock 首次调用的 payload（jest.Mock 无泛型时 calls 推断为空元组）。 */
+function firstNotifyPayload(mock: jest.Mock): Record<string, unknown> {
+  const calls = mock.mock.calls as unknown as Array<
+    [{ payload: Record<string, unknown> }]
+  >;
+  return calls[0][0].payload;
+}
+
 /** 构造运行记录查询 DTO（PageQueryDto 的 page/pageSize 有默认值，需实例化补齐类型）。 */
 function runsQuery(
   patch: Partial<ListPersonalAutomationRunsQueryDto> = {},
@@ -1445,6 +1453,233 @@ describe("PersonalAutomationsService", () => {
           400,
         );
       }
+    });
+  });
+
+  describe("W15-4 notify 脱敏与审计", () => {
+    it("title 含凭据：通知载荷已脱敏，审计只记路径与计数", async () => {
+      const notifications = {
+        create: jest.fn(async () => ({ id: "notif-1" })),
+      };
+      const { service, audit } = makeService({
+        automations: [
+          seedAutomation({
+            actionType: "notify",
+            actionConfig: {
+              title: "DB_PASSWORD=Sup3rSecret123 告警",
+              body: "告警正文",
+            },
+          }),
+        ],
+        notifications,
+      });
+
+      const run = await service.run(ALICE, AUTO_ID);
+      expect(run.status).toBe("ok");
+      expect(notifications.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: ALICE.id,
+          kind: "personal_automation.notify",
+          summary: "DB_PASSWORD=[REDACTED] 告警",
+          payload: expect.objectContaining({
+            title: "DB_PASSWORD=[REDACTED] 告警",
+            body: "告警正文",
+          }),
+        }),
+      );
+      expect(audit.log).toHaveBeenCalledWith({
+        action: "personal_automation.payload_redacted",
+        resource: "personal_automation",
+        resourceId: AUTO_ID,
+        detail: {
+          automationId: AUTO_ID,
+          triggerType: "task_failed",
+          redactedFields: ["title"],
+          matchCount: 1,
+        },
+      });
+      const auditCalls = audit.log.mock.calls as unknown as Array<
+        [Record<string, unknown>]
+      >;
+      const redactionAudit = auditCalls
+        .map(([entry]) => entry)
+        .find(
+          (entry) => entry.action === "personal_automation.payload_redacted",
+        );
+      expect(JSON.stringify(redactionAudit)).not.toContain("Sup3rSecret123");
+    });
+
+    it("body 含 Bearer：通知载荷已脱敏并写审计", async () => {
+      const notifications = {
+        create: jest.fn(async () => ({ id: "notif-1" })),
+      };
+      const { service, audit } = makeService({
+        automations: [
+          seedAutomation({
+            actionType: "notify",
+            actionConfig: {
+              title: "告警标题",
+              body: "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
+            },
+          }),
+        ],
+        notifications,
+      });
+
+      const run = await service.run(ALICE, AUTO_ID);
+      expect(run.status).toBe("ok");
+      const payload = firstNotifyPayload(notifications.create);
+      expect(payload.body).toBe("Authorization: [REDACTED] [REDACTED]");
+      expect(JSON.stringify(payload)).not.toContain("eyJhbGciOiJIUzI1NiJ9");
+      expect(audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "personal_automation.payload_redacted",
+          detail: {
+            automationId: AUTO_ID,
+            triggerType: "task_failed",
+            redactedFields: ["body"],
+            matchCount: 2,
+          },
+        }),
+      );
+    });
+
+    it("事件嵌套凭据：通知 event 已脱敏并写审计", async () => {
+      const notifications = {
+        create: jest.fn(async () => ({ id: "notif-1" })),
+      };
+      const { service, audit } = makeService({
+        automations: [
+          seedAutomation({
+            actionType: "notify",
+            actionConfig: { title: "任务失败提醒", body: "请查看事件" },
+          }),
+        ],
+        notifications,
+      });
+
+      const result = await service.dispatchEvent(
+        String(ALICE.id),
+        "task_failed",
+        {
+          taskId: "task-1",
+          payload: {
+            error: "apiKey=sk-live-abc123",
+            dsn: "postgres://app:secret@db:5432/x",
+          },
+        },
+      );
+      expect(result.runs[0].status).toBe("ok");
+      const payload = firstNotifyPayload(notifications.create);
+      expect(payload.event).toEqual({
+        taskId: "task-1",
+        payload: {
+          dsn: "postgres://app:[REDACTED]@db:5432/x",
+          error: "apiKey=[REDACTED]",
+        },
+      });
+      expect(JSON.stringify(payload)).not.toContain("sk-live-abc123");
+      expect(JSON.stringify(payload)).not.toContain("app:secret@");
+      expect(audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "personal_automation.payload_redacted",
+          resource: "personal_automation",
+          resourceId: AUTO_ID,
+          detail: {
+            automationId: AUTO_ID,
+            triggerType: "task_failed",
+            redactedFields: ["event.payload.dsn", "event.payload.error"],
+            matchCount: 2,
+          },
+        }),
+      );
+    });
+
+    it("无可脱敏内容：不写 payload_redacted 审计", async () => {
+      const notifications = {
+        create: jest.fn(async () => ({ id: "notif-1" })),
+      };
+      const { service, audit } = makeService({
+        automations: [
+          seedAutomation({
+            actionType: "notify",
+            actionConfig: {
+              title: "任务失败提醒",
+              body: "任务 nightly-etl 已失败",
+            },
+          }),
+        ],
+        notifications,
+      });
+
+      const run = await service.run(ALICE, AUTO_ID);
+      expect(run.status).toBe("ok");
+      expect(audit.log).toHaveBeenCalledTimes(1);
+      expect(audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "personal_automation.run" }),
+      );
+      expect(audit.log).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "personal_automation.payload_redacted",
+        }),
+      );
+    });
+
+    it("脱敏审计抛错 fail-open：通知仍成功且载荷已脱敏", async () => {
+      const notifications = {
+        create: jest.fn(async () => ({ id: "notif-1" })),
+      };
+      const { service } = makeService({
+        automations: [
+          seedAutomation({
+            actionType: "notify",
+            actionConfig: { title: "token=abc123", body: "告警正文" },
+          }),
+        ],
+        notifications,
+        audit: {
+          log: jest.fn(async () => {
+            throw new Error("audit down");
+          }),
+        },
+      });
+
+      const run = await service.run(ALICE, AUTO_ID);
+      expect(run.status).toBe("ok");
+      expect(run.detail).toBe("notified");
+      expect(notifications.create).toHaveBeenCalledTimes(1);
+      const payload = firstNotifyPayload(notifications.create);
+      expect(payload.title).toBe("token=[REDACTED]");
+      expect(JSON.stringify(payload)).not.toContain("abc123");
+    });
+
+    it("audit 服务缺席：仍成功通知并脱敏", async () => {
+      const notifications = {
+        create: jest.fn(async () => ({ id: "notif-1" })),
+      };
+      const { service } = makeService({
+        automations: [
+          seedAutomation({
+            actionType: "notify",
+            actionConfig: {
+              title: "DB_PASSWORD=Sup3rSecret123",
+              body: "告警正文",
+            },
+          }),
+        ],
+        notifications,
+        audit: null,
+      });
+
+      const run = await service.run(ALICE, AUTO_ID);
+      expect(run.status).toBe("ok");
+      expect(notifications.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          payload: expect.objectContaining({
+            title: "DB_PASSWORD=[REDACTED]",
+          }),
+        }),
+      );
     });
   });
 });

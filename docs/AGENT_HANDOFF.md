@@ -14,6 +14,18 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-25 · Wave 15 / R52 数字员工授权复核、合规风险接受与通知脱敏）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 14 (`b134557c5`) 之上叠加本轮（本地提交）。2 新迁移 `1790000000320`/`0321`，总量 271 → **273**，已登记 `docs/PLAN-CLAIMS.md`。 |
+| W15-1/2 授权复核 | 新模块 `modules/access-review` + `/access-reviews` 页面：活动 draft→active 快照 `employee_grant` 生效授权，逐项 keep/revoke（revoke 同事务撤销源授权），complete/cancel；6 个 `ACCESS_REVIEW_*` 码，审计 `access_review.*`；前端创建/详情抽屉与裁决按钮。 |
+| W15-3 合规风险接受 | `modules/compliance-checks` waiver 子域：`/api/compliance-checks/waivers` 申请/列表/批准/驳回/取消，有效期与 `effectiveStatus`，同结果单 pending/未过期 approved 约束；`RequestWaiverModal` + `WaiversTab`；6 个 `COMPLIANCE_WAIVER_*` 码。 |
+| W15-4 通知脱敏与差评机器码 | `personal-automation-notify-sanitize.util.ts` 递归脱敏 `notify` 事件与标题正文，命中写 `personal_automation.payload_redacted` 审计（fail-open、不记原文）；差评原因补 `security`/`stability`/`cost` 机器码与中英标签。 |
+| 共享契约收口 | 错误码 850 → **863**（+12 W15 码 +1 `AUDIT_RESOURCE_FORBIDDEN` 修复审计单资源读面裸 `ForbiddenException`）；登记表/中英 i18n 重生；canonical `swagger:export` + 35 条新英文映射注入 **5349** 处 `x-i18n-en`；response-schema 棘轮 811→**823/883（93.2%）**；API 参考附录 909 行；W15-5 参考库 15 个新候选记于 `opensource/notes/企业功能缺口-r52.md`（P0 3 / P1 7 / P2 5）。 |
+| 验收级别与实测 | **第 2 级（单测 + 静态守卫）**：`make check` 10/10、`apps/admin-api` 定向 5 suites / 119 例全绿、跨面守卫 21/21 全绿。真 PG / 浏览器第 3/4 级未跑，不越级上报。 |
+| 已知边界 | 授权复核首版只覆盖 `employee_grant` 且仅 ADMIN；合规风险接受不复用审批工作流、过期按读时计算；通知脱敏仅 JSON 可序列化结构；参考库仅借结构思路不复制代码，新增内容一律代号制。 |
+
 ## 本次交接（2026-12-25 · Wave 14 / R51 真 Redis 多拓扑多副本与调度计划页面）
 
 | 项 | 内容 |

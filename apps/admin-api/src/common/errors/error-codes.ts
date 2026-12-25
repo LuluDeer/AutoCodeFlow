@@ -62,6 +62,9 @@ import { APPROVAL_POLICY_SNAPSHOT_CODES } from "./catalog/approval-policy-snapsh
 import { OPERATION_QUALITY_CODES } from "./catalog/operation-quality-codes";
 import { KB_COMMENT_ANNOTATION_CODES } from "./catalog/kb-comment-annotations-codes";
 import { COMPLIANCE_EVIDENCE_CODES } from "./catalog/compliance-evidence-codes";
+import { ACCESS_REVIEW_CODES } from "./catalog/access-review-codes";
+import { COMPLIANCE_WAIVER_CODES } from "./catalog/compliance-waiver-codes";
+import { AUDIT_RESOURCE_CODES } from "./catalog/audit-resource-codes";
 
 /**
  * LANG-ERR-01：**错误码目录（合并点）**。
@@ -163,6 +166,9 @@ export const ERROR_CATALOG = {
   ...OPERATION_QUALITY_CODES,
   ...KB_COMMENT_ANNOTATION_CODES,
   ...COMPLIANCE_EVIDENCE_CODES,
+  ...ACCESS_REVIEW_CODES,
+  ...COMPLIANCE_WAIVER_CODES,
+  ...AUDIT_RESOURCE_CODES,
   ...PERSONAL_AUTOMATION_CODES,
   ...PERSONAL_AUTOMATION_SCHEDULE_CODES,
   ...APPROVAL_POLICY_SNAPSHOT_CODES,

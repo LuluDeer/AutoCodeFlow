@@ -2,6 +2,7 @@ import { FindOperator } from "typeorm";
 
 import { UserRole } from "../../users/entities/user.entity";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import { FEEDBACK_REASON_TAGS } from "../agent-feedback.constants";
 import {
   AgentFeedbackService,
   sanitizeFeedbackComment,
@@ -260,7 +261,7 @@ describe("AgentFeedbackService", () => {
     ).rejects.toMatchObject({ errorCode: "AGENT_FEEDBACK_PAIR_INVALID" });
   });
 
-  it("原因去重且超过上限 5 项拒绝（白名单只有 6 个，重复仍算一项）", async () => {
+  it("原因去重且超过上限 5 项拒绝（白名单只有 9 个，重复仍算一项）", async () => {
     const { service, repo } = makeService();
 
     const saved = await service.submit(ALICE, {
@@ -283,6 +284,30 @@ describe("AgentFeedbackService", () => {
         ] as never,
       }),
     ).rejects.toMatchObject({ errorCode: "AGENT_FEEDBACK_INVALID_REASON" });
+  });
+
+  it("W15-4 新增 security / stability / cost 机器码可提交并落库，other 保持最后", async () => {
+    const { service, repo } = makeService();
+
+    const saved = await service.submit(ALICE, {
+      rating: "down",
+      reasonTags: ["security", "stability", "cost"],
+    });
+    expect(saved.reasonTags).toEqual(["security", "stability", "cost"]);
+    expect(repo.rows).toHaveLength(1);
+    expect(repo.rows[0].reasonTags).toEqual(["security", "stability", "cost"]);
+
+    expect(FEEDBACK_REASON_TAGS).toEqual([
+      "irrelevant",
+      "incorrect",
+      "slow",
+      "verbose",
+      "format",
+      "security",
+      "stability",
+      "cost",
+      "other",
+    ]);
   });
 
   it("统计聚合：总量 / 好评率 / 按天 / 按员工 / 按模型 / 差评原因", async () => {

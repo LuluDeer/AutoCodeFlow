@@ -38,6 +38,7 @@ import {
   severityLabel,
 } from './labels';
 import EvidenceDrawer from './EvidenceDrawer';
+import RequestWaiverModal from './RequestWaiverModal';
 import type {
   ComplianceCheckResult,
   ComplianceCheckRunDetail,
@@ -81,6 +82,7 @@ export default function RunDetailDrawer({ runId, onClose, onChanged }: RunDetail
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [completing, setCompleting] = useState(false);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [waiverResultId, setWaiverResultId] = useState<string | null>(null);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -328,6 +330,15 @@ export default function RunDetailDrawer({ runId, onClose, onChanged }: RunDetail
                         {formatDateTime(result.checkedAt)}
                       </Text>
                     ) : null}
+                    {result.passed === false ? (
+                      <Button
+                        size="small"
+                        data-testid={`waiver-request-${result.id}`}
+                        onClick={() => setWaiverResultId(result.id)}
+                      >
+                        {t('complianceChecks.waiver.request')}
+                      </Button>
+                    ) : null}
                   </Space>
                 </Card>
               );
@@ -355,6 +366,15 @@ export default function RunDetailDrawer({ runId, onClose, onChanged }: RunDetail
       <EvidenceDrawer
         runId={evidenceOpen ? runId : null}
         onClose={() => setEvidenceOpen(false)}
+      />
+      <RequestWaiverModal
+        open={waiverResultId !== null}
+        resultId={waiverResultId}
+        onClose={() => setWaiverResultId(null)}
+        onCreated={() => {
+          setWaiverResultId(null);
+          onChanged();
+        }}
       />
     </Space>
   );

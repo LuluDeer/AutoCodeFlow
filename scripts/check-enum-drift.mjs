@@ -489,6 +489,18 @@ const ALLOWLIST = [
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },
   {
+    name: "ACCESS_REVIEW_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "COMPLIANCE_WAIVER_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "AUDIT_RESOURCE_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
     name: "ONBOARDING_CODES",
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },

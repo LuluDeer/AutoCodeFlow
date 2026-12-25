@@ -429,6 +429,285 @@
         },
         "type": "object"
       },
+      "AccessReviewCampaignDetailDto": {
+        "properties": {
+          "campaign": {
+            "$ref": "#/components/schemas/AccessReviewCampaignViewDto"
+          },
+          "items": {
+            "description": "快照复核项（最多 500 项；更多项以 campaign.itemCounts 为准）",
+            "items": {
+              "$ref": "#/components/schemas/AccessReviewItemViewDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Snapshotted review items (up to 500; refer to campaign.itemCounts for the full total)"
+          }
+        },
+        "required": [
+          "campaign",
+          "items"
+        ],
+        "type": "object"
+      },
+      "AccessReviewCampaignListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccessReviewCampaignViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "AccessReviewCampaignViewDto": {
+        "properties": {
+          "completedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdByUserId": {
+            "type": "number"
+          },
+          "createdByUsername": {
+            "nullable": true,
+            "type": "string"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "dueAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "itemCounts": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AccessReviewCountsDto"
+              }
+            ],
+            "description": "活动内复核项计数（全量，不受详情 500 项展示上限影响）",
+            "x-i18n-en": "Total item counts in the campaign (unaffected by the 500-item detail display cap)"
+          },
+          "name": {
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "active",
+              "completed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "createdByUserId",
+          "itemCounts",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "AccessReviewCompleteResultDto": {
+        "properties": {
+          "campaign": {
+            "$ref": "#/components/schemas/AccessReviewCampaignViewDto"
+          },
+          "pendingCount": {
+            "description": "完成时仍未裁决的复核项数量",
+            "type": "number",
+            "x-i18n-en": "Number of items still undecided at completion"
+          }
+        },
+        "required": [
+          "campaign",
+          "pendingCount"
+        ],
+        "type": "object"
+      },
+      "AccessReviewCountsDto": {
+        "properties": {
+          "keep": {
+            "type": "number"
+          },
+          "pending": {
+            "type": "number"
+          },
+          "revoke": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "total",
+          "pending",
+          "keep",
+          "revoke"
+        ],
+        "type": "object"
+      },
+      "AccessReviewDecisionResultDto": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/AccessReviewCountsDto"
+          },
+          "item": {
+            "$ref": "#/components/schemas/AccessReviewItemViewDto"
+          }
+        },
+        "required": [
+          "item",
+          "counts"
+        ],
+        "type": "object"
+      },
+      "AccessReviewItemViewDto": {
+        "properties": {
+          "campaignId": {
+            "type": "string"
+          },
+          "capabilitySubset": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "decidedByUserId": {
+            "nullable": true,
+            "type": "number"
+          },
+          "decidedByUsername": {
+            "nullable": true,
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "pending",
+              "keep",
+              "revoke"
+            ],
+            "type": "string"
+          },
+          "employeeId": {
+            "type": "string"
+          },
+          "employeeName": {
+            "type": "string"
+          },
+          "expiryAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "grantId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "note": {
+            "nullable": true,
+            "type": "string"
+          },
+          "scopeJson": {
+            "type": "object"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "userId": {
+            "nullable": true,
+            "type": "number"
+          },
+          "userName": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "campaignId",
+          "grantId",
+          "employeeId",
+          "employeeName",
+          "capabilitySubset",
+          "scopeJson",
+          "decision",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "AccessReviewStartResultDto": {
+        "properties": {
+          "campaign": {
+            "$ref": "#/components/schemas/AccessReviewCampaignViewDto"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AccessReviewCountsDto"
+          }
+        },
+        "required": [
+          "campaign",
+          "counts"
+        ],
+        "type": "object"
+      },
       "AccessibleEmployeeDto": {
         "properties": {
           "id": {
@@ -9588,6 +9867,148 @@
         ],
         "type": "object"
       },
+      "ComplianceWaiverListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceWaiverViewDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "totalPages"
+        ],
+        "type": "object"
+      },
+      "ComplianceWaiverViewDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "decidedByUsername": {
+            "nullable": true,
+            "type": "string"
+          },
+          "decisionNote": {
+            "nullable": true,
+            "type": "string"
+          },
+          "effectiveStatus": {
+            "description": "读面有效状态：approved 且已过期时为 expired",
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "cancelled",
+              "expired"
+            ],
+            "type": "string",
+            "x-i18n-en": "Effective status for reads: expired when approved and past its expiration"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "requestedByUserId": {
+            "type": "string"
+          },
+          "requestedByUsername": {
+            "nullable": true,
+            "type": "string"
+          },
+          "resultId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "resultSeverity": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "resultTitle": {
+            "nullable": true,
+            "type": "string"
+          },
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "runStatus": {
+            "enum": [
+              "in_progress",
+              "completed"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "cancelled",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "templateId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "resultId",
+          "runId",
+          "status",
+          "effectiveStatus",
+          "reason",
+          "requestedByUserId",
+          "expiresAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "ConclusionItemDto": {
         "properties": {
           "dueAt": {
@@ -9834,6 +10255,31 @@
         },
         "required": [
           "cadence"
+        ],
+        "type": "object"
+      },
+      "CreateAccessReviewCampaignDto": {
+        "properties": {
+          "description": {
+            "maxLength": 4000,
+            "nullable": true,
+            "type": "string"
+          },
+          "dueAt": {
+            "description": "复核截止时间（ISO 8601）；null / 缺省 = 不设截止",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Review due time (ISO 8601); null or omitted means no deadline"
+          },
+          "name": {
+            "description": "复核活动名称（如“2026 Q4 数字员工授权复核”）",
+            "maxLength": 160,
+            "type": "string",
+            "x-i18n-en": "Access review campaign name (e.g. 2026 Q4 digital employee authorization review)"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -10574,6 +11020,31 @@
         },
         "required": [
           "note"
+        ],
+        "type": "object"
+      },
+      "CreateComplianceWaiverDto": {
+        "properties": {
+          "expiresAt": {
+            "description": "有效期截止（ISO 8601，必须晚于当前时间）",
+            "type": "string",
+            "x-i18n-en": "Expiration timestamp (ISO 8601, must be in the future)"
+          },
+          "reason": {
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "resultId": {
+            "description": "未通过的巡检结果项 id",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Failed compliance check result item id"
+          }
+        },
+        "required": [
+          "resultId",
+          "reason",
+          "expiresAt"
         ],
         "type": "object"
       },
@@ -13625,6 +14096,38 @@
           "executionId",
           "status"
         ],
+        "type": "object"
+      },
+      "DecideAccessReviewItemDto": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "keep",
+              "revoke"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 1000,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "type": "object"
+      },
+      "DecideComplianceWaiverDto": {
+        "properties": {
+          "decisionNote": {
+            "description": "审批备注（可选）",
+            "maxLength": 2000,
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Approval note (optional)"
+          }
+        },
         "type": "object"
       },
       "DecideGateApprovalDto": {
@@ -35248,6 +35751,9 @@
                 "slow",
                 "verbose",
                 "format",
+                "security",
+                "stability",
+                "cost",
                 "other"
               ],
               "type": "string"
@@ -42165,6 +42671,387 @@
         ],
         "x-i18n-en": {
           "summary": "Cancel (reuses the existing session abort; when already terminal it returns idempotently with cancelled=false)"
+        }
+      }
+    },
+    "/access-reviews": {
+      "get": {
+        "description": "可选 status 过滤；createdAt 倒序。",
+        "operationId": "AccessReviewController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "draft",
+                "active",
+                "completed",
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReviewCampaignListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "ACCESS_REVIEW_FORBIDDEN"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "分页列出授权复核活动（仅 ADMIN）",
+        "tags": [
+          "Access Reviews"
+        ],
+        "x-i18n-en": {
+          "description": "Optional status filter; ordered by createdAt descending.",
+          "summary": "List access review campaigns with pagination (ADMIN only)"
+        }
+      },
+      "post": {
+        "description": "name 必填 ≤160；description ≤2000；dueAt 可选（ISO 8601）。创建后需 POST /:id/start 快照生效授权。",
+        "operationId": "AccessReviewController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAccessReviewCampaignDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReviewCampaignViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "ACCESS_REVIEW_FORBIDDEN"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "创建授权复核活动（draft；仅 ADMIN）",
+        "tags": [
+          "Access Reviews"
+        ],
+        "x-i18n-en": {
+          "description": "name is required (<=160 chars); description <=2000; dueAt optional (ISO 8601). Call POST /:id/start afterwards to snapshot active grants.",
+          "summary": "Create an access review campaign (draft; ADMIN only)"
+        }
+      }
+    },
+    "/access-reviews/{id}": {
+      "get": {
+        "description": "items 最多 500 项（employeeName / createdAt 升序）；总量以 itemCounts 为准。",
+        "operationId": "AccessReviewController_detail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReviewCampaignDetailDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "ACCESS_REVIEW_FORBIDDEN"
+          },
+          "404": {
+            "description": "ACCESS_REVIEW_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "授权复核活动详情（活动 + 快照项 + 全量计数；仅 ADMIN）",
+        "tags": [
+          "Access Reviews"
+        ],
+        "x-i18n-en": {
+          "description": "items contains at most 500 entries (ordered by employeeName / createdAt ascending); use itemCounts for full totals.",
+          "summary": "Get access review campaign details (campaign + snapshotted items + full counts; ADMIN only)"
+        }
+      }
+    },
+    "/access-reviews/{id}/cancel": {
+      "post": {
+        "description": "历史快照项保留；已完成/已取消返回 409 ACCESS_REVIEW_INVALID_STATE。",
+        "operationId": "AccessReviewController_cancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReviewCampaignViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "ACCESS_REVIEW_FORBIDDEN"
+          },
+          "404": {
+            "description": "ACCESS_REVIEW_NOT_FOUND"
+          },
+          "409": {
+            "description": "ACCESS_REVIEW_INVALID_STATE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "取消复核：draft|active→cancelled（仅 ADMIN）",
+        "tags": [
+          "Access Reviews"
+        ],
+        "x-i18n-en": {
+          "description": "Historical snapshot items are preserved; completed or cancelled campaigns return 409 ACCESS_REVIEW_INVALID_STATE.",
+          "summary": "Cancel a review: draft or active to cancelled (ADMIN only)"
+        }
+      }
+    },
+    "/access-reviews/{id}/complete": {
+      "post": {
+        "description": "允许残留 pending 项，响应 pendingCount 体现未裁决数量。",
+        "operationId": "AccessReviewController_complete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReviewCompleteResultDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "ACCESS_REVIEW_FORBIDDEN"
+          },
+          "404": {
+            "description": "ACCESS_REVIEW_NOT_FOUND"
+          },
+          "409": {
+            "description": "ACCESS_REVIEW_INVALID_STATE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "完成复核：active→completed（仅 ADMIN）",
+        "tags": [
+          "Access Reviews"
+        ],
+        "x-i18n-en": {
+          "description": "Pending items are allowed on completion; the response reports them in pendingCount.",
+          "summary": "Complete a review: active to completed (ADMIN only)"
+        }
+      }
+    },
+    "/access-reviews/{id}/items/{itemId}/decision": {
+      "post": {
+        "description": "条件写复核项 pending→keep|revoke；revoke 在同一事务内把源 employee_grant active→revoked（写 revokedAt），授权已非 active 返回 409 ACCESS_REVIEW_GRANT_NOT_ACTIVE 且复核项保持 pending。",
+        "operationId": "AccessReviewController_decide",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "itemId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideAccessReviewItemDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReviewDecisionResultDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "ACCESS_REVIEW_FORBIDDEN"
+          },
+          "404": {
+            "description": "ACCESS_REVIEW_NOT_FOUND 或 ACCESS_REVIEW_ITEM_NOT_FOUND",
+            "x-i18n-en": "ACCESS_REVIEW_NOT_FOUND or ACCESS_REVIEW_ITEM_NOT_FOUND"
+          },
+          "409": {
+            "description": "ACCESS_REVIEW_INVALID_STATE（活动非 active / 项已裁决）或 ACCESS_REVIEW_GRANT_NOT_ACTIVE",
+            "x-i18n-en": "ACCESS_REVIEW_INVALID_STATE (campaign not active / item already decided) or ACCESS_REVIEW_GRANT_NOT_ACTIVE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "单项裁决 keep / revoke（仅 ADMIN）",
+        "tags": [
+          "Access Reviews"
+        ],
+        "x-i18n-en": {
+          "description": "Conditionally transition the item from pending to keep or revoke; revoke also transitions the source employee_grant from active to revoked (setting revokedAt) in the same transaction; returns 409 ACCESS_REVIEW_GRANT_NOT_ACTIVE if the grant is no longer active, leaving the item pending.",
+          "summary": "Decide a single review item: keep or revoke (ADMIN only)"
+        }
+      }
+    },
+    "/access-reviews/{id}/start": {
+      "post": {
+        "description": "同一事务内条件写 draft→active 并按 employee_grant.status='active' 快照；无生效授权返回 409 ACCESS_REVIEW_EMPTY_SCOPE，活动保持 draft。",
+        "operationId": "AccessReviewController_start",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReviewStartResultDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "ACCESS_REVIEW_FORBIDDEN"
+          },
+          "404": {
+            "description": "ACCESS_REVIEW_NOT_FOUND"
+          },
+          "409": {
+            "description": "ACCESS_REVIEW_INVALID_STATE（非 draft）或 ACCESS_REVIEW_EMPTY_SCOPE",
+            "x-i18n-en": "ACCESS_REVIEW_INVALID_STATE (not draft) or ACCESS_REVIEW_EMPTY_SCOPE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "启动复核：draft→active 并快照全部生效授权（仅 ADMIN）",
+        "tags": [
+          "Access Reviews"
+        ],
+        "x-i18n-en": {
+          "description": "Conditionally transition draft to active and snapshot grants where employee_grant.status='active' in one transaction; returns 409 ACCESS_REVIEW_EMPTY_SCOPE with no active grants, keeping the campaign in draft.",
+          "summary": "Start a review: draft to active and snapshot all active grants (ADMIN only)"
         }
       }
     },
@@ -54821,6 +55708,305 @@
         ],
         "x-i18n-en": {
           "summary": "Audit statistics for a template (pass rates of the 20 most recent completed runs + total run count)"
+        }
+      }
+    },
+    "/compliance-checks/waivers": {
+      "get": {
+        "operationId": "ComplianceWaiverController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按有效状态过滤",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "approved",
+                "rejected",
+                "cancelled",
+                "expired"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by effective status"
+          },
+          {
+            "description": "按巡检运行 id 过滤",
+            "in": "query",
+            "name": "runId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by compliance check run id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceWaiverListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "风险接受单列表（分页；ADMIN 看全部，普通用户按可见性过滤）",
+        "tags": [
+          "Compliance Waivers"
+        ],
+        "x-i18n-en": {
+          "summary": "List risk acceptance waivers (paginated; ADMIN sees all, regular users are filtered by visibility)"
+        }
+      },
+      "post": {
+        "description": "结果必须 passed=false；expiresAt 必须晚于当前时间；同一结果已有 pending 或未过期 approved 时返回 409。",
+        "operationId": "ComplianceWaiverController_request",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateComplianceWaiverDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceWaiverViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "VALIDATION_FAILED"
+          },
+          "403": {
+            "description": "COMPLIANCE_CHECK_FORBIDDEN"
+          },
+          "404": {
+            "description": "COMPLIANCE_CHECK_RESULT_NOT_FOUND"
+          },
+          "409": {
+            "description": "COMPLIANCE_WAIVER_RESULT_NOT_FAILED / COMPLIANCE_WAIVER_ALREADY_ACTIVE / COMPLIANCE_WAIVER_EXPIRED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "对未通过的巡检结果申请风险接受（结果所属运行发起人或 ADMIN）",
+        "tags": [
+          "Compliance Waivers"
+        ],
+        "x-i18n-en": {
+          "description": "Result must have passed=false and expiresAt in the future; returns 409 if a pending or unexpired approved waiver already exists for the result.",
+          "summary": "Request risk acceptance for a failed compliance check result (run initiator or ADMIN)"
+        }
+      }
+    },
+    "/compliance-checks/waivers/{id}/approve": {
+      "post": {
+        "description": "仅 pending 可批准；已裁决 409 INVALID_STATE；单已过期或 expiresAt<=now 时 409 EXPIRED。",
+        "operationId": "ComplianceWaiverController_approve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideComplianceWaiverDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceWaiverViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "COMPLIANCE_WAIVER_FORBIDDEN"
+          },
+          "404": {
+            "description": "COMPLIANCE_WAIVER_NOT_FOUND"
+          },
+          "409": {
+            "description": "COMPLIANCE_WAIVER_INVALID_STATE / COMPLIANCE_WAIVER_EXPIRED / COMPLIANCE_WAIVER_ALREADY_ACTIVE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "批准风险接受单（ADMIN；pending→approved）",
+        "tags": [
+          "Compliance Waivers"
+        ],
+        "x-i18n-en": {
+          "description": "Only pending waivers can be approved; 409 INVALID_STATE if already decided; 409 EXPIRED if expired or expiresAt is not in the future.",
+          "summary": "Approve a risk acceptance waiver (ADMIN; pending to approved)"
+        }
+      }
+    },
+    "/compliance-checks/waivers/{id}/cancel": {
+      "post": {
+        "operationId": "ComplianceWaiverController_cancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceWaiverViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "COMPLIANCE_CHECK_FORBIDDEN"
+          },
+          "404": {
+            "description": "COMPLIANCE_WAIVER_NOT_FOUND"
+          },
+          "409": {
+            "description": "COMPLIANCE_WAIVER_INVALID_STATE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "取消风险接受申请（申请人或 ADMIN；pending→cancelled）",
+        "tags": [
+          "Compliance Waivers"
+        ],
+        "x-i18n-en": {
+          "summary": "Cancel a risk acceptance request (requester or ADMIN; pending to cancelled)"
+        }
+      }
+    },
+    "/compliance-checks/waivers/{id}/reject": {
+      "post": {
+        "description": "仅 pending 可驳回；已裁决 409 INVALID_STATE；已过期 409 EXPIRED。",
+        "operationId": "ComplianceWaiverController_reject",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideComplianceWaiverDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceWaiverViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "COMPLIANCE_WAIVER_FORBIDDEN"
+          },
+          "404": {
+            "description": "COMPLIANCE_WAIVER_NOT_FOUND"
+          },
+          "409": {
+            "description": "COMPLIANCE_WAIVER_INVALID_STATE / COMPLIANCE_WAIVER_EXPIRED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "驳回风险接受单（ADMIN；pending→rejected）",
+        "tags": [
+          "Compliance Waivers"
+        ],
+        "x-i18n-en": {
+          "description": "Only pending waivers can be rejected; 409 INVALID_STATE if already decided; 409 EXPIRED if expired.",
+          "summary": "Reject a risk acceptance waiver (ADMIN; pending to rejected)"
         }
       }
     },

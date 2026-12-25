@@ -18,10 +18,15 @@ import type {
   ComplianceCheckTemplate,
   ComplianceCheckTemplateListResponse,
   ComplianceCheckTemplateStats,
+  ComplianceWaiver,
+  ComplianceWaiverListResponse,
   CreateComplianceCheckRunRequest,
   CreateComplianceCheckTemplateRequest,
+  CreateComplianceWaiverRequest,
+  DecideComplianceWaiverRequest,
   ListComplianceCheckRunsParams,
   ListComplianceCheckTemplatesParams,
+  ListComplianceWaiversParams,
   PatchComplianceCheckResultRequest,
   UpdateComplianceCheckTemplateRequest,
 } from '../pages/compliance-checks/types';
@@ -188,4 +193,61 @@ export function verifyComplianceEvidence(
     params: { runId, expectedHash },
     signal,
   });
+}
+
+/** GET /compliance-checks/waivers 风险接受单列表（分页；按可见性过滤）。 */
+export function listComplianceWaivers(
+  params?: ListComplianceWaiversParams,
+  signal?: AbortSignal,
+): Promise<ComplianceWaiverListResponse> {
+  return client.get<ComplianceWaiverListResponse>('/compliance-checks/waivers', {
+    params,
+    signal,
+  });
+}
+
+/** POST /compliance-checks/waivers 对未通过的巡检结果申请风险接受。 */
+export function createComplianceWaiver(
+  body: CreateComplianceWaiverRequest,
+  signal?: AbortSignal,
+): Promise<ComplianceWaiver> {
+  return client.post<ComplianceWaiver>('/compliance-checks/waivers', body, { signal });
+}
+
+/** POST /compliance-checks/waivers/:id/approve 批准风险接受单（ADMIN）。 */
+export function approveComplianceWaiver(
+  id: string,
+  body?: DecideComplianceWaiverRequest,
+  signal?: AbortSignal,
+): Promise<ComplianceWaiver> {
+  return client.post<ComplianceWaiver>(
+    '/compliance-checks/waivers/' + encodeURIComponent(id) + '/approve',
+    body ?? {},
+    { signal },
+  );
+}
+
+/** POST /compliance-checks/waivers/:id/reject 驳回风险接受单（ADMIN）。 */
+export function rejectComplianceWaiver(
+  id: string,
+  body?: DecideComplianceWaiverRequest,
+  signal?: AbortSignal,
+): Promise<ComplianceWaiver> {
+  return client.post<ComplianceWaiver>(
+    '/compliance-checks/waivers/' + encodeURIComponent(id) + '/reject',
+    body ?? {},
+    { signal },
+  );
+}
+
+/** POST /compliance-checks/waivers/:id/cancel 取消风险接受申请（申请人或 ADMIN）。 */
+export function cancelComplianceWaiver(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ComplianceWaiver> {
+  return client.post<ComplianceWaiver>(
+    '/compliance-checks/waivers/' + encodeURIComponent(id) + '/cancel',
+    undefined,
+    { signal },
+  );
 }

@@ -26,6 +26,16 @@ export const operatorText = (r: AuditLog): string =>
  * 抹成"未知操作"。
  */
 export const ACTION_LABEL_KEYS: Record<string, string> = {
+  'access_review.create': 'audit.action.access_review_create',
+  'access_review.start': 'audit.action.access_review_start',
+  'access_review.item_decided': 'audit.action.access_review_item_decided',
+  'access_review.complete': 'audit.action.access_review_complete',
+  'access_review.cancel': 'audit.action.access_review_cancel',
+  'compliance_check.waiver_requested': 'audit.action.compliance_check_waiver_requested',
+  'compliance_check.waiver_approved': 'audit.action.compliance_check_waiver_approved',
+  'compliance_check.waiver_rejected': 'audit.action.compliance_check_waiver_rejected',
+  'compliance_check.waiver_cancelled': 'audit.action.compliance_check_waiver_cancelled',
+  'personal_automation.payload_redacted': 'audit.action.personal_automation_payload_redacted',
   'approval_policy.drift_detected': 'audit.action.approval_policy_drift_detected',
   'approval_policy.snapshot': 'audit.action.approval_policy_snapshot',
   'meeting_conclusion.finalize': 'audit.action.meeting_conclusion_finalize',

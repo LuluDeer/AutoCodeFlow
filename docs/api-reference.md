@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 884 个操作，覆盖 723 个路径。
+共 896 个操作，覆盖 733 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1675,6 +1675,13 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/a2a/tasks` | 受理一次委派（202 + 任务句柄；同幂等键重放不新建行） |
 | GET | `/a2a/tasks/{taskId}` | 按句柄查状态（O(1) 读；state 为 work_item 八态，escalated 不是错误） |
 | POST | `/a2a/tasks/{taskId}/cancel` | 取消（复用既有会话中止；已终态则幂等返回 cancelled=false） |
+| GET | `/access-reviews` | 分页列出授权复核活动（仅 ADMIN） |
+| POST | `/access-reviews` | 创建授权复核活动（draft；仅 ADMIN） |
+| GET | `/access-reviews/{id}` | 授权复核活动详情（活动 + 快照项 + 全量计数；仅 ADMIN） |
+| POST | `/access-reviews/{id}/cancel` | 取消复核：draft\|active→cancelled（仅 ADMIN） |
+| POST | `/access-reviews/{id}/complete` | 完成复核：active→completed（仅 ADMIN） |
+| POST | `/access-reviews/{id}/items/{itemId}/decision` | 单项裁决 keep / revoke（仅 ADMIN） |
+| POST | `/access-reviews/{id}/start` | 启动复核：draft→active 并快照全部生效授权（仅 ADMIN） |
 | POST | `/agent-collab/assignments/{id}/candidate-package` | - |
 | POST | `/agent-collab/assignments/{id}/clarifications/ack` | - |
 | POST | `/agent-collab/assignments/{id}/complete` | - |
@@ -1941,6 +1948,11 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/compliance-checks/templates/{id}` | 读取合规巡检模板详情 |
 | PATCH | `/compliance-checks/templates/{id}` | 更新合规巡检模板（ADMIN；传 items 即整组替换） |
 | GET | `/compliance-checks/templates/{id}/stats` | 模板巡检统计（最近 20 次已完成运行通过率 + 累计运行数） |
+| GET | `/compliance-checks/waivers` | 风险接受单列表（分页；ADMIN 看全部，普通用户按可见性过滤） |
+| POST | `/compliance-checks/waivers` | 对未通过的巡检结果申请风险接受（结果所属运行发起人或 ADMIN） |
+| POST | `/compliance-checks/waivers/{id}/approve` | 批准风险接受单（ADMIN；pending→approved） |
+| POST | `/compliance-checks/waivers/{id}/cancel` | 取消风险接受申请（申请人或 ADMIN；pending→cancelled） |
+| POST | `/compliance-checks/waivers/{id}/reject` | 驳回风险接受单（ADMIN；pending→rejected） |
 | GET | `/compliance-evidence/runs/{runId}` | 分页读取巡检证据链（时间正序；仅发起人或 ADMIN 可见） |
 | POST | `/compliance-evidence/runs/{runId}/notes` | 追加巡检结论备注证据（note ≤ 2000、evidenceRef ≤ 1000） |
 | POST | `/compliance-evidence/runs/{runId}/snapshot` | 记录巡检当时的模板策略指纹（幂等；指纹变化追加漂移证据） |

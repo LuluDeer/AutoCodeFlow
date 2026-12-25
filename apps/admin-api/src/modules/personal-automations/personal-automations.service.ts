@@ -26,6 +26,7 @@ import {
 } from "./entities/personal-automation-run.entity";
 import { PersonalAutomationsError } from "./personal-automations.errors";
 import { PersonalAutomationCooldownStore } from "./personal-automation-cooldown.store";
+import { sanitizePersonalAutomationNotify } from "./personal-automation-notify-sanitize.util";
 import { isValidCron5Field } from "./personal-automation-schedule.cron";
 import {
   PERSONAL_AUTOMATION_COOLDOWN_MAP_MAX,
@@ -529,6 +530,21 @@ export class PersonalAutomationsService {
         ? config.title.trim()
         : automation.name;
     const body = typeof config.body === "string" ? config.body.trim() : "";
+    // W15-4：title/body 与事件 payload 可能夹带 apiKey / Bearer / 连接串用户信息，
+    // 先按通知面唯一规则脱敏（本文件不定义规则），再落站内通知；命中时写一条
+    // 只含路径与计数的 append-only 审计（审计失败 fail-open，不影响 notify 语义）。
+    const sanitized = sanitizePersonalAutomationNotify({
+      title,
+      body,
+      event: payload,
+    });
+    if (sanitized.redactedFields.length > 0) {
+      await this.recordNotifyRedactionAudit(
+        automation,
+        sanitized.redactedFields,
+        sanitized.matchCount,
+      );
+    }
     try {
       await this.notifications.create({
         userId,
@@ -537,11 +553,14 @@ export class PersonalAutomationsService {
           automationId: automation.id,
           automationName: automation.name,
           triggerType: automation.triggerType,
-          title,
-          body,
-          event: payload,
+          // W15-4：只向 owner 本人投递（userId 即 owner），payload 显式标记受众，
+          // 不改通知表结构（audience 只是载荷内的说明性字段）。
+          audience: "owner",
+          title: sanitized.title,
+          body: sanitized.body,
+          event: sanitized.event,
         },
-        summary: title.slice(0, NOTIFY_TITLE_MAX),
+        summary: sanitized.title.slice(0, NOTIFY_TITLE_MAX),
       });
       return { status: "ok", detail: "notified" };
     } catch (err: unknown) {
@@ -553,6 +572,49 @@ export class PersonalAutomationsService {
         status: "failed",
         detail: ("notify failed: " + reason).slice(0, RUN_DETAIL_MAX),
       };
+    }
+  }
+
+  /**
+   * W15-4：notify 载荷实际发生脱敏时的审计（append-only）。
+   *
+   * 只写白名单元数据：`automationId` / `triggerType` / `redactedFields` /
+   * `matchCount`——**不含原文**。`@Optional() AuditService` 缺席或写入失败时
+   * 只 warn（fail-open），既不影响通知投递，也不改变 run 的成功 / 失败语义。
+   */
+  private async recordNotifyRedactionAudit(
+    automation: PersonalAutomation,
+    redactedFields: string[],
+    matchCount: number,
+  ): Promise<void> {
+    if (!this.audit) {
+      this.logger.warn(
+        "personal automation " +
+          automation.id +
+          " payload redacted but audit service unavailable (fail-open)",
+      );
+      return;
+    }
+    try {
+      await this.audit.log({
+        action: "personal_automation.payload_redacted",
+        resource: "personal_automation",
+        resourceId: automation.id,
+        detail: {
+          automationId: automation.id,
+          triggerType: automation.triggerType,
+          redactedFields,
+          matchCount,
+        },
+      });
+    } catch (err: unknown) {
+      const reason = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        "personal automation " +
+          automation.id +
+          " payload_redacted audit failed (fail-open): " +
+          reason,
+      );
     }
   }
 

@@ -460,6 +460,7 @@ export default {
   'nav.personalAutomationSchedules': '调度计划',
   'nav.operationQuality': '运行质量汇总',
   'nav.agentQuality': '回答质量分析',
+  'nav.accessReviews': '授权复核',
   'nav.privacy': '隐私与合规',
   'nav.changeLedger': '变更账本',
   'nav.llmGateway': '模型网关',
@@ -496,6 +497,8 @@ export default {
   'palette.pageNav.operationQualityDesc': '客观执行成功率与 Top5 失败/降级工具汇总',
   'palette.pageNav.agentQualityDesc': 'AI 回答点赞点踩反馈与质量趋势分析',
   'palette.pageNav.privacyDesc': '员工数据导出与匿名化删除，双人审批留痕',
+  'palette.pageNav.accessReviewsDesc':
+    '数字员工授权定期复核：逐项保留/撤销与证据留痕',
   'palette.pageNav.changeLedgerDesc': '查看知识库与系统配置变更时间线、字段级差异与回滚记录',
   'palette.pageNav.llmGatewayDesc': '配置稳定模型别名、API Key 白名单与速率策略并查看调用台账',
   'palette.pageNav.runPresetsDesc': 'SOP 与任务模板参数化运行预设',

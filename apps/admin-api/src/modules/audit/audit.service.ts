@@ -37,7 +37,6 @@ import { Task } from "../task/entities/task.entity";
 import { TaskExecution } from "../task/entities/task-execution.entity";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
-import { ForbiddenException } from "@nestjs/common";
 
 /**
  * W11-4（参考库候选 #7）：有明确归属判据的 8 类资源。
@@ -928,7 +927,7 @@ export class AuditService {
     resourceId: string,
   ): Promise<void> {
     const deny = (): never => {
-      throw new ForbiddenException("审计资源不存在或无权访问");
+      throw new AppError(ErrorCode.AUDIT_RESOURCE_FORBIDDEN);
     };
     if (user?.role === UserRole.ADMIN) return;
     if (!user || !Number.isInteger(user.id) || user.id <= 0) deny();

@@ -36,6 +36,7 @@ export type I18nUnit =
   | 'approvalDelegations'
   | 'shiftHandoff'
   | 'agentQuality'
+  | 'accessReviews'
   | 'globalSearch'
   | 'promptLibrary'
   | 'docReview'
@@ -132,6 +133,7 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   approvalDelegations: () => import('../locales/groups/bundle/approvalDelegations'),
   shiftHandoff: () => import('../locales/groups/bundle/shiftHandoff'),
   agentQuality: () => import('../locales/groups/bundle/agentQuality'),
+  accessReviews: () => import('../locales/groups/bundle/accessReviews'),
   globalSearch: () => import('../locales/groups/bundle/globalSearch'),
   promptLibrary: () => import('../locales/groups/bundle/promptLibrary'),
   docReview: () => import('../locales/groups/bundle/docReview'),

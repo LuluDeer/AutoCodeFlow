@@ -949,6 +949,78 @@
       "from": 404,
       "to": 404,
       "reason": "R48 Wave 11 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ACCESS_REVIEW_EMPTY_SCOPE",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ACCESS_REVIEW_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ACCESS_REVIEW_GRANT_NOT_ACTIVE",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ACCESS_REVIEW_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ACCESS_REVIEW_ITEM_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "ACCESS_REVIEW_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_WAIVER_ALREADY_ACTIVE",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_WAIVER_EXPIRED",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_WAIVER_FORBIDDEN",
+      "from": 403,
+      "to": 403,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_WAIVER_INVALID_STATE",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_WAIVER_NOT_FOUND",
+      "from": 404,
+      "to": 404,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
+    },
+    {
+      "code": "COMPLIANCE_WAIVER_RESULT_NOT_FAILED",
+      "from": 409,
+      "to": 409,
+      "reason": "R52 Wave 15 新增业务错误码首次登记入快照，非存量 status 变更"
     }
   ],
   "fragments": {
@@ -989,6 +1061,34 @@
         {
           "code": "A2A_UNSUPPORTED_PROTOCOL_VERSION",
           "status": 400
+        }
+      ]
+    },
+    "access-review-codes": {
+      "codes": [
+        {
+          "code": "ACCESS_REVIEW_EMPTY_SCOPE",
+          "status": 409
+        },
+        {
+          "code": "ACCESS_REVIEW_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "ACCESS_REVIEW_GRANT_NOT_ACTIVE",
+          "status": 409
+        },
+        {
+          "code": "ACCESS_REVIEW_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "ACCESS_REVIEW_ITEM_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ACCESS_REVIEW_NOT_FOUND",
+          "status": 404
         }
       ]
     },
@@ -2104,6 +2204,14 @@
         }
       ]
     },
+    "audit-resource-codes": {
+      "codes": [
+        {
+          "code": "AUDIT_RESOURCE_FORBIDDEN",
+          "status": 403
+        }
+      ]
+    },
     "auth": {
       "codes": [
         {
@@ -2725,6 +2833,34 @@
         {
           "code": "COMPLIANCE_EVIDENCE_RUN_NOT_FOUND",
           "status": 404
+        }
+      ]
+    },
+    "compliance-waiver-codes": {
+      "codes": [
+        {
+          "code": "COMPLIANCE_WAIVER_ALREADY_ACTIVE",
+          "status": 409
+        },
+        {
+          "code": "COMPLIANCE_WAIVER_EXPIRED",
+          "status": 409
+        },
+        {
+          "code": "COMPLIANCE_WAIVER_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "COMPLIANCE_WAIVER_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "COMPLIANCE_WAIVER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "COMPLIANCE_WAIVER_RESULT_NOT_FAILED",
+          "status": 409
         }
       ]
     },

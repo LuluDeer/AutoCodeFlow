@@ -511,6 +511,14 @@ export const router = createBrowserRouter(
           ),
         },
         {
+          path: 'access-reviews',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['accessReviews'], () => import('./pages/access-reviews/AccessReviewsPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
           path: 'search',
           element: gatedPage(['globalSearch'], () => import('./pages/search/SearchPage')),
         },

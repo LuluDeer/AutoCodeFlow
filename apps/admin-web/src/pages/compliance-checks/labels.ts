@@ -1,6 +1,10 @@
 import type { TFunction } from 'i18next';
 
-import type { ComplianceCheckRunStatus, ComplianceCheckSeverity } from './types';
+import type {
+  ComplianceCheckRunStatus,
+  ComplianceCheckSeverity,
+  ComplianceWaiverStatus,
+} from './types';
 
 /**
  * 枚举 → 文案 / 颜色映射。
@@ -41,4 +45,20 @@ export function resultStatusColor(passed: boolean | null): string {
   if (passed === true) return 'success';
   if (passed === false) return 'error';
   return 'default';
+}
+
+export const WAIVER_STATUS_COLORS: Record<ComplianceWaiverStatus, string> = {
+  pending: 'processing',
+  approved: 'success',
+  rejected: 'error',
+  cancelled: 'default',
+  expired: 'warning',
+};
+
+export function waiverStatusLabel(t: TFunction, status: ComplianceWaiverStatus): string {
+  if (status === 'pending') return t('complianceChecks.waiver.status.pending');
+  if (status === 'approved') return t('complianceChecks.waiver.status.approved');
+  if (status === 'rejected') return t('complianceChecks.waiver.status.rejected');
+  if (status === 'cancelled') return t('complianceChecks.waiver.status.cancelled');
+  return t('complianceChecks.waiver.status.expired');
 }

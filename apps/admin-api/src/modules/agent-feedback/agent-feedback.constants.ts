@@ -13,7 +13,8 @@ export type FeedbackRating = (typeof FEEDBACK_RATINGS)[number];
 /**
  * 踩（down）可选的差评原因机器码 —— 顺序即前端选择器顺序：
  *  `irrelevant` 答非所问 / `incorrect` 事实错误 / `slow` 太慢 /
- *  `verbose` 太啰嗦 / `format` 格式差 / `other` 其他。
+ *  `verbose` 太啰嗦 / `format` 格式差 / `security` 安全/权限 /
+ *  `stability` 服务稳定性 / `cost` 资源成本 / `other` 其他。
  */
 export const FEEDBACK_REASON_TAGS = [
   "irrelevant",
@@ -21,6 +22,9 @@ export const FEEDBACK_REASON_TAGS = [
   "slow",
   "verbose",
   "format",
+  "security",
+  "stability",
+  "cost",
   "other",
 ] as const;
 export type FeedbackReasonTag = (typeof FEEDBACK_REASON_TAGS)[number];

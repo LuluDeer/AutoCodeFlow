@@ -40,3 +40,9 @@ export const COMPLIANCE_CHECK_EVIDENCE_MAX = 1000;
 
 /** 模板统计返回的最近已完成运行条数。 */
 export const COMPLIANCE_CHECK_STATS_RECENT_LIMIT = 20;
+
+/** 风险接受申请理由上限（DTO 边界；库列 text）。 */
+export const COMPLIANCE_WAIVER_REASON_MAX = 2000;
+
+/** 风险接受审批备注上限（DTO 边界；库列 text）。 */
+export const COMPLIANCE_WAIVER_DECISION_NOTE_MAX = 2000;

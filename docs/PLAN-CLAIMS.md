@@ -307,6 +307,8 @@
 | 1790000000317 | CreatePersonalAutomationSchedules | W10-2 个人自动化 schedule 定时计划与运行台账 | 本轮预留（R47 Wave 10；落盘 `1790000000317-CreatePersonalAutomationSchedules.ts`） |
 | 1790000000318 | CreateApprovalPolicySnapshots | W11-2 审批策略指纹与漂移复查 | 本轮预留（R48 Wave 11；落盘 `1790000000318-CreateApprovalPolicySnapshots.ts`） |
 | 1790000000319 | CreateMeetingConclusions | W11-3 会议结论结构化（决议/风险/负责人/后续步骤） | 本轮预留（R48 Wave 11；落盘 `1790000000319-CreateMeetingConclusions.ts`） |
+| 1790000000320 | CreateAccessReviewCampaigns | W15-1 数字员工授权复核活动与快照项 | 本轮预留（R52 Wave 15；落盘 `1790000000320-CreateAccessReviewCampaigns.ts`） |
+| 1790000000321 | CreateComplianceWaivers | W15-3 合规巡检风险接受/豁免单 | 本轮预留（R52 Wave 15；落盘 `1790000000321-CreateComplianceWaivers.ts`） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

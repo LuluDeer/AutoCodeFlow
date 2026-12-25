@@ -45,6 +45,7 @@ import skillRecommend from './groups/skillRecommend.en';
 import approvalDelegations from './groups/approvalDelegations.en';
 import shiftHandoff from './groups/shiftHandoff.en';
 import agentQuality from './groups/agentQuality.en';
+import accessReviews from './groups/accessReviews.en';
 import globalSearch from './groups/globalSearch.en';
 import promptLibrary from './groups/promptLibrary.en';
 import docReview from './groups/docReview.en';
@@ -177,6 +178,7 @@ export default {
   ...approvalDelegations,
   ...shiftHandoff,
   ...agentQuality,
+  ...accessReviews,
   ...globalSearch,
   ...promptLibrary,
   ...docReview,

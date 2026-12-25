@@ -529,6 +529,11 @@ describe("PersonalAutomationScheduleService", () => {
     expect(result.status).toBe("ok");
     expect(result.matched).toBe(1);
     expect(dispatchEvent).toHaveBeenCalledTimes(1);
+    expect(dispatchEvent).toHaveBeenCalledWith(
+      String(ALICE.id),
+      "schedule",
+      expect.objectContaining({ source: "manual", cron: "*/5 * * * *" }),
+    );
     const nextRun = computeNextCronRun("*/5 * * * *", new Date());
     expect(nextRun).not.toBeNull();
     expect(result.schedule.nextRunAt.toISOString()).toBe(

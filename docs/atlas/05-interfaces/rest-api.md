@@ -610,6 +610,13 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 |---|---|---|
 | `/personal-automation-schedules` | JWT（本人隔离） | 个人自动化 schedule 定时计划查看与立即运行（5 字段 cron + LeaderGate 原子认领） |
 
+## R52 Wave 15 企业治理补登（2026-12-25）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/access-reviews` | JWT+ADMIN | 数字员工授权定期复核：活动创建/启动快照/逐项保留或撤销/完成与取消 |
+| `/compliance-checks/waivers` | JWT（申请 starter/ADMIN；批准 ADMIN） | 合规巡检风险接受单：申请、批准/驳回、有效期与过期状态 |
+
 ## R46 Wave 9 企业场景新域（2026-12-24 补登）
 
 | 域前缀 | 鉴权 | 说明 |

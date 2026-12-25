@@ -109,6 +109,8 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
       'user_feedback',
       'compliance_check',
       'compliance_evidence',
+      'access_review',
+      'compliance_check_waiver',
       'personal_automation',
       'service_request',
     ],

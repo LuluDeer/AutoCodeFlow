@@ -210,3 +210,63 @@ export interface ListComplianceEvidenceParams {
   pageSize?: number;
   evidenceType?: ComplianceEvidenceType;
 }
+
+/** 风险接受单状态（与后端 CHECK / DTO 同口径）。 */
+export type ComplianceWaiverStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'cancelled'
+  | 'expired';
+
+/** 风险接受单视图（对应后端 `ComplianceWaiverViewDto`）。 */
+export interface ComplianceWaiver {
+  id: string;
+  resultId: string;
+  runId: string;
+  templateId: string | null;
+  status: ComplianceWaiverStatus;
+  /** 读面有效状态：approved 且已过期时为 expired。 */
+  effectiveStatus: ComplianceWaiverStatus;
+  reason: string;
+  requestedByUserId: string;
+  requestedByUsername: string | null;
+  decidedByUsername: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  expiresAt: string;
+  resultTitle: string | null;
+  resultSeverity: ComplianceCheckSeverity | null;
+  runStatus: ComplianceCheckRunStatus | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 风险接受单分页信封。 */
+export interface ComplianceWaiverListResponse {
+  items: ComplianceWaiver[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+/** POST /compliance-checks/waivers 请求体。 */
+export interface CreateComplianceWaiverRequest {
+  resultId: string;
+  reason: string;
+  expiresAt: string;
+}
+
+/** POST /compliance-checks/waivers/:id/approve|reject 请求体。 */
+export interface DecideComplianceWaiverRequest {
+  decisionNote?: string | null;
+}
+
+/** GET /compliance-checks/waivers 查询参数。 */
+export interface ListComplianceWaiversParams {
+  page?: number;
+  pageSize?: number;
+  status?: ComplianceWaiverStatus;
+  runId?: string;
+}

@@ -496,6 +496,7 @@ export default {
   'nav.personalAutomationSchedules': 'Automation Schedules',
   'nav.operationQuality': 'Operation Quality',
   'nav.agentQuality': 'Answer Quality',
+  'nav.accessReviews': 'Access Reviews',
   'nav.privacy': 'Privacy & Compliance',
   'nav.changeLedger': 'Change Ledger',
   'nav.llmGateway': 'LLM Gateway',
@@ -532,6 +533,8 @@ export default {
   'palette.pageNav.operationQualityDesc': 'Objective execution success rate and top failures',
   'palette.pageNav.agentQualityDesc': 'Thumbs up/down feedback and answer quality trends',
   'palette.pageNav.privacyDesc': 'Employee data export and anonymized erasure with dual approval',
+  'palette.pageNav.accessReviewsDesc':
+    'Periodic employee grant recertification with per-item keep/revoke evidence',
   'palette.pageNav.changeLedgerDesc': 'Inspect knowledge base and system config change timelines, field diffs and rollbacks',
   'palette.pageNav.llmGatewayDesc': 'Configure model aliases, API key allowlists and rate limits, and inspect call logs',
   'palette.pageNav.runPresetsDesc': 'Parameterized SOP and task template run presets',

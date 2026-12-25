@@ -16,6 +16,9 @@ export const FEEDBACK_REASON_TAGS = [
   'slow',
   'verbose',
   'format',
+  'security',
+  'stability',
+  'cost',
   'other',
 ] as const;
 export type FeedbackReasonTag = (typeof FEEDBACK_REASON_TAGS)[number];
@@ -144,6 +147,9 @@ export const FEEDBACK_REASON_LABEL_KEYS: Record<FeedbackReasonTag, string> = {
   slow: 'agentQuality.reason.slow',
   verbose: 'agentQuality.reason.verbose',
   format: 'agentQuality.reason.format',
+  security: 'agentQuality.reason.security',
+  stability: 'agentQuality.reason.stability',
+  cost: 'agentQuality.reason.cost',
   other: 'agentQuality.reason.other',
 };
 

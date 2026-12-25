@@ -425,6 +425,14 @@ export const ROUTES: readonly RouteDescriptor[] = [
     adminOnly: true,
   },
   {
+    path: '/access-reviews',
+    labelKey: 'nav.accessReviews',
+    descriptionKey: 'palette.pageNav.accessReviewsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: true,
+  },
+  {
     path: '/privacy',
     labelKey: 'nav.privacy',
     descriptionKey: 'palette.pageNav.privacyDesc',
@@ -849,6 +857,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
       '/change-ledger',
       // R43 Wave 6：质量与合规治理面。
       '/agent-quality',
+      '/access-reviews',
       '/privacy',
     ],
   },

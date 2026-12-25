@@ -437,7 +437,7 @@ export class PersonalAutomationScheduleService {
         schedule.ownerUserId,
         "schedule",
         {
-          source: "cron",
+          source: trigger === "manual" ? "manual" : "cron",
           automationId: schedule.automationId,
           cron: schedule.cron,
         },
