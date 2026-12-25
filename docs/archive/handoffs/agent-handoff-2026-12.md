@@ -1,6 +1,6 @@
 # AutoCodeFlow Agent Handoff（历史归档：2026-12）
 
-> **本文件是历史快照，不再更新。** 本文件收录 445 段交接（2026-12-03 ~ 2026-12-24），由
+> **本文件是历史快照，不再更新。** 本文件收录 446 段交接（2026-12-03 ~ 2026-12-24），由
 > [`docs/AGENT_HANDOFF.md`](../../AGENT_HANDOFF.md) 滚动切分而来，保留用于追溯当时的决策与验证证据。
 > 当前活跃交接请回 [AGENT_HANDOFF.md](../../AGENT_HANDOFF.md)。
 >
@@ -8,6 +8,18 @@
 > 而接手时真正需要的是近期上下文，更早的段落属于历史证据。
 
 ---
+
+## 本次交接（2026-12-24 · Wave 6 / R43 企业场景与员工需求十切片）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 5 之上叠加 Wave 6（本地提交，未 push；`main` / `develop` 未动）。迁移 `1790000000295`–`1790000000303` 共 9 个新建（295 委托、296 交接班、297 入职、298 反馈、299 提示词库、300 采集源、301 复审、302 隐私、303 纪要），总量 246 → **255**；`check-migrations` / `check-migration-symmetry` / `check-index-drift` 全绿。 |
+| 十切片交付（67 端点） | **W6-1 审批外出委托**（`approval-delegation`，6 端点 + 迁移 295）：外出窗口内把待审批人自动改派给委托人，`lastNotifiedAt` 条件写做提醒节流，通知服务缺席不抛错；**W6-2 班次交接**（`shift-handoff`，8 端点 + 296）：交接快照（未结事项 / 待审批 / 当前值班人）+ 草稿→发布→确认接收三态；**W6-3 入职清单**（`onboarding`，11 端点 + 297）：模板与运行双表，事项勾选走 `status="active"` 条件写、非 active 抛 `ONBOARDING_INVALID_STATE`；**W6-4 回答反馈与质量分析**（`agent-feedback`，5 端点 + 298）：赞/踩 + 原因，按日聚合趋势，页面挂 `RequireAdmin`；**W6-5 全局搜索**（`search`，2 端点，0 迁移）：任务 / SOP / 员工 / 知识库 / 会话 / 技能 / 项目七类并行查询，按 JWT 用户收口；**W6-6 团队提示词库**（`prompt-library`，10 端点 + 299）：版本 CAS（`{ id, version }`）与归档 `archivedAt IS NULL` 条件写，变量提取 + 渲染预览 + 使用计数；**W6-7 知识库网页导入**（`knowledge-base/ingest`，4 端点 + 300）：URL 入库 / 重同步 / 清空，SSRF 钉闸；**W6-8 文档复审**（`doc-review`，6 端点 + 301）：到期复审 + 延后 + 管理员批量补建，逾期看板；**W6-9 数据合规导出与匿名化删除**（`privacy`，7 端点 + 302）：export 走白名单字段 JSON 快照（单条截断 / 总量 5MB），erasure 单事务匿名化，**必须另一名管理员审批**；**W6-10 会议纪要与行动项**（`meeting-notes`，8 端点 + 303）：决议 / 行动项 + 定稿锁内容 + 行动项一键转任务并回填 `taskId`。 |
+| 错误码与契约收口 | `ERROR_CATALOG` 700 → **760**（+60，10 个新分片：委托 6 / 交接 6 / 入职 10 / 反馈 6 / 搜索 3 / 提示词 5 / 采集 6 / 复审 5 / 隐私 8 / 纪要 5），`error-status-registry.json` 760/760 覆盖，`gen:error-i18n` zh/en 各 760 码；`check-enum-drift` 按 `as const satisfies` 先例登记 10 个新分片。审计 **260 action / 50 域**（+44 action、+9 域）：`auditMeta` +44 映射、`resourceOptions` +8 资源并新增 `audit.group.knowledge` 分组、`audit.zh`/`audit.en` 各 +44 动作词条 +8 资源词条、`audit.md` 表格与头部同步。OpenAPI 重导：**640 路径 / 769 操作**，注入 **4652** 处 `x-i18n-en`；响应 schema 覆盖 **696/756（92.1%）**；`api-types.ts` 与 `docs/api-reference.md` 附录已重生成。 |
+| 共享接线 | 9 个新 Nest 模块挂 `app.module.ts`（知识库采集并入既有 `KnowledgeBaseModule`，不另立模块），`check-module-cycles` 环数 1 ≤ 基线；`JWT_ONLY_API_KEY_PATHS` 加 11 个前缀；`write-guard-coverage` 11/11（新控制器写端点全部登记 `@WriteGuard` + 归属断言）；`route-authz-matrix` 把 `LlmGatewayKeyGuard` 登记为补偿守卫。前端 10 条路由（`/me/approval-delegations`、`/shift-handoffs`、`/onboarding`、`/agent-quality`（ADMIN）、`/search`、`/prompt-library`、`/kb-ingest`、`/doc-review`、`/privacy`、`/meeting-notes`）进 router / route-registry / 菜单 / 命令面板，10 个 i18n 单元（共 **79** 单元）全进 barrel / bundle / `units.generated.ts`，`i18n-orphans` 新增孤儿 **0**、`i18n-key-baseline` 登记 11 个动态键文件。 |
+| 最高验收级别与实测 | **第 3 级仅限 schema 层**：真 PG `autoflow_r40` 实查 **255 条迁移已应用**、最新为 `CreateMeetingNotes1790000000303`，10 张新表全部存在。业务逻辑为**第 2 级（单测 / 内存替身）**：新模块 service / controller 单测共 17 套全绿；web 侧 5 个新页面测试（交接 / 入职 / 采集 / 复审 / 纪要）通过。`make check` **10/10 通过**（codegraph sync、双端 typecheck 4 项、双端 lint、后端相邻 17 套件、web 相邻 181 文件 / 1534 用例、docs 守卫含 budget），web **全量 vitest 671/671 文件 / 5569 用例通过**（+1 skipped）；`check-audit-actions-doc`（260 action / 50 域）、`check-atlas-counts`、`check-interface-maps`（REST 122 controller / 94 前缀）单跑全绿；前端 `npm run build` 通过。全量 vitest 额外抓出一条相邻测试未覆盖的缺陷：`pages/privacy/PrivacyPage.tsx` 的 `<Drawer width={640}>` 属 antd v6 已弃用 prop，已改 `size={640}` 并复跑 `antd-deprecation-clean` 11/11。**未做**逐切片真 PG 业务断言，**未达**第 4 级浏览器真机。 |
+| 已知边界（诚实声明） | ① W6-1 提醒的 `lastNotifiedAt` 是条件写但无分布式锁，多副本下可能重复提醒一次；② W6-5 全局搜索是各域 `ILIKE` 并列查询，未接 `tsvector` 全文索引，数据量上来需替换；③ W6-7 采集为单次抓取入库，无定时重抓调度，需手动重同步；④ W6-8 复审到期靠查询时判 `dueAt`，无主动推送提醒；⑤ W6-9 **erasure 不可逆**：单事务匿名化目标用户，执行前必须二次确认，隔离库之外不得执行；⑥ W6-10 行动项转任务只落 `tasks` 行并回填 `taskId`，不自动触发执行；⑦ 10 个切片的写路径均已按 ADR-026 处理——状态机迁移用真谓词条件写（隐私 3 处、提示词库 2 处、入职 1 处），字段编辑/节流时间戳用 `adr-026-exempt` 注明，8 处创建路径整行 save 进 `conditional-writes-baseline.json`（38 → 46，附逐点理由）。 |
+
 
 ## 本次交接（2026-12-24 · Wave 5 / R42 七切片深化与持续落地）
 

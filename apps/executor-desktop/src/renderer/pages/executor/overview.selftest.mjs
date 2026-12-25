@@ -30,6 +30,8 @@ function loadTs(file, deps = {}) {
 const texts = loadTs(resolve(here, 'overview-texts.ts'), {
   '../../i18n': { getRendererLocale: () => locale },
 });
+const gauge = loadTs(resolve(here, '..', '..', 'concurrency-gauge.ts'));
+const healthPanel = loadTs(resolve(here, '..', '..', '..', 'main', 'health-panel.ts'));
 const parts = loadTs(resolve(here, 'overview-parts.tsx'), {
   react: { __esModule: true, default: React },
   '../../ui': createUiStub(React.createElement),
@@ -153,6 +155,8 @@ const markup = (Component, props) => renderToStaticMarkup(React.createElement(Co
     '../../components/command-center/history-deep-link': { openHistoryDeepLink() {} },
     './overview-texts': texts,
     './overview-parts': partsStub,
+    '../../concurrency-gauge': gauge,
+    '../../../main/health-panel': healthPanel,
   });
   const walk = (node, out = []) => {
     if (node === null || node === undefined || typeof node === 'boolean') return out;
@@ -196,6 +200,16 @@ const markup = (Component, props) => renderToStaticMarkup(React.createElement(Co
     onStatusChange: () => () => {},
     onHistoryChanged: () => () => {},
     onLogLine: () => () => {},
+    // W31-C3：权威并发口径来自执行器 /health 投影（主进程只读 IPC）。
+    getExecutorHealth: async () => ({
+      ok: true,
+      data: {
+        cpuUsage: 12, memUsage: 34, diskUsage: 56, status: 'healthy',
+        runningTasks: 2, maxConcurrentTasks: 8,
+        workerStats: { entries: 1, running: 2, queueSize: 0 },
+        registrationConflict: true,
+      },
+    }),
   };
   globalThis.window = { electronAPI: bridge };
   const render = () => strict.render(() => page.default({ active: true }));
@@ -219,6 +233,10 @@ const markup = (Component, props) => renderToStaticMarkup(React.createElement(Co
   assert.equal(kpi.props.total, 1, '历史成功时 KPI 保留真实数字');
   assert.equal(kpi.props.failed, 1, '失败计数来自历史成功块');
   assert.equal(calls.health, 1, '健康块只发起一次读取');
+  // W31-C3：并发表的分子分母来自执行器 /health 投影（不是 history:get + 本地配置）
+  assert.equal(status.props.running, 2, 'C3: running 必须读权威投影');
+  assert.equal(status.props.limit, 8, 'C3: 上限必须读权威投影（中台热更 4→8 后本地配置仍是 4）');
+  assert.equal(status.props.approx, false, 'C3: 权威值可用时不得标「近似」');
 
   // 健康块重试成功：错误清空、行数据回来，其它块不受影响。
   healthOk = true;
@@ -227,6 +245,14 @@ const markup = (Component, props) => renderToStaticMarkup(React.createElement(Co
   tree = render();
   assert.equal(byType(tree, partsStub.HealthMatrix).props.error, null, '重试成功后健康错误清空');
   assert.ok(byType(tree, partsStub.HealthMatrix).props.rows.length > 0, '重试成功后健康行渲染');
+  // W31-C2：资源面四行必须出现在状态页的健康矩阵里（与设置页面板同一条 IPC / 同一套阈值）
+  const matrixIds = byType(tree, partsStub.HealthMatrix).props.rows.map((row) => row.id);
+  for (const id of ['cpu', 'mem', 'diskUsage', 'workerPool']) {
+    assert.ok(matrixIds.includes(id), `C2: 状态页健康矩阵必须包含 ${id} 行`);
+  }
+  const cpuRow = byType(tree, partsStub.HealthMatrix).props.rows.find((row) => row.id === 'cpu');
+  assert.equal(cpuRow.state, 'ok', 'C2: 12% CPU 行状态应为 ok');
+  assert.ok(cpuRow.value.includes('12%'), 'C2: CPU 行必须显示真实百分比');
   assert.equal(calls.health, 2, '重试真的再读一次');
 
   // 日志块重试成功。
@@ -249,6 +275,86 @@ const markup = (Component, props) => renderToStaticMarkup(React.createElement(Co
   assert.equal(byType(tree, partsStub.StatusBelt).props.state, 'online', '状态块仍在线');
   globalThis.setInterval = realSetInterval;
   globalThis.clearInterval = realClearInterval;
+}
+
+// ⓻ W31-C3：并发表的**权威口径与回落矩阵** + 渲染层静态护栏（不发 HTTP / 不建第二真值源）。
+{
+  const pick = gauge.pickConcurrencyInputs;
+
+  // ① 权威可用：原样采用（注意上限 8 > 本地配置的 4 —— 这正是热更后的真实场景）
+  assert.deepEqual(
+    pick({ runningTasks: 2, maxConcurrentTasks: 8 }, { running: 0, max: 4 }),
+    { running: 2, max: 8, source: 'authoritative', approx: false },
+    'C3: 权威面可用时必须采用 /health（不得退回本地配置的旧上限）',
+  );
+  // 权威里的 0 是合法分子（空闲），不是"没取到"
+  assert.equal(pick({ runningTasks: 0, maxConcurrentTasks: 8 }, { running: 3, max: 4 }).running, 0, 'C3: 0 个运行中是合法权威值');
+
+  // ② 权威不可用（未接线 / 未取到 / ok:false 折算成 null）：回落既有算法并标近似
+  for (const missing of [null, undefined, {}]) {
+    assert.deepEqual(
+      pick(missing, { running: 3, max: 4 }),
+      { running: 3, max: 4, source: 'approx', approx: true },
+      `C3: 权威面不可用（${JSON.stringify(missing)}）必须回落既有算法并标"近似"`,
+    );
+  }
+
+  // ③ 权威值非法：max=0 / 负数 / 字符串 / 小数 —— 一律回落（不把 running/0 画成 0%）
+  for (const bad of [
+    { runningTasks: 3, maxConcurrentTasks: 0 },
+    { runningTasks: -1, maxConcurrentTasks: 4 },
+    { runningTasks: '3', maxConcurrentTasks: 4 },
+    { runningTasks: 3, maxConcurrentTasks: null },
+    { runningTasks: NaN, maxConcurrentTasks: 4 },
+  ]) {
+    const picked = pick(bad, { running: 1, max: 4 });
+    assert.equal(picked.approx, true, `C3: 非法权威值 ${JSON.stringify(bad)} 必须回落`);
+    assert.equal(picked.running, 1, `C3: 回落必须用既有算法的值 ${JSON.stringify(bad)}`);
+  }
+
+  // ④ 回落值也归一：脏值 → null（不把脏值当 0 报）
+  assert.deepEqual(
+    pick(null, { running: 'x', max: -1 }),
+    { running: null, max: null, source: 'approx', approx: true },
+    'C3: 回落口径的脏值必须归 null（「—」而不是 0）',
+  );
+  assert.deepEqual(pick({ runningTasks: 2, maxConcurrentTasks: 8 }, { running: null, max: null }).max, 8);
+
+  // ⑤ over 判定保留（running > max 仍是真实信号），且口径标记随之透传
+  const over = gauge.concurrencyGauge(6, 4, 'authoritative');
+  assert.equal(over.state, 'over', 'C3: running > max 的 over 判定不得被抹平');
+  assert.equal(over.approx, false);
+  assert.equal(gauge.concurrencyGauge(6, 4, 'approx').approx, true, 'C3: 口径标记必须透传到并发表');
+  assert.equal(gauge.concurrencyGauge(3, undefined).known, false, 'T3 既有语义不变：上限缺失 → unknown');
+
+  // ⑥ StatusBelt：权威/近似两种口径的可见差异
+  const exact = markup(parts.StatusBelt, {
+    state: 'online', center: 'ok', agent: 'on', port: 8231, running: 2, limit: 8, approx: false,
+    centerHost: 'platform.local:8443', updated: '10:42', canStart: false, canStop: true,
+    acting: null, bridgeMissing: false, onStart() {}, onStop() {}, onRefresh() {},
+  });
+  assert.ok(exact.includes('2/8'), 'C3: 状态带必须显示权威的 2/8');
+  assert.ok(!exact.includes('overview-concurrency-approx'), 'C3: 权威值可用时不得出现"近似"标记');
+  const approxBelt = markup(parts.StatusBelt, {
+    state: 'online', center: 'ok', agent: 'on', port: 8231, running: 0, limit: 4, approx: true,
+    centerHost: 'platform.local:8443', updated: '10:42', canStart: false, canStop: true,
+    acting: null, bridgeMissing: false, onStart() {}, onStop() {}, onRefresh() {},
+  });
+  assert.ok(approxBelt.includes('data-testid="overview-concurrency-approx"'), 'C3: 回落口径必须在状态带显式标出');
+  assert.ok(approxBelt.includes(texts.lt('overview.status.approx')), 'C3: 近似标记必须是双语表里的词');
+
+  // ⑦ 静态护栏：渲染层不发 HTTP、面板不复制阈值（唯一真值源仍在 main）
+  const cardSrc = readFileSync(resolve(here, '..', '..', 'components', 'HealthPanelCard.tsx'), 'utf8');
+  const pageSrc = readFileSync(resolve(here, 'OverviewPage.tsx'), 'utf8');
+  for (const [name, source] of [['HealthPanelCard', cardSrc], ['OverviewPage', pageSrc]]) {
+    assert.ok(!/fetch\s*\(/.test(source), `C2: ${name} 不得自己发 HTTP`);
+    assert.ok(!/XMLHttpRequest/.test(source), `C2: ${name} 不得自己发 HTTP`);
+  }
+  assert.ok(/getExecutorHealth/.test(cardSrc), 'C2: 面板的资源面必须走主进程只读 IPC');
+  assert.ok(/buildHealthPanel\(/.test(cardSrc), 'C2: 面板行必须来自 main/health-panel 的纯函数');
+  assert.ok(!/resourcePercentState/.test(cardSrc), 'C2: 渲染层不得复制资源阈值判定');
+  assert.ok(/getExecutorHealth/.test(pageSrc), 'C3: 状态页必须优先读 /health 投影');
+  assert.ok(/pickConcurrencyInputs/.test(pageSrc), 'C3: 状态页必须复用同一个回落判定');
 }
 
 function makeStrictRunner() {
@@ -307,4 +413,4 @@ function makeStrictRunner() {
   };
 }
 
-console.log('overview selftest: 6 groups passed (zh/en keys, status belt without duplicate today, KPI/health, failures/log tail, history deep link, read-failure resilience)');
+console.log('overview selftest: 7 groups passed (zh/en keys, status belt without duplicate today, KPI/health, failures/log tail, history deep link, read-failure resilience, C3 authoritative concurrency + fallback matrix)');

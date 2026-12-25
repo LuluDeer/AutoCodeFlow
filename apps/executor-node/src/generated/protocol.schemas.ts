@@ -79,6 +79,42 @@ export const HealthReadyResponseSchema = z.looseObject({
 });
 export type HealthReadyResponse = z.infer<typeof HealthReadyResponseSchema>;
 
+export const HealthStatusSchema = z.looseObject({
+  "status": z.enum(["healthy", "degraded"]),
+  "appName": z.string(),
+  "address": z.string(),
+  "cpuUsage": z.number().min(0).max(100),
+  "memUsage": z.number().min(0).max(100),
+  "diskUsage": z.number().min(0).max(100).nullable().optional(),
+  "runningTasks": z.number().int().min(0).optional(),
+  "maxConcurrentTasks": z.number().int().min(0).optional(),
+  "workerStats": z.record(z.string(), z.unknown()).optional(),
+  "adminApiReachable": z.boolean(),
+  "tokenValid": z.boolean(),
+  "tokenConfigured": z.boolean().optional(),
+  "dynamicTokenActive": z.boolean().optional(),
+  "registrationConflict": z.boolean().optional(),
+  "lastHeartbeat": z.string().nullable(),
+  "timestamp": z.string().optional(),
+  "cpu": z.number().min(0).max(100).optional(),
+  "mem": z.number().min(0).max(100).optional(),
+});
+export type HealthStatus = z.infer<typeof HealthStatusSchema>;
+
+export const AdminStatusSchema = z.strictObject({
+  "registered": z.boolean(),
+  "registration": z.enum(["unknown", "registered", "failed"]),
+  "heartbeatStatus": z.enum(["ok", "failed", "unknown"]),
+  "lastHeartbeatTime": z.string().nullable(),
+  "adminApiReachable": z.boolean().nullable(),
+  "registrationConflict": z.boolean(),
+  "executorVersion": z.string(),
+  "protocolVersion": z.number().int().min(1),
+  "uptimeSec": z.number().int().min(0),
+  "timestamp": z.string(),
+});
+export type AdminStatus = z.infer<typeof AdminStatusSchema>;
+
 export const KillResponseSchema = z.strictObject({
   "ok": z.boolean(),
 });

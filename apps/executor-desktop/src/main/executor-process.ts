@@ -29,6 +29,8 @@ import {
 } from './port-probe';
 // P2-1：start/stop 的在飞互斥原语（纯模块，语义见 lifecycle-mutex.ts 头注）。
 import { createLifecycleMutex } from './lifecycle-mutex';
+// W31-C1：/health/admin-status 的「三态冲突 + 在线/离线意图」判定（纯函数，见该文件头注）。
+import { decideAdminStatus } from './executor-health-read';
 
 export type ExecutorStatus = 'stopped' | 'pending' | 'online' | 'offline';
 
@@ -74,6 +76,8 @@ export class ExecutorProcess {
   private proc: ChildProcess | null = null;
   private stopping = false;
   private onStatusChange: StatusChangeCallback | null = null;
+  /** W31-C1：冲突三态变化回调（见 setRegistrationConflictCallback 的注释）。 */
+  private onRegistrationConflictChange: ((conflict: boolean | null) => void) | null = null;
   private currentStatus: ExecutorStatus = 'stopped';
   /**
    * B-1②：启动期探测到目标端口已有**健康** executor 在听时的「复用」标记。
@@ -103,6 +107,16 @@ export class ExecutorProcess {
    * 失败且无成功信号）时，/health/live 存活**不得**把托盘翻回 'online'。
    */
   private adminRegistration: 'unknown' | 'registered' | 'failed' = 'unknown';
+
+  /**
+   * W31-C1：`/token` 409 慢性冲突态三态（true / false / null=未上报）。
+   *
+   * 与 `adminRegistration` **独立**：冲突场景里心跳是成功的（静态 token 心跳照常
+   * 201），所以它既不改 online/offline，也不改注册判定——只作为一个可读事实供
+   * 健康面板与托盘 tooltip 显形。判定本身在 `executor-health-read.ts` 的
+   * `parseRegistrationConflict`（`'true'` 之类非 boolean 一律算未上报）。
+   */
+  private registrationConflict: boolean | null = null;
 
   /**
    * P2-1：start/stop 的在飞互斥（IPC 面此前没有，托盘路径的 B7 布尔互斥只能
@@ -142,6 +156,22 @@ export class ExecutorProcess {
 
   setStatusCallback(cb: StatusChangeCallback): void {
     this.onStatusChange = cb;
+  }
+
+  /** 最近一次 `/health/admin-status` 的冲突三态（null = 从未上报/端点不可用）。 */
+  getRegistrationConflict(): boolean | null {
+    return this.registrationConflict;
+  }
+
+  /**
+   * W31-C1：冲突态变化回调（托盘 tooltip 用）。
+   *
+   * 刻意**不复用** `onStatusChange`：冲突出现/消失时 online/offline 往往不变
+   * （409 期间心跳一直成功），复用它会让托盘要么收不到通知、要么被误当成
+   * 状态切换（后者会触发离线通知）。本回调只在**值真的变了**时触发。
+   */
+  setRegistrationConflictCallback(cb: (conflict: boolean | null) => void): void {
+    this.onRegistrationConflictChange = cb;
   }
 
   /**
@@ -586,11 +616,23 @@ export class ExecutorProcess {
           heartbeatStatus?: string;
           lastHeartbeatTime?: string | null;
           adminApiReachable?: boolean | null;
+          /** W31-C1：`/token` 409 慢性冲突自报（三态：true/false/键缺席=未上报）。 */
+          registrationConflict?: boolean;
         }
       | undefined
       | null,
   ): void {
-    if (!data || typeof data !== 'object') return;
+    // W31-C1：把「载荷形状 → 判定意图」抽成纯函数（executor-health-read.ts 的
+    // decideAdminStatus），本方法只保留**迟滞状态推进**。抽出的动机是让
+    // 「冲突三态 × heartbeatStatus」九格能在裸 Node 下逐格断言——此前这段判定
+    // 埋在 Electron 类里，只能靠读代码相信它。判据本身**逐字未变**：
+    //   ok → online；failed / registration==='failed' → failed；其余 → 维持现状。
+    const decision = decideAdminStatus(data);
+    if (!decision) return;
+
+    // 冲突三态**先落盘**：三个分支都会 return，放到分支里会漏掉「心跳 ok 但冲突中」
+    // 这一格——而那正是 409 的真实形态（心跳成功、令牌取不到）。
+    this.applyRegistrationConflict(decision.conflict);
 
     // NETOPT-G P1-5（离线误报迟滞）：`heartbeatStatus` 是**最近一次**心跳的
     // 结果，一次瞬时抖动（跨境链路上 `socket hang up` / TLS 握手中断，生产
@@ -599,7 +641,7 @@ export class ExecutorProcess {
     //
     // 现在把单点快照升级为带迟滞的判定：连续失败 3 次、或距上次成功 >90s
     // （与中台 heartbeatInterval×3 同源）才判离线；成功立即判在线。
-    if (data.heartbeatStatus === 'ok') {
+    if (decision.verdict === 'online') {
       this.adminRegistration = 'registered';
       const ev = advanceHeartbeatHysteresis(
         this.heartbeatHysteresis,
@@ -613,10 +655,7 @@ export class ExecutorProcess {
       return;
     }
 
-    if (
-      data.heartbeatStatus === 'failed' ||
-      data.registration === 'failed'
-    ) {
+    if (decision.verdict === 'failed') {
       const ev = advanceHeartbeatHysteresis(
         this.heartbeatHysteresis,
         'failed',
@@ -638,6 +677,20 @@ export class ExecutorProcess {
   }
 
   /**
+   * W31-C1：冲突三态落盘 + 变化通知。
+   *
+   * null（未上报）会**覆盖**上一轮的 true/false：旧 bundle 恒缺席该键 ⇒ 恒 null ⇒
+   * 面板显示「未上报」，那正是我们要表达的事实；保留旧值反而会把「执行器被换成
+   * 旧版/端点消失」这件事藏起来。`decideAdminStatus` 对非对象载荷返回 null，
+   * 所以「探测整个失败」这种噪声不会把已知状态冲掉。
+   */
+  private applyRegistrationConflict(conflict: boolean | null): void {
+    if (this.registrationConflict === conflict) return;
+    this.registrationConflict = conflict;
+    this.onRegistrationConflictChange?.(conflict);
+  }
+
+  /**
    * 探测本地执行器的 /health/admin-status（结构化 admin 连通性视图）。
    * 成功解析出有效形状时返回数据；端点 404（旧 bundle）或任何失败返回 null，
    * 由调用方回退到日志推断通道。
@@ -649,6 +702,8 @@ export class ExecutorProcess {
     heartbeatStatus?: string;
     lastHeartbeatTime?: string | null;
     adminApiReachable?: boolean | null;
+    /** W31-C1：node 与 python 的 /health/admin-status 都恒发该键；旧 bundle 缺席 = 未上报。 */
+    registrationConflict?: boolean;
   } | null> {
     return new Promise((resolve) => {
       const httpMod = require('http') as typeof import('http');
@@ -674,6 +729,7 @@ export class ExecutorProcess {
                       heartbeatStatus?: string;
                       lastHeartbeatTime?: string | null;
                       adminApiReachable?: boolean | null;
+                      registrationConflict?: boolean;
                     })
                   : null,
               );

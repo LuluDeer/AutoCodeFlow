@@ -221,3 +221,128 @@ def test_not_ready_body_conforms_to_generated_schema(client, monkeypatch):
     resp = client.get('/health/ready')
     assert resp.status_code == 503
     ProtocolReady.model_validate(resp.json())  # 不抛即契约一致
+
+
+# ---------------------------------------------------------------------------
+# R67-C4/C5（Wave31）：/health 与 /health/admin-status 进协议（出站自校验）
+# + /health/live 补口（探针路径两端对称）
+# ---------------------------------------------------------------------------
+
+
+def test_health_reports_canonical_status_and_cpu_usage_keys(client, monkeypatch):
+    """D-1/D-2 漂移收口：/health 的键名与状态枚举与 executor-node 对齐。
+
+    此前 python 用 `cpu`/`mem` 且 `status` 恒为字面量 `'ok'`，node 用
+    `cpuUsage`/`memUsage` 且 `status ∈ {healthy, degraded}`——同一个端点两套键，
+    任何统一渲染都要为 python 写第二套分支（C2/C3 正是卡在这里）。
+    """
+    monkeypatch.setattr(health_module, '_check_admin_api', AsyncMock(return_value=True))
+
+    body = client.get('/health').json()
+
+    assert body['status'] == 'healthy'
+    assert isinstance(body['cpuUsage'], (int, float))
+    assert isinstance(body['memUsage'], (int, float))
+
+
+def test_health_keeps_legacy_cpu_mem_aliases_for_one_release(client, monkeypatch):
+    """D-1：旧键 `cpu`/`mem` 保留一版（同值），下一版删除——不许静默消失。"""
+    monkeypatch.setattr(health_module, '_check_admin_api', AsyncMock(return_value=True))
+
+    body = client.get('/health').json()
+
+    assert body['cpu'] == body['cpuUsage']
+    assert body['mem'] == body['memUsage']
+
+
+def test_health_body_conforms_to_generated_schema(client, monkeypatch):
+    """C4：出参必经**生成的** HealthStatus（形状/枚举漂移立刻红）。"""
+    from generated.protocol_schemas import HealthStatus as ProtocolHealthStatus
+
+    monkeypatch.setattr(health_module, '_check_admin_api', AsyncMock(return_value=True))
+
+    resp = client.get('/health')
+    assert resp.status_code == 200
+    ProtocolHealthStatus.model_validate(resp.json())  # 不抛即契约一致
+
+
+def test_health_selfcheck_rejects_legacy_ok_status():
+    """C4 反证有牙：旧值 'ok' 必须被生成 schema 拒（否则 D-2 永远修不完）。"""
+    from pydantic import ValidationError
+
+    from generated.protocol_schemas import HealthStatus as ProtocolHealthStatus
+
+    with pytest.raises(ValidationError):
+        ProtocolHealthStatus.model_validate({
+            'status': 'ok',
+            'appName': 'x',
+            'address': 'y',
+            'cpuUsage': 1.0,
+            'memUsage': 2.0,
+            'adminApiReachable': True,
+            'tokenValid': True,
+            'lastHeartbeat': None,
+        })
+
+
+def test_admin_status_body_conforms_to_generated_schema(client):
+    """C4：admin-status 的手写 AdminStatusResponse 已换成生成物 `AdminStatus`。
+
+    这是桌面在线/离线判定的唯一结构化判据，此前只有本模块手写的 pydantic 模型
+    兜底——手写模型与 generated 各存一份，正是「注释里的 parity」。
+    """
+    from generated.protocol_schemas import AdminStatus as ProtocolAdminStatus
+
+    resp = client.get('/health/admin-status')
+    assert resp.status_code == 200
+    ProtocolAdminStatus.model_validate(resp.json())  # 不抛即契约一致
+    assert set(resp.json().keys()) == {
+        'registered',
+        'registration',
+        'heartbeatStatus',
+        'lastHeartbeatTime',
+        'adminApiReachable',
+        'registrationConflict',
+        'executorVersion',
+        'protocolVersion',
+        'uptimeSec',
+        'timestamp',
+    }
+
+
+def test_live_probe_returns_200_plain_ok(client):
+    """C5：python 此前**没有** /health/live（node 有）——同一套探针宿主管两种
+    执行器时，liveness 路径在 python 上 404，而多数探针把 404 读成「路径错」
+    直接判死。语义与 node 逐字一致：恒 200 + 文本 'OK'。"""
+    resp = client.get('/health/live')
+
+    assert resp.status_code == 200
+    assert resp.text == 'OK'
+
+
+def test_readiness_alias_still_serves_for_deprecated_path(client, monkeypatch):
+    """C5：/health/readiness 的 deprecated alias 仍在（存量容器探针不致 404）。"""
+    monkeypatch.setattr(health_module, '_check_admin_api', AsyncMock(return_value=True))
+    monkeypatch.setattr(health_module, '_resources_ok', lambda: (True, None))
+
+    assert client.get('/health/readiness').status_code == 200
+
+
+def test_probe_paths_mirror_executor_node():
+    """C5 两端对称的**静态**对拍：node 侧必须也有 /health/live 与 /health/readiness。
+
+    只断言 python 自己有 /health/live 不够——本条的缺陷形态正是「一端有一端没有」，
+    故同一条用例里同时读 node 的 routes/health.ts。
+    """
+    node_health = (
+        pathlib.Path(__file__).parents[2]
+        / 'executor-node'
+        / 'src'
+        / 'routes'
+        / 'health.ts'
+    )
+    source = node_health.read_text(encoding='utf-8')
+
+    assert "healthRouter.get('/health/live'" in source
+    # 本轮补的 alias（与 /health/ready 同一个 handler）
+    assert "healthRouter.get('/health/readiness'" in source

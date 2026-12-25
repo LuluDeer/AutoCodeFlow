@@ -6,6 +6,10 @@
  *     前缀过短、能力未知折叠、空数组/坏形状/坏行、排序、心跳相对短语、zh/en 文案对齐；
  *     能力 join（node.executorId → executors/mine）：命中填人话/未知折叠、空数组=empty、
  *     未匹配=missing、id 大小写与 trim、node 自带优先、executors 坏形状忽略；
+ *     解释器池三态（缺键/null=missing、[]=empty、非空=list）、available 三值
+ *     （false 显式不可用 / 缺键不读成不可用）、坏条目丢弃计数与去重、全坏落 missing；
+ *     死信计数三态（0=zero、>0=pending、缺键/非数/负数=missing 不写 0）；
+ *     冻结入参照常可读（纯函数不写业务状态）；
  *  ② loader 状态机：缺桥不崩（unavailable）、抛错与 ok:false（error）、坏信封（malformed）、
  *     本机状态失败不影响列表、executors/mine 并行且失败只降级能力列；
  *  ③ 组件护栏：active 门禁、只读（无写按钮/无写操作）、离线不误判在线、原始 key 保留。
@@ -500,6 +504,209 @@ test('纯函数：executors 裸数组与 {data:[...]} 包络等价；坏行丢�
   assert.deepEqual(dupes.devices[0].capabilities.rawKeys, ['execute'], '同 id 只认首行');
 });
 
+// ── ① 纯函数：解释器池三态（C11） ───────────────────────────────────────────
+test('纯函数：解释器池三态 —— 缺键/null=missing（不是空池）、[]=empty、非空=list', () => {
+  for (const executors of [
+    undefined,
+    null,
+    [],
+    { data: [] },
+    [{ id: EXEC_A }],
+    [{ id: EXEC_A, interpreters: null }],
+    [{ id: EXEC_A, interpreters: 'nope' }],
+    [{ id: EXEC_A, interpreters: {} }],
+    [{ id: EXEC_A, interpreters: [null, 42, '', 'x', { nope: 1 }] }],
+  ]) {
+    const v = build({ nodes: [row({ executorId: EXEC_A })], executors });
+    const pool = v.devices[0].interpreters;
+    assert.equal(pool.snapshot, 'missing', `executors=${JSON.stringify(executors)}`);
+    assert.deepEqual(pool.items, []);
+    assert.equal(pool.total, 0);
+    assert.equal(pool.unavailableCount, 0);
+  }
+
+  // 节点没引用执行器：不猜第一行（死信与解释器都不许"配"过来）。
+  const noRef = build({
+    nodes: [row({ executorId: null })],
+    executors: [{ id: EXEC_A, interpreters: [{ version: '3.12.4' }] }],
+  });
+  assert.equal(noRef.devices[0].interpreters.snapshot, 'missing');
+
+  // 执行器 id 匹配大小写不敏感、已 trim（与能力 join 同一份索引）。
+  const spaced = build({
+    nodes: [row({ executorId: `  ${EXEC_A.toUpperCase()}  ` })],
+    executors: [{ id: EXEC_A, interpreters: [{ version: '3.12.4' }] }],
+  });
+  assert.equal(spaced.devices[0].interpreters.snapshot, 'list');
+
+  const empty = build({
+    nodes: [row({ executorId: EXEC_A })],
+    executors: [{ id: EXEC_A, interpreters: [] }],
+  });
+  assert.equal(empty.devices[0].interpreters.snapshot, 'empty', '[] 是明确空池，不是"没有数据"');
+  assert.deepEqual(empty.devices[0].interpreters.items, []);
+  assert.equal(empty.devices[0].interpreters.total, 0);
+
+  const list = build({
+    nodes: [row({ executorId: EXEC_A })],
+    executors: [{ id: EXEC_A, interpreters: [{ version: '3.12.4' }] }],
+  });
+  assert.equal(list.devices[0].interpreters.snapshot, 'list');
+  assert.equal(list.devices[0].interpreters.total, 1);
+  assert.equal(list.devices[0].interpreters.items[0].version, '3.12.4');
+});
+
+test('纯函数：解释器 available 三值 —— false 显式不可用，缺键/非布尔不读成不可用', () => {
+  const v = build({
+    nodes: [row({ executorId: EXEC_A })],
+    executors: [
+      {
+        id: EXEC_A,
+        interpreters: [
+          { version: '3.12.4', path: '/pool/cpython-3.12.4/bin/python3', available: true },
+          { version: '3.11.9', available: false },
+          { version: '3.10.13' },
+          { version: '3.9.18', available: 'false' },
+        ],
+      },
+    ],
+  });
+  const pool = v.devices[0].interpreters;
+  assert.equal(pool.snapshot, 'list');
+  assert.equal(pool.total, 4);
+  assert.equal(pool.unavailableCount, 1, '只数显式 available:false');
+  const byVersion = new Map(pool.items.map((item) => [item.version, item]));
+  assert.equal(byVersion.get('3.12.4').available, true);
+  assert.equal(byVersion.get('3.12.4').path, '/pool/cpython-3.12.4/bin/python3');
+  assert.equal(byVersion.get('3.11.9').available, false);
+  assert.equal(byVersion.get('3.11.9').path, null, '路径未上报必须是 null，不编造');
+  assert.equal(byVersion.get('3.10.13').available, null, '缺键不得读成不可用');
+  assert.equal(byVersion.get('3.9.18').available, null, '非布尔同样不猜');
+});
+
+test('纯函数：解释器坏条目丢弃计数、重复项去重、全坏落 missing（不伪装空池）', () => {
+  const v = build({
+    nodes: [row({ executorId: EXEC_A })],
+    executors: [
+      {
+        id: EXEC_A,
+        interpreters: [
+          { version: ' 3.12.4 ' },
+          { version: '3.12.4' },
+          { version: '3.12.4', path: '/a' },
+          null,
+          42,
+          'x',
+          {},
+          { version: '' },
+          { version: '   ' },
+          { version: 3.12 },
+          [1],
+        ],
+      },
+    ],
+  });
+  const pool = v.devices[0].interpreters;
+  assert.equal(pool.snapshot, 'list');
+  assert.equal(pool.total, 2, '同 version+path 只留首条，不同 path 是不同条目');
+  assert.deepEqual(pool.items.map((item) => item.version), ['3.12.4', '3.12.4']);
+  assert.deepEqual(pool.items.map((item) => item.path), [null, '/a']);
+  assert.equal(pool.droppedCount, 8, '坏条目（非对象 / 无版本 / 版本非字符串）逐条计数');
+
+  const allBad = build({
+    nodes: [row({ executorId: EXEC_A })],
+    executors: [{ id: EXEC_A, interpreters: [null, {}, { version: 42 }] }],
+  });
+  assert.equal(allBad.devices[0].interpreters.snapshot, 'missing', '有数据但读不懂 ≠ 空池');
+  assert.equal(allBad.devices[0].interpreters.droppedCount, 3);
+});
+
+// ── ① 纯函数：死信计数三态（C13） ───────────────────────────────────────────
+test('纯函数：死信计数三态 —— 0=zero、>0=pending、缺键/非法=missing（不写 0）', () => {
+  const matrix = [
+    [undefined, 'missing', null],
+    [null, 'missing', null],
+    ['3', 'missing', null],
+    [-1, 'missing', null],
+    [Number.NaN, 'missing', null],
+    [Number.POSITIVE_INFINITY, 'missing', null],
+    [0, 'zero', 0],
+    [7, 'pending', 7],
+    [3.9, 'pending', 3],
+  ];
+  for (const [value, snapshot, count] of matrix) {
+    const executors = value === undefined ? [{ id: EXEC_A }] : [{ id: EXEC_A, deadLetterCount: value }];
+    const v = build({ nodes: [row({ executorId: EXEC_A })], executors });
+    const letters = v.devices[0].deadLetters;
+    assert.equal(letters.snapshot, snapshot, `deadLetterCount=${String(value)}`);
+    assert.equal(letters.count, count, `deadLetterCount=${String(value)}`);
+  }
+
+  // 节点没引用执行器 / 坏形状：一律未上报，绝不当成 0 条。
+  for (const executors of [undefined, null, [], { data: [] }, 'nope', [{ deadLetterCount: 5 }]]) {
+    const v = build({ nodes: [row({ executorId: EXEC_A })], executors });
+    assert.equal(v.devices[0].deadLetters.snapshot, 'missing', `executors=${JSON.stringify(executors)}`);
+    assert.equal(v.devices[0].deadLetters.count, null);
+  }
+});
+
+test('纯函数：不修改入参（冻结的 node / executor 行照常可读）', () => {
+  const executors = Object.freeze([
+    Object.freeze({
+      id: EXEC_A,
+      capabilities: Object.freeze(['execute']),
+      interpreters: Object.freeze([Object.freeze({ version: '3.12.4', available: false })]),
+      deadLetterCount: 2,
+    }),
+  ]);
+  const nodes = Object.freeze([Object.freeze(row({ executorId: EXEC_A }))]);
+  const v = buildMyDevicesView({ nodes, executors, now: NOW });
+  const device = v.devices[0];
+  assert.equal(device.capabilitiesSource, 'executor');
+  assert.equal(device.interpreters.snapshot, 'list');
+  assert.equal(device.interpreters.unavailableCount, 1);
+  assert.equal(device.deadLetters.count, 2);
+});
+
+test('纯函数：解释器/死信词条 zh/en 齐备，三态文案互不相同', () => {
+  const keys = [
+    'myDevices.col.interpreters',
+    'myDevices.col.deadLetter',
+    'myDevices.interpreters.count',
+    'myDevices.interpreters.countWithUnavailable',
+    'myDevices.interpreters.empty',
+    'myDevices.interpreters.missing',
+    'myDevices.interpreters.unavailable',
+    'myDevices.interpreters.unavailableHint',
+    'myDevices.interpreters.pathUnknown',
+    'myDevices.interpreters.more',
+    'myDevices.interpreters.dropped',
+    'myDevices.deadLetter.pendingLocal',
+    'myDevices.deadLetter.pending',
+    'myDevices.deadLetter.zero',
+    'myDevices.deadLetter.missing',
+    'myDevices.deadLetter.hint',
+  ];
+  for (const locale of ['zh', 'en']) {
+    for (const key of keys) {
+      assert.ok(key in MY_DEVICES_TEXTS[locale], `${locale} 缺词条 ${key}`);
+      assert.notEqual(MY_DEVICES_TEXTS[locale][key].trim(), '', `${locale} ${key} 为空`);
+    }
+    const three = [
+      MY_DEVICES_TEXTS[locale]['myDevices.interpreters.missing'],
+      MY_DEVICES_TEXTS[locale]['myDevices.interpreters.empty'],
+      MY_DEVICES_TEXTS[locale]['myDevices.interpreters.count'],
+    ];
+    assert.equal(new Set(three).size, 3, '未上报 / 空池 / 清单 三态文案必须互不相同');
+    const deadThree = [
+      MY_DEVICES_TEXTS[locale]['myDevices.deadLetter.missing'],
+      MY_DEVICES_TEXTS[locale]['myDevices.deadLetter.zero'],
+      MY_DEVICES_TEXTS[locale]['myDevices.deadLetter.pendingLocal'],
+    ];
+    assert.equal(new Set(deadThree).size, 3, '未上报 / 0 条 / 有积压 三态文案必须互不相同');
+  }
+});
+
 // ── ① 纯函数：心跳 ──────────────────────────────────────────────────────────
 test('纯函数：最近心跳相对短语逐档（无负数）', () => {
   const cases = [
@@ -682,7 +889,15 @@ const card = loadTsModule(
   },
   true,
 );
-const { loadMyDevices, shouldLoadDevices, readBridgeLoader, MyDevicesCardBody, DeviceCapabilityCell } = card;
+const {
+  loadMyDevices,
+  shouldLoadDevices,
+  readBridgeLoader,
+  MyDevicesCardBody,
+  DeviceCapabilityCell,
+  DeviceInterpretersCell,
+  DeviceDeadLetterCell,
+} = card;
 
 function collectNodes(node, out = []) {
   if (node === null || node === undefined || node === false || node === true) return out;
@@ -1114,6 +1329,117 @@ test('组件：executor join 的能力按人话渲染，data-source 标出来源
   assert.equal(buttonNodes.length, 0, 'ready 列表零按钮');
 });
 
+test('组件：解释器列三态可辨（未上报 ≠ 空池；available:false 标出）', () => {
+  const missing = DeviceInterpretersCell({ device: build({ nodes: [row({ executorId: EXEC_A })] }).devices[0] });
+  assert.equal(missing.props['data-state'], 'missing');
+  assert.match(visibleText(missing), /未回传解释器池/);
+  assert.ok(!visibleText(missing).includes('池内没有解释器'), '未上报不得写成空池');
+  assert.equal(findByTestId(missing, 'my-device-interpreters-empty').length, 0);
+
+  const empty = readyResult([row({ executorId: EXEC_A })], {
+    executors: [{ id: EXEC_A, interpreters: [] }],
+  });
+  const emptyCell = DeviceInterpretersCell({ device: empty.view.devices[0] });
+  assert.equal(emptyCell.props['data-state'], 'empty');
+  assert.match(visibleText(emptyCell), /池内没有解释器/);
+  assert.equal(findByTestId(emptyCell, 'my-device-interpreters-empty').length, 1);
+
+  const list = readyResult([row({ executorId: EXEC_A })], {
+    executors: [
+      {
+        id: EXEC_A,
+        interpreters: [
+          { version: '3.12.4', available: true },
+          { version: '3.11.9', available: false },
+          { version: '3.10.13' },
+        ],
+      },
+    ],
+  });
+  const cell = DeviceInterpretersCell({ device: list.view.devices[0] });
+  assert.equal(cell.props['data-state'], 'list');
+  assert.match(visibleText(cell), /3 个版本（1 个不可用）/);
+  const lis = collectNodes(cell).filter((node) => node.props?.['data-version']);
+  assert.deepEqual(lis.map((node) => node.props['data-available']), ['true', 'false', 'true']);
+  const badges = collectNodes(cell).filter((node) => node.type === 'Badge');
+  assert.deepEqual(badges.map((node) => node.props.tone), ['neutral', 'warning', 'neutral'], '不可用项转警示色');
+  const badgeTexts = badges.map(visibleText);
+  assert.ok(/3\.12\.4/.test(badgeTexts[0]));
+  assert.ok(/3\.11\.9/.test(badgeTexts[1]) && /不可用/.test(badgeTexts[1]), 'available:false 必须显式标出');
+  assert.ok(/3\.10\.13/.test(badgeTexts[2]) && !/不可用/.test(badgeTexts[2]), '缺 available 不得标成不可用');
+});
+
+test('组件：解释器列折叠（前 3 个 + 还有 N 个），坏条目给提示', () => {
+  const versions = ['3.12.4', '3.11.9', '3.10.13', '3.9.18', '3.8.18'];
+  const many = readyResult([row({ executorId: EXEC_A })], {
+    executors: [{ id: EXEC_A, interpreters: versions.map((version) => ({ version })) }],
+  });
+  const manyCell = DeviceInterpretersCell({ device: many.view.devices[0] });
+  assert.equal(collectNodes(manyCell).filter((node) => node.props?.['data-version']).length, 3);
+  assert.equal(findByTestId(manyCell, 'my-device-interpreters-more').length, 1);
+  assert.match(visibleText(manyCell), /还有 2 个/);
+  assert.match(visibleText(manyCell), /5 个版本/);
+
+  const dirty = readyResult([row({ executorId: EXEC_A })], {
+    executors: [{ id: EXEC_A, interpreters: [{ version: '3.12.4' }, { version: 42 }, null] }],
+  });
+  const dirtyCell = DeviceInterpretersCell({ device: dirty.view.devices[0] });
+  assert.equal(dirtyCell.props['data-state'], 'list');
+  assert.equal(findByTestId(dirtyCell, 'my-device-interpreters-dropped').length, 1);
+  assert.match(visibleText(dirtyCell), /已忽略 2 条无法识别的上报/);
+});
+
+test('组件：死信列缺键不显示 0；>0 才显形，本机与其他设备文案不同', () => {
+  const missing = DeviceDeadLetterCell({ device: build({ nodes: [row({ executorId: EXEC_A })] }).devices[0] });
+  assert.equal(missing.props['data-state'], 'missing');
+  assert.match(visibleText(missing), /未回传死信计数/);
+  assert.ok(!/\b0\b/.test(visibleText(missing)), '缺键不得出现 0');
+
+  const zero = readyResult([row({ executorId: EXEC_A })], {
+    executors: [{ id: EXEC_A, deadLetterCount: 0 }],
+  });
+  const zeroCell = DeviceDeadLetterCell({ device: zero.view.devices[0] });
+  assert.equal(zeroCell.props['data-state'], 'zero');
+  assert.match(visibleText(zeroCell), /无未送达结果/);
+
+  const local = readyResult([row({ id: ID_B, executorId: EXEC_A, status: 'online' })], {
+    executors: [{ id: EXEC_A, deadLetterCount: 3 }],
+    localNodeId: PREFIX_B,
+  });
+  const localCell = DeviceDeadLetterCell({ device: local.view.devices[0] });
+  assert.equal(localCell.props['data-state'], 'pending');
+  assert.match(visibleText(localCell), /本机有 3 条结果未送达/);
+  assert.match(visibleText(localCell), /自动对账/);
+
+  const other = readyResult([row({ id: ID_A, executorId: EXEC_A, status: 'online' })], {
+    executors: [{ id: EXEC_A, deadLetterCount: 3 }],
+    localNodeId: PREFIX_B,
+  });
+  const otherCell = DeviceDeadLetterCell({ device: other.view.devices[0] });
+  assert.equal(otherCell.props['data-state'], 'pending');
+  assert.match(visibleText(otherCell), /该设备有 3 条结果未送达/);
+  assert.ok(!visibleText(otherCell).includes('本机'), '其他设备的行不得冒充本机');
+});
+
+test('组件：卡片行内接入解释器与死信两列，仍零写按钮', () => {
+  const result = readyResult([row({ id: ID_B, executorId: EXEC_A, status: 'online' })], {
+    executors: [{ id: EXEC_A, interpreters: [{ version: '3.12.4' }], deadLetterCount: 2 }],
+    localNodeId: PREFIX_B,
+  });
+  const tree = MyDevicesCardBody({ result });
+  const interpreters = collectNodes(tree).filter((node) => node.type === 'DeviceInterpretersCell');
+  const letters = collectNodes(tree).filter((node) => node.type === 'DeviceDeadLetterCell');
+  assert.equal(interpreters.length, 1, '解释器列必须渲染在表格行内');
+  assert.equal(letters.length, 1, '死信列必须渲染在表格行内');
+  assert.equal(interpreters[0].props.device.interpreters.snapshot, 'list');
+  assert.equal(letters[0].props.device.deadLetters.count, 2);
+  const buttons = collectNodes(tree).filter((node) => node.type === 'Button' || node.type === 'button');
+  assert.equal(buttons.length, 0, '两列都是只读，不得引入按钮（无重放/无修复）');
+  const text = visibleText(tree);
+  assert.match(text, /解释器/);
+  assert.match(text, /死信/);
+});
+
 test('组件：空态 / 不可用 / 错误 / 坏数据 / 加载 各自可辨', () => {
   const empty = visibleText(MyDevicesCardBody({ result: readyResult([]) }));
   assert.match(empty, /暂无已登记的个人节点/);
@@ -1177,6 +1503,26 @@ test('组件源码：只读（无写操作 / 无解绑吊销 / 无直接请求�
   assert.ok(source.includes('data-testid="my-devices-retry"'));
   assert.ok(source.includes('data-testid="my-devices-card"'));
   assert.ok(source.includes('shouldLoadDevices({ active, authenticated })'), 'active 门禁必须走统一判定');
+});
+
+test('组件源码：解释器/死信只读（无重放入口、无副作用调用）', () => {
+  const source = readFileSync(resolve(here, 'components', 'MyDevicesCard.tsx'), 'utf8');
+  // 死信的重放语义只在中台对账循环里；客户端出现第二个入口就是错。
+  for (const banned of ['replay', 'resend', 'requeue', 'redeliver', 'method: \'PUT\'', 'method: \'PATCH\'']) {
+    assert.ok(!source.includes(banned), `只读卡片不得出现 ${banned}`);
+  }
+  assert.ok(source.includes('export function DeviceInterpretersCell'));
+  assert.ok(source.includes('export function DeviceDeadLetterCell'));
+  assert.ok(source.includes('data-testid="my-device-interpreters"'));
+  assert.ok(source.includes('data-testid="my-device-dead-letters"'));
+  assert.ok(
+    source.includes("tx('myDevices.interpreters.missing')"),
+    '未上报必须走独立文案（不得回落到空池文案）',
+  );
+  assert.ok(
+    source.includes("tx('myDevices.deadLetter.missing')"),
+    '缺键必须走独立文案（不得回落到 0 条）',
+  );
 });
 
 test('视图源码：纯函数（无 React / 无 IO / 无 window）', () => {

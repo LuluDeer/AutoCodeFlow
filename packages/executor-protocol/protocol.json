@@ -267,9 +267,219 @@
           }
         }
       }
+,
+      "GET /api/app-status": {
+        "$comment": "R67-C8（Wave31）：桌面**回环读面**。消费方 = executor-desktop 的 main/ipc-handlers.ts（三处 postToLocalExecutor('/api/app-status', {}, 5000, 'GET')：apps 列表运行态、删除版本前的占用确认、状态页刷新）与 main/release-retention.ts 的 fetchRunningDeploymentIds（可删版本判定）。实现事实源 = apps/executor-node/src/routes/deploy.ts 的 deployRouter.get('/app-status')，经 main.ts 的 app.use('/api', verifyToken, deployRouter) 挂在 /api 下。",
+        "request": null,
+        "response": {
+          "type": "object",
+          "description": "**deploymentId → {pid, running} 的映射**：键是 deploymentId（不是 appId）；无运行实例时回空对象（不是 null，也不是数组）。`running` 取 `!child.killed`（登记表判定），进程实际存活需另行确认；`pid` 在 spawn 未拿到 pid / 已退出时**整个键缺席**（JSON.stringify 丢掉 undefined）⇒ 消费方不得把「pid 缺席」读成「进程在跑」，也不得把「空对象」读成「查询失败」。",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "running"
+            ],
+            "properties": {
+              "pid": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "子进程 pid；spawn 未拿到 pid 时该键缺席（不是 null）"
+              },
+              "running": {
+                "type": "boolean",
+                "description": "登记表判定：该 deploymentId 仍在 runningApps 且未被标记 killed"
+              }
+            }
+          }
+        }
+      },
+      "POST /api/app-start": {
+        "$comment": "R67-C8：桌面**回环写面**。消费方 = executor-desktop main/local-app-control.ts 的 controlDeployedApp('/api/app-start', ...)，经 main/ipc-handlers.ts 的 apps:start 通道（deploymentId 由磁盘权威清单反查，不接受渲染层传入）。失败体的 `retryable` 是两端此前**唯一靠注释**维持的语义（node 在执行器停机窗口回 503 + retryable:true，desktop 的 retryableOf 只认「503 且 retryable === true」严格真值）——现登记在此，并由 apps/executor-node 的对拍 spec 断言「retryable 只允许 true 或缺席」。",
+        "request": {
+          "type": "object",
+          "required": [
+            "deploymentId"
+          ],
+          "properties": {
+            "deploymentId": {
+              "type": "string",
+              "description": "已部署实例 id；必须过 isSafePathSegment（斜杠、点号遍历、绝对路径拒绝）⇒ 非法 400"
+            }
+          }
+        },
+        "response": {
+          "type": "object",
+          "required": [
+            "ok"
+          ],
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "description": "成功分支恒 true；失败分支（400/404/500/503）恒 false"
+            },
+            "deploymentId": {
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "running",
+                "memory",
+                "disk"
+              ],
+              "description": "成功分支的进程来源：running=已在运行表、memory=内存里的启动描述、disk=从 apps/<appId>/releases 重建"
+            },
+            "alreadyRunning": {
+              "type": "boolean",
+              "description": "仅 source=running 时出现（幂等启动）"
+            },
+            "pid": {
+              "type": "integer",
+              "description": "spawn 成功后拿到的子进程 pid；取不到时键缺席"
+            },
+            "appId": {
+              "type": "string"
+            },
+            "releaseKey": {
+              "type": "string"
+            },
+            "error": {
+              "type": "string",
+              "description": "失败分支的诊断文案（停机拒绝 / 找不到 deploymentId / 启动异常）"
+            },
+            "retryable": {
+              "enum": [
+                true
+              ],
+              "description": "**只允许 true 或缺席**：仅 503「执行器正在停机」分支出现，且恒为字面量 true（实现在 deploy-app-launch.ts 的 appStartErrorBody：result.retryable === true 为真时才展开该键）。任何 retryable:false / 字符串 false / 1 都是契约漂移——desktop 的 retryableOf 是严格 === true，真值串会被丢弃，表现为「下了 503 却仍报启动失败」。"
+            }
+          }
+        },
+        "statusCodes": {
+          "200": "启动成功（含 alreadyRunning 幂等分支）",
+          "400": "deploymentId 非法（非字符串 / 含路径分隔符 / 遍历形态）+ {ok:false, error}",
+          "404": "磁盘与内存都找不到该 deploymentId 的已部署应用描述 + {ok:false, error}",
+          "500": "真启动失败（runtime 缺失 / entrypoint 非法 / spawn 异常）+ {ok:false, error}；**不得**携带 retryable",
+          "503": "执行器正在停机（AppLaunchAbortedError 类型化判定）+ {ok:false, error, retryable:true}"
+        }
+      },
+      "POST /api/app-stop": {
+        "$comment": "R67-C8：桌面回环写面。消费方与 /api/app-start 同一条链路（executor-desktop main/local-app-control.ts 的 AppControlRoute 联合类型 = '/api/app-start' | '/api/app-stop'）。实现事实源 = deploy.ts 的 deployRouter.post('/app-stop')：先摘除 daemon 登记（停机意图的唯一表达点）再杀进程树（SIGTERM，10s 不退出升级 SIGKILL）。",
+        "request": {
+          "type": "object",
+          "required": [
+            "deploymentId"
+          ],
+          "properties": {
+            "deploymentId": {
+              "type": "string"
+            }
+          }
+        },
+        "response": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok"
+          ],
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "description": "**恒 true**：停机是幂等意图——没有运行实例也回 {ok:true}（stopRunningApp 返回 false 时不改变回包形状）。故 404 分支不存在，桌面不得据 404 判定「应用不存在」。"
+            }
+          }
+        }
+      },
+      "POST /api/app-uninstall": {
+        "$comment": "R67-C8：桌面回环写面。消费方 = executor-desktop main/app-uninstall.ts（input.post('/api/app-uninstall', { appId }, 60_000)）。实现事实源 = deploy.ts 的 deployRouter.post('/app-uninstall')：先停掉 apps/<appId> 名下全部 daemon（含正在退避等待重启的 daemonSpecs 登记），再 rm -rf 该目录；幂等（目录已不存在仍算成功）。",
+        "request": {
+          "type": "object",
+          "properties": {
+            "appId": {
+              "type": "string",
+              "description": "应用 id；必须过 isSafePathSegment + 解析后仍落在 <workDir>/apps 内 ⇒ 否则 400"
+            },
+            "applicationId": {
+              "type": "string",
+              "description": "appId 的向后兼容别名（body?.appId ?? body?.applicationId）"
+            }
+          }
+        },
+        "response": {
+          "type": "object",
+          "required": [
+            "ok",
+            "appId",
+            "stopped",
+            "removed"
+          ],
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "appId": {
+              "type": "string"
+            },
+            "stopped": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "被停机的 deploymentId 列表（可能为空数组）"
+            },
+            "removed": {
+              "type": "boolean",
+              "description": "目录是否真的被删除；目录本不存在时 false 且仍 ok:true（幂等）"
+            },
+            "error": {
+              "type": "string",
+              "description": "删除失败的诊断（rmSync 抛错）；**出现时不改 ok**（停机已生效，客户端据此提示「进程已停、目录未删」）"
+            }
+          }
+        },
+        "statusCodes": {
+          "200": "成功（或幂等成功）",
+          "400": "appId 缺失 / 非字符串 / 含不受支持字符 / 解析后落在 apps 根之外 + {error}（注意：这条回包只有 error，没有 ok:false）"
+        }
+      },
+      "POST /api/shutdown": {
+        "$comment": "R67-C8：桌面回环写面（唯一一条不在 router 里的端点）。消费方 = executor-desktop main/executor-process.ts 的 ExecutorProcess.stop（main/port-probe.ts 也用它做端口占用归属判定）。实现事实源 = apps/executor-node/src/main.ts 的 app.post('/api/shutdown')：**刻意不走 verifyToken**（后者会先刷新 token、依赖 admin 可达，而关停常发生于中台链路异常时），改在本地做 constant-time 凭据比较，未配置凭据时 fail-closed。",
+        "request": null,
+        "requestHeaders": {
+          "Authorization": {
+            "type": "string",
+            "description": "Bearer <executor token>；比较为 constant-time，缺失即 401"
+          }
+        },
+        "response": {
+          "type": "object",
+          "required": [
+            "ok"
+          ],
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string",
+              "description": "202 分支的操作提示（已开始优雅停机）"
+            },
+            "error": {
+              "type": "string",
+              "description": "401 分支的诊断（执行器令牌无效或缺失）"
+            }
+          }
+        },
+        "statusCodes": {
+          "202": "已受理：先完整落 {ok:true, message}，再延迟 50ms 进入 gracefulShutdown（停止 pull → 30s 排空任务 → flushLogs → notifyOffline）",
+          "401": "Authorization: Bearer 凭据与共享令牌/当前动态令牌不符，或执行器未配置任何凭据（fail-closed）+ {error}"
+        }
+      }
     },
     "xConsumption": "guard-only",
-    "xConsumptionNote": "executor-node 独有端点的预期形状。**运行时零消费**：executor-python 的 commands.py 只是**注释**里「见 protocol.json executorNodeOnly」——**无机械约束**。只有 executor-python 的两个测试（test_commands.py / test_protocol_v7_reporting.py）读它。"
+    "xConsumptionNote": "executor-node 独有端点的预期形状。**运行时零消费**：executor-python 的 commands.py 只是**注释**里「见 protocol.json executorNodeOnly」——**无机械约束**。只有 executor-python 的两个测试（test_commands.py / test_protocol_v7_reporting.py）读它。\n\nR67-C8（Wave31）补了 5 条**桌面回环**登记（GET /api/app-status、POST /api/app-start、POST /api/app-stop、POST /api/app-uninstall、POST /api/shutdown）——这 5 条是「客户端控制本机执行器」的全部写面，此前一条都没登记，任何一侧改字段/状态码都没有机器兜底。本段**仍是 guard-only**：执行器侧对这 5 条**没有**做 zod/pydantic 出站自校验（本段不在 schemas 里，生成器不处理），登记的是**预期形状**而不是运行时闸门。新增的 `apps/executor-node/src/__tests__/executor-protocol-endpoints.spec.ts` 把它变成**集合对拍**：扫描 executor-node 的 /api 路由表（经 main.ts 的 app.use 挂载前缀解析）与 executor-desktop main/ 的回环字面量，两侧都必须落在本段登记集合内（**删一条登记**或**代码里多打一条**都会红），并断言任一条目的 `retryable` 只允许 `true` 或缺省。"
   },
   "readiness": {
     "$comment": "就绪探针。判定维度各端按职责不同（admin 看 DB/Redis；执行器看资源 + admin 连通性），但**HTTP 状态码与 payload 形状必须三方一致**——探针与运维脚本不该为三个组件写三套解析。",
@@ -322,6 +532,31 @@
         }
       }
     ],
+    "probePaths": {
+      "$comment": "R67-C5（Wave31）：探针**路径集合**的登记（只登记路径，不登记判定维度——维度差异见上方 $comment）。补的是一类部署期最容易踩、事后最难查的缺口：node 有 /health/live 但没有 /health/readiness，python 有 /health/readiness 但没有 /health/live。任何『同一套探针宿主管两种执行器』的场景里，缺的那个路径会 404，而很多探针实现把 404 读成『路径错』直接判死（不是『不健康』，因此既没有 ready/not_ready 语义可看，也不会有正确的告警）。存量配置按容器惯例写成 /health/readiness 的，在 node 上 404；反之写 /health/live 的在 python 上 404。本轮补齐为**两端对称**：readiness 规范路径三端统一 /health/ready（别名 /health/readiness 保留一版），liveness 两端统一 /health/live。**别名是过渡，不是第二规范**：删别名时必须同批删本段 deprecatedAliases 条目，否则本段会变成谎话。",
+      "liveness": {
+        "executor-node": "/health/live",
+        "executor-python": "/health/live",
+        "$comment": "纯存活：恒 200、无载荷（node 回文本 'OK'，python 回文本 'OK'）。排水（30s 排空）期间**照常 200**——这正是 C6『停机排水窗口对客户端不可见』的成因，故 liveness 不得用于『可接单』判定。"
+      },
+      "readiness": {
+        "admin-api": "/api/health/ready",
+        "executor-node": "/health/ready",
+        "executor-python": "/health/ready",
+        "$comment": "规范路径（三端同形，见上 perComponent.path）。ready→200 / not_ready→503，payload 形状见 schemas.HealthReadyResponse。"
+      },
+      "deprecatedAliases": {
+        "executor-node": [
+          "/health/readiness"
+        ],
+        "executor-python": [
+          "/health/readiness"
+        ],
+        "$comment": "E-20 的遗留：python 早于规范路径发布了 /health/readiness。本轮 node 补同名 alias（此前 node 只有规范路径，存量容器探针在 node 上 404）；python 的 live 同批补齐。两端 alias 均走**同一实现**（不复制判定逻辑），删一个版本后同批删本条目。"
+      },
+      "xConsumption": "guard-only",
+      "xConsumptionNote": "**运行时零消费者**（没有任何代码读本段决定探针行为）：两端各自手写路由字符串（node routes/health.ts 的 healthRouter.get 调用点、python routers/health.py 的 @router.get 装饰器）。本段的判据由三端的 executor-protocol-contract 测试与 apps/executor-node/src/__tests__/executor-protocol-endpoints.spec.ts 读取：前者断言规范路径与 bodyPath，后者把『登记集合 × 代码里真实存在的探针路由』对拍（含 alias），使缺一个路径 / 只在一端有 alias 变成红。"
+    },
     "xConsumption": "guard-only",
     "xConsumptionNote": "就绪探针的语义。**运行时零消费**：node 的 routes/health.ts、python 的 routers/health.py、admin-api 的 health.service.ts 各自**手写**状态值（'ready'/'not_ready'），三份。只有三端的 executor-protocol-contract spec 读 protocol.json 的这一段。"
   },
@@ -1664,6 +1899,191 @@
         }
       }
     },
+    "HealthStatus": {
+      "$comment": "R67-C4（Wave31）：GET /health 的响应形状——这是**执行器本地**的健康/资源面（不是 LB 探针，探针见 readiness 段）。字段与枚举以**实现为准**（node 的 routes/health.ts 与本文件同批对齐后的 python routers/health.py）。\n\n**两端差异登记（漂移已在本轮统一，逐条留证）**：\n· D-1 字段名：node 用 `cpuUsage`/`memUsage`，python 此前用 `cpu`/`mem` ⇒ **canonical 统一为 cpuUsage/memUsage**，python 本轮补同名键（旧键 `cpu`/`mem` 保留**一版**作 deprecated 别名，见下方两键的 description）；\n· D-2 状态枚举：node 报 `healthy|degraded`，python 此前恒报字面量 `ok` ⇒ **统一为 healthy|degraded**（python 现报 `healthy`；它不做资源降级判定，故永不报 degraded——这是能力差异而非取值差异，消费方必须按『healthy 可能与 degraded 同维但不会出现』编码，**不得**据 python 从不报 degraded 推出『python 一定健康』）；\n· D-3 python 独有键：`tokenConfigured`（= tokenValid 的历史别名）与 `dynamicTokenActive`（动态 /token 链路是否持有凭证，E-42）⇒ 两者在本 schema 里是**可选键**（node 侧缺省）；\n· D-4 node 独有键：`diskUsage`（不可用时显式 null）、`runningTasks`/`maxConcurrentTasks`（权威并发面）、`workerStats`（worker 池）、`registrationConflict`（/token 409 慢性冲突态）、`timestamp` ⇒ 全部**可选键**（python 侧缺省）。\n\n**缺席 ≠ 零值**（沿用本协议一贯口径）：可选键缺席表示『该端不提供这个事实』，消费方不得把缺席的 `diskUsage` 读成 0%（那等于说『磁盘空闲』），也不得把缺席的 `runningTasks` 读成 0（那等于说『没在跑任务』）。",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "status",
+        "appName",
+        "address",
+        "cpuUsage",
+        "memUsage",
+        "adminApiReachable",
+        "tokenValid",
+        "lastHeartbeat"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "healthy",
+            "degraded"
+          ],
+          "description": "节点级健康判定：node 按 cpu<80 且 mem<80 且（diskUsage 为 null 或 <90）判 healthy，否则 degraded（diskUsage 为 null 不参与判定——『指标不可用』不得读成『磁盘爆满』）；python 恒报 healthy（它只采资源指标、不做 degraded 判定）。"
+        },
+        "appName": {
+          "type": "string",
+          "description": "执行器配置的应用名（config.appName / settings.app_name）"
+        },
+        "address": {
+          "type": "string",
+          "description": "执行器自报地址（config.executorAddress / settings.executor_address）"
+        },
+        "cpuUsage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "CPU 占用百分比。node 用 os.cpus() 相邻采样差分（Windows 上 loadavg 恒 0，故不用 loadavg）；python 用 psutil.cpu_percent()。**canonical 键**（见 D-1）"
+        },
+        "memUsage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "内存占用百分比；node 用 os.totalmem/freemem，python 用 psutil.virtual_memory().percent"
+        },
+        "diskUsage": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100,
+          "description": "**node 独有（D-4）**：根盘（win32 为当前盘符）占用百分比。statfs 不可用时**显式 null**（历史实现回 -1 让调用方特判，正是被消灭的形态）⇒ null 表示『指标不可用』，不是 0%。python 侧缺席。"
+        },
+        "runningTasks": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "**node 独有（D-4）**：runningCount()——本机正在跑的任务数，权威分子（桌面并发表此前取自 history:get 首页，可能偏小）"
+        },
+        "maxConcurrentTasks": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "**node 独有（D-4）**：config.maxConcurrentTasks——本机并发上限，权威分母（中台 /reload-config 热更后本机不回写 ConfigStore，桌面本地副本可能陈旧）"
+        },
+        "workerStats": {
+          "type": "object",
+          "description": "**node 独有（D-4）**：taskWorkerManager.getStats()，即 taskId → {running, queueSize} 的自由字典（无 worker 时为 空对象）。这是『任务为什么排队不跑』的唯一结构化解释。"
+        },
+        "adminApiReachable": {
+          "type": "boolean",
+          "description": "中台可达性（/health 会真探一次并回写缓存；/health/admin-status 只回读缓存，不探）"
+        },
+        "tokenValid": {
+          "type": "boolean",
+          "description": "是否配置了执行器凭据（= 静态 token 存在）；动态链路单独看 dynamicTokenActive（E-42）"
+        },
+        "tokenConfigured": {
+          "type": "boolean",
+          "description": "**python 独有（D-3）**：tokenValid 的历史别名，本轮不改语义。node 侧缺席。"
+        },
+        "dynamicTokenActive": {
+          "type": "boolean",
+          "description": "**python 独有（D-3，E-42）**：动态 /token 链路当前是否持有凭证。旧探针只报静态 token ⇒ 『静态配了但动态没下来』静默。node 侧缺席。"
+        },
+        "registrationConflict": {
+          "type": "boolean",
+          "description": "**node 独有（D-4，P1-1）**：/token 409 慢性冲突态（自最近一次 409 置位，成功取回 token 即清除）。python 的 /health 不报此键（它的 /health/admin-status 报）。"
+        },
+        "lastHeartbeat": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "最近一次心跳成功的时间（ISO 串）；从未成功时为 null。**注意**：null 表示『还没成功过』，与 /health/admin-status 的 heartbeatStatus=unknown 同源语义，不得据此判离线。"
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "**node 独有（D-4）**：响应生成时刻（ISO 串）。python 侧缺席。"
+        },
+        "cpu": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "**DEPRECATED（D-1，仅 python 侧，保留一版）**：cpuUsage 的旧键。消费方必须优先用 cpuUsage；本轮之后 python 侧仍会同时发这两个键，但旧键将在下一版删除——不要新增对它的依赖。"
+        },
+        "mem": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "**DEPRECATED（D-1，仅 python 侧，保留一版）**：memUsage 的旧键，口径同 cpu。"
+        }
+      }
+    },
+    "AdminStatus": {
+      "$comment": "R67-C4（Wave31）：GET /health/admin-status 的响应形状——桌面**在线/离线判定的唯一结构化判据**（executor-desktop main/executor-process.ts 的 applyAdminStatus 轮询它，禁止回退到 executor-node 日志文本正则）。此前它是桌面最依赖的执行器端点，却恰好是唯一没有契约兜底的端点：一旦改字段名，桌面判定会静默退回日志匹配。\n\n**additionalProperties:false 是刻意的**：两端实现（node routes/health.ts 的裸 res.json、python routers/health.py 的 AdminStatusResponse extra=forbid）都恰好发这 10 个键；收紧成封闭集才能让『某端多发一个键』被出站自校验抓住。\n\n**三态纪律（消费方必须照此读，塌成两态就退回旧缺陷）**：\n· `registration`/`heartbeatStatus` 的 `unknown` = 启动早期或从未成功 ⇒ **维持现状**，不得据『未知』降级为离线；\n· `registration === 'failed'` 或 `heartbeatStatus === 'failed'` ⇒ 离线（即便本地 /health/live 仍存活）；\n· `heartbeatStatus === 'ok'` ⇒ 在线（但**不代表可用**：/token 409 冲突场景下心跳照常 201，此时看 registrationConflict）。\n· `adminApiReachable` 为 null = 未上报（三态，缺席语义同此），不是 false。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "registered",
+        "registration",
+        "heartbeatStatus",
+        "lastHeartbeatTime",
+        "adminApiReachable",
+        "registrationConflict",
+        "executorVersion",
+        "protocolVersion",
+        "uptimeSec",
+        "timestamp"
+      ],
+      "properties": {
+        "registered": {
+          "type": "boolean",
+          "description": "registration === 'registered' 的布尔投影（向后兼容用键；新消费方应读 registration 三态）"
+        },
+        "registration": {
+          "enum": [
+            "unknown",
+            "registered",
+            "failed"
+          ],
+          "description": "中台注册判定：unknown=启动早期/从未成功、registered=注册成功、failed=注册被拒"
+        },
+        "heartbeatStatus": {
+          "enum": [
+            "ok",
+            "failed",
+            "unknown"
+          ],
+          "description": "最近一次心跳结果：ok=中台已确认、failed=失败、unknown=从未尝试或结果未知"
+        },
+        "lastHeartbeatTime": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "最近一次**成功**心跳的 ISO 时间；从未成功为 null"
+        },
+        "adminApiReachable": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "中台可达性缓存；null = 未上报（三态，不是 false）"
+        },
+        "registrationConflict": {
+          "type": "boolean",
+          "description": "P1-1：/token 409 慢性冲突态。注意这与在线判定**正交**——冲突时心跳仍 success、桌面仍显示在线，但新的动态 token 取不下来，用户侧只表现『在线但任务不来』。"
+        },
+        "executorVersion": {
+          "type": "string",
+          "description": "实现版本（EXECUTOR_VERSION），与协议版本解耦"
+        },
+        "protocolVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "协议版本（PROTOCOL_VERSION）"
+        },
+        "uptimeSec": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "进程已运行秒数（node 用 process.uptime()，python 用进程启动的 monotonic 差）"
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "响应生成时刻（ISO 串）"
+        }
+      }
+    },
     "KillResponse": {
       "type": "object",
       "additionalProperties": false,
@@ -2506,6 +2926,179 @@
           ]
         }
       ]
+    },
+    "HealthStatus": {
+      "valid": [
+        {
+          "status": "healthy",
+          "appName": "executor-node",
+          "address": "127.0.0.1:3002",
+          "cpuUsage": 12.5,
+          "memUsage": 55.25,
+          "diskUsage": 61.5,
+          "runningTasks": 0,
+          "maxConcurrentTasks": 4,
+          "workerStats": {},
+          "adminApiReachable": true,
+          "tokenValid": true,
+          "registrationConflict": false,
+          "lastHeartbeat": null,
+          "timestamp": "2026-12-26T03:00:00.000Z"
+        },
+        {
+          "status": "degraded",
+          "appName": "executor-node",
+          "address": "127.0.0.1:3002",
+          "cpuUsage": 91.2,
+          "memUsage": 40.0,
+          "diskUsage": null,
+          "runningTasks": 2,
+          "maxConcurrentTasks": 2,
+          "workerStats": {
+            "exec-1": {
+              "running": 1,
+              "queueSize": 0
+            }
+          },
+          "adminApiReachable": true,
+          "tokenValid": true,
+          "registrationConflict": false,
+          "lastHeartbeat": "2026-12-26T02:59:30.000Z",
+          "timestamp": "2026-12-26T03:00:00.000Z"
+        },
+        {
+          "status": "healthy",
+          "appName": "executor-python",
+          "address": "127.0.0.1:8002",
+          "cpuUsage": 3.1,
+          "memUsage": 41.8,
+          "cpu": 3.1,
+          "mem": 41.8,
+          "adminApiReachable": true,
+          "tokenValid": true,
+          "tokenConfigured": true,
+          "dynamicTokenActive": true,
+          "lastHeartbeat": null
+        }
+      ],
+      "invalid": [
+        {
+          "name": "legacy-status-ok",
+          "payload": {
+            "status": "ok",
+            "appName": "executor-python",
+            "address": "127.0.0.1:8002",
+            "cpuUsage": 3.1,
+            "memUsage": 41.8,
+            "adminApiReachable": true,
+            "tokenValid": true,
+            "lastHeartbeat": null
+          },
+          "expectErrorPath": [
+            "status"
+          ],
+          "$comment": "python /health 此前恒报 status:'ok'（D-2 的漂移证据）。统一为 healthy|degraded 后，旧值必须被两侧 schema 同时拒——运维脚本若仍照 'ok' 匹配就会立刻看红，而不是静默错位。"
+        },
+        {
+          "name": "missing-cpuUsage",
+          "payload": {
+            "status": "healthy",
+            "appName": "executor-python",
+            "address": "127.0.0.1:8002",
+            "memUsage": 41.8,
+            "adminApiReachable": true,
+            "tokenValid": true,
+            "lastHeartbeat": null
+          },
+          "expectErrorPath": [
+            "cpuUsage"
+          ],
+          "$comment": "canonical 键 cpuUsage 缺省即红：只报旧键 cpu 不算满足契约（否则 D-1 永远修不完）。"
+        },
+        {
+          "name": "cpuUsage-out-of-range",
+          "payload": {
+            "status": "healthy",
+            "appName": "executor-node",
+            "address": "127.0.0.1:3002",
+            "cpuUsage": 120,
+            "memUsage": 40,
+            "adminApiReachable": true,
+            "tokenValid": true,
+            "lastHeartbeat": null
+          },
+          "expectErrorPath": [
+            "cpuUsage"
+          ]
+        }
+      ]
+    },
+    "AdminStatus": {
+      "valid": [
+        {
+          "registered": false,
+          "registration": "unknown",
+          "heartbeatStatus": "unknown",
+          "lastHeartbeatTime": null,
+          "adminApiReachable": null,
+          "registrationConflict": false,
+          "executorVersion": "1.2.3",
+          "protocolVersion": 9,
+          "uptimeSec": 3,
+          "timestamp": "2026-12-26T03:00:00.000Z"
+        },
+        {
+          "registered": true,
+          "registration": "registered",
+          "heartbeatStatus": "ok",
+          "lastHeartbeatTime": "2026-12-26T02:59:30.000Z",
+          "adminApiReachable": true,
+          "registrationConflict": true,
+          "executorVersion": "1.2.3",
+          "protocolVersion": 9,
+          "uptimeSec": 7200,
+          "timestamp": "2026-12-26T03:00:00.000Z"
+        }
+      ],
+      "invalid": [
+        {
+          "name": "unknown-registration-value",
+          "payload": {
+            "registered": false,
+            "registration": "pending",
+            "heartbeatStatus": "unknown",
+            "lastHeartbeatTime": null,
+            "adminApiReachable": null,
+            "registrationConflict": false,
+            "executorVersion": "1.2.3",
+            "protocolVersion": 9,
+            "uptimeSec": 3,
+            "timestamp": "2026-12-26T03:00:00.000Z"
+          },
+          "expectErrorPath": [
+            "registration"
+          ],
+          "$comment": "三态之外的第四种取值必须被拒：parity with protocol-compat 的『非法值 → 当未上报』纪律，宁可红也不许猜。"
+        },
+        {
+          "name": "missing-executorVersion",
+          "payload": {
+            "registered": true,
+            "registration": "registered",
+            "heartbeatStatus": "ok",
+            "lastHeartbeatTime": "2026-12-26T02:59:30.000Z",
+            "adminApiReachable": true,
+            "registrationConflict": false,
+            "protocolVersion": 9,
+            "uptimeSec": 7200,
+            "timestamp": "2026-12-26T03:00:00.000Z"
+          },
+          "expectErrorPath": [
+            "executorVersion"
+          ]
+        }
+      ],
+      "_extraKeyNote": "additionalProperties:false 的『多余键』拒绝不进共享向量：zod 把未知键报在根路径、pydantic 报在该键 loc，两侧定位不同形（与 KillResponse 同款取舍）。多余键由两端各自的出站自校验断言。"
     },
     "KillResponse": {
       "valid": [

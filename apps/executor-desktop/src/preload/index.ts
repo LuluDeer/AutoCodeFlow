@@ -1482,6 +1482,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // runtime / health / workDir 三段（不带 config 与 recentLogs）；渲染层
   // 因此不必自己探 /health 或 statfs（那会形成第二套真值源）。
   getHealthPanel: () => ipcRenderer.invoke('diagnostics:health-panel'),
+  /**
+   * W31-C2/C3（Wave 31）：本机执行器 /health 的只读白名单投影
+   * （CPU/内存/磁盘/worker 池 / 409 冲突态 / 权威 runningCount）。
+   * 渲染层不自己发 HTTP：唯一真值源仍是主进程（health-panel.ts 头注纪律）。
+   */
+  getExecutorHealth: () => ipcRenderer.invoke('diagnostics:executor-health'),
   // Wave 25 C12：诊断包导出（脱敏 zip，本地保存，不上传）。
   exportDiagnosticsBundle: () => ipcRenderer.invoke('acfConsole:diagnosticsExportBundle'),
   // TR-08：最近一次系统通知不可用的原因（isSupported=false / show() 抛错）。

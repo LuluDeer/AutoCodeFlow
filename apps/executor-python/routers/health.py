@@ -1,10 +1,10 @@
 import math
 import time
 from fastapi import APIRouter
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from datetime import datetime, timezone
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import ValidationError
 import psutil
 import os
 from admin_api import build_admin_api_url, get_admin_api_base_url
@@ -12,6 +12,10 @@ from auth import has_dynamic_token, is_registration_conflict_active
 from config import settings, EXECUTOR_VERSION, PROTOCOL_VERSION
 # A3-C：就绪出参必经生成的协议 schema（契约不再只是被测试引用的产物）
 from generated.protocol_schemas import HealthReadyResponse as ProtocolHealthReadyResponse
+# R67-C4（Wave31）：/health 与 /health/admin-status 同样必经生成的 schema
+# （此前 /health 是裸 dict、admin-status 只有本模块手写的 AdminStatusResponse）。
+from generated.protocol_schemas import AdminStatus as ProtocolAdminStatus
+from generated.protocol_schemas import HealthStatus as ProtocolHealthStatus
 
 router = APIRouter()
 
@@ -90,18 +94,45 @@ async def _check_admin_api():
         return False
 
 
+def _health_json(content: dict) -> dict:
+    """R67-C4：/health 载荷必经**生成的** HealthStatus 校验（同 _ready_json 纪律）。
+
+    构造方就是本模块；形状漂移（改字段名 / 少 canonical 键 / 状态枚举多出第四种
+    取值）在这里抛错，而不是静默发出一个桌面与运维脚本都解析不了的载荷。
+    """
+    try:
+        ProtocolHealthStatus.model_validate(content)
+    except ValidationError as exc:  # pragma: no cover - 仅在本模块改漂移时触发
+        first = exc.errors()[0]
+        where = '.'.join(str(p) for p in first['loc']) or '(root)'
+        raise RuntimeError(
+            f'/health 响应违反 executor-protocol 的 HealthStatus，位置 {where}：{first["msg"]}'
+        ) from exc
+    return content
+
+
 @router.get('/health')
 async def health():
     """Liveness probe - returns resource metrics and connectivity state."""
     # Use cached reachability if available, otherwise probe on demand
     admin_ok = _admin_api_reachable if _admin_api_reachable is not None else await _check_admin_api()
     token = _get_health_token()
-    return {
-        'status': 'ok',
+    # R67-C4（D-1/D-2 漂移收口）：canonical 键与枚举与 executor-node 对齐——
+    #   · `cpuUsage`/`memUsage` 为准（旧键 `cpu`/`mem` 保留**一版**，见协议
+    #     schemas.HealthStatus 的 DEPRECATED 描述）；
+    #   · `status` 由历史字面量 'ok' 改为 'healthy'（node 报 healthy|degraded；
+    #     python 只采资源、不做 degraded 判定，故恒报 healthy）。
+    cpu_usage = psutil.cpu_percent()
+    mem_usage = psutil.virtual_memory().percent
+    return _health_json({
+        'status': 'healthy',
         'appName': settings.app_name,
         'address': settings.executor_address,
-        'cpu': psutil.cpu_percent(),
-        'mem': psutil.virtual_memory().percent,
+        'cpuUsage': cpu_usage,
+        'memUsage': mem_usage,
+        # DEPRECATED（D-1，保留一版）：旧键与 canonical 键同值，下一版删除。
+        'cpu': cpu_usage,
+        'mem': mem_usage,
         'adminApiReachable': admin_ok,
         # E-42（DEEP_REVIEW 0ef3bbe）：tokenValid 保持向后兼容（= 静态 token 已配置），
         # 另拆出 dynamicTokenActive 暴露动态 /token 链路是否当前持有凭证——旧探针只报
@@ -110,30 +141,35 @@ async def health():
         'tokenConfigured': bool(token),
         'dynamicTokenActive': has_dynamic_token(),
         'lastHeartbeat': _last_heartbeat_time,
-    }
+    })
 
 
-class AdminStatusResponse(BaseModel):
-    """`/health/admin-status` 出参（字段/枚举/缺省值与 executor-node 逐字段对齐）。"""
-
-    model_config = ConfigDict(extra='forbid')
-
-    registered: bool
-    registration: Literal['unknown', 'registered', 'failed']
-    heartbeatStatus: Literal['ok', 'failed', 'unknown']
-    lastHeartbeatTime: str | None
-    adminApiReachable: bool | None
-    registrationConflict: bool
-    executorVersion: str
-    protocolVersion: int
-    uptimeSec: int
-    timestamp: str
+# R67-C5（Wave31）：**探针路径对称**。executor-node 一直有 `/health/live`
+# （routes/health.ts 的 healthRouter.get('/health/live') 回文本 'OK'）；python 侧
+# 只有 /health、/health/ready、/health/readiness ⇒ 任何「同一套探针宿主管两种
+# 执行器」的场景里，按容器惯例写 liveness=/health/live 的探针在 python 上 404，
+# 而多数探针实现把 404 读成「路径错」直接判死（不是「不健康」，因此既看不到
+# 排水/就绪语义，也不会产生正确的告警）。
+#
+# 语义与 node 逐字一致：**恒 200 + 文本 'OK'**，无载荷。排水（30s 排空）期间
+# 照常 200——liveness 不得用于「可接单」判定（那是 /health/ready 的事）。
+@router.get('/health/live')
+async def live():
+    """Liveness probe — 恒 200 文本 'OK'（与 executor-node /health/live 逐字同形）。"""
+    return PlainTextResponse('OK', status_code=200)
 
 
 def _admin_status_json(content: dict) -> JSONResponse:
-    """构造方自校验（同 /health/ready 的 model_validate 纪律）：形状漂移直接抛错。"""
+    """构造方自校验（同 /health/ready 的 model_validate 纪律）：形状漂移直接抛错。
+
+    R67-C4（Wave31）：校验模型从**本模块手写的 AdminStatusResponse** 换成
+    protocol.json 生成物 `schemas.AdminStatus`——手写模型与 generated 各存一份，
+    正是「注释/手抄里的 parity」。手写版与生成版唯一的差异是严格度来源：
+    生成版由 `additionalProperties:false` 得到 `extra=forbid`，与手写版等价；
+    字段集/枚举/可空性逐字相同（生成版在 strict=True，仍拒绝 lax 强转）。
+    """
     try:
-        AdminStatusResponse.model_validate(content)
+        ProtocolAdminStatus.model_validate(content)
     except ValidationError as exc:  # pragma: no cover - 仅在本模块改漂移时触发
         first = exc.errors()[0]
         where = '.'.join(str(p) for p in first['loc']) or '(root)'

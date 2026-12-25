@@ -8,6 +8,10 @@ import {
   ConfigReloadRequestSchema,
   ConfigReloadResponseSchema,
   HealthReadyResponseSchema,
+  // R67-C4（Wave31）：/health 与 /health/admin-status 的响应形状（此前两者都没有
+  // 契约兜底，而 admin-status 是桌面在线判定的唯一结构化判据）
+  HealthStatusSchema,
+  AdminStatusSchema,
   KillResponseSchema,
   LogsResponseSchema,
   ControlCommandSchema,
@@ -64,6 +68,8 @@ const SCHEMAS: Record<string, { safeParse: (v: unknown) => { success: boolean; e
   ConfigReloadRequest: ConfigReloadRequestSchema,
   ConfigReloadResponse: ConfigReloadResponseSchema,
   HealthReadyResponse: HealthReadyResponseSchema,
+  HealthStatus: HealthStatusSchema,
+  AdminStatus: AdminStatusSchema,
   KillResponse: KillResponseSchema,
   LogsResponse: LogsResponseSchema,
   // ARCH-33（ADR-016）：控制面 pull 通道的命令与结果上报形状

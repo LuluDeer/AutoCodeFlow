@@ -2662,6 +2662,29 @@
       "owner": "arch-core",
       "reviewBy": "2027-03-31",
       "triageStatus": "triaged"
+    },
+    {
+      "id": "STC-155",
+      "tier": "P1",
+      "spec": "apps/executor-node/src/__tests__/executor-protocol-endpoints.spec.ts",
+      "specLine": 429,
+      "needle": "return readFileSync(path.join(REPO_ROOT, rel), 'utf-8');",
+      "reads": [
+        "packages/executor-protocol/protocol.json",
+        "apps/executor-node/src/main.ts",
+        "apps/executor-node/src/routes/health.ts",
+        "apps/executor-node/src/routes/deploy.ts",
+        "apps/executor-node/src/routes/deploy-app-launch.ts",
+        "apps/executor-desktop/src/main/local-app-control.ts",
+        "apps/executor-desktop/src/main/ipc-handlers.ts",
+        "apps/executor-python/routers/health.py"
+      ],
+      "asserts": "读 executor-node 的 main.ts（app.use 挂载前缀 + 直挂 /api 路由）、routes/*.ts（router 相对注册）与 executor-desktop main/*.ts（回环 /api 字面量），把两侧集合与 protocol.json 的 executorNodeOnly.endpoints 对拍；并读 health.ts / health.py 断言探针路径（liveness + readiness alias）两端对称",
+      "disposition": "keep-and-accept",
+      "owner": "executor-parity",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "**这条的源文本断言就是判据本身**，不是「顺手读源码」：C8 的缺陷形态是「协议登记了但实现没有 / 实现了但没登记」，而协议与实现之间没有任何编译期耦合 —— 只有把两侧的**文本集合**取出来才能对拍（import 符号做不到：路由注册是 express 运行时字符串）。故 keep-and-accept。⚠️ 脆弱点已被显式兜住：① 扫描器带结构下界（挂载数 / router 数 / 路由数 / desktop 文件数 / 字面量数），改扫描面会让它**红**而不是静默变空；② 变异自检证明「删一条登记」「多打一条路由」「retryable: false」都会红。若将来把 /api 路由搬进别的模块形态（如路由表常量），必须同批改 parseMounts / parseRouterSource 的正则与本次 specLine/needle。"
     }
   ],
   "discipline": [

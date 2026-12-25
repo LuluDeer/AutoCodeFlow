@@ -115,6 +115,10 @@ import { sweepAppReleases } from './release-retention';
 import log, { applyLogLevel } from './logger';
 // SEC-IPC-SENDER（R86-A1 轴 1）：渲染层 → 主进程 IPC 的 sender 白名单闸。
 import { createGuardedIpcMain } from './ipc-sender-guard';
+import {
+  createExecutorHealthRuntimeDeps,
+  registerExecutorHealthIpcHandlers,
+} from './executor-health-ipc';
 // R89：连接探测实现已外提 connection-probe.ts（含目标白名单与不回显
 // err.message 的防 oracle 逻辑，size-caps 只减不增）。
 // R105：破坏性通道的主进程二次确认（渲染层的 ConfirmBar 拦不住注入脚本）。
@@ -805,6 +809,8 @@ async function handleFileExportText(input: unknown) {
 }
 
 export function registerIpcHandlers(): void {
+  // W31-C1/C2/C3：本机执行器 /health 的只读投影（诊断通道；渲染层不自己发 HTTP）。
+  registerExecutorHealthIpcHandlers(ipcMain, createExecutorHealthRuntimeDeps());
   // ⑤ 主题双通道（apply 运行中镜像 / save 后端落盘）外提至 theme-bridge。
   registerThemeHandlers(ipcMain, { setResolvedTheme: (t) => windowManager.setResolvedTheme(t), saveThemeConfig: (t) => configStore.save({ theme: t }) });
 

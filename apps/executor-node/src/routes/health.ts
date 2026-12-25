@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { z } from 'zod';
 import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -17,7 +18,11 @@ import {
 } from '../heartbeat-state';
 import { isExecutorShuttingDown } from '../shutdown-state';
 // A3-C：就绪探针出参必经生成的协议 schema（契约不再只是被测试引用的产物）。
-import { HealthReadyResponseSchema } from '../generated/protocol.schemas';
+import {
+  AdminStatusSchema,
+  HealthReadyResponseSchema,
+  HealthStatusSchema,
+} from '../generated/protocol.schemas';
 
 /**
  * A3-C：/health/ready 的载荷必须满足 executor-protocol 的 HealthReadyResponse
@@ -38,6 +43,41 @@ function sendReady(
     );
   }
   res.status(code).json(payload);
+}
+
+/**
+ * R67-C4（Wave31）：`/health` 与 `/health/admin-status` 的**出站自校验**。
+ *
+ * 与 {@link sendReady} 同一条纪律：构造方就是本文件，形状漂移（改字段名 / 多一个
+ * 键 / 少一个必填键 / 状态枚举多出第四种取值）必须在这里抛错变成 500，而不是
+ * 静默发出一个桌面解析不了的载荷。
+ *
+ * 为什么这两条以前没有：`/health` 与 `/health/admin-status` 一直是裸 `res.json`，
+ * 而 `/health/admin-status` 恰恰是桌面**在线/离线判定的唯一结构化判据**
+ * （executor-desktop main/executor-process.ts 的 applyAdminStatus 轮询它）——
+ * 它是桌面最依赖的执行器端点，却恰好是唯一没有契约兜底的端点。一旦改字段名，
+ * 桌面会静默退回日志文本正则匹配（executor-process.ts 明写这是要消灭的形态）。
+ *
+ * 两个 schema 的严格度不同，是刻意对齐**两端实现**：
+ *   · `HealthStatus` 是 looseObject（两端各有对方没有的可选键，见协议 D-1..D-4）；
+ *   · `AdminStatus` 是 strictObject（两端都恰好发这 10 个键，多一个即漂移）。
+ */
+export function sendCheckedPayload(
+  res: Response,
+  payload: Record<string, unknown>,
+  schema: z.ZodType,
+  endpoint: string,
+  schemaName: string,
+): void {
+  const checked = schema.safeParse(payload);
+  if (!checked.success) {
+    const issue = checked.error.issues[0];
+    const where = issue ? issue.path.join('.') || '(root)' : '(root)';
+    throw new Error(
+      `${endpoint} 响应违反 executor-protocol 的 ${schemaName}，位置 ${where}：${issue?.message ?? '未知'}`,
+    );
+  }
+  res.json(payload);
 }
 
 // Re-exported for existing importers; the state lives in heartbeat-state.
@@ -143,7 +183,7 @@ healthRouter.get('/health', async (_req: Request, res: Response) => {
   const diskOk = diskUsage === null || diskUsage < 90;
   const isHealthy = cpuUsage < 80 && memUsage < 80 && diskOk;
 
-  res.json({
+  const payload: Record<string, unknown> = {
     status: isHealthy ? 'healthy' : 'degraded',
     appName: config.appName,
     address: config.executorAddress,
@@ -161,7 +201,8 @@ healthRouter.get('/health', async (_req: Request, res: Response) => {
     registrationConflict: isRegistrationConflictActive(),
     lastHeartbeat: getHeartbeatState().lastHeartbeatTime,
     timestamp: new Date().toISOString(),
-  });
+  };
+  sendCheckedPayload(res, payload, HealthStatusSchema, '/health', 'HealthStatus');
 });
 
 healthRouter.get('/health/live', (_req: Request, res: Response) => {
@@ -186,7 +227,7 @@ healthRouter.get('/health/live', (_req: Request, res: Response) => {
 healthRouter.get('/health/admin-status', (_req: Request, res: Response) => {
   const { registration, heartbeatStatus, lastHeartbeatTime, adminApiReachable } =
     getAdminStatus();
-  res.json({
+  const payload: Record<string, unknown> = {
     registered: registration === 'registered',
     registration,
     heartbeatStatus,
@@ -198,14 +239,37 @@ healthRouter.get('/health/admin-status', (_req: Request, res: Response) => {
     protocolVersion: PROTOCOL_VERSION,
     uptimeSec: Math.round(process.uptime()),
     timestamp: new Date().toISOString(),
-  });
+  };
+  sendCheckedPayload(res, payload, AdminStatusSchema, '/health/admin-status', 'AdminStatus');
 });
 
 // E-20（DEEP_REVIEW 0ef3bbe）：就绪探针规范路径统一为 /health/ready（与 admin-api
 // /api/health/ready、executor-python 同步新增的 /health/ready 对齐）；python 旧路径
 // /health/readiness 保留为 deprecated alias 一个版本。CPU 判定同样改用跨平台
 // sampleCpuPercent()，不再用 Windows 恒 0 的 os.loadavg()[0]。
-healthRouter.get('/health/ready', async (_req: Request, res: Response) => {
+healthRouter.get('/health/ready', readyHandler);
+
+// R67-C5（Wave31）：**探针路径对称**。python 早于规范路径发布了 `/health/readiness`
+// （E-20 的遗留 alias）；而 node 此前只有规范路径 `/health/ready` ⇒ 任何「同一套
+// 探针宿主管两种执行器」的场景里，按容器惯例写成 /health/readiness 的存量配置在
+// node 上 404。很多探针实现把 404 读成「路径错」直接判死（不是「不健康」），既
+// 没有 ready/not_ready 语义可看，也不会有正确的告警。
+//
+// 这里补的是 **deprecated alias**：与 /health/ready **同一个 handler**（绝不复制
+// 判定逻辑，只登记第二个路径），保留一版；删除时与 python 侧同批，并同步删掉
+// protocol.json 的 readiness.probePaths.deprecatedAliases 条目。
+healthRouter.get('/health/readiness', readyHandler);
+
+/**
+ * 就绪探针的唯一实现（`/health/ready` 与 `/health/readiness` 共用）。
+ *
+ * 以函数声明形式放在注册点之后是刻意的（函数声明会提升）：`/health/ready` 的
+ * 注册行保持原样不动，而 scripts/check-handwritten-copies.mjs 的
+ * `health-status-enum` 条目正是从 `healthRouter.get('/health/ready'` 起扫到文件尾
+ * 收集 `status: <引号字面量>` 的集合——把判定体挪到注册行**之前**会让那个集合
+ * 变空，守卫会判「抽不到 ⇒ 结构红」。
+ */
+async function readyHandler(_req: Request, res: Response): Promise<void> {
   // NETOPT-C P3: drain 窗口内探活不得认为可接流——停机中一律 not_ready（LB
   // 摘流），与 admin-api /api/health/ready 对等语义。
   if (isExecutorShuttingDown()) {
@@ -235,4 +299,4 @@ healthRouter.get('/health/ready', async (_req: Request, res: Response) => {
   } else {
     sendReady(res, 200, { status: 'ready' });
   }
-});
+}

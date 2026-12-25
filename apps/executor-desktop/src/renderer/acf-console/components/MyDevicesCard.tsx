@@ -8,8 +8,9 @@
  * 三份数据交给纯函数 `buildMyDevicesView()` 生成视图后渲染。**没有任何写操作**：
  * 不解绑、不吊销、不远程控制、不改设备状态；唯一可点的控件是「重新读取」（只重发读请求）。
  *
- * 降级：executors/mine 通道缺失、抛错、坏形状都只让**能力列**退回「中台未回传能力清单」，
- * 设备列表照常渲染（读取失败 ≠ 没有能力）。
+ * 降级：executors/mine 通道缺失、抛错、坏形状都只让**能力 / 解释器 / 死信三列**退回
+ * 「中台未回传」（各自 `missing`），设备列表照常渲染（读取失败 ≠ 没有能力、≠ 空池、
+ * ≠ 0 条死信）。
  *
  * 桥在**调用时刻**从 `window.electronAPI` 动态读取：桥缺失 / 类型不是函数时
  * 走 `unavailable` 状态，返回 `null`/不抛错，不崩渲染层。loader 可注入
@@ -268,6 +269,105 @@ export function DeviceCapabilityCell({ device }: { device: MyDeviceRowView }): R
   );
 }
 
+/** 行内最多并列几个版本徽标；其余折叠成「还有 N 个」（池可能很大，卡片不该被撑开）。 */
+const MAX_VISIBLE_INTERPRETERS = 3;
+
+/**
+ * 解释器列（导出以便 selftest 直接断言三态，不必展开组件树）。
+ *
+ * 三态**必须**各自可辨（塌成两态就退回「看不出来」）：
+ *  - `missing` = 中台没回传 → 「未回传」，**绝不显示成「空池」**（不知道 ≠ 池是空的）；
+ *  - `empty`   = 执行器明确上报空数组 → 「池内没有解释器」+ 警示色（真问题）；
+ *  - `list`    = 版本清单，`available: false` 的项带「不可用」并转警示色。
+ */
+export function DeviceInterpretersCell({ device }: { device: MyDeviceRowView }): React.JSX.Element {
+  const pool = device.interpreters;
+  const countText =
+    pool.snapshot === 'list'
+      ? pool.unavailableCount > 0
+        ? tx('myDevices.interpreters.countWithUnavailable', pool.total, pool.unavailableCount)
+        : tx('myDevices.interpreters.count', pool.total)
+      : null;
+  const shown = pool.items.slice(0, MAX_VISIBLE_INTERPRETERS);
+  const hidden = pool.items.length - shown.length;
+  return (
+    <div data-testid="my-device-interpreters" data-state={pool.snapshot} className="space-y-1">
+      {pool.snapshot === 'list' ? (
+        <>
+          <p className="text-ui-caption text-fg-primary tabular-nums">{countText}</p>
+          <ul className="flex flex-wrap gap-1.5">
+            {shown.map((item) => {
+              const unavailable = item.available === false;
+              return (
+                <li key={`${item.version}-${item.path ?? ''}`} data-version={item.version} data-available={unavailable ? 'false' : 'true'}>
+                  <Badge
+                    tone={unavailable ? 'warning' : 'neutral'}
+                    size="sm"
+                    title={
+                      unavailable
+                        ? tx('myDevices.interpreters.unavailableHint')
+                        : item.path ?? tx('myDevices.interpreters.pathUnknown')
+                    }
+                  >
+                    Python {item.version}
+                    {unavailable ? ` · ${tx('myDevices.interpreters.unavailable')}` : ''}
+                  </Badge>
+                </li>
+              );
+            })}
+            {hidden > 0 ? (
+              <li data-testid="my-device-interpreters-more" className="text-ui-xs text-fg-subtle">
+                {tx('myDevices.interpreters.more', hidden)}
+              </li>
+            ) : null}
+          </ul>
+        </>
+      ) : pool.snapshot === 'empty' ? (
+        <Badge data-testid="my-device-interpreters-empty" tone="warning" size="sm">
+          {tx('myDevices.interpreters.empty')}
+        </Badge>
+      ) : (
+        <p className="text-ui-caption text-fg-muted">{tx('myDevices.interpreters.missing')}</p>
+      )}
+      {pool.droppedCount > 0 ? (
+        <p data-testid="my-device-interpreters-dropped" className="text-ui-xs text-fg-subtle">
+          {tx('myDevices.interpreters.dropped', pool.droppedCount)}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * 死信列：本机有多少条结果没送达（回调死信积压）。
+ *
+ * `0` / `>0` / 缺键三态各自可辨，**缺键不显示 0**；`>0` 才显形并配「执行器会自动对账，
+ * 无需操作」——不提供重放入口（重放语义在对账循环里，客户端不该有第二个入口）。
+ * 「本机」只在 `isLocal` 行上说，其他设备的行改用「该设备」，避免替别人的机器下结论。
+ */
+export function DeviceDeadLetterCell({ device }: { device: MyDeviceRowView }): React.JSX.Element {
+  const letters = device.deadLetters;
+  return (
+    <div data-testid="my-device-dead-letters" data-state={letters.snapshot} className="space-y-1">
+      {letters.snapshot === 'pending' ? (
+        <>
+          <p className="text-ui-caption text-warning tabular-nums">
+            {tx(
+              device.isLocal ? 'myDevices.deadLetter.pendingLocal' : 'myDevices.deadLetter.pending',
+              letters.count ?? 0,
+            )}
+          </p>
+          <p className="text-ui-xs text-fg-subtle">{tx('myDevices.deadLetter.hint')}</p>
+        </>
+      ) : letters.snapshot === 'zero' ? (
+        <p className="text-ui-caption text-fg-secondary">{tx('myDevices.deadLetter.zero')}</p>
+      ) : (
+        <p className="text-ui-caption text-fg-muted">{tx('myDevices.deadLetter.missing')}</p>
+      )}
+    </div>
+  );
+}
+
 export interface MyDevicesCardBodyProps {
   result: MyDevicesLoadResult | null;
   loading?: boolean;
@@ -361,79 +461,96 @@ export function MyDevicesCardBody({
             <span>{tx(view.noticeKey)}</span>
           </p>
         ) : null}
-        <table className="w-full text-left text-ui-caption">
-          <thead>
-            <tr className="text-ui-xs text-fg-subtle">
-              <th scope="col" className="py-1.5 pr-3 font-medium">
-                {tx('myDevices.col.device')}
-              </th>
-              <th scope="col" className="py-1.5 pr-3 font-medium">
-                {tx('myDevices.col.status')}
-              </th>
-              <th scope="col" className="py-1.5 pr-3 font-medium">
-                {tx('myDevices.col.capabilities')}
-              </th>
-              <th scope="col" className="py-1.5 font-medium">
-                {tx('myDevices.col.heartbeat')}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {view.devices.map((device) => (
-              <tr
-                key={device.id}
-                data-testid="my-device-row"
-                data-device-id={device.id}
-                data-local={device.isLocal ? 'true' : 'false'}
-                data-status={device.status.token}
-                className="border-t border-border-subtle align-top"
-              >
-                <td className="py-2 pr-3">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-medium text-fg-primary">{device.label}</span>
-                    {device.isLocal ? (
-                      <Badge data-testid="my-device-local" tone="accent" size="sm">
-                        {tx('myDevices.local.badge')}
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-xs text-fg-subtle">
-                    <code className="font-mono text-fg-secondary" title={device.id}>
-                      {device.shortId}
-                    </code>
-                    <span>{tx(device.profileLabelKey)}</span>
-                  </div>
-                </td>
-                <td className="py-2 pr-3">
-                  <div data-testid="my-device-status" data-state={device.status.token}>
-                    <Badge
-                      tone={device.status.tone}
-                      size="sm"
-                      className="gap-1.5"
-                      title={tx(device.status.hintKey)}
-                    >
-                      <StatusDot tone={device.status.tone} pulse={device.status.online} />
-                      <span>{tx(device.status.labelKey)}</span>
-                    </Badge>
-                  </div>
-                </td>
-                <td className="py-2 pr-3">
-                  <DeviceCapabilityCell device={device} />
-                </td>
-                <td className="py-2">
-                  <div
-                    data-testid="my-device-heartbeat"
-                    data-state={device.lastHeartbeatKey.replace('myDevices.heartbeat.', '')}
-                    className="text-ui-caption text-fg-secondary tabular-nums"
-                    title={device.lastHeartbeatAt ?? undefined}
-                  >
-                    {heartbeatTextOf(device)}
-                  </div>
-                </td>
+        {/* 六列（设备/状态/能力/解释器/死信/心跳）在窄面板下会超出卡片宽度：
+            外层卡片是 overflow-hidden（为圆角），所以这里给表格自己的横向滚动，
+            否则新增的两列会被裁掉而不是可滚动查看。 */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-ui-caption">
+            <thead>
+              <tr className="text-ui-xs text-fg-subtle">
+                <th scope="col" className="py-1.5 pr-3 font-medium">
+                  {tx('myDevices.col.device')}
+                </th>
+                <th scope="col" className="py-1.5 pr-3 font-medium">
+                  {tx('myDevices.col.status')}
+                </th>
+                <th scope="col" className="py-1.5 pr-3 font-medium">
+                  {tx('myDevices.col.capabilities')}
+                </th>
+                <th scope="col" className="py-1.5 pr-3 font-medium">
+                  {tx('myDevices.col.interpreters')}
+                </th>
+                <th scope="col" className="py-1.5 pr-3 font-medium">
+                  {tx('myDevices.col.deadLetter')}
+                </th>
+                <th scope="col" className="py-1.5 font-medium">
+                  {tx('myDevices.col.heartbeat')}
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {view.devices.map((device) => (
+                <tr
+                  key={device.id}
+                  data-testid="my-device-row"
+                  data-device-id={device.id}
+                  data-local={device.isLocal ? 'true' : 'false'}
+                  data-status={device.status.token}
+                  className="border-t border-border-subtle align-top"
+                >
+                  <td className="py-2 pr-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-fg-primary">{device.label}</span>
+                      {device.isLocal ? (
+                        <Badge data-testid="my-device-local" tone="accent" size="sm">
+                          {tx('myDevices.local.badge')}
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-xs text-fg-subtle">
+                      <code className="font-mono text-fg-secondary" title={device.id}>
+                        {device.shortId}
+                      </code>
+                      <span>{tx(device.profileLabelKey)}</span>
+                    </div>
+                  </td>
+                  <td className="py-2 pr-3">
+                    <div data-testid="my-device-status" data-state={device.status.token}>
+                      <Badge
+                        tone={device.status.tone}
+                        size="sm"
+                        className="gap-1.5"
+                        title={tx(device.status.hintKey)}
+                      >
+                        <StatusDot tone={device.status.tone} pulse={device.status.online} />
+                        <span>{tx(device.status.labelKey)}</span>
+                      </Badge>
+                    </div>
+                  </td>
+                  <td className="py-2 pr-3">
+                    <DeviceCapabilityCell device={device} />
+                  </td>
+                  <td className="py-2 pr-3">
+                    <DeviceInterpretersCell device={device} />
+                  </td>
+                  <td className="py-2 pr-3">
+                    <DeviceDeadLetterCell device={device} />
+                  </td>
+                  <td className="py-2">
+                    <div
+                      data-testid="my-device-heartbeat"
+                      data-state={device.lastHeartbeatKey.replace('myDevices.heartbeat.', '')}
+                      className="text-ui-caption text-fg-secondary tabular-nums"
+                      title={device.lastHeartbeatAt ?? undefined}
+                    >
+                      {heartbeatTextOf(device)}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         <p className="text-ui-xs text-fg-subtle">{tx('myDevices.retryHint')}</p>
       </div>
     );

@@ -71,6 +71,9 @@
     "src/main/export-flows.selftest.ts",
     "src/main/health-panel.ts",
     "src/main/health-panel.selftest.ts",
+    "src/main/executor-health-read.ts",
+    "src/main/executor-health-read.selftest.ts",
+    "src/main/executor-health-ipc.ts",
     "src/main/diagnostics-bundle.ts",
     "src/main/diagnostics-bundle.selftest.ts",
     "src/main/heartbeat.ts",
@@ -257,7 +260,9 @@
     "src/main/global-shortcut.ts",
     "src/main/global-shortcut.selftest.ts",
     "src/main/renderer-crash-recovery.ts",
-    "src/main/renderer-crash-recovery.selftest.ts"
+    "src/main/renderer-crash-recovery.selftest.ts",
+    "src/main/executor-update-status.ts",
+    "src/main/executor-update-status.selftest.ts"
   ],
   "exclude": []
 }

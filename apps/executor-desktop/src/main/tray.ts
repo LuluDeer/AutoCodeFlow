@@ -44,6 +44,11 @@ export class TrayManager {
   private currentStatus: ExecutorStatus = 'stopped';
   /** 运行中任务数（来自 meta 目录扫描，0 = 不展示活动行）。 */
   private runningCount = 0;
+  /**
+   * W31-C1：执行器 /token 409 冲突三态（true / false / null=未上报）。
+   * 只进 tooltip 的追加句，**不改**在线/离线状态段（冲突期间心跳是成功的）。
+   */
+  private registrationConflict: boolean | null = null;
   private agentStatus: AgentStatusSnapshot = {
     enabled: false,
     polling: false,
@@ -272,6 +277,19 @@ export class TrayManager {
     this.rebuildMenu();
   }
 
+  /**
+   * W31-C1：注入冲突三态（由 executorProcess 的冲突回调驱动）。
+   *
+   * 值与已知不同才碰原生 tooltip —— setToolTip 是原生调用，重复调用会闪。
+   * 传 null（未上报/端点不可用）按「无冲突」渲染：旧 bundle 恒缺席该键，
+   * 不能因此给所有用户加一句假的冲突提示。
+   */
+  setRegistrationConflict(conflict: boolean | null): void {
+    if (this.registrationConflict === conflict) return;
+    this.registrationConflict = conflict;
+    this.updateTooltip();
+  }
+
   /** Agent 只改菜单和提示；托盘图标仍专指执行器连接状态。 */
   setAgentStatus(status: AgentStatusSnapshot): void {
     // R5-T2：早退比较改成全字段签名——lastAssignmentId / lastEffectiveProfile
@@ -349,8 +367,10 @@ export class TrayManager {
     const locale = this.locale();
     const t = this.texts(locale);
     const activity = this.runningCount > 0 ? t.activitySuffix(this.runningCount) : '';
+    // W31-C1：冲突态只在 tooltip 里追加一句（状态段照旧——冲突期间心跳是成功的）。
+    const conflict = this.registrationConflict === true ? t.conflictSuffix : '';
     this.tray?.setToolTip(
-      `${t.tooltip[this.currentStatus]}${activity}${t.agentSuffix(agentActivityLabel(this.agentStatus, locale))}`,
+      `${t.tooltip[this.currentStatus]}${activity}${conflict}${t.agentSuffix(agentActivityLabel(this.agentStatus, locale))}`,
     );
   }
 

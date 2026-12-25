@@ -91,6 +91,42 @@ class HealthReadyResponse(BaseModel):
     reason: str | None = Field(default=None)
 
 
+class HealthStatus(BaseModel):
+    model_config = ConfigDict(extra="allow", strict=True)
+    status: Literal["healthy", "degraded"]
+    appName: str
+    address: str
+    cpuUsage: float = Field(ge=0, le=100)
+    memUsage: float = Field(ge=0, le=100)
+    diskUsage: float | None = Field(ge=0, le=100, default=None)
+    runningTasks: int | None = Field(ge=0, default=None)
+    maxConcurrentTasks: int | None = Field(ge=0, default=None)
+    workerStats: dict[str, Any] | None = Field(default=None)
+    adminApiReachable: bool
+    tokenValid: bool
+    tokenConfigured: bool | None = Field(default=None)
+    dynamicTokenActive: bool | None = Field(default=None)
+    registrationConflict: bool | None = Field(default=None)
+    lastHeartbeat: str | None
+    timestamp: str | None = Field(default=None)
+    cpu: float | None = Field(ge=0, le=100, default=None)
+    mem: float | None = Field(ge=0, le=100, default=None)
+
+
+class AdminStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    registered: bool
+    registration: Literal["unknown", "registered", "failed"]
+    heartbeatStatus: Literal["ok", "failed", "unknown"]
+    lastHeartbeatTime: str | None
+    adminApiReachable: bool | None
+    registrationConflict: bool
+    executorVersion: str
+    protocolVersion: int = Field(ge=1)
+    uptimeSec: int = Field(ge=0)
+    timestamp: str
+
+
 class KillResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     ok: bool

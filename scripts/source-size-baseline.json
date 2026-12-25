@@ -1394,10 +1394,10 @@
     "apps/executor-desktop/src/main/ipc-handlers.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 1315,
-      "why": "2026-11-04 实测 nonCommentLines=1233、functionLines=971 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 2026-11-24 B5 桌面体验升级：新增 theme:apply/theme:save 主题双通道接线；解析与消毒逻辑已外提 theme-bridge.ts（配 theme-bridge.selftest.ts），本文件仅留单行注册调用 ⇒ 实测 nonCommentLines=1235、functionLines=975，按实测上调棘轮。 | 2026-11-24 第4轮 D-C 首帧主题防闪：新增 ipcMain.on('theme:boot-snapshot') 同步快照通道（零参数、parseThemeMode 消毒、只读 config.theme），供 preload 首帧取色 ⇒ 实测 nonCommentLines=1238、functionLines=984、exports=6、branchDensity=23.8（净降），按实测上调棘轮；解析逻辑未内联，仍单一事实源 theme-bridge。 | 【2026-11-29 第八轮：连接解锁/应用启停/工作台增强】A+B-BRIDGE 加 registerAcfConsoleIpcHandlers 一行 + apps:start/stop 两 handler 与 controlDeployedApp helper；主 bridge 仍独立在 acf-console/ipc.ts 与 local-agent/ipc.ts，本文件只留注册与本地 executor 控制接线。 | 【2026-12-01 发现 8】日志首读改有界尾读 + 增量窗口上限/无进展短路，非注释行 1275→1305（+30）。回滚值 1275。 【2026-12-16 圆次 4 S4-2 重签 1305→1315：updater:check 过签名闸门 + 新增只读 updater:support IPC 接线（EXEC-03 未签名 darwin 降级）。】",
+      "maxLines": 1320,
+      "why": "【R68/W31 重签 1315→1320】+5 非注释行：W31 执行器健康只读 IPC 的注册（4 行 import 块 + 1 行 registerExecutorHealthIpcHandlers）。该注册必须与其余 ipcMain 处理器同处唯一注册入口（ipc-sender-guard 的「单一注册面」纪律），外提会新开第二套裸注册面。其余度量未变。 2026-11-04 实测 nonCommentLines=1233、functionLines=971 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 2026-11-24 B5 桌面体验升级：新增 theme:apply/theme:save 主题双通道接线；解析与消毒逻辑已外提 theme-bridge.ts（配 theme-bridge.selftest.ts），本文件仅留单行注册调用 ⇒ 实测 nonCommentLines=1235、functionLines=975，按实测上调棘轮。 | 2026-11-24 第4轮 D-C 首帧主题防闪：新增 ipcMain.on('theme:boot-snapshot') 同步快照通道（零参数、parseThemeMode 消毒、只读 config.theme），供 preload 首帧取色 ⇒ 实测 nonCommentLines=1238、functionLines=984、exports=6、branchDensity=23.8（净降），按实测上调棘轮；解析逻辑未内联，仍单一事实源 theme-bridge。 | 【2026-11-29 第八轮：连接解锁/应用启停/工作台增强】A+B-BRIDGE 加 registerAcfConsoleIpcHandlers 一行 + apps:start/stop 两 handler 与 controlDeployedApp helper；主 bridge 仍独立在 acf-console/ipc.ts 与 local-agent/ipc.ts，本文件只留注册与本地 executor 控制接线。 | 【2026-12-01 发现 8】日志首读改有界尾读 + 增量窗口上限/无进展短路，非注释行 1275→1305（+30）。回滚值 1275。 【2026-12-16 圆次 4 S4-2 重签 1305→1315：updater:check 过签名闸门 + 新增只读 updater:support IPC 接线（EXEC-03 未签名 darwin 降级）。】",
       "ceiling": {
-        "nonCommentLines": 1315,
+        "nonCommentLines": 1320,
         "functionLines": 991,
         "ctorParams": 0,
         "exports": 6,

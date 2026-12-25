@@ -66,6 +66,14 @@ export interface TrayTexts {
   activityLine: (running: number) => string;
   /** tooltip 的运行中任务尾段（接在执行器状态之后、Agent 段之前）。 */
   activitySuffix: (running: number) => string;
+  /**
+   * W31-C1：执行器 `/token` 409 慢性冲突态在 tooltip 里的**追加句**。
+   *
+   * 只在冲突态出现（调用方传 `''` 表示无冲突/未上报 ⇒ 什么都不加）。它**不改**状态段：
+   * 冲突期间心跳是成功的、托盘照旧显示「在线」——但用户必须能看到「在线但任务派不进来」
+   * 的原因，否则只能翻执行器日志。
+   */
+  conflictSuffix: string;
   /** Agent 处理统计行。 */
   agentProcessedLine: (processed: number, lastOutcome: string) => string;
   /**
@@ -145,6 +153,7 @@ export const TRAY_TEXTS: Record<TrayLocale, TrayTexts> = {
     agentSuffix: (activity) => `；Agent：${activity}`,
     activityLine: (running) => `运行中 ${running} 个任务`,
     activitySuffix: (running) => `；运行中 ${running} 个任务`,
+    conflictSuffix: '；注册冲突：令牌与中台不一致（409），任务不会被派发',
     agentProcessedLine: (processed, lastOutcome) =>
       `Agent 已处理 ${processed} 个指派；最近结果：${lastOutcome}`,
     runtimeStatusLine: (label, detail) => `浏览器运行时：${label}${detail ? ' ' + detail : ''}`,
@@ -208,6 +217,7 @@ export const TRAY_TEXTS: Record<TrayLocale, TrayTexts> = {
     agentSuffix: (activity) => `; Agent: ${activity}`,
     activityLine: (running) => `Running: ${running} task(s)`,
     activitySuffix: (running) => `; Running: ${running} task(s)`,
+    conflictSuffix: '; Registration conflict: token mismatched with the platform (409), tasks are not dispatched',
     agentProcessedLine: (processed, lastOutcome) =>
       `Agent processed ${processed} assignments; last outcome: ${lastOutcome}`,
     runtimeStatusLine: (label, detail) => `Browser runtime: ${label}${detail ? ' ' + detail : ''}`,

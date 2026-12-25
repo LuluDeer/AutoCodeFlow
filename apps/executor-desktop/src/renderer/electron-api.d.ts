@@ -561,6 +561,8 @@ export interface AcfConsoleBridge {
     clear?: boolean;
   }) => Promise<AcfConsoleResult<unknown>>;
   onEmployeeNotificationSeenChanged?: (handler: (payload: unknown) => void) => () => void;
+  /** W31：本机执行器 /health 只读投影（资源/冲突态/权威运行计数）。 */
+  getExecutorHealth?: () => Promise<unknown>;
   employeeAuditResource: (input: {
     resource: 'employee' | 'employee_grant' | 'employee_grant_request';
     resourceId: string;

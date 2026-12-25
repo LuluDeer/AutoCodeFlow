@@ -17,6 +17,14 @@
  *   `capabilities: string[] | null`）。两条都没有才落 `missing`（“无数据”），
  *   **不表示「0 项能力」**；取到的是谁记在 `capabilitiesSource`。未收录的键折叠为
  *   「其他未归类能力」并保留原始键供排障。
+ * - 解释器池 / 死信计数：同样来自 `ExecutorResponseDto`（`interpreters`、
+ *   `deadLetterCount`），**只**能从 `node.executorId` join 到的执行器行取 ——
+ *   `NodeResponseDto` 没有这两列。
+ *   - `interpreters` 三态：缺键 / `null` = **未上报**（**不得显示「空池」**，
+ *     「不知道」与「池是空的」是两件事）、`[]` = 明确上报为空池、非空 = 版本清单
+ *     （`available: false` 的项显式标出，不折叠掉）。
+ *   - `deadLetterCount`：`0` = 已上报且没有未送达结果、`>0` = 本机有 N 条结果
+ *     没送达、缺键 / `null` / 非法 = 未上报（**不写成 0**）。
  * - 状态 token 与 `node/mine.status` 逐字对齐（`online/offline/orphaned/revoked`），
  *   缺失或非法一律 `unknown`；**只有 `online` 允许呈现为在线**——历史行
  *   （已吊销/已孤立）与离线行不得被渲染成在线。
@@ -79,6 +87,47 @@ export interface MyDevicesCapabilityView {
   rawKeys: string[];
 }
 
+/**
+ * 解释器池可信度：list=拿到版本清单；empty=**明确上报**为空池；missing=没有数据。
+ *
+ * 与 `MyDevicesCapabilitySnapshot` 同款三态，只是「拿到了」在这里叫 `list`
+ * （这一列展示的就是清单本身）。**missing 绝不渲染成「空池」**。
+ */
+export type MyDevicesInterpreterSnapshot = 'missing' | 'empty' | 'list';
+
+export interface MyDevicesInterpreterItem {
+  /** 版本号（trim 后原样，如 `3.12.4`）。 */
+  version: string;
+  /** 解释器根路径；未上报为 null（不编造）。 */
+  path: string | null;
+  /**
+   * `false` = 已上报但**不可用**（组件必须显式标出）；`true` / `null` = 可用或
+   * 未表态 —— 缺键不得读成「不可用」（与 admin-web 的 `available !== false` 同口径）。
+   */
+  available: boolean | null;
+}
+
+export interface MyDevicesInterpreterView {
+  snapshot: MyDevicesInterpreterSnapshot;
+  /** 去重后的清单（version+path 相同视为同一条）；missing/empty 时为空。 */
+  items: MyDevicesInterpreterItem[];
+  /** = items.length（missing/empty 为 0，不另作含义）。 */
+  total: number;
+  /** 显式 `available: false` 的条数。 */
+  unavailableCount: number;
+  /** 上报了但无法识别而被丢弃的条数（排障用，不参与「空池」判定）。 */
+  droppedCount: number;
+}
+
+/** 死信计数可信度：pending=有未送达；zero=已上报且没有；missing=没有数据。 */
+export type MyDevicesDeadLetterSnapshot = 'missing' | 'zero' | 'pending';
+
+export interface MyDevicesDeadLetterView {
+  snapshot: MyDevicesDeadLetterSnapshot;
+  /** 仅 zero/pending 为数字；**missing 恒 null**（不写 0，避免伪造「都送到了」）。 */
+  count: number | null;
+}
+
 export interface MyDeviceRowView {
   /** 中台节点 id（uuid，原样大小写）。 */
   id: string;
@@ -95,6 +144,10 @@ export interface MyDeviceRowView {
   capabilitiesSource: MyDevicesCapabilitySource;
   /** 上报的能力键总数；`null` = 没有数据（不写成 0，避免误报「没有能力」）。 */
   capabilityCount: number | null;
+  /** 解释器池三态（missing / empty / list），见 `MyDevicesInterpreterView`。 */
+  interpreters: MyDevicesInterpreterView;
+  /** 死信计数三态（missing / zero / pending），见 `MyDevicesDeadLetterView`。 */
+  deadLetters: MyDevicesDeadLetterView;
   /** 中台原始心跳值（trim 后原样；null = 从未上报）。 */
   lastHeartbeatAt: string | null;
   /** 相对时间短语的 i18n key（never / unknown / justNow / minutes / hours / days / absolute）。 */
@@ -132,8 +185,8 @@ export interface MyDevicesViewInput {
   nodes?: unknown;
   /**
    * GET /api/executors/mine 的 data（`ExecutorMineResponseDto[]`；也接受
-   * `{data: [...]}` 包络）。只用于按 `node.executorId` join 出能力清单；缺省或
-   * 坏形状 = 没有这份旁路数据（能力列落 `missing`），不猜 id、不造键。
+   * `{data: [...]}` 包络）。按 `node.executorId` join 出能力清单、解释器池与死信计数；缺省或
+   * 坏形状 = 没有这份旁路数据（三列都落 `missing`），不猜 id、不造键、不写 0。
    */
   executors?: unknown;
   /** 本机 personal-node 状态的前 8 位前缀（也接受完整 id：一律按前缀匹配）。 */
@@ -146,6 +199,12 @@ export interface MyDevicesViewInput {
 
 /** 本机标识可用的最小长度（personalNode 跨桥只露前 8 位）。 */
 export const MIN_LOCAL_PREFIX_CHARS = 8;
+
+/**
+ * 行内解释器清单的上限（池快照本身可达上万条）：超出部分计入 `droppedCount`，
+ * 不让一张只读卡片因为一个巨大的池把渲染拖住。它不是池的截断判据。
+ */
+export const MAX_INTERPRETER_ITEMS = 200;
 
 export const MY_DEVICES_STATUS_TONE: Readonly<Record<MyDevicesStatusToken, MyDevicesTone>> = {
   online: 'success',
@@ -173,12 +232,28 @@ export const MY_DEVICES_TEXTS: Record<MyDevicesLocale, Record<string, string>> =
     'myDevices.col.device': '设备',
     'myDevices.col.status': '状态',
     'myDevices.col.capabilities': '能力',
+    'myDevices.col.interpreters': '解释器',
+    'myDevices.col.deadLetter': '死信',
     'myDevices.col.heartbeat': '最近心跳',
     'myDevices.capability.count': '{0} 项能力',
     'myDevices.capability.empty': '未上报任何能力',
     'myDevices.capability.missing': '中台未回传能力清单',
     'myDevices.capability.rawLabel': '原始键',
     'myDevices.capability.rawHint': '原始能力键仅用于排障，界面主展示用中文说明。',
+    'myDevices.interpreters.count': '{0} 个版本',
+    'myDevices.interpreters.countWithUnavailable': '{0} 个版本（{1} 个不可用）',
+    'myDevices.interpreters.empty': '已上报：池内没有解释器',
+    'myDevices.interpreters.missing': '中台未回传解释器池',
+    'myDevices.interpreters.unavailable': '不可用',
+    'myDevices.interpreters.unavailableHint': '这个版本已上报但当前不可用（执行器探测标记 available:false）。',
+    'myDevices.interpreters.pathUnknown': '路径未上报',
+    'myDevices.interpreters.more': '还有 {0} 个',
+    'myDevices.interpreters.dropped': '已忽略 {0} 条无法识别的上报（不代表池为空）',
+    'myDevices.deadLetter.pendingLocal': '本机有 {0} 条结果未送达',
+    'myDevices.deadLetter.pending': '该设备有 {0} 条结果未送达',
+    'myDevices.deadLetter.zero': '无未送达结果',
+    'myDevices.deadLetter.missing': '中台未回传死信计数',
+    'myDevices.deadLetter.hint': '执行器会自动对账，无需操作。',
     'myDevices.heartbeat.never': '从未上报',
     'myDevices.heartbeat.unknown': '心跳时间无法解析',
     'myDevices.heartbeat.justNow': '刚刚',
@@ -209,12 +284,28 @@ export const MY_DEVICES_TEXTS: Record<MyDevicesLocale, Record<string, string>> =
     'myDevices.col.device': 'Device',
     'myDevices.col.status': 'Status',
     'myDevices.col.capabilities': 'Capabilities',
+    'myDevices.col.interpreters': 'Interpreters',
+    'myDevices.col.deadLetter': 'Dead letters',
     'myDevices.col.heartbeat': 'Last heartbeat',
     'myDevices.capability.count': '{0} capability(ies)',
     'myDevices.capability.empty': 'No capability reported',
     'myDevices.capability.missing': 'The platform returned no capability list',
     'myDevices.capability.rawLabel': 'Raw keys',
     'myDevices.capability.rawHint': 'Raw capability keys are for troubleshooting only; the primary label is translated.',
+    'myDevices.interpreters.count': '{0} version(s)',
+    'myDevices.interpreters.countWithUnavailable': '{0} version(s) ({1} unavailable)',
+    'myDevices.interpreters.empty': 'Reported: the pool has no interpreter',
+    'myDevices.interpreters.missing': 'The platform returned no interpreter pool',
+    'myDevices.interpreters.unavailable': 'unavailable',
+    'myDevices.interpreters.unavailableHint': 'This version is reported but currently unavailable (the executor probe set available:false).',
+    'myDevices.interpreters.pathUnknown': 'path not reported',
+    'myDevices.interpreters.more': 'and {0} more',
+    'myDevices.interpreters.dropped': 'Ignored {0} unrecognizable entr(ies); that does not mean the pool is empty',
+    'myDevices.deadLetter.pendingLocal': '{0} result(s) from this machine not delivered',
+    'myDevices.deadLetter.pending': '{0} result(s) from this device not delivered',
+    'myDevices.deadLetter.zero': 'No undelivered results',
+    'myDevices.deadLetter.missing': 'The platform returned no dead-letter count',
+    'myDevices.deadLetter.hint': 'The executor reconciles automatically; no action needed.',
     'myDevices.heartbeat.never': 'Never reported',
     'myDevices.heartbeat.unknown': 'Heartbeat time is unparseable',
     'myDevices.heartbeat.justNow': 'Just now',
@@ -313,45 +404,137 @@ function readCapabilityRaw(row: Record<string, unknown>): unknown {
 }
 
 /**
- * executors/mine → `executorId(小写) → capabilities(原数组)`。
+ * executors/mine → `executorId(小写) → 整行`。
  *
- * 只收「id 非空 + capabilities 是数组」的行：空数组要留着（那是**明确上报为空**，
- * 与「没有这份数据」不是一回事）；非数组/null 直接跳过（当作没回传，不伪造空清单）。
+ * 索引**整行**而不只是能力数组：能力、解释器池、死信计数是同一行上的三件事，
+ * 各走各的 Map 会让「这一行到底在不在」出现两个真相。
+ *
+ * 只收「id 非空」的行（同 id 只认首行，与后端 createdAt DESC 的首行一致）：
+ * 某列本身是不是数组由各列的读取函数判定——空数组要留着（那是**明确上报为空**，
+ * 与「没有这份数据」不是一回事），非数组/null 当作没回传，绝不伪造空清单。
  * 形状与 node/mine 一致：裸数组或 `{data: [...]}` 包络，其它一律空索引。
  */
-function executorCapabilityIndexOf(value: unknown): Map<string, unknown[]> {
-  const index = new Map<string, unknown[]>();
+function executorRowIndexOf(value: unknown): Map<string, Record<string, unknown>> {
+  const index = new Map<string, Record<string, unknown>>();
   const rows = readDeviceRows(value);
   if (rows === null) return index;
   for (const row of rows) {
     if (!isRecord(row)) continue;
     const id = nonEmptyString(row.id);
     if (id === null) continue;
-    if (!Array.isArray(row.capabilities)) continue;
     const key = id.toLowerCase();
     if (index.has(key)) continue;
-    index.set(key, row.capabilities);
+    index.set(key, row);
   }
   return index;
 }
 
+/** 按 `node.executorId`（trim + 大小写不敏感）取 executors/mine 的同一行；没有引用/未命中为 null。 */
+function resolveExecutorRow(
+  row: Record<string, unknown>,
+  executors: Map<string, Record<string, unknown>>,
+): Record<string, unknown> | null {
+  const executorId = nonEmptyString(row.executorId);
+  if (executorId === null) return null;
+  return executors.get(executorId.toLowerCase()) ?? null;
+}
+
 /**
  * 一行设备的能力来源与原始数组：节点行自带的数组优先（兼容旧行为，含「明确为空」的
- * `[]`），其次按 `node.executorId`（trim + 大小写不敏感）命中 executors/mine 的行。
- * 非数组一律不算数据，落到 none（snapshot 由 `capabilityViewOf` 判成 missing）。
+ * `[]`），其次取 join 到的执行器行的 `capabilities`。
+ * 非数组一律不算数据，落到 none（snapshot 由 `capabilityViewOf` 判成 missing）——
+ * 「join 到了行但该列没回传」不得报成来源 executor，否则读面会把「没数据」说成
+ * 「有数据」。
  */
 function resolveCapabilityRaw(
   row: Record<string, unknown>,
-  executors: Map<string, unknown[]>,
+  executorRow: Record<string, unknown> | null,
 ): { raw: unknown; source: MyDevicesCapabilitySource } {
   const own = readCapabilityRaw(row);
   if (Array.isArray(own)) return { raw: own, source: 'node' };
-  const executorId = nonEmptyString(row.executorId);
-  if (executorId !== null) {
-    const matched = executors.get(executorId.toLowerCase());
-    if (matched !== undefined) return { raw: matched, source: 'executor' };
+  if (executorRow !== null && Array.isArray(executorRow.capabilities)) {
+    return { raw: executorRow.capabilities, source: 'executor' };
   }
   return { raw: own, source: 'none' };
+}
+
+/**
+ * 执行器行的解释器池 → 三态视图。
+ *
+ * - 没有 join 到行 / 该列缺键 / `null` / 不是数组 → `missing`（**不是空池**）；
+ * - `[]` → `empty`（执行器明确说了「池是空的」，旧版执行器不会发这个键）；
+ * - 非空 → `list`，逐项归一：非对象 / 版本号缺失或空串的条目丢弃并计入
+ *   `droppedCount`（不猜版本、不把坏条目伪装成一条可用解释器）；version+path
+ *   相同的重复项只留首条。全部条目都无法识别时落 `missing`——「有数据但读不懂」
+ *   与「读到了空池」不是一回事。
+ * - `available` 只认真正的布尔值：`false` = 不可用（组件显式标出），其它一律
+ *   `null`（未表态，不得读成不可用）。
+ */
+function interpreterViewOf(executorRow: Record<string, unknown> | null): MyDevicesInterpreterView {
+  const missing: MyDevicesInterpreterView = {
+    snapshot: 'missing',
+    items: [],
+    total: 0,
+    unavailableCount: 0,
+    droppedCount: 0,
+  };
+  const raw = executorRow?.interpreters;
+  if (!Array.isArray(raw)) return missing;
+  if (raw.length === 0) return { ...missing, snapshot: 'empty' };
+
+  const seen = new Set<string>();
+  const items: MyDevicesInterpreterItem[] = [];
+  let droppedCount = 0;
+  for (const entry of raw) {
+    if (items.length >= MAX_INTERPRETER_ITEMS) {
+      droppedCount += 1;
+      continue;
+    }
+    if (!isRecord(entry)) {
+      droppedCount += 1;
+      continue;
+    }
+    const version = nonEmptyString(entry.version);
+    if (version === null) {
+      droppedCount += 1;
+      continue;
+    }
+    const path = nonEmptyString(entry.path);
+    const key = `${version}\u0000${path ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push({
+      version,
+      path,
+      available: typeof entry.available === 'boolean' ? entry.available : null,
+    });
+  }
+  if (items.length === 0) return { ...missing, droppedCount };
+  return {
+    snapshot: 'list',
+    items,
+    total: items.length,
+    unavailableCount: items.filter((item) => item.available === false).length,
+    droppedCount,
+  };
+}
+
+/**
+ * 执行器行的死信计数 → 三态视图。
+ *
+ * `0` = 已上报且没有未送达结果；`>0` = pending；缺键 / `null` / 非数字 / 负数 /
+ * 非有限值 = `missing`。**missing 不写 0**：把「中台没说」呈现成「都送到了」正是
+ * 这一列要修掉的那种谎报。小数按向下取整（列是 int，防御坏上报）。
+ */
+function deadLetterViewOf(executorRow: Record<string, unknown> | null): MyDevicesDeadLetterView {
+  const raw = executorRow?.deadLetterCount;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+    return { snapshot: 'missing', count: null };
+  }
+  const count = Math.floor(raw);
+  return count === 0
+    ? { snapshot: 'zero', count: 0 }
+    : { snapshot: 'pending', count };
 }
 
 function capabilityViewOf(raw: unknown): MyDevicesCapabilityView {
@@ -495,6 +678,8 @@ function deviceOrder(a: MyDeviceRowView, b: MyDeviceRowView): number {
  * - 排序：在线优先 → 本机其次 → id 升序。
  * - 能力：节点行自带优先，其次 join `executors`（executors/mine 的 data）；两处都没有
  *   落 missing。join 失败/缺省**不影响**设备行本身（列表照常渲染）。
+ * - 解释器池 / 死信计数：只从 join 到的执行器行取，各自三态（见 `interpreterViewOf`
+ *   /`deadLetterViewOf`）；join 失败与「明确为空 / 明确为 0」是不同状态。
  */
 export function buildMyDevicesView(input: MyDevicesViewInput = {}): MyDevicesView | null {
   const rows = readDeviceRows(input.nodes);
@@ -504,7 +689,7 @@ export function buildMyDevicesView(input: MyDevicesViewInput = {}): MyDevicesVie
   const locale: MyDevicesLocale = input.locale === 'en' ? 'en' : 'zh';
   const t = createMyDevicesTexts(locale);
   const candidates = candidateRowsOf(rows);
-  const executorCaps = executorCapabilityIndexOf(input.executors);
+  const executorRows = executorRowIndexOf(input.executors);
 
   let localDeviceId: string | null = null;
   const local = normalizeLocalInput(input.localNodeId);
@@ -524,7 +709,8 @@ export function buildMyDevicesView(input: MyDevicesViewInput = {}): MyDevicesVie
   const devices: MyDeviceRowView[] = candidates.map(({ id, row }) => {
     const isLocal = localDeviceId !== null && id.toLowerCase() === localDeviceId.toLowerCase();
     const labelKey = isLocal ? 'myDevices.label.local' : 'myDevices.label.other';
-    const resolvedCaps = resolveCapabilityRaw(row, executorCaps);
+    const executorRow = resolveExecutorRow(row, executorRows);
+    const resolvedCaps = resolveCapabilityRaw(row, executorRow);
     const capabilityView = capabilityViewOf(resolvedCaps.raw);
     const capabilityCount = capabilityView.snapshot === 'missing' ? null : capabilityView.rawKeys.length;
     const beat = heartbeatViewOf(row.lastHeartbeatAt, nowMs);
@@ -539,6 +725,8 @@ export function buildMyDevicesView(input: MyDevicesViewInput = {}): MyDevicesVie
       capabilities: capabilityView,
       capabilitiesSource: resolvedCaps.source,
       capabilityCount,
+      interpreters: interpreterViewOf(executorRow),
+      deadLetters: deadLetterViewOf(executorRow),
       lastHeartbeatAt: beat.at,
       lastHeartbeatKey: beat.key,
       lastHeartbeatCount: beat.count,

@@ -107,6 +107,217 @@ async function closeServer(server: http.Server): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// C7（R67）：`GET /api/update-package/status` 的**相位读面**。
+//
+// 判据（缺口原文）：旧响应只有 `{ inProgress }` ⇒ 「中台说推了、设备还是旧版本」
+// 时本机没有任何可读归因。本组钉住四件事：
+//  ① 相位全部来自既有分支：idle（未推送/已结束）、downloading（下载 await 期间）、
+//     verifying（校验 await 期间）、failed（catch 的失败原因留在本机）；
+//  ② `applying` 只是前向兼容的类型成员，**本执行器永不发出**（E-43 download-only）；
+//  ③ `inProgress` 作为兼容字段在每种相位下都仍是布尔（旧读方不破）；
+//  ④ 失败原因在**终态之后仍可读**，且 409 拒绝不得覆盖在场记录。
+//
+// 为什么放在文件最前：相位记录是模块级进程内存，第一组用例是唯一能断言
+// 「从未推送过」形状（不带 packageId/version/error/startedAt/finishedAt）的时机。
+// 后续 describe 只读 inProgress，不受本组留下的终态记录影响（每条流程都在
+// 用例内收敛）。
+// ---------------------------------------------------------------------------
+describe('C7: GET /api/update-package/status — 相位读面', () => {
+  const app = makeApp();
+  const actualCrypto = jest.requireActual('crypto') as typeof import('crypto');
+  const { post } = jest.requireMock('../admin-client') as { post: jest.Mock };
+  // 相位全集：读面只允许这五个字面量（多一个 = 未经分支证明的相位）。
+  const PHASES = ['idle', 'downloading', 'verifying', 'applying', 'failed'];
+
+  async function statusOf(): Promise<Record<string, unknown>> {
+    const res = await request(app).get('/api/update-package/status');
+    expect(res.status).toBe(200);
+    // 兼容字段：任何相位下都必须存在且是布尔（旧读方只认这个键）。
+    expect(typeof res.body.inProgress).toBe('boolean');
+    expect(PHASES).toContain(res.body.phase);
+    return res.body as Record<string, unknown>;
+  }
+
+  /** 轮询到满足条件（或超时后由调用方断言失败），返回观察到的相位序列。 */
+  async function waitForPhase(
+    predicate: (body: Record<string, unknown>) => boolean,
+    label: string,
+  ): Promise<{ body: Record<string, unknown>; seen: string[] }> {
+    const seen: string[] = [];
+    for (let i = 0; i < 200; i++) {
+      const body = await statusOf();
+      seen.push(String(body.phase));
+      if (predicate(body)) return { body, seen };
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error(`等待相位超时：${label}（观察到的相位 ${seen.join(' → ')}）`);
+  }
+
+  it('从未推送过：phase=idle，且可选键**缺席**（不是 null）', async () => {
+    const body = await statusOf();
+    expect(body.inProgress).toBe(false);
+    expect(body.phase).toBe('idle');
+    // 「没上报过」与「上报为空」必须可区分：可选键缺席。
+    expect(Object.keys(body).sort()).toEqual(['inProgress', 'phase']);
+  });
+
+  it('downloading：受理后立即可读相位 + packageId/version/startedAt；409 不覆盖在场记录', async () => {
+    let rejectDownload: (err: Error) => void = () => {};
+    const downloadGate = new Promise<number>((_resolve, reject) => {
+      rejectDownload = reject;
+    });
+    const downloadSpy = jest.spyOn(downloadLib, 'downloadFile').mockReturnValue(downloadGate);
+    try {
+      const res = await request(app)
+        .post('/api/update-package')
+        .send({
+          packageId: 'pkg-phase-downloading',
+          name: 'executor',
+          version: '4.1.0',
+          downloadUrl: 'http://example.com/pkg.zip',
+          checksum: 'a'.repeat(64),
+        });
+      expect(res.status).toBe(200);
+      expect(res.body.accepted).toBe(true);
+
+      const body = await statusOf();
+      expect(body.phase).toBe('downloading');
+      expect(body.inProgress).toBe(true);
+      expect(body.packageId).toBe('pkg-phase-downloading');
+      expect(body.version).toBe('4.1.0');
+      // startedAt 必须是合法 ISO 时间，否则桌面无法展示「开始于」。
+      expect(String(body.startedAt)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      expect(body.finishedAt).toBeUndefined();
+
+      // 409（并发推送）只拒绝新请求，不得把「当前那次」的归因擦掉。
+      const conflict = await request(app)
+        .post('/api/update-package')
+        .send({
+          packageId: 'pkg-phase-intruder',
+          name: 'executor',
+          version: '4.2.0',
+          downloadUrl: 'http://example.com/pkg.zip',
+          checksum: 'b'.repeat(64),
+        });
+      expect(conflict.status).toBe(409);
+      const afterConflict = await statusOf();
+      expect(afterConflict.phase).toBe('downloading');
+      expect(afterConflict.packageId).toBe('pkg-phase-downloading');
+    } finally {
+      downloadSpy.mockRestore();
+    }
+
+    // 下载失败 → failed，原因留在本机（终态后可读，不是一闪而过）。
+    rejectDownload(new Error('模拟下载失败：连接被重置'));
+    const { body } = await waitForPhase(
+      (b) => b.phase === 'failed' && b.inProgress === false,
+      '下载失败收敛到 failed',
+    );
+    expect(body.error).toBe('模拟下载失败：连接被重置');
+    expect(body.packageId).toBe('pkg-phase-downloading');
+    expect(body.version).toBe('4.1.0');
+    expect(typeof body.finishedAt).toBe('string');
+  });
+
+  it('verifying：下载完成到校验完成之间可读；校验不匹配 → failed + 原因', async () => {
+    // Download 直接成功；校验用的流由本用例控制何时结束，从而把 verifying
+    // 这一段**确定性地**变成可观察窗口（不是靠轮询抢时序）。
+    const actualEvents = jest.requireActual('events') as typeof import('events');
+    const fakeStream = new actualEvents.EventEmitter() as unknown as fs.ReadStream;
+    (mockFs.createReadStream as unknown as jest.Mock).mockReturnValue(fakeStream);
+    const downloadSpy = jest.spyOn(downloadLib, 'downloadFile').mockResolvedValue(4096);
+    try {
+      const res = await request(app)
+        .post('/api/update-package')
+        .send({
+          packageId: 'pkg-phase-verifying',
+          name: 'executor',
+          version: '4.3.0',
+          downloadUrl: 'http://example.com/pkg.zip',
+          checksum: 'f'.repeat(64),
+        });
+      expect(res.status).toBe(200);
+
+      const { body } = await waitForPhase((b) => b.phase === 'verifying', '进入 verifying');
+      expect(body.inProgress).toBe(true);
+      expect(body.packageId).toBe('pkg-phase-verifying');
+      expect(body.startedAt).toBeDefined();
+      expect(body.finishedAt).toBeUndefined();
+      expect(body.error).toBeUndefined();
+
+      // 结束校验流 ⇒ 实际摘要与上报的 checksum 必然不同 ⇒ 失败原因必须落本机。
+      fakeStream.emit('data', Buffer.from('tampered-body'));
+      fakeStream.emit('end');
+
+      const settled = await waitForPhase(
+        (b) => b.phase === 'failed' && b.inProgress === false,
+        '校验不匹配收敛到 failed',
+      );
+      expect(settled.body.error).toMatch(/校验和不匹配/);
+      expect(settled.body.packageId).toBe('pkg-phase-verifying');
+      expect(typeof settled.body.finishedAt).toBe('string');
+    } finally {
+      downloadSpy.mockRestore();
+      (mockFs.createReadStream as unknown as jest.Mock).mockReset();
+    }
+  });
+
+  it('成功终态：idle + finishedAt（保留 packageId/version），且相位集合永不出现 applying', async () => {
+    const actualEvents = jest.requireActual('events') as typeof import('events');
+    const fakeStream = new actualEvents.EventEmitter() as unknown as fs.ReadStream;
+    (mockFs.createReadStream as unknown as jest.Mock).mockReturnValue(fakeStream);
+    const payload = 'fake-executor-package-body';
+    const checksum = actualCrypto.createHash('sha256').update(payload).digest('hex');
+    const downloadSpy = jest.spyOn(downloadLib, 'downloadFile').mockResolvedValue(payload.length);
+    const phases: string[] = [];
+    try {
+      post.mockResolvedValue({ data: {} });
+      const res = await request(app)
+        .post('/api/update-package')
+        .send({
+          packageId: 'pkg-phase-success',
+          name: 'executor',
+          version: '4.4.0',
+          downloadUrl: 'http://example.com/pkg.zip',
+          checksum,
+        });
+      expect(res.status).toBe(200);
+
+      const verifying = await waitForPhase((b) => b.phase === 'verifying', '进入 verifying');
+      phases.push(...verifying.seen);
+      expect(verifying.body.inProgress).toBe(true);
+
+      fakeStream.emit('data', Buffer.from(payload));
+      fakeStream.emit('end');
+
+      const settled = await waitForPhase(
+        (b) => b.inProgress === false && b.phase === 'idle',
+        '成功收到 idle 终态',
+      );
+      phases.push(...settled.seen);
+      expect(settled.body.packageId).toBe('pkg-phase-success');
+      expect(settled.body.version).toBe('4.4.0');
+      expect(typeof settled.body.finishedAt).toBe('string');
+      // 成功终态**不得**留旧错误（否则桌面会把一次好推送显示成失败原因）。
+      expect(settled.body.error).toBeUndefined();
+      // 下载+校验通过只算「已下载」，回中台的状态仍是 downloaded 而不是 applied。
+      const pushed = post.mock.calls.find(
+        (c: unknown[]) => c[0] === '/api/executor-packages/push-result',
+      );
+      expect((pushed as unknown[])[1]).toEqual(
+        expect.objectContaining({ status: 'downloaded', version: '4.4.0' }),
+      );
+      // E-43：本执行器不做解包/替换 ⇒ 全程不得出现 applying（那是「已生效」的暗示）。
+      expect(phases).not.toContain('applying');
+      expect(phases.filter((p) => PHASES.includes(p)).length).toBeGreaterThan(0);
+    } finally {
+      downloadSpy.mockRestore();
+      (mockFs.createReadStream as unknown as jest.Mock).mockReset();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // POST /api/update-package — payload validation
 // ---------------------------------------------------------------------------
 describe('POST /api/update-package — payload validation', () => {

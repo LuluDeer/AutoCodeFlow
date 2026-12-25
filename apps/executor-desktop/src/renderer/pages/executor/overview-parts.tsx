@@ -109,6 +109,11 @@ export function StatusBelt(props: {
   port: number | null;
   running: number | null;
   limit: number | null;
+  /**
+   * C3（W31）：running/limit 是否来自**回落**口径（history:get + 本地配置）。
+   * true 时在并发数字旁标「近似」——权威面是执行器 /health，取不到才走这里。
+   */
+  approx?: boolean;
   centerHost: string;
   failed?: number | null;
   canStart: boolean;
@@ -132,6 +137,7 @@ export function StatusBelt(props: {
     : t(CENTER_LABEL[props.center]);
   const portText = props.port === null ? dash : String(props.port);
   const concurrencyText = `${props.running ?? dash}/${props.limit ?? dash}`;
+  const approxText = props.approx ? ` · ${t('overview.status.approx')}` : '';
   const capacityText = `${t('overview.status.concurrency')} ${concurrencyText} · ${t('overview.status.port')} ${portText}`;
   const pendingText = failed === null ? dash : t('overview.hero.pending', failed);
   const stopMode = props.state === 'online' || props.state === 'pending' || props.canStop;
@@ -171,7 +177,18 @@ export function StatusBelt(props: {
           </div>
           <div className="flex min-w-0 flex-col justify-center gap-1">
             <span className="text-ui-caption text-fg-muted">{t('overview.hero.capacity')}</span>
-            <span className="min-w-0 text-ui-base font-semibold tabular-nums text-fg-primary" title={capacityText}>{capacityText}</span>
+            <span className="flex min-w-0 items-baseline gap-0">
+              <span className="min-w-0 text-ui-base font-semibold tabular-nums text-fg-primary" title={capacityText}>{capacityText}</span>
+              {approxText ? (
+                <span
+                  data-testid="overview-concurrency-approx"
+                  className="shrink-0 text-ui-caption text-fg-muted"
+                  title={t('overview.status.approxHint')}
+                >
+                  {approxText}
+                </span>
+              ) : null}
+            </span>
           </div>
           <div className="flex min-w-0 flex-col justify-center gap-1">
             <span className="text-ui-caption text-fg-muted">{t('overview.hero.pendingLabel')}</span>

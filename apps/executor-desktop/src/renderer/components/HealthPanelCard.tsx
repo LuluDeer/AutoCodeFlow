@@ -20,6 +20,9 @@ import {
   type HealthRow,
   type HealthRowState,
 } from '../../main/health-panel';
+// W31-C1/C2：执行器 `/health` 投影的形状（**只取类型**：数值读取在主进程的只读 IPC 里，
+// 渲染层不自己发 HTTP，见 main/executor-health-ipc.ts）。
+import type { ExecutorHealthProjection } from '../../main/executor-health-read';
 
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
 
@@ -47,6 +50,18 @@ interface HealthApi {
   testConnection?: (url: string) => Promise<{ ok: boolean; message: string }>;
   /** C12：主进程脱敏诊断包导出（只回 saved / fileName(basename) / bytes）。 */
   exportDiagnosticsBundle?: () => Promise<DiagnosticsExportResponse>;
+  /**
+   * W31-C2：主进程只读 IPC 的 `/health` 白名单投影（**唯一的资源面真值源**）。
+   * 旧 preload 没有这条通道 ⇒ 四行资源面显示「指标不可用」（不是 0%）。
+   */
+  getExecutorHealth?: () => Promise<ExecutorHealthResponse>;
+}
+
+interface ExecutorHealthResponse {
+  ok: boolean;
+  data?: ExecutorHealthProjection;
+  code?: string;
+  error?: string;
 }
 
 interface DiagnosticsExportResponse {
@@ -231,13 +246,19 @@ export default function HealthPanelCard({
     setLoadError(null);
     try {
       const testConnection = api().testConnection;
-      const [panelRes, pyEnv, conn] = await Promise.all([
+      // W31-C2：资源面与冲突行同一次刷新取得（主进程只读 IPC；取不到就是 null，
+      // 面板显示「指标不可用」——绝不退化成 0%）。
+      const readExecutorHealth = api().getExecutorHealth;
+      const [panelRes, pyEnv, conn, execHealth] = await Promise.all([
         api().getHealthPanel!(),
         typeof api().getPythonEnvStatus === 'function'
           ? api().getPythonEnvStatus!().catch(() => null)
           : Promise.resolve(null),
         apiUrl && typeof testConnection === 'function'
           ? testConnection(apiUrl).catch(() => null)
+          : Promise.resolve(null),
+        typeof readExecutorHealth === 'function'
+          ? readExecutorHealth().catch(() => null)
           : Promise.resolve(null),
       ]);
       if (!panelRes || panelRes.ok !== true || !panelRes.report) {
@@ -254,6 +275,8 @@ export default function HealthPanelCard({
         },
         pyEnv,
         conn,
+        // 三态：ok:true 才把投影交给面板；失败/未接线一律 null（行 → unknown）。
+        execHealth && execHealth.ok === true && execHealth.data ? execHealth.data : null,
       );
       setRows(built.rows);
       setSummary(built.summary);

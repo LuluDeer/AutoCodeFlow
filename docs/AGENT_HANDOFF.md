@@ -14,6 +14,22 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-26 · R68 / Wave 31 执行器健康与协议契约）
+
+| 项 | 内容 |
+|---|---|
+| 范围 | 39 个文件，+5,566 / -166：`apps/executor-desktop` 26 + `apps/executor-node` 8 + `apps/executor-python` 3 + `packages/executor-protocol` 2 + scripts（size 基线、文本契约）。 |
+| C1 冲突可见 | 执行器 `/health` 早就报 `registrationConflict`，但桌面 `applyAdminStatus` 只认 `heartbeatStatus==='ok'`，而 409 冲突恰恰是「心跳成功、令牌取不到」⇒ 托盘永远在线、任务永远不派。现在三态读取（true/false/键缺席=未上报，**缺席不得当 false**），健康面板加固定行，托盘 tooltip 冲突态追加一句；活性判定不动。 |
+| C2 资源面 | 新只读 IPC `diagnostics:executor-health`（无入参，避免成为 SSRF 面）→ 白名单投影 cpu/mem/disk/running/max/workerStats/status/registrationConflict；面板加 CPU/内存/磁盘/worker 池四行，`null` 与 `degraded` 各有显式文案，**null 不渲染成 0%**；渲染层不自己发 HTTP。 |
+| C3 权威口径 | 并发表与 StatusBelt 的 running/max 优先读 `/health`（`runningTasks`/`maxConcurrentTasks`），取不到才回落既有算法并标「近似」；over 判定保留，`history:get` 分页语义未改。 |
+| C7 包推送相位 | `executor-node` 的 `GET /api/update-package/status` 扩成 `{inProgress,phase,packageId,version,error,startedAt}`（相位全来自既有分支，**没有新增 apply 实现**；保留 `inProgress` 兼容）；桌面 `executor-update-status.ts` 投影，坏形状/超时/非 200 ⇒ `unknown`（不冒充 idle），文案只写「已下载待重启/校验失败」，不写「已更新」。 |
+| C11+C13 设备事实 | 「我的设备」行内加解释器池与死信：缺键/null = 未上报（不显示「空池」）、空数组 = 明确空池、有值 = 清单并显式标 `available:false`；`deadLetterCount` 同理。数据取自已在调的 `/executors/mine`，无新端点。 |
+| C4+C5+C8 协议 | `protocol.json` 补 `/health`、`/health/admin-status` 形状与 `executorNodeOnly` 5 条端点（app-status/app-start/app-stop/app-uninstall/shutdown，含 503+retryable 只允许 true 或缺席）；executor-node 补 `/health/readiness`、executor-python 补 `/health/live`；新增对拍 spec：代码里 `/api/xxx` 字面量集合 ↔ 登记集合，删一条登记或多打一条即红。 |
+| 接线 | `ipc-handlers.ts` 注册 health 通道；`preload/index.ts` 加 `getExecutorHealth`；`electron-api.d.ts` 同名声明；`package.json` 登记 2 条 main selftest。 |
+| 验证 | `make check` exit 0（11 步）；三套 tsc 0 错；`test:main` / `test:renderer` exit 0；接线守卫 136 main / 165 renderer；executor-node 4 suites / 207 例；`check:i18n` 53 表 1751 键成对；`check:desktop-bundle-drift` 用 `npm run digest:regen` 回填 executor-node 源码摘要（82 输入文件）后通过（产物字节哈希仍由 CI 回填）；`check:size-caps` ipc-handlers 重签 1315→1320（唯一注册入口理由）；mutation/user-facing-language 通过。 全量 `test:guards:chain` 复跑 **12/157 段失败全部为既有存量**（bundle drift 已回填转绿）。 |
+| 调研 | `notes/agent-runtime-client-gaps-r68.md`（316 行，16 候选 P1 6 / P2 10）——换轴到 admin-api agent 运行时对客户端可见面：会话读面漏登记 8 列、`waitingFor` 机器码直出且 60s 自动续跑被渲染成「卡住」、上下文折叠账本无读面、LLM 分类重试过程不可读、桌面丢 `approvalId` 导致审批单与工具调用无法关联、工具调用枚举直出、审批 TTL 无倒计时、预算命中原因只进指标、员工对「为什么还没开始跑」零读面、溢写零接线、hooks 从未接入运行路径、取证事件流无 REST、子代理树降级成一个数字、无费用读面、交付物只能单点读。 |
+| 边界 | **未做第 4 级**：真 409、真负载资源数字、真热更收敛、真推包相位推进均未实测。C7 无真正 apply；C3 执行器没起时仍回落；协议以现状为准未强行统一历史漂移；python 未跑全量测试。 |
+
 ## 本次交接（2026-12-26 · R67 / Wave 30 会话面可用性与无障碍）
 
 | 项 | 内容 |
@@ -347,17 +363,6 @@
 | 共享接线 | 9 个新 Nest 模块挂 `app.module.ts`（采集定时同步并入既有 `KnowledgeBaseModule`），`check-module-cycles` 环数 1 ≤ 基线；`JWT_ONLY_API_KEY_PATHS` 加 10 个新前缀；10 条前端路由进 `router.tsx` / `route-registry.ts` / shell 导航与命令面板，10 个 i18n 单元（共 **89** 单元）全进 barrel/bundle/`units.generated.ts`，`i18n-orphans` 新增 0、动态键基线 +14 文件；Atlas 模块索引与迁移自述、`docs/atlas/05-interfaces/rest-api.md`（132 controller / 104 前缀）已同步。 |
 | 最高验收级别与实测 | **第 3 级仅限 schema 层**：真 PG `autoflow_r44` 实查 **265 条迁移已应用**、最新 `CreatePersonalAutomations1790000000313`，22 张新表全部存在。业务逻辑为**第 2 级（单测 / 内存替身）**：10 个新模块 service spec 共 **176 例全绿**（公告 17 / 采集调度 22 / 护栏 27 / 评测 14 / 换班 20 / 反馈 10 / 评论 11 / 服务台 21 / 巡检 13 / 自动化 13）+ 公告页面 3 例。`make check` **10/10 通过**；web 全量 vitest **672/672 文件 / 5572 passed + 1 skipped（5573）**；跨面守卫（审计动作 / 接口地图 / Atlas / 条件写 / enum drift / 错误格式与 i18n / API 参考 / OpenAPI 英文注入 / cron / 模块环）全绿；前端 `npm run build` 通过。 |
 | 已知边界（诚实声明） | ① 本轮业务逻辑仅到「单测 / 内存替身」，未逐切片做真 PG 进程内业务断言、未达第 4 级浏览器真机；② W7-2 cron 精度 1 分钟、进程内串行抓取，同实例批量超过 1 分钟可能与下一拍重叠；③ W7-3 护栏未接 agent runtime 实时拦截，只提供 `evaluateText` 与测试预览；④ W7-4 仅 `manual` 评测模式，未接真实模型自动执行；⑤ W7-5 未校验覆盖窗口重叠、无通知投递；⑥ W7-6 反馈箱团队公开、投票无防刷；⑦ W7-7 未复制 KB 文档 ACL，@提及只存 id 不推送；⑧ W7-8 动态表单为同步静态校验、无附件与 SLA 提醒；⑨ W7-9 检查项人工填写、未自动对接系统指标；⑩ W7-10 `schedule` 仅存 cron 不调度、`dispatchEvent` 未接入其他模块、50 条上限为服务层计数；⑪ 条件写基线 `wholeRowSaves` 46→48（公告创建与已读插入两处纯 INSERT）。 |
-
-## 本次交接（2026-12-24 · Wave 6 / R43 企业场景与员工需求十切片）
-
-| 项 | 内容 |
-|---|---|
-| 分支 / 提交 | `integration/r39`，在 Wave 5 之上叠加 Wave 6（本地提交，未 push；`main` / `develop` 未动）。迁移 `1790000000295`–`1790000000303` 共 9 个新建（295 委托、296 交接班、297 入职、298 反馈、299 提示词库、300 采集源、301 复审、302 隐私、303 纪要），总量 246 → **255**；`check-migrations` / `check-migration-symmetry` / `check-index-drift` 全绿。 |
-| 十切片交付（67 端点） | **W6-1 审批外出委托**（`approval-delegation`，6 端点 + 迁移 295）：外出窗口内把待审批人自动改派给委托人，`lastNotifiedAt` 条件写做提醒节流，通知服务缺席不抛错；**W6-2 班次交接**（`shift-handoff`，8 端点 + 296）：交接快照（未结事项 / 待审批 / 当前值班人）+ 草稿→发布→确认接收三态；**W6-3 入职清单**（`onboarding`，11 端点 + 297）：模板与运行双表，事项勾选走 `status="active"` 条件写、非 active 抛 `ONBOARDING_INVALID_STATE`；**W6-4 回答反馈与质量分析**（`agent-feedback`，5 端点 + 298）：赞/踩 + 原因，按日聚合趋势，页面挂 `RequireAdmin`；**W6-5 全局搜索**（`search`，2 端点，0 迁移）：任务 / SOP / 员工 / 知识库 / 会话 / 技能 / 项目七类并行查询，按 JWT 用户收口；**W6-6 团队提示词库**（`prompt-library`，10 端点 + 299）：版本 CAS（`{ id, version }`）与归档 `archivedAt IS NULL` 条件写，变量提取 + 渲染预览 + 使用计数；**W6-7 知识库网页导入**（`knowledge-base/ingest`，4 端点 + 300）：URL 入库 / 重同步 / 清空，SSRF 钉闸；**W6-8 文档复审**（`doc-review`，6 端点 + 301）：到期复审 + 延后 + 管理员批量补建，逾期看板；**W6-9 数据合规导出与匿名化删除**（`privacy`，7 端点 + 302）：export 走白名单字段 JSON 快照（单条截断 / 总量 5MB），erasure 单事务匿名化，**必须另一名管理员审批**；**W6-10 会议纪要与行动项**（`meeting-notes`，8 端点 + 303）：决议 / 行动项 + 定稿锁内容 + 行动项一键转任务并回填 `taskId`。 |
-| 错误码与契约收口 | `ERROR_CATALOG` 700 → **760**（+60，10 个新分片：委托 6 / 交接 6 / 入职 10 / 反馈 6 / 搜索 3 / 提示词 5 / 采集 6 / 复审 5 / 隐私 8 / 纪要 5），`error-status-registry.json` 760/760 覆盖，`gen:error-i18n` zh/en 各 760 码；`check-enum-drift` 按 `as const satisfies` 先例登记 10 个新分片。审计 **260 action / 50 域**（+44 action、+9 域）：`auditMeta` +44 映射、`resourceOptions` +8 资源并新增 `audit.group.knowledge` 分组、`audit.zh`/`audit.en` 各 +44 动作词条 +8 资源词条、`audit.md` 表格与头部同步。OpenAPI 重导：**640 路径 / 769 操作**，注入 **4652** 处 `x-i18n-en`；响应 schema 覆盖 **696/756（92.1%）**；`api-types.ts` 与 `docs/api-reference.md` 附录已重生成。 |
-| 共享接线 | 9 个新 Nest 模块挂 `app.module.ts`（知识库采集并入既有 `KnowledgeBaseModule`，不另立模块），`check-module-cycles` 环数 1 ≤ 基线；`JWT_ONLY_API_KEY_PATHS` 加 11 个前缀；`write-guard-coverage` 11/11（新控制器写端点全部登记 `@WriteGuard` + 归属断言）；`route-authz-matrix` 把 `LlmGatewayKeyGuard` 登记为补偿守卫。前端 10 条路由（`/me/approval-delegations`、`/shift-handoffs`、`/onboarding`、`/agent-quality`（ADMIN）、`/search`、`/prompt-library`、`/kb-ingest`、`/doc-review`、`/privacy`、`/meeting-notes`）进 router / route-registry / 菜单 / 命令面板，10 个 i18n 单元（共 **79** 单元）全进 barrel / bundle / `units.generated.ts`，`i18n-orphans` 新增孤儿 **0**、`i18n-key-baseline` 登记 11 个动态键文件。 |
-| 最高验收级别与实测 | **第 3 级仅限 schema 层**：真 PG `autoflow_r40` 实查 **255 条迁移已应用**、最新为 `CreateMeetingNotes1790000000303`，10 张新表全部存在。业务逻辑为**第 2 级（单测 / 内存替身）**：新模块 service / controller 单测共 17 套全绿；web 侧 5 个新页面测试（交接 / 入职 / 采集 / 复审 / 纪要）通过。`make check` **10/10 通过**（codegraph sync、双端 typecheck 4 项、双端 lint、后端相邻 17 套件、web 相邻 181 文件 / 1534 用例、docs 守卫含 budget），web **全量 vitest 671/671 文件 / 5569 用例通过**（+1 skipped）；`check-audit-actions-doc`（260 action / 50 域）、`check-atlas-counts`、`check-interface-maps`（REST 122 controller / 94 前缀）单跑全绿；前端 `npm run build` 通过。全量 vitest 额外抓出一条相邻测试未覆盖的缺陷：`pages/privacy/PrivacyPage.tsx` 的 `<Drawer width={640}>` 属 antd v6 已弃用 prop，已改 `size={640}` 并复跑 `antd-deprecation-clean` 11/11。**未做**逐切片真 PG 业务断言，**未达**第 4 级浏览器真机。 |
-| 已知边界（诚实声明） | ① W6-1 提醒的 `lastNotifiedAt` 是条件写但无分布式锁，多副本下可能重复提醒一次；② W6-5 全局搜索是各域 `ILIKE` 并列查询，未接 `tsvector` 全文索引，数据量上来需替换；③ W6-7 采集为单次抓取入库，无定时重抓调度，需手动重同步；④ W6-8 复审到期靠查询时判 `dueAt`，无主动推送提醒；⑤ W6-9 **erasure 不可逆**：单事务匿名化目标用户，执行前必须二次确认，隔离库之外不得执行；⑥ W6-10 行动项转任务只落 `tasks` 行并回填 `taskId`，不自动触发执行；⑦ 10 个切片的写路径均已按 ADR-026 处理——状态机迁移用真谓词条件写（隐私 3 处、提示词库 2 处、入职 1 处），字段编辑/节流时间戳用 `adr-026-exempt` 注明，8 处创建路径整行 save 进 `conditional-writes-baseline.json`（38 → 46，附逐点理由）。 |
 
 
 ## 历史交接归档

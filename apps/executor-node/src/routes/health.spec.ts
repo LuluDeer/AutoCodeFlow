@@ -12,7 +12,15 @@ const mockConfig = {
   token: 'test-token',
 };
 
-jest.mock('../config', () => ({ config: mockConfig }));
+// R67-C4：/health/admin-status 现在走生成的 AdminStatus 出站自校验，而
+// `executorVersion` / `protocolVersion` 是**必填**键——mock 里必须给出真实值，
+// 否则 res.json 会把 undefined 键丢掉、自校验直接把 500 抛出来（这正是 self-check
+// 该有的牙齿，不是把校验放松的理由）。
+jest.mock('../config', () => ({
+  config: mockConfig,
+  EXECUTOR_VERSION: '1.2.3-test',
+  PROTOCOL_VERSION: 9,
+}));
 // A3: 就绪用例要把内存水位钉死（`os.freemem` 与 `os.cpus` 一样不可重定义，
 // jest.spyOn 会抛 "Cannot redefine property"），否则 ready/503 会随 CI 机器
 // 内存水位随机翻转。固定为「已用 10%」，远低于就绪阈值 90%。
@@ -34,9 +42,15 @@ import {
   healthRouter,
   resetCpuSampleForTest,
   sampleCpuPercent,
+  sendCheckedPayload,
 } from './health';
 // A3-C：就绪出参契约用生成的 schema 现校验
-import { HealthReadyResponseSchema } from '../generated/protocol.schemas';
+// R67-C4（Wave31）：/health 与 /health/admin-status 同批进出口自校验
+import {
+  AdminStatusSchema,
+  HealthReadyResponseSchema,
+  HealthStatusSchema,
+} from '../generated/protocol.schemas';
 
 function listen(server: http.Server): Promise<number> {
   return new Promise((resolve) => {
@@ -373,5 +387,200 @@ describe('health probes (E-20)', () => {
     const expectedHealthy =
       cpuUsage < 80 && memUsage < 80 && (diskUsage === null || diskUsage < 90);
     expect(res.body.status).toBe(expectedHealthy ? 'healthy' : 'degraded');
+  });
+});
+
+// R67-C4/C5（Wave31）：健康面进协议（出站自校验）+ 探针路径两端对称。
+//
+// C4 的实测缺口：`/health` 与 `/health/admin-status` 一直是裸 `res.json`，没有
+// 像 `/health/ready` 那样的**生成 schema 出站自校验**；而 `/health/admin-status`
+// 恰恰是桌面在线/离线判定的唯一结构化判据（executor-desktop applyAdminStatus）。
+// C5：node 有 `/health/live` 但没有 `/health/readiness`，python 反过来——
+// 同一套探针宿主管两种执行器时，缺的那条路径会 404，而多数探针把 404 读成
+// 「路径错」直接判死。
+describe('R67-C4/C5: 健康面契约与探针路径对称', () => {
+  let server: http.Server | undefined;
+
+  function buildApp(): express.Express {
+    const app = express();
+    app.use('/', healthRouter);
+    return app;
+  }
+
+  async function adminStub(statusCode: number): Promise<void> {
+    server = http.createServer((_req, res) => {
+      res.statusCode = statusCode;
+      res.end(statusCode === 200 ? 'ok' : 'down');
+    });
+    const port = await listen(server);
+    mockConfig.adminApiUrlInternal = `http://127.0.0.1:${port}/api/`;
+  }
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    resetCpuSampleForTest();
+    if (server) {
+      await close(server);
+      server = undefined;
+    }
+  });
+
+  it('C5: /health/readiness 是 /health/ready 的 deprecated 别名——同状态码、同载荷', async () => {
+    await adminStub(200);
+    const app = buildApp();
+
+    const ready = await request(app).get('/health/ready');
+    const alias = await request(app).get('/health/readiness');
+
+    expect(alias.status).toBe(ready.status);
+    expect(alias.body).toEqual(ready.body);
+    // 别名走的是**同一个 handler**（不是第二份判定），故 ready 分支必然一致。
+    expect(alias.body.status).toBe('ready');
+  });
+
+  it('C5: 停机排水窗口内别名与规范路径同样回 503 not_ready（别名不得绕过排水判定）', async () => {
+    const shutdownState = require('../shutdown-state') as {
+      setExecutorShuttingDown: (v: boolean) => void;
+      resetShutdownStateForTest: () => void;
+    };
+    shutdownState.setExecutorShuttingDown(true);
+    try {
+      const app = buildApp();
+      const ready = await request(app).get('/health/ready');
+      const alias = await request(app).get('/health/readiness');
+
+      expect(ready.status).toBe(503);
+      expect(ready.body.status).toBe('not_ready');
+      expect(alias.status).toBe(503);
+      expect(alias.body.status).toBe('not_ready');
+      expect(alias.body.reason).toMatch(/执行器正在停机/);
+    } finally {
+      shutdownState.resetShutdownStateForTest();
+    }
+  });
+
+  it('C5: 两端探针路径对称——node 必须有 /health/live 与 /health/readiness', async () => {
+    await adminStub(200);
+    const app = buildApp();
+
+    const live = await request(app).get('/health/live');
+    expect(live.status).toBe(200);
+    expect(live.text).toBe('OK');
+
+    // 别名存在性（path 404 会让存量容器探针判死，而不是判「不健康」）
+    const alias = await request(app).get('/health/readiness');
+    expect([200, 503]).toContain(alias.status);
+  });
+
+  it('C4: /health 出参满足生成的 HealthStatus（含 canonical cpuUsage/memUsage 与状态枚举）', async () => {
+    await adminStub(200);
+    const res = await request(buildApp()).get('/health');
+
+    expect(res.status).toBe(200);
+    expect(HealthStatusSchema.safeParse(res.body).success).toBe(true);
+    // D-1：canonical 键在这端必须是 cpuUsage/memUsage（旧 python 键 cpu/mem 不该出现）
+    expect(typeof res.body.cpuUsage).toBe('number');
+    expect(typeof res.body.memUsage).toBe('number');
+    expect(res.body.cpu).toBeUndefined();
+    expect(res.body.mem).toBeUndefined();
+    // D-2：状态枚举统一为 healthy|degraded（旧值 'ok' 必须被拒）
+    expect(['healthy', 'degraded']).toContain(res.body.status);
+  });
+
+  it('C4: /health/admin-status 出参满足生成的 AdminStatus，且恰好那 10 个键（strictObject）', async () => {
+    await adminStub(200);
+    const res = await request(buildApp()).get('/health/admin-status');
+
+    expect(res.status).toBe(200);
+    expect(AdminStatusSchema.safeParse(res.body).success).toBe(true);
+    expect(Object.keys(res.body).sort()).toEqual([
+      'adminApiReachable',
+      'executorVersion',
+      'heartbeatStatus',
+      'lastHeartbeatTime',
+      'protocolVersion',
+      'registered',
+      'registration',
+      'registrationConflict',
+      'timestamp',
+      'uptimeSec',
+    ]);
+    // 三态：启动早期是 unknown，不得被压成 failed/registered
+    expect(['unknown', 'registered', 'failed']).toContain(res.body.registration);
+    expect(['ok', 'failed', 'unknown']).toContain(res.body.heartbeatStatus);
+  });
+
+  it('C4 反证有牙：出站自校验对漂移的载荷抛错 ⇒ 500（不是静默发出去）', async () => {
+    const app = express();
+    // 正例控制组：合法的最小载荷必须 200（否则「永远 500」也能让下面的负例通过）
+    app.get('/ok-probe', (_req, res) => {
+      sendCheckedPayload(
+        res,
+        {
+          status: 'healthy',
+          appName: 'x',
+          address: 'y',
+          cpuUsage: 1,
+          memUsage: 2,
+          adminApiReachable: true,
+          tokenValid: true,
+          lastHeartbeat: null,
+        },
+        HealthStatusSchema,
+        '/ok-probe',
+        'HealthStatus',
+      );
+    });
+    // 负例：少一个**必填** canonical 键（旧实现只发 cpu/mem 的形态）
+    app.get('/missing-cpu-probe', (_req, res) => {
+      sendCheckedPayload(res, { status: 'healthy', appName: 'x' }, HealthStatusSchema, '/missing-cpu-probe', 'HealthStatus');
+    });
+    // 负例：状态枚举退回旧值 'ok'（python 侧的历史漂移）
+    app.get('/legacy-status-probe', (_req, res) => {
+      sendCheckedPayload(
+        res,
+        {
+          status: 'ok',
+          appName: 'x',
+          address: 'y',
+          cpuUsage: 1,
+          memUsage: 2,
+          adminApiReachable: true,
+          tokenValid: true,
+          lastHeartbeat: null,
+        },
+        HealthStatusSchema,
+        '/legacy-status-probe',
+        'HealthStatus',
+      );
+    });
+    // 负例：admin-status 多一个键（strictObject ⇒ 桌面会读到未登记字段）
+    app.get('/extra-key-probe', (_req, res) => {
+      sendCheckedPayload(
+        res,
+        {
+          registered: true,
+          registration: 'registered',
+          heartbeatStatus: 'ok',
+          lastHeartbeatTime: null,
+          adminApiReachable: true,
+          registrationConflict: false,
+          executorVersion: '1.0.0',
+          protocolVersion: 9,
+          uptimeSec: 1,
+          timestamp: 't',
+          extra: 'nope',
+        },
+        AdminStatusSchema,
+        '/extra-key-probe',
+        'AdminStatus',
+      );
+    });
+
+    await expect(request(app).get('/ok-probe')).resolves.toMatchObject({ status: 200 });
+    for (const route of ['/missing-cpu-probe', '/legacy-status-probe', '/extra-key-probe']) {
+      const res = await request(app).get(route);
+      expect([route, res.status]).toEqual([route, 500]);
+    }
   });
 });
