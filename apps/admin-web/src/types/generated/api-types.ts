@@ -18629,6 +18629,14 @@ export interface components {
             /** @description 被授权使用者 ID（users.id，integer）；principalKind=user 或缺省时必填 */
             userId?: number;
         };
+        CreateEmployeeLocalFileAccessDto: {
+            /**
+             * @description 本地访问范围：file=单个文件（缺省），directory=整个目录
+             * @default file
+             * @enum {string}
+             */
+            scope?: "file" | "directory";
+        };
         CreateEmployeeResourceLeaseDto: {
             /** @description 持有者运行 id（工具层为 session.id） */
             holderRunId: string;
@@ -40649,7 +40657,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeLocalFileAccessDto"];
+            };
+        };
         responses: {
             201: {
                 headers: {

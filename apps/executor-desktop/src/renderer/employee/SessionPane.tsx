@@ -42,6 +42,7 @@ import {
 import { employeeSessionCacheTexts } from './employee-session-cache-texts';
 import { EmployeeSessionExportButton } from './employee-session-export-button';
 import { EmployeeLocalFileAsk } from './employee-local-file-ask';
+import { EmployeeLocalDirectoryAsk } from './employee-local-directory-ask';
 import {
   SessionApprovalSection,
   SessionArtifactsSection,
@@ -375,6 +376,7 @@ export default function SessionPane({
         />
         <SessionArtifactsSection sessionId={sessionId} active={active} />
         <EmployeeLocalFileAsk sessionId={sessionId} active={active} />
+        <EmployeeLocalDirectoryAsk sessionId={sessionId} active={active} />
         {detail?.session.summary ? (
           <div className="mx-auto w-full max-w-3xl rounded-card border border-success/30 bg-success-soft/30 px-4 py-3">
             <div className="mb-1 text-ui-xs font-medium text-fg-secondary">

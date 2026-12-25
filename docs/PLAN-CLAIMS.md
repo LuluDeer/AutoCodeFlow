@@ -335,6 +335,7 @@
 | 1790000000358 | CreateEmployeeWorkSchedules | EmployeeWorkScheduleModule | W21-7 数字员工工作时段窗（R58 Wave 21） |
 | 1790000000359 | CreateAgentLifecycleHooks | AgentHooksModule | W21-8 Agent 生命周期 Hooks（R58 Wave 21） |
 | 1790000000360 | CreateMemoryProvenance | MemoryProvenanceModule | W21-9 记忆来源血缘与按源遗忘（R58 Wave 21） |
+| 1790000000361 | AddEmployeeLocalFileAccessScope | EmployeeLocalFileAccessModule | W24 C6 目录级本地授权：`employee_local_file_access` 新增 `scope`（file 缺省 / directory），旧票据零回填 |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

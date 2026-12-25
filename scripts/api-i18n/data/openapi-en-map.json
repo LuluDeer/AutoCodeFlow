@@ -5414,5 +5414,6 @@
   "被删除的 钩子配置": "Deleted Hook configuration",
   "试跑匹配的钩子 并返回聚合裁决（不写账本）": "Test-run matching Hooks and return the aggregated verdict (no ledger write)",
   "查询 Agent 钩子执行账本（ADMIN）": "Query the Agent Hook execution ledger (ADMIN)",
-  "按创建时间倒序的钩子执行记录": "Hook execution records ordered by createdAt descending"
+  "按创建时间倒序的钩子执行记录": "Hook execution records ordered by createdAt descending",
+  "本地访问范围：file=单个文件（缺省），directory=整个目录": "Local access scope: file=single file (default), directory=whole directory"
 }

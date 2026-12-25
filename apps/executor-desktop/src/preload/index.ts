@@ -3003,6 +3003,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
         (data) => data,
       );
     },
+    // Wave 24 C6：原生员工模块本地目录问答（票据/目录选择/确认/读取全在主进程）。
+    employeeLocalDirectoryAsk: (input: { sessionId: string; question: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeLocalDirectoryAsk', {
+            sessionId: asString(value.sessionId, 64),
+            question: asString(value.question, 4000),
+          }),
+        (data) => data,
+      );
+    },
     // C14（Wave 23）：产物 → 本机执行日志只读查找。
     employeeLocalExecutionLookup: (input: { executionId: string }) => {
       const value = acfInput(input);

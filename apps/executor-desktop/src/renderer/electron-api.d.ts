@@ -500,6 +500,10 @@ export interface AcfConsoleBridge {
     sessionId: string;
     question: string;
   }) => Promise<AcfConsoleResult<unknown>>;
+  employeeLocalDirectoryAsk: (input: {
+    sessionId: string;
+    question: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
   employeeLocalExecutionLookup: (input: {
     executionId: string;
   }) => Promise<AcfConsoleResult<unknown>>;

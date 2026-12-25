@@ -12001,6 +12001,21 @@
         },
         "type": "object"
       },
+      "CreateEmployeeLocalFileAccessDto": {
+        "properties": {
+          "scope": {
+            "default": "file",
+            "description": "本地访问范围：file=单个文件（缺省），directory=整个目录",
+            "enum": [
+              "file",
+              "directory"
+            ],
+            "type": "string",
+            "x-i18n-en": "Local access scope: file=single file (default), directory=whole directory"
+          }
+        },
+        "type": "object"
+      },
       "CreateEmployeeResourceLeaseDto": {
         "properties": {
           "holderRunId": {
@@ -63927,6 +63942,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEmployeeLocalFileAccessDto"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "201": {
             "content": {

@@ -14,6 +14,21 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-25 · R61 / Wave 24 客户端目录级本地授权）
+
+| 项 | 内容 |
+|---|---|
+| 范围 | 29 个文件（12 新 / 17 改），+3,139 / -9；`apps/executor-desktop` + `apps/admin-api`（1 迁移 361、4 源文件、4 spec）+ `apps/admin-web`（api-types 生成物）+ docs。 |
+| ADR-056 | `docs/adr/adr-056-client-employee-directory-access.md`（107 行，Accepted）：复用 `local.file.read` 与既有票据状态机，不新增 capability key / 审计 action；`scope` 非权限位；会话内一次性、原生目录选择 + 原生确认；顶层普通文件、扩展名白名单、20 文件 / 64 KiB 单文件 / 聚合 UTF-8 ≤15360 字节；超限单标记；审计不记文件名；`docs/adr/README.md` 已加行。 |
+| C6 中台 | 迁移 `1790000000361-AddEmployeeLocalFileAccessScope.ts`：`scope varchar(16) NOT NULL DEFAULT 'file'`（无 CHECK，DTO `@IsIn` + 服务层校验，非法 400 既有码）；`POST .../sessions/:sessionId` 可选 body `{scope}`，缺省 file（旧无 body 兼容）；Bind/decision/answer 形状不变、不回显 scope。local-file-access 5 suites / 19 tests（新增 13）；`check:migrations` 15/15、`check:migration-symmetry` 21/21。 |
+| C6 桌面主进程 | `employee-local-directory-access{,-pure}.ts`：channel `acfConsole:employeeLocalDirectoryAsk`（入参 `{sessionId, question}`，结果同单文件形状）；建票 `{scope:'directory'}` → bind → `showOpenDialog(openDirectory+noResolveAliases)` → 原生确认（员工名 + `<目录名>（N 个文本文件，约 M KiB）`）→ decision → 仅批准后读取 → answer；复用 `createEmployeeFileAccessHandler().run` 独立实例 + 既有 isCurrent facts；聚合 **UTF-8 字节 ≤15360**（按码点安全切，6000 汉字反证）、单文件 64 KiB 前缀、20 文件上限、符号链接/二进制跳过、批准后整单复核 dev/ino/size/mtime/ctime 任一变动 fail-closed 零上传。12 组 selftest。 |
+| C6 UI | `employee-local-directory-ask.tsx` + `local-directory-ask-view.ts`（12 tests），SessionPane 在「询问本地文件」旁挂「询问本地目录」；状态中文文案、切会话清空、在途序号失效、缺桥不崩、不展示路径/文件名、不落盘。 |
+| 接线 | `ipc.ts` 注册目录 handler；preload 加 `employeeLocalDirectoryAsk`；`electron-api.d.ts` 加声明；`package.json` test:main/test:renderer 登记新 selftest。 |
+| OpenAPI/文档 | 导出后补 1 条英文映射（`本地访问范围：file=单个文件（缺省），directory=整个目录`）→ x-i18n-en 5740；response-schema 821/945；API 参考 972 行；api-types 重生；`PLAN-CLAIMS` 361；atlas admin-api README 迁移 299→300 + 末迁移名；infra `deployment-and-ci.md` 迁移数 299→300。 |
+| 调研 | `/Users/zou/project/opensource/notes/客户端与执行器缺口-r60.md`（243 行，15 候选 P0 3 / P1 5 / P2 7）：P0 C1 员工会话全文检索、C2 会话归档、C3 审计时间线（后端已就绪、客户端零接线）；推荐下一批 C1→C2→C3→C4 离线发送队列→C5-A 附件文本摘录→C7 长会话窗口化→C12 诊断包导出（另 C13 executor-python 缺 `/health/admin-status`）。全部静态探查级。 |
+| 验证（最高第 2 级） | `make check` **18/18**；desktop `typecheck:renderer`/`tsc tsconfig.json`/`tsc tsconfig.selftest.json` exit 0；`test:renderer`、`test:main` exit 0；新增主进程 12 组 + 渲染层 12 例；admin-api local-file-access 5 suites/19 tests；跨面守卫全通过；`check:mutation-residue` 通过；`check:size-caps` 本轮无新增红；全量 `test:guards:chain` 复跑 **12/157 段失败全部为既有存量**，本轮无新增红。**未做**真 Electron / 真中台 / 真 PG 第 4 级验收。 |
+| 边界 | 仅员工模块通道接 scope（工作台仍单文件；目录链路为镜像实现，已登记已知债）；超预算单一总截断标记不逐文件列名；`scope` 不进审计（票据行过期 1 小时内清理）；Windows 无 O_NOFOLLOW 返回 unsupported 未实测；原生目录选择/确认与端到端未真机验证。 |
+
 ## 本次交接（2026-12-25 · R60 / Wave 23 客户端数字员工二期）
 
 | 项 | 内容 |

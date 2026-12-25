@@ -70,6 +70,7 @@
 | [ADR-053](adr-053-takeover-reassignment.md) | 暂停/接管/改派的授权与 fencing 契约——授权主体 + fencing token + 审计四元组；禁止绕过 `resource_lease` 旧持有者写入；超时 fail-closed | Accepted |
 | [ADR-054](adr-054-client-employee-module.md) | 客户端数字员工原生模块（第三模式）——ModeSwitch 扩为工作台/数字员工/执行器，原生渲染、数据全走中台 employee-desk/agent 接口、复用 acf-console 登录态；员工会话不混入本地 agent 会话栏；console 回归管理面；一期打通使用面（列表/发现/申请/会话对话/审批/节点状态，零新后端），二期本地执行与产物回流另行裁决；否掉工作台内子区与独立外窗扶正 | Accepted |
 | [ADR-055](adr-055-employee-dispatch-to-personal-node.md) | 员工会话派活到 personal 执行器与产物回流——会话内受治理工具 dispatch_to_my_node（仅 employee_chat、能力键 node.dispatch、逐工具人工闸、任务/节点双归属收窄）复用 pinned 派发与 D-11 闸，不新造执行通道；修复 task_executions.agentSessionId 列无写入点使产物可回流会话；本地能力目录级授权暂缓另行裁决 | Accepted |
+| [ADR-056](adr-056-client-employee-directory-access.md) | 客户端员工目录级本地授权——会话内单目录只读票据：复用 `local.file.read` 与既有票据状态机，`employee_local_file_access.scope`（file/directory，迁移 361）区分范围且不进审计；原生目录选择 + 确认框展示员工名、目录名、可读文件数、合计字节；仅顶层普通文件、扩展名允许表、最多 20 个、单文件读 64 KiB、聚合含标记不超过 15360 字节（后端上限 16384）、按文件名排序并以总截断标记声明内容不完整；持久目录授权、递归遍历、新能力键、服务器读文件均被否 | Accepted |
 
 ## DOC-04 覆盖状态
 

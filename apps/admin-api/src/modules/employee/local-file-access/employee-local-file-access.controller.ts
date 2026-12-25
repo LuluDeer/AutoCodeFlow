@@ -10,6 +10,7 @@ import {
 } from "@nestjs/common";
 import {
   ApiBearerAuth,
+  ApiBody,
   ApiCreatedResponse,
   ApiHeader,
   ApiOkResponse,
@@ -27,6 +28,7 @@ import {
   EmployeeLocalFileAnswerResponseDto,
 } from "./employee-local-file-analysis.dto";
 import {
+  CreateEmployeeLocalFileAccessDto,
   EmployeeLocalFileBindResponseDto,
   EmployeeLocalFileDecisionDto,
   EmployeeLocalFileDecisionResponseDto,
@@ -50,12 +52,14 @@ export class EmployeeLocalFileAccessController {
   @Post("sessions/:sessionId")
   @WriteGuard("employee-local-file-access", { scope: "ownership" })
   @ApiOperation({ summary: "为本人的员工会话申请单次本地文件访问" })
+  @ApiBody({ type: CreateEmployeeLocalFileAccessDto, required: false })
   @ApiCreatedResponse({ type: EmployeeLocalFileRequestResponseDto })
   create(
     @Param("sessionId", ParseUuidShapePipe) sessionId: string,
     @CurrentUser() user: AuthUser,
+    @Body() dto?: CreateEmployeeLocalFileAccessDto,
   ): Promise<EmployeeLocalFileRequestResponseDto> {
-    return this.access.create(sessionId, user);
+    return this.access.create(sessionId, user, dto?.scope);
   }
 
   @Post(":requestId/bind")
