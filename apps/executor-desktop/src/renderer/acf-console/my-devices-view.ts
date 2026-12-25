@@ -10,10 +10,13 @@
  *   不渲染指纹（与 C12 的 NodeCapabilityCard 口径一致）。
  * - 本机标识来自 `personalNode.getStatus()`，跨桥只露 `nodeId` **前 8 位**；因此
  *   本机判定只做「前缀唯一匹配」：0 命中 / 多命中一律**不标本机**，绝不猜首行。
- * - 能力：`node/mine` 当前**不回传**能力清单（`NodeResponseDto` 无此列），所以
- *   远端设备的能力一律落 `missing`（“无数据”），**不表示「0 项能力」**；
- *   运行时若该行带了 `capabilities`（或 `resourceLimits.capabilities`）才按人话
- *   映射展示，未收录的键折叠为「其他未归类能力」并保留原始键供排障。
+ * - 能力：`node/mine` 不回传能力清单（`NodeResponseDto` 无此列），所以能力有两条
+ *   来源：① 节点行自身带了 `capabilities`（或 `resourceLimits.capabilities`）→ 直接
+ *   用（保持原行为）；② 否则按 `node.executorId` join `GET /api/executors/mine` 的
+ *   同 id 行（`ExecutorMineResponseDto` 继承 `ExecutorResponseDto`，带
+ *   `capabilities: string[] | null`）。两条都没有才落 `missing`（“无数据”），
+ *   **不表示「0 项能力」**；取到的是谁记在 `capabilitiesSource`。未收录的键折叠为
+ *   「其他未归类能力」并保留原始键供排障。
  * - 状态 token 与 `node/mine.status` 逐字对齐（`online/offline/orphaned/revoked`），
  *   缺失或非法一律 `unknown`；**只有 `online` 允许呈现为在线**——历史行
  *   （已吊销/已孤立）与离线行不得被渲染成在线。
@@ -34,6 +37,13 @@ export type MyDevicesTone = 'success' | 'warning' | 'danger' | 'neutral';
 
 /** 某台设备的能力清单可信度：ready=拿到并能映射；empty=明确上报为空；missing=没有数据。 */
 export type MyDevicesCapabilitySnapshot = 'ready' | 'empty' | 'missing';
+
+/**
+ * 能力清单的来源：node=节点行自带（含 `resourceLimits.capabilities`）；
+ * executor=按 `node.executorId` 从 executors/mine join 到的行；none=两处都没有
+ * （此时 snapshot 必为 missing）。只用于排障与测试，不改变 snapshot 的语义。
+ */
+export type MyDevicesCapabilitySource = 'node' | 'executor' | 'none';
 
 export type MyDevicesProfileToken = 'personal' | 'shared' | 'unknown';
 
@@ -81,6 +91,8 @@ export interface MyDeviceRowView {
   isLocal: boolean;
   status: MyDevicesStatusView;
   capabilities: MyDevicesCapabilityView;
+  /** 这份能力清单从哪来（node / executor / none），见 `MyDevicesCapabilitySource`。 */
+  capabilitiesSource: MyDevicesCapabilitySource;
   /** 上报的能力键总数；`null` = 没有数据（不写成 0，避免误报「没有能力」）。 */
   capabilityCount: number | null;
   /** 中台原始心跳值（trim 后原样；null = 从未上报）。 */
@@ -118,6 +130,12 @@ export interface MyDevicesView {
 export interface MyDevicesViewInput {
   /** GET /api/nodes/mine 的 data（`NodeResponseDto[]`；也接受 `{data: [...]}` 包络）。 */
   nodes?: unknown;
+  /**
+   * GET /api/executors/mine 的 data（`ExecutorMineResponseDto[]`；也接受
+   * `{data: [...]}` 包络）。只用于按 `node.executorId` join 出能力清单；缺省或
+   * 坏形状 = 没有这份旁路数据（能力列落 `missing`），不猜 id、不造键。
+   */
+  executors?: unknown;
   /** 本机 personal-node 状态的前 8 位前缀（也接受完整 id：一律按前缀匹配）。 */
   localNodeId?: string | null;
   /** 相对心跳的基准时刻；缺省/非法用当前时间（测试可固定）。 */
@@ -294,6 +312,48 @@ function readCapabilityRaw(row: Record<string, unknown>): unknown {
   return undefined;
 }
 
+/**
+ * executors/mine → `executorId(小写) → capabilities(原数组)`。
+ *
+ * 只收「id 非空 + capabilities 是数组」的行：空数组要留着（那是**明确上报为空**，
+ * 与「没有这份数据」不是一回事）；非数组/null 直接跳过（当作没回传，不伪造空清单）。
+ * 形状与 node/mine 一致：裸数组或 `{data: [...]}` 包络，其它一律空索引。
+ */
+function executorCapabilityIndexOf(value: unknown): Map<string, unknown[]> {
+  const index = new Map<string, unknown[]>();
+  const rows = readDeviceRows(value);
+  if (rows === null) return index;
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const id = nonEmptyString(row.id);
+    if (id === null) continue;
+    if (!Array.isArray(row.capabilities)) continue;
+    const key = id.toLowerCase();
+    if (index.has(key)) continue;
+    index.set(key, row.capabilities);
+  }
+  return index;
+}
+
+/**
+ * 一行设备的能力来源与原始数组：节点行自带的数组优先（兼容旧行为，含「明确为空」的
+ * `[]`），其次按 `node.executorId`（trim + 大小写不敏感）命中 executors/mine 的行。
+ * 非数组一律不算数据，落到 none（snapshot 由 `capabilityViewOf` 判成 missing）。
+ */
+function resolveCapabilityRaw(
+  row: Record<string, unknown>,
+  executors: Map<string, unknown[]>,
+): { raw: unknown; source: MyDevicesCapabilitySource } {
+  const own = readCapabilityRaw(row);
+  if (Array.isArray(own)) return { raw: own, source: 'node' };
+  const executorId = nonEmptyString(row.executorId);
+  if (executorId !== null) {
+    const matched = executors.get(executorId.toLowerCase());
+    if (matched !== undefined) return { raw: matched, source: 'executor' };
+  }
+  return { raw: own, source: 'none' };
+}
+
 function capabilityViewOf(raw: unknown): MyDevicesCapabilityView {
   const missing: MyDevicesCapabilityView = {
     snapshot: 'missing',
@@ -433,6 +493,8 @@ function deviceOrder(a: MyDeviceRowView, b: MyDeviceRowView): number {
  * - 坏行（非对象 / id 空）丢弃；同 id 去重。
  * - 本机标记只认前缀**唯一**命中（0/多命中不标，并给 noticeKey）。
  * - 排序：在线优先 → 本机其次 → id 升序。
+ * - 能力：节点行自带优先，其次 join `executors`（executors/mine 的 data）；两处都没有
+ *   落 missing。join 失败/缺省**不影响**设备行本身（列表照常渲染）。
  */
 export function buildMyDevicesView(input: MyDevicesViewInput = {}): MyDevicesView | null {
   const rows = readDeviceRows(input.nodes);
@@ -442,6 +504,7 @@ export function buildMyDevicesView(input: MyDevicesViewInput = {}): MyDevicesVie
   const locale: MyDevicesLocale = input.locale === 'en' ? 'en' : 'zh';
   const t = createMyDevicesTexts(locale);
   const candidates = candidateRowsOf(rows);
+  const executorCaps = executorCapabilityIndexOf(input.executors);
 
   let localDeviceId: string | null = null;
   const local = normalizeLocalInput(input.localNodeId);
@@ -461,7 +524,8 @@ export function buildMyDevicesView(input: MyDevicesViewInput = {}): MyDevicesVie
   const devices: MyDeviceRowView[] = candidates.map(({ id, row }) => {
     const isLocal = localDeviceId !== null && id.toLowerCase() === localDeviceId.toLowerCase();
     const labelKey = isLocal ? 'myDevices.label.local' : 'myDevices.label.other';
-    const capabilityView = capabilityViewOf(readCapabilityRaw(row));
+    const resolvedCaps = resolveCapabilityRaw(row, executorCaps);
+    const capabilityView = capabilityViewOf(resolvedCaps.raw);
     const capabilityCount = capabilityView.snapshot === 'missing' ? null : capabilityView.rawKeys.length;
     const beat = heartbeatViewOf(row.lastHeartbeatAt, nowMs);
     const profile = profileViewOf(row.capabilityProfile);
@@ -473,6 +537,7 @@ export function buildMyDevicesView(input: MyDevicesViewInput = {}): MyDevicesVie
       isLocal,
       status: statusViewOf(row.status),
       capabilities: capabilityView,
+      capabilitiesSource: resolvedCaps.source,
       capabilityCount,
       lastHeartbeatAt: beat.at,
       lastHeartbeatKey: beat.key,

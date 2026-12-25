@@ -3151,6 +3151,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
         (data) => data,
       );
     },
+    employeeSessionArchiveDelete: (input: { id: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeSessionArchiveDelete', {
+            id: asString(value.id, 64),
+          }),
+        (data) => data,
+      );
+    },
     // Wave 25 C3：员工/授权维度审计时间线（只读；403 独立态）。
     employeeAuditResource: (input: {
       resource: 'employee' | 'employee_grant' | 'employee_grant_request';
@@ -3193,6 +3203,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
         () =>
           ipcRenderer.invoke('acfConsole:employeeWorkScheduleGet', {
             employeeId: asString(value.employeeId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    // C5-A（Wave 27）：本机文本摘录（建票/原生确认/decision → 返回摘录；不调模型）。
+    employeeLocalFileExcerpt: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeLocalFileExcerpt', {
+            sessionId: asString(value.sessionId, 64),
           }),
         (data) => data,
       );

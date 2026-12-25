@@ -49,6 +49,7 @@ import { registerEmployeeArtifactIpcHandlers } from './employee-artifact-ipc';
 import { registerEmployeeAttentionIpcHandlers } from './employee-attention-wiring';
 import { registerEmployeeStreamIpcHandlers } from './employee-stream-ipc';
 import { registerEmployeeLocalFileAccessIpcHandlers } from './employee-local-file-access';
+import { registerEmployeeLocalFileExcerptIpcHandlers } from './employee-local-file-excerpt';
 import { registerEmployeeLocalDirectoryAccessIpcHandlers } from './employee-local-directory-access';
 import { registerEmployeeSessionSearchIpcHandlers } from './employee-session-search';
 import { registerEmployeeSessionArchiveIpcHandlers } from './employee-session-archive';
@@ -311,6 +312,7 @@ export function registerAcfConsoleIpcHandlers(): void {
   registerEmployeeAttentionIpcHandlers(acfIpc);
   registerEmployeeStreamIpcHandlers(acfIpc);
   registerEmployeeLocalFileAccessIpcHandlers(acfIpc);
+  registerEmployeeLocalFileExcerptIpcHandlers(acfIpc);
   registerEmployeeLocalDirectoryAccessIpcHandlers(acfIpc);
   registerEmployeeSessionSearchIpcHandlers(acfIpc);
   registerEmployeeSessionArchiveIpcHandlers(acfIpc);

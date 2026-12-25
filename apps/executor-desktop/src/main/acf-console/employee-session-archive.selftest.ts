@@ -2,7 +2,8 @@
  * employee-session-archive.selftest.ts — C2 员工会话归档主进程自检。
  *
  * 无 electron / 无真网：request 注入假实现；断言 UUID/summary 校验、分页钳制、
- * URL 拼装、响应归一、403/404 文案可读与 3 个 literal channel 注册（无撤销面）。
+ * URL 拼装、响应归一、403/404 文案可读、4 个 literal channel 注册，以及
+ * DELETE 取消归档通道（入参校验 / 方法 / 路径 / 错误归一 / 脱敏）。
  * 运行：随 tsconfig.selftest.json 编译后
  *   node dist-selftest/acf-console/employee-session-archive.selftest.js
  */
@@ -12,14 +13,17 @@ import type { AcfResult } from './types';
 import {
   EMPLOYEE_SESSION_ARCHIVE_CHANNELS,
   EMPLOYEE_SESSION_ARCHIVE_SUMMARY_MAX,
+  buildEmployeeSessionArchiveDeletePath,
   buildEmployeeSessionArchiveGetPath,
   buildEmployeeSessionArchiveListPath,
   createEmployeeSessionArchive,
+  deleteEmployeeSessionArchive,
   getEmployeeSessionArchive,
   listEmployeeSessionArchives,
   normalizeEmployeeSessionArchiveList,
   normalizeEmployeeSessionArchiveRow,
   parseEmployeeSessionArchiveCreateInput,
+  parseEmployeeSessionArchiveDeleteInput,
   parseEmployeeSessionArchiveGetInput,
   parseEmployeeSessionArchiveListInput,
   registerEmployeeSessionArchiveIpcHandlers,
@@ -230,15 +234,17 @@ async function run(): Promise<void> {
     assert.ok(!r2.error.includes('secret.token.value'));
   });
 
-  await check('IPC：3 个字面量 channel 注册，非法入参零请求，服务端 403 文案可读', async () => {
+  await check('IPC：4 个字面量 channel 注册，非法入参零请求，服务端 403 文案可读', async () => {
     assert.deepEqual(Object.values(EMPLOYEE_SESSION_ARCHIVE_CHANNELS), [
       'acfConsole:employeeSessionArchiveCreate',
       'acfConsole:employeeSessionArchiveList',
       'acfConsole:employeeSessionArchiveGet',
+      'acfConsole:employeeSessionArchiveDelete',
     ]);
+    assert.equal(EMPLOYEE_SESSION_ARCHIVE_CHANNELS.delete, 'acfConsole:employeeSessionArchiveDelete');
     assert.ok(
-      !Object.values(EMPLOYEE_SESSION_ARCHIVE_CHANNELS).some((name) => /delete|undo|restore/i.test(name)),
-      '后端没有取消归档端点：不得注册 undo/DELETE 通道',
+      !Object.values(EMPLOYEE_SESSION_ARCHIVE_CHANNELS).some((name) => /undo|restore|batch/i.test(name)),
+      '只有单条 DELETE 取消归档：不得注册 undo/restore/批量通道',
     );
 
     const { ipc, handlers } = fakeIpc();
@@ -256,7 +262,7 @@ async function run(): Promise<void> {
       },
     };
     registerEmployeeSessionArchiveIpcHandlers(ipc, deps);
-    assert.equal(handlers.size, 3);
+    assert.equal(handlers.size, 4);
     const create = handlers.get('acfConsole:employeeSessionArchiveCreate');
     assert.ok(create);
     const created = await create({}, { threadId: THREAD_ID });
@@ -279,6 +285,22 @@ async function run(): Promise<void> {
     assert.equal((got as { ok: boolean }).ok, true);
     assert.equal(calls.length, 3);
 
+    const del = handlers.get('acfConsole:employeeSessionArchiveDelete');
+    assert.ok(del);
+    const deleted = await del({}, { id: ARCHIVE_ID });
+    assert.equal((deleted as { ok: boolean }).ok, true);
+    assert.equal(calls.length, 4);
+    assert.equal(calls[3].method, 'DELETE');
+    assert.equal(calls[3].path, `/api/employee-session-archives/${ARCHIVE_ID}`);
+    assert.equal(calls[3].body, undefined, 'DELETE 不带 body');
+
+    const badDel = await del({}, { id: 'not-a-uuid' });
+    assert.equal((badDel as { ok: boolean }).ok, false);
+    assert.equal(calls.length, 4, '非法 id 不得发 DELETE 请求');
+    const badDelShape = await del({}, null);
+    assert.equal((badDelShape as { ok: boolean }).ok, false);
+    assert.equal(calls.length, 4);
+
     const { ipc: deniedIpc, handlers: deniedHandlers } = fakeIpc();
     registerEmployeeSessionArchiveIpcHandlers(deniedIpc, {
       request: async () => ({ ok: false, error: '无权访问该员工会话归档' }),
@@ -288,6 +310,71 @@ async function run(): Promise<void> {
       { employeeId: EMPLOYEE_ID },
     );
     assert.deepEqual(denied, { ok: false, error: '无权访问该员工会话归档' });
+  });
+
+  await check('delete 入参：{id} 必填 UUID 形状；非对象/缺 id/注入串一律拒绝', async () => {
+    const ok = parseEmployeeSessionArchiveDeleteInput({ id: `  ${ARCHIVE_ID}  ` });
+    assert.ok(ok.ok);
+    assert.equal(ok.value.id, ARCHIVE_ID);
+    assert.equal(parseEmployeeSessionArchiveDeleteInput({}).ok, false);
+    assert.equal(parseEmployeeSessionArchiveDeleteInput({ id: 'abc' }).ok, false);
+    assert.equal(parseEmployeeSessionArchiveDeleteInput({ id: `${ARCHIVE_ID}/../x` }).ok, false);
+    assert.equal(parseEmployeeSessionArchiveDeleteInput(null).ok, false);
+    assert.equal(parseEmployeeSessionArchiveDeleteInput(ARCHIVE_ID).ok, false);
+    // 直接调用 deleteEmployeeSessionArchive（不经 IPC）也必须先校验、零请求。
+    const { deps, calls } = harness({ ok: true, data: row() });
+    const bad = await deleteEmployeeSessionArchive({ id: 'nope' }, deps);
+    assert.equal(bad.ok, false);
+    assert.equal(calls.length, 0);
+  });
+
+  await check('delete：DELETE 路径/无 body、返回被删行归一、错误归一与脱敏', async () => {
+    assert.equal(
+      buildEmployeeSessionArchiveDeletePath(ARCHIVE_ID),
+      `/api/employee-session-archives/${ARCHIVE_ID}`,
+    );
+    assert.equal(
+      buildEmployeeSessionArchiveDeletePath('a/b'),
+      `/api/employee-session-archives/${encodeURIComponent('a/b')}`,
+    );
+
+    const { deps, calls } = harness({ ok: true, data: row() });
+    const deleted = await deleteEmployeeSessionArchive({ id: ARCHIVE_ID }, deps);
+    assert.ok(deleted.ok);
+    assert.equal(deleted.data.id, ARCHIVE_ID);
+    assert.equal(deleted.data.threadId, THREAD_ID);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].method, 'DELETE');
+    assert.equal(calls[0].path, `/api/employee-session-archives/${ARCHIVE_ID}`);
+    assert.equal(calls[0].body, undefined);
+
+    // 404 同形错误（他人/不存在/重复删除）：文案原样可读，不区分。
+    const missing = harness({ ok: false, error: '会话归档 不存在或无权访问' });
+    const r = await deleteEmployeeSessionArchive({ id: ARCHIVE_ID }, missing.deps);
+    assert.deepEqual(r, { ok: false, error: '会话归档 不存在或无权访问' });
+    assert.equal(missing.calls[0].method, 'DELETE');
+
+    // 403 文案可读。
+    const denied = harness({ ok: false, error: '无权访问该员工会话归档' });
+    const rDenied = await deleteEmployeeSessionArchive({ id: ARCHIVE_ID }, denied.deps);
+    assert.deepEqual(rDenied, { ok: false, error: '无权访问该员工会话归档' });
+
+    // 抛异常 → 归一且脱敏（Bearer/JWT/password 不进 error）。
+    const throwing: EmployeeSessionArchiveDeps = {
+      request: async () => {
+        throw new Error('boom Bearer secret.token.value password=hunter2');
+      },
+    };
+    const rThrow = await deleteEmployeeSessionArchive({ id: ARCHIVE_ID }, throwing);
+    assert.equal(rThrow.ok, false);
+    assert.ok(!rThrow.error.includes('secret.token.value'));
+    assert.ok(!rThrow.error.includes('hunter2'));
+
+    // 响应形状不对（非归档行）→ 明确报格式异常，不编造成功。
+    const bad = harness({ ok: true, data: { deleted: true } });
+    const rBad = await deleteEmployeeSessionArchive({ id: ARCHIVE_ID }, bad.deps);
+    assert.equal(rBad.ok, false);
+    assert.ok(rBad.error.includes('格式异常'));
   });
 
   console.log(`employee-session-archive selftest ok (${cases} cases)`);

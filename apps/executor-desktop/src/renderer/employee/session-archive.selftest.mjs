@@ -5,11 +5,18 @@
  * 覆盖：
  *  ① 归档视图归一：行/信封/坏形状；archivedThreadIdsOf / archivedSessionIdsOf；
  *     archiveDisplayTitle（session title → summary 首行 → null）；
- *  ② 文案 zh/en 键位一致，且没有「撤销/取消归档」入口；
- *  ③ hook harness：openArchives 拉第 1 页、加载更多 page+1、错误可重试、
+ *  ② 文案 zh/en 键位一致；取消归档文案双语齐备且无「批量」语义；
+ *  ③ API 桥：deleteEmployeeSessionArchive 走 employeeSessionArchiveDelete({id})，
+ *     成功归一 / 错误信封原样 / 坏形状拒绝；
+ *  ④ hook harness：openArchives 拉第 1 页、加载更多 page+1、错误可重试、
  *     归档成功本地标记 + notice、缺 threadId 不请求、归档失败原样文案；
- *  ④ 归档抽屉渲染：标题/摘要/归档时间、空态、错误重试、无撤销按钮；
- *  ⑤ 组件护栏：二次确认「确认归档/取消」、归档后不删历史行（徽标）、无 undo。
+ *     取消归档成功 → 调 delete、行消失、归档列表与已归档集合刷新、notice；
+ *     取消归档失败 → 保留归档行/集合、返回可读错误；重试成功；并发互斥；
+ *     取消归档后可重新归档；
+ *  ⑤ 归档抽屉渲染：标题/摘要/归档时间、空态、错误重试、取消归档按钮；
+ *  ⑥ 抽屉交互：点「取消归档」→ 二次确认（确认取消归档 / 取消）→ 确认才调用；
+ *     取消不调用；失败保留行 + 可读错误 + 重试；成功后行消失；
+ *  ⑦ 组件护栏：无 dangerouslySetInnerHTML、无批量取消、接线到 hook。
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -65,6 +72,11 @@ const paging = loadTsModule(resolve(here, 'session-paging.ts'), {
 let passed = 0;
 function test(name, fn) {
   fn();
+  passed += 1;
+  console.log(`ok - ${name}`);
+}
+async function testAsync(name, fn) {
+  await fn();
   passed += 1;
   console.log(`ok - ${name}`);
 }
@@ -126,15 +138,35 @@ test('归档集合/标题：按 threadId 与 sessionId 去重，标题优先会�
   assert.equal(archiveView.archiveShortId(rows[0]), 'sess-1');
 });
 
-test('归档文案：zh/en 键位一致；无撤销/取消归档/恢复文案', () => {
+test('归档文案：zh/en 键位一致；取消归档文案双语齐备且无批量语义', () => {
   assert.deepEqual(
     Object.keys(archiveTexts.SESSION_ARCHIVE_TEXTS.zh).sort(),
     Object.keys(archiveTexts.SESSION_ARCHIVE_TEXTS.en).sort(),
   );
+  for (const key of [
+    'archive.unarchive',
+    'archive.unarchiveConfirm',
+    'archive.unarchiveHint',
+    'archive.unarchiveSuccess',
+    'archive.unarchiveFailed',
+    'archive.unarchiving',
+    'archive.unarchiveUnavailable',
+  ]) {
+    const zh = archiveTexts.SESSION_ARCHIVE_TEXTS.zh[key];
+    const en = archiveTexts.SESSION_ARCHIVE_TEXTS.en[key];
+    assert.equal(typeof zh, 'string', `${key} 应有中文文案`);
+    assert.equal(typeof en, 'string', `${key} 应有英文文案`);
+    assert.ok(zh.length > 0 && en.length > 0, `${key} 文案不得为空`);
+  }
+  assert.equal(archiveTexts.tSessionArchive('archive.unarchive'), '取消归档');
+  assert.equal(archiveTexts.tSessionArchive('archive.unarchiveConfirm'), '确认取消归档');
+  assert.ok(archiveTexts.tSessionArchive('archive.unarchiveHint').includes('不会被删除'));
+  assert.ok(archiveTexts.tSessionArchive('archive.unarchiveHint').includes('重新归档'));
   for (const dict of [archiveTexts.SESSION_ARCHIVE_TEXTS.zh, archiveTexts.SESSION_ARCHIVE_TEXTS.en]) {
     for (const [key, value] of Object.entries(dict)) {
       const text = typeof value === 'function' ? '' : value;
-      assert.ok(!/撤销|取消归档|恢复归档|unarchive|restore|undo/i.test(`${key} ${text}`), `不应有撤销语义：${key}`);
+      assert.ok(!/批量|全部取消|bulk|unarchiveAll|unarchive-all/i.test(`${key} ${text}`), `不应有批量取消语义：${key}`);
+      assert.ok(!/撤销归档|恢复归档|restore|undo/i.test(`${key} ${text}`), `取消归档不是撤销/恢复：${key}`);
     }
   }
   assert.notEqual(
@@ -143,7 +175,57 @@ test('归档文案：zh/en 键位一致；无撤销/取消归档/恢复文案', 
   );
 });
 
-/* ---------------------- ② 归档抽屉渲染 ---------------------- */
+/* ---------------------- ② API 桥：deleteEmployeeSessionArchive ---------------------- */
+
+async function apiBridgeTest() {
+  const calls = [];
+  let response = { ok: true, data: archiveRow(1) };
+  const bridge = {
+    employeeSessionArchiveDelete: async (input) => {
+      calls.push(['employeeSessionArchiveDelete', input]);
+      return response;
+    },
+  };
+  globalThis.window = { electronAPI: { acfConsole: bridge } };
+  const api = loadTsModule(resolve(here, 'api.ts'), {
+    '../ipc-error': { ipcErrorMessage: (err) => (err instanceof Error ? err.message : String(err ?? '')) },
+    '../acf-console/api': { getSession: async () => null },
+    './model': model,
+    './texts': loadTsModule(resolve(here, 'texts.ts'), { '../i18n': zhI18n }),
+    './employee-session-search-texts': searchTexts,
+    './employee-session-search-view': searchView,
+    './employee-session-archive-view': archiveView,
+    './session-paging': paging,
+  });
+
+  const removed = await api.deleteEmployeeSessionArchive('archive-1');
+  assert.equal(removed.id, 'archive-1');
+  assert.equal(removed.threadId, 'thread-1');
+  assert.deepEqual(calls[0], ['employeeSessionArchiveDelete', { id: 'archive-1' }]);
+
+  // 服务端 404/403 文案原样透出（不区分无权与不存在）。
+  response = { ok: false, error: '会话归档 archive-1 不存在或无权访问' };
+  await assert.rejects(
+    () => api.deleteEmployeeSessionArchive('archive-1'),
+    /不存在或无权访问/,
+  );
+
+  // 响应形状不对 → 明确报数据形状异常，不伪造成功。
+  response = { ok: true, data: { deleted: true } };
+  await assert.rejects(
+    () => api.deleteEmployeeSessionArchive('archive-1'),
+    /数据形状异常/,
+  );
+
+  // 桥缺失 → 可读错误（不炸整棵树）。
+  globalThis.window = { electronAPI: { acfConsole: {} } };
+  await assert.rejects(
+    () => api.deleteEmployeeSessionArchive('archive-1'),
+    /客户端桥接不可用/,
+  );
+}
+
+/* ---------------------- ③ 归档抽屉渲染（静态） ---------------------- */
 
 function renderArchiveDrawer(overrides = {}) {
   const ui = createUiStub(React.createElement);
@@ -171,19 +253,22 @@ function renderArchiveDrawer(overrides = {}) {
     onRefresh: () => {},
     onLoadMore: () => {},
     onOpenSession: () => {},
+    onUnarchive: async () => ({ ok: true }),
     ...overrides,
   };
   return renderToStaticMarkup(React.createElement(Drawer, props));
 }
 
-test('归档抽屉：显示会话标题/摘要/归档时间/总数，空态与错误重试，无撤销按钮', () => {
+test('归档抽屉：显示标题/摘要/归档时间/总数/取消归档，空态与错误重试', () => {
   const markup = renderArchiveDrawer();
   assert.ok(markup.includes('订单对账'), '应显示会话标题');
   assert.ok(markup.includes('摘要 1'), '应显示归档摘要');
   assert.ok(markup.includes('2026/12/25 08:00'), '应显示归档时间');
   assert.ok(markup.includes('共 1 条'));
   assert.ok(markup.includes('打开会话'));
-  assert.ok(!/撤销|取消归档|恢复归档/.test(markup), '归档视图不得出现撤销入口');
+  assert.ok(markup.includes('取消归档'), '归档行应有取消归档按钮');
+  assert.ok(!markup.includes('确认取消归档'), '初始不得直接处于二次确认态');
+  assert.ok(!markup.includes('正在取消归档'));
 
   const empty = renderArchiveDrawer({ archives: { data: [], loading: false, error: null }, total: 0 });
   assert.ok(empty.includes('还没有归档的会话'));
@@ -197,23 +282,40 @@ test('归档抽屉：显示会话标题/摘要/归档时间/总数，空态与�
 
   const more = renderArchiveDrawer({ hasMore: true });
   assert.ok(more.includes('加载更多'));
+
+  // 旧主进程/旧桥没有 onUnarchive：按钮禁用并提示更新，不静默失效。
+  const unsupported = renderArchiveDrawer({ onUnarchive: undefined });
+  assert.ok(unsupported.includes('取消归档'));
+  assert.ok(unsupported.includes('当前版本不支持取消归档'));
+  assert.ok(/<button[^>]*disabled=""[^>]*data-testid="employee-archive-unarchive"/.test(unsupported) ||
+    /<button[^>]*data-testid="employee-archive-unarchive"[^>]*disabled=""/.test(unsupported));
 });
 
-test('归档抽屉护栏：ESC、详情走 GET /:id、无 dangerouslySetInnerHTML、无撤销 API', () => {
+test('归档抽屉护栏：ESC、详情走 GET /:id、无 dangerouslySetInnerHTML、无批量取消 API', () => {
   const src = readFileSync(resolve(here, 'EmployeeArchiveDrawer.tsx'), 'utf8');
   assert.ok(src.includes("event.key !== 'Escape'"));
   assert.ok(src.includes('onOpenChange(false)'));
   assert.ok(src.includes('getEmployeeSessionArchive'), '详情应走 GET /:id');
   assert.ok(src.includes('onLoadMore'));
   assert.ok(!src.includes('dangerouslySetInnerHTML'));
-  assert.ok(!/archiveDelete|deleteEmployeeSessionArchive|unarchive|restoreArchive/i.test(src));
+  assert.ok(src.includes('confirmUnarchiveId'), '应有二次确认状态');
+  assert.ok(src.includes('archive.unarchiveConfirm'), '应渲染「确认取消归档」');
+  assert.ok(src.includes('archive.cancel'), '应渲染「取消」');
+  assert.ok(src.includes('onUnarchive(archive)'), '确认后才调用取消归档');
+  assert.ok(src.includes('archive.unarchiveFailed'), '失败应有可读提示');
+  assert.ok(src.includes('employee-archive-unarchive-retry'), '失败应可重试');
+  assert.ok(!/unarchiveAll|bulkUnarchive|batchUnarchive|批量取消/i.test(src), '不做批量取消');
+  assert.ok(!/deleteEmployeeSessionArchive/.test(src), '抽屉不直连桥：动作由 hook 传入');
+
   const moduleSrc = readFileSync(resolve(here, 'EmployeeModule.tsx'), 'utf8');
   assert.ok(moduleSrc.includes('EmployeeArchiveDrawer'));
   assert.ok(moduleSrc.includes('EmployeeSearchDrawer'));
   assert.ok(moduleSrc.includes('onOpenArchives={desk.openArchives}'));
+  assert.ok(moduleSrc.includes('onUnarchive={(archive) => desk.unarchiveSession(archive.id)}'), '应把取消归档动作传给抽屉');
+  assert.ok(moduleSrc.includes('unarchivingArchiveId={desk.unarchivingArchiveId}'));
 });
 
-test('中栏护栏：归档需二次确认、已归档徽标、历史行不删除、无撤销', () => {
+test('中栏护栏：归档需二次确认、已归档徽标、历史行不删除；中栏仍无取消归档入口', () => {
   const center = readFileSync(resolve(here, 'EmployeeCenter.tsx'), 'utf8');
   assert.ok(center.includes('confirmArchiveId'), '应有二次确认状态');
   assert.ok(center.includes('archive.confirm'), '应渲染「确认归档」');
@@ -223,14 +325,16 @@ test('中栏护栏：归档需二次确认、已归档徽标、历史行不删�
   assert.ok(center.includes('archivedThreadIds?.includes(session.threadId)'), '徽标按 threadId 匹配');
   assert.ok(center.includes('archivedSessionIds?.includes(session.sessionId)'), '旧数据按 sessionId 匹配');
   assert.ok(center.includes('visibleSessions.map'), '归档后会话仍在历史列表（不删行）');
-  assert.ok(!/撤销归档|取消归档|unarchive|restoreArchive/i.test(center));
+  assert.ok(!/撤销归档|取消归档|unarchive|restoreArchive/i.test(center), '中栏（历史列表）不提供取消归档：只在归档视图操作');
   const hook = readFileSync(resolve(here, 'useEmployeeDesk.ts'), 'utf8');
   assert.ok(hook.includes('archiveEmployeeSession'));
   assert.ok(hook.includes('archivedThreadIdsOf'));
-  assert.ok(!/unarchive|deleteEmployeeSessionArchive|restoreArchive/i.test(hook));
+  assert.ok(hook.includes('deleteEmployeeSessionArchive'));
+  assert.ok(hook.includes('unarchiveSession'));
+  assert.ok(hook.includes('refreshArchivedIds(employeeId, { keepCurrentUntilLoaded: true })'));
 });
 
-/* ---------------------- ③ hook harness ---------------------- */
+/* ---------------------- ④ 抽屉交互（二次确认 / 失败重试 / 成功） ---------------------- */
 
 function makeHookRunner() {
   const state = new Map();
@@ -298,9 +402,181 @@ function makeHookRunner() {
   };
 }
 
+function walk(node, out = []) {
+  if (node === null || node === undefined || typeof node === 'boolean') return out;
+  if (Array.isArray(node)) {
+    for (const child of node) walk(child, out);
+    return out;
+  }
+  if (typeof node !== 'object') return out;
+  out.push(node);
+  if (node.props?.children !== undefined) walk(node.props.children, out);
+  return out;
+}
+
+function textOf(node) {
+  if (node === null || node === undefined || typeof node === 'boolean') return '';
+  if (Array.isArray(node)) return node.map(textOf).join('');
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (typeof node === 'object' && node.props) return textOf(node.props.children);
+  return '';
+}
+
+function byTestId(tree, id) {
+  return walk(tree).filter((node) => node.props?.['data-testid'] === id);
+}
+
 const settle = async () => {
-  for (let i = 0; i < 5; i += 1) await new Promise((done) => setImmediate(done));
+  for (let i = 0; i < 6; i += 1) await new Promise((done) => setImmediate(done));
 };
+
+async function drawerInteractiveTest() {
+  const runner = makeHookRunner();
+  const reactStub = {
+    ...React,
+    __esModule: true,
+    default: React,
+    useState: (...args) => runner.hooks.useState(...args),
+    useEffect: (...args) => runner.hooks.useEffect(...args),
+    useMemo: (...args) => runner.hooks.useMemo(...args),
+    useCallback: (...args) => runner.hooks.useCallback(...args),
+    useRef: (...args) => runner.hooks.useRef(...args),
+  };
+  const ui = createUiStub(React.createElement);
+  const Drawer = loadTsModule(resolve(here, 'EmployeeArchiveDrawer.tsx'), {
+    react: reactStub,
+    'lucide-react': createLucideStub(React.createElement),
+    '../i18n': { formatLocaleDateTime: () => '2026/12/25 08:00' },
+    '../ui': ui,
+    './api': { employeeErrorMessage: (err) => (err instanceof Error ? err.message : String(err)) },
+    './employee-session-archive-view': archiveView,
+    './employee-session-archive-texts': archiveTexts,
+  }).default;
+  globalThis.window = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  };
+  const row1 = archiveView.normalizeEmployeeSessionArchiveView(archiveRow(1));
+  const row2 = archiveView.normalizeEmployeeSessionArchiveView(archiveRow(2));
+  const calls = [];
+  let result = { ok: true };
+  let failOnce = null;
+  const props = {
+    open: true,
+    onOpenChange: () => {},
+    employeeId: 'emp-1',
+    employeeName: '小安',
+    archives: { data: [row1, row2], loading: false, error: null },
+    total: 2,
+    hasMore: false,
+    loadingMore: false,
+    loadMoreError: null,
+    sessionTitles: { 'sess-1': '订单对账' },
+    onRefresh: () => {},
+    onLoadMore: () => {},
+    onOpenSession: () => {},
+    onUnarchive: async (archive) => {
+      calls.push(archive.id);
+      if (failOnce) {
+        const err = failOnce;
+        failOnce = null;
+        return { ok: false, error: err };
+      }
+      return result;
+    },
+  };
+  const render = () => runner.render(() => Drawer({ ...props }));
+  const rerender = async () => {
+    let tree = render();
+    runner.flush();
+    await settle();
+    tree = render();
+    runner.flush();
+    return tree;
+  };
+
+  await testAsync('抽屉交互：点「取消归档」只进入二次确认，不直接调用；「取消」退出确认', async () => {
+    let tree = await rerender();
+    assert.equal(byTestId(tree, 'employee-archive-unarchive').length, 2, '每行一个取消归档按钮');
+    assert.equal(byTestId(tree, 'employee-archive-unarchive-confirm').length, 0);
+
+    // 点第一行「取消归档」→ 只进入确认态
+    byTestId(tree, 'employee-archive-unarchive')[0].props.onClick();
+    tree = await rerender();
+    assert.equal(calls.length, 0, '第一次点击不得调用取消归档');
+    assert.equal(byTestId(tree, 'employee-archive-unarchive-confirm-box').length, 1);
+    assert.equal(byTestId(tree, 'employee-archive-unarchive-confirm').length, 1);
+    assert.equal(byTestId(tree, 'employee-archive-unarchive-cancel').length, 1);
+    const confirmText = textOf(byTestId(tree, 'employee-archive-unarchive-confirm-box')[0]);
+    assert.ok(confirmText.includes('确认取消归档'));
+    assert.ok(confirmText.includes('不会被删除'), '确认框应说明只取消归档、不删会话');
+    assert.ok(confirmText.includes('重新归档'), '确认框应说明之后可重新归档');
+    // 确认态下该行不再显示「取消归档」入口，另一行仍可发起
+    assert.equal(byTestId(tree, 'employee-archive-unarchive').length, 1);
+
+    // 点「取消」→ 退出确认态，不调用
+    byTestId(tree, 'employee-archive-unarchive-cancel')[0].props.onClick();
+    tree = await rerender();
+    assert.equal(calls.length, 0);
+    assert.equal(byTestId(tree, 'employee-archive-unarchive-confirm-box').length, 0);
+    assert.equal(byTestId(tree, 'employee-archive-unarchive').length, 2);
+  });
+
+  await testAsync('抽屉交互：确认后调用 onUnarchive(archive)；失败保留行 + 可读错误 + 重试；成功后行消失', async () => {
+    let tree = await rerender();
+    // 进入确认态并确认
+    byTestId(tree, 'employee-archive-unarchive')[0].props.onClick();
+    tree = await rerender();
+    failOnce = '会话归档 archive-1 不存在或无权访问';
+    byTestId(tree, 'employee-archive-unarchive-confirm')[0].props.onClick();
+    tree = await rerender();
+    assert.deepEqual(calls, ['archive-1']);
+    // 失败：行仍在、错误可读、提供重试
+    assert.equal(byTestId(tree, 'employee-archive-row').length, 2, '失败不得移除归档行');
+    const alert = byTestId(tree, 'employee-archive-unarchive-error');
+    assert.equal(alert.length, 1);
+    assert.ok(textOf(alert[0]).includes('不存在或无权访问'), '404 文案应可读');
+    assert.equal(byTestId(tree, 'employee-archive-unarchive-retry').length, 1);
+    assert.equal(byTestId(tree, 'employee-archive-unarchive-confirm-box').length, 0, '失败后退出确认态，可重试');
+
+    // 点重试 → 成功（父级移除该行）→ 行消失、错误清除
+    props.archives = { data: [row2], loading: false, error: null };
+    props.total = 1;
+    result = { ok: true };
+    byTestId(tree, 'employee-archive-unarchive-retry')[0].props.onClick();
+    tree = await rerender();
+    assert.deepEqual(calls, ['archive-1', 'archive-1']);
+    assert.equal(byTestId(tree, 'employee-archive-row').length, 1);
+    assert.equal(byTestId(tree, 'employee-archive-unarchive-error').length, 0);
+    assert.equal(byTestId(tree, 'employee-archive-unarchive-confirm-box').length, 0);
+  });
+
+  await testAsync('抽屉交互：不传 onUnarchive（旧桥）→ 按钮禁用且不调用；钩子异常归一为行内错误', async () => {
+    const saved = props.onUnarchive;
+    props.onUnarchive = undefined;
+    let tree = await rerender();
+    const btn = byTestId(tree, 'employee-archive-unarchive')[0];
+    assert.equal(btn.props.disabled, true, '无桥时取消归档按钮应禁用');
+    assert.ok(String(btn.props.title).includes('当前版本不支持取消归档'));
+    props.onUnarchive = async () => {
+      throw new Error('网络请求失败');
+    };
+    tree = await rerender();
+    byTestId(tree, 'employee-archive-unarchive')[0].props.onClick();
+    tree = await rerender();
+    byTestId(tree, 'employee-archive-unarchive-confirm')[0].props.onClick();
+    tree = await rerender();
+    const alert = byTestId(tree, 'employee-archive-unarchive-error');
+    assert.equal(alert.length, 1);
+    assert.ok(textOf(alert[0]).includes('网络请求失败'));
+    assert.equal(byTestId(tree, 'employee-archive-row').length, 1, '异常也不得移除归档行');
+    props.onUnarchive = saved;
+  });
+}
+
+/* ---------------------- ⑤ hook harness ---------------------- */
 
 async function hookTest() {
   const runner = makeHookRunner();
@@ -328,9 +604,15 @@ async function hookTest() {
     './texts': texts,
   });
 
-  const flags = { failList: null, failCreate: null, archiveItems: [archiveRow(0)] };
-  const calls = { list: [], create: [] };
-  const allRows = Array.from({ length: 45 }, (_, i) => archiveRow(i + 1));
+  const flags = {
+    failList: null,
+    failCreate: null,
+    failDelete: null,
+    deferDelete: false,
+    releaseDelete: null,
+  };
+  const calls = { list: [], create: [], delete: [] };
+  let allRows = Array.from({ length: 45 }, (_, i) => archiveRow(i + 1));
   const api = {
     __esModule: true,
     getEmployeeSession: async () => ({ authenticated: true }),
@@ -382,6 +664,19 @@ async function hookTest() {
       calls.create.push(threadId);
       if (flags.failCreate) throw new Error(flags.failCreate);
       return archiveRow(99, { threadId, sessionId: 'sess-1' });
+    },
+    deleteEmployeeSessionArchive: async (id) => {
+      calls.delete.push(id);
+      if (flags.deferDelete) {
+        await new Promise((done) => {
+          flags.releaseDelete = done;
+        });
+      }
+      if (flags.failDelete) throw new Error(flags.failDelete);
+      const idx = allRows.findIndex((row) => row.id === id);
+      if (idx < 0) throw new Error('会话归档不存在或无权访问');
+      const [removed] = allRows.splice(idx, 1);
+      return { ...removed, employeeId: 'emp-1' };
     },
     getEmployeeSessionArchive: async () => archiveRow(1),
   };
@@ -490,6 +785,80 @@ async function hookTest() {
   assert.equal(frame.archivingThreadId, null);
   flags.failCreate = null;
 
+  // ── 取消归档：成功 → delete 调用、行消失、归档列表与已归档集合刷新 ──
+  frame = runner.render(() => Hook(true));
+  const listBeforeDelete = calls.list.length;
+  const unarchiveOk = await frame.unarchiveSession('archive-1');
+  frame = runner.render(() => Hook(true));
+  assert.deepEqual(unarchiveOk, { ok: true });
+  assert.deepEqual(calls.delete, ['archive-1'], '应按归档 id 调 delete 桥');
+  assert.equal(frame.archives.data.some((r) => r.id === 'archive-1'), false, '成功后归档行应消失');
+  assert.equal(frame.archivesTotal, 44, '总数应随刷新更新');
+  assert.equal(frame.archivesHasMore, true);
+  assert.equal(frame.archivedThreadIds.includes('thread-1'), false, '已归档集合应移除该线程');
+  assert.equal(frame.archivedSessionIds.includes('sess-1'), false, '已归档集合应移除该会话');
+  assert.ok(frame.notice.includes('已取消归档'));
+  assert.equal(frame.unarchivingArchiveId, null);
+  const afterDeleteLists = calls.list.slice(listBeforeDelete);
+  assert.ok(afterDeleteLists.some((c) => c.pageSize === 100), '应刷新已归档徽标集合');
+  const lastList = afterDeleteLists.at(-1);
+  assert.equal(lastList.employeeId, 'emp-1');
+  assert.equal(lastList.page, 1, '刷新归档列表回第 1 页');
+  assert.equal(lastList.pageSize, 20);
+  assert.equal(frame.archives.data.length, 20);
+
+  // ── 取消归档失败：保留状态 + 返回可读错误；重试成功 ──
+  const row2 = frame.archives.data.find((r) => r.id === 'archive-2');
+  assert.ok(row2, 'archive-2 应仍在');
+  flags.failDelete = '会话归档 archive-2 不存在或无权访问';
+  const failedUnarchive = await frame.unarchiveSession(row2.id);
+  frame = runner.render(() => Hook(true));
+  assert.equal(failedUnarchive.ok, false);
+  assert.ok(failedUnarchive.error.includes('不存在或无权访问'), '失败应返回可读错误（404 与无权同形）');
+  assert.ok(frame.archives.data.some((r) => r.id === 'archive-2'), '失败保留归档行');
+  assert.equal(frame.archivesTotal, 44, '失败不改总数');
+  assert.ok(frame.archivedThreadIds.includes('thread-2'), '失败保留已归档集合');
+  assert.ok(frame.archivedSessionIds.includes('sess-2'));
+  assert.ok(frame.notice.includes('不存在或无权访问'));
+  assert.equal(frame.unarchivingArchiveId, null, '失败后应释放忙碌态');
+  flags.failDelete = null;
+
+  // 重试（传归档行对象也可）→ 成功
+  const retryOk = await frame.unarchiveSession(row2);
+  frame = runner.render(() => Hook(true));
+  assert.deepEqual(retryOk, { ok: true });
+  assert.equal(calls.delete.at(-1), 'archive-2');
+  assert.equal(frame.archives.data.some((r) => r.id === 'archive-2'), false);
+  assert.equal(frame.archivesTotal, 43);
+  assert.equal(frame.archivedThreadIds.includes('thread-2'), false);
+
+  // ── 并发互斥：第一条在飞时第二条直接失败且不发第二个请求 ──
+  flags.deferDelete = true;
+  const firstPending = frame.unarchiveSession('archive-3');
+  frame = runner.render(() => Hook(true));
+  assert.equal(frame.unarchivingArchiveId, 'archive-3', '在飞时应暴露忙碌行 id');
+  const deleteCountBefore = calls.delete.length;
+  const second = await frame.unarchiveSession('archive-4');
+  assert.equal(second.ok, false);
+  assert.equal(calls.delete.length, deleteCountBefore, '并发第二条不得发请求');
+  flags.releaseDelete();
+  const firstResult = await firstPending;
+  flags.deferDelete = false;
+  frame = runner.render(() => Hook(true));
+  assert.deepEqual(firstResult, { ok: true });
+  assert.equal(frame.archives.data.some((r) => r.id === 'archive-3'), false);
+  assert.equal(frame.unarchivingArchiveId, null);
+
+  // ── 取消归档后可重新归档同一线程（归档创建未被破坏） ──
+  const createBefore = calls.create.length;
+  const rearchived = await frame.archiveSession(target);
+  frame = runner.render(() => Hook(true));
+  assert.equal(rearchived, true);
+  assert.equal(calls.create.length, createBefore + 1);
+  assert.equal(calls.create.at(-1), 'thread-1');
+  assert.ok(frame.archivedThreadIds.includes('thread-1'));
+  assert.ok(frame.notice.includes('已归档'));
+
   frame.closeArchives();
   frame = runner.render(() => Hook(true));
   assert.equal(frame.archivesOpen, false);
@@ -497,9 +866,15 @@ async function hookTest() {
 
 /* ---------------------- run ---------------------- */
 
+await apiBridgeTest();
+passed += 1;
+console.log('ok - API 桥：deleteEmployeeSessionArchive 走 employeeSessionArchiveDelete({id})，错误/坏形状归一');
+
+await drawerInteractiveTest();
+
 await hookTest();
 passed += 1;
-console.log('ok - hook harness：归档列表/加载更多/错误重试/归档成功与失败/缺 threadId');
+console.log('ok - hook harness：归档列表/加载更多/错误重试/归档成功与失败/缺 threadId/取消归档成功与失败/重试/并发/再归档');
 
-assert.ok(passed >= 7, `用例数偏少：${passed}`);
+assert.ok(passed >= 11, `用例数偏少：${passed}`);
 console.log(`session-archive selftest: ${passed} passed`);

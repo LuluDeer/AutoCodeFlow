@@ -3,20 +3,26 @@
  * + 「保存到本机」入口（保存状态与提示由父级 SessionArtifactsSection 统一持有，
  * 行内按钮与对话框共用同一份 saving / notice，不会两处各说各话）。
  *
+ * C14 跟进：保存成功后，保存提示旁同处给「在本机定位」（复用 revealSavedArtifact
+ * 与 artifact-reveal-texts 的文案）。保存取消/失败不给定位入口；成功与失败都只回
+ * 一行短提示，不展示绝对路径。
+ *
  * 只读展示：文本来自 main 的 employeeArtifactPreview（后端 preview JSON，
  * 仅 text/* 才有 content）；本组件不做任何网络/文件访问。
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, FolderOpen } from 'lucide-react';
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui';
 import { formatArtifactSize, type EmployeeArtifactView } from './model';
 import { tArtifact } from './artifact-texts';
 import {
   describePreviewFailure,
   previewSessionArtifact,
+  revealSavedArtifact,
   type ArtifactNotice,
   type ArtifactPreviewOutcome,
 } from './artifact-actions';
+import { describeRevealOutcome, tArtifactReveal } from './artifact-reveal-texts';
 
 export interface ArtifactPreviewDialogProps {
   sessionId: string;
@@ -27,7 +33,11 @@ export interface ArtifactPreviewDialogProps {
   saving?: boolean;
   saveEnabled?: boolean;
   saveDisabledReason?: string | null;
-  saveNotice?: ArtifactNotice | null;
+  /**
+   * 保存结果提示：父级已按 artifactId 只把「属于当前产物」的那一条传进来；
+   * 这里仍接受可选 artifactId，用于在对话框内再兜底一次匹配。
+   */
+  saveNotice?: (ArtifactNotice & { artifactId?: string }) | null;
 }
 
 export function ArtifactPreviewDialog({
@@ -44,6 +54,9 @@ export function ArtifactPreviewDialog({
   const [loading, setLoading] = useState(false);
   const [outcome, setOutcome] = useState<ArtifactPreviewOutcome | null>(null);
   const seqRef = useRef(0);
+  /** C14 跟进：定位请求中标记（防重复点击）与一行结果提示。 */
+  const [revealing, setRevealing] = useState(false);
+  const [revealNotice, setRevealNotice] = useState<ArtifactNotice | null>(null);
 
   const load = useCallback(async (): Promise<void> => {
     if (!artifact) return;
@@ -66,9 +79,12 @@ export function ArtifactPreviewDialog({
       seqRef.current += 1;
       setOutcome(null);
       setLoading(false);
+      setRevealNotice(null);
       return;
     }
     if (!artifact) return;
+    // 换产物就收掉上一个产物的定位提示，别让提示串号。
+    setRevealNotice(null);
     void load();
     return () => {
       seqRef.current += 1;
@@ -77,6 +93,29 @@ export function ArtifactPreviewDialog({
 
   const failure = outcome !== null && !outcome.ok ? outcome : null;
   const success = outcome !== null && outcome.ok ? outcome : null;
+
+  // 定位入口：只有「保存成功」且提示确实属于当前产物时才出现——取消/失败一律不给。
+  const revealable =
+    artifact !== null &&
+    saveNotice?.tone === 'success' &&
+    (saveNotice.artifactId === undefined || saveNotice.artifactId === artifact.id);
+
+  /** 与产物行同一条桥、同一套文案：只送标识，结果归一一行为提示。 */
+  const onReveal = async (): Promise<void> => {
+    if (revealing || !artifact) return;
+    setRevealing(true);
+    setRevealNotice(null);
+    try {
+      const outcome = await revealSavedArtifact({
+        sessionId,
+        executionId: artifact.executionId,
+        name: artifact.name,
+      });
+      setRevealNotice(describeRevealOutcome(outcome));
+    } finally {
+      setRevealing(false);
+    }
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -145,6 +184,13 @@ export function ArtifactPreviewDialog({
               {saveNotice.message}
             </p>
           ) : null}
+          {revealable ? (
+            <ArtifactPreviewReveal
+              busy={revealing}
+              notice={revealNotice}
+              onReveal={() => void onReveal()}
+            />
+          ) : null}
           {artifact && onSave ? (
             <Button
               type="button"
@@ -164,5 +210,50 @@ export function ArtifactPreviewDialog({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+export interface ArtifactPreviewRevealProps {
+  /** 定位请求进行中：禁用按钮，避免同一产物重复请求。 */
+  busy: boolean;
+  notice: ArtifactNotice | null;
+  onReveal: () => void;
+}
+
+/**
+ * 「在本机定位」入口 + 一行结果提示（纯展示：busy / notice 由对话框持有，
+ * 因此两态都能按 props 直接核对）。文案与产物行同口径，提示里不含任何路径。
+ */
+export function ArtifactPreviewReveal({
+  busy,
+  notice,
+  onReveal,
+}: ArtifactPreviewRevealProps): React.JSX.Element {
+  return (
+    <>
+      {notice ? (
+        <p
+          role={notice.tone === 'error' ? 'alert' : 'status'}
+          className={
+            notice.tone === 'error'
+              ? 'mr-auto min-w-0 text-ui-xs text-danger'
+              : 'mr-auto min-w-0 text-ui-xs text-fg-muted'
+          }
+        >
+          {notice.message}
+        </p>
+      ) : null}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={busy}
+        data-testid="artifact-preview-reveal"
+        onClick={onReveal}
+      >
+        <FolderOpen className="size-3" aria-hidden="true" />
+        {tArtifactReveal('artifact.reveal.action')}
+      </Button>
+    </>
   );
 }

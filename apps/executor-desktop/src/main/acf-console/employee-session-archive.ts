@@ -1,12 +1,15 @@
 /**
- * C2 员工会话归档 —— 主进程数据层 + 3 个通道的注册段。
+ * C2 员工会话归档 —— 主进程数据层 + 4 个通道的注册段。
  *
  * 后端契约（对 admin-api session-archive controller/DTO 核对）：
- *   POST /api/employee-session-archives            {threadId, summary?} → 归档行
- *   GET  /api/employee-session-archives?employeeId=&page=&pageSize=
+ *   POST   /api/employee-session-archives          {threadId, summary?} → 归档行
+ *   GET    /api/employee-session-archives?employeeId=&page=&pageSize=
  *                                                  → {data, total, page, pageSize}
- *   GET  /api/employee-session-archives/:id       → 归档行
- * 后端**没有取消归档端点**：本模块不提供 undo/DELETE/PATCH，也不在客户端造。
+ *   GET    /api/employee-session-archives/:id     → 归档行
+ *   DELETE /api/employee-session-archives/:id     → 被删归档行（取消归档：线程恢复未归档）
+ * 取消归档只删归档记录，不删线程/会话；同一线程删除后可再次归档（唯一索引随行释放）。
+ * 归属判定在后端：不存在与无权同形 404（`EMPLOYEE_SESSION_ARCHIVE_NOT_FOUND`），
+ * 客户端不区分、原样透出（已脱敏）。
  *
  * 纪律：
  *  - 复用 operations.acfRequest 的 Bearer / 401 刷新 / 脱敏通道；
@@ -14,6 +17,7 @@
  *    IsUuidShape 同源），非法零请求；summary ≤4000（DTO 上限）且不静默截断；
  *  - page ≤10000、pageSize ≤100（后端 PageQueryDto 上限），越界夹紧；
  *  - 服务端 403/404 的错误文本原样透传（已脱敏），不区分「无权」与「不存在」；
+ *    DELETE 重复删除同样是 404（后端不给幂等 204），客户端据此提示可重试/刷新；
  *  - 错误串二次脱敏 + 截断，不把原始异常堆栈透给渲染层。
  *
  * 注册调用点（由 lead 在 main/acf-console/ipc.ts 里加一行）：
@@ -29,6 +33,7 @@ export const EMPLOYEE_SESSION_ARCHIVE_CHANNELS = {
   create: 'acfConsole:employeeSessionArchiveCreate',
   list: 'acfConsole:employeeSessionArchiveList',
   get: 'acfConsole:employeeSessionArchiveGet',
+  delete: 'acfConsole:employeeSessionArchiveDelete',
 } as const;
 
 export const EMPLOYEE_SESSION_ARCHIVE_PATH = '/api/employee-session-archives';
@@ -141,6 +146,16 @@ export function parseEmployeeSessionArchiveGetInput(input: unknown): ParseResult
   return { ok: true, value: { id } };
 }
 
+/** DELETE /:id 入参：id 必填 UUID（取消归档）。 */
+export function parseEmployeeSessionArchiveDeleteInput(
+  input: unknown,
+): ParseResult<{ id: string }> {
+  if (!isRecord(input)) return { ok: false, error: '取消归档参数非法' };
+  const id = uuidOf(input.id);
+  if (!id) return { ok: false, error: '取消归档参数非法：id' };
+  return { ok: true, value: { id } };
+}
+
 /** 列表 GET 路径：参数顺序固定，全部走 URLSearchParams 编码。 */
 export function buildEmployeeSessionArchiveListPath(
   input: EmployeeSessionArchiveListInput = {},
@@ -154,6 +169,11 @@ export function buildEmployeeSessionArchiveListPath(
 }
 
 export function buildEmployeeSessionArchiveGetPath(id: string): string {
+  return `${EMPLOYEE_SESSION_ARCHIVE_PATH}/${encodeURIComponent(id)}`;
+}
+
+/** DELETE /api/employee-session-archives/:id（与详情同路径，id 先 encode）。 */
+export function buildEmployeeSessionArchiveDeletePath(id: string): string {
   return `${EMPLOYEE_SESSION_ARCHIVE_PATH}/${encodeURIComponent(id)}`;
 }
 
@@ -263,6 +283,27 @@ export async function getEmployeeSessionArchive(
   return { ok: true, data: row };
 }
 
+/**
+ * DELETE /api/employee-session-archives/:id —— 取消归档。
+ *
+ * 成功返回被删归档行（后端 200 + 被删 DTO）；重复删除/他人/不存在都是同形 404，
+ * 错误串经脱敏后原样返回，由渲染层决定「刷新列表/重试提示」。
+ */
+export async function deleteEmployeeSessionArchive(
+  input: { id: string },
+  deps: EmployeeSessionArchiveDeps = {},
+): Promise<AcfResult<EmployeeSessionArchiveRow>> {
+  const parsed = parseEmployeeSessionArchiveDeleteInput(input);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  const result = await requestOf(deps, buildEmployeeSessionArchiveDeletePath(parsed.value.id), {
+    method: 'DELETE',
+  });
+  if (!result.ok) return { ok: false, error: redactEmployeeSessionError(result.error) };
+  const row = normalizeEmployeeSessionArchiveRow(result.data);
+  if (!row) return { ok: false, error: '会话归档响应格式异常' };
+  return { ok: true, data: row };
+}
+
 function asIpcResult<T>(
   result: AcfResult<T>,
 ): { ok: true; data: T } | { ok: false; error: string } {
@@ -272,7 +313,7 @@ function asIpcResult<T>(
 }
 
 /**
- * 注册 3 个字面量 channel（复用 ipc.ts 里已包好 sender 闸的 acfIpc）。
+ * 注册 4 个字面量 channel（复用 ipc.ts 里已包好 sender 闸的 acfIpc）。
  * 入参校验失败 → 直接 {ok:false,error} 且零请求。
  */
 export function registerEmployeeSessionArchiveIpcHandlers(
@@ -304,6 +345,16 @@ export function registerEmployeeSessionArchiveIpcHandlers(
     if (!parsed.ok) return { ok: false, error: parsed.error };
     try {
       return asIpcResult(await getEmployeeSessionArchive(parsed.value.id, deps));
+    } catch (err: unknown) {
+      return { ok: false, error: redactEmployeeSessionError(err) };
+    }
+  });
+
+  acfIpc.handle(EMPLOYEE_SESSION_ARCHIVE_CHANNELS.delete, async (_event, input: unknown) => {
+    const parsed = parseEmployeeSessionArchiveDeleteInput(input);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    try {
+      return asIpcResult(await deleteEmployeeSessionArchive(parsed.value, deps));
     } catch (err: unknown) {
       return { ok: false, error: redactEmployeeSessionError(err) };
     }

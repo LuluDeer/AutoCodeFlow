@@ -66787,6 +66787,43 @@
       }
     },
     "/employee-session-archives/{id}": {
+      "delete": {
+        "operationId": "SessionArchiveController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeSessionArchiveDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "取消归档（删除归档记录，线程恢复为未归档）",
+        "tags": [
+          "EmployeeSessionArchive"
+        ],
+        "x-i18n-en": {
+          "summary": "Unarchive (delete the archive record and restore the thread to unarchived)"
+        }
+      },
       "get": {
         "operationId": "SessionArchiveController_findOne",
         "parameters": [

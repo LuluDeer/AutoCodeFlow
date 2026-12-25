@@ -211,7 +211,7 @@ export async function archiveEmployeeSession(
   return view;
 }
 
-/** C2：我的员工会话归档列表（可按 employeeId 过滤；只读，无撤销）。 */
+/** C2：我的员工会话归档列表（可按 employeeId 过滤；可按员工/分页查看）。 */
 export async function listEmployeeSessionArchives(
   employeeId?: string,
   page?: number,
@@ -234,6 +234,21 @@ export async function getEmployeeSessionArchive(
 ): Promise<EmployeeSessionArchiveView> {
   const view = normalizeEmployeeSessionArchiveView(
     await callData('employeeSessionArchiveGet', [{ id }]),
+  );
+  if (!view) throw new Error(tEmployee('employee.error.badShape'));
+  return view;
+}
+
+/**
+ * C2：取消归档（DELETE /:id，走主进程 `employeeSessionArchiveDelete` 桥）。
+ * 成功返回被删归档行；失败抛 Error（404 与无权同形，文案原样可读）。
+ * 取消归档只删归档记录，线程/会话本体保留，可再次归档。
+ */
+export async function deleteEmployeeSessionArchive(
+  id: string,
+): Promise<EmployeeSessionArchiveView> {
+  const view = normalizeEmployeeSessionArchiveView(
+    await callData('employeeSessionArchiveDelete', [{ id }]),
   );
   if (!view) throw new Error(tEmployee('employee.error.badShape'));
   return view;

@@ -7042,7 +7042,8 @@ export interface paths {
         get: operations["SessionArchiveController_findOne"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** 取消归档（删除归档记录，线程恢复为未归档） */
+        delete: operations["SessionArchiveController_remove"];
         options?: never;
         head?: never;
         patch?: never;
@@ -42071,6 +42072,27 @@ export interface operations {
         };
     };
     SessionArchiveController_findOne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeSessionArchiveDto"];
+                };
+            };
+        };
+    };
+    SessionArchiveController_remove: {
         parameters: {
             query?: never;
             header?: never;

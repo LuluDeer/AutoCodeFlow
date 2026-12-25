@@ -14,6 +14,20 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-25 · R64 / Wave 27 附件摘录与归档撤销）
+
+| 项 | 内容 |
+|---|---|
+| 范围 | 38 个文件（7 新 / 31 改），+4,126 / -94；`apps/executor-desktop` 29 + `apps/admin-api`（归档 DELETE）+ OpenAPI 生成物（openapi/api-types/api-reference/baseline）+ docs。 |
+| C5-A 附件文本摘录 | 新 channel `acfConsole:employeeLocalFileExcerpt`（`{sessionId}`）：建票 → bind → 原生选文件/确认（「将把该文件前 2000 字符附入发给员工的消息」）→ decision → 仅 approved 后读文本 → 返回 `{status:'excerpt',name,text,truncated}`；**不调 `/answer`（无模型调用）**，票据留 approved 至过期；2000 字符码点安全截断；`employee-local-attachment.ts` 引用块 `【附件：…】…【附件结束】` 拼进 draft（≤4000 预算、剩余 <40 拒绝、不自动发送）；SessionComposer 加 Paperclip 按钮；`employee-local-file-access.ts` 最小导出 helper。主进程 19 + 渲染 18。 |
+| C2 归档撤销 | `DELETE /api/employee-session-archives/:id` → 200 被删归档行；404 同形（不存在/他人/重复删除）；`remove(id,user)` 同 findOne 归属口径（ADMIN 可越过属主；条件删除 affected=0 → 404）；删除后可重新归档。后端 2 suites / 28 tests（含真 PG 9）。桌面 channel `acfConsole:employeeSessionArchiveDelete`；`useEmployeeDesk.unarchiveSession` 本地移除 + 清理 archivedThreadIds/archivedSessionIds + 刷新；`EmployeeArchiveDrawer` 行内二次确认「取消归档」、失败可重试；旧桥缺方法禁用并提示。主进程 9 + 渲染 11。 |
+| C11 能力 join | `my-devices-view.ts` 接受 `executors`（listMyExecutors 的 data），按 node.executorId 大小写不敏感 join capabilities（node 自带优先；空数组=empty、未匹配=missing 未回传）；`MyDevicesCard` 并行拉 listMyNodes + listMyExecutors，后者失败不升级整卡错误。54 例 selftest（+12）。未改中台 DTO。 |
+| C14 预览定位 | `artifact-preview.tsx` 保存成功（tone=success 且属当前产物）显示「在本机定位」→ `revealSavedArtifact`；取消/失败不显示、busy 禁用、关闭/换产物清提示。`artifact-reveal.selftest` 18→22。 |
+| 调研 r63 | `/Users/zou/project/opensource/notes/客户端与执行器缺口-r63.md`（216 行，15 候选 P0 3 / P1 6 / P2 6）。P0：C1 通知中心补 stalled 源、C3 员工会话重命名/重新生成标题（后端 session-title 已就绪）、C4 runtime-manifest.json 无生成方/未进 extraResources。推荐下一批：①C4 runtime-manifest → ②C3 重命名 → ③C1+C2 通知中心 → ④C5 渲染进程崩溃恢复次数闸门 → ⑤C9 会话审批历史只读 → ⑥C8 @引用 → ⑦C6 发送幂等键 clientMessageId → ⑧C7 二进制附件 ADR。 |
+| 接线/生成物 | ipc.ts 注册 excerpt handler；preload 加 `employeeLocalFileExcerpt`、`employeeSessionArchiveDelete`；electron-api.d.ts 同步；package.json 登记 attachment/excerpt selftest；OpenAPI 导出后补 1 条英文映射 → x-i18n-en 5741；response-schema 822/946；API 参考 973 行；api-types 重生；跨面守卫全通过；`check-desktop-selftests-wired` 127/155。 |
+| 验证（最高第 2 级 + 后端真 PG） | `make check` **18/18**；desktop typecheck renderer/main/selftest 0 错；`test:renderer`、`test:main` exit 0；新 selftest 19/9/18/22/54/11；后端 session-archive 2 suites 28 tests（含真 PG 9）；`check:user-facing-language`、`check:mutation-residue` 通过（14 行同行豁免）；`check:size-caps` 本轮新增清零（excerpt selftest 压回 300、my-devices selftest 与 EmployeeArchiveDrawer 头部 ALLOW）；全量 `test:guards:chain` 复跑 **12/157 段失败全部为既有存量**，本轮无新增红。**未做**真 Electron 第 4 级验收。 |
+| 边界 | C5-A 未真机（原生对话框/bind/decision），postTicket 镜像实现，票据留 approved 至过期，摘录含「【附件结束】」边界歧义（观感）；C2 客户端未真机、并发删除未真 PG 压测；C11 能力真值未实测、悬空 executorId 落 missing；C14 仅内存替身。 |
+
 ## 本次交接（2026-12-25 · R63 / Wave 26 会话性能与客户端体验）
 
 | 项 | 内容 |

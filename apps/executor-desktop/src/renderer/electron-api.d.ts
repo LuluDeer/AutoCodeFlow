@@ -548,6 +548,7 @@ export interface AcfConsoleBridge {
     pageSize?: number;
   }) => Promise<AcfConsoleResult<unknown>>;
   employeeSessionArchiveGet: (input: { id: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeSessionArchiveDelete: (input: { id: string }) => Promise<AcfConsoleResult<unknown>>;
   employeeAuditResource: (input: {
     resource: 'employee' | 'employee_grant' | 'employee_grant_request';
     resourceId: string;
@@ -562,6 +563,9 @@ export interface AcfConsoleBridge {
   employeeLocalFileAsk: (input: {
     sessionId: string;
     question: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeLocalFileExcerpt: (input: {
+    sessionId: string;
   }) => Promise<AcfConsoleResult<unknown>>;
   employeeLocalDirectoryAsk: (input: {
     sessionId: string;

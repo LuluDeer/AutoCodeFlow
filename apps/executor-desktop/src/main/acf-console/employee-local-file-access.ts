@@ -60,10 +60,30 @@ import {
 } from './employee-local-file-access-pure';
 
 /**
+ * 原生选择器 + 确认框的双语文案形状。
+ *
+ * 抽成接口是为了让**第二条复用本文件「openEmployeeFileAccess」的通道**
+ * （C5 附件摘录 employee-local-file-excerpt.ts）能换成自己的文案，而不是
+ * 复制一份 pick/confirm/isCurrent 接线。
+ */
+export interface EmployeeFileConsentCopy {
+  /** 系统文件选择器标题。 */
+  picker: string;
+  /** 确认框标题。 */
+  title: string;
+  /** 确认框首行（员工名 + 文件名）。 */
+  request: (employeeName: string, fileName: string) => string;
+  /** 确认框补充说明。 */
+  detail: string;
+  /** 按钮顺序固定：[拒绝, 允许]，下标 1 才是批准。 */
+  buttons: string[];
+}
+
+/**
  * 原生确认框双语文案（与 workbench 运行时的文案同义：员工名 + 文件名 +
  * 「正文和问题会发给中台配置的模型」，按钮 拒绝 / 允许并提问）。
  */
-const COPY = {
+const COPY: Record<UiLocale, EmployeeFileConsentCopy> = {
   zh: {
     title: '允许本地文件访问？',
     picker: '选择要用于问答的 UTF-8 文本文件',
@@ -132,7 +152,7 @@ function configuredAdminApiUrl(): unknown {
 }
 
 /** 桌面界面语言设置（读不到时按 auto 走系统语言判定，仅影响对话框文案）。 */
-function configuredUiLanguage(): unknown {
+export function configuredUiLanguage(): unknown {
   try {
     return bindingStore()?.get('uiLanguage');
   } catch {
@@ -147,7 +167,7 @@ function configuredUiLanguage(): unknown {
  * controller 的 `POST /sessions/:sessionId` 只认路径参数与登录 JWT。
  * 失败**不**回显中台原文（可能含内部错误码/主体信息），只回静态可操作文案。
  */
-async function createEmployeeLocalFileTicket(
+export async function createEmployeeLocalFileTicket(
   sessionId: string,
 ): Promise<EmployeeLocalFileTicketOutcome> {
   try {
@@ -170,10 +190,11 @@ async function pickEmployeeFile(
   window: BrowserWindow,
   locale: UiLocale,
   signal: AbortSignal,
+  copy: EmployeeFileConsentCopy = COPY[locale],
 ): Promise<EmployeeFileSelection> {
   if (!supportsSecureEmployeeFileReads()) return { status: 'unsupported' };
   const picked = await dialog.showOpenDialog(window, {
-    title: COPY[locale].picker,
+    title: copy.picker,
     properties: ['openFile', 'noResolveAliases'],
   });
   if (signal.aborted || picked.canceled || picked.filePaths.length !== 1) {
@@ -190,8 +211,8 @@ function confirmEmployeeFileAccess(
   fileName: string,
   locale: UiLocale,
   signal: AbortSignal,
+  copy: EmployeeFileConsentCopy = COPY[locale],
 ): Promise<number> {
-  const copy = COPY[locale];
   return dialog.showMessageBox(window, {
     type: 'question',
     title: copy.title,
@@ -266,11 +287,12 @@ function readFrameUrl(frame: WebFrameMain | null): string | null {
  * 独立窗口与 `/workbench` 页），以及把票据到期时间也并入 `isCurrent`。
  * 其余（baseUrl 口径、登录态、节点绑定、令牌信封、失效观察）同强度。
  */
-function openEmployeeFileAccess(
+export function openEmployeeFileAccess(
   window: BrowserWindow,
   frame: WebFrameMain,
   locale: UiLocale,
   ticket: EmployeeLocalFileTicket,
+  copy: EmployeeFileConsentCopy = COPY[locale],
 ): EmployeeFileAccessRequest | null {
   const baseUrl = employeeFileAccessBaseUrl(configuredAdminApiUrl());
   const context = getActiveContext();
@@ -332,15 +354,15 @@ function openEmployeeFileAccess(
     machineToken,
     isCurrent,
     fetch: getAcfFetchImpl(),
-    pick: (signal) => pickEmployeeFile(window, locale, signal),
+    pick: (signal) => pickEmployeeFile(window, locale, signal, copy),
     confirm: (employeeName, fileName, signal) =>
-      confirmEmployeeFileAccess(window, employeeName, fileName, locale, signal),
+      confirmEmployeeFileAccess(window, employeeName, fileName, locale, signal, copy),
     observeInvalidation: (invalidate) => observeRequestInvalidation(window, isCurrent, invalidate),
   };
 }
 
 /** 本次 IPC 事件的发送方目标（sender 与窗口 pairwise 对齐后才返回）。 */
-interface SenderTarget {
+export interface SenderTarget {
   window: BrowserWindow;
   frame: WebFrameMain;
 }
@@ -349,7 +371,7 @@ interface SenderTarget {
  * sender 收窄：窗口必须仍存活、sender 就是该窗口的 webContents、且事件来自
  * 该窗口当前主 frame（子 frame 无此能力）。每次调用都重新判定（票据创建前后各一次）。
  */
-function resolveSenderTarget(event: unknown): SenderTarget | null {
+export function resolveSenderTarget(event: unknown): SenderTarget | null {
   try {
     const sender = (event as { sender?: Electron.WebContents } | null)?.sender;
     const frame = (event as { senderFrame?: WebFrameMain | null } | null)?.senderFrame;
@@ -364,7 +386,7 @@ function resolveSenderTarget(event: unknown): SenderTarget | null {
   }
 }
 
-function stillSendable(target: SenderTarget | null): target is SenderTarget {
+export function stillSendable(target: SenderTarget | null): target is SenderTarget {
   if (!target) return false;
   try {
     return (

@@ -2,9 +2,14 @@
  * C11（Wave 26）：「我的设备」多设备只读卡片（loader 外壳 + 展示体）。
  *
  * 只读：拉 `GET /api/nodes/mine`（经 `acfConsole.listMyNodes` 只读桥）与本机
- * `personalNode.getStatus()`（跨桥只露 nodeId 前 8 位），交给纯函数
- * `buildMyDevicesView()` 生成视图后渲染。**没有任何写操作**：不解绑、不吊销、
- * 不远程控制、不改设备状态；唯一可点的控件是「重新读取」（只重发读请求）。
+ * `personalNode.getStatus()`（跨桥只露 nodeId 前 8 位），**同时**拉
+ * `GET /api/executors/mine`（`acfConsole.listMyExecutors`）作能力旁路——node/mine
+ * 不带能力清单，按 `node.executorId` 从执行器行 join 出来，远端设备才有能力可显示。
+ * 三份数据交给纯函数 `buildMyDevicesView()` 生成视图后渲染。**没有任何写操作**：
+ * 不解绑、不吊销、不远程控制、不改设备状态；唯一可点的控件是「重新读取」（只重发读请求）。
+ *
+ * 降级：executors/mine 通道缺失、抛错、坏形状都只让**能力列**退回「中台未回传能力清单」，
+ * 设备列表照常渲染（读取失败 ≠ 没有能力）。
  *
  * 桥在**调用时刻**从 `window.electronAPI` 动态读取：桥缺失 / 类型不是函数时
  * 走 `unavailable` 状态，返回 `null`/不抛错，不崩渲染层。loader 可注入
@@ -26,9 +31,11 @@ export interface MyDevicesResultLike {
   error?: unknown;
 }
 
-/** 读桥替身：两个方法都可缺省（缺哪个就按「没有这条通道」处理）。 */
+/** 读桥替身：三个方法都可缺省（缺哪个就按「没有这条通道」处理）。 */
 export interface MyDevicesLoader {
   listNodes?: () => Promise<unknown>;
+  /** executors/mine：只用来给每行 join 能力清单；缺省或失败 → 能力列降级为未回传。 */
+  listExecutors?: () => Promise<unknown>;
   getLocalStatus?: () => Promise<unknown>;
 }
 
@@ -88,11 +95,40 @@ export function readBridgeLoader(): MyDevicesLoader | null {
   const personal = api?.personalNode;
   const listNodes =
     typeof acf?.listMyNodes === 'function' ? (): Promise<unknown> => acf.listMyNodes() : undefined;
+  const listExecutors =
+    typeof acf?.listMyExecutors === 'function'
+      ? (): Promise<unknown> => acf.listMyExecutors()
+      : undefined;
   const getLocalStatus =
     typeof personal?.getStatus === 'function'
       ? (): Promise<unknown> => personal.getStatus()
       : undefined;
-  return listNodes || getLocalStatus ? { listNodes, getLocalStatus } : null;
+  return listNodes || listExecutors || getLocalStatus
+    ? { listNodes, listExecutors, getLocalStatus }
+    : null;
+}
+
+/**
+ * 发起能力旁路读取并**就地吞掉**失败：返回的 Promise 永不 reject（失败为 null），
+ * 因此即使设备列表先失败提前返回，也不会留下 unhandled rejection。
+ */
+function startExecutorList(loader: MyDevicesLoader | null | undefined): Promise<unknown> | null {
+  const listExecutors = loader?.listExecutors;
+  if (typeof listExecutors !== 'function') return null;
+  try {
+    return Promise.resolve(listExecutors()).then(
+      (value) => value,
+      () => null,
+    );
+  } catch {
+    return Promise.resolve(null); // 同步抛（替身直接 throw）同样只降级
+  }
+}
+
+/** executors/mine 信封 → data；`ok:false` / 坏形状一律 null（能力列降级，不升级成 error）。 */
+function executorDataOf(response: unknown): unknown {
+  if (!isRecord(response) || response.ok !== true) return null;
+  return response.data;
 }
 
 /**
@@ -105,6 +141,8 @@ export function readBridgeLoader(): MyDevicesLoader | null {
  *  - `ready`：`view` 非空；列表为空时 `view.state === 'empty'`。
  *
  * 本机状态的失败**不影响**列表读取：拿不到前缀只是不标本机（noticeKey 说明）。
+ * executors/mine 的失败/缺失同样只影响能力列（退回 `missing` → 显示「未回传」），
+ * 状态仍是 `ready`。
  */
 export async function loadMyDevices(
   loader: MyDevicesLoader | null | undefined,
@@ -114,6 +152,9 @@ export async function loadMyDevices(
   if (typeof listNodes !== 'function') {
     return { view: null, state: 'unavailable', error: null, loadedAt: null };
   }
+
+  // 能力旁路与设备列表**同时**发起（并行），它不参与状态判定，只喂能力列。
+  const executorsPromise = startExecutorList(loader);
 
   let response: unknown;
   try {
@@ -137,9 +178,12 @@ export async function loadMyDevices(
     /* 本机节点状态不可用：按未知处理（不标本机，不中断列表） */
   }
 
+  const executors = executorsPromise === null ? null : executorDataOf(await executorsPromise);
+
   const now = options.now?.() ?? new Date();
   const view = buildMyDevicesView({
     nodes: response.data,
+    executors,
     localNodeId,
     now,
     locale: options.locale ?? 'zh',
@@ -185,6 +229,7 @@ export function DeviceCapabilityCell({ device }: { device: MyDeviceRowView }): R
     <div
       data-testid="my-device-capabilities"
       data-state={device.capabilities.snapshot}
+      data-source={device.capabilitiesSource}
       className="space-y-1"
     >
       {countText ? (

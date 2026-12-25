@@ -67,6 +67,10 @@ function stripComments(source) {
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '');
 }
+/** 去标签只留可见文本：核对「提示里没有路径」要看文本，闭合标签本身就带 '/'。 */
+function visibleText(html) {
+  return html.replace(/<[^>]*>/g, '');
+}
 async function test(name, fn) {
   await fn();
   passed += 1;
@@ -309,6 +313,215 @@ await test('文案：C14 键位 zh/en 严格一致', () => {
   for (const key of zh) check(en.includes(key), `en 缺少键 ${key}`);
   check(revealTexts.tArtifactReveal('artifact.reveal.action').length > 0, '按钮文案不应为空');
 });
+
+// ── 渲染层（内存替身，无 Electron / 无浏览器）────────────────────────────────
+// 预览对话框保存成功后要出「在本机定位」：react-dom/server 核对按钮的出现条件与
+// 提示结构，并按捕获到的 onClick 真调一次压缩后的桥（入参只许三段标识）。
+const React = await import('react');
+const { renderToStaticMarkup } = await import('react-dom/server');
+
+function loadTsxModule(file, deps) {
+  const source = readFileSync(file, 'utf8');
+  const js = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      jsx: ts.JsxEmit.React,
+    },
+    fileName: file,
+  }).outputText;
+  const mod = { exports: {} };
+  const requireShim = (spec) => {
+    if (Object.prototype.hasOwnProperty.call(deps, spec)) return deps[spec];
+    throw new Error(`artifact-reveal selftest(render): ${file} 出现未注入依赖 ${spec}`);
+  };
+  new Function('exports', 'module', 'require', js)(mod.exports, mod, requireShim);
+  return mod.exports;
+}
+
+/** 每次渲染时捕获 Button 的全部 props，便于按 data-testid 找到按钮并真调 onClick。 */
+const renderedButtons = [];
+const reactStub = {
+  __esModule: true,
+  default: React.default ?? React,
+  useState: React.useState,
+  useEffect: React.useEffect,
+  useCallback: React.useCallback,
+  useRef: React.useRef,
+  createElement: React.createElement,
+  Fragment: React.Fragment,
+};
+const lucideStub = new Proxy(
+  {},
+  { get: (_target, name) => () => React.createElement('svg', { 'data-icon': String(name) }) },
+);
+const uiStub = {
+  Button: (props) => {
+    renderedButtons.push(props);
+    return React.createElement(
+      'button',
+      {
+        type: props.type,
+        disabled: props.disabled,
+        title: props.title,
+        'data-testid': props['data-testid'],
+        onClick: props.onClick,
+      },
+      props.children,
+    );
+  },
+  Dialog: (props) => (props.open ? React.createElement('div', null, props.children) : null),
+  DialogContent: (props) => React.createElement('div', null, props.children),
+  DialogHeader: (props) => React.createElement('div', null, props.children),
+  DialogTitle: (props) => React.createElement('h2', null, props.children),
+  DialogDescription: (props) => React.createElement('p', null, props.children),
+};
+const preview = loadTsxModule(resolve(here, 'artifact-preview.tsx'), {
+  react: reactStub,
+  'lucide-react': lucideStub,
+  '../ui': uiStub,
+  './model': { formatArtifactSize: (bytes) => `${bytes} B` },
+  './artifact-texts': artifactTexts,
+  './artifact-actions': actions,
+  './artifact-reveal-texts': revealTexts,
+});
+
+const REVEAL_LABEL = revealTexts.tArtifactReveal('artifact.reveal.action');
+const PREVIEW_ARTIFACT = {
+  id: 'artifact-1',
+  name: 'report.txt',
+  contentType: 'text/plain',
+  sizeBytes: 5,
+  executionId: EXEC,
+};
+
+function renderPreviewDialog(over = {}) {
+  renderedButtons.length = 0;
+  return renderToStaticMarkup(
+    React.createElement(preview.ArtifactPreviewDialog, {
+      sessionId: SESSION,
+      artifact: PREVIEW_ARTIFACT,
+      open: true,
+      onOpenChange: () => {},
+      onSave: () => {},
+      saving: false,
+      saveEnabled: true,
+      saveDisabledReason: null,
+      saveNotice: null,
+      ...over,
+    }),
+  );
+}
+
+await test('渲染（内存替身）：预览对话框保存成功后给「在本机定位」，点击只送标识调 reveal', async () => {
+  const previousWindow = globalThis.window;
+  const calls = [];
+  try {
+    globalThis.window = {
+      electronAPI: {
+        acfConsole: {
+          employeeArtifactReveal: async (payload) => {
+            calls.push(payload);
+            return { ok: true, data: { ok: true, revealed: true } };
+          },
+        },
+      },
+    };
+    const html = renderPreviewDialog({
+      saveNotice: { tone: 'success', message: '已保存 report.txt', artifactId: PREVIEW_ARTIFACT.id },
+    });
+    check(html.includes('data-testid="artifact-preview-reveal"'), '保存成功后应渲染定位按钮');
+    check(html.includes(REVEAL_LABEL), '按钮应复用「在本机定位」文案');
+    check(!html.includes(SAVED_PATH) && !html.includes('/Users'), '对话框不得展示绝对路径');
+
+    const revealButton = renderedButtons.find((p) => p['data-testid'] === 'artifact-preview-reveal');
+    check(revealButton !== undefined, '应能捕获定位按钮');
+    check(revealButton.disabled === false, '空闲时定位按钮应可点');
+
+    revealButton.onClick();
+    await new Promise((done) => setTimeout(done, 0));
+    check(calls.length === 1, `点击应调用一次 reveal，实际 ${calls.length}`);
+    check(
+      Object.keys(calls[0]).sort().join(',') === 'executionId,name,sessionId',
+      `reveal 入参只应是三段标识，实际 ${Object.keys(calls[0]).join(',')}`,
+    );
+    check(
+      calls[0].sessionId === SESSION && calls[0].executionId === EXEC && calls[0].name === 'report.txt',
+      '应定位当前预览的这个产物',
+    );
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});
+
+await test('渲染（内存替身）：保存取消/失败、无提示、别的产物提示都不给定位按钮', () => {
+  const cases = [
+    ['取消保存', { tone: 'neutral', message: '已取消保存（artifact.save.cancelled）' }],
+    ['保存失败', { tone: 'error', message: '保存失败，请稍后重试' }],
+    ['没有保存提示', null],
+    ['提示属于别的产物', { tone: 'success', message: '已保存 other.txt', artifactId: 'artifact-2' }],
+  ];
+  for (const [label, saveNotice] of cases) {
+    const html = renderPreviewDialog({ saveNotice });
+    check(!html.includes('data-testid="artifact-preview-reveal"'), `${label} 不应渲染定位按钮`);
+    check(
+      renderedButtons.every((p) => p['data-testid'] !== 'artifact-preview-reveal'),
+      `${label} 不应创建定位按钮`,
+    );
+  }
+
+  // 父级已按 artifactId 过滤；提示没带 artifactId 时按「属于当前产物」处理。
+  const noId = renderPreviewDialog({ saveNotice: { tone: 'success', message: '已保存 report.txt' } });
+  check(noId.includes('data-testid="artifact-preview-reveal"'), '缺 artifactId 的成功提示仍应给定位按钮');
+  check(noId.includes(artifactTexts.tArtifact('artifact.action.save')), '保存按钮应保留');
+  check(noId.includes(artifactTexts.tArtifact('artifact.preview.close')), '关闭按钮应保留');
+});
+
+await test('渲染（内存替身）：定位短提示成功/失败两态可读，请求中按钮禁用', () => {
+  const failedHtml = renderToStaticMarkup(
+    React.createElement(preview.ArtifactPreviewReveal, {
+      busy: false,
+      notice: revealTexts.describeRevealOutcome({ ok: false, code: 'not_saved', error: 'not_saved' }),
+      onReveal: () => {},
+    }),
+  );
+  check(failedHtml.includes('role="alert"'), '失败提示应是 alert');
+  check(failedHtml.includes(revealTexts.artifactRevealFailureText('not_saved')), '失败提示应是人话');
+  check(!visibleText(failedHtml).includes('/'), '失败提示文本不得出现路径分隔符');
+  check(failedHtml.includes('data-testid="artifact-preview-reveal"'), '失败后按钮仍在（可重试）');
+
+  const doneHtml = renderToStaticMarkup(
+    React.createElement(preview.ArtifactPreviewReveal, {
+      busy: false,
+      notice: revealTexts.describeRevealOutcome({ ok: true, revealed: true }),
+      onReveal: () => {},
+    }),
+  );
+  check(doneHtml.includes('role="status"'), '成功提示应是 status');
+  check(!visibleText(doneHtml).includes('/'), '成功提示文本不得出现路径分隔符');
+
+  const busyHtml = renderToStaticMarkup(
+    React.createElement(preview.ArtifactPreviewReveal, { busy: true, notice: null, onReveal: () => {} }),
+  );
+  check(busyHtml.includes('disabled'), '请求中按钮应禁用（防重复点击）');
+  const idleHtml = renderToStaticMarkup(
+    React.createElement(preview.ArtifactPreviewReveal, { busy: false, notice: null, onReveal: () => {} }),
+  );
+  check(!idleHtml.includes('disabled'), '空闲时按钮不应禁用');
+});
+
+await test('静态护栏：预览对话框复用 reveal 桥与文案，且不碰路径', () => {
+  const dialog = stripComments(readFileSync(resolve(here, 'artifact-preview.tsx'), 'utf8'));
+  check(dialog.includes('revealSavedArtifact('), '对话框应调用定位桥');
+  check(dialog.includes('describeRevealOutcome('), '对话框应复用定位结果文案');
+  check(dialog.includes("tArtifactReveal('artifact.reveal.action')"), '应复用「在本机定位」文案');
+  check(dialog.includes("saveNotice?.tone === 'success'"), '定位按钮只在保存成功时出现');
+  check(dialog.includes('revealing'), '应有请求中防重复标记');
+  check(!dialog.includes('filePath'), '对话框不得涉及文件路径');
+  check(!dialog.includes('dangerouslySetInnerHTML'), '不得用 dangerouslySetInnerHTML');
+});
+
 
 
 // ── 主进程编排（真 fs + 假 dialog/假 fetch/假 shell，无 Electron 进程）────────

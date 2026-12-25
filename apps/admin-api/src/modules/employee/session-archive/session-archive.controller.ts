@@ -1,7 +1,10 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   Post,
   Query,
@@ -74,5 +77,16 @@ export class SessionArchiveController {
     @CurrentUser() user: AuthUser,
   ): Promise<EmployeeSessionArchiveDto> {
     return this.archives.findOne(id, user);
+  }
+
+  @Delete(":id")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "取消归档（删除归档记录，线程恢复为未归档）" })
+  @ApiOkResponse({ type: EmployeeSessionArchiveDto })
+  remove(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<EmployeeSessionArchiveDto> {
+    return this.archives.remove(id, user);
   }
 }

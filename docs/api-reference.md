@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 959 个操作，覆盖 786 个路径。
+共 960 个操作，覆盖 786 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -2143,6 +2143,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employee-resource-leases/{id}/renew` | 续租（token 不匹配或已过期 409 RESOURCE_LEASE_FENCED） |
 | GET | `/employee-session-archives` | 归档列表（仅本人；ADMIN 可全量，按 employeeId 过滤） |
 | POST | `/employee-session-archives` | 归档一个数字员工会话线程（一个线程只归档一次） |
+| DELETE | `/employee-session-archives/{id}` | 取消归档（删除归档记录，线程恢复为未归档） |
 | GET | `/employee-session-archives/{id}` | 归档详情（仅 owner / ADMIN，其他 404） |
 | GET | `/employee-trigger-runs/{id}` | 触发运行记录单条详情 |
 | GET | `/employee-work-items` | 工作项列表（employeeId / cloneId / state / businessObjectId） |

@@ -15,6 +15,7 @@ import {
   FileText,
   FolderOpen,
   History,
+  Paperclip,
   Send,
   Wrench,
   X,
@@ -32,6 +33,8 @@ import {
 } from './model';
 import { clearPromptHistoryEntry, pushPromptHistoryEntry, readPromptHistory } from './promptHistory';
 import { PromptLibraryMenu } from './PromptLibraryMenu';
+import { useEmployeeLocalAttachment } from './employee-local-attachment-hook';
+import { tLocalAttachment } from './employee-local-attachment-texts';
 import { OutboxPanel } from './OutboxPanel';
 import { useEmployeeOutbox } from './useEmployeeOutbox';
 import { tEmployee } from './texts';
@@ -733,6 +736,13 @@ export function SessionComposer({
   // C4：离线发送队列（每会话 FIFO、24h TTL、上限 20、只重放 followup）。
   const outbox = useEmployeeOutbox({ sessionId, sendText: sendDirect });
 
+  // C5 切片 A：本机文本摘录只拼进草稿，**不发送**（发送仍由下面的 send() 决定）。
+  const attachment = useEmployeeLocalAttachment({
+    sessionId,
+    draft,
+    setDraft: onDraftChange,
+  });
+
   const send = async (): Promise<void> => {
     const text = draft.trim();
     if (!text || busy !== null || outbox.sending) return;
@@ -812,6 +822,22 @@ export function SessionComposer({
           draft={draft}
           onPick={(text) => setDraft(text)}
         />
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-testid="employee-local-attachment-trigger"
+          title={
+            attachment.attaching
+              ? tLocalAttachment('localAttachment.attaching')
+              : tLocalAttachment('localAttachment.action')
+          }
+          aria-label={tLocalAttachment('localAttachment.action')}
+          disabled={busy !== null || attachment.attaching}
+          onClick={() => void attachment.attach()}
+        >
+          <Paperclip className="size-3.5" aria-hidden="true" />
+        </Button>
         <Textarea
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -842,6 +868,22 @@ export function SessionComposer({
           {tEmployee('employee.composer.send')}
         </Button>
       </div>
+      {attachment.notice ? (
+        <p
+          role={attachment.notice.tone === 'danger' ? 'alert' : 'status'}
+          data-testid="employee-local-attachment-notice"
+          className={cn(
+            'text-ui-xs',
+            attachment.notice.tone === 'danger'
+              ? 'rounded-lg border border-danger/30 bg-danger-soft/50 px-3 py-2 text-fg-primary'
+              : attachment.notice.tone === 'success'
+                ? 'text-fg-secondary'
+                : 'text-fg-muted',
+          )}
+        >
+          {attachment.notice.message}
+        </p>
+      ) : null}
       <div className="flex items-center justify-between text-ui-xs text-fg-subtle">
         <span>{tEmployee('employee.composer.hint')}</span>
         <span className="tabular-nums">{draft.length}/4000</span>

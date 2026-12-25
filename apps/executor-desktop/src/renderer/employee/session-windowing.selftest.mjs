@@ -485,6 +485,18 @@ const parts = loadTsxModule(resolve(here, 'SessionPaneParts.tsx'), {
   './artifact-reveal-texts': loadTsModule(resolve(here, 'artifact-reveal-texts.ts'), {
     '../i18n': { resolveRendererLocale: () => 'zh' },
   }),
+  // C5 切片 A：SessionComposer 新挂的「附上本地文本」（只做静态渲染，给最小替身）。
+  './employee-local-attachment-hook': {
+    useEmployeeLocalAttachment: () => ({
+      attaching: false,
+      notice: null,
+      attach: async () => {},
+      dismiss: () => {},
+    }),
+  },
+  './employee-local-attachment-texts': {
+    tLocalAttachment: (key) => key,
+  },
 });
 
 function makeDetail(count) {

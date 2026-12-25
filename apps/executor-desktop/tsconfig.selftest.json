@@ -212,6 +212,8 @@
     "src/main/acf-console/employee-local-file-access.selftest.ts",
     "src/main/acf-console/employee-local-directory-access-pure.ts",
     "src/main/acf-console/employee-local-directory-access.selftest.ts",
+    "src/main/acf-console/employee-local-file-excerpt-pure.ts",
+    "src/main/acf-console/employee-local-file-excerpt.selftest.ts",
     "src/main/i18n-keys-wiring.selftest.ts",
     "src/main/runtime-downloader.ts",
     "src/main/runtime-downloader.selftest.ts",

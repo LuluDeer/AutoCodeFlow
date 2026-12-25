@@ -70,7 +70,7 @@ export function useEmployeeDesk(active: boolean) {
   /** 命中定位后的目标步骤：传给 SessionPane 滚动 + 短暂高亮。 */
   const [focusSeq, setFocusSeq] = useState<number | null>(null);
 
-  // ── C2 会话归档状态（只读归档视图；无撤销） ──────────────────────────────
+  // ── C2 会话归档状态（归档视图 + 单条取消归档） ────────────────────────────
   const [archivesOpen, setArchivesOpen] = useState(false);
   const [archives, setArchives] = useState<LoadState<EmployeeSessionArchiveView[]>>(initialLoad);
   const [archivesTotal, setArchivesTotal] = useState(0);
@@ -80,6 +80,7 @@ export function useEmployeeDesk(active: boolean) {
   const [archivedThreadIds, setArchivedThreadIds] = useState<string[]>([]);
   const [archivedSessionIds, setArchivedSessionIds] = useState<string[]>([]);
   const [archivingThreadId, setArchivingThreadId] = useState<string | null>(null);
+  const [unarchivingArchiveId, setUnarchivingArchiveId] = useState<string | null>(null);
 
   const aliveRef = useRef(true);
   // 会话分页：seq 防先发后到（切员工/刷新即递增），items/page/hasMore 用 ref 镜像
@@ -103,6 +104,7 @@ export function useEmployeeDesk(active: boolean) {
   const archivesLoadingMoreRef = useRef(false);
   const archivedIdsEmployeeRef = useRef<string | null>(null);
   const archivingRef = useRef(false);
+  const unarchivingRef = useRef(false);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -460,7 +462,7 @@ export function useEmployeeDesk(active: boolean) {
     [mine.data, openSessionAt],
   );
 
-  // ── C2：会话归档动作（create / list / get；后端无撤销端点，不做 undo） ────
+  // ── C2：会话归档动作（create / list / get / delete） ──────────────────────
 
   /** 按当前员工加载归档列表第 1 页；切员工/刷新时旧响应按 seq 丢弃。 */
   const loadArchives = useCallback(
@@ -545,20 +547,28 @@ export function useEmployeeDesk(active: boolean) {
    * 已归档徽标集合：按当前员工拉一页归档（最多 100 条）。徽标是增强信息，
    * 失败/旧 api 替身缺方法都静默，不打断会话列表。
    */
-  const refreshArchivedIds = useCallback(async (employeeId: string): Promise<void> => {
-    if (typeof api.listEmployeeSessionArchives !== 'function') return;
-    archivedIdsEmployeeRef.current = employeeId;
-    setArchivedThreadIds([]);
-    setArchivedSessionIds([]);
-    try {
-      const page = await api.listEmployeeSessionArchives(employeeId, 1, 100);
-      if (!aliveRef.current || archivedIdsEmployeeRef.current !== employeeId) return;
-      setArchivedThreadIds(archivedThreadIdsOf(page.items));
-      setArchivedSessionIds(archivedSessionIdsOf(page.items));
-    } catch {
-      // 徽标失败静默：会话列表照常可用。
-    }
-  }, []);
+  const refreshArchivedIds = useCallback(
+    async (
+      employeeId: string,
+      options?: { keepCurrentUntilLoaded?: boolean },
+    ): Promise<void> => {
+      if (typeof api.listEmployeeSessionArchives !== 'function') return;
+      archivedIdsEmployeeRef.current = employeeId;
+      if (!options?.keepCurrentUntilLoaded) {
+        setArchivedThreadIds([]);
+        setArchivedSessionIds([]);
+      }
+      try {
+        const page = await api.listEmployeeSessionArchives(employeeId, 1, 100);
+        if (!aliveRef.current || archivedIdsEmployeeRef.current !== employeeId) return;
+        setArchivedThreadIds(archivedThreadIdsOf(page.items));
+        setArchivedSessionIds(archivedSessionIdsOf(page.items));
+      } catch {
+        // 徽标失败静默：会话列表照常可用（取消归档已本地移除被删项）。
+      }
+    },
+    [],
+  );
 
   /** 归档一个会话线程（调用方已做二次确认）。成功后本地标记 + 刷新归档视图。 */
   const archiveSession = useCallback(
@@ -590,6 +600,67 @@ export function useEmployeeDesk(active: boolean) {
       }
     },
     [archivesOpen, flashNotice, loadArchives, selectedId],
+  );
+
+  /**
+   * 取消归档（调用方已做二次确认）：DELETE /:id 删除归档记录，线程回到未归档。
+   *
+   * 成功：先本地移除归档行并清理已归档集合（行立刻消失、徽标立刻更新），
+   * 再从服务端刷新归档列表（`archives`，回到第 1 页避免删除后分页错位）与
+   * 已归档集合（archivedThreadIds / archivedSessionIds）。
+   * 失败：不改动 `archives` / 已归档集合（保留现状），返回可读错误给调用方；
+   * 并发互斥，同一时刻只允许一条取消归档在飞。
+   * 入参：归档行 id，或直接传归档行（`{id}`）。
+   */
+  const unarchiveSession = useCallback(
+    async (
+      target: string | Pick<EmployeeSessionArchiveView, 'id'>,
+    ): Promise<{ ok: true } | { ok: false; error: string }> => {
+      const archiveId = typeof target === 'string' ? target : target?.id;
+      if (!archiveId) {
+        return { ok: false, error: tSessionArchive('archive.unarchiveFailed') };
+      }
+      if (typeof api.deleteEmployeeSessionArchive !== 'function') {
+        const error = tSessionArchive('archive.unarchiveUnavailable');
+        flashNotice(error);
+        return { ok: false, error };
+      }
+      if (unarchivingRef.current) {
+        return { ok: false, error: tSessionArchive('archive.unarchiveFailed') };
+      }
+      unarchivingRef.current = true;
+      setUnarchivingArchiveId(archiveId);
+      try {
+        const removed = await api.deleteEmployeeSessionArchive(archiveId);
+        if (!aliveRef.current) return { ok: true };
+        // 本地先移除（行立即消失）；只删这一条，不做批量。
+        setArchives((prev) => {
+          if (!prev.data) return prev;
+          return { ...prev, data: prev.data.filter((row) => row.id !== archiveId) };
+        });
+        setArchivesTotal((prev) => Math.max(0, prev - 1));
+        setArchivedThreadIds((prev) => prev.filter((id) => id !== removed.threadId));
+        setArchivedSessionIds((prev) => prev.filter((id) => id !== removed.sessionId));
+        const employeeId =
+          removed.employeeId || archivesEmployeeRef.current || selectedId;
+        if (employeeId) {
+          // 已本地移除被删项：刷新失败也不清空其余徽标，成功则以服务端为准。
+          await refreshArchivedIds(employeeId, { keepCurrentUntilLoaded: true });
+          await loadArchives(employeeId);
+        }
+        if (aliveRef.current) flashNotice(tSessionArchive('archive.unarchiveSuccess'));
+        return { ok: true };
+      } catch (err) {
+        const raw = api.employeeErrorMessage(err).trim();
+        const error = raw || tSessionArchive('archive.unarchiveFailed');
+        flashNotice(error);
+        return { ok: false, error };
+      } finally {
+        unarchivingRef.current = false;
+        if (aliveRef.current) setUnarchivingArchiveId(null);
+      }
+    },
+    [flashNotice, loadArchives, refreshArchivedIds, selectedId],
   );
 
   const openArchives = useCallback(() => setArchivesOpen(true), []);
@@ -773,7 +844,7 @@ export function useEmployeeDesk(active: boolean) {
     openSearchHit,
     openSessionAt,
     openSession,
-    // C2：会话归档（只读归档视图，无撤销）
+    // C2：会话归档（归档视图 + 单条取消归档）
     archivesOpen,
     openArchives,
     closeArchives,
@@ -785,8 +856,10 @@ export function useEmployeeDesk(active: boolean) {
     archivedThreadIds,
     archivedSessionIds,
     archivingThreadId,
+    unarchivingArchiveId,
     loadArchives,
     loadMoreArchives,
     archiveSession,
+    unarchiveSession,
   };
 }

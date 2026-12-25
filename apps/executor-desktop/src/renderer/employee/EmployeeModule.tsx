@@ -209,6 +209,8 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
           sessionTitles={sessionTitles}
           onRefresh={() => void desk.loadArchives(desk.selectedId)}
           onLoadMore={() => void desk.loadMoreArchives()}
+          onUnarchive={(archive) => desk.unarchiveSession(archive.id)}
+          unarchivingArchiveId={desk.unarchivingArchiveId}
           onOpenSession={(archive) => {
             desk.closeArchives();
             desk.openSessionAt(archive.employeeId, archive.sessionId);

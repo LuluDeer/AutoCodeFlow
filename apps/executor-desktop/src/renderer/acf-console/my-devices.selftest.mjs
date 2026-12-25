@@ -4,12 +4,15 @@
  * 覆盖：
  *  ① 纯函数逐值：多设备/在线/离线/孤立/吊销/未知、本机前缀唯一匹配 0/1/多、
  *     前缀过短、能力未知折叠、空数组/坏形状/坏行、排序、心跳相对短语、zh/en 文案对齐；
+ *     能力 join（node.executorId → executors/mine）：命中填人话/未知折叠、空数组=empty、
+ *     未匹配=missing、id 大小写与 trim、node 自带优先、executors 坏形状忽略；
  *  ② loader 状态机：缺桥不崩（unavailable）、抛错与 ok:false（error）、坏信封（malformed）、
- *     本机状态失败不影响列表；
+ *     本机状态失败不影响列表、executors/mine 并行且失败只降级能力列；
  *  ③ 组件护栏：active 门禁、只读（无写按钮/无写操作）、离线不误判在线、原始 key 保留。
  *
  * 与 node-capability.selftest.mjs 同款：用 TypeScript transpileModule 逐文件求值，
  * 不跑 tsc / vite。
+ * ALLOW: 我的设备纯函数 / 组件 / loader 行为段共用同一份 fixture 与内存桥替身，拆分需先抽共享夹具，属独立测试重构任务。
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -64,6 +67,8 @@ let passed = 0;
 const ID_A = '11111111-1111-4111-8111-111111111111';
 const ID_B = '22222222-2222-4222-8222-222222222222';
 const ID_C = '33333333-3333-4333-8333-333333333333';
+const EXEC_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const EXEC_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const PREFIX_B = ID_B.slice(0, 8);
 const NOW = new Date('2026-12-25T12:00:00.000Z');
 const NOW_MS = NOW.getTime();
@@ -345,6 +350,156 @@ test('纯函数：全部键未收录时 known 只有一条折叠项，snapshot �
   assert.equal(v.devices[0].capabilityCount, 3);
 });
 
+// ── ① 纯函数：能力 join（node.executorId → executors/mine） ──────────────────
+test('纯函数：executor 能力 join —— 人话标签 + 未知折叠 + 原始键', () => {
+  const v = build({
+    nodes: [row({ id: ID_A, executorId: EXEC_A })],
+    executors: [
+      { id: EXEC_A, name: '公司台式', capabilities: ['execute', 'sandbox:bwrap', 'mystery:op'] },
+    ],
+  });
+  const device = v.devices[0];
+  assert.equal(device.capabilitiesSource, 'executor');
+  assert.equal(device.capabilities.snapshot, 'ready');
+  assert.deepEqual(device.capabilities.rawKeys, ['execute', 'sandbox:bwrap', 'mystery:op']);
+  assert.equal(device.capabilityCount, 3);
+  assert.equal(device.capabilities.unknownCount, 1);
+  const recognized = device.capabilities.known.filter((item) => item.recognized);
+  assert.deepEqual(recognized.map((item) => item.key), ['execute', 'sandbox:bwrap']);
+  assert.equal(recognized[0].labelKey, CAPABILITY_LABEL_KEYS.execute);
+  assert.equal(recognized[1].labelKey, CAPABILITY_LABEL_KEYS['sandbox:bwrap']);
+  const folded = device.capabilities.known.at(-1);
+  assert.equal(folded.recognized, false);
+  assert.equal(folded.count, 1);
+  assert.equal(folded.labelKey, 'nodeCapability.capability.unknown');
+});
+
+test('纯函数：executor 明确上报空数组 → empty（不是 missing）', () => {
+  const v = build({
+    nodes: [row({ executorId: EXEC_A })],
+    executors: [{ id: EXEC_A, capabilities: [] }],
+  });
+  const device = v.devices[0];
+  assert.equal(device.capabilitiesSource, 'executor');
+  assert.equal(device.capabilities.snapshot, 'empty');
+  assert.equal(device.capabilityCount, 0);
+  assert.deepEqual(device.capabilities.rawKeys, []);
+});
+
+test('纯函数：未匹配 executor → missing/来源 none（仍写「未回传」）', () => {
+  for (const extra of [
+    {},
+    { executors: [] },
+    { executors: [{ id: EXEC_B, capabilities: ['execute'] }] },
+    { executors: { data: [{ id: EXEC_B, capabilities: ['execute'] }] } },
+  ]) {
+    const v = build({ nodes: [row({ id: ID_A, executorId: EXEC_A })], ...extra });
+    const device = v.devices[0];
+    assert.equal(device.capabilitiesSource, 'none', JSON.stringify(extra));
+    assert.equal(device.capabilities.snapshot, 'missing');
+    assert.equal(device.capabilityCount, null);
+  }
+  // node 行没有 executorId：不去猜第一行执行器（不按顺序配）。
+  const noRef = build({
+    nodes: [row({ executorId: null })],
+    executors: [{ id: EXEC_A, capabilities: ['execute'] }],
+  });
+  assert.equal(noRef.devices[0].capabilitiesSource, 'none');
+  assert.equal(noRef.devices[0].capabilities.snapshot, 'missing');
+});
+
+test('纯函数：executorId 匹配大小写不敏感、已 trim（双向）', () => {
+  const upper = build({
+    nodes: [row({ executorId: `  ${EXEC_A.toUpperCase()}  ` })],
+    executors: [{ id: EXEC_A, capabilities: ['execute'] }],
+  });
+  assert.equal(upper.devices[0].capabilitiesSource, 'executor');
+  assert.deepEqual(upper.devices[0].capabilities.rawKeys, ['execute']);
+
+  const lower = build({
+    nodes: [row({ executorId: EXEC_A })],
+    executors: [{ id: ` ${EXEC_A.toUpperCase()} `, capabilities: ['python'] }],
+  });
+  assert.equal(lower.devices[0].capabilitiesSource, 'executor');
+  assert.deepEqual(lower.devices[0].capabilities.rawKeys, ['python']);
+});
+
+test('纯函数：node 自带 capabilities / resourceLimits.capabilities 优先于 executor', () => {
+  const direct = build({
+    nodes: [row({ executorId: EXEC_A, capabilities: ['python'] })],
+    executors: [{ id: EXEC_A, capabilities: ['execute'] }],
+  });
+  assert.equal(direct.devices[0].capabilitiesSource, 'node');
+  assert.deepEqual(direct.devices[0].capabilities.rawKeys, ['python']);
+
+  const viaLimits = build({
+    nodes: [row({ executorId: EXEC_A, resourceLimits: { capabilities: ['shell'] } })],
+    executors: [{ id: EXEC_A, capabilities: ['execute'] }],
+  });
+  assert.equal(viaLimits.devices[0].capabilitiesSource, 'node');
+  assert.deepEqual(viaLimits.devices[0].capabilities.rawKeys, ['shell']);
+
+  // 节点行「明确为空」也是节点说了话，不得被 executor 覆盖。
+  const explicitEmpty = build({
+    nodes: [row({ executorId: EXEC_A, capabilities: [] })],
+    executors: [{ id: EXEC_A, capabilities: ['execute'] }],
+  });
+  assert.equal(explicitEmpty.devices[0].capabilitiesSource, 'node');
+  assert.equal(explicitEmpty.devices[0].capabilities.snapshot, 'empty');
+});
+
+test('纯函数：executors 坏形状忽略（不崩、不伪造能力）', () => {
+  for (const executors of [
+    undefined,
+    null,
+    'nope',
+    42,
+    {},
+    { data: 'x' },
+    { data: null },
+    [],
+    [null, 'x', 42, { id: '' }, { id: '   ' }, { id: 42 }],
+    [{ id: EXEC_A }],
+    [{ id: EXEC_A, capabilities: null }],
+    [{ id: EXEC_A, capabilities: 'execute' }],
+  ]) {
+    const v = build({ nodes: [row({ id: ID_A, executorId: EXEC_A })], executors });
+    const device = v.devices[0];
+    assert.equal(device.capabilitiesSource, 'none', `executors=${JSON.stringify(executors)}`);
+    assert.equal(device.capabilities.snapshot, 'missing', `executors=${JSON.stringify(executors)}`);
+    assert.equal(device.capabilityCount, null);
+    assert.deepEqual(device.capabilities.rawKeys, []);
+  }
+  // 数组里全是无效键：来源是 executor，但仍是「没有数据」（不是 0 项能力）。
+  const unusable = build({
+    nodes: [row({ executorId: EXEC_A })],
+    executors: [{ id: EXEC_A, capabilities: [null, 42, '', '   '] }],
+  });
+  assert.equal(unusable.devices[0].capabilitiesSource, 'executor');
+  assert.equal(unusable.devices[0].capabilities.snapshot, 'missing');
+  assert.equal(unusable.devices[0].capabilityCount, null);
+});
+
+test('纯函数：executors 裸数组与 {data:[...]} 包络等价；坏行丢弃、同 id 只认首行', () => {
+  const executorRow = { id: EXEC_A, capabilities: ['execute'] };
+  const bare = build({ nodes: [row({ executorId: EXEC_A })], executors: [executorRow] });
+  const wrapped = build({
+    nodes: [row({ executorId: EXEC_A })],
+    executors: { data: [null, 'x', executorRow] },
+  });
+  assert.deepEqual(wrapped.devices[0].capabilities.rawKeys, bare.devices[0].capabilities.rawKeys);
+  assert.equal(wrapped.devices[0].capabilitiesSource, 'executor');
+
+  const dupes = build({
+    nodes: [row({ executorId: EXEC_A })],
+    executors: [
+      { id: EXEC_A, capabilities: ['execute'] },
+      { id: EXEC_A.toUpperCase(), capabilities: ['python'] },
+    ],
+  });
+  assert.deepEqual(dupes.devices[0].capabilities.rawKeys, ['execute'], '同 id 只认首行');
+});
+
 // ── ① 纯函数：心跳 ──────────────────────────────────────────────────────────
 test('纯函数：最近心跳相对短语逐档（无负数）', () => {
   const cases = [
@@ -614,6 +769,31 @@ test('loader：readBridgeLoader 只包住真实存在的方法，调用时动态
   }
 });
 
+test('loader：readBridgeLoader 包住 listMyExecutors（不是函数即视为无通道）', async () => {
+  const saved = globalThis.window;
+  try {
+    globalThis.window = { electronAPI: { acfConsole: { listMyExecutors: () => ({ ok: true, data: [] }) } } };
+    const onlyExecutors = readBridgeLoader();
+    assert.ok(onlyExecutors, '有 executors 桥就不算「没有通道」');
+    assert.equal(onlyExecutors.listNodes, undefined, '缺 listMyNodes 不得伪造');
+    assert.equal(onlyExecutors.getLocalStatus, undefined);
+    assert.equal(typeof onlyExecutors.listExecutors, 'function');
+    const result = await loadMyDevices(onlyExecutors, { now: () => NOW });
+    assert.equal(result.state, 'unavailable', '只有能力旁路不足以读设备列表');
+
+    globalThis.window = {
+      electronAPI: {
+        acfConsole: { listMyNodes: () => ({ ok: true, data: [] }), listMyExecutors: 42 },
+      },
+    };
+    const notAFunction = readBridgeLoader();
+    assert.equal(notAFunction.listExecutors, undefined, '方法不是函数 ⇒ 视为无通道');
+  } finally {
+    if (saved === undefined) delete globalThis.window;
+    else globalThis.window = saved;
+  }
+});
+
 test('loader：桥抛错 / ok:false → error（原文透出，不崩）', async () => {
   const thrown = await loadMyDevices(
     { listNodes: async () => { throw new Error('bridge exploded'); } },
@@ -701,6 +881,73 @@ test('loader：locale 透传给纯函数，loadedAt 用注入时钟', async () =
   );
   assert.equal(result.view.locale, 'en');
   assert.equal(result.view.generatedAt, NOW.toISOString());
+});
+
+test('loader：并行拉 executors/mine，能力按 executorId join 进视图', async () => {
+  const calls = [];
+  const result = await loadMyDevices(
+    {
+      listNodes: async () => {
+        calls.push('nodes');
+        return { ok: true, data: [row({ id: ID_A, executorId: EXEC_A, status: 'online' })] };
+      },
+      listExecutors: async () => {
+        calls.push('executors');
+        return { ok: true, data: [{ id: EXEC_A, capabilities: ['execute', 'sandbox:bwrap'] }] };
+      },
+      getLocalStatus: async () => ({ ok: true, data: { nodeId: ID_A.slice(0, 8) } }),
+    },
+    { now: () => NOW },
+  );
+  assert.equal(result.state, 'ready');
+  assert.equal(result.error, null);
+  assert.deepEqual(calls.slice().sort(), ['executors', 'nodes'], '两个读请求都发出（旁路并行）');
+  assert.equal(result.view.localDeviceId, ID_A);
+  assert.equal(result.view.devices[0].capabilitiesSource, 'executor');
+  assert.deepEqual(result.view.devices[0].capabilities.rawKeys, ['execute', 'sandbox:bwrap']);
+  assert.equal(result.view.devices[0].capabilityCount, 2);
+});
+
+test('loader：listExecutors 抛错 / ok:false / 坏形状都不影响设备列表', async () => {
+  const nodes = async () => ({ ok: true, data: [row({ id: ID_A, executorId: EXEC_A, status: 'online' })] });
+  for (const listExecutors of [
+    async () => {
+      throw new Error('executors down');
+    },
+    () => {
+      throw new Error('sync throw');
+    },
+    async () => ({ ok: false, error: '未登录', status: 401 }),
+    async () => null,
+    async () => 'nope',
+    async () => ({ ok: true, data: null }),
+    async () => ({ ok: true, data: {} }),
+  ]) {
+    const result = await loadMyDevices({ listNodes: nodes, listExecutors }, { now: () => NOW });
+    assert.equal(result.state, 'ready', '能力旁路失败不得把整卡变成 error');
+    assert.equal(result.error, null);
+    assert.equal(result.view.state, 'ready');
+    assert.equal(result.view.devices[0].status.online, true, '在线判定仍只看 node/mine');
+    assert.equal(result.view.devices[0].capabilities.snapshot, 'missing');
+    assert.equal(result.view.devices[0].capabilitiesSource, 'none');
+  }
+});
+
+test('loader：缺 listExecutors 时列表照常，node 自带能力不受影响', async () => {
+  const bare = await loadMyDevices(
+    { listNodes: async () => ({ ok: true, data: [row({ executorId: EXEC_A })] }) },
+    { now: () => NOW },
+  );
+  assert.equal(bare.state, 'ready');
+  assert.equal(bare.view.devices[0].capabilities.snapshot, 'missing', '没有旁路数据 ⇒ 未回传');
+  assert.equal(bare.view.devices[0].capabilitiesSource, 'none');
+
+  const ownCaps = await loadMyDevices(
+    { listNodes: async () => ({ ok: true, data: [row({ capabilities: ['execute'] })] }) },
+    { now: () => NOW },
+  );
+  assert.equal(ownCaps.view.devices[0].capabilitiesSource, 'node');
+  assert.deepEqual(ownCaps.view.devices[0].capabilities.rawKeys, ['execute']);
 });
 
 // ── ③ 组件：只读渲染护栏 ────────────────────────────────────────────────────
@@ -825,6 +1072,46 @@ test('组件：能力列人话 + 原始键；无数据时写「未回传」而�
 
   const emptyCaps = readyResult([row({ id: ID_A, capabilities: [] })]);
   assert.match(visibleText(DeviceCapabilityCell({ device: emptyCaps.view.devices[0] })), /未上报任何能力/);
+});
+
+test('组件：executor join 的能力按人话渲染，data-source 标出来源', () => {
+  const joined = readyResult([row({ id: ID_A, executorId: EXEC_A, status: 'online' })], {
+    executors: [{ id: EXEC_A, capabilities: ['execute', 'mystery:key'] }],
+  });
+  const cell = DeviceCapabilityCell({ device: joined.view.devices[0] });
+  assert.equal(cell.props['data-source'], 'executor');
+  assert.equal(cell.props['data-state'], 'ready');
+  const cellText = visibleText(cell);
+  assert.match(cellText, /2 项能力/);
+  assert.match(cellText, /执行任务/, 'executor 能力也要人话化');
+  assert.match(cellText, /其他未归类能力|未归类/);
+  assert.match(cellText, /execute, mystery:key/, '原始键保留供排障');
+
+  const unmatched = readyResult([row({ id: ID_A, executorId: EXEC_A, status: 'online' })], {
+    executors: [{ id: EXEC_B, capabilities: ['execute'] }],
+  });
+  const missingCell = DeviceCapabilityCell({ device: unmatched.view.devices[0] });
+  assert.equal(missingCell.props['data-source'], 'none');
+  assert.equal(missingCell.props['data-state'], 'missing');
+  assert.match(visibleText(missingCell), /未回传能力清单/, '未匹配仍写「未回传」');
+
+  const ownCaps = readyResult([row({ id: ID_A, executorId: EXEC_A, capabilities: ['python'] })], {
+    executors: [{ id: EXEC_A, capabilities: ['execute'] }],
+  });
+  assert.equal(DeviceCapabilityCell({ device: ownCaps.view.devices[0] }).props['data-source'], 'node');
+
+  // 整卡：能力列仍接在表格里（来源随行透传），且不引入任何写按钮。
+  const tree = MyDevicesCardBody({ result: joined });
+  assert.equal(findByTestId(tree, 'my-device-row').length, 1);
+  // DeviceCapabilityCell 是函数组件：树里只看得到传进去的 device（内部 testid 在自身树里）。
+  const cardCells = collectNodes(tree).filter((node) => node.type === 'DeviceCapabilityCell');
+  assert.equal(cardCells.length, 1, '能力列必须渲染在表格行内');
+  assert.equal(cardCells[0].props.device.capabilitiesSource, 'executor');
+  assert.equal(cardCells[0].props.device.capabilities.snapshot, 'ready');
+  const buttonNodes = collectNodes(tree).filter(
+    (node) => node.type === 'Button' || node.type === 'button',
+  );
+  assert.equal(buttonNodes.length, 0, 'ready 列表零按钮');
 });
 
 test('组件：空态 / 不可用 / 错误 / 坏数据 / 加载 各自可辨', () => {
