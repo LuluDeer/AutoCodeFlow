@@ -42,6 +42,8 @@ import {
   type EmployeeSessionWindowHandle,
   type EmployeeSessionWindowResult,
 } from './employee-window';
+// C2（Wave 30）：员工待办通知点击的会话定位载荷（纯模块，行为面可裸 Node 驱动）。
+import { employeeFocusTabPayload } from './employee-focus-target';
 
 const PRELOAD_PATH = path.join(__dirname, '../preload/index.js');
 
@@ -738,17 +740,25 @@ export class WindowManager {
    * 与 openWorkbenchTab 同形态：新窗走 pendingInitialTab（入口 hash 的
    * TAB_ORDER 已含 employee），已有窗立即发 switch-tab；preload 的
    * SWITCH_TAB_VALUES 已与渲染层 TAB_WHITELIST 对齐（含 employee）。
+   *
+   * C2（Wave 30）：带上通知对应的会话 id 时，切页签之后**再落一次会话定位**——
+   * 载荷 `{tab:'employee', employeeSessionId}`，与 Workbench 的 `workbenchSessionId`
+   * 同形同通道（不新增 IPC、不新开 preload 面）。id 缺失或坏形状时载荷逐字节退回
+   * 字符串 `'employee'`，行为与 Wave22 完全一致（绝不猜会话）。
    */
-  openEmployeeTab(): void {
+  openEmployeeTab(sessionId?: string): void {
+    const payload = employeeFocusTabPayload(sessionId);
     const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
     if (isNew) {
       this.pendingInitialTab = 'employee';
-      this.pendingDeepLink = null;
+      // 新窗：定位对象进不了 hash（hash 只承载页签），等 did-finish-load 后随
+      // switch-tab 补发；无 sessionId 时保持旧行为（pendingDeepLink 仍为 null）。
+      this.pendingDeepLink = typeof payload === 'string' ? null : payload;
     }
     this.focusOrOpenStatus();
     const win = this.statusWindow;
     if (!win) return;
-    if (!isNew) sendTabWhenReady(win, 'employee');
+    if (!isNew) sendTabWhenReady(win, payload);
   }
 
   /**

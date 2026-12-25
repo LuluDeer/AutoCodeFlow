@@ -102,6 +102,15 @@ export interface SessionMessageListProps {
   focusSeq?: number | null;
   /** C7：会话游标（切换会话时重置行距测量与底部锚定）。 */
   sessionKey?: string;
+  /**
+   * C4：会话内查找的全部命中行（seq 集合，弱高亮）。只做样式与 `data-find-hit`
+   * 标记，不参与窗口计算——命中行若不在窗口内，由 `focusSeq` 把它钉进 DOM。
+   */
+  findHitSeqs?: readonly number[] | null;
+  /** C4：当前命中行（强高亮；同时是滚动目标）。 */
+  findCurrentSeq?: number | null;
+  /** C4：当前命中落在工具调用上时高亮该条（步骤行不参与）。 */
+  findCurrentToolCallId?: string | null;
 }
 
 /**
@@ -129,9 +138,14 @@ export function SessionMessageList({
   scrollRef,
   focusSeq,
   sessionKey,
+  findHitSeqs,
+  findCurrentSeq,
+  findCurrentToolCallId,
 }: SessionMessageListProps): React.JSX.Element {
   // C7：只窗口化步骤列表。短会话（<= 60 行）走全量渲染，DOM 与窗口化前一致。
   const rows = useMemo(() => renderableSteps(detail), [detail]);
+  // C4：命中集合只用于行样式（O(1) 查表，不用每行扫数组）。
+  const findHitSet = useMemo(() => new Set<number>(findHitSeqs ?? []), [findHitSeqs]);
   const windowing = useSessionWindowing({
     steps: rows,
     scrollRef,
@@ -166,18 +180,24 @@ export function SessionMessageList({
             {windowing.visibleSteps.map((step) => {
               const body = step.content ?? step.summary;
               const highlighted = highlightSeq === step.seq;
+              const findHit = findHitSet.has(step.seq);
+              const findCurrent = findCurrentSeq === step.seq;
               if (step.role === 'user') {
                 return (
                   <div
                     key={step.id}
                     data-step-seq={step.seq}
                     data-highlighted={highlighted ? 'true' : undefined}
+                    data-find-hit={findHit ? 'true' : undefined}
+                    data-find-current={findCurrent ? 'true' : undefined}
                     className="flex justify-end"
                   >
                     <div
                       className={cn(
                         'max-w-[80%] rounded-2xl rounded-br-md bg-accent-soft px-4 py-2.5',
                         highlighted && 'ring-2 ring-accent/50',
+                        findHit && 'bg-warning-soft/50',
+                        findCurrent && 'ring-2 ring-warning',
                       )}
                     >
                       <p className="whitespace-pre-wrap break-words text-ui-sm leading-relaxed text-fg-primary">
@@ -192,12 +212,21 @@ export function SessionMessageList({
                   key={step.id}
                   data-step-seq={step.seq}
                   data-highlighted={highlighted ? 'true' : undefined}
+                  data-find-hit={findHit ? 'true' : undefined}
+                  data-find-current={findCurrent ? 'true' : undefined}
                   className="flex gap-2.5"
                 >
                   {employeeName ? (
                     <EmployeeAvatar name={employeeName} avatar={employeeAvatar} size="sm" />
                   ) : null}
-                  <div className={cn('min-w-0 flex-1', highlighted && 'rounded-lg ring-2 ring-accent/40')}>
+                  <div
+                    className={cn(
+                      'min-w-0 flex-1',
+                      highlighted && 'rounded-lg ring-2 ring-accent/40',
+                      findHit && 'rounded-lg bg-warning-soft/40',
+                      findCurrent && 'ring-2 ring-warning/80',
+                    )}
+                  >
                     {employeeName ? (
                       <p className="mb-0.5 text-ui-xs font-medium text-fg-secondary">{employeeName}</p>
                     ) : null}
@@ -221,7 +250,13 @@ export function SessionMessageList({
       )}
 
       {detail && detail.toolCalls.length > 0 ? (
-        <details className="group">
+        // C4：工具调用命中滚到这里（折叠时外层容器本身仍然在 DOM 里）；当前命中落在
+        // 某条工具调用上时把它展开，否则「滚到命中」等于滚到一块折叠着的标题。
+        <details
+          className="group"
+          data-find-toolcalls="true"
+          open={findCurrentToolCallId ? true : undefined}
+        >
           <summary className="flex w-fit cursor-pointer select-none items-center gap-1.5 rounded-md px-1 py-0.5 text-ui-xs text-fg-muted hover:text-fg-primary">
             <ChevronRight
               className="size-3 transition-transform group-open:rotate-90"
@@ -231,18 +266,29 @@ export function SessionMessageList({
             {tEmployee('employee.session.toolCalls', detail.toolCalls.length)}
           </summary>
           <ul className="mt-1.5 space-y-1 border-l border-border-subtle pl-4">
-            {detail.toolCalls.map((call) => (
-              <li key={call.id} className="flex flex-wrap items-center gap-2 text-ui-xs text-fg-muted">
-                <code className="font-mono text-fg-secondary">{call.toolName}</code>
-                <span>{call.status}</span>
-                {call.durationMs !== null ? (
-                  <span className="tabular-nums text-fg-subtle">
-                    {(call.durationMs / 1000).toFixed(1)}s
-                  </span>
-                ) : null}
-                {call.errorMessage ? <span className="text-danger">{call.errorMessage}</span> : null}
-              </li>
-            ))}
+            {detail.toolCalls.map((call) => {
+              const findCurrent = findCurrentToolCallId === call.id;
+              return (
+                <li
+                  key={call.id}
+                  data-tool-call-id={call.id}
+                  data-find-current={findCurrent ? 'true' : undefined}
+                  className={cn(
+                    'flex flex-wrap items-center gap-2 text-ui-xs text-fg-muted',
+                    findCurrent && 'rounded-sm bg-warning-soft/60 px-1 ring-1 ring-warning',
+                  )}
+                >
+                  <code className="font-mono text-fg-secondary">{call.toolName}</code>
+                  <span>{call.status}</span>
+                  {call.durationMs !== null ? (
+                    <span className="tabular-nums text-fg-subtle">
+                      {(call.durationMs / 1000).toFixed(1)}s
+                    </span>
+                  ) : null}
+                  {call.errorMessage ? <span className="text-danger">{call.errorMessage}</span> : null}
+                </li>
+              );
+            })}
           </ul>
         </details>
       ) : null}

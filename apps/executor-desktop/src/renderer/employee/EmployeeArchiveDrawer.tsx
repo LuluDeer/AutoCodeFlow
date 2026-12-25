@@ -9,6 +9,8 @@
  *  - 他人归档与不存在同形 404：错误文本原样显示，不做区分；失败保留归档行，
  *    给出可重试提示（重试按钮 / 再次点取消归档）。
  *  - 取消归档只删归档记录：会话本身不删除，可重新归档。
+ *  - 覆盖层语义（C6）：dialog 语义、焦点圈定与归还、Esc 关闭统一由 `ui/overlays` 基元
+ *    （Dialog + SheetContent）提供，本组件不再自己挂 window keydown。
  * ALLOW: 归档抽屉：列表 / 详情 / 取消归档确认与错误态同属一个数据流，状态机集中在本组件；拆分属独立重构任务。
  */
 import React, { useEffect, useRef, useState } from 'react';
@@ -98,17 +100,6 @@ export default function EmployeeArchiveDrawer({
     id: string;
     message: string;
   } | null>(null);
-
-  // ESC 关闭（Radix Dialog 自身也处理；这里保证任意宿主/测试替身下一致）。
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      onOpenChange(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onOpenChange]);
 
   // 关闭 / 切员工 → 清掉上一条归档详情，避免串号。
   useEffect(() => {
@@ -225,7 +216,6 @@ export default function EmployeeArchiveDrawer({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <SheetContent
         className="max-w-xl"
-        aria-label={tSessionArchive('archive.title')}
         data-testid="employee-archive-drawer"
       >
         <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border-subtle px-4 py-3">

@@ -189,8 +189,11 @@ assert.ok(
   /employeeAttention\.subscribe\(\(view\) => trayManager\.setEmployeeAttention\(view\)\)/.test(indexSrc),
   'index.ts 必须把 attention 的订阅推到托盘（同一份视图，不另起轮询）',
 );
-// window-manager 侧不改：openEmployeeTab 仍在（只调用）
+// window-manager 侧：托盘仍只调用、不带参；C2（Wave 30）为通知点击加了可选 sessionId
 const wmSrc = readMain('window-manager.ts');
-assert.ok(wmSrc.includes('openEmployeeTab(): void'), 'window-manager 的 openEmployeeTab 必须保持原签名（本切片不改它）');
+assert.ok(
+  wmSrc.includes('openEmployeeTab(sessionId?: string): void'),
+  'C2：openEmployeeTab 必须保留可选 sessionId（无参调用 = 只切 Tab，托盘路径仍成立）',
+);
 
 console.log('tray-employee.selftest: OK（计数归一/信息行/菜单片段/重建判据/接线锚点）');

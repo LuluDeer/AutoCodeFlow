@@ -507,11 +507,15 @@ function walk(node, out = []) {
     },
     Tabs: { Root: 'Tabs.Root', List: 'Tabs.List', Trigger: 'Tabs.Trigger', Content: 'Tabs.Content' },
   };
+  // C6（Wave30）：overlays.tsx 的 aria/Esc 判据移到了 ui/overlay-a11y.ts（同目录单源），
+  // 这里按同一份真实实现注入，别打桩，免得自检和实现各说一套。
+  const overlayA11y = loadTs('../../ui/overlay-a11y.ts');
   const overlays = loadTs('../../ui/overlays.tsx', {
     react,
     'radix-ui': radixStub,
     'lucide-react': iconStub,
     './cn': { cn: (...parts) => parts.filter(Boolean).join(' ') },
+    './overlay-a11y': overlayA11y,
   });
   const defaultDialog = overlays.DialogContent({ children: 'body' });
   eq(walk(defaultDialog).find((node) => node.type === 'Dialog.Close')?.props['aria-label'], 'Close',

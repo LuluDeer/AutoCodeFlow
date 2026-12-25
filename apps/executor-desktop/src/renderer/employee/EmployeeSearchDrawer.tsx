@@ -1,13 +1,16 @@
 /**
  * C1 员工会话全文检索抽屉（只读）：输入框 + 角色筛选 + 结果列表（片段高亮、
- * 角色/步骤序号/时间/短 session id）+ 游标「加载更多」+ 空态/错误态 + ESC 关闭。
+ * 角色/步骤序号/时间/短 session id）+ 游标「加载更多」+ 空态/错误态。
+ *
+ * 覆盖层语义（C6）：dialog 语义、焦点圈定与归还、Esc 关闭统一由 `ui/overlays` 基元
+ * （Dialog + SheetContent）提供 —— 本组件不再自己挂 window keydown，避免同一行为两套实现。
  *
  * 安全：snippet 是纯文本，只用 splitSnippetSegments 拆成 React 文本节点 /
  * `<mark>` 高亮；**绝不** dangerouslySetInnerHTML（含 `<img onerror>` 的片段
  * 也只是文字）。
  * 定位：点击结果只把 hit 交给父级（openSearchHit 先解析 employeeId 再跳转）。
  */
-import React, { useEffect } from 'react';
+import React from 'react';
 import { Search, X } from 'lucide-react';
 import { formatLocaleDateTime } from '../i18n';
 import { Button, Dialog, DialogTitle, Input, NativeSelect, SheetContent, Spinner } from '../ui';
@@ -79,22 +82,10 @@ export default function EmployeeSearchDrawer({
   onLoadMore,
   onOpenHit,
 }: EmployeeSearchDrawerProps): React.JSX.Element {
-  // 显式 ESC 关闭（Radix Dialog 自身也处理；这里保证任意宿主/测试替身下一致）。
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      onOpenChange(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onOpenChange]);
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <SheetContent
         className="max-w-xl"
-        aria-label={tSessionSearch('search.title')}
         data-testid="employee-search-drawer"
       >
         <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border-subtle px-4 py-3">

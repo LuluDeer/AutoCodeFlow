@@ -56,6 +56,7 @@ import { registerEmployeeSessionArchiveIpcHandlers } from './employee-session-ar
 import { registerEmployeeSessionApprovalsIpcHandlers } from './employee-session-approvals';
 import { registerEmployeeSessionTitleIpcHandlers } from './employee-session-title';
 import { registerEmployeeWindowIpcHandlers } from './employee-window-ipc';
+import { registerEmployeeNotificationSeenIpcHandlers } from './employee-notification-seen-ipc';
 import { getEmployeeWindowOpener } from './deps';
 import { registerEmployeeAuditIpcHandlers } from './employee-audit';
 import { registerEmployeeWorkScheduleIpcHandlers } from './employee-work-schedule';
@@ -327,6 +328,8 @@ export function registerAcfConsoleIpcHandlers(): void {
     openEmployeeSessionWindow: (input: unknown) =>
       getEmployeeWindowOpener()?.(input) ?? { action: 'rejected', reason: 'create-failed' },
   });
+  // C8：通知已读水位（主进程单一存储 + 变更广播，两窗口同水位）。
+  registerEmployeeNotificationSeenIpcHandlers(acfIpc);
   registerEmployeeAuditIpcHandlers(acfIpc);
   registerEmployeeWorkScheduleIpcHandlers(acfIpc);
   registerDiagnosticsBundleIpcHandlers(acfIpc);

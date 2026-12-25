@@ -1,6 +1,6 @@
 # AutoCodeFlow Agent Handoff（历史归档：2026-12）
 
-> **本文件是历史快照，不再更新。** 本文件收录 444 段交接（2026-12-03 ~ 2026-12-24），由
+> **本文件是历史快照，不再更新。** 本文件收录 445 段交接（2026-12-03 ~ 2026-12-24），由
 > [`docs/AGENT_HANDOFF.md`](../../AGENT_HANDOFF.md) 滚动切分而来，保留用于追溯当时的决策与验证证据。
 > 当前活跃交接请回 [AGENT_HANDOFF.md](../../AGENT_HANDOFF.md)。
 >
@@ -8,6 +8,18 @@
 > 而接手时真正需要的是近期上下文，更早的段落属于历史证据。
 
 ---
+
+## 本次交接（2026-12-24 · Wave 5 / R42 七切片深化与持续落地）
+
+| 项 | 内容 |
+|---|---|
+| 基线与分支 | 分支 `integration/r39`，在 Wave 4 提交 `b3b13c82a` 之上叠加 Wave 5（本地 commit 见 git log）。`main` / `develop` 未动，**未 push**。迁移：本轮新建 4 个（`290` LLM 并发列、`291` memory `pending_review` 四态 CHECK、`293` `workbench_pins`、`294` `run_preset_schedules`）；**预留号 `292` 已退还**（W5-4 用现有列原子认领完成去重，未建文件），迁移总数 **246** 全注册、symmetry 0 违规。 |
+| 7 切片交付 | **W5-1 LLM 网关**（模型能力 `system_configs` 前置视觉/超窗筛选、粘性键路由 `x-llm-session`/`user`/Key 主体 TTL 1800s、Key `expiresAt` 401、`maxConcurrentRequests` 条件 UPDATE 原子并发闸 finally 释放、新增 `GET/PUT /ai/llm-gateway/capabilities` 与前端能力 Tab）；**W5-2 记忆审阅门与 6 码收编**（`MEMORY_GOVERNANCE_*` 全局 `AppError`，`pending_review` 不被普通召回命中，审阅 submit/approve/reject + `GET pending` 全 200，前端待审 Tab）；**W5-3 账本 8 码收编与真 HTTP 闭环**（`CHANGE_LEDGER_*` `AppError`；KB 回滚白名单补 `visibility`/`projectId`/`aclUserIds`；supertest 真打 `KbDocController`/`ConfigController` 验证落账、4xx 不记、回滚恢复、二次 409 与并发单赢家）；**W5-4 `run_skill` 与去重**（技能查 `capabilities` 后落真实 `ops_watch` `agent_sessions` 行 + 投 `AGENT_QUEUE_NAME` BullMQ，`ModuleRef` 惰性取 `AgentSessionService` 不成环；冷却原子 UPDATE + `dedupeKey` 唯一索引；前端开放 `run_skill`）；**W5-5 工具超时 / 重复 advisory / checkpoint**（`ToolGuardHooks`：逻辑墙钟超时 race 落 `status="error"`（errorMessage 标超时原因）终态后迟到回填只留一行、真实 tier 取自工具集；同 `(sessionId, toolName, argsDigest)` 成功重复按阈值整数倍 user 提醒不阻断；摘要首行 `[context-checkpoint digest=... constraints=...]` 二次折叠识别不叠加；总闸关闭回退）；**W5-6 `workbench-pins`**（新模块 `WorkbenchPinsModule` 已挂 `app.module.ts`，4 端点全类型化 DTO，表 `workbench_pins` 上限 30 + 唯一防重 + 站内 URL 白名单 + 本人隔离 404，5 错误码进 `WORKBENCH_PINS_CODES` 分片并补审计 `workbench_pin.create/delete/reorder`；前端新页 `/workbench-pins` + i18n unit `workbenchPins` 已挂 barrel/units/router/route-registry/shell 词条）；**W5-7 预设定时计划**（子控制器 `run-presets/schedules` CRUD/toggle，表 `run_preset_schedules`；`@Cron` LeaderGate + `guardedCron` + SQL 区间谓词 `"nextRunAt" <= now()` 原子认领，lead 回炉修复了原 `id+enabled` 谓词并发双触发缺陷；失败推进 `nextRunAt` 不死循环）。 |
+| 错误码与契约收口 | 全局错误码 **681 → 700**（+19：8 `CHANGE_LEDGER_*` + 6 `MEMORY_GOVERNANCE_*` + 5 `WORKBENCH_PIN_*`；**注意破坏性字符串变更**：原 `memory_governance.*` 6 码、`change_ledger.*` 8 码的响应 `errorCode` 已替换为新 UPPER_SNAKE 码，HTTP status 不变；审计 action 字符串未变）。`error-status-registry.json` 700/700 覆盖并补 19 条 `changes`（status 原值 from=to 首次登记），`gen:error-i18n` 已跑（zh/en 700 码）。新增审计 action 共 10 个已补 `auditMeta`/`audit.zh`/`audit.en`/`resourceOptions`/`audit.md`（216 action / 41 域）。OpenAPI 重导：**587 路径 / 702 操作**，注入 **4557** 处 `x-i18n-en`；响应 schema 覆盖棘轮 **614 → 629/689（91.3%）**；controller 112 / 路由前缀 85，`rest-api.md` 已同步。 |
+| 守卫与脚本修复 | lead 修 `scripts/check.mjs` `changedFiles()` 增加 `fs.existsSync` 过滤（删除的 `change-ledger.errors.ts`/`memory-governance.errors.ts` 喂给 eslint 会报 No files matching 假红），`NEW_MD_BUDGET` 9→10（新增第 10 个结构页 `modules/workbench-pins.md`）。顺手清掉全量 vitest 暴露的 Wave 4 遗留 5 个文件共 6 行源码守卫欠账（2 处 `join('、')` 改 `common.listSep.comma`、1 处紧邻全角冒号并进词条值、3 处裸 `toLocaleString`/`toLocaleDateString` 改 `utils/timeFormat` 的 `formatDateTime`）。`check-enum-drift.mjs` ALLOWLIST 按 `MY_TODO_CODES` 先例登记 `WORKBENCH_PINS_CODES`（`as const satisfies` 形态）。`.env.example` 增 `AGENT_TOOL_CALL_TIMEOUT_MS=120000` 与 `AGENT_REPEAT_TOOL_ADVISORY_THRESHOLD=3`。 |
+| 最高验收级别与实测 | **第 3 级（真实进程内集成，真 PG + 真 Nest/supertest + 本地 HTTP stub）**；**未达第 4 级**（未做浏览器真机、未接外部真实付费模型供应商端到端）。lead 独立串行复跑 7 隔离库（`autoflow_w4_llm`/`_mem`/`_change`/`_duty`/`_harden`、`autoflow_w5_pins`、`autoflow_w4_preset`）`verify-w5-*.spec.ts`：**39/39 通过**（llm 7、mem 4、change 8、duty 3、harden 5、pins 7、preset 5），含迁移 up/down/up、0291 有 pending_review 行 revert、并发不超卖/不重复触发/账本单行等 DB 副作用断言。静态守卫：13 项契约/语言/迁移/cron/Atlas 守卫全绿、响应 schema 629/689、`typecheck:all`（含 web `tsc -b`）0 error、`make check` **10/10 通过**、前端 `npm run build` 通过、`test:docs` 通过。 |
+| 已知边界（诚实声明） | ① LLM `temperature`/`top_p` 未透传：下游 `MultimodalRequest` 无对应字段（只透传 `max_tokens`→`maxTokens`），未改 `modules/ai/`；② 粘性绑定与能力表存 `system_configs` JSONB 整体 upsert，多副本存在 last-write-wins 窗口，粘性路由内存外多副本语义受限于 JSONB 覆盖；③ `run_skill` 投递 BullMQ 后真实 Agent 模型执行结果未在 standalone PG harness 内等待（验证到真实 `agent_sessions` 落行与队列投递）；④ W5-5 工具超时是 `Promise.race` 逻辑超时（执行器接口不收 `AbortSignal`，底层不可取消），超时后若底层迟到成功，账本行被条件回填为 `ok` 而终态仍只 1 行，模型侧已收到 timeout 提示；重复 advisory 计数为单进程内存态（1000 键有界，多副本不共享）；⑤ 预设定时计划按服务器默认时区、错过窗口只补当前一轮不回放；⑥ `WORKBENCH_PIN_DUPLICATE` 码已登记但当前重复 pin 走幂等返回不抛；审计写入统一 `@Optional` fail-open；⑦ KB 回滚不覆盖 `archivedAt` 与 `archive`/`restore/:version` 采集，配置回滚不还原 `isSecret`；⑧ `WORKBENCH_PIN` / 审阅 / 账本等权限与并发均经 service/真 PG 验证，浏览器点击链未做第 4 级验收。 |
+
 
 ## 本次交接（2026-12-24 · Wave 4 / R41 企业扩容 10 切片落地与收口）
 

@@ -1413,10 +1413,10 @@
     "apps/executor-desktop/src/main/main-index.selftest.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 521,
-      "why": "main-index 的自测脚本 main（514 行）：同上。 【2026-11-04 探测器修复后新发现：此前函数跨度探测器不认正则字面量 ⇒ 这些文件的最大函数被漏检（或被测成幻影值），所以从未进过基线。现按**实测**登记：最长函数 main@L24 514 行。只落基线、不改源码；棘轮：各度量只许降不许升。】 | 2026-11-24 第4轮 R5 最后批 H-A：通知终态深链注入链行为断言 + 接线锚点（normalizeHistoryNotificationLink/openHistory/onSwitchTab/App CustomEvent 四段）⇒ 实测 nonCommentLines=477（+50），最长函数仍 main@L24 514（未变），按实测上调棘轮。 | R3 FR-09：重写 B-14/P3-3 两条 selftest 为真执行判据（旧的是源码文本共现断言），新增 setup-judgment 纯函数行为断言与托盘/第二实例共享接线断言；非注释行 477→521、最长函数体 514→548。判据从文本匹配升级为真值表，按实测重签。",
+      "maxLines": 560,
+      "why": "【R67/W30 C2 重签 521→560】+39 非注释行：通知点击定位链路的装配断言（notifier 透传 sessionId → openEmployeeTab(sessionId) → employee-focus-target 归一）与既有 B-1/B-2/B-6/B-7/B-12/B-14 同属 main-index 的「主进程装配」测试面；拆走会丢掉「同一次装配里三处注入互相自洽」的断言强度。仅测试文件变大，生产代码度量未变。 main-index 的自测脚本 main（514 行）：同上。 【2026-11-04 探测器修复后新发现：此前函数跨度探测器不认正则字面量 ⇒ 这些文件的最大函数被漏检（或被测成幻影值），所以从未进过基线。现按**实测**登记：最长函数 main@L24 514 行。只落基线、不改源码；棘轮：各度量只许降不许升。】 | 2026-11-24 第4轮 R5 最后批 H-A：通知终态深链注入链行为断言 + 接线锚点（normalizeHistoryNotificationLink/openHistory/onSwitchTab/App CustomEvent 四段）⇒ 实测 nonCommentLines=477（+50），最长函数仍 main@L24 514（未变），按实测上调棘轮。 | R3 FR-09：重写 B-14/P3-3 两条 selftest 为真执行判据（旧的是源码文本共现断言），新增 setup-judgment 纯函数行为断言与托盘/第二实例共享接线断言；非注释行 477→521、最长函数体 514→548。判据从文本匹配升级为真值表，按实测重签。",
       "ceiling": {
-        "nonCommentLines": 521,
+        "nonCommentLines": 560,
         "functionLines": 548,
         "ctorParams": 0,
         "exports": 0,

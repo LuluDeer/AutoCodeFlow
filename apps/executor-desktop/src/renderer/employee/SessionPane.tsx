@@ -22,6 +22,18 @@
  * 检索定位 `focusSeq` 与会话游标 `sessionId` 传下去——不传滚动容器时退化为
  * 原来的全量渲染。边界：窗口化后浏览器内查找/全选只覆盖已渲染的步骤，全文走
  * 「导出 Markdown/JSON」。
+ *
+ * C3 草稿持久化（Wave 30）：`draft` / `steerDraft` 按（员工 + 会话 + 类别）分键落在
+ * localStorage（纯函数见 `employee-draft.ts`）：进入/切会话先恢复、输入防抖落盘、
+ * 发送成功或清空即删键、空草稿不写键。恢复时给一次可关的「已恢复上次未发送内容」提示。
+ *
+ * C4 会话内查找（Wave 30）：`Ctrl/Cmd+F` 打开 `SessionFindBar`（只在会话面可见时拦截
+ * 浏览器默认查找），命中由纯函数 `session-find.ts` 在**已加载**的步骤/工具调用上算；
+ * 当前命中行靠 `focusSeq` 已经具备的「窗口化钉住 + 滚到中央」能力定位，不另造滚动逻辑。
+ *
+ * C5 SSE 降级可见（Wave 30）：把 `connection/reconnecting` 帧里被丢掉的 `attempt`/`delayMs`
+ * 记进状态，由纯函数 `employee-stream-connection-view.ts` 判成一行状态挂到会话头；
+ * 退避算法仍在主进程，本文件不参与。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, Square } from 'lucide-react';
@@ -53,6 +65,27 @@ import {
   type EmployeeStreamState,
 } from './employee-stream-merge';
 import { subscribeEmployeeSessionStream } from './employee-stream-client';
+import {
+  applyStreamConnectionFrame,
+  initialStreamConnectionState,
+  markStreamStartFailure,
+  markStreamSynced,
+  streamConnectionStatus,
+  type StreamConnectionState,
+} from './employee-stream-connection-view';
+import {
+  DRAFT_DEBOUNCE_MS,
+  isDraftEmpty,
+  persistDraft,
+  readDraft,
+  resolveDraftStorage,
+  type DraftKind,
+  type DraftStorageLike,
+} from './employee-draft';
+import { tDraft } from './employee-draft-texts';
+import { findInSession, nextHit, prevHit, type SessionFindHit } from './session-find';
+import { SessionFindBar } from './SessionFindBar';
+import { SessionStreamStatus } from './SessionStreamStatus';
 import { useEmployeeSessionFocus } from './employee-session-focus';
 import {
   readCachedEmployeeSession,
@@ -112,6 +145,30 @@ function SessionCacheNotice({
   );
 }
 
+/**
+ * C3：草稿恢复提示。只出现**一次**（每次挂载/切会话判一次），可关；文案说的是
+ * 「上次未发送内容」，并明确草稿只在本机——不能让人以为它在云端（换设备就没有了）。
+ */
+function DraftRestoreNotice({ onDismiss }: { onDismiss: () => void }): React.JSX.Element {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="employee-draft-restored"
+      className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border-subtle px-4 py-1.5 text-ui-xs text-fg-secondary"
+    >
+      <Badge tone="info">{tDraft('employee.draft.badge')}</Badge>
+      <span className="min-w-0 flex-1 truncate">{tDraft('employee.draft.restored')}</span>
+      <span className="hidden min-w-0 truncate text-fg-subtle sm:inline">
+        {tDraft('employee.draft.restoredHint')}
+      </span>
+      <Button type="button" variant="ghost" size="xs" onClick={onDismiss}>
+        {tDraft('employee.draft.dismiss')}
+      </Button>
+    </div>
+  );
+}
+
 export function sessionStatusText(status: string): string {
   const key = `employee.session.status.${status}` as EmployeeTextKey;
   const text = tEmployee(key);
@@ -149,7 +206,13 @@ export default function SessionPane({
 }: SessionPaneProps): React.JSX.Element {
   const [stream, setStream] = useState<EmployeeStreamState>(() => emptyEmployeeStreamState());
   const streamRef = useRef<EmployeeStreamState>(stream);
-  const [sse, setSse] = useState<{ live: boolean; failures: number }>({ live: false, failures: 0 });
+  /**
+   * C5：SSE 连接健康态。`live` / `failures` 的语义与 Wave 26 之前完全一致（
+   * `shouldPollAfterStreamFailure` 的轮询兜底判据仍然读它们）；另外把主进程
+   * `connection/reconnecting` 帧本就带着的 `attempt` / `delayMs` 一并存下来，
+   * 供会话头那行状态显示——原来这两个字段被直接丢掉，界面上没有任何降级线索。
+   */
+  const [sse, setSse] = useState<StreamConnectionState>(initialStreamConnectionState);
   const [approvals, setApprovals] = useState<PendingApprovalView[]>([]);
   /**
    * C9：本会话审批**历史**（含已决行）。与 pending 分开存：一个是「还要我点什么」，
@@ -165,6 +228,9 @@ export default function SessionPane({
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [steerDraft, setSteerDraft] = useState('');
+  /** C3：本会话是否从存储里恢复了草稿（一次性提示，可关；切会话重置）。 */
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftRestoreDismissed, setDraftRestoreDismissed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [scope, setScope] = useState<'once' | 'session'>('once');
   const [denyReasons, setDenyReasons] = useState<Record<string, string>>({});
@@ -177,11 +243,74 @@ export default function SessionPane({
   const sessionRef = useRef(sessionId);
   /** 上一次写盘内容签名（避免轮询重复写盘）。 */
   const cacheSigRef = useRef<string | null>(null);
+  /**
+   * C3 草稿持久化：写入目标按「当前员工+会话」游标走，防抖窗口内切会话时先按旧游标
+   * flush（切会话/关窗是最容易丢草稿的时机）。`pending` 里存的是最新一次输入值。
+   */
+  const draftStorage = useMemo<DraftStorageLike | null>(() => resolveDraftStorage(), []);
+  const draftScopeRef = useRef<{ employeeId: string; sessionId: string }>({ employeeId, sessionId });
+  const draftTimerRef = useRef<number | null>(null);
+  const draftPendingRef = useRef<{ message: string | null; steer: string | null }>({
+    message: null,
+    steer: null,
+  });
 
   useEffect(() => {
     aliveRef.current = true;
     return () => { aliveRef.current = false; };
   }, []);
+
+  const flushDraftWrites = useCallback((): void => {
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    const pending = draftPendingRef.current;
+    const scope = draftScopeRef.current;
+    draftPendingRef.current = { message: null, steer: null };
+    for (const kind of ['message', 'steer'] as DraftKind[]) {
+      const text = pending[kind];
+      if (text === null) continue;
+      // 非空 ⇒ 写；空 ⇒ 删键（「发送成功 / 显式清空后删键」与「空草稿不写键」同一入口）。
+      persistDraft(scope.employeeId, scope.sessionId, text, { storage: draftStorage, kind });
+    }
+  }, [draftStorage]);
+
+  /**
+   * 输入防抖（`DRAFT_DEBOUNCE_MS`）：连续敲字只写一次；但**清空是立即删键**——
+   * 「发送成功后草稿还在存储里躺着」正是这条切片要修的症状。
+   */
+  const queueDraftWrite = useCallback(
+    (kind: DraftKind, text: string): void => {
+      draftPendingRef.current[kind] = text;
+      if (isDraftEmpty(text)) {
+        flushDraftWrites();
+        return;
+      }
+      if (draftTimerRef.current !== null) return;
+      draftTimerRef.current = window.setTimeout(() => {
+        draftTimerRef.current = null;
+        flushDraftWrites();
+      }, DRAFT_DEBOUNCE_MS);
+    },
+    [flushDraftWrites],
+  );
+
+  const handleDraftChange = useCallback(
+    (value: string): void => {
+      setDraft(value);
+      queueDraftWrite('message', value);
+    },
+    [queueDraftWrite],
+  );
+
+  const handleSteerDraftChange = useCallback(
+    (value: string): void => {
+      setSteerDraft(value);
+      queueDraftWrite('steer', value);
+    },
+    [queueDraftWrite],
+  );
 
   // 切会话即更新游标：任何在途的缓存读取/回写都要先核对它。
   useEffect(() => { sessionRef.current = sessionId; }, [sessionId]);
@@ -272,13 +401,34 @@ export default function SessionPane({
   // C4：outbox 补发专用直发（抽到 employee-send-direct.ts，避免主组件函数体超限）。
   const sendDirect = useEmployeeSendDirect({ sessionId, refresh, onError: setError, alive: aliveRef });
 
+  /**
+   * C3：进入/切换会话时恢复草稿。
+   *
+   * SessionPane 在 EmployeeCenter 里按 `openSessionId` 重挂，所以「切会话」多数时候就是
+   * 一次挂载；但员工/会话 id 变化同样走这里（防御性，保证不串号）。清理函数负责把
+   * **上一个作用域**还没落盘（防抖窗口内的输入）写掉——那是最容易丢内容的一秒。
+   */
+  useEffect(() => {
+    draftScopeRef.current = { employeeId, sessionId };
+    const stored = readDraft(employeeId, sessionId, { storage: draftStorage, kind: 'message' });
+    const storedSteer = readDraft(employeeId, sessionId, { storage: draftStorage, kind: 'steer' });
+    draftPendingRef.current = { message: null, steer: null };
+    setDraft(stored.text);
+    setSteerDraft(storedSteer.text);
+    setDraftRestored(stored.restored);
+    setDraftRestoreDismissed(false);
+    return () => {
+      flushDraftWrites();
+    };
+  }, [employeeId, sessionId, draftStorage, flushDraftWrites]);
+
   // 首次/切换会话加载；非 active 不发请求。
   useEffect(() => {
     sessionRef.current = sessionId;
     statusRef.current = null;
     cacheSigRef.current = null;
     applyStream(emptyEmployeeStreamState());
-    setSse({ live: false, failures: 0 });
+    setSse(initialStreamConnectionState());
     setApprovals([]);
     // 切会话：历史与产物都不许串号（产物回传值一并清空，由新会话重新加载）。
     setApprovalHistory([]);
@@ -306,9 +456,10 @@ export default function SessionPane({
     (frame: EmployeeStreamFrame): void => {
       if (frame.kind === 'synced') {
         // 首帧 synced = 重放边界已到：停轮询，之后由增量帧驱动。
-        setSse({ live: true, failures: 0 });
-      } else if (frame.kind === 'connection' && frame.state === 'reconnecting') {
-        setSse((prev) => ({ ...prev, failures: prev.failures + 1 }));
+        setSse(markStreamSynced);
+      } else if (frame.kind === 'connection') {
+        // C5：failures 计数语义不变（轮询兜底仍读它），另把 attempt/delayMs 一并记下。
+        setSse((prev) => applyStreamConnectionFrame(prev, frame));
       }
 
       const current = streamRef.current;
@@ -335,7 +486,7 @@ export default function SessionPane({
     const subscription = subscribeEmployeeSessionStream(sessionId, {
       fromSeq: streamRef.current.lastSeq,
       onFrame: handleStreamFrame,
-      onStartError: () => setSse((prev) => ({ ...prev, failures: prev.failures + 1 })),
+      onStartError: () => setSse(markStreamStartFailure),
     });
     return () => subscription.stop();
   }, [streamEligible, sessionId, handleStreamFrame]);
@@ -349,6 +500,116 @@ export default function SessionPane({
     }, POLL_MS);
     return () => window.clearInterval(timer);
   }, [active, status, refresh, pollFallback]);
+
+  // C5：连接健康态 → 会话头那一行（`null` = 不占位）。
+  const streamStatus = useMemo(() => streamConnectionStatus(sse), [sse]);
+
+  // ── C4 会话内查找 ──────────────────────────────────────────────────────
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findCursor, setFindCursor] = useState(0);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+  /** 会话面根节点：判断「按键是否发生在会话面内」（焦点在别的浮层里时不去抢键）。 */
+  const paneRootRef = useRef<HTMLDivElement | null>(null);
+  const findResult = useMemo(() => findInSession(detail, findQuery), [detail, findQuery]);
+  const findCount = findResult.hits.length;
+  const findIndex = findCount === 0 ? -1 : Math.min(Math.max(findCursor, 0), findCount - 1);
+  const findHit: SessionFindHit | null = findIndex >= 0 ? findResult.hits[findIndex] ?? null : null;
+  const findHitSeqs = useMemo(
+    () =>
+      findResult.hits
+        .filter((hit) => hit.kind === 'step' && hit.seq !== null)
+        .map((hit) => hit.seq as number),
+    [findResult],
+  );
+  const findFocusSeq = findOpen && findHit && findHit.kind === 'step' ? findHit.seq : null;
+  const findToolCallId = findOpen && findHit && findHit.kind === 'toolCall' ? findHit.toolCallId : null;
+
+  /**
+   * Ctrl/Cmd+F 只在本会话面可见（`active`）时生效，并且 **preventDefault** 掉浏览器
+   * 默认的全局查找（会话内的命中高亮/上下条比浏览器查找条有用得多）。Esc 关闭。
+   * 注：窗口级监听器，焦点在别处（消息区、审批输入框）按 Ctrl+F 同样可靠；
+   * 抽屉打开时按 Esc 会不会同时关抽屉取决于各监听器的注册顺序（见回报的未验证边界）。
+   */
+  useEffect(() => {
+    if (!active) return undefined;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented) return;
+      // 焦点在**别的**浮层（跨会话搜索抽屉 / 产物预览对话框）里时不抢 Ctrl+F 与 Esc：
+      // 那是它们的地盘。焦点在会话面内、或压根没有焦点（body）时才接管。
+      const target = event.target as Node | null;
+      const insidePane =
+        target !== null && paneRootRef.current !== null && paneRootRef.current.contains(target);
+      const outsideModal =
+        !insidePane &&
+        target !== null &&
+        typeof document !== 'undefined' &&
+        target !== document.body &&
+        target !== document.documentElement;
+      if (outsideModal) return;
+      const modifier = event.ctrlKey || event.metaKey;
+      if (modifier && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setFindOpen(true);
+        return;
+      }
+      if (event.key === 'Escape' && findOpen) {
+        event.preventDefault();
+        setFindOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [active, findOpen]);
+
+  // 打开（含再次 Ctrl+F）即聚焦输入框并全选：连按两次是「重新输入查询」的常见手势。
+  useEffect(() => {
+    if (!findOpen) return;
+    findInputRef.current?.focus();
+    findInputRef.current?.select?.();
+  }, [findOpen]);
+
+  /**
+   * 当前命中滚到可视区。窗口化会把不在自然窗口里的行**钉**进 DOM（SessionMessageList
+   * 收到的 focusSeq 就是这个命中的 seq），所以这里等渲染完再找目标；同一命中不重复
+   * 抢滚动（轮询/SSE 刷新 detail 时不能把用户拽回命中点）。工具调用命中滚到折叠区。
+   */
+  const findScrolledKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!findOpen || !findHit) {
+      findScrolledKeyRef.current = null;
+      return;
+    }
+    const root = scrollRef.current;
+    if (!root) return;
+    if (findScrolledKeyRef.current === findHit.key) return;
+    const target = root.querySelector<HTMLElement>(
+      findHit.kind === 'step' && findHit.seq !== null
+        ? `[data-step-seq="${findHit.seq}"]`
+        : '[data-find-toolcalls]',
+    );
+    if (!target) return; // 目标还没进 DOM（下一次渲染再试），不假装滚过
+    findScrolledKeyRef.current = findHit.key;
+    if (typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, [findOpen, findHit, detail, scrollRef]);
+
+  const stepFind = (direction: 1 | -1): void => {
+    if (findCount === 0) return;
+    setFindCursor(direction > 0 ? nextHit(findIndex, findCount) : prevHit(findIndex, findCount));
+  };
+
+  const closeFind = (): void => {
+    findScrolledKeyRef.current = null;
+    setFindOpen(false);
+  };
+
+  const changeFindQuery = (value: string): void => {
+    setFindQuery(value);
+    setFindCursor(0);
+    findScrolledKeyRef.current = null;
+  };
 
   const run = async (key: string, action: () => Promise<void>): Promise<boolean> => {
     if (busy) return false;
@@ -367,7 +628,7 @@ export default function SessionPane({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="employee-session-pane">
+    <div ref={paneRootRef} className="flex min-h-0 flex-1 flex-col" data-testid="employee-session-pane">
       <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle px-4 py-2">
         <span className="min-w-0 flex-1 truncate text-ui-sm font-medium text-fg-primary">
           {detail?.session.title ?? tEmployee('employee.center.untitled')}
@@ -414,6 +675,22 @@ export default function SessionPane({
         ) : null}
       </div>
 
+      {/* C5：SSE 连接状态（健康/首连时不占位；恢复后自己消失）。 */}
+      <SessionStreamStatus status={streamStatus} />
+
+      {/* C4：会话内查找条（Ctrl/Cmd+F 打开，Esc 关闭）。 */}
+      {findOpen ? (
+        <SessionFindBar
+          query={findQuery}
+          result={findResult}
+          current={findIndex}
+          inputRef={findInputRef}
+          onQueryChange={changeFindQuery}
+          onStep={stepFind}
+          onClose={closeFind}
+        />
+      ) : null}
+
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
         {error ? (
           <div
@@ -451,7 +728,13 @@ export default function SessionPane({
           status={status}
           employeeName={employeeName}
           employeeAvatar={employeeAvatar}
-          highlightSeq={highlightSeq} scrollRef={scrollRef} focusSeq={focusSeq ?? null} sessionKey={sessionId}
+          highlightSeq={highlightSeq} scrollRef={scrollRef} sessionKey={sessionId}
+          // C4：命中的行弱高亮、当前命中强高亮；当前命中的 seq 顶替 focusSeq，
+          // 借用窗口化「钉进 DOM + 滚到中央」的既有能力（不另造一套滚动逻辑）。
+          findHitSeqs={findOpen ? findHitSeqs : null}
+          findCurrentSeq={findFocusSeq}
+          findCurrentToolCallId={findToolCallId}
+          focusSeq={findFocusSeq ?? focusSeq ?? null}
         />
         <SessionArtifactsSection
           sessionId={sessionId}
@@ -494,6 +777,11 @@ export default function SessionPane({
         />
       </div>
 
+      {/* C3：恢复提示（一次性、可关；草稿发出去/被清空后自然消失）。 */}
+      {draftRestored && !draftRestoreDismissed && !isDraftEmpty(draft) ? (
+        <DraftRestoreNotice onDismiss={() => setDraftRestoreDismissed(true)} />
+      ) : null}
+
       <SessionComposer
         sessionId={sessionId}
         employeeId={employeeId}
@@ -501,9 +789,9 @@ export default function SessionPane({
         terminal={terminal}
         busy={busy}
         draft={draft}
-        onDraftChange={setDraft}
+        onDraftChange={handleDraftChange}
         steerDraft={steerDraft}
-        onSteerDraftChange={setSteerDraft}
+        onSteerDraftChange={handleSteerDraftChange}
         run={run}
         sendDirect={sendDirect}
         artifacts={artifacts}

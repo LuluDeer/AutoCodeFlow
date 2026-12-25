@@ -1,4 +1,5 @@
 /**
+ * ALLOW: 通知合并桶/点击定位/隐私投影同属一条规则面，C2 的 sessionId 透传断言必须与既有 T1 合并桶断言同批跑；拆分属独立测试重构任务。
  * DSK-04 self-check for notifier-rules.ts（node:assert，无测试框架，
  * 对齐 path-domain/updater selftest 形态）。
  * notifier-rules.ts 是纯 Node 模块（仅依赖 path-domain.ts），可在裸 Node
@@ -100,7 +101,7 @@ function loadNotifierModule(): {
     getUiLanguage: ((() => string | undefined) | null);
     onOpenStatusCallback: (() => void) | null;
     onOpenWorkbenchCallback: ((payload?: { sessionId: string }) => void) | null;
-    onOpenEmployeeCallback: (() => void) | null;
+    onOpenEmployeeCallback: ((payload?: { sessionId: string }) => void) | null;
     notifyLocalSessionAttention: (payload: unknown) => void;
     notifyEmployeeAttention: (notice: unknown) => void;
     isSuppressed: (now?: Date) => boolean;
@@ -862,6 +863,65 @@ function employeeAttentionNotificationSelftest(): void {
   quiet.notifyEmployeeAttention(notice); assert.equal(FakeNotification.instances.length, 0, '开关关闭抑制员工通知');
 }
 
+/**
+ * C2（Wave 30）：员工待办通知点击必须落到**具体会话**。
+ *
+ * 覆盖四条口径：① 无参老回调仍被正常调用（实参被忽略）；② 带 sessionId 时逐字到达；
+ * ③ 合并窗口内重复通知仍从桶里取到该会话、换会话不串（coalesceKey 含 sessionId）；
+ * ④ 空/坏形状按零实参调用（不猜、不拼占位 id）。
+ */
+function employeeAttentionFocusSelftest(): void {
+  const notifierModule = loadNotifierModule(); FakeNotification.reset();
+  const notifier = new notifierModule.Notifier();
+  notifier.getUiLanguage = () => 'zh';
+  const received: Array<{ sessionId: string } | undefined> = [];
+  notifier.onOpenEmployeeCallback = (payload) => { received.push(payload); };
+
+  const base = {
+    kind: 'approval' as const,
+    key: 'approval:apr-focus-1',
+    approvalKey: 'apr-focus-1',
+    employeeName: '小李',
+  };
+  const first = '9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b';
+  const second = 'aa11bb22-cc33-4d44-8e55-ff6677889900';
+
+  // ② 逐字到达
+  notifier.notifyEmployeeAttention({ ...base, sessionId: first });
+  assert.equal(FakeNotification.instances.length, 1, 'C2: 先弹一条员工通知');
+  FakeNotification.instances[0].click();
+  assert.deepEqual(received[0], { sessionId: first }, 'C2: 点击把 sessionId 逐字交给注入方');
+
+  // ③ 同会话重复通知（合并窗口内）：复用同一条，点击仍从桶里取到该会话 id
+  notifier.notifyEmployeeAttention({ ...base, sessionId: first });
+  assert.equal(FakeNotification.instances.length, 1, 'C2: 同会话同 kind 在合并窗口内复用同一条');
+  assert.equal(FakeNotification.instances[0].shown, 2, 'C2: 合并路径会再 show 一次');
+  FakeNotification.instances[0].click();
+  assert.deepEqual(received[1], { sessionId: first }, 'C2: 合并后点击仍带该会话 id（桶里现取）');
+
+  // ③' 换会话 = 换合并键：不合并，各自的点击带各自的 id（绝不串会话）
+  notifier.notifyEmployeeAttention({ ...base, sessionId: second });
+  assert.equal(FakeNotification.instances.length, 2, 'C2: coalesceKey 含 sessionId，换会话不合并');
+  FakeNotification.instances[1].click();
+  assert.deepEqual(received[2], { sessionId: second }, 'C2: 第二条通知只定位到它自己的会话');
+
+  // ④ 空串 / 坏形状：零实参调用，不发送定位
+  const newest = () => FakeNotification.instances[FakeNotification.instances.length - 1];
+  notifier.notifyEmployeeAttention({ ...base, sessionId: '' });
+  newest().click();
+  assert.equal(received[3], undefined, 'C2: 空 sessionId 不得传定位参数');
+  notifier.notifyEmployeeAttention({ ...base, sessionId: 123 as unknown as string });
+  newest().click();
+  assert.equal(received[4], undefined, 'C2: 非字符串 sessionId 不得传定位参数');
+
+  // ① 无参老回调：带 payload 时仍被调用一次（实参被忽略），行为不变
+  let legacyCalls = 0;
+  notifier.onOpenEmployeeCallback = () => { legacyCalls += 1; };
+  notifier.notifyEmployeeAttention({ ...base, sessionId: first });
+  FakeNotification.instances[0].click();
+  assert.equal(legacyCalls, 1, 'C2: 无参老回调仍然可用');
+}
+
 function main(): void {
   localSessionAttentionSelftest();
   localSessionFailedSelftest();
@@ -870,6 +930,7 @@ function main(): void {
   r30NotificationTitlePrivacySelftest();
   notifierFailureSelftest();
   employeeAttentionNotificationSelftest();
+  employeeAttentionFocusSelftest();
   // ── sanitizeNotifyText ────────────────────────────────────
   assert.equal(sanitizeNotifyText('my-task', 40), 'my-task', 'plain name passthrough');
   assert.equal(sanitizeNotifyText('  spaced   out  ', 40), 'spaced out', 'whitespace collapse');

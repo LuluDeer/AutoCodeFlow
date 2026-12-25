@@ -20,6 +20,8 @@ import {
 import { trayStopGate } from './tray-stop-gate';
 // FR-09：主进程判据纯函数，selftest 真执行行为面（不是只读源码文本）。
 import { hasCompletedSetup, setupEntryMode } from './setup-judgment';
+// C2（Wave 30）：员工通知点击的会话定位载荷（纯模块，行为面真执行）。
+import { employeeFocusTabPayload, normalizeEmployeeFocusSessionId } from './employee-focus-target';
 
 function read(rel: string): string {
   return fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf-8');
@@ -95,6 +97,58 @@ function notificationHistoryLinkSelftest(): void {
   assert.ok(preload.includes('cb(normalizeSwitchTabPayload(raw))'), 'T1: preload 必须二次白名单透传载荷');
 }
 notificationHistoryLinkSelftest();
+
+/**
+ * C2（Wave 30）：员工待办通知点击 → 主窗员工 Tab 并定位到该会话。
+ *
+ * 三层证据：
+ *  1) 纯模块行为面：合法 id 逐字进载荷（只去首尾空白），缺失/坏形状 fail-closed 退回
+ *     字符串 'employee'（只切 Tab，绝不猜会话）；
+ *  2) notifier 侧：回调整形 + 合并桶保留最新 sessionId（行为面在 notifier-rules
+ *     selftest 里驱动真 Notifier 断言，这里只钉接线锚点）；
+ *  3) index.ts / window-manager.ts 的注入与载荷来源（本切片唯一注入点）。
+ */
+function employeeFocusSelftest(): void {
+  const uuid = '9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b';
+  // ── 1) 合法 id：逐字到达（大小写不改、不截断，只去首尾空白） ──────────
+  assert.deepStrictEqual(
+    employeeFocusTabPayload(uuid),
+    { tab: 'employee', employeeSessionId: uuid },
+    'C2: 有 sessionId 时必须产出 {tab:employee, employeeSessionId} 载荷',
+  );
+  assert.deepStrictEqual(
+    employeeFocusTabPayload('  ' + uuid + '  '),
+    { tab: 'employee', employeeSessionId: uuid },
+    'C2: 只去首尾空白——定位参数必须与通知里的 id 逐字节一致',
+  );
+  assert.strictEqual(normalizeEmployeeFocusSessionId(uuid), uuid, 'C2: 归一后的 id 原样返回');
+  // ── 2) 缺失 / 坏形状：退回旧形态，不发送定位 ──────────────────────
+  const bad: unknown[] = [undefined, null, '', '   ', 0, 123, true, {}, [], 'x'.repeat(200)];
+  for (const value of bad) {
+    assert.strictEqual(employeeFocusTabPayload(value), 'employee', 'C2: 坏形状必须退回字符串 employee（只切 Tab）: ' + String(value));
+    assert.strictEqual(normalizeEmployeeFocusSessionId(value), null);
+  }
+  // ── 3) 接线锚点 ───────────────────────────────────────────────
+  const notifier = read('notifier.ts');
+  assert.ok(
+    notifier.includes('onOpenEmployeeCallback: ((payload?: { sessionId: string }) => void) | null'),
+    'C2: 员工回调签名必须收可选 payload',
+  );
+  assert.ok(notifier.includes('if (latest) callback({ sessionId: latest });'), 'C2: 有 sessionId 时带参调用');
+  assert.ok(notifier.includes('else callback();'), 'C2: 无 sessionId 时零实参调用（无参老回调兼容）');
+  assert.ok(notifier.includes('employeeSessionId'), 'C2: 合并桶必须保留员工 sessionId（点击落到最新一条）');
+  const index = read('index.ts');
+  assert.ok(index.includes('windowManager.openEmployeeTab(sessionId || undefined)'), 'C2: index.ts 注入必须把 sessionId 转发给 openEmployeeTab');
+  assert.ok(
+    !index.includes('notifier.onOpenEmployeeCallback = () => windowManager.openEmployeeTab()'),
+    'C2: 旧的无参注入不得残留（会丢掉通知里的 sessionId）',
+  );
+  const wm = read('window-manager.ts');
+  assert.ok(wm.includes('openEmployeeTab(sessionId?: string): void'), 'C2: openEmployeeTab 必须接可选 sessionId');
+  assert.ok(wm.includes('employeeFocusTabPayload(sessionId)'), 'C2: window-manager 必须复用同一份载荷归一（不另写一份判断）');
+  assert.ok(wm.includes("typeof payload === 'string' ? null : payload"), 'C2: 新窗深链暂存不得带占位 id');
+}
+employeeFocusSelftest();
 
 function main(): void {
   const indexSrc = read('index.ts');

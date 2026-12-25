@@ -310,7 +310,10 @@ test('归档抽屉：显示标题/摘要/归档时间/总数/取消归档，空�
 
 test('归档抽屉护栏：ESC、详情走 GET /:id、无 dangerouslySetInnerHTML、无批量取消 API', () => {
   const src = readFileSync(resolve(here, 'EmployeeArchiveDrawer.tsx'), 'utf8');
-  assert.ok(src.includes("event.key !== 'Escape'"));
+  // C6：Esc、dialog 语义、焦点圈定与归还统一由 ui/overlays 基元提供；
+  // 抽屉里不得再挂一份 window keydown（同一行为只许一处实现）。
+  assert.ok(src.includes('<Dialog'), '抽屉仍走 ui 覆盖层基元');
+  assert.ok(!src.includes("addEventListener('keydown'"), 'Esc 不得在抽屉内重复实现');
   assert.ok(src.includes('onOpenChange(false)'));
   assert.ok(src.includes('getEmployeeSessionArchive'), '详情应走 GET /:id');
   assert.ok(src.includes('onLoadMore'));

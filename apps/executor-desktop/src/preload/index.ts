@@ -3183,6 +3183,47 @@ contextBridge.exposeInMainWorld('electronAPI', {
         (data) => data,
       );
     },
+    // C8（Wave 30）：通知已读水位（主进程单一存储；变更由主进程广播，两窗口同水位）。
+    employeeNotificationSeenGet: (input: { employeeId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeNotificationSeenGet', {
+            employeeId: asString(value.employeeId, 64),
+          }),
+        (data) => data,
+      );
+    },
+    employeeNotificationSeenSet: (input: {
+      employeeId: string;
+      keys?: string[];
+      seenBefore?: string;
+      clear?: boolean;
+    }) => {
+      const value = acfInput(input);
+      const keys = Array.isArray(value.keys)
+        ? value.keys.filter((k): k is string => typeof k === 'string').map((k) => asString(k, 200)).filter(Boolean).slice(0, 500)
+        : undefined;
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeNotificationSeenSet', {
+            employeeId: asString(value.employeeId, 64),
+            ...(keys ? { keys } : {}),
+            ...(typeof value.seenBefore === 'string' ? { seenBefore: asString(value.seenBefore, 40) } : {}),
+            ...(value.clear === true ? { clear: true } : {}),
+          }),
+        (data) => data,
+      );
+    },
+    // 主进程 → 渲染层：已读水位变更广播（返回退订函数）。
+    onEmployeeNotificationSeenChanged: (handler: (payload: unknown) => void) => {
+      if (typeof handler !== 'function') return () => {};
+      const listener = (_event: unknown, payload: unknown): void => handler(payload);
+      ipcRenderer.on('acfConsole:employeeNotificationSeenChanged', listener);
+      return () => {
+        ipcRenderer.removeListener('acfConsole:employeeNotificationSeenChanged', listener);
+      };
+    },
     // C12（Wave 29）：把当前员工会话开到独立窗口（主进程单例窗 + 深链）。
     employeeSessionPopout: (input: { sessionId: string; employeeId?: string }) => {
       const value = acfInput(input);

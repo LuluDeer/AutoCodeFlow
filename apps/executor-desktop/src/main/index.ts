@@ -494,7 +494,12 @@ app.whenReady().then(async () => {
   // C1（Wave 22）：员工待办角标 + 员工会话本地通知。主进程 30s 轮询
   // inbox/counts + approvals/pending，按本地员工会话目录求交后只推计数；
   // 通知文案只带员工名 + 通用动作（不含正文）。点击通知聚焦主窗。
-  notifier.onOpenEmployeeCallback = () => windowManager.openEmployeeTab();
+  // C2（Wave 30）：点击通知带上会话 id → 主窗员工 Tab 并定位该会话；
+  // 无 sessionId 时按 undefined 传递，行为与旧的无参调用一致（只切 Tab）。
+  notifier.onOpenEmployeeCallback = (payload) => {
+    const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : '';
+    windowManager.openEmployeeTab(sessionId || undefined);
+  };
   const employeeAttention = startEmployeeAttentionPolling({
     notify: (notice) => notifier.notifyEmployeeAttention(notice),
     isNotificationAllowed: () => !notifier.isSuppressed(),

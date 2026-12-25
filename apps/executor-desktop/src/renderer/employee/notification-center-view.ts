@@ -15,9 +15,14 @@
  * 但 `counts` / `stalledTotal` **仍是全平台计数**，文案必须标注「全平台」，不得
  * 冒充「该员工的待办数」。
  *
- * 已读水位：**纯客户端** localStorage 集合 `acf.employee.notifications.seen.<employeeId>`
- * （记录「上次查看时见过的 key」），读写一律 try/catch，存储不可用时退化成本进程
- * 内存 Map（页面不崩，只是不跨刷新）。不做服务端已读、不写任何业务状态。
+ * 已读水位（Wave 30 / C8 起）：**优先读主进程投影**（`acfConsole:employeeNotificationSeenGet`
+ * 的 `{employeeId, keys, seenAt, updatedAt, revision, source:'main'}`，写后由
+ * `acfConsole:employeeNotificationSeenChanged` 广播给所有窗口 ⇒ 主窗与独立窗口同一份水位），
+ * 本文件的 `notificationSeenProjectionOf` / `notificationSeenChangedOf` /
+ * `shouldApplyNotificationSeenProjection` 只负责**解析与收敛**（纯函数，不碰 IPC）。
+ * 桥缺失/失败时退回本机 localStorage 集合 `acf.employee.notifications.seen.<employeeId>`
+ * （读写一律 try/catch，存储不可用时退化成本进程内存 Map），并在界面上明确标注
+ * 「仅本机」——降级保留，但不假装已同步。不做服务端已读、不写任何业务状态。
  */
 import { formatLocaleDateTime } from '../i18n';
 
@@ -221,6 +226,102 @@ export function writeNotificationSeenKeys(
   } catch {
     return false;
   }
+}
+
+/**
+ * 已读真相源：
+ *  - `main`    = 主进程单一存储（同一账号的所有窗口共用一份水位，Wave 30 起的默认路径）；
+ *  - `local`   = 本机 localStorage 降级（桥缺失或主进程写失败时，界面必须标注「仅本机」）；
+ *  - `pending` = 已向主进程取水位但还没回来（此时**不**显示任何来源标注，避免闪一下「仅本机」）。
+ */
+export type NotificationSeenSource = 'main' | 'local' | 'pending';
+
+/** 员工 id 上限（与 main 的 `EMPLOYEE_NOTIFICATION_SEEN_ID_MAX` 同口径）。 */
+export const NOTIFICATION_SEEN_EMPLOYEE_ID_MAX = 120;
+
+/** main 读回/广播的已读投影（与 `main/acf-console/employee-notification-seen.ts` 同形）。 */
+export interface NotificationSeenProjection {
+  employeeId: string;
+  keys: string[];
+  seenAt: string | null;
+  updatedAt: string | null;
+  /** 每次写成功 +1（单调）；渲染层据此丢弃乱序广播。 */
+  revision: number;
+  source: 'main';
+}
+
+/** 渲染层的水位视图：未读角标与通知中心列表**共用这一份投影**（不另开真相源）。 */
+export interface NotificationSeenView {
+  keys: string[];
+  source: NotificationSeenSource;
+  revision: number;
+}
+
+/** 空视图（本机降级 / 尚未取到投影时用；keys 仍走与 main 同口径的归一）。 */
+export function emptyNotificationSeenView(
+  source: NotificationSeenSource,
+  keys?: readonly unknown[] | null,
+): NotificationSeenView {
+  return { keys: normalizeSeenKeys(keys ?? []), source, revision: 0 };
+}
+
+/**
+ * main 投影解析：接受三种入参形状（读回 `{ok:true,data:投影}`、写回
+ * `{ok:true,data:{projection,added,dropped}}`、广播的裸投影）。
+ * 坏形状 / `ok:false` / 员工 id 不符 / `source` 不是 `main` ⇒ null（调用方保持本机水位，
+ * **绝不**用空集合冒充「主进程说全未读」，否则一次坏包就把已读全清）。
+ */
+export function notificationSeenProjectionOf(
+  raw: unknown,
+  expectedEmployeeId = '',
+): NotificationSeenProjection | null {
+  const envelope = isRecord(raw) && typeof raw.ok === 'boolean' ? raw : null;
+  if (envelope !== null && envelope.ok !== true) return null;
+  const payload = envelope !== null ? envelope.data : raw;
+  const data = isRecord(payload) && isRecord(payload.projection) ? payload.projection : payload;
+  if (!isRecord(data) || !Array.isArray(data.keys)) return null;
+  const employeeId = typeof data.employeeId === 'string' ? data.employeeId.trim() : '';
+  if (employeeId === '' || employeeId.length > NOTIFICATION_SEEN_EMPLOYEE_ID_MAX) return null;
+  const expected = typeof expectedEmployeeId === 'string' ? expectedEmployeeId.trim() : '';
+  if (expected !== '' && employeeId !== expected) return null;
+  if (data.source !== 'main') return null;
+  return {
+    employeeId,
+    keys: normalizeSeenKeys(data.keys as readonly unknown[]),
+    seenAt: isoOrNull(data.seenAt),
+    updatedAt: isoOrNull(data.updatedAt),
+    revision: countOrNull(data.revision) ?? 0,
+    source: 'main',
+  };
+}
+
+/** 广播载荷 → 投影（`acfConsole:employeeNotificationSeenChanged` 的入参）。 */
+export function notificationSeenChangedOf(raw: unknown): NotificationSeenProjection | null {
+  return notificationSeenProjectionOf(raw, '');
+}
+
+/**
+ * 是否把 incoming 并进当前视图：同员工、`source='main'`、且 revision **不比当前旧**。
+ * 乱序到达的广播（另一窗口更早一次写）被丢弃，水位只前进不倒退。
+ */
+export function shouldApplyNotificationSeenProjection(
+  employeeId: string,
+  current: Pick<NotificationSeenView, 'revision' | 'source'>,
+  incoming: NotificationSeenProjection | null,
+): boolean {
+  if (incoming === null) return false;
+  const expected = typeof employeeId === 'string' ? employeeId.trim() : '';
+  if (expected === '' || incoming.employeeId !== expected) return false;
+  if (incoming.source !== 'main') return false;
+  if (current.source === 'pending') return true;
+  return incoming.revision >= current.revision;
+}
+
+/** 来源标注：`local` 必须明说「仅本机」，`pending` 不渲染（避免闪一下错误来源）。 */
+export function notificationSeenSourceLabel(source: NotificationSeenSource): string | null {
+  if (source === 'main') return '已读状态：主进程同步（同一账号的所有窗口共用一份水位）';
+  if (source === 'local') return '已读状态：仅本机（主进程通道不可用，其他窗口的已读水位不会同步）';
+  return null;
 }
 
 /** 关注 next 集合的并集（previous 顺序在前，新 key 追加在后，超上限淘汰最旧）。 */

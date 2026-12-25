@@ -227,7 +227,14 @@ export class Notifier {
    * 同类通知合并桶：coalesceKey → 仍在 5s 窗口内的原生通知。窗口内同类终态
    * 复用同一条通知更新标题/正文，不连弹；超窗条目在下次 notify 时懒清。
    */
-  private coalesced: Map<string, { notification: Notification; lastAt: number; deepLink: HistoryOpenPayload; workbenchSessionId: string | null }> = new Map();
+  private coalesced: Map<string, {
+    notification: Notification;
+    lastAt: number;
+    deepLink: HistoryOpenPayload;
+    workbenchSessionId: string | null;
+    /** C2：员工待办通知对应的会话 id（点击定位用，随合并桶保留最新一次）。 */
+    employeeSessionId: string | null;
+  }> = new Map();
   private onOpenStatus: (() => void) | null = null;
   /** C-03 / T1：任务终态通知的点击路由目标（缺省回落状态窗口）。载荷为
    *  executionId/taskId/taskName/status 归一后的深链对象，null 表示只切 Tab。 */
@@ -235,8 +242,10 @@ export class Notifier {
   /** R5/R24：点击本地会话通知 → 主窗工作台 Tab（index.ts 注入；缺省回落状态窗）。
    *  无参回调（老调用方）仍可赋值；注入方接收 `{ sessionId }` 以定位具体会话。 */
   onOpenWorkbenchCallback: ((payload?: { sessionId: string }) => void) | null = null;
-  /** C1：点击数字员工待审批通知 → 主窗数字员工 Tab（index.ts 注入；缺省回落状态窗）。 */
-  onOpenEmployeeCallback: (() => void) | null = null;
+  /** C1：点击数字员工待审批通知 → 主窗数字员工 Tab（index.ts 注入；缺省回落状态窗）。
+   *  C2：注入方接收 `{ sessionId }` 以定位到具体会话。**无参老回调仍然兼容** ——
+   *  拿不到会话 id 时按零实参调用（老实现照旧只切 Tab）。 */
+  onOpenEmployeeCallback: ((payload?: { sessionId: string }) => void) | null = null;
   /**
    * F-27：已落盘的界面语言设置（uiLanguage）读取回调，由 index.ts 注入（同
    * tray.ts getUiLanguage 的注入方式——notifier 不能 import index.ts 的
@@ -448,7 +457,13 @@ export class Notifier {
   notifyEmployeeAttention(notice: EmployeeAttentionNotice): void {
     const locale = this.locale();
     const copy = employeeAttentionCopy(locale, notice.kind, notice.employeeName);
-    this.notify(copy.title, copy.body, 'employee', employeeAttentionCoalesceKey(notice));
+    // C2：把「这条通知对应哪条会话」一起交给 notify()——点击时才定位得到。只做
+    // 「非空字符串」这一层归一（不猜、不补）；长度/形状的细校验在主进程
+    // window-manager 的 employee-focus-target.ts 收口，拿不到就按旧行为只切 Tab。
+    const sessionId = typeof notice.sessionId === 'string' && notice.sessionId.trim() !== ''
+      ? notice.sessionId
+      : null;
+    this.notify(copy.title, copy.body, 'employee', employeeAttentionCoalesceKey(notice), null, null, sessionId);
   }
 
   /** 单轮扫描 meta 目录：读终态 → 规则判断 → 通知。所有异常静默（通知
@@ -554,7 +569,9 @@ export class Notifier {
    *  target 决定点击路由（C-03）：'history' 打开历史窗口（任务终态通知，
    *  回调缺省回落状态窗口）；'status' 聚焦状态窗口（离线等状态类通知）。
    *  coalesceKey 给出时，5s 窗口内同类通知复用同一条原生通知更新正文；
-   *  deepLink 随合并桶保留，点击时带给渲染层落到具体执行（T1）。 */
+   *  deepLink 随合并桶保留，点击时带给渲染层落到具体执行（T1）。
+   *  workbenchSessionId / employeeSessionId 同样随合并桶保留最新值：点击必须落到
+   *  用户刚看到的那次执行 / 那条会话（T1 / R24 / C2）。 */
   private notify(
     title: string,
     body: string,
@@ -562,6 +579,7 @@ export class Notifier {
     coalesceKey?: string,
     deepLink: HistoryOpenPayload = null,
     workbenchSessionId: string | null = null,
+    employeeSessionId: string | null = null,
   ): void {
     if (!this.enabled) return;
     // 静默时段：任务终态 / 离线 / 更新提示一并抑制（坏时刻 fail-open，见规则层）。
@@ -588,6 +606,8 @@ export class Notifier {
           existing.deepLink = deepLink;
           // R24：工作台同类合并也保留最新会话（点击必须定位到刚看到的那条）。
           existing.workbenchSessionId = workbenchSessionId;
+          // C2：员工同类合并同理——保留最新会话，点击落到刚看到的那条。
+          existing.employeeSessionId = employeeSessionId;
           existing.notification.show();
           // 合并路径也是一次成功展示：清除降级提示（同首弹路径）。
           this.lastFailure = null;
@@ -614,14 +634,19 @@ export class Notifier {
         }
         if (target === 'employee' && this.onOpenEmployeeCallback) {
           // C1：数字员工待审批通知 → 主窗数字员工 Tab（index.ts 注入）。
-          this.onOpenEmployeeCallback();
+          // C2：点击事件可能发生在合并窗口内多次更新之后——从桶里现取最新 sessionId；
+          // 取不到就按**零实参**调用，老的无参回调行为完全不变。
+          const latest = (coalesceKey ? this.coalesced.get(coalesceKey)?.employeeSessionId : null) ?? employeeSessionId;
+          const callback = this.onOpenEmployeeCallback;
+          if (latest) callback({ sessionId: latest });
+          else callback();
           return;
         }
         this.onOpenStatus?.();
       });
       n.show();
       if (coalesceKey) {
-        this.coalesced.set(coalesceKey, { notification: n, lastAt: nowMs, deepLink, workbenchSessionId });
+        this.coalesced.set(coalesceKey, { notification: n, lastAt: nowMs, deepLink, workbenchSessionId, employeeSessionId });
       }
       // 真的弹出来了：清除降级提示（权限/服务恢复后设置页不应继续报不可用）。
       this.lastFailure = null;

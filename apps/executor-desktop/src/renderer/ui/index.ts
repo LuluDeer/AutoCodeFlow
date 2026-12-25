@@ -57,3 +57,29 @@ export {
   TabsTrigger,
   TabsContent,
 } from './overlays';
+
+/**
+ * 覆盖层无障碍纯逻辑（C6）：焦点循环下标、可聚焦候选、aria 名称解析、Esc 判据、
+ * 非模态菜单键位。消费者要自己实现列表导航时复用这一份，不要再各写一套。
+ */
+export {
+  MODAL_ROLE,
+  focusableSelector,
+  isFocusableCandidate,
+  selectFocusable,
+  normalizeIndex,
+  nextFocusIndex,
+  isValidId,
+  resolveLabelledBy,
+  resolveModalAria,
+  isEscapeKey,
+  shouldDismissOnEscape,
+  menuKeyAction,
+  menuListFocusIndex,
+  type FocusableCandidate,
+  type FocusableRoot,
+  type MenuKeyAction,
+  type ModalAria,
+  type ModalAriaInput,
+  type EscapeLikeEvent,
+} from './overlay-a11y';

@@ -357,8 +357,10 @@ test('搜索抽屉：空态、错误态（可重试）、解析失败提示、�
 
 test('搜索抽屉护栏：ESC 关闭、不使用 dangerouslySetInnerHTML、文案 zh/en 键位一致', () => {
   const src = readFileSync(resolve(here, 'EmployeeSearchDrawer.tsx'), 'utf8');
-  assert.ok(src.includes("event.key !== 'Escape'"), '应显式响应 ESC');
-  assert.ok(src.includes('onOpenChange(false)'), 'ESC 应关闭抽屉');
+  // C6：Esc 与 dialog 语义由 ui/overlays 基元统一提供；抽屉内不得再挂一份 keydown。
+  assert.ok(src.includes('<Dialog'), '抽屉仍走 ui 覆盖层基元');
+  assert.ok(!src.includes("addEventListener('keydown'"), 'Esc 不得在抽屉内重复实现');
+  assert.ok(src.includes('onOpenChange(false)'), '关闭按钮应走 onOpenChange');
   assert.ok(!/dangerouslySetInnerHTML\s*=/.test(src), '绝不能使用 innerHTML 渲染 snippet');
   assert.ok(src.includes('splitSnippetSegments'), 'snippet 应走纯函数拆段');
   assert.ok(src.includes('onLoadMore'), '应接线加载更多');
