@@ -529,6 +529,17 @@ export default () => ({
       process.env.AGENT_OBSERVATION_TIMEOUT_MS || "5000",
       10,
     ),
+    // Wave 18（W18-core）：子代理并发闸门与超时回收的配置源。
+    subagent: {
+      maxConcurrent: parseInt(
+        process.env.AGENT_SUBAGENT_MAX_CONCURRENT || "5",
+        10,
+      ),
+      timeoutMs: parseInt(
+        process.env.AGENT_SUBAGENT_TIMEOUT_MS || "900000",
+        10,
+      ),
+    },
     // R279：收件箱「Agent 会话失败」小节的统计窗口（小时，默认 24）。
     // 为什么必须有窗口：收件箱是「今天要处理的」，不是全 history；无窗口时徽标
     // 会随部署时长无限增大 ⇒ 运营学会忽略它（判据见

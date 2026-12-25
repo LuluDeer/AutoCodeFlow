@@ -352,6 +352,10 @@ export class AgentSession {
   @Column({ type: "varchar", length: 255, nullable: true })
   waitingFor: string | null;
 
+  /** Wave 18（W18-core）：子代理超时截止时刻（NULL = 不设超时）。 */
+  @Column({ type: "timestamptz", nullable: true })
+  subagentTimeoutAt: Date | null;
+
   @Column({ type: "timestamptz", nullable: true })
   startedAt: Date | null;
 

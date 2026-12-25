@@ -571,6 +571,56 @@
       "file": "apps/admin-api/src/modules/employee/proactive/__tests__/employee-proactive.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "R38 数字员工主动汇报真 PG 夹具：只连 *_test 库，独立 schema（eprp_*）+ 显式 search_path，只建/清本方 employee_proactive_report/employee_proactive_mute 行，断言去重与静默窗口，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/__tests__/audit-resource-read-real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG 审计读面夹具：独立测试库 + 自己的 Nest 装配，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/__tests__/guardrails-structured-real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG 结构化护栏夹具：独立测试库 + 自己的 Nest 装配，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/__tests__/notification-redaction-audit-real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG 通知脱敏审计夹具：独立测试库 + 自己的 Nest 装配，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/__tests__/personal-automation-cooldown-real-pg-redis.spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG/Redis 个人自动化冷却夹具：独立测试库，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/agent/autonomy/__tests__/subagent-governance.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "W18 真 PG 子代理治理夹具：autoflow_w18_verify 测试库直连，只造/清 triggerSource=w18-real-pg 行，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/approval-center/__tests__/approval-cosign.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "W16 审批会签真 PG 夹具：独立测试库 + 自己的 Nest 装配，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/cost-attribution/__tests__/cost-attribution.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "W16 成本分摊真 PG 夹具：独立测试库 + 自己的 Nest 装配，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/data-retention/__tests__/data-retention.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "W16 数据保留真 PG 夹具：独立测试库 + 自己的 Nest 装配，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/kb-shares/__tests__/kb-share.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "W16 知识分享真 PG 夹具：独立测试库 + 自己的 Nest 装配，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/scim/__tests__/scim.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "W16 SCIM 真 PG 夹具：独立测试库 + 自己的 Nest 装配，不写生产表"
     }
   ]
 }

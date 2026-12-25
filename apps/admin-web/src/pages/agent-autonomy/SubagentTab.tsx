@@ -20,14 +20,41 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { ColumnsType } from 'antd/es/table';
-import { agentAutonomyApi, type SubagentResult, type SubagentSummary } from './api';
+import {
+  agentAutonomyApi,
+  type SubagentResult,
+  type SubagentSummary,
+  type SubagentWaitAllResult,
+} from './api';
 import SpawnSubagentModal from './SpawnSubagentModal';
+import SubagentWaitAllModal from './SubagentWaitAllModal';
 import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
 import { AGENT_SESSION_STATUS_COLOR } from '../../utils/status-color';
 import { agentKindLabel, agentStatusLabel } from '../../utils/agent-label';
 
 const { Text } = Typography;
+
+/** 与后端 AGENT_TERMINAL_STATUSES 同口径：进入这些状态后无需再等待或轮询。 */
+const TERMINAL_SUBAGENT_STATUSES = new Set([
+  'succeeded',
+  'failed',
+  'aborted',
+  'budget_exceeded',
+]);
+
+const SUBAGENT_REFETCH_INTERVAL_MS = 2000;
+const WAIT_ALL_TIMEOUT_MS = 30000;
+
+function isSubagentTerminal(status: string): boolean {
+  return TERMINAL_SUBAGENT_STATUSES.has(status);
+}
+
+function isSubagentTimedOut(row: SubagentSummary): boolean {
+  if (!row.subagentTimeoutAt || isSubagentTerminal(row.status)) return false;
+  const deadline = Date.parse(row.subagentTimeoutAt);
+  return Number.isFinite(deadline) && deadline <= Date.now();
+}
 
 interface SubagentTabProps {
   sessionId?: string;
@@ -42,12 +69,25 @@ export default function SubagentTab({ sessionId }: SubagentTabProps) {
   const [messageText, setMessageText] = useState('');
   const [resultTarget, setResultTarget] = useState<SubagentSummary | null>(null);
   const [resultData, setResultData] = useState<SubagentResult | null>(null);
+  const [waitAllResult, setWaitAllResult] = useState<SubagentWaitAllResult | null>(null);
 
   const effectiveSessionId = sessionId ?? sessionInput.trim();
 
   const listQuery = useQuery({
     queryKey: ['agent-autonomy-subagents', effectiveSessionId],
     queryFn: () => agentAutonomyApi.listSubagents(effectiveSessionId),
+    enabled: !!effectiveSessionId,
+    refetchInterval: (query) => {
+      const rows = query.state.data ?? [];
+      return rows.some((row) => !isSubagentTerminal(row.status))
+        ? SUBAGENT_REFETCH_INTERVAL_MS
+        : false;
+    },
+  });
+
+  const policyQuery = useQuery({
+    queryKey: ['agent-autonomy-subagent-policy'],
+    queryFn: () => agentAutonomyApi.getSubagentPolicy(),
     enabled: !!effectiveSessionId,
   });
 
@@ -71,6 +111,23 @@ export default function SubagentTab({ sessionId }: SubagentTabProps) {
     },
     onError: (err) => showApiError(err),
   });
+
+  const waitAllMutation = useMutation({
+    mutationFn: () =>
+      agentAutonomyApi.waitAllSubagents(effectiveSessionId, {
+        timeoutMs: WAIT_ALL_TIMEOUT_MS,
+      }),
+    onSuccess: (data) => {
+      setWaitAllResult(data);
+      invalidate();
+    },
+    onError: (err) => showApiError(err),
+  });
+
+  const subagents = listQuery.data ?? [];
+  const activeSubagentCount = subagents.filter(
+    (row) => !isSubagentTerminal(row.status),
+  ).length;
 
   const openResult = async (row: SubagentSummary) => {
     setResultTarget(row);
@@ -125,6 +182,22 @@ export default function SubagentTab({ sessionId }: SubagentTabProps) {
       render: (value: string) => formatDateTime(value),
     },
     {
+      title: t('agentAutonomy.subagent.timeoutAt'),
+      dataIndex: 'subagentTimeoutAt',
+      width: 190,
+      render: (value: string | null, row) =>
+        value ? (
+          <Space size={4}>
+            <span>{formatDateTime(value)}</span>
+            {isSubagentTimedOut(row) && (
+              <Tag color="volcano">{t('agentAutonomy.subagent.timeoutExpired')}</Tag>
+            )}
+          </Space>
+        ) : (
+          '—'
+        ),
+    },
+    {
       title: t('agentAutonomy.common.submit'),
       key: 'actions',
       width: 230,
@@ -168,7 +241,24 @@ export default function SubagentTab({ sessionId }: SubagentTabProps) {
         >
           {t('agentAutonomy.subagent.spawnButton')}
         </Button>
+        <Button
+          disabled={!effectiveSessionId || activeSubagentCount === 0}
+          loading={waitAllMutation.isPending}
+          data-testid="wait-all-subagents"
+          onClick={() => waitAllMutation.mutate()}
+        >
+          {t('agentAutonomy.subagent.waitAll')}
+        </Button>
       </Space>
+      {effectiveSessionId && policyQuery.data && (
+        <Text type="secondary" data-testid="subagent-policy-summary">
+          {t('agentAutonomy.subagent.policySummary', {
+            used: activeSubagentCount,
+            max: policyQuery.data.maxConcurrent,
+            minutes: Math.round(policyQuery.data.timeoutMs / 60000),
+          })}
+        </Text>
+      )}
       {!effectiveSessionId ? (
         <Text type="secondary">{t('agentAutonomy.subagent.noSessionTip')}</Text>
       ) : (
@@ -258,6 +348,11 @@ export default function SubagentTab({ sessionId }: SubagentTabProps) {
           </Space>
         ) : null}
       </Modal>
+
+      <SubagentWaitAllModal
+        result={waitAllResult}
+        onClose={() => setWaitAllResult(null)}
+      />
     </Space>
   );
 }

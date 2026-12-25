@@ -726,6 +726,7 @@ export default {
   'err.SSRF_RESOLVED_TO_BLOCKED_ADDRESS': 'URL host {{host}} 解析到被阻断的地址（{{address}}）',
   'err.SSRF_RESOLVED_TO_BLOCKED_ADDRESS_PINNED': 'URL host {{host}} 解析到被阻断的地址（{{address}}）— 已拒绝对外请求',
   'err.SSRF_URL_INVALID': 'URL 无效：{{url}}',
+  'err.SUBAGENT_CONCURRENCY_LIMIT': '子代理并发已达上限（当前 {{current}} 个，上限 {{limit}} 个），请等待在管子代理结束后再试',
   'err.TASK_ALREADY_PAUSED': '任务已处于暂停状态',
   'err.TASK_BLOCK_STRATEGY_REJECTED': '任务「{{name}}」已有相同参数的执行在运行（blockStrategy=discard），本次触发被拒绝',
   'err.TASK_BOARD_ALREADY_EXISTS': '员工 {{employeeId}} 的工作事实 {{entityType}}/{{entityId}} 已存在',

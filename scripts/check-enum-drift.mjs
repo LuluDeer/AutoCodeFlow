@@ -497,6 +497,10 @@ const ALLOWLIST = [
     reason: "W17-4 模型路由域业务错误码分片（varchar，非 PG enum）",
   },
   {
+    name: "SUBAGENT_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
     name: "COST_ATTRIBUTION_CODES",
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },

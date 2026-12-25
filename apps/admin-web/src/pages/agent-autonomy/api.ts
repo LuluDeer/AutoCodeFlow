@@ -22,6 +22,7 @@ export interface SubagentSummary {
   totalTokensOut: number;
   waitingFor: string | null;
   createdAt: string;
+  subagentTimeoutAt: string | null;
 }
 
 /** readResult 返回形状（对齐后端 AgentSubagentResult）。 */
@@ -31,6 +32,35 @@ export interface SubagentResult {
   summary: string | null;
   lastAssistant: { seq: number; content: string | null } | null;
   totalSteps: number;
+}
+
+/** 子代理并发策略（GET /agent/subagent-policy）。 */
+export interface SubagentPolicy {
+  maxConcurrent: number;
+  timeoutMs: number;
+}
+
+/** 等待单个子代理的结果（POST /agent/subagents/:id/wait）。 */
+export interface SubagentWaitResult {
+  sessionId: string;
+  status: string;
+  done: boolean;
+  timedOut: boolean;
+  waitedMs: number;
+  summary: string | null;
+  lastAssistant: { seq: number; content: string | null } | null;
+  totalSteps: number;
+}
+
+/** 等待会话下全部子代理的聚合结果（POST /agent/sessions/:id/subagents/wait）。 */
+export interface SubagentWaitAllResult {
+  total: number;
+  done: number;
+  pending: number;
+  /** 超时的子代理个数（与单个 SubagentWaitResult.timedOut 的 boolean 不同）。 */
+  timedOut: number;
+  waitedMs: number;
+  items: SubagentWaitResult[];
 }
 
 /** 派生子代理请求体（对齐 SpawnSubagentDto）。 */
@@ -124,6 +154,18 @@ export const agentAutonomyApi = {
   /** 读取子代理最后结论。 */
   readSubagentResult: (id: string) =>
     client.get<SubagentResult>(`/agent/subagents/${id}/result`),
+  /** 读取子代理并发策略（并发上限 + 默认超时）。 */
+  getSubagentPolicy: () =>
+    client.get<SubagentPolicy>('/agent/subagent-policy'),
+  /** 等待单个子代理结束（timeoutMs 缺省用服务端默认值）。 */
+  waitSubagent: (id: string, payload: { timeoutMs?: number }) =>
+    client.post<SubagentWaitResult>(`/agent/subagents/${id}/wait`, payload),
+  /** 等待会话下全部子代理结束并返回聚合结果。 */
+  waitAllSubagents: (sessionId: string, payload: { timeoutMs?: number }) =>
+    client.post<SubagentWaitAllResult>(
+      `/agent/sessions/${sessionId}/subagents/wait`,
+      payload,
+    ),
 
   // ── 定时投递 ────────────────────────────────────────────────────────────
   /** 为会话创建定时投递任务。 */

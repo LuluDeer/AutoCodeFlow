@@ -44,6 +44,7 @@ function makeSession(overrides: Partial<AgentSession> = {}): AgentSession {
     totalTokensIn: 0,
     totalTokensOut: 0,
     waitingFor: null,
+    subagentTimeoutAt: null,
     summary: null,
     createdAt: new Date(),
     ...overrides,
@@ -53,10 +54,16 @@ function makeSession(overrides: Partial<AgentSession> = {}): AgentSession {
 function buildSvc(
   sessions: Record<string, unknown>,
   stream: Record<string, unknown>,
+  config?: Record<string, unknown> | null,
 ) {
+  const withDefaults = {
+    findChildren: jest.fn(async () => []),
+    ...sessions,
+  };
   return new AgentSubagentService(
-    sessions as unknown as AgentSessionService,
+    withDefaults as unknown as AgentSessionService,
     stream as unknown as AgentEventStreamService,
+    config as never,
   );
 }
 
@@ -251,5 +258,272 @@ describe("AgentSubagentService · control 归属隔离", () => {
     const out = await svc.readResult(child.id, undefined, parentId);
     expect(out.lastAssistant?.content).toBe("最终结论");
     expect(out.summary).toBe("完成");
+  });
+});
+
+function configOf(values: Record<string, unknown>): Record<string, unknown> {
+  return { get: jest.fn((key: string) => values[key]) };
+}
+
+describe("AgentSubagentService · 并发闸门（W18）", () => {
+  it("达到 policy.maxConcurrent：抛 SUBAGENT_CONCURRENCY_LIMIT，{{current}}/{{limit}} 真渲染", async () => {
+    const parent = makeSession();
+    const children = Array.from({ length: 5 }, (_, i) => ({
+      id: `child-${i}`,
+      status: "running",
+    }));
+    const sessions = {
+      requireById: jest.fn(async () => parent),
+      findById: jest.fn(async () => null),
+      findChildren: jest.fn(async () => children),
+      create: jest.fn(),
+    };
+    const svc = buildSvc(sessions, {});
+    const err = (await svc
+      .spawn(parent.id, { task: "t" }, OWNER)
+      .catch((e: unknown) => e)) as {
+      errorCode?: string;
+      params?: unknown;
+      message?: string;
+    };
+
+    expect(err.errorCode).toBe(ErrorCode.SUBAGENT_CONCURRENCY_LIMIT);
+    expect(err.params).toEqual({ current: 5, limit: 5 });
+    expect(err.message).toContain("当前 5 个");
+    expect(err.message).toContain("上限 5 个");
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it("终态子代理不计入并发数", async () => {
+    const parent = makeSession();
+    const children = [
+      { id: "t1", status: "succeeded" },
+      { id: "t2", status: "failed" },
+      { id: "t3", status: "aborted" },
+      { id: "t4", status: "budget_exceeded" },
+      { id: "t5", status: "pending" },
+    ];
+    const child = makeSession({ id: "new-child", parentSessionId: parent.id });
+    const sessions = {
+      requireById: jest.fn(async () => parent),
+      findById: jest.fn(async () => null),
+      findChildren: jest.fn(async () => children),
+      create: jest.fn(async () => child),
+    };
+    const stream = {
+      sendMessageAndResume: jest.fn(async () => ({
+        sessionId: child.id,
+        status: "pending",
+        stepSeq: 1,
+        action: "enqueued",
+      })),
+    };
+    const svc = buildSvc(sessions, stream);
+    await expect(
+      svc.spawn(parent.id, { task: "t" }, OWNER),
+    ).resolves.toMatchObject({
+      childSessionId: child.id,
+    });
+    expect(sessions.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("未达上限放行，并写 subagentTimeoutAt = now + policy.timeoutMs", async () => {
+    const parent = makeSession();
+    const child = makeSession({ id: "new-child", parentSessionId: parent.id });
+    const sessions = {
+      requireById: jest.fn(async () => parent),
+      findById: jest.fn(async () => null),
+      findChildren: jest.fn(async () => [{ id: "one", status: "running" }]),
+      create: jest.fn(async () => child),
+    };
+    const stream = {
+      sendMessageAndResume: jest.fn(async () => ({
+        sessionId: child.id,
+        status: "pending",
+        stepSeq: 1,
+        action: "enqueued",
+      })),
+    };
+    const svc = buildSvc(
+      sessions,
+      stream,
+      configOf({
+        "agent.subagent.maxConcurrent": 2,
+        "agent.subagent.timeoutMs": 1234,
+      }),
+    );
+    const before = Date.now();
+    await svc.spawn(parent.id, { task: "t" }, OWNER);
+    const createCalls = sessions.create.mock.calls as unknown as Array<
+      [Record<string, unknown>]
+    >;
+    const payload = createCalls[0][0];
+    expect(payload.subagentTimeoutAt).toBeInstanceOf(Date);
+    const at = (payload.subagentTimeoutAt as Date).getTime();
+    expect(at).toBeGreaterThanOrEqual(before + 1234);
+    expect(at).toBeLessThanOrEqual(Date.now() + 1234);
+  });
+
+  it("getPolicy：无 ConfigService 用默认，注入了按配置解析", () => {
+    expect(buildSvc({}, {}).getPolicy()).toEqual({
+      maxConcurrent: 5,
+      timeoutMs: 900000,
+    });
+    expect(
+      buildSvc(
+        {},
+        {},
+        configOf({ "agent.subagent.maxConcurrent": 3 }),
+      ).getPolicy(),
+    ).toEqual({ maxConcurrent: 3, timeoutMs: 900000 });
+  });
+});
+
+describe("AgentSubagentService · wait（W18）", () => {
+  const parentId = "11111111-1111-4111-8111-111111111111";
+  const childId = "22222222-2222-4111-8222-222222222222";
+
+  it("waitForResult：已是终态立即 done=true，不轮询", async () => {
+    const child = makeSession({
+      id: childId,
+      parentSessionId: parentId,
+      status: "succeeded",
+      summary: "完成",
+      totalSteps: 3,
+    });
+    const sessions = {
+      requireById: jest.fn(async () => child),
+      findById: jest.fn(async () => child),
+      listSteps: jest.fn(async () => [
+        { seq: 1, role: "user", content: "t" },
+        { seq: 2, role: "assistant", content: "最终结论" },
+      ]),
+    };
+    const svc = buildSvc(sessions, {});
+    const out = await svc.waitForResult(
+      childId,
+      { timeoutMs: 50, pollIntervalMs: 5 },
+      undefined,
+      parentId,
+    );
+    expect(out.sessionId).toBe(childId);
+    expect(out.status).toBe("succeeded");
+    expect(out.done).toBe(true);
+    expect(out.timedOut).toBe(false);
+    expect(out.summary).toBe("完成");
+    expect(out.lastAssistant).toEqual({ seq: 2, content: "最终结论" });
+    expect(out.totalSteps).toBe(3);
+    expect(out.waitedMs).toBeGreaterThanOrEqual(0);
+    expect(sessions.findById).not.toHaveBeenCalled();
+  });
+
+  it("waitForResult：未终态超过小 timeout 返回 timedOut=true（实测时钟）", async () => {
+    const child = makeSession({
+      id: childId,
+      parentSessionId: parentId,
+      status: "running",
+    });
+    const sessions = {
+      requireById: jest.fn(async () => child),
+      findById: jest.fn(async () => child),
+      listSteps: jest.fn(async () => []),
+    };
+    const svc = buildSvc(sessions, {});
+    const started = Date.now();
+    const out = await svc.waitForResult(
+      childId,
+      { timeoutMs: 30, pollIntervalMs: 5 },
+      undefined,
+      parentId,
+    );
+    expect(out.done).toBe(false);
+    expect(out.timedOut).toBe(true);
+    expect(out.status).toBe("running");
+    expect(out.waitedMs).toBeGreaterThanOrEqual(20);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(20);
+    expect(sessions.findById.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("waitForResult：轮询中转为终态即 done=true", async () => {
+    const running = makeSession({
+      id: childId,
+      parentSessionId: parentId,
+      status: "running",
+    });
+    const done = makeSession({
+      id: childId,
+      parentSessionId: parentId,
+      status: "succeeded",
+      summary: "done",
+    });
+    let polls = 0;
+    const sessions = {
+      requireById: jest.fn(async () => running),
+      findById: jest.fn(async () => (++polls >= 2 ? done : running)),
+      listSteps: jest.fn(async () => []),
+    };
+    const svc = buildSvc(sessions, {});
+    const out = await svc.waitForResult(
+      childId,
+      { timeoutMs: 200, pollIntervalMs: 5 },
+      undefined,
+      parentId,
+    );
+    expect(out.done).toBe(true);
+    expect(out.timedOut).toBe(false);
+    expect(out.status).toBe("succeeded");
+  });
+
+  it("waitForAllChildren：聚合 total/done/pending/timedOut 与 items", async () => {
+    const parent = makeSession({ id: parentId, parentSessionId: null });
+    const doneChild = makeSession({
+      id: "33333333-3333-4333-8333-333333333333",
+      parentSessionId: parentId,
+      status: "succeeded",
+    });
+    const slowChild = makeSession({
+      id: "44444444-4444-4444-8444-444444444444",
+      parentSessionId: parentId,
+      status: "running",
+    });
+    const byId: Record<string, AgentSession> = {
+      [parentId]: parent,
+      [doneChild.id]: doneChild,
+      [slowChild.id]: slowChild,
+    };
+    const sessions = {
+      requireById: jest.fn(async (id: string) => byId[id]),
+      findById: jest.fn(async (id: string) => byId[id] ?? null),
+      findChildren: jest.fn(async () => [doneChild, slowChild]),
+      listSteps: jest.fn(async () => []),
+    };
+    const svc = buildSvc(sessions, {});
+    const out = await svc.waitForAllChildren(
+      parentId,
+      { timeoutMs: 25, pollIntervalMs: 5 },
+      OWNER,
+    );
+    expect(out.total).toBe(2);
+    expect(out.done).toBe(1);
+    expect(out.pending).toBe(1);
+    expect(out.timedOut).toBe(1);
+    expect(out.items).toHaveLength(2);
+    expect(out.items[0].done).toBe(true);
+    expect(out.items[1].timedOut).toBe(true);
+    expect(out.waitedMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("waitForResult：跨树拒绝（requireOwned 先行）", async () => {
+    const child = makeSession({ id: childId, parentSessionId: "other" });
+    const sessions = {
+      requireById: jest.fn(async () => child),
+      findById: jest.fn(async () => child),
+      listSteps: jest.fn(async () => []),
+    };
+    const svc = buildSvc(sessions, {});
+    await expect(
+      svc.waitForResult(childId, { timeoutMs: 10 }, undefined, parentId),
+    ).rejects.toMatchObject({ errorCode: ErrorCode.AGENT_SESSION_NOT_FOUND });
+    expect(sessions.findById).not.toHaveBeenCalled();
   });
 });

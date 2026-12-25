@@ -37,13 +37,21 @@ export const AUTONOMY_TOOL_SPECS: readonly AgentToolSpec[] = [
   {
     name: "control_subagent",
     description:
-      "Control a sub-agent spawned by the current session. action: list (children of the current session), status (summary by childSessionId), send_message (append an instruction), stop (abort the sub-agent), read_result (last assistant answer). Only children whose parent is the current session are accessible; childSessionId is ignored for list.",
+      "Control a sub-agent spawned by the current session. action: list (children of the current session), status (summary by childSessionId), send_message (append an instruction), stop (abort the sub-agent), read_result (last assistant answer), wait (wait for the child to reach a terminal state or timeoutMs), wait_all (wait for all direct children of the current session). Only children whose parent is the current session are accessible; childSessionId is ignored for list and wait_all.",
     parameters: {
       type: "object",
       properties: {
         action: {
           type: "string",
-          enum: ["list", "status", "send_message", "stop", "read_result"],
+          enum: [
+            "list",
+            "status",
+            "send_message",
+            "stop",
+            "read_result",
+            "wait",
+            "wait_all",
+          ],
           description: "Control action",
         },
         childSessionId: {
@@ -55,6 +63,13 @@ export const AUTONOMY_TOOL_SPECS: readonly AgentToolSpec[] = [
           type: "string",
           maxLength: 4000,
           description: "Message text (required for send_message)",
+        },
+        timeoutMs: {
+          type: "integer",
+          minimum: 1000,
+          maximum: 120000,
+          description:
+            "Maximum wait time in milliseconds for wait / wait_all (default 30000, max 120000)",
         },
       },
       required: ["action"],

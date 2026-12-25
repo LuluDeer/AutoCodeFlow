@@ -9486,6 +9486,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/subagents/{id}/wait": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 等待子代理到达终态（或超时） */
+        post: operations["AgentAutonomyController_waitSubagent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/sessions/{id}/subagents/wait": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 等待指定会话的全部直接子代理（聚合） */
+        post: operations["AgentAutonomyController_waitAllSubagents"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/subagent-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取子代理并发/超时策略 */
+        get: operations["AgentAutonomyController_subagentPolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/sessions/{id}/deliveries": {
         parameters: {
             query?: never;
@@ -24799,6 +24850,16 @@ export interface components {
         SubagentMessageDto: {
             /** @description 发给子代理的消息正文（1..4000 字） */
             message: string;
+        };
+        SubagentWaitDto: {
+            /** @description 最长等待毫秒数（默认 30000，最大 120000） */
+            timeoutMs?: number;
+        };
+        SubagentPolicyDto: {
+            /** @description 同一父会话的非终态子代理并发上限 */
+            maxConcurrent: number;
+            /** @description 子代理默认超时（毫秒） */
+            timeoutMs: number;
         };
         CreateDeliveryDto: {
             /** @description 到点投递到会话的指令正文（1..4000 字） */
@@ -44270,6 +44331,71 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    AgentAutonomyController_waitSubagent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubagentWaitDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentAutonomyController_waitAllSubagents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubagentWaitDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentAutonomyController_subagentPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubagentPolicyDto"];
+                };
             };
         };
     };

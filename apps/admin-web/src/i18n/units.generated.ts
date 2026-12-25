@@ -36,6 +36,10 @@ export type I18nUnit =
   | 'approvalDelegations'
   | 'agentQuality'
   | 'accessReviews'
+  | 'approvalCosign'
+  | 'executorNetworkPolicies'
+  | 'kbRetrieval'
+  | 'scim'
   | 'loopGuard'
   | 'modelRouting'
   | 'llmGatewaySpend'
@@ -94,11 +98,7 @@ export type I18nUnit =
   | 'inbox'
   | 'orchestration'
   | 'costReport'
-  | 'appAuthz'
-  | 'approvalCosign'
-  | 'executorNetworkPolicies'
-  | 'kbRetrieval'
-  | 'scim';
+  | 'appAuthz';
 
 export type I18nUnitBundle = { zh: Record<string, string>; en: Record<string, string> };
 
@@ -137,6 +137,10 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   approvalDelegations: () => import('../locales/groups/bundle/approvalDelegations'),
   agentQuality: () => import('../locales/groups/bundle/agentQuality'),
   accessReviews: () => import('../locales/groups/bundle/accessReviews'),
+  approvalCosign: () => import('../locales/groups/bundle/approvalCosign'),
+  executorNetworkPolicies: () => import('../locales/groups/bundle/executorNetworkPolicies'),
+  kbRetrieval: () => import('../locales/groups/bundle/kbRetrieval'),
+  scim: () => import('../locales/groups/bundle/scim'),
   loopGuard: () => import('../locales/groups/bundle/loopGuard'),
   modelRouting: () => import('../locales/groups/bundle/modelRouting'),
   llmGatewaySpend: () => import('../locales/groups/bundle/llmGatewaySpend'),
@@ -195,10 +199,6 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   orchestration: () => import('../locales/groups/bundle/orchestration'),
   costReport: () => import('../locales/groups/bundle/costReport'),
   appAuthz: () => import('../locales/groups/bundle/appAuthz'),
-  approvalCosign: () => import('../locales/groups/bundle/approvalCosign'),
-  executorNetworkPolicies: () => import('../locales/groups/bundle/executorNetworkPolicies'),
-  kbRetrieval: () => import('../locales/groups/bundle/kbRetrieval'),
-  scim: () => import('../locales/groups/bundle/scim'),
 };
 
 /** 已登录壳层（MainLayout）挂载前必须就绪的单元：跨路由共享 + 静态不可达的存量键。 */

@@ -4294,6 +4294,14 @@
         }
       ]
     },
+    "subagent-codes": {
+      "codes": [
+        {
+          "code": "SUBAGENT_CONCURRENCY_LIMIT",
+          "status": 429
+        }
+      ]
+    },
     "task": {
       "codes": [
         {

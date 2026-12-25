@@ -1,4 +1,5 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
+import type { ConfigService } from "@nestjs/config";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
@@ -10,6 +11,7 @@ import {
 } from "../entities/agent-session.entity";
 import { AgentSessionService } from "../runtime/agent-session.service";
 import { AgentEventStreamService } from "../runtime/agent-event-stream.service";
+import { resolveSubagentPolicy, type SubagentPolicy } from "./subagent-policy";
 
 /**
  * W3-3：会话内技术子代理（spawn / control）后端闭环。
@@ -38,7 +40,14 @@ export class AgentSubagentService {
   constructor(
     private readonly sessions: AgentSessionService,
     private readonly stream: AgentEventStreamService,
+    @Optional()
+    private readonly config?: ConfigService | null,
   ) {}
+
+  /** 当前生效的子代理策略（并发上限 / 超时，来自 ConfigService）。 */
+  getPolicy(): SubagentPolicy {
+    return resolveSubagentPolicy(this.config);
+  }
 
   // ── spawn ──────────────────────────────────────────────────────────────
 
@@ -84,6 +93,18 @@ export class AgentSubagentService {
       });
     }
 
+    const policy = this.getPolicy();
+    const children = (await this.sessions.findChildren?.(parent.id)) ?? [];
+    const current = children.filter(
+      (c) => !AGENT_TERMINAL_STATUSES.includes(c.status),
+    ).length;
+    if (current >= policy.maxConcurrent) {
+      throw new AppError(ErrorCode.SUBAGENT_CONCURRENCY_LIMIT, {
+        current,
+        limit: policy.maxConcurrent,
+      });
+    }
+
     const budget = this.narrowBudget(parent, budgetOverride);
 
     const child = await this.sessions.create({
@@ -100,6 +121,7 @@ export class AgentSubagentService {
       },
       scope: parent.scopeJson ?? {},
       budget,
+      subagentTimeoutAt: new Date(Date.now() + policy.timeoutMs),
     });
 
     // 复用既有消息 / 入队链路把首条任务指令投递给子会话（不直写 run()、不绕过状态机）。
@@ -219,7 +241,7 @@ export class AgentSubagentService {
       viewer,
       expectedParentId,
     );
-    const steps = await this.sessions.listSteps(child.id);
+    const steps = (await this.sessions.listSteps?.(child.id)) ?? [];
     const lastAssistant = [...steps]
       .reverse()
       .find((s) => s.role === "assistant" && s.content != null);
@@ -231,6 +253,104 @@ export class AgentSubagentService {
         ? { seq: lastAssistant.seq, content: lastAssistant.content }
         : null,
       totalSteps: child.totalSteps,
+    };
+  }
+
+  // ── wait ──────────────────────────────────────────────────────────────
+
+  /**
+   * 等待单个子代理到达终态（或超时）。
+   *
+   * 先 requireOwned（归属校验），随后按 pollIntervalMs 轮询 sessions.findById
+   * 直到终态或 timeoutMs（默认 30000ms，最大 120000ms）。
+   */
+  async waitForResult(
+    childSessionId: string,
+    opts?: { timeoutMs?: number; pollIntervalMs?: number },
+    viewer?: AuthUser | null,
+    expectedParentId?: string,
+  ): Promise<AgentSubagentWaitResult> {
+    let child = await this.requireOwned(
+      childSessionId,
+      viewer,
+      expectedParentId,
+    );
+    const startedAt = Date.now();
+    const timeoutMs = normalizeSubagentWaitTimeout(opts?.timeoutMs);
+    const pollIntervalMs = normalizeSubagentWaitPollInterval(
+      opts?.pollIntervalMs,
+    );
+    const deadline = startedAt + timeoutMs;
+    while (!AGENT_TERMINAL_STATUSES.includes(child.status)) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.min(pollIntervalMs, remaining)),
+      );
+      const fresh = await this.sessions.findById(childSessionId);
+      if (fresh) child = fresh;
+    }
+    const done = AGENT_TERMINAL_STATUSES.includes(child.status);
+    const steps = (await this.sessions.listSteps?.(child.id)) ?? [];
+    const lastAssistant = [...steps]
+      .reverse()
+      .find((s) => s.role === "assistant" && s.content != null);
+    return {
+      sessionId: child.id,
+      status: child.status,
+      done,
+      timedOut: !done,
+      waitedMs: Math.max(0, Date.now() - startedAt),
+      summary: child.summary ?? null,
+      lastAssistant: lastAssistant
+        ? { seq: lastAssistant.seq, content: lastAssistant.content }
+        : null,
+      totalSteps: child.totalSteps,
+    };
+  }
+
+  /**
+   * 等待并聚合指定父会话的全部直接子代理。
+   *
+   * 每个子项复用 waitForResult（viewer / expectedParentId 透传），并汇总
+   * total / done / pending / timedOut 计数。
+   */
+  async waitForAllChildren(
+    parentSessionId: string,
+    opts?: { timeoutMs?: number; pollIntervalMs?: number },
+    viewer?: AuthUser | null,
+    expectedParentId?: string,
+  ): Promise<AgentSubagentWaitAllResult> {
+    const parent = await this.sessions.requireById(parentSessionId);
+    if (expectedParentId !== undefined) {
+      if (parent.id !== expectedParentId) {
+        throw new AppError(ErrorCode.AGENT_SESSION_NOT_FOUND, {
+          sessionId: parent.id,
+        });
+      }
+    } else {
+      assertAgentSessionAccess(viewer, parent);
+    }
+    const children = (await this.sessions.findChildren?.(parent.id)) ?? [];
+    const startedAt = Date.now();
+    const items = await Promise.all(
+      children.map((child) =>
+        this.waitForResult(
+          child.id,
+          opts,
+          viewer,
+          expectedParentId ?? parent.id,
+        ),
+      ),
+    );
+    const done = items.filter((item) => item.done).length;
+    return {
+      total: items.length,
+      done,
+      pending: items.length - done,
+      timedOut: items.filter((item) => item.timedOut).length,
+      waitedMs: Math.max(0, Date.now() - startedAt),
+      items,
     };
   }
 
@@ -308,6 +428,7 @@ export class AgentSubagentService {
       totalTokensIn: session.totalTokensIn,
       totalTokensOut: session.totalTokensOut,
       waitingFor: session.waitingFor ?? null,
+      subagentTimeoutAt: session.subagentTimeoutAt ?? null,
       createdAt: session.createdAt,
     };
   }
@@ -325,6 +446,7 @@ export interface AgentSessionSummary {
   totalTokensIn: number;
   totalTokensOut: number;
   waitingFor: string | null;
+  subagentTimeoutAt: Date | null;
   createdAt: Date;
 }
 
@@ -335,4 +457,44 @@ export interface AgentSubagentResult {
   summary: string | null;
   lastAssistant: { seq: number; content: string | null } | null;
   totalSteps: number;
+}
+
+/** waitForResult 返回形状。 */
+export interface AgentSubagentWaitResult {
+  sessionId: string;
+  status: string;
+  done: boolean;
+  timedOut: boolean;
+  waitedMs: number;
+  summary: string | null;
+  lastAssistant: { seq: number; content: string | null } | null;
+  totalSteps: number;
+}
+
+/** waitForAllChildren 聚合返回形状。 */
+export interface AgentSubagentWaitAllResult {
+  total: number;
+  done: number;
+  pending: number;
+  timedOut: number;
+  waitedMs: number;
+  items: AgentSubagentWaitResult[];
+}
+
+export const SUBAGENT_WAIT_TIMEOUT_MS_DEFAULT = 30000;
+export const SUBAGENT_WAIT_TIMEOUT_MS_MAX = 120000;
+export const SUBAGENT_WAIT_POLL_INTERVAL_MS_DEFAULT = 250;
+
+function normalizeSubagentWaitTimeout(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return SUBAGENT_WAIT_TIMEOUT_MS_DEFAULT;
+  return Math.min(Math.trunc(n), SUBAGENT_WAIT_TIMEOUT_MS_MAX);
+}
+
+function normalizeSubagentWaitPollInterval(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) {
+    return SUBAGENT_WAIT_POLL_INTERVAL_MS_DEFAULT;
+  }
+  return Math.trunc(n);
 }

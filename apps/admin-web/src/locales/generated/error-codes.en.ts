@@ -726,6 +726,7 @@ export default {
   'err.SSRF_RESOLVED_TO_BLOCKED_ADDRESS': 'URL host {{host}} resolved to a blocked address ({{address}})',
   'err.SSRF_RESOLVED_TO_BLOCKED_ADDRESS_PINNED': 'URL host {{host}} resolved to a blocked address ({{address}}) — outbound request refused',
   'err.SSRF_URL_INVALID': 'Invalid URL: {{url}}',
+  'err.SUBAGENT_CONCURRENCY_LIMIT': 'Subagent concurrency limit reached ({{current}} active / limit {{limit}}). Wait for a running subagent to finish before spawning another.',
   'err.TASK_ALREADY_PAUSED': 'Task is already paused',
   'err.TASK_BLOCK_STRATEGY_REJECTED': 'Task "{{name}}" already has a running execution with the same params (blockStrategy=discard); this trigger was rejected',
   'err.TASK_BOARD_ALREADY_EXISTS': 'Task board entry {{entityType}}/{{entityId}} already exists for employee {{employeeId}}',

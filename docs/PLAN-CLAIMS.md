@@ -311,6 +311,7 @@
 | 1790000000334 | CreateEvalCandidates | AgentEvalsModule | 线上失败评测候选池；R53 Wave 16（落盘 `1790000000334-CreateEvalCandidates.ts`） |
 | 1790000000335 | CreatePairLoopGuards | LoopGuardModule | W17-3 A2A / 自动化回环防护窗口计数与冷却（R54 Wave 17；落盘 `1790000000335-CreatePairLoopGuards.ts`） |
 | 1790000000336 | AddLlmGatewayRoutingVariants | LlmGatewayModule | W17-4 模型路由 A/B 变体与决策留痕（R54 Wave 17；落盘 `1790000000336-AddLlmGatewayRoutingVariants.ts`） |
+| 1790000000337 | AddSubagentTimeoutAt | AgentAutonomyModule | W18-core 子代理超时回收：`agent_sessions.subagentTimeoutAt` + 部分索引（R54 Wave 18；落盘 `1790000000337-AddSubagentTimeoutAt.ts`） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

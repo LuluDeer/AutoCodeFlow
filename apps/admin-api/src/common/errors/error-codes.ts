@@ -68,6 +68,7 @@ import { SCIM_CODES } from "./catalog/scim-codes";
 import { EXECUTOR_NETWORK_POLICY_CODES } from "./catalog/executor-network-policy-codes";
 import { KB_RETRIEVAL_CODES } from "./catalog/kb-retrieval-codes";
 import { APPROVAL_COSIGN_CODES } from "./catalog/approval-cosign-codes";
+import { SUBAGENT_CODES } from "./catalog/subagent-codes";
 
 /**
  * LANG-ERR-01：**错误码目录（合并点）**。
@@ -178,6 +179,7 @@ export const ERROR_CATALOG = {
   ...PERSONAL_AUTOMATION_CODES,
   ...PERSONAL_AUTOMATION_SCHEDULE_CODES,
   ...APPROVAL_POLICY_SNAPSHOT_CODES,
+  ...SUBAGENT_CODES,
 } as const satisfies Record<string, ErrorCodeDef>;
 
 /** 全部错误码的联合类型——`AppError` 的入参用它，拼错码即**编译期**报错。 */

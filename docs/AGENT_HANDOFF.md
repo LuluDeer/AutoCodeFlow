@@ -14,6 +14,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-25 · R55 / Wave 18 子代理并发、超时与等待聚合）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 17（`b28b8a2af`）之上叠加本轮。1 新迁移 `1790000000337-AddSubagentTimeoutAt`（275 → **276**），错误码 843 → **844**（`SUBAGENT_CODES`）。 |
+| W18-1 子代理治理后端 | `modules/agent/autonomy/`：`subagent-policy.ts`（maxConcurrent 默认 5 / timeoutMs 默认 900000，env `AGENT_SUBAGENT_MAX_CONCURRENT`/`AGENT_SUBAGENT_TIMEOUT_MS`）+ `agent-subagent.service.ts` 并发闸门（同父会话非终态子代理 >= 上限 → `SUBAGENT_CONCURRENCY_LIMIT` 429）+ 超时字段 `agent_sessions.subagentTimeoutAt`（迁移 337）+ `agent-subagent-timeout.service.ts`（每分钟 @Cron + leader gate + guardedCron 扫过期 → aborted）+ wait 系列（`waitForResult`/`waitForAllChildren`，超时 30s/最大 120s）。 |
+| W18-1 工具 / HTTP | `control_subagent` 新增 `wait`/`wait_all` + `timeoutMs`；新增 `POST /agent/subagents/:id/wait`、`POST /agent/sessions/:id/subagents/wait`、`GET /agent/subagent-policy`。 |
+| W18-2 前端 | SubagentTab：并发用量「used / 上限 max · 默认超时 N 分钟」、时限列（formatDateTime + 过期 Tag）、活跃时 2s refetch、等待全部 Modal（done/total/pending/timedOut 计数 + 逐项状态）；11 个双语键；`agent-autonomy-panel.test.tsx` 6/6。 |
+| 验收 | 第 2 级：autonomy 3 spec **32/32**、前端 6/6、`make check` 10/10、本轮相关跨面守卫全绿（全量 157 段守卫链仍有 12 段既有存量欠账）；第 3 级真 PG（w18 验证库，276 迁移）：`subagent-governance.real-pg.spec.ts` **3/3**（并发拒绝、超时终止、wait 聚合）。未做浏览器第 4 级；超时 cron 入口未在真实 Nest 进程 tick 实跑。 |
+| R55 调研 | `/Users/zou/project/opensource/notes/企业功能缺口-r55.md` 新候选 12–15 条（只写 notes）。 |
+
 ## 本次交接（2026-12-25 · R54 / Wave 17 撤销非主线 OA 切片 + 治理候选收口）
 
 | 项 | 内容 |

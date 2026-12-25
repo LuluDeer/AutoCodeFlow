@@ -1,8 +1,10 @@
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { AgentModule } from "../agent.module";
+import { AgentSession } from "../entities/agent-session.entity";
 import { AgentScheduledDelivery } from "./entities/agent-scheduled-delivery.entity";
 import { AgentSubagentService } from "./agent-subagent.service";
+import { AgentSubagentTimeoutService } from "./agent-subagent-timeout.service";
 import { AgentDeliveryService } from "./agent-delivery.service";
 import { AgentAutonomyController } from "./agent-autonomy.controller";
 
@@ -19,9 +21,16 @@ import { AgentAutonomyController } from "./agent-autonomy.controller";
  *   入队口，避免第二条 worker 消费同一队列。
  */
 @Module({
-  imports: [AgentModule, TypeOrmModule.forFeature([AgentScheduledDelivery])],
+  imports: [
+    AgentModule,
+    TypeOrmModule.forFeature([AgentScheduledDelivery, AgentSession]),
+  ],
   controllers: [AgentAutonomyController],
-  providers: [AgentSubagentService, AgentDeliveryService],
+  providers: [
+    AgentSubagentService,
+    AgentDeliveryService,
+    AgentSubagentTimeoutService,
+  ],
   exports: [AgentSubagentService, AgentDeliveryService],
 })
 export class AgentAutonomyModule {}

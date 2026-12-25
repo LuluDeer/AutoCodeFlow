@@ -179,6 +179,8 @@ export interface CreateSessionInput {
   budget?: AgentBudget;
   /** G4 发起人（`user:<username>` / `system:<cron|event>`；缺省 NULL=未知）。 */
   createdBy?: string | null;
+  /** Wave 18：子代理超时截止时刻（NULL = 不设超时）。 */
+  subagentTimeoutAt?: Date | null;
 }
 
 /**
@@ -724,6 +726,7 @@ export class AgentSessionService {
       triggerSource: input.triggerSource,
       createdBy: input.createdBy ?? null,
       parentSessionId: input.parentSessionId ?? null,
+      subagentTimeoutAt: input.subagentTimeoutAt ?? null,
       // 上下文脱敏（第七阶段）：`contextJson` 是**用户提供的数据**，而
       // `rebuildMessages` 把它原样拼进首条 system 消息（`JSON.stringify(…,2)` 截
       // 16 KiB）⇒ 它会被**再次外发给 LLM provider**；本列还随会话行**永不删除**。

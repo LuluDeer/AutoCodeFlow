@@ -34897,6 +34897,37 @@
         ],
         "type": "object"
       },
+      "SubagentPolicyDto": {
+        "properties": {
+          "maxConcurrent": {
+            "description": "同一父会话的非终态子代理并发上限",
+            "type": "number",
+            "x-i18n-en": "Maximum active (non-terminal) subagents per parent session"
+          },
+          "timeoutMs": {
+            "description": "子代理默认超时（毫秒）",
+            "type": "number",
+            "x-i18n-en": "Default subagent timeout in milliseconds"
+          }
+        },
+        "required": [
+          "maxConcurrent",
+          "timeoutMs"
+        ],
+        "type": "object"
+      },
+      "SubagentWaitDto": {
+        "properties": {
+          "timeoutMs": {
+            "description": "最长等待毫秒数（默认 30000，最大 120000）",
+            "maximum": 120000,
+            "minimum": 1000,
+            "type": "number",
+            "x-i18n-en": "Maximum wait in milliseconds (default 30000, maximum 120000)"
+          }
+        },
+        "type": "object"
+      },
       "SubmitAgentFeedbackDto": {
         "properties": {
           "comment": {
@@ -45469,6 +45500,78 @@
         }
       }
     },
+    "/agent/sessions/{id}/subagents/wait": {
+      "post": {
+        "operationId": "AgentAutonomyController_waitAllSubagents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubagentWaitDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "等待指定会话的全部直接子代理（聚合）",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Wait for all direct subagents of the session and aggregate the results"
+        }
+      }
+    },
+    "/agent/subagent-policy": {
+      "get": {
+        "operationId": "AgentAutonomyController_subagentPolicy",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubagentPolicyDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取子代理并发/超时策略",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Read the subagent concurrency/timeout policy"
+        }
+      }
+    },
     "/agent/subagents/{id}": {
       "get": {
         "operationId": "AgentAutonomyController_subagentStatus",
@@ -45604,6 +45707,48 @@
         ],
         "x-i18n-en": {
           "summary": "Terminate the sub-agent (via the existing cancellation path)"
+        }
+      }
+    },
+    "/agent/subagents/{id}/wait": {
+      "post": {
+        "operationId": "AgentAutonomyController_waitSubagent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubagentWaitDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "等待子代理到达终态（或超时）",
+        "tags": [
+          "Agent Autonomy"
+        ],
+        "x-i18n-en": {
+          "summary": "Wait until the subagent reaches a terminal state (or times out)"
         }
       }
     },

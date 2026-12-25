@@ -1336,6 +1336,10 @@ export class ToolBinderService implements OnModuleInit {
       const childSessionId =
         typeof args.childSessionId === "string" ? args.childSessionId : "";
       const message = typeof args.message === "string" ? args.message : "";
+      const timeoutMs =
+        typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs)
+          ? args.timeoutMs
+          : undefined;
       const subagents = this.resolveAdjacent(
         AgentSubagentService,
         "control_subagent",
@@ -1368,6 +1372,22 @@ export class ToolBinderService implements OnModuleInit {
           if (!childSessionId)
             throw new Error("control_subagent: childSessionId 为必填");
           return subagents.readResult(childSessionId, undefined, sessionId);
+        case "wait":
+          if (!childSessionId)
+            throw new Error("control_subagent: childSessionId 为必填");
+          return subagents.waitForResult(
+            childSessionId,
+            { timeoutMs },
+            undefined,
+            sessionId,
+          );
+        case "wait_all":
+          return subagents.waitForAllChildren(
+            sessionId,
+            { timeoutMs },
+            undefined,
+            sessionId,
+          );
         default:
           throw new Error(`control_subagent: 未知 action "${action}"`);
       }

@@ -9,7 +9,12 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
-import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
+import {
+  ApiBearerAuth,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from "@nestjs/swagger";
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
 import { Roles } from "../../../common/decorators/roles.decorator";
 import { CurrentUser } from "../../../common/decorators/current-user.decorator";
@@ -18,7 +23,12 @@ import { ParseUuidShapePipe } from "../../../common/pipes/parse-uuid-shape.pipe"
 import { UserRole } from "../../users/entities/user.entity";
 import { AgentSubagentService } from "./agent-subagent.service";
 import { AgentDeliveryService } from "./agent-delivery.service";
-import { SpawnSubagentDto, SubagentMessageDto } from "./dto/subagent.dto";
+import {
+  SpawnSubagentDto,
+  SubagentMessageDto,
+  SubagentPolicyDto,
+  SubagentWaitDto,
+} from "./dto/subagent.dto";
 import {
   CreateDeliveryDto,
   ListDeliveryDto,
@@ -104,6 +114,40 @@ export class AgentAutonomyController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.subagents.readResult(id, user);
+  }
+
+  @Post("subagents/:id/wait")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({ summary: "等待子代理到达终态（或超时）" })
+  waitSubagent(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: SubagentWaitDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.subagents.waitForResult(id, { timeoutMs: dto.timeoutMs }, user);
+  }
+
+  @Post("sessions/:id/subagents/wait")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({ summary: "等待指定会话的全部直接子代理（聚合）" })
+  waitAllSubagents(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: SubagentWaitDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.subagents.waitForAllChildren(
+      id,
+      { timeoutMs: dto.timeoutMs },
+      user,
+    );
+  }
+
+  @Get("subagent-policy")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({ summary: "读取子代理并发/超时策略" })
+  @ApiOkResponse({ type: SubagentPolicyDto })
+  subagentPolicy() {
+    return this.subagents.getPolicy();
   }
 
   // ── 定时投递 ───────────────────────────────────────────────────────────

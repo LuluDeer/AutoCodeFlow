@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 863 个操作，覆盖 713 个路径。
+共 866 个操作，覆盖 716 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1756,13 +1756,16 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/agent/sessions/{id}/stream` | Agent 会话事件 SSE 流 |
 | GET | `/agent/sessions/{id}/subagents` | 列出指定会话的直接子代理 |
 | POST | `/agent/sessions/{id}/subagents` | 在指定会话下派生子代理 |
+| POST | `/agent/sessions/{id}/subagents/wait` | 等待指定会话的全部直接子代理（聚合） |
 | GET | `/agent/sessions/backlogged` | 列出「调度积压」的会话（pending 但队列里没有对应 job） |
 | GET | `/agent/sessions/queue-idle` | 队列是否空转（worker 在册却不再消费新 job） |
 | GET | `/agent/sessions/queue-stall` | 队列是否停摆（有活排队但结构上没人能消费） |
+| GET | `/agent/subagent-policy` | 读取子代理并发/超时策略 |
 | GET | `/agent/subagents/{id}` | 读取子代理状态摘要 |
 | POST | `/agent/subagents/{id}/messages` | 向在管子代理追加指令 |
 | GET | `/agent/subagents/{id}/result` | 读取子代理最后结论 |
 | POST | `/agent/subagents/{id}/stop` | 终止子代理（走既有取消路径） |
+| POST | `/agent/subagents/{id}/wait` | 等待子代理到达终态（或超时） |
 | POST | `/agent/telemetry/consent` | 设置 TTFV 授权状态与系统总闸 |
 | GET | `/agent/telemetry/status` | 读取 TTFV 授权状态供管理端展示 |
 | GET | `/agent/trigger-config` | 读取定时环境巡检开关（中台优先 / env 兜底） |

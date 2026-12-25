@@ -23,6 +23,7 @@ import AgentAutonomyPanel from '../pages/agent-autonomy/AgentAutonomyPanel';
 import { agentAutonomyApi } from '../pages/agent-autonomy/api';
 import type { ScheduledDelivery, SubagentSummary } from '../pages/agent-autonomy/api';
 import agentAutonomyZh from '../locales/groups/agentAutonomy.zh';
+import { formatDateTime } from '../utils/timeFormat';
 
 vi.mock('../pages/agent-autonomy/api', async (importOriginal) => {
   const actual =
@@ -36,6 +37,9 @@ vi.mock('../pages/agent-autonomy/api', async (importOriginal) => {
       sendSubagentMessage: vi.fn(),
       stopSubagent: vi.fn(),
       readSubagentResult: vi.fn(),
+      getSubagentPolicy: vi.fn(),
+      waitSubagent: vi.fn(),
+      waitAllSubagents: vi.fn(),
       createDelivery: vi.fn(),
       listDeliveries: vi.fn(),
       getDelivery: vi.fn(),
@@ -84,6 +88,7 @@ const subRow = (over: Partial<SubagentSummary> = {}): SubagentSummary => ({
   totalTokensOut: 340,
   waitingFor: null,
   createdAt: '2026-12-24T01:00:00Z',
+  subagentTimeoutAt: null,
   ...over,
 });
 
@@ -121,6 +126,7 @@ function renderPanel(sessionId?: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocked.getSubagentPolicy.mockResolvedValue({ maxConcurrent: 5, timeoutMs: 300000 });
   i18n.addResourceBundle('zh', 'translation', agentAutonomyZh, true, true);
   act(() => {
     i18n.changeLanguage('zh');
@@ -201,5 +207,97 @@ describe('W3-3 AgentAutonomyPanel', () => {
     // 恢复（paused 行）
     fireEvent.click(screen.getByTestId('resume-d-paused'));
     await waitFor(() => expect(mocked.resumeDelivery).toHaveBeenCalledWith('d-paused'));
+  });
+
+  it('子代理策略：显示并发用量与默认超时', async () => {
+    mocked.listSubagents.mockResolvedValue([
+      subRow({ id: 's-running', status: 'running' }),
+      subRow({ id: 's-succeeded', status: 'succeeded' }),
+    ]);
+
+    renderPanel('sess-1');
+
+    const summary = await screen.findByTestId('subagent-policy-summary');
+    await waitFor(() => {
+      expect(summary.textContent).toContain('并发用量 1 / 上限 5');
+    });
+    expect(summary.textContent).toContain('默认超时 5 分钟');
+    expect(mocked.getSubagentPolicy).toHaveBeenCalled();
+  });
+
+  it('子代理时限列：subagentTimeoutAt 渲染并标记已超时', async () => {
+    const expiredAt = new Date(Date.now() - 60_000).toISOString();
+    const futureAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    mocked.listSubagents.mockResolvedValue([
+      subRow({ id: 's-expired', status: 'running', subagentTimeoutAt: expiredAt }),
+      subRow({ id: 's-future', status: 'running', subagentTimeoutAt: futureAt }),
+      subRow({ id: 's-none', status: 'succeeded', subagentTimeoutAt: null }),
+      subRow({ id: 's-done', status: 'succeeded', subagentTimeoutAt: expiredAt }),
+    ]);
+
+    renderPanel('sess-1');
+
+    expect(await screen.findByText('时限')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getAllByText(formatDateTime(expiredAt)).length).toBeGreaterThan(0);
+    });
+    expect(screen.getAllByText(formatDateTime(futureAt)).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('已超时')).toHaveLength(1);
+  });
+
+  it('等待全部：调用 waitAllSubagents 并展示聚合结果', async () => {
+    mocked.listSubagents.mockResolvedValue([
+      subRow({ id: 'sub-1', status: 'running', title: 'Bot 1' }),
+      subRow({ id: 'sub-2', status: 'succeeded', title: 'Bot 2' }),
+    ]);
+    mocked.waitAllSubagents.mockResolvedValue({
+      total: 2,
+      done: 1,
+      pending: 1,
+      timedOut: 1,
+      waitedMs: 30000,
+      items: [
+        {
+          sessionId: 'sub-1',
+          status: 'running',
+          done: false,
+          timedOut: true,
+          waitedMs: 30000,
+          summary: '仍未完成',
+          lastAssistant: { seq: 3, content: '还在处理中' },
+          totalSteps: 2,
+        },
+        {
+          sessionId: 'sub-2',
+          status: 'succeeded',
+          done: true,
+          timedOut: false,
+          waitedMs: 0,
+          summary: '已完成总结',
+          lastAssistant: { seq: 5, content: '最终回答' },
+          totalSteps: 4,
+        },
+      ],
+    });
+
+    renderPanel('sess-1');
+
+    const button = await screen.findByTestId('wait-all-subagents');
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(mocked.waitAllSubagents).toHaveBeenCalledWith('sess-1', { timeoutMs: 30000 });
+    });
+
+    const result = await screen.findByTestId('subagent-wait-all-result');
+    expect(result.textContent).toContain('完成 1/2');
+    expect(result.textContent).toContain('未完成 1');
+    expect(result.textContent).toContain('超时 1 个');
+    expect(result.textContent).toContain('已超时');
+    expect(within(result).getByText('运行中')).toBeTruthy();
+    expect(within(result).getByText('已完成总结')).toBeTruthy();
+    expect(within(result).getByText('最终回答')).toBeTruthy();
   });
 });

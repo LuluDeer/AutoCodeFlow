@@ -5000,5 +5000,11 @@
   "默认模型名称": "Default model name",
   "默认请求超时毫秒数": "Default request timeout in milliseconds",
   "默认运行参数（纯运行时参数，不含凭据）": "Default run parameters (pure runtime parameters, no credentials)",
-  "（过滤后）行集合的真实总数": "True total of the (filtered) row set"
+  "（过滤后）行集合的真实总数": "True total of the (filtered) row set",
+  "最长等待毫秒数（默认 30000，最大 120000）": "Maximum wait in milliseconds (default 30000, maximum 120000)",
+  "同一父会话的非终态子代理并发上限": "Maximum active (non-terminal) subagents per parent session",
+  "子代理默认超时（毫秒）": "Default subagent timeout in milliseconds",
+  "等待子代理到达终态（或超时）": "Wait until the subagent reaches a terminal state (or times out)",
+  "等待指定会话的全部直接子代理（聚合）": "Wait for all direct subagents of the session and aggregate the results",
+  "读取子代理并发/超时策略": "Read the subagent concurrency/timeout policy"
 }

@@ -1,5 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
+import {
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from "class-validator";
 
 /**
  * W3-3：派生子代理（spawn）请求体。
@@ -28,4 +36,27 @@ export class SubagentMessageDto {
   @IsNotEmpty()
   @MaxLength(4000)
   message!: string;
+}
+
+/** Wave 18：等待子代理（wait / wait_all）请求体。 */
+export class SubagentWaitDto {
+  @ApiPropertyOptional({
+    description: "最长等待毫秒数（默认 30000，最大 120000）",
+    minimum: 1000,
+    maximum: 120000,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1000)
+  @Max(120000)
+  timeoutMs?: number;
+}
+
+/** Wave 18：GET agent/subagent-policy 响应。 */
+export class SubagentPolicyDto {
+  @ApiProperty({ description: "同一父会话的非终态子代理并发上限" })
+  maxConcurrent: number;
+
+  @ApiProperty({ description: "子代理默认超时（毫秒）" })
+  timeoutMs: number;
 }
