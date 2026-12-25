@@ -1021,6 +1021,20 @@
       "reason": "GET /employee-decisions 的 query 视图模型；生成物把 query 参数挂在 paths[...].parameters.query，不生成 components['schemas']，故无法用 schema 别名派生。字段与 controller 的 @Query 白名单逐字一致。",
       "owner": "arch-core",
       "review_by": "2027-06-30"
+    },
+    {
+      "file": "apps/admin-web/src/api/event-subscriptions.ts",
+      "name": "EventFilterClause",
+      "reason": "事件订阅过滤 DSL 的单条 clause 视图模型（field/op/values）；OpenAPI 的 filter 字段是自由 jsonb，不生成独立 components schema，无生成物对应（W16-5）。",
+      "owner": "arch-core",
+      "review_by": "2027-06-30"
+    },
+    {
+      "file": "apps/admin-web/src/api/event-subscriptions.ts",
+      "name": "EventSubscriptionFilter",
+      "reason": "事件订阅过滤 DSL 的 { all: [...] } 视图模型；后端 filter 列为 jsonb，OpenAPI 不生成独立 schema（W16-5）。",
+      "owner": "arch-core",
+      "review_by": "2027-06-30"
     }
   ]
 }

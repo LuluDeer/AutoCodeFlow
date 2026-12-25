@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Logger,
   Post,
   Req,
   Res,
@@ -23,6 +24,7 @@ import { WriteGuard } from "../../common/decorators/write-guard.decorator";
 import { AiService, type MultimodalRequest } from "../ai/ai.service";
 import { LlmGatewayAliasService } from "./llm-gateway-alias.service";
 import { LlmGatewayPolicyService } from "./llm-gateway-policy.service";
+import { LlmGatewayBudgetService } from "./llm-gateway-budget.service";
 import { LlmGatewayRoutingService } from "./llm-gateway-routing.service";
 import { LlmGatewayKeyGuard } from "./llm-gateway-key.guard";
 import type { LlmGatewayPrincipal } from "./llm-gateway-key.guard";
@@ -57,11 +59,14 @@ import {
 @UseGuards(LlmGatewayKeyGuard)
 @UseFilters(LlmGatewayExceptionFilter)
 export class LlmGatewayController {
+  private readonly logger = new Logger(LlmGatewayController.name);
+
   constructor(
     private readonly ai: AiService,
     private readonly aliases: LlmGatewayAliasService,
     private readonly policies: LlmGatewayPolicyService,
     private readonly routing: LlmGatewayRoutingService,
+    private readonly budget: LlmGatewayBudgetService,
   ) {}
 
   @Post("chat/completions")
@@ -88,6 +93,7 @@ export class LlmGatewayController {
 
     try {
       const policy = await this.policies.getPolicy(principal.apiKeyId);
+
       const messages = mapOpenAiMessages(body.messages);
 
       // 粘性键：会话头 → 请求 user 字段 → Key 主体（前缀隔离命名空间）。
@@ -177,6 +183,28 @@ export class LlmGatewayController {
         });
       }
 
+      // 预算熔断：cap 为 NULL 放行；超限落 rate_limited 台账并抛 429（OpenAI 错误体）。
+      try {
+        await this.budget.checkCap(principal.apiKeyId, policy);
+      } catch (err) {
+        if (
+          err instanceof LlmGatewayError &&
+          err.errorCode === "LLM_BUDGET_EXCEEDED"
+        ) {
+          await this.policies.recordLog({
+            apiKeyId: principal.apiKeyId,
+            modelRequested,
+            modelResolved: effective.model,
+            status: "rate_limited",
+            promptTokens: 0,
+            completionTokens: 0,
+            latencyMs: Date.now() - started,
+            errorCode: "LLM_BUDGET_EXCEEDED",
+          });
+        }
+        throw err;
+      }
+
       // 在途并发闸：PG 原子认领，请求结束 finally 释放（不超卖 / 不泄漏）。
       const concurrencyLimit = policy?.maxConcurrentRequests ?? null;
       const concurrencyHeld =
@@ -242,6 +270,11 @@ export class LlmGatewayController {
         }
 
         const result = await this.ai.chatMultimodal(aiReq);
+        const estimate = await this.estimateSafe(
+          result.model,
+          result.usage.tokensIn,
+          result.usage.tokensOut,
+        );
         await this.policies.recordLog({
           apiKeyId: principal.apiKeyId,
           modelRequested,
@@ -251,6 +284,8 @@ export class LlmGatewayController {
           completionTokens: result.usage.tokensOut,
           latencyMs: Date.now() - started,
           errorCode: null,
+          costMicroUsd: estimate.costMicroUsd,
+          pricingVersion: estimate.pricingVersion,
         });
         res.json(
           buildCompletionResponse({
@@ -353,6 +388,11 @@ export class LlmGatewayController {
     res.write("data: [DONE]\n\n");
     res.end();
 
+    const estimate = await this.estimateSafe(
+      upstreamModel,
+      result.usage.tokensIn,
+      result.usage.tokensOut,
+    );
     await this.policies.recordLog({
       apiKeyId: principal.apiKeyId,
       modelRequested,
@@ -362,6 +402,8 @@ export class LlmGatewayController {
       completionTokens: result.usage.tokensOut,
       latencyMs: Date.now() - started,
       errorCode: null,
+      costMicroUsd: estimate.costMicroUsd,
+      pricingVersion: estimate.pricingVersion,
     });
   }
 
@@ -398,7 +440,8 @@ export class LlmGatewayController {
     if (err instanceof LlmGatewayError) {
       if (
         err.errorCode !== "LLM_GATEWAY_MODEL_DENIED" &&
-        err.errorCode !== "LLM_GATEWAY_RATE_LIMITED"
+        err.errorCode !== "LLM_GATEWAY_RATE_LIMITED" &&
+        err.errorCode !== "LLM_BUDGET_EXCEEDED"
       ) {
         await this.policies.recordLog({
           apiKeyId: principal.apiKeyId,
@@ -426,6 +469,26 @@ export class LlmGatewayController {
     return new LlmGatewayError("LLM_GATEWAY_UPSTREAM_ERROR", {
       detail: err instanceof Error ? err.message : String(err),
     });
+  }
+
+  /** 成本估算 fail-open：无价格 / 查价异常一律不阻断主调用。 */
+  private async estimateSafe(
+    model: string,
+    promptTokens: number,
+    completionTokens: number,
+  ): Promise<{ costMicroUsd: number; pricingVersion: string | null }> {
+    try {
+      return await this.budget.estimateCostMicroUsd(
+        model,
+        promptTokens,
+        completionTokens,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `网关成本估算失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { costMicroUsd: 0, pricingVersion: null };
+    }
   }
 }
 

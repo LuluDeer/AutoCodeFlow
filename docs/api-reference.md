@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 896 个操作，覆盖 733 个路径。
+共 951 个操作，覆盖 776 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1691,6 +1691,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent-collab/clarifications` | - |
 | POST | `/agent-collab/llm` | - |
 | POST | `/agent-collab/poll` | - |
+| GET | `/agent-evals/candidates` | 分页查询评测候选池与来源分布统计 |
+| POST | `/agent-evals/candidates/{id}/accept` | 接受候选并转为一条评测用例 |
+| POST | `/agent-evals/candidates/{id}/reject` | 驳回评测候选 |
+| POST | `/agent-evals/candidates/from-feedback` | 从差评反馈幂等生成评测候选 |
 | DELETE | `/agent-evals/cases/{id}` | 删除评测用例（所属评测集创建者或管理员；历史运行快照不受影响） |
 | PATCH | `/agent-evals/cases/{id}` | 更新评测用例（所属评测集创建者或管理员） |
 | GET | `/agent-evals/datasets` | 分页列出可见评测集（team 全员可见 + private 仅创建者/管理员） |
@@ -1775,6 +1779,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/ai/llm-gateway/policies` | 列出各 API Key 的网关策略 |
 | DELETE | `/ai/llm-gateway/policies/{apiKeyId}` | 删除指定 API Key 的网关策略（回落默认放行） |
 | PUT | `/ai/llm-gateway/policies/{apiKeyId}` | 保存指定 API Key 的模型白名单 / 速率策略 |
+| GET | `/ai/llm-gateway/prices` | 列出模型单价表（微美元 / 1k token） |
+| POST | `/ai/llm-gateway/prices` | 新增或更新指定提供方的模型单价并留审计 |
+| GET | `/ai/llm-gateway/spend` | 按 API Key 汇总窗口花费与调用次数 |
 | POST | `/ai/media` | 上传视频（视频转 SOP 的输入；ADMIN） |
 | GET | `/ai/media/{mediaId}/{fileName}` | 按签名直链取视频字节（模型侧；无需 JWT） |
 | GET | `/ai/ops/health-dashboard` | Provider 健康 + Key 池 + 近窗口用量聚合看板 |
@@ -1854,6 +1861,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/applications/upload` | 上传应用包（zip） |
 | POST | `/applications/webhook` | 版本发布 Webhook |
 | POST | `/approval-center/batch-decision` | 批量批准 / 拒绝（逐条走底层 service，可部分成功） |
+| GET | `/approval-center/cosign/{approvalKey}` | 查询会签决策轨迹与进度（ADMIN 或审批相关人） |
+| POST | `/approval-center/cosign/{approvalKey}/require` | 设置会签所需审批人数（2..5，ADMIN；仅 pending 且未裁决） |
 | GET | `/approval-center/items` | 跨源待办统一列表（数据库层 UNION ALL 排序分页） |
 | GET | `/approval-center/sla-rules` | SLA 催办规则列表 |
 | POST | `/approval-center/sla-rules` | 新建 SLA 催办规则 |
@@ -1968,6 +1977,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/config/history/{id}/rollback` | 将配置回滚到历史版本 |
 | GET | `/config/history/{key}` | 获取指定配置 key 的历史 |
 | GET | `/config/runtime-version` | 获取权威的 Python 运行时版本契约 |
+| GET | `/cost-attribution` | 按项目 / 团队 / 员工分摊 LLM 调用成本（ADMIN，只读查询时归因） |
+| GET | `/cost-attribution/export` | 导出成本分摊 CSV（UTF-8 BOM、字段转义，与列表同筛选） |
 | GET | `/employee-budget-allocations` | 预算分配列表（scope / scopeId / active / 分页） |
 | POST | `/employee-budget-allocations` | 创建预算分配（父子层级 / 子树不超父 / 同周期唯一） |
 | GET | `/employee-budget-allocations/{id}` | 预算分配详情 |
@@ -2111,6 +2122,11 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/executions/{id}/logs` | 实时执行日志流式上报 |
 | POST | `/executions/callback` | 执行结果回调 |
 | GET | `/executions/stream` | 执行终态 SSE 流（按任务归属过滤，FEAT-16） |
+| GET | `/executor-network-policies` | 列出执行器出网策略（全局基线与按执行器覆写） |
+| GET | `/executor-network-policies/effective` | 预览执行器生效出网策略与进程环境变量白名单 |
+| DELETE | `/executor-network-policies/executor/{executorId}` | 删除按执行器覆写的出网策略（仅 ADMIN） |
+| PUT | `/executor-network-policies/executor/{executorId}` | 写入按执行器覆写的出网策略（仅 ADMIN，幂等 upsert） |
+| PUT | `/executor-network-policies/global` | 写入全局执行器出网策略（仅 ADMIN，幂等 upsert） |
 | GET | `/executor-packages` | 获取执行器包列表 |
 | POST | `/executor-packages` | 上传执行器包 |
 | DELETE | `/executor-packages/{id}` | 删除执行器包 |
@@ -2170,6 +2186,14 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/im-identity/scan` | 群聊 @bot 消息 prompt-injection 自检（ADMIN，纯校验） |
 | POST | `/im-identity/verify-bind` | 校验网关发送方签名并绑定平台用户（ADMIN） |
 | POST | `/im-identity/webhook/{platform}` | IM 平台 webhook 入站：验签→challenge 回显→方案卡预览（机器入站，验签即身份） |
+| GET | `/incident-postmortems` | 分页列出事故复盘（非 ADMIN 仅看 published） |
+| POST | `/incident-postmortems` | 新建事故复盘（ADMIN 或当前值班人员） |
+| GET | `/incident-postmortems/{id}` | 事故复盘详情（非 ADMIN 仅看 published） |
+| PATCH | `/incident-postmortems/{id}` | 更新事故复盘正文（ADMIN 或当前值班人员） |
+| POST | `/incident-postmortems/{id}/action-items` | 追加行动项（生成 itemId，不新建任务） |
+| PATCH | `/incident-postmortems/{id}/action-items/{itemId}` | 条件更新行动项状态（open\|in_progress\|done\|cancelled） |
+| POST | `/incident-postmortems/{id}/publish` | 发布事故复盘（draft\|review → published） |
+| GET | `/incident-postmortems/templates` | 获取内置事故复盘模板（机制/安全网为何失效/新增护栏/时间线/行动项字段名） |
 | GET | `/installations` | 列出安装行（缺省为我自己的个人安装；ADMIN 不传作用域时可见全部） |
 | DELETE | `/installations/{id}` | 卸载安装（软删：写卸载时刻，重装可成功） |
 | GET | `/kb-comment-annotations` | 按文档列出批注（未解决优先，再按创建时间倒序） |
@@ -2207,6 +2231,16 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PATCH | `/kb-ingest-schedules/{id}` | 更新计划的同步间隔 / 启停 / 下次运行时间 |
 | POST | `/kb-ingest-schedules/{id}/run` | 立即运行一次同步 |
 | GET | `/kb-ingest-schedules/{id}/runs` | 分页列出某计划的运行记录（时间倒序） |
+| POST | `/kb-retrieval/answer` | 生成带引用溯源的知识问答（无命中不编造） |
+| POST | `/kb-retrieval/docs/{docId}/chunks` | 重建知识文档段落分块（文档 owner 或 ADMIN） |
+| POST | `/kb-retrieval/query` | 检索知识库并返回带编号引用卡片 |
+| GET | `/kb-shares` | 分页列出分享链接（仅本人或管理员） |
+| POST | `/kb-shares` | 创建知识库分享链接（文档属主或管理员） |
+| DELETE | `/kb-shares/{id}` | 删除分享链接记录（文档属主或管理员） |
+| POST | `/kb-shares/{id}/restore` | 恢复已撤销的分享链接（文档属主或管理员） |
+| POST | `/kb-shares/{id}/revoke` | 撤销分享链接（文档属主或管理员） |
+| PATCH | `/kb-shares/{id}/ttl` | 调整分享有效期（文档属主或管理员） |
+| GET | `/kb-shares/public/{token}` | 按分享 token 读取快照（免 JWT） |
 | GET | `/mcp-servers` | 列出 MCP 服务器（分页，按状态/名称过滤） |
 | POST | `/mcp-servers` | 登记 MCP 服务器 |
 | DELETE | `/mcp-servers/{id}` | 删除 MCP 服务器并清理对应 secret |
@@ -2399,6 +2433,12 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/registry/npm/packages` | - |
 | GET | `/registry/pypi/packages` | - |
 | POST | `/registry/pypi/upload` | - |
+| GET | `/retention/holds` | 列出全部法律保留单（仅 ADMIN） |
+| POST | `/retention/holds` | 新建法律保留单（仅 ADMIN） |
+| POST | `/retention/holds/{id}/release` | 解除法律保留单：active → released（仅 ADMIN） |
+| GET | `/retention/policies` | 列出全部数据保留策略（仅 ADMIN） |
+| PUT | `/retention/policies/{dataClass}` | 新建或更新指定数据类的保留策略（仅 ADMIN） |
+| POST | `/retention/sweep` | 立即按保留策略分批扫描并清理过期数据（仅 ADMIN） |
 | GET | `/run-presets` | 列出当前用户可见的运行预设（团队共享 + 本人私有） |
 | POST | `/run-presets` | 保存运行预设（私有或团队共享） |
 | DELETE | `/run-presets/{id}` | 删除预设（仅属主或管理员） |
@@ -2412,6 +2452,20 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PATCH | `/run-presets/schedules/{id}` | 更新定时计划的 cron 或启停状态（仅属主或管理员） |
 | POST | `/run-presets/schedules/{id}/toggle` | 翻转定时计划启停状态（仅属主或管理员） |
 | GET | `/run-presets/schema-template` | 按目标扫描占位符生成初始参数模式（一键带出表单） |
+| GET | `/scim/admin/tokens` | 列出 SCIM 令牌（仅 ADMIN，不返回摘要与明文） |
+| POST | `/scim/admin/tokens` | 生成新 SCIM 令牌（明文仅创建响应返回一次） |
+| POST | `/scim/admin/tokens/{id}/revoke` | 吊销 SCIM 令牌（软禁用 enabled=false） |
+| GET | `/scim/admin/tokens/status` | 查询 SCIM 同步状态概览（仅 ADMIN） |
+| GET | `/scim/v2/Groups` | 按 filter 分页查询 SCIM 组 |
+| POST | `/scim/v2/Groups` | 创建或同步 SCIM 组 |
+| DELETE | `/scim/v2/Groups/{id}` | 删除 SCIM 组 |
+| GET | `/scim/v2/Groups/{id}` | 按 ID 获取 SCIM 组 |
+| PATCH | `/scim/v2/Groups/{id}` | PATCH 更新 SCIM 组名称与成员 |
+| GET | `/scim/v2/ServiceProviderConfig` | 获取 SCIM 2.0 服务提供方配置 |
+| GET | `/scim/v2/Users` | 按 filter 分页查询 SCIM 用户 |
+| POST | `/scim/v2/Users` | 预置 SCIM 用户并写入外部身份 |
+| GET | `/scim/v2/Users/{id}` | 按内部 ID 获取 SCIM 用户 |
+| PATCH | `/scim/v2/Users/{id}` | PATCH 更新 SCIM 用户（支持 replace active / displayName / externalId） |
 | GET | `/search` | 全局搜索（任务 / SOP / 员工 / 知识库 / 会话 / 技能 / 项目） |
 | GET | `/search/suggest` | 轻量标题建议（只查任务 / SOP / 员工 / 知识库） |
 | GET | `/service-requests` | 服务台申请分页列表（默认只看自己；ADMIN 可 scope=all 看全量） |
@@ -2422,6 +2476,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/service-requests/{id}/fulfill` | 完成处理（ADMIN 或当前处理人；in_progress → fulfilled） |
 | POST | `/service-requests/{id}/reject` | 驳回申请（ADMIN；submitted → rejected） |
 | POST | `/service-requests/{id}/start` | 开始处理（ADMIN；approved → in_progress） |
+| POST | `/service-requests/sla/sweep` | 服务台 SLA 到期 / 升级扫描（ADMIN） |
 | GET | `/service-requests/templates` | 服务台申请模板列表（登录用户看启用模板；ADMIN 可含停用） |
 | POST | `/service-requests/templates` | 新建申请模板（ADMIN） |
 | DELETE | `/service-requests/templates/{id}` | 删除申请模板（ADMIN；既有申请保留模板名快照） |

@@ -177,6 +177,13 @@ import { ComplianceChecksModule } from "./modules/compliance-checks/compliance-c
 import { PersonalAutomationsModule } from "./modules/personal-automations/personal-automations.module";
 import { OperationQualityModule } from "./modules/operation-quality/operation-quality.module";
 import { AccessReviewModule } from "./modules/access-review/access-review.module";
+import { KbSharesModule } from "./modules/kb-shares/kb-share.module";
+import { IncidentPostmortemsModule } from "./modules/incident-postmortems/incident-postmortems.module";
+import { DataRetentionModule } from "./modules/data-retention/data-retention.module";
+import { CostAttributionModule } from "./modules/cost-attribution/cost-attribution.module";
+import { ExecutorNetworkPolicyModule } from "./modules/executors/network-policy/executor-network-policy.module";
+import { KbRetrievalModule } from "./modules/kb-retrieval/kb-retrieval.module";
+import { ScimModule } from "./modules/scim/scim.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 // N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
@@ -1060,6 +1067,13 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     PersonalAutomationsModule,
     OperationQualityModule,
     AccessReviewModule,
+    KbSharesModule,
+    IncidentPostmortemsModule,
+    DataRetentionModule,
+    CostAttributionModule,
+    ExecutorNetworkPolicyModule,
+    KbRetrievalModule,
+    ScimModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

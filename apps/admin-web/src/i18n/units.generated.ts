@@ -37,6 +37,14 @@ export type I18nUnit =
   | 'shiftHandoff'
   | 'agentQuality'
   | 'accessReviews'
+  | 'serviceRequestSla'
+  | 'llmGatewaySpend'
+  | 'kbShares'
+  | 'incidentPostmortems'
+  | 'eventFilter'
+  | 'evalCandidatePool'
+  | 'dataRetention'
+  | 'costAttribution'
   | 'globalSearch'
   | 'promptLibrary'
   | 'docReview'
@@ -94,7 +102,11 @@ export type I18nUnit =
   | 'inbox'
   | 'orchestration'
   | 'costReport'
-  | 'appAuthz';
+  | 'appAuthz'
+  | 'approvalCosign'
+  | 'executorNetworkPolicies'
+  | 'kbRetrieval'
+  | 'scim';
 
 export type I18nUnitBundle = { zh: Record<string, string>; en: Record<string, string> };
 
@@ -134,6 +146,14 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   shiftHandoff: () => import('../locales/groups/bundle/shiftHandoff'),
   agentQuality: () => import('../locales/groups/bundle/agentQuality'),
   accessReviews: () => import('../locales/groups/bundle/accessReviews'),
+  serviceRequestSla: () => import('../locales/groups/bundle/serviceRequestSla'),
+  llmGatewaySpend: () => import('../locales/groups/bundle/llmGatewaySpend'),
+  kbShares: () => import('../locales/groups/bundle/kbShares'),
+  incidentPostmortems: () => import('../locales/groups/bundle/incidentPostmortems'),
+  eventFilter: () => import('../locales/groups/bundle/eventFilter'),
+  evalCandidatePool: () => import('../locales/groups/bundle/evalCandidatePool'),
+  dataRetention: () => import('../locales/groups/bundle/dataRetention'),
+  costAttribution: () => import('../locales/groups/bundle/costAttribution'),
   globalSearch: () => import('../locales/groups/bundle/globalSearch'),
   promptLibrary: () => import('../locales/groups/bundle/promptLibrary'),
   docReview: () => import('../locales/groups/bundle/docReview'),
@@ -191,6 +211,10 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   orchestration: () => import('../locales/groups/bundle/orchestration'),
   costReport: () => import('../locales/groups/bundle/costReport'),
   appAuthz: () => import('../locales/groups/bundle/appAuthz'),
+  approvalCosign: () => import('../locales/groups/bundle/approvalCosign'),
+  executorNetworkPolicies: () => import('../locales/groups/bundle/executorNetworkPolicies'),
+  kbRetrieval: () => import('../locales/groups/bundle/kbRetrieval'),
+  scim: () => import('../locales/groups/bundle/scim'),
 };
 
 /** 已登录壳层（MainLayout）挂载前必须就绪的单元：跨路由共享 + 静态不可达的存量键。 */

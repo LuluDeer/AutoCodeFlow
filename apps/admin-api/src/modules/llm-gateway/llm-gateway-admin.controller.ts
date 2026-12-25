@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Post,
   Put,
   Query,
   UseGuards,
@@ -22,6 +23,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { UserRole } from "../users/entities/user.entity";
 import { LlmGatewayAliasService } from "./llm-gateway-alias.service";
+import { LlmGatewayBudgetService } from "./llm-gateway-budget.service";
 import { LlmGatewayPolicyService } from "./llm-gateway-policy.service";
 import { LlmGatewayRoutingService } from "./llm-gateway-routing.service";
 import { validateCapabilityKey } from "./llm-gateway-routing.service";
@@ -30,10 +32,15 @@ import {
   aliasMapResponseSchema,
   capabilitiesResponseSchema,
   LogPageDto,
+  LLM_BUDGET_PERIODS,
+  ModelPriceViewDto,
   PolicyViewDto,
   SaveAliasesDto,
   SaveCapabilitiesDto,
   SavePolicyDto,
+  SpendSummaryRowDto,
+  UpsertModelPriceDto,
+  type LlmBudgetPeriod,
 } from "./dto/llm-gateway.dto";
 
 /**
@@ -51,6 +58,7 @@ export class LlmGatewayAdminController {
     private readonly aliases: LlmGatewayAliasService,
     private readonly policies: LlmGatewayPolicyService,
     private readonly routing: LlmGatewayRoutingService,
+    private readonly budget: LlmGatewayBudgetService,
   ) {}
 
   // ── 别名映射 ──────────────────────────────────────────────────────────
@@ -125,6 +133,8 @@ export class LlmGatewayAdminController {
       requestsPerMinute: dto.requestsPerMinute ?? null,
       maxConcurrentRequests: dto.maxConcurrentRequests ?? null,
       enabled: dto.enabled ?? true,
+      spendCapPeriod: dto.spendCapPeriod ?? null,
+      spendCapMicroUsd: dto.spendCapMicroUsd ?? null,
     });
   }
 
@@ -176,6 +186,43 @@ export class LlmGatewayAdminController {
       Number.isFinite(limitNum) && limitNum > 0 ? limitNum : 20,
       status || null,
     );
+  }
+
+  // ── 模型单价与窗口花费 ────────────────────────────────────────────────────
+
+  @Get("prices")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "列出模型单价表（微美元 / 1k token）" })
+  @ApiOkResponse({ type: [ModelPriceViewDto] })
+  async listPrices() {
+    return this.budget.listPrices();
+  }
+
+  @Post("prices")
+  @Roles(UserRole.ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "新增或更新指定提供方的模型单价并留审计" })
+  @ApiOkResponse({ type: ModelPriceViewDto })
+  async upsertPrice(@Body() dto: UpsertModelPriceDto) {
+    return this.budget.upsertPrice(dto);
+  }
+
+  @Get("spend")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "按 API Key 汇总窗口花费与调用次数" })
+  @ApiOkResponse({ type: [SpendSummaryRowDto] })
+  @ApiQuery({
+    name: "period",
+    required: false,
+    enum: [...LLM_BUDGET_PERIODS],
+    description: "窗口覆盖：day / month / total；缺省按该 Key 预算周期",
+  })
+  async getSpend(@Query("period") period?: string) {
+    const override =
+      period && (LLM_BUDGET_PERIODS as readonly string[]).includes(period)
+        ? (period as LlmBudgetPeriod)
+        : null;
+    return this.budget.getSpendSummary(override);
   }
 
   private parseKeyId(raw: string): number {

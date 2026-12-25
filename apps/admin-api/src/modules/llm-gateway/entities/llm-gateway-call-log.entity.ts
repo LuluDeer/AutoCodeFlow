@@ -5,6 +5,7 @@ import {
   Index,
   PrimaryGeneratedColumn,
 } from "typeorm";
+import { microUsdTransformer } from "./model-price.entity";
 
 /** 网关调用台账状态封闭值（与迁移 CHECK 逐字一致；不用 PG enum）。 */
 export const LLM_GATEWAY_LOG_STATUSES = [
@@ -19,7 +20,7 @@ export type LlmGatewayLogStatus = (typeof LLM_GATEWAY_LOG_STATUSES)[number];
 /**
  * W4-1：网关调用台账（每次调用一行，归因 + 限流 / 白名单排查用）。
  *
- * 只存模型名、token 计数、延迟与错误码；**绝不存请求 / 响应明文正文与密钥**。
+ * 只存模型名、token 计数、成本估算、延迟与错误码；**绝不存请求 / 响应明文正文与密钥**。
  */
 @Entity("llm_gateway_call_logs")
 @Index("idx_llm_gateway_logs_key_created", ["apiKeyId", "createdAt"])
@@ -55,6 +56,14 @@ export class LlmGatewayCallLog {
   /** 业务错误码（分片常量名）；成功时为 NULL。 */
   @Column({ type: "varchar", length: 64, nullable: true })
   errorCode: string | null;
+
+  /** 本次调用估算成本（微美元，整数）；无价格时为 0。 */
+  @Column({ type: "bigint", default: 0, transformer: microUsdTransformer })
+  costMicroUsd: number;
+
+  /** 成本估算所用单价版本（生效时间 ISO 串）；无价格时为 NULL。 */
+  @Column({ type: "varchar", length: 64, nullable: true })
+  pricingVersion: string | null;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt: Date;

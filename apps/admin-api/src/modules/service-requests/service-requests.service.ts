@@ -1,7 +1,17 @@
+import { Cron } from "@nestjs/schedule";
+import { guardedCron } from "../../common/utils/cron-guard.util";
 import { randomUUID } from "node:crypto";
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { In, Repository, type FindOptionsWhere } from "typeorm";
+import {
+  In,
+  IsNull,
+  LessThan,
+  LessThanOrEqual,
+  Not,
+  Repository,
+  type FindOptionsWhere,
+} from "typeorm";
 
 import {
   clampPage,
@@ -10,7 +20,12 @@ import {
 import { AppError } from "../../common/errors/app-error";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { AuditService } from "../audit/audit.service";
-import { UserRole } from "../users/entities/user.entity";
+import {
+  AlertLevel,
+  NotificationService,
+} from "../notification/notification.service";
+import { UserNotificationService } from "../user-notification/user-notification.service";
+import { User, UserRole } from "../users/entities/user.entity";
 import {
   SERVICE_REQUEST_FIELD_LABEL_MAX,
   SERVICE_REQUEST_FIELD_KEY_MAX,
@@ -22,6 +37,10 @@ import {
   SERVICE_REQUEST_NAME_MAX,
   SERVICE_REQUEST_SLA_HOURS_MAX,
   SERVICE_REQUEST_SLA_HOURS_MIN,
+  SERVICE_REQUEST_SLA_ESCALATION_MIN_HOURS,
+  SERVICE_REQUEST_SLA_ESCALATION_NOTIFICATION_KIND,
+  SERVICE_REQUEST_SLA_SWEEP_LIMIT,
+  SERVICE_REQUEST_TERMINAL_STATUSES,
   SERVICE_REQUEST_TITLE_MAX,
   type ServiceRequestEventAction,
   type ServiceRequestField,
@@ -46,6 +65,7 @@ import type {
   ServiceRequestDetailViewDto,
   ServiceRequestEventViewDto,
   ServiceRequestListDto,
+  ServiceRequestSlaSweepResultDto,
   ServiceRequestTemplateListDto,
   ServiceRequestTemplateViewDto,
   ServiceRequestViewDto,
@@ -83,7 +103,24 @@ export class ServiceRequestsService {
     private readonly events: Repository<ServiceRequestEvent>,
     @Optional()
     private readonly audit: AuditService | null = null,
+    // W16-9：SLA 超时 / 升级通知通道。全部 @Optional() 置尾，缺席时 fail-open，
+    // 标记位仍以条件写落库（只发一次语义由条件写保证）。
+    @Optional()
+    private readonly notifications: NotificationService | null = null,
+    @Optional()
+    private readonly userNotifications: UserNotificationService | null = null,
+    @Optional()
+    @InjectRepository(User)
+    private readonly users: Repository<User> | null = null,
   ) {}
+
+  /** 每 5 分钟：SLA 到期 / 升级扫描（幂等，条件写防重复）。 */
+  @Cron("*/5 * * * *")
+  async slaSweepTick(): Promise<void> {
+    await guardedCron("service-requests.slaSweep", this.logger, () =>
+      this.sweepSlaBreaches(new Date()),
+    );
+  }
 
   // ── 模板 ──────────────────────────────────────────────────────────────
 
@@ -260,6 +297,12 @@ export class ServiceRequestsService {
       dto.formData,
     );
     const uid = String(user.id);
+    const slaHours = template.slaHours;
+    const nowMs = Date.now();
+    const dueAt =
+      typeof slaHours === "number" && Number.isFinite(slaHours) && slaHours > 0
+        ? new Date(nowMs + slaHours * 3_600_000)
+        : null;
     const entity = this.requests.create({
       id: randomUUID(),
       templateId: template.id,
@@ -274,6 +317,9 @@ export class ServiceRequestsService {
       assigneeUserId: null,
       fulfilledAt: null,
       fulfillNote: null,
+      dueAt,
+      breachedAt: null,
+      escalationNotifiedAt: null,
     });
     await this.requests.insert(entity);
     const saved = await this.requests.findOneOrFail({
@@ -284,6 +330,7 @@ export class ServiceRequestsService {
       templateId: saved.templateId,
       templateName: saved.templateName,
       title: saved.title,
+      dueAt: saved.dueAt ? saved.dueAt.toISOString() : null,
     });
     return this.toView(saved);
   }
@@ -457,6 +504,221 @@ export class ServiceRequestsService {
         }
       },
     });
+  }
+
+  // ── W16-9：SLA 超时与升级扫描 ────────────────────────────────────────
+
+  /** 管理端点入口：显式 ADMIN 校验，越权抛 403 SERVICE_REQUEST_SLA_FORBIDDEN。 */
+  async sweepForUser(
+    user: AuthUser,
+    now?: Date,
+  ): Promise<ServiceRequestSlaSweepResultDto> {
+    if (user.role !== UserRole.ADMIN) {
+      throw new ServiceRequestError("SERVICE_REQUEST_SLA_FORBIDDEN");
+    }
+    return this.sweepSlaBreaches(now);
+  }
+
+  /**
+   * 扫描非终态到期申请：先占位再通知，防多副本 / 重试重复轰炸。
+   *
+   * ① 超时：扫 `dueAt < now AND breachedAt IS NULL AND status NOT IN 终态`，
+   *    条件 UPDATE（`breachedAt IS NULL` 且非终态）赢下才写 `sla_breached`
+   *    时间线事件、审计 `service_request.sla_breached` 与 SLA 提醒（只发一次）。
+   * ② 升级：若 `now >= dueAt + max(slaHours, 24)h`（`slaHours` 取 `dueAt - createdAt`
+   *    快照差，避免模板后续改名改 SLA / 删除影响历史申请）且 `escalationNotifiedAt
+   *    IS NULL`，条件写占位成功后发升级通知给 ADMIN 并写审计
+   *    `service_request.sla_escalated`（只发一次）。
+   *
+   * 通知 / 审计全部 fail-open：只记 warn，不影响占位结果与本轮计数。
+   */
+  async sweepSlaBreaches(
+    now: Date = new Date(),
+  ): Promise<ServiceRequestSlaSweepResultDto> {
+    const at = Number.isFinite(now.getTime()) ? now : new Date();
+    const terminal = [...SERVICE_REQUEST_TERMINAL_STATUSES];
+    const rows = await this.requests.find({
+      where: [
+        {
+          dueAt: LessThan(at),
+          breachedAt: IsNull(),
+          status: Not(In(terminal)),
+        },
+        {
+          dueAt: LessThan(at),
+          escalationNotifiedAt: IsNull(),
+          status: Not(In(terminal)),
+        },
+      ],
+      order: { dueAt: "ASC", id: "ASC" },
+      take: SERVICE_REQUEST_SLA_SWEEP_LIMIT,
+    });
+
+    let breached = 0;
+    let escalated = 0;
+    for (const row of rows) {
+      if (!row.dueAt) continue;
+      const dueAt = row.dueAt instanceof Date ? row.dueAt : new Date(row.dueAt);
+      if (!Number.isFinite(dueAt.getTime())) continue;
+
+      if (!row.breachedAt && dueAt.getTime() < at.getTime()) {
+        const claimed = await this.requests.update(
+          {
+            id: row.id,
+            dueAt: LessThan(at),
+            breachedAt: IsNull(),
+            status: Not(In(terminal)),
+          },
+          { breachedAt: at },
+        );
+        if (claimed.affected) {
+          breached += 1;
+          await this.recordEvent(
+            row.id,
+            "system",
+            "sla_breached",
+            `SLA 到期（dueAt=${dueAt.toISOString()}）`,
+          );
+          await this.writeSystemAudit("service_request.sla_breached", row.id, {
+            dueAt: dueAt.toISOString(),
+            breachedAt: at.toISOString(),
+            status: row.status,
+          });
+          await this.sendBreachNotice(row, dueAt, at);
+        }
+      }
+
+      if (!row.escalationNotifiedAt) {
+        const threshold = this.escalationThreshold(row, dueAt);
+        if (at.getTime() >= threshold.getTime()) {
+          const claimed = await this.requests.update(
+            {
+              id: row.id,
+              dueAt: LessThanOrEqual(threshold),
+              escalationNotifiedAt: IsNull(),
+              status: Not(In(terminal)),
+            },
+            { escalationNotifiedAt: at },
+          );
+          if (claimed.affected) {
+            escalated += 1;
+            await this.writeSystemAudit(
+              "service_request.sla_escalated",
+              row.id,
+              {
+                dueAt: dueAt.toISOString(),
+                escalationThresholdAt: threshold.toISOString(),
+                escalationNotifiedAt: at.toISOString(),
+                status: row.status,
+              },
+            );
+            await this.sendEscalationNotice(row, dueAt, at);
+          }
+        }
+      }
+    }
+
+    return { breached, escalated };
+  }
+
+  /** 升级触发时刻 = dueAt + max(slaHours 快照, 24) 小时。 */
+  private escalationThreshold(row: ServiceRequest, dueAt: Date): Date {
+    const createdAt =
+      row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt);
+    const rawHours = Number.isFinite(createdAt.getTime())
+      ? (dueAt.getTime() - createdAt.getTime()) / 3_600_000
+      : 0;
+    const slaHours = Number.isFinite(rawHours) && rawHours > 0 ? rawHours : 0;
+    const graceHours = Math.max(
+      slaHours,
+      SERVICE_REQUEST_SLA_ESCALATION_MIN_HOURS,
+    );
+    return new Date(dueAt.getTime() + graceHours * 3_600_000);
+  }
+
+  /** 超时提醒（fail-open：缺席跳过，抛错只 warn）。 */
+  private async sendBreachNotice(
+    row: ServiceRequest,
+    dueAt: Date,
+    now: Date,
+  ): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      const overdueHours = Math.max(
+        1,
+        Math.round((now.getTime() - dueAt.getTime()) / 3_600_000),
+      );
+      await this.notifications.notify(
+        `服务台 SLA 超时提醒 · ${row.title}`,
+        `申请「${row.title}」（编号 ${row.id}，当前状态 ${row.status}）已超过 SLA 承诺时限约 ${overdueHours} 小时，请及时跟进处理。`,
+        AlertLevel.WARNING,
+        row.id,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `SLA breach notification failed (fail-open, request=${row.id}): ${String(err)}`,
+      );
+    }
+  }
+
+  /** 升级通知给 ADMIN：外部告警渠道 + 启用 ADMIN 站内收件箱，全部 fail-open。 */
+  private async sendEscalationNotice(
+    row: ServiceRequest,
+    dueAt: Date,
+    now: Date,
+  ): Promise<void> {
+    const overdueHours = Math.max(
+      1,
+      Math.round((now.getTime() - dueAt.getTime()) / 3_600_000),
+    );
+    const summary = `服务台 SLA 升级 · ${row.title}`;
+    if (this.notifications) {
+      try {
+        await this.notifications.notify(
+          summary,
+          `【ADMIN 升级】申请「${row.title}」（编号 ${row.id}，状态 ${row.status}）已超时约 ${overdueHours} 小时仍未完结，请管理员介入处理。`,
+          AlertLevel.ERROR,
+          row.id,
+        );
+      } catch (err) {
+        this.logger.warn(
+          `SLA escalation channel notification failed (fail-open, request=${row.id}): ${String(err)}`,
+        );
+      }
+    }
+
+    if (!this.userNotifications || !this.users) return;
+    try {
+      const admins = await this.users.find({
+        where: { role: UserRole.ADMIN, isActive: true },
+        select: { id: true },
+      });
+      for (const admin of admins) {
+        try {
+          await this.userNotifications.create({
+            userId: admin.id,
+            kind: SERVICE_REQUEST_SLA_ESCALATION_NOTIFICATION_KIND,
+            severity: "critical",
+            summary,
+            payload: {
+              requestId: row.id,
+              title: row.title,
+              status: row.status,
+              dueAt: dueAt.toISOString(),
+              overdueHours,
+            },
+          });
+        } catch (err) {
+          this.logger.warn(
+            `SLA escalation inbox notice failed (fail-open, admin=${admin.id}, request=${row.id}): ${String(err)}`,
+          );
+        }
+      }
+    } catch (err) {
+      this.logger.warn(
+        `SLA escalation admin lookup failed (fail-open, request=${row.id}): ${String(err)}`,
+      );
+    }
   }
 
   // ── 内部：状态迁移与事件 ──────────────────────────────────────────────
@@ -871,6 +1133,10 @@ export class ServiceRequestsService {
   }
 
   private toView(row: ServiceRequest): ServiceRequestViewDto {
+    const dueAt = row.dueAt ?? null;
+    const remainingHours = dueAt
+      ? Math.round(((dueAt.getTime() - Date.now()) / 3_600_000) * 100) / 100
+      : null;
     return {
       id: row.id,
       templateId: row.templateId,
@@ -885,6 +1151,10 @@ export class ServiceRequestsService {
       assigneeUserId: row.assigneeUserId ?? null,
       fulfilledAt: row.fulfilledAt ?? null,
       fulfillNote: row.fulfillNote ?? null,
+      dueAt,
+      breachedAt: row.breachedAt ?? null,
+      isBreached: row.breachedAt !== null,
+      remainingHours,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
@@ -925,6 +1195,27 @@ export class ServiceRequestsService {
         resourceId,
         userId: user.id,
         username: user.username,
+        detail,
+      });
+    } catch (err) {
+      this.logger.warn(
+        "audit " + action + " failed (fail-open): " + String(err),
+      );
+    }
+  }
+
+  private async writeSystemAudit(
+    action: string,
+    resourceId: string,
+    detail: Record<string, unknown>,
+  ): Promise<void> {
+    if (!this.audit) return;
+    try {
+      await this.audit.log({
+        action,
+        resource: "service_request",
+        resourceId,
+        username: "system",
         detail,
       });
     } catch (err) {

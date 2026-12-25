@@ -501,7 +501,7 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const targets = subs.filter((s) =>
-      subscriptionMatches(s.eventTypes, eventName),
+      subscriptionMatches(s.eventTypes, eventName, s.filter, payload),
     );
     if (targets.length === 0) return;
     this.logger.log(
@@ -762,7 +762,7 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
       });
     }
     const targets = subs.filter((s) =>
-      subscriptionMatches(s.eventTypes, eventName),
+      subscriptionMatches(s.eventTypes, eventName, s.filter, payload),
     );
     if (targets.length === 0) {
       return { targetCount: 0, deliveredCount: 0, deadLetteredCount: 0 };
@@ -814,7 +814,7 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
       return { targetCount: 0, deadLetteredCount: 0 };
     }
     const targets = subs.filter((s) =>
-      subscriptionMatches(s.eventTypes, eventName),
+      subscriptionMatches(s.eventTypes, eventName, s.filter, payload),
     );
     if (targets.length === 0) {
       return { targetCount: 0, deadLetteredCount: 0 };

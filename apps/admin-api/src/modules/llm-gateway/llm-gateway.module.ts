@@ -6,7 +6,9 @@ import { ApiKey } from "../api-keys/entities/api-key.entity";
 import { LlmGatewayKeyPolicy } from "./entities/llm-gateway-key-policy.entity";
 import { LlmGatewayCallLog } from "./entities/llm-gateway-call-log.entity";
 import { LlmGatewayRateBucket } from "./entities/llm-gateway-rate-bucket.entity";
+import { ModelPrice } from "./entities/model-price.entity";
 import { LlmGatewayAliasService } from "./llm-gateway-alias.service";
+import { LlmGatewayBudgetService } from "./llm-gateway-budget.service";
 import { LlmGatewayPolicyService } from "./llm-gateway-policy.service";
 import { LlmGatewayRoutingService } from "./llm-gateway-routing.service";
 import { LlmGatewayKeyGuard } from "./llm-gateway-key.guard";
@@ -27,6 +29,7 @@ import { LlmGatewayAdminController } from "./llm-gateway-admin.controller";
       LlmGatewayKeyPolicy,
       LlmGatewayCallLog,
       LlmGatewayRateBucket,
+      ModelPrice,
       ApiKey,
     ]),
     SystemConfigModule,
@@ -35,12 +38,14 @@ import { LlmGatewayAdminController } from "./llm-gateway-admin.controller";
   controllers: [LlmGatewayController, LlmGatewayAdminController],
   providers: [
     LlmGatewayAliasService,
+    LlmGatewayBudgetService,
     LlmGatewayPolicyService,
     LlmGatewayRoutingService,
     LlmGatewayKeyGuard,
   ],
   exports: [
     LlmGatewayAliasService,
+    LlmGatewayBudgetService,
     LlmGatewayPolicyService,
     LlmGatewayRoutingService,
   ],

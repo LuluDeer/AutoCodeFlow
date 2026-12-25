@@ -31,7 +31,17 @@ import {
 } from "../agent/runtime/agent.processor";
 import { manualResumeJobOptions } from "../agent/runtime/agent-job-options";
 import type { AgentSession } from "../agent/entities/agent-session.entity";
+import { UserRole } from "../users/entities/user.entity";
 import { EmployeeGrantRequestService } from "../employee/employee-grant-request.service";
+import { cosignError } from "./approval-cosign.errors";
+import {
+  insertCosignDecision,
+  readCosignDecisions,
+  returningRows,
+  toCosignDecisionDto,
+  transitionCosignStatus,
+  type CosignDecisionRow,
+} from "./approval-cosign.collaborator";
 import {
   APPROVAL_CENTER_SOURCES,
   APPROVAL_DECISIONS,
@@ -41,6 +51,11 @@ import {
   type ApprovalDecision,
 } from "./approval-center.constants";
 import { ApprovalPolicySnapshotService } from "./approval-policy-snapshot.service";
+import {
+  ApprovalCosignDetailDto,
+  RequireCosignDto,
+  RequireCosignResultDto,
+} from "./dto/approval-cosign.dto";
 import { ApprovalSlaRule } from "./entities/approval-sla-rule.entity";
 import {
   ApprovalItemDto,
@@ -427,7 +442,13 @@ export class ApprovalCenterService {
     id: string,
     decision: ApprovalDecision,
     reason?: string,
-  ): Promise<BatchDecisionItemResultDto & { resumeWarning?: string }> {
+  ): Promise<
+    BatchDecisionItemResultDto & {
+      resumeWarning?: string;
+      pendingSecond?: boolean;
+      approvalProgress?: { approved: number; required: number };
+    }
+  > {
     const base = { source, id };
     try {
       if (source === "agent_approval") {
@@ -460,6 +481,46 @@ export class ApprovalCenterService {
               approvalKey: id,
             });
           }
+        }
+        // W16-4 会签分支：requiredApprovers >= 2 且尚未 complete 时改走逐人轨迹；
+        // 默认 requiredApprovers = 1 的存量单不进入本分支，行为逐字节不变。
+        const requiredApprovers = Number(approval.requiredApprovers ?? 1);
+        const cosignStatus = String(approval.cosignStatus ?? "none");
+        const inCosign =
+          requiredApprovers >= 2 &&
+          String(approval.status ?? "pending") === "pending" &&
+          cosignStatus !== "complete";
+        if (inCosign && decision === "approve") {
+          const cosign = await this.applyCosignDecision(
+            user,
+            approval,
+            "approve",
+            reason,
+          );
+          if (!cosign.reached) {
+            return {
+              ...base,
+              ok: true,
+              pendingSecond: true,
+              approvalProgress: {
+                approved: cosign.approvedCount,
+                required: cosign.requiredApprovers,
+              },
+            };
+          }
+        } else if (inCosign && decision === "deny") {
+          await this.applyCosignDecision(user, approval, "reject", reason);
+          await this.writeAudit({
+            user,
+            action: "approval_center.cosign_rejected",
+            resourceId: id,
+            detail: {
+              approvalKey: id,
+              rejectedBy: user.username,
+              requiredApprovers,
+              cosignStatus,
+            },
+          });
         }
         // 只放行本次（once）：不派生会话级免审授权，与最安全口径一致。
         const row = await approvals.decide(
@@ -583,6 +644,281 @@ export class ApprovalCenterService {
       ok: false,
       errorCode: ErrorCode.APPROVAL_CENTER_UNSUPPORTED_SOURCE,
       message: "该来源当前仅支持查看，批量处置请前往原页面处理",
+    };
+  }
+
+  // ── W16-4 会签读面 / 门槛设置 / 逐人裁决 ───────────────────────────────────
+
+  private async resolveCosignApproval(approvalKey: string): Promise<{
+    approvalKey: string;
+    status: string;
+    sessionId: string;
+    toolName: string;
+    requiredApprovers?: number | null;
+    cosignStatus?: string | null;
+  } | null> {
+    const approvals = this.resolveAgentApprovals();
+    if (!approvals) return null;
+    const approval = await approvals.findByKey(approvalKey);
+    if (!approval) return null;
+    return {
+      approvalKey: approval.approvalKey ?? approvalKey,
+      status: String(approval.status ?? "pending"),
+      sessionId: approval.sessionId,
+      toolName: approval.toolName,
+      requiredApprovers: approval.requiredApprovers ?? 1,
+      cosignStatus: approval.cosignStatus ?? "none",
+    };
+  }
+
+  /** 读面可见性：ADMIN / 会话创建人 / 已投票审批人，其余 403。 */
+  private async assertCosignReadable(
+    user: AuthUser,
+    approval: { sessionId: string },
+    decisions: CosignDecisionRow[],
+  ): Promise<void> {
+    if (user.role === UserRole.ADMIN) return;
+    if (decisions.some((row) => row.userId === user.id)) return;
+    const sessions = this.resolveAgentSessions();
+    const session = sessions
+      ? await sessions.findById(approval.sessionId)
+      : null;
+    const createdBy = session?.createdBy;
+    const candidates = [
+      `user:${user.username}`,
+      `user:${String(user.id)}`,
+      user.username,
+      String(user.id),
+    ];
+    if (createdBy && candidates.includes(createdBy)) return;
+    throw cosignError("APPROVAL_COSIGN_FORBIDDEN");
+  }
+
+  /** GET /approval-center/cosign/:approvalKey —— 决策轨迹与进度。 */
+  async getCosignDetail(
+    user: AuthUser,
+    approvalKey: string,
+  ): Promise<ApprovalCosignDetailDto> {
+    const approval = await this.resolveCosignApproval(approvalKey);
+    if (!approval) {
+      throw cosignError("APPROVAL_COSIGN_NOT_FOUND", { approvalKey });
+    }
+    const decisions = await readCosignDecisions(this.dataSource, approvalKey);
+    await this.assertCosignReadable(user, approval, decisions);
+    const required = Number(approval.requiredApprovers ?? 1);
+    const approved = decisions.filter((row) => row.decision === "approve");
+    const cosignStatus = String(approval.cosignStatus ?? "none");
+    return {
+      approvalKey,
+      status: approval.status,
+      sessionId: approval.sessionId,
+      toolName: approval.toolName,
+      requiredApprovers: required,
+      cosignStatus,
+      approvedCount: approved.length,
+      approvalProgress: { approved: approved.length, required },
+      pendingSecond:
+        required >= 2 &&
+        approval.status === "pending" &&
+        cosignStatus !== "complete",
+      approvedBy: approved.map((row) => row.username),
+      decisions: decisions.map(toCosignDecisionDto),
+    };
+  }
+
+  /** POST /approval-center/cosign/:approvalKey/require —— ADMIN 设置 2..5 人会签。 */
+  async requireCosign(
+    user: AuthUser,
+    approvalKey: string,
+    dto: RequireCosignDto,
+  ): Promise<RequireCosignResultDto> {
+    if (user.role !== UserRole.ADMIN) {
+      throw cosignError("APPROVAL_COSIGN_FORBIDDEN");
+    }
+    const approval = await this.resolveCosignApproval(approvalKey);
+    if (!approval) {
+      throw cosignError("APPROVAL_COSIGN_NOT_FOUND", { approvalKey });
+    }
+    const decisions = await readCosignDecisions(this.dataSource, approvalKey);
+    const currentStatus = String(approval.cosignStatus ?? approval.status);
+    if (
+      approval.status !== "pending" ||
+      decisions.length > 0 ||
+      String(approval.cosignStatus ?? "none") !== "none"
+    ) {
+      throw cosignError("APPROVAL_COSIGN_INVALID_STATE", {
+        status: currentStatus,
+      });
+    }
+    const rows = await this.dataSource.query(
+      `UPDATE "agent_approvals"
+          SET "requiredApprovers" = $1
+        WHERE "approvalKey" = $2
+          AND "status" = 'pending'
+          AND "cosignStatus" = 'none'
+          AND NOT EXISTS (
+            SELECT 1 FROM "agent_approval_decisions" WHERE "approvalKey" = $2
+          )
+        RETURNING "requiredApprovers", "cosignStatus"`,
+      [dto.requiredApprovers, approvalKey],
+    );
+    const updated = returningRows<{
+      requiredApprovers: number;
+      cosignStatus: string;
+    }>(rows)[0];
+    if (!updated) {
+      throw cosignError("APPROVAL_COSIGN_INVALID_STATE", {
+        status: currentStatus,
+      });
+    }
+    await this.writeAudit({
+      user,
+      action: "approval_center.cosign_required",
+      resourceId: approvalKey,
+      detail: {
+        approvalKey,
+        requiredApprovers: Number(updated.requiredApprovers),
+        cosignStatus: String(updated.cosignStatus),
+      },
+    });
+    return {
+      approvalKey,
+      requiredApprovers: Number(updated.requiredApprovers),
+      cosignStatus: String(updated.cosignStatus),
+    };
+  }
+
+  /**
+   * 会签逐人落票：唯一约束兜重投、CAS 条件写推进 cosignStatus。
+   * 首票（未达门槛）只写轨迹与审计；达到门槛才交回 decideOne 走既有裁决链路。
+   */
+  private async applyCosignDecision(
+    user: AuthUser,
+    approval: {
+      approvalKey: string;
+      status: string;
+      cosignStatus?: string | null;
+      requiredApprovers?: number | null;
+    },
+    decision: "approve" | "reject",
+    reason?: string,
+  ): Promise<{
+    reached: boolean;
+    cosignStatus: string;
+    approvedCount: number;
+    requiredApprovers: number;
+    decisions: CosignDecisionRow[];
+  }> {
+    const key = approval.approvalKey;
+    const requiredApprovers = Number(approval.requiredApprovers ?? 1);
+    const status = String(approval.status ?? "pending");
+    const cosignStatus = String(approval.cosignStatus ?? "none");
+    let rows = await readCosignDecisions(this.dataSource, key);
+    const mine = rows.find((row) => row.userId === user.id);
+    if (mine) {
+      // reject 幂等重试：上一次「已落拒绝票但 deny 链路失败」时可补完 deny，
+      // 不因自己那一票而永久卡死在 DUPLICATE。
+      if (mine.decision === "reject" && decision === "reject") {
+        return {
+          reached: true,
+          cosignStatus,
+          approvedCount: rows.filter((row) => row.decision === "approve")
+            .length,
+          requiredApprovers,
+          decisions: rows,
+        };
+      }
+      if (mine.decision === "approve" && decision === "approve") {
+        throw cosignError("APPROVAL_COSIGN_DUPLICATE", {
+          approvalKey: key,
+          username: user.username,
+        });
+      }
+      throw cosignError("APPROVAL_COSIGN_INVALID_STATE", {
+        status: cosignStatus,
+      });
+    }
+    if (status !== "pending" || cosignStatus === "complete") {
+      throw cosignError("APPROVAL_COSIGN_INVALID_STATE", {
+        status: cosignStatus === "complete" ? "complete" : status,
+      });
+    }
+    const approvedBefore = rows.filter(
+      (row) => row.decision === "approve",
+    ).length;
+    const expectedStatus = approvedBefore > 0 ? "pending_second" : "none";
+    if (cosignStatus !== expectedStatus) {
+      throw cosignError("APPROVAL_COSIGN_INVALID_STATE", {
+        status: cosignStatus,
+      });
+    }
+    await insertCosignDecision(this.dataSource, {
+      approvalKey: key,
+      userId: user.id,
+      username: user.username,
+      decision,
+      note: reason,
+    });
+    rows = await readCosignDecisions(this.dataSource, key);
+    if (
+      !rows.some((row) => row.userId === user.id && row.decision === decision)
+    ) {
+      throw decision === "approve"
+        ? cosignError("APPROVAL_COSIGN_DUPLICATE", {
+            approvalKey: key,
+            username: user.username,
+          })
+        : cosignError("APPROVAL_COSIGN_INVALID_STATE", {
+            status: cosignStatus,
+          });
+    }
+    const approvedCount = rows.filter(
+      (row) => row.decision === "approve",
+    ).length;
+    if (decision === "reject") {
+      // reject 不改 cosignStatus（CHECK 只有 none/pending_second/complete）；
+      // 终止语义由 approvals.decide(denied) 落的 status='denied' 表达。
+      return {
+        reached: true,
+        cosignStatus,
+        approvedCount,
+        requiredApprovers,
+        decisions: rows,
+      };
+    }
+    const reached = approvedCount >= requiredApprovers;
+    const nextStatus = reached ? "complete" : "pending_second";
+    const transitioned = await transitionCosignStatus(
+      this.dataSource,
+      key,
+      expectedStatus,
+      nextStatus,
+    );
+    if (!transitioned) {
+      throw cosignError("APPROVAL_COSIGN_INVALID_STATE", {
+        status: cosignStatus,
+      });
+    }
+    await this.writeAudit({
+      user,
+      action: reached
+        ? "approval_center.cosign_complete"
+        : "approval_center.cosign_first",
+      resourceId: key,
+      detail: {
+        approvalKey: key,
+        approved: approvedCount,
+        required: requiredApprovers,
+        cosignStatus: nextStatus,
+        ...(reason ? { note: reason.slice(0, 1000) } : {}),
+      },
+    });
+    return {
+      reached,
+      cosignStatus: nextStatus,
+      approvedCount,
+      requiredApprovers,
+      decisions: rows,
     };
   }
 

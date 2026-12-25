@@ -46,6 +46,14 @@ import approvalDelegations from './groups/approvalDelegations.zh';
 import shiftHandoff from './groups/shiftHandoff.zh';
 import agentQuality from './groups/agentQuality.zh';
 import accessReviews from './groups/accessReviews.zh';
+import serviceRequestSla from './groups/serviceRequestSla.zh';
+import llmGatewaySpend from './groups/llmGatewaySpend.zh';
+import kbShares from './groups/kbShares.zh';
+import incidentPostmortems from './groups/incidentPostmortems.zh';
+import eventFilter from './groups/eventFilter.zh';
+import evalCandidatePool from './groups/evalCandidatePool.zh';
+import dataRetention from './groups/dataRetention.zh';
+import costAttribution from './groups/costAttribution.zh';
 import globalSearch from './groups/globalSearch.zh';
 import promptLibrary from './groups/promptLibrary.zh';
 import docReview from './groups/docReview.zh';
@@ -179,6 +187,14 @@ export default {
   ...shiftHandoff,
   ...agentQuality,
   ...accessReviews,
+  ...serviceRequestSla,
+  ...llmGatewaySpend,
+  ...kbShares,
+  ...incidentPostmortems,
+  ...eventFilter,
+  ...evalCandidatePool,
+  ...dataRetention,
+  ...costAttribution,
   ...globalSearch,
   ...promptLibrary,
   ...docReview,

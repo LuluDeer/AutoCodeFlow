@@ -65,6 +65,18 @@ import { COMPLIANCE_EVIDENCE_CODES } from "./catalog/compliance-evidence-codes";
 import { ACCESS_REVIEW_CODES } from "./catalog/access-review-codes";
 import { COMPLIANCE_WAIVER_CODES } from "./catalog/compliance-waiver-codes";
 import { AUDIT_RESOURCE_CODES } from "./catalog/audit-resource-codes";
+import { SERVICE_REQUEST_SLA_CODES } from "./catalog/service-request-sla-codes";
+import { LLM_BUDGET_CODES } from "./catalog/llm-budget-codes";
+import { KB_SHARE_CODES } from "./catalog/kb-share-codes";
+import { INCIDENT_POSTMORTEM_CODES } from "./catalog/incident-postmortem-codes";
+import { EVENT_FILTER_CODES } from "./catalog/event-filter-codes";
+import { EVAL_CANDIDATE_CODES } from "./catalog/eval-candidate-codes";
+import { DATA_RETENTION_CODES } from "./catalog/data-retention-codes";
+import { COST_ATTRIBUTION_CODES } from "./catalog/cost-attribution-codes";
+import { SCIM_CODES } from "./catalog/scim-codes";
+import { EXECUTOR_NETWORK_POLICY_CODES } from "./catalog/executor-network-policy-codes";
+import { KB_RETRIEVAL_CODES } from "./catalog/kb-retrieval-codes";
+import { APPROVAL_COSIGN_CODES } from "./catalog/approval-cosign-codes";
 
 /**
  * LANG-ERR-01：**错误码目录（合并点）**。
@@ -169,6 +181,18 @@ export const ERROR_CATALOG = {
   ...ACCESS_REVIEW_CODES,
   ...COMPLIANCE_WAIVER_CODES,
   ...AUDIT_RESOURCE_CODES,
+  ...SERVICE_REQUEST_SLA_CODES,
+  ...LLM_BUDGET_CODES,
+  ...KB_SHARE_CODES,
+  ...INCIDENT_POSTMORTEM_CODES,
+  ...EVENT_FILTER_CODES,
+  ...EVAL_CANDIDATE_CODES,
+  ...DATA_RETENTION_CODES,
+  ...COST_ATTRIBUTION_CODES,
+  ...SCIM_CODES,
+  ...EXECUTOR_NETWORK_POLICY_CODES,
+  ...KB_RETRIEVAL_CODES,
+  ...APPROVAL_COSIGN_CODES,
   ...PERSONAL_AUTOMATION_CODES,
   ...PERSONAL_AUTOMATION_SCHEDULE_CODES,
   ...APPROVAL_POLICY_SNAPSHOT_CODES,

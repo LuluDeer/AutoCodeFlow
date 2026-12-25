@@ -4,6 +4,7 @@ import {
   type ErrorCodeDef,
 } from "../../common/errors/error-code-def";
 import { LLM_GATEWAY_CODES } from "../../common/errors/catalog/llm-gateway-codes";
+import { LLM_BUDGET_CODES } from "../../common/errors/catalog/llm-budget-codes";
 
 /**
  * W4-1：网关业务异常。
@@ -15,7 +16,10 @@ import { LLM_GATEWAY_CODES } from "../../common/errors/catalog/llm-gateway-codes
  * 网关是 OpenAI 兼容面，本地过滤器把异常同时翻译成 OpenAI 风格错误体
  * `{error:{message,type,code}}`；`openai` 字段供过滤器直出，不进全局信封。
  */
-const DEFS: Record<string, ErrorCodeDef> = { ...LLM_GATEWAY_CODES };
+const DEFS: Record<string, ErrorCodeDef> = {
+  ...LLM_GATEWAY_CODES,
+  ...LLM_BUDGET_CODES,
+};
 
 /** 业务码 → OpenAI 协议侧 `type` / `code`（与分片文案一一对应）。 */
 const OPENAI_BODY: Record<string, { type: string; code: string }> = {
@@ -50,6 +54,18 @@ const OPENAI_BODY: Record<string, { type: string; code: string }> = {
   LLM_GATEWAY_UPSTREAM_ERROR: {
     type: "api_error",
     code: "upstream_error",
+  },
+  LLM_BUDGET_EXCEEDED: {
+    type: "rate_limit_error",
+    code: "budget_exceeded",
+  },
+  LLM_BUDGET_INVALID_PRICE: {
+    type: "invalid_request_error",
+    code: "invalid_price",
+  },
+  LLM_BUDGET_FORBIDDEN: {
+    type: "invalid_request_error",
+    code: "budget_forbidden",
   },
 };
 

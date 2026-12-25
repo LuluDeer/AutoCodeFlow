@@ -6,6 +6,7 @@ import { LlmGatewayKeyPolicy } from "./entities/llm-gateway-key-policy.entity";
 import { LlmGatewayCallLog } from "./entities/llm-gateway-call-log.entity";
 import { LlmGatewayRateBucket } from "./entities/llm-gateway-rate-bucket.entity";
 import type { LlmGatewayLogStatus } from "./entities/llm-gateway-call-log.entity";
+import type { LlmBudgetPeriod } from "./dto/llm-gateway.dto";
 
 /** 策略写载荷（管理面 DTO 收敛后传入）。 */
 export interface LlmGatewayPolicyPayload {
@@ -13,6 +14,10 @@ export interface LlmGatewayPolicyPayload {
   requestsPerMinute: number | null;
   maxConcurrentRequests: number | null;
   enabled: boolean;
+  /** 可选预算窗口（向后兼容既有单测）。 */
+  spendCapPeriod?: LlmBudgetPeriod | null;
+  /** 可选预算上限（微美元，向后兼容既有单测）。 */
+  spendCapMicroUsd?: number | null;
 }
 
 /** 管理面策略视图：带上凭据展示信息（不含明文 / 哈希）。 */
@@ -35,6 +40,9 @@ export interface LlmGatewayLogEntry {
   completionTokens: number;
   latencyMs: number;
   errorCode: string | null;
+  /** 可选成本估算（微美元；由预算服务在调用成功后传入）。 */
+  costMicroUsd?: number | null;
+  pricingVersion?: string | null;
 }
 
 /** 分页结果。 */
@@ -100,6 +108,8 @@ export class LlmGatewayPolicyService {
         maxConcurrentRequests: r.maxConcurrentRequests,
         enabled: r.enabled,
         expiresAt: key?.expiresAt ? key.expiresAt.toISOString() : null,
+        spendCapPeriod: r.spendCapPeriod,
+        spendCapMicroUsd: r.spendCapMicroUsd,
       };
     });
   }
@@ -118,6 +128,8 @@ export class LlmGatewayPolicyService {
         requestsPerMinute: dto.requestsPerMinute,
         maxConcurrentRequests: dto.maxConcurrentRequests,
         enabled: dto.enabled,
+        spendCapPeriod: dto.spendCapPeriod ?? null,
+        spendCapMicroUsd: dto.spendCapMicroUsd ?? null,
       });
       await this.policyRepo.save(row);
       return this.toView(row);
@@ -130,6 +142,8 @@ export class LlmGatewayPolicyService {
         requestsPerMinute: dto.requestsPerMinute,
         maxConcurrentRequests: dto.maxConcurrentRequests,
         enabled: dto.enabled,
+        spendCapPeriod: dto.spendCapPeriod ?? null,
+        spendCapMicroUsd: dto.spendCapMicroUsd ?? null,
       },
     );
     const updated = await this.policyRepo.findOneByOrFail({ id: existing.id });
@@ -174,6 +188,8 @@ export class LlmGatewayPolicyService {
         completionTokens: Math.max(0, Math.floor(entry.completionTokens)),
         latencyMs: Math.max(0, Math.floor(entry.latencyMs)),
         errorCode: entry.errorCode,
+        costMicroUsd: Math.max(0, Math.floor(entry.costMicroUsd ?? 0)),
+        pricingVersion: entry.pricingVersion ?? null,
       });
     } catch (err) {
       this.logger.warn(
@@ -217,6 +233,8 @@ export class LlmGatewayPolicyService {
       maxConcurrentRequests: row.maxConcurrentRequests,
       enabled: row.enabled,
       expiresAt: key?.expiresAt ? key.expiresAt.toISOString() : null,
+      spendCapPeriod: row.spendCapPeriod,
+      spendCapMicroUsd: row.spendCapMicroUsd,
     };
   }
 

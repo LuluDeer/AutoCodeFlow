@@ -22,6 +22,8 @@ import type { ServiceRequestStatus } from "../service-requests.constants";
  * 全部状态迁移走带前置状态谓词的条件 UPDATE（ADR-026），命中 0 行即 409。
  *
  * 列名逐字 camelCase（与迁移 DDL 一致）；索引与 DDL 同名同列。
+ * W16-9 起增加 SLA 到期 / 超时 / 升级标记（迁移 1790000000332），
+ * `breachedAt` 与 `escalationNotifiedAt` 均以条件写占位，防重复提醒。
  */
 @Entity("service_requests")
 @Index("idx_service_requests_requester_created", [
@@ -30,6 +32,7 @@ import type { ServiceRequestStatus } from "../service-requests.constants";
 ])
 @Index("idx_service_requests_status_created", ["status", "createdAt"])
 @Index("idx_service_requests_template", ["templateId"])
+@Index("idx_service_requests_status_dueAt", ["status", "dueAt"])
 export class ServiceRequest {
   @PrimaryGeneratedColumn("uuid")
   id: string;
@@ -77,6 +80,18 @@ export class ServiceRequest {
   /** 完成说明。 */
   @Column({ type: "varchar", length: 500, nullable: true })
   fulfillNote: string | null;
+
+  /** 承诺到期时刻（提交时按模板 slaHours 快照；null = 无 SLA）。 */
+  @Column({ type: "timestamptz", nullable: true })
+  dueAt: Date | null;
+
+  /** 首次超时扫描时刻（条件写 ONLY NULL；null = 尚未标记超时）。 */
+  @Column({ type: "timestamptz", nullable: true })
+  breachedAt: Date | null;
+
+  /** 首次升级通知占位时刻（条件写 ONLY NULL；null = 尚未升级）。 */
+  @Column({ type: "timestamptz", nullable: true })
+  escalationNotifiedAt: Date | null;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt: Date;

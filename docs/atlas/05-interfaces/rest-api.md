@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-24 · 对应代码: apps/admin-api/src/modules/*（**139** 个 controller 文件，**111** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-25 · 对应代码: apps/admin-api/src/modules/*（**150** 个 controller 文件，**122** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量操作与路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -668,3 +668,16 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | `/approval-center` | JWT+ADMIN | 跨源统一待办 UNION ALL 分页、批量决策、SLA 催办规则 CRUD |
 | `/a2a-callbacks` | JWT+ADMIN | A2A 出站回调配置管理、投递账本查询/手动重投/test.ping |
 
+
+## R53 Wave 16 企业治理与员工场景新域（2026-12-25 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/retention` | JWT（ADMIN） | 数据保留策略、法律保留主体与到期清理扫描（支持 dryRun） |
+| `/cost-attribution` | JWT（ADMIN） | LLM 消耗按项目 / 团队 / 员工查询时归因、未计价覆盖率与 CSV 导出 |
+| `/kb-shares`、`/kb-shares/public` | JWT（管理面）；公开读凭 URL token | 知识库不可变快照分享链接、TTL / 撤销 / 恢复，过期或撤销统一 410 |
+| `/incident-postmortems` | JWT（写 ADMIN 或当前值班） | 事故复盘 CRUD、发布与行动项状态流转，非 ADMIN 仅见已发布 |
+| `/scim/v2`、`/scim/admin/tokens` | SCIM Bearer；令牌管理 JWT+ADMIN | SCIM 2.0 用户 / 组同步机器面与 SCIM 令牌创建、吊销 |
+| `/executor-network-policies` | JWT（ADMIN） | 执行器出网代理、CA 证书与白名单主机的全局基线 / 按执行器覆写 |
+| `/kb-retrieval` | JWT | 知识库分块重建、检索与带 `[1]` 编号引用的溯源问答 |
+| `/agent-evals/candidates` | JWT（ADMIN） | 线上差评生成评测候选、接受入集与驳回 |

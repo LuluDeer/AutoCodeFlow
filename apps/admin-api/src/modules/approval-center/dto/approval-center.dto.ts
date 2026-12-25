@@ -290,6 +290,13 @@ export class BatchDecisionItemResultDto {
 
   @ApiPropertyOptional({ description: "失败原因（可读文案）" })
   message?: string;
+
+  /** W16-4 会签首票后为 true（不触发底层 approvals.decide / 会话恢复）。 */
+  @ApiPropertyOptional({ description: "是否仍在等待下一位审批人" })
+  pendingSecond?: boolean;
+
+  @ApiPropertyOptional({ description: "会签进度摘要" })
+  approvalProgress?: { approved: number; required: number };
 }
 
 /** POST /approval-center/batch-decision 响应。 */

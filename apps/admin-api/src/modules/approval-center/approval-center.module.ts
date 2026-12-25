@@ -12,6 +12,7 @@ import { ApprovalPolicySnapshotService } from "./approval-policy-snapshot.servic
 import { ApprovalEscalationEvent } from "./entities/approval-escalation-event.entity";
 import { ApprovalPolicySnapshot } from "./entities/approval-policy-snapshot.entity";
 import { ApprovalSlaRule } from "./entities/approval-sla-rule.entity";
+import { AgentApprovalDecision } from "./entities/agent-approval-decision.entity";
 
 /**
  * R40-W2 统一审批中心模块。
@@ -33,6 +34,8 @@ import { ApprovalSlaRule } from "./entities/approval-sla-rule.entity";
       // 不 imports AgentModule（保持无环，仅实体级依赖）。
       AgentApproval,
       AgentSession,
+      // W16-4 会签逐人决策轨迹（本模块自有实体）
+      AgentApprovalDecision,
     ]),
   ],
   controllers: [ApprovalCenterController, ApprovalPolicySnapshotController],

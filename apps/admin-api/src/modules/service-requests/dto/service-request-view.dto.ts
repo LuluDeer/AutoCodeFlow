@@ -96,6 +96,7 @@ export class ServiceRequestEventViewDto {
       "started",
       "fulfilled",
       "cancelled",
+      "sla_breached",
     ],
   })
   action: ServiceRequestEventAction;
@@ -157,6 +158,27 @@ export class ServiceRequestViewDto {
   @ApiPropertyOptional({ nullable: true })
   fulfillNote: string | null;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "承诺到期时刻（提交时按模板 SLA 快照；null = 未设置）",
+  })
+  dueAt: Date | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "首次超时标记时刻（null = 尚未超时）",
+  })
+  breachedAt: Date | null;
+
+  @ApiProperty({ description: "是否已超时（按持久化的 breachedAt 判定）" })
+  isBreached: boolean;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "距到期剩余小时数（负数为超时小时；null = 未设置 SLA）",
+  })
+  remainingHours: number | null;
+
   @ApiProperty()
   createdAt: Date;
 
@@ -186,4 +208,13 @@ export class ServiceRequestListDto {
 
   @ApiProperty()
   totalPages: number;
+}
+
+/** POST `/service-requests/sla/sweep` 回执。 */
+export class ServiceRequestSlaSweepResultDto {
+  @ApiProperty({ description: "本轮新标记超时的申请数" })
+  breached: number;
+
+  @ApiProperty({ description: "本轮新发出升级通知的申请数" })
+  escalated: number;
 }

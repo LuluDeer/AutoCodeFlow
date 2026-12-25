@@ -309,6 +309,19 @@
 | 1790000000319 | CreateMeetingConclusions | W11-3 会议结论结构化（决议/风险/负责人/后续步骤） | 本轮预留（R48 Wave 11；落盘 `1790000000319-CreateMeetingConclusions.ts`） |
 | 1790000000320 | CreateAccessReviewCampaigns | W15-1 数字员工授权复核活动与快照项 | 本轮预留（R52 Wave 15；落盘 `1790000000320-CreateAccessReviewCampaigns.ts`） |
 | 1790000000321 | CreateComplianceWaivers | W15-3 合规巡检风险接受/豁免单 | 本轮预留（R52 Wave 15；落盘 `1790000000321-CreateComplianceWaivers.ts`） |
+| 1790000000322 | CreateDataRetentionPolicies | DataRetentionModule | 数据保留策略中心；R53 Wave 16（落盘 `1790000000322-CreateDataRetentionPolicies.ts`） |
+| 1790000000323 | CreateLegalHolds | DataRetentionModule | 法律保留主体与解除；R53 Wave 16（落盘 `1790000000323-CreateLegalHolds.ts`） |
+| 1790000000324 | AddLlmGatewaySpendCaps | LlmGatewayModule | LLM 网关模型单价与周期花费上限；R53 Wave 16（落盘 `1790000000324-AddLlmGatewaySpendCaps.ts`） |
+| 1790000000325 | CreateScimTables | ScimModule | SCIM 令牌与组同步表；R53 Wave 16（落盘 `1790000000325-CreateScimTables.ts`） |
+| 1790000000326 | AddUsersExternalId | ScimModule | users 外部身份 id 与唯一索引；R53 Wave 16（落盘 `1790000000326-AddUsersExternalId.ts`） |
+| 1790000000327 | CreateApprovalCosignDecisions | ApprovalCenterModule | 审批双人复核会签票与状态列；R53 Wave 16（落盘 `1790000000327-CreateApprovalCosignDecisions.ts`） |
+| 1790000000328 | AddEventSubscriptionFilter | EventSubscriptionModule | 事件订阅过滤 DSL jsonb；R53 Wave 16（落盘 `1790000000328-AddEventSubscriptionFilter.ts`） |
+| 1790000000329 | CreateExecutorNetworkPolicies | ExecutorNetworkPolicyModule | 执行器出网代理/CA/白名单策略；R53 Wave 16（落盘 `1790000000329-CreateExecutorNetworkPolicies.ts`） |
+| 1790000000330 | CreateKbShareLinks | KbSharesModule | 知识库外部分享快照链接；R53 Wave 16（落盘 `1790000000330-CreateKbShareLinks.ts`） |
+| 1790000000331 | CreateKbDocChunks | KbRetrievalModule | 知识库文档分块与偏移；R53 Wave 16（落盘 `1790000000331-CreateKbDocChunks.ts`） |
+| 1790000000332 | AddServiceRequestSla | ServiceRequestsModule | 服务台 SLA 到期与升级列；R53 Wave 16（落盘 `1790000000332-AddServiceRequestSla.ts`） |
+| 1790000000333 | CreateIncidentPostmortems | IncidentPostmortemsModule | 事故复盘与行动项；R53 Wave 16（落盘 `1790000000333-CreateIncidentPostmortems.ts`） |
+| 1790000000334 | CreateEvalCandidates | AgentEvalsModule | 线上失败评测候选池；R53 Wave 16（落盘 `1790000000334-CreateEvalCandidates.ts`） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

@@ -47,6 +47,8 @@ export interface CreateEventSubscriptionDto {
   eventTypes: string[];
   /** ≥16 字符；省略则服务端生成并一次性回显 */
   secret?: string;
+  /** W16-5：可选过滤 DSL（clause 间 AND、values 间 OR） */
+  filter?: EventSubscriptionFilter | null;
 }
 
 export interface UpdateEventSubscriptionDto {
@@ -55,6 +57,37 @@ export interface UpdateEventSubscriptionDto {
   eventTypes?: string[];
   /** ≥16 字符（轮换）；缺省保持不变 */
   secret?: string;
+  /** W16-5：替换过滤条件；传 null 清空（缺省保持原值） */
+  filter?: EventSubscriptionFilter | null;
+}
+
+/** W16-5：与后端 event-subscription.util.ts 逐字对齐的过滤白名单。 */
+export const EVENT_FILTER_FIELDS = [
+  'event',
+  'data.projectId',
+  'data.severity',
+  'data.status',
+  'data.taskId',
+  'data.executorId',
+  'data.approvalKey',
+] as const;
+
+export const EVENT_FILTER_OPS = ['eq', 'neq', 'in', 'nin', 'exists'] as const;
+export const MAX_EVENT_FILTER_CLAUSES = 8;
+export const MAX_EVENT_FILTER_VALUES = 20;
+export const MAX_EVENT_FILTER_VALUE_LENGTH = 128;
+
+export type EventFilterField = (typeof EVENT_FILTER_FIELDS)[number];
+export type EventFilterOp = (typeof EVENT_FILTER_OPS)[number];
+
+export interface EventFilterClause {
+  field: EventFilterField;
+  op: EventFilterOp;
+  values?: string[];
+}
+
+export interface EventSubscriptionFilter {
+  all: EventFilterClause[];
 }
 
 // N-04：本常量原本是 `{value, label}` 形式且 label 为中文，但**没有任何消费方读过

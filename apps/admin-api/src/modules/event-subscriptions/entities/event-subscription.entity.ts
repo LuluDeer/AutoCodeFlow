@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from "typeorm";
+import type { EventSubscriptionFilter } from "../event-subscription.util";
 
 /**
  * FEAT-07: 出站事件订阅行。
@@ -29,6 +30,14 @@ export class EventSubscription {
   /** 订阅的事件名数组（jsonb 字符串数组），如 ["execution.failed"]。 */
   @Column({ type: "jsonb" })
   eventTypes: string[];
+
+  /**
+   * W16-5：可选过滤 DSL（jsonb NULL；迁移 1790000000328）。
+   * `{ all: [{ field, op, values? }] }`，clause 间 AND、values 间 OR；
+   * NULL 表示不附加条件（与旧订阅行为完全一致）。不建索引。
+   */
+  @Column({ type: "jsonb", nullable: true })
+  filter: EventSubscriptionFilter | null;
 
   /** 回调 URL（写入前经 assertSafeHttpUrl SSRF 校验；出站时二次校验）。 */
   @Column({ type: "varchar", length: 2048 })

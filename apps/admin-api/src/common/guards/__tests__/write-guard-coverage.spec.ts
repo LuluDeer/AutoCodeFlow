@@ -674,6 +674,11 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         "ApprovalImController.callback",
         // Wave 4 W4-1：OpenAI 兼容 /v1/chat/completions 机器面，@Public + LlmGatewayKeyGuard 校验 acf_ API Key。
         "LlmGatewayController.chatCompletions",
+        "ScimV2Controller.createUser",
+        "ScimV2Controller.patchUser",
+        "ScimV2Controller.createGroup",
+        "ScimV2Controller.patchGroup",
+        "ScimV2Controller.deleteGroup",
       ].sort(),
     );
   });
@@ -700,6 +705,11 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         "EventSubscriptionController.remove",
         "EventSubscriptionController.replay",
         "EventSubscriptionController.update",
+        "KbSharesController.create",
+        "KbSharesController.remove",
+        "KbSharesController.restore",
+        "KbSharesController.revoke",
+        "KbSharesController.updateTtl",
         // N-02③（ADR-013 2026-10-02 温和下放）：元数据面写权限下沉
         // ExecutorController.assertCanManageMetadata（ADMIN 短路 + 所属项目
         // editor+，落证 'executor:write'）——取代原 @Roles(ADMIN) 声明。

@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from "typeorm";
+import { microUsdTransformer } from "./model-price.entity";
 
 /**
  * W4-1：网关 Key 维度策略（一行一把 `api_keys.id`）。
@@ -15,6 +16,7 @@ import {
  * - `allowedModels`：模型白名单；空 / NULL = 不限（跟随网关注册表）。
  * - `requestsPerMinute`：每分钟调用限额；NULL = 不限速。
  * - `enabled`：显式停用位；false 时该 Key 在网关面 403。
+ * - `spendCapPeriod` / `spendCapMicroUsd`：窗口花费预算上限；NULL = 不设上限。
  *
  * 策略行只存配置与开关，不存密钥 / 请求正文。
  */
@@ -43,6 +45,14 @@ export class LlmGatewayKeyPolicy {
   /** 是否启用网关策略；缺省 true。 */
   @Column({ type: "boolean", default: true })
   enabled: boolean;
+
+  /** 预算窗口：day / month / total（UTC+8 日界 / 月界）；NULL = 不设上限。 */
+  @Column({ type: "varchar", length: 16, nullable: true })
+  spendCapPeriod: "day" | "month" | "total" | null;
+
+  /** 窗口预算上限（微美元，整数）；NULL = 不设上限。 */
+  @Column({ type: "bigint", nullable: true, transformer: microUsdTransformer })
+  spendCapMicroUsd: number | null;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt: Date;

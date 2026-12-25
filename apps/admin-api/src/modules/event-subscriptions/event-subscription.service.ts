@@ -25,6 +25,7 @@ import {
   isSubscribableEvent,
   MAX_EVENT_SUBSCRIPTIONS,
   SECRET_MASK,
+  validateEventFilter,
 } from "./event-subscription.util";
 // LANG-ERR-01: 用户可见报错改为稳定错误码（文案由前端按用户语言渲染）。
 import { AppError } from "../../common/errors/app-error";
@@ -237,6 +238,8 @@ export class EventSubscriptionService {
       generatedSecret = generateSubscriptionSecret();
       secret = generatedSecret;
     }
+    // W16-5：写入前做完整 DSL 校验（白名单 / 上限），非法抛 EVENT_FILTER_INVALID。
+    const filter = validateEventFilter(dto.filter);
 
     const sub = await this.subRepo.save(
       this.subRepo.create({
@@ -246,6 +249,7 @@ export class EventSubscriptionService {
         url: dto.url,
         secret,
         enabled: true,
+        filter,
       }),
     );
     this.logger.log(
@@ -319,6 +323,10 @@ export class EventSubscriptionService {
     }
     if (dto.secret !== undefined) sub.secret = dto.secret;
     if (dto.enabled !== undefined) sub.enabled = dto.enabled;
+    // W16-5：create/update 均校验；传 null 即清空过滤条件。
+    const nextFilter = validateEventFilter(dto.filter);
+    const filterChanged = dto.filter !== undefined;
+    if (filterChanged) sub.filter = nextFilter;
 
     // R64（ADR-026 规则 4）：只写本次 PATCH 真正带来的列，**不整行回写**。
     //
@@ -331,7 +339,8 @@ export class EventSubscriptionService {
     if (dto.eventTypes !== undefined) subPatch.eventTypes = sub.eventTypes;
     if (dto.secret !== undefined) subPatch.secret = sub.secret;
     if (dto.enabled !== undefined) subPatch.enabled = sub.enabled;
-    // adr-026-exempt: patch 只含 dto 显式带来的四列（url/eventTypes/secret/enabled），
+    if (filterChanged) subPatch.filter = nextFilter;
+    // adr-026-exempt: patch 只含 dto 显式带来的列（url/eventTypes/secret/enabled/filter），
     // 没有一列来自快照——这正是本次改动的目的（不覆盖并发失败计数/最后失败信息）。
     // 不加状态谓词：enabled 是管理台的**绝对目标值**（显式意图），不是「读到的旧值」。
     if (Object.keys(subPatch).length > 0) {

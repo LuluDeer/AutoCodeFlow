@@ -5,6 +5,7 @@ import {
   type ErrorCodeDef,
 } from "../../common/errors/error-code-def";
 import { SERVICE_REQUEST_CODES } from "../../common/errors/catalog/service-requests-codes";
+import { SERVICE_REQUEST_SLA_CODES } from "../../common/errors/catalog/service-request-sla-codes";
 
 /**
  * W7-8：服务台申请单域业务异常。
@@ -15,10 +16,16 @@ import { SERVICE_REQUEST_CODES } from "../../common/errors/catalog/service-reque
  *
  * 不继承 AppError：避免对未注册码做 `ERROR_CATALOG[code]` 空指针解引用。
  */
-const DEFS: Record<string, ErrorCodeDef> = { ...SERVICE_REQUEST_CODES };
+const DEFS: Record<string, ErrorCodeDef> = {
+  ...SERVICE_REQUEST_CODES,
+  ...SERVICE_REQUEST_SLA_CODES,
+};
 
 /** 本域稳定错误码联合（码名即值，便于单测按 errorCode 断言）。 */
-export type ServiceRequestErrorCode = keyof typeof SERVICE_REQUEST_CODES;
+export type ServiceRequestErrorCode =
+  | keyof typeof SERVICE_REQUEST_CODES
+  | "SERVICE_REQUEST_SLA_FORBIDDEN"
+  | "SERVICE_REQUEST_SLA_INVALID_STATE";
 
 export class ServiceRequestError extends HttpException {
   readonly errorCode: ServiceRequestErrorCode;

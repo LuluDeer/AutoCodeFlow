@@ -83,6 +83,8 @@ const GLOBAL_GUARD_NAMES: ReadonlySet<string> = new Set([
  * 空守卫就能把「公开」洗成「委托鉴权」。
  */
 const COMPENSATING_GUARDS: Readonly<Record<string, string>> = {
+  ScimTokenGuard:
+    "SCIM 2.0 目录同步机器面：@Public() 跳过全局 JWT，由本守卫校验 scim_ Bearer 令牌（SHA-256 摘要查表 + timingSafeEqual 恒定时间比对；lastUsedAt 尽力更新）",
   MetricsScraperAuthGuard:
     "Prometheus 抓取专用守卫：共享令牌仅放行 GET /api/metrics，其余路径回落真 JWT（内部用 NonPublicReflector 屏蔽 IS_PUBLIC）",
   LlmGatewayKeyGuard:
@@ -117,6 +119,8 @@ const OPEN_ROUTE_REGISTRY: Readonly<Record<string, string>> = {
     "视频转 SOP 的直链下载：取字节的是**模型 provider**（没有也不该有平台凭据），授权由 URL 里的短时 HMAC 签名承担（覆盖 mediaId+exp+fileName，默认 60 分钟）——挂 JWT 只会把它 401 掉。签名无效 403 / 过期 410 / 文件不存在 404；能力只覆盖那一个文件",
   "ExecutorPackageController.download":
     "执行器包下载：控制器内**手搓双凭据**校验（verifyExecutorToken 执行器令牌 / access JWT），失败即 401——鉴权在 handler 里而不在守卫里，故登记在此",
+  "KbSharesPublicController.publicRead":
+    "知识库外部分享公开读面：鉴权由 URL 中 32 字节随机 token 的 sha256 哈希承担，过期/撤销统一 410，只回创建时冻结的快照，审计只记 linkId",
 };
 
 const WRITE_METHODS: ReadonlySet<string> = new Set([
@@ -581,6 +585,7 @@ describe("R203-A1 全路由鉴权矩阵（route-authz-matrix）", () => {
         "HealthController.health",
         "HealthController.live",
         "HealthController.ready",
+        "KbSharesPublicController.publicRead",
         "OidcController.callback",
         "OidcController.login",
         "OidcController.status",
@@ -598,6 +603,7 @@ describe("R203-A1 全路由鉴权矩阵（route-authz-matrix）", () => {
     expect(Object.keys(COMPENSATING_GUARDS).sort()).toEqual([
       "LlmGatewayKeyGuard",
       "MetricsScraperAuthGuard",
+      "ScimTokenGuard",
     ]);
     // 白名单里的守卫必须真的还在被某个控制器使用（防止白名单腐化成死登记）。
     const used = new Set(classified.flatMap((r) => r.compensating));

@@ -2100,6 +2100,26 @@
         }
       ]
     },
+    "approval-cosign-codes": {
+      "codes": [
+        {
+          "code": "APPROVAL_COSIGN_DUPLICATE",
+          "status": 409
+        },
+        {
+          "code": "APPROVAL_COSIGN_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "APPROVAL_COSIGN_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "APPROVAL_COSIGN_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
     "approval-delegation-codes": {
       "codes": [
         {
@@ -2864,6 +2884,42 @@
         }
       ]
     },
+    "cost-attribution-codes": {
+      "codes": [
+        {
+          "code": "COST_ATTRIBUTION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "COST_ATTRIBUTION_INVALID_GROUP_BY",
+          "status": 400
+        },
+        {
+          "code": "COST_ATTRIBUTION_INVALID_RANGE",
+          "status": 400
+        }
+      ]
+    },
+    "data-retention-codes": {
+      "codes": [
+        {
+          "code": "DATA_RETENTION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "DATA_RETENTION_INVALID_POLICY",
+          "status": 400
+        },
+        {
+          "code": "DATA_RETENTION_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "DATA_RETENTION_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
     "delegation-codes": {
       "codes": [
         {
@@ -3240,6 +3296,66 @@
         }
       ]
     },
+    "eval-candidate-codes": {
+      "codes": [
+        {
+          "code": "EVAL_CANDIDATE_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "EVAL_CANDIDATE_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "EVAL_CANDIDATE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "event-filter-codes": {
+      "codes": [
+        {
+          "code": "EVENT_FILTER_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "EVENT_FILTER_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EVENT_FILTER_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "executor-network-policy-codes": {
+      "codes": [
+        {
+          "code": "EXECUTOR_NETWORK_POLICY_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "EXECUTOR_NETWORK_POLICY_INVALID_CERT",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_NETWORK_POLICY_INVALID_HOST",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_NETWORK_POLICY_INVALID_NO_PROXY",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_NETWORK_POLICY_INVALID_PROXY",
+          "status": 400
+        },
+        {
+          "code": "EXECUTOR_NETWORK_POLICY_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
     "executor": {
       "codes": [
         {
@@ -3604,6 +3720,26 @@
         }
       ]
     },
+    "incident-postmortem-codes": {
+      "codes": [
+        {
+          "code": "INCIDENT_POSTMORTEM_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "INCIDENT_POSTMORTEM_INVALID_ACTION_ITEM",
+          "status": 400
+        },
+        {
+          "code": "INCIDENT_POSTMORTEM_INVALID_STATE",
+          "status": 409
+        },
+        {
+          "code": "INCIDENT_POSTMORTEM_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
     "kb-comment-annotations-codes": {
       "codes": [
         {
@@ -3733,6 +3869,58 @@
         {
           "code": "KB_INGEST_SCHEDULE_SOURCE_NOT_FOUND",
           "status": 404
+        }
+      ]
+    },
+    "kb-retrieval-codes": {
+      "codes": [
+        {
+          "code": "KB_RETRIEVAL_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "KB_RETRIEVAL_INVALID_QUERY",
+          "status": 400
+        },
+        {
+          "code": "KB_RETRIEVAL_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
+    "kb-share-codes": {
+      "codes": [
+        {
+          "code": "KB_SHARE_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "KB_SHARE_INVALID_TTL",
+          "status": 400
+        },
+        {
+          "code": "KB_SHARE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "KB_SHARE_UNAVAILABLE",
+          "status": 410
+        }
+      ]
+    },
+    "llm-budget-codes": {
+      "codes": [
+        {
+          "code": "LLM_BUDGET_EXCEEDED",
+          "status": 429
+        },
+        {
+          "code": "LLM_BUDGET_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "LLM_BUDGET_INVALID_PRICE",
+          "status": 400
         }
       ]
     },
@@ -4219,6 +4407,30 @@
         }
       ]
     },
+    "scim-codes": {
+      "codes": [
+        {
+          "code": "SCIM_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "SCIM_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "SCIM_INVALID_PATCH",
+          "status": 400
+        },
+        {
+          "code": "SCIM_INVALID_TOKEN",
+          "status": 401
+        },
+        {
+          "code": "SCIM_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
     "search-codes": {
       "codes": [
         {
@@ -4232,6 +4444,18 @@
         {
           "code": "SEARCH_QUERY_TOO_SHORT",
           "status": 400
+        }
+      ]
+    },
+    "service-request-sla-codes": {
+      "codes": [
+        {
+          "code": "SERVICE_REQUEST_SLA_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "SERVICE_REQUEST_SLA_INVALID_STATE",
+          "status": 409
         }
       ]
     },

@@ -178,6 +178,130 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/access-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页列出授权复核活动（仅 ADMIN）
+         * @description 可选 status 过滤；createdAt 倒序。
+         */
+        get: operations["AccessReviewController_list"];
+        put?: never;
+        /**
+         * 创建授权复核活动（draft；仅 ADMIN）
+         * @description name 必填 ≤160；description ≤2000；dueAt 可选（ISO 8601）。创建后需 POST /:id/start 快照生效授权。
+         */
+        post: operations["AccessReviewController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access-reviews/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 授权复核活动详情（活动 + 快照项 + 全量计数；仅 ADMIN）
+         * @description items 最多 500 项（employeeName / createdAt 升序）；总量以 itemCounts 为准。
+         */
+        get: operations["AccessReviewController_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access-reviews/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 取消复核：draft|active→cancelled（仅 ADMIN）
+         * @description 历史快照项保留；已完成/已取消返回 409 ACCESS_REVIEW_INVALID_STATE。
+         */
+        post: operations["AccessReviewController_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access-reviews/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 完成复核：active→completed（仅 ADMIN）
+         * @description 允许残留 pending 项，响应 pendingCount 体现未裁决数量。
+         */
+        post: operations["AccessReviewController_complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access-reviews/{id}/items/{itemId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 单项裁决 keep / revoke（仅 ADMIN）
+         * @description 条件写复核项 pending→keep|revoke；revoke 在同一事务内把源 employee_grant active→revoked（写 revokedAt），授权已非 active 返回 409 ACCESS_REVIEW_GRANT_NOT_ACTIVE 且复核项保持 pending。
+         */
+        post: operations["AccessReviewController_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access-reviews/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 启动复核：draft→active 并快照全部生效授权（仅 ADMIN）
+         * @description 同一事务内条件写 draft→active 并按 employee_grant.status='active' 快照；无生效授权返回 409 ACCESS_REVIEW_EMPTY_SCOPE，活动保持 draft。
+         */
+        post: operations["AccessReviewController_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent-collab/assignments/{id}/candidate-package": {
         parameters: {
             query?: never;
@@ -316,6 +440,86 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["SopCollabController_poll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页查询评测候选池与来源分布统计
+         * @description 支持 status / source 过滤；distribution 反映全池来源分布。
+         */
+        get: operations["EvalCandidatesController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/candidates/from-feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 从差评反馈幂等生成评测候选
+         * @description 扫描 agent_feedback 差评与 user_feedback 缺陷反馈，摘要与引用先脱敏再按 (source, sourceId) 去重；返回新建与跳过数量。
+         */
+        post: operations["EvalCandidatesController_fromFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/candidates/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 接受候选并转为一条评测用例
+         * @description 从候选摘要生成输入、预期输出与评分规则并标注来源，事务内写入 eval_case 后回写 acceptedCaseId；重复调用幂等。
+         */
+        post: operations["EvalCandidatesController_accept"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-evals/candidates/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 驳回评测候选
+         * @description pending 候选转为 rejected；已接受候选不可驳回（409），重复驳回幂等。
+         */
+        post: operations["EvalCandidatesController_reject"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1570,6 +1774,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ai/llm-gateway/prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出模型单价表（微美元 / 1k token） */
+        get: operations["LlmGatewayAdminController_listPrices"];
+        put?: never;
+        /** 新增或更新指定提供方的模型单价并留审计 */
+        post: operations["LlmGatewayAdminController_upsertPrice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/llm-gateway/spend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按 API Key 汇总窗口花费与调用次数 */
+        get: operations["LlmGatewayAdminController_getSpend"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ai/media": {
         parameters: {
             query?: never;
@@ -2018,7 +2257,7 @@ export interface paths {
         put?: never;
         /**
          * 归档公告（draft/published → archived，仅管理员）
-         * @description 条件写 status IN ('draft','published')；重复归档返回 409。
+         * @description 条件写：仅草稿或已发布状态可归档；重复归档返回 409。
          */
         post: operations["AnnouncementsController_archive"];
         delete?: never;
@@ -2762,6 +3001,46 @@ export interface paths {
         put?: never;
         /** 批量批准 / 拒绝（逐条走底层 service，可部分成功） */
         post: operations["ApprovalCenterController_batchDecision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approval-center/cosign/{approvalKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查询会签决策轨迹与进度（ADMIN 或审批相关人）
+         * @description 返回逐人决策轨迹、approvedBy 清单与 approvalProgress；非管理员且非相关人返回 403。
+         */
+        get: operations["ApprovalCenterController_cosignDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approval-center/cosign/{approvalKey}/require": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 设置会签所需审批人数（2..5，ADMIN；仅 pending 且未裁决）
+         * @description 仅允许在审批单仍为 pending、cosignStatus=none 且无任何决策轨迹时调用；已裁决返回 409。
+         */
+        post: operations["ApprovalCenterController_requireCosign"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4162,6 +4441,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/compliance-checks/waivers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 风险接受单列表（分页；ADMIN 看全部，普通用户按可见性过滤） */
+        get: operations["ComplianceWaiverController_list"];
+        put?: never;
+        /**
+         * 对未通过的巡检结果申请风险接受（结果所属运行发起人或 ADMIN）
+         * @description 结果必须 passed=false；expiresAt 必须晚于当前时间；同一结果已有 pending 或未过期 approved 时返回 409。
+         */
+        post: operations["ComplianceWaiverController_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/compliance-checks/waivers/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批准风险接受单（ADMIN；pending→approved）
+         * @description 仅 pending 可批准；已裁决 409 INVALID_STATE；单已过期或 expiresAt<=now 时 409 EXPIRED。
+         */
+        post: operations["ComplianceWaiverController_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/compliance-checks/waivers/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取消风险接受申请（申请人或 ADMIN；pending→cancelled） */
+        post: operations["ComplianceWaiverController_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/compliance-checks/waivers/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 驳回风险接受单（ADMIN；pending→rejected）
+         * @description 仅 pending 可驳回；已裁决 409 INVALID_STATE；已过期 409 EXPIRED。
+         */
+        post: operations["ComplianceWaiverController_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/compliance-evidence/runs/{runId}": {
         parameters: {
             query?: never;
@@ -4386,6 +4743,46 @@ export interface paths {
         post?: never;
         /** 删除配置项 */
         delete: operations["ConfigController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cost-attribution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 按项目 / 团队 / 员工分摊 LLM 调用成本（ADMIN，只读查询时归因）
+         * @description 聚合成功调用并按既有归属链归因；无价格的行标记 unpricedCalls 且 cost 记 0。
+         */
+        get: operations["CostAttributionController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cost-attribution/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 导出成本分摊 CSV（UTF-8 BOM、字段转义，与列表同筛选）
+         * @description 按项目 / 团队 / 员工导出只读归因结果；未命中单价的行金额恒为 0，不编造金额。
+         */
+        get: operations["CostAttributionController_exportCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6432,6 +6829,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/executor-network-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出执行器出网策略（全局基线与按执行器覆写）
+         * @description global 置顶，其余按 executorId 升序；caCert 恒脱敏为占位符，不回显完整证书。
+         */
+        get: operations["ExecutorNetworkPolicyController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executor-network-policies/effective": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 预览执行器生效出网策略与进程环境变量白名单
+         * @description executor 覆盖 global；proxyUrl/noProxy/caCert 在 executor 层显式 null 表示清空且不继承 global 敏感值，字段省略才继承。processEnv 仅含允许透出的白名单键。
+         */
+        get: operations["ExecutorNetworkPolicyController_effective"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executor-network-policies/executor/{executorId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 写入按执行器覆写的出网策略（仅 ADMIN，幂等 upsert）
+         * @description 未传字段继承 global；proxyUrl/noProxy/caCert 显式 null 表示显式清空且不继承 global 的敏感代理或 CA。
+         */
+        put: operations["ExecutorNetworkPolicyController_upsertExecutor"];
+        post?: never;
+        /**
+         * 删除按执行器覆写的出网策略（仅 ADMIN）
+         * @description 删除后该执行器回退到 global 生效策略；覆写不存在返回 404。
+         */
+        delete: operations["ExecutorNetworkPolicyController_deleteExecutor"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executor-network-policies/global": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 写入全局执行器出网策略（仅 ADMIN，幂等 upsert）
+         * @description proxyUrl 仅 http/https 且禁内嵌凭据；allowHosts 仅具体主机名且禁通配符；caCert ≤64KB。未传字段保留原值，显式 null 清空对应敏感值。
+         */
+        put: operations["ExecutorNetworkPolicyController_upsertGlobal"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/executor-packages": {
         parameters: {
             query?: never;
@@ -7161,7 +7642,7 @@ export interface paths {
         };
         /**
          * 分页列出护栏命中记录（管理员）
-         * @description 支持 policyId / direction / action / from / to 过滤，时间倒序。
+         * @description 支持按策略、方向、动作与时间范围过滤，时间倒序。
          */
         get: operations["GuardrailsController_listHits"];
         put?: never;
@@ -7423,6 +7904,134 @@ export interface paths {
          * @description 签名头 X-Hub-Signature-256 与时间戳头 X-AutoCodeFlow-Timestamp 必带，验签失败统一 401；challenge 回显也在验签之后。平台只取 URL 路径参数，body 自报平台一律忽略。
          */
         post: operations["ImIdentityController_webhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/incident-postmortems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页列出事故复盘（非 ADMIN 仅看 published）
+         * @description 可选 status / severity 过滤；createdAt 倒序，id 倒序兜同批时间戳。
+         */
+        get: operations["IncidentPostmortemsController_list"];
+        put?: never;
+        /**
+         * 新建事故复盘（ADMIN 或当前值班人员）
+         * @description title 必填 ≤200；severity 取 sev1|sev2|sev3；初始状态 draft 或 review，结构化字段可在详情抽屉补齐。
+         */
+        post: operations["IncidentPostmortemsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/incident-postmortems/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 获取内置事故复盘模板（机制/安全网为何失效/新增护栏/时间线/行动项字段名）
+         * @description 借 R13 复盘结构口径，返回结构化字段名与章节提示；不依赖数据库。
+         */
+        get: operations["IncidentPostmortemsController_templates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/incident-postmortems/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 事故复盘详情（非 ADMIN 仅看 published）
+         * @description 返回正文、时间线、根因、新增护栏与行动项；不可见与不存在同形 404。
+         */
+        get: operations["IncidentPostmortemsController_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 更新事故复盘正文（ADMIN 或当前值班人员）
+         * @description published 只读（409 INCIDENT_POSTMORTEM_INVALID_STATE）；status 仅允许 draft/review，发布须走 publish 端点。
+         */
+        patch: operations["IncidentPostmortemsController_update"];
+        trace?: never;
+    };
+    "/incident-postmortems/{id}/action-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 追加行动项（生成 itemId，不新建任务）
+         * @description body 含 title、owner、dueAt、status、可选 linkedTaskId（仅挂既有任务 id）；非法载荷 400 INCIDENT_POSTMORTEM_INVALID_ACTION_ITEM。
+         */
+        post: operations["IncidentPostmortemsController_addActionItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/incident-postmortems/{id}/action-items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 条件更新行动项状态（open|in_progress|done|cancelled）
+         * @description 按 itemId 定位并更新状态；itemId 不存在或状态非法返回 400 INCIDENT_POSTMORTEM_INVALID_ACTION_ITEM。
+         */
+        patch: operations["IncidentPostmortemsController_updateActionItem"];
+        trace?: never;
+    };
+    "/incident-postmortems/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 发布事故复盘（draft|review → published）
+         * @description 写入 publishedAt；已发布再次发布返回 409 INCIDENT_POSTMORTEM_INVALID_STATE。
+         */
+        post: operations["IncidentPostmortemsController_publish"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8010,6 +8619,190 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/kb-retrieval/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 生成带引用溯源的知识问答（无命中不编造）
+         * @description 有命中时仅拼接命中片段并附 [1]、[2] 编号；无命中时 grounded=false 且 citations 为空。
+         */
+        post: operations["KbRetrievalController_answer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-retrieval/docs/{docId}/chunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 重建知识文档段落分块（文档 owner 或 ADMIN）
+         * @description 按空行/段落切分并保留原文精确偏移，单块≤2000 字符；重建后返回分块锚点。
+         */
+        post: operations["KbRetrievalController_rebuildChunks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-retrieval/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 检索知识库并返回带编号引用卡片
+         * @description 中文按 2-gram、英文按空格分词；参数化 ILIKE 过滤并按关键词命中数评分，只查调用者可见文档。
+         */
+        post: operations["KbRetrievalController_query"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页列出分享链接（仅本人或管理员）
+         * @description createdAt 倒序；非管理员恒按创建者收口到本人。
+         */
+        get: operations["KbSharesController_list"];
+        put?: never;
+        /**
+         * 创建知识库分享链接（文档属主或管理员）
+         * @description 复制文档标题与正文为不可变快照；token 为 32 字节随机 hex，库内只存 sha256，明文 token 与完整 URL 仅此一次返回。
+         */
+        post: operations["KbSharesController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-shares/public/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 按分享 token 读取快照（免 JWT）
+         * @description 校验 token 哈希、过期与撤销；已过期或已撤销统一返回 HTTP 410 KB_SHARE_UNAVAILABLE。
+         */
+        get: operations["KbSharesPublicController_publicRead"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-shares/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除分享链接记录（文档属主或管理员）
+         * @description 物理删除链接记录；审计留痕保留。
+         */
+        delete: operations["KbSharesController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-shares/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 恢复已撤销的分享链接（文档属主或管理员）
+         * @description 仅未过期可恢复；已过期或已撤销链接均返回 HTTP 410。
+         */
+        post: operations["KbSharesController_restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-shares/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 撤销分享链接（文档属主或管理员）
+         * @description 仅未过期可撤销；撤销后公开读返回 HTTP 410，未过期时可通过 restore 恢复。
+         */
+        post: operations["KbSharesController_revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kb-shares/{id}/ttl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 调整分享有效期（文档属主或管理员）
+         * @description 仅未过期且未撤销可调整；expiresAt = min(now + ttlDays, createdAt + 90d)，总寿命不超过 90 天。
+         */
+        patch: operations["KbSharesController_updateTtl"];
         trace?: never;
     };
     "/mcp-servers": {
@@ -9569,7 +10362,7 @@ export interface paths {
         };
         /**
          * 分页列出可见质量快照（ADMIN 全量；普通用户仅本人）
-         * @description 支持 scope / status / from / to 过滤。
+         * @description 支持按统计范围、结果状态与时间范围过滤。
          */
         get: operations["OperationQualityController_listSnapshots"];
         put?: never;
@@ -10775,6 +11568,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/retention/holds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出全部法律保留单（仅 ADMIN）
+         * @description active 优先、创建时间倒序；已解除的历史单保留留痕。
+         */
+        get: operations["DataRetentionController_listHolds"];
+        put?: never;
+        /**
+         * 新建法律保留单（仅 ADMIN）
+         * @description subjectType 支持 data_class | user | task | employee；生效后 sweep 绝不删除受保护数据。
+         */
+        post: operations["DataRetentionController_createHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/retention/holds/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 解除法律保留单：active → released（仅 ADMIN）
+         * @description 写入 releasedAt；重复解除或已解除的单返回 409。
+         */
+        post: operations["DataRetentionController_releaseHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/retention/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出全部数据保留策略（仅 ADMIN）
+         * @description 按 dataClass 升序返回策略；未配置的数据类不出现在结果中。
+         */
+        get: operations["DataRetentionController_listPolicies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/retention/policies/{dataClass}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 新建或更新指定数据类的保留策略（仅 ADMIN）
+         * @description dataClass 须属于受管集合（audit_logs / execution_log_lines / llm_gateway_call_logs / task_executions）；retentionDays 须为正整数。
+         */
+        put: operations["DataRetentionController_upsertPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/retention/sweep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 立即按保留策略分批扫描并清理过期数据（仅 ADMIN）
+         * @description 每类每轮最多 500 行；生效法律保留命中则整类/该行跳过并计数 skippedByHold；dryRun=true 只统计不删除。审计仅记录数据类与计数。
+         */
+        post: operations["DataRetentionController_sweep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/run-presets": {
         parameters: {
             query?: never;
@@ -10916,6 +11813,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scim/admin/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出 SCIM 令牌（仅 ADMIN，不返回摘要与明文） */
+        get: operations["ScimAdminController_list"];
+        put?: never;
+        /** 生成新 SCIM 令牌（明文仅创建响应返回一次） */
+        post: operations["ScimAdminController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scim/admin/tokens/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询 SCIM 同步状态概览（仅 ADMIN） */
+        get: operations["ScimAdminController_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scim/admin/tokens/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 吊销 SCIM 令牌（软禁用 enabled=false） */
+        post: operations["ScimAdminController_revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scim/v2/Groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按 filter 分页查询 SCIM 组 */
+        get: operations["ScimV2Controller_listGroups"];
+        put?: never;
+        /** 创建或同步 SCIM 组 */
+        post: operations["ScimV2Controller_createGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scim/v2/Groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按 ID 获取 SCIM 组 */
+        get: operations["ScimV2Controller_getGroup"];
+        put?: never;
+        post?: never;
+        /** 删除 SCIM 组 */
+        delete: operations["ScimV2Controller_deleteGroup"];
+        options?: never;
+        head?: never;
+        /** PATCH 更新 SCIM 组名称与成员 */
+        patch: operations["ScimV2Controller_patchGroup"];
+        trace?: never;
+    };
+    "/scim/v2/ServiceProviderConfig": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取 SCIM 2.0 服务提供方配置 */
+        get: operations["ScimV2Controller_serviceProviderConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scim/v2/Users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按 filter 分页查询 SCIM 用户 */
+        get: operations["ScimV2Controller_listUsers"];
+        put?: never;
+        /** 预置 SCIM 用户并写入外部身份 */
+        post: operations["ScimV2Controller_createUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scim/v2/Users/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按内部 ID 获取 SCIM 用户 */
+        get: operations["ScimV2Controller_getUser"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** PATCH 更新 SCIM 用户（支持 replace active / displayName / externalId） */
+        patch: operations["ScimV2Controller_patchUser"];
+        trace?: never;
+    };
     "/search": {
         parameters: {
             query?: never;
@@ -10971,6 +12010,26 @@ export interface paths {
          * @description 模板必须存在且启用；按模板 fields 校验 formData（必填 / 选项 / 数字 / 日期 / 勾选），失败返回 SERVICE_REQUEST_INVALID_FORM（带 field 与 reason）。
          */
         post: operations["ServiceRequestsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-requests/sla/sweep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 服务台 SLA 到期 / 升级扫描（ADMIN）
+         * @description 条件写 breachedAt / escalationNotifiedAt 防重复提醒；写 sla_breached 时间线事件与审计，超时及升级通知 fail-open。
+         */
+        post: operations["ServiceRequestsController_sweepSla"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13473,6 +14532,89 @@ export interface components {
             /** @description 目标能力键（Capability.key，与 employeeId 二选一）；必须由**唯一**已发布员工具备，否则拒绝 */
             skill?: string;
         };
+        AcceptEvalCandidateDto: {
+            /**
+             * Format: uuid
+             * @description 目标评测集 id；缺省时自动选择或创建默认候选池评测集
+             */
+            datasetId?: string | null;
+        };
+        AccessReviewCampaignDetailDto: {
+            campaign: components["schemas"]["AccessReviewCampaignViewDto"];
+            /** @description 快照复核项（最多 500 项；更多项以 campaign.itemCounts 为准） */
+            items: components["schemas"]["AccessReviewItemViewDto"][];
+        };
+        AccessReviewCampaignListDto: {
+            items: components["schemas"]["AccessReviewCampaignViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        AccessReviewCampaignViewDto: {
+            /** Format: date-time */
+            completedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: number;
+            createdByUsername?: string | null;
+            description?: string | null;
+            /** Format: date-time */
+            dueAt?: string | null;
+            id: string;
+            /** @description 活动内复核项计数（全量，不受详情 500 项展示上限影响） */
+            itemCounts: components["schemas"]["AccessReviewCountsDto"];
+            name: string;
+            /** Format: date-time */
+            startedAt?: string | null;
+            /** @enum {string} */
+            status: "draft" | "active" | "completed" | "cancelled";
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        AccessReviewCompleteResultDto: {
+            campaign: components["schemas"]["AccessReviewCampaignViewDto"];
+            /** @description 完成时仍未裁决的复核项数量 */
+            pendingCount: number;
+        };
+        AccessReviewCountsDto: {
+            keep: number;
+            pending: number;
+            revoke: number;
+            total: number;
+        };
+        AccessReviewDecisionResultDto: {
+            counts: components["schemas"]["AccessReviewCountsDto"];
+            item: components["schemas"]["AccessReviewItemViewDto"];
+        };
+        AccessReviewItemViewDto: {
+            campaignId: string;
+            capabilitySubset: string[];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt?: string | null;
+            decidedByUserId?: number | null;
+            decidedByUsername?: string | null;
+            /** @enum {string} */
+            decision: "pending" | "keep" | "revoke";
+            employeeId: string;
+            employeeName: string;
+            /** Format: date-time */
+            expiryAt?: string | null;
+            grantId: string;
+            id: string;
+            note?: string | null;
+            scopeJson: Record<string, never>;
+            /** Format: date-time */
+            updatedAt: string;
+            userId?: number | null;
+            userName?: string | null;
+        };
+        AccessReviewStartResultDto: {
+            campaign: components["schemas"]["AccessReviewCampaignViewDto"];
+            counts: components["schemas"]["AccessReviewCountsDto"];
+        };
         AccessibleEmployeeDto: {
             /**
              * Format: uuid
@@ -13536,6 +14678,21 @@ export interface components {
         ActivePlanResponseDto: {
             card?: components["schemas"]["PlanCardResponseDto"] | null;
             grant?: components["schemas"]["PlanGrantResponseDto"] | null;
+        };
+        AddIncidentActionItemDto: {
+            /** @description 截止日期（ISO 8601） */
+            dueAt?: string | null;
+            /** @description 挂载的既有任务 id（仅快照引用，不新建或校验任务） */
+            linkedTaskId?: string | null;
+            /** @description 负责人（≤64 字） */
+            owner: string;
+            /**
+             * @default open
+             * @enum {string}
+             */
+            status?: "open" | "in_progress" | "done" | "cancelled";
+            /** @description 行动项标题（≤200 字） */
+            title: string;
         };
         AddMilestoneDto: {
             /**
@@ -15304,6 +16461,33 @@ export interface components {
             /** @description 可选的决策理由（≤200 字符），计入审计 */
             reason?: string;
         };
+        ApprovalCosignDetailDto: {
+            /** @description 审批单键 */
+            approvalKey: string;
+            /** @description 批量决策响应同口径的进度摘要 */
+            approvalProgress: Record<string, never>;
+            /** @description 已批准人用户名清单（按时间升序） */
+            approvedBy: string[];
+            /** @description 已批准人数 */
+            approvedCount: number;
+            /**
+             * @description 会签进度状态
+             * @enum {string}
+             */
+            cosignStatus: "none" | "pending_second" | "complete";
+            /** @description 逐人决策轨迹 */
+            decisions: components["schemas"]["CosignDecisionDto"][];
+            /** @description 是否仍在等待第二位（或后续）审批人 */
+            pendingSecond: boolean;
+            /** @description 所需审批人数（1..5） */
+            requiredApprovers: number;
+            /** @description 会话 id */
+            sessionId: string;
+            /** @description 审批单当前状态 */
+            status: string;
+            /** @description 工具名 */
+            toolName: string;
+        };
         ApprovalDelegationMineDto: {
             /** @description 我作为委托人给出的委托 */
             given: components["schemas"]["ApprovalDelegationViewDto"][];
@@ -15703,6 +16887,8 @@ export interface components {
             source: "agent_approval" | "employee_grant_request";
         };
         BatchDecisionItemResultDto: {
+            /** @description 会签进度摘要 */
+            approvalProgress?: Record<string, never>;
             /** @description 失败错误码（源自底层 service / 中心校验） */
             errorCode?: string;
             /** @description 决策键 */
@@ -15711,6 +16897,8 @@ export interface components {
             message?: string;
             /** @description 该条目是否处置成功 */
             ok: boolean;
+            /** @description 是否仍在等待下一位审批人 */
+            pendingSecond?: boolean;
             /**
              * @description 待办来源
              * @enum {string}
@@ -16657,6 +17845,48 @@ export interface components {
             /** @description 当时模板 items + severity 的 canonical sha256 */
             templateVersionHash: string;
         };
+        ComplianceWaiverListDto: {
+            items: components["schemas"]["ComplianceWaiverViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        ComplianceWaiverViewDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt?: string | null;
+            decidedByUsername?: string | null;
+            decisionNote?: string | null;
+            /**
+             * @description 读面有效状态：approved 且已过期时为 expired
+             * @enum {string}
+             */
+            effectiveStatus: "pending" | "approved" | "rejected" | "cancelled" | "expired";
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: uuid */
+            id: string;
+            reason: string;
+            requestedByUserId: string;
+            requestedByUsername?: string | null;
+            /** Format: uuid */
+            resultId: string;
+            /** @enum {string|null} */
+            resultSeverity?: "low" | "medium" | "high" | null;
+            resultTitle?: string | null;
+            /** Format: uuid */
+            runId: string;
+            /** @enum {string|null} */
+            runStatus?: "in_progress" | "completed" | null;
+            /** @enum {string} */
+            status: "pending" | "approved" | "rejected" | "cancelled" | "expired";
+            /** Format: uuid */
+            templateId?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         ConclusionItemDto: {
             /** @description 截止时间（ISO 8601，可选） */
             dueAt?: string | null;
@@ -16737,6 +17967,68 @@ export interface components {
             params?: {
                 [key: string]: string;
             };
+        };
+        CosignDecisionDto: {
+            /** @description 审批单键 */
+            approvalKey: string;
+            /** @description 决策时间（ISO 8601） */
+            createdAt: string;
+            /**
+             * @description 决策
+             * @enum {string}
+             */
+            decision: "approve" | "reject";
+            /** @description 决策行 id */
+            id: string;
+            /** @description 审批意见 */
+            note?: string;
+            /** @description 审批人数字 id */
+            userId: number;
+            /** @description 审批人用户名 */
+            username: string;
+        };
+        CostAttributionItemDto: {
+            /** @description 成功调用次数 */
+            calls: number;
+            /** @description 输出 token 合计 */
+            completionTokens: number;
+            /** @description 成本（微美元整数，bigint 字符串；无价格记 0） */
+            costMicroUsd: string;
+            /** @description 稳定分组键 */
+            key: string;
+            /** @description 展示名；查不到归属时为「无项目」/「未分组」 */
+            label: string;
+            /** @description 命中单价的调用次数 */
+            pricedCalls: number;
+            /** @description 输入 token 合计 */
+            promptTokens: number;
+            /** @description 未命中单价的调用次数（金额恒记 0，不编造） */
+            unpricedCalls: number;
+        };
+        CostAttributionResultDto: {
+            items: components["schemas"]["CostAttributionItemDto"][];
+            page: number;
+            pageSize: number;
+            summary: components["schemas"]["CostAttributionSummaryDto"];
+            /** @description 分组总数（与分页无关） */
+            total: number;
+        };
+        CostAttributionSummaryDto: {
+            /** @description 成功调用总次数 */
+            totalCalls: number;
+            /** @description 总成本（微美元整数，bigint 字符串） */
+            totalCostMicroUsd: string;
+            /** @description 未计价调用总次数 */
+            unpricedCalls: number;
+            /** @description 未计价覆盖率（unpricedCalls / totalCalls，0..1） */
+            unpricedCoverage: number;
+        };
+        CreateAccessReviewCampaignDto: {
+            description?: string | null;
+            /** @description 复核截止时间（ISO 8601）；null / 缺省 = 不设截止 */
+            dueAt?: string | null;
+            /** @description 复核活动名称（如“2026 Q4 数字员工授权复核”） */
+            name: string;
         };
         CreateActivationDto: {
             /** @description N5 基线指标名（业务结果归因）；≤64 字符 */
@@ -17048,6 +18340,16 @@ export interface components {
             evidenceRef?: string;
             note: string;
         };
+        CreateComplianceWaiverDto: {
+            /** @description 有效期截止（ISO 8601，必须晚于当前时间） */
+            expiresAt: string;
+            reason: string;
+            /**
+             * Format: uuid
+             * @description 未通过的巡检结果项 id
+             */
+            resultId: string;
+        };
         CreateCredentialGrantDto: {
             /**
              * @description 主机白名单（每项 host[:port] 或 http(s)://host[:port]；任一项不合格整请求拒）
@@ -17311,6 +18613,8 @@ export interface components {
              *     ]
              */
             eventTypes: ("execution.completed" | "execution.failed" | "execution.killed" | "executor.offline" | "executor.online" | "deployment.completed" | "agent.session.finished" | "agent.session.escalated" | "orchestration.node.run.completed" | "orchestration.run.finished" | "orchestration.gate.decided" | "orchestration.merge.decided" | "orchestration.task.completed")[];
+            /** @description 事件订阅过滤条件（可选）：{ all: [{ field, op, values? }] }，条件间 AND、values 间 OR；op 限 eq/neq/in/nin/exists，最多 8 条条件、每条最多 20 个 ≤128 字符的值。 */
+            filter?: Record<string, never>;
             /** @description HMAC 签名密钥。省略则由服务端生成 32 字节十六进制密钥（仅在创建响应中返回一次，之后不再展示）。 */
             secret?: string;
             /**
@@ -17384,6 +18688,33 @@ export interface components {
             /** @description 规则数组（非空） */
             rules: components["schemas"]["GuardrailRuleDto"][];
         };
+        CreateIncidentPostmortemDto: {
+            /** @description 行动项（可省略 itemId，由服务端生成） */
+            actionItems?: Record<string, never>[];
+            /** @description 新增护栏条目 */
+            guardrails?: Record<string, never>[];
+            /** @description 关联的既有任务 id 列表（不新建任务） */
+            linkedTaskIds?: string[];
+            /** @description 根因条目（mechanism / whyGuardrailsFailed） */
+            rootCauses?: Record<string, never>[];
+            /**
+             * @description 事故等级：sev1 / sev2 / sev3
+             * @enum {string}
+             */
+            severity: "sev1" | "sev2" | "sev3";
+            /**
+             * @description 初始状态（draft 或 review；published 必须走发布端点）
+             * @default draft
+             * @enum {string}
+             */
+            status?: "draft" | "review" | "published";
+            /** @description 执行摘要（R13 口径：三十秒可读完） */
+            summary?: string;
+            /** @description 时间线条目 */
+            timeline?: Record<string, never>[];
+            /** @description 事故标题（≤200 字） */
+            title: string;
+        };
         CreateKbCommentDto: {
             /** @description 引用片段 / 章节锚点（可空） */
             anchor?: string | null;
@@ -17437,6 +18768,29 @@ export interface components {
              * @description 网页来源 id（`kb_sources.id`，需归属当前用户或当前用户为管理员）
              */
             sourceId: string;
+        };
+        CreateKbShareDto: {
+            /**
+             * Format: uuid
+             * @description 知识库文档 id（文档属主或管理员可创建）
+             */
+            docId: string;
+            /**
+             * @description 有效期天数（1..90，缺省 7）
+             * @default 7
+             */
+            ttlDays?: number;
+        };
+        CreateLegalHoldDto: {
+            /** @description 保全事由（留痕，不对外展示数据正文） */
+            reason: string;
+            /** @description 主体标识（dataClass / userId / taskId / employeeId） */
+            subjectId: string;
+            /**
+             * @description 保全主体类型：data_class 整类冻结，其余按行匹配
+             * @enum {string}
+             */
+            subjectType: "data_class" | "user" | "task" | "employee";
         };
         CreateMcpClientDto: {
             /**
@@ -17743,6 +19097,10 @@ export interface components {
             enabled?: boolean;
             /** Format: uuid */
             presetId: string;
+        };
+        CreateScimTokenDto: {
+            /** @description SCIM 令牌名称（用于界面辨认） */
+            name: string;
         };
         CreateServiceRequestDto: {
             /** @description 按模板 fields 填写的表单值（key → value） */
@@ -18268,6 +19626,15 @@ export interface components {
             status: string;
             /** @description 被触发的任务 ID */
             taskId: string;
+        };
+        DecideAccessReviewItemDto: {
+            /** @enum {string} */
+            decision: "keep" | "revoke";
+            note?: string | null;
+        };
+        DecideComplianceWaiverDto: {
+            /** @description 审批备注（可选） */
+            decisionNote?: string | null;
         };
         DecideGateApprovalDto: {
             /** @description 检查点 attempt 乐观锁（旧值将被 409 ORCH_CHECKPOINT_FENCED 拒绝） */
@@ -19944,6 +21311,48 @@ export interface components {
             /** @description 待处置总数（与列表同谓词，不是当前页条数） */
             total: number;
         };
+        EvalCandidateListDto: {
+            distribution: components["schemas"]["EvalCandidateSourceDistributionDto"];
+            items: components["schemas"]["EvalCandidateViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        EvalCandidateSourceDistributionDto: {
+            /** @description 用户反馈来源的候选数量 */
+            feedback: number;
+            /** @description 线上失败来源的候选数量 */
+            production: number;
+            /** @description 候选总数 */
+            total: number;
+        };
+        EvalCandidateViewDto: {
+            /**
+             * Format: uuid
+             * @description 接受后生成的评测用例 id
+             */
+            acceptedCaseId?: string | null;
+            /** @description 已脱敏的引用片段 */
+            citedText?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId?: string | null;
+            id: string;
+            /** @description 已脱敏的问题摘要 */
+            problemSummary: string;
+            /** @description 来源侧原因机器码 */
+            reasonCode?: string | null;
+            sessionId?: string | null;
+            /** @enum {string} */
+            source: "production" | "feedback";
+            /** @description 来源侧稳定业务键 */
+            sourceId: string;
+            /** @enum {string} */
+            status: "pending" | "accepted" | "rejected";
+            /** Format: date-time */
+            updatedAt: string;
+        };
         EvalCaseListDto: {
             items: components["schemas"]["EvalCaseViewDto"][];
             total: number;
@@ -20161,6 +21570,8 @@ export interface components {
              *     ]
              */
             eventTypes: string[];
+            /** @description 事件订阅过滤条件；null 表示不附加过滤，仅按 eventTypes 匹配。 */
+            filter?: Record<string, never> | null;
             /**
              * Format: uuid
              * @description 订阅 UUID
@@ -20869,6 +22280,56 @@ export interface components {
             /** @description 仅 list 面（findAll）逐行附带：自报版本是否满足 EXECUTOR_MIN_VERSION 门禁 */
             versionCompliant?: boolean;
         };
+        ExecutorNetworkPolicyEffectiveDto: {
+            allowHosts: string[];
+            /**
+             * @description 已配置证书时返回固定脱敏占位符，不回显完整证书
+             * @example ***REDACTED***
+             */
+            caCert?: string | null;
+            caCertConfigured: boolean;
+            denyPrivateNetwork: boolean;
+            enabled: boolean;
+            executorId?: string | null;
+            noProxy?: string | null;
+            /**
+             * @description 仅含 HTTP_PROXY/HTTPS_PROXY/NO_PROXY/NODE_EXTRA_CA_CERTS 白名单键（不含证书内容）
+             * @example {
+             *       "HTTP_PROXY": "http://proxy.internal:8080"
+             *     }
+             */
+            processEnv: {
+                [key: string]: string;
+            };
+            proxyUrl?: string | null;
+            /** @enum {string} */
+            source: "global" | "executor" | "default";
+        };
+        ExecutorNetworkPolicyListDto: {
+            items: components["schemas"]["ExecutorNetworkPolicyViewDto"][];
+        };
+        ExecutorNetworkPolicyViewDto: {
+            allowHosts: string[];
+            /**
+             * @description 已配置证书时返回固定脱敏占位符，不回显完整证书
+             * @example ***REDACTED***
+             */
+            caCert?: string | null;
+            caCertConfigured: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            denyPrivateNetwork: boolean;
+            enabled: boolean;
+            executorId?: string | null;
+            id: string;
+            noProxy?: string | null;
+            proxyUrl?: string | null;
+            /** @enum {string} */
+            scope: "global" | "executor";
+            /** Format: date-time */
+            updatedAt: string;
+            updatedBy?: string | null;
+        };
         ExecutorOfflineDto: {
             /** @enum {boolean} */
             success: true;
@@ -21452,6 +22913,19 @@ export interface components {
             /** @description 父运行 id（必须与 nodeRunId 同属一条 run） */
             runId: string;
         };
+        FromFeedbackCandidatesDto: {
+            /**
+             * @description 单次扫描的差评反馈上限（按创建时间倒序）
+             * @default 100
+             */
+            limit?: number;
+        };
+        FromFeedbackCandidatesResultDto: {
+            /** @description 本次新建的候选数量 */
+            created: number;
+            /** @description 因来源已存在而跳过的数量 */
+            skipped: number;
+        };
         FulfillServiceRequestDto: {
             /** @description 完成说明 */
             note?: string | null;
@@ -22022,6 +23496,55 @@ export interface components {
             /** @example zhang_san */
             username: string;
         };
+        IncidentPostmortemListDto: {
+            items: components["schemas"]["IncidentPostmortemViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        IncidentPostmortemTemplateDto: {
+            actionItemFields: string[];
+            /** @description 顶层字段名映射 */
+            fieldNames: Record<string, never>;
+            guardrailFields: string[];
+            /**
+             * @description 结构口径代号
+             * @example R13
+             */
+            referenceCode: string;
+            rootCauseFields: string[];
+            /** @description 结构化章节与字段名 */
+            sections: Record<string, never>[];
+            timelineFields: string[];
+            /**
+             * @description 模板版本
+             * @example 1
+             */
+            version: number;
+        };
+        IncidentPostmortemViewDto: {
+            /** @description 行动项列表（含 itemId 与进度状态） */
+            actionItems: Record<string, never>[];
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId?: string | null;
+            guardrails: Record<string, never>[];
+            id: string;
+            linkedTaskIds: string[];
+            /** Format: date-time */
+            publishedAt?: string | null;
+            rootCauses: Record<string, never>[];
+            /** @enum {string} */
+            severity: "sev1" | "sev2" | "sev3";
+            /** @enum {string} */
+            status: "draft" | "review" | "published";
+            summary?: string | null;
+            timeline: Record<string, never>[];
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         IngestPageDto: {
             /** @description 显示标题；缺省取页面 <title>，再缺省取主机名 + 路径 */
             title?: string;
@@ -22110,6 +23633,14 @@ export interface components {
             args: Record<string, never>;
             /** @description 要调用的工具名 */
             toolName: string;
+        };
+        KbChunkAnchorDto: {
+            /** @description 原文结束偏移（UTF-16 码元，不含） */
+            endOffset: number;
+            /** @description 段落序号（从 1 递增，引用卡片显示 p<ordinal>） */
+            ordinal: number;
+            /** @description 原文起始偏移（UTF-16 码元） */
+            startOffset: number;
         };
         KbCommentAnnotationItemDto: {
             anchor?: string | null;
@@ -22398,6 +23929,89 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        KbRetrievalAnswerResultDto: {
+            /** @description 仅拼接命中片段并附 [n] 编号的回答 */
+            answer: string;
+            /** @description 与 [n] 对应的引用卡片 */
+            citations: components["schemas"]["KbRetrievalCitationDto"][];
+            /** @description 是否命中可引用知识内容 */
+            grounded: boolean;
+        };
+        KbRetrievalCitationDto: {
+            /** @description 来源分块 ID */
+            chunkId: string;
+            /** @description 引用编号（从 1 递增，与答案中的 [n] 对应） */
+            citationNo: number;
+            /** @description 来源文档 ID */
+            docId: string;
+            /** @description 分块在原文中的结束偏移（不含） */
+            endOffset: number;
+            /** @description 段落序号（从 1 递增） */
+            ordinal: number;
+            /** @description 关键词命中数评分（含标题加权） */
+            score: number;
+            /** @description 匹配片段（≤240 字符，前后可能带省略号） */
+            snippet: string;
+            /** @description 分块在原文中的起始偏移 */
+            startOffset: number;
+            /** @description 来源文档标题 */
+            title: string;
+        };
+        KbRetrievalQueryDto: {
+            /** @description 可选：限定检索的文档 ID 列表（最多 20 个，仍受可见性收口） */
+            docIds?: string[];
+            /**
+             * @description 返回引用数量上限，1..20，默认 5
+             * @default 5
+             */
+            limit?: number;
+            /** @description 检索问题（1..500 字符；中文按 2-gram、英文按空格分词） */
+            query: string;
+        };
+        KbRetrievalQueryResultDto: {
+            /** @description 按评分倒序排列的带编号引用卡片 */
+            citations: components["schemas"]["KbRetrievalCitationDto"][];
+        };
+        KbShareCreateResponseDto: {
+            link: components["schemas"]["KbShareViewDto"];
+            /** @description 一次性返回的明文 token（64 位小写十六进制） */
+            token: string;
+            /** @description 完整公开访问 URL（无需 JWT） */
+            url: string;
+        };
+        KbShareListDto: {
+            items: components["schemas"]["KbShareViewDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            totalPages: number;
+        };
+        KbSharePublicReadDto: {
+            /** @description 正文快照 */
+            content: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description 标题快照 */
+            title: string;
+        };
+        KbShareViewDto: {
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId?: string | null;
+            docId: string;
+            /** Format: date-time */
+            expiresAt: string;
+            id: string;
+            /** Format: date-time */
+            revokedAt?: string | null;
+            /** @enum {string} */
+            status: "active" | "expired" | "revoked";
+            /** @description 创建时冻结的文档标题快照 */
+            titleSnapshot: string;
+            ttlDays: number;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         KbSourceListDto: {
             items: components["schemas"]["KbSourceViewDto"][];
         };
@@ -22460,6 +24074,22 @@ export interface components {
             /** Format: date-time */
             rolledBackAt: string | null;
             rolledBackById: string | null;
+        };
+        LegalHoldViewDto: {
+            /** Format: date-time */
+            createdAt: string;
+            createdByUserId: string;
+            id: string;
+            reason: string;
+            /** Format: date-time */
+            releasedAt?: string | null;
+            /** @enum {string} */
+            status: "active" | "released";
+            subjectId: string;
+            /** @enum {string} */
+            subjectType: "data_class" | "user" | "task" | "employee";
+            /** Format: date-time */
+            updatedAt: string;
         };
         LogChunkAckDto: {
             /** @description 落账行数 */
@@ -22917,6 +24547,16 @@ export interface components {
             id: string;
             object: string;
             owned_by: string;
+        };
+        ModelPriceViewDto: {
+            /** Format: date-time */
+            effectiveFrom: string;
+            /** Format: uuid */
+            id: string;
+            inputMicroUsdPer1k: number;
+            model: string;
+            outputMicroUsdPer1k: number;
+            provider: string;
         };
         ModelsListResponseDto: {
             data: components["schemas"]["ModelEntryDto"][];
@@ -24087,6 +25727,9 @@ export interface components {
             name: string;
             requestsPerMinute: number | null;
             scope: string;
+            spendCapMicroUsd: number | null;
+            /** @enum {string|null} */
+            spendCapPeriod: "day" | "month" | "total" | null;
         };
         PostWorkbenchMessageDto: {
             /** @description 追加的对话正文（落 role=user AgentStep） */
@@ -24418,6 +26061,14 @@ export interface components {
             /** @description 目标员工 id（不得跨级提权） */
             toEmployeeId: string;
         };
+        RebuildChunksResultDto: {
+            /** @description 重建后的分块数量 */
+            chunkCount: number;
+            /** @description 分块原文区间锚点 */
+            chunks: components["schemas"]["KbChunkAnchorDto"][];
+            /** @description 文档 ID */
+            docId: string;
+        };
         RecordApprovalPolicySnapshotDto: {
             /** @description 参数摘要 sha256（缺省从 agent_approvals 行读取） */
             argsDigest?: string | null;
@@ -24534,6 +26185,18 @@ export interface components {
             /** @description 复核会话 id */
             sessionId: string;
         };
+        RequireCosignDto: {
+            /** @description 所需审批人数（2..5） */
+            requiredApprovers: number;
+        };
+        RequireCosignResultDto: {
+            /** @description 审批单键 */
+            approvalKey: string;
+            /** @description 更新后的会签状态 */
+            cosignStatus: string;
+            /** @description 更新后的所需审批人数 */
+            requiredApprovers: number;
+        };
         ResetKeysDto: {
             /** @description 指定指纹；缺省重置该 provider 全部 Key */
             fingerprint?: string;
@@ -24569,6 +26232,35 @@ export interface components {
              * @example managed
              */
             name: string;
+        };
+        RetentionPolicyViewDto: {
+            /** Format: date-time */
+            createdAt: string;
+            dataClass: string;
+            enabled: boolean;
+            id: string;
+            maxBytes?: string | null;
+            retentionDays: number;
+            truncateColumns: string[];
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        RetentionSweepClassResultDto: {
+            cutoff?: string | null;
+            dataClass: string;
+            /** @description 实际删除行数；dryRun 时为预计删除行数 */
+            deleted: number;
+            enabled: boolean;
+            retentionDays?: number | null;
+            /** @description 因生效法律保留而跳过的行数 */
+            skippedByHold: number;
+        };
+        RetentionSweepResultDto: {
+            dryRun: boolean;
+            ranAt: string;
+            results: components["schemas"]["RetentionSweepClassResultDto"][];
+            totalDeleted: number;
+            totalSkippedByHold: number;
         };
         RetryReleaseDto: {
             /**
@@ -24821,6 +26513,13 @@ export interface components {
             maxConcurrentRequests?: number;
             /** @description 每分钟调用限额；NULL = 不限速 */
             requestsPerMinute?: number;
+            /** @description 窗口预算上限（微美元，整数）；NULL = 不设上限 */
+            spendCapMicroUsd?: number | null;
+            /**
+             * @description 花费预算窗口：day / month / total；NULL = 不设上限
+             * @enum {string|null}
+             */
+            spendCapPeriod?: "day" | "month" | "total" | null;
         };
         SaveQuotaRuleDto: {
             /** @description 可选调用次数预算（>0） */
@@ -24865,6 +26564,62 @@ export interface components {
             totalScheduledTasks: number;
             /** @description process.uptime() 秒数 */
             uptime: number;
+        };
+        ScimTokenCreatedDto: {
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /** @description 创建者用户 ID */
+            createdByUserId: string;
+            /** @description 是否启用 */
+            enabled: boolean;
+            /** @description 令牌 ID */
+            id: string;
+            /**
+             * Format: date-time
+             * @description 最近使用时间
+             */
+            lastUsedAt?: string;
+            /** @description 令牌名称 */
+            name: string;
+            /** @description 可见前缀 */
+            prefix: string;
+            /** @description 一次性明文令牌（仅本次响应可见，请立即保存） */
+            token: string;
+            /**
+             * Format: date-time
+             * @description 更新时间
+             */
+            updatedAt: string;
+        };
+        ScimTokenViewDto: {
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /** @description 创建者用户 ID */
+            createdByUserId: string;
+            /** @description 是否启用 */
+            enabled: boolean;
+            /** @description 令牌 ID */
+            id: string;
+            /**
+             * Format: date-time
+             * @description 最近使用时间
+             */
+            lastUsedAt?: string;
+            /** @description 令牌名称 */
+            name: string;
+            /** @description 可见前缀 */
+            prefix: string;
+            /**
+             * Format: date-time
+             * @description 更新时间
+             */
+            updatedAt: string;
         };
         ScoredMemoryDto: {
             current: number;
@@ -24995,15 +26750,29 @@ export interface components {
             approvedAt?: string | null;
             approverUserId?: string | null;
             assigneeUserId?: string | null;
+            /**
+             * Format: date-time
+             * @description 首次超时标记时刻（null = 尚未超时）
+             */
+            breachedAt?: string | null;
             /** Format: date-time */
             createdAt: string;
             decisionNote?: string | null;
+            /**
+             * Format: date-time
+             * @description 承诺到期时刻（提交时按模板 SLA 快照；null = 未设置）
+             */
+            dueAt?: string | null;
             events: components["schemas"]["ServiceRequestEventViewDto"][];
             formData: Record<string, never>;
             fulfillNote?: string | null;
             /** Format: date-time */
             fulfilledAt?: string | null;
             id: string;
+            /** @description 是否已超时（按持久化的 breachedAt 判定） */
+            isBreached: boolean;
+            /** @description 距到期剩余小时数（负数为超时小时；null = 未设置 SLA） */
+            remainingHours?: number | null;
             requesterUserId: string;
             /** @enum {string} */
             status: "submitted" | "approved" | "rejected" | "in_progress" | "fulfilled" | "cancelled";
@@ -25016,7 +26785,7 @@ export interface components {
         };
         ServiceRequestEventViewDto: {
             /** @enum {string} */
-            action: "submitted" | "approved" | "rejected" | "started" | "fulfilled" | "cancelled";
+            action: "submitted" | "approved" | "rejected" | "started" | "fulfilled" | "cancelled" | "sla_breached";
             actorUserId: string;
             /** Format: date-time */
             createdAt: string;
@@ -25058,6 +26827,12 @@ export interface components {
             total: number;
             totalPages: number;
         };
+        ServiceRequestSlaSweepResultDto: {
+            /** @description 本轮新标记超时的申请数 */
+            breached: number;
+            /** @description 本轮新发出升级通知的申请数 */
+            escalated: number;
+        };
         ServiceRequestTemplateListDto: {
             items: components["schemas"]["ServiceRequestTemplateViewDto"][];
         };
@@ -25082,14 +26857,28 @@ export interface components {
             approvedAt?: string | null;
             approverUserId?: string | null;
             assigneeUserId?: string | null;
+            /**
+             * Format: date-time
+             * @description 首次超时标记时刻（null = 尚未超时）
+             */
+            breachedAt?: string | null;
             /** Format: date-time */
             createdAt: string;
             decisionNote?: string | null;
+            /**
+             * Format: date-time
+             * @description 承诺到期时刻（提交时按模板 SLA 快照；null = 未设置）
+             */
+            dueAt?: string | null;
             formData: Record<string, never>;
             fulfillNote?: string | null;
             /** Format: date-time */
             fulfilledAt?: string | null;
             id: string;
+            /** @description 是否已超时（按持久化的 breachedAt 判定） */
+            isBreached: boolean;
+            /** @description 距到期剩余小时数（负数为超时小时；null = 未设置 SLA） */
+            remainingHours?: number | null;
             requesterUserId: string;
             /** @enum {string} */
             status: "submitted" | "approved" | "rejected" | "in_progress" | "fulfilled" | "cancelled";
@@ -25592,6 +27381,16 @@ export interface components {
             /** @description 交给子代理执行的任务指令（1..4000 字） */
             task: string;
         };
+        SpendSummaryRowDto: {
+            apiKeyId: number;
+            callCount: number;
+            capMicroUsd: number | null;
+            keyPrefix: string;
+            name: string;
+            /** @enum {string|null} */
+            period: "day" | "month" | "total" | null;
+            spendMicroUsd: number;
+        };
         SseTicketResponseDto: {
             /** @description 票据过期时间（ISO 8601） */
             expiresAt: string;
@@ -25666,7 +27465,7 @@ export interface components {
              */
             rating: "up" | "down";
             /** @description 差评原因机器码（最多 5 项，可不传） */
-            reasonTags?: ("irrelevant" | "incorrect" | "slow" | "verbose" | "format" | "other")[];
+            reasonTags?: ("irrelevant" | "incorrect" | "slow" | "verbose" | "format" | "security" | "stability" | "cost" | "other")[];
             /** @description 会话 id；与 messageRef 必须成对出现（只给一个由服务层返回 AGENT_FEEDBACK_PAIR_INVALID） */
             sessionId?: string | null;
         };
@@ -25713,6 +27512,10 @@ export interface components {
             suggestedCron: string;
             /** Format: uuid */
             taskId: string;
+        };
+        SweepDto: {
+            /** @description true 时只计算预计删除/跳过数量，不执行 DELETE */
+            dryRun?: boolean;
         };
         SyncTasksResponseDto: {
             /** @enum {boolean} */
@@ -26887,6 +28690,26 @@ export interface components {
             priority?: number;
             rules?: components["schemas"]["GuardrailRuleDto"][];
         };
+        UpdateIncidentActionItemDto: {
+            /**
+             * @description 目标状态
+             * @enum {string}
+             */
+            status: "open" | "in_progress" | "done" | "cancelled";
+        };
+        UpdateIncidentPostmortemDto: {
+            actionItems?: Record<string, never>[];
+            guardrails?: Record<string, never>[];
+            linkedTaskIds?: string[];
+            rootCauses?: Record<string, never>[];
+            /** @enum {string} */
+            severity?: "sev1" | "sev2" | "sev3";
+            /** @enum {string} */
+            status?: "draft" | "review";
+            summary?: string | null;
+            timeline?: Record<string, never>[];
+            title?: string;
+        };
         UpdateKbCommentDto: {
             /** @description 引用片段 / 章节锚点（传 null 清空） */
             anchor?: string | null;
@@ -26938,6 +28761,10 @@ export interface components {
              * @description 显式指定下次运行时间（ISO 8601）；缺省按当前状态推导
              */
             nextRunAt?: string;
+        };
+        UpdateKbShareTtlDto: {
+            /** @description 新的有效期天数（1..90），expiresAt = min(now + ttlDays, createdAt + 90d) */
+            ttlDays: number;
         };
         UpdateMcpClientDto: {
             /** @description 是否允许私网/回环目标 */
@@ -27167,6 +28994,8 @@ export interface components {
             enabled?: boolean;
             /** @description 替换订阅的事件集合 */
             eventTypes?: string[];
+            /** @description 替换事件订阅过滤条件（可选，传 null 清空）：{ all: [{ field, op, values? }] }，条件间 AND、values 间 OR；op 限 eq/neq/in/nin/exists，最多 8 条条件、每条最多 20 个 ≤128 字符的值。 */
+            filter?: Record<string, never>;
             /** @description 轮换签名密钥 */
             secret?: string;
             /** @description 新的回调 URL */
@@ -27406,6 +29235,26 @@ export interface components {
             /** @description 滚动 30 天会话上限；null 清除该规则，省略保持原值 */
             monthlyRuns?: number | null;
         };
+        UpsertExecutorNetworkPolicyDto: {
+            /** @description 出网白名单主机名（禁通配符；最多 200 项） */
+            allowHosts?: string[];
+            /** @description CA 证书 PEM 文本（≤64KB）；显式 null 表示不继承全局 CA；读面恒脱敏 */
+            caCert?: string | null;
+            /**
+             * @description 是否拒绝私网地址（由执行器侧落实）
+             * @default true
+             */
+            denyPrivateNetwork?: boolean;
+            /**
+             * @description 是否启用该层策略
+             * @default true
+             */
+            enabled?: boolean;
+            /** @description NO_PROXY 主机串；显式 null 表示不继承全局 NO_PROXY */
+            noProxy?: string | null;
+            /** @description 代理地址（仅 http/https，禁内嵌凭据）；显式 null 表示不继承全局代理 */
+            proxyUrl?: string | null;
+        };
         UpsertMeetingConclusionDto: {
             decisions?: components["schemas"]["ConclusionItemDto"][];
             /**
@@ -27419,6 +29268,16 @@ export interface components {
             /** @description 决议摘要（非空） */
             summary: string;
         };
+        UpsertModelPriceDto: {
+            /** @description 输入单价（微美元 / 1k token，非负整数） */
+            inputMicroUsdPer1k: number;
+            /** @description 模型名 */
+            model: string;
+            /** @description 输出单价（微美元 / 1k token，非负整数） */
+            outputMicroUsdPer1k: number;
+            /** @description AI 提供方注册表标识 */
+            provider: string;
+        };
         UpsertProjectMemberDto: {
             /**
              * @description 项目角色
@@ -27427,6 +29286,16 @@ export interface components {
             role: "viewer" | "editor" | "admin";
             /** @description 用户 ID */
             userId: number;
+        };
+        UpsertRetentionPolicyDto: {
+            /** @description 是否启用该策略（默认 true） */
+            enabled?: boolean;
+            /** @description 可选容量上限（字节，字符串形式避免 JS 精度丢失） */
+            maxBytes?: string | null;
+            /** @description 保留天数（须为正整数；超过该天数的行可被清理） */
+            retentionDays: number;
+            /** @description 预留的截断列名列表（sweep 当前不执行截断） */
+            truncateColumns?: string[];
         };
         UpsertReviewDto: {
             /**
@@ -28310,6 +30179,274 @@ export interface operations {
             };
         };
     };
+    AccessReviewController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                status?: "draft" | "active" | "completed" | "cancelled";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessReviewCampaignListDto"];
+                };
+            };
+            /** @description ACCESS_REVIEW_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AccessReviewController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAccessReviewCampaignDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessReviewCampaignViewDto"];
+                };
+            };
+            /** @description ACCESS_REVIEW_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AccessReviewController_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessReviewCampaignDetailDto"];
+                };
+            };
+            /** @description ACCESS_REVIEW_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ACCESS_REVIEW_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AccessReviewController_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessReviewCampaignViewDto"];
+                };
+            };
+            /** @description ACCESS_REVIEW_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ACCESS_REVIEW_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ACCESS_REVIEW_INVALID_STATE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AccessReviewController_complete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessReviewCompleteResultDto"];
+                };
+            };
+            /** @description ACCESS_REVIEW_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ACCESS_REVIEW_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ACCESS_REVIEW_INVALID_STATE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AccessReviewController_decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideAccessReviewItemDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessReviewDecisionResultDto"];
+                };
+            };
+            /** @description ACCESS_REVIEW_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ACCESS_REVIEW_NOT_FOUND 或 ACCESS_REVIEW_ITEM_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ACCESS_REVIEW_INVALID_STATE（活动非 active / 项已裁决）或 ACCESS_REVIEW_GRANT_NOT_ACTIVE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AccessReviewController_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessReviewStartResultDto"];
+                };
+            };
+            /** @description ACCESS_REVIEW_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ACCESS_REVIEW_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ACCESS_REVIEW_INVALID_STATE（非 draft）或 ACCESS_REVIEW_EMPTY_SCOPE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     SopCollabController_uploadCandidatePackage: {
         parameters: {
             query?: never;
@@ -28538,6 +30675,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CollabPollResponseDto"];
+                };
+            };
+        };
+    };
+    EvalCandidatesController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                status?: "pending" | "accepted" | "rejected";
+                source?: "production" | "feedback";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalCandidateListDto"];
+                };
+            };
+        };
+    };
+    EvalCandidatesController_fromFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FromFeedbackCandidatesDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FromFeedbackCandidatesResultDto"];
+                };
+            };
+        };
+    };
+    EvalCandidatesController_accept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptEvalCandidateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalCandidateViewDto"];
+                };
+            };
+        };
+    };
+    EvalCandidatesController_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalCandidateViewDto"];
                 };
             };
         };
@@ -30440,6 +32670,70 @@ export interface operations {
             };
         };
     };
+    LlmGatewayAdminController_listPrices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelPriceViewDto"][];
+                };
+            };
+        };
+    };
+    LlmGatewayAdminController_upsertPrice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertModelPriceDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelPriceViewDto"];
+                };
+            };
+        };
+    };
+    LlmGatewayAdminController_getSpend: {
+        parameters: {
+            query?: {
+                /** @description 窗口覆盖：day / month / total；缺省按该 Key 预算周期 */
+                period?: "day" | "month" | "total";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpendSummaryRowDto"][];
+                };
+            };
+        };
+    };
     AiMediaController_upload: {
         parameters: {
             query?: never;
@@ -32228,6 +34522,87 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BatchDecisionResultDto"];
                 };
+            };
+        };
+    };
+    ApprovalCenterController_cosignDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approvalKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalCosignDetailDto"];
+                };
+            };
+            /** @description APPROVAL_COSIGN_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description APPROVAL_COSIGN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ApprovalCenterController_requireCosign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approvalKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequireCosignDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequireCosignResultDto"];
+                };
+            };
+            /** @description APPROVAL_COSIGN_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description APPROVAL_COSIGN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description APPROVAL_COSIGN_INVALID_STATE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -34855,6 +37230,217 @@ export interface operations {
             };
         };
     };
+    ComplianceWaiverController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按有效状态过滤 */
+                status?: "pending" | "approved" | "rejected" | "cancelled" | "expired";
+                /** @description 按巡检运行 id 过滤 */
+                runId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceWaiverListDto"];
+                };
+            };
+        };
+    };
+    ComplianceWaiverController_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateComplianceWaiverDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceWaiverViewDto"];
+                };
+            };
+            /** @description VALIDATION_FAILED */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COMPLIANCE_CHECK_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COMPLIANCE_CHECK_RESULT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COMPLIANCE_WAIVER_RESULT_NOT_FAILED / COMPLIANCE_WAIVER_ALREADY_ACTIVE / COMPLIANCE_WAIVER_EXPIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ComplianceWaiverController_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideComplianceWaiverDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceWaiverViewDto"];
+                };
+            };
+            /** @description COMPLIANCE_WAIVER_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COMPLIANCE_WAIVER_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COMPLIANCE_WAIVER_INVALID_STATE / COMPLIANCE_WAIVER_EXPIRED / COMPLIANCE_WAIVER_ALREADY_ACTIVE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ComplianceWaiverController_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceWaiverViewDto"];
+                };
+            };
+            /** @description COMPLIANCE_CHECK_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COMPLIANCE_WAIVER_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COMPLIANCE_WAIVER_INVALID_STATE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ComplianceWaiverController_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideComplianceWaiverDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceWaiverViewDto"];
+                };
+            };
+            /** @description COMPLIANCE_WAIVER_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COMPLIANCE_WAIVER_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COMPLIANCE_WAIVER_INVALID_STATE / COMPLIANCE_WAIVER_EXPIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     ComplianceEvidenceController_list: {
         parameters: {
             query?: {
@@ -35248,6 +37834,95 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ConfigDeleteResultDto"];
                 };
+            };
+        };
+    };
+    CostAttributionController_list: {
+        parameters: {
+            query?: {
+                /** @description 归因维度：project / team / employee */
+                groupBy?: "project" | "team" | "employee";
+                /** @description 窗起点（ISO 时刻或 YYYY-MM-DD，缺省回看 30 天） */
+                from?: string;
+                /** @description 窗终点（ISO 时刻或 YYYY-MM-DD，缺省为当前时刻） */
+                to?: string;
+                /** @description 页码 */
+                page?: number;
+                /** @description 每页条数（导出忽略此参数） */
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostAttributionResultDto"];
+                };
+            };
+            /** @description COST_ATTRIBUTION_INVALID_GROUP_BY / COST_ATTRIBUTION_INVALID_RANGE */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COST_ATTRIBUTION_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CostAttributionController_exportCsv: {
+        parameters: {
+            query?: {
+                /** @description 归因维度：project / team / employee */
+                groupBy?: "project" | "team" | "employee";
+                /** @description 窗起点（ISO 时刻或 YYYY-MM-DD，缺省回看 30 天） */
+                from?: string;
+                /** @description 窗终点（ISO 时刻或 YYYY-MM-DD，缺省为当前时刻） */
+                to?: string;
+                /** @description 页码 */
+                page?: number;
+                /** @description 每页条数（导出忽略此参数） */
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSV 附件（UTF-8 BOM；金额不编造） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description COST_ATTRIBUTION_INVALID_GROUP_BY / COST_ATTRIBUTION_INVALID_RANGE */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description COST_ATTRIBUTION_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -39073,6 +41748,168 @@ export interface operations {
             };
         };
     };
+    ExecutorNetworkPolicyController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutorNetworkPolicyListDto"];
+                };
+            };
+        };
+    };
+    ExecutorNetworkPolicyController_effective: {
+        parameters: {
+            query?: {
+                /** @description 执行器地址；不传则仅返回全局生效策略 */
+                executorId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutorNetworkPolicyEffectiveDto"];
+                };
+            };
+            /** @description EXECUTOR_NETWORK_POLICY_INVALID_PROXY / INVALID_CERT */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ExecutorNetworkPolicyController_upsertExecutor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                executorId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertExecutorNetworkPolicyDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutorNetworkPolicyViewDto"];
+                };
+            };
+            /** @description EXECUTOR_NETWORK_POLICY_INVALID_PROXY / INVALID_CERT / INVALID_HOST / INVALID_NO_PROXY */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EXECUTOR_NETWORK_POLICY_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ExecutorNetworkPolicyController_deleteExecutor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                executorId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        ok: true;
+                    };
+                };
+            };
+            /** @description EXECUTOR_NETWORK_POLICY_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EXECUTOR_NETWORK_POLICY_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ExecutorNetworkPolicyController_upsertGlobal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertExecutorNetworkPolicyDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutorNetworkPolicyViewDto"];
+                };
+            };
+            /** @description EXECUTOR_NETWORK_POLICY_INVALID_PROXY / INVALID_CERT / INVALID_HOST / INVALID_NO_PROXY */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EXECUTOR_NETWORK_POLICY_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     ExecutorPackageController_findAll: {
         parameters: {
             query?: {
@@ -40774,6 +43611,288 @@ export interface operations {
             };
         };
     };
+    IncidentPostmortemsController_list: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                status?: "draft" | "review" | "published";
+                severity?: "sev1" | "sev2" | "sev3";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentPostmortemListDto"];
+                };
+            };
+        };
+    };
+    IncidentPostmortemsController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateIncidentPostmortemDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentPostmortemViewDto"];
+                };
+            };
+            /** @description INCIDENT_POSTMORTEM_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    IncidentPostmortemsController_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentPostmortemTemplateDto"];
+                };
+            };
+        };
+    };
+    IncidentPostmortemsController_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentPostmortemViewDto"];
+                };
+            };
+            /** @description INCIDENT_POSTMORTEM_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    IncidentPostmortemsController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateIncidentPostmortemDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentPostmortemViewDto"];
+                };
+            };
+            /** @description INCIDENT_POSTMORTEM_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description INCIDENT_POSTMORTEM_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description INCIDENT_POSTMORTEM_INVALID_STATE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    IncidentPostmortemsController_addActionItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddIncidentActionItemDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentPostmortemViewDto"];
+                };
+            };
+            /** @description INCIDENT_POSTMORTEM_INVALID_ACTION_ITEM */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description INCIDENT_POSTMORTEM_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description INCIDENT_POSTMORTEM_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    IncidentPostmortemsController_updateActionItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateIncidentActionItemDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentPostmortemViewDto"];
+                };
+            };
+            /** @description INCIDENT_POSTMORTEM_INVALID_ACTION_ITEM */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description INCIDENT_POSTMORTEM_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description INCIDENT_POSTMORTEM_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    IncidentPostmortemsController_publish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentPostmortemViewDto"];
+                };
+            };
+            /** @description INCIDENT_POSTMORTEM_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description INCIDENT_POSTMORTEM_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description INCIDENT_POSTMORTEM_INVALID_STATE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     CapabilityInstallationController_list: {
         parameters: {
             query?: {
@@ -41729,6 +44848,375 @@ export interface operations {
             };
             /** @description KB_INGEST_SCHEDULE_NOT_FOUND */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbRetrievalController_answer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KbRetrievalQueryDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbRetrievalAnswerResultDto"];
+                };
+            };
+            /** @description KB_RETRIEVAL_INVALID_QUERY */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbRetrievalController_rebuildChunks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                docId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RebuildChunksResultDto"];
+                };
+            };
+            /** @description KB_RETRIEVAL_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_RETRIEVAL_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbRetrievalController_query: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KbRetrievalQueryDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbRetrievalQueryResultDto"];
+                };
+            };
+            /** @description KB_RETRIEVAL_INVALID_QUERY */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbSharesController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按源文档 id 过滤 */
+                docId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbShareListDto"];
+                };
+            };
+        };
+    };
+    KbSharesController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateKbShareDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbShareCreateResponseDto"];
+                };
+            };
+            /** @description KB_SHARE_INVALID_TTL */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_SHARE_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_SHARE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbSharesPublicController_publicRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbSharePublicReadDto"];
+                };
+            };
+            /** @description KB_SHARE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_SHARE_UNAVAILABLE */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbSharesController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 删除成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_SHARE_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_SHARE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbSharesController_restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbShareViewDto"];
+                };
+            };
+            /** @description KB_SHARE_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_SHARE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_SHARE_UNAVAILABLE */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbSharesController_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbShareViewDto"];
+                };
+            };
+            /** @description KB_SHARE_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_SHARE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_SHARE_UNAVAILABLE */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    KbSharesController_updateTtl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateKbShareTtlDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbShareViewDto"];
+                };
+            };
+            /** @description KB_SHARE_INVALID_TTL */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_SHARE_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_SHARE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description KB_SHARE_UNAVAILABLE */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -46711,6 +50199,192 @@ export interface operations {
             };
         };
     };
+    DataRetentionController_listHolds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegalHoldViewDto"][];
+                };
+            };
+            /** @description DATA_RETENTION_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    DataRetentionController_createHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateLegalHoldDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegalHoldViewDto"];
+                };
+            };
+            /** @description DATA_RETENTION_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    DataRetentionController_releaseHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegalHoldViewDto"];
+                };
+            };
+            /** @description DATA_RETENTION_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description DATA_RETENTION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description DATA_RETENTION_INVALID_STATE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    DataRetentionController_listPolicies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionPolicyViewDto"][];
+                };
+            };
+            /** @description DATA_RETENTION_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    DataRetentionController_upsertPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataClass: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertRetentionPolicyDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionPolicyViewDto"];
+                };
+            };
+            /** @description DATA_RETENTION_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    DataRetentionController_sweep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SweepDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSweepResultDto"];
+                };
+            };
+            /** @description DATA_RETENTION_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     RunPresetsController_list: {
         parameters: {
             query?: {
@@ -47022,6 +50696,311 @@ export interface operations {
             };
         };
     };
+    ScimAdminController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimTokenViewDto"][];
+                };
+            };
+            /** @description SCIM_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScimAdminController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateScimTokenDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimTokenCreatedDto"];
+                };
+            };
+            /** @description SCIM_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScimAdminController_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SCIM 用户、组与令牌统计 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description SCIM_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScimAdminController_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimTokenViewDto"];
+                };
+            };
+            /** @description SCIM_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description SCIM_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScimV2Controller_listGroups: {
+        parameters: {
+            query: {
+                filter: string;
+                startIndex: string;
+                count: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScimV2Controller_createGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScimV2Controller_getGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScimV2Controller_deleteGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScimV2Controller_patchGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScimV2Controller_serviceProviderConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SCIM_INVALID_TOKEN */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScimV2Controller_listUsers: {
+        parameters: {
+            query: {
+                filter: string;
+                startIndex: string;
+                count: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScimV2Controller_createUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScimV2Controller_getUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScimV2Controller_patchUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     SearchController_find: {
         parameters: {
             query?: {
@@ -47120,6 +51099,32 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ServiceRequestViewDto"];
                 };
+            };
+        };
+    };
+    ServiceRequestsController_sweepSla: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceRequestSlaSweepResultDto"];
+                };
+            };
+            /** @description SERVICE_REQUEST_SLA_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

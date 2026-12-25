@@ -519,6 +519,66 @@ export const router = createBrowserRouter(
           ),
         },
         {
+          path: 'cost-attribution',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['costAttribution'], () => import('./pages/cost-attribution/CostAttributionPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'data-retention',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['dataRetention'], () => import('./pages/data-retention/DataRetentionPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'incident-postmortems',
+          element: gatedPage(['incidentPostmortems'], () => import('./pages/incident-postmortems/IncidentPostmortemsPage')),
+        },
+        {
+          path: 'kb-shares',
+          element: gatedPage(['kbShares'], () => import('./pages/kb-shares/KbSharesPage')),
+        },
+        {
+          path: 'llm-gateway/spend',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['llmGatewaySpend'], () => import('./pages/llm-gateway/SpendCapPanel'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'agent-evals/candidates',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['evalCandidatePool'], () => import('./pages/agent-evals/EvalCandidatePoolPanel'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'scim',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['scim'], () => import('./pages/scim/ScimPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'kb-retrieval',
+          element: gatedPage(['kbRetrieval'], () => import('./pages/kb-retrieval/KbRetrievalPage')),
+        },
+        {
+          path: 'executor-network-policies',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['executorNetworkPolicies'], () => import('./pages/executor-network-policies/ExecutorNetworkPoliciesPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
           path: 'search',
           element: gatedPage(['globalSearch'], () => import('./pages/search/SearchPage')),
         },

@@ -35,9 +35,27 @@ export const SERVICE_REQUEST_EVENT_ACTIONS = [
   "started",
   "fulfilled",
   "cancelled",
+  "sla_breached",
 ] as const;
 export type ServiceRequestEventAction =
   (typeof SERVICE_REQUEST_EVENT_ACTIONS)[number];
+
+/** 终态：不参与 SLA 超时 / 升级扫描。 */
+export const SERVICE_REQUEST_TERMINAL_STATUSES = [
+  "rejected",
+  "fulfilled",
+  "cancelled",
+] as const satisfies readonly ServiceRequestStatus[];
+
+/** 升级宽限下限（小时）：max(SLA 快照时长, 24)h 后才通知 ADMIN。 */
+export const SERVICE_REQUEST_SLA_ESCALATION_MIN_HOURS = 24;
+
+/** 单轮 SLA 扫描上限（防积压一轮打爆通知面）。 */
+export const SERVICE_REQUEST_SLA_SWEEP_LIMIT = 200;
+
+/** SLA 站内通知 kind（升级发 ADMIN 收件箱）。 */
+export const SERVICE_REQUEST_SLA_ESCALATION_NOTIFICATION_KIND =
+  "service_request_sla_escalated";
 
 /** 列表视角：mine = 我提交的；all = 全量（仅 ADMIN 生效）。 */
 export const SERVICE_REQUEST_SCOPES = ["mine", "all"] as const;

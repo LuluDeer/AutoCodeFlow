@@ -13,6 +13,7 @@ import {
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -41,6 +42,7 @@ import {
 import {
   ServiceRequestDetailViewDto,
   ServiceRequestListDto,
+  ServiceRequestSlaSweepResultDto,
   ServiceRequestTemplateListDto,
   ServiceRequestTemplateViewDto,
   ServiceRequestViewDto,
@@ -140,6 +142,22 @@ export class ServiceRequestsController {
   }
 
   // ── 申请 ────────────────────────────────────────────────────────────────
+
+  @Post("sla/sweep")
+  @Roles(UserRole.ADMIN)
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "服务台 SLA 到期 / 升级扫描（ADMIN）",
+    description:
+      "条件写 breachedAt / escalationNotifiedAt 防重复提醒；写 sla_breached 时间线事件与审计，超时及升级通知 fail-open。",
+  })
+  @ApiOkResponse({ type: ServiceRequestSlaSweepResultDto })
+  @ApiForbiddenResponse({ description: "SERVICE_REQUEST_SLA_FORBIDDEN" })
+  sweepSla(
+    @CurrentUser() user: AuthUser,
+  ): Promise<ServiceRequestSlaSweepResultDto> {
+    return this.svc.sweepForUser(user);
+  }
 
   @Get()
   @ApiOperation({

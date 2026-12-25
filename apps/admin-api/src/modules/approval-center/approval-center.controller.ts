@@ -12,7 +12,10 @@ import {
 } from "@nestjs/common";
 import {
   ApiBearerAuth,
+  ApiConflictResponse,
+  ApiForbiddenResponse,
   ApiNoContentResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -24,6 +27,11 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { ApprovalCenterService } from "./approval-center.service";
+import {
+  ApprovalCosignDetailDto,
+  RequireCosignDto,
+  RequireCosignResultDto,
+} from "./dto/approval-cosign.dto";
 import {
   ApprovalItemListDto,
   BatchDecisionDto,
@@ -73,6 +81,44 @@ export class ApprovalCenterController {
     @CurrentUser() user: AuthUser,
   ): Promise<BatchDecisionResultDto> {
     return this.approvalCenter.batchDecide(user, dto);
+  }
+
+  @Get("cosign/:approvalKey")
+  // 方法级放宽：ADMIN 或审批相关人（会话创建者 / 已投票审批人），
+  // 服务层按 identity 精确收口，无关用户见 403 APPROVAL_COSIGN_FORBIDDEN。
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({
+    summary: "查询会签决策轨迹与进度（ADMIN 或审批相关人）",
+    description:
+      "返回逐人决策轨迹、approvedBy 清单与 approvalProgress；非管理员且非相关人返回 403。",
+  })
+  @ApiOkResponse({ type: ApprovalCosignDetailDto })
+  @ApiNotFoundResponse({ description: "APPROVAL_COSIGN_NOT_FOUND" })
+  @ApiForbiddenResponse({ description: "APPROVAL_COSIGN_FORBIDDEN" })
+  cosignDetail(
+    @CurrentUser() user: AuthUser,
+    @Param("approvalKey") approvalKey: string,
+  ): Promise<ApprovalCosignDetailDto> {
+    return this.approvalCenter.getCosignDetail(user, approvalKey);
+  }
+
+  @Post("cosign/:approvalKey/require")
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "设置会签所需审批人数（2..5，ADMIN；仅 pending 且未裁决）",
+    description:
+      "仅允许在审批单仍为 pending、cosignStatus=none 且无任何决策轨迹时调用；已裁决返回 409。",
+  })
+  @ApiOkResponse({ type: RequireCosignResultDto })
+  @ApiNotFoundResponse({ description: "APPROVAL_COSIGN_NOT_FOUND" })
+  @ApiConflictResponse({ description: "APPROVAL_COSIGN_INVALID_STATE" })
+  @ApiForbiddenResponse({ description: "APPROVAL_COSIGN_FORBIDDEN" })
+  requireCosign(
+    @CurrentUser() user: AuthUser,
+    @Param("approvalKey") approvalKey: string,
+    @Body() dto: RequireCosignDto,
+  ): Promise<RequireCosignResultDto> {
+    return this.approvalCenter.requireCosign(user, approvalKey, dto);
   }
 
   @Get("sla-rules")

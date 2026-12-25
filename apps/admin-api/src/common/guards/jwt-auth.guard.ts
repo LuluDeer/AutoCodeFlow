@@ -63,6 +63,12 @@ export const JWT_ONLY_API_KEY_PATHS: readonly string[] = [
   "mcp-servers",
   "a2a-callbacks",
   "approval-center",
+  "kb-shares",
+  "incident-postmortems",
+  "event-subscriptions",
+  "agent-evals/candidates",
+  "retention",
+  "cost-attribution",
   "me/favorite-capabilities",
   "me/skill-hub/review-summary",
   "agent/subagents",
@@ -110,6 +116,9 @@ export const JWT_ONLY_API_KEY_PATHS: readonly string[] = [
   "operation-quality",
   "kb-comment-annotations",
   "compliance-evidence",
+  // R53 Wave 16 企业治理与员工场景面
+  "scim",
+  "executor-network-policies",
 ];
 
 /** Extract the raw bearer credential from the Authorization header. */

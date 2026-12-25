@@ -8,6 +8,7 @@ import {
   IsArray,
   IsBoolean,
   IsInt,
+  IsIn,
   IsNumber,
   IsObject,
   IsOptional,
@@ -16,6 +17,11 @@ import {
   Min,
 } from "class-validator";
 import { LLM_GATEWAY_LOG_STATUSES } from "../entities/llm-gateway-call-log.entity";
+
+/** Key 预算窗口封闭值（与迁移 CHECK 逐字一致）。 */
+export const LLM_BUDGET_PERIODS = ["day", "month", "total"] as const;
+
+export type LlmBudgetPeriod = (typeof LLM_BUDGET_PERIODS)[number];
 
 /**
  * W4-1：网关 DTO。
@@ -113,6 +119,102 @@ export class SavePolicyDto {
   @IsOptional()
   @IsBoolean()
   enabled?: boolean;
+
+  @ApiPropertyOptional({
+    enum: [...LLM_BUDGET_PERIODS],
+    description: "花费预算窗口：day / month / total；NULL = 不设上限",
+    nullable: true,
+  })
+  @IsOptional()
+  @IsIn([...LLM_BUDGET_PERIODS])
+  spendCapPeriod?: LlmBudgetPeriod | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description: "窗口预算上限（微美元，整数）；NULL = 不设上限",
+    minimum: 0,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  spendCapMicroUsd?: number | null;
+}
+
+/** POST /ai/llm-gateway/prices：模型单价维护载荷（微美元 / 1k token）。 */
+export class UpsertModelPriceDto {
+  @ApiProperty({ description: "AI 提供方注册表标识", maxLength: 64 })
+  @IsString()
+  @MaxLength(64)
+  provider: string;
+
+  @ApiProperty({ description: "模型名", maxLength: 128 })
+  @IsString()
+  @MaxLength(128)
+  model: string;
+
+  @ApiProperty({
+    type: Number,
+    description: "输入单价（微美元 / 1k token，非负整数）",
+    minimum: 0,
+  })
+  @IsInt()
+  @Min(0)
+  inputMicroUsdPer1k: number;
+
+  @ApiProperty({
+    type: Number,
+    description: "输出单价（微美元 / 1k token，非负整数）",
+    minimum: 0,
+  })
+  @IsInt()
+  @Min(0)
+  outputMicroUsdPer1k: number;
+}
+
+/** 模型单价视图。 */
+export class ModelPriceViewDto {
+  @ApiProperty({ format: "uuid" })
+  id: string;
+
+  @ApiProperty({})
+  provider: string;
+
+  @ApiProperty({})
+  model: string;
+
+  @ApiProperty({ type: Number })
+  inputMicroUsdPer1k: number;
+
+  @ApiProperty({ type: Number })
+  outputMicroUsdPer1k: number;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  effectiveFrom: string;
+}
+
+/** 按 Key 汇总的窗口花费视图。 */
+export class SpendSummaryRowDto {
+  @ApiProperty({})
+  apiKeyId: number;
+
+  @ApiProperty({})
+  name: string;
+
+  @ApiProperty({})
+  keyPrefix: string;
+
+  @ApiProperty({ enum: [...LLM_BUDGET_PERIODS], nullable: true })
+  period: LlmBudgetPeriod | null;
+
+  @ApiProperty({ type: Number, nullable: true })
+  capMicroUsd: number | null;
+
+  @ApiProperty({ type: Number })
+  spendMicroUsd: number;
+
+  @ApiProperty({ type: Number })
+  callCount: number;
 }
 
 /** OpenAI 兼容聊天请求体（字段对齐 OpenAI `/v1/chat/completions`）。 */
@@ -186,6 +288,12 @@ export class PolicyViewDto {
 
   @ApiProperty({ type: String, format: "date-time", nullable: true })
   expiresAt: string | null;
+
+  @ApiProperty({ enum: [...LLM_BUDGET_PERIODS], nullable: true })
+  spendCapPeriod: LlmBudgetPeriod | null;
+
+  @ApiProperty({ type: Number, nullable: true })
+  spendCapMicroUsd: number | null;
 }
 
 /** 台账条目视图。 */
