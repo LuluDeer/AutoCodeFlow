@@ -43,10 +43,14 @@ import bulkOps from './groups/bulkOps.zh';
 import employeeDuty from './groups/employeeDuty.zh';
 import skillRecommend from './groups/skillRecommend.zh';
 import approvalDelegations from './groups/approvalDelegations.zh';
-import shiftHandoff from './groups/shiftHandoff.zh';
 import agentQuality from './groups/agentQuality.zh';
 import accessReviews from './groups/accessReviews.zh';
-import serviceRequestSla from './groups/serviceRequestSla.zh';
+import approvalCosign from './groups/approvalCosign.zh';
+import executorNetworkPolicies from './groups/executorNetworkPolicies.zh';
+import kbRetrieval from './groups/kbRetrieval.zh';
+import scim from './groups/scim.zh';
+import loopGuard from './groups/loopGuard.zh';
+import modelRouting from './groups/modelRouting.zh';
 import llmGatewaySpend from './groups/llmGatewaySpend.zh';
 import kbShares from './groups/kbShares.zh';
 import incidentPostmortems from './groups/incidentPostmortems.zh';
@@ -55,20 +59,12 @@ import evalCandidatePool from './groups/evalCandidatePool.zh';
 import dataRetention from './groups/dataRetention.zh';
 import costAttribution from './groups/costAttribution.zh';
 import globalSearch from './groups/globalSearch.zh';
-import promptLibrary from './groups/promptLibrary.zh';
 import docReview from './groups/docReview.zh';
 import privacy from './groups/privacy.zh';
-import meetingNotes from './groups/meetingNotes.zh';
 import kbIngest from './groups/kbIngest.zh';
-import onboarding from './groups/onboarding.zh';
-import announcements from './groups/announcements.zh';
 import kbIngestSchedules from './groups/kbIngestSchedules.zh';
 import guardrails from './groups/guardrails.zh';
 import agentEvals from './groups/agentEvals.zh';
-import shiftSwap from './groups/shiftSwap.zh';
-import userFeedback from './groups/userFeedback.zh';
-import kbComments from './groups/kbComments.zh';
-import serviceRequests from './groups/serviceRequests.zh';
 import complianceChecks from './groups/complianceChecks.zh';
 import personalAutomations from './groups/personalAutomations.zh';
 import personalAutomationSchedules from './groups/personalAutomationSchedules.zh';
@@ -184,11 +180,15 @@ export default {
   ...employeeDuty,
   ...skillRecommend,
   ...approvalDelegations,
-  ...shiftHandoff,
   ...agentQuality,
   ...accessReviews,
-  ...serviceRequestSla,
   ...llmGatewaySpend,
+  ...modelRouting,
+  ...loopGuard,
+  ...scim,
+  ...kbRetrieval,
+  ...executorNetworkPolicies,
+  ...approvalCosign,
   ...kbShares,
   ...incidentPostmortems,
   ...eventFilter,
@@ -196,20 +196,12 @@ export default {
   ...dataRetention,
   ...costAttribution,
   ...globalSearch,
-  ...promptLibrary,
   ...docReview,
   ...privacy,
-  ...meetingNotes,
   ...kbIngest,
-  ...onboarding,
-  ...announcements,
   ...kbIngestSchedules,
   ...guardrails,
   ...agentEvals,
-  ...shiftSwap,
-  ...userFeedback,
-  ...kbComments,
-  ...serviceRequests,
   ...complianceChecks,
   ...personalAutomations,
   ...personalAutomationSchedules,

@@ -166,14 +166,14 @@ describe("EvalCandidatesService (smoke)", () => {
     });
 
     await expect(service.fromFeedback(ADMIN, {})).resolves.toEqual({
-      created: 2,
+      created: 1,
       skipped: 0,
     });
     await expect(service.fromFeedback(ADMIN, {})).resolves.toEqual({
       created: 0,
-      skipped: 2,
+      skipped: 1,
     });
-    expect(candidates.rows).toHaveLength(2);
+    expect(candidates.rows).toHaveLength(1);
     for (const row of candidates.rows as EvalCandidate[]) {
       expect(row.problemSummary).not.toContain(SECRET);
       expect(row.citedText ?? "").not.toContain(SECRET);
@@ -182,7 +182,7 @@ describe("EvalCandidatesService (smoke)", () => {
     for (const call of audit.log.mock.calls) {
       expect(JSON.stringify((call as unknown[])[0])).not.toContain(SECRET);
     }
-    expect(audit.log).toHaveBeenCalledTimes(2);
+    expect(audit.log).toHaveBeenCalledTimes(1);
   });
 
   it("接受候选生成带来源标注的 eval_case 且幂等；已接受不可驳回", async () => {
@@ -249,7 +249,6 @@ describe("EvalCandidatesService (smoke)", () => {
         .map((call) => (call as unknown[])[0])
         .map((x) => (x as { action: string }).action),
     ).toEqual([
-      "agent_eval.candidate_created",
       "agent_eval.candidate_created",
       "agent_eval.candidate_accepted",
     ]);

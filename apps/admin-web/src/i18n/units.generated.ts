@@ -34,10 +34,10 @@ export type I18nUnit =
   | 'employeeDuty'
   | 'skillRecommend'
   | 'approvalDelegations'
-  | 'shiftHandoff'
   | 'agentQuality'
   | 'accessReviews'
-  | 'serviceRequestSla'
+  | 'loopGuard'
+  | 'modelRouting'
   | 'llmGatewaySpend'
   | 'kbShares'
   | 'incidentPostmortems'
@@ -46,20 +46,12 @@ export type I18nUnit =
   | 'dataRetention'
   | 'costAttribution'
   | 'globalSearch'
-  | 'promptLibrary'
   | 'docReview'
   | 'privacy'
-  | 'meetingNotes'
   | 'kbIngest'
-  | 'onboarding'
-  | 'announcements'
   | 'kbIngestSchedules'
   | 'guardrails'
   | 'agentEvals'
-  | 'shiftSwap'
-  | 'userFeedback'
-  | 'kbComments'
-  | 'serviceRequests'
   | 'complianceChecks'
   | 'personalAutomations'
   | 'personalAutomationSchedules'
@@ -143,10 +135,10 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   employeeDuty: () => import('../locales/groups/bundle/employeeDuty'),
   skillRecommend: () => import('../locales/groups/bundle/skillRecommend'),
   approvalDelegations: () => import('../locales/groups/bundle/approvalDelegations'),
-  shiftHandoff: () => import('../locales/groups/bundle/shiftHandoff'),
   agentQuality: () => import('../locales/groups/bundle/agentQuality'),
   accessReviews: () => import('../locales/groups/bundle/accessReviews'),
-  serviceRequestSla: () => import('../locales/groups/bundle/serviceRequestSla'),
+  loopGuard: () => import('../locales/groups/bundle/loopGuard'),
+  modelRouting: () => import('../locales/groups/bundle/modelRouting'),
   llmGatewaySpend: () => import('../locales/groups/bundle/llmGatewaySpend'),
   kbShares: () => import('../locales/groups/bundle/kbShares'),
   incidentPostmortems: () => import('../locales/groups/bundle/incidentPostmortems'),
@@ -155,20 +147,12 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   dataRetention: () => import('../locales/groups/bundle/dataRetention'),
   costAttribution: () => import('../locales/groups/bundle/costAttribution'),
   globalSearch: () => import('../locales/groups/bundle/globalSearch'),
-  promptLibrary: () => import('../locales/groups/bundle/promptLibrary'),
   docReview: () => import('../locales/groups/bundle/docReview'),
   privacy: () => import('../locales/groups/bundle/privacy'),
-  meetingNotes: () => import('../locales/groups/bundle/meetingNotes'),
   kbIngest: () => import('../locales/groups/bundle/kbIngest'),
-  onboarding: () => import('../locales/groups/bundle/onboarding'),
-  announcements: () => import('../locales/groups/bundle/announcements'),
   kbIngestSchedules: () => import('../locales/groups/bundle/kbIngestSchedules'),
   guardrails: () => import('../locales/groups/bundle/guardrails'),
   agentEvals: () => import('../locales/groups/bundle/agentEvals'),
-  shiftSwap: () => import('../locales/groups/bundle/shiftSwap'),
-  userFeedback: () => import('../locales/groups/bundle/userFeedback'),
-  kbComments: () => import('../locales/groups/bundle/kbComments'),
-  serviceRequests: () => import('../locales/groups/bundle/serviceRequests'),
   complianceChecks: () => import('../locales/groups/bundle/complianceChecks'),
   personalAutomations: () => import('../locales/groups/bundle/personalAutomations'),
   personalAutomationSchedules: () => import('../locales/groups/bundle/personalAutomationSchedules'),

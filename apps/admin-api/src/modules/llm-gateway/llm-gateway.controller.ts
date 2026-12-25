@@ -26,6 +26,8 @@ import { LlmGatewayAliasService } from "./llm-gateway-alias.service";
 import { LlmGatewayPolicyService } from "./llm-gateway-policy.service";
 import { LlmGatewayBudgetService } from "./llm-gateway-budget.service";
 import { LlmGatewayRoutingService } from "./llm-gateway-routing.service";
+import { LlmGatewayRoutingVariantsService } from "./llm-gateway-routing-variants.service";
+import type { LlmGatewayRoutingReason } from "./llm-gateway-routing-variants";
 import { LlmGatewayKeyGuard } from "./llm-gateway-key.guard";
 import type { LlmGatewayPrincipal } from "./llm-gateway-key.guard";
 import { LlmGatewayExceptionFilter } from "./llm-gateway.exception-filter";
@@ -66,6 +68,7 @@ export class LlmGatewayController {
     private readonly aliases: LlmGatewayAliasService,
     private readonly policies: LlmGatewayPolicyService,
     private readonly routing: LlmGatewayRoutingService,
+    private readonly routingVariants: LlmGatewayRoutingVariantsService,
     private readonly budget: LlmGatewayBudgetService,
   ) {}
 
@@ -90,6 +93,10 @@ export class LlmGatewayController {
     const principal = req.gatewayPrincipal;
     const started = Date.now();
     const modelRequested = (body.model ?? "").trim();
+    let routingFields: RoutingLogFields = {
+      routingVariant: null,
+      routingReason: null,
+    };
 
     try {
       const policy = await this.policies.getPolicy(principal.apiKeyId);
@@ -103,8 +110,17 @@ export class LlmGatewayController {
         principal.apiKeyId,
       );
 
-      // 别名 / 模型名解析 + 能力筛选；命中有效粘性绑定时复用既有目标。
-      const aliasResolved = await this.aliases.resolve(modelRequested);
+      // W17-4：别名解析时按稳定哈希键落权重桶选变体；全禁用 / 桶落空回落原 alias 解析。
+      const aliasResolved = await this.routingVariants.resolveRequest(
+        modelRequested,
+        principal.apiKeyId,
+        stickyKey,
+      );
+      routingFields = {
+        routingVariant: aliasResolved.routingVariant,
+        routingReason: aliasResolved.routingReason,
+      };
+      // 能力筛选；命中有效粘性绑定时复用既有目标。
       const effective = {
         providerId: aliasResolved.providerId,
         model: aliasResolved.model,
@@ -132,6 +148,7 @@ export class LlmGatewayController {
               effective.model,
               started,
               reselection.reason,
+              routingFields,
             );
             return;
           }
@@ -155,6 +172,7 @@ export class LlmGatewayController {
             effective.model,
             started,
             assessment.reason,
+            routingFields,
           );
           return;
         }
@@ -177,6 +195,7 @@ export class LlmGatewayController {
           completionTokens: 0,
           latencyMs: Date.now() - started,
           errorCode: "LLM_GATEWAY_MODEL_DENIED",
+          ...routingFields,
         });
         throw new LlmGatewayError("LLM_GATEWAY_MODEL_DENIED", {
           model: effective.model,
@@ -200,6 +219,7 @@ export class LlmGatewayController {
             completionTokens: 0,
             latencyMs: Date.now() - started,
             errorCode: "LLM_BUDGET_EXCEEDED",
+            ...routingFields,
           });
         }
         throw err;
@@ -224,6 +244,7 @@ export class LlmGatewayController {
           completionTokens: 0,
           latencyMs: Date.now() - started,
           errorCode: "LLM_GATEWAY_RATE_LIMITED",
+          ...routingFields,
         });
         throw new LlmGatewayError("LLM_GATEWAY_RATE_LIMITED");
       }
@@ -243,6 +264,7 @@ export class LlmGatewayController {
           completionTokens: 0,
           latencyMs: Date.now() - started,
           errorCode: "LLM_GATEWAY_RATE_LIMITED",
+          ...routingFields,
         });
         throw new LlmGatewayError("LLM_GATEWAY_RATE_LIMITED");
       }
@@ -265,6 +287,7 @@ export class LlmGatewayController {
             effective.model,
             aiReq,
             started,
+            routingFields,
           );
           return;
         }
@@ -286,6 +309,7 @@ export class LlmGatewayController {
           errorCode: null,
           costMicroUsd: estimate.costMicroUsd,
           pricingVersion: estimate.pricingVersion,
+          ...routingFields,
         });
         res.json(
           buildCompletionResponse({
@@ -303,7 +327,13 @@ export class LlmGatewayController {
         }
       }
     } catch (err) {
-      throw await this.handleCallError(err, principal, modelRequested, started);
+      throw await this.handleCallError(
+        err,
+        principal,
+        modelRequested,
+        started,
+        routingFields,
+      );
     }
   }
 
@@ -338,6 +368,7 @@ export class LlmGatewayController {
     modelResolved: string,
     aiReq: MultimodalRequest,
     started: number,
+    routingFields: RoutingLogFields,
   ): Promise<void> {
     const id = completionId();
     const created = nowEpoch();
@@ -404,6 +435,7 @@ export class LlmGatewayController {
       errorCode: null,
       costMicroUsd: estimate.costMicroUsd,
       pricingVersion: estimate.pricingVersion,
+      ...routingFields,
     });
   }
 
@@ -414,6 +446,7 @@ export class LlmGatewayController {
     modelResolved: string,
     started: number,
     reason: string | null,
+    routingFields: RoutingLogFields,
   ): Promise<never> {
     await this.policies.recordLog({
       apiKeyId: principal.apiKeyId,
@@ -424,6 +457,7 @@ export class LlmGatewayController {
       completionTokens: 0,
       latencyMs: Date.now() - started,
       errorCode: "LLM_GATEWAY_MODEL_DENIED",
+      ...routingFields,
     });
     throw new LlmGatewayError("LLM_GATEWAY_MODEL_DENIED", {
       model: modelResolved,
@@ -436,6 +470,7 @@ export class LlmGatewayController {
     principal: LlmGatewayPrincipal,
     modelRequested: string,
     started: number,
+    routingFields: RoutingLogFields,
   ): Promise<unknown> {
     if (err instanceof LlmGatewayError) {
       if (
@@ -452,6 +487,7 @@ export class LlmGatewayController {
           completionTokens: 0,
           latencyMs: Date.now() - started,
           errorCode: err.errorCode,
+          ...routingFields,
         });
       }
       return err;
@@ -465,6 +501,7 @@ export class LlmGatewayController {
       completionTokens: 0,
       latencyMs: Date.now() - started,
       errorCode: "LLM_GATEWAY_UPSTREAM_ERROR",
+      ...routingFields,
     });
     return new LlmGatewayError("LLM_GATEWAY_UPSTREAM_ERROR", {
       detail: err instanceof Error ? err.message : String(err),
@@ -490,6 +527,12 @@ export class LlmGatewayController {
       return { costMicroUsd: 0, pricingVersion: null };
     }
   }
+}
+
+/** W17-4：调用台账的路由决策留痕字段（null = 未做变体决策）。 */
+interface RoutingLogFields {
+  routingVariant: string | null;
+  routingReason: LlmGatewayRoutingReason | null;
 }
 
 /** 粘性键：会话头 `x-llm-session` → 请求 `user` → Key 主体。 */

@@ -13,7 +13,6 @@ import { isUniqueViolation } from "../../../common/utils/pg-unique-violation.uti
 import { sanitizeNotificationText } from "../../notification/sanitize-notification-text.util";
 import { UserRole } from "../../users/entities/user.entity";
 import { AgentFeedback } from "../../agent-feedback/entities/agent-feedback.entity";
-import { UserFeedback } from "../../user-feedback/entities/user-feedback.entity";
 import { AgentEvalsError } from "../agent-evals.errors";
 import { EvalCandidateError } from "./eval-candidate.errors";
 import { EvalCandidate } from "../entities/eval-candidate.entity";
@@ -80,18 +79,11 @@ export class EvalCandidatesService {
     const limit = dto.limit ?? DEFAULT_FEEDBACK_SCAN_LIMIT;
     const uid = String(user.id);
 
-    const [agentRows, userRows] = await Promise.all([
-      this.dataSource.getRepository(AgentFeedback).find({
-        where: { rating: "down" },
-        order: { createdAt: "DESC", id: "DESC" },
-        take: limit,
-      }),
-      this.dataSource.getRepository(UserFeedback).find({
-        where: { category: "bug" },
-        order: { createdAt: "DESC", id: "DESC" },
-        take: limit,
-      }),
-    ]);
+    const agentRows = await this.dataSource.getRepository(AgentFeedback).find({
+      where: { rating: "down" },
+      order: { createdAt: "DESC", id: "DESC" },
+      take: limit,
+    });
 
     const seeds: CandidateSeed[] = [
       ...agentRows.map((row): CandidateSeed => {
@@ -111,18 +103,6 @@ export class EvalCandidatesService {
           createdByUserId: uid,
         };
       }),
-      ...userRows.map((row): CandidateSeed => ({
-        source: "feedback",
-        sourceId: `user_feedback:${row.id}`,
-        sessionId: null,
-        problemSummary: this.sanitizeAndCap(
-          `反馈箱问题：${row.title}`,
-          MAX_SUMMARY_CHARS,
-        ),
-        citedText: this.sanitizeOptional(row.content, MAX_CITED_CHARS),
-        reasonCode: row.category,
-        createdByUserId: uid,
-      })),
     ];
 
     let created = 0;

@@ -49,8 +49,8 @@ export const RETENTION_DATA_CLASSES: readonly RetentionDataClassSpec[] = [
     // 日志行本身没有 taskId：通过 executionId → task_executions.id 反查任务主体。
     subjectMatchSql: `EXISTS (
         SELECT 1 FROM "task_executions" te
-         WHERE te."id" = t."executionId"
-           AND te."taskId" = ANY(${P_TASK_HOLDS}::text[])
+         WHERE te."id"::text = t."executionId"
+           AND te."taskId"::text = ANY(${P_TASK_HOLDS}::text[])
       )`,
   },
   {
@@ -64,7 +64,7 @@ export const RETENTION_DATA_CLASSES: readonly RetentionDataClassSpec[] = [
     dataClass: "task_executions",
     table: "task_executions",
     idType: "uuid",
-    subjectMatchSql: `t."taskId" = ANY(${P_TASK_HOLDS}::text[])`,
+    subjectMatchSql: `t."taskId"::text = ANY(${P_TASK_HOLDS}::text[])`,
   },
 ];
 
@@ -103,6 +103,11 @@ export function buildSweepCandidatesSql(spec: RetentionDataClassSpec): string {
     SELECT t."id"::text AS "id", (${holdMatch}) AS "protected"
       FROM "${spec.table}" t
      WHERE t."createdAt" < ${P_CUTOFF}
+       AND (
+         ${P_USER_HOLDS}::text[] IS NOT NULL
+         OR ${P_TASK_HOLDS}::text[] IS NOT NULL
+         OR ${P_EMPLOYEE_HOLDS}::text[] IS NOT NULL
+       )
      ORDER BY t."createdAt" ASC, t."id" ASC
      LIMIT ${RETENTION_SWEEP_BATCH_LIMIT}
   `;

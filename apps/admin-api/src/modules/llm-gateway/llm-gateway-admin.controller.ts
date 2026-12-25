@@ -21,11 +21,14 @@ import {
 } from "@nestjs/swagger";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
+import { CurrentUser } from "../../common/decorators/current-user.decorator";
+import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { LlmGatewayAliasService } from "./llm-gateway-alias.service";
 import { LlmGatewayBudgetService } from "./llm-gateway-budget.service";
 import { LlmGatewayPolicyService } from "./llm-gateway-policy.service";
 import { LlmGatewayRoutingService } from "./llm-gateway-routing.service";
+import { LlmGatewayRoutingVariantsService } from "./llm-gateway-routing-variants.service";
 import { validateCapabilityKey } from "./llm-gateway-routing.service";
 import { LlmGatewayError } from "./llm-gateway.errors";
 import {
@@ -35,9 +38,12 @@ import {
   LLM_BUDGET_PERIODS,
   ModelPriceViewDto,
   PolicyViewDto,
+  RoutingStatRowDto,
+  RoutingVariantGroupDto,
   SaveAliasesDto,
   SaveCapabilitiesDto,
   SavePolicyDto,
+  SaveRoutingVariantsDto,
   SpendSummaryRowDto,
   UpsertModelPriceDto,
   type LlmBudgetPeriod,
@@ -59,6 +65,7 @@ export class LlmGatewayAdminController {
     private readonly policies: LlmGatewayPolicyService,
     private readonly routing: LlmGatewayRoutingService,
     private readonly budget: LlmGatewayBudgetService,
+    private readonly routingVariants: LlmGatewayRoutingVariantsService,
   ) {}
 
   // ── 别名映射 ──────────────────────────────────────────────────────────
@@ -223,6 +230,65 @@ export class LlmGatewayAdminController {
         ? (period as LlmBudgetPeriod)
         : null;
     return this.budget.getSpendSummary(override);
+  }
+
+  // ── 模型路由 A/B 变体 ──────────────────────────────────────────────────
+
+  @Get("routing-variants/:alias")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "读取指定别名的路由变体组（权重 / 启用位）" })
+  @ApiOkResponse({ type: RoutingVariantGroupDto })
+  async getRoutingVariants(
+    @Param("alias") alias: string,
+    @CurrentUser() user?: AuthUser,
+  ) {
+    this.assertRoutingAdmin(user);
+    return this.routingVariants.getVariants(alias);
+  }
+
+  @Put("routing-variants/:alias")
+  @Roles(UserRole.ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "整组替换指定别名的路由变体（权重和 ≤ 100，非法 400）",
+  })
+  @ApiOkResponse({ type: RoutingVariantGroupDto })
+  async saveRoutingVariants(
+    @Param("alias") alias: string,
+    @Body() dto: SaveRoutingVariantsDto,
+    @CurrentUser() user?: AuthUser,
+  ) {
+    this.assertRoutingAdmin(user);
+    return this.routingVariants.replaceVariants(alias, dto.variants, {
+      userId: user?.id,
+      username: user?.username,
+    });
+  }
+
+  @Get("routing-stats")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "按变体聚合路由调用数与错误率" })
+  @ApiOkResponse({ type: [RoutingStatRowDto] })
+  @ApiQuery({
+    name: "alias",
+    required: false,
+    type: String,
+    description: "按别名过滤；缺省聚合全部变体",
+  })
+  async getRoutingStats(
+    @Query("alias") alias?: string,
+    @CurrentUser() user?: AuthUser,
+  ) {
+    this.assertRoutingAdmin(user);
+    return this.routingVariants.getStats(alias ?? null);
+  }
+
+  private assertRoutingAdmin(user?: AuthUser): void {
+    if (user?.role !== UserRole.ADMIN) {
+      throw new LlmGatewayError("MODEL_ROUTING_FORBIDDEN", {
+        detail: "仅 ADMIN 可管理模型路由变体",
+      });
+    }
   }
 
   private parseKeyId(raw: string): number {

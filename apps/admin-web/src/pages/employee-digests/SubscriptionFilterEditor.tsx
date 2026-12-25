@@ -114,7 +114,7 @@ export function SubscriptionFilterEditor({
 
   return (
     <div data-testid="subscription-filter-editor">
-      <Space direction="vertical" size={8} style={{ width: '100%' }}>
+      <Space orientation="vertical" size={8} style={{ width: '100%' }}>
         <Text strong>{t('eventFilter.title')}</Text>
         <Text type="secondary">{t('eventFilter.description')}</Text>
 

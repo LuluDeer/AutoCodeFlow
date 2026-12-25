@@ -1,6 +1,6 @@
 /**
  * W7-9 巡检运行详情抽屉：进度聚合、逐项填写（通过 / 不通过 + note / evidence）、
- * 提交与手动完成；W9-8 追加「证据链」入口打开 EvidenceDrawer。
+ * 提交与手动完成。
  *
  * 归属与终态由后端强制（非发起人 / 非 ADMIN 403；已完成运行 409）；前端只按
  * `run.status` 决定控件是否可交互，不另做归属判断。
@@ -37,7 +37,6 @@ import {
   SEVERITY_COLORS,
   severityLabel,
 } from './labels';
-import EvidenceDrawer from './EvidenceDrawer';
 import RequestWaiverModal from './RequestWaiverModal';
 import type {
   ComplianceCheckResult,
@@ -81,7 +80,6 @@ export default function RunDetailDrawer({ runId, onClose, onChanged }: RunDetail
   const [error, setError] = useState<unknown>(null);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [completing, setCompleting] = useState(false);
-  const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [waiverResultId, setWaiverResultId] = useState<string | null>(null);
 
   const load = useCallback(
@@ -198,9 +196,6 @@ export default function RunDetailDrawer({ runId, onClose, onChanged }: RunDetail
         extra={
           run ? (
             <Space orientation="horizontal" size="small">
-              <Button size="small" onClick={() => setEvidenceOpen(true)}>
-                {t('complianceChecks.action.evidence')}
-              </Button>
               <Tag color={RUN_STATUS_COLORS[run.status]}>{runStatusLabel(t, run.status)}</Tag>
             </Space>
           ) : null
@@ -363,10 +358,6 @@ export default function RunDetailDrawer({ runId, onClose, onChanged }: RunDetail
         </Space>
       )}
       </Drawer>
-      <EvidenceDrawer
-        runId={evidenceOpen ? runId : null}
-        onClose={() => setEvidenceOpen(false)}
-      />
       <RequestWaiverModal
         open={waiverResultId !== null}
         resultId={waiverResultId}

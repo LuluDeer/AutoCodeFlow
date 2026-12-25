@@ -43,10 +43,14 @@ import bulkOps from './groups/bulkOps.en';
 import employeeDuty from './groups/employeeDuty.en';
 import skillRecommend from './groups/skillRecommend.en';
 import approvalDelegations from './groups/approvalDelegations.en';
-import shiftHandoff from './groups/shiftHandoff.en';
 import agentQuality from './groups/agentQuality.en';
 import accessReviews from './groups/accessReviews.en';
-import serviceRequestSla from './groups/serviceRequestSla.en';
+import approvalCosign from './groups/approvalCosign.en';
+import executorNetworkPolicies from './groups/executorNetworkPolicies.en';
+import kbRetrieval from './groups/kbRetrieval.en';
+import scim from './groups/scim.en';
+import loopGuard from './groups/loopGuard.en';
+import modelRouting from './groups/modelRouting.en';
 import llmGatewaySpend from './groups/llmGatewaySpend.en';
 import kbShares from './groups/kbShares.en';
 import incidentPostmortems from './groups/incidentPostmortems.en';
@@ -55,20 +59,12 @@ import evalCandidatePool from './groups/evalCandidatePool.en';
 import dataRetention from './groups/dataRetention.en';
 import costAttribution from './groups/costAttribution.en';
 import globalSearch from './groups/globalSearch.en';
-import promptLibrary from './groups/promptLibrary.en';
 import docReview from './groups/docReview.en';
 import privacy from './groups/privacy.en';
-import meetingNotes from './groups/meetingNotes.en';
 import kbIngest from './groups/kbIngest.en';
-import onboarding from './groups/onboarding.en';
-import announcements from './groups/announcements.en';
 import kbIngestSchedules from './groups/kbIngestSchedules.en';
 import guardrails from './groups/guardrails.en';
 import agentEvals from './groups/agentEvals.en';
-import shiftSwap from './groups/shiftSwap.en';
-import userFeedback from './groups/userFeedback.en';
-import kbComments from './groups/kbComments.en';
-import serviceRequests from './groups/serviceRequests.en';
 import complianceChecks from './groups/complianceChecks.en';
 import personalAutomations from './groups/personalAutomations.en';
 import personalAutomationSchedules from './groups/personalAutomationSchedules.en';
@@ -184,11 +180,15 @@ export default {
   ...employeeDuty,
   ...skillRecommend,
   ...approvalDelegations,
-  ...shiftHandoff,
   ...agentQuality,
   ...accessReviews,
-  ...serviceRequestSla,
   ...llmGatewaySpend,
+  ...modelRouting,
+  ...loopGuard,
+  ...scim,
+  ...kbRetrieval,
+  ...executorNetworkPolicies,
+  ...approvalCosign,
   ...kbShares,
   ...incidentPostmortems,
   ...eventFilter,
@@ -196,20 +196,12 @@ export default {
   ...dataRetention,
   ...costAttribution,
   ...globalSearch,
-  ...promptLibrary,
   ...docReview,
   ...privacy,
-  ...meetingNotes,
   ...kbIngest,
-  ...onboarding,
-  ...announcements,
   ...kbIngestSchedules,
   ...guardrails,
   ...agentEvals,
-  ...shiftSwap,
-  ...userFeedback,
-  ...kbComments,
-  ...serviceRequests,
   ...complianceChecks,
   ...personalAutomations,
   ...personalAutomationSchedules,

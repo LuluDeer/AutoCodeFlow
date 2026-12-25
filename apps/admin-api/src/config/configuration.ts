@@ -1171,6 +1171,10 @@ export default () => ({
     // 日志与上传产物落盘处，即真正会被写满的那块盘）。
     diskCheckPath: process.env.HEALTH_DISK_CHECK_PATH || undefined,
   },
+  // W17-1 统一职责分离：自批拦截策略（enforce 阻断 / warn 只审计）。
+  sod: {
+    selfApproval: process.env.SOD_SELF_APPROVAL ?? "enforce",
+  },
 });
 
 /**

@@ -11,6 +11,9 @@ import {
 } from "../../common/utils/pagination-bounds.util";
 import { AuditService } from "../audit/audit.service";
 import { UserNotificationService } from "../user-notification/user-notification.service";
+import type { LoopGuardConfig } from "../loop-guard/loop-guard.constants";
+import { LoopGuardService } from "../loop-guard/loop-guard.service";
+import { loopGuardAutomationPair } from "../loop-guard/loop-guard.util";
 import {
   PERSONAL_AUTOMATION_ACTION_TYPES,
   PERSONAL_AUTOMATION_TRIGGER_TYPES,
@@ -115,6 +118,8 @@ export class PersonalAutomationsService {
     private readonly audit: AuditService | null = null,
     @Optional()
     private readonly cooldownStore?: PersonalAutomationCooldownStore | null,
+    @Optional()
+    private readonly loopGuard?: LoopGuardService | null,
   ) {}
 
   // ── 读面 ──────────────────────────────────────────────────────────────
@@ -359,8 +364,37 @@ export class PersonalAutomationsService {
 
     const runs: PersonalAutomationRunViewDto[] = [];
     let skippedByCooldown = 0;
+    let skippedByLoopGuard = 0;
+    const loopGuardConfig: LoopGuardConfig | null =
+      this.loopGuard && rules.length > 0
+        ? await this.loopGuard.getConfig()
+        : null;
     const now = this.cooldownNow();
     for (const rule of rules) {
+      // W17-3：个人自动化回环防护 —— pair = owner + rule + trigger。
+      // 必须在既有冷却判断之前计数：被冷却窗合并的重复触发也是同一对的重复回合。
+      if (this.loopGuard && loopGuardConfig) {
+        const pair = loopGuardAutomationPair(ownerUserId, rule.id, trigger);
+        try {
+          const verdict = await this.loopGuard.checkAndHit({
+            sender: pair.sender,
+            receiver: pair.receiver,
+            scope: "automation",
+            windowMs: loopGuardConfig.windowMs,
+            maxTurns: loopGuardConfig.maxTurns,
+            cooldownMs: loopGuardConfig.cooldownMs,
+          });
+          if (!verdict.allowed) {
+            skippedByLoopGuard += 1;
+            continue;
+          }
+        } catch (err: unknown) {
+          // 回环防护基础设施故障 fail-open：不阻断正常事件分发。
+          this.logger.warn(
+            "loop guard check failed (fail-open): " + String(err),
+          );
+        }
+      }
       const cooldownMs = this.resolveCooldownMs(rule);
       if (this.cooldownStore) {
         const acquired = await this.cooldownStore.tryAcquire(
@@ -396,9 +430,17 @@ export class PersonalAutomationsService {
         );
       }
     }
-    return skippedByCooldown > 0
-      ? { matched: rules.length, runs, skippedByCooldown }
-      : { matched: rules.length, runs };
+    if (skippedByCooldown > 0 || skippedByLoopGuard > 0) {
+      return {
+        matched: rules.length,
+        runs,
+        skippedByCooldown,
+        ...(skippedByLoopGuard > 0 ? { skippedByLoopGuard } : {}),
+      } as PersonalAutomationDispatchResultDto & {
+        skippedByLoopGuard?: number;
+      };
+    }
+    return { matched: rules.length, runs };
   }
 
   /** 冷却窗口：规则配置优先（0–300000ms），否则按 triggerType 默认值。 */

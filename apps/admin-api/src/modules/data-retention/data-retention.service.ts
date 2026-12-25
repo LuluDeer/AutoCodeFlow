@@ -202,6 +202,10 @@ export class DataRetentionService {
       const dataClassHolds = grouped.data_class.filter(
         (subjectId) => subjectId === spec.dataClass,
       );
+      const candidateSql = buildSweepCandidatesSql(spec);
+      // 固定 5 个槽位 ($1 cut-off / $2 data_class / $3 user / $4 task / $5 employee)。
+      // buildSweepCandidatesSql 已用「类型锚定」谓词让所有 5 个占位符都出现在 SQL 里
+      // （否则 PG 会报 bind message 数量不符 / could not determine data type of parameter）。
       const args = [
         cutoff,
         dataClassHolds,
@@ -210,7 +214,7 @@ export class DataRetentionService {
         grouped.employee,
       ];
       const candidates = returningRows<{ id: string; protected: boolean }>(
-        await this.dataSourceQuery(buildSweepCandidatesSql(spec), args),
+        await this.dataSourceQuery(candidateSql, args),
       );
       const skipped = candidates.filter((row) => Boolean(row.protected));
       const deletable = candidates.filter((row) => !row.protected);
@@ -220,9 +224,13 @@ export class DataRetentionService {
         const ids = deletable.map((row) =>
           spec.idType === "int" ? Number(row.id) : row.id,
         );
-        deleted = returningRows(
-          await this.dataSourceQuery(buildDeleteSql(spec), [cutoff, ids]),
-        ).length;
+        const deleteSql = buildDeleteSql(spec);
+        const deleteParams = [cutoff, ids];
+        const rawDeleted =
+          spec.dataClass === "audit_logs"
+            ? await this.runAuditBypassDelete(deleteSql, deleteParams)
+            : await this.dataSourceQuery(deleteSql, deleteParams);
+        deleted = returningRows(rawDeleted).length;
       }
       results.push({
         dataClass: spec.dataClass,
@@ -261,6 +269,31 @@ export class DataRetentionService {
   /** 原生 SQL 出口；单测可覆写本方法以避免装配完整 DataSource。 */
   protected dataSourceQuery(sql: string, params: unknown[]): Promise<unknown> {
     return this.dataSource.query(sql, params);
+  }
+
+  /**
+   * D01（W17-10 真 PG 抓出）：audit_logs 有 append-only 触发器，裸 DELETE 被拒。
+   * 唯一放行点是同事务内 `SET LOCAL app.bypass_audit_guard = 'on'`（同 AuditService
+   * retentionDelete 的既有口径）。无 transaction 的测试替身回退 dataSourceQuery。
+   */
+  private async runAuditBypassDelete(
+    sql: string,
+    params: unknown[],
+  ): Promise<unknown> {
+    const ds = this.dataSource as unknown as {
+      transaction?: (
+        cb: (em: {
+          query: (q: string, p?: unknown[]) => Promise<unknown>;
+        }) => Promise<unknown>,
+      ) => Promise<unknown>;
+    };
+    if (typeof ds.transaction === "function") {
+      return ds.transaction(async (em) => {
+        await em.query("SET LOCAL app.bypass_audit_guard = 'on'");
+        return em.query(sql, params);
+      });
+    }
+    return this.dataSourceQuery(sql, params);
   }
 
   private assertAdmin(user: AuthUser): void {

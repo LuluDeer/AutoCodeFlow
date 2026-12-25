@@ -2,8 +2,6 @@
 // 知识库外部分享页面文案；flat dotted keys，键集合与 kbShares.en.ts 保持一致。
 
 export default {
-  'nav.kbShares': '文档外部分享',
-  'palette.pageNav.kbSharesDesc': '管理知识库文档的不可变快照分享链接',
   'kbShares.title': '文档外部分享',
   'kbShares.description': '为知识库文档生成不可变快照分享链接，支持有效期调整、撤销、恢复与公开访问预览。',
   'kbShares.refresh': '刷新',
@@ -25,7 +23,6 @@ export default {
   'kbShares.action.revoke': '撤销',
   'kbShares.action.restore': '恢复',
   'kbShares.action.delete': '删除',
-  'kbShares.action.preview': '预览',
   'kbShares.action.submit': '确定',
   'kbShares.action.close': '关闭',
   'kbShares.action.cancel': '取消',

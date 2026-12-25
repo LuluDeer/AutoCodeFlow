@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import { randomUUID } from "node:crypto";
 import {
@@ -11,6 +12,10 @@ import {
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+import {
+  guardDistinctApprover,
+  resolveSodSelfApprovalPolicy,
+} from "../../common/authz/sod.util";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import {
   clampPage,
@@ -121,6 +126,8 @@ export class EmployeeGrantRequestService {
     private readonly audit: AuditService | null = null,
     @Optional()
     private readonly notifications: UserNotificationService | null = null,
+    @Optional()
+    private readonly config?: ConfigService | null,
   ) {}
 
   /**
@@ -385,11 +392,14 @@ export class EmployeeGrantRequestService {
    *
    * 同一事务：锁申请行 → 404/409 → 员工/版本发布校验 → advisory lock →
    * 复用/创建 grant → 更新申请 approved。审计在提交后 best-effort。
+   *
+   * W17-1：approve 前先过统一 SoD 自批拦截（guardDistinctApprover）。
    */
   async approve(
     requestId: string,
     dto: EmployeeGrantRequestDecisionDto,
     user: AuthUser,
+    options: { sodChecked?: boolean } = {},
   ): Promise<EmployeeGrantRequestApproveResponseDto> {
     const decidedAt = new Date();
     const outcome = await this.dataSource.transaction(async (manager) => {
@@ -407,6 +417,21 @@ export class EmployeeGrantRequestService {
         throw new AppError(ErrorCode.EMPLOYEE_GRANT_REQUEST_NOT_PENDING, {
           requestId,
           status: request.status,
+        });
+      }
+
+      if (!options.sodChecked) {
+        await guardDistinctApprover({
+          actorUserId: user.id,
+          requesterUserId: request.userId,
+          actorRole: user.role,
+          policy: resolveSodSelfApprovalPolicy(
+            this.config,
+            "employee_grant_request",
+          ),
+          resourceId: requestId,
+          writeAudit: (action, detail) =>
+            this.writeAudit({ user, action, resourceId: requestId, detail }),
         });
       }
 

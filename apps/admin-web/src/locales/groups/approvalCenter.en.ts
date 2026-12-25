@@ -96,4 +96,5 @@ export default {
   'approvalCenter.policySnapshot.type.policy_snapshot': 'Policy snapshot',
   'approvalCenter.policySnapshot.type.drift_detected': 'Drift detected',
   'approvalCenter.policySnapshot.actor': 'Recorded by',
+  'approvalCenter.sod.selfApprovalHint': 'The requester cannot approve their own request',
 };

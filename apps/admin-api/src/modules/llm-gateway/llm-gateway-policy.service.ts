@@ -7,6 +7,7 @@ import { LlmGatewayCallLog } from "./entities/llm-gateway-call-log.entity";
 import { LlmGatewayRateBucket } from "./entities/llm-gateway-rate-bucket.entity";
 import type { LlmGatewayLogStatus } from "./entities/llm-gateway-call-log.entity";
 import type { LlmBudgetPeriod } from "./dto/llm-gateway.dto";
+import type { LlmGatewayRoutingReason } from "./llm-gateway-routing-variants";
 
 /** 策略写载荷（管理面 DTO 收敛后传入）。 */
 export interface LlmGatewayPolicyPayload {
@@ -43,6 +44,10 @@ export interface LlmGatewayLogEntry {
   /** 可选成本估算（微美元；由预算服务在调用成功后传入）。 */
   costMicroUsd?: number | null;
   pricingVersion?: string | null;
+  /** W17-4 路由决策：命中的变体 model（无变体路由 / 回落时为 null）。 */
+  routingVariant?: string | null;
+  /** W17-4 路由决策原因：weighted / explicit / fallback / single。 */
+  routingReason?: LlmGatewayRoutingReason | null;
 }
 
 /** 分页结果。 */
@@ -188,6 +193,8 @@ export class LlmGatewayPolicyService {
         completionTokens: Math.max(0, Math.floor(entry.completionTokens)),
         latencyMs: Math.max(0, Math.floor(entry.latencyMs)),
         errorCode: entry.errorCode,
+        routingVariant: entry.routingVariant ?? null,
+        routingReason: entry.routingReason ?? null,
         costMicroUsd: Math.max(0, Math.floor(entry.costMicroUsd ?? 0)),
         pricingVersion: entry.pricingVersion ?? null,
       });

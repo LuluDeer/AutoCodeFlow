@@ -136,7 +136,16 @@
     "utils/runtime-label.ts",
     "utils/sop-label.ts",
     "utils/timeFormat.ts",
-    "utils/trigger-label.ts"
+    "utils/trigger-label.ts",
+    "pages/agent-evals/EvalCandidatePoolPanel.tsx",
+    "pages/approval-center/ApprovalCosignPanel.tsx",
+    "pages/data-retention/DataRetentionPanel.tsx",
+    "pages/employee-digests/SubscriptionFilterEditor.tsx",
+    "pages/incident-postmortems/IncidentPostmortemCreateDrawer.tsx",
+    "pages/incident-postmortems/IncidentPostmortemDetailDrawer.tsx",
+    "pages/incident-postmortems/IncidentPostmortemsPanel.tsx",
+    "pages/kb-shares/KbShareCreateModal.tsx",
+    "pages/llm-gateway/SpendCapPanel.tsx"
   ],
   "dynamicCallNotes": {
     "pages/agent-quality/AgentQualityPage.tsx": "取键来源是 labels.ts 的 FEEDBACK_REASON_LABEL_KEYS 查表：reasonTags 值域白名单（off_topic/wrong_fact/slow/verbose/poor_format/other）映射 agentQuality.reason.* 字面量键，缺失时回落原始 reason 文本，不渲染裸键。",
@@ -179,6 +188,15 @@
     "pages/user-feedback/UserFeedbackDetailDrawer.tsx": "取键来源是 status/category/priority 常量映射表，键均为 userFeedback.* 字面量且已落进 zh/en。",
     "pages/user-feedback/UserFeedbackEditorDrawer.tsx": "取键来源是 category/priority 常量映射表，键均为 userFeedback.* 字面量且已落进 zh/en。",
     "pages/user-feedback/UserFeedbackPanel.tsx": "取键来源是 userFeedback.category.* / status.* / priority.* 模板串，值域受后端 CHECK 约束且已落进 zh/en。",
-    "pages/workbench-pins/WorkbenchPinsPanel.tsx": "PIN_TYPE_LABEL_KEYS[type] 全部取自 workbenchPins.zh.ts 已存在的 workbenchPins.* 字面量键（lead 核验）"
+    "pages/workbench-pins/WorkbenchPinsPanel.tsx": "PIN_TYPE_LABEL_KEYS[type] 全部取自 workbenchPins.zh.ts 已存在的 workbenchPins.* 字面量键（lead 核验）",
+    "pages/agent-evals/EvalCandidatePoolPanel.tsx": "动态翻译键：取值来自后端 DTO 白名单枚举的模板串（状态/来源/类型等）与模块内 labels 映射，键均为对应词条单元的已落 zh/en 字面量，缺失时回退原值。",
+    "pages/approval-center/ApprovalCosignPanel.tsx": "动态翻译键：取值来自后端 DTO 白名单枚举的模板串（状态/来源/类型等）与模块内 labels 映射，键均为对应词条单元的已落 zh/en 字面量，缺失时回退原值。",
+    "pages/data-retention/DataRetentionPanel.tsx": "动态翻译键：取值来自后端 DTO 白名单枚举的模板串（状态/来源/类型等）与模块内 labels 映射，键均为对应词条单元的已落 zh/en 字面量，缺失时回退原值。",
+    "pages/employee-digests/SubscriptionFilterEditor.tsx": "动态翻译键：取值来自后端 DTO 白名单枚举的模板串（状态/来源/类型等）与模块内 labels 映射，键均为对应词条单元的已落 zh/en 字面量，缺失时回退原值。",
+    "pages/incident-postmortems/IncidentPostmortemCreateDrawer.tsx": "动态翻译键：取值来自后端 DTO 白名单枚举的模板串（状态/来源/类型等）与模块内 labels 映射，键均为对应词条单元的已落 zh/en 字面量，缺失时回退原值。",
+    "pages/incident-postmortems/IncidentPostmortemDetailDrawer.tsx": "动态翻译键：取值来自后端 DTO 白名单枚举的模板串（状态/来源/类型等）与模块内 labels 映射，键均为对应词条单元的已落 zh/en 字面量，缺失时回退原值。",
+    "pages/incident-postmortems/IncidentPostmortemsPanel.tsx": "动态翻译键：取值来自后端 DTO 白名单枚举的模板串（状态/来源/类型等）与模块内 labels 映射，键均为对应词条单元的已落 zh/en 字面量，缺失时回退原值。",
+    "pages/kb-shares/KbShareCreateModal.tsx": "动态翻译键：取值来自后端 DTO 白名单枚举的模板串（状态/来源/类型等）与模块内 labels 映射，键均为对应词条单元的已落 zh/en 字面量，缺失时回退原值。",
+    "pages/llm-gateway/SpendCapPanel.tsx": "动态翻译键：取值来自后端 DTO 白名单枚举的模板串（状态/来源/类型等）与模块内 labels 映射，键均为对应词条单元的已落 zh/en 字面量，缺失时回退原值。"
   }
 }

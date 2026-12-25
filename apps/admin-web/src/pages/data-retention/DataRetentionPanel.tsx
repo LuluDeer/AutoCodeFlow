@@ -338,7 +338,7 @@ export default function DataRetentionPanel() {
   }
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <Space wrap>
         <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
           {t('dataRetention.refreshLabel')}
@@ -411,7 +411,7 @@ export default function DataRetentionPanel() {
       </Card>
 
       <Card title={t('dataRetention.sweep.title')} size="small">
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={12} style={{ width: '100%' }}>
           <Space wrap>
             <Checkbox
               checked={dryRun}
@@ -425,10 +425,10 @@ export default function DataRetentionPanel() {
             </Button>
           </Space>
           {dryRun ? (
-            <Alert type="info" showIcon message={t('dataRetention.sweep.dryRunHint')} />
+            <Alert type="info" showIcon title={t('dataRetention.sweep.dryRunHint')} />
           ) : null}
           {sweepResult ? (
-            <Space direction="vertical" size={8} style={{ width: '100%' }}>
+            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
               <Space wrap>
                 <Statistic
                   title={t('dataRetention.sweep.totalDeleted')}

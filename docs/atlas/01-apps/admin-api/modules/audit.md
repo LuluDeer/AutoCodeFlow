@@ -70,7 +70,7 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 `writeApprovalAudit("deployment.reject", …)` 这类透传包装，**允许跨行**）。判据始终是"扫到的必须进表格"，
 不是"认了函数名就放行"。**代码里新增一个 action 而文档没同步，守卫会红**（反向不校验——文档可以记录历史动作）。
 
-共 **343** 个 action / **69** 个域（2026-12-25 R52 Wave 15 补 1 个域 10 个 action：授权复核活动、合规风险接受单、个人自动化通知载荷脱敏；2026-12-24 R48 Wave 11 补 2 个域 6 个 action：通知脱敏审计、审批策略指纹与会议结论；2026-12-24 R46 Wave 9 补 3 个域 6 个 action：运行质量汇总、文档批注锚点、合规证据链、护栏脱敏审计；2026-12-24 R44 Wave 7 补 10 个域 44 个 action：公司公告、采集定时同步、内容安全护栏、员工评测、换班申请、意见反馈箱、文档评论、服务台申请、合规巡检、个人自动化；2026-12-24 R43 Wave 6 补 9 个域 44 个 action：审批外出委托、班次交接、入职清单、回答反馈、提示词库、知识库网页导入、文档复审、隐私请求、会议纪要；同期 `kb-doc` 与 `workbench_pin` 先例已随表登记（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
+共 **207** 个 action / **39** 个域（2026-12-25 R52 Wave 15 补 1 个域 10 个 action：授权复核活动、合规风险接受单、个人自动化通知载荷脱敏；2026-12-24 R48 Wave 11 补 2 个域 6 个 action：通知脱敏审计、审批策略指纹与会议结论；2026-12-24 R46 Wave 9 补 3 个域 6 个 action：运行质量汇总、文档批注锚点、合规证据链、护栏脱敏审计；2026-12-24 R44 Wave 7 补 10 个域 44 个 action：公司公告、采集定时同步、内容安全护栏、员工评测、换班申请、意见反馈箱、文档评论、服务台申请、合规巡检、个人自动化；2026-12-24 R43 Wave 6 补 9 个域 44 个 action：审批外出委托、班次交接、入职清单、回答反馈、提示词库、知识库网页导入、文档复审、隐私请求、会议纪要；同期 `kb-doc` 与 `workbench_pin` 先例已随表登记（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
 （`grant` / `deny` / `revoke` / `token.issue`）、用户凭据库 P0-3 新增 `credential` 域
 （`create` / `rotate` / `revoke` / `grant` / `grant.revoke`）、技能市场 P0-2 / P1-1 给
 `capability` 域补 `version.publish` / `version.yank` / `version.rollback` / `review.upsert`、
@@ -96,75 +96,45 @@ A2A P0-4 给 `apikey` 域补 `set_principal` ⇒ 144→158 action、26→28 域�
 
 | 域 | action |
 |---|---|
-| `notification` | `notification.channel.update` · `notification.payload_redacted` · `notification.silence.create` · `notification.silence.delete` · `notification.silenced` |
-| `approval_policy` | `approval_policy.drift_detected` · `approval_policy.snapshot` |
-| `meeting_conclusion` | `meeting_conclusion.finalize` · `meeting_conclusion.generate` · `meeting_conclusion.upsert` |
-| `guardrail` | `guardrail.tool_result_redacted` |
-| `kb_comment_annotation` | `kb_comment_annotation.validate` |
-| `compliance_evidence` | `compliance_evidence.drift_detected` · `compliance_evidence.note` · `compliance_evidence.snapshot` |
-| `operation_quality` | `operation_quality.snapshot_generate` |
-| `announcement` | `announcement.archive` · `announcement.create` · `announcement.delete` · `announcement.publish` · `announcement.read` · `announcement.update` |
-| `kb_ingest_schedule` | `kb_ingest_schedule.create` · `kb_ingest_schedule.delete` · `kb_ingest_schedule.run` · `kb_ingest_schedule.update` |
-| `guardrail_policy` | `guardrail_policy.create` · `guardrail_policy.delete` · `guardrail_policy.update` |
-| `agent_eval` | `agent_eval.case_create` · `agent_eval.dataset_create` · `agent_eval.result_submit` · `agent_eval.run_complete` · `agent_eval.run_create` |
-| `shift_swap` | `shift_swap.accept` · `shift_swap.admin_reject` · `shift_swap.approve` · `shift_swap.cancel` · `shift_swap.create` · `shift_swap.reject` |
-| `user_feedback` | `user_feedback.create` · `user_feedback.delete` · `user_feedback.update` |
-| `kb_comment` | `kb_comment.create` · `kb_comment.delete` · `kb_comment.reopen` · `kb_comment.resolve` · `kb_comment.update` |
-| `service_request` | `service_request.approve` · `service_request.create` · `service_request.sla_breached` · `service_request.sla_escalated` · `service_request.template_create` · `service_request.template_delete` · `service_request.template_update` |
-| `compliance_check` | `compliance_check.run_start` · `compliance_check.template_create` · `compliance_check.waiver_approved` · `compliance_check.waiver_cancelled` · `compliance_check.waiver_rejected` · `compliance_check.waiver_requested` |
-| `personal_automation` | `personal_automation.create` · `personal_automation.delete` · `personal_automation.payload_redacted` · `personal_automation.run` · `personal_automation.toggle` · `personal_automation.update` |
 | `access_review` | `access_review.cancel` · `access_review.complete` · `access_review.create` · `access_review.item_decided` · `access_review.start` |
+| `ai` | `ai.fallback.saved` |
 | `apikey` | `apikey.auth_failure` · `apikey.create` · `apikey.delete` · `apikey.revoke` · `apikey.rotate` · `apikey.set_principal` · `apikey.set_spend_limit` · `apikey.used` |
 | `appclient` | `appclient.create` · `appclient.revoke` · `appclient.update_redirect_uris` |
 | `application` | `application.create` · `application.delete` · `application.deploy` · `application.remove.fanout` · `application.update` |
-| `authorization` | `authorization.deny` · `authorization.grant` · `authorization.refresh.replay` · `authorization.revoke` · `authorization.token.issue` |
-| `capability` | `capability.create` · `capability.degraded` · `capability.delete` · `capability.install` · `capability.provider_denied` · `capability.review.upsert` · `capability.sla_breach` · `capability.transfer` · `capability.uninstall` · `capability.update` · `capability.version.publish` · `capability.version.rollback` · `capability.version.yank` |
+| `approval_center` | `approval_center.batch_decision` · `approval_center.cosign_rejected` · `approval_center.cosign_required` |
 | `artifact` | `artifact.download` |
+| `asset_transfer` | `asset_transfer.confirm` · `asset_transfer.create` |
 | `auth` | `auth.login` · `auth.logout` · `auth.session.revoke` · `auth.session.revoke_others` · `auth.totp.challenge` · `auth.totp.disable` · `auth.totp.enable` · `auth.totp.setup` |
+| `authorization` | `authorization.deny` · `authorization.grant` · `authorization.refresh.replay` · `authorization.revoke` · `authorization.token.issue` |
+| `bulk_ops` | `bulk_ops.delegations_cancel` · `bulk_ops.notifications` · `bulk_ops.work_items` |
+| `capability` | `capability.create` · `capability.degraded` · `capability.delete` · `capability.install` · `capability.provider_denied` · `capability.review.upsert` · `capability.sla_breach` · `capability.transfer` · `capability.uninstall` · `capability.update` · `capability.version.publish` · `capability.version.rollback` · `capability.version.yank` |
 | `config` | `config.create` · `config.delete` · `config.update` |
 | `credential` | `credential.create` · `credential.grant` · `credential.grant.revoke` · `credential.refresh.success` · `credential.revoke` · `credential.rotate` |
+| `data_retention` | `data_retention.hold_create` · `data_retention.hold_release` · `data_retention.policy_update` · `data_retention.sweep` |
 | `decision` | `decision.override` · `decision.raise` · `decision.resolve` |
 | `deployment` | `deployment.approve` · `deployment.cancel` · `deployment.delete` · `deployment.reject` · `deployment.rollback` · `deployment.stop` |
+| `employee` | `employee.archive` · `employee.create` · `employee.grant.batch_create` · `employee.grant.batch_revoke` · `employee.grant.create` · `employee.grant.expire` · `employee.grant.quota.updated` · `employee.grant.request.approve` · `employee.grant.request.cancel` · `employee.grant.request.create` · `employee.grant.request.reject` · `employee.grant.revoke` · `employee.memory.create` · `employee.memory.delete` · `employee.memory.episode` · `employee.memory.experience` · `employee.memory.promote` · `employee.memory.promote_reject` · `employee.memory.promote_request` · `employee.memory.update` · `employee.run` · `employee.session.start` · `employee.task_board.create` · `employee.task_board.update` · `employee.version.publish` |
+| `employee_goal` | `employee_goal.create` · `employee_goal.milestone.add` · `employee_goal.milestone.remove` · `employee_goal.milestone.toggle` · `employee_goal.milestone.update` · `employee_goal.update` |
 | `executor` | `executor.cleanup_skipped` · `executor.delete` · `executor.install_cmd_viewed` · `executor.rotate_token` |
-| `employee` | `employee.archive` · `employee.create` · `employee.grant.batch_create` · `employee.grant.batch_revoke` · `employee.grant.create` · `employee.grant.expire` · `employee.grant.quota.updated` · `employee.grant.request.approve` · `employee.grant.request.cancel` · `employee.grant.request.create` · `employee.grant.request.reject` · `employee.grant.revoke` · `employee.memory.create` · `employee.memory.delete` · `employee.memory.episode` · `employee.memory.experience` · `employee.memory.promote` · `employee.memory.promote_reject` · `employee.memory.promote_request` · `employee.memory.update` · `employee.run` · `employee.session.start` · `employee.task_board.create` · `employee.task_board.update` · `employee.trigger.disable` · `employee.trigger.enable` · `employee.trigger.run` · `employee.usage.export` · `employee.version.publish` |
+| `executor_network_policy` | `executor_network_policy.upsert` |
 | `im_identity` | `im_identity.bind` |
+| `kb_retrieval` | `kb_retrieval.answer` · `kb_retrieval.chunks_rebuilt` · `kb_retrieval.query` |
 | `member` | `member.grant` · `member.revoke` · `member.update` |
+| `memory_governance` | `memory_governance.archive` · `memory_governance.auto_score` · `memory_governance.merge` · `memory_governance.restore` · `memory_governance.review_approve` · `memory_governance.review_reject` · `memory_governance.review_submit` |
 | `node` | `node.dispatch.denied` · `node.executor.bind` · `node.executor.unbind` |
-| `orchestration` | `orchestration.escalation_disposition` · `orchestration.intervention` |
+| `notification` | `notification.channel.update` · `notification.payload_redacted` · `notification.silence.create` · `notification.silence.delete` · `notification.silenced` |
+| `operation_quality` | `operation_quality.snapshot_generate` |
+| `personal_automation` | `personal_automation.payload_redacted` |
 | `project` | `project.create` · `project.delete` · `project.update` |
 | `registry` | `registry.npm.list` · `registry.pypi.upload` |
+| `run_preset` | `run_preset.create` · `run_preset.delete` · `run_preset.run` · `run_preset.run_adhoc` · `run_preset.schedule_create` · `run_preset.schedule_delete` · `run_preset.schedule_toggle` · `run_preset.schedule_update` · `run_preset.update` |
+| `scim` | `scim.group_sync` · `scim.token_create` · `scim.token_revoke` · `scim.user_deactivated` · `scim.user_provisioned` |
 | `sop` | `sop.assign` · `sop.assignment.cancel` · `sop.clarification.escalated` · `sop.clarify` · `sop.complete` · `sop.deprecate` · `sop.draft` · `sop.publish` · `sop.reply` · `sop.restore` · `sop.timeout.stalled` · `sop.timeout.unclaimed` · `sop.update` |
 | `subscription` | `subscription.create` · `subscription.deadLetter.delete` · `subscription.delete` · `subscription.update` |
-| `task` | `task.analyzeExecution` · `task.batch_delete` · `task.batch_pause` · `task.batch_resume` · `task.batch_trigger` · `task.create` · `task.delete` · `task.fire_point_consumed` · `task.import` · `task.killExecution` · `task.pause` · `task.resume` · `task.rollback` · `task.rollbackToVersion` · `task.trigger` · `task.trigger_api` · `task.trigger_dependency` · `task.trigger_webhook` · `task.update` · `task.updateGlue` · `task.webhook_disable` · `task.webhook_enable` · `task.webhook_rotate` |
+| `task` | `task.analyzeExecution` · `task.batch_delete` · `task.batch_pause` · `task.batch_resume` · `task.batch_trigger` · `task.create` · `task.delete` · `task.fire_point_consumed` · `task.import` · `task.killExecution` · `task.pause` · `task.resume` · `task.rollback` · `task.rollbackToVersion` · `task.trigger` · `task.trigger_api` · `task.trigger_dependency` · `task.trigger_webhook` · `task.update` · `task.updateGlue` · `task.webhook_disable` |
 | `task_template` | `task_template.delete` · `task_template.import` · `task_template.update` |
 | `user` | `user.create` · `user.delete` · `user.import` · `user.offboard` · `user.update` |
 | `workbench` | `workbench.approval_decided` · `workbench.convert_to_sop` · `workbench.rewind` |
-| `workbench_pin` | `workbench_pin.create` · `workbench_pin.delete` · `workbench_pin.reorder` |
-| `ai` | `ai.fallback.saved` |
-| `approval_center` | `approval_center.batch_decision` · `approval_center.cosign_rejected` · `approval_center.cosign_required` |
-| `asset_transfer` | `asset_transfer.cancel` · `asset_transfer.confirm` · `asset_transfer.create` · `asset_transfer.reject` |
-| `bulk_ops` | `bulk_ops.delegations_cancel` · `bulk_ops.notifications` · `bulk_ops.work_items` |
-| `data_retention` | `data_retention.hold_create` · `data_retention.hold_release` · `data_retention.policy_update` · `data_retention.sweep` |
-| `employee_goal` | `employee_goal.create` · `employee_goal.milestone.add` · `employee_goal.milestone.remove` · `employee_goal.milestone.toggle` · `employee_goal.milestone.update` · `employee_goal.update` |
-| `executor_network_policy` | `executor_network_policy.upsert` |
-| `kb_retrieval` | `kb_retrieval.answer` · `kb_retrieval.chunks_rebuilt` · `kb_retrieval.query` |
-| `memory_governance` | `memory_governance.archive` · `memory_governance.auto_score` · `memory_governance.merge` · `memory_governance.restore` · `memory_governance.review_approve` · `memory_governance.review_reject` · `memory_governance.review_submit` |
-| `run_preset` | `run_preset.create` · `run_preset.delete` · `run_preset.run` · `run_preset.run_adhoc` · `run_preset.schedule_create` · `run_preset.schedule_delete` · `run_preset.schedule_toggle` · `run_preset.schedule_update` · `run_preset.update` |
-| `scim` | `scim.group_sync` · `scim.token_create` · `scim.token_revoke` · `scim.user_deactivated` · `scim.user_provisioned` |
-| `kb-doc` | `kb-doc.archive` · `kb-doc.create` · `kb-doc.restore` · `kb-doc.update` |
-| `agent-plan` | `agent-plan.approve` · `agent-plan.enter` · `agent-plan.exit` · `agent-plan.reject` |
-| `employee_duty` | `employee_duty.charter.create` · `employee_duty.charter.delete` · `employee_duty.charter.run` · `employee_duty.charter.toggle` · `employee_duty.charter.update` |
-| `change_ledger` | `change_ledger.rollback` |
-| `employee-delegation` | `employee-delegation.accept` · `employee-delegation.cancel` · `employee-delegation.complete` · `employee-delegation.propose` · `employee-delegation.reject` |
-| `approval_delegation` | `approval_delegation.create` · `approval_delegation.delete` · `approval_delegation.notify` · `approval_delegation.reminder` · `approval_delegation.update` |
-| `shift_handoff` | `shift_handoff.ack` · `shift_handoff.create` · `shift_handoff.publish` · `shift_handoff.update` |
-| `onboarding` | `onboarding.run_cancel` · `onboarding.run_complete` · `onboarding.run_create` · `onboarding.run_created` · `onboarding.run_item_update` · `onboarding.template_create` · `onboarding.template_delete` · `onboarding.template_update` |
-| `agent_feedback` | `agent_feedback.create` · `agent_feedback.delete` · `agent_feedback.update` |
-| `prompt_template` | `prompt_template.archive` · `prompt_template.clone` · `prompt_template.create` · `prompt_template.favorite` · `prompt_template.unfavorite` · `prompt_template.update` · `prompt_template.use` |
-| `kb_ingest` | `kb_ingest.create` · `kb_ingest.delete` · `kb_ingest.purge` · `kb_ingest.resync` |
-| `doc_review` | `doc_review.ensure` · `doc_review.review` · `doc_review.snooze` · `doc_review.update` |
-| `privacy` | `privacy.request.approve` · `privacy.request.create` · `privacy.request.execute` · `privacy.request.reject` |
-| `meeting_note` | `meeting_note.create` · `meeting_note.create_task` · `meeting_note.delete` · `meeting_note.finalize` · `meeting_note.update` |
 
 补充约定：
 

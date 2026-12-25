@@ -3,7 +3,6 @@
 
 export default {
   'evalCandidatePool.title': '线上失败评测候选池',
-  'evalCandidatePool.description': '汇总线上失败与差评反馈的脱敏候选，评审后接受入评测集或驳回。',
   'evalCandidatePool.refresh': '刷新',
   'evalCandidatePool.syncFromFeedback': '从差评反馈生成',
   'evalCandidatePool.syncCreated': '已生成 {{created}} 条候选，跳过 {{skipped}} 条重复来源',
@@ -13,7 +12,6 @@ export default {
   'evalCandidatePool.adminOnly': '仅管理员可管理评测候选池',
   'evalCandidatePool.filter.status': '状态',
   'evalCandidatePool.filter.source': '来源',
-  'evalCandidatePool.filter.all': '全部',
   'evalCandidatePool.status.pending': '待评审',
   'evalCandidatePool.status.accepted': '已入集',
   'evalCandidatePool.status.rejected': '已驳回',

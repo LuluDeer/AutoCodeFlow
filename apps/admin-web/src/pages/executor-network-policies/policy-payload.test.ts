@@ -22,7 +22,7 @@ const ROW: ExecutorNetworkPolicyView = {
 };
 
 describe('buildUpsertPayload', () => {
-  it('executor 层：inherit 省略字段，clear 发送显式 null', () => {
+  it('executor scope: inherit omits fields, clear sends explicit null', () => {
     const values = initialPolicyFormValues(ROW);
     values.proxyMode = 'clear';
     values.noProxyMode = 'inherit';
@@ -35,7 +35,7 @@ describe('buildUpsertPayload', () => {
     expect('allowHosts' in payload).toBe(false);
   });
 
-  it('global 层：空字符串归一化为 null，CA 留空省略键，allowHosts 去空格', () => {
+  it('global scope: empty string becomes null, blank CA omitted, allowHosts trimmed', () => {
     const values = initialPolicyFormValues(null);
     values.proxyUrl = ' http://proxy.internal:8080 ';
     values.allowHosts = [' a.example.com ', ' '];
@@ -45,7 +45,7 @@ describe('buildUpsertPayload', () => {
     expect(payload.allowHosts).toEqual(['a.example.com']);
   });
 
-  it('global 层 CA：custom 留空省略键（保留现有证书），clear 显式发 null', () => {
+  it('global scope CA: custom blank omits key, clear sends explicit null', () => {
     const values = initialPolicyFormValues(ROW, 'global');
     const keep = buildUpsertPayload('global', values);
     expect('caCert' in keep).toBe(false);

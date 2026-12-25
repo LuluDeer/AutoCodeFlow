@@ -60,7 +60,7 @@ export function TimelineEditor({ value, onChange, disabled }: EditorProps<Incide
     onChange(next);
   };
   return (
-    <Space direction="vertical" style={{ width: '100%' }} size={8}>
+    <Space orientation="vertical" style={{ width: '100%' }} size={8}>
       {value.map((row, idx) => (
         <Card
           key={`${idx}-${row.at}`}
@@ -73,7 +73,7 @@ export function TimelineEditor({ value, onChange, disabled }: EditorProps<Incide
           }
           title={`#${idx + 1}`}
         >
-          <Space direction="vertical" style={{ width: '100%' }} size={6}>
+          <Space orientation="vertical" style={{ width: '100%' }} size={6}>
             <Input
               disabled={disabled}
               placeholder={t('incidentPostmortems.detail.at')}
@@ -109,7 +109,7 @@ export function RootCausesEditor({ value, onChange, disabled }: EditorProps<Inci
     onChange(value.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
   };
   return (
-    <Space direction="vertical" style={{ width: '100%' }} size={8}>
+    <Space orientation="vertical" style={{ width: '100%' }} size={8}>
       {value.map((row, idx) => (
         <Card
           key={idx}
@@ -122,7 +122,7 @@ export function RootCausesEditor({ value, onChange, disabled }: EditorProps<Inci
           }
           title={`#${idx + 1}`}
         >
-          <Space direction="vertical" style={{ width: '100%' }} size={6}>
+          <Space orientation="vertical" style={{ width: '100%' }} size={6}>
             <Input
               disabled={disabled}
               placeholder={t('incidentPostmortems.detail.mechanismField')}
@@ -159,7 +159,7 @@ export function GuardrailsEditor({ value, onChange, disabled }: EditorProps<Inci
     onChange(value.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
   };
   return (
-    <Space direction="vertical" style={{ width: '100%' }} size={8}>
+    <Space orientation="vertical" style={{ width: '100%' }} size={8}>
       {value.map((row, idx) => (
         <Card
           key={idx}
@@ -172,7 +172,7 @@ export function GuardrailsEditor({ value, onChange, disabled }: EditorProps<Inci
           }
           title={`#${idx + 1}`}
         >
-          <Space direction="vertical" style={{ width: '100%' }} size={6}>
+          <Space orientation="vertical" style={{ width: '100%' }} size={6}>
             <Input
               disabled={disabled}
               placeholder={t('incidentPostmortems.detail.guardrailTitle')}

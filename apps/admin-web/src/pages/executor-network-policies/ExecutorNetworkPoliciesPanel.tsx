@@ -256,7 +256,7 @@ export default function ExecutorNetworkPoliciesPanel() {
   };
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       {loadError ? (
         <StateError error={loadError} onRetry={() => void load()} />
       ) : null}
@@ -369,7 +369,7 @@ export default function ExecutorNetworkPoliciesPanel() {
       </Card>
 
       <Drawer
-        width={640}
+        size={640}
         open={overrideOpen}
         title={
           overrideTarget

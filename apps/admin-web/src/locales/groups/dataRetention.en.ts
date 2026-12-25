@@ -2,14 +2,11 @@
 // 与 dataRetention.zh.ts 键集合逐字一致。
 
 export default {
-  'nav.dataRetention': 'Data Retention',
-  'palette.pageNav.dataRetentionDesc': 'Configure retention periods, legal holds, and on-demand sweeps',
   'dataRetention.title': 'Data Retention & Legal Holds',
   'dataRetention.description':
     'Configure retention days per data class, create legal holds to block purges, and run batched sweeps on demand.',
   'dataRetention.refreshLabel': 'Refresh',
   'dataRetention.loadFailed': 'Failed to load data retention configuration',
-  'dataRetention.actionSuccess': 'Done',
   'dataRetention.actionFailed': 'Operation failed; please try again',
   'dataRetention.policies.title': 'Retention Policies',
   'dataRetention.policies.empty': 'No retention policies configured yet',
@@ -45,7 +42,6 @@ export default {
   'dataRetention.holds.subjectType.user': 'User',
   'dataRetention.holds.subjectType.task': 'Task',
   'dataRetention.holds.subjectType.employee': 'Employee',
-  'dataRetention.holds.create.title': 'Create Legal Hold',
   'dataRetention.holds.create.subjectId': 'Subject ID',
   'dataRetention.holds.create.subjectIdRequired': 'Enter a subject ID',
   'dataRetention.holds.create.reason': 'Reason',
@@ -59,7 +55,6 @@ export default {
   'dataRetention.sweep.dryRunHint': 'Dry run counts expired and hold-protected rows without deleting anything.',
   'dataRetention.sweep.run': 'Run sweep',
   'dataRetention.sweep.running': 'Sweeping…',
-  'dataRetention.sweep.result': 'Sweep Results',
   'dataRetention.sweep.noResult': 'No sweep has been run yet',
   'dataRetention.sweep.columns.dataClass': 'Data class',
   'dataRetention.sweep.columns.deleted': 'Deleted / Projected',

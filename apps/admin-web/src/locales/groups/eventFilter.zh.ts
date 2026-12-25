@@ -14,7 +14,6 @@ export default {
   'eventFilter.col.op': '操作符',
   'eventFilter.col.values': '值（逗号分隔）',
   'eventFilter.valuesPlaceholder': '输入一个或多个值，以逗号分隔',
-  'eventFilter.valuesDisabled': 'exists 操作符无需填写值',
   'eventFilter.valueHint': '最多 {{max}} 个值，每个值不超过 {{len}} 个字符',
   'eventFilter.limitClauses': '最多 {{max}} 条条件',
 
@@ -32,7 +31,6 @@ export default {
   'eventFilter.op.nin': '不包含于',
   'eventFilter.op.exists': '字段存在',
 
-  'eventFilter.error.invalid': '过滤条件不合法，请检查字段、操作符与取值上限',
   'eventFilter.error.valueTooLong': '单个值不能超过 {{len}} 个字符',
   'eventFilter.error.tooManyValues': '单条条件最多 {{max}} 个值',
 };

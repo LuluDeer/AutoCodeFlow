@@ -1,8 +1,13 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, EntityManager, Repository } from "typeorm";
 
 import { privacyError } from "./privacy.errors";
+import {
+  guardDistinctApprover,
+  resolveSodSelfApprovalPolicy,
+} from "../../common/authz/sod.util";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { AuditService } from "../audit/audit.service";
 import { UserRole } from "../users/entities/user.entity";
@@ -64,7 +69,8 @@ type Row = Record<string, unknown>;
  *  - 导出：本人可申请；快照只含白名单字段，单条字符串截断，分区限行，
  *    总量超 5MB 时按分区收缩，收缩到底仍超限才拒绝。
  *  - 删除：仅 ADMIN 可发起，必须带逐字确认串 "ERASE <subjectUserId>"；
- *    审批必须是另一名管理员（双人），执行在单个事务内完成匿名化，任何一步
+ *    审批走统一 SoD 自批拦截（默认 enforce 必须另一名管理员；warn 仅审计），
+ *    执行在单个事务内完成匿名化，任何一步
  *    失败整事务回滚并把请求记 failed + errorMessage。
  *  - 审计事实不删：audit_logs 是 append-only（迁移 1790000000006 的触发器
  *    在 UPDATE/DELETE 上抛错），故 erasure 只清点其数量并在摘要里声明
@@ -87,6 +93,8 @@ export class PrivacyService {
     private readonly dataSource: DataSource,
     @Optional()
     private readonly audit: AuditService | null = null,
+    @Optional()
+    private readonly config?: ConfigService | null,
   ) {}
 
   // ── 读面 ──────────────────────────────────────────────────────────────
@@ -219,8 +227,8 @@ export class PrivacyService {
    *
    * - 仅 ADMIN（控制器已用 @Roles 门控，service 再断一次以覆盖直调）。
    * - 只有 pending 可批（否则 409）。
-   * - erasure 必须另一名管理员审批（自批 403）；export 允许自批，便于
-   *   「同一管理员申请 — 审批 — 执行」一条链走完。
+   * - erasure 走统一 SoD 自批拦截（默认 enforce 阻断自批；warn 仅审计）；
+   *   export 允许自批，便于「同一管理员申请 — 审批 — 执行」一条链走完。
    */
   async approve(user: AuthUser, id: string): Promise<PrivacyRequestViewDto> {
     this.assertAdmin(user);
@@ -233,8 +241,16 @@ export class PrivacyService {
         action: "approve",
       });
     }
-    if (row.type === "erasure" && row.requestedByUserId === String(user.id)) {
-      throw privacyError("PRIVACY_SELF_APPROVAL", { id });
+    if (row.type === "erasure") {
+      await guardDistinctApprover({
+        actorUserId: user.id,
+        requesterUserId: row.requestedByUserId,
+        actorRole: user.role,
+        policy: resolveSodSelfApprovalPolicy(this.config, "privacy_request"),
+        resourceId: id,
+        writeAudit: (action, detail) =>
+          this.writeAudit(user, action, id, detail),
+      });
     }
 
     const updated = await this.requests.update(

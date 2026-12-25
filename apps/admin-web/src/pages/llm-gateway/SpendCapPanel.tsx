@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { groupDigits } from '../../utils/number-format';
 import {
   Alert,
   Button,
@@ -234,7 +235,7 @@ export default function SpendCapPanel() {
       title: t('llmGatewaySpend.col.capMicroUsd'),
       dataIndex: 'spendCapMicroUsd',
       key: 'spendCapMicroUsd',
-      render: (v: number | null | undefined) => (v == null ? '—' : v.toLocaleString()),
+      render: (v: number | null | undefined) => (v == null ? '—' : groupDigits(v)),
     },
     {
       title: t('llmGatewaySpend.col.actions'),
@@ -281,13 +282,13 @@ export default function SpendCapPanel() {
       title: t('llmGatewaySpend.col.capMicroUsd'),
       dataIndex: 'capMicroUsd',
       key: 'capMicroUsd',
-      render: (v: number | null) => (v == null ? '—' : v.toLocaleString()),
+      render: (v: number | null) => (v == null ? '—' : groupDigits(v)),
     },
     {
       title: t('llmGatewaySpend.col.spendMicroUsd'),
       dataIndex: 'spendMicroUsd',
       key: 'spendMicroUsd',
-      render: (v: number) => v.toLocaleString(),
+      render: (v: number) => groupDigits(v),
     },
     {
       title: t('llmGatewaySpend.col.callCount'),
@@ -297,7 +298,7 @@ export default function SpendCapPanel() {
   ];
 
   if (!admin) {
-    return <Alert type="warning" showIcon message={t('llmGatewaySpend.msg.noPermission')} />;
+    return <Alert type="warning" showIcon title={t('llmGatewaySpend.msg.noPermission')} />;
   }
 
   return (
@@ -325,8 +326,7 @@ export default function SpendCapPanel() {
 
       <Card title={t('llmGatewaySpend.pricesTitle')}>
         <Typography.Paragraph type="secondary">
-          {t('llmGatewaySpend.pricesDesc')}
-          {`（${t('llmGatewaySpend.hint.microUsd')}）`}
+          {t('llmGatewaySpend.pricesDesc')} {t('llmGatewaySpend.hint.microUsd')}
         </Typography.Paragraph>
         <Form
           form={priceForm}
@@ -440,7 +440,7 @@ export default function SpendCapPanel() {
           });
         }}
       >
-        <Space direction="vertical" style={{ width: '100%' }} size="middle">
+        <Space orientation="vertical" style={{ width: '100%' }} size="middle">
           <div>
             <div>{t('llmGatewaySpend.field.period')}</div>
             <Select<LlmBudgetPeriod>

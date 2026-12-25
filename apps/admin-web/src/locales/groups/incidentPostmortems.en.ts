@@ -4,7 +4,6 @@
 export default {
   'incidentPostmortems.title': 'Incident Postmortems',
   'incidentPostmortems.description': 'Capture postmortems with executive summary, mechanism, guardrail gaps, new guardrails, timeline, and action items.',
-  'incidentPostmortems.navTitle': 'Incident Postmortems',
   'incidentPostmortems.empty': 'No incident postmortems yet',
   'incidentPostmortems.loadFailed': 'Failed to load incident postmortems',
   'incidentPostmortems.actionSuccess': 'Action succeeded',
@@ -14,7 +13,6 @@ export default {
   'incidentPostmortems.action.detail': 'Detail',
   'incidentPostmortems.action.publish': 'Publish',
   'incidentPostmortems.action.save': 'Save',
-  'incidentPostmortems.action.applyTemplate': 'Apply template hints',
   'incidentPostmortems.action.add': 'Add',
   'incidentPostmortems.action.remove': 'Remove',
   'incidentPostmortems.publishConfirm': 'Published postmortem body becomes read-only. Publish now?',
@@ -47,7 +45,6 @@ export default {
   'incidentPostmortems.create.summaryPlaceholder': 'What broke, plain root cause, why it escaped, lasting lesson',
   'incidentPostmortems.detail.title': 'Postmortem detail',
   'incidentPostmortems.detail.basicInfo': 'Basics and executive summary',
-  'incidentPostmortems.detail.summary': 'Executive summary',
   'incidentPostmortems.detail.summaryPrompt': 'Readable in 30 seconds: what broke, root cause, why it escaped, lasting lesson.',
   'incidentPostmortems.detail.mechanism': 'Mechanism and root causes',
   'incidentPostmortems.detail.mechanismHint': 'Record the defect mechanism (mechanism) and category (category).',
@@ -75,7 +72,5 @@ export default {
   'incidentPostmortems.item.title': 'Action title',
   'incidentPostmortems.item.owner': 'Owner',
   'incidentPostmortems.item.dueAt': 'Due date',
-  'incidentPostmortems.item.status': 'Status',
-  'incidentPostmortems.item.linkedTaskId': 'Linked existing task id',
   'incidentPostmortems.item.linkedTaskPlaceholder': 'Optional: existing task id',
 };

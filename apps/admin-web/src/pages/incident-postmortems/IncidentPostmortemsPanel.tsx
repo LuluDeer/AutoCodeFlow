@@ -122,12 +122,14 @@ export default function IncidentPostmortemsPanel() {
         dataIndex: 'title',
         key: 'title',
         render: (value: string, record) => (
-          <a
+          <Button
+            type="link"
             data-testid={`incident-postmortem-open-${record.id}`}
             onClick={() => setDetailId(record.id)}
+            style={{ padding: 0, height: 'auto' }}
           >
             {value}
-          </a>
+          </Button>
         ),
       },
       {

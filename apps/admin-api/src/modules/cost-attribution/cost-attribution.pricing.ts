@@ -138,7 +138,7 @@ export function loadModelPriceRows(
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
     const parsed = priceRowToModelPrice(raw as Record<string, unknown>);
     if (parsed) {
-      putIntoBook(book, parsed.provider, parsed.model, parsed.price, true);
+      putIntoBook(book, parsed.provider, parsed.model, parsed.price, false);
     }
   }
   return book;

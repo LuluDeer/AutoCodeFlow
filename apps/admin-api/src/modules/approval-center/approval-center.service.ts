@@ -8,6 +8,10 @@ import { DataSource, Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+import {
+  guardDistinctApprover,
+  resolveSodSelfApprovalPolicy,
+} from "../../common/authz/sod.util";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import {
   clampPage,
@@ -124,6 +128,30 @@ export class ApprovalCenterService {
       this.moduleRef?.get(EmployeeGrantRequestService, { strict: false }) ??
       null
     );
+  }
+
+  /**
+   * W17-1：读员工授权申请的申请人 userId（审批中心 SoD 前置校验用）。
+   * 查询失败返回 null，交给底层 EmployeeGrantRequestService 的权威校验兜底。
+   */
+  private async findGrantRequestRequesterUserId(
+    id: string,
+  ): Promise<string | number | null> {
+    try {
+      const rows = await this.dataSource.query(
+        `SELECT "user_id" AS "userId" FROM "employee_grant_request" WHERE "id" = $1 LIMIT 1`,
+        [id],
+      );
+      const row = Array.isArray(rows)
+        ? (rows[0] as { userId?: unknown } | undefined)
+        : undefined;
+      const value = row?.userId;
+      return typeof value === "number" || typeof value === "string"
+        ? value
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   /** 惰性解析 agent-jobs 队列（W3-4：审批批量决策后显式恢复入队）。 */
@@ -616,7 +644,26 @@ export class ApprovalCenterService {
         }
         const dto = { note: reason };
         if (decision === "approve") {
-          await grantSvc.approve(id, dto, user);
+          // W17-1：审批中心入口先过统一 SoD 自批拦截；底层 approve 已有同一
+          // 校验，用 sodChecked 告知以免重复审计。
+          const requesterUserId =
+            await this.findGrantRequestRequesterUserId(id);
+          const sodChecked = requesterUserId !== null;
+          if (sodChecked) {
+            await guardDistinctApprover({
+              actorUserId: user.id,
+              requesterUserId,
+              actorRole: user.role,
+              policy: resolveSodSelfApprovalPolicy(
+                this.config,
+                "employee_grant_request",
+              ),
+              resourceId: id,
+              writeAudit: (action, detail) =>
+                this.writeAudit({ user, action, resourceId: id, detail }),
+            });
+          }
+          await grantSvc.approve(id, dto, user, { sodChecked });
         } else {
           await grantSvc.reject(id, dto, user);
         }

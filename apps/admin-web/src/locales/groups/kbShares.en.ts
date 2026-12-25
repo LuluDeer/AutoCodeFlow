@@ -2,8 +2,6 @@
 // Key set must stay identical to kbShares.zh.ts.
 
 export default {
-  'nav.kbShares': 'Document Shares',
-  'palette.pageNav.kbSharesDesc': 'Manage immutable snapshot share links for knowledge base docs',
   'kbShares.title': 'Document Shares',
   'kbShares.description': 'Create immutable snapshot share links for knowledge base documents, with TTL adjustment, revoke, restore and public preview.',
   'kbShares.refresh': 'Refresh',
@@ -25,7 +23,6 @@ export default {
   'kbShares.action.revoke': 'Revoke',
   'kbShares.action.restore': 'Restore',
   'kbShares.action.delete': 'Delete',
-  'kbShares.action.preview': 'Preview',
   'kbShares.action.submit': 'OK',
   'kbShares.action.close': 'Close',
   'kbShares.action.cancel': 'Cancel',

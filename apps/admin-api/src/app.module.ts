@@ -156,23 +156,14 @@ import { WorkbenchPinsModule } from "./modules/workbench-pins/workbench-pins.mod
 // 团队提示词库 / 知识库文档复审 / 隐私请求 / 会议纪要）。知识库网页导入挂在既有
 // KnowledgeBaseModule 内，无需在此新增。
 import { ApprovalDelegationModule } from "./modules/approval-delegation/approval-delegation.module";
-import { ShiftHandoffModule } from "./modules/shift-handoff/shift-handoff.module";
-import { OnboardingModule } from "./modules/onboarding/onboarding.module";
 import { AgentFeedbackModule } from "./modules/agent-feedback/agent-feedback.module";
 import { SearchModule } from "./modules/search/search.module";
-import { PromptLibraryModule } from "./modules/prompt-library/prompt-library.module";
 import { DocReviewModule } from "./modules/doc-review/doc-review.module";
 import { PrivacyModule } from "./modules/privacy/privacy.module";
-import { MeetingNotesModule } from "./modules/meeting-notes/meeting-notes.module";
 // R44 Wave 7：企业场景与员工需求第二辑（公告回执 / 采集定时同步[挂 KnowledgeBaseModule] /
 // 内容护栏 / 员工评测 / 换班审批 / 反馈箱 / 文档评论 / 服务台 / 合规巡检 / 个人自动化）。
-import { AnnouncementsModule } from "./modules/announcements/announcements.module";
 import { GuardrailsModule } from "./modules/guardrails/guardrails.module";
 import { AgentEvalsModule } from "./modules/agent-evals/agent-evals.module";
-import { ShiftSwapModule } from "./modules/shift-swap/shift-swap.module";
-import { UserFeedbackModule } from "./modules/user-feedback/user-feedback.module";
-import { KbCommentsModule } from "./modules/kb-comments/kb-comments.module";
-import { ServiceRequestsModule } from "./modules/service-requests/service-requests.module";
 import { ComplianceChecksModule } from "./modules/compliance-checks/compliance-checks.module";
 import { PersonalAutomationsModule } from "./modules/personal-automations/personal-automations.module";
 import { OperationQualityModule } from "./modules/operation-quality/operation-quality.module";
@@ -181,6 +172,7 @@ import { KbSharesModule } from "./modules/kb-shares/kb-share.module";
 import { IncidentPostmortemsModule } from "./modules/incident-postmortems/incident-postmortems.module";
 import { DataRetentionModule } from "./modules/data-retention/data-retention.module";
 import { CostAttributionModule } from "./modules/cost-attribution/cost-attribution.module";
+import { LoopGuardModule } from "./modules/loop-guard/loop-guard.module";
 import { ExecutorNetworkPolicyModule } from "./modules/executors/network-policy/executor-network-policy.module";
 import { KbRetrievalModule } from "./modules/kb-retrieval/kb-retrieval.module";
 import { ScimModule } from "./modules/scim/scim.module";
@@ -1048,21 +1040,12 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     MyTodoModule,
     WorkbenchPinsModule,
     ApprovalDelegationModule,
-    ShiftHandoffModule,
-    OnboardingModule,
     AgentFeedbackModule,
     SearchModule,
-    PromptLibraryModule,
     DocReviewModule,
     PrivacyModule,
-    MeetingNotesModule,
-    AnnouncementsModule,
     GuardrailsModule,
     AgentEvalsModule,
-    ShiftSwapModule,
-    UserFeedbackModule,
-    KbCommentsModule,
-    ServiceRequestsModule,
     ComplianceChecksModule,
     PersonalAutomationsModule,
     OperationQualityModule,
@@ -1071,6 +1054,7 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     IncidentPostmortemsModule,
     DataRetentionModule,
     CostAttributionModule,
+    LoopGuardModule,
     ExecutorNetworkPolicyModule,
     KbRetrievalModule,
     ScimModule,

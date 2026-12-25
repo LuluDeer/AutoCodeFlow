@@ -16,7 +16,6 @@ export default {
   'eventFilter.col.op': 'Operator',
   'eventFilter.col.values': 'Values (comma separated)',
   'eventFilter.valuesPlaceholder': 'Enter one or more values separated by commas',
-  'eventFilter.valuesDisabled': 'No value needed for the exists operator',
   'eventFilter.valueHint': 'At most {{max}} values, each up to {{len}} characters',
   'eventFilter.limitClauses': 'At most {{max}} conditions',
 
@@ -34,8 +33,6 @@ export default {
   'eventFilter.op.nin': 'Not in',
   'eventFilter.op.exists': 'Exists',
 
-  'eventFilter.error.invalid':
-    'Invalid filter condition; check fields, operators and value limits',
   'eventFilter.error.valueTooLong': 'Each value must be at most {{len}} characters',
   'eventFilter.error.tooManyValues': 'At most {{max}} values per condition',
 };

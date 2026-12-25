@@ -62,7 +62,7 @@ export default function KbSharePreviewModal({ open, initialToken, onClose }: Pro
       footer={null}
       width={720}
     >
-      <Space direction="vertical" style={{ width: '100%' }} size={12}>
+      <Space orientation="vertical" style={{ width: '100%' }} size={12}>
         <Typography.Text type="secondary">{t('kbShares.preview.hint')}</Typography.Text>
         <Space.Compact style={{ width: '100%' }}>
           <Input
@@ -79,7 +79,7 @@ export default function KbSharePreviewModal({ open, initialToken, onClose }: Pro
           <Alert
             type="error"
             showIcon
-            message={errorText}
+            title={errorText}
             data-testid="kb-share-preview-error"
           />
         )}

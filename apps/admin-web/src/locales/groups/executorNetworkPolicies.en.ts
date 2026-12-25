@@ -5,7 +5,6 @@ export default {
   'executorNetworkPolicies.title': 'Executor Network Policies',
   'executorNetworkPolicies.description': 'Configure egress proxy, CA certificates, and allowed hosts for executors: global baseline with per-executor overrides.',
   'executorNetworkPolicies.refreshLabel': 'Refresh',
-  'executorNetworkPolicies.loadFailed': 'Failed to load executor network policies',
   'executorNetworkPolicies.actionSuccess': 'Saved successfully',
   'executorNetworkPolicies.actionFailed': 'Operation failed, please try again later',
   'executorNetworkPolicies.global.title': 'Global Egress Policy',

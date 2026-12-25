@@ -237,7 +237,7 @@ export default function EvalCandidatePoolPanel() {
       title: t('evalCandidatePool.column.summary'),
       dataIndex: 'problemSummary',
       render: (value: string, row) => (
-        <Space direction="vertical" size={2} style={{ maxWidth: 560 }}>
+        <Space orientation="vertical" size={2} style={{ maxWidth: 560 }}>
           <Typography.Paragraph ellipsis={{ tooltip: value, rows: 2 }} style={{ marginBottom: 0 }}>
             {value}
           </Typography.Paragraph>
@@ -312,9 +312,9 @@ export default function EvalCandidatePoolPanel() {
   ];
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       {!admin ? (
-        <Alert type="warning" showIcon message={t('evalCandidatePool.adminOnly')} />
+        <Alert type="warning" showIcon title={t('evalCandidatePool.adminOnly')} />
       ) : null}
 
       <Card size="small" title={t('evalCandidatePool.stats.title')}>

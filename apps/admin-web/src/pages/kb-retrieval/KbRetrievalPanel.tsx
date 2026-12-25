@@ -89,7 +89,7 @@ export default function KbRetrievalPanel() {
     <div data-testid="kb-retrieval-panel">
       <Card size="small" style={{ marginBottom: 16 }}>
         <form onSubmit={handleSubmit}>
-          <Space direction="vertical" style={{ width: '100%' }} size="middle">
+          <Space orientation="vertical" style={{ width: '100%' }} size="middle">
             <div>
               <Typography.Text strong>{t('kbRetrieval.queryLabel')}</Typography.Text>
               <Input.TextArea
@@ -168,7 +168,7 @@ export default function KbRetrievalPanel() {
         <Alert
           type="info"
           showIcon
-          message={t('kbRetrieval.noHitTitle')}
+          title={t('kbRetrieval.noHitTitle')}
           description={
             <div data-testid="kb-retrieval-no-hit">
               <div>{result.answer}</div>

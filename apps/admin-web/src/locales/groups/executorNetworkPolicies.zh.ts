@@ -5,7 +5,6 @@ export default {
   'executorNetworkPolicies.title': '执行器出网策略',
   'executorNetworkPolicies.description': '配置执行器出网的代理、CA 证书与白名单主机：全局策略作基线，按执行器覆写优先。',
   'executorNetworkPolicies.refreshLabel': '刷新',
-  'executorNetworkPolicies.loadFailed': '加载执行器出网策略失败',
   'executorNetworkPolicies.actionSuccess': '保存成功',
   'executorNetworkPolicies.actionFailed': '操作失败，请稍后重试',
   'executorNetworkPolicies.global.title': '全局出网策略',

@@ -1,3 +1,5 @@
+import { groupDigits } from '../../utils/number-format';
+
 /**
  * 金额展示纯函数：微美元 bigint 字符串 → USD 文本（不编造、不四舍五入掩盖小额）。
  *
@@ -11,7 +13,7 @@ export function formatMicroUsd(microUsd: string | undefined | null): string {
   const abs = negative ? -value : value;
   const whole = abs / 1_000_000n;
   const frac = String(abs % 1_000_000n).padStart(6, '0').replace(/0+$/, '');
-  const formattedWhole = whole.toLocaleString('en-US');
+  const formattedWhole = groupDigits(Number(whole));
   return `${negative ? '-' : ''}$${formattedWhole}${frac ? `.${frac}` : ''}`;
 }
 

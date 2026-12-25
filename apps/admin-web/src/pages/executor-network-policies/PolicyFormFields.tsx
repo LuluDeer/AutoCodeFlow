@@ -48,7 +48,7 @@ export default function PolicyFormFields({
   return (
     <Form form={form} layout="vertical">
       <Form.Item label={t('executorNetworkPolicies.fields.proxyUrl')}>
-        <Space direction="vertical" style={{ width: '100%' }} size={4}>
+        <Space orientation="vertical" style={{ width: '100%' }} size={4}>
           {scope === 'executor' ? modeSelect('proxyMode') : null}
           {proxyMode !== 'inherit' || scope === 'global' ? (
             <Form.Item
@@ -80,7 +80,7 @@ export default function PolicyFormFields({
       </Form.Item>
 
       <Form.Item label={t('executorNetworkPolicies.fields.noProxy')}>
-        <Space direction="vertical" style={{ width: '100%' }} size={4}>
+        <Space orientation="vertical" style={{ width: '100%' }} size={4}>
           {scope === 'executor' ? modeSelect('noProxyMode') : null}
           {noProxyMode !== 'inherit' || scope === 'global' ? (
             <Form.Item name="noProxy" noStyle>
@@ -98,7 +98,7 @@ export default function PolicyFormFields({
         label={t('executorNetworkPolicies.fields.caCert')}
         extra={caCertConfigured ? t('executorNetworkPolicies.fields.caCertConfigured') : undefined}
       >
-        <Space direction="vertical" style={{ width: '100%' }} size={4}>
+        <Space orientation="vertical" style={{ width: '100%' }} size={4}>
           {modeSelect('caMode', caModes)}
           {caMode !== 'inherit' || scope === 'global' ? (
             <Form.Item name="caCert" noStyle>
@@ -115,7 +115,7 @@ export default function PolicyFormFields({
       </Form.Item>
 
       <Form.Item label={t('executorNetworkPolicies.fields.allowHosts')}>
-        <Space direction="vertical" style={{ width: '100%' }} size={4}>
+        <Space orientation="vertical" style={{ width: '100%' }} size={4}>
           {scope === 'executor' ? modeSelect('allowMode') : null}
           {allowMode !== 'inherit' || scope === 'global' ? (
             <Form.Item
@@ -139,7 +139,7 @@ export default function PolicyFormFields({
               <Select
                 mode="tags"
                 open={false}
-                suffixIcon={null}
+                suffix={null}
                 placeholder={t('executorNetworkPolicies.fields.allowHostsPlaceholder')}
                 tokenSeparators={[',', ' ']}
                 disabled={scope === 'executor' && allowMode === 'clear'}

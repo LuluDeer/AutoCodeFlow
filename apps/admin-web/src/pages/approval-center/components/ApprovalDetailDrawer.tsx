@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../../utils/timeFormat';
 import type { ApprovalItem } from '../types';
+import { SelfApprovalNotice } from './SelfApprovalNotice';
 
 /**
  * 待办详情抽屉：展示标题 / 摘要 / 发起人 / 目标员工 / 时间与催办徽标；
@@ -33,6 +34,7 @@ export function ApprovalDetailDrawer({
       size={420}
     >
       <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+        <SelfApprovalNotice />
         <div>
           <Typography.Text type="secondary">{sourceLabel}</Typography.Text>
           <Typography.Title level={4} style={{ margin: '4px 0 0' }}>

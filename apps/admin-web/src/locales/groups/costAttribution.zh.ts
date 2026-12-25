@@ -1,8 +1,6 @@
 // i18n 分组词条（zh）——单元 `costAttribution`（W16-10 成本按项目/团队分摊）。
 // 单一事实源：本文件；新增词条写在这里，勿写回 shell/zh.ts（barrel 只做合并）。
 export default {
-  'nav.costAttribution': '成本分摊',
-  'palette.pageNav.costAttributionDesc': '按项目、团队或员工归因 LLM 网关调用成本',
   'costAttribution.title': '成本分摊',
   'costAttribution.description':
     '基于 LLM 网关成功调用台账与既有项目/成员归属关系做只读查询时归因。成本按微美元整数计算；未命中单价的调用金额记 0 并单独统计，不编造金额。',

@@ -241,7 +241,7 @@ export default function ScimPanel() {
   const baseUrl = `${apiOrigin}${status?.basePath ?? '/api/scim/v2'}`;
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       {loadError ? (
         <StateError
           error={loadError}
@@ -288,7 +288,7 @@ export default function ScimPanel() {
             />
           </Col>
         </Row>
-        <Space direction="vertical" size={8} style={{ width: '100%', marginTop: 16 }}>
+        <Space orientation="vertical" size={8} style={{ width: '100%', marginTop: 16 }}>
           <Space wrap>
             <Typography.Text type="secondary">{t('scim.status.baseUrl')}</Typography.Text>
             <Typography.Text code copyable>
@@ -331,7 +331,7 @@ export default function ScimPanel() {
       </Card>
 
       <Card title={t('scim.guide.title')} size="small">
-        <Space direction="vertical" size={4}>
+        <Space orientation="vertical" size={4}>
           <Typography.Text>{t('scim.guide.step1')}</Typography.Text>
           <Typography.Text>{t('scim.guide.step2')}</Typography.Text>
           <Typography.Text>{t('scim.guide.step3')}</Typography.Text>
@@ -384,11 +384,11 @@ export default function ScimPanel() {
           </Space>
         }
       >
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={12} style={{ width: '100%' }}>
           <Alert
             type="warning"
             showIcon
-            message={t('scim.secret.warning')}
+            title={t('scim.secret.warning')}
             description={t('scim.secret.usageTip')}
           />
           <Input.TextArea

@@ -1,3 +1,4 @@
+import { Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   IsArray,
@@ -140,6 +141,7 @@ export class UpdateIncidentPostmortemDto {
 export class ListIncidentPostmortemsQueryDto {
   @ApiPropertyOptional({ minimum: 1, maximum: 10000, default: 1 })
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   @Max(10000)
@@ -147,6 +149,7 @@ export class ListIncidentPostmortemsQueryDto {
 
   @ApiPropertyOptional({ minimum: 1, maximum: 100, default: 20 })
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   @Max(100)

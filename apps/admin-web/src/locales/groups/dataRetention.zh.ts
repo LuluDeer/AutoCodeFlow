@@ -2,13 +2,10 @@
 // 数据保留页面文案；flat dotted keys，键集合与 dataRetention.en.ts 保持一致。
 
 export default {
-  'nav.dataRetention': '数据保留',
-  'palette.pageNav.dataRetentionDesc': '配置数据保留期、法律保留与立即扫描',
   'dataRetention.title': '数据保留与法律保留',
   'dataRetention.description': '按数据类配置保留天数，建立法律保全以阻止清理，并可按需执行分批扫描。',
   'dataRetention.refreshLabel': '刷新',
   'dataRetention.loadFailed': '加载数据保留配置失败',
-  'dataRetention.actionSuccess': '操作成功',
   'dataRetention.actionFailed': '操作失败，请稍后重试',
   'dataRetention.policies.title': '保留策略',
   'dataRetention.policies.empty': '尚未配置任何保留策略',
@@ -44,7 +41,6 @@ export default {
   'dataRetention.holds.subjectType.user': '用户',
   'dataRetention.holds.subjectType.task': '任务',
   'dataRetention.holds.subjectType.employee': '员工',
-  'dataRetention.holds.create.title': '新建法律保留',
   'dataRetention.holds.create.subjectId': '主体标识',
   'dataRetention.holds.create.subjectIdRequired': '请输入主体标识',
   'dataRetention.holds.create.reason': '保全事由',
@@ -58,7 +54,6 @@ export default {
   'dataRetention.sweep.dryRunHint': '预演只统计过期与受保护行数，不执行删除。',
   'dataRetention.sweep.run': '执行扫描',
   'dataRetention.sweep.running': '扫描中…',
-  'dataRetention.sweep.result': '扫描结果',
   'dataRetention.sweep.noResult': '尚未执行扫描',
   'dataRetention.sweep.columns.dataClass': '数据类',
   'dataRetention.sweep.columns.deleted': '已删除 / 预计删除',

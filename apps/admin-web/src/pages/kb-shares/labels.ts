@@ -30,6 +30,15 @@ export function extractShareToken(input: string): string {
 
 export function httpStatusOf(error: unknown): number | undefined {
   if (!error || typeof error !== 'object') return undefined;
-  const status = (error as { response?: { status?: unknown } }).response?.status;
-  return typeof status === 'number' ? status : undefined;
+  const e = error as {
+    response?: { status?: unknown };
+    __status?: unknown;
+    status?: unknown;
+  };
+  // client.ts 拦截器 reject 的是 response.data 并在其上挂数字型 __status；
+  // 原始 axios error 才有 response.status（兼容两条路径，D1 浏览器验收抓出）。
+  for (const status of [e.__status, e.response?.status, e.status]) {
+    if (typeof status === 'number') return status;
+  }
+  return undefined;
 }

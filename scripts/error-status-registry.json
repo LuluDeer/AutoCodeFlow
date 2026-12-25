@@ -1252,26 +1252,6 @@
         }
       ]
     },
-    "announcements-codes": {
-      "codes": [
-        {
-          "code": "ANNOUNCEMENT_FORBIDDEN",
-          "status": 403
-        },
-        {
-          "code": "ANNOUNCEMENT_INVALID_AUDIENCE",
-          "status": 400
-        },
-        {
-          "code": "ANNOUNCEMENT_INVALID_STATE",
-          "status": 409
-        },
-        {
-          "code": "ANNOUNCEMENT_NOT_FOUND",
-          "status": 404
-        }
-      ]
-    },
     "app-client": {
       "codes": [
         {
@@ -2836,26 +2816,6 @@
         }
       ]
     },
-    "compliance-evidence-codes": {
-      "codes": [
-        {
-          "code": "COMPLIANCE_EVIDENCE_FORBIDDEN",
-          "status": 403
-        },
-        {
-          "code": "COMPLIANCE_EVIDENCE_INVALID_HASH",
-          "status": 400
-        },
-        {
-          "code": "COMPLIANCE_EVIDENCE_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "COMPLIANCE_EVIDENCE_RUN_NOT_FOUND",
-          "status": 404
-        }
-      ]
-    },
     "compliance-waiver-codes": {
       "codes": [
         {
@@ -3740,54 +3700,6 @@
         }
       ]
     },
-    "kb-comment-annotations-codes": {
-      "codes": [
-        {
-          "code": "KB_COMMENT_ANNOTATION_DOC_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "KB_COMMENT_ANNOTATION_FORBIDDEN",
-          "status": 403
-        },
-        {
-          "code": "KB_COMMENT_ANNOTATION_INVALID_ANCHOR",
-          "status": 400
-        },
-        {
-          "code": "KB_COMMENT_ANNOTATION_NOT_FOUND",
-          "status": 404
-        }
-      ]
-    },
-    "kb-comments-codes": {
-      "codes": [
-        {
-          "code": "KB_COMMENT_DEPTH_EXCEEDED",
-          "status": 400
-        },
-        {
-          "code": "KB_COMMENT_DOC_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "KB_COMMENT_FORBIDDEN",
-          "status": 403
-        },
-        {
-          "code": "KB_COMMENT_INVALID_STATE",
-          "status": 409
-        },
-        {
-          "code": "KB_COMMENT_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "KB_COMMENT_PARENT_MISMATCH",
-          "status": 400
-        }
-      ]
-    },
     "kb-doc-codes": {
       "codes": [
         {
@@ -3960,6 +3872,22 @@
         }
       ]
     },
+    "loop-guard-codes": {
+      "codes": [
+        {
+          "code": "LOOP_GUARD_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "LOOP_GUARD_INVALID_CONFIG",
+          "status": 400
+        },
+        {
+          "code": "LOOP_GUARD_SUPPRESSED",
+          "status": 429
+        }
+      ]
+    },
     "mcp-client-codes": {
       "codes": [
         {
@@ -4032,50 +3960,6 @@
         }
       ]
     },
-    "meeting-notes-codes": {
-      "codes": [
-        {
-          "code": "MEETING_CONCLUSION_DUPLICATE",
-          "status": 409
-        },
-        {
-          "code": "MEETING_CONCLUSION_FORBIDDEN",
-          "status": 403
-        },
-        {
-          "code": "MEETING_CONCLUSION_INVALID_CONTENT",
-          "status": 400
-        },
-        {
-          "code": "MEETING_CONCLUSION_INVALID_STATE",
-          "status": 409
-        },
-        {
-          "code": "MEETING_CONCLUSION_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "MEETING_NOTES_FORBIDDEN",
-          "status": 403
-        },
-        {
-          "code": "MEETING_NOTES_INDEX_OUT_OF_RANGE",
-          "status": 400
-        },
-        {
-          "code": "MEETING_NOTES_INVALID_STATE",
-          "status": 409
-        },
-        {
-          "code": "MEETING_NOTES_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "MEETING_NOTES_TASK_CREATE_FAILED",
-          "status": 500
-        }
-      ]
-    },
     "memory-episode-codes": {
       "codes": [
         {
@@ -4116,6 +4000,22 @@
         }
       ]
     },
+    "model-routing-codes": {
+      "codes": [
+        {
+          "code": "MODEL_ROUTING_ALIAS_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "MODEL_ROUTING_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "MODEL_ROUTING_INVALID_VARIANTS",
+          "status": 400
+        }
+      ]
+    },
     "my-todo-codes": {
       "codes": [
         {
@@ -4138,50 +4038,6 @@
     },
     "offboarding-codes": {
       "codes": []
-    },
-    "onboarding-codes": {
-      "codes": [
-        {
-          "code": "ONBOARDING_DUPLICATE_ITEM_KEY",
-          "status": 400
-        },
-        {
-          "code": "ONBOARDING_FORBIDDEN",
-          "status": 403
-        },
-        {
-          "code": "ONBOARDING_INVALID_STATE",
-          "status": 409
-        },
-        {
-          "code": "ONBOARDING_ITEM_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "ONBOARDING_ITEMS_INVALID",
-          "status": 400
-        },
-        {
-          "code": "ONBOARDING_RUN_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "ONBOARDING_TEMPLATE_DISABLED",
-          "status": 409
-        },
-        {
-          "code": "ONBOARDING_TEMPLATE_IN_USE",
-          "status": 409
-        },
-        {
-          "code": "ONBOARDING_TEMPLATE_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "ONBOARDING_USER_INVALID",
-          "status": 400
-        }
-      ]
     },
     "oncall-codes": {
       "codes": [
@@ -4351,30 +4207,6 @@
         }
       ]
     },
-    "prompt-library-codes": {
-      "codes": [
-        {
-          "code": "PROMPT_LIBRARY_ARCHIVED",
-          "status": 409
-        },
-        {
-          "code": "PROMPT_LIBRARY_FORBIDDEN",
-          "status": 403
-        },
-        {
-          "code": "PROMPT_LIBRARY_INVALID_VISIBILITY",
-          "status": 400
-        },
-        {
-          "code": "PROMPT_LIBRARY_MISSING_VARIABLES",
-          "status": 400
-        },
-        {
-          "code": "PROMPT_LIBRARY_NOT_FOUND",
-          "status": 404
-        }
-      ]
-    },
     "run-presets-codes": {
       "codes": [
         {
@@ -4447,120 +4279,20 @@
         }
       ]
     },
-    "service-request-sla-codes": {
-      "codes": [
-        {
-          "code": "SERVICE_REQUEST_SLA_FORBIDDEN",
-          "status": 403
-        },
-        {
-          "code": "SERVICE_REQUEST_SLA_INVALID_STATE",
-          "status": 409
-        }
-      ]
+    "skill-hub-codes": {
+      "codes": []
     },
-    "service-requests-codes": {
+    "sod-codes": {
       "codes": [
         {
-          "code": "SERVICE_REQUEST_DUPLICATE_TEMPLATE",
-          "status": 409
-        },
-        {
-          "code": "SERVICE_REQUEST_FORBIDDEN",
-          "status": 403
-        },
-        {
-          "code": "SERVICE_REQUEST_INVALID_FORM",
-          "status": 400
-        },
-        {
-          "code": "SERVICE_REQUEST_INVALID_STATE",
-          "status": 409
-        },
-        {
-          "code": "SERVICE_REQUEST_INVALID_TEMPLATE",
-          "status": 400
-        },
-        {
-          "code": "SERVICE_REQUEST_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "SERVICE_REQUEST_TEMPLATE_DISABLED",
-          "status": 409
-        },
-        {
-          "code": "SERVICE_REQUEST_TEMPLATE_NOT_FOUND",
-          "status": 404
-        }
-      ]
-    },
-    "shift-handoff-codes": {
-      "codes": [
-        {
-          "code": "SHIFT_HANDOFF_ALREADY_ACK",
-          "status": 409
-        },
-        {
-          "code": "SHIFT_HANDOFF_FORBIDDEN",
-          "status": 403
-        },
-        {
-          "code": "SHIFT_HANDOFF_INVALID_STATE",
-          "status": 409
-        },
-        {
-          "code": "SHIFT_HANDOFF_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "SHIFT_HANDOFF_RECEIVER_INVALID",
-          "status": 400
-        },
-        {
-          "code": "SHIFT_HANDOFF_RECEIVER_REQUIRED",
-          "status": 400
-        }
-      ]
-    },
-    "shift-swap-codes": {
-      "codes": [
-        {
-          "code": "SHIFT_SWAP_FORBIDDEN",
-          "status": 403
-        },
-        {
-          "code": "SHIFT_SWAP_INVALID_STATE",
-          "status": 409
-        },
-        {
-          "code": "SHIFT_SWAP_INVALID_WINDOW",
-          "status": 400
-        },
-        {
-          "code": "SHIFT_SWAP_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "SHIFT_SWAP_OVERRIDE_FAILED",
+          "code": "SOD_MISCONFIGURED",
           "status": 500
         },
         {
-          "code": "SHIFT_SWAP_SCHEDULE_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "SHIFT_SWAP_SELF_TARGET",
-          "status": 400
-        },
-        {
-          "code": "SHIFT_SWAP_TARGET_NOT_FOUND",
-          "status": 404
+          "code": "SOD_SELF_APPROVAL_DENIED",
+          "status": 403
         }
       ]
-    },
-    "skill-hub-codes": {
-      "codes": []
     },
     "task": {
       "codes": [
@@ -4887,30 +4619,6 @@
         {
           "code": "TRIGGER_RUN_NOT_FOUND",
           "status": 404
-        }
-      ]
-    },
-    "user-feedback-codes": {
-      "codes": [
-        {
-          "code": "USER_FEEDBACK_FORBIDDEN",
-          "status": 403
-        },
-        {
-          "code": "USER_FEEDBACK_INVALID_CATEGORY",
-          "status": 400
-        },
-        {
-          "code": "USER_FEEDBACK_INVALID_STATE",
-          "status": 409
-        },
-        {
-          "code": "USER_FEEDBACK_NOT_FOUND",
-          "status": 404
-        },
-        {
-          "code": "USER_FEEDBACK_VOTE_CONFLICT",
-          "status": 409
         }
       ]
     },

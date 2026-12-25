@@ -28,6 +28,9 @@ import { deriveA2aState, type A2aStateView } from "./a2a-state.util";
 import { A2aEmployeeAccessService } from "./a2a-employee-access.service";
 import { A2aCallbackService } from "./a2a-callback.service";
 import type { A2aPrincipal } from "./a2a-auth.util";
+import { loopGuardError } from "../loop-guard/loop-guard.errors";
+import { loopGuardSenderOfPrincipal } from "../loop-guard/loop-guard.util";
+import { LoopGuardService } from "../loop-guard/loop-guard.service";
 import { A2aTask } from "./entities/a2a-task.entity";
 import type {
   A2aCancelTaskRequestDto,
@@ -84,6 +87,7 @@ export class A2aTaskService {
     private readonly agentSessions: AgentSessionService,
     @Optional() private readonly users?: UsersService,
     @Optional() private readonly callback?: A2aCallbackService,
+    @Optional() private readonly loopGuard?: LoopGuardService | null,
   ) {}
 
   /**
@@ -116,6 +120,26 @@ export class A2aTaskService {
       fingerprint,
     );
     if (replay) return this.toCreateResponse(replay, true);
+
+    // W17-3：A2A 回环防护 —— sender=调用方主体，receiver=目标 employeeId。
+    // 放在幂等重放判定之后：重放不消耗窗口计数，也不被回环拒绝。
+    if (this.loopGuard) {
+      const guardConfig = await this.loopGuard.getConfig();
+      const verdict = await this.loopGuard.checkAndHit({
+        sender: loopGuardSenderOfPrincipal(principal),
+        receiver: employeeId,
+        scope: "a2a",
+        windowMs: guardConfig.windowMs,
+        maxTurns: guardConfig.maxTurns,
+        cooldownMs: guardConfig.cooldownMs,
+      });
+      if (!verdict.allowed) {
+        throw loopGuardError("LOOP_GUARD_SUPPRESSED", {
+          reason: verdict.reason ?? "window",
+          retryAfterMs: guardConfig.cooldownMs,
+        });
+      }
+    }
 
     const slaAt = this.slaAtOf(dto.slaMs);
     const dedupeKey = deriveDedupeKey(principal.apiKeyId, idempotencyKey);

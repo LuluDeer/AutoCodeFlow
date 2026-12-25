@@ -3,8 +3,6 @@
 
 export default {
   'evalCandidatePool.title': 'Production Failure Candidate Pool',
-  'evalCandidatePool.description':
-    'Review sanitized candidates from production failures and negative feedback; accept them into an evaluation dataset or reject them.',
   'evalCandidatePool.refresh': 'Refresh',
   'evalCandidatePool.syncFromFeedback': 'Generate from feedback',
   'evalCandidatePool.syncCreated': 'Created {{created}} candidates, skipped {{skipped}} existing sources',
@@ -14,7 +12,6 @@ export default {
   'evalCandidatePool.adminOnly': 'Only administrators can manage the evaluation candidate pool',
   'evalCandidatePool.filter.status': 'Status',
   'evalCandidatePool.filter.source': 'Source',
-  'evalCandidatePool.filter.all': 'All',
   'evalCandidatePool.status.pending': 'Pending',
   'evalCandidatePool.status.accepted': 'Accepted',
   'evalCandidatePool.status.rejected': 'Rejected',

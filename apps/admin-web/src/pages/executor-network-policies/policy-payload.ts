@@ -80,8 +80,9 @@ export function buildUpsertPayload(
   scope: 'global' | 'executor',
   values: PolicyFormValues,
 ): UpsertExecutorNetworkPolicyPayload {
-  const effectiveMode = (mode: FieldMode): FieldMode =>
-    scope === 'global' && mode === 'inherit' ? 'custom' : mode;
+  // global 层没有「继承」选项（表单不渲染 mode 选择器，值可能为 undefined）⇒ 一律按 custom。
+  const effectiveMode = (mode: FieldMode | undefined): FieldMode =>
+    scope === 'global' ? (mode === 'clear' ? 'clear' : 'custom') : (mode ?? 'inherit');
   const payload: UpsertExecutorNetworkPolicyPayload = {};
 
   const proxy = resolveTextField(

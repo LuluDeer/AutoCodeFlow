@@ -342,6 +342,14 @@ export class ScimService {
   ): Promise<Record<string, unknown>> {
     const numericId = this.parseUserId(id);
     const { patch, deactivate } = this.parseUserPatch(body);
+    if (deactivate) {
+      const target = await this.query<{ role: string | null }>(
+        `SELECT "role"::text AS "role" FROM "users" WHERE "id" = $1 LIMIT 1`,
+        [numericId],
+      );
+      if (!target[0]) throw ScimErrors.notFound();
+      if (target[0].role === "admin") throw ScimErrors.forbidden();
+    }
     const assignments: string[] = [];
     const params: unknown[] = [];
     for (const [column, value] of Object.entries(patch)) {
@@ -505,7 +513,18 @@ export class ScimService {
   }
 
   private async query<T>(sql: string, params?: unknown[]): Promise<T[]> {
-    return (await this.dataSource.query(sql, params)) as T[];
+    const raw = await this.dataSource.query(sql, params);
+    // TypeORM DataSource.query 对 UPDATE/INSERT … RETURNING 返回 [rows, rowCount]
+    // 二元组（D05 真 PG 抓出：直接 as T[] 会把 rows 数组当一行）。
+    if (
+      Array.isArray(raw) &&
+      raw.length === 2 &&
+      Array.isArray(raw[0]) &&
+      typeof raw[1] === "number"
+    ) {
+      return raw[0] as T[];
+    }
+    return raw as T[];
   }
 
   private parseUserId(id: string): number {

@@ -283,30 +283,18 @@
 | 1790000000293 | CreateWorkbenchPins | W5-6 个人工作台跨对象置顶快捷入口表 | 已建（W5-6 落盘 `1790000000293-CreateWorkbenchPins.ts`；up/down 实测对称） |
 | 1790000000294 | CreateRunPresetSchedules | W5-7 运行预设定时触发计划表 | 已建（W5-7 落盘 `1790000000294-CreateRunPresetSchedules.ts`；up/down 实测对称） |
 | 1790000000295 | CreateApprovalDelegations | W6-1 审批外出委托与自动提醒 | 已建（W6-1 落盘 `1790000000295-CreateApprovalDelegations.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
-| 1790000000296 | CreateShiftHandoffs | W6-2 班次交接单 | 已建（W6-2 落盘 `1790000000296-CreateShiftHandoffs.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
-| 1790000000297 | CreateOnboardingTables | W6-3 入职模板与实例清单 | 已建（W6-3 落盘 `1790000000297-CreateOnboardingTables.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
 | 1790000000298 | CreateAgentFeedback | W6-4 AI 回答反馈与质量聚合 | 已建（W6-4 落盘 `1790000000298-CreateAgentFeedback.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
-| 1790000000299 | CreatePromptLibrary | W6-6 团队提示词库与收藏 | 已建（W6-6 落盘 `1790000000299-CreatePromptLibrary.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
 | 1790000000300 | CreateKbSources | W6-7 知识库网页导入来源 | 已建（W6-7 落盘 `1790000000300-CreateKbSources.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
 | 1790000000301 | CreateKbDocReviews | W6-8 知识库文档复审 | 已建（W6-8 落盘 `1790000000301-CreateKbDocReviews.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
 | 1790000000302 | CreatePrivacyRequests | W6-9 数据合规导出与匿名化删除 | 已建（W6-9 落盘 `1790000000302-CreatePrivacyRequests.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
-| 1790000000303 | CreateMeetingNotes | W6-10 会议纪要与行动项 | 已建（W6-10 落盘 `1790000000303-CreateMeetingNotes.ts`；camelCase 列，down 对称逆序；真 PG `autoflow_r40` 已应用） |
-| 1790000000304 | CreateAnnouncements | W7-1 公司公告与已读回执 | 本轮预留（R44 Wave 7；落盘 `1790000000304-CreateAnnouncements.ts`） |
 | 1790000000305 | CreateKbSourceSchedules | W7-2 知识库采集定时同步计划 | 本轮预留（R44 Wave 7；落盘 `1790000000305-CreateKbSourceSchedules.ts`） |
 | 1790000000306 | CreateGuardrails | W7-3 内容安全护栏策略与命中记录 | 本轮预留（R44 Wave 7；落盘 `1790000000306-CreateGuardrails.ts`） |
 | 1790000000307 | CreateAgentEvals | W7-4 数字员工评测集与回归运行 | 本轮预留（R44 Wave 7；落盘 `1790000000307-CreateAgentEvals.ts`） |
-| 1790000000308 | CreateShiftSwaps | W7-5 换班申请与审批 | 本轮预留（R44 Wave 7；落盘 `1790000000308-CreateShiftSwaps.ts`） |
-| 1790000000309 | CreateUserFeedback | W7-6 员工建议与问题反馈箱 | 本轮预留（R44 Wave 7；落盘 `1790000000309-CreateUserFeedback.ts`） |
-| 1790000000310 | CreateKbComments | W7-7 知识库文档评论与批注 | 本轮预留（R44 Wave 7；落盘 `1790000000310-CreateKbComments.ts`） |
-| 1790000000311 | CreateServiceRequests | W7-8 服务台申请单模板与申请 | 本轮预留（R44 Wave 7；落盘 `1790000000311-CreateServiceRequests.ts`） |
 | 1790000000312 | CreateComplianceChecks | W7-9 合规巡检模板、运行与结果 | 本轮预留（R44 Wave 7；落盘 `1790000000312-CreateComplianceChecks.ts`） |
 | 1790000000313 | CreatePersonalAutomations | W7-10 个人自动化规则与运行日志 | 本轮预留（R44 Wave 7；落盘 `1790000000313-CreatePersonalAutomations.ts`） |
 | 1790000000314 | CreateOperationQualitySnapshots | W9-6 客观运行质量汇总快照 | 本轮预留（R46 Wave 9；落盘 `1790000000314-CreateOperationQualitySnapshots.ts`） |
-| 1790000000315 | CreateDocumentAnnotations | W9-7 文档批注锚点与未解决优先排序 | 本轮预留（R46 Wave 9；落盘 `1790000000315-CreateDocumentAnnotations.ts`） |
-| 1790000000316 | CreateComplianceEvidence | W9-8 合规巡检策略指纹与证据链 | 本轮预留（R46 Wave 9；落盘 `1790000000316-CreateComplianceEvidence.ts`） |
 | 1790000000317 | CreatePersonalAutomationSchedules | W10-2 个人自动化 schedule 定时计划与运行台账 | 本轮预留（R47 Wave 10；落盘 `1790000000317-CreatePersonalAutomationSchedules.ts`） |
 | 1790000000318 | CreateApprovalPolicySnapshots | W11-2 审批策略指纹与漂移复查 | 本轮预留（R48 Wave 11；落盘 `1790000000318-CreateApprovalPolicySnapshots.ts`） |
-| 1790000000319 | CreateMeetingConclusions | W11-3 会议结论结构化（决议/风险/负责人/后续步骤） | 本轮预留（R48 Wave 11；落盘 `1790000000319-CreateMeetingConclusions.ts`） |
 | 1790000000320 | CreateAccessReviewCampaigns | W15-1 数字员工授权复核活动与快照项 | 本轮预留（R52 Wave 15；落盘 `1790000000320-CreateAccessReviewCampaigns.ts`） |
 | 1790000000321 | CreateComplianceWaivers | W15-3 合规巡检风险接受/豁免单 | 本轮预留（R52 Wave 15；落盘 `1790000000321-CreateComplianceWaivers.ts`） |
 | 1790000000322 | CreateDataRetentionPolicies | DataRetentionModule | 数据保留策略中心；R53 Wave 16（落盘 `1790000000322-CreateDataRetentionPolicies.ts`） |
@@ -319,9 +307,10 @@
 | 1790000000329 | CreateExecutorNetworkPolicies | ExecutorNetworkPolicyModule | 执行器出网代理/CA/白名单策略；R53 Wave 16（落盘 `1790000000329-CreateExecutorNetworkPolicies.ts`） |
 | 1790000000330 | CreateKbShareLinks | KbSharesModule | 知识库外部分享快照链接；R53 Wave 16（落盘 `1790000000330-CreateKbShareLinks.ts`） |
 | 1790000000331 | CreateKbDocChunks | KbRetrievalModule | 知识库文档分块与偏移；R53 Wave 16（落盘 `1790000000331-CreateKbDocChunks.ts`） |
-| 1790000000332 | AddServiceRequestSla | ServiceRequestsModule | 服务台 SLA 到期与升级列；R53 Wave 16（落盘 `1790000000332-AddServiceRequestSla.ts`） |
 | 1790000000333 | CreateIncidentPostmortems | IncidentPostmortemsModule | 事故复盘与行动项；R53 Wave 16（落盘 `1790000000333-CreateIncidentPostmortems.ts`） |
 | 1790000000334 | CreateEvalCandidates | AgentEvalsModule | 线上失败评测候选池；R53 Wave 16（落盘 `1790000000334-CreateEvalCandidates.ts`） |
+| 1790000000335 | CreatePairLoopGuards | LoopGuardModule | W17-3 A2A / 自动化回环防护窗口计数与冷却（R54 Wave 17；落盘 `1790000000335-CreatePairLoopGuards.ts`） |
+| 1790000000336 | AddLlmGatewayRoutingVariants | LlmGatewayModule | W17-4 模型路由 A/B 变体与决策留痕（R54 Wave 17；落盘 `1790000000336-AddLlmGatewayRoutingVariants.ts`） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

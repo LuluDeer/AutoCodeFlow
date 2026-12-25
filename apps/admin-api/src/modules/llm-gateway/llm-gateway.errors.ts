@@ -5,6 +5,7 @@ import {
 } from "../../common/errors/error-code-def";
 import { LLM_GATEWAY_CODES } from "../../common/errors/catalog/llm-gateway-codes";
 import { LLM_BUDGET_CODES } from "../../common/errors/catalog/llm-budget-codes";
+import { MODEL_ROUTING_CODES } from "../../common/errors/catalog/model-routing-codes";
 
 /**
  * W4-1：网关业务异常。
@@ -19,6 +20,7 @@ import { LLM_BUDGET_CODES } from "../../common/errors/catalog/llm-budget-codes";
 const DEFS: Record<string, ErrorCodeDef> = {
   ...LLM_GATEWAY_CODES,
   ...LLM_BUDGET_CODES,
+  ...MODEL_ROUTING_CODES,
 };
 
 /** 业务码 → OpenAI 协议侧 `type` / `code`（与分片文案一一对应）。 */
@@ -66,6 +68,18 @@ const OPENAI_BODY: Record<string, { type: string; code: string }> = {
   LLM_BUDGET_FORBIDDEN: {
     type: "invalid_request_error",
     code: "budget_forbidden",
+  },
+  MODEL_ROUTING_INVALID_VARIANTS: {
+    type: "invalid_request_error",
+    code: "invalid_routing_variants",
+  },
+  MODEL_ROUTING_FORBIDDEN: {
+    type: "permission_error",
+    code: "routing_variants_forbidden",
+  },
+  MODEL_ROUTING_ALIAS_NOT_FOUND: {
+    type: "invalid_request_error",
+    code: "routing_alias_not_found",
   },
 };
 

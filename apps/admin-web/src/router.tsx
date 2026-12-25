@@ -457,7 +457,7 @@ export const router = createBrowserRouter(
           path: 'approval-center',
           element: (
             <RequireAdmin>
-              {gatedPage(['approvalCenter', 'approvalIm'], () => import('./pages/approval-center/ApprovalCenterPage').then(
+              {gatedPage(['approvalCenter', 'approvalIm', 'approvalCosign'], () => import('./pages/approval-center/ApprovalCenterPage').then(
                   (m) => ({ default: m.ApprovalCenterPage }),
                 ),
               )}
@@ -493,14 +493,6 @@ export const router = createBrowserRouter(
         {
           path: 'approval-delegations',
           element: gatedPage(['approvalDelegations'], () => import('./pages/approval-delegations/ApprovalDelegationsPage')),
-        },
-        {
-          path: 'shift-handoff',
-          element: gatedPage(['shiftHandoff'], () => import('./pages/shift-handoff/ShiftHandoffPage')),
-        },
-        {
-          path: 'onboarding',
-          element: gatedPage(['onboarding'], () => import('./pages/onboarding/OnboardingPage')),
         },
         {
           path: 'agent-quality',
@@ -579,12 +571,24 @@ export const router = createBrowserRouter(
           ),
         },
         {
-          path: 'search',
-          element: gatedPage(['globalSearch'], () => import('./pages/search/SearchPage')),
+          path: 'llm-gateway/routing-variants',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['modelRouting'], () => import('./pages/llm-gateway/RoutingVariantsPanel'))}
+            </RequireAdmin>
+          ),
         },
         {
-          path: 'prompt-library',
-          element: gatedPage(['promptLibrary'], () => import('./pages/prompt-library/PromptLibraryPage')),
+          path: 'settings/loop-guard',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['loopGuard'], () => import('./pages/settings/LoopGuardPanel'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'search',
+          element: gatedPage(['globalSearch'], () => import('./pages/search/SearchPage')),
         },
         {
           path: 'kb-ingest',
@@ -597,14 +601,6 @@ export const router = createBrowserRouter(
         {
           path: 'privacy',
           element: gatedPage(['privacy'], () => import('./pages/privacy/PrivacyPage')),
-        },
-        {
-          path: 'meeting-notes',
-          element: gatedPage(['meetingNotes'], () => import('./pages/meeting-notes/MeetingNotesPage')),
-        },
-        {
-          path: 'announcements',
-          element: gatedPage(['announcements'], () => import('./pages/announcements/AnnouncementsPage')),
         },
         {
           path: 'kb-ingest-schedules',
@@ -621,22 +617,6 @@ export const router = createBrowserRouter(
         {
           path: 'agent-evals',
           element: gatedPage(['agentEvals'], () => import('./pages/agent-evals/AgentEvalsPage')),
-        },
-        {
-          path: 'shift-swap',
-          element: gatedPage(['shiftSwap'], () => import('./pages/shift-swap/ShiftSwapPage')),
-        },
-        {
-          path: 'user-feedback',
-          element: gatedPage(['userFeedback'], () => import('./pages/user-feedback/UserFeedbackPage')),
-        },
-        {
-          path: 'kb-comments',
-          element: gatedPage(['kbComments'], () => import('./pages/kb-comments/KbCommentsPage')),
-        },
-        {
-          path: 'service-requests',
-          element: gatedPage(['serviceRequests'], () => import('./pages/service-requests/ServiceRequestsPage')),
         },
         {
           path: 'compliance-checks',

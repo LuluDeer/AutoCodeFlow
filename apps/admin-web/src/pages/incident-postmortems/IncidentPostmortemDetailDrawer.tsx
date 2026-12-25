@@ -270,9 +270,9 @@ export default function IncidentPostmortemDetailDrawer({
         />
       )}
       {!loading && loadError === null && detail && (
-        <Space direction="vertical" size={16} style={{ width: '100%' }}>
-          {isPublished && <Alert type="info" showIcon message={t('incidentPostmortems.readOnlyPublished')} />}
-          <Alert type="info" showIcon message={t('incidentPostmortems.detail.templateHint')} />
+        <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+          {isPublished && <Alert type="info" showIcon title={t('incidentPostmortems.readOnlyPublished')} />}
+          <Alert type="info" showIcon title={t('incidentPostmortems.detail.templateHint')} />
           <div>
             <Tag color={detail.severity === 'sev1' ? 'red' : detail.severity === 'sev2' ? 'orange' : 'blue'}>
               {t(`incidentPostmortems.severity.${detail.severity}`)}
@@ -404,7 +404,7 @@ export default function IncidentPostmortemDetailDrawer({
             </Form.Item>
           </Form>
 
-          <Space direction="vertical" size={8} style={{ width: '100%' }}>
+          <Space orientation="vertical" size={8} style={{ width: '100%' }}>
             {detail.actionItems.map((item) => (
               <div
                 key={item.itemId}
@@ -420,7 +420,7 @@ export default function IncidentPostmortemDetailDrawer({
                   borderRadius: 6,
                 }}
               >
-                <Space direction="vertical" size={2} style={{ flex: 1, minWidth: 220 }}>
+                <Space orientation="vertical" size={2} style={{ flex: 1, minWidth: 220 }}>
                   <Typography.Text strong delete={item.status === 'cancelled'}>
                     {item.title}
                   </Typography.Text>

@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-25 · 对应代码: apps/admin-api/src/modules/*（**150** 个 controller 文件，**122** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-25 · 对应代码: apps/admin-api/src/modules/*（**139** 个 controller 文件，**111** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量操作与路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -601,7 +601,6 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | 域前缀 | 鉴权 | 说明 |
 |---|---|---|
 | `/approval-policy-snapshots` | JWT（ADMIN 或审批 session 创建者；verify ADMIN） | 审批策略指纹快照、漂移检测与证据链复查 |
-| `/meeting-conclusions` | JWT（组织者/创建者/ADMIN 写；参与人只读） | 会议结构化结论（决议/风险/负责人/后续步骤）生成、编辑与定稿 |
 | `/audit/resource/:resource/:resourceId` | JWT（按单资源归属校验） | 审计单资源受控读面，全局列表仍 ADMIN-only |
 
 ## R47 Wave 10 企业场景补登（2026-12-24）
@@ -622,21 +621,15 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | 域前缀 | 鉴权 | 说明 |
 |---|---|---|
 | `/operation-quality` | JWT（生成 ADMIN；普通用户仅自身 user scope） | 客观运行质量汇总快照与 30 天摘要（成功率/平均时长/Top5 失败与降级工具） |
-| `/kb-comment-annotations` | JWT（校验登录用户） | 文档批注锚点有效性、未解决优先排序与批注健康度统计 |
 | `/compliance-evidence` | JWT（verify ADMIN；其余 starter/ADMIN） | 合规巡检模板策略指纹快照、漂移检测与证据链备注 |
 
 ## R44 Wave 7 企业场景新域（2026-12-24 补登）
 
 | 域前缀 | 鉴权 | 说明 |
 |---|---|---|
-| `/announcements` | JWT（发布 ADMIN；已读登录用户） | 公司公告定向发布/归档/已读回执与未读计数（受众 all/role/project） |
 | `/kb-ingest-schedules` | JWT（创建人本人或 ADMIN） | 知识库采集源定时同步计划、cron 原子认领、立即运行与运行记录 |
 | `/guardrails` | JWT（策略 ADMIN；evaluate 登录用户） | 内容安全护栏策略 CRUD、输入/输出测试预览与脱敏命中记录 |
 | `/agent-evals` | JWT（team 全可见；写限创建者/ADMIN） | 数字员工评测集与用例、手动运行与结果提交回归、通过率趋势 |
-| `/shift-swaps` | JWT（发起/目标/ADMIN） | 换班申请：员工发起→同事同意→管理员批准并落值班覆盖 |
-| `/user-feedback` | JWT（分诊 ADMIN） | 员工建议与问题反馈箱、投票 toggle、管理员分诊与状态流转 |
-| `/kb-comments` | JWT（作者或 ADMIN 管理） | 知识库文档评论、一层回复、@提及与解决/重开、按文档聚合 |
-| `/service-requests` | JWT（模板 ADMIN；默认 mine） | 服务台动态表单模板、员工申请、审批/处理/完成与时间线 |
 | `/compliance-checks` | JWT（模板 ADMIN；运行 starter/ADMIN） | 合规巡检模板、发起运行快照、逐项结果与聚合统计 |
 | `/personal-automations` | JWT（本人隔离） | 个人「当…则…」自动化规则、启停、手动运行与运行日志 |
 
@@ -645,15 +638,11 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | 域前缀 | 鉴权 | 说明 |
 |---|---|---|
 | `/approval-delegations` | JWT（委托人本人或 ADMIN） | 审批外出委托 CRUD、effective 命中查询与手动提醒（时间窗重叠 409） |
-| `/shift-handoffs` | JWT（交班人 / 接班人 / ADMIN） | 班次交接单 CRUD、建单前快照预览、发布与接班确认（CAS 单赢家） |
-| `/onboarding` | JWT（模板 ADMIN；清单员工/主管/ADMIN） | 入职模板 CRUD 与新员工清单实例化、条目勾选、进度、完成/取消 |
 | `/agent-feedback` | JWT（本人隔离；统计与最近反馈 ADMIN） | AI 回答点赞点踩 upsert、我的反馈、质量趋势与差评原因分布 |
 | `/search` | JWT | 跨任务/SOP/员工/知识库/会话/技能/项目的只读分组搜索与轻量建议 |
-| `/prompt-templates` | JWT（owner/ADMIN 写） | 团队提示词模板 CRUD、变量渲染、使用计数、克隆与收藏 |
 | `/kb-docs/ingest`、`/kb-docs/sources` | JWT（创建人本人或 ADMIN） | 网页导入知识库、来源列表、重同步与来源删除（SSRF 闸 + 内容 hash 去重） |
 | `/kb-doc-reviews` | JWT（负责人或 ADMIN） | 文档复审记录列表、批量补建、改期、复审推进与延后、统计 |
 | `/privacy-requests` | JWT（本人或 ADMIN；审批 ADMIN） | 数据导出与匿名化删除申请、双人审批、执行与附件下载 |
-| `/meeting-notes` | JWT（组织者/创建人/参与人/ADMIN） | 会议纪要 CRUD、定稿、行动项生成任务、markdown 导出 |
 
 ## R40 企业协同与平台治理新域（2026-12-23 补登）
 
@@ -681,3 +670,9 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | `/executor-network-policies` | JWT（ADMIN） | 执行器出网代理、CA 证书与白名单主机的全局基线 / 按执行器覆写 |
 | `/kb-retrieval` | JWT | 知识库分块重建、检索与带 `[1]` 编号引用的溯源问答 |
 | `/agent-evals/candidates` | JWT（ADMIN） | 线上差评生成评测候选、接受入集与驳回 |
+
+## R54 Wave 17 治理候选新域（2026-12-25 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/loop-guard` | JWT（ADMIN） | A2A 与个人自动化回环防护：窗口上限 / 冷却配置与命中记录 |

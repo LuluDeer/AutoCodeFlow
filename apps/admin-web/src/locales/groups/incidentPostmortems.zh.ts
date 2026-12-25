@@ -4,7 +4,6 @@
 export default {
   'incidentPostmortems.title': '事故复盘',
   'incidentPostmortems.description': '按执行摘要、机制、安全网为何失效、新增护栏、时间线与行动项沉淀事故复盘。',
-  'incidentPostmortems.navTitle': '事故复盘',
   'incidentPostmortems.empty': '暂无事故复盘',
   'incidentPostmortems.loadFailed': '加载事故复盘失败',
   'incidentPostmortems.actionSuccess': '操作成功',
@@ -14,7 +13,6 @@ export default {
   'incidentPostmortems.action.detail': '详情',
   'incidentPostmortems.action.publish': '发布',
   'incidentPostmortems.action.save': '保存',
-  'incidentPostmortems.action.applyTemplate': '按模板提示整理',
   'incidentPostmortems.action.add': '添加',
   'incidentPostmortems.action.remove': '移除',
   'incidentPostmortems.publishConfirm': '发布后复盘正文将变为只读，确认发布？',
@@ -47,7 +45,6 @@ export default {
   'incidentPostmortems.create.summaryPlaceholder': '什么坏了、直白根因、为什么逃逸、可长期沿用的教训',
   'incidentPostmortems.detail.title': '复盘详情',
   'incidentPostmortems.detail.basicInfo': '基本信息与执行摘要',
-  'incidentPostmortems.detail.summary': '执行摘要',
   'incidentPostmortems.detail.summaryPrompt': '三十秒可读完：什么坏了、根因、为何逃逸、长期教训。',
   'incidentPostmortems.detail.mechanism': '机制与根因',
   'incidentPostmortems.detail.mechanismHint': '记录缺陷机制（mechanism）与类别（category）。',
@@ -75,7 +72,5 @@ export default {
   'incidentPostmortems.item.title': '行动项标题',
   'incidentPostmortems.item.owner': '负责人',
   'incidentPostmortems.item.dueAt': '截止日期',
-  'incidentPostmortems.item.status': '状态',
-  'incidentPostmortems.item.linkedTaskId': '挂载既有任务 id',
   'incidentPostmortems.item.linkedTaskPlaceholder': '可选：既有任务 id',
 };

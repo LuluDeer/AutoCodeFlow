@@ -38,34 +38,22 @@ import { ASSET_TRANSFER_CODES } from "./catalog/asset-transfer-codes";
 import { RUN_PRESETS_CODES } from "./catalog/run-presets-codes";
 import { MY_TODO_CODES } from "./catalog/my-todo-codes";
 import { APPROVAL_DELEGATION_CODES } from "./catalog/approval-delegation-codes";
-import { SHIFT_HANDOFF_CODES } from "./catalog/shift-handoff-codes";
-import { ONBOARDING_CODES } from "./catalog/onboarding-codes";
 import { AGENT_FEEDBACK_CODES } from "./catalog/agent-feedback-codes";
 import { SEARCH_CODES } from "./catalog/search-codes";
-import { PROMPT_LIBRARY_CODES } from "./catalog/prompt-library-codes";
 import { KB_INGEST_CODES } from "./catalog/kb-ingest-codes";
 import { DOC_REVIEW_CODES } from "./catalog/doc-review-codes";
 import { PRIVACY_CODES } from "./catalog/privacy-codes";
-import { MEETING_NOTES_CODES } from "./catalog/meeting-notes-codes";
-import { ANNOUNCEMENT_CODES } from "./catalog/announcements-codes";
 import { KB_INGEST_SCHEDULE_CODES } from "./catalog/kb-ingest-schedule-codes";
 import { GUARDRAIL_CODES } from "./catalog/guardrails-codes";
 import { AGENT_EVAL_CODES } from "./catalog/agent-evals-codes";
-import { SHIFT_SWAP_CODES } from "./catalog/shift-swap-codes";
-import { USER_FEEDBACK_CODES } from "./catalog/user-feedback-codes";
-import { KB_COMMENT_CODES } from "./catalog/kb-comments-codes";
-import { SERVICE_REQUEST_CODES } from "./catalog/service-requests-codes";
 import { COMPLIANCE_CHECK_CODES } from "./catalog/compliance-checks-codes";
 import { PERSONAL_AUTOMATION_CODES } from "./catalog/personal-automations-codes";
 import { PERSONAL_AUTOMATION_SCHEDULE_CODES } from "./catalog/personal-automation-schedules-codes";
 import { APPROVAL_POLICY_SNAPSHOT_CODES } from "./catalog/approval-policy-snapshot-codes";
 import { OPERATION_QUALITY_CODES } from "./catalog/operation-quality-codes";
-import { KB_COMMENT_ANNOTATION_CODES } from "./catalog/kb-comment-annotations-codes";
-import { COMPLIANCE_EVIDENCE_CODES } from "./catalog/compliance-evidence-codes";
 import { ACCESS_REVIEW_CODES } from "./catalog/access-review-codes";
 import { COMPLIANCE_WAIVER_CODES } from "./catalog/compliance-waiver-codes";
 import { AUDIT_RESOURCE_CODES } from "./catalog/audit-resource-codes";
-import { SERVICE_REQUEST_SLA_CODES } from "./catalog/service-request-sla-codes";
 import { LLM_BUDGET_CODES } from "./catalog/llm-budget-codes";
 import { KB_SHARE_CODES } from "./catalog/kb-share-codes";
 import { INCIDENT_POSTMORTEM_CODES } from "./catalog/incident-postmortem-codes";
@@ -73,6 +61,9 @@ import { EVENT_FILTER_CODES } from "./catalog/event-filter-codes";
 import { EVAL_CANDIDATE_CODES } from "./catalog/eval-candidate-codes";
 import { DATA_RETENTION_CODES } from "./catalog/data-retention-codes";
 import { COST_ATTRIBUTION_CODES } from "./catalog/cost-attribution-codes";
+import { SOD_CODES } from "./catalog/sod-codes";
+import { MODEL_ROUTING_CODES } from "./catalog/model-routing-codes";
+import { LOOP_GUARD_CODES } from "./catalog/loop-guard-codes";
 import { SCIM_CODES } from "./catalog/scim-codes";
 import { EXECUTOR_NETWORK_POLICY_CODES } from "./catalog/executor-network-policy-codes";
 import { KB_RETRIEVAL_CODES } from "./catalog/kb-retrieval-codes";
@@ -157,31 +148,19 @@ export const ERROR_CATALOG = {
   ...RUN_PRESETS_CODES,
   ...MY_TODO_CODES,
   ...APPROVAL_DELEGATION_CODES,
-  ...SHIFT_HANDOFF_CODES,
-  ...ONBOARDING_CODES,
   ...AGENT_FEEDBACK_CODES,
   ...SEARCH_CODES,
-  ...PROMPT_LIBRARY_CODES,
   ...KB_INGEST_CODES,
   ...DOC_REVIEW_CODES,
   ...PRIVACY_CODES,
-  ...MEETING_NOTES_CODES,
-  ...ANNOUNCEMENT_CODES,
   ...KB_INGEST_SCHEDULE_CODES,
   ...GUARDRAIL_CODES,
   ...AGENT_EVAL_CODES,
-  ...SHIFT_SWAP_CODES,
-  ...USER_FEEDBACK_CODES,
-  ...KB_COMMENT_CODES,
-  ...SERVICE_REQUEST_CODES,
   ...COMPLIANCE_CHECK_CODES,
   ...OPERATION_QUALITY_CODES,
-  ...KB_COMMENT_ANNOTATION_CODES,
-  ...COMPLIANCE_EVIDENCE_CODES,
   ...ACCESS_REVIEW_CODES,
   ...COMPLIANCE_WAIVER_CODES,
   ...AUDIT_RESOURCE_CODES,
-  ...SERVICE_REQUEST_SLA_CODES,
   ...LLM_BUDGET_CODES,
   ...KB_SHARE_CODES,
   ...INCIDENT_POSTMORTEM_CODES,
@@ -189,6 +168,9 @@ export const ERROR_CATALOG = {
   ...EVAL_CANDIDATE_CODES,
   ...DATA_RETENTION_CODES,
   ...COST_ATTRIBUTION_CODES,
+  ...SOD_CODES,
+  ...MODEL_ROUTING_CODES,
+  ...LOOP_GUARD_CODES,
   ...SCIM_CODES,
   ...EXECUTOR_NETWORK_POLICY_CODES,
   ...KB_RETRIEVAL_CODES,

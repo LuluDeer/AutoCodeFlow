@@ -95,4 +95,5 @@ export default {
   'approvalCenter.policySnapshot.type.policy_snapshot': '策略快照',
   'approvalCenter.policySnapshot.type.drift_detected': '检测到漂移',
   'approvalCenter.policySnapshot.actor': '记录人',
+  'approvalCenter.sod.selfApprovalHint': '申请人不可自批',
 };

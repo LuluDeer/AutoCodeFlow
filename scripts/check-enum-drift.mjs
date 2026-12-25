@@ -421,14 +421,6 @@ const ALLOWLIST = [
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },
   {
-    name: "MEETING_NOTES_CODES",
-    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
-  },
-  {
-    name: "ANNOUNCEMENT_CODES",
-    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
-  },
-  {
     name: "KB_INGEST_SCHEDULE_CODES",
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },
@@ -438,22 +430,6 @@ const ALLOWLIST = [
   },
   {
     name: "AGENT_EVAL_CODES",
-    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
-  },
-  {
-    name: "SHIFT_SWAP_CODES",
-    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
-  },
-  {
-    name: "USER_FEEDBACK_CODES",
-    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
-  },
-  {
-    name: "KB_COMMENT_CODES",
-    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
-  },
-  {
-    name: "SERVICE_REQUEST_CODES",
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },
   {
@@ -473,19 +449,7 @@ const ALLOWLIST = [
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },
   {
-    name: "MEETING_CONCLUSION_CODES",
-    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
-  },
-  {
     name: "OPERATION_QUALITY_CODES",
-    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
-  },
-  {
-    name: "KB_COMMENT_ANNOTATION_CODES",
-    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
-  },
-  {
-    name: "COMPLIANCE_EVIDENCE_CODES",
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },
   {
@@ -525,6 +489,14 @@ const ALLOWLIST = [
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },
   {
+    name: "LOOP_GUARD_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "MODEL_ROUTING_CODES",
+    reason: "W17-4 模型路由域业务错误码分片（varchar，非 PG enum）",
+  },
+  {
     name: "COST_ATTRIBUTION_CODES",
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },
@@ -545,23 +517,11 @@ const ALLOWLIST = [
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },
   {
-    name: "ONBOARDING_CODES",
-    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
-  },
-  {
     name: "PRIVACY_CODES",
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },
   {
-    name: "PROMPT_LIBRARY_CODES",
-    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
-  },
-  {
     name: "SEARCH_CODES",
-    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
-  },
-  {
-    name: "SHIFT_HANDOFF_CODES",
     reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
   },
   {

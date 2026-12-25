@@ -212,14 +212,14 @@ function makeDataSource(
 }
 
 describe("PrivacyService · W6-9 数据合规导出与匿名化删除", () => {
-  it("(a) erasure 自批 → 403 PRIVACY_SELF_APPROVAL；另一名管理员可批", async () => {
+  it("(a) erasure 自批 → 403 SOD_SELF_APPROVAL_DENIED；另一名管理员可批", async () => {
     const rows = [requestRow({ requestedByUserId: String(ADMIN.id) })];
     const repo = makeRepo(rows);
     const { dataSource } = makeDataSource({});
     const svc = new PrivacyService(repo as never, dataSource as never, null);
 
     await expect(svc.approve(ADMIN, "req-1")).rejects.toMatchObject({
-      errorCode: "PRIVACY_SELF_APPROVAL",
+      errorCode: "SOD_SELF_APPROVAL_DENIED",
     });
 
     const approved = await svc.approve(ADMIN2, "req-1");

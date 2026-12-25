@@ -4,6 +4,7 @@ import {
   ApiPropertyOptional,
   getSchemaPath,
 } from "@nestjs/swagger";
+import { Type } from "class-transformer";
 import {
   IsArray,
   IsBoolean,
@@ -13,10 +14,13 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from "class-validator";
 import { LLM_GATEWAY_LOG_STATUSES } from "../entities/llm-gateway-call-log.entity";
+import { LLM_GATEWAY_ROUTING_REASONS } from "../llm-gateway-routing-variants";
 
 /** Key 预算窗口封闭值（与迁移 CHECK 逐字一致）。 */
 export const LLM_BUDGET_PERIODS = ["day", "month", "total"] as const;
@@ -325,6 +329,20 @@ export class LogViewDto {
   @ApiProperty({ nullable: true })
   errorCode: string | null;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: "命中的路由变体 model（无则 null）",
+  })
+  routingVariant: string | null;
+
+  @ApiProperty({
+    enum: [...LLM_GATEWAY_ROUTING_REASONS],
+    nullable: true,
+    description: "路由决策原因：weighted / explicit / fallback / single",
+  })
+  routingReason: string | null;
+
   @ApiProperty({ type: String, format: "date-time" })
   createdAt: string;
 }
@@ -429,3 +447,106 @@ export const capabilitiesResponseSchema = {
   type: "object",
   additionalProperties: { $ref: getSchemaPath(CapabilityEntryDto) },
 } as const;
+
+// ── W17-4：模型路由 A/B 变体 ──────────────────────────────────────────────
+
+/** 单个路由变体入参（PUT routing-variants/:alias 的一条）。 */
+export class RoutingVariantDto {
+  @ApiProperty({ description: "变体 model（同组唯一，≤128）", maxLength: 128 })
+  @IsString()
+  @MaxLength(128)
+  model: string;
+
+  @ApiProperty({
+    description: "权重（0..100 整数；0 权重跳过，同组权重和 ≤100）",
+    minimum: 0,
+    maximum: 100,
+  })
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  weight: number;
+
+  @ApiPropertyOptional({ description: "是否启用；缺省 true", default: true })
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+}
+
+/** PUT /ai/llm-gateway/routing-variants/:alias：整组替换该 alias 的变体。 */
+export class SaveRoutingVariantsDto {
+  @ApiProperty({
+    type: [RoutingVariantDto],
+    description: "整组路由变体（整组替换该 alias 现有配置）",
+  })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => RoutingVariantDto)
+  variants: RoutingVariantDto[];
+}
+
+/** 单个路由变体视图。 */
+export class RoutingVariantViewDto {
+  @ApiProperty({ format: "uuid" })
+  id: string;
+
+  @ApiProperty()
+  alias: string;
+
+  @ApiProperty()
+  model: string;
+
+  @ApiProperty({ type: Number })
+  weight: number;
+
+  @ApiProperty()
+  enabled: boolean;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  createdAt: string;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  updatedAt: string;
+}
+
+/** GET/PUT /ai/llm-gateway/routing-variants/:alias：一个 alias 的整组变体。 */
+export class RoutingVariantGroupDto {
+  @ApiProperty()
+  alias: string;
+
+  @ApiProperty({ type: Number })
+  totalWeight: number;
+
+  @ApiProperty({ type: [RoutingVariantViewDto] })
+  variants: RoutingVariantViewDto[];
+}
+
+/** GET /ai/llm-gateway/routing-stats?alias=：按变体聚合的调用数 / 错误率。 */
+export class RoutingStatRowDto {
+  @ApiProperty()
+  variant: string;
+
+  @ApiProperty({ type: Number })
+  calls: number;
+
+  @ApiProperty({ type: Number })
+  errors: number;
+
+  @ApiProperty({ type: Number, description: "错误率（0..1 四位小数）" })
+  errorRate: number;
+
+  @ApiProperty({ type: Number })
+  avgLatencyMs: number;
+
+  @ApiProperty({ type: Number })
+  promptTokens: number;
+
+  @ApiProperty({ type: Number })
+  completionTokens: number;
+
+  @ApiProperty({ type: Number })
+  costMicroUsd: number;
+
+  @ApiProperty({ type: String, format: "date-time", nullable: true })
+  lastCalledAt: string | null;
+}
