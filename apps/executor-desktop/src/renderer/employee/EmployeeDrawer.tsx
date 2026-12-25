@@ -1,12 +1,13 @@
 /**
  * 数字员工右栏抽屉（ADR-054，xl 宽屏显示）：关于这位同事、
- * 今日额度、能做的事与正在跟进的任务板。纯展示 + 重试回调，
- * 数据与动作在 useEmployeeDesk。
+ * 今日额度、能做的事、主动汇报与正在跟进的任务板。纯展示 + 重试回调，
+ * 数据与动作在 useEmployeeDesk；主动汇报小节自持读面（C3）。
  */
 import React from 'react';
 import { Spinner } from '../ui';
 import type { EmployeeView, TaskBoardItemView } from './model';
 import EmployeeAvatar from './Avatar';
+import EmployeeProactiveSection from './EmployeeProactiveSection';
 import { InlineError, activityLine, type LoadState } from './shared';
 import { tEmployee } from './texts';
 
@@ -14,12 +15,15 @@ export interface EmployeeDrawerProps {
   selected: EmployeeView | null;
   taskBoard: LoadState<TaskBoardItemView[]>;
   onRetry: () => void;
+  /** 面板是否在前台（lead 在 EmployeeModule 传 active）；默认 true。 */
+  active?: boolean;
 }
 
 export default function EmployeeDrawer({
   selected,
   taskBoard,
   onRetry,
+  active = true,
 }: EmployeeDrawerProps): React.JSX.Element {
   return (
     <aside className="hidden min-h-0 flex-col gap-4 overflow-y-auto border-l border-border-subtle px-4 py-3 xl:flex">
@@ -62,6 +66,7 @@ export default function EmployeeDrawer({
               </ul>
             )}
           </section>
+          <EmployeeProactiveSection employeeId={selected.employeeId} active={active} />
           <section>
             <h3 className="mb-2 text-ui-xs font-semibold text-fg-secondary">
               {tEmployee('employee.detail.following')}

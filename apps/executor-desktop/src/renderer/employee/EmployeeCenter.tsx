@@ -11,6 +11,8 @@ import type { EmployeeSessionItemView, EmployeeView } from './model';
 import EmployeeAvatar from './Avatar';
 import EmployeeMemoriesDialog from './EmployeeMemoriesDialog';
 import SessionPane, { sessionStatusText } from './SessionPane';
+import EmployeeTaskBoardProgress from './EmployeeTaskBoardProgress';
+import * as api from './api';
 import { InlineError, activityLine, type LoadState } from './shared';
 import { tEmployee } from './texts';
 
@@ -120,6 +122,15 @@ export default function EmployeeCenter({
           <div className="px-4">
             <InlineError message={sessions.error} onRetry={onRefresh} />
           </div>
+          {!openSessionId ? (
+            <div className="px-4 pb-2">
+              <EmployeeTaskBoardProgress
+                active={active}
+                employeeId={selected.employeeId}
+                loadBoard={() => api.getTaskBoard(selected.employeeId)}
+              />
+            </div>
+          ) : null}
 
           {openSessionId ? (
             <SessionPane

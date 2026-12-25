@@ -211,6 +211,11 @@ export async function listMyExecutors(): Promise<AcfResult<unknown>> {
   return request('/api/executors/mine');
 }
 
+/** GET /api/nodes/mine —— 当前登录用户自己的个人节点（含 capabilityProfile）。 */
+export async function listMyNodes(): Promise<AcfResult<unknown>> {
+  return request('/api/nodes/mine');
+}
+
 /** POST /api/executors/:id/binding-request —— 为 direct 设备申请关联（走 AgentApproval）。 */
 export async function requestBinding(executorId: string): Promise<AcfResult<unknown>> {
   const id = asPathSegment(executorId, 120);

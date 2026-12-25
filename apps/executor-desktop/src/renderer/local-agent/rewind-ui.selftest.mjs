@@ -372,6 +372,7 @@ try {
       '../../ui': createUiStub(createElement),
       '../../components/shell/ShellChromeContext': { useShellChrome: () => null, ShellWindowButtons: () => null },
       '../../components/shell/ModeSwitch': { __esModule: true, default: function ModeSwitch() { return null; } },
+      '../../components/shell/employee-attention': { useEmployeeAttentionBadge: () => null },
       './ExecutorMetrics': { __esModule: true, default: function ExecutorMetrics() { return null; } },
       '../../assets/acf-fox.png': { __esModule: true, default: '' },
       '../../components/Icon': { __esModule: true, default: () => null },

@@ -15,6 +15,7 @@ import type {
 } from './model';
 import { initialLoad, type LeftTab, type LoadState } from './shared';
 import { pushPromptHistoryEntry } from './promptHistory';
+import { rememberEmployeeAttentionSessions } from '../components/shell/employee-attention';
 import { tEmployee } from './texts';
 
 export type AuthState = 'unknown' | 'authed' | 'unauthed';
@@ -126,6 +127,17 @@ export function useEmployeeDesk(active: boolean) {
   }, [active, auth, leftTab, loadMine, loadDirectory, loadRequests]);
 
   const selected = (mine.data ?? []).find((e) => e.employeeId === selectedId) ?? null;
+
+  // C1（Wave 22）：把已加载的员工会话目录水合给主进程的 attention 服务
+  // （只推会话 id + 员工名，不传标题/正文）。未水合时角标为未知（隐藏）。
+  const selectedName = selected?.name ?? null;
+  useEffect(() => {
+    if (!selectedName || !sessions.data) return;
+    rememberEmployeeAttentionSessions(
+      selectedName,
+      sessions.data.map((item) => item.sessionId),
+    );
+  }, [selectedName, sessions.data]);
 
   const loadEmployeeSide = useCallback(async (employeeId: string) => {
     setSessions((prev) => ({ ...prev, loading: true, error: null }));

@@ -459,6 +459,43 @@ export interface AcfConsoleBridge {
     key: string;
     phrase: string;
   }) => Promise<AcfConsoleResult<unknown>>;
+  employeeArtifactPreview: (input: {
+    sessionId?: string;
+    executionId: string;
+    name: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeArtifactSave: (input: {
+    sessionId?: string;
+    executionId: string;
+    name: string;
+    sizeBytes?: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeStreamStart: (input: {
+    sessionId: string;
+    fromSeq?: number;
+  }) => Promise<AcfConsoleResult<null>>;
+  employeeStreamStop: (input: { sessionId: string }) => Promise<AcfConsoleResult<null>>;
+  onEmployeeStreamFrame: (cb: (payload: { sessionId: string; frame: unknown }) => void) => () => void;
+  employeeAttention?: {
+    get?: () => Promise<AcfConsoleResult<unknown>>;
+    remember?: (input: {
+      employeeName?: string;
+      sessionIds?: string[];
+    }) => Promise<AcfConsoleResult<unknown>>;
+    onChanged?: (cb: (view: unknown) => void) => () => void;
+  };
+  employeeProactiveReports: (input: {
+    employeeId: string;
+    page?: number;
+    pageSize?: number;
+    status?: 'sent' | 'suppressed_rate_limited' | 'suppressed_muted';
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeProactiveMuteGet: (input: { employeeId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeProactiveMuteSet: (input: {
+    employeeId: string;
+    muted: boolean;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  listMyNodes: () => Promise<AcfConsoleResult<unknown>>;
 }
 
 /** C-CORE 文件上下文的投影形状（相对路径 + 有界内容 + 主进程 size）。 */

@@ -14,6 +14,22 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-25 · R59 / Wave 22 客户端个人节点优先）
+
+| 项 | 内容 |
+|---|---|
+| 方向 | 用户指出前几轮全在中台（`apps/admin-api` / `admin-web`，`executor*` 0 文件）。本轮转向**客户端个人节点优先**：61 个文件全部在 `apps/executor-desktop`（34 新 / 27 改，+12,272 / -64），中台零改动；无新错误码、无新迁移、无 OpenAPI 变化。 |
+| W22-1 C3 主动汇报 | `main/acf-console/employee-desk.ts` 新增 `getEmployeeProactiveReports` / `getEmployeeProactiveMute` / `setEmployeeProactiveMute`；`employee-ipc.ts` 新增 3 channel（`employeeProactiveReports` / `employeeProactiveMuteGet` / `employeeProactiveMuteSet`）；`EmployeeProactiveSection.tsx` + `proactive-view.ts` + `proactive-api.ts` + `proactive-texts.ts`，挂在 `EmployeeDrawer`；未读锚点按员工分键。 |
+| W22-2 C1 角标+通知 | `employee-attention.ts`（纯函数 + service + IPC）、`employee-attention-wiring.ts`、`notifier.ts` 的 `notifyEmployeeAttention` / `onOpenEmployeeCallback`；`ModeSwitch.employeeBadge` 救活（`Sidebar` / `SessionRail` 读共享 store）；主进程 30s 轮询 inbox/counts + approvals/pending；`total=null` 未知隐藏不显示 0；通知只带员工名 + 通用动作；点击 `windowManager.openEmployeeTab()`（`switch-tab` 白名单含 `employee`）；`useEmployeeDesk` 水合目录。 |
+| W22-3 C2 产物 | `employee-artifact-pure.ts` / `employee-artifact-ipc.ts`：`employeeArtifactPreview`（text/*，262144 字节上限）+ `employeeArtifactSave`（流式 → 临时文件 → 原生保存对话框 → 单次 rename，50MB 上限，取消不落盘）；`SessionPaneParts` 加「预览」「保存到本机」+ 预览对话框。 |
+| W22-4 C4 SSE | `employee-stream.ts`（SseFrameParser / `subscribeEmployeeSession` / 注册表）+ `employee-stream-ipc.ts`（`employeeStreamStart` / `Stop` / `employeeStreamFrame` push）；`employee-stream-merge.ts` + `employee-stream-client.ts`；`SessionPane` 首帧 synced 停 3s 轮询，连续 3 次失败回退轮询，`fromSeq` 续传、45s 心跳超时、500ms→5s 退避、resync；logout 调 `stopAllEmployeeStreamSubscriptions()`。 |
+| W22-5 C8 导出 | `employee-session-export.ts`（Markdown / JSON、默认脱敏路径/凭据/人设行、`employee-session-<id8>.md\|.json`）+ 按钮组件挂 `SessionPane` 头部；`texts.ts` 增 `employee.export.markdown` / `employee.export.json` 中英成对。 |
+| W22-6 C10 任务板 | `taskboard-progress.ts` + `EmployeeTaskBoardProgress.tsx`，挂 `EmployeeCenter`（未打开会话时）；active 且存在非终态行才 5s 轮询。**边界**：`dispatch_to_my_node` 不写 `employee_task_board` 行，派活进度自动上板仍需后续切片。 |
+| W22-7 C12 能力面板 | `node-capability-view.ts` + `NodeCapabilityCard.tsx` + `NodeCapabilitySection.tsx`，挂 `ConsoleReadyPanel`；`operations.ts` 新增 `listMyNodes`（`acfConsole:listMyNodes` 只读桥）；nodeId 前 8 位唯一前缀还原；`local.file.read` 无证据显示未知；`localCapabilities` / 授权证据暂传 null。 |
+| 验证（最高第 2 级） | `typecheck:renderer`、`tsc -p tsconfig.json --noEmit`、`tsc -p tsconfig.selftest.json --noEmit` 均 exit 0；`npm run test:renderer` exit 0；`npm run test:main` exit 0；新增 selftest **11 套 149 例**；`make check` **6/6**；`check:user-facing-language` 通过；`check:mutation-residue` 通过（60 行同行 `mutation-residue-ok` 理由）；`check:size-caps` 本轮新增清零（余既有存量）；全量 `test:guards:chain` 12/157 段失败全部为既有存量（与 Wave 21 收尾同一名单），本轮无新增红。**未做**真 Electron / 真中台 / 真 PG 第 4 级验收。 |
+| 补位记录 | 原 `w22-proactive`、`w22-export` 首派 PI_AI_ERROR 中途失败，分别由 `w22-proactive-b`、`w22-export-b` 补位收口；无其它 slice 越界。 |
+| 边界 | 导出只传 `detail` + 待决审批（已决审批历史与产物列表未提升到 SessionPane，产物区可能为空）；C10 依赖既有 task-board 行字段；C12 本机能力/授权证据未接；全部行为未在真机点验。 |
+
 ## 本次交接（2026-12-25 · R58 / Wave 21 Agent 治理与指令九切片）
 
 | 项 | 内容 |

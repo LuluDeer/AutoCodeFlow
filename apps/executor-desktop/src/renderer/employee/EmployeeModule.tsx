@@ -117,7 +117,7 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
             onStartDraft={() => void desk.startDraft()}
             onSessionStatus={desk.onSessionStatus}
           />
-          <EmployeeDrawer selected={selected} taskBoard={desk.taskBoard} onRetry={refreshSelected} />
+          <EmployeeDrawer active={active} selected={selected} taskBoard={desk.taskBoard} onRetry={refreshSelected} />
         </div>
       )}
     </div>

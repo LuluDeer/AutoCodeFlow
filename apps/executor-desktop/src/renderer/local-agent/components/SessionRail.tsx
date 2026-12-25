@@ -1,12 +1,13 @@
 /**
  * 窗口左侧唯一侧栏（S1 UI 切片）：状态机按「状态 / 派生 / 动作」拆成小 hook，
  * 渲染部件在 session-rail-parts / session-row。静态依赖表与既有 selftest 注入表
- * 逐字一致，不新增运行时 import。
+ * 逐字一致（C1 新增的 employee-attention 共享 store 已同步补进注入表）。
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { cn } from '../../ui';
 import foxImg from '../../assets/acf-fox.png';
 import ModeSwitch from '../../components/shell/ModeSwitch';
+import { useEmployeeAttentionBadge } from '../../components/shell/employee-attention';
 import ExecutorMetrics from './ExecutorMetrics';
 import { useShellChrome } from '../../components/shell/ShellChromeContext';
 import type { LocalSessionView, SessionStatusFilter } from '../api';
@@ -697,6 +698,8 @@ function RailLoadError({ text, retryLabel, testId, onRetry }: {
 
 export default function SessionRail(props: SessionRailProps): React.JSX.Element {
   const chrome = useShellChrome();
+  // C1：数字员工待办角标（共享 store 读 IPC 推送；null = 未知 → 隐藏）。
+  const employeeBadge = useEmployeeAttentionBadge();
   const runtime = useRailRuntime();
   const c = useSessionRailController(props);
   const {
@@ -835,6 +838,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         modeSwitch={
           <ModeSwitch
             mode="workbench"
+            employeeBadge={employeeBadge}
             onSelect={(next) => {
               if (next === 'executor') chrome?.onSelectTab('status');
               else if (next === 'employee') chrome?.onSelectTab('employee');

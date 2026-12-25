@@ -41,9 +41,14 @@ import {
   testConnection,
   registerForUser,
   listMyExecutors,
+  listMyNodes,
   requestBinding,
 } from './operations';
 import { registerEmployeeIpcHandlers } from './employee-ipc';
+import { registerEmployeeArtifactIpcHandlers } from './employee-artifact-ipc';
+import { registerEmployeeAttentionIpcHandlers } from './employee-attention-wiring';
+import { registerEmployeeStreamIpcHandlers } from './employee-stream-ipc';
+import { stopAllEmployeeStreamSubscriptions } from './employee-stream';
 
 /** 过 IPC 的统一包络（与 A-CORE 的 AcfResult 同形，但错误串额外脱敏）。 */
 type AcfIpcResult<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -160,6 +165,7 @@ export function registerAcfConsoleIpcHandlers(): void {
 
   acfIpc.handle('acfConsole:logout', async () => {
     return duringWorkbenchConsoleAuthTransition(async () => {
+      stopAllEmployeeStreamSubscriptions();
       // C1：先下线本机节点（best-effort），再清会话；下线请求仍需要 Bearer。
       await notifyPersonalNodeLogout();
       return acfVoid(() => logout());
@@ -276,6 +282,7 @@ export function registerAcfConsoleIpcHandlers(): void {
   });
 
   acfIpc.handle('acfConsole:listMyExecutors', () => acfCall(() => listMyExecutors()));
+  acfIpc.handle('acfConsole:listMyNodes', () => acfCall(() => listMyNodes()));
 
   acfIpc.handle('acfConsole:requestBinding', async (_event, input: unknown) => {
     const value = acfRecord(input);
@@ -288,4 +295,7 @@ export function registerAcfConsoleIpcHandlers(): void {
   // employee-ipc.ts：同一 guarded ipcMain（sender guard 不变）、同一
   // acfCall/acfRecord/acfText 归一与脱敏包络，字面量 channel 名不变。
   registerEmployeeIpcHandlers(acfIpc, { acfCall, acfRecord, acfText });
+  registerEmployeeArtifactIpcHandlers(acfIpc);
+  registerEmployeeAttentionIpcHandlers(acfIpc);
+  registerEmployeeStreamIpcHandlers(acfIpc);
 }

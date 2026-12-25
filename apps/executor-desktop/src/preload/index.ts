@@ -39,7 +39,7 @@ ipcRenderer.on('switch-tab', (_: Electron.IpcRendererEvent, raw: unknown) => {
  *  保持旧形态（托盘菜单仍走纯字符串）。不新增 IPC channel。 */
 // R5：与渲染层 tab-switch.ts 的 TAB_WHITELIST 完全一致。此前只有 4 个 tab，
 // 主进程发起的 workbench / console 跳转会被 preload 静默归一成空串。
-const SWITCH_TAB_VALUES = ['status', 'workbench', 'history', 'apps', 'console', 'config'];
+const SWITCH_TAB_VALUES = ['status', 'workbench', 'history', 'apps', 'console', 'config', 'employee'];
 const SWITCH_TAB_FILTERS = ['success', 'failed', 'running'];
 const SWITCH_TAB_FIELD_MAX = 256;
 
@@ -2844,6 +2844,153 @@ contextBridge.exposeInMainWorld('electronAPI', {
         (data) => data,
       );
     },
+     // C2（Wave 22）：员工会话产物预览 / 保存到本机（主进程流式落盘 + 原生对话框）。
+    employeeArtifactPreview: (input: { sessionId?: string; executionId: string; name: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeArtifactPreview', {
+            sessionId: asString(value.sessionId, 120),
+            executionId: asString(value.executionId, 120),
+            name: asString(value.name, 255),
+          }),
+        (data) => data,
+      );
+    },
+    employeeArtifactSave: (input: {
+      sessionId?: string;
+      executionId: string;
+      name: string;
+      sizeBytes?: number;
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeArtifactSave', {
+            sessionId: asString(value.sessionId, 120),
+            executionId: asString(value.executionId, 120),
+            name: asString(value.name, 255),
+            ...(typeof value.sizeBytes === 'number' && Number.isFinite(value.sizeBytes)
+              ? { sizeBytes: Math.max(0, Math.trunc(value.sizeBytes)) }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    // C4（Wave 22）：员工会话 SSE 订阅（主进程 → 渲染层帧推送）。
+    employeeStreamStart: (input: { sessionId: string; fromSeq?: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeStreamStart', {
+            sessionId: asString(value.sessionId, 120),
+            ...(typeof value.fromSeq === 'number' && Number.isFinite(value.fromSeq)
+              ? { fromSeq: Math.max(0, Math.trunc(value.fromSeq)) }
+              : {}),
+          }),
+        () => null,
+      );
+    },
+    employeeStreamStop: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeStreamStop', {
+            sessionId: asString(value.sessionId, 120),
+          }),
+        () => null,
+      );
+    },
+    onEmployeeStreamFrame: (cb: (payload: { sessionId: string; frame: unknown }) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
+        if (!raw || typeof raw !== 'object') return;
+        const value = raw as { sessionId?: unknown; frame?: unknown };
+        if (typeof value.sessionId !== 'string' || value.sessionId.length > 120) return;
+        cb({ sessionId: value.sessionId, frame: value.frame });
+      };
+      ipcRenderer.on('acfConsole:employeeStreamFrame', handler);
+      return () => ipcRenderer.removeListener('acfConsole:employeeStreamFrame', handler);
+    },
+    // C1（Wave 22）：员工待办角标（主进程轮询后推送计数，渲染层不发 HTTP）。
+    employeeAttention: {
+      get: () =>
+        invokeAcfConsole(() => ipcRenderer.invoke('acfConsole:employeeAttentionGet'), (data) => data),
+      remember: (input: { employeeName?: string; sessionIds?: string[] }) => {
+        const value = acfInput(input);
+        const sessionIds = Array.isArray(value.sessionIds)
+          ? value.sessionIds
+              .filter((item): item is string => typeof item === 'string')
+              .slice(0, 500)
+              .map((item) => asString(item, 120))
+              .filter((item) => item.length > 0)
+          : [];
+        return invokeAcfConsole(
+          () =>
+            ipcRenderer.invoke('acfConsole:employeeAttentionRemember', {
+              ...(typeof value.employeeName === 'string'
+                ? { employeeName: asString(value.employeeName, 120) }
+                : {}),
+              sessionIds,
+            }),
+          (data) => data,
+        );
+      },
+      onChanged: (cb: (view: unknown) => void) => {
+        const handler = (_: Electron.IpcRendererEvent, view: unknown) => cb(view);
+        ipcRenderer.on('acfConsole:employeeAttentionChanged', handler);
+        return () => ipcRenderer.removeListener('acfConsole:employeeAttentionChanged', handler);
+      },
+    },
+    // C3（Wave 22）：员工主动汇报读面 + 静音开关。
+    employeeProactiveReports: (input: {
+      employeeId: string;
+      page?: number;
+      pageSize?: number;
+      status?: 'sent' | 'suppressed_rate_limited' | 'suppressed_muted';
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeProactiveReports', {
+            employeeId: asString(value.employeeId, 120),
+            ...(typeof value.page === 'number' && Number.isFinite(value.page)
+              ? { page: Math.trunc(value.page) }
+              : {}),
+            ...(typeof value.pageSize === 'number' && Number.isFinite(value.pageSize)
+              ? { pageSize: Math.trunc(value.pageSize) }
+              : {}),
+            ...(value.status === 'sent' ||
+            value.status === 'suppressed_rate_limited' ||
+            value.status === 'suppressed_muted'
+              ? { status: value.status }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
+    employeeProactiveMuteGet: (input: { employeeId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeProactiveMuteGet', {
+            employeeId: asString(value.employeeId, 120),
+          }),
+        (data) => data,
+      );
+    },
+    employeeProactiveMuteSet: (input: { employeeId: string; muted: boolean }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeProactiveMuteSet', {
+            employeeId: asString(value.employeeId, 120),
+            muted: value.muted === true,
+          }),
+        (data) => data,
+      );
+    },
+    // C12（Wave 22）：本机个人节点只读（node/mine，含 capabilityProfile）。
+    listMyNodes: () => invokeAcfConsole(() => ipcRenderer.invoke('acfConsole:listMyNodes'), (data) => data),
   },
 
   // ── S9-BRIDGE：设置资源（S9 UI BridgeMethod 一一对应；target 为可选尾参）──

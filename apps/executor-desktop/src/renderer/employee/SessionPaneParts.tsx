@@ -4,7 +4,7 @@
  * 纯渲染 + 回调转发，状态与轮询仍归 SessionPane，行为/UI 不变。
  */
 import React, { useEffect, useState } from 'react';
-import { Check, ChevronRight, Copy, FileText, History, Send, Wrench, X } from 'lucide-react';
+import { Check, ChevronRight, Copy, Download, Eye, FileText, History, Send, Wrench, X } from 'lucide-react';
 import { formatLocaleDateTime } from '../i18n';
 import { Button, Input, Popover, PopoverContent, PopoverTrigger, Textarea } from '../ui';
 import * as api from './api';
@@ -17,6 +17,14 @@ import {
 } from './model';
 import { clearPromptHistoryEntry, pushPromptHistoryEntry, readPromptHistory } from './promptHistory';
 import { tEmployee } from './texts';
+import { ArtifactPreviewDialog } from './artifact-preview';
+import {
+  artifactActionAvailability,
+  describeSaveOutcome,
+  saveSessionArtifact,
+  type ArtifactNotice,
+} from './artifact-actions';
+import { tArtifact } from './artifact-texts';
 
 /** SessionPane 的动作执行器：busy 闸 + 成功后 refresh + 错误落 state。 */
 export type SessionRunAction = (
@@ -304,7 +312,7 @@ export interface SessionArtifactsSectionProps {
   active: boolean;
 }
 
-/** 会话云端产物区块（R40-S9）：进入/切换会话时拉取，手动刷新；无下载桥，给路径 + 复制。 */
+/** 会话云端产物区块（R40-S9 + C2）：进入/切换会话时拉取，手动刷新；可预览 / 保存到本机 / 复制路径。 */
 export function SessionArtifactsSection({
   sessionId,
   active,
@@ -313,6 +321,11 @@ export function SessionArtifactsSection({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<
+    (ArtifactNotice & { artifactId: string }) | null
+  >(null);
 
   const load = React.useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -333,6 +346,13 @@ export function SessionArtifactsSection({
     void load();
   }, [active, load]);
 
+  // 切换会话：清掉上一个会话的预览 / 保存提示，避免串号。
+  useEffect(() => {
+    setPreviewId(null);
+    setSavingId(null);
+    setSaveNotice(null);
+  }, [sessionId]);
+
   const onCopy = async (artifact: EmployeeArtifactView): Promise<void> => {
     const target = artifact.downloadUrl || artifact.executionId;
     if (await copyToClipboard(target)) {
@@ -342,6 +362,28 @@ export function SessionArtifactsSection({
       }, 1500);
     }
   };
+
+  // C2：保存到本机（原生保存对话框在主进程；这里只管 loading / 结果文案）。
+  const onSave = async (artifact: EmployeeArtifactView): Promise<void> => {
+    if (savingId !== null) return;
+    setSavingId(artifact.id);
+    setSaveNotice(null);
+    try {
+      const outcome = await saveSessionArtifact({
+        sessionId,
+        executionId: artifact.executionId,
+        name: artifact.name,
+        sizeBytes: artifact.sizeBytes,
+      });
+      setSaveNotice({ ...describeSaveOutcome(outcome), artifactId: artifact.id });
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const previewArtifact =
+    previewId === null ? null : ((items ?? []).find((item) => item.id === previewId) ?? null);
+  const previewAvailability = previewArtifact ? artifactActionAvailability(previewArtifact) : null;
 
   return (
     <section aria-label={tEmployee('employee.artifacts.title')} className="mx-auto w-full max-w-3xl space-y-2">
@@ -382,41 +424,102 @@ export function SessionArtifactsSection({
         <p className="text-ui-xs text-fg-muted">{tEmployee('employee.artifacts.empty')}</p>
       ) : (
         <ul className="space-y-1.5">
-          {items.map((artifact) => (
-            <li
-              key={artifact.id}
-              className="flex flex-wrap items-center gap-2 rounded-card border border-border-subtle bg-card/60 px-3 py-2"
-            >
-              <FileText className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-ui-sm text-fg-primary" title={artifact.name}>
-                  {artifact.name}
-                </div>
-                <div className="flex flex-wrap gap-x-2 text-ui-xs text-fg-subtle">
-                  <span className="tabular-nums">{formatArtifactSize(artifact.sizeBytes)}</span>
-                  <span className="truncate font-mono">{artifact.contentType}</span>
-                  {artifact.executionId ? (
-                    <span className="font-mono">
-                      {tEmployee('employee.artifacts.execution')} {artifact.executionId.slice(0, 8)}
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() => void onCopy(artifact)}
+          {items.map((artifact) => {
+            const availability = artifactActionAvailability(artifact);
+            const busy = savingId !== null;
+            return (
+              <li
+                key={artifact.id}
+                className="flex flex-wrap items-center gap-2 rounded-card border border-border-subtle bg-card/60 px-3 py-2"
               >
-                <Copy className="size-3" aria-hidden="true" />
-                {copiedId === artifact.id
-                  ? tEmployee('employee.artifacts.copied')
-                  : tEmployee('employee.artifacts.copyPath')}
-              </Button>
-            </li>
-          ))}
+                <FileText className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-ui-sm text-fg-primary" title={artifact.name}>
+                    {artifact.name}
+                  </div>
+                  <div className="flex flex-wrap gap-x-2 text-ui-xs text-fg-subtle">
+                    <span className="tabular-nums">{formatArtifactSize(artifact.sizeBytes)}</span>
+                    <span className="truncate font-mono">{artifact.contentType}</span>
+                    {artifact.executionId ? (
+                      <span className="font-mono">
+                        {tEmployee('employee.artifacts.execution')} {artifact.executionId.slice(0, 8)}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={!availability.preview.enabled}
+                    title={availability.preview.reason ?? undefined}
+                    onClick={() => setPreviewId(artifact.id)}
+                  >
+                    <Eye className="size-3" aria-hidden="true" />
+                    {tArtifact('artifact.action.preview')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={busy || !availability.save.enabled}
+                    title={availability.save.reason ?? undefined}
+                    onClick={() => void onSave(artifact)}
+                  >
+                    <Download className="size-3" aria-hidden="true" />
+                    {savingId === artifact.id
+                      ? tArtifact('artifact.action.saving')
+                      : tArtifact('artifact.action.save')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => void onCopy(artifact)}
+                  >
+                    <Copy className="size-3" aria-hidden="true" />
+                    {copiedId === artifact.id
+                      ? tEmployee('employee.artifacts.copied')
+                      : tEmployee('employee.artifacts.copyPath')}
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
+
+      {saveNotice ? (
+        <p
+          role={saveNotice.tone === 'error' ? 'alert' : 'status'}
+          className={
+            saveNotice.tone === 'error'
+              ? 'rounded-lg border border-danger/30 bg-danger-soft/50 px-3 py-2 text-ui-xs text-fg-primary'
+              : 'text-ui-xs text-fg-muted'
+          }
+        >
+          {saveNotice.message}
+        </p>
+      ) : null}
+
+      <ArtifactPreviewDialog
+        sessionId={sessionId}
+        artifact={previewArtifact}
+        open={previewArtifact !== null}
+        onOpenChange={(open) => {
+          if (!open) setPreviewId(null);
+        }}
+        onSave={previewArtifact ? (artifact) => void onSave(artifact) : undefined}
+        saving={previewArtifact !== null && savingId === previewArtifact.id}
+        saveEnabled={previewAvailability?.save.enabled ?? false}
+        saveDisabledReason={previewAvailability?.save.reason ?? null}
+        saveNotice={
+          saveNotice && previewArtifact && saveNotice.artifactId === previewArtifact.id
+            ? saveNotice
+            : null
+        }
+      />
     </section>
   );
 }

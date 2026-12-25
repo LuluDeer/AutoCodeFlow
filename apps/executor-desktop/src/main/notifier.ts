@@ -35,6 +35,12 @@ import {
 // 判定/插值行为可由 ui-texts.selftest 直接驱动。
 import { resolveUiLanguage } from './ui-language';
 import { uiText } from './ui-texts';
+import {
+  employeeAttentionCoalesceKey,
+  employeeAttentionCopy,
+  employeeAttentionNotificationsAllowed,
+  type EmployeeAttentionNotice,
+} from './acf-console/employee-attention';
 
 /** 轮询 workDir/meta 的间隔（ms）。终态由 executor-node 落盘，轮询即可，
  *  无需新增 IPC 通道。 */
@@ -42,8 +48,9 @@ export const META_POLL_INTERVAL_MS = 4_000;
 
 /** 通知点击路由目标（C-03）：'history' = 任务终态通知开历史窗口；
  *  'status' = 状态类通知（离线等）聚焦状态窗口；
- *  'workbench' = 本地会话待审批通知回到主窗工作台 Tab。 */
-type NotifyTarget = 'status' | 'history' | 'workbench';
+ *  'workbench' = 本地会话待审批通知回到主窗工作台 Tab；
+ *  'employee' = 数字员工待审批通知回到主窗数字员工 Tab（C1）。 */
+type NotifyTarget = 'status' | 'history' | 'workbench' | 'employee';
 
 /** T1：点击任务通知时带给窗口管理器的深链载荷（已经主进程白名单归一）。 */
 type HistoryOpenPayload = ReturnType<typeof normalizeHistoryNotificationLink>;
@@ -228,6 +235,8 @@ export class Notifier {
   /** R5/R24：点击本地会话通知 → 主窗工作台 Tab（index.ts 注入；缺省回落状态窗）。
    *  无参回调（老调用方）仍可赋值；注入方接收 `{ sessionId }` 以定位具体会话。 */
   onOpenWorkbenchCallback: ((payload?: { sessionId: string }) => void) | null = null;
+  /** C1：点击数字员工待审批通知 → 主窗数字员工 Tab（index.ts 注入；缺省回落状态窗）。 */
+  onOpenEmployeeCallback: (() => void) | null = null;
   /**
    * F-27：已落盘的界面语言设置（uiLanguage）读取回调，由 index.ts 注入（同
    * tray.ts getUiLanguage 的注入方式——notifier 不能 import index.ts 的
@@ -290,6 +299,21 @@ export class Notifier {
     this.quietHoursEnabled = cfg.enabled === true;
     this.quietStart = cfg.start;
     this.quietEnd = cfg.end;
+  }
+
+  /**
+   * C1：通知此刻是否被开关 / 静默时段抑制。员工 attention 轮询据此决定
+   * 「要不要消费去重 key」——被抑制时不消费，静默结束后仍会补一条，
+   * 而不是静默吞掉待办。纯判定复用 notifier-rules.inQuietHours。
+   */
+  isSuppressed(now: Date = new Date()): boolean {
+    return !employeeAttentionNotificationsAllowed({
+      enabled: this.enabled,
+      quietHoursEnabled: this.quietHoursEnabled,
+      quietStart: this.quietStart,
+      quietEnd: this.quietEnd,
+      now,
+    });
   }
 
   /**
@@ -414,6 +438,17 @@ export class Notifier {
       null,
       sessionId,
     );
+  }
+
+  /**
+   * C1：数字员工待办 → 系统通知。文案只带「员工名 + 通用动作」——不含会话标题、
+   * 工具名、审批预览或 prompt 正文（通知是锁屏可见面）。开关 / 静默 / 合并复用
+   * 同一条 notify()：coalesceKey 按「员工会话 + kind」，5s 窗口内合并成一条。
+   */
+  notifyEmployeeAttention(notice: EmployeeAttentionNotice): void {
+    const locale = this.locale();
+    const copy = employeeAttentionCopy(locale, notice.kind, notice.employeeName);
+    this.notify(copy.title, copy.body, 'employee', employeeAttentionCoalesceKey(notice));
   }
 
   /** 单轮扫描 meta 目录：读终态 → 规则判断 → 通知。所有异常静默（通知
@@ -575,6 +610,11 @@ export class Notifier {
           // 点击事件可能发生在合并窗口内多次更新之后——从桶里现取最新载荷。
           const payload = (coalesceKey ? this.coalesced.get(coalesceKey)?.deepLink : null) ?? deepLink;
           this.onOpenHistory(payload ?? undefined);
+          return;
+        }
+        if (target === 'employee' && this.onOpenEmployeeCallback) {
+          // C1：数字员工待审批通知 → 主窗数字员工 Tab（index.ts 注入）。
+          this.onOpenEmployeeCallback();
           return;
         }
         this.onOpenStatus?.();

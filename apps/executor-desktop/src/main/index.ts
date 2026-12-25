@@ -21,6 +21,7 @@ import { setLocalSessionAttentionHandler } from './local-agent/ipc';
 import { getAutoLaunchEnabled, setAutoLaunchEnabled } from './autolaunch';
 import { initUpdater, setUpdateAvailableNotifier, checkForUpdatesFromTray } from './updater';
 import { Notifier } from './notifier';
+import { startEmployeeAttentionPolling } from './acf-console/employee-attention-wiring';
 import { HistoryWatcher, metaDirFor } from './history-watcher';
 import { scanRunningCount } from './running-count';
 import { resolveStoredTheme } from './theme-bridge';
@@ -485,6 +486,14 @@ app.whenReady().then(async () => {
     windowManager.openWorkbenchTab(sessionId || undefined);
   };
   setLocalSessionAttentionHandler((e) => notifier.notifyLocalSessionAttention(e));
+  // C1（Wave 22）：员工待办角标 + 员工会话本地通知。主进程 30s 轮询
+  // inbox/counts + approvals/pending，按本地员工会话目录求交后只推计数；
+  // 通知文案只带员工名 + 通用动作（不含正文）。点击通知聚焦主窗。
+  notifier.onOpenEmployeeCallback = () => windowManager.openEmployeeTab();
+  startEmployeeAttentionPolling({
+    notify: (notice) => notifier.notifyEmployeeAttention(notice),
+    isNotificationAllowed: () => !notifier.isSuppressed(),
+  });
   // F-27（UIUX 审计 2026-10-25）：通知文案随设置页 uiLanguage 走（同托盘
   // getUiLanguage 的注入先例——每次构造通知实时读，保存语言后无需重启）。
   notifier.getUiLanguage = () => savedUiLanguage();

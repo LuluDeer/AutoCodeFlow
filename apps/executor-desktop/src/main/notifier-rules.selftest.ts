@@ -11,6 +11,7 @@ import ts from 'typescript';
 import * as notifierRulesModule from './notifier-rules';
 import * as uiLanguageModule from './ui-language';
 import * as uiTextsModule from './ui-texts';
+import * as employeeAttentionModule from './acf-console/employee-attention';
 import {
   TASK_NAME_MAX_LEN,
   META_KNOWN_LIMIT,
@@ -99,7 +100,10 @@ function loadNotifierModule(): {
     getUiLanguage: ((() => string | undefined) | null);
     onOpenStatusCallback: (() => void) | null;
     onOpenWorkbenchCallback: ((payload?: { sessionId: string }) => void) | null;
+    onOpenEmployeeCallback: (() => void) | null;
     notifyLocalSessionAttention: (payload: unknown) => void;
+    notifyEmployeeAttention: (notice: unknown) => void;
+    isSuppressed: (now?: Date) => boolean;
     getLastFailure: () => { reason: string; time: number } | null;
     setEnabled: (enabled: boolean) => void;
     setQuietHours: (cfg: { enabled: boolean; start: string; end: string }) => void;
@@ -133,6 +137,7 @@ function loadNotifierModule(): {
     if (spec === './notifier-rules') return notifierRulesModule;
     if (spec === './ui-language') return uiLanguageModule;
     if (spec === './ui-texts') return uiTextsModule;
+    if (spec === './acf-console/employee-attention') return employeeAttentionModule;
     throw new Error(`notifier selftest: unmocked dependency ${spec}`);
   });
   return mod.exports as ReturnType<typeof loadNotifierModule>;
@@ -796,6 +801,67 @@ function r30NotificationTitlePrivacySelftest(): void {
   assert.ok(!allLogs().includes('异常标题') && !allLogs().includes('sk-abcdefgh12345678'), 'R30 发送异常日志不得含标题/凭据');
 }
 
+/**
+ * C1：数字员工待办通知分支 —— 真 Notifier.notifyEmployeeAttention 的文案 /
+ * target / 合并键 / 点击路由 / 开关+静默抑制。
+ */
+function employeeAttentionNotificationSelftest(): void {
+  const notifierModule = loadNotifierModule(); FakeNotification.reset();
+  const notifier = new notifierModule.Notifier();
+  notifier.getUiLanguage = () => 'zh';
+  let employeeClicks = 0;
+  let statusClicks = 0;
+  notifier.onOpenEmployeeCallback = () => { employeeClicks += 1; };
+  notifier.onOpenStatusCallback = () => { statusClicks += 1; };
+
+  const notice = {
+    kind: 'approval' as const,
+    key: 'approval:apr-emp-1',
+    approvalKey: 'apr-emp-1',
+    sessionId: 's-emp-1',
+    employeeName: '小王',
+  };
+  notifier.notifyEmployeeAttention(notice);
+  assert.equal(FakeNotification.instances.length, 1, '员工待审批弹一条通知');
+  const n = FakeNotification.instances[0];
+  assert.ok(n.title.includes('待审批'), '标题是通用待审批文案');
+  assert.ok(n.body.includes('小王'), '正文带员工名');
+  assert.ok(!n.body.includes('apr-emp-1') && !n.body.includes('s-emp-1'), '正文不带 approvalKey / sessionId');
+  n.click();
+  assert.equal(employeeClicks, 1, '点击走 onOpenEmployeeCallback');
+  assert.equal(statusClicks, 0, '不回落状态窗');
+
+  notifier.notifyEmployeeAttention(notice);
+  assert.equal(FakeNotification.instances.length, 1, '同会话同 kind 在合并窗口内复用同一条');
+  assert.equal(FakeNotification.instances[0].shown, 2, '合并后再次 show');
+  notifier.notifyEmployeeAttention({ ...notice, sessionId: 's-emp-2' });
+  assert.equal(FakeNotification.instances.length, 2, '不同会话不合并');
+  notifier.notifyEmployeeAttention({ ...notice, kind: 'stalled' });
+  assert.equal(FakeNotification.instances.length, 3, '同会话不同 kind 不合并');
+
+  // 敏感员工名 ⇒ 通用文案（不把路径/凭据带进锁屏可见面）
+  const sensitive = new notifierModule.Notifier();
+  sensitive.getUiLanguage = () => 'zh';
+  sensitive.notifyEmployeeAttention({ ...notice, sessionId: 's-emp-3', employeeName: '/Users/me/secret' });
+  assert.equal(FakeNotification.instances.length, 4);
+  assert.ok(!FakeNotification.instances[3].body.includes('/Users/me/secret'), '敏感员工名被丢弃');
+
+  // 静默时段：不弹
+  FakeNotification.reset(); const quiet = new notifierModule.Notifier();
+  quiet.getUiLanguage = () => 'zh';
+  const now = new Date(); const hh = (h: number) => `${String(h % 24).padStart(2, '0')}:00`;
+  quiet.setQuietHours({ enabled: true, start: hh(now.getHours()), end: hh(now.getHours() + 2) });
+  assert.equal(quiet.isSuppressed(), true, '静默时段内 isSuppressed=true');
+  quiet.notifyEmployeeAttention(notice);
+  assert.equal(FakeNotification.instances.length, 0, '静默时段抑制员工通知');
+
+  // 开关关闭：不弹
+  quiet.setQuietHours({ enabled: false, start: '22:00', end: '08:00' });
+  assert.equal(quiet.isSuppressed(), false, '关闭静默后 isSuppressed=false');
+  quiet.setEnabled(false); assert.equal(quiet.isSuppressed(), true, '开关关闭 isSuppressed=true');
+  quiet.notifyEmployeeAttention(notice); assert.equal(FakeNotification.instances.length, 0, '开关关闭抑制员工通知');
+}
+
 function main(): void {
   localSessionAttentionSelftest();
   localSessionFailedSelftest();
@@ -803,6 +869,7 @@ function main(): void {
   r24WorkbenchDeepLinkSelftest();
   r30NotificationTitlePrivacySelftest();
   notifierFailureSelftest();
+  employeeAttentionNotificationSelftest();
   // ── sanitizeNotifyText ────────────────────────────────────
   assert.equal(sanitizeNotifyText('my-task', 40), 'my-task', 'plain name passthrough');
   assert.equal(sanitizeNotifyText('  spaced   out  ', 40), 'spaced out', 'whitespace collapse');

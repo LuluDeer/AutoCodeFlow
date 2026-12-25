@@ -669,6 +669,24 @@ export class WindowManager {
   }
 
   /**
+   * C1（Wave 22）：员工待办通知点击落点——主窗「数字员工」Tab。
+   * 与 openWorkbenchTab 同形态：新窗走 pendingInitialTab（入口 hash 的
+   * TAB_ORDER 已含 employee），已有窗立即发 switch-tab；preload 的
+   * SWITCH_TAB_VALUES 已与渲染层 TAB_WHITELIST 对齐（含 employee）。
+   */
+  openEmployeeTab(): void {
+    const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
+    if (isNew) {
+      this.pendingInitialTab = 'employee';
+      this.pendingDeepLink = null;
+    }
+    this.focusOrOpenStatus();
+    const win = this.statusWindow;
+    if (!win) return;
+    if (!isNew) sendTabWhenReady(win, 'employee');
+  }
+
+  /**
    * R31：系统深链（acf://）路由到对应页签。与 openHistory/openWorkbenchTab
    * 同形态：已有窗立即发 switch-tab；新窗把目标页签写入入口 hash，并把
    * 白名单 detail 暂存 pendingDeepLink，did-finish-load 后由 openStatus 补发。

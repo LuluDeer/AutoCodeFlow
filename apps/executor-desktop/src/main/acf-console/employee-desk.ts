@@ -32,6 +32,13 @@ const MAX_PAGE_SIZE = 100;
 /** 记忆域封闭值域（与后端 EmployeeDeskMemoriesQueryDto.scope 同源）。 */
 const MEMORY_SCOPES = new Set(['private', 'team', 'role', 'task']);
 
+/** 主动汇报状态封闭值域（与后端 EmployeeProactiveReportQueryDto.status 同源）。 */
+const PROACTIVE_REPORT_STATUSES = new Set([
+  'sent',
+  'suppressed_rate_limited',
+  'suppressed_muted',
+]);
+
 export interface EmployeePageInput {
   page?: number;
   pageSize?: number;
@@ -348,5 +355,58 @@ export async function decideEmployeeApprovalByPhrase(
   return call(deps, `/api/agent/sessions/${sid}/approvals/${k}/phrase`, {
     method: 'POST',
     body: { phrase: cleanPhrase },
+  });
+}
+
+/**
+ * GET /api/employee-proactive/:employeeId/reports —— 我的该员工主动汇报记录
+ * （含被抑制行）。status 省略返回全部；传入则按后端封闭值域收窄，非法枚举
+ * 直接 badParam 零请求（与 listEmployeeMemories 的 scope 校验同口径）。
+ */
+export async function getEmployeeProactiveReports(
+  employeeId: string,
+  query: EmployeePageInput & { status?: string } = {},
+  deps: EmployeeDeskDeps = {},
+): Promise<AcfResult<unknown>> {
+  const id = uuidSegment(employeeId);
+  if (!id) return badParam('employeeId');
+  const rawStatus = query?.status;
+  let statusParam = '';
+  if (rawStatus !== undefined) {
+    if (typeof rawStatus !== 'string' || !PROACTIVE_REPORT_STATUSES.has(rawStatus)) {
+      return badParam('status');
+    }
+    statusParam = `status=${encodeURIComponent(rawStatus)}`;
+  }
+  const qs = pageQuery(query);
+  const sep = qs ? '&' : '?';
+  return call(
+    deps,
+    `/api/employee-proactive/${id}/reports${qs}${statusParam ? `${sep}${statusParam}` : ''}`,
+  );
+}
+
+/** GET /api/employee-proactive/:employeeId/mute —— 我对该员工的主动汇报静音开关。 */
+export async function getEmployeeProactiveMute(
+  employeeId: string,
+  deps: EmployeeDeskDeps = {},
+): Promise<AcfResult<unknown>> {
+  const id = uuidSegment(employeeId);
+  if (!id) return badParam('employeeId');
+  return call(deps, `/api/employee-proactive/${id}/mute`);
+}
+
+/** PUT /api/employee-proactive/:employeeId/mute —— 设置静音开关（幂等，muted 必须布尔）。 */
+export async function setEmployeeProactiveMute(
+  employeeId: string,
+  body: { muted: boolean },
+  deps: EmployeeDeskDeps = {},
+): Promise<AcfResult<unknown>> {
+  const id = uuidSegment(employeeId);
+  if (!id) return badParam('employeeId');
+  if (typeof body?.muted !== 'boolean') return badParam('muted');
+  return call(deps, `/api/employee-proactive/${id}/mute`, {
+    method: 'PUT',
+    body: { muted: body.muted },
   });
 }

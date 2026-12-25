@@ -12,6 +12,7 @@ import ConsoleHeader from './ConsoleHeader';
 import DevicePanel from './DevicePanel';
 import EmployeeSessionPanel from './EmployeeSessionPanel';
 import PersonalNodeCard from './PersonalNodeCard';
+import NodeCapabilitySection from './NodeCapabilitySection';
 import ReadOnlyPanel from './ReadOnlyPanel';
 import SopPanel from './SopPanel';
 import type { useConsoleActions } from '../use-console-actions';
@@ -96,6 +97,7 @@ export default function ConsoleReadyPanel({ actions }: { actions: ConsoleActions
           ) : null}
 
           <PersonalNodeCard active={active} authenticated />
+          <NodeCapabilitySection active={active} authenticated={session?.authenticated === true} />
         </div>
 
         <Tabs

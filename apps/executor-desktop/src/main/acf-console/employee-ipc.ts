@@ -28,6 +28,9 @@ import {
   steerEmployeeSession,
   decideEmployeeApproval,
   decideEmployeeApprovalByPhrase,
+  getEmployeeProactiveReports,
+  getEmployeeProactiveMute,
+  setEmployeeProactiveMute,
 } from './employee-desk';
 
 /** 记忆域封闭值域（与后端 EmployeeDeskMemoriesQueryDto.scope 同源）。 */
@@ -224,5 +227,45 @@ export function registerEmployeeIpcHandlers(
       return { ok: false, error: 'invalid approval phrase payload' };
     }
     return acfCall(() => decideEmployeeApprovalByPhrase(sessionId, key, phrase));
+  });
+
+  // C3 员工主动汇报读面 + 静音（只作用在当前登录用户）：三个字面量 channel。
+  // status 枚举在这里先归一，employee-desk.ts 再做 UUID / 枚举级校验，两层 fail-closed。
+  acfIpc.handle('acfConsole:employeeProactiveReports', async (_event, input: unknown) => {
+    const value = acfRecord(input);
+    const employeeId = acfText(value.employeeId, 120);
+    if (!employeeId) return { ok: false, error: 'invalid employee id' };
+    const rawStatus = value.status;
+    const status =
+      rawStatus === 'sent' ||
+      rawStatus === 'suppressed_rate_limited' ||
+      rawStatus === 'suppressed_muted'
+        ? rawStatus
+        : undefined;
+    if (rawStatus !== undefined && !status) {
+      return { ok: false, error: 'invalid proactive report status' };
+    }
+    return acfCall(() =>
+      getEmployeeProactiveReports(employeeId, {
+        ...acfPage(value),
+        ...(status ? { status } : {}),
+      }),
+    );
+  });
+
+  acfIpc.handle('acfConsole:employeeProactiveMuteGet', async (_event, input: unknown) => {
+    const employeeId = acfText(acfRecord(input).employeeId, 120);
+    if (!employeeId) return { ok: false, error: 'invalid employee id' };
+    return acfCall(() => getEmployeeProactiveMute(employeeId));
+  });
+
+  acfIpc.handle('acfConsole:employeeProactiveMuteSet', async (_event, input: unknown) => {
+    const value = acfRecord(input);
+    const employeeId = acfText(value.employeeId, 120);
+    const muted = value.muted;
+    if (!employeeId || typeof muted !== 'boolean') {
+      return { ok: false, error: 'invalid proactive mute payload' };
+    }
+    return acfCall(() => setEmployeeProactiveMute(employeeId, { muted }));
   });
 }

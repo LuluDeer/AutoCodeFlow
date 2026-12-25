@@ -9,6 +9,7 @@ import {
 } from '../../ui';
 import foxImg from '../../assets/acf-fox.png';
 import ModeSwitch from './ModeSwitch';
+import { useEmployeeAttentionBadge } from './employee-attention';
 import ExecutorMetrics from '../../local-agent/components/ExecutorMetrics';
 import { createCfgTexts, resolveRendererLocale } from '../../i18n';
 import type { ThemeMode } from '../../theme/theme-mode';
@@ -133,6 +134,8 @@ export function ShellSidebar({
   onToggleSidebar,
   onTitlebarDoubleClick,
 }: ShellSidebarProps) {
+  // C1：数字员工待办角标来自主进程推送的共享 store（null = 未知 → 隐藏）。
+  const employeeBadge = useEmployeeAttentionBadge();
   const ThemeIcon = themeMode === 'light' ? Sun : themeMode === 'dark' ? Moon : Monitor;
   const themeLabel =
     themeMode === 'light'
@@ -183,6 +186,7 @@ export function ShellSidebar({
           mode={tab === 'employee' ? 'employee' : 'executor'}
           compact={collapsed}
           workbenchBadge={workbenchBadge}
+          employeeBadge={employeeBadge}
           onSelect={(next) => {
             if (next === 'workbench') onSelect('workbench');
             else if (next === 'employee') onSelect('employee');

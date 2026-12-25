@@ -28,10 +28,12 @@ export interface ModeSwitchProps {
    */
   workbenchBadge?: WorkbenchAttentionBadge;
   /**
-   * 数字员工待审批数角标（ADR-054 预留）：挂在「数字员工」入口上，
-   * 后续切片接中台 pending approvals 后由父级传入；未传 / 0 时不渲染。
+   * 数字员工待办数角标（C1）：挂在「数字员工」入口上，由父级从共享的
+   * useEmployeeAttentionBadge() 读 IPC 推送传入。
+   * null = 未知（读不到 / 未登录 / 缓存未水合）⇒ 不渲染——**绝不显示 0**；
+   * 未传 / 0 同样不渲染（0 是「确实是零」，与「未知」同被隐藏）。
    */
-  employeeBadge?: number;
+  employeeBadge?: number | null;
 }
 
 const MODES: readonly AppMode[] = ['workbench', 'employee', 'executor'];
