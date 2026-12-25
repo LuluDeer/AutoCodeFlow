@@ -14,6 +14,21 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-25 · R63 / Wave 26 会话性能与客户端体验）
+
+| 项 | 内容 |
+|---|---|
+| 范围 | 51 个文件（27 新 / 24 改），+10,052 / -110，全部 `apps/executor-desktop`；无中台改动、无迁移、无错误码、无 OpenAPI 变化。 |
+| C7 长会话窗口化 | `session-windowing.ts`（窗口边界/实测行距/上下 spacer 守恒/贴底/锚点）+ `session-windowing-view.ts` hook；`SessionMessageList` 改真窗口化（≤60 行仍全量）；`focusSeq` 3s pin 不跟随底部；「显示更早的消息」每次 +40 行。**边界**：Cmd+F/全选只覆盖已渲染步骤（全文走导出）；打开长会话默认落最新。21 例 selftest。 |
+| C14 产物定位 | `acfConsole:employeeArtifactReveal`（只传 `{sessionId?,executionId,name}`，无 path）；内存白名单仅登记本进程 rename 成功后的绝对路径（200 FIFO）→ `shell.showItemInFolder`；未命中 `not_saved`。产物提示条加「在本机定位」。18 例 selftest（含真 fs）。 |
+| C6 通知中心 | `acfConsole:employeeNotificationFeed` 三源聚合（approvals/pending、inbox/counts、主动汇报）；每源独立 degraded、失败不当 0；本地已读水位 `acf.employee.notifications.seen.<employeeId>`；`EmployeeNotificationCenter` 挂 `EmployeeDrawer`；审批行可 `onOpenSession`（已接 `desk.openSession`），汇报行只展示。主进程 16 + 渲染 21。 |
+| C9 任务板就地更新 | `acfConsole:employeeTaskBoardUpsert`（PUT + `expectedVersion` 必填 ≥1；patch 仅 state/expectedVersion；state ≤64KiB）；行内「完成/打回/备注」、乐观更新、失败回滚、409 冲突提示「任务已被更新，请刷新后重试」；`state.status` completed/pending；一次一行在飞。主进程 15 + 渲染 13 + 既有 7。 |
+| C11 我的设备 | `my-devices-view.ts` + `MyDevicesCard.tsx` 挂 ConsoleReadyPanel；`node/mine` 多设备只读（在线/离线/孤立/吊销/未知明确区分；本机前 8 位唯一前缀；能力 missing≠empty；无写按钮）。42 例 selftest。**缺口**：node/mine DTO 不回传 capabilities → 远端设备显示「中台未回传能力清单」。 |
+| C10 快捷键 + 系统热键 | `SHORTCUT_ACTIONS` 13→16：`employee-inbox=i`/`employee-last=l`/`employee-new-session=o`（与既有默认无冲突；输入框保护）；App 分发 `acf:employee-shortcut` DOM 事件 → EmployeeModule `resolveEmployeeShortcutEffect`；上次目标本地键 `acf:employee:last-target`。系统热键默认关闭、`CommandOrControl+Shift+E` 只唤起主窗、失败 reason invalid/unsupported/conflict 如实回滚；`config-store` 新增 GlobalShortcutConfig；设置页 `GlobalShortcutToggle`。122 assertions + 主进程 selftest。 |
+| 接线 | ipc.ts 注册 notification-feed/taskboard-write/global-shortcut 三组；preload 加 6 个方法（artifactReveal/taskBoardUpsert/notificationFeed/globalShortcutStatus/globalShortcutSet + 既有 status 透传）；electron-api.d.ts 同步；EmployeeModule `onOpenSession`；ConsoleReadyPanel `MyDevicesCard`；package.json 登记 9 个新 selftest；`check-desktop-selftests-wired` 126/154 通过。 |
+| 验证（最高第 2 级） | `make check` **6/6**；typecheck renderer/main/selftest 0 错；`test:renderer`、`test:main` exit 0；新增 selftest 主进程 3 套（16/15/global-shortcut）+ 渲染 6 套（21/18/21/13/42/122 assertions）；`check:user-facing-language`、`check:mutation-residue` 通过；`check:size-caps` 本轮新增清零（EmployeeCenter/SessionPane 压回 300、taskboard-progress selftest 头部 ALLOW）；`employee-artifact.selftest` 期望 channel 2→3 已同步；全量 `test:guards:chain` 复跑 **12/157 段失败全部为既有存量**，本轮无新增红。**未做**真 Electron / 真中台 / 真 PG 第 4 级验收。 |
+| 边界 | 窗口化未真机测滚动/测量（±1 行抖动）；C14 预览对话框无定位按钮、白名单重启清空；C6 汇报行无 sessionId 不跳、stalled 不在本切片；C9 未真栈验证 version/409；C11 远端能力列缺口；C10 globalShortcut 跨平台/输入法未测、冷启动竞态只切页签。 |
+
 ## 本次交接（2026-12-25 · R62 / Wave 25 会话检索归档与离线发送）
 
 | 项 | 内容 |

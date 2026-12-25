@@ -34,6 +34,7 @@ import {
 } from './components/shell/nav';
 import type { ShellChromeValue } from './components/shell/ShellChromeContext';
 import { resolveGlobalShortcut } from './shortcuts/workbench-shortcuts';
+import { dispatchEmployeeShortcut } from './shortcuts/employee-shortcuts';
 import {
   loadShortcutBindings,
   SHORTCUT_CHANGED_EVENT,
@@ -261,6 +262,14 @@ function useAppWindowGlobalShortcuts(
           requestAnimationFrame(() => {
             document.querySelector<HTMLButtonElement>('[data-testid="wb-new-session"]')?.click();
           });
+          break;
+        case 'employee-inbox':
+        case 'employee-last':
+        case 'employee-new-session':
+          // C10：App 只切页签；员工/会话状态由 EmployeeModule 通过 DOM 事件处理
+          // （acf:employee-shortcut，detail.action 为当前动作）。
+          current.selectTab('employee');
+          dispatchEmployeeShortcut(action);
           break;
         default: {
           const idx = Number(action.slice(-1)) - 1;

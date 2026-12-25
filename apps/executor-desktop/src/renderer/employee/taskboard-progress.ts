@@ -107,6 +107,8 @@ export interface TaskBoardProgressView {
   version: number | null;
   errorMessage: string | null;
   progressPercent: number | null;
+  /** 行备注（state.note/remark/memo 的第一个非空字符串，≤200 字符）；无 → null。 */
+  note: string | null;
 }
 
 function firstText(state: Record<string, unknown>, keys: readonly string[]): string | null {
@@ -159,6 +161,7 @@ export function toTaskBoardProgressView(
       typeof progress === 'number' && Number.isFinite(progress) && progress >= 0 && progress <= 100
         ? progress
         : null,
+    note: firstText(state, ['note', 'remark', 'memo'])?.slice(0, 200) ?? null,
   };
 }
 

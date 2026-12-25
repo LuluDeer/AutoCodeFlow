@@ -14,7 +14,7 @@
  * EmployeeList（+DiscoverPanel）/ EmployeeCenter / EmployeeDrawer，
  * 共享小件在 shared；本文件只做组装与登录门禁。
  */
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Users } from 'lucide-react';
 import { WorkbenchEmptyState } from '@autocodeflow/workbench-ui';
 import { requestTabSwitch } from '../tab-switch';
@@ -26,6 +26,13 @@ import EmployeeSearchDrawer from './EmployeeSearchDrawer';
 import EmployeeArchiveDrawer from './EmployeeArchiveDrawer';
 import { tEmployee } from './texts';
 import { useEmployeeDesk } from './useEmployeeDesk';
+import {
+  EMPLOYEE_SHORTCUT_EVENT,
+  isEmployeeShortcutAction,
+  readEmployeeLastTarget,
+  rememberEmployeeLastTarget,
+  resolveEmployeeShortcutEffect,
+} from '../shortcuts/employee-shortcuts';
 
 export interface EmployeeModuleProps {
   active?: boolean;
@@ -33,6 +40,37 @@ export interface EmployeeModuleProps {
 
 export default function EmployeeModule({ active = false }: EmployeeModuleProps): React.JSX.Element {
   const desk = useEmployeeDesk(active);
+  // C10：快捷键事件监听只注册一次，读取最新 desk 状态/方法，避免闭包过期。
+  const deskRef = useRef(desk);
+  deskRef.current = desk;
+
+  useEffect(() => {
+    const onShortcut = (event: Event) => {
+      const action = (event as CustomEvent<{ action?: unknown }>).detail?.action;
+      if (!isEmployeeShortcutAction(action)) return;
+      const current = deskRef.current;
+      const effect = resolveEmployeeShortcutEffect(action, {
+        selectedEmployeeId: current.selectedId,
+        lastTarget: readEmployeeLastTarget(),
+      });
+      if (!effect) return;
+      if (effect.selectEmployeeId) current.selectEmployee(effect.selectEmployeeId);
+      if (effect.newSession) current.newSession();
+      if (effect.openSessionId) current.openSession(effect.openSessionId);
+    };
+    window.addEventListener(EMPLOYEE_SHORTCUT_EVENT, onShortcut);
+    return () => window.removeEventListener(EMPLOYEE_SHORTCUT_EVENT, onShortcut);
+  }, []);
+
+  // 记录「上次员工/会话」：employee-last 唯一的数据来源（仅本机 localStorage）。
+  useEffect(() => {
+    if (!desk.selectedId) return;
+    rememberEmployeeLastTarget({
+      employeeId: desk.selectedId,
+      sessionId: desk.openSessionId,
+    });
+  }, [desk.selectedId, desk.openSessionId]);
+
   const { auth, authError, notice, selected } = desk;
   const refreshSelected = () => {
     if (selected) void desk.loadEmployeeSide(selected.employeeId);
@@ -136,7 +174,7 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
             archivedSessionIds={desk.archivedSessionIds}
             focusSeq={desk.focusSeq}
           />
-          <EmployeeDrawer active={active} selected={selected} taskBoard={desk.taskBoard} onRetry={refreshSelected} />
+          <EmployeeDrawer active={active} selected={selected} taskBoard={desk.taskBoard} onRetry={refreshSelected} onOpenSession={desk.openSession} />
         </div>
         <EmployeeSearchDrawer
           open={desk.searchOpen}

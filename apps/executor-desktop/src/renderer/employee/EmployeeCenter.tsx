@@ -92,16 +92,9 @@ export default function EmployeeCenter({
   const [sessionQuery, setSessionQuery] = useState('');
   const [sessionStatus, setSessionStatus] = useState('');
   const employeeId = selected?.employeeId ?? null;
-  useEffect(() => {
-    setSessionQuery('');
-    setSessionStatus('');
-    setConfirmArchiveId(null);
-  }, [employeeId]);
+  useEffect(() => { setSessionQuery(''); setSessionStatus(''); setConfirmArchiveId(null); }, [employeeId]);
   const loadedSessions = sessions.data ?? [];
-  const visibleSessions = filterLoadedSessions(loadedSessions, {
-    query: sessionQuery,
-    status: sessionStatus,
-  });
+  const visibleSessions = filterLoadedSessions(loadedSessions, { query: sessionQuery, status: sessionStatus });
   const loadedStatuses = loadedSessionStatuses(loadedSessions);
   const pageSummary = sessionPageSummary(loadedSessions, sessionsTotal);
   return (
@@ -175,10 +168,7 @@ export default function EmployeeCenter({
                   type="button"
                   variant="ghost"
                   size="xs"
-                  onClick={() => {
-                    setSessionQuery('');
-                    setSessionStatus('');
-                  }}
+                  onClick={() => { setSessionQuery(''); setSessionStatus(''); }}
                 >
                   {tSessionPaging('employee.paging.clearFilter')}
                 </Button>
@@ -312,6 +302,14 @@ export default function EmployeeCenter({
                 active={active}
                 employeeId={selected.employeeId}
                 loadBoard={() => api.getTaskBoard(selected.employeeId)}
+                onSave={(input) =>
+                  api.upsertTaskBoardItem(
+                    selected.employeeId,
+                    input.entityType,
+                    input.entityId,
+                    input.patch,
+                  )
+                }
               />
             </div>
           ) : null}

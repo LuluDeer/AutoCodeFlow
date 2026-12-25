@@ -1,13 +1,14 @@
 /**
  * 数字员工右栏抽屉（ADR-054，xl 宽屏显示）：关于这位同事、
- * 今日额度、能做的事、主动汇报与正在跟进的任务板。纯展示 + 重试回调，
- * 数据与动作在 useEmployeeDesk；主动汇报小节自持读面（C3）。
+ * 今日额度、能做的事、通知中心、主动汇报与正在跟进的任务板。纯展示 + 重试回调，
+ * 数据与动作在 useEmployeeDesk；通知中心（C6）/ 主动汇报（C3）小节自持读面。
  */
 import React from 'react';
 import { Spinner } from '../ui';
 import type { EmployeeView, TaskBoardItemView } from './model';
 import EmployeeAvatar from './Avatar';
 import EmployeeAuditSection from './EmployeeAuditSection';
+import EmployeeNotificationCenter from './EmployeeNotificationCenter';
 import EmployeeProactiveSection from './EmployeeProactiveSection';
 import WorkScheduleLine from './WorkScheduleLine';
 import { InlineError, activityLine, type LoadState } from './shared';
@@ -19,6 +20,11 @@ export interface EmployeeDrawerProps {
   onRetry: () => void;
   /** 面板是否在前台（lead 在 EmployeeModule 传 active）；默认 true。 */
   active?: boolean;
+  /**
+   * 打开员工会话（C6 通知中心点条目跳转用）。抽屉自身没有会话打开能力，
+   * 由 EmployeeModule 的 desk.openSession 注入；不传时通知中心只展示不跳转。
+   */
+  onOpenSession?: (sessionId: string) => void;
 }
 
 export default function EmployeeDrawer({
@@ -26,6 +32,7 @@ export default function EmployeeDrawer({
   taskBoard,
   onRetry,
   active = true,
+  onOpenSession,
 }: EmployeeDrawerProps): React.JSX.Element {
   return (
     <aside className="hidden min-h-0 flex-col gap-4 overflow-y-auto border-l border-border-subtle px-4 py-3 xl:flex">
@@ -69,6 +76,11 @@ export default function EmployeeDrawer({
               </ul>
             )}
           </section>
+          <EmployeeNotificationCenter
+            employeeId={selected.employeeId}
+            active={active}
+            {...(onOpenSession ? { onOpenSession } : {})}
+          />
           <EmployeeProactiveSection employeeId={selected.employeeId} active={active} />
           <section>
             <h3 className="mb-2 text-ui-xs font-semibold text-fg-secondary">

@@ -1,0 +1,480 @@
+/**
+ * C6（Wave 26）员工抽屉「通知中心」—— 渲染层纯函数（无 React / 无 IPC / 无 window）。
+ *
+ * 三源合并成一条可读列表：
+ *  ① 待审批（main 透传的 approvals/pending 行，kind='approval'）；
+ *  ② 员工主动汇报（kind='proactive'）；
+ *  ③ 待办计数（`counts` 摘要条；**只有「计数已知但审批列表读不到」时才合成一条
+ *     kind='summary' 的说明行**，其余情况绝不强行造条目）。
+ *
+ * 合并口径（C6 边界明确要求）：三源时间戳先各自归一到 ISO 再排同一时钟，
+ * 缺失时间的行放最后（不是「当成现在」）；同 key 去重；未知 ≠ 0。
+ *
+ * 已读水位：**纯客户端** localStorage 集合 `acf.employee.notifications.seen.<employeeId>`
+ * （记录「上次查看时见过的 key」），读写一律 try/catch，存储不可用时退化成本进程
+ * 内存 Map（页面不崩，只是不跨刷新）。不做服务端已读、不写任何业务状态。
+ */
+import { formatLocaleDateTime } from '../i18n';
+
+export const NOTIFICATION_SEEN_KEY_PREFIX = 'acf.employee.notifications.seen.';
+/** 已读水位集合上限（超出淘汰最旧的 key，避免无限膨胀）。 */
+export const NOTIFICATION_SEEN_MAX = 500;
+/** 单个 key 上限（approvalKey / reportId 都远小于此）。 */
+export const NOTIFICATION_KEY_MAX = 240;
+/** 跨 IPC 文本上限（与 main 的 EMPLOYEE_NOTIFICATION_TEXT_MAX 同口径）。 */
+export const NOTIFICATION_TEXT_MAX = 240;
+
+export type NotificationSourceState = 'ok' | 'degraded';
+export type NotificationProactiveSourceState = 'ok' | 'degraded' | 'skipped';
+export type NotificationSourceName = 'approvals' | 'proactive' | 'counts';
+
+export interface NotificationCenterSources {
+  approvals: NotificationSourceState;
+  proactive: NotificationProactiveSourceState;
+  counts: NotificationSourceState;
+}
+
+export interface NotificationCenterCounts {
+  /** 待审批单总数；null = 读不到（不是 0）。 */
+  pendingApprovals: number | null;
+  degraded: boolean;
+}
+
+/** main 透传的一行（未合并）。 */
+export interface NotificationFeedRow {
+  source: 'approval' | 'proactive';
+  key: string;
+  sessionId: string | null;
+  employeeId: string | null;
+  title: string | null;
+  label: string | null;
+  detail: string | null;
+  createdAt: string | null;
+}
+
+/** 校验通过的 main 载荷（形状非法 ⇒ null，调用方显示错误态）。 */
+export interface NotificationFeedData {
+  rows: NotificationFeedRow[];
+  sources: NotificationCenterSources;
+  counts: NotificationCenterCounts | null;
+  fetchedAt: string | null;
+}
+
+export type NotificationKind = 'approval' | 'proactive' | 'summary';
+
+export interface NotificationItemView {
+  key: string;
+  kind: NotificationKind;
+  /** kind 中文标签（待审批 / 汇报 / 摘要）。 */
+  kindLabel: string;
+  /** 主标题（后端无标题时用稳定的兜底文案，不伪造会话 id 当标题）。 */
+  title: string;
+  /** 副标题：审批=工具名/理由/预览，汇报=状态，摘要=说明。 */
+  subtitle: string;
+  sessionId: string | null;
+  employeeId: string | null;
+  /** ISO；null = 该行没有可用时间（排最后）。 */
+  createdAt: string | null;
+}
+
+/** 合并后的只读视图。 */
+export interface NotificationCenterView {
+  items: NotificationItemView[];
+  sources: NotificationCenterSources;
+  counts: NotificationCenterCounts | null;
+  fetchedAt: string | null;
+}
+
+/** 只依赖 getItem/setItem 的最小存储面（selftest 可注入假实现）。 */
+export interface NotificationCenterStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function textOrNull(value: unknown, max = NOTIFICATION_TEXT_MAX): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return trimmed.length > max ? trimmed.slice(0, max) : trimmed;
+}
+
+function isoOrNull(value: unknown): string | null {
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
+
+function countOrNull(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return Math.floor(value);
+}
+
+function sourceStateOf(value: unknown): NotificationSourceState {
+  return value === 'ok' ? 'ok' : 'degraded';
+}
+
+function proactiveSourceOf(value: unknown): NotificationProactiveSourceState {
+  if (value === 'ok') return 'ok';
+  if (value === 'skipped') return 'skipped';
+  return 'degraded';
+}
+
+/** 已读水位存储 key（导出供 selftest 断言命名稳定性）。 */
+export function notificationSeenStorageKey(employeeId: string): string {
+  return `${NOTIFICATION_SEEN_KEY_PREFIX}${employeeId}`;
+}
+
+/** 水位集合归一：只留非空短字符串，去重，超出上限保留最近的（尾部）。 */
+export function normalizeSeenKeys(
+  keys: readonly unknown[] | null | undefined,
+  max = NOTIFICATION_SEEN_MAX,
+): string[] {
+  if (!Array.isArray(keys)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of keys) {
+    if (typeof raw !== 'string') continue;
+    const key = raw.trim();
+    if (!key || key.length > NOTIFICATION_KEY_MAX) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out.length > max ? out.slice(out.length - max) : out;
+}
+
+/** JSON 解析水位（坏 JSON / 非数组 ⇒ []，不抛）。 */
+export function parseSeenKeys(raw: unknown): string[] {
+  if (typeof raw !== 'string' || raw.trim() === '') return [];
+  try {
+    return normalizeSeenKeys(JSON.parse(raw) as unknown[]);
+  } catch {
+    return [];
+  }
+}
+
+/** 内存兜底（localStorage 不可用 / 抛异常时仍能工作，只是不跨刷新）。 */
+const memorySeenKeys = new Map<string, string[]>();
+
+/** 读水位：storage 缺失或抛异常 ⇒ 内存兜底；员工 id 为空 ⇒ []（不共用一条记录）。 */
+export function readNotificationSeenKeys(
+  employeeId: string,
+  storage?: NotificationCenterStorage | null,
+): string[] {
+  const id = typeof employeeId === 'string' ? employeeId.trim() : '';
+  if (!id) return [];
+  const storageKey = notificationSeenStorageKey(id);
+  if (storage === undefined || storage === null) return memorySeenKeys.get(storageKey) ?? [];
+  try {
+    const raw = storage.getItem(storageKey);
+    return parseSeenKeys(raw);
+  } catch {
+    return memorySeenKeys.get(storageKey) ?? [];
+  }
+}
+
+/**
+ * 写水位：空员工 id ⇒ false（不落盘）；写失败静默降级到内存并返回 false。
+ * 返回 true 表示真的写进了调用方给的 storage。
+ */
+export function writeNotificationSeenKeys(
+  employeeId: string,
+  keys: readonly unknown[] | null | undefined,
+  storage?: NotificationCenterStorage | null,
+): boolean {
+  const id = typeof employeeId === 'string' ? employeeId.trim() : '';
+  if (!id) return false;
+  const storageKey = notificationSeenStorageKey(id);
+  const normalized = normalizeSeenKeys(keys);
+  memorySeenKeys.set(storageKey, normalized);
+  if (storage === undefined || storage === null) return false;
+  try {
+    storage.setItem(storageKey, JSON.stringify(normalized));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 关注 next 集合的并集（previous 顺序在前，新 key 追加在后，超上限淘汰最旧）。 */
+export function markAllSeen(
+  previous: readonly string[] | null | undefined,
+  items: readonly Pick<NotificationItemView, 'key'>[],
+  max = NOTIFICATION_SEEN_MAX,
+): string[] {
+  const merged = normalizeSeenKeys([...(previous ?? []), ...items.map((item) => item.key)]);
+  return merged.length > max ? merged.slice(merged.length - max) : merged;
+}
+
+/** 单条已读：并集只加一条（点击某条后把它的 key 记进水位）。 */
+export function markSeen(
+  previous: readonly string[] | null | undefined,
+  key: string,
+): string[] {
+  return markAllSeen(previous, [{ key }]);
+}
+
+/** 未读 key：水位集合里没有出现过即未读。 */
+export function unreadNotificationKeys(
+  items: readonly Pick<NotificationItemView, 'key'>[],
+  seenKeys: readonly string[] | ReadonlySet<string> | null | undefined,
+): string[] {
+  const seen =
+    seenKeys instanceof Set
+      ? seenKeys
+      : new Set(
+          Array.isArray(seenKeys)
+            ? (seenKeys as readonly string[])
+            : [],
+        );
+  const out: string[] = [];
+  for (const item of items) if (!seen.has(item.key)) out.push(item.key);
+  return out;
+}
+
+/** 未读数（顶部角标）。 */
+export function newNotificationCount(
+  items: readonly Pick<NotificationItemView, 'key'>[],
+  seenKeys: readonly string[] | ReadonlySet<string> | null | undefined,
+): number {
+  return unreadNotificationKeys(items, seenKeys).length;
+}
+
+/** kind 标签。 */
+export function notificationKindLabel(kind: NotificationKind): string {
+  if (kind === 'approval') return '待审批';
+  if (kind === 'proactive') return '汇报';
+  return '摘要';
+}
+
+/** 汇报状态 → 人话（未知状态不假装已知，显示原始码）。 */
+export function notificationProactiveStatusLabel(status: string | null): string {
+  if (status === null) return '汇报';
+  if (status === 'sent') return '已送达';
+  if (status === 'suppressed_rate_limited') return '限流抑制';
+  if (status === 'suppressed_muted') return '静音抑制';
+  return status;
+}
+
+/** 审批副标题：工具名 + 理由/预览（都缺 ⇒ 空串）。 */
+export function notificationApprovalSubtitle(
+  label: string | null,
+  detail: string | null,
+): string {
+  const parts: string[] = [];
+  if (label) parts.push(`工具 ${label}`);
+  if (detail) parts.push(detail);
+  return parts.join(' · ');
+}
+
+/** 单行归一：缺 key 的坏行丢弃（不猜、不占位）。 */
+export function normalizeNotificationRow(raw: unknown): NotificationItemView | null {
+  if (!isRecord(raw)) return null;
+  const key = textOrNull(raw.key, NOTIFICATION_KEY_MAX);
+  if (!key) return null;
+  const source = raw.source === 'proactive' ? 'proactive' : 'approval';
+  const kind: NotificationKind = source === 'proactive' ? 'proactive' : 'approval';
+  const title = textOrNull(raw.title);
+  const label = textOrNull(raw.label, 120);
+  const detail = textOrNull(raw.detail);
+  return {
+    key,
+    kind,
+    kindLabel: notificationKindLabel(kind),
+    title:
+      title ??
+      (kind === 'proactive' ? '员工汇报' : '待审批（会话无标题）'),
+    subtitle:
+      kind === 'proactive'
+        ? notificationProactiveStatusLabel(label)
+        : notificationApprovalSubtitle(label, detail),
+    sessionId: textOrNull(raw.sessionId, 120),
+    employeeId: textOrNull(raw.employeeId, 120),
+    createdAt: isoOrNull(raw.createdAt),
+  };
+}
+
+/** main 载荷解析：`items` 不是数组 ⇒ null（整页错误，不伪造空列表）。 */
+export function notificationFeedDataOf(raw: unknown): NotificationFeedData | null {
+  if (!isRecord(raw) || !Array.isArray(raw.items)) return null;
+  const sourcesRaw = isRecord(raw.sources) ? raw.sources : null;
+  const sources: NotificationCenterSources = {
+    approvals: sourceStateOf(sourcesRaw?.approvals),
+    proactive: proactiveSourceOf(sourcesRaw?.proactive),
+    counts: sourceStateOf(sourcesRaw?.counts),
+  };
+  const countsRaw = isRecord(raw.counts) ? raw.counts : null;
+  const counts: NotificationCenterCounts | null =
+    countsRaw === null
+      ? null
+      : {
+          pendingApprovals: countOrNull(countsRaw.pendingApprovals),
+          degraded: countsRaw.degraded === true,
+        };
+  return {
+    rows: raw.items,
+    sources,
+    counts,
+    fetchedAt: textOrNull(raw.fetchedAt, 120),
+  };
+}
+
+/**
+ * 「计数已知但审批列表读不到」时的合成说明行：这是**唯一**允许造条目的场景
+ * （它表达的是「有 3 条待审批，但列表此刻拿不到」这一事实，不是编造行）。
+ * 其它情况（列表 ok / 列表有行 / 计数未知）一律不合成。
+ */
+export function summaryNotificationItem(
+  data: Pick<NotificationFeedData, 'counts' | 'sources'>,
+  items: readonly NotificationItemView[],
+): NotificationItemView | null {
+  if (data.sources.approvals !== 'degraded') return null;
+  if (items.some((item) => item.kind === 'approval')) return null;
+  const pending = data.counts?.pendingApprovals ?? null;
+  if (pending === null || pending <= 0) return null;
+  return {
+    key: 'summary:pending-approvals',
+    kind: 'summary',
+    kindLabel: notificationKindLabel('summary'),
+    title: `${pending} 条待审批`,
+    subtitle: '审批列表暂不可用，仅显示计数',
+    sessionId: null,
+    employeeId: null,
+    createdAt: null,
+  };
+}
+
+function sortKeyOf(item: NotificationItemView): number | null {
+  if (item.createdAt === null) return null;
+  const ms = Date.parse(item.createdAt);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+const KIND_RANK: Readonly<Record<NotificationKind, number>> = {
+  approval: 0,
+  proactive: 1,
+  summary: 2,
+};
+
+/**
+ * 合并排序：按 ISO 时间倒序（新 → 旧）；无时间的行排最后（时间缺失 ≠ 最新）；
+ * 同 key 去重（**保留有时间的那个**，都不带时间去先到者）；同时间按 kind / key
+ * 稳定排序，保证同一输入恒得同一顺序。
+ */
+export function mergeNotificationItems(
+  items: readonly NotificationItemView[],
+): NotificationItemView[] {
+  const byKey = new Map<string, NotificationItemView>();
+  for (const item of items) {
+    const existing = byKey.get(item.key);
+    if (!existing) {
+      byKey.set(item.key, item);
+      continue;
+    }
+    if (existing.createdAt === null && item.createdAt !== null) byKey.set(item.key, item);
+  }
+  const unique = [...byKey.values()];
+  unique.sort((a, b) => {
+    const ak = sortKeyOf(a);
+    const bk = sortKeyOf(b);
+    if (ak !== null && bk !== null && ak !== bk) return bk - ak;
+    if (ak === null && bk !== null) return 1;
+    if (ak !== null && bk === null) return -1;
+    if (KIND_RANK[a.kind] !== KIND_RANK[b.kind]) return KIND_RANK[a.kind] - KIND_RANK[b.kind];
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  });
+  return unique;
+}
+
+/** 载荷 → 合并视图（归一 → 合成摘要行 → 去重排序）。 */
+export function buildNotificationCenterView(data: NotificationFeedData): NotificationCenterView {
+  const rows: NotificationItemView[] = [];
+  for (const row of data.rows) {
+    const item = normalizeNotificationRow(row);
+    if (item) rows.push(item);
+  }
+  const summary = summaryNotificationItem(data, rows);
+  const items = mergeNotificationItems(summary === null ? rows : [...rows, summary]);
+  return {
+    items,
+    sources: data.sources,
+    counts: data.counts,
+    fetchedAt: data.fetchedAt,
+  };
+}
+
+const SOURCE_LABELS: Readonly<Record<NotificationSourceName, string>> = {
+  approvals: '审批列表',
+  proactive: '汇报',
+  counts: '待办计数',
+};
+
+/** 降级来源名（skipped 不算降级）。 */
+export function degradedNotificationSources(
+  sources: NotificationCenterSources,
+): NotificationSourceName[] {
+  const out: NotificationSourceName[] = [];
+  if (sources.approvals === 'degraded') out.push('approvals');
+  if (sources.proactive === 'degraded') out.push('proactive');
+  if (sources.counts === 'degraded') out.push('counts');
+  return out;
+}
+
+/**
+ * 降级提示：`部分来源暂不可用` + 具体来源。**绝不写成「0 条」**——读不到不是没有。
+ * 无降级 ⇒ null（组件不渲染这条）。
+ */
+export function notificationDegradedLabel(
+  sources: NotificationCenterSources,
+): string | null {
+  const degraded = degradedNotificationSources(sources);
+  if (degraded.length === 0) return null;
+  return `部分来源暂不可用（${degraded.map((name) => SOURCE_LABELS[name]).join('、')}）`;
+}
+
+/** 待办计数摘要条：未知就明说未知，不回落 0。 */
+export function notificationCountsLabel(counts: NotificationCenterCounts | null): string {
+  if (counts === null) return '待办计数暂不可用';
+  const note = counts.degraded ? '（部分子查询读失败）' : '';
+  if (counts.pendingApprovals === null) return `待审批数量未知${note}`;
+  return `待审批 ${counts.pendingApprovals} 条${note}`;
+}
+
+/** 条目时间展示（无时间 ⇒ 空串，组件据此隐藏时间列）。 */
+export function notificationTimeLabel(createdAt: string | null): string {
+  if (createdAt === null) return '';
+  const ms = Date.parse(createdAt);
+  if (!Number.isFinite(ms)) return '';
+  return formatLocaleDateTime(new Date(ms));
+}
+
+export type NotificationFeedOutcome =
+  | { kind: 'ok'; view: NotificationCenterView }
+  | { kind: 'error'; message: string };
+
+/**
+ * IPC 包络（{ok:true,data} / {ok:false,error}）→ 三态。
+ * 坏形状与错误一律走 error（绝不用空列表冒充「没有通知」）。
+ */
+export function notificationFeedOutcome(raw: unknown): NotificationFeedOutcome {
+  if (!isRecord(raw)) return { kind: 'error', message: '通知中心返回格式异常' };
+  if (raw.ok === true) {
+    const data = notificationFeedDataOf(raw.data);
+    if (!data) return { kind: 'error', message: '通知中心数据形状异常' };
+    return { kind: 'ok', view: buildNotificationCenterView(data) };
+  }
+  if (raw.ok === false) {
+    const message =
+      typeof raw.error === 'string' && raw.error.trim() !== ''
+        ? raw.error.trim()
+        : '加载通知中心失败';
+    return { kind: 'error', message };
+  }
+  return { kind: 'error', message: '通知中心返回格式异常' };
+}

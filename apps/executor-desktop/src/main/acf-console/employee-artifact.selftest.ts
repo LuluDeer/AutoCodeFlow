@@ -603,8 +603,8 @@ async function saveChecks(): Promise<void> {
 }
 
 async function registrationChecks(): Promise<void> {
-  // ── ④ 注册面：2 个字面量 channel + 包络 ────────────────────────────────
-  await check('registerEmployeeArtifactIpcHandlers 注册 2 个字面量 channel，返回 {ok:true,data:outcome}', async () => {
+  // ── ④ 注册面：3 个字面量 channel（C14 加 reveal）+ 包络 ──────────────────
+  await check('registerEmployeeArtifactIpcHandlers 注册 3 个字面量 channel，返回 {ok:true,data:outcome}', async () => {
     const handlers = new Map<string, (event: unknown, input: unknown) => unknown>();
     const fake = {
       handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown) {
@@ -617,10 +617,12 @@ async function registrationChecks(): Promise<void> {
     registerEmployeeArtifactIpcHandlers(fake);
     assert.deepEqual([...handlers.keys()].sort(), [
       'acfConsole:employeeArtifactPreview',
+      'acfConsole:employeeArtifactReveal',
       'acfConsole:employeeArtifactSave',
     ]);
     assert.equal(EMPLOYEE_ARTIFACT_CHANNELS.preview, 'acfConsole:employeeArtifactPreview');
     assert.equal(EMPLOYEE_ARTIFACT_CHANNELS.save, 'acfConsole:employeeArtifactSave');
+    assert.equal(EMPLOYEE_ARTIFACT_CHANNELS.reveal, 'acfConsole:employeeArtifactReveal');
 
     const preview = await handlers.get(EMPLOYEE_ARTIFACT_CHANNELS.preview)!({}, { executionId: 'nope', name: 'a.txt' });
     assert.equal((preview as { ok: boolean }).ok, true, 'IPC 包络仍是 ok:true（outcome 在 data 里）');

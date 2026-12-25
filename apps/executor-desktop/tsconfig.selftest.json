@@ -234,7 +234,13 @@
     "src/main/acf-console/employee-audit.ts",
     "src/main/acf-console/employee-audit.selftest.ts",
     "src/main/acf-console/employee-work-schedule.ts",
-    "src/main/acf-console/employee-work-schedule.selftest.ts"
+    "src/main/acf-console/employee-work-schedule.selftest.ts",
+    "src/main/acf-console/employee-notification-feed.ts",
+    "src/main/acf-console/employee-notification-feed.selftest.ts",
+    "src/main/acf-console/employee-taskboard-write.ts",
+    "src/main/acf-console/employee-taskboard-write.selftest.ts",
+    "src/main/global-shortcut.ts",
+    "src/main/global-shortcut.selftest.ts"
   ],
   "exclude": []
 }

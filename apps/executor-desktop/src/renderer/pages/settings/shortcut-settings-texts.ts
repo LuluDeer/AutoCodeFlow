@@ -21,6 +21,9 @@ const ACTION_LABELS: Record<GlobalShortcutAction, LocalText> = {
   'toggle-terminal': { zh: '切换底部终端', en: 'Toggle bottom terminal' },
   'open-settings': { zh: '打开设置', en: 'Open settings' },
   'new-session': { zh: '新建会话', en: 'New session' },
+  'employee-inbox': { zh: '打开数字员工（待办）', en: 'Open employee inbox' },
+  'employee-last': { zh: '回到上次员工/会话', en: 'Back to last employee/session' },
+  'employee-new-session': { zh: '新建员工会话', en: 'New employee session' },
 };
 
 const TEXTS = {
@@ -76,4 +79,5 @@ export const SHORTCUT_ACTIONS_FOR_UI: readonly GlobalShortcutAction[] = [
   'command-palette',
   'tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5', 'tab-6', 'tab-7', 'tab-8',
   'toggle-sidebar', 'toggle-terminal', 'open-settings', 'new-session',
+  'employee-inbox', 'employee-last', 'employee-new-session',
 ];

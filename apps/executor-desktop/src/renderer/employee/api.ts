@@ -31,6 +31,7 @@ import {
   type TaskBoardItemView,
 } from './model';
 import { tEmployee } from './texts';
+import type { TaskBoardPatch } from './taskboard-edit';
 import { tSessionSearch } from './employee-session-search-texts';
 import {
   employeeIdFromSessionDetail,
@@ -76,6 +77,16 @@ export function employeeErrorMessage(err: unknown): string {
   return message;
 }
 
+/**
+ * 桥回包失败 → Error，并把 preload 透传的 `status` 挂在错误对象上
+ * （C9：409 版本冲突要能被 isConflictError 识别，不能只剩一句文案）。
+ */
+function bridgeFailure(message: string, status: unknown): Error {
+  const err = new Error(message) as Error & { status?: number };
+  if (typeof status === 'number' && Number.isFinite(status)) err.status = status;
+  return err;
+}
+
 async function callData(name: string, args: unknown[]): Promise<unknown> {
   const fn = requireFn(name);
   let raw: unknown;
@@ -85,13 +96,14 @@ async function callData(name: string, args: unknown[]): Promise<unknown> {
     throw new Error(employeeErrorMessage(err));
   }
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    const env = raw as { ok?: unknown; data?: unknown; error?: unknown };
+    const env = raw as { ok?: unknown; data?: unknown; error?: unknown; status?: unknown };
     if (env.ok === true) return env.data;
     if (env.ok === false) {
-      throw new Error(
+      throw bridgeFailure(
         typeof env.error === 'string' && env.error.trim()
           ? employeeErrorMessage(new Error(env.error))
           : tEmployee('employee.error.generic'),
+        env.status,
       );
     }
   }
@@ -232,6 +244,31 @@ export async function getTaskBoard(employeeId: string): Promise<PagedView<TaskBo
     await callData('employeeTaskBoard', [{ employeeId, page: 1, pageSize: 50 }]),
     normalizeTaskBoardItem,
   );
+}
+
+/**
+ * C9：就地更新一条任务板事实（PUT，乐观锁）。patch 是后端 DTO 的实际形状：
+ * `{state, expectedVersion}`（state 是整份 JSON 快照，调用侧先合并再提交）。
+ * 失败抛 Error；409 版本冲突时 err.status === 409（见 bridgeFailure）。
+ */
+export async function upsertTaskBoardItem(
+  employeeId: string,
+  entityType: string,
+  entityId: string,
+  patch: TaskBoardPatch,
+): Promise<TaskBoardItemView> {
+  const input = {
+    employeeId,
+    entityType,
+    entityId,
+    patch: { state: patch.state, expectedVersion: patch.expectedVersion },
+  };
+  const raw = await callData('employeeTaskBoardUpsert', [input]);
+  const row =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+  const view = row ? normalizeTaskBoardItem(row) : null;
+  if (!view) throw new Error(tEmployee('employee.error.badShape'));
+  return view;
 }
 
 /** 本人员工会话的云端产物（只读；无既有下载桥，列表给路径 + 复制）。 */

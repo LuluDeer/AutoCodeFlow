@@ -314,6 +314,15 @@ type _WorkspaceFileChangePayloadIsClosed = Assert<
 // ── A-BRIDGE：连接中台高级操作（用户 JWT 管理面）────────────────────────────
 /** 与 preload/main 同形的统一包络；error 恒不含 token/password 原文。 */
 export type AcfConsoleResult<T> = { ok: true; data: T } | { ok: false; error: string; status?: number };
+
+export type GlobalShortcutFailureReason = 'unsupported' | 'conflict' | 'invalid';
+export interface GlobalShortcutStatusView {
+  enabled: boolean;
+  registered: boolean;
+  accelerator: string;
+  reason: GlobalShortcutFailureReason | null;
+  detail: string | null;
+}
 /** 脱敏会话：恒无 token / refreshToken / user.id 等字段。 */
 export interface AcfSessionView {
   username: string;
@@ -496,6 +505,30 @@ export interface AcfConsoleBridge {
     muted: boolean;
   }) => Promise<AcfConsoleResult<unknown>>;
   listMyNodes: () => Promise<AcfConsoleResult<unknown>>;
+  employeeArtifactReveal: (input: {
+    sessionId?: string;
+    executionId: string;
+    name: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeTaskBoardUpsert: (input: {
+    employeeId: string;
+    entityType: string;
+    entityId: string;
+    patch: { state: Record<string, unknown>; expectedVersion: number };
+  }) => Promise<AcfConsoleResult<unknown>>;
+  employeeNotificationFeed?: (input: {
+    employeeId?: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
+  globalShortcutStatus: () => Promise<AcfConsoleResult<GlobalShortcutStatusView>>;
+  globalShortcutSet: (input: { enabled: boolean }) => Promise<
+    | { ok: true; data: GlobalShortcutStatusView }
+    | {
+        ok: false;
+        error: string;
+        reason?: GlobalShortcutFailureReason;
+        data?: GlobalShortcutStatusView;
+      }
+  >;
   employeeSessionSearch: (input: {
     q: string;
     role?: string;

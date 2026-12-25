@@ -9,7 +9,10 @@
  *  ④ mergeTaskBoardPage 去重、version 新者胜、顺序稳定、total 不缩水；
  *  ⑤ 组件护栏：不直连 IPC、只经 loadBoard 注入、active 门禁；
  *  ⑥ 组件行为（hook harness）：加载态/空态/失败态+重试/刷新按钮/refreshKey 重读/
- *     切员工清空/pending 5s 轮询 → 终态停轮询 → active=false 不发请求且清定时器。
+ *     切员工清空/pending 5s 轮询 → 终态停轮询 → active=false 不发请求且清定时器；
+ *  ⑦ C9 就地更新（hook harness）：完成 → 乐观显示 → 服务端回包为准；
+ *     打回 409 → 回滚 + 「任务已被更新，请刷新后重试」；备注 → 合并 state.note。
+ * ALLOW: C9 就地更新行为段与既有 hook harness 共用同一份 runner / ui / React stub 夹具，拆分需先抽共享夹具，属独立测试重构任务。
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -331,6 +334,9 @@ async function componentTest() {
     Button: function Button({ children, variant, size, ...rest }) {
       return React.createElement('button', rest, children);
     },
+    Input: function Input({ value, onChange, ...rest }) {
+      return React.createElement('input', { ...rest, value, onChange });
+    },
     Spinner: function Spinner() {
       return React.createElement('span', { 'data-spinner': 'true' });
     },
@@ -343,7 +349,12 @@ async function componentTest() {
     '../ui': ui,
     './texts': texts,
   });
-  const Component = loadTsModule(resolve(here, 'EmployeeTaskBoardProgress.tsx'), {
+  // C9：组件新增 taskboard-edit / taskboard-edit-texts 两个依赖（纯函数 + 局部文案）。
+  const editTexts = loadTsModule(resolve(here, 'taskboard-edit-texts.ts'), {
+    '../i18n': { resolveRendererLocale: () => 'zh' },
+  });
+  const edit = loadTsModule(resolve(here, 'taskboard-edit.ts'), { './model': {} });
+  const boardModule = loadTsModule(resolve(here, 'EmployeeTaskBoardProgress.tsx'), {
     react: reactStub,
     'lucide-react': createLucideStub(React.createElement),
     '../i18n': {
@@ -354,8 +365,12 @@ async function componentTest() {
     './model': {},
     './shared': shared,
     './taskboard-progress': progress,
+    './taskboard-edit': edit,
+    './taskboard-edit-texts': editTexts,
     './texts': texts,
-  }).default;
+  });
+  const Component = boardModule.default;
+  const TaskBoardProgressRow = boardModule.TaskBoardProgressRow;
 
   const timers = [];
   let timerSeq = 0;
@@ -523,6 +538,104 @@ async function componentTest() {
   markup = renderToStaticMarkup(tree);
   assert.ok(markup.includes('暂时没有正在跟进的事'), '新员工空板应显示空态');
   assert.ok(!markup.includes('同步订单') && !markup.includes('运行中'), '旧员工数据不残留');
+
+  // ⑧ C9 就地更新：完成 → 乐观更新 → 服务端回包为准；打回 409 → 回滚 + 冲突提示；
+  //   备注 → 合并 state.note 提交。
+  result = { items: [{ ...pendingRow, id: 'task-b', entityId: 'B-2' }], total: 1 };
+  props.refreshKey = 'c9-refresh';
+  render();
+  runner.flush();
+  await settle();
+  tree = render();
+  runner.flush();
+  assert.ok(renderToStaticMarkup(tree).includes('B-2'), 'C9 夹具行应显示');
+
+  const saves = [];
+  let saveMode = 'ok';
+  props.onSave = async (input) => {
+    saves.push(input);
+    if (saveMode === 'conflict') {
+      const err = new Error('工作事实 task/B-2 版本冲突：当前版本 3');
+      err.status = 409;
+      throw err;
+    }
+    return {
+      ...pendingRow,
+      id: input.id,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      state: input.patch.state,
+      version: input.patch.expectedVersion + 1,
+      updatedAt: '2026-12-25T09:00:00.000Z',
+    };
+  };
+  tree = render();
+  runner.flush();
+  // 行内操作区在 TaskBoardProgressRow 里（函数组件），手动渲染该行取按钮。
+  const rowTreeFor = (id) => {
+    const el = walk(tree).find((node) => node.props?.view && node.props.view.id === id);
+    return el ? TaskBoardProgressRow({ view: el.props.view, actions: el.props.actions }) : null;
+  };
+  const findRowButton = (label) =>
+    walk(rowTreeFor('task-b')).find((el) => el.type === ui.Button && textOf(el).trim() === label);
+  assert.ok(findRowButton('完成'), '每行应有「完成」操作');
+  assert.ok(findRowButton('打回'), '每行应有「打回」操作');
+  assert.ok(findRowButton('备注'), '每行应有「备注」入口');
+
+  findRowButton('完成').props.onClick();
+  tree = render();
+  runner.flush();
+  assert.ok(renderToStaticMarkup(tree).includes('已完成'), '点击完成应立刻乐观显示已完成');
+  assert.equal(saves.length, 1, '应调用 onSave 一次');
+  assert.equal(saves[0].action, 'done');
+  assert.equal(saves[0].patch.expectedVersion, 1, 'expectedVersion 取当前 version');
+  assert.equal(saves[0].patch.state.status, 'completed');
+  assert.equal(saves[0].patch.state.title, '同步订单', '其它 state 字段应保留');
+  assert.ok(
+    walk(rowTreeFor('task-b')).some((el) => el.type === ui.Button && el.props.disabled === true),
+    '提交中该行按钮应禁用',
+  );
+  await settle();
+  tree = render();
+  runner.flush();
+  markup = renderToStaticMarkup(tree);
+  assert.ok(markup.includes('2026-12-25T09:00:00.000Z'), '成功应以服务端回包为准（updatedAt）');
+
+  saveMode = 'conflict';
+  findRowButton('打回').props.onClick();
+  tree = render();
+  runner.flush();
+  assert.ok(renderToStaticMarkup(tree).includes('排队中'), '打回应乐观显示排队中');
+  await settle();
+  tree = render();
+  runner.flush();
+  markup = renderToStaticMarkup(tree);
+  assert.ok(markup.includes('任务已被更新，请刷新后重试'), '409 应显示冲突提示');
+  assert.ok(markup.includes('已完成'), '冲突失败应回滚到改前状态');
+  assert.equal(saves.length, 2);
+  assert.equal(saves[1].action, 'reopen');
+  assert.equal(saves[1].patch.expectedVersion, 2, '打回用的是回包后的当前 version');
+
+  saveMode = 'ok';
+  findRowButton('备注').props.onClick();
+  tree = render();
+  runner.flush();
+  const noteInput = walk(rowTreeFor('task-b')).find((el) => el.type === ui.Input);
+  assert.ok(noteInput, '点备注应出现一行备注输入框');
+  noteInput.props.onChange({ target: { value: '  客户已确认  ' } });
+  tree = render();
+  runner.flush();
+  findRowButton('保存备注').props.onClick();
+  tree = render();
+  runner.flush();
+  assert.equal(saves.length, 3);
+  assert.equal(saves[2].action, 'note');
+  assert.equal(saves[2].patch.state.note, '客户已确认');
+  assert.equal(saves[2].patch.state.status, 'completed', '备注不改状态');
+  await settle();
+  tree = render();
+  runner.flush();
+  assert.ok(renderToStaticMarkup(tree).includes('备注：客户已确认'), '保存后应显示备注');
 }
 
 await componentTest();

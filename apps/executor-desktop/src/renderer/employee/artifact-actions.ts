@@ -2,8 +2,14 @@
  * C2 员工会话产物动作（renderer）：可用性判断 / 结果文案 / IPC 响应归一 + 桥调用。
  *
  * 纯函数在前半段（selftest 直接跑，无 React / 无 window）；桥调用在后半段，
- * 走 window.electronAPI.acfConsole.{employeeArtifactPreview,employeeArtifactSave}
- * （preload 的 invokeAcfConsole 统一包络 → 这里 unwrap 出 main 的 outcome）。
+ * 走 window.electronAPI.acfConsole.{employeeArtifactPreview,employeeArtifactSave,
+ * employeeArtifactReveal}（preload 的 invokeAcfConsole 统一包络 → 这里 unwrap
+ * 出 main 的 outcome）。
+ *
+ * C14（Wave 26）：`revealSavedArtifact` 只传 {sessionId,executionId,name} 这组
+ * 标识，**从不传路径** —— 主进程自己保存过的绝对路径只在主进程内存白名单里。
+ * C14 的**展示文案**在 UI 层按 code 本地化（artifact-reveal-texts.ts 的
+ * describeRevealOutcome），本文件只做归一与 code 传递（不展示主进程 error 文本）。
  *
  * 约定：main 的 outcome 自带 ok 标志；IPC 包络另有一层 ok。两者都判。
  * 失败一律 {ok:false,code,error}，文案按 code 本地化，不显示堆栈/原始异常。
@@ -261,7 +267,9 @@ function bridge(): Record<string, unknown> | null {
   return host?.acfConsole ?? null;
 }
 
-function bridgeFn(name: 'employeeArtifactPreview' | 'employeeArtifactSave'): BridgeFn | null {
+function bridgeFn(
+  name: 'employeeArtifactPreview' | 'employeeArtifactSave' | 'employeeArtifactReveal',
+): BridgeFn | null {
   const fn = bridge()?.[name];
   return typeof fn === 'function' ? (fn as BridgeFn) : null;
 }
@@ -293,5 +301,89 @@ export async function saveSessionArtifact(
     return normalizeSaveOutcome(await fn(input));
   } catch {
     return ipcFailure();
+  }
+}
+
+// ── C14：已保存产物的「在本机定位」 ─────────────────────────────────────────
+
+/**
+ * 定位入参：与 save 的入参**同一组合**（sessionId / executionId / name）。
+ *
+ * ⚠️ 故意没有 path / filePath 字段：渲染层永远不知道、也永远不传主进程内存里
+ * 记录的绝对路径；主进程只拿这组标识去查白名单（employee-artifact-reveal-pure.ts）。
+ * 多一个 path 字段就等于把「任意路径 reveal」的穿越面重新打开。
+ */
+export interface RevealSavedArtifactInput {
+  sessionId?: string;
+  executionId: string;
+  name: string;
+}
+
+export type ArtifactRevealFailureCode =
+  | 'not_saved'
+  | 'bridge_missing'
+  | 'ipc_failed'
+  | 'bad_shape'
+  | 'unknown';
+
+export interface ArtifactRevealFailure {
+  ok: false;
+  code: ArtifactRevealFailureCode;
+  /** 诊断串（code 或主进程 error），**不用于展示**；UI 文案按 code 本地化。 */
+  error: string;
+}
+
+export type ArtifactRevealOutcome = { ok: true; revealed: true } | ArtifactRevealFailure;
+
+const REVEAL_CODES = new Set<string>([
+  'not_saved',
+  'bridge_missing',
+  'ipc_failed',
+  'bad_shape',
+  'unknown',
+]);
+
+/** code 归一：不认识的一律 unknown（不把 main 的任意字符串当 code 用）。 */
+export function normalizeRevealFailureCode(raw: unknown): ArtifactRevealFailureCode {
+  return typeof raw === 'string' && REVEAL_CODES.has(raw)
+    ? (raw as ArtifactRevealFailureCode)
+    : 'unknown';
+}
+
+function revealFailure(code: ArtifactRevealFailureCode, error?: unknown): ArtifactRevealFailure {
+  const detail = typeof error === 'string' ? error.trim().slice(0, 200) : '';
+  return { ok: false, code, error: detail || code };
+}
+
+/**
+ * 归一 main 的 reveal outcome（含 preload 包络）：
+ * `{ok:true,revealed:true} | {ok:false,code,error}`；坏形状 → bad_shape。
+ */
+export function normalizeRevealOutcome(raw: unknown): ArtifactRevealOutcome {
+  const body = unwrapEnvelope(raw);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return revealFailure('bad_shape');
+  const rec = body as Record<string, unknown>;
+  if (rec.ok === false) return revealFailure(normalizeRevealFailureCode(rec.code), rec.error);
+  if (rec.ok === true && rec.revealed === true) return { ok: true, revealed: true };
+  return revealFailure('bad_shape');
+}
+
+/** 调主进程「在文件管理器中显示本次已保存的文件」（桥缺失 / 异常都给可理解结果，不抛）。 */
+export async function revealSavedArtifact(
+  input: RevealSavedArtifactInput,
+): Promise<ArtifactRevealOutcome> {
+  const fn = bridgeFn('employeeArtifactReveal');
+  if (!fn) return revealFailure('bridge_missing');
+  try {
+    // 只送标识：即使调用方手滑多塞了字段，这里也按白名单形状重建入参。
+    return normalizeRevealOutcome(
+      await fn({
+        sessionId: input?.sessionId,
+        executionId: input?.executionId,
+        name: input?.name,
+      }),
+    );
+  } catch {
+    return revealFailure('ipc_failed');
   }
 }

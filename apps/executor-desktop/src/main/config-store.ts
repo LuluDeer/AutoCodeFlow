@@ -178,6 +178,23 @@ export interface AppConfig {
   personalNode?: PersonalNodeBinding;
 }
 
+/**
+ * C10（Wave 26）：系统级热键的本机配置键。
+ *
+ * 刻意不并入 AppConfig：它不参与配置导出/导入，也不进 config-sanitize 的
+ * 渲染层 config:save 白名单——系统热键开关带「注册/回滚」副作用，只能经
+ * 主进程 `acfConsole:globalShortcutSet` 写入。defaults 仍补齐默认值，保证
+ * 旧配置升级后读到 false / 默认键位。
+ */
+export interface GlobalShortcutConfig {
+  /** 默认关闭；true 表示用户希望启用（是否真正注册见 global-shortcut runtime 状态）。 */
+  globalShortcutEnabled: boolean;
+  /** Electron accelerator；只用于「唤起/回主窗口」这一个动作。 */
+  globalShortcutAccelerator: string;
+}
+
+type StoredAppConfig = AppConfig & GlobalShortcutConfig;
+
 /** 本地 provider 落盘形状（apiKeyEnc 为 safeStorage 信封）。 */
 export interface LocalAgentProviderRecord {
   id: string;
@@ -271,7 +288,10 @@ const defaults = {
   localAgentProviders: [],
   // 最近工作区默认空；旧配置文件缺键由 defaults 补齐，升级后行为不变。
   recentWorkspaces: [],
-} satisfies Partial<AppConfig>;
+  // C10：系统级热键默认关闭，避免安装即抢占全局键位；键位可经配置手改。
+  globalShortcutEnabled: false,
+  globalShortcutAccelerator: 'CommandOrControl+Shift+E',
+} satisfies Partial<StoredAppConfig>;
 
 /** 最近工作区落盘上限：去重后最多保留 10 条绝对路径。 */
 export const RECENT_WORKSPACES_MAX = 10;
@@ -377,10 +397,10 @@ export function isStrictTokenEncryption(): boolean {
 // 运行时构造器（any）在此收窄。name 显式传 'config'（与库默认值同值，
 // 行为不变）：configFilePath() 对损坏恢复/权限收紧所用的落盘路径必须与
 // store 实际读写路径是同一个，不能依赖"默认名恰好如此"的隐式契约。
-type ElectronStoreInstance = ElectronStoreClass<AppConfig>;
+type ElectronStoreInstance = ElectronStoreClass<StoredAppConfig>;
 const STORE_FILE_NAME = 'config';
 const StoreCtor = Store as unknown as new (options?: {
-  defaults?: Partial<AppConfig>;
+  defaults?: Partial<StoredAppConfig>;
   name?: string;
 }) => ElectronStoreInstance;
 
@@ -545,8 +565,19 @@ export class ConfigStore {
    * Raw read (encrypted form intact). Only for internal main-process use —
    * never expose over IPC; use getDecryptedToken() for the real secret.
    */
-  get<K extends keyof AppConfig>(key: K): AppConfig[K] {
-    return this.store.get(key) as AppConfig[K];
+  get<K extends keyof StoredAppConfig>(key: K): StoredAppConfig[K] {
+    return this.store.get(key);
+  }
+
+  /** C10：系统级热键本机配置写入（不参与 config:save / 导入 / 导出白名单）。 */
+  saveGlobalShortcutConfig(patch: Partial<GlobalShortcutConfig>): void {
+    if (typeof patch.globalShortcutEnabled === 'boolean') {
+      this.store.set('globalShortcutEnabled', patch.globalShortcutEnabled);
+    }
+    if (typeof patch.globalShortcutAccelerator === 'string') {
+      this.store.set('globalShortcutAccelerator', patch.globalShortcutAccelerator.trim());
+    }
+    hardenConfigFilePermissions(ConfigStore.configFilePath());
   }
 
   /** R14：Git 写开关读取；缺失/非布尔按 true 处理（保持既有行为）。 */
@@ -580,7 +611,7 @@ export class ConfigStore {
     // 于是 `AppConfig[K]` 在 K 未收窄时是含 undefined 的联合，直接传会 TS2769。
     // 这里的调用方都是「确实要写入某个值」的场景（undefined 不该走 setRaw，
     // 要清除字段应走 delete），故用断言对齐库的签名；运行时仍是同一个调用。
-    this.store.set(key, value as Exclude<AppConfig[K], undefined>);
+    this.store.set(key, value as Exclude<StoredAppConfig[K], undefined>);
   }
 
   /** Main-process consumers (executor-process env, future rotate flows). */

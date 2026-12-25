@@ -55,6 +55,9 @@ import { registerEmployeeSessionArchiveIpcHandlers } from './employee-session-ar
 import { registerEmployeeAuditIpcHandlers } from './employee-audit';
 import { registerEmployeeWorkScheduleIpcHandlers } from './employee-work-schedule';
 import { registerDiagnosticsBundleIpcHandlers } from '../diagnostics-ipc';
+import { registerEmployeeNotificationFeedIpcHandlers } from './employee-notification-feed';
+import { registerEmployeeTaskBoardWriteIpcHandlers } from './employee-taskboard-write';
+import { registerGlobalShortcutIpcHandlers } from '../global-shortcut-ipc';
 import { registerEmployeeLocalExecutionIpcHandlers } from './employee-local-execution';
 import { registerEmployeeSessionCacheIpcHandlers } from './employee-session-cache';
 import { stopAllEmployeeStreamSubscriptions } from './employee-stream';
@@ -314,6 +317,9 @@ export function registerAcfConsoleIpcHandlers(): void {
   registerEmployeeAuditIpcHandlers(acfIpc);
   registerEmployeeWorkScheduleIpcHandlers(acfIpc);
   registerDiagnosticsBundleIpcHandlers(acfIpc);
+  registerEmployeeNotificationFeedIpcHandlers(acfIpc);
+  registerEmployeeTaskBoardWriteIpcHandlers(acfIpc);
+  registerGlobalShortcutIpcHandlers(acfIpc);
   registerEmployeeLocalExecutionIpcHandlers(acfIpc);
   registerEmployeeSessionCacheIpcHandlers(acfIpc);
 }

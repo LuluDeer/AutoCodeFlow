@@ -17,7 +17,10 @@ export type GlobalShortcutAction =
   | 'toggle-sidebar'
   | 'toggle-terminal'
   | 'open-settings'
-  | 'new-session';
+  | 'new-session'
+  | 'employee-inbox'
+  | 'employee-last'
+  | 'employee-new-session';
 
 export interface GlobalShortcutInput {
   key: string;
@@ -41,6 +44,7 @@ export const SHORTCUT_ACTIONS: readonly GlobalShortcutAction[] = [
   'command-palette',
   'tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5', 'tab-6', 'tab-7', 'tab-8',
   'toggle-sidebar', 'toggle-terminal', 'open-settings', 'new-session',
+  'employee-inbox', 'employee-last', 'employee-new-session',
 ];
 
 /** 默认值完全保持当前硬编码行为。 */
@@ -58,6 +62,11 @@ export const DEFAULT_SHORTCUT_BINDINGS: Readonly<Record<GlobalShortcutAction, st
   'toggle-terminal': 'j',
   'open-settings': ',',
   'new-session': 'n',
+  // C10：员工动作选择未被既有默认占用的单键（i/l/o），默认无冲突。
+  // 刻意避开 m：macOS 上 ⌘M 的肌肉记忆是「最小化窗口」，按错会开出新会话。
+  'employee-inbox': 'i',
+  'employee-last': 'l',
+  'employee-new-session': 'o',
 };
 
 export type ShortcutBindings = Record<GlobalShortcutAction, string>;
@@ -79,9 +88,18 @@ function isEditableTarget(input: GlobalShortcutInput): boolean {
   return EDITABLE_TAGS.has(tag);
 }
 
-/** K/1–8 沿用输入框保护例外；其余动作在可编辑目标上不触发。 */
+/**
+ * 输入框保护例外清单：只有 K 与 1–8 沿用「可编辑目标也照常触发」的旧行为。
+ * C10 新增的员工动作不在此列——在文本框里按 Ctrl/⌘+I/L/M 不得触发员工动作。
+ * 这里从条件判断改为显式清单，新增动作默认受输入框保护。
+ */
+const ALWAYS_GLOBAL_SHORTCUT_ACTIONS: ReadonlySet<GlobalShortcutAction> = new Set<GlobalShortcutAction>([
+  'command-palette',
+  'tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5', 'tab-6', 'tab-7', 'tab-8',
+]);
+
 export function isAlwaysGlobalShortcutAction(action: GlobalShortcutAction): boolean {
-  return action === 'command-palette' || /^tab-[1-8]$/.test(action);
+  return ALWAYS_GLOBAL_SHORTCUT_ACTIONS.has(action);
 }
 
 /**
@@ -210,8 +228,8 @@ export function isShortcutAction(value: unknown): value is GlobalShortcutAction 
 
 /**
  * 解析一次 keydown。主修饰为 ctrl 或 meta；alt / shift / IME 一律不处理。
- * K 与 1..7 是既有全局行为，即使焦点在输入框也照常返回；
- * 新增的侧栏 / 终端 / 设置 / 新建会话快捷键在可编辑目标上返回 null。
+ * K 与 1..8 是既有全局行为，即使焦点在输入框也照常返回；
+ * 侧栏 / 终端 / 设置 / 新建会话与 C10 员工动作在可编辑目标上返回 null。
  *
  * 传 bindings 时按 action 反查用户绑定；不传时默认表与旧实现完全一致。
  */

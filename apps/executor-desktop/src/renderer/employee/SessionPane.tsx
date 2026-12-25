@@ -14,6 +14,13 @@
  *  2. 拉取失败且当前**没有**任何 detail 时用缓存托底，并显示「这是本机缓存」提示条；
  *  3. 每次成功拿到 detail 写回缓存（fire-and-forget，内容未变则不重复写盘）。
  * 发送/审批仍 fail-closed：缓存里没有发送队列，也不缓存审批。
+ *
+ * C7 长会话窗口化（Wave 26）：**只**窗口化步骤列表的渲染，数据层/合并/导出/SSE
+ * 全部不动。窗口由 SessionPaneParts 的 useSessionWindowing 决定（按滚动容器
+ * 实测位移 + 测量行距算可见区间 + 上下 spacer），这里只把滚动容器 `scrollRef`、
+ * 检索定位 `focusSeq` 与会话游标 `sessionId` 传下去——不传滚动容器时退化为
+ * 原来的全量渲染。边界：窗口化后浏览器内查找/全选只覆盖已渲染的步骤，全文走
+ * 「导出 Markdown/JSON」。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Square } from 'lucide-react';
@@ -380,7 +387,7 @@ export default function SessionPane({
           status={status}
           employeeName={employeeName}
           employeeAvatar={employeeAvatar}
-          highlightSeq={highlightSeq}
+          highlightSeq={highlightSeq} scrollRef={scrollRef} focusSeq={focusSeq ?? null} sessionKey={sessionId}
         />
         <SessionArtifactsSection sessionId={sessionId} active={active} />
         <EmployeeLocalFileAsk sessionId={sessionId} active={active} />

@@ -41,7 +41,7 @@ eq(DEFAULT_SHORTCUT_BINDINGS['toggle-sidebar'], 'b', '侧栏默认 B');
 eq(DEFAULT_SHORTCUT_BINDINGS['toggle-terminal'], 'j', '终端默认 J');
 eq(DEFAULT_SHORTCUT_BINDINGS['open-settings'], ',', '设置默认逗号');
 eq(DEFAULT_SHORTCUT_BINDINGS['new-session'], 'n', '新建会话默认 N');
-eq(SHORTCUT_ACTIONS.length, 13, '共 13 个真实动作');
+eq(SHORTCUT_ACTIONS.length, 16, '共 16 个真实动作（13 既有 + C10 三个员工动作）');
 
 // ② 归一：只收单键，拒绝修饰/组合/IME/超长/空。
 eq(normalizeShortcutBinding('K'), 'k', '大写归一');
@@ -238,6 +238,7 @@ ok(/viewIds: \['general', 'appearance', 'shortcuts'\]/.test(navSrc), '快捷键�
       '../../shortcuts/platform': { primaryModifier: () => 'Ctrl' },
       '../../shortcuts/shortcut-preferences': shortcutPreferences,
       './shortcut-settings-texts': shortcutTexts,
+      './GlobalShortcutToggle': { default: (props) => ({ type: 'GlobalShortcutToggle', props }) },
     });
     let tree = null;
     const flushEffects = () => {

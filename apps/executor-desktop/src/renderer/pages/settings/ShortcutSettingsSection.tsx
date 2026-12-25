@@ -21,6 +21,7 @@ import {
   createShortcutSettingsTexts,
   shortcutActionLabel,
 } from './shortcut-settings-texts';
+import GlobalShortcutToggle from './GlobalShortcutToggle';
 import type { ConfigState } from './use-config-state';
 
 type Notice = { tone: 'success' | 'error'; text: string };
@@ -191,6 +192,7 @@ export default function ShortcutSettingsSection({ state }: { state: ConfigState 
           </button>
         </div>
       </section>
+      <GlobalShortcutToggle locale={state.locale} />
     </div>
   );
 }

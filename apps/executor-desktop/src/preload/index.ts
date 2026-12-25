@@ -2885,6 +2885,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
       );
     },
     // C4（Wave 22）：员工会话 SSE 订阅（主进程 → 渲染层帧推送）。
+    // C14（Wave 26）：已保存产物的「在本机定位」。只传标识，绝不传路径。
+    employeeArtifactReveal: (input: { sessionId?: string; executionId: string; name: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeArtifactReveal', {
+            sessionId: asString(value.sessionId, 120),
+            executionId: asString(value.executionId, 120),
+            name: asString(value.name, 255),
+          }),
+        (data) => data,
+      );
+    },
     employeeStreamStart: (input: { sessionId: string; fromSeq?: number }) => {
       const value = acfInput(input);
       return invokeAcfConsole(
@@ -3009,6 +3022,63 @@ contextBridge.exposeInMainWorld('electronAPI', {
           }),
         (data) => data,
       );
+    },
+    // C9（Wave 26）：任务板就地更新（只更新既有行；entityType/entityId 不截断，主进程严格校验）。
+    employeeTaskBoardUpsert: (input: {
+      employeeId: string;
+      entityType: string;
+      entityId: string;
+      patch: { state: Record<string, unknown>; expectedVersion: number };
+    }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeTaskBoardUpsert', {
+            employeeId: value.employeeId,
+            entityType: value.entityType,
+            entityId: value.entityId,
+            patch: value.patch,
+          }),
+        (data) => data,
+      );
+    },
+    // C6（Wave 26）：通知中心三源聚合（审批 / 主动汇报 / 待办计数）。
+    employeeNotificationFeed: (input: { employeeId?: string } = {}) => {
+      const value = acfInput(input);
+      const employeeId = asString(value.employeeId, 64);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke(
+            'acfConsole:employeeNotificationFeed',
+            employeeId ? { employeeId } : {},
+          ),
+        (data) => data,
+      );
+    },
+    // C10（Wave 26）：系统级热键状态/开关（默认关闭；失败带 reason，不丢）。
+    globalShortcutStatus: () =>
+      invokeAcfConsole(
+        () => ipcRenderer.invoke('acfConsole:globalShortcutStatus'),
+        (data) => data,
+      ),
+    globalShortcutSet: async (input: { enabled: boolean }) => {
+      try {
+        const res: unknown = await ipcRenderer.invoke('acfConsole:globalShortcutSet', {
+          enabled: (input as { enabled?: unknown })?.enabled === true,
+        });
+        if (isLocalRecord(res) && res.ok === true) return { ok: true, data: res.data };
+        const rec = isLocalRecord(res) ? res : {};
+        return {
+          ok: false,
+          error: safeLocalText(rec.error, 300) || 'acf_console_failed',
+          ...(rec.reason === 'unsupported' || rec.reason === 'conflict' || rec.reason === 'invalid'
+            ? { reason: rec.reason }
+            : {}),
+          ...(rec.data === undefined ? {} : { data: rec.data }),
+        };
+      } catch {
+        return { ok: false, error: 'acf_console_failed' };
+      }
     },
     // Wave 25 C1：员工会话全文检索（跨会话命中 + seq 定位）。
     employeeSessionSearch: (input: {

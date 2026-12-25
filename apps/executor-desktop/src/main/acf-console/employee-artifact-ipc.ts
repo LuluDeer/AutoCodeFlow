@@ -1,8 +1,9 @@
 /**
- * C2 员工会话产物本机保存/预览 —— main 侧 IPC 编排（2 个字面量 channel）。
+ * C2/C14 员工会话产物本机保存/预览/定位 —— main 侧 IPC 编排（3 个字面量 channel）。
  *
  *   acfConsole:employeeArtifactPreview  预览（acfFetch 取 preview JSON，仅 text/* 展示）
  *   acfConsole:employeeArtifactSave     保存到本机（流式下载 → 临时文件 → 原生 dialog → 单次 rename）
+ *   acfConsole:employeeArtifactReveal   在本机定位（C14：只认本进程内成功保存过的标识组合）
  *
  * 安全纪律：
  *  1. 走 acf-console 既有登录态（auth.getActiveContext / refreshAccessToken 单飞），
@@ -15,9 +16,12 @@
  *     清理临时文件、**不弹对话框、不写任何最终文件**。
  *  5. 用户取消 = 正常结果 {ok:true,status:'cancelled'}，临时文件随即删除。
  *  6. 失败一律结构化 {ok:false,code,error}，error 是人话短句（无堆栈、无 token）。
+ *  7. C14 定位（reveal）**只**接受本进程内成功保存过的 {sessionId,executionId,name}
+ *     组合（内存白名单，见 employee-artifact-reveal-pure.ts）；渲染层永远不传路径，
+ *     未命中/非法一律 {ok:false,code:'not_saved'}，重启后白名单清空属预期。
  *
  * IPC 包络（与 acf-console 其他 channel 同形，preload invokeAcfConsole 可原样过）：
- *   { ok: true, data: <ArtifactPreviewOutcome | ArtifactSaveOutcome> }
+ *   { ok: true, data: <ArtifactPreviewOutcome | ArtifactSaveOutcome | ArtifactRevealOutcome> }
  *   | { ok: false, error: string }   // 仅 handler 层意外异常
  */
 import { randomBytes } from 'node:crypto';
@@ -25,7 +29,7 @@ import type { FileHandle } from 'node:fs/promises';
 import { copyFile, mkdtemp, open, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
-import { dialog } from 'electron';
+import { dialog, shell } from 'electron';
 import type { GuardedIpcMain } from '../ipc-sender-guard';
 import { getActiveContext, refreshAccessToken } from './auth';
 import { acfFetch, buildAcfUrl, sanitizeText } from './client';
@@ -54,12 +58,18 @@ import {
   type ArtifactRef,
   type ArtifactSaveOutcome,
 } from './employee-artifact-pure';
+import {
+  createSavedArtifactRegistry,
+  type ArtifactRevealOutcome,
+  type SavedArtifactEntry,
+} from './employee-artifact-reveal-pure';
 import type { AcfContext } from './types';
 
 /** channel 名保持字面量（禁通用 call 转发）；preload 同名方法一一对应。 */
 export const EMPLOYEE_ARTIFACT_CHANNELS = {
   preview: 'acfConsole:employeeArtifactPreview',
   save: 'acfConsole:employeeArtifactSave',
+  reveal: 'acfConsole:employeeArtifactReveal',
 } as const;
 
 /** 下载流的总时限（50MB 也可能慢，给足 5 分钟）。 */
@@ -179,6 +189,43 @@ export async function employeeArtifactPreview(
   } catch (err) {
     return artifactFailure('network', `预览失败：${errText(err) || '未知错误'}`);
   }
+}
+
+// ── 在本机定位（C14） ───────────────────────────────────────────────────────
+
+/**
+ * 本进程内成功保存过的绝对路径（内存白名单）。
+ *
+ * 唯一写入点是 employeeArtifactSave 在**最终 rename 成功之后**的那一行；
+ * 读取点只有 revealSavedEmployeeArtifact。渲染层 / 其它 channel 都拿不到它。
+ */
+const savedArtifacts = createSavedArtifactRegistry();
+
+export interface EmployeeArtifactRevealDeps {
+  /** selftest 用：替换真正的 shell.showItemInFolder。 */
+  showItemInFolder?: (filePath: string) => void;
+}
+
+/**
+ * C14：在文件管理器中定位「本次保存过的」产物。
+ *
+ * 入参形状与 save 完全相同（{sessionId?, executionId, name}），**没有** path 字段：
+ * 主进程按这组标识查内存白名单，命中才 shell.showItemInFolder，未命中/非法一律
+ * {ok:false,code:'not_saved'}。绝不接受渲染层传任意路径。
+ */
+export async function revealSavedEmployeeArtifact(
+  input: unknown,
+  deps: EmployeeArtifactRevealDeps = {},
+): Promise<ArtifactRevealOutcome> {
+  const hit = savedArtifacts.lookup(input);
+  if (!hit.ok) return hit;
+  try {
+    if (deps.showItemInFolder) deps.showItemInFolder(hit.filePath);
+    else shell.showItemInFolder(hit.filePath);
+  } catch {
+    return { ok: false, code: 'not_saved', error: '在文件管理器中定位失败，请重试或重新保存' };
+  }
+  return { ok: true, revealed: true };
 }
 
 // ── 保存到本机 ──────────────────────────────────────────────────────────────
@@ -398,6 +445,14 @@ export async function employeeArtifactSave(
       }
       return artifactFailure('write_failed', `写入本机文件失败：${errText(err) || '未知错误'}`);
     }
+    // C14：只有真正落盘成功（rename 之后）才进内存白名单——渲染层之后能「定位」
+    // 的前提就是这一步；失败/取消路径绝不登记。
+    savedArtifacts.remember({
+      sessionId: ref.sessionId,
+      executionId: ref.executionId,
+      name: ref.name,
+      filePath: target.path,
+    } satisfies SavedArtifactEntry);
     return artifactSaveSaved(path.basename(target.path), downloaded.bytes);
   } finally {
     try {
@@ -421,7 +476,7 @@ async function envelope<T>(fn: () => Promise<T>): Promise<ArtifactEnvelope<T>> {
 }
 
 /**
- * 注册 2 个 employee artifact channel（复用 ipc.ts 里已包好 sender 闸的 acfIpc）。
+ * 注册 3 个 employee artifact channel（复用 ipc.ts 里已包好 sender 闸的 acfIpc）。
  * 调用点：registerAcfConsoleIpcHandlers() 末尾，
  *   registerEmployeeArtifactIpcHandlers(acfIpc);
  */
@@ -431,5 +486,8 @@ export function registerEmployeeArtifactIpcHandlers(acfIpc: GuardedIpcMain): voi
   );
   acfIpc.handle(EMPLOYEE_ARTIFACT_CHANNELS.save, (_event, input: unknown) =>
     envelope(() => employeeArtifactSave(input)),
+  );
+  acfIpc.handle(EMPLOYEE_ARTIFACT_CHANNELS.reveal, (_event, input: unknown) =>
+    envelope(() => revealSavedEmployeeArtifact(input)),
   );
 }

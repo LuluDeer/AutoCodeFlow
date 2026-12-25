@@ -3,8 +3,22 @@
  * 消息列表（含工具调用折叠/运行指示）、审批卡区、输入区（含 steer）。
  * 纯渲染 + 回调转发，状态与轮询仍归 SessionPane，行为/UI 不变。
  */
-import React, { useEffect, useState } from 'react';
-import { Check, ChevronRight, Copy, Download, Eye, FileText, History, Send, Wrench, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import type { RefObject } from 'react';
+import {
+  Check,
+  ChevronRight,
+  ChevronUp,
+  Copy,
+  Download,
+  Eye,
+  FileText,
+  FolderOpen,
+  History,
+  Send,
+  Wrench,
+  X,
+} from 'lucide-react';
 import { formatLocaleDateTime } from '../i18n';
 import { Button, Input, Popover, PopoverContent, PopoverTrigger, Textarea, cn } from '../ui';
 import * as api from './api';
@@ -14,6 +28,7 @@ import {
   type EmployeeArtifactView,
   type PendingApprovalView,
   type SessionDetailView,
+  type SessionStepView,
 } from './model';
 import { clearPromptHistoryEntry, pushPromptHistoryEntry, readPromptHistory } from './promptHistory';
 import { PromptLibraryMenu } from './PromptLibraryMenu';
@@ -22,13 +37,17 @@ import { useEmployeeOutbox } from './useEmployeeOutbox';
 import { tEmployee } from './texts';
 import { ArtifactPreviewDialog } from './artifact-preview';
 import { LocalExecutionLink } from './LocalExecutionLink';
+import { useSessionWindowing } from './session-windowing-view';
+import { tSessionWindow } from './session-windowing-texts';
 import {
   artifactActionAvailability,
   describeSaveOutcome,
+  revealSavedArtifact,
   saveSessionArtifact,
   type ArtifactNotice,
 } from './artifact-actions';
 import { tArtifact } from './artifact-texts';
+import { describeRevealOutcome, tArtifactReveal } from './artifact-reveal-texts';
 
 /** SessionPane 的动作执行器：busy 闸 + 成功后 refresh + 错误落 state。 */
 export type SessionRunAction = (
@@ -55,6 +74,31 @@ export interface SessionMessageListProps {
   employeeAvatar?: string | null;
   /** C1：检索定位到的那一步短暂高亮（仅样式，不改结构/内容）。 */
   highlightSeq?: number | null;
+  /**
+   * C7：窗口化所需的滚动容器（SessionPane 的 `overflow-y-auto` 那个 div）。
+   * 不传 → 纯全量渲染（与窗口化之前完全一致，selftest / 其它调用点也安全）。
+   */
+  scrollRef?: RefObject<HTMLDivElement | null> | null;
+  /** C1/C7：检索定位的 step seq —— 窗口化后必须让它出现在 DOM 里才能滚过去。 */
+  focusSeq?: number | null;
+  /** C7：会话游标（切换会话时重置行距测量与底部锚定）。 */
+  sessionKey?: string;
+}
+
+/**
+ * 步骤行过滤：`system` 与空正文仍按窗口化之前的同一口径跳过——
+ * 窗口化只作用于「真正会被渲染的行」，不给被跳过的行留空位。
+ */
+function renderableSteps(detail: SessionDetailView | null): SessionStepView[] {
+  const steps = detail?.steps;
+  if (!Array.isArray(steps)) return [];
+  const rows: SessionStepView[] = [];
+  for (const step of steps) {
+    const body = step.content ?? step.summary;
+    if (!body || step.role === 'system') continue;
+    rows.push(step);
+  }
+  return rows;
 }
 
 export function SessionMessageList({
@@ -63,60 +107,99 @@ export function SessionMessageList({
   employeeName,
   employeeAvatar,
   highlightSeq,
+  scrollRef,
+  focusSeq,
+  sessionKey,
 }: SessionMessageListProps): React.JSX.Element {
+  // C7：只窗口化步骤列表。短会话（<= 60 行）走全量渲染，DOM 与窗口化前一致。
+  const rows = useMemo(() => renderableSteps(detail), [detail]);
+  const windowing = useSessionWindowing({
+    steps: rows,
+    scrollRef,
+    sessionKey: sessionKey ?? '',
+    focusSeq,
+  });
+
   return (
     <div className="mx-auto w-full max-w-3xl space-y-5">
-      {detail?.steps.map((step) => {
-        const body = step.content ?? step.summary;
-        if (!body || step.role === 'system') return null;
-        const highlighted = highlightSeq === step.seq;
-        if (step.role === 'user') {
-          return (
-            <div
-              key={step.id}
-              data-step-seq={step.seq}
-              data-highlighted={highlighted ? 'true' : undefined}
-              className="flex justify-end"
-            >
-              <div
-                className={cn(
-                  'max-w-[80%] rounded-2xl rounded-br-md bg-accent-soft px-4 py-2.5',
-                  highlighted && 'ring-2 ring-accent/50',
-                )}
-              >
-                <p className="whitespace-pre-wrap break-words text-ui-sm leading-relaxed text-fg-primary">
-                  {body}
-                </p>
-              </div>
-            </div>
-          );
-        }
-        return (
-          <div
-            key={step.id}
-            data-step-seq={step.seq}
-            data-highlighted={highlighted ? 'true' : undefined}
-            className="flex gap-2.5"
-          >
-            {employeeName ? (
-              <EmployeeAvatar name={employeeName} avatar={employeeAvatar} size="sm" />
-            ) : null}
-            <div className={cn('min-w-0 flex-1', highlighted && 'rounded-lg ring-2 ring-accent/40')}>
-              {employeeName ? (
-                <p className="mb-0.5 text-ui-xs font-medium text-fg-secondary">{employeeName}</p>
+      {rows.length === 0 ? null : (
+        <div ref={windowing.listRef}>
+          {windowing.topSpacer > 0 ? (
+            <div style={{ height: Math.round(windowing.topSpacer) }} className="relative">
+              {windowing.olderCount > 0 ? (
+                <div className="absolute inset-x-0 bottom-1 flex justify-center">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="bg-card/80"
+                    title={tSessionWindow('employee.window.loadOlderHint')}
+                    onClick={windowing.showOlder}
+                  >
+                    <ChevronUp className="size-3" aria-hidden="true" />
+                    {tSessionWindow('employee.window.loadOlder', windowing.olderCount)}
+                  </Button>
+                </div>
               ) : null}
-            <p className="whitespace-pre-wrap break-words text-ui-sm leading-7 text-fg-primary">
-              {body}
-            </p>
-            {step.createdAt ? (
-              <p className="mt-1 text-ui-xs tabular-nums text-fg-subtle">
-                {timeText(step.createdAt)}
-              </p>
-            ) : null}
             </div>
+          ) : null}
+          <div className="space-y-5">
+            {windowing.visibleSteps.map((step) => {
+              const body = step.content ?? step.summary;
+              const highlighted = highlightSeq === step.seq;
+              if (step.role === 'user') {
+                return (
+                  <div
+                    key={step.id}
+                    data-step-seq={step.seq}
+                    data-highlighted={highlighted ? 'true' : undefined}
+                    className="flex justify-end"
+                  >
+                    <div
+                      className={cn(
+                        'max-w-[80%] rounded-2xl rounded-br-md bg-accent-soft px-4 py-2.5',
+                        highlighted && 'ring-2 ring-accent/50',
+                      )}
+                    >
+                      <p className="whitespace-pre-wrap break-words text-ui-sm leading-relaxed text-fg-primary">
+                        {body}
+                      </p>
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <div
+                  key={step.id}
+                  data-step-seq={step.seq}
+                  data-highlighted={highlighted ? 'true' : undefined}
+                  className="flex gap-2.5"
+                >
+                  {employeeName ? (
+                    <EmployeeAvatar name={employeeName} avatar={employeeAvatar} size="sm" />
+                  ) : null}
+                  <div className={cn('min-w-0 flex-1', highlighted && 'rounded-lg ring-2 ring-accent/40')}>
+                    {employeeName ? (
+                      <p className="mb-0.5 text-ui-xs font-medium text-fg-secondary">{employeeName}</p>
+                    ) : null}
+                    <p className="whitespace-pre-wrap break-words text-ui-sm leading-7 text-fg-primary">
+                      {body}
+                    </p>
+                    {step.createdAt ? (
+                      <p className="mt-1 text-ui-xs tabular-nums text-fg-subtle">
+                        {timeText(step.createdAt)}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        );
-      })}
+          {windowing.bottomSpacer > 0 ? (
+            <div aria-hidden="true" style={{ height: Math.round(windowing.bottomSpacer) }} />
+          ) : null}
+        </div>
+      )}
 
       {detail && detail.toolCalls.length > 0 ? (
         <details className="group">
@@ -349,6 +432,9 @@ export function SessionArtifactsSection({
   const [saveNotice, setSaveNotice] = useState<
     (ArtifactNotice & { artifactId: string }) | null
   >(null);
+  /** C14：保存成功后的「在本机定位」——结果提示与忙碌标记（不展示绝对路径）。 */
+  const [revealNotice, setRevealNotice] = useState<ArtifactNotice | null>(null);
+  const [revealingId, setRevealingId] = useState<string | null>(null);
 
   const load = React.useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -374,6 +460,8 @@ export function SessionArtifactsSection({
     setPreviewId(null);
     setSavingId(null);
     setSaveNotice(null);
+    setRevealingId(null);
+    setRevealNotice(null);
   }, [sessionId]);
 
   const onCopy = async (artifact: EmployeeArtifactView): Promise<void> => {
@@ -391,6 +479,7 @@ export function SessionArtifactsSection({
     if (savingId !== null) return;
     setSavingId(artifact.id);
     setSaveNotice(null);
+    setRevealNotice(null);
     try {
       const outcome = await saveSessionArtifact({
         sessionId,
@@ -404,9 +493,34 @@ export function SessionArtifactsSection({
     }
   };
 
+  /**
+   * C14：保存成功后「在本机定位」。
+   * 只把 (sessionId, executionId, name) 这组标识交给主进程；主进程只认自己
+   * 本次进程内成功保存过的那一条（内存白名单），未保存/非法一律 not_saved。
+   */
+  const onReveal = async (artifact: EmployeeArtifactView): Promise<void> => {
+    if (revealingId !== null) return;
+    setRevealingId(artifact.id);
+    setRevealNotice(null);
+    try {
+      const outcome = await revealSavedArtifact({
+        sessionId,
+        executionId: artifact.executionId,
+        name: artifact.name,
+      });
+      setRevealNotice(describeRevealOutcome(outcome));
+    } finally {
+      setRevealingId(null);
+    }
+  };
+
   const previewArtifact =
     previewId === null ? null : ((items ?? []).find((item) => item.id === previewId) ?? null);
   const previewAvailability = previewArtifact ? artifactActionAvailability(previewArtifact) : null;
+  const savedArtifact =
+    saveNotice === null
+      ? null
+      : ((items ?? []).find((item) => item.id === saveNotice.artifactId) ?? null);
 
   return (
     <section aria-label={tEmployee('employee.artifacts.title')} className="mx-auto w-full max-w-3xl space-y-2">
@@ -515,15 +629,46 @@ export function SessionArtifactsSection({
       )}
 
       {saveNotice ? (
+        <div
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-2',
+            saveNotice.tone === 'error' &&
+              'rounded-lg border border-danger/30 bg-danger-soft/50 px-3 py-2',
+          )}
+        >
+          <p
+            role={saveNotice.tone === 'error' ? 'alert' : 'status'}
+            className={
+              saveNotice.tone === 'error'
+                ? 'min-w-0 text-ui-xs text-fg-primary'
+                : 'min-w-0 text-ui-xs text-fg-muted'
+            }
+          >
+            {saveNotice.message}
+          </p>
+          {saveNotice.tone === 'success' && savedArtifact ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={revealingId !== null}
+              onClick={() => void onReveal(savedArtifact)}
+            >
+              <FolderOpen className="size-3" aria-hidden="true" />
+              {tArtifactReveal('artifact.reveal.action')}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {revealNotice ? (
         <p
-          role={saveNotice.tone === 'error' ? 'alert' : 'status'}
+          role={revealNotice.tone === 'error' ? 'alert' : 'status'}
           className={
-            saveNotice.tone === 'error'
-              ? 'rounded-lg border border-danger/30 bg-danger-soft/50 px-3 py-2 text-ui-xs text-fg-primary'
-              : 'text-ui-xs text-fg-muted'
+            revealNotice.tone === 'error' ? 'text-ui-xs text-danger' : 'text-ui-xs text-fg-muted'
           }
         >
-          {saveNotice.message}
+          {revealNotice.message}
         </p>
       ) : null}
 
