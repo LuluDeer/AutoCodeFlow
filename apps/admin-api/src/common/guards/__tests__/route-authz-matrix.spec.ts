@@ -121,6 +121,8 @@ const OPEN_ROUTE_REGISTRY: Readonly<Record<string, string>> = {
     "执行器包下载：控制器内**手搓双凭据**校验（verifyExecutorToken 执行器令牌 / access JWT），失败即 401——鉴权在 handler 里而不在守卫里，故登记在此",
   "KbSharesPublicController.publicRead":
     "知识库外部分享公开读面：鉴权由 URL 中 32 字节随机 token 的 sha256 哈希承担，过期/撤销统一 410，只回创建时冻结的快照，审计只记 linkId",
+  "AgentLiveSharePublicController.readShared":
+    "会话只读分享公开读面：URL 中 32 字节随机 token 的 sha256 哈希即凭证，过期/撤销同形 410；只回剥离工具参数后的只读步骤，不授予任何工具或写入口",
 };
 
 const WRITE_METHODS: ReadonlySet<string> = new Set([
@@ -586,6 +588,7 @@ describe("R203-A1 全路由鉴权矩阵（route-authz-matrix）", () => {
         "HealthController.live",
         "HealthController.ready",
         "KbSharesPublicController.publicRead",
+        "AgentLiveSharePublicController.readShared",
         "OidcController.callback",
         "OidcController.login",
         "OidcController.status",

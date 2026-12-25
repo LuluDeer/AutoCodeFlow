@@ -2952,6 +2952,26 @@
         }
       ]
     },
+    "deliverables-codes": {
+      "codes": [
+        {
+          "code": "DELIVERABLES_INVALID_FILE",
+          "status": 400
+        },
+        {
+          "code": "DELIVERABLES_INVALID_PATH",
+          "status": 400
+        },
+        {
+          "code": "DELIVERABLES_INVALID_TURN",
+          "status": 400
+        },
+        {
+          "code": "DELIVERABLES_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
     "doc-review-codes": {
       "codes": [
         {
@@ -3752,6 +3772,30 @@
         }
       ]
     },
+    "hooks-codes": {
+      "codes": [
+        {
+          "code": "HOOKS_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "HOOKS_INVALID_INPUT",
+          "status": 400
+        },
+        {
+          "code": "HOOKS_INVALID_MATCHER",
+          "status": 400
+        },
+        {
+          "code": "HOOKS_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "HOOKS_STATE_CONFLICT",
+          "status": 409
+        }
+      ]
+    },
     "incident-postmortem-codes": {
       "codes": [
         {
@@ -3901,6 +3945,30 @@
         {
           "code": "KILL_SWITCH_INVALID",
           "status": 400
+        }
+      ]
+    },
+    "liveshare-codes": {
+      "codes": [
+        {
+          "code": "LIVE_SHARE_GONE",
+          "status": 410
+        },
+        {
+          "code": "LIVE_SHARE_INVALID_ARGUMENT",
+          "status": 400
+        },
+        {
+          "code": "LIVE_SHARE_INVALID_LIMIT",
+          "status": 400
+        },
+        {
+          "code": "LIVE_SHARE_INVALID_TTL",
+          "status": 400
+        },
+        {
+          "code": "LIVE_SHARE_NOT_FOUND",
+          "status": 404
         }
       ]
     },
@@ -4081,6 +4149,18 @@
         {
           "code": "MEMORY_GOVERNANCE_VERSION_CONFLICT",
           "status": 409
+        }
+      ]
+    },
+    "memory-provenance-codes": {
+      "codes": [
+        {
+          "code": "MEMORY_PROVENANCE_INVALID_INPUT",
+          "status": 400
+        },
+        {
+          "code": "MEMORY_PROVENANCE_MEMORY_NOT_FOUND",
+          "status": 404
         }
       ]
     },
@@ -4379,6 +4459,34 @@
         }
       ]
     },
+    "session-goal-codes": {
+      "codes": [
+        {
+          "code": "SESSION_GOAL_ALREADY_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "SESSION_GOAL_INVALID_ARGUMENT",
+          "status": 400
+        },
+        {
+          "code": "SESSION_GOAL_INVALID_TRANSITION",
+          "status": 409
+        },
+        {
+          "code": "SESSION_GOAL_LIMIT_REACHED",
+          "status": 409
+        },
+        {
+          "code": "SESSION_GOAL_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SESSION_GOAL_REVISION_CONFLICT",
+          "status": 409
+        }
+      ]
+    },
     "session-query-codes": {
       "codes": [
         {
@@ -4479,6 +4587,34 @@
         {
           "code": "SOD_SELF_APPROVAL_DENIED",
           "status": 403
+        }
+      ]
+    },
+    "spill-codes": {
+      "codes": [
+        {
+          "code": "SPILL_DIRECTORY_INVALID",
+          "status": 500
+        },
+        {
+          "code": "SPILL_INVALID_CONTENT",
+          "status": 400
+        },
+        {
+          "code": "SPILL_INVALID_LOCATOR",
+          "status": 400
+        },
+        {
+          "code": "SPILL_INVALID_READ_OPTIONS",
+          "status": 400
+        },
+        {
+          "code": "SPILL_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "SPILL_STORAGE_FAILED",
+          "status": 500
         }
       ]
     },
@@ -4846,11 +4982,47 @@
         }
       ]
     },
+    "tool-permission-codes": {
+      "codes": [
+        {
+          "code": "TOOL_PERMISSION_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "TOOL_PERMISSION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "TOOL_PERMISSION_INVALID_INPUT",
+          "status": 400
+        },
+        {
+          "code": "TOOL_PERMISSION_RULE_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
     "trigger-run-codes": {
       "codes": [
         {
           "code": "TRIGGER_RUN_NOT_FOUND",
           "status": 404
+        }
+      ]
+    },
+    "work-schedule-codes": {
+      "codes": [
+        {
+          "code": "WORK_SCHEDULE_EMPLOYEE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "WORK_SCHEDULE_INVALID",
+          "status": 400
+        },
+        {
+          "code": "WORK_SCHEDULE_WRITE_FAILED",
+          "status": 500
         }
       ]
     },
@@ -4899,6 +5071,30 @@
         {
           "code": "WORKBENCH_RUN_DRAFT_FORBIDDEN",
           "status": 403
+        }
+      ]
+    },
+    "workspace-instructions-codes": {
+      "codes": [
+        {
+          "code": "WORKSPACE_INSTRUCTION_FORBIDDEN",
+          "status": 403
+        },
+        {
+          "code": "WORKSPACE_INSTRUCTION_INVALID_ARGUMENT",
+          "status": 400
+        },
+        {
+          "code": "WORKSPACE_INSTRUCTION_INVALID_SCOPE",
+          "status": 400
+        },
+        {
+          "code": "WORKSPACE_INSTRUCTION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "WORKSPACE_INSTRUCTION_WRITE_CONFLICT",
+          "status": 409
         }
       ]
     }

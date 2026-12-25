@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 920 个操作，覆盖 759 个路径。
+共 959 个操作，覆盖 786 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1742,6 +1742,12 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/executions/{execId}/confirm` | 显式确认执行已被业务确认（北极星 business_confirmed 事件源） |
 | GET | `/agent/grants` | 列出活跃的会话级审批授权（全局，只读） |
 | GET | `/agent/grants/export` | 导出活跃的会话级审批授权为 CSV（全局，只读） |
+| GET | `/agent/hooks` | 列出 Agent 生命周期钩子 配置 |
+| POST | `/agent/hooks` | 新建 Agent 生命周期钩子（ADMIN） |
+| DELETE | `/agent/hooks/{id}` | 删除 Agent 生命周期钩子（ADMIN） |
+| PATCH | `/agent/hooks/{id}` | 更新 Agent 生命周期钩子（ADMIN） |
+| GET | `/agent/hooks/runs` | 查询 Agent 钩子执行账本（ADMIN） |
+| POST | `/agent/hooks/test` | 试跑匹配的钩子 并返回聚合裁决（不写账本） |
 | GET | `/agent/inbox/counts` | 收件箱各项计数（读不到时为 null，绝不伪装成 0） |
 | GET | `/agent/kill-switch` | 读取 Agent 全局紧急停机闸状态（任何登录用户） |
 | POST | `/agent/kill-switch` | 设置 Agent 全局紧急停机闸（仅 ADMIN） |
@@ -1753,6 +1759,19 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/session-auto-resume/dismiss` | 不再继续：把该会话的未结算恢复标记置为已结算 |
 | GET | `/agent/session-auto-resume/policy` | 读取会话自动恢复策略（policy/settleMs/concurrency） |
 | POST | `/agent/session-auto-resume/scan` | 手动触发一轮会话自动恢复扫描 |
+| GET | `/agent/session-deliverables/{sessionId}/turns/{turnSeq}` | 读取某轮交付物与工作区变更摘要 |
+| POST | `/agent/session-deliverables/{sessionId}/turns/{turnSeq}/changes` | 记录本轮工作区变更摘要 |
+| POST | `/agent/session-deliverables/{sessionId}/turns/{turnSeq}/declared` | 记录 present 工具声明的本轮交付文件 |
+| DELETE | `/agent/session-goal/{sessionId}` | 清除会话级目标（revision CAS 删除） |
+| GET | `/agent/session-goal/{sessionId}` | 读取会话级目标（无目标返回 null） |
+| PATCH | `/agent/session-goal/{sessionId}` | 更新会话级目标的 objective / maxGoalRounds（CAS） |
+| POST | `/agent/session-goal/{sessionId}` | 为会话创建会话级目标（首建，已存在 409） |
+| PUT | `/agent/session-goal/{sessionId}` | 创建或替换会话级目标（已有目标走 revision CAS） |
+| POST | `/agent/session-goal/{sessionId}/admit-round` | 轮次准入：仅 active 且未达 maxGoalRounds 时 admitted |
+| POST | `/agent/session-goal/{sessionId}/block` | 阻塞会话级目标：active → blocked（带 blockedReason） |
+| POST | `/agent/session-goal/{sessionId}/complete` | 完成会话级目标：active → complete |
+| POST | `/agent/session-goal/{sessionId}/pause` | 暂停会话级目标：active → paused |
+| POST | `/agent/session-goal/{sessionId}/resume` | 恢复会话级目标：paused \| blocked → active |
 | GET | `/agent/session-mind-map/{sessionId}` | 读取会话的探索图（目标、节点与连线） |
 | POST | `/agent/session-mind-map/{sessionId}/ops` | 按顺序应用一批探索图操作并返回最新图 |
 | GET | `/agent/session-query/search` | 跨会话消息全文检索 |
@@ -1761,6 +1780,10 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/session-references` | 创建跨会话引用（把源会话的若干步冻结成只读快照注入目标会话） |
 | DELETE | `/agent/session-references/{id}` | 删除一条跨会话引用 |
 | GET | `/agent/session-references/{id}` | 查看单条跨会话引用（含只读快照与引用块） |
+| GET | `/agent/session-share/{token}` | 按分享码读取会话的只读步骤投影（免 JWT） |
+| GET | `/agent/session-shares` | 列出某会话的只读分享（不含分享摘要） |
+| POST | `/agent/session-shares` | 创建会话只读分享链接（明文分享码仅返回一次） |
+| POST | `/agent/session-shares/{id}/revoke` | 撤销会话只读分享链接 |
 | GET | `/agent/session-telemetry/preview/{sessionId}` | 预览某会话的脱敏遥测事件 |
 | POST | `/agent/session-telemetry/record` | 记录一条会话遥测事件（服务端脱敏后写入） |
 | GET | `/agent/session-telemetry/settings` | 读取会话遥测的共享级别与字节上限 |
@@ -1803,6 +1826,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/agent/sessions/backlogged` | 列出「调度积压」的会话（pending 但队列里没有对应 job） |
 | GET | `/agent/sessions/queue-idle` | 队列是否空转（worker 在册却不再消费新 job） |
 | GET | `/agent/sessions/queue-stall` | 队列是否停摆（有活排队但结构上没人能消费） |
+| POST | `/agent/spill` | 保存一段大工具结果（未超阈值返回 spilled=false） |
+| DELETE | `/agent/spill/{id}` | 删除一条溢写记录及其文件 |
+| GET | `/agent/spill/{id}` | 按溢写记录编号分页读取全文（支持 grep 子串筛行） |
 | GET | `/agent/subagent-policy` | 读取子代理并发/超时策略 |
 | GET | `/agent/subagents/{id}` | 读取子代理状态摘要 |
 | POST | `/agent/subagents/{id}/messages` | 向在管子代理追加指令 |
@@ -1818,8 +1844,16 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/team-tasks/{id}/reopen` | 重开任务：completed → pending |
 | POST | `/agent/telemetry/consent` | 设置 TTFV 授权状态与系统总闸 |
 | GET | `/agent/telemetry/status` | 读取 TTFV 授权状态供管理端展示 |
+| GET | `/agent/tool-permissions` | 列出工具权限规则（可按作用域筛选） |
+| POST | `/agent/tool-permissions` | 新建工具权限规则（管理员） |
+| DELETE | `/agent/tool-permissions/{id}` | 删除工具权限规则（管理员） |
+| PATCH | `/agent/tool-permissions/{id}` | 更新工具权限规则（管理员） |
+| POST | `/agent/tool-permissions/evaluate` | 预览工具权限裁决（只做内存计算，不落库） |
 | GET | `/agent/trigger-config` | 读取定时环境巡检开关（中台优先 / env 兜底） |
 | PUT | `/agent/trigger-config` | 设置定时环境巡检开关（写入中台系统配置） |
+| GET | `/agent/workspace-instructions` | 查询工作区指令列表 |
+| PUT | `/agent/workspace-instructions` | 新增或更新一条工作区指令 |
+| DELETE | `/agent/workspace-instructions/{id}` | 删除一条工作区指令 |
 | GET | `/ai/config` | 获取当前 AI 配置 |
 | POST | `/ai/config` | 将 AI 配置保存到系统配置存储 |
 | GET | `/ai/fallbacks` | 获取各用途备选链 + 各 provider 当前冷却状态 |
@@ -2156,6 +2190,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/employees/{id}/versions/{vid}` | 版本详情 |
 | PATCH | `/employees/{id}/versions/{vid}` | 更新草稿版本（仅 draft 可改） |
 | POST | `/employees/{id}/versions/{vid}/publish` | 发布版本 |
+| GET | `/employees/{id}/work-schedule` | 读取员工工作时段窗（未配置 = 默认全时允许） |
+| PUT | `/employees/{id}/work-schedule` | 保存员工工作时段窗（仅 ADMIN） |
 | GET | `/employees/org-tree` | 获取全量组织树（只读；扁平节点 + 根节点，grade DESC / name ASC） |
 | GET | `/event-subscriptions` | 列出出站事件订阅 |
 | POST | `/event-subscriptions` | 创建出站事件订阅（仅 ADMIN） |
@@ -2315,6 +2351,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/memory-governance/merge` | 合并两条记忆 |
 | GET | `/memory-governance/pending` | 待审记忆列表 |
 | GET | `/memory-governance/stats` | 记忆治理概览统计 |
+| GET | `/memory-provenance/{memoryId}/origins` | 一条记忆的来源血缘（全部 origin 行） |
+| GET | `/memory-provenance/exclusions` | 已被记忆摄入排除的会话清单 |
+| POST | `/memory-provenance/forget` | 按来源会话预览（dryRun）或执行遗忘 |
 | GET | `/memory/experiences` | 经验条目分页检索（ADMIN 或 active grant；q/outcome/tags 可选收窄） |
 | POST | `/memory/experiences` | 手动沉淀一条经验条目（ADMIN 或 active grant） |
 | GET | `/metrics` | Prometheus 指标端点 |

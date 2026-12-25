@@ -296,6 +296,8 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'memory_governance.auto_score': 'audit.action.memory_governance_auto_score',
   'memory_governance.merge': 'audit.action.memory_governance_merge',
   'memory_governance.memory_consolidate': 'audit.action.memory_governance_memory_consolidate',
+  'memory_provenance.forget_by_session': 'audit.action.memory_provenance_forget_by_session',
+  'memory_provenance.origin_recorded': 'audit.action.memory_provenance_origin_recorded',
   'memory_governance.restore': 'audit.action.memory_governance_restore',
   'memory_governance.review_submit': 'audit.action.memory_governance_review_submit',
   'memory_governance.review_approve': 'audit.action.memory_governance_review_approve',

@@ -326,6 +326,15 @@
 | 1790000000349 | CreateAgentSessionWorktrees | AgentSessionWorktreeModule | W20-4 会话隔离工作树（R57 Wave 20） |
 | 1790000000350 | CreateAgentSessionReferences | AgentSessionReferenceModule | W20-5 跨会话引用快照（R57 Wave 20） |
 | 1790000000351 | CreateAgentMindMap | AgentMindMapModule | W20-6 任务探索图/思维导图节点边（R57 Wave 20） |
+| 1790000000352 | CreateWorkspaceInstructionDocs | WorkspaceInstructionsModule | W21-1 项目工作区指令文件（R58 Wave 21） |
+| 1790000000353 | CreateAgentToolPermissionRules | AgentToolPermissionModule | W21-2 统一工具权限规则（R58 Wave 21） |
+| 1790000000354 | CreateAgentTurnDeliverables | AgentDeliverablesModule | W21-3 每轮交付物与工作区变更摘要（R58 Wave 21） |
+| 1790000000355 | CreateAgentSessionGoals | AgentSessionGoalModule | W21-4 会话级目标（R58 Wave 21） |
+| 1790000000356 | CreateAgentSpillArtifacts | AgentSpillModule | W21-5 大工具结果溢写存储（R58 Wave 21） |
+| 1790000000357 | CreateAgentSessionShares | LiveShareModule | W21-6 会话只读分享（R58 Wave 21） |
+| 1790000000358 | CreateEmployeeWorkSchedules | EmployeeWorkScheduleModule | W21-7 数字员工工作时段窗（R58 Wave 21） |
+| 1790000000359 | CreateAgentLifecycleHooks | AgentHooksModule | W21-8 Agent 生命周期 Hooks（R58 Wave 21） |
+| 1790000000360 | CreateMemoryProvenance | MemoryProvenanceModule | W21-9 记忆来源血缘与按源遗忘（R58 Wave 21） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

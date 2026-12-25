@@ -557,6 +557,42 @@ const ALLOWLIST = [
     reason: "W20-6 思维导图节点/边/文本上限常量（数值），非枚举列，不落 PG enum",
   },
   {
+    name: "WORKSPACE_INSTRUCTIONS_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "TOOL_PERMISSION_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "DELIVERABLES_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "SESSION_GOAL_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "SPILL_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "LIVESHARE_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "WORK_SCHEDULE_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "HOOKS_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
+    name: "MEMORY_PROVENANCE_CODES",
+    reason: "错误码目录字典（{status,zh,en} 文案与 HTTP 状态映射），非持久化列枚举、非 PG enum 类型，与既有 errors/catalog 各分片同口径",
+  },
+  {
     name: "AGENT_CHECKPOINT_AUDIT_ACTIONS",
     reason: "W19-2 检查点审计动作字面量集合（agent.session_checkpoint.*），非 PG enum 列",
   },

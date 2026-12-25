@@ -287,6 +287,8 @@ export default {
   'audit.action.memory_governance_auto_score': '自动重算记忆重要性',
   'audit.action.memory_governance_merge': '合并冲突记忆',
   'audit.action.memory_governance_memory_consolidate': '记忆自动整合与归档',
+  'audit.action.memory_provenance_forget_by_session': '按源会话遗忘记忆',
+  'audit.action.memory_provenance_origin_recorded': '记录记忆来源血缘',
   'audit.action.memory_governance_restore': '恢复已归档记忆',
   'audit.action.bulk_ops_delegations_cancel': '批量取消委派',
   'audit.action.bulk_ops_notifications': '批量处理通知',

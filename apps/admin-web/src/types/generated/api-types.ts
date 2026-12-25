@@ -1213,6 +1213,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/hooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出 Agent 生命周期钩子 配置 */
+        get: operations["AgentHooksController_list"];
+        put?: never;
+        /** 新建 Agent 生命周期钩子（ADMIN） */
+        post: operations["AgentHooksController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/hooks/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询 Agent 钩子执行账本（ADMIN） */
+        get: operations["AgentHooksController_listRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/hooks/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 试跑匹配的钩子 并返回聚合裁决（不写账本） */
+        post: operations["AgentHooksController_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/hooks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除 Agent 生命周期钩子（ADMIN） */
+        delete: operations["AgentHooksController_remove"];
+        options?: never;
+        head?: never;
+        /** 更新 Agent 生命周期钩子（ADMIN） */
+        patch: operations["AgentHooksController_update"];
+        trace?: never;
+    };
     "/agent/inbox/counts": {
         parameters: {
             query?: never;
@@ -1393,6 +1463,163 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/session-deliverables/{sessionId}/turns/{turnSeq}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取某轮交付物与工作区变更摘要 */
+        get: operations["AgentDeliverablesController_getTurnDeliverables"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-deliverables/{sessionId}/turns/{turnSeq}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 记录本轮工作区变更摘要 */
+        post: operations["AgentDeliverablesController_recordWorkspaceChanges"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-deliverables/{sessionId}/turns/{turnSeq}/declared": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 记录 present 工具声明的本轮交付文件 */
+        post: operations["AgentDeliverablesController_recordDeclared"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-goal/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取会话级目标（无目标返回 null） */
+        get: operations["AgentSessionGoalController_get"];
+        /** 创建或替换会话级目标（已有目标走 revision CAS） */
+        put: operations["AgentSessionGoalController_put"];
+        /** 为会话创建会话级目标（首建，已存在 409） */
+        post: operations["AgentSessionGoalController_create"];
+        /** 清除会话级目标（revision CAS 删除） */
+        delete: operations["AgentSessionGoalController_clear"];
+        options?: never;
+        head?: never;
+        /** 更新会话级目标的 objective / maxGoalRounds（CAS） */
+        patch: operations["AgentSessionGoalController_patch"];
+        trace?: never;
+    };
+    "/agent/session-goal/{sessionId}/admit-round": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 轮次准入：仅 active 且未达 maxGoalRounds 时 admitted */
+        post: operations["AgentSessionGoalController_admitRound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-goal/{sessionId}/block": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 阻塞会话级目标：active → blocked（带 blockedReason） */
+        post: operations["AgentSessionGoalController_block"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-goal/{sessionId}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 完成会话级目标：active → complete */
+        post: operations["AgentSessionGoalController_complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-goal/{sessionId}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 暂停会话级目标：active → paused */
+        post: operations["AgentSessionGoalController_pause"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-goal/{sessionId}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复会话级目标：paused | blocked → active */
+        post: operations["AgentSessionGoalController_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/session-mind-map/{sessionId}": {
         parameters: {
             query?: never;
@@ -1498,6 +1725,58 @@ export interface paths {
         post?: never;
         /** 删除一条跨会话引用 */
         delete: operations["AgentSessionReferenceController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-share/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按分享码读取会话的只读步骤投影（免 JWT） */
+        get: operations["AgentLiveSharePublicController_readShared"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出某会话的只读分享（不含分享摘要） */
+        get: operations["AgentLiveShareController_list"];
+        put?: never;
+        /** 创建会话只读分享链接（明文分享码仅返回一次） */
+        post: operations["AgentLiveShareController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/session-shares/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤销会话只读分享链接 */
+        post: operations["AgentLiveShareController_revoke"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2155,6 +2434,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/spill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 保存一段大工具结果（未超阈值返回 spilled=false） */
+        post: operations["AgentSpillController_save"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/spill/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按溢写记录编号分页读取全文（支持 grep 子串筛行） */
+        get: operations["AgentSpillController_read"];
+        put?: never;
+        post?: never;
+        /** 删除一条溢写记录及其文件 */
+        delete: operations["AgentSpillController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/subagent-policy": {
         parameters: {
             query?: never;
@@ -2394,6 +2708,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/tool-permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出工具权限规则（可按作用域筛选） */
+        get: operations["AgentToolPermissionController_list"];
+        put?: never;
+        /** 新建工具权限规则（管理员） */
+        post: operations["AgentToolPermissionController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/tool-permissions/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 预览工具权限裁决（只做内存计算，不落库） */
+        post: operations["AgentToolPermissionController_evaluate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/tool-permissions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除工具权限规则（管理员） */
+        delete: operations["AgentToolPermissionController_remove"];
+        options?: never;
+        head?: never;
+        /** 更新工具权限规则（管理员） */
+        patch: operations["AgentToolPermissionController_update"];
+        trace?: never;
+    };
     "/agent/trigger-config": {
         parameters: {
             query?: never;
@@ -2407,6 +2774,41 @@ export interface paths {
         put: operations["AgentController_putTriggerConfig"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/workspace-instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询工作区指令列表 */
+        get: operations["WorkspaceInstructionController_list"];
+        /** 新增或更新一条工作区指令 */
+        put: operations["WorkspaceInstructionController_upsert"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/workspace-instructions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除一条工作区指令 */
+        delete: operations["WorkspaceInstructionController_remove"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7285,6 +7687,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees/{id}/work-schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取员工工作时段窗（未配置 = 默认全时允许） */
+        get: operations["EmployeeWorkScheduleController_get"];
+        /** 保存员工工作时段窗（仅 ADMIN） */
+        put: operations["EmployeeWorkScheduleController_upsert"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/event-subscriptions": {
         parameters: {
             query?: never;
@@ -9876,6 +10296,57 @@ export interface paths {
          * @description 把一条正常记忆提交进入审阅门，置为 pending_review；已待审幂等返回。
          */
         post: operations["MemoryGovernanceController_submitReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory-provenance/exclusions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 已被记忆摄入排除的会话清单 */
+        get: operations["MemoryProvenanceController_listExclusions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory-provenance/forget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按来源会话预览（dryRun）或执行遗忘 */
+        post: operations["MemoryProvenanceController_forgetBySession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory-provenance/{memoryId}/origins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 一条记忆的来源血缘（全部 origin 行） */
+        get: operations["MemoryProvenanceController_listOrigins"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -15029,6 +15500,47 @@ export interface components {
             /** @description ok=false 时出现 */
             reason?: string;
         };
+        AgentSessionShareViewDto: {
+            accessCount: number;
+            /** Format: date-time */
+            createdAt: string;
+            createdBy?: string | null;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: uuid */
+            id: string;
+            messageLimit: number;
+            /** Format: date-time */
+            revokedAt?: string | null;
+            /** Format: uuid */
+            sessionId: string;
+            /** @description 分享档位，当前只有 view */
+            tier: string;
+        };
+        AgentSpillReadResponseDto: {
+            /** @description grep 模式下的 1 起命中行号 */
+            matchLines?: number[];
+            /** @description 下一页的起始字符偏移（没有更多时为 null） */
+            nextOffset?: number | null;
+            /** @description 本次返回的文本切片 */
+            text: string;
+            /** @description 全文总字符数 */
+            total: number;
+        };
+        AgentSpillSaveResponseDto: {
+            /** @description 全文的 UTF-8 字节数 */
+            bytes?: number | null;
+            /** @description 溢写记录编号 */
+            id?: string | null;
+            /** @description 模型可读的溢写定位符 */
+            locator?: string | null;
+            /** @description 读取提示 */
+            retrievalHint?: string | null;
+            /** @description 全文的 SHA-256 摘要 */
+            sha256?: string | null;
+            /** @description 是否已溢写（未超阈值时为 false） */
+            spilled: boolean;
+        };
         AgentStalledApprovalItemDto: {
             /** @description 审批幂等键；处置端点用它定位 */
             approvalKey: string;
@@ -16497,6 +17009,12 @@ export interface components {
              */
             executorId: string;
         };
+        BlockSessionGoalDto: {
+            /** @description 阻塞原因（必填，非空） */
+            blockedReason: string;
+            /** @description 期望 revision（CAS 期望值，从 1 起） */
+            expectedRevision?: number;
+        };
         BulkDelegationsDto: {
             /**
              * @description 批量动作
@@ -17640,6 +18158,35 @@ export interface components {
             /** @description 可选检查点标签 */
             label?: string;
         };
+        CreateAgentHookDto: {
+            /** @description 是否启用，默认 true */
+            enabled?: boolean;
+            /**
+             * @description 生命周期事件
+             * @enum {string}
+             */
+            event: "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionRequest" | "UserPromptSubmit" | "SessionStart" | "Stop";
+            /** @description command 命令行或 webhook URL（≤8192 字） */
+            handler: string;
+            /**
+             * @description handler 类型
+             * @enum {string}
+             */
+            handlerType: "command" | "webhook";
+            /** @description 可选 matcher 正则；空串或 null 表示匹配全部 */
+            matcher?: string | null;
+            /** @description 钩子名称（≤200 字） */
+            name: string;
+            /**
+             * @description 超时 / 执行失败时的兜底裁决，默认 allow
+             * @enum {string}
+             */
+            onError?: "allow" | "deny";
+            /** @description 优先级（数值越大越先执行），默认 0 */
+            priority?: number;
+            /** @description 单条钩子超时毫秒，默认 5000 */
+            timeoutMs?: number;
+        };
         CreateAgentSessionDto: {
             /** @enum {string} */
             kind: "ops_watch" | "incident" | "sop_authoring" | "sop_review" | "app_scaffold" | "chat" | "plan" | "employee_run" | "employee_chat";
@@ -17647,6 +18194,16 @@ export interface components {
                 [key: string]: unknown;
             };
             title?: string;
+        };
+        CreateAgentSpillDto: {
+            /** @description 工具结果全文 */
+            content: string;
+            /** @description 所属会话编号 */
+            sessionId: string;
+            /** @description 产生该结果的工具调用编号（可选） */
+            toolCallId?: string;
+            /** @description 产生该结果的工具名（可选） */
+            toolName?: string;
         };
         CreateAlertRuleDto: {
             /** @description 投递渠道子集 */
@@ -18595,6 +19152,15 @@ export interface components {
             /** @description SCIM 令牌名称（用于界面辨认） */
             name: string;
         };
+        CreateSessionGoalDto: {
+            /**
+             * @description 轮次上限（1..1000，默认 10）
+             * @default 10
+             */
+            maxGoalRounds?: number;
+            /** @description 目标说明 / 验收标准 */
+            objective: string;
+        };
         CreateSessionReferenceDto: {
             /**
              * Format: uuid
@@ -18610,6 +19176,31 @@ export interface components {
              * @description 被注入的目标会话 id
              */
             toSessionId: string;
+        };
+        CreateSessionShareDto: {
+            /**
+             * @description 整条分享最多可见的最近消息条数（1 到 1000，缺省 100）
+             * @default 100
+             */
+            messageLimit?: number;
+            /**
+             * Format: uuid
+             * @description 要分享的会话编号
+             */
+            sessionId: string;
+            /**
+             * @description 有效期小时数（1 到 720，缺省 24）
+             * @default 24
+             */
+            ttlHours?: number;
+        };
+        CreateSessionShareResponseDto: {
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: uuid */
+            id: string;
+            /** @description 一次性返回的明文分享码（64 位小写十六进制） */
+            token: string;
         };
         CreateSessionWorktreeDto: {
             /** @description 基线分支名（可空，与 baseCommit 二选一） */
@@ -18862,6 +19453,31 @@ export interface components {
             subject: string;
             /** @description 建议性写作用域（路径前缀）数组；仅用于重叠告警，不阻断 */
             writeScopes?: string[];
+        };
+        CreateToolPermissionRuleDto: {
+            /**
+             * @description 命中后的行为：允许、需确认或拒绝
+             * @enum {string}
+             */
+            behavior: "allow" | "ask" | "deny";
+            /** @description 是否启用，默认启用 */
+            enabled?: boolean;
+            /**
+             * @description 同作用域内的优先级，数字越大越先，默认 0
+             * @default 0
+             */
+            priority?: number;
+            /** @description 规则内容约束：调用内容需包含该片段；留空表示不限定内容 */
+            ruleContent?: string;
+            /** @description 作用域编号：项目或员工的编号；全局规则留空 */
+            scopeId?: string;
+            /**
+             * @description 作用域类型：全局、项目或员工
+             * @enum {string}
+             */
+            scopeType: "global" | "project" | "employee";
+            /** @description 工具名通配模式，支持星号通配符 */
+            toolPattern: string;
         };
         CreateTransferDto: {
             /** @description 原持有人用户 id（users.id） */
@@ -19126,6 +19742,12 @@ export interface components {
              * @enum {string}
              */
             scope?: "once" | "session";
+        };
+        DeclaredDeliverableFileDto: {
+            /** @description 给人看的短标签（可空） */
+            display?: string;
+            /** @description 交付文件路径（相对会话工作目录，或绝对路径） */
+            path: string;
         };
         DegradedToolItemDto: {
             /** @description 平均耗时（毫秒） */
@@ -20713,6 +21335,19 @@ export interface components {
             /** @description 版本号（同员工内单调递增） */
             version: number;
         };
+        EmployeeWorkScheduleResponseDto: {
+            /** Format: date-time */
+            createdAt: string;
+            employeeId: string;
+            enabled: boolean;
+            endHour: number;
+            id: string;
+            startHour: number;
+            timezone: string;
+            /** Format: date-time */
+            updatedAt: string;
+            workDays: number[];
+        };
         EnsureKbDocReviewsDto: {
             /** @description 限定文档主键（缺省扫描全部未归档文档，最多 200 个/次） */
             docIds?: string[];
@@ -21069,6 +21704,23 @@ export interface components {
             record: {
                 [key: string]: unknown;
             };
+        };
+        EvaluateToolPermissionDto: {
+            /** @description 工具调用参数对象（可选，用于推导调用内容片段） */
+            args?: Record<string, never>;
+            /** @description 调用内容片段，用于与规则内容约束比对；未填时由参数对象序列化得到 */
+            ruleContent?: string;
+            /** @description 待评估的规则集合，只做内存计算，不写入数据库 */
+            ruleSet: components["schemas"]["CreateToolPermissionRuleDto"][];
+            /** @description 评估时的作用域编号 */
+            scopeId?: string;
+            /**
+             * @description 评估时的作用域类型
+             * @enum {string}
+             */
+            scopeType?: "global" | "project" | "employee";
+            /** @description 被评估的工具名 */
+            toolName: string;
         };
         EventSubscriptionCreateResponseDto: {
             /** @description 服务端生成的 32 字节十六进制 secret —— 仅在本响应中返回一次。调用方自带 secret 时不出现。 */
@@ -22442,6 +23094,17 @@ export interface components {
              * @example qwen-vl
              */
             provider: string;
+        };
+        ForgetBySessionDto: {
+            /** @description 只预览不写库（缺省 false） */
+            dryRun?: boolean;
+            /** @description 遗忘原因（≤500 字） */
+            reason?: string;
+            /**
+             * Format: uuid
+             * @description 按来源会话遗忘的会话 id
+             */
+            sessionId: string;
         };
         ForkAgentCheckpointDto: {
             /**
@@ -25426,6 +26089,15 @@ export interface components {
             bump?: "patch" | "minor" | "major";
             changelog?: string;
         };
+        ReadSharedResponseDto: {
+            /** Format: date-time */
+            createdAt: string;
+            nextBeforeSeq?: number | null;
+            /** Format: uuid */
+            sessionId: string;
+            steps: components["schemas"]["SharedStepDto"][];
+            title?: string | null;
+        };
         ReassignBodyDto: {
             /** @description 旧 holder 的 fencing token（接管/重试/改派必填） */
             expectedFencingToken?: string;
@@ -25459,6 +26131,10 @@ export interface components {
             /** @description 工具名（缺省从 agent_approvals 行读取） */
             toolName?: string | null;
         };
+        RecordDeclaredDeliverablesDto: {
+            /** @description 本轮声明的交付文件（按路径去重，最多 200 个） */
+            files: components["schemas"]["DeclaredDeliverableFileDto"][];
+        };
         RecordSessionTelemetryDto: {
             /**
              * @description 事件类型（服务端白名单内的取值）
@@ -25471,6 +26147,10 @@ export interface components {
             payload?: Record<string, never>;
             /** @description 所属会话编号 */
             sessionId: string;
+        };
+        RecordWorkspaceChangesDto: {
+            /** @description 本轮工作区发生变动的文件（按路径去重，最多 200 个） */
+            files: components["schemas"]["WorkspaceChangeFileDto"][];
         };
         RefreshTokenDto: {
             refreshToken: string;
@@ -25539,6 +26219,17 @@ export interface components {
             ttlSeconds?: number;
         };
         ReorderWorkbenchPinsDto: Record<string, never>;
+        ReplaceSessionGoalDto: {
+            /** @description 已有目标时的期望 revision（CAS 期望值，从 1 起） */
+            expectedRevision?: number;
+            /**
+             * @description 轮次上限（1..1000，默认 10）
+             * @default 10
+             */
+            maxGoalRounds?: number;
+            /** @description 目标说明 / 验收标准 */
+            objective: string;
+        };
         ReplayDeadLetterResponseDto: {
             /** @description ok=false 时的失败摘要（该行会保留以便再次尝试） */
             error?: string;
@@ -26213,6 +26904,10 @@ export interface components {
             /** @description 测试通知标题 */
             title: string;
         };
+        SessionGoalActionDto: {
+            /** @description 期望 revision（CAS 期望值，从 1 起） */
+            expectedRevision?: number;
+        };
         SessionQueryItemDto: {
             /**
              * Format: date-time
@@ -26418,6 +27113,13 @@ export interface components {
              * @description null = 清空预算预留；非 null 必须是该工作项的 work_item 层 budget_allocation id
              */
             allocationId: string | null;
+        };
+        SharedStepDto: {
+            content?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            role: string;
+            seq: number;
         };
         SimpleOkResponseDto: {
             /** @enum {boolean} */
@@ -27494,6 +28196,21 @@ export interface components {
              */
             serverTime: string;
         };
+        TestAgentHooksDto: {
+            /** @description 可选 ctx 对象（与上面字段同义） */
+            ctx?: Record<string, never>;
+            /**
+             * @description 要试跑的事件
+             * @enum {string}
+             */
+            event: "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionRequest" | "UserPromptSubmit" | "SessionStart" | "Stop";
+            /** @description 可选 input 上下文 */
+            input?: Record<string, never>;
+            /** @description 可选 sessionId 上下文 */
+            sessionId?: string;
+            /** @description 可选 toolName 上下文 */
+            toolName?: string;
+        };
         TestAiProviderDto: {
             /** @description 指定待测试的模型接入编号；缺省时按用途路由自动解析 */
             providerId?: string;
@@ -27728,6 +28445,35 @@ export interface components {
             params?: Record<string, never>;
             /** @example 3 */
             version?: number;
+        };
+        UpdateAgentHookDto: {
+            /** @description 是否启用，默认 true */
+            enabled?: boolean;
+            /**
+             * @description 生命周期事件
+             * @enum {string}
+             */
+            event?: "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionRequest" | "UserPromptSubmit" | "SessionStart" | "Stop";
+            /** @description command 命令行或 webhook URL（≤8192 字） */
+            handler?: string;
+            /**
+             * @description handler 类型
+             * @enum {string}
+             */
+            handlerType?: "command" | "webhook";
+            /** @description 可选 matcher 正则；空串或 null 表示匹配全部 */
+            matcher?: string | null;
+            /** @description 钩子名称（≤200 字） */
+            name?: string;
+            /**
+             * @description 超时 / 执行失败时的兜底裁决，默认 allow
+             * @enum {string}
+             */
+            onError?: "allow" | "deny";
+            /** @description 优先级（数值越大越先执行），默认 0 */
+            priority?: number;
+            /** @description 单条钩子超时毫秒，默认 5000 */
+            timeoutMs?: number;
         };
         UpdateAlertRuleDto: {
             channels?: ("dingtalk" | "feishu" | "wecom" | "webhook" | "email" | "slack" | "inbox")[];
@@ -28283,6 +29029,14 @@ export interface components {
             cronExpression?: string;
             enabled?: boolean;
         };
+        UpdateSessionGoalDto: {
+            /** @description 期望 revision（CAS 期望值，从 1 起） */
+            expectedRevision?: number;
+            /** @description 轮次上限（1..1000） */
+            maxGoalRounds?: number;
+            /** @description 目标说明 / 验收标准 */
+            objective?: string;
+        };
         UpdateSlaRuleDto: {
             /** @description 是否启用 */
             enabled?: boolean;
@@ -28451,6 +29205,31 @@ export interface components {
              */
             name?: string;
         };
+        UpdateToolPermissionRuleDto: {
+            /**
+             * @description 命中后的行为：允许、需确认或拒绝
+             * @enum {string}
+             */
+            behavior?: "allow" | "ask" | "deny";
+            /** @description 是否启用，默认启用 */
+            enabled?: boolean;
+            /**
+             * @description 同作用域内的优先级，数字越大越先，默认 0
+             * @default 0
+             */
+            priority?: number;
+            /** @description 规则内容约束：调用内容需包含该片段；留空表示不限定内容 */
+            ruleContent?: string;
+            /** @description 作用域编号：项目或员工的编号；全局规则留空 */
+            scopeId?: string;
+            /**
+             * @description 作用域类型：全局、项目或员工
+             * @enum {string}
+             */
+            scopeType?: "global" | "project" | "employee";
+            /** @description 工具名通配模式，支持星号通配符 */
+            toolPattern?: string;
+        };
         UpdateUserDto: {
             /** @description 非 admin 用户修改自己的密码时必填（SEC-12）；service 落库前会剥离该字段（R19） */
             currentPassword?: string;
@@ -28541,6 +29320,18 @@ export interface components {
             /** @description 滚动 30 天会话上限；null 清除该规则，省略保持原值 */
             monthlyRuns?: number | null;
         };
+        UpsertEmployeeWorkScheduleDto: {
+            /** @description 是否启用工作时段窗（默认 true） */
+            enabled?: boolean;
+            /** @description 结束小时（1-24，不含；24 表示 24:00） */
+            endHour: number;
+            /** @description 开始小时（0-23，含） */
+            startHour: number;
+            /** @description IANA 时区名（默认 Asia/Shanghai） */
+            timezone?: string;
+            /** @description 工作日：0=周日 … 6=周六；跨零点凌晨段归前一天 */
+            workDays: number[];
+        };
         UpsertExecutorNetworkPolicyDto: {
             /** @description 出网白名单主机名（禁通配符；最多 200 项） */
             allowHosts?: string[];
@@ -28601,6 +29392,21 @@ export interface components {
              * @example 4
              */
             rating: number;
+        };
+        UpsertWorkspaceInstructionDto: {
+            /** @description 指令正文 */
+            content: string;
+            /** @description 是否启用，未提供时保持原值 */
+            enabled?: boolean;
+            /** @description 指令文件路径，同一作用域内唯一 */
+            path: string;
+            /** @description 作用域编号：用户标识或项目编号 */
+            scopeId: string;
+            /**
+             * @description 作用域类型：用户级或项目级
+             * @enum {string}
+             */
+            scopeType: "user" | "project";
         };
         UserCredentialPageDto: {
             items: components["schemas"]["UserCredentialViewDto"][];
@@ -29100,6 +29906,22 @@ export interface components {
             total: number | null;
             /** @description 模型上下文窗口（admin-api 暂无真实来源，恒为 null） */
             window: number | null;
+        };
+        WorkspaceChangeFileDto: {
+            /** @description 新增行数（非负整数，默认 0） */
+            added?: number;
+            /** @description 变更后内容哈希（sha256，可空） */
+            afterHash?: string;
+            /** @description 变更前内容哈希（sha256，可空） */
+            beforeHash?: string;
+            /** @description 是否二进制文件（默认 false） */
+            binary?: boolean;
+            /** @description 删除行数（非负整数，默认 0） */
+            deleted?: number;
+            /** @description 给人看的短标签（可空） */
+            display?: string;
+            /** @description 交付文件路径（相对会话工作目录，或绝对路径） */
+            path: string;
         };
         YankCapabilityVersionDto: {
             /**
@@ -31076,6 +31898,135 @@ export interface operations {
             };
         };
     };
+    AgentHooksController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 钩子配置列表（按优先级降序） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentHooksController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAgentHookDto"];
+            };
+        };
+        responses: {
+            /** @description 新建的 钩子配置 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentHooksController_listRuns: {
+        parameters: {
+            query?: {
+                /** @description 最多返回条数（1..200，默认 50） */
+                limit?: number;
+                /** @description 按 sessionId 过滤执行账本 */
+                session?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按创建时间倒序的钩子执行记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentHooksController_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestAgentHooksDto"];
+            };
+        };
+        responses: {
+            /** @description 聚合后的 decision / context / results */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentHooksController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 被删除的 钩子配置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentHooksController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAgentHookDto"];
+            };
+        };
+        responses: {
+            /** @description 更新后的 钩子配置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     AgentController_inboxCounts: {
         parameters: {
             query?: never;
@@ -31327,6 +32278,318 @@ export interface operations {
             };
         };
     };
+    AgentDeliverablesController_getTurnDeliverables: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+                turnSeq: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 该轮的 summary 与 items */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentDeliverablesController_recordWorkspaceChanges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+                turnSeq: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordWorkspaceChangesDto"];
+            };
+        };
+        responses: {
+            /** @description 写入后的本轮交付物视图与计数 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentDeliverablesController_recordDeclared: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+                turnSeq: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordDeclaredDeliverablesDto"];
+            };
+        };
+        responses: {
+            /** @description 写入后的本轮交付物视图与计数 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentSessionGoalController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话编号 */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 会话级目标视图或 null */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentSessionGoalController_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话编号 */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceSessionGoalDto"];
+            };
+        };
+        responses: {
+            /** @description 创建或替换后的会话级目标视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentSessionGoalController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话编号 */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSessionGoalDto"];
+            };
+        };
+        responses: {
+            /** @description 创建后的会话级目标视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentSessionGoalController_clear: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话编号 */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionGoalActionDto"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentSessionGoalController_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话编号 */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSessionGoalDto"];
+            };
+        };
+        responses: {
+            /** @description 更新后的会话级目标视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentSessionGoalController_admitRound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话编号 */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description admitted true 或 admitted false + reason */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentSessionGoalController_block: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话编号 */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BlockSessionGoalDto"];
+            };
+        };
+        responses: {
+            /** @description 阻塞后的会话级目标视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentSessionGoalController_complete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话编号 */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionGoalActionDto"];
+            };
+        };
+        responses: {
+            /** @description 完成后的会话级目标视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentSessionGoalController_pause: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话编号 */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionGoalActionDto"];
+            };
+        };
+        responses: {
+            /** @description 暂停后的会话级目标视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentSessionGoalController_resume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话编号 */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionGoalActionDto"];
+            };
+        };
+        responses: {
+            /** @description 恢复后的会话级目标视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     AgentMindMapController_getGraph: {
         parameters: {
             query?: never;
@@ -31529,6 +32792,133 @@ export interface operations {
             };
             /** @description 不存在或不可见 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentLiveSharePublicController_readShared: {
+        parameters: {
+            query?: {
+                /** @description 本页最多返回的消息条数（不超过分享的可见窗口） */
+                limit?: number;
+                /** @description 只返回 seq 小于该值的更早消息（向前翻页游标） */
+                beforeSeq?: number;
+            };
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadSharedResponseDto"];
+                };
+            };
+            /** @description LIVE_SHARE_GONE */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentLiveShareController_list: {
+        parameters: {
+            query: {
+                /** @description 会话编号 */
+                sessionId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSessionShareViewDto"][];
+                };
+            };
+            /** @description LIVE_SHARE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentLiveShareController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSessionShareDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateSessionShareResponseDto"];
+                };
+            };
+            /** @description LIVE_SHARE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentLiveShareController_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSessionShareViewDto"];
+                };
+            };
+            /** @description LIVE_SHARE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description LIVE_SHARE_GONE */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -32540,6 +33930,77 @@ export interface operations {
             };
         };
     };
+    AgentSpillController_save: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAgentSpillDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSpillSaveResponseDto"];
+                };
+            };
+        };
+    };
+    AgentSpillController_read: {
+        parameters: {
+            query?: {
+                /** @description 起始字符偏移（非负整数，默认 0） */
+                offset?: number;
+                /** @description 最多返回字符数（正整数） */
+                limit?: number;
+                /** @description 纯文本子串过滤：只返回包含该子串的行 */
+                grep?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSpillReadResponseDto"];
+                };
+            };
+        };
+    };
+    AgentSpillController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     AgentAutonomyController_subagentPolicy: {
         parameters: {
             query?: never;
@@ -32868,6 +34329,121 @@ export interface operations {
             };
         };
     };
+    AgentToolPermissionController_list: {
+        parameters: {
+            query?: {
+                /** @description 按作用域类型过滤 */
+                scopeType?: "global" | "project" | "employee";
+                /** @description 按作用域编号过滤 */
+                scopeId?: string;
+                /** @description 按是否启用过滤 */
+                enabled?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 工具权限规则列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentToolPermissionController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateToolPermissionRuleDto"];
+            };
+        };
+        responses: {
+            /** @description 新建后的工具权限规则 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentToolPermissionController_evaluate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvaluateToolPermissionDto"];
+            };
+        };
+        responses: {
+            /** @description 预览裁决结果与生效规则 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentToolPermissionController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工具权限规则编号 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 删除结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AgentToolPermissionController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工具权限规则编号 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateToolPermissionRuleDto"];
+            };
+        };
+        responses: {
+            /** @description 更新后的工具权限规则 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     AgentController_getTriggerConfig: {
         parameters: {
             query?: never;
@@ -32907,6 +34483,71 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentTriggerConfigUpdateResponseDto"];
                 };
+            };
+        };
+    };
+    WorkspaceInstructionController_list: {
+        parameters: {
+            query?: {
+                /** @description 作用域类型：用户级或项目级 */
+                scopeType?: "user" | "project";
+                /** @description 作用域编号：用户标识或项目编号 */
+                scopeId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 工作区指令列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceInstructionController_upsert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertWorkspaceInstructionDto"];
+            };
+        };
+        responses: {
+            /** @description 保存后的工作区指令 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceInstructionController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 删除结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -41682,6 +43323,66 @@ export interface operations {
             };
         };
     };
+    EmployeeWorkScheduleController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeWorkScheduleResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeWorkScheduleController_upsert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertEmployeeWorkScheduleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeWorkScheduleResponseDto"];
+                };
+            };
+            /** @description WORK_SCHEDULE_INVALID：工作时段配置不合法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description WORK_SCHEDULE_EMPLOYEE_NOT_FOUND：员工不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     EventSubscriptionController_list: {
         parameters: {
             query?: never;
@@ -46337,6 +48038,63 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["GovernanceMemorySummaryDto"];
                 };
+            };
+        };
+    };
+    MemoryProvenanceController_listExclusions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MemoryProvenanceController_forgetBySession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForgetBySessionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MemoryProvenanceController_listOrigins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                memoryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

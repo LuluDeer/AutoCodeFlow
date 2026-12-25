@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-25 · 对应代码: apps/admin-api/src/modules/*（**154** 个 controller 文件，**124** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-25 · 对应代码: apps/admin-api/src/modules/*（**164** 个 controller 文件，**134** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量操作与路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -698,3 +698,17 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | `/agent/session-worktrees` | JWT（会话归属） | 会话隔离工作树：创建 / 列表 / 移除（git worktree 封装） |
 | `/agent/session-references` | JWT（双方会话归属） | 跨会话引用快照：创建 / 列表 / 详情 / 删除 |
 | `/agent/session-mind-map` | JWT（会话归属） | 任务探索图 / 思维导图：读图 / 批量 ops 应用 |
+
+## R58 Wave 21 Agent 治理与指令新域（2026-12-25 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/agent/workspace-instructions` | JWT（写 ADMIN） | 项目/用户工作区指令文件：级联、预算、hash |
+| `/agent/tool-permissions` | JWT（写 ADMIN） | 统一工具权限规则：allow/ask/deny、scope、dry-run |
+| `/agent/session-deliverables` | JWT（会话归属） | 每轮交付物与工作区变更摘要 |
+| `/agent/session-goal` | JWT（会话归属） | 会话级目标：状态机、revision CAS、轮次 |
+| `/agent/spill` | JWT（会话归属） | 大工具结果溢写存储：locator 分页与 grep |
+| `/agent/session-shares`、`/agent/session-share` | 管理面 JWT；公开读凭 URL token | 会话只读分享：创建/列表/撤销、公开只读 |
+| `/employees/:id/work-schedule` | JWT（写 ADMIN） | 数字员工工作时段窗 |
+| `/agent/hooks` | JWT（ADMIN） | Agent 生命周期钩子：CRUD、试跑、账本 |
+| `/memory-provenance` | JWT（写 ADMIN） | 记忆来源血缘、按源遗忘与排除 |

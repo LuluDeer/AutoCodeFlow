@@ -82,6 +82,15 @@ import { SESSION_TELEMETRY_CODES } from "./catalog/session-telemetry-codes";
 import { SESSION_WORKTREE_CODES } from "./catalog/session-worktree-codes";
 import { SESSION_REFERENCE_CODES } from "./catalog/session-reference-codes";
 import { MIND_MAP_CODES } from "./catalog/mind-map-codes";
+import { WORKSPACE_INSTRUCTIONS_CODES } from "./catalog/workspace-instructions-codes";
+import { TOOL_PERMISSION_CODES } from "./catalog/tool-permission-codes";
+import { DELIVERABLES_CODES } from "./catalog/deliverables-codes";
+import { SESSION_GOAL_CODES } from "./catalog/session-goal-codes";
+import { SPILL_CODES } from "./catalog/spill-codes";
+import { LIVESHARE_CODES } from "./catalog/liveshare-codes";
+import { WORK_SCHEDULE_CODES } from "./catalog/work-schedule-codes";
+import { HOOKS_CODES } from "./catalog/hooks-codes";
+import { MEMORY_PROVENANCE_CODES } from "./catalog/memory-provenance-codes";
 
 /**
  * LANG-ERR-01：**错误码目录（合并点）**。
@@ -206,6 +215,15 @@ export const ERROR_CATALOG = {
   ...SESSION_WORKTREE_CODES,
   ...SESSION_REFERENCE_CODES,
   ...MIND_MAP_CODES,
+  ...WORKSPACE_INSTRUCTIONS_CODES,
+  ...TOOL_PERMISSION_CODES,
+  ...DELIVERABLES_CODES,
+  ...SESSION_GOAL_CODES,
+  ...SPILL_CODES,
+  ...LIVESHARE_CODES,
+  ...WORK_SCHEDULE_CODES,
+  ...HOOKS_CODES,
+  ...MEMORY_PROVENANCE_CODES,
 } as const satisfies Record<string, ErrorCodeDef>;
 
 /** 全部错误码的联合类型——`AppError` 的入参用它，拼错码即**编译期**报错。 */

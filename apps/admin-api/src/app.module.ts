@@ -150,6 +150,15 @@ import { SessionTelemetryModule } from "./modules/agent/session-telemetry/sessio
 import { AgentSessionWorktreeModule } from "./modules/agent/session-worktree/session-worktree.module";
 import { AgentSessionReferenceModule } from "./modules/agent/session-reference/session-reference.module";
 import { AgentMindMapModule } from "./modules/agent/mind-map/mind-map.module";
+import { WorkspaceInstructionsModule } from "./modules/agent/workspace-instructions/workspace-instructions.module";
+import { AgentToolPermissionModule } from "./modules/agent/tool-permission/tool-permission.module";
+import { AgentDeliverablesModule } from "./modules/agent/deliverables/deliverables.module";
+import { AgentSessionGoalModule } from "./modules/agent/session-goal/session-goal.module";
+import { AgentSpillModule } from "./modules/agent/spill/spill.module";
+import { LiveShareModule } from "./modules/agent/liveshare/liveshare.module";
+import { EmployeeWorkScheduleModule } from "./modules/employee/work-schedule/work-schedule.module";
+import { AgentHooksModule } from "./modules/agent/hooks/hooks.module";
+import { MemoryProvenanceModule } from "./modules/memory/provenance/memory-provenance.module";
 import { OncallModule } from "./modules/oncall/oncall.module";
 import { ApprovalImModule } from "./modules/approval-im/approval-im.module";
 import { SkillRecommendModule } from "./modules/skill-recommend/skill-recommend.module";
@@ -1049,6 +1058,15 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     AgentSessionWorktreeModule,
     AgentSessionReferenceModule,
     AgentMindMapModule,
+    WorkspaceInstructionsModule,
+    AgentToolPermissionModule,
+    AgentDeliverablesModule,
+    AgentSessionGoalModule,
+    AgentSpillModule,
+    LiveShareModule,
+    EmployeeWorkScheduleModule,
+    AgentHooksModule,
+    MemoryProvenanceModule,
     OncallModule,
     ApprovalImModule,
     SkillRecommendModule,

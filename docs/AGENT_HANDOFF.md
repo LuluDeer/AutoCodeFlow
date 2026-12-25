@@ -14,6 +14,23 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-25 · R58 / Wave 21 Agent 治理与指令九切片）
+
+| 项 | 内容 |
+|---|---|
+| 分支 / 提交 | `integration/r39`，在 Wave 20（`8c2e316b1`）之上。9 新迁移 352–360（290 → **299**）；错误码 887 → **927**；9 新 Module。 |
+| W21-1 工作区指令 | `modules/agent/workspace-instructions/**`（352）：workspace_instruction_docs、user→project 级联 64KB 预算、hash、loadForSession。 |
+| W21-2 工具权限规则 | `modules/agent/tool-permission/**`（353）：agent_tool_permission_rules、scope 优先、deny>ask>allow、preview dry-run。 |
+| W21-3 交付物摘要 | `modules/agent/deliverables/**`（354）：agent_turn_deliverables、present 声明、diff summary。 |
+| W21-4 会话级目标 | `modules/agent/session-goal/**`（355）：agent_session_goals、revision CAS、状态机、admitRound。 |
+| W21-5 溢写存储 | `modules/agent/spill/**`（356）：agent_spill_artifacts、0600 落盘、[SPILL:id]、分页/grep。 |
+| W21-6 只读分享 | `modules/agent/liveshare/**`（357）：agent_session_shares、shareHash、@Public 只读、410。 |
+| W21-7 工作时段窗 | `modules/employee/work-schedule/**`（358）：employee_work_schedules、withinWorkWindow、时区跨零点。 |
+| W21-8 生命周期 Hooks | `modules/agent/hooks/**`（359）：agent_lifecycle_hooks + runs、7 事件、聚合裁决。 |
+| W21-9 记忆血缘 | `modules/memory/provenance/**`（360）：memory_origins、forgetBySession、exclusions。 |
+| 验收与接线 | `make check` 9/9；新增单测 **267 例**；api-i18n 5739、API 参考 972 行、response 821/945、REST 164 controller/134 prefix、audit 212 action/40 域；真 PG `autoflow_w21_verify` 9 迁移 + 11 新表。 |
+| 方向校正 | 用户指出最近三轮全在中台、客户端 0 文件 → 下一轮起转客户端个人节点优先，中台只留支撑闭环的接线。 |
+
 ## 本次交接（2026-12-25 · R57 / Wave 20 会话体验六切片）
 
 | 项 | 内容 |
