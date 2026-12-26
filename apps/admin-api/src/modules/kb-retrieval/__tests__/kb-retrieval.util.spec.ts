@@ -1,9 +1,12 @@
 import {
+  KB_RETRIEVAL_UNREVIEWED_DAYS,
+  KB_RETRIEVAL_UNREVIEWED_SCORE_FACTOR,
   MAX_CHUNK_CHARS,
   chunkDocument,
   escapeLikePattern,
   extractQueryTerms,
   makeSnippet,
+  reviewDecayFactor,
   scoreChunk,
 } from "../kb-retrieval.util";
 
@@ -66,7 +69,41 @@ describe("kb-retrieval 纯函数冒烟", () => {
     expect(escapeLikePattern("100%_a\\b")).toBe("100\\%\\_a\\\\b");
   });
 
-  it("④ makeSnippet：长文围绕命中词截取且带省略标记", () => {
+  it("④ reviewDecayFactor：未复审且超 30 天才降权，新写入 / 已复审不降", () => {
+    const now = new Date("2026-12-26T00:00:00.000Z");
+    const DAY = 24 * 60 * 60 * 1000;
+    const daysAgo = (n: number): Date => new Date(now.getTime() - n * DAY);
+
+    // 口径常量本身也要钉住：改系数就等于改检索排序语义。
+    expect(KB_RETRIEVAL_UNREVIEWED_DAYS).toBe(30);
+    expect(KB_RETRIEVAL_UNREVIEWED_SCORE_FACTOR).toBe(0.5);
+    expect(KB_RETRIEVAL_UNREVIEWED_SCORE_FACTOR).toBeGreaterThan(0);
+
+    // 未复审 + 45 天未改 ⇒ 降权
+    expect(reviewDecayFactor(null, daysAgo(45), now)).toBe(
+      KB_RETRIEVAL_UNREVIEWED_SCORE_FACTOR,
+    );
+    // 未复审但新写入 / 刚改过 ⇒ 不降（避免「存量全灭」的反面：新知识被压）
+    expect(reviewDecayFactor(null, daysAgo(0), now)).toBe(1);
+    expect(reviewDecayFactor(null, daysAgo(29), now)).toBe(1);
+    // 边界：正好 30 天仍不降（严格大于才降）
+    expect(reviewDecayFactor(null, daysAgo(30), now)).toBe(1);
+    expect(reviewDecayFactor(undefined, daysAgo(31), now)).toBe(
+      KB_RETRIEVAL_UNREVIEWED_SCORE_FACTOR,
+    );
+    // 已复审 ⇒ 恒不降（哪怕正文很久没改）
+    expect(reviewDecayFactor(daysAgo(200), daysAgo(300), now)).toBe(1);
+    // 列缺失 / 非法值 ⇒ 无法证明陈旧，不扣分
+    expect(reviewDecayFactor(null, null, now)).toBe(1);
+    expect(reviewDecayFactor(null, undefined, now)).toBe(1);
+    expect(reviewDecayFactor(null, "not-a-date", now)).toBe(1);
+    // SQL 行常把 timestamptz 给成字符串，必须同口径
+    expect(reviewDecayFactor(null, daysAgo(40).toISOString(), now)).toBe(
+      KB_RETRIEVAL_UNREVIEWED_SCORE_FACTOR,
+    );
+  });
+
+  it("⑤ makeSnippet：长文围绕命中词截取且带省略标记", () => {
     const text = `${"前".repeat(400)}关键字锚点${"后".repeat(400)}`;
     const snippet = makeSnippet(text, ["关键字锚点"], 120);
     expect(snippet).toContain("关键字锚点");

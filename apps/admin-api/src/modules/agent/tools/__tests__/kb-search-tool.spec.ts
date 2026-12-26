@@ -8,6 +8,7 @@ import type { KbRetrievalQueryResultDto } from "../../../kb-retrieval/dto/kb-ret
 import type { AuthUser } from "../../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../../users/entities/user.entity";
 import {
+  KB_SEARCH_CONFIDENTIAL_PREFIX,
   KB_SEARCH_DEFAULT_LIMIT,
   KB_SEARCH_MAX_DOC_IDS,
   KB_SEARCH_MAX_LIMIT,
@@ -166,9 +167,11 @@ describe("C03 kb_search · 入参校验", () => {
 
     const { port, query } = makePort();
     await executeKbSearch(port, userSubject(makeUser()), okQuery);
+    // 第三个实参是密级旁路开关：工具面恒开启，HTTP 面不传。
     expect(query).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "user" }),
       { query: "报销流程", limit: KB_SEARCH_DEFAULT_LIMIT, docIds: undefined },
+      { withSensitivity: true },
     );
   });
 });
@@ -197,6 +200,7 @@ describe("C03 kb_search · 结果映射", () => {
       title: "报销制度",
       snippet: "报销流程：先填单再交主管审批。",
       score: 3.5,
+      sensitivity: "internal",
       anchors: [
         { chunkId: CHUNK_ID, ordinal: 2, startOffset: 40, endOffset: 76 },
       ],
@@ -341,6 +345,74 @@ describe("C03 kb_search · handler 工厂", () => {
     expect(query).toHaveBeenCalledWith(
       { kind: "user", user: expect.objectContaining({ id: 9 }) },
       expect.objectContaining({ query: "报销流程", limit: 5 }),
+      { withSensitivity: true },
     );
+  });
+});
+
+describe("W40-11 kb_search · 机密级注入前缀（X-18）", () => {
+  it("① 机密级片段带不可复述前缀，前缀之后是原文、锚点仍指原文位置", async () => {
+    expect(KB_SEARCH_CONFIDENTIAL_PREFIX).toContain("CONFIDENTIAL");
+    expect(KB_SEARCH_CONFIDENTIAL_PREFIX.trim().length).toBeGreaterThan(20);
+
+    const { port } = makePort([citation({ sensitivity: "confidential" })]);
+    const result = await executeKbSearch(
+      port,
+      userSubject(makeUser()),
+      okQuery,
+    );
+
+    const item = result.results[0];
+    expect(item.sensitivity).toBe("confidential");
+    expect(item.snippet.startsWith(KB_SEARCH_CONFIDENTIAL_PREFIX)).toBe(true);
+    // 只加标记不改正文：前缀之后逐字等于 service 给的片段。
+    expect(item.snippet.slice(KB_SEARCH_CONFIDENTIAL_PREFIX.length)).toBe(
+      "报销流程：先填单再交主管审批。",
+    );
+    // 锚点口径不受前缀影响（前缀不进偏移）。
+    expect(item.anchors[0]).toEqual({
+      chunkId: CHUNK_ID,
+      ordinal: 2,
+      startOffset: 40,
+      endOffset: 76,
+    });
+  });
+
+  it("② 非机密（internal / public / 未标注）一律不加前缀", async () => {
+    const cases: Array<[unknown, string]> = [
+      ["internal", "internal"],
+      ["public", "public"],
+      // 缺省 / null：按 internal，不凭空标机密（标错会让人不敢引用正常知识）。
+      [undefined, "internal"],
+      [null, "internal"],
+    ];
+    for (const [input, expected] of cases) {
+      const { port } = makePort([citation({ sensitivity: input })]);
+      const result = await executeKbSearch(
+        port,
+        userSubject(makeUser()),
+        okQuery,
+      );
+      expect(result.results[0].sensitivity).toBe(expected);
+      expect(result.results[0].snippet).toBe("报销流程：先填单再交主管审批。");
+    }
+  });
+
+  it("③ 前缀长度不计入 400 字符截断预算（先截断再打标）", async () => {
+    const long = "报".repeat(600);
+    const { port } = makePort([
+      citation({ snippet: long, sensitivity: "confidential" }),
+    ]);
+    const result = await executeKbSearch(
+      port,
+      userSubject(makeUser()),
+      okQuery,
+    );
+
+    const body = result.results[0].snippet.slice(
+      KB_SEARCH_CONFIDENTIAL_PREFIX.length,
+    );
+    expect(body.length).toBe(KB_SEARCH_MAX_SNIPPET_CHARS);
+    expect(body.endsWith("…")).toBe(true);
   });
 });

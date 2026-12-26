@@ -13,7 +13,9 @@ import {
 } from "class-validator";
 import { PageQueryDto } from "../../../common/dto/pagination.dto";
 import {
+  KB_DOC_SENSITIVITIES,
   KB_DOC_VISIBILITIES,
+  type KbDocSensitivity,
   type KbDocVisibility,
 } from "../entities/kb-doc.entity";
 
@@ -90,6 +92,15 @@ export class CreateKbDocDto {
   @IsArray()
   @IsInt({ each: true })
   aclUserIds?: number[];
+
+  @ApiPropertyOptional({
+    enum: KB_DOC_SENSITIVITIES,
+    description:
+      "敏感级：public / internal / confidential；不传为 NULL（读面按 internal，confidential 禁止外部分享）",
+  })
+  @IsOptional()
+  @IsIn(KB_DOC_SENSITIVITIES as readonly string[])
+  sensitivity?: KbDocSensitivity;
 }
 
 /**
@@ -162,6 +173,14 @@ export class UpdateKbDocDto {
   @IsArray()
   @IsInt({ each: true })
   aclUserIds?: number[];
+
+  @ApiPropertyOptional({
+    enum: KB_DOC_SENSITIVITIES,
+    description: "敏感级：public / internal / confidential（不传保持原值）",
+  })
+  @IsOptional()
+  @IsIn(KB_DOC_SENSITIVITIES as readonly string[])
+  sensitivity?: KbDocSensitivity;
 }
 
 /** GET /kb-docs 列表查询：关键词 / 目录 / 标签 / 可见范围 + 分页。 */
@@ -221,6 +240,13 @@ export class KbDocResponseDto {
 
   @ApiProperty({ enum: KB_DOC_VISIBILITIES, description: "可见范围" })
   visibility: KbDocVisibility;
+
+  @ApiPropertyOptional({
+    enum: KB_DOC_SENSITIVITIES,
+    nullable: true,
+    description: "敏感级；NULL 表示未标注，客户端按 internal 展示",
+  })
+  sensitivity: KbDocSensitivity | null;
 
   @ApiPropertyOptional({
     format: "uuid",

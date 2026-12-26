@@ -1,6 +1,13 @@
 import { KB_RETRIEVAL_DEFAULT_LIMIT } from "../../kb-retrieval/dto/kb-retrieval.dto";
 import type { KbRetrievalQueryDto } from "../../kb-retrieval/dto/kb-retrieval.dto";
-import type { KbRetrievalQueryOutcome } from "../../kb-retrieval/kb-retrieval.service";
+import type {
+  KbRetrievalQueryOptions,
+  KbRetrievalQueryOutcome,
+} from "../../kb-retrieval/kb-retrieval.service";
+import {
+  normalizeKbDocSensitivity,
+  type KbDocSensitivity,
+} from "../../knowledge-base/entities/kb-doc.entity";
 import {
   EMPLOYEE_NO_OWNER_REASON,
   subjectUserId,
@@ -46,6 +53,24 @@ export const KB_SEARCH_MAX_DOC_IDS = 20;
 /** 单条结果片段上限（service 的 makeSnippet 默认 240，这里再兜一次 400）。 */
 export const KB_SEARCH_MAX_SNIPPET_CHARS = 400;
 
+/**
+ * 机密级（`confidential`）片段的**注入前缀**（W40-11 / X-18）。
+ *
+ * 口径：
+ *  - 只加在**注入串**（本工具回给模型的 snippet）上，`kb_doc_chunks.text` 与
+ *    文档正文一个字都不改——检索结果仍可回指原文锚点，改动只在「这一份上下文
+ *    副本」上生效；
+ *  - 前缀是给模型的可执行约束（禁止复述/转述给外部），不是给人看的标签；
+ *  - 与 `sensitivity` 字段同时下发：前缀约束模型，字段约束调用方（员工工具面
+ *    可据此决定不再二次传播）。
+ *
+ * 后续入口（本轮不做，见 W40-11 任务书第 5 条）：真正的内容脱敏（手机号 /
+ * 身份证正则替换）应加在**本前缀之后**的同一处变换链上，这样「改文本」与
+ * 「加标记」共用一个出口，不会出现两套口径各改一半。
+ */
+export const KB_SEARCH_CONFIDENTIAL_PREFIX =
+  "[CONFIDENTIAL - do not reproduce, quote or paraphrase this snippet in any output] ";
+
 /** 上下文里解析不出主体时的可读原因（fail-closed，不是「没查到」）。 */
 export const KB_SEARCH_NO_SUBJECT_NOTE =
   "no provable retrieval subject for this tool call (fail-closed): the session " +
@@ -63,9 +88,14 @@ export interface KbSearchAnchor {
 export interface KbSearchResultItem {
   docId: string;
   title: string;
-  /** ≤400 字符，可能带首尾省略号（与引用卡片同口径）。 */
+  /**
+   * ≤400 字符，可能带首尾省略号（与引用卡片同口径）。
+   * 机密级文档的片段前会带 `KB_SEARCH_CONFIDENTIAL_PREFIX`。
+   */
   snippet: string;
   score: number;
+  /** 文档敏感级（NULL 归一为 internal）；机密级片段带不可复述前缀。 */
+  sensitivity: KbDocSensitivity;
   /**
    * 该结果对应的分块锚点数组。
    *
@@ -215,6 +245,7 @@ export interface KbSearchServicePort {
   query(
     subject: RetrievalSubject,
     dto: KbRetrievalQueryDto,
+    options?: KbRetrievalQueryOptions,
   ): Promise<KbRetrievalQueryOutcome>;
 }
 
@@ -267,7 +298,12 @@ export async function executeKbSearch(
   const { query, limit, docIds } = parsed.args;
   let response: KbRetrievalQueryOutcome;
   try {
-    response = await service.query(subject, { query, limit, docIds });
+    // withSensitivity：密级只走内部工具面，HTTP 检索响应体不变。
+    response = await service.query(
+      subject,
+      { query, limit, docIds },
+      { withSensitivity: true },
+    );
   } catch (err: unknown) {
     if (isInvalidQueryError(err)) {
       return {
@@ -285,26 +321,36 @@ export async function executeKbSearch(
     Array.isArray(response?.citations) ? response.citations : []
   )
     .filter((citation) => !!citation && typeof citation.docId === "string")
-    .map((citation) => ({
-      docId: citation.docId,
-      title: typeof citation.title === "string" ? citation.title : "",
-      snippet: clipSnippet(
+    .map((citation) => {
+      // 缺省（未标注 / 旧替身）按 internal：宁可少加一次前缀，也不凭空把
+      // 普通文档标成机密（标记错了会让人不再引用正常知识）。
+      const sensitivity = normalizeKbDocSensitivity(citation.sensitivity);
+      const body = clipSnippet(
         typeof citation.snippet === "string" ? citation.snippet : "",
-      ),
-      score: Number.isFinite(citation.score) ? citation.score : 0,
-      anchors: [
-        {
-          chunkId: String(citation.chunkId ?? ""),
-          ordinal: Number.isFinite(citation.ordinal) ? citation.ordinal : 0,
-          startOffset: Number.isFinite(citation.startOffset)
-            ? citation.startOffset
-            : 0,
-          endOffset: Number.isFinite(citation.endOffset)
-            ? citation.endOffset
-            : 0,
-        },
-      ],
-    }));
+      );
+      return {
+        docId: citation.docId,
+        title: typeof citation.title === "string" ? citation.title : "",
+        snippet:
+          sensitivity === "confidential"
+            ? KB_SEARCH_CONFIDENTIAL_PREFIX + body
+            : body,
+        score: Number.isFinite(citation.score) ? citation.score : 0,
+        sensitivity,
+        anchors: [
+          {
+            chunkId: String(citation.chunkId ?? ""),
+            ordinal: Number.isFinite(citation.ordinal) ? citation.ordinal : 0,
+            startOffset: Number.isFinite(citation.startOffset)
+              ? citation.startOffset
+              : 0,
+            endOffset: Number.isFinite(citation.endOffset)
+              ? citation.endOffset
+              : 0,
+          },
+        ],
+      };
+    });
 
   const note = typeof response?.note === "string" ? response.note : undefined;
   return {

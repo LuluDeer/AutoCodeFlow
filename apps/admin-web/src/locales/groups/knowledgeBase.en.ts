@@ -28,6 +28,11 @@ export default {
   'knowledgeBase.visibility.project': 'Project',
   'knowledgeBase.visibility.authenticated': 'Everyone',
 
+  'knowledgeBase.sensitivity.public': 'Public',
+  'knowledgeBase.sensitivity.internal': 'Internal',
+  'knowledgeBase.sensitivity.confidential': 'Confidential (no external sharing)',
+  'knowledgeBase.sensitivity.unmarked': 'Unmarked (treated as internal)',
+
   'knowledgeBase.form.createTitle': 'New Knowledge Doc',
   'knowledgeBase.form.editTitle': 'Edit Knowledge Doc',
   'knowledgeBase.form.title': 'Title',

@@ -71,6 +71,12 @@ export class KbShareService {
     });
     if (!doc) throw KbShareErrors.notFound();
     this.assertDocOwnerOrAdmin(user, doc.ownerUserId);
+    // W40-11：机密级文档禁止外部分享。分享落的是**文档正文的明文快照**，
+    // 一旦发出就在本系统撤销范围之外扩散，事后撤销链接也收不回来。
+    // 放在归属校验之后：非属主先拿到 403，不额外泄露文档被标了机密。
+    if (doc.sensitivity === "confidential") {
+      throw KbShareErrors.confidentialBlocked(doc.id);
+    }
 
     const token = randomBytes(TOKEN_BYTES).toString("hex");
     const tokenHash = sha256Hex(token);

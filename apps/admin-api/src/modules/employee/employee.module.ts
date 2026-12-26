@@ -35,6 +35,9 @@ import { WorkItemReadPortAdapter } from "./objects/work-item-read.port";
 import { EmployeeThreadService } from "./employee-thread.service";
 import { EmployeeThreadSweepService } from "./employee-thread-sweep.service";
 import { EmployeeUsageService } from "./employee-usage.service";
+// Wave 40 · W40-12：员工本人 / 主管的「我的用量」读面（USER 起，非 ADMIN-only）。
+import { EmployeeSelfUsageService } from "./employee-self-usage.service";
+import { EmployeeSelfUsageController } from "./employee-self-usage.controller";
 import { EmployeeTriggerVisibilityService } from "./employee-trigger-visibility.service";
 import { EmployeeTriggerControlService } from "./employee-trigger-control.service";
 import { EmployeeDeskController } from "./employee-desk.controller";
@@ -122,6 +125,8 @@ import { WorkItemService } from "./objects/work-item.service";
     // 单独一个 controller 而不是往 employee.controller.ts 加方法：停机面的读写同源，
     // 且能避免与并发改动同一文件。
     EmployeeOffboardingController,
+    // Wave 40 · W40-12：GET /employees/:id/usage/self（只读，@Roles(ADMIN, USER)）。
+    EmployeeSelfUsageController,
   ],
   providers: [
     EmployeeService,
@@ -132,6 +137,7 @@ import { WorkItemService } from "./objects/work-item.service";
     EmployeeThreadService,
     EmployeeThreadSweepService,
     EmployeeUsageService,
+    EmployeeSelfUsageService,
     EmployeeTriggerVisibilityService,
     EmployeeTriggerControlService,
     EmployeeEvaluationService,

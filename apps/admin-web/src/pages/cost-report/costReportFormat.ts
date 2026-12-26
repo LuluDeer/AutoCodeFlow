@@ -15,13 +15,39 @@ export function formatAmountRu(value: number | null | undefined): string {
   return value.toFixed(4);
 }
 
-/** 层级 → Tag 颜色（work_item 蓝 / run 紫，与图表主色区分）。 */
+/**
+ * 层级 → Tag 颜色（四值各自一色，与图表主色区分）。
+ *
+ * 为什么四色而不是「run 一个色、其余一个色」：迁移 371 之后 run 与 node_run 在
+ * 同一张报表里并存，两者都表示「运行」却被涂成同色 ⇒ 人眼会把节点级成本当成
+ * 运行级成本加总（这是本页最容易被误读的地方）。未知值回落蓝色。
+ */
 export function scopeTagColor(scope: CostEventScope | string): string {
-  return scope === 'run' ? 'purple' : 'blue';
+  switch (scope) {
+    case 'run':
+      return 'purple';
+    case 'node_run':
+      return 'cyan';
+    case 'assigned_employee':
+      return 'gold';
+    default:
+      return 'blue';
+  }
 }
 
-/** 合法的记账层级闭集（与后端迁移 242 的 CHECK 约束逐字一致）。 */
-export const COST_EVENT_SCOPES: readonly CostEventScope[] = ['work_item', 'run'];
+/**
+ * 合法的记账层级闭集（与后端迁移 1790000000371 的 `chk_employee_cost_event_scope`
+ * IN 列表逐字一致，顺序照抄）。
+ *
+ * 只写两值（work_item / run）会让「产物级」与「员工级」的成本事件**筛不出来**：
+ * 后端四值都能写进表，前端下拉却只有两项 ⇒ 用户以为没记账，实际是有账查不到。
+ */
+export const COST_EVENT_SCOPES: readonly CostEventScope[] = [
+  'work_item',
+  'run',
+  'node_run',
+  'assigned_employee',
+];
 
 /** 时间窗跨度上限（天）——与后端 `employee-usage-window.util.ts` 的 `USAGE_MAX_SPAN_DAYS` 同口径。 */
 export const COST_MAX_SPAN_DAYS = 366;

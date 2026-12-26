@@ -38,6 +38,11 @@ import {
   type LlmAttemptBox,
   type LlmRetryOptions,
 } from "./agent-llm-retry";
+// W40-6：步骤成本 / 提示版本的写入口径（纯口径 + 占位常量，无 DI 依赖）。
+import {
+  AGENT_STEP_PROMPT_VERSION_UNVERSIONED,
+  type AgentStepCostResolver,
+} from "./agent-step-meta";
 import { recordRuntime } from "../../metrics/runtime-metrics-entry";
 import {
   AGENT_TERMINAL_STATUSES,
@@ -553,6 +558,17 @@ export class AgentRuntimeService {
    */
   enqueueLlmResume:
     ((sessionId: string, delayMs: number) => Promise<boolean>) | null = null;
+
+  /**
+   * W40-6 / X-23：模型步成本的查价口（生产由 AgentModule.onModuleInit 装配）。
+   *
+   * 为什么是**可写字段**而不是构造参数（同 `enqueueLlmResume` / `setToolExecutor`）：
+   * 它只在写模型步时用一次，且必须允许缺席——缺席即 `costMicroUsd = NULL`
+   * （读面「未记录」），既有单测的 3 参构造与没有价目表的进程都逐字不变。
+   *
+   * 契约：**永不抛出**、无单价返回 `null`（见 `AgentStepCostResolver`）。
+   */
+  stepCostResolver: AgentStepCostResolver | null = null;
 
   constructor(
     private readonly sessionService: AgentSessionService,
@@ -1302,6 +1318,16 @@ export class AgentRuntimeService {
         );
         lastPromptTokens = res.usage.tokensIn;
 
+        // W40-6：成本在**写入这一刻**按当次单价算（查价口缺席 / 无单价 ⇒ NULL，
+        // 读面显示「未记录」）。绝不事后拿今天的价反算历史步骤：那会随每次调价
+        // 集体跳变，把「改 prompt 之后质量掉了」污染成「单价变了」。
+        const costMicroUsd =
+          (await this.stepCostResolver?.({
+            provider: route.provider,
+            model: route.model,
+            tokensIn: res.usage.tokensIn,
+            tokensOut: res.usage.tokensOut,
+          })) ?? null;
         const step = await this.sessionService.appendStep(sessionId, {
           role: "assistant",
           content: res.content || null,
@@ -1311,6 +1337,10 @@ export class AgentRuntimeService {
           latencyMs,
           provider: route.provider,
           model: route.model,
+          costMicroUsd,
+          // 仓内暂无 prompt 版本概念 ⇒ 记占位值（NULL 留给存量行，两者是不同事实，
+          // 见 agent-step-meta.ts 的常量注释与后续接法）。
+          promptVersion: AGENT_STEP_PROMPT_VERSION_UNVERSIONED,
         });
 
         // A2：记下这一步 `step_appended` 事件的 seq —— 它就是下一轮

@@ -65,6 +65,7 @@ function harness(over: { doc?: Partial<KbDoc> | null } = {}) {
     folder: "",
     tags: [],
     visibility: "authenticated",
+    sensitivity: null,
     projectId: null,
     aclUserIds: [],
     ownerUserId: OWNER.id,
@@ -72,6 +73,7 @@ function harness(over: { doc?: Partial<KbDoc> | null } = {}) {
     updatedByUserId: null,
     createdAt: NOW,
     updatedAt: NOW,
+    reviewedAt: null,
     archivedAt: null,
     ...(over.doc ?? {}),
   };
@@ -247,6 +249,37 @@ describe("KbShareService · 不可变快照与过期/撤销状态机", () => {
       "KB_SHARE_NOT_FOUND",
       404,
     );
+  });
+
+  it("机密级文档禁止外部分享：403 + reason 明确，且不落分享行（不是建完再撤销）", async () => {
+    const h = harness({ doc: { sensitivity: "confidential" } });
+
+    let caught: unknown;
+    try {
+      await h.service.create(OWNER, DOC_ID, 7, "https://acf.example");
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(HttpException);
+    const appError = caught as AppError & { params: Record<string, unknown> };
+    expect(appError.getStatus()).toBe(403);
+    expect(appError.errorCode).toBe("KB_SHARE_FORBIDDEN");
+    // 「为什么被拒」必须可判定：不是一句泛化 403。
+    expect(appError.params).toMatchObject({
+      reason: "KB_DOC_CONFIDENTIAL",
+      docId: DOC_ID,
+    });
+    // 副作用层证据：零分享行、零审计（等价于「没发生」）。
+    expect(h.rows).toHaveLength(0);
+    expect(h.auditLogs).toHaveLength(0);
+
+    // 反证：public / internal / 未标注（NULL）不受影响，照旧可分享。
+    for (const sensitivity of ["public", "internal", null] as const) {
+      const ok = harness({ doc: { sensitivity } });
+      const created = await ok.service.create(OWNER, DOC_ID, 7);
+      expect(created.link.status).toBe("active");
+      expect(ok.rows).toHaveLength(1);
+    }
   });
 
   it("TTL/归属/删除：总寿命封顶 90 天，非属主 403，列表仅本人，删除需属主", async () => {

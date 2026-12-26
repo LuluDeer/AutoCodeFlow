@@ -155,6 +155,7 @@ export default {
   'nav.employeeDecisions': '待裁决',
   'nav.employeeQuotaLayers': '配额层管理',
   'nav.employeeCostReport': '成本可见',
+  'nav.employeeMyUsage': '我的用量',
   'nav.fromVideo': '视频转 SOP',
   'nav.group.applications': '应用',
   'nav.group.execution': '执行中心',
@@ -262,6 +263,8 @@ export default {
     '按用户、员工或节点配置会话配额覆盖规则',
   'palette.pageNav.employeeCostReportDesc':
     '按工作项 / 运行查看成本事件与按天趋势（只读）',
+  'palette.pageNav.employeeMyUsageDesc':
+    '查看本人被授权员工的今日 / 本月用量与剩余额度（RU）',
   'palette.pageNav.fromVideoDesc': '上传录屏生成 SOP 草稿',
   'palette.pageNav.nodesDesc': '设备节点与生命周期状态管理',
   'palette.pageNav.orchestrationGraphsDesc': '图定义与运行实例的只读可视化',

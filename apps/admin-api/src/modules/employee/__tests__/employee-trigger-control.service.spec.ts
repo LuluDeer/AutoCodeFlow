@@ -90,6 +90,9 @@ function makeService(state: FakeState) {
   const triggerRuns: any = {
     startRun: jest.fn(async () => ({ id: "run-1" })),
     finishRun: jest.fn(async () => undefined),
+    // W40-7：预算闸放行 / 启用时清 streak（两者都是旁路，本 spec 只验主链）。
+    guardBudget: jest.fn(async () => undefined),
+    resetBudgetStreak: jest.fn(async () => undefined),
     registerSuccess: jest.fn(async () => undefined),
     registerFailure: jest.fn(async () => undefined),
     sanitizeError: jest.fn((err: unknown) =>

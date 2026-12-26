@@ -23,6 +23,11 @@ import { buildStalledPredicate } from "./agent-stalled-thresholds";
 import type { RunOptions } from "./agent-job-options";
 import { clampPagination } from "./agent-pagination";
 import { buildEventBody } from "./agent-session-content";
+// W40-6：成本/提示版本两列的写入口径（归一化 + 占位常量，见该文件头注）。
+import {
+  normalizeCostMicroUsd,
+  normalizePromptVersion,
+} from "./agent-step-meta";
 import {
   settleAbortedSessionApprovals,
   settleVerificationOnFinish,
@@ -66,6 +71,10 @@ import {
   AGENT_UNIQUE_CONSTRAINTS,
   isOwnUniqueViolation,
 } from "./agent-unique-violation.util";
+// W40-1（r76 X-22）：工具调用**状态迁移**的 append-only 写入。刻意做成纯函数
+// （接受 `EntityManager`）而不是注入的 provider——本文件的构造器参数已在 size-caps
+// 棘轮上顶格，新增依赖会直接破顶；事件写入只需要 `repository.manager`。
+import { recordToolCallTransition } from "./agent-tool-call-events";
 /** 本文件的短别名（仅为了让调用点落在 print width 内）。 */
 export {
   buildEventBody,
@@ -259,6 +268,23 @@ export interface AppendStepInput {
   latencyMs?: number;
   provider?: string | null;
   model?: string | null;
+  /**
+   * W40-6 / X-23：**写入口径已知**的本步成本（微美元整数）。
+   *
+   * 由写入点（`agent-runtime.service` 的模型步）用**当次**单价算好后带下来，
+   * 本服务只做归一化与落库，不在这里查价：查价是旁路（可能慢、可能失败），
+   * 而这里已经在一个事务里（见 `appendStepOnce`）。
+   *
+   * 缺省/非法 ⇒ NULL（=「未记录」）。**绝不补 0**：0 是「算了，结果是 0」。
+   */
+  costMicroUsd?: number | null;
+  /**
+   * W40-6 / X-23：本步所用 system prompt 的版本标识（`varchar(64)`）。
+   *
+   * 缺省 ⇒ NULL（未记录）。仓内还没有 prompt 版本概念时写
+   * `AGENT_STEP_PROMPT_VERSION_UNVERSIONED`（"unversioned"），别写空串。
+   */
+  promptVersion?: string | null;
   summary?: string | null;
   /**
    * C6：客户端幂等键（仅 `role = "user"` 的步会带）。写入口再归一化一次：
@@ -1045,6 +1071,11 @@ export class AgentSessionService {
     //
     // 时刻来源：本方法**执行**的时刻（与另两个写入口的 `now()` 兜底同一口径）。
     // 不是「审批单被决策的时刻」——那属于 `agent_approvals.decidedAt`，两列各说各的行。
+    //
+    // W40-1（r76 X-22）：时刻**一次**取值，UPDATE 与 append-only 事件行共用——分两次
+    // `new Date()` 会让时间线比 `stateChangedAt` 晚几毫秒，「同一次迁移」在数据面就
+    // 成了两个时刻。
+    const changedAt = new Date();
     const res = await this.toolCalls.update(
       { approvalId, status: "awaiting_approval" },
       {
@@ -1052,10 +1083,23 @@ export class AgentSessionService {
         // 写入点脱敏（与另两个 errorMessage 写入点**同一口径**）：拒绝文案里通常
         // 嵌着审批单 key 与调用参数片段，那些东西**可能**含凭据样式串。
         errorMessage: redactForStorage(errorMessage),
-        stateChangedAt: new Date(),
+        stateChangedAt: changedAt,
       },
     );
-    return res.affected ?? 0;
+    const affected = res.affected ?? 0;
+    // W40-1：每一次**真实发生**的状态迁移插一行 append-only 事件。条件写命中 0 行
+    // ⇒ 没有迁移发生（幂等重放/已收敛）⇒ 一行都不写，绝不把「重放」记成「又迁移了
+    // 一次」。写入侧 fail-open：失败只 warn，不改变本方法的返回值。
+    if (affected > 0) {
+      await recordToolCallTransition(this.toolCalls.manager, {
+        target: { by: "approvalId", approvalId, toStatus: status },
+        fromStatus: "awaiting_approval",
+        toStatus: status,
+        occurredAt: changedAt,
+        detail: { source: "approval_settle", error: true },
+      });
+    }
+    return affected;
   }
 
   /**
@@ -1679,6 +1723,10 @@ export class AgentSessionService {
         latencyMs: input.latencyMs ?? 0,
         provider: input.provider ?? null,
         model: input.model ?? null,
+        // W40-6：成本与提示版本都由写入点带下来，这里只归一化后原样落库——
+        // 不在事务内查价（查价是旁路），也不缺省补 0（NULL 才是「未记录」）。
+        costMicroUsd: normalizeCostMicroUsd(input.costMicroUsd),
+        promptVersion: normalizePromptVersion(input.promptVersion),
         // 摘要正文（折叠步的 `[阶段小结] ` 替身）与 `content` **同一口径**：只打码、
         // 不截断。它此前是 `input.summary ?? null`（零脱敏），而它同时有两条外发
         // 读面——`rebuildMessages` 把它回灌给模型、投影把它写进 `payload.body.summary`
@@ -2230,6 +2278,8 @@ export class AgentSessionService {
       expectedApprovalId?: string;
     },
   ): Promise<boolean> {
+    // W40-1：迁移时刻与 `stateChangedAt` 同源（同一行 UPDATE 写它，事件行复用它）。
+    const changedAt = patch.stateChangedAt ?? new Date();
     const res = await this.toolCalls.update(
       {
         sessionId,
@@ -2257,7 +2307,7 @@ export class AgentSessionService {
         // C2：状态迁移时间戳与 status 同一次 UPDATE 落库——分两次写会出现
         // 「status 已变但时间戳还是上一个状态」的窗口，崩溃恢复读到的时间点
         // 就成了假证据。缺省 now() 保证没有任何更新路径能忘记它。
-        stateChangedAt: patch.stateChangedAt ?? new Date(),
+        stateChangedAt: changedAt,
       },
     );
     if (!res.affected) return false;
@@ -2265,6 +2315,17 @@ export class AgentSessionService {
       tool: this.metricToolLabel(patch.toolName),
       tier: patch.tier,
       status: patch.status,
+    });
+    // W40-1（r76 X-22）：**每一次迁移**插一行 append-only 事件。`from` 只在本方法
+    // **声明了** `expectedStatus` 时才知道（此时条件写的 WHERE 已把「当时就是它」钉死
+    // 在同一条语句里）；无条件更新时上一状态无从得知 ⇒ NULL——多一次回读去补会引入
+    // 读-写窗口，把推断固化成事实。写入侧 fail-open：失败只 warn，不改变本方法结论。
+    await recordToolCallTransition(this.toolCalls.manager, {
+      target: { by: "toolCallId", sessionId, toolCallId },
+      fromStatus: patch.expectedStatus ?? null,
+      toStatus: patch.status,
+      occurredAt: changedAt,
+      detail: { source: "update", error: patch.errorMessage != null },
     });
     // S7-G1：`tool_call_status_changed` —— 这一条就是「历史状态不保留」的补丁。
     // 本表的 status 是就地更新（先写 in_flight，执行完再覆盖成 ok/error），从此
@@ -2328,6 +2389,8 @@ export class AgentSessionService {
   }
 
   async recordToolCall(input: RecordToolCallInput): Promise<AgentToolCall> {
+    // W40-1：首次插入的时刻与 `stateChangedAt` 同源（事件行复用它，不另取 now()）。
+    const changedAt = input.stateChangedAt ?? new Date();
     const row = this.toolCalls.create({
       sessionId: input.sessionId,
       stepId: input.stepId ?? null,
@@ -2353,10 +2416,20 @@ export class AgentSessionService {
       // now()：本表的写路径只有这里与 updateToolCallByToolCallId 两处，兜底后
       // 「有 status 行却没有时间戳」只能在迁移前的存量行里出现（那正是可空的
       // 理由——不知道就是 NULL，不编）。
-      stateChangedAt: input.stateChangedAt ?? new Date(),
+      stateChangedAt: changedAt,
     });
     // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
     const saved = await this.toolCalls.save(row);
+    // W40-1（r76 X-22）：台账行的**首次**写入本身就是一次迁移（无 → status），
+    // 与后续 `updateToolCallByToolCallId` 的追加行拼起来才是完整序列。`from` 恒为
+    // NULL（没有前驱）。写入侧 fail-open：失败只 warn，不影响已落库的台账行。
+    await recordToolCallTransition(this.toolCalls.manager, {
+      target: { by: "rowId", rowId: saved.id },
+      fromStatus: null,
+      toStatus: input.status,
+      occurredAt: changedAt,
+      detail: { source: "record", error: input.errorMessage != null },
+    });
 
     // A3（P2）：`denied` 行只留审计，**不**占用 maxToolCalls 预算。
     //

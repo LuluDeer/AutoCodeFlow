@@ -1,7 +1,9 @@
+import { Logger } from "@nestjs/common";
 import {
   LlmGatewayBudgetService,
   budgetWindowStart,
 } from "../llm-gateway-budget.service";
+import type { MultimodalMessage } from "../../ai/ai.service";
 import { LlmGatewayPolicyService } from "../llm-gateway-policy.service";
 import { LlmGatewayError } from "../llm-gateway.errors";
 import type { ModelPrice } from "../entities/model-price.entity";
@@ -107,6 +109,17 @@ function makeBudgetService(overrides?: {
   return { service, audits, logQueries, savedPrices };
 }
 
+/**
+ * 预授权闸夹具：prompt "abcd" = 4 字符 ⇒ `estimateInputTokens` 取 ceil(4/4) = 1 token；
+ * 与默认单价（输入 3000 / 输出 15000 微美元 per 1k）组合，`maxTokens: 1` 得
+ * 3 + 15 = 18 微美元上界，便于把边界算术钉死。
+ */
+const TINY_PROMPT: MultimodalMessage[] = [{ role: "user", content: "abcd" }];
+
+function gateRequest(maxTokens?: number | null) {
+  return { model: "openai/gpt-test", maxTokens, messages: TINY_PROMPT };
+}
+
 describe("LlmGatewayBudgetService 花费上限 / 预算熔断冒烟", () => {
   it("无价格返回零成本与 null 版本；有价格用 BigInt 整数向上取整", async () => {
     const empty = makeBudgetService({ price: null });
@@ -137,31 +150,33 @@ describe("LlmGatewayBudgetService 花费上限 / 预算熔断冒烟", () => {
     );
   });
 
-  it("cap 为 NULL 放行且不查汇总；sum + 1 > cap 时拒绝 429 并写审计（detail 不含正文）", async () => {
+  it("cap 为 NULL / 缺周期放行且不查汇总；账本到顶时拒绝 429 并写审计（detail 不含正文）", async () => {
+    const gate = gateRequest(1);
     const noCap = makeBudgetService({
       policy: { spendCapPeriod: null, spendCapMicroUsd: null },
     });
-    await expect(noCap.service.checkCap(7)).resolves.toBeUndefined();
-    expect(noCap.logQueries).toHaveLength(0);
-
-    const exact = makeBudgetService({
-      spendMicroUsd: 99,
-      policy: { spendCapMicroUsd: 100 },
+    await expect(
+      noCap.service.checkCap(7, undefined, gate),
+    ).resolves.toMatchObject({
+      preauthorized: false,
+      estimateMicroUsd: 0,
+      windowStart: null,
     });
-    await expect(exact.service.checkCap(7)).resolves.toBeUndefined();
+    expect(noCap.logQueries).toHaveLength(0);
 
     const over = makeBudgetService({
       spendMicroUsd: 100,
       policy: { spendCapMicroUsd: 100 },
     });
-    await expect(over.service.checkCap(7)).rejects.toBeInstanceOf(
-      LlmGatewayError,
-    );
-    await over.service.checkCap(7).catch((err: unknown) => {
+    await expect(
+      over.service.checkCap(7, undefined, gate),
+    ).rejects.toBeInstanceOf(LlmGatewayError);
+    await over.service.checkCap(7, undefined, gate).catch((err: unknown) => {
       const e = err as LlmGatewayError;
       expect(e.errorCode).toBe("LLM_BUDGET_EXCEEDED");
       expect(e.getStatus()).toBe(429);
       expect(e.openai.code).toBe("budget_exceeded");
+      expect(e.params).toMatchObject({ reason: "ledger_exhausted" });
     });
     const budgetAudit = over.audits.find(
       (a) => a.action === "llm_gateway.budget_exceeded",
@@ -169,8 +184,11 @@ describe("LlmGatewayBudgetService 花费上限 / 预算熔断冒烟", () => {
     expect(budgetAudit).toBeDefined();
     expect(Object.keys(budgetAudit?.detail as object).sort()).toEqual([
       "apiKeyId",
+      "callerRef",
       "capMicroUsd",
+      "estimateMicroUsd",
       "period",
+      "reason",
       "spendMicroUsd",
     ]);
   });
@@ -241,5 +259,125 @@ describe("LlmGatewayBudgetService 花费上限 / 预算熔断冒烟", () => {
       costMicroUsd: 0,
       pricingVersion: null,
     });
+  });
+});
+
+describe("LlmGatewayBudgetService 预授权闸（X-14）：金额边界", () => {
+  it("spend 恰等 cap ⇒ 拒（账本已到顶，旧口径不放松）", async () => {
+    const svc = makeBudgetService({
+      spendMicroUsd: 100,
+      policy: { spendCapMicroUsd: 100 },
+    });
+    await expect(
+      svc.service.checkCap(7, undefined, gateRequest(1)),
+    ).rejects.toMatchObject({
+      errorCode: "LLM_BUDGET_EXCEEDED",
+      params: { reason: "ledger_exhausted", spendMicroUsd: 100 },
+    });
+  });
+
+  it("spend + est 恰好等于 cap ⇒ 放行（上界刚好装下）", async () => {
+    const svc = makeBudgetService({
+      spendMicroUsd: 82,
+      policy: { spendCapMicroUsd: 100 },
+    });
+    const result = await svc.service.checkCap(7, undefined, gateRequest(1));
+    expect(result.preauthorized).toBe(true);
+    expect(result.estimateMicroUsd).toBe(18);
+    expect(result.callerRef).toBe("openai/gpt-test");
+    expect(result.pricingMissing).toBe(false);
+    expect(result.windowStart).toEqual(expect.any(String));
+  });
+
+  it("spend + est 刚越界 1 微美元 ⇒ 拒，审计与错误参数都带上界（挡正在发生的那一笔）", async () => {
+    const svc = makeBudgetService({
+      spendMicroUsd: 83,
+      policy: { spendCapMicroUsd: 100 },
+    });
+    await expect(
+      svc.service.checkCap(7, undefined, gateRequest(1)),
+    ).rejects.toMatchObject({
+      errorCode: "LLM_BUDGET_EXCEEDED",
+      params: {
+        period: "day",
+        capMicroUsd: 100,
+        spendMicroUsd: 83,
+        estimateMicroUsd: 18,
+        reason: "projected_over_cap",
+      },
+    });
+    const audit = svc.audits.find(
+      (a) => a.action === "llm_gateway.budget_exceeded",
+    );
+    expect(audit?.detail).toMatchObject({
+      estimateMicroUsd: 18,
+      callerRef: "openai/gpt-test",
+      reason: "projected_over_cap",
+    });
+  });
+
+  it("单价配成 0（合法零价）⇒ est=0 且不算缺价，也不放宽账本口径", async () => {
+    const zeroPrice = { inputMicroUsdPer1k: 0, outputMicroUsdPer1k: 0 };
+
+    const roomy = makeBudgetService({
+      price: zeroPrice,
+      spendMicroUsd: 99,
+      policy: { spendCapMicroUsd: 100 },
+    });
+    const ok = await roomy.service.checkCap(7, undefined, gateRequest(1));
+    expect(ok.estimateMicroUsd).toBe(0);
+    expect(ok.pricingMissing).toBe(false);
+
+    const tight = makeBudgetService({
+      price: zeroPrice,
+      spendMicroUsd: 100,
+      policy: { spendCapMicroUsd: 100 },
+    });
+    await expect(
+      tight.service.checkCap(7, undefined, gateRequest(1)),
+    ).rejects.toMatchObject({ params: { reason: "ledger_exhausted" } });
+  });
+
+  it("max_tokens 缺失 ⇒ 按 4096 输出上界估（口径钉死：3 + 61440 = 61443）", async () => {
+    const roomy = makeBudgetService({
+      spendMicroUsd: 0,
+      policy: { spendCapMicroUsd: 1_000_000 },
+    });
+    const ok = await roomy.service.checkCap(7, undefined, gateRequest());
+    expect(ok.estimateMicroUsd).toBe(61443);
+
+    const tight = makeBudgetService({
+      spendMicroUsd: 0,
+      policy: { spendCapMicroUsd: 1_000 },
+    });
+    await expect(
+      tight.service.checkCap(7, undefined, gateRequest()),
+    ).rejects.toMatchObject({ params: { reason: "projected_over_cap" } });
+  });
+
+  it("单价缺失 ⇒ 放行但 pricingMissing=true，warn 带 apiKeyId / windowStart / callerRef / 原因", async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      const svc = makeBudgetService({
+        price: null,
+        spendMicroUsd: 0,
+        policy: { spendCapMicroUsd: 100 },
+      });
+      const result = await svc.service.checkCap(7, undefined, gateRequest(1));
+      expect(result.pricingMissing).toBe(true);
+      expect(result.estimateMicroUsd).toBe(0);
+      expect(result.windowStart).toEqual(expect.any(String));
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0][0]);
+      expect(line).toContain("apiKeyId=7");
+      expect(line).toContain("windowStart=");
+      expect(line).toContain("callerRef=openai/gpt-test");
+      expect(line).toContain("reason=pricing_missing");
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

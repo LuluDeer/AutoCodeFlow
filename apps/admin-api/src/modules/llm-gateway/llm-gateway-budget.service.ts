@@ -1,6 +1,8 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
+import { estimateInputTokens } from "../ai/ai-quota.util";
+import type { MultimodalMessage } from "../ai/ai.service";
 import { ApiKey } from "../api-keys/entities/api-key.entity";
 import { AuditService, type AuditLogPayload } from "../audit/audit.service";
 import { LlmGatewayAliasService } from "./llm-gateway-alias.service";
@@ -18,6 +20,25 @@ import {
 export const LLM_GATEWAY_PRICE_UPSERT_AUDIT_ACTION = "llm_gateway.price_upsert";
 export const LLM_GATEWAY_BUDGET_EXCEEDED_AUDIT_ACTION =
   "llm_gateway.budget_exceeded";
+
+/**
+ * 单价缺失告警响应头：值为 `1` 时表示本次请求的目标模型在 `model_prices` 里没有
+ * 单价行，预授权上界因此按 0 计（无法预估 ⇒ 只看账本）。
+ *
+ * 头名沿用网关既有的 `x-llm-` 前缀（见 `x-llm-session`）。它**不改变**放行结论，
+ * 只把「这一笔没记账成本」从静默变成客户端可见；同时服务端落一条带 apiKeyId /
+ * windowStart 的 warn 日志。
+ */
+export const LLM_GATEWAY_PRICING_MISSING_HEADER = "x-llm-pricing-missing";
+
+/**
+ * 请求体没给 `max_tokens` 时，预授权按这个上限估输出 token。
+ *
+ * 口径：真实上界是 `req.maxTokens ?? route.maxTokens`（见 `ai.service`），但路由在
+ * 预算闸之后才解析，闸里看不到；取仓内 `ai-providers.ts` 各路由 `maxTokens` 的最大
+ * 值（4096）当兜底，宁可高估——预授权是保守闸，低估会漏放真实越界的那一笔。
+ */
+const DEFAULT_PREAUTH_COMPLETION_TOKENS = 4_096;
 
 /** UTC+8 偏移（毫秒），与 `minuteBucketKey` 同口径。 */
 const UTC8_OFFSET_MS = 8 * 3_600_000;
@@ -66,6 +87,32 @@ export interface CostEstimate {
   pricingVersion: string | null;
 }
 
+/**
+ * 预授权闸入参（X-14）：拦截点已解析完目标模型，这里只要估上界所需的三个量。
+ */
+export interface BudgetGateRequest {
+  /** 解析后的目标模型（`provider/model` 或裸 model），同时作为 `callerRef` 归因值。 */
+  model: string;
+  /** 请求体 `max_tokens`；缺失 / 非法时按 {@link DEFAULT_PREAUTH_COMPLETION_TOKENS} 兜底。 */
+  maxTokens?: number | null;
+  /** 已映射的请求消息（`mapOpenAiMessages` 输出），用于粗估输入 token。 */
+  messages?: readonly MultimodalMessage[];
+}
+
+/** 预授权闸结论（放行时返回；拒绝直接抛 `LLM_BUDGET_EXCEEDED`）。 */
+export interface BudgetGateResult {
+  /** 预授权是否生效（cap 为 NULL / 缺周期时恒 false，行为与旧版逐字相同）。 */
+  preauthorized: boolean;
+  /** 本次调用的成本上界（微美元）。单价缺失时为 0。 */
+  estimateMicroUsd: number;
+  /** 归因维度：复用现成的 `callerRef`（与 `ai_usage_ledger` 同口径），不扩维度。 */
+  callerRef: string;
+  /** 单价缺失 ⇒ 上界按 0 计，调用方须写 {@link LLM_GATEWAY_PRICING_MISSING_HEADER}。 */
+  pricingMissing: boolean;
+  /** 预算窗口起点（ISO；`total` 周期为 null）。 */
+  windowStart: string | null;
+}
+
 /** 模型单价视图（与 `ModelPriceViewDto` 对齐）。 */
 export interface ModelPriceView {
   id: string;
@@ -91,9 +138,14 @@ export interface SpendSummaryRow {
  * W16-2：LLM 网关花费估算与预算熔断（R3/R8 结构思路）。
  *
  * - 成本：用 `model_prices` 的微美元 / 1k token 单价，BigInt 整数运算 + 向上取整；
- *   无价格时返回 `{costMicroUsd: 0, pricingVersion: null}`（fail-open，不阻断调用）。
- * - 熔断：按 Key 的 `spendCapPeriod` 汇总当前窗口 `llm_gateway_call_logs.costMicroUsd`，
- *   `sum + 1 > cap` 时拒绝并记 `llm_gateway.budget_exceeded` 审计；cap 为 NULL 放行。
+ *   无价格时返回 `{costMicroUsd: 0, pricingVersion: null}`——这只影响**记账**，
+ *   不再让预算闸静默放行（缺价改走 warning 头 + warn 日志，见
+ *   {@link LLM_GATEWAY_PRICING_MISSING_HEADER}）。
+ * - 熔断（X-14 预授权）：先按请求体 `max_tokens` + prompt 粗估**本次调用上界**，
+ *   再按 Key 的 `spendCapPeriod` 汇总当前窗口 `llm_gateway_call_logs.costMicroUsd`；
+ *   「账本已到顶（`sum + 1 > cap`）」或「加上本次上界就越界（`sum + est > cap`）」
+ *   都拒绝并记 `llm_gateway.budget_exceeded` 审计；cap 为 NULL 放行。
+ *   只看账本挡不住正在发生的那一笔，预授权补的就是这个缺口。
  * - 审计以 `@Optional()` 注入、fail-open，缺席 / 写失败不回滚主链路。
  */
 @Injectable()
@@ -168,41 +220,126 @@ export class LlmGatewayBudgetService {
   }
 
   /**
-   * 预算闸：cap 为 NULL 放行；否则按窗口汇总已记账花费，`sum + 1 > cap` 时
-   * 落 `llm_gateway.budget_exceeded` 审计并抛 `LLM_BUDGET_EXCEEDED`（HTTP 429）。
+   * 预算闸（X-14 预授权）：cap 或周期缺失时放行，且不查库（与旧版一致）。
+   *
+   * 否则两条口径任一命中即拒：
+   * ① 账本已到顶：`sum + 1 > cap`（旧口径，逐字保留）；
+   * ② 加上本次上界就越界：`sum + est > cap`（预授权——挡正在发生的那一笔）。
+   *
+   * 上界 `est` = 单价 × (prompt 粗估 token + 请求体 `max_tokens`)；单价缺失时
+   * `est = 0`，结论退化为 ①，但同时落 warn 日志并在返回值标记 `pricingMissing`，
+   * 由调用方写 {@link LLM_GATEWAY_PRICING_MISSING_HEADER}——不再静默放行。
+   *
    * `policy` 可选：调用方已调 `getPolicy` 时直接复用，避免重复读库。
    */
   async checkCap(
     apiKeyId: number,
-    policy?: LlmGatewayKeyPolicy | null,
-  ): Promise<void> {
+    policy: LlmGatewayKeyPolicy | null | undefined,
+    request: BudgetGateRequest,
+  ): Promise<BudgetGateResult> {
+    const callerRef = (request.model ?? "").trim();
     const resolved =
       policy !== undefined
         ? policy
         : await this.policyRepo.findOneBy({ apiKeyId });
     const cap = resolved?.spendCapMicroUsd;
     const period = resolved?.spendCapPeriod;
-    if (cap == null || period == null) return;
+    if (cap == null || period == null) {
+      return {
+        preauthorized: false,
+        estimateMicroUsd: 0,
+        callerRef,
+        pricingMissing: false,
+        windowStart: null,
+      };
+    }
 
     const start = budgetWindowStart(period);
+    const windowStart = start ? start.toISOString() : null;
+    const { estimateMicroUsd, pricingMissing } =
+      await this.estimateUpperBound(request);
+    if (pricingMissing) {
+      // 缺单价 ⇒ 上界按 0 计，只剩账本口径；但不许静默，留一条可归因的告警。
+      this.logger.warn(
+        `预授权上界按 0 计（单价缺失）：apiKeyId=${apiKeyId} windowStart=${
+          windowStart ?? "total"
+        } callerRef=${callerRef || "<empty>"} reason=pricing_missing`,
+      );
+    }
+
     const spend = await this.sumSpend(apiKeyId, start);
-    if (spend + 1n <= BigInt(cap)) return;
+    const capBig = BigInt(cap);
+    const ledgerExhausted = spend + 1n > capBig;
+    const projectedOverCap = spend + safeMicroUsd(estimateMicroUsd) > capBig;
+    if (!ledgerExhausted && !projectedOverCap) {
+      return {
+        preauthorized: true,
+        estimateMicroUsd,
+        callerRef,
+        pricingMissing,
+        windowStart,
+      };
+    }
 
     const spendMicroUsd = Number(spend);
     const capMicroUsd = Number(cap);
+    const reason = ledgerExhausted ? "ledger_exhausted" : "projected_over_cap";
     await this.writeAudit({
       action: LLM_GATEWAY_BUDGET_EXCEEDED_AUDIT_ACTION,
       resource: "llm_gateway_key_policy",
       resourceId: String(apiKeyId),
       // detail 只记归因数字，绝不记请求 / 响应正文或密钥
-      detail: { apiKeyId, period, capMicroUsd, spendMicroUsd },
+      detail: {
+        apiKeyId,
+        period,
+        capMicroUsd,
+        spendMicroUsd,
+        estimateMicroUsd,
+        callerRef,
+        reason,
+      },
       result: "failure",
     });
     throw new LlmGatewayError("LLM_BUDGET_EXCEEDED", {
       period,
       capMicroUsd,
       spendMicroUsd,
+      estimateMicroUsd,
+      reason,
     });
+  }
+
+  /**
+   * 本次调用的成本上界（微美元）。
+   *
+   * 口径：
+   * - prompt：复用仓内现成的 `estimateInputTokens`（字符数 / 4，向上取整、至少 1，
+   *   多模态片段只计文本），与 AI 配额侧同源；
+   * - 输出：请求体 `max_tokens`；缺失 / 非正 / 非安全整数时按
+   *   {@link DEFAULT_PREAUTH_COMPLETION_TOKENS} 兜底。
+   *
+   * `pricingVersion === null` 即该目标模型无单价行，此时上界只能取 0。
+   */
+  private async estimateUpperBound(
+    request: BudgetGateRequest,
+  ): Promise<{ estimateMicroUsd: number; pricingMissing: boolean }> {
+    const promptTokens = estimateInputTokens([...(request.messages ?? [])]);
+    const maxTokens = request.maxTokens;
+    const completionTokens =
+      typeof maxTokens === "number" &&
+      Number.isSafeInteger(maxTokens) &&
+      maxTokens > 0
+        ? maxTokens
+        : DEFAULT_PREAUTH_COMPLETION_TOKENS;
+    const estimate = await this.estimateCostMicroUsd(
+      request.model ?? "",
+      promptTokens,
+      completionTokens,
+    );
+    return {
+      estimateMicroUsd: estimate.costMicroUsd,
+      pricingMissing: estimate.pricingVersion === null,
+    };
   }
 
   /** 管理面：读取全部模型单价。 */

@@ -169,6 +169,60 @@ export function scoreChunk(
   return score;
 }
 
+/* ─────────────────── 未复审降权口径（W40-11 / X-20） ─────────────────── */
+
+/**
+ * 「未复审」判定窗口：从未复审（`reviewed_at IS NULL`）**且**距上次修改超过
+ * 30 天，视为长期无人确认。
+ */
+export const KB_RETRIEVAL_UNREVIEWED_DAYS = 30;
+
+/**
+ * 降权系数（口径是**分数系数**，既不是排序权重也不是排除）。
+ *
+ * 为什么是 0.5 而不是 0 / 直接排除：知识库存量的 `reviewed_at` 全是 NULL
+ * （迁移 1790000000375 只加列、不回填），按「未审即不可检索」处理等于把整个
+ * 存量库从检索面抹掉；乘系数保留命中，只让「新写入 / 刚复审过」的文档排到
+ * 前面。系数 > 0，故不改变「是否命中」的判据（`score > 0` 的过滤在前）。
+ */
+export const KB_RETRIEVAL_UNREVIEWED_SCORE_FACTOR = 0.5;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** 时间列 → 毫秒；缺列 / 非法值返回 null（**不**当作陈旧）。 */
+function toEpochMs(value: Date | string | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  const ms =
+    value instanceof Date ? value.getTime() : new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * 未复审降权系数（纯函数，调用点只乘一次）。
+ *
+ * 口径：
+ *  - `reviewedAt` 非空 ⇒ 1（人工复审通过过，不降权）；
+ *  - `reviewedAt` 为空且 `updatedAt` 早于 now-30d ⇒ 未复审系数；
+ *  - `reviewedAt` 为空但 `updatedAt` 距今 ≤30d ⇒ 1（**新写入不降权**）；
+ *  - `updatedAt` 缺失 / 非法（旧投影、测试替身、未选该列）⇒ 1 —— 无法证明
+ *    陈旧时不得凭空扣分，降权只由**可读事实**触发。
+ *
+ * 只降权、不排除：见 `KB_RETRIEVAL_UNREVIEWED_SCORE_FACTOR` 的注释。
+ */
+export function reviewDecayFactor(
+  reviewedAt: Date | string | null | undefined,
+  updatedAt: Date | string | null | undefined,
+  now: Date,
+): number {
+  if (reviewedAt) return 1;
+  const updated = toEpochMs(updatedAt);
+  if (updated === null) return 1;
+  const age = now.getTime() - updated;
+  return age > KB_RETRIEVAL_UNREVIEWED_DAYS * DAY_MS
+    ? KB_RETRIEVAL_UNREVIEWED_SCORE_FACTOR
+    : 1;
+}
+
 /** 以首个命中词为中心裁剪展示片段，前后最多补 1/4 长度上下文。 */
 export function makeSnippet(
   text: string,

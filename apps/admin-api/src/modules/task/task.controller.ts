@@ -54,6 +54,8 @@ import { UpdateTaskDto } from "./dto/update-task.dto";
 import { TriggerTaskDto } from "./dto/trigger-task.dto";
 import { RollbackTaskDto } from "./dto/rollback-task.dto";
 import { BatchTaskIdsDto } from "./dto/batch-task.dto";
+// W40-8（r76 X-8）：执行级「本次改派」的请求体（可选目标执行器）。
+import { RetryExecutionDto } from "./dto/retry-execution.dto";
 import { ListTasksQueryDto } from "./dto/list-tasks-query.dto";
 // E-1: 任务定义导入/导出（契约 DTO 与运行时请求体）
 import { TaskExportPayloadDto } from "./dto/task-definition-export.dto";
@@ -1687,6 +1689,52 @@ export class TaskController {
       action: "task.killExecution",
       resource: "task_execution",
       resourceId: execId,
+      ip: req.ip,
+    });
+    return result;
+  }
+
+  /**
+   * W40-8（r76 X-8）：**本次改派重试**（body 可选 `executorId`）。
+   *
+   * 语义：「**这一次**执行换台重跑」，`tasks.executorId`（持久 pin）不动——改派只写
+   * 执行行的 `dispatch_override`（迁移 1790000000374）+ 重新入队。判据/幂等/补偿与
+   * 完整论证见 `retry-execution.collaborator.ts`（本方法只做接线）。
+   *
+   * 守卫与 kill / rollback 同档（都是**写**面）：`ownership` + 中档限流，服务层两条
+   * 断言（`assertCanWriteProjectAware` 落 `("task","write")`——ownership 拦截器成功
+   * 路径上要的就是它；`assertCanOperate` 保留 viewer 拒绝口径）。刻意**不**放宽。
+   */
+  // SEC-09: 中档限流（触发/执行干预写面，OPS_THROTTLE 默认 30/min）
+  @Throttle({ default: OPS_THROTTLE })
+  @WriteGuard("task", { scope: "ownership" })
+  @Post(":id/executions/:execId/retry")
+  @ApiOperation({ summary: "改派重试（仅本次执行）" })
+  @ApiParam({ name: "id", description: "任务 ID" })
+  @ApiParam({ name: "execId", description: "执行记录 ID" })
+  @ApiBody({ type: RetryExecutionDto, required: false })
+  @ApiCreatedResponse({ type: TaskExecutionResponseDto })
+  async retryExecution(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Param("execId", ParseUuidShapePipe) execId: string,
+    @Body() dto: RetryExecutionDto,
+    @CurrentUser() user: AuthUser,
+    @Req() req: Request,
+  ) {
+    const result = await this.taskService.retryExecution({
+      taskId: id,
+      executionId: execId,
+      dto,
+      user,
+    });
+    await this.audit.log({
+      userId: user?.id,
+      username: user?.username,
+      action: "task.retryExecution",
+      resource: "task_execution",
+      resourceId: execId,
+      // 审计要能回答「改到了哪台」，但不复制整份覆写（detail 是自由 jsonb）。
+      detail: { taskId: id, executorId: dto?.executorId ?? null },
       ip: req.ip,
     });
     return result;

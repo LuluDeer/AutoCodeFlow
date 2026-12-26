@@ -20,6 +20,9 @@ import { AgentApproval } from "./entities/agent-approval.entity";
 // 不登记时 `@Optional()` 会把它降级成 undefined，保留期清理就**静默不执行**
 // （一张永不清理的新表），这比抛装配错误危险得多。
 import { AgentEvent } from "./entities/agent-event.entity";
+// W40-1（r76 X-22）：工具调用**状态迁移**台账（append-only）。读面 provider 需要
+// `@InjectRepository(AgentToolCallEvent)`，故必须在这里登记。
+import { AgentToolCallEvent } from "./entities/agent-tool-call-event.entity";
 import { FunnelEvent } from "./entities/funnel-event.entity";
 // R305：opt-in 授权闸门的状态载体（默认不采集；双闸判定见 TelemetryOptinService）。
 import { TelemetryOptin } from "./entities/telemetry-optin.entity";
@@ -27,6 +30,8 @@ import { TelemetryOptin } from "./entities/telemetry-optin.entity";
 import { TaskExecution } from "../task/entities/task-execution.entity";
 import { Executor } from "../executor/entities/executor.entity";
 import { AgentSessionService } from "./runtime/agent-session.service";
+// W40-6：模型步成本的查价口（只读 model_prices，写入时算）。
+import { AgentStepCostService } from "./runtime/agent-step-cost.service";
 import { AgentBacklogService } from "./runtime/agent-backlog.service";
 import { AgentBacklogAutoReenqueueService } from "./runtime/agent-backlog-auto-reenqueue.service";
 import { AgentApprovalWakeupService } from "./runtime/agent-approval-wakeup.service";
@@ -40,6 +45,9 @@ import { AgentQueueIdleService } from "./runtime/agent-queue-idle.service";
 // 只读、不写任何状态；判定全部委托上面三个既有服务（不新造判据）。
 import { AgentQueueFactsService } from "./runtime/agent-queue-facts.service";
 import { AgentApprovalsService } from "./runtime/agent-approvals.service";
+// W40-1：工具调用状态迁移时间线（只读 provider；写入侧是纯函数，不经 DI 注入——
+// `agent-session.service.ts` 的构造器参数已在 size-caps 棘轮上顶格）。
+import { AgentToolCallTimelineService } from "./runtime/agent-tool-call-timeline.service";
 import { AgentBudgetService } from "./runtime/agent-budget.service";
 import {
   AgentRuntimeService,
@@ -147,6 +155,7 @@ import {
       AgentToolCall,
       AgentApproval,
       AgentEvent,
+      AgentToolCallEvent,
       FunnelEvent,
       TelemetryOptin,
       // R307：listener 回查用的执行行 / 执行器（只读；不改 exports）。
@@ -181,6 +190,8 @@ import {
   ],
   providers: [
     AgentSessionService,
+    // W40-6 / X-23：步骤成本查价口（只读 model_prices；失败即 NULL，不阻断写入）。
+    AgentStepCostService,
     // R202：与队列「对账」（积压判据的接线层）。独立 provider ——
     // 会话侧服务里需要 `@InjectQueue` 的都独立成 provider（session service 刻意不依赖队列）。
     AgentBacklogService,
@@ -203,6 +214,7 @@ import {
     // C10：把上面三个判据按「员工可读」的视角收窄（owner 过滤 + per-session 事实）。
     AgentQueueFactsService,
     AgentApprovalsService,
+    AgentToolCallTimelineService,
     // R309：全局会话级免审授权只读盘点（GET /agent/grants；独立 provider，不碰顶格 controller）。
     AgentGrantInventoryService,
     AgentBudgetService,
@@ -515,6 +527,27 @@ export class AgentModule implements OnModuleInit {
     // session 的第四段 sweep 从同一实例 drain 收敛；缺席即 fail-open。
     this.runtime.setDeferredSettleOutbox(this.deferredSettleOutbox);
     this.sessions.attachDeferredSettleOutbox(this.deferredSettleOutbox);
+    // W40-6 / X-23：步骤成本的查价口（runtime 只认「一次查价」的签名）。
+    // 装配在 onModuleInit 同 toolExecutor/enqueueLlmResume；resolve 自身永不抛出。
+    // 解析失败 ⇒ 端口留空 ⇒ costMicroUsd 恒 NULL（读面「未记录」），绝不因为
+    // 「价目查不了」让整个模块起不来。
+    try {
+      const stepCost = this.moduleRef.get(AgentStepCostService, {
+        strict: false,
+      });
+      // 形状校验：拿到的不是查价口（替身/错装配）就当场留空，绝不让一个
+      // 「没有 resolve」的对象在写步时抛进主链。
+      if (typeof stepCost?.resolve !== "function") {
+        throw new Error("AgentStepCostService.resolve 不可用");
+      }
+      this.runtime.stepCostResolver = (input) => stepCost.resolve(input);
+    } catch (err: unknown) {
+      this.runtime.stepCostResolver = null;
+      this.logger.warn(
+        `AgentStepCostService 未装配（步骤成本记 NULL，读面显示「未记录」）: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
     // GAP-3：LLM 瞬态耗尽的自动续跑出队口——agent-jobs delayed job（60s）。
     //
     // jobId 固定为「会话 id + 用途」：同一会话重复收敛（重试耗尽与并发判定

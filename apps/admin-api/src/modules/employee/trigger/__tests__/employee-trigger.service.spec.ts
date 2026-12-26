@@ -138,6 +138,9 @@ describe("EmployeeTriggerService", () => {
     triggerRuns = {
       startRun: jest.fn(async () => ({ id: "run-1" })),
       finishRun: jest.fn(async () => undefined),
+      // W40-7 预算闸：放行（这里测的是扫描/推进，不是预算）。缺了这个桩，
+      // 闸调用会抛 TypeError 被 catch 当成业务失败，execute 永远不被执行。
+      guardBudget: jest.fn(async () => undefined),
       recordAttempt: jest.fn(async () => undefined),
       registerSuccess: jest.fn(async () => undefined),
       registerFailure: jest.fn(async () => undefined),

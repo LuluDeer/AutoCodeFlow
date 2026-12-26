@@ -28,6 +28,11 @@ export default {
   'knowledgeBase.visibility.project': '项目',
   'knowledgeBase.visibility.authenticated': '全员可见',
 
+  'knowledgeBase.sensitivity.public': '公开',
+  'knowledgeBase.sensitivity.internal': '内部',
+  'knowledgeBase.sensitivity.confidential': '机密（禁止外部分享）',
+  'knowledgeBase.sensitivity.unmarked': '未标注（按内部处理）',
+
   'knowledgeBase.form.createTitle': '新建知识文档',
   'knowledgeBase.form.editTitle': '编辑知识文档',
   'knowledgeBase.form.title': '标题',

@@ -5,6 +5,9 @@ import {
   Index,
   PrimaryGeneratedColumn,
 } from "typeorm";
+// W40-6：微美元列的 bigint ↔ number transformer 复用网关侧的唯一实现
+// （model-price.entity.ts）。写第二份会让同一笔金额在两个读面差一个数量级。
+import { microUsdTransformer } from "../../llm-gateway/entities/model-price.entity";
 
 /**
  * P2：Agent 的一步（一次「消息 → 模型响应」）。
@@ -119,6 +122,45 @@ export class AgentStep {
 
   @Column({ type: "varchar", length: 64, nullable: true })
   model: string | null;
+
+  /**
+   * W40-6 / X-23：本步的 **LLM 成本**（微美元整数；1 USD = 1_000_000）。
+   *
+   * 为什么在**写入时**算而不是读报表时算：`model_prices` 的单价会变（调价、
+   * 换模型），而「这一步当时花了多少」是已发生的事实。事后按今天的单价反算只会
+   * 得到一个看起来精确的错数，且错得无法察觉——成本曲线随每次调价集体跳变，
+   * 把「改 prompt 之后质量掉了」污染成「单价变了」。
+   *
+   * 口径与 W16-2 的 `llm_gateway_call_logs."costMicroUsd"` **逐字一致**
+   * （bigint 微美元 + 同一个 `microUsdTransformer`），并且复用同一份向上取整实现
+   * （`cost-attribution.pricing` 的 `computeCallCostMicroUsd`）：两个写入口用两套
+   * 取整规则，会让同一笔调用在两个读面显示不同金额。
+   *
+   * **NULL = 未记录**（读面显示「未记录」，绝不当 0 展示），三种来源：
+   *   · 存量行（迁移 1790000000373 之前写入，未回填——回填只能用今天的价重算，
+   *     那正是本列要避免的错数）；
+   *   · 查不到单价（`model_prices` 没有该 provider/model）——「不知道多少钱」
+   *     与「不花钱」是两种事实；
+   *   · 非模型步（user / tool 步没有 LLM 调用，也没有 token）。
+   * 有值就代表**真的算过**：0 也只表示「算出来确实是 0」。
+   */
+  @Column({ type: "bigint", nullable: true, transformer: microUsdTransformer })
+  costMicroUsd: number | null;
+
+  /**
+   * W40-6 / X-23：本步所用 **system prompt 的版本标识**（varchar(64)）。
+   *
+   * 值域三态（判据都在 `runtime/agent-step-meta.ts`）：
+   *   · `NULL`                = 没记录（迁移 1790000000373 之前的存量行）；
+   *   · `unversioned`         = 记了，但当时拿不到版本标识；
+   *   · 其它字符串             = 未来接入的真实版本标识。
+   *
+   * 仓内此前**没有** prompt 版本概念：`agent-prompt-registry.ts` 只按会话 kind
+   * 分派文本、不携带版本号，所以新写入的模型步统一记 `unversioned`，并把「后续
+   * 怎么接（注册表加 version / 内容摘要）」写在 meta 文件的常量注释里。
+   */
+  @Column({ type: "varchar", length: 64, nullable: true })
+  promptVersion: string | null;
 
   /**
    * 上下文压缩后留下的阶段性小结（P2 §4.3）。

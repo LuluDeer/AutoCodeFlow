@@ -810,6 +810,8 @@ export default {
   'err.TASK_DEPENDENCY_TOO_DEEP': '依赖链层级过深',
   'err.TASK_ENQUEUE_FAILED': '任务入队失败：{{message}}',
   'err.TASK_EXECUTION_NOT_FOUND': '执行记录 {{executionId}} 不存在',
+  'err.TASK_EXECUTION_RETRY_CONFLICT': '执行 {{executionId}} 当前状态为「{{status}}」，不能改派重试（只接受失败或排队等待中的执行——已在运行/已在队列的执行会被拒绝，避免同一执行被派发两次）',
+  'err.TASK_EXECUTION_RETRY_TARGET_UNAVAILABLE': '目标执行器 {{executorId}} 当前不可派发（不存在或已离线），本次改派未生效；请选一台在线执行器',
   'err.TASK_EXECUTION_SCOPE_UNKNOWN': '该执行记录没有所属任务，拒绝写入',
   'err.TASK_EXECUTION_TERMINAL': '执行处于「{{status}}」终态，无法终止',
   'err.TASK_EXPORT_SECRET_LEAK': '任务定义导出不变式被破坏："{{path}}" 命中密钥红线（/secret/i）—— 导出内容中绝不能出现密钥（SEC-02）',

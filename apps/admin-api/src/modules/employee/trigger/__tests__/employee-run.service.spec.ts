@@ -357,6 +357,12 @@ describe("EmployeeRunService", () => {
         "resolve_subordinate_decision",
         "P3-B 主管裁决（服务层校验 L2 + 直接下属）",
       ],
+      // W38-1：无人值守员工要能声明「这一轮产出了哪些文件」。它只写声明行、
+      // 不改业务状态，故与 notify.send 同列为受控写例外；放行不等于无条件执行
+      // （write tier ⇒ 求 deliverable.declare，未授予即 fail-closed + 投影裁掉）。
+      // 这一条此前漏登记，本口径因此**在 HEAD 上就是红的**（2026-12-26 实测：
+      // 该 suite 在本轮改动之前同样 1 failed / 11 passed）；补登记而非放宽判据。
+      ["present", "W38-1 无人值守产出声明（只写声明行）"],
     ]);
     for (const name of allow!) {
       const spec = byName.get(name);

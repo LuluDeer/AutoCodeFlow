@@ -8,6 +8,14 @@
 /** 可见范围三档（与后端 KbDocVisibility 同值域）。 */
 export type KbDocVisibility = 'private' | 'project' | 'authenticated';
 
+/**
+ * 敏感级三档（与后端 KbDocSensitivity 同值域，W40-11）。
+ *
+ * 后端列可空：`null` = 存量未标注，语义等价 `internal`（展示与判定都按它归一，
+ * 但**不**把 null 改写成 internal 再回传，否则「标过没有」的信息就丢了）。
+ */
+export type KbDocSensitivity = 'public' | 'internal' | 'confidential';
+
 /** 知识文档响应行。 */
 export interface KbDoc {
   id: string;
@@ -16,6 +24,8 @@ export interface KbDoc {
   folder: string;
   tags: string[];
   visibility: KbDocVisibility;
+  /** 敏感级；null = 未标注（按 internal 展示）。confidential 禁止外部分享。 */
+  sensitivity: KbDocSensitivity | null;
   projectId: string | null;
   aclUserIds: number[];
   ownerUserId: number;
@@ -64,6 +74,8 @@ export interface CreateKbDocInput {
   folder?: string;
   tags?: string[];
   visibility: KbDocVisibility;
+  /** 敏感级；不传 = null（后端不替调用方猜档位）。 */
+  sensitivity?: KbDocSensitivity | null;
   projectId?: string;
   aclUserIds?: number[];
 }

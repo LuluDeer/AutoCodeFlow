@@ -13,7 +13,7 @@ import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import type { AuditService } from "../../audit/audit.service";
 import { UserRole } from "../../users/entities/user.entity";
-import { KbDoc } from "../entities/kb-doc.entity";
+import { KbDoc, normalizeKbDocSensitivity } from "../entities/kb-doc.entity";
 import { KbDocVersion } from "../entities/kb-doc-version.entity";
 import { KbDocService, escapeLikePattern } from "../kb-doc.service";
 import { normalizeAcl, normalizeTags } from "../kb-doc.service";
@@ -30,6 +30,7 @@ function makeDoc(over: Partial<KbDoc> = {}): KbDoc {
     folder: "人事/考勤",
     tags: ["考勤"],
     visibility: "private",
+    sensitivity: null,
     projectId: null,
     aclUserIds: [],
     ownerUserId: OWNER,
@@ -37,6 +38,7 @@ function makeDoc(over: Partial<KbDoc> = {}): KbDoc {
     updatedByUserId: OWNER,
     createdAt: new Date("2026-12-24"),
     updatedAt: new Date("2026-12-24"),
+    reviewedAt: null,
     archivedAt: null,
     ...over,
   };
@@ -206,6 +208,31 @@ describe("KbDocService · 写面授权与乐观锁", () => {
     expect(qb.execute).toHaveBeenCalledTimes(1);
   });
 
+  it("sensitivity：缺省落 NULL（读面按 internal），显式传入按值落库", async () => {
+    // 缺省：DTO 不带 sensitivity ⇒ 不替调用方猜档位，落 NULL。
+    const a = makeRepoBound();
+    await a.service.create(
+      { title: "考勤口径", content: "正文", visibility: "authenticated" },
+      { id: OWNER, role: UserRole.USER },
+    );
+    expect(a.repo.create.mock.calls[0][0]).toMatchObject({ sensitivity: null });
+
+    // 显式：confidential 原样落到实体（分享闸与检索前缀都读这一列）。
+    const b = makeRepoBound();
+    await b.service.create(
+      {
+        title: "并购尽调",
+        content: "正文",
+        visibility: "private",
+        sensitivity: "confidential",
+      },
+      { id: OWNER, role: UserRole.USER },
+    );
+    expect(b.repo.create.mock.calls[0][0]).toMatchObject({
+      sensitivity: "confidential",
+    });
+  });
+
   it("创建成功：事务内写 version=1 文档行 + version=1 快照", async () => {
     const auditLog = jest.fn().mockResolvedValue(undefined);
     const { service, repo, versionRepo, em } = makeRepoBound({
@@ -247,6 +274,13 @@ describe("纯函数", () => {
   it("normalizeAcl：正整数、去重", () => {
     expect(normalizeAcl([3, 3, 0, -1, 7])).toEqual([3, 7]);
     expect(normalizeAcl(undefined)).toEqual([]);
+  });
+
+  it("normalizeKbDocSensitivity：NULL / undefined ⇒ internal，已标注原样", () => {
+    expect(normalizeKbDocSensitivity(null)).toBe("internal");
+    expect(normalizeKbDocSensitivity(undefined)).toBe("internal");
+    expect(normalizeKbDocSensitivity("public")).toBe("public");
+    expect(normalizeKbDocSensitivity("confidential")).toBe("confidential");
   });
 
   it("escapeLikePattern：转义反斜杠 / % / _", () => {

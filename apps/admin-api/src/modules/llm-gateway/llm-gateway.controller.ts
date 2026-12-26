@@ -24,7 +24,10 @@ import { WriteGuard } from "../../common/decorators/write-guard.decorator";
 import { AiService, type MultimodalRequest } from "../ai/ai.service";
 import { LlmGatewayAliasService } from "./llm-gateway-alias.service";
 import { LlmGatewayPolicyService } from "./llm-gateway-policy.service";
-import { LlmGatewayBudgetService } from "./llm-gateway-budget.service";
+import {
+  LLM_GATEWAY_PRICING_MISSING_HEADER,
+  LlmGatewayBudgetService,
+} from "./llm-gateway-budget.service";
 import { LlmGatewayRoutingService } from "./llm-gateway-routing.service";
 import { LlmGatewayRoutingVariantsService } from "./llm-gateway-routing-variants.service";
 import type { LlmGatewayRoutingReason } from "./llm-gateway-routing-variants";
@@ -202,9 +205,19 @@ export class LlmGatewayController {
         });
       }
 
-      // 预算熔断：cap 为 NULL 放行；超限落 rate_limited 台账并抛 429（OpenAI 错误体）。
+      // 预算闸（X-14）：账本已到顶，或加上本次调用的预估上界就越界 ⇒ 落
+      // rate_limited 台账并抛 429（OpenAI 错误体）；cap 为 NULL 时放行。
+      let pricingMissing = false;
       try {
-        await this.budget.checkCap(principal.apiKeyId, policy);
+        const gate = await this.budget.checkCap(principal.apiKeyId, policy, {
+          // callerRef 归因：解析后的 provider/model 目标，与事后记账同源。
+          model: effective.providerId
+            ? `${effective.providerId}/${effective.model}`
+            : effective.model,
+          maxTokens: body.max_tokens,
+          messages,
+        });
+        pricingMissing = gate.pricingMissing;
       } catch (err) {
         if (
           err instanceof LlmGatewayError &&
@@ -223,6 +236,12 @@ export class LlmGatewayController {
           });
         }
         throw err;
+      }
+
+      if (pricingMissing) {
+        // 单价缺失：本次仍按账本放行（没有单价就估不出上界），但不再静默——
+        // 用响应头告诉客户端这一笔不会被计入成本，服务端同时已落 warn 日志。
+        res.setHeader(LLM_GATEWAY_PRICING_MISSING_HEADER, "1");
       }
 
       // 在途并发闸：PG 原子认领，请求结束 finally 释放（不超卖 / 不泄漏）。

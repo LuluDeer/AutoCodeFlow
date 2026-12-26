@@ -314,6 +314,22 @@ export class AgentStepDto {
 
   @ApiProperty({
     nullable: true,
+    description:
+      "本步 LLM 成本（微美元整数，写入时按当次单价算）。NULL = 未记录：" +
+      "存量行 / 查不到单价 / 非模型步——读面必须显示「未记录」，绝不当 0 展示",
+  })
+  costMicroUsd: number | null;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      "本步所用 system prompt 的版本标识。NULL = 未记录（存量行）；" +
+      "unversioned = 记了但当次没有版本标识",
+  })
+  promptVersion: string | null;
+
+  @ApiProperty({
+    nullable: true,
     description: "压缩后的步骤摘要（保留分级）",
   })
   summary: string | null;

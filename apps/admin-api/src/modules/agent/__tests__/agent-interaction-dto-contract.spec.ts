@@ -53,9 +53,11 @@ describe("AgentMessageResponseDto 三值 action + 可选 reason", () => {
 
   it("postMessage 原样透出 stream 的 action/reason，不改形", async () => {
     const sendMessageAndResume = jest.fn(async () => rejected);
-    const ctl = new AgentInteractionController({
-      sendMessageAndResume,
-    } as never);
+    const ctl = new AgentInteractionController(
+      { sendMessageAndResume } as never,
+      // W40-1：时间线读面是第二个依赖（本 spec 不触达它）。
+      {} as never,
+    );
 
     const out = await ctl.postMessage(SID, { content: "补充一个目标" }, {
       username: "admin",
@@ -83,9 +85,11 @@ describe("AgentMessageResponseDto 三值 action + 可选 reason", () => {
       deduplicated: true,
     };
     const sendMessageAndResume = jest.fn(async () => deduplicated);
-    const ctl = new AgentInteractionController({
-      sendMessageAndResume,
-    } as never);
+    const ctl = new AgentInteractionController(
+      { sendMessageAndResume } as never,
+      // W40-1：时间线读面是第二个依赖（本 spec 不触达它）。
+      {} as never,
+    );
 
     const out = await ctl.postMessage(
       SID,

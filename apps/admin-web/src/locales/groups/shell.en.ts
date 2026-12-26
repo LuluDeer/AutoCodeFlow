@@ -162,6 +162,7 @@ export default {
   'nav.employeeDecisions': 'Pending decisions',
   'nav.employeeQuotaLayers': 'Quota layers',
   'nav.employeeCostReport': 'Cost visibility',
+  'nav.employeeMyUsage': 'My usage',
   'nav.fromVideo': 'SOP from video',
   'nav.group.applications': 'Apps',
   'nav.group.execution': 'Execution Center',
@@ -277,6 +278,8 @@ export default {
     'Configure session quota overrides by user, employee, or node',
   'palette.pageNav.employeeCostReportDesc':
     'Inspect cost events and daily trends by work item or run (read-only)',
+  'palette.pageNav.employeeMyUsageDesc':
+    'Used today, used this month, and remaining quota for employees granted to you (RU)',
   'palette.pageNav.fromVideoDesc': 'Upload a screen recording to draft an SOP',
   'palette.pageNav.nodesDesc': 'Device nodes and lifecycle status',
   'palette.pageNav.orchestrationGraphsDesc':

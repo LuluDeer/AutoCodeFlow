@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useState } from 'react';
-// RunDetail = 生成 DTO + 未生成的 waitingOn / waitingNodes；仍是 RunDto 的子类型。
+// RunDetail 现等价于生成 OrchestrationRunDto（waitingOn / waitingNodes 已进合同）。
 import type { RunDetail, TraceSpan } from './api';
 import { getOrchestrationApi } from './view';
 

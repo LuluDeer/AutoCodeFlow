@@ -2488,6 +2488,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/sessions/{id}/tool-calls/{rowId}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 工具调用的状态迁移时间线
+         * @description 按 seq 升序返回该次调用每一次状态迁移（迁移前状态 → 迁移后状态）、发生时刻与上下文（{ source, error }：写入来源与本次迁移是否带错误文案）。只含迁移 1790000000372 上线后的迁移，存量调用返回空数组；返回值用 found 区分「这条调用不存在」与「存在但没有记录过迁移」。
+         */
+        get: operations["AgentInteractionController_toolCallTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/spill": {
         parameters: {
             query?: never;
@@ -7328,6 +7348,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees/{id}/deliverables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 某员工过去 N 天交付了什么（按时间倒序；ADMIN 或有效授权持有者） */
+        get: operations["EmployeeDeliverablesController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees/{id}/grants": {
         parameters: {
             query?: never;
@@ -7553,6 +7590,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees/{id}/offboarding-checklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 员工归档停机盘点（只读：在办工作项 / 未收尾委派 / 未决请示 / 启用章程 / 有效租约） */
+        get: operations["EmployeeOffboardingController_getChecklist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees/{id}/reports": {
         parameters: {
             query?: never;
@@ -7681,6 +7735,23 @@ export interface paths {
         };
         /** 导出员工使用情况 CSV（时间窗过滤，上限 10000 行，有痕截断） */
         get: operations["EmployeeController_exportUsageCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/usage/self": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 我的用量（今日已用 / 本月已用 / 剩余额度，单位 RU）：本人被授权的员工可读，ADMIN 可读任意 */
+        get: operations["EmployeeSelfUsageController_getSelfUsage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8392,6 +8463,26 @@ export interface paths {
          * @description ARCH-32：pull 模式执行器（位于 NAT 后、无入站可达性）通过长轮询本端点接收派发载荷。最多阻塞 waitMs（服务端会做上限钳制），返回 { task }——队列为空时为 null。
          */
         post: operations["ExecutorController_pullDispatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executors/pull/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 上报 pull 领取回执（已领取）
+         * @description W38-3：pull 执行器在 acceptExecution 成功后上报「已领取」（{executionId, attemptSeq, claimedAt} + 与 pull/heartbeat 同样的 address 身份字段）。幂等：同一 (executionId, attemptSeq) 重复上报返回 200 + changed=false；只接受 RUNNING 且 attemptSeq 相符的行，否则 409；execution 不存在 404。
+         */
+        post: operations["ExecutorController_ackPullClaim"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11432,7 +11523,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** run 状态 + 全部 node_run */
+        /** run 状态 + 全部 node_run（P1-4 追加只读 waitingOn/waitingNodes） */
         get: operations["OrchestrationRunController_getRun"];
         put?: never;
         post?: never;
@@ -13633,6 +13724,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tasks/{id}/executions/{execId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 改派重试（仅本次执行） */
+        post: operations["TaskController_retryExecution"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tasks/{id}/export": {
         parameters: {
             query?: never;
@@ -15777,12 +15885,16 @@ export interface components {
         };
         AgentStepDto: {
             content: string | null;
+            /** @description 本步 LLM 成本（微美元整数，写入时按当次单价算）。NULL = 未记录：存量行 / 查不到单价 / 非模型步——读面必须显示「未记录」，绝不当 0 展示 */
+            costMicroUsd: number | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: uuid */
             id: string;
             latencyMs: number;
             model: string | null;
+            /** @description 本步所用 system prompt 的版本标识。NULL = 未记录（存量行）；unversioned = 记了但当次没有版本标识 */
+            promptVersion: string | null;
             provider: string | null;
             /** @description 提供方暴露的推理通道内容 */
             reasoning: string | null;
@@ -15872,6 +15984,28 @@ export interface components {
             /** @enum {string} */
             tier: "read" | "write" | "dangerous";
             toolName: string;
+        };
+        AgentToolCallTimelineEventDto: {
+            /** @description 迁移上下文 { source, error }：写入来源（record/update/approval_settle）与本次迁移是否带错误文案；null = 未记录 */
+            detail: Record<string, never> | null;
+            /** @description 迁移前状态；null = 写入时无从得知（首次插入无前驱，或该次更新没有声明期望状态） */
+            fromStatus: string | null;
+            /** @description 迁移发生时刻（ISO8601；与 stateChangedAt 同源） */
+            occurredAt: string;
+            /** @description 本次调用内的迁移序号（从 1 起；按它升序即真实发生顺序，缺号表示那一行事件写入失败被 fail-open 掉了） */
+            seq: number;
+            /** @description 迁移后状态（与 agent_tool_calls.status 同一词表） */
+            toStatus: string;
+        };
+        AgentToolCallTimelineResponseDto: {
+            /** @description 按 seq 升序的状态迁移序列（只含迁移 1790000000372 之后发生的迁移） */
+            events: components["schemas"]["AgentToolCallTimelineEventDto"][];
+            /** @description 该会话里是否存在这条工具调用台账行；false 时 events 必为空 */
+            found: boolean;
+            /** @description 工具调用台账行 id（agent_tool_calls.id） */
+            toolCallId: string;
+            /** @description 事件数超过单页上限（默认 200）时截断：true = 只返回最早的那一页（按 seq 升序），更晚的迁移未返回 */
+            truncated: boolean;
         };
         AgentTriggerConfigDto: {
             /** @description 定时环境巡检开关 */
@@ -18510,7 +18644,7 @@ export interface components {
              * @default all
              * @enum {string}
              */
-            sourceScope?: "all" | "agent_approval" | "employee_grant_request";
+            sourceScope?: "all" | "agent_approval" | "employee_grant_request" | "employee_decision";
             /** @description 生效开始时刻（ISO 8601） */
             startsAt: string;
         };
@@ -18688,6 +18822,11 @@ export interface components {
             fromEmployeeId: string;
             /** @description 交接上下文 / 背景说明（必填） */
             handoffNote: string;
+            /**
+             * Format: uuid
+             * @description 父委派单 id（可选）：填了就接在那条委派之后——继承链根、层级 +1，并受链深上限与链内回环判据约束；不填自成一链（链根为自身）
+             */
+            parentDelegationId?: string;
             /** @description 委派标题 */
             title: string;
             /**
@@ -19066,6 +19205,11 @@ export interface components {
              * @description visibility=project 时必填
              */
             projectId?: string;
+            /**
+             * @description 敏感级：public / internal / confidential；不传为 NULL（读面按 internal，confidential 禁止外部分享）
+             * @enum {string}
+             */
+            sensitivity?: "public" | "internal" | "confidential";
             /** @description 标签数组（字符串） */
             tags?: string[];
             /** @description 文档标题 */
@@ -19982,6 +20126,8 @@ export interface components {
             /** Format: date-time */
             decidedAt?: string | null;
             decidedByUserId?: number | null;
+            /** @description 链内层级，含链根从 1 起 */
+            depth: number;
             /** @description 最近派发失败脱敏摘要 */
             dispatchLastError?: string | null;
             /**
@@ -20016,8 +20162,12 @@ export interface components {
              * @description 编排运行 id
              */
             orchestrationRunId?: string | null;
+            /** Format: uuid */
+            parentDelegationId?: string | null;
             rejectReason?: string | null;
             returnReason?: string | null;
+            /** Format: uuid */
+            rootId?: string | null;
             /** @enum {string} */
             status: "pending" | "accepted" | "completed" | "rejected" | "cancelled";
             title: string;
@@ -20056,6 +20206,8 @@ export interface components {
             /** Format: date-time */
             decidedAt?: string | null;
             decidedByUserId?: number | null;
+            /** @description 链内层级，含链根从 1 起 */
+            depth: number;
             /** @description 最近派发失败脱敏摘要 */
             dispatchLastError?: string | null;
             /**
@@ -20089,8 +20241,12 @@ export interface components {
              * @description 编排运行 id
              */
             orchestrationRunId?: string | null;
+            /** Format: uuid */
+            parentDelegationId?: string | null;
             rejectReason?: string | null;
             returnReason?: string | null;
+            /** Format: uuid */
+            rootId?: string | null;
             /** @enum {string} */
             status: "pending" | "accepted" | "completed" | "rejected" | "cancelled";
             title: string;
@@ -20580,7 +20736,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            scope: "work_item" | "run";
+            scope: "work_item" | "run" | "node_run" | "assigned_employee";
             /** Format: uuid */
             scopeId: string;
             /** Format: uuid */
@@ -20597,7 +20753,7 @@ export interface components {
             /** @description 该 scope 的事件条数 */
             count: number;
             /** @enum {string} */
-            scope: "work_item" | "run";
+            scope: "work_item" | "run" | "node_run" | "assigned_employee";
             /** @description 该 scope 的金额合计（RU） */
             totalRu: number;
         };
@@ -20668,6 +20824,44 @@ export interface components {
             subjectType: string;
             /** Format: uuid */
             threadId?: string | null;
+        };
+        EmployeeDeliverableItemDto: {
+            /** @description 新增行数（二进制/超大文件为 0） */
+            added: number;
+            /** @description 是否二进制（true 时 added/deleted 恒为 0，不是「空改动」） */
+            binary: boolean;
+            /** @description 写入时刻（ISO 8601） */
+            createdAt: string;
+            /** @description 删除行数（二进制/超大文件为 0） */
+            deleted: number;
+            /** @description 给人看的短标签（可空） */
+            display: string | null;
+            /** @description 规范化后的交付文件路径 */
+            path: string;
+            /**
+             * Format: uuid
+             * @description 产出它的会话 id
+             */
+            sessionId: string;
+            /**
+             * @description 来源：declared = present 声明的交付；changed = 工作区变更判定
+             * @enum {string}
+             */
+            source: "declared" | "changed";
+            /** @description 会话内轮次序号（从 1 起） */
+            turnSeq: number;
+        };
+        EmployeeDeliverablesPageDto: {
+            /** @description 按时间倒序 */
+            data: components["schemas"]["EmployeeDeliverableItemDto"][];
+            /** @description 钳制后的窗口天数 */
+            days: number;
+            /** @description 钳制后的单页条数 */
+            limit: number;
+            /** @description 钳制后的跳过条数 */
+            offset: number;
+            /** @description 同窗口（days）内的真实总行数，不是当前页行数 */
+            total: number;
         };
         EmployeeDeskCapabilityDto: {
             /** @description 能力 key（Capability.key） */
@@ -21364,6 +21558,32 @@ export interface components {
             pageSize: number;
             total: number;
         };
+        EmployeeSelfUsageResponseDto: {
+            /** @description 统计截止时刻（响应生成时间，ISO 时间串） */
+            asOf: string;
+            /** @description 员工 ID（uuid） */
+            employeeId: string;
+            /** @description 本月窗口起点（UTC 月首 00:00 的 ISO 时间串） */
+            monthFrom: string;
+            /** @description 固定三行：usedToday / usedThisMonth / remainingQuota */
+            rows: components["schemas"]["EmployeeSelfUsageRowDto"][];
+            /** @description 今日窗口起点（UTC 当日 00:00 的 ISO 时间串） */
+            todayFrom: string;
+            /**
+             * @description 金额单位（与既有成本读面一致）
+             * @enum {string}
+             */
+            unit: "RU";
+        };
+        EmployeeSelfUsageRowDto: {
+            /** @description 该行金额（RU，最多 4 位小数）。remainingQuota 在该员工层没有生效预算分配时为 null（不是 0：0 代表「有分配但已用完」） */
+            amountRu: number | null;
+            /**
+             * @description 行的语义键：usedToday（今日已用）/ usedThisMonth（本月已用）/ remainingQuota（剩余额度）
+             * @enum {string}
+             */
+            key: "usedToday" | "usedThisMonth" | "remainingQuota";
+        };
         EmployeeSessionArchiveDto: {
             /** Format: date-time */
             archivedAt: string;
@@ -21598,6 +21818,8 @@ export interface components {
             idempotencyKey: string;
             /** @description 节点实例 id；省略时取 run 内首个在途节点 */
             nodeRunId?: string;
+            /** @description 超出人工重跑配额时的显式理由（P1-1）：未超配额可省略；超配额时缺失 ⇒ 409（human_retry_rationale_required） */
+            rationale?: string;
             /** @description 干预理由（必填，审计留痕） */
             reason: string;
             /** @description run id；节点路由可省略，由 nodeRunId 反查 */
@@ -22849,6 +23071,41 @@ export interface components {
             /** @description 达到上限时为 true —— items 只是前缀，total 才是真实总数 */
             truncated: boolean;
         };
+        ExecutorPullAckDto: {
+            /**
+             * @description 执行器注册地址（与 pull/heartbeat 同一身份键）
+             * @example http://10.0.0.5:9100
+             */
+            address: string;
+            /**
+             * @description 领取世代：与 pull 载荷里的 attemptSeq 一致，且等于执行行当前 attemptSeq
+             * @example 0
+             */
+            attemptSeq: number;
+            /**
+             * @description 执行器本地账本记下的领取时刻（epoch 毫秒）
+             * @example 1766800000000
+             */
+            claimedAt: number;
+            /** @description 稳定设备指纹（可选；与 pull 同一身份消歧字段） */
+            deviceFingerprint?: string;
+            /**
+             * @description 本次领取的 executionId（pull 响应 task.executionId）
+             * @example 0e4a3a1e-6f4a-4a5f-9d0f-0b8f2f9e5a11
+             */
+            executionId: string;
+            /** @description 执行器自报的行 id（可选；与 pull 同一歧义态候选提示） */
+            executorId?: string;
+        };
+        ExecutorPullAckResponseDto: {
+            /** @description 本次回执的尝试世代 */
+            attemptSeq: number;
+            /** @description true = 本次真的写了回执；false = 同一世代已 ack（幂等重放，affected=0） */
+            changed: boolean;
+            executionId: string;
+            /** @example true */
+            success: boolean;
+        };
         ExecutorPullDto: {
             /**
              * @description 执行器注册地址（与心跳一致）
@@ -24069,6 +24326,8 @@ export interface components {
             idempotencyKey: string;
             /** @description 节点实例 id；省略时取 run 内首个在途节点 */
             nodeRunId?: string;
+            /** @description 超出人工重跑配额时的显式理由（P1-1）：未超配额可省略；超配额时缺失 ⇒ 409（human_retry_rationale_required） */
+            rationale?: string;
             /** @description 干预理由（必填，审计留痕） */
             reason: string;
             /** @description run id；节点路由可省略，由 nodeRunId 反查 */
@@ -24123,6 +24382,11 @@ export interface components {
              * @description 所属项目 id（project 可见时非空）
              */
             projectId?: string;
+            /**
+             * @description 敏感级；NULL 表示未标注，客户端按 internal 展示
+             * @enum {string|null}
+             */
+            sensitivity?: "public" | "internal" | "confidential" | null;
             /** @description 标签数组 */
             tags: string[];
             /** @description 标题 */
@@ -25304,6 +25568,28 @@ export interface components {
             /** @description 离职原因（≤200 字符，只写入审计，不落用户表） */
             reason?: string;
         };
+        OffboardingChecklistDto: {
+            /** @description 生效中的授权数（employee_grant.status = active）；归档会把这些行改成 revoked */
+            activeGrants: number;
+            /** @description 与 liveLeases 同源同值（既有五个数字里的旧字段名，保留兼容；新读面请用 liveLeases） */
+            activeLeases: number;
+            /** Format: uuid */
+            employeeId: string;
+            /** @description 启用中的值守章程数（employee_duty_charters.enabled） */
+            enabledCharters: number;
+            /** @description 仍有效的租约数（该员工编排节点运行持有且 expires_at > now 的 resource_lease 行；会话面租约无员工归属，不计入）；归档会把这些行置过期 */
+            liveLeases: number;
+            /** @description 未收尾委派数（pending / accepted，委派方与接收方双向计入） */
+            openDelegations: number;
+            /** @description 在办工作项数（state 非终态 done / cancelled） */
+            openWorkItems: number;
+            /** @description 未决请示数（employee_decision.status = proposed） */
+            pendingDecisions: number;
+            /** @description 挂在该员工名下的配额层行数（employee_quota_layer 里 scope = employee 且 scope_id = 该员工）；归档**不删**配额层，这一项只用于提醒人工清理 */
+            quotaLayers: number;
+            /** @description 员工当前生命周期状态（draft / published / archived） */
+            status: string;
+        };
         OffboardingReportDto: {
             /** @description 报告生成时间（ISO 8601） */
             createdAt: string;
@@ -25636,6 +25922,10 @@ export interface components {
             state: string;
             /** @description 跨 run trace ID */
             traceId: string;
+            /** @description P1-4：当前在等待的节点（只读派生；无等待 ⇒ []，只含 waitingOnKind 非 null 的节点） */
+            waitingNodes?: components["schemas"]["OrchestrationWaitingNodeDto"][];
+            /** @description P1-4：run 级等待摘要（只读派生，不改 state；无等待节点 / run 已终态 ⇒ null） */
+            waitingOn?: components["schemas"]["OrchestrationRunWaitingOnDto"] | null;
         };
         OrchestrationRunListItemDto: {
             /** Format: date-time */
@@ -25653,6 +25943,37 @@ export interface components {
             page: number;
             pageSize: number;
             total: number;
+        };
+        OrchestrationRunWaitingOnDto: {
+            /**
+             * Format: uuid
+             * @description 主等待节点定义 ID
+             */
+            nodeId: string;
+            /**
+             * Format: uuid
+             * @description 主等待节点实例 ID
+             */
+            nodeRunId: string;
+            /** @description 主等待节点是否已过 SLA（口径同上） */
+            overdue: boolean;
+            /**
+             * Format: date-time
+             * @description 主等待节点本次等待的可见起点；未知 ⇒ null
+             */
+            since?: string | null;
+            /**
+             * Format: date-time
+             * @description 主等待节点的 SLA 截止时刻；缺失 ⇒ null
+             */
+            slaAt?: string | null;
+            /** @description waitingNodes 的节点总数（含主等待节点） */
+            waitingNodeCount: number;
+            /**
+             * @description 主等待节点的等待类型（闭集同 waitingNodes[].waitingOnKind）
+             * @enum {string}
+             */
+            waitingOnKind: "approval" | "human_decision" | "slave_node" | "budget" | "sla";
         };
         OrchestrationTraceSpanDto: {
             /**
@@ -25734,6 +26055,35 @@ export interface components {
              * @description 关联工作项 ID
              */
             workItemId?: string | null;
+        };
+        OrchestrationWaitingNodeDto: {
+            /**
+             * Format: uuid
+             * @description 等待节点定义 ID
+             */
+            nodeId: string;
+            /**
+             * Format: uuid
+             * @description 等待节点实例 ID
+             */
+            nodeRunId: string;
+            /** @description 是否已过 SLA：严格 now > slaAt（与 sweepSlaBreaches 的 sla_at < now 同边界；相等不算逾期） */
+            overdue: boolean;
+            /**
+             * Format: date-time
+             * @description 本次等待的可见起点；未知 ⇒ null（不编造）
+             */
+            since?: string | null;
+            /**
+             * Format: date-time
+             * @description 节点 SLA 截止时刻（原样读 sla_at）；缺失 ⇒ null
+             */
+            slaAt?: string | null;
+            /**
+             * @description 等待类型：approval=等审批；human_decision=等人工裁决；slave_node=等从节点/执行器；budget=等预算；sla=已过 SLA 等升级
+             * @enum {string}
+             */
+            waitingOnKind: "approval" | "human_decision" | "slave_node" | "budget" | "sla";
         };
         PaginatedAppAuthorizationListDto: {
             items: components["schemas"]["AppAuthorizationViewDto"][];
@@ -26327,6 +26677,8 @@ export interface components {
             idempotencyKey: string;
             /** @description 节点实例 id；省略时取 run 内首个在途节点 */
             nodeRunId?: string;
+            /** @description 超出人工重跑配额时的显式理由（P1-1）：未超配额可省略；超配额时缺失 ⇒ 409（human_retry_rationale_required） */
+            rationale?: string;
             /** @description 干预理由（必填，审计留痕） */
             reason: string;
             /** @description run id；节点路由可省略，由 nodeRunId 反查 */
@@ -26573,6 +26925,13 @@ export interface components {
             results: components["schemas"]["RetentionSweepClassResultDto"][];
             totalDeleted: number;
             totalSkippedByHold: number;
+        };
+        RetryExecutionDto: {
+            /**
+             * Format: uuid
+             * @description 本次执行的执行器（可选）：只改这一次派往哪台，任务的持久 pin 一字不动。省略即沿用任务当前 pin。目标执行器必须存在且在线，否则 409。
+             */
+            executorId?: string | null;
         };
         RetryReleaseDto: {
             /**
@@ -28760,7 +29119,7 @@ export interface components {
             endsAt?: string;
             reason?: string | null;
             /** @enum {string} */
-            sourceScope?: "all" | "agent_approval" | "employee_grant_request";
+            sourceScope?: "all" | "agent_approval" | "employee_grant_request" | "employee_decision";
             /** @description 生效开始时刻（ISO 8601） */
             startsAt?: string;
         };
@@ -29051,6 +29410,11 @@ export interface components {
              * @description visibility=project 时必填
              */
             projectId?: string;
+            /**
+             * @description 敏感级：public / internal / confidential（不传保持原值）
+             * @enum {string}
+             */
+            sensitivity?: "public" | "internal" | "confidential";
             /** @description 标签数组（字符串） */
             tags?: string[];
             /** @description 文档标题 */
@@ -34219,6 +34583,31 @@ export interface operations {
             };
         };
     };
+    AgentInteractionController_toolCallTimeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话 ID */
+                id: string;
+                /** @description 工具调用台账行 id（agent_tool_calls.id，即会话详情页 toolCalls[].id） */
+                rowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按 seq 升序的状态迁移序列（超上限时截断并标 truncated） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentToolCallTimelineResponseDto"];
+                };
+            };
+        };
+    };
     AgentSpillController_save: {
         parameters: {
             query?: never;
@@ -37057,7 +37446,7 @@ export interface operations {
                 /** @description 受托人用户 id；缺省为当前 JWT 用户（非本人仅 ADMIN 可查） */
                 userId?: string;
                 /** @description 按来源过滤；缺省 / `all` 表示不限来源 */
-                source?: "all" | "agent_approval" | "employee_grant_request";
+                source?: "all" | "agent_approval" | "employee_grant_request" | "employee_decision";
                 /** @description 判定时刻（ISO 8601）；缺省为当前时刻 */
                 at?: string;
             };
@@ -40444,8 +40833,8 @@ export interface operations {
     EmployeeCostEventController_list: {
         parameters: {
             query?: {
-                /** @description 记账层级（work_item / run）；缺省不过滤 */
-                scope?: "work_item" | "run";
+                /** @description 记账层级（work_item / run / node_run / assigned_employee）；缺省不过滤 */
+                scope?: "work_item" | "run" | "node_run" | "assigned_employee";
                 /** @description 该层级对象的 id（工作项 id 或 run id）；缺省不过滤 */
                 scopeId?: string;
                 /** @description 工作项 id（冗余列，仅 work_item 事件有值）；缺省不过滤 */
@@ -40483,8 +40872,8 @@ export interface operations {
     EmployeeCostEventController_exportCsv: {
         parameters: {
             query?: {
-                /** @description 记账层级（work_item / run）；缺省不过滤 */
-                scope?: "work_item" | "run";
+                /** @description 记账层级（work_item / run / node_run / assigned_employee）；缺省不过滤 */
+                scope?: "work_item" | "run" | "node_run" | "assigned_employee";
                 /** @description 该层级对象的 id（工作项 id 或 run id）；缺省不过滤 */
                 scopeId?: string;
                 /** @description 工作项 id（冗余列，仅 work_item 事件有值）；缺省不过滤 */
@@ -40523,8 +40912,8 @@ export interface operations {
     EmployeeCostEventController_summary: {
         parameters: {
             query?: {
-                /** @description 记账层级（work_item / run）；缺省不过滤 */
-                scope?: "work_item" | "run";
+                /** @description 记账层级（work_item / run / node_run / assigned_employee）；缺省不过滤 */
+                scope?: "work_item" | "run" | "node_run" | "assigned_employee";
                 /** @description 该层级对象的 id（工作项 id 或 run id）；缺省不过滤 */
                 scopeId?: string;
                 /** @description 工作项 id（冗余列，仅 work_item 事件有值）；缺省不过滤 */
@@ -42894,6 +43283,42 @@ export interface operations {
             };
         };
     };
+    EmployeeDeliverablesController_list: {
+        parameters: {
+            query?: {
+                /** @description 只看过去 N 天（滚动窗口，左闭；默认 30，上限 365） */
+                days?: number;
+                /** @description 单页条数（默认 20，上限 100） */
+                limit?: number;
+                /** @description 跳过条数（默认 0，上限 10000） */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description data + 同窗口真实总数 + 钳制后的 limit/offset/days；无产出时 data=[] 且 total=0 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDeliverablesPageDto"];
+                };
+            };
+            /** @description EMPLOYEE_NOT_FOUND：员工不存在、或当前用户对该员工没有有效授权（两者同形） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     EmployeeGrantController_list: {
         parameters: {
             query?: never;
@@ -43320,6 +43745,34 @@ export interface operations {
             };
         };
     };
+    EmployeeOffboardingController_getChecklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OffboardingChecklistDto"];
+                };
+            };
+            /** @description EMPLOYEE_NOT_FOUND：员工不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     EmployeeController_listReports: {
         parameters: {
             query?: never;
@@ -43518,6 +43971,41 @@ export interface operations {
                 content: {
                     "text/csv": string;
                 };
+            };
+        };
+    };
+    EmployeeSelfUsageController_getSelfUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeSelfUsageResponseDto"];
+                };
+            };
+            /** @description EMPLOYEE_GRANT_MISSING：当前用户对该员工没有 active 且未过期的授权（ADMIN 不受此限） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EMPLOYEE_NOT_FOUND：员工不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -44935,6 +45423,52 @@ export interface operations {
             };
             /** @description 执行器令牌无效 */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ExecutorController_ackPullClaim: {
+        parameters: {
+            query?: never;
+            header: {
+                authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExecutorPullAckDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutorPullAckResponseDto"];
+                };
+            };
+            /** @description 执行器令牌无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 执行记录不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 执行不在 RUNNING / attemptSeq 不符 / 执行行不属于当前执行器 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -54241,6 +54775,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    TaskController_retryExecution: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 任务 ID */
+                id: string;
+                /** @description 执行记录 ID */
+                execId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RetryExecutionDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskExecutionResponseDto"];
+                };
             };
         };
     };

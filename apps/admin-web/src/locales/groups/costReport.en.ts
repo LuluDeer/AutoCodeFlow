@@ -48,4 +48,19 @@ export default {
   'costReport.export.truncated': 'Exported the first {{limit}} rows; the result was truncated',
   'costReport.export.truncatedUnknown':
     'The export was truncated; narrow the filters and try again',
+  // W40-12 "My usage" (visible to USER; shares this unit with the cost report).
+  'costReport.myUsage.title': 'My usage',
+  'costReport.myUsage.description':
+    'Used today / used this month / remaining quota in RU, with the same conventions as the cost report (UTC calendar days, same unit).',
+  'costReport.myUsage.employee': 'Select an employee',
+  'costReport.myUsage.column.item': 'Item',
+  'costReport.myUsage.column.amount': 'Amount (RU)',
+  'costReport.myUsage.row.usedToday': 'Used today',
+  'costReport.myUsage.row.usedThisMonth': 'Used this month',
+  'costReport.myUsage.row.remainingQuota': 'Remaining quota',
+  'costReport.myUsage.window':
+    'Today starts {{todayFrom}} · month starts {{monthFrom}} · unit {{unit}}',
+  'costReport.myUsage.empty.noEmployee':
+    'No employee is granted to you yet. Request access from the employee desk first.',
+  'costReport.myUsage.error.load': 'Failed to load usage',
 };

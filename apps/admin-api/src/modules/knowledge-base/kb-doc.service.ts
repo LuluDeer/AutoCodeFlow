@@ -199,6 +199,8 @@ export class KbDocService {
     const folder = dto.folder?.trim() ?? "";
     const tags = normalizeTags(dto.tags);
     const aclUserIds = normalizeAcl(dto.aclUserIds);
+    // 敏感级缺省为 NULL（= 存量口径，读面归一为 internal）；不替调用方猜档位。
+    const sensitivity = dto.sensitivity ?? null;
 
     const created = await this.dataSource.transaction(async (em) => {
       const doc = em.getRepository(KbDoc).create({
@@ -207,6 +209,7 @@ export class KbDocService {
         folder,
         tags,
         visibility,
+        sensitivity,
         projectId: visibility === "project" ? (dto.projectId ?? null) : null,
         aclUserIds,
         ownerUserId: user.id,
@@ -242,6 +245,7 @@ export class KbDocService {
       detail: {
         docId: created.id,
         visibility,
+        sensitivity: created.sensitivity,
         projectId: created.projectId,
         titleLength: created.title.length,
         contentLength: created.content.length,
@@ -288,6 +292,8 @@ export class KbDocService {
     const aclUserIds = dto.aclUserIds
       ? normalizeAcl(dto.aclUserIds)
       : existing.aclUserIds;
+    // 未传 ⇒ 保持原值（含 NULL）；DTO 不接受 null，想清空请显式改回 internal。
+    const sensitivity = dto.sensitivity ?? existing.sensitivity;
 
     const updated = await this.dataSource.transaction(async (em) => {
       const repo = em.getRepository(KbDoc);
@@ -300,6 +306,7 @@ export class KbDocService {
           folder,
           tags,
           visibility,
+          sensitivity,
           projectId:
             visibility === "project"
               ? (dto.projectId ?? existing.projectId)
@@ -351,6 +358,7 @@ export class KbDocService {
         docId: id,
         version: updated.version,
         visibility,
+        sensitivity: updated.sensitivity,
         contentLength: updated.content.length,
         chunkSync: chunkSync.status,
       },

@@ -43,6 +43,9 @@ import { MUTEX_WAIT_TOKEN } from "./execution-mutex";
 // FEAT-22 方案 A v1：strict 部署约束的排队 token——与 MUTEX_WAIT_TOKEN 同位
 // 识别（见下方 catch 内注释），置 WAITING 不烧重试预算。
 import { DEPLOYMENT_WAIT_TOKEN } from "./execution-deployment-wait";
+// W40-8（r76 X-8）：执行行「本次改派」覆写的读取与应用（纯读 + 纯函数，列在库、
+// 不在实体——理由见迁移 1790000000374 头注）。
+import { applyExecutionDispatchOverride } from "./execution-dispatch-override";
 
 /**
  * MUTEX-01 P3：「无可用/在线执行器」消息族（executor.service dispatch /
@@ -344,6 +347,15 @@ export class TaskProcessor extends WorkerHost {
           pinned.snapshot as Record<string, unknown>,
         );
       }
+      // W40-8（r76 X-8）：执行行的「本次改派」覆写只影响**这一次**派发，任务 pin 不动
+      // （写入点见 `TaskService.retryExecution`）。读失败 / 脏值退回任务 pin——旁路信息
+      // 不许把一个执行打成 FAILED。为什么折进副本而不是进 `dispatch()` 读库，见该函数头注。
+      dispatchTask = await applyExecutionDispatchOverride(
+        this.dataSource,
+        dispatchTask,
+        executionId,
+        this.logger,
+      );
       // Broadcast mode: dispatch to all online executors
       // Single mode: dispatch to the executor with lowest load
       const isBroadcast = task.executeMode === "broadcast";

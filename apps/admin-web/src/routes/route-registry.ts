@@ -590,6 +590,16 @@ export const ROUTES: readonly RouteDescriptor[] = [
     palette: true,
     adminOnly: true,
   },
+  // Wave 40 · W40-12「我的用量」：员工本人 / 主管可达，**不进** ADMIN-only 集合
+  // （底座读面是 `GET /employees/:id/usage/self`，USER 起）。
+  {
+    path: '/employee-my-usage',
+    labelKey: 'nav.employeeMyUsage',
+    descriptionKey: 'palette.pageNav.employeeMyUsageDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
   {
     path: '/registry',
     labelKey: 'nav.registry',
@@ -836,6 +846,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
       '/employee-decisions',
       '/employee-quota-layers',
       '/employee-cost-report',
+      '/employee-my-usage',
       '/executor-packages',
       '/employee-goals',
       '/employee-delegations',

@@ -187,7 +187,8 @@ describe("切片 C · AgentInteractionController 放行与 viewer 透传", () =>
       sendMessageAndResume: jest.fn(async () => ({ action: "enqueued" })),
       requestAbort: jest.fn(async () => ({ aborted: true })),
     };
-    const ctl = new AgentInteractionController(stream as never);
+    // W40-1：第二个依赖是时间线读面（本 spec 只查守卫元数据，不触达它）。
+    const ctl = new AgentInteractionController(stream as never, {} as never);
     for (const handler of [
       AgentInteractionController.prototype.streamSession,
       AgentInteractionController.prototype.postMessage,

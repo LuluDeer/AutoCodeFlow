@@ -231,11 +231,13 @@ export function nodeReservationDeniedError(
   });
 }
 
-/** 判断一个异常是否是账本给出的预算耗尽码（409 原样上抛，不改写）。 */
-export function isBudgetExhaustedError(err: unknown): boolean {
-  const code = (err as { errorCode?: unknown } | null)?.errorCode;
-  return code === ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED;
-}
+/**
+ * 判断一个异常是否是账本给出的预算耗尽码（409 原样上抛，不改写）。
+ *
+ * 实现已收敛到 `common/errors/error-code-guards`（此前本文件与值守侧各有一份
+ * 逐字相同的实现）；这里只做再导出，保留既有导入路径与调用方不动。
+ */
+export { isBudgetExhaustedError } from "../../../common/errors/error-code-guards";
 
 /** fork span payload 上的保留键：`budgetGate`（不造新表 / 新列）。 */
 export const FORK_BUDGET_GATE_PAYLOAD_KEY = "budgetGate";

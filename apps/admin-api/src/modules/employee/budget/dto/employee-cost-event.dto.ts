@@ -4,6 +4,8 @@ import { IsIn, IsInt, IsOptional, IsString, Max, Min } from "class-validator";
 
 import { IsCalendarDate } from "../../../../common/decorators/is-calendar-date.constraint";
 import { IsUuidShape } from "../../../../common/decorators/is-uuid-shape.decorator";
+import { COST_EVENT_SCOPES } from "../cost-event-scope";
+import type { CostEventScope } from "../cost-event-scope";
 import { EmployeeCostEventDto } from "./work-item-budget-automation.dto";
 
 /**
@@ -13,10 +15,13 @@ import { EmployeeCostEventDto } from "./work-item-budget-automation.dto";
  * 口径：
  *   · 事件表是 reserve/settle 的**只追加事实日志**（迁移 242），本切片不写库、
  *     不建表、不加索引，只做读面；
- *   · 读面 `scope` 词表是 `work_item` / `run`，不是 `budget_allocation` 的四层
- *     scope。W39-6 已把**表上** CHECK 扩到 `node_run` / `assigned_employee`
- *     （迁移 1790000000371），但本读面词表**未跟随**（跟随会改 OpenAPI 的 query
- *     enum）——要查节点级事件，用 `scopeId=<nodeRunId>` 过滤即可；
+ *   · 读面 `scope` 词表**必须与表上 CHECK 同值**（四值，迁移 1790000000371 的
+ *     `chk_employee_cost_event_scope`）：`work_item` / `run` / `node_run` /
+ *     `assigned_employee`。它是「记账层级」，不是 `budget_allocation` 的四层
+ *     scope。W40-9 之前本词表停在两值（迁移 371 已扩约束、读面未跟随）⇒ 节点级
+ *     事件在列表、汇总与 `byScope` 分布里都取不到。两处同值由
+ *     `__tests__/cost-event-scope-vocabulary.spec.ts` 钉住：跑迁移的 `up()` 取
+ *     实际 CHECK 值域，与 `COST_EVENT_SCOPES` 逐值比对，改单边即红；
  *   · `from` / `to` 复用 `employee-usage-window.util.ts` 的时间窗语义
  *     （ISO 8601 或 `YYYY-MM-DD`；缺省 `to`=现在、`from`=to-30d；跨度 ≤366 天），
  *     非法值一律 400 `VALIDATION_FAILED`（复用既有码，不新增错误码）；
@@ -27,10 +32,13 @@ import { EmployeeCostEventDto } from "./work-item-budget-automation.dto";
  * `check:response-schema` 要求新端点必须带可生成的响应类型。
  */
 
-/** 读面 scope 闭集（迁移 242 的词表；表上 CHECK 已扩到四值，见迁移 1790000000371）。 */
-export const COST_EVENT_SCOPES = ["work_item", "run"] as const;
-
-export type CostEventScope = (typeof COST_EVENT_SCOPES)[number];
+/**
+ * 读面 scope 闭集 —— **与 `employee_cost_event."scope"` 的 CHECK 同值**。
+ *
+ * 定义本身在 `../cost-event-scope.ts`（响应行 DTO 也要用它，写在这里会让两个
+ * dto 互相 import 成环）；本文件只做再导出，既有 import 路径不变。
+ */
+export { COST_EVENT_SCOPES, type CostEventScope } from "../cost-event-scope";
 
 /** 列表默认页大小（与 `PageQueryDto` 一致）。 */
 export const COST_EVENT_DEFAULT_PAGE_SIZE = 20;
@@ -55,7 +63,8 @@ export const COST_EVENT_EXPORT_MAX_LIMIT = 10_000;
 export class EmployeeCostEventFilterDto {
   @ApiPropertyOptional({
     enum: COST_EVENT_SCOPES,
-    description: "记账层级（work_item / run）；缺省不过滤",
+    description:
+      "记账层级（work_item / run / node_run / assigned_employee）；缺省不过滤",
   })
   @IsOptional()
   @IsIn(COST_EVENT_SCOPES)

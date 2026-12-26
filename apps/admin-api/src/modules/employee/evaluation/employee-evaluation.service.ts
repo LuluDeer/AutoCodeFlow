@@ -1,13 +1,18 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { createHash } from "node:crypto";
-import { DataSource, IsNull, Repository } from "typeorm";
+import { DataSource, type FindOptionsWhere, IsNull, Repository } from "typeorm";
 
 import { stableKey } from "../../capability/scope/merge-rules";
 import {
   classifyCapabilityPermission,
   type InProcessCapability,
 } from "../../capability/inprocess-gate";
+import {
+  EmployeeQuotaUsage,
+  hasQuotaRule,
+  parseQuota,
+} from "../employee-quota.util";
 import {
   EmployeeThreadEvaluationSnapshot,
   EmployeeThreadService,
@@ -21,8 +26,13 @@ import { Employee } from "../entities/employee.entity";
 import { EmployeeGrant } from "../entities/employee-grant.entity";
 import { EmployeeVersion } from "../entities/employee-version.entity";
 import {
+  EmployeeQuotaLayer,
+  type EmployeeQuotaLayerScope,
+} from "../quota-layers/entities/employee-quota-layer.entity";
+import {
   EmployeeScopeEvaluation,
   EmployeeScopePolicyLayers,
+  EmployeeScopeQuotaLayer,
   evaluateEmployeeScope,
 } from "./employee-scope-evaluator";
 
@@ -282,6 +292,14 @@ export class EmployeeEvaluationService {
       }
     }
 
+    // Q 配额层（W40-2 / X-16）：一次查询取三层配置行；无配置 / 规则全空 ⇒ 零用量查询、
+    // 决策与 details 与接入前逐字一致（见 `resolveQuotaLayers` 的失败语义）。
+    const quota = await this.resolveQuotaLayers({
+      employeeId: employee?.id ?? null,
+      userId: parsedSubject.kind === "user" ? parsedSubject.userId : null,
+      nodeId: params.nodeId ?? null,
+    });
+
     const evaluation = evaluateEmployeeScope({
       identity,
       employee: {
@@ -309,6 +327,8 @@ export class EmployeeEvaluationService {
       node,
       principalUserId:
         parsedSubject.kind === "user" ? parsedSubject.userId : null,
+      quotaLayers: quota.layers,
+      quotaLookupFailed: quota.lookupFailed,
       now: new Date(),
     });
 
@@ -369,6 +389,97 @@ export class EmployeeEvaluationService {
     return result;
   }
 
+  /**
+   * W40-2（X-16）：取三层配额行（user / employee / node）并聚合命中层的用量。
+   *
+   * ## 为什么只查一次
+   *
+   * `where` 传数组时 TypeORM 生成 `… WHERE (scope='user' AND scope_id=$1) OR
+   * (scope='employee' AND scope_id=$2) OR (scope='node' AND scope_id=$3)`，一条 SQL
+   * 拿全三层；每一次能力判定都会过这里，按层查三次是纯浪费往返。
+   *
+   * ## 为什么不注入 `EmployeeQuotaLayerService`
+   *
+   * 注入会让 evaluation 域反向依赖 quota-layers 域，而 quota-layers 的写面回头要读
+   * employee / node 校验目标存在（`requireTarget`）——两域互指，Nest 侧得靠
+   * forwardRef 才能装配。为两个只读 select 建环不值得：这里用
+   * `DataSource.getRepository` 现取，与 `EmployeeOffboardingService` /
+   * `EmployeeDeskReadService` 的跨域只读写法一致（实体在 DataSource 的全局实体 glob 里注册）。
+   *
+   * ## 失败语义：fail-open + 可诊断
+   *
+   * 取行或聚合用量抛错时 warn 后返回空集合（= 本次不接 Q 层），**不**把基础设施故障
+   * 报成 `QUOTA_LAYER_EXCEEDED`——那是错误根因归因，会把排障带偏。上限本身没有因此
+   * 消失：会话创建闸门（`EmployeeDeskService.startSession` 的 Redis 锁 + 429）仍是
+   * 权威点，本条路径只是把同一份配置接进「每一次能力判定」。`lookupFailed` 透到
+   * `details.quotaLookupFailed`，让「这次闸门没生效」在审计里可查。
+   */
+  private async resolveQuotaLayers(input: {
+    employeeId: string | null;
+    userId: number | null;
+    nodeId: string | null;
+  }): Promise<{ layers: EmployeeScopeQuotaLayer[]; lookupFailed: boolean }> {
+    const targets: FindOptionsWhere<EmployeeQuotaLayer>[] = [];
+    if (input.userId !== null) {
+      targets.push({ scope: "user", scopeId: String(input.userId) });
+    }
+    // 写入侧 uuid 统一小写存（quota-layers.service `normalizeScopeId`），读侧同样小写。
+    if (input.employeeId) {
+      targets.push({
+        scope: "employee",
+        scopeId: input.employeeId.toLowerCase(),
+      });
+    }
+    if (input.nodeId) {
+      targets.push({ scope: "node", scopeId: input.nodeId.toLowerCase() });
+    }
+    if (targets.length === 0) return { layers: [], lookupFailed: false };
+
+    try {
+      const rows = await this.dataSource
+        .getRepository(EmployeeQuotaLayer)
+        .find({ where: targets });
+      const configured = rows
+        .map((row) => ({
+          scope: row.scope,
+          scopeId: row.scopeId,
+          rules: parseQuota(row.rules),
+        }))
+        .filter((row) => hasQuotaRule(row.rules));
+      // 无行 / 行存在但三键全空 ⇒ 零用量查询，决策与 details 与接入前逐字一致。
+      if (configured.length === 0) return { layers: [], lookupFailed: false };
+
+      const layers: EmployeeScopeQuotaLayer[] = [];
+      for (const row of configured) {
+        layers.push({
+          ...row,
+          usage: await this.aggregateQuotaUsage(row.scope, row.scopeId),
+        });
+      }
+      return { layers, lookupFailed: false };
+    } catch (error) {
+      this.logger.warn(
+        `employee quota: layer lookup failed, Q gate skipped (fail-open): ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return { layers: [], lookupFailed: true };
+    }
+  }
+
+  /** 按层取用量桶：三层计量的对象不同，不能跨层套用（见 `EmployeeScopeQuotaLayer`）。 */
+  private async aggregateQuotaUsage(
+    scope: EmployeeQuotaLayerScope,
+    scopeId: string,
+  ): Promise<EmployeeQuotaUsage> {
+    if (scope === "user") {
+      return this.threadService.aggregateUserQuotaUsage(Number(scopeId));
+    }
+    if (scope === "employee") {
+      return this.threadService.aggregateEmployeeQuotaUsage(scopeId);
+    }
+    return this.threadService.aggregateNodeQuotaUsage(scopeId);
+  }
   /**
    * R289：把 capabilities 注册表的治理决策映射到 employee 策略层。
    *

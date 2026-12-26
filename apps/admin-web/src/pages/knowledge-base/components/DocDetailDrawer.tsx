@@ -12,6 +12,7 @@ import {
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { KbDoc } from '../types';
+import SensitivityTag from './SensitivityTag';
 
 interface DocDetailDrawerProps {
   doc: KbDoc | null;
@@ -50,6 +51,7 @@ export default function DocDetailDrawer({
         <Space orientation="vertical" size={16} style={{ width: '100%' }}>
           <Space wrap size={[8, 8]}>
             <Tag>{visibilityLabel}</Tag>
+            <SensitivityTag value={doc.sensitivity} showUnmarked />
             {doc.folder ? <Tag>{doc.folder}</Tag> : null}
             {doc.tags.map((tag) => (
               <Tag key={tag}>{tag}</Tag>

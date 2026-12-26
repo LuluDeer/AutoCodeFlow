@@ -40,6 +40,7 @@ function toDto(row: KbDocRow): KbDocResponseDto {
     folder: row.folder,
     tags: row.tags,
     visibility: row.visibility,
+    sensitivity: row.sensitivity,
     projectId: row.projectId,
     aclUserIds: row.aclUserIds,
     ownerUserId: row.ownerUserId,

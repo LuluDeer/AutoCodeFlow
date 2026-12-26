@@ -278,8 +278,17 @@ CREATE INDEX IF NOT EXISTS "idx_memory_thread" ON "memory" ("thread_id");
 | 决策 | 条件 | reason 码 |
 |---|---|---|
 | deny | 任一策略层 deny；或能力不在 E / G / S 任一集合；或资源越界；或节点归属不符 | `MANAGED_DENY` / `NOT_IN_EMPLOYEE` / `NOT_IN_GRANT` / `NOT_IN_SESSION` / `SCOPE_OUT_OF_GRANT_RANGE` / `SCOPE_OUT_OF_SESSION_RANGE` / `NODE_OWNER_MISMATCH` / `NO_GRANT` / `GRANT_EXPIRED` / `EMPLOYEE_NOT_ACTIVE` / `MISSING_IDENTITY` |
+| deny | 三层配额（node > employee > user，就近覆盖：更具体那层配了键就以它为准）任一超限 | `QUOTA_LAYER_EXCEEDED`；`details` 带 `quotaScope` / `quotaScopeId` / `quotaRule` / `quotaUsed` / `quotaLimit` / `quotaResetsAt`（挡住的是哪一层、哪个规则、用掉多少；只聚合命中那一层），见下方说明 |
 | ask | 能力在 effective 内，策略集无 deny 且存在 ask（敏感档二次确认） | `ASK_PENDING_APPROVAL`；审批人 ≠ 发起人（D-05） |
 | allow | 四层全 allow，能力与资源区间均命中 | — |
+
+**关于 `QUOTA_LAYER_EXCEEDED`（2026-12-26 R77 Wave 40 补齐，此前 `employee_quota_layer` 是零读者）**：
+配额不参与「能力有没有被授予」的判断，它是**容量**闸——能力在 E ∩ G ∩ S 内也可能因为「这台节点今天已经跑了 N 次」被拒。
+因此它排在越权判定**之后**：无 grant 时报 `NO_GRANT`，不报超配额（把越权错报成配额错会把排障带偏，见
+`employee-scope-evaluator.spec.ts` 的「越权优先」用例）。三层是**就近覆盖**而非叠加：
+同一键在 node 层配了就以 node 为准，没配才看 employee 层，再没配才看 user 层，全都没配
+⇒ 行为与没有这个功能时逐字相同（存量租户升级后不会突然被拒）。`details` 只聚合**命中那一层**的
+键与已用量，不把三层的数混在一起报——否则「超的是哪一层」又只能猜。
 
 #### 3.5 审计落字段
 

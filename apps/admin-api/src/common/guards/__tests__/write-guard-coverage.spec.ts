@@ -753,6 +753,13 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         "TaskController.batchDelete",
         "TaskController.killExecution",
         "TaskController.remove",
+        // W40-8（r76 X-8）：改派重试是**写**面（把这次执行重投到另一台机器），
+        // 属主校验由服务层 `assertCanWriteProjectAware`（ADMIN / 属主 / 项目
+        // editor+，落 `task:write` 证）执行，其后紧跟 `assertCanOperate` 保留
+        // 执行类写面的 viewer 拒绝口径（落 `task:operate` 证）。
+        // ⚠️ 只留 assertCanOperate 会 500：ownership 要的是 'write' 证据，
+        // 而 assertCanOperate 落的是 'operate'（ADR-013）。
+        "TaskController.retryExecution",
         "TaskController.rollback",
         "TaskController.rollbackToVersion",
         "TaskController.suggestSchedule",

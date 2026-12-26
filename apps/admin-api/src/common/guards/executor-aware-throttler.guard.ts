@@ -106,6 +106,19 @@ export const EXECUTOR_MACHINE_PATH_PATTERNS: readonly RegExp[] = [
   /^\/(?:api\/)?executors\/register$/,
   /^\/(?:api\/)?executors\/heartbeat$/,
   /^\/(?:api\/)?executors\/pull$/,
+  // ── PULL-ACK（W40-9 补登记，2026-12-26）─────────────────────────────
+  // pull 领取回执：POST /executors/pull/ack（W38-3，`executor-pull-ack.base.ts`
+  // 的 `@Post("pull/ack")` 挂在 `@Controller("executors")` 上 ⇒ 真实路径
+  // /api/executors/pull/ack）。上面那条 `/executors/pull$` 的尾部 `$` 正好把本
+  // 路由挡在白名单外——而它与 pull 完全同款机器面（`@Public` +
+  // `@WriteGuard executor/token`，且 service 要求 `via === "per-executor"`）。
+  // 漏登记的后果不是「少一个桶」：ack 静默退回按出口 IP 计数，多执行器共用 NAT
+  // 出口时被叠加 429 ⇒ `claimedAt` / `claimedAttemptSeq` 两个回执列不落库
+  // （`ackPullClaim` 的写入点），stale 判定与对账看不到「这台已领取」，
+  // 重派与误判 FAILED 的风险回到 W38-3 之前。
+  // 起始锚定与 `$` 与相邻条目同口径：只认这一个固定两段路径，不覆盖任何共享
+  // 尾部的人操作面路由（与 ARTIFACT / RT-LOG 两条的告警同因）。
+  /^\/(?:api\/)?executors\/pull\/ack$/,
   /^\/(?:api\/)?executors\/command-result$/,
   /^\/(?:api\/)?executors\/offline$/,
   /^\/(?:api\/)?executors\/token$/,

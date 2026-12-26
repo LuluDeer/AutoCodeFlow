@@ -36,6 +36,7 @@ import DocDetailDrawer from './components/DocDetailDrawer';
 import DocFilterBar from './components/DocFilterBar';
 import DocFormModal, { type DocFormValues } from './components/DocFormModal';
 import DocHistoryDrawer from './components/DocHistoryDrawer';
+import SensitivityTag from './components/SensitivityTag';
 import type { KbDoc, KbDocVisibility, ProjectOption } from './types';
 
 const PAGE_SIZE = 20;
@@ -266,6 +267,7 @@ export function KnowledgeBasePage() {
                           <Tag>
                             {t(`knowledgeBase.visibility.${doc.visibility}`)}
                           </Tag>
+                          <SensitivityTag value={doc.sensitivity} />
                           {doc.tags.map((tg) => (
                             <Tag key={tg}>{tg}</Tag>
                           ))}

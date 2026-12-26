@@ -810,6 +810,8 @@ export default {
   'err.TASK_DEPENDENCY_TOO_DEEP': 'Dependency chain is too deep',
   'err.TASK_ENQUEUE_FAILED': 'Failed to enqueue task: {{message}}',
   'err.TASK_EXECUTION_NOT_FOUND': 'Execution {{executionId}} not found',
+  'err.TASK_EXECUTION_RETRY_CONFLICT': 'Execution {{executionId}} is in "{{status}}" and cannot be retried with a reassignment (only failed or queue-waiting executions are accepted; running or already-queued executions are rejected so one execution is never dispatched twice)',
+  'err.TASK_EXECUTION_RETRY_TARGET_UNAVAILABLE': 'Target executor {{executorId}} is not dispatchable (missing or offline); the reassignment did not take effect — choose an online executor',
   'err.TASK_EXECUTION_SCOPE_UNKNOWN': 'This execution has no owning task; write refused',
   'err.TASK_EXECUTION_TERMINAL': 'Execution is in "{{status}}" (a terminal state) and cannot be terminated',
   'err.TASK_EXPORT_SECRET_LEAK': 'Task definition export invariant violated: "{{path}}" matches the secret red line (/secret/i) — exported content must never contain secrets (SEC-02)',

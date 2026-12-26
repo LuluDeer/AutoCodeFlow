@@ -4741,6 +4741,14 @@
           "status": 404
         },
         {
+          "code": "TASK_EXECUTION_RETRY_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "TASK_EXECUTION_RETRY_TARGET_UNAVAILABLE",
+          "status": 409
+        },
+        {
           "code": "TASK_EXECUTION_SCOPE_UNKNOWN",
           "status": 403
         },

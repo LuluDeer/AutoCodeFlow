@@ -300,6 +300,13 @@ export const router = createBrowserRouter(
             </RequireAdmin>
           ),
         },
+        // Wave 40 · W40-12「我的用量」：员工本人 / 主管可达（**不是** RequireAdmin）。
+        // 与成本页共用 `costReport` 词条单元——三个数字的文案随该单元一起装载，
+        // 不为一个叶子页多拉一个单元 chunk。
+        {
+          path: 'employee-my-usage',
+          element: gatedPage(['costReport'], () => import('./pages/EmployeeMyUsagePage')),
+        },
         {
           path: 'projects',
           element: gatedPage(['projects'], () => import('./pages/ProjectsPage')),

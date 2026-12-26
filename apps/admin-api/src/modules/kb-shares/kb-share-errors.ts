@@ -16,4 +16,19 @@ export const KbShareErrors = {
   forbidden: (): AppError => new AppError("KB_SHARE_FORBIDDEN" as ErrorCode),
 
   invalidTtl: (): AppError => new AppError("KB_SHARE_INVALID_TTL" as ErrorCode),
+
+  /**
+   * 机密级（`sensitivity = confidential`）文档禁止外部分享（W40-11 / X-18）。
+   *
+   * 为什么复用 `KB_SHARE_FORBIDDEN` 而不新增码：新码要改
+   * `common/errors/catalog/*` 分片并用 `scripts/gen-error-i18n.mjs` 重生成前端
+   * 词条（跨切片生成物）。本轮先用 `params.reason = KB_DOC_CONFIDENTIAL` 把
+   * 「为什么被拒」说清——**不是静默放行、也不是静默跳过**；码表合并后换成
+   * 专用码即可（调用点只改这一行）。
+   */
+  confidentialBlocked: (docId?: string): AppError =>
+    new AppError("KB_SHARE_FORBIDDEN" as ErrorCode, {
+      reason: "KB_DOC_CONFIDENTIAL",
+      ...(docId ? { docId } : {}),
+    }),
 };

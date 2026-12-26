@@ -214,6 +214,9 @@ export class EmployeeTriggerService {
     // R40-S2：先落 running 行；收口/记账全程 fail-open（留痕失败不阻断原触发）。
     const runId = await this.safeStartRun(trigger, "cron");
     try {
+      // W40-7：预算闸在真实拒绝点上（这里同时有 employeeId 与本次 run id），
+      // 拒绝时抛 409 并已在闸内记账 + 熔断；下面的 catch 保留为兜底（幂等）。
+      await this.triggerRuns.guardBudget(trigger, runId);
       const result = await this.runService.execute(trigger, {
         missedPeriods: missed.missedPeriods,
         lastFiredAt: trigger.lastRunAt,
@@ -255,12 +258,19 @@ export class EmployeeTriggerService {
         `employee trigger ${trigger.id} run failed (advancing to next fire point): ` +
           (err instanceof Error ? err.message : String(err)),
       );
-      const errorSummary = this.triggerRuns.sanitizeError(err);
+      // W40-7：走同一个分类口子（预算耗尽带稳定标记），再收口。熔断判据是
+      // 「该员工最近 N 条记录」，所以这条 failed 必须先落库，之后才判。
+      const { errorSummary, budgetExhausted } =
+        this.triggerRuns.classifyFailure(err);
       await this.safeFinishRun(runId, {
         status: "failed",
         errorSummary,
         endedAt: new Date(),
       });
+      // 预算熔断先于通用失败计数：两者都是 `enabled = true` 条件写，先到者留下的
+      // 暂停原因更具体（没钱 ≠ 别的错），后到的命中 0 行，不覆盖、不重复通知。
+      if (budgetExhausted)
+        await this.triggerRuns.registerBudgetBreaker(trigger);
       await this.safeRegisterFailure(trigger, errorSummary);
 
       const nextRunAt = computeNextCronFirePoint(

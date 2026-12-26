@@ -300,6 +300,9 @@ export class KbDocReviewService {
       patch.status = "reviewed";
     }
     await this.applyConditionalUpdate(row, patch);
+    // W40-11（X-20）：复审通过即回写文档级 reviewed_at —— 它是检索侧「未复审
+    // 降权」的唯一事实源。advance 的两种取值都算人工确认过，故都在这里写。
+    await this.markDocReviewed(row.docId, now);
 
     const updated = await this.reviews.findOne({ where: { id: row.id } });
     await this.writeAudit(user, "doc_review.review", row.id, {
@@ -452,6 +455,58 @@ export class KbDocReviewService {
       throw new DocReviewError("DOC_REVIEW_INVALID_STATE", {
         status: current?.status ?? row.status,
       });
+    }
+  }
+
+  /**
+   * 落文档级 `kb_docs.reviewedAt`（W40-11）。
+   *
+   * ## 谓词是**单调性**，不是 `reviewedAt IS NULL`
+   *
+   * 复审是 90 天周期的**重复**动作。写成 `WHERE reviewedAt IS NULL` 会让第二次
+   * 复审永远命中 0 行——「上次谁确认过」停在三年前，而下面的 fail-open 会把它
+   * 吞成一条 warn：静默错数据。正确口径是「时间只进不退」：
+   *
+   *     WHERE id = :docId AND (reviewedAt IS NULL OR reviewedAt < :at)
+   *
+   *  - 正常复审 ⇒ 命中 1 行，时间前进；
+   *  - 同一条被并发复审、另一路已写了更晚的时间 ⇒ 命中 0 行，**让位**（写更早
+   *    的时间才是要防的覆盖）；
+   *  - 存量未复审（NULL）⇒ 命中。
+   *
+   * TypeORM 的 `update(where)` 不能在**同一列**上表达 OR，故拆成两条条件写：
+   * 一条补 NULL、一条只前进，两条都幂等且都带 `id`（ADR-026）。顺序固定为
+   * 「先补 NULL、后前进」：反过来的话 NULL 行永远等不到第二条。
+   *
+   * ## 命中 0 行 / 抛错都只 warn
+   *
+   * 两种成因都不该报错：① 让位给更晚的时间戳（见上）；② 文档已被物理删除。
+   * 复审记录本身已经提交，为一次元数据回写把 200 变成 500 只会让调用方以为
+   * 复审没生效、再点一次。方向也安全：写不成 ⇒ 仍是「未复审」⇒ 只会被降权，
+   * 绝不会凭空获得「已审」信用。
+   */
+  private async markDocReviewed(docId: string, at: Date): Promise<void> {
+    try {
+      const initialized = await this.docs.update(
+        { id: docId, reviewedAt: IsNull() },
+        { reviewedAt: at },
+      );
+      const advanced = await this.docs.update(
+        { id: docId, reviewedAt: LessThan(at) },
+        { reviewedAt: at },
+      );
+      if ((initialized.affected ?? 0) + (advanced.affected ?? 0) === 0) {
+        // 目标时间不晚于库里值 ⇒ 已有更晚的确认，让位；或文档已不存在。
+        this.logger.warn(
+          `doc review mark reviewedAt skipped (stored value is newer or doc missing): ` +
+            `docId=${docId} target=${at.toISOString()}`,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(
+        `doc review mark reviewedAt failed (fail-open): docId=${docId} ` +
+          `target=${at.toISOString()} err=${String(err)}`,
+      );
     }
   }
 

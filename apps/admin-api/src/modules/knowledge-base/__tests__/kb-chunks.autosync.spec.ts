@@ -43,6 +43,7 @@ function makeDoc(over: Partial<KbDoc> = {}): KbDoc {
     folder: "",
     tags: [],
     visibility: "private",
+    sensitivity: null,
     projectId: null,
     aclUserIds: [],
     ownerUserId: OWNER,
@@ -50,6 +51,7 @@ function makeDoc(over: Partial<KbDoc> = {}): KbDoc {
     updatedByUserId: OWNER,
     createdAt: new Date("2026-12-24"),
     updatedAt: new Date("2026-12-24"),
+    reviewedAt: null,
     archivedAt: null,
     ...over,
   };

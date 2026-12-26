@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 963 个操作，覆盖 789 个路径。
+共 969 个操作，覆盖 795 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1826,6 +1826,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/agent/sessions/{id}/subagents` | 列出指定会话的直接子代理 |
 | POST | `/agent/sessions/{id}/subagents` | 在指定会话下派生子代理 |
 | POST | `/agent/sessions/{id}/subagents/wait` | 等待指定会话的全部直接子代理（聚合） |
+| GET | `/agent/sessions/{id}/tool-calls/{rowId}/timeline` | 工具调用的状态迁移时间线 |
 | GET | `/agent/sessions/backlogged` | 列出「调度积压」的会话（pending 但队列里没有对应 job）；普通用户按归属收窄 |
 | GET | `/agent/sessions/queue-idle` | 队列是否空转（worker 在册却不再消费新 job） |
 | GET | `/agent/sessions/queue-stall` | 队列是否停摆（有活排队但结构上没人能消费） |
@@ -2164,6 +2165,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/employees/{id}` | 获取员工详情（含当前版本快照） |
 | PATCH | `/employees/{id}` | 改名 / 改岗位 / 换头像 |
 | POST | `/employees/{id}/archive` | 归档员工 |
+| GET | `/employees/{id}/deliverables` | 某员工过去 N 天交付了什么（按时间倒序；ADMIN 或有效授权持有者） |
 | GET | `/employees/{id}/grants` | 某员工的授权列表（新建在前） |
 | POST | `/employees/{id}/grants` | 创建员工授权（收窄校验由 DB 触发器执行） |
 | PATCH | `/employees/{id}/grants/{grantId}/quota` | 调整已发授权配额（省略不变 / null 清规则） |
@@ -2181,6 +2183,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/employees/{id}/memory-promotions` | ADMIN 查看某员工的升格申请队列 |
 | POST | `/employees/{id}/memory-promotions/{requestId}/approve` | ADMIN 批准升格并生成团队记忆 |
 | POST | `/employees/{id}/memory-promotions/{requestId}/reject` | ADMIN 拒绝升格申请（不生成团队记忆） |
+| GET | `/employees/{id}/offboarding-checklist` | 员工归档停机盘点（只读：在办工作项 / 未收尾委派 / 未决请示 / 启用章程 / 有效租约） |
 | GET | `/employees/{id}/reports` | 获取员工的直接下级列表（grade DESC / name ASC） |
 | GET | `/employees/{id}/runs` | 会话列表 |
 | GET | `/employees/{id}/triggers` | 触发器配置列表（默认仅 enabled=true；includeDisabled=true 含停用行） |
@@ -2189,6 +2192,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employees/{id}/triggers/{triggerId}/run-now` | 立即运行一次定时计划（不推进调度拍，不改 nextRunAt/lastRunAt） |
 | GET | `/employees/{id}/usage` | 获取员工使用情况（会话数 / 使用人数 / 决策分布 / 最近会话） |
 | GET | `/employees/{id}/usage/export` | 导出员工使用情况 CSV（时间窗过滤，上限 10000 行，有痕截断） |
+| GET | `/employees/{id}/usage/self` | 我的用量（今日已用 / 本月已用 / 剩余额度，单位 RU）：本人被授权的员工可读，ADMIN 可读任意 |
 | GET | `/employees/{id}/versions` | 版本列表（版本号倒序） |
 | POST | `/employees/{id}/versions` | 创建草稿版本（version 自动 +1） |
 | GET | `/employees/{id}/versions/{vid}` | 版本详情 |
@@ -2247,6 +2251,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/executors/offline` | 执行器下线通知 |
 | GET | `/executors/picker` | 列出执行器选择器选项（轻量） |
 | POST | `/executors/pull` | 拉取派发载荷（长轮询） |
+| POST | `/executors/pull/ack` | 上报 pull 领取回执（已领取） |
 | POST | `/executors/register` | 注册执行器 |
 | POST | `/executors/register-for-user` | 一键注册并绑定为我的设备 |
 | GET | `/executors/runtime-config` | 获取生效的执行器运行配置 |
@@ -2431,7 +2436,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/orchestration-node-runs/{id}/start` | 启动节点（校验租约/预算，落 employee_node+agent_run+node.start span） |
 | GET | `/orchestration-runs` | run 列表（可选 graphId 过滤，稳定分页 created_at DESC,id DESC） |
 | POST | `/orchestration-runs` | 启动 run（兼容别名；graphId 在 body 中） |
-| GET | `/orchestration-runs/{id}` | run 状态 + 全部 node_run |
+| GET | `/orchestration-runs/{id}` | run 状态 + 全部 node_run（P1-4 追加只读 waitingOn/waitingNodes） |
 | POST | `/orchestration-runs/{id}/node-runs` | 为 run 内的非根节点建实例（幂等，不派生 agent_run/租约/预算） |
 | GET | `/orchestration-runs/{id}/trace` | 按 traceId 查跨 run 的 span（P4-A 只读不写） |
 | POST | `/orchestration-sweeps/budget-reclaim` | 手动扫一轮孤儿预算预留/租约回收（与 cron 同一实现，参数不可覆盖） |
@@ -2564,6 +2569,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/tasks/{id}/executions/{execId}/logs` | 执行日志 |
 | GET | `/tasks/{id}/executions/{execId}/logs/stream` | 执行日志 SSE 流 |
 | GET | `/tasks/{id}/executions/{execId}/report` | 执行报告 + 时间线 |
+| POST | `/tasks/{id}/executions/{execId}/retry` | 改派重试（仅本次执行） |
 | GET | `/tasks/{id}/export` | 将任务定义导出为可下载的 JSON 文件 |
 | PUT | `/tasks/{id}/glue` | 更新 GLUE 脚本 |
 | POST | `/tasks/{id}/pause` | 暂停任务 |

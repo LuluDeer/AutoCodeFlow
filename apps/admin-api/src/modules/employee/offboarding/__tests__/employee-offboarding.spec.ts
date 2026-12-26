@@ -2,10 +2,12 @@
  * 员工归档停机（offboarding）切片单测：假仓储 + 假 DataSource，不连真库。
  *
  * 覆盖：
- *  - onArchive 三步副作用各一次（章程停用 / 请示转人工 / 委派取消且正文保留）；
+ *  - onArchive 六步副作用各一次（章程停用 / 请示转人工 / 委派取消且正文保留 /
+ *    工作项迁 blocked / 租约置过期 / 授权撤销）；
  *  - 幂等：跑两次，第二次全 0，且 append-only 事件不翻倍；
  *  - 员工不存在 → 既有 EMPLOYEE_NOT_FOUND；
- *  - checklist 五个数字与假仓储行数逐一对齐；
+ *  - checklist 每个数字与假仓储行数逐一对齐，且与 onArchive 的六步计数相等
+ *    （「盘点说什么、停机就改什么」）；
  *  - 归档员工不出现在 scanDueCharters 的扫描结果里（防御性双保险）；
  *  - 状态查询失败时回退到只看 charter.enabled（不静默停整轮）；
  *  - OPEN_WORK_ITEM_STATES 与状态机终态互补的不变量。
@@ -22,24 +24,33 @@ import { EmployeeDutyRunnerService } from "../../../employee-duty/employee-duty-
 import { EmployeeDelegation } from "../../../employee-delegation/entities/employee-delegation.entity";
 import { EmployeeDelegationEvent } from "../../../employee-delegation/entities/employee-delegation-event.entity";
 import { EmployeeDecision } from "../../entities/employee-decision.entity";
+import { EmployeeGrant } from "../../entities/employee-grant.entity";
 import { Employee } from "../../entities/employee.entity";
 import { EmployeeService } from "../../employee.service";
 import { WorkItem } from "../../objects/entities/work-item.entity";
+import { EmployeeQuotaLayer } from "../../quota-layers/entities/employee-quota-layer.entity";
 import {
   DELEGATION_ARCHIVE_CANCEL_REASON,
+  EMPLOYEE_ARCHIVED_REASON,
+  EMPLOYEE_OFFBOARD_AUDIT_ACTION,
   EmployeeOffboardingService,
   OPEN_WORK_ITEM_STATES,
+  WORK_ITEM_HANDOFF_REQUIRED_ACTION,
+  WORK_ITEM_STATES_TO_BLOCK,
 } from "../employee-offboarding.service";
 
 const NOW = new Date("2026-12-26T00:00:00.000Z");
 
 type Row = Record<string, any>;
 
-/** 只把 FindOperator 的 in 分支实现出来：本切片的条件写只用到 IN 与等值。 */
+/** 只把本切片用到的 FindOperator 分支实现出来：IN / IS NULL / NOT。 */
 function matchCond(actual: unknown, cond: unknown): boolean {
   if (!(cond instanceof FindOperator)) return actual === cond;
   const value = cond.value as unknown;
   if (cond.type === "in") return (value as unknown[]).includes(actual);
+  if (cond.type === "isNull") return actual === null || actual === undefined;
+  // Not(IsNull()) 是「操作符套操作符」：内层自己再判一次。
+  if (cond.type === "not") return !matchCond(actual, value);
   throw new Error("fake repository 未实现操作符: " + cond.type);
 }
 
@@ -104,7 +115,11 @@ interface Seed {
   delegations?: Row[];
   events?: Row[];
   workItems?: Row[];
+  grants?: Row[];
+  quotaLayers?: Row[];
   leaseCount?: number;
+  /** ⑤ 置过期能命中的租约 id（第一次 onArchive 消费掉，第二次就是 0 行）。 */
+  liveLeaseIds?: string[];
 }
 
 function makeHarness(seed: Seed = {}) {
@@ -115,25 +130,50 @@ function makeHarness(seed: Seed = {}) {
     [EmployeeDelegation, makeFakeRepo(seed.delegations ?? [])],
     [EmployeeDelegationEvent, makeFakeRepo(seed.events ?? [])],
     [WorkItem, makeFakeRepo(seed.workItems ?? [])],
+    [EmployeeGrant, makeFakeRepo(seed.grants ?? [])],
+    [EmployeeQuotaLayer, makeFakeRepo(seed.quotaLayers ?? [])],
   ]);
   const repoOf = (entity: unknown) => {
     const repo = repos.get(entity);
     if (!repo) throw new Error("fake DataSource 没有登记该实体");
     return repo;
   };
+  // 租约那张表走 raw SQL（与生产同一套 join 口径），所以这里按 SQL 分派：
+  // UPDATE … RETURNING 回「本轮命中行」并把它们标成已过期；COUNT 回当前有效数。
+  const liveLeaseIds = [...(seed.liveLeaseIds ?? [])];
+  const query = jest.fn(async (sql: string, _params?: unknown[]) => {
+    if (sql.trimStart().toUpperCase().startsWith("UPDATE")) {
+      const rows = liveLeaseIds.map((id) => ({ id }));
+      liveLeaseIds.length = 0;
+      return rows;
+    }
+    return [{ n: seed.leaseCount ?? 0 }];
+  });
   const dataSource = {
     getRepository: (entity: unknown) => repoOf(entity),
-    query: jest.fn(async () => [{ n: seed.leaseCount ?? 0 }]),
+    query,
     transaction: async (cb: (manager: unknown) => Promise<unknown>) =>
-      cb({ getRepository: (entity: unknown) => repoOf(entity) }),
+      cb({
+        getRepository: (entity: unknown) => repoOf(entity),
+        query,
+      }),
   };
-  return { dataSource, repoOf };
+  return { dataSource, repoOf, query, liveLeaseIds };
 }
 
-function makeService(seed: Seed = {}) {
+/** 交接痕迹的假审计（真实现落 audit_logs，这里只验「写了什么」）。 */
+function makeAudit() {
+  return { log: jest.fn(async (_payload: Row) => undefined) };
+}
+
+function makeService(seed: Seed = {}, withAudit = true) {
   const harness = makeHarness(seed);
-  const service = new EmployeeOffboardingService(harness.dataSource as never);
-  return { service, ...harness };
+  const audit = makeAudit();
+  const service = new EmployeeOffboardingService(
+    harness.dataSource as never,
+    withAudit ? (audit as never) : null,
+  );
+  return { service, audit, ...harness };
 }
 
 const EMP = "e0000000-0000-4000-8000-000000000001";
@@ -294,7 +334,7 @@ describe("EmployeeOffboardingService.onArchive 三步停机", () => {
 });
 
 describe("EmployeeOffboardingService.checklist 只读盘点", () => {
-  it("五个数字与假仓储行数逐一对应，且不产生任何写", async () => {
+  it("盘点数字与假仓储行数逐一对应，且不产生任何写", async () => {
     const { service, repoOf } = makeService({
       employees: [{ id: EMP, status: "published" }],
       workItems: [
@@ -332,6 +372,22 @@ describe("EmployeeOffboardingService.checklist 只读盘点", () => {
         { id: "c1", employeeId: EMP, enabled: true },
         { id: "c2", employeeId: EMP, enabled: false },
       ],
+      grants: [
+        { id: "g1", employeeId: EMP, status: "active", parentGrantId: null },
+        { id: "g2", employeeId: EMP, status: "revoked", parentGrantId: null },
+        {
+          id: "g3",
+          employeeId: "other",
+          status: "active",
+          parentGrantId: null,
+        },
+      ],
+      quotaLayers: [
+        // scope_id 是 varchar：employee 层存小写 uuid。
+        { id: "q1", scope: "employee", scopeId: EMP },
+        { id: "q2", scope: "node", scopeId: EMP },
+        { id: "q3", scope: "user", scopeId: "42" },
+      ],
       leaseCount: 3,
     });
 
@@ -344,13 +400,19 @@ describe("EmployeeOffboardingService.checklist 只读盘点", () => {
       openDelegations: 2, // pending（委派方）+ accepted（接收方）
       pendingDecisions: 1,
       enabledCharters: 1,
+      activeGrants: 1, // 只算 active 且属于本员工
+      liveLeases: 3,
+      quotaLayers: 1, // 只认 scope=employee 那一层（node / user 层归不到员工）
       activeLeases: 3,
     });
-    // 只读：三张会被 onArchive 写的表一行都没动。
+    // 只读：会被 onArchive 写的表一行都没动。
     expect(repoOf(EmployeeDelegation).updates).toHaveLength(0);
     expect(repoOf(EmployeeDutyCharter).updates).toHaveLength(0);
     expect(repoOf(EmployeeDecision).updates).toHaveLength(0);
     expect(repoOf(EmployeeDelegationEvent).inserts).toHaveLength(0);
+    expect(repoOf(WorkItem).updates).toHaveLength(0);
+    expect(repoOf(EmployeeGrant).updates).toHaveLength(0);
+    expect(repoOf(EmployeeQuotaLayer).updates).toHaveLength(0);
   });
 
   it("员工不存在 → 既有 EMPLOYEE_NOT_FOUND", async () => {
@@ -358,6 +420,290 @@ describe("EmployeeOffboardingService.checklist 只读盘点", () => {
     await expect(service.checklist(EMP, NOW)).rejects.toMatchObject({
       errorCode: "EMPLOYEE_NOT_FOUND",
     });
+  });
+});
+
+describe("EmployeeOffboardingService.onArchive ④⑤⑥ 三张表的停机", () => {
+  const SLA_LATER = new Date("2026-12-27T00:00:00.000Z");
+
+  /** 三张表各留残留：2 个工作项 / 2 条租约 / 2 条授权（1 根 1 子）。 */
+  function seedResidue(): Seed {
+    return {
+      employees: [{ id: EMP, status: "published" }],
+      workItems: [
+        { id: "w-running", employeeId: EMP, state: "running", slaAt: null },
+        {
+          id: "w-assigned",
+          employeeId: EMP,
+          state: "assigned",
+          slaAt: SLA_LATER,
+        },
+        { id: "w-blocked", employeeId: EMP, state: "blocked", slaAt: NOW },
+        { id: "w-done", employeeId: EMP, state: "done", slaAt: null },
+        { id: "w-other", employeeId: "other", state: "running", slaAt: null },
+      ],
+      grants: [
+        {
+          id: "g-root",
+          employeeId: EMP,
+          status: "active",
+          parentGrantId: null,
+        },
+        {
+          id: "g-child",
+          employeeId: EMP,
+          status: "active",
+          parentGrantId: "g-root",
+        },
+        {
+          id: "g-revoked",
+          employeeId: EMP,
+          status: "revoked",
+          parentGrantId: null,
+          revokedAt: SLA_LATER,
+        },
+        {
+          id: "g-other",
+          employeeId: "other",
+          status: "active",
+          parentGrantId: null,
+        },
+      ],
+      liveLeaseIds: ["lease-1", "lease-2"],
+      leaseCount: 2,
+    };
+  }
+
+  it("工作项迁 blocked（带 sla_at）、租约置过期、授权撤销，交接事件逐条写", async () => {
+    const { service, repoOf, query, audit } = makeService(seedResidue());
+
+    const result = await service.onArchive(EMP, NOW);
+
+    expect(result).toMatchObject({
+      workItemsBlocked: 2,
+      leasesReleased: 2,
+      grantsRevoked: 2,
+    });
+
+    // ④ 工作项：只有非终态且非 blocked 的两行被迁；没有 SLA 的行补上停机时刻
+    // （迁移 233 的 CHECK 要求 blocked 必须带 sla_at），已有 SLA 的行保持原值。
+    const items = repoOf(WorkItem).store;
+    expect(items.find((r) => r.id === "w-running")).toMatchObject({
+      state: "blocked",
+      slaAt: NOW,
+    });
+    expect(items.find((r) => r.id === "w-assigned")).toMatchObject({
+      state: "blocked",
+      slaAt: SLA_LATER,
+    });
+    expect(items.find((r) => r.id === "w-blocked")!.state).toBe("blocked");
+    expect(items.find((r) => r.id === "w-done")!.state).toBe("done");
+    expect(items.find((r) => r.id === "w-other")!.state).toBe("running");
+
+    // ⑤ 租约：走 raw SQL（与盘点同一条 join 口径），参数是员工 id + 本次停机时刻。
+    const expireCall = query.mock.calls.find(([sql]) =>
+      String(sql).includes('UPDATE "resource_lease"'),
+    );
+    expect(expireCall).toBeDefined();
+    expect(expireCall![1]).toEqual([EMP, NOW]);
+
+    // ⑥ 授权：两趟写，先撤带父行的子行再撤根行（收窄触发器要求父行仍 active）。
+    const grants = repoOf(EmployeeGrant).store;
+    expect(grants.find((r) => r.id === "g-root")).toMatchObject({
+      status: "revoked",
+      revokedAt: NOW,
+    });
+    expect(grants.find((r) => r.id === "g-child")).toMatchObject({
+      status: "revoked",
+      revokedAt: NOW,
+    });
+    expect(grants.find((r) => r.id === "g-revoked")).toMatchObject({
+      status: "revoked",
+      revokedAt: SLA_LATER,
+    });
+    expect(grants.find((r) => r.id === "g-other")).toMatchObject({
+      status: "active",
+    });
+    const grantUpdates = repoOf(EmployeeGrant).updates;
+    expect(grantUpdates).toHaveLength(2);
+    expect(grantUpdates[0].where.parentGrantId).toBeInstanceOf(FindOperator);
+    expect(
+      (grantUpdates[0].where.parentGrantId as FindOperator<unknown>).type,
+    ).toBe("not");
+    expect(
+      (grantUpdates[1].where.parentGrantId as FindOperator<unknown>).type,
+    ).toBe("isNull");
+
+    // 交接痕迹：逐条 handoff_required（fromState 必须是真的那一格）+ 一条汇总。
+    const logged = audit.log.mock.calls.map(([payload]) => payload);
+    const handoffs = logged.filter(
+      (entry) => entry.action === WORK_ITEM_HANDOFF_REQUIRED_ACTION,
+    );
+    expect(handoffs.map((entry) => entry.resourceId).sort()).toEqual([
+      "w-assigned",
+      "w-running",
+    ]);
+    expect(
+      handoffs.every(
+        (entry) =>
+          entry.resource === "work_item" &&
+          entry.detail?.toState === "blocked" &&
+          entry.detail?.reason === EMPLOYEE_ARCHIVED_REASON,
+      ),
+    ).toBe(true);
+    expect(
+      handoffs.find((entry) => entry.resourceId === "w-assigned")!.detail
+        ?.fromState,
+    ).toBe("assigned");
+
+    const summaries = logged.filter(
+      (entry) => entry.action === EMPLOYEE_OFFBOARD_AUDIT_ACTION,
+    );
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0].detail).toMatchObject({
+      reason: EMPLOYEE_ARCHIVED_REASON,
+      workItemsBlocked: 2,
+      leasesReleased: 2,
+      grantsRevoked: 2,
+    });
+  });
+
+  it("无残留时零写：三张表一行不动，审计一行不写", async () => {
+    const { service, repoOf, audit } = makeService({
+      employees: [{ id: EMP, status: "archived" }],
+      workItems: [{ id: "w-done", employeeId: EMP, state: "done" }],
+      grants: [
+        {
+          id: "g-revoked",
+          employeeId: EMP,
+          status: "revoked",
+          parentGrantId: null,
+          revokedAt: NOW,
+        },
+      ],
+      quotaLayers: [{ id: "q1", scope: "employee", scopeId: EMP }],
+      leaseCount: 0,
+    });
+
+    const result = await service.onArchive(EMP, NOW);
+
+    expect(result).toMatchObject({
+      chartersDisabled: 0,
+      decisionsMarkedNeedsHuman: 0,
+      delegationsCancelled: 0,
+      delegationEventsAppended: 0,
+      workItemsBlocked: 0,
+      leasesReleased: 0,
+      grantsRevoked: 0,
+    });
+    expect(repoOf(WorkItem).updates).toHaveLength(0);
+    expect(repoOf(EmployeeGrant).store[0]).toMatchObject({
+      status: "revoked",
+      revokedAt: NOW,
+    });
+    // 配额层停机不清（只报数提醒人工清理），所以这里一行都不该被碰。
+    expect(repoOf(EmployeeQuotaLayer).updates).toHaveLength(0);
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("幂等：跑两次，第二次三个数字全 0 且不追加交接事件", async () => {
+    const { service, repoOf, audit } = makeService(seedResidue());
+
+    const first = await service.onArchive(EMP, NOW);
+    const loggedAfterFirst = audit.log.mock.calls.length;
+    const itemsAfterFirst = JSON.stringify(repoOf(WorkItem).store);
+
+    const second = await service.onArchive(EMP, NOW);
+
+    expect(first).toMatchObject({
+      workItemsBlocked: 2,
+      leasesReleased: 2,
+      grantsRevoked: 2,
+    });
+    expect(second).toMatchObject({
+      chartersDisabled: 0,
+      decisionsMarkedNeedsHuman: 0,
+      delegationsCancelled: 0,
+      delegationEventsAppended: 0,
+      workItemsBlocked: 0,
+      leasesReleased: 0,
+      grantsRevoked: 0,
+    });
+    expect(JSON.stringify(repoOf(WorkItem).store)).toBe(itemsAfterFirst);
+    expect(audit.log.mock.calls.length).toBe(loggedAfterFirst);
+    expect(
+      repoOf(EmployeeGrant).store.find((r) => r.id === "g-root")!.revokedAt,
+    ).toBe(NOW);
+  });
+
+  it("checklist 与六步一一对应：盘点的数 == 停机真的改到的行数", async () => {
+    const seed: Seed = {
+      employees: [{ id: EMP, status: "published" }],
+      charters: [{ id: "c1", employeeId: EMP, enabled: true }],
+      decisions: [
+        { id: "d1", employeeId: EMP, status: "proposed", needsHuman: false },
+      ],
+      delegations: [
+        {
+          id: "dl1",
+          fromEmployeeId: EMP,
+          toEmployeeId: "other",
+          status: "pending",
+          version: 1,
+          handoffNote: "交接正文",
+          rejectReason: null,
+        },
+      ],
+      workItems: [
+        { id: "w1", employeeId: EMP, state: "running", slaAt: null },
+        { id: "w2", employeeId: EMP, state: "assigned", slaAt: null },
+      ],
+      grants: [
+        { id: "g1", employeeId: EMP, status: "active", parentGrantId: null },
+      ],
+      quotaLayers: [{ id: "q1", scope: "employee", scopeId: EMP }],
+      liveLeaseIds: ["l1", "l2"],
+      leaseCount: 2,
+    };
+    const { service, repoOf } = makeService(seed);
+
+    const checklist = await service.checklist(EMP, NOW);
+    const result = await service.onArchive(EMP, NOW);
+
+    expect(checklist.openWorkItems).toBe(result.workItemsBlocked);
+    expect(checklist.openDelegations).toBe(result.delegationsCancelled);
+    expect(checklist.pendingDecisions).toBe(result.decisionsMarkedNeedsHuman);
+    expect(checklist.enabledCharters).toBe(result.chartersDisabled);
+    expect(checklist.liveLeases).toBe(result.leasesReleased);
+    expect(checklist.activeGrants).toBe(result.grantsRevoked);
+    // 唯一没有对应步骤的一项：配额层停机不删，只报数。
+    expect(checklist.quotaLayers).toBe(1);
+    expect(repoOf(EmployeeQuotaLayer).store).toHaveLength(1);
+  });
+
+  it("审计写失败不回灌主链（停机照常生效）", async () => {
+    const harness = makeHarness(seedResidue());
+    const audit = {
+      log: jest.fn(async () => {
+        throw new Error("audit_logs down");
+      }),
+    };
+    const service = new EmployeeOffboardingService(
+      harness.dataSource as never,
+      audit as never,
+    );
+
+    const result = await service.onArchive(EMP, NOW);
+
+    expect(result).toMatchObject({
+      workItemsBlocked: 2,
+      leasesReleased: 2,
+      grantsRevoked: 2,
+    });
+    expect(
+      harness.repoOf(WorkItem).store.find((r) => r.id === "w-running")!.state,
+    ).toBe("blocked");
+    expect(audit.log).toHaveBeenCalled();
   });
 });
 
@@ -375,6 +721,12 @@ describe("在办工作项状态集合的不变量", () => {
     ];
     expect([...OPEN_WORK_ITEM_STATES].sort()).toEqual(
       allStates.filter((state) => !isTerminalWorkItemState(state)).sort(),
+    );
+  });
+
+  it("停机源集合 = 在办集合去掉 blocked 自己", () => {
+    expect([...WORK_ITEM_STATES_TO_BLOCK].sort()).toEqual(
+      [...OPEN_WORK_ITEM_STATES].filter((state) => state !== "blocked").sort(),
     );
   });
 });

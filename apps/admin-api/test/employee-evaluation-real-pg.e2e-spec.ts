@@ -43,6 +43,8 @@ import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/179
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000000217-AddThreadSystemPrincipal";
 import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
+import { CreateEmployeeQuotaLayer1790000000239 } from "../src/migrations/1790000000239-CreateEmployeeQuotaLayer";
+import { EmployeeQuotaLayer } from "../src/modules/employee/quota-layers/entities/employee-quota-layer.entity";
 import { Employee } from "../src/modules/employee/entities/employee.entity";
 import { EmployeeVersion } from "../src/modules/employee/entities/employee-version.entity";
 import { EmployeeGrant } from "../src/modules/employee/entities/employee-grant.entity";
@@ -295,6 +297,8 @@ beforeAll(async () => {
   // R287-C：AgentThread 实体新增 principal_kind，查询需 schema 同步到 217。
   await new AddThreadSystemPrincipal1790000000217().up(qr);
   await new AddEmployeeClone1790000000231().up(qr);
+  // W40-2：Q 配额层的配置表（配额行由 evaluate() 的执行面读取，不再是"配了不生效"）。
+  await new CreateEmployeeQuotaLayer1790000000239().up(qr);
 
   moduleRef = await Test.createTestingModule({
     imports: [
@@ -311,6 +315,7 @@ beforeAll(async () => {
           EmployeeGrant,
           AuditAction,
           AgentThread,
+          EmployeeQuotaLayer,
         ],
         synchronize: false,
         installExtensions: false,
@@ -322,6 +327,7 @@ beforeAll(async () => {
         EmployeeGrant,
         AuditAction,
         AgentThread,
+        EmployeeQuotaLayer,
       ]),
     ],
     providers: [EmployeeThreadService, EmployeeEvaluationService],
@@ -343,6 +349,50 @@ afterAll(async () => {
   } finally {
     if (admin?.isInitialized) await admin.destroy();
   }
+});
+
+/**
+ * W40-2（X-16）：Q 配额层的**执行面**接入（真实 PG · 真 Nest service）。
+ *
+ * 只守一条此前只被临时探针验证过、删掉就会失守的路径：**真表里有行 ⇒ 真 deny**。
+ * 判定矩阵（覆盖顺序、各层用量桶、ask 前先判）在 `employee-scope-evaluator.spec.ts`
+ * 的单测里；这里要钉的是「配置真的被执行面读到」——这条路径一旦断在装配上（查询形状、
+ * 实体元数据、scopeId 大小写、用量聚合），单测全绿也发现不了。
+ *
+ * `details.quotaLookupFailed` 必须为假：否则 fail-open 分支也能让"deny"意外成立，
+ * 用例就变成了自证。
+ */
+describe("W40-2 Q 配额层（真实 PG · 配置行被执行面读到）", () => {
+  it("node 层 dailyRuns=1 且该节点已有 1 条线程 ⇒ deny QUOTA_LAYER_EXCEEDED 带 scopeId", async () => {
+    const seeded = await seed({ userId: 2 });
+    // 该节点已经有一条线程（seed 建的），created_at = now() ⇒ node 层 today=1。
+    await ds.query(
+      `INSERT INTO "employee_quota_layer" ("scope", "scope_id", "rules")
+       VALUES ('node', $1, $2::jsonb)`,
+      [seeded.nodeId, JSON.stringify({ dailyRuns: 1 })],
+    );
+
+    const result = await evaluate(seeded);
+
+    expect(result.decision).toBe("deny");
+    expect(result.reasonCode).toBe("QUOTA_LAYER_EXCEEDED");
+    expect(result.details.quotaScope).toBe("node");
+    expect(result.details.quotaScopeId).toBe(seeded.nodeId);
+    expect(result.details.quotaRule).toBe("dailyRuns");
+    expect(result.details.quotaUsed).toBe(1);
+    expect(result.details.quotaLimit).toBe(1);
+    expect(result.details.quotaResetsAt).toEqual(expect.any(String));
+    // 真读到行才 deny：fail-open 跳过闸门时这个标记会是 true。
+    expect(result.details.quotaLookupFailed).toBeUndefined();
+
+    const rows = await auditRows(seeded.employeeId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      decision: "deny",
+      reason_code: "QUOTA_LAYER_EXCEEDED",
+      node_id: seeded.nodeId,
+    });
+  });
 });
 
 describe("R284-A 求值核心（真实 PG · 真 Nest service）", () => {

@@ -129,20 +129,28 @@ function archiveHeader(month, sections) {
   ].join("\n");
 }
 
-/** 写（或前置追加）一个月度归档文件；正文逐字保留，只重写链接。 */
-export function writeArchiveMonth(archiveDir, month, newSections) {
-  const file = path.join(archiveDir, `agent-handoff-${month}.md`);
-  const rewritten = newSections.map(rewriteLinks);
-  let existing = [];
-  if (fs.existsSync(file)) {
-    const raw = fs.readFileSync(file, "utf8");
-    if (!raw.includes(ARCHIVE_HEADER_SENTINEL)) {
-      throw new Error(`归档文件头缺少哨兵（可能不是滚动归档产物）：${file}`);
-    }
-    const at = raw.indexOf("---");
-    existing = raw.slice(at + 3).split(/^(?=## )/m).filter((s) => s.startsWith("## "));
+/**
+ * 选一个**可写**的月度归档文件名。
+ *
+ * 为什么不复用已存在的月度文件：归档区一旦写盘就会进 git，而历史归档里难免留着
+ * 早期（代号制之前）的真名。再往同一个文件里追加，等于把整份历史重新提交一遍——
+ * 提交前的参考库泄漏检查按「改动文件全文」扫描，会把这些旧命中算成新命中，
+ * 于是滚动归档永远做不了（R75 实测因此回退过一次）。所以：**已存在的月度文件只读**，
+ * 同月再归档就另起一把 `agent-handoff-<YYYY-MM>-<n>.md`（n 从 2 起，取第一个不存在的）。
+ */
+export function pickArchiveFile(archiveDir, month) {
+  const first = path.join(archiveDir, `agent-handoff-${month}.md`);
+  if (!fs.existsSync(first)) return first;
+  for (let n = 2; ; n++) {
+    const next = path.join(archiveDir, `agent-handoff-${month}-${n}.md`);
+    if (!fs.existsSync(next)) return next;
   }
-  const all = [...rewritten, ...existing];
+}
+
+/** 写一个月度归档文件（新文件；已有月度文件只读不追加）；正文逐字保留，只重写链接。 */
+export function writeArchiveMonth(archiveDir, month, newSections) {
+  const file = pickArchiveFile(archiveDir, month);
+  const all = newSections.map(rewriteLinks);
   const body = archiveHeader(month, all) + all.join("").replace(/\s+$/, "") + "\n";
   return { file, count: newSections.length, total: all.length, body };
 }
@@ -152,7 +160,7 @@ export function buildArchiveIndex(archiveDir) {
   if (!fs.existsSync(archiveDir)) return "";
   const files = fs
     .readdirSync(archiveDir)
-    .filter((f) => /^agent-handoff-\d{4}-\d{2}\.md$/.test(f))
+    .filter((f) => /^agent-handoff-\d{4}-\d{2}(-\d+)?\.md$/.test(f))
     .sort();
   if (!files.length) return "";
   const rows = files.map((f) => {

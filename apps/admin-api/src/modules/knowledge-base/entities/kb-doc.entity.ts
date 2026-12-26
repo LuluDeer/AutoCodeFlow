@@ -22,6 +22,34 @@ export const KB_DOC_VISIBILITIES: readonly KbDocVisibility[] = [
 ];
 
 /**
+ * KB 敏感级三档（与迁移 `chk_kb_docs_sensitivity` 同值域，W40-11）：
+ * - `public`：可外发、可全文引用；
+ * - `internal`：默认档，仅组织内使用；
+ * - `confidential`：**禁止外部分享**，检索命中时注入前缀禁止复述。
+ *
+ * 列可空：`NULL` 表示**存量未标注**，读写面一律按 `internal` 处理——不回填
+ * 存量（见迁移 1790000000375 的列注释），故识别「没标过」与「标成 internal」
+ * 仍可区分。
+ */
+export type KbDocSensitivity = "public" | "internal" | "confidential";
+
+export const KB_DOC_SENSITIVITIES: readonly KbDocSensitivity[] = [
+  "public",
+  "internal",
+  "confidential",
+];
+
+/** 未标注（NULL / undefined）在读写面上的等价档位。 */
+export const KB_DOC_SENSITIVITY_DEFAULT: KbDocSensitivity = "internal";
+
+/** 归一：NULL / undefined ⇒ internal，已标注值原样返回（读面唯一口径）。 */
+export function normalizeKbDocSensitivity(
+  value: KbDocSensitivity | null | undefined,
+): KbDocSensitivity {
+  return value ?? KB_DOC_SENSITIVITY_DEFAULT;
+}
+
+/**
  * 团队知识库 / 业务手册文档（R40-S4 KB Docs）。
  *
  * 定位区别于既有域：SOP 是执行流程步骤、`execution_artifacts` 是任务产物、
@@ -58,6 +86,13 @@ export class KbDoc {
   @Column({ type: "varchar", length: 16 })
   visibility: KbDocVisibility;
 
+  /**
+   * 敏感级；`NULL` = 存量未标注（读面按 `internal`，见 `normalizeKbDocSensitivity`）。
+   * 值域由迁移 1790000000375 的 `chk_kb_docs_sensitivity` 把关。
+   */
+  @Column({ type: "varchar", length: 16, nullable: true })
+  sensitivity: KbDocSensitivity | null;
+
   /** visibility=project 时必填；其余档位恒为 NULL。 */
   @Column({ type: "uuid", nullable: true })
   projectId: string | null;
@@ -83,6 +118,14 @@ export class KbDoc {
 
   @UpdateDateColumn({ type: "timestamptz" })
   updatedAt: Date;
+
+  /**
+   * 最近一次**人工复审通过**的时间（`kb_doc_reviews` 的状态机不算）；
+   * `NULL` = 从未复审。检索面据此做「未审且长期未改」的降权，**不排除**——
+   * 见 `kb-retrieval.util.ts` 的 `reviewDecayFactor`。
+   */
+  @Column({ type: "timestamptz", nullable: true })
+  reviewedAt: Date | null;
 
   /** 软归档时间；NULL = 正常可见。 */
   @Column({ type: "timestamptz", nullable: true })

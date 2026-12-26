@@ -92,6 +92,14 @@ export interface AgentStep {
   provider: string | null;
   model: string | null;
   summary: string | null;
+  /**
+   * W40-6：本步 LLM 成本（微美元整数，写入时按当次单价算）。
+   * `null` = 未记录（存量行 / 查不到单价 / 非模型步）——展示「未记录」，不是 0。
+   * 标成可选是为了兼容既有测试桩（后端恒返回该字段）。
+   */
+  costMicroUsd?: number | null;
+  /** W40-6：本步所用 system prompt 的版本标识；`null` = 未记录。 */
+  promptVersion?: string | null;
   createdAt: string;
 }
 

@@ -6,6 +6,7 @@ import {
   type UsageWindow,
 } from "../employee-usage-window.util";
 import { amountRuToNumber } from "./budget.util";
+import { parseCostEventScope } from "./cost-event-scope";
 import {
   csvTruncationMarker,
   toCsvRow,
@@ -298,7 +299,7 @@ function summarySql(clause: string): string {
 function toEventDto(row: CostEventRow): EmployeeCostEventDto {
   return {
     id: row.id,
-    scope: row.scope,
+    scope: parseCostEventScope(row.scope),
     scopeId: row.scopeId,
     workItemId: row.workItemId ?? null,
     amountRu: unitsToNumber(numericTextToUnits(row.amountRu)),
@@ -308,7 +309,7 @@ function toEventDto(row: CostEventRow): EmployeeCostEventDto {
 
 function toScopeTotal(row: ScopeTotalRow): EmployeeCostEventScopeTotalDto {
   return {
-    scope: row.scope,
+    scope: parseCostEventScope(row.scope),
     totalRu: unitsToNumber(numericTextToUnits(row.totalRu)),
     count: Number(row.count ?? 0),
   };

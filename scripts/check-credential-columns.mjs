@@ -425,6 +425,15 @@ export const CREDENTIAL_COLUMN_EXEMPTIONS = [
   },
   {
     file: "apps/admin-api/src/modules/agent/entities/agent-step.entity.ts",
+    property: "costMicroUsd",
+    kind: "not-a-credential",
+    note:
+      "本步花费的**微美元整数金额**（bigint），不是令牌/密钥。" +
+      "注释被启发式命中的那句是「非模型步没有 LLM 调用，也没有 token」——在解释 NULL 的三种来源，" +
+      "与凭据无关；金额本身泄漏不提供鉴权能力，而步骤表/导出/成本汇总必须常规读取。",
+  },
+  {
+    file: "apps/admin-api/src/modules/agent/entities/agent-step.entity.ts",
     property: "content",
     kind: "sanitized-at-write",
     note:

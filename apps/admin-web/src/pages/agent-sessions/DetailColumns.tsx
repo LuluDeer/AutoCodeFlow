@@ -11,6 +11,7 @@ import type { AgentSession, AgentStep } from '../../api/agent';
 import { agentKindLabel, agentStepRoleLabel } from '../../utils/agent-label';
 import { incidentTitleWithTaskName } from '../../utils/incident';
 import { needsApprovalBadge, statusTag, usageOf } from './SessionColumns';
+import { formatStepCostMicroUsd, stepPromptVersionLabel } from './stepCostLabel';
 
 const { Text } = Typography;
 
@@ -44,6 +45,18 @@ export function buildStepColumns(t: TFunction): ColumnsType<AgentStep> {
       render: (_, s) => (s.model ? `${s.provider ?? ''}/${s.model}` : '—'),
     },
     { title: t('agents.col.tok'), width: 90, render: (_, s) => `${s.tokensIn}/${s.tokensOut}` },
+    // W40-6：成本与提示版本。两格都是「未记录」优先的真值表——
+    // null 不允许渲染成 0 或空白（见 stepCostLabel.ts 的三态说明）。
+    {
+      title: t('agents.col.cost'),
+      width: 110,
+      render: (_, s) => formatStepCostMicroUsd(s.costMicroUsd, t),
+    },
+    {
+      title: t('agents.col.promptVersion'),
+      width: 110,
+      render: (_, s) => stepPromptVersionLabel(s.promptVersion, t),
+    },
     { title: t('agents.col.latency'), dataIndex: 'latencyMs', width: 80 },
   ];
 }

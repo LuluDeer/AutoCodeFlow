@@ -5,10 +5,12 @@ import { EmployeeModule } from "../employee/employee.module";
 import { Employee } from "../employee/entities/employee.entity";
 import { EmployeeGrant } from "../employee/entities/employee-grant.entity";
 import { WorkItem } from "../employee/objects/entities/work-item.entity";
+import { OrchestrationRun } from "../orchestration/entities/orchestration-run.entity";
 import { EmployeeDelegation } from "./entities/employee-delegation.entity";
 import { EmployeeDelegationEvent } from "./entities/employee-delegation-event.entity";
 import { EmployeeDelegationService } from "./delegation.service";
 import { EmployeeDelegationController } from "./delegation.controller";
+import { DelegationRunFinishedListener } from "./delegation-run-finished.listener";
 
 /**
  * R40-S4 内部委派模块（租户内员工间委派，S6）。
@@ -28,11 +30,13 @@ import { EmployeeDelegationController } from "./delegation.controller";
       Employee,
       EmployeeGrant,
       WorkItem,
+      // W40-4：回流 listener 按 runId 回查 contextSnapshot（只读，判定 source=delegation）。
+      OrchestrationRun,
     ]),
     EmployeeModule,
   ],
   controllers: [EmployeeDelegationController],
-  providers: [EmployeeDelegationService],
+  providers: [EmployeeDelegationService, DelegationRunFinishedListener],
   exports: [EmployeeDelegationService],
 })
 export class EmployeeDelegationModule {}

@@ -146,6 +146,10 @@ export class EmployeeTriggerControlService {
     trigger.consecutiveFailures = 0;
     trigger.lastFailureAt = null;
     trigger.autoPausedReason = null;
+    // W40-7：预算 streak 的证据在运行记录里（不在上面这几个列），必须单独作证，
+    // 否则启用后第一条失败仍会被判成「连续 3 次」而立刻再停。只在判据确实会看到
+    // 连续预算失败时写，且自身 fail-open：清不掉也不能让启用失败。
+    await this.triggerRuns.resetBudgetStreak(trigger);
     await this.writeAudit(actor, TRIGGER_ENABLE_ACTION, employeeId, {
       employeeId,
       triggerId: trigger.id,
@@ -170,6 +174,8 @@ export class EmployeeTriggerControlService {
     // R40-S2：手动尝试也落值守运行记录；留痕/记账全程 fail-open。
     const runId = await this.safeStartRun(trigger);
     try {
+      // W40-7：与 cron 扫描同一条预算闸（真实拒绝点：手上同时有员工 id 与 run id）。
+      await this.triggerRuns.guardBudget(trigger, runId);
       const result = await this.runService.execute(trigger);
 
       if (result.status === "ran") {
@@ -199,12 +205,17 @@ export class EmployeeTriggerControlService {
         ? { status: "ran", sessionId: result.sessionId }
         : { status: "skipped" };
     } catch (err) {
-      const errorSummary = this.triggerRuns.sanitizeError(err);
+      // W40-7：手动 run-now 与 cron 扫描同一条处置链——分类 → 收口 → 预算熔断 →
+      // 通用失败计数。熔断自己吞异常，所以 `throw err` 抛的仍是原始错误。
+      const { errorSummary, budgetExhausted } =
+        this.triggerRuns.classifyFailure(err);
       await this.safeFinishRun(runId, {
         status: "failed",
         errorSummary,
         endedAt: new Date(),
       });
+      if (budgetExhausted)
+        await this.triggerRuns.registerBudgetBreaker(trigger);
       await this.safeRegisterFailure(trigger, errorSummary);
       throw err;
     }

@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import { FindOperator } from "typeorm";
 
 import { UserRole } from "../../users/entities/user.entity";
@@ -18,7 +19,9 @@ import {
  *  (c) 归属：非负责人改期 / 复审 / 延后 → DOC_REVIEW_FORBIDDEN；不存在 → DOC_REVIEW_NOT_FOUND；
  *      ADMIN 可操作他人记录；
  *  (d) list：非 ADMIN 只看自己负责的记录；overdue 过滤；管理员按负责人过滤；
- *  (e) ensure：已有记录跳过、重复调用幂等、唯一索引 23505 计入 skipped、未知文档 404。
+ *  (e) ensure：已有记录跳过、重复调用幂等、唯一索引 23505 计入 skipped、未知文档 404；
+ *  (f) W40-11 复审生效：通过后回写 `kb_docs.reviewedAt`，谓词是**单调性**
+ *      （IS NULL 或更早才写）——可重复写、绝不回退，命中 0 行只 warn 不抛。
  */
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -70,6 +73,8 @@ interface DocRow {
   title: string;
   ownerUserId: number;
   archivedAt: Date | null;
+  /** W40-11：人工复审通过时间（迁移 1790000000375 加的列）。 */
+  reviewedAt: Date | null;
 }
 
 const past = new Date(BASE - 30 * DAY);
@@ -118,10 +123,34 @@ const seedReviews = (): ReviewRow[] => [
 ];
 
 const seedDocs = (): DocRow[] => [
-  { id: DOC_A, title: "考勤制度", ownerUserId: ALICE.id, archivedAt: null },
-  { id: DOC_B, title: "报销流程", ownerUserId: BOB.id, archivedAt: null },
-  { id: DOC_C, title: "入职指引", ownerUserId: ALICE.id, archivedAt: null },
-  { id: DOC_D, title: "差旅标准", ownerUserId: ALICE.id, archivedAt: null },
+  {
+    id: DOC_A,
+    title: "考勤制度",
+    ownerUserId: ALICE.id,
+    archivedAt: null,
+    reviewedAt: null,
+  },
+  {
+    id: DOC_B,
+    title: "报销流程",
+    ownerUserId: BOB.id,
+    archivedAt: null,
+    reviewedAt: null,
+  },
+  {
+    id: DOC_C,
+    title: "入职指引",
+    ownerUserId: ALICE.id,
+    archivedAt: null,
+    reviewedAt: null,
+  },
+  {
+    id: DOC_D,
+    title: "差旅标准",
+    ownerUserId: ALICE.id,
+    archivedAt: null,
+    reviewedAt: null,
+  },
 ];
 
 function matchValue(cond: unknown, rowVal: unknown): boolean {
@@ -246,6 +275,7 @@ function makeReviewsRepo(seed: ReviewRow[]) {
 
 function makeDocsRepo(seed: DocRow[]) {
   return {
+    rows: seed,
     find: jest.fn(
       async (
         opts: { where?: unknown; take?: number } = {},
@@ -254,6 +284,16 @@ function makeDocsRepo(seed: DocRow[]) {
         return typeof opts.take === "number" ? hit.slice(0, opts.take) : hit;
       },
     ),
+    // W40-11：复审通过后回写 `kb_docs.reviewedAt`，替身按同一 where 语义改行。
+    update: jest.fn(async (where: unknown, patch: Record<string, unknown>) => {
+      let affected = 0;
+      for (const doc of seed) {
+        if (!matchWhere(where, doc as never)) continue;
+        Object.assign(doc, patch);
+        affected += 1;
+      }
+      return { affected };
+    }),
   };
 }
 
@@ -296,6 +336,92 @@ describe("KbDocReviewService", () => {
     expect(audit.log).toHaveBeenCalledWith(
       expect.objectContaining({ action: "doc_review.review" }),
     );
+  });
+
+  it("W40-11 复审生效：advance 两种取值都把 reviewedAt 写回 kb_docs（检索降权的事实源）", async () => {
+    const docs = seedDocs();
+    const { service, docsRepo } = makeService(seedReviews(), docs);
+
+    const before = Date.now();
+    await service.review(ALICE, "r-1");
+    const after = Date.now();
+
+    // 条件写形状：两条都带 id + reviewedAt 谓词（ADR-026）——
+    // ① 补 NULL（存量未复审）② 只前进（周期复审要能重复写）。
+    const whereOps = docsRepo.update.mock.calls
+      .filter(([where]) => (where as { id: string }).id === DOC_A)
+      .map(
+        ([where]) =>
+          (where as { reviewedAt: FindOperator<Date> }).reviewedAt.type,
+      );
+    expect(whereOps).toEqual(["isNull", "lessThan"]);
+    for (const [where, patch] of docsRepo.update.mock.calls) {
+      expect(where).toHaveProperty("id", DOC_A);
+      expect(patch).toEqual({ reviewedAt: expect.any(Date) });
+    }
+
+    const stamped = docs.find((doc) => doc.id === DOC_A)?.reviewedAt;
+    expect(stamped).toBeInstanceOf(Date);
+    expect((stamped as Date).getTime()).toBeGreaterThanOrEqual(before);
+    expect((stamped as Date).getTime()).toBeLessThanOrEqual(after);
+    // 未涉及的另一篇文档不受影响（不是批量 UPDATE）。
+    expect(docs.find((doc) => doc.id === DOC_B)?.reviewedAt).toBeNull();
+
+    // advance=false（留痕终态）同样是「人工确认过」，也要写。
+    await service.review(BOB, "r-2", false);
+    expect(docs.find((doc) => doc.id === DOC_B)?.reviewedAt).toBeInstanceOf(
+      Date,
+    );
+  });
+
+  it("W40-11 复审可重复写：已有 200 天前的 reviewedAt 会被推进（不是 IS NULL 一次写死）", async () => {
+    const docs = seedDocs();
+    const stale = new Date(Date.now() - 200 * DAY);
+    const target = docs.find((doc) => doc.id === DOC_A)!;
+    target.reviewedAt = stale;
+    const { service } = makeService(seedReviews(), docs);
+
+    await service.review(ALICE, "r-1");
+
+    const stamped = docs.find((doc) => doc.id === DOC_A)?.reviewedAt;
+    expect(stamped).toBeInstanceOf(Date);
+    expect((stamped as Date).getTime()).toBeGreaterThan(stale.getTime());
+    expect((stamped as Date).getTime()).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  it("W40-11 时间只进不退：库里已有更晚的 reviewedAt 时命中 0 行、让位并 warn（不抛、不回退）", async () => {
+    const docs = seedDocs();
+    const newer = new Date(Date.now() + 60 * 60 * 1000);
+    docs.find((doc) => doc.id === DOC_A)!.reviewedAt = newer;
+    const { service, docsRepo } = makeService(seedReviews(), docs);
+    const warn = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+
+    let threw: unknown = null;
+    let warned: string | undefined;
+    try {
+      await service.review(ALICE, "r-1");
+      // mockRestore() 会清空调用记录，必须在 restore 之前把消息抠出来。
+      warned = warn.mock.calls
+        .map((args) => String(args[0]))
+        .find((line) => line.includes("reviewedAt skipped"));
+    } catch (err) {
+      threw = err;
+    } finally {
+      warn.mockRestore();
+    }
+
+    // 复审记录本身已提交，元数据回写让位不许把 200 变成 500。
+    expect(threw).toBeNull();
+    // 两条条件写都执行了，但都没命中（isNull 不匹配、lessThan 不匹配更晚值）。
+    expect(docsRepo.update).toHaveBeenCalledTimes(2);
+    expect(docs.find((doc) => doc.id === DOC_A)?.reviewedAt?.getTime()).toBe(
+      newer.getTime(),
+    );
+    // 让位不是静默：warn 带 docId 与 target 时间。
+    expect(warned).toContain(`docId=${DOC_A}`);
+    expect(warned).toContain("target=");
   });
 
   it("review advance=false 保留 reviewed 状态与原 dueAt", async () => {

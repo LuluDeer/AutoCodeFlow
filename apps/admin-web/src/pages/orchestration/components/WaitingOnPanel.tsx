@@ -135,8 +135,9 @@ function WaitingRow({
       >
         {kindLabel(t, node.waitingOnKind)}
       </span>
-      <SinceCell since={node.since} nowMs={nowMs} t={t} />
-      <SlaCell slaAt={node.slaAt} overdue={node.overdue} nowMs={nowMs} t={t} />
+      {/* 合同里 since / slaAt 是可选键，未返回与显式 null 都是「未知」，这里归一成 null。 */}
+      <SinceCell since={node.since ?? null} nowMs={nowMs} t={t} />
+      <SlaCell slaAt={node.slaAt ?? null} overdue={node.overdue} nowMs={nowMs} t={t} />
     </li>
   );
 }

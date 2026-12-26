@@ -11,6 +11,10 @@ import { AuditService } from "../audit/audit.service";
 // 分块写的唯一实现放在 KB 写面侧（事务边界 + DELETE/INSERT 同口径），
 // 本服务只负责「校验 + 审计」这两件检索侧的事，避免两份 SQL 漂移。
 import { writeDocChunks } from "../knowledge-base/kb-chunks.autosync";
+import {
+  normalizeKbDocSensitivity,
+  type KbDocSensitivity,
+} from "../knowledge-base/entities/kb-doc.entity";
 import { UserRole } from "../users/entities/user.entity";
 import {
   KB_RETRIEVAL_DEFAULT_LIMIT,
@@ -29,6 +33,7 @@ import {
   escapeLikePattern,
   extractQueryTerms,
   makeSnippet,
+  reviewDecayFactor,
   scoreChunk,
 } from "./kb-retrieval.util";
 import {
@@ -65,6 +70,12 @@ interface CandidateRow {
   startOffset: number | string;
   endOffset: number | string;
   title: string;
+  /** 文档敏感级（列可空；NULL = 未标注，归一为 internal）。 */
+  sensitivity?: KbDocSensitivity | null;
+  /** 最近一次人工复审通过时间；NULL = 从未复审。 */
+  reviewedAt?: Date | string | null;
+  /** 文档更新时间（未复审降权的年龄依据）。 */
+  updatedAt?: Date | string | null;
 }
 
 type KbRetrievalCode = keyof typeof KB_RETRIEVAL_CODES;
@@ -78,7 +89,26 @@ type KbRetrievalCode = keyof typeof KB_RETRIEVAL_CODES;
  * 不可达，响应体与本改造前逐字节相同；消费方是 agent 工具层。
  */
 export interface KbRetrievalQueryOutcome extends KbRetrievalQueryResultDto {
+  /** 引用卡片（可带密级旁路字段，仅在 `withSensitivity` 开启时出现）。 */
+  citations: KbRetrievalCitationOutcome[];
   note?: string;
+}
+
+/**
+ * 检索入口的可选开关（内部面用，HTTP 面不传）。
+ *
+ * `withSensitivity`：为每张引用卡片附带文档敏感级（NULL 归一为 internal）。
+ * 默认 **false**，HTTP 响应体与改造前逐字节相同——密级只在工具注入面消费，
+ * 不悄悄扩张公开契约（与上面 `note` 同一收口思路）。
+ */
+export interface KbRetrievalQueryOptions {
+  withSensitivity?: boolean;
+}
+
+/** 引用卡片 + 密级旁路：只在 `withSensitivity` 开启时出现。 */
+export interface KbRetrievalCitationOutcome extends KbRetrievalCitationDto {
+  /** 文档敏感级（NULL 归一为 internal）；HTTP 面不带。 */
+  sensitivity?: KbDocSensitivity;
 }
 
 export interface KbRetrievalAnswerOutcome extends KbRetrievalAnswerResultDto {
@@ -195,17 +225,24 @@ export class KbRetrievalService {
   async query(
     user: AuthUser,
     dto: KbRetrievalQueryDto,
+    options?: KbRetrievalQueryOptions,
   ): Promise<KbRetrievalQueryOutcome>;
   async query(
     subject: RetrievalSubject,
     dto: KbRetrievalQueryDto,
+    options?: KbRetrievalQueryOptions,
   ): Promise<KbRetrievalQueryOutcome>;
   async query(
     subjectOrUser: AuthUser | RetrievalSubject,
     dto: KbRetrievalQueryDto,
+    options?: KbRetrievalQueryOptions,
   ): Promise<KbRetrievalQueryOutcome> {
     const subject = toRetrievalSubject(subjectOrUser);
-    const { citations, detail, note } = await this.retrieve(subject, dto);
+    const { citations, detail, note } = await this.retrieve(
+      subject,
+      dto,
+      options,
+    );
     await this.writeAudit({
       subject,
       action: "kb_retrieval.query",
@@ -262,8 +299,9 @@ export class KbRetrievalService {
   private async retrieve(
     subject: RetrievalSubject,
     dto: KbRetrievalQueryDto,
+    options?: KbRetrievalQueryOptions,
   ): Promise<{
-    citations: KbRetrievalCitationDto[];
+    citations: KbRetrievalCitationOutcome[];
     detail: Record<string, unknown>;
     /** 仅 fail-closed（员工主体无 owner）时有值。 */
     note?: string;
@@ -363,7 +401,8 @@ export class KbRetrievalService {
       `SELECT c."id" AS "chunkId", c."docId" AS "docId", ` +
       `c."ordinal" AS "ordinal", c."text" AS "text", ` +
       `c."startOffset" AS "startOffset", c."endOffset" AS "endOffset", ` +
-      `d."title" AS "title" ` +
+      `d."title" AS "title", d."sensitivity" AS "sensitivity", ` +
+      `d."reviewedAt" AS "reviewedAt", d."updatedAt" AS "updatedAt" ` +
       `FROM "kb_doc_chunks" c ` +
       `INNER JOIN "kb_docs" d ON d."id" = c."docId" ` +
       `WHERE ${whereParts.join(" AND ")} ` +
@@ -371,17 +410,24 @@ export class KbRetrievalService {
       `LIMIT ${CANDIDATE_ROW_CAP}`;
 
     const rows = (await this.dataSource.query(sql, params)) as CandidateRow[];
+    const now = new Date();
     const scored = (Array.isArray(rows) ? rows : [])
       .map((row) => {
         const text = String(row.text ?? "");
         const title = String(row.title ?? "");
+        // 命中判据用**原始分**：降权系数恒 > 0，只影响排序与展示分数，
+        // 绝不让「未复审」把一条本来命中的结果变成未命中。
+        const rawScore = scoreChunk(text, title, terms);
+        const decay = reviewDecayFactor(row.reviewedAt, row.updatedAt, now);
         return {
           row,
-          score: scoreChunk(text, title, terms),
           text,
+          rawScore,
+          score: rawScore * decay,
+          decayed: decay < 1,
         };
       })
-      .filter((item) => item.score > 0)
+      .filter((item) => item.rawScore > 0)
       .sort(
         (a, b) =>
           b.score - a.score ||
@@ -390,7 +436,9 @@ export class KbRetrievalService {
       )
       .slice(0, limit);
 
-    const citations: KbRetrievalCitationDto[] = scored.map((item, idx) => ({
+    // 密级只在显式开启时进引用卡片（HTTP 面不传，响应体逐字节不变）。
+    const withSensitivity = options?.withSensitivity === true;
+    const citations: KbRetrievalCitationOutcome[] = scored.map((item, idx) => ({
       citationNo: idx + 1,
       docId: String(item.row.docId),
       title: String(item.row.title ?? ""),
@@ -400,6 +448,9 @@ export class KbRetrievalService {
       startOffset: Number(item.row.startOffset),
       endOffset: Number(item.row.endOffset),
       score: item.score,
+      ...(withSensitivity
+        ? { sensitivity: normalizeKbDocSensitivity(item.row.sensitivity) }
+        : {}),
     }));
 
     return {
@@ -410,6 +461,8 @@ export class KbRetrievalService {
         docIdsCount: docIds ? docIds.length : null,
         limit,
         citationCount: citations.length,
+        /** 本轮被「未复审且长期未改」降权的命中条数（证据，不记正文）。 */
+        unreviewedDecayed: scored.filter((item) => item.decayed).length,
       },
     };
   }
