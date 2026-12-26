@@ -341,6 +341,10 @@
 | 1790000000364 | AddDelegationLoopGuardScope | LoopGuardModule | R71 W34-2 回环防护第三作用域：`pair_loop_guards` 的 scope CHECK 值域加入 `delegation`（DROP + 同名 ADD，与 loop-guard.constants.ts 的 LOOP_GUARD_SCOPES 对齐），存量行零回填 |
 | 1790000000365 | AddEmployeeDecisionEscalation | EmployeeModule | R71 W34-4 升级链：`employee_decision` 新增 `escalated_to_employee_id`（自关联 employee.id，ON DELETE SET NULL）与 `escalated_at`；判据落库而不是每次 sweep 重新推导，否则同一条超时请示会被重复升级，存量行零回填 |
 | 1790000000366 | AddEmployeeDecisionApprovalDelegationSource | ApprovalDelegationModule | R71 W34-4 主管代办来源：`approval_delegations.sourceScope` CHECK 值域追加 `employee_decision`（DROP + 同名 ADD，与 approval-delegation 的 APPROVAL_DELEGATION_SOURCES 对齐），存量行零回填 |
+| 1790000000367 | AddTaskExecutionsClaimAck | ExecutorModule | R75 W38-3 中台侧「已领取」回执：`task_executions` 加 `claimedAt` timestamptz NULL + `claimedAttemptSeq` int NULL（两列都可空、无默认、无 FK）。sweep 用 `claimedAttemptSeq = attemptSeq` 自校验——重投后世代变、旧回执自动失效，无需改 claim 写路径。未 ack 过期照旧重投；已 ack 且超 2× 宽限 ⇒ 只收敛 FAILED 不重投 |
+| 1790000000368 | AddDeliverableOwnershipAndWorkItemExecution | AgentDeliverablesModule | R75 W38-2 归属键（r74 P0-2/P0-4）：`agent_turn_deliverables."employeeId"` uuid NULL（camelCase 沿用该表列口径）+ 索引；`work_item.executed_by_session_id` / `executed_by_run_id` uuid NULL + 各自索引；无 FK；交付物按 `agent_sessions.contextJson.employeeId`（服务器主体前缀 + UUID 形状）确定性回填，work_item 不回填 |
+| 1790000000369 | AddAiUsageLedgerSessionId | AiModule | R75 W38-4 成本双写之一：`ai_usage_ledger` 加 `sessionId` uuid NULL + 索引（无 FK、不回填）；让 token 用量能按会话反查员工 |
+| 1790000000370 | AddEmployeeCostEventDedupeKey | EmployeeModule | R75 W38-4 成本双写之二：`employee_cost_event` 加 `dedupe_key` varchar(255) NULL + 部分唯一索引（WHERE dedupe_key IS NOT NULL）；RU 结算同事务追事件时以它做幂等身份（重放只落一行、两次真实不同 settle 落两行） |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

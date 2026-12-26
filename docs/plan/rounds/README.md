@@ -66,6 +66,7 @@
 | [2026-12-26-r72-wave35.md](2026-12-26-r72-wave35.md) | 2026-12-26 · R72 / Wave 35 | 活文件 | 编排运行期接线：节点提示四层来源、预算不可用的两情形分流（退避 + blocked 终态）、重跑 attempt 与退避死信、run 级预算闸（就位但暂无否决力）、等人可查询（`waitingOnKind`）、`node.start` 跨节点因果、根节点 claim 推进器、skipped 观测、r72 多租户与数据边界调研 |
 | [2026-12-26-r73-wave36.md](2026-12-26-r73-wave36.md) | 2026-12-26 · R73 / Wave 36 | 活文件 | 修 EmployeeModule 的 DI 装配根因（`import type` ⇒ `design:paramtypes=[Function]`）、预算闸落到 fork 预留点、推进器先判再 claim + 半状态收敛、员工名册非 ADMIN 窄投影、run 详情等待面板、r73 执行器与中台执行契约调研 |
 | [2026-12-26-r74-wave37.md](2026-12-26-r74-wave37.md) | 2026-12-26 · R74 / Wave 37 | 活文件 | AppModule provider 图静态判据（抓 import type 元数据退化）、run 上限来源（allocation 行 > SystemConfig 键）、执行器领取账本与跨重启恢复、blocked 原因可见、非根 queued 半状态收敛、r74 数字员工产出与价值证明调研 |
+| [2026-12-26-r75-wave38.md](2026-12-26-r75-wave38.md) | 2026-12-26 · R75 / Wave 38 | 活文件 | present 工具接线（交付物表第一个写者）、归属键迁移 368 + 员工产出读面、中台领取回执 pull/ack + sweep 两档判据、成本双写（token 账 sessionId + RU 结算追事件）、resume 清旧原因命名空间、r75 知识与记忆调研 |
 | [2026-12-25-r53-wave16.md](2026-12-25-r53-wave16.md) | 2026-12-25 · R53 / Wave 16 | 活文件 | 参考库缺口 12 切片并行落地（数据保留/预算熔断/SCIM/会签/过滤 DSL/出网策略/知识分享/引用溯源/SLA/成本分摊/事故复盘/评测候选池） |
 
 ## 自治循环（常设，非历史归档）

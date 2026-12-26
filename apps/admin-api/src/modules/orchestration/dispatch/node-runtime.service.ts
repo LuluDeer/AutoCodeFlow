@@ -27,6 +27,7 @@ import {
 import { OrchestrationRun } from "../entities/orchestration-run.entity";
 import { OrchestrationTraceSpan } from "../entities/orchestration-trace-span.entity";
 import { writeGraphEndIfComplete } from "../trace-writer.util";
+import { withStaleResultCleared } from "../intervention/stale-result.util";
 import {
   type UpstreamNodeRunFact,
   resolveNodeStartParent,
@@ -112,8 +113,8 @@ const UPSERT_EMPLOYEE_NODE_BINDING_SQL = `
 /** recover 成功后把节点重新置为可派发；终态节点不被覆盖（fail-closed）。 */
 const RESUME_SQL = `
   UPDATE "orchestration_node_run"
-     SET "state" = 'queued',
-         "checkpoint_seq" = GREATEST("checkpoint_seq", $2::int)
+     SET ${withStaleResultCleared(`"state" = 'queued',
+         "checkpoint_seq" = GREATEST("checkpoint_seq", $2::int)`)}
    WHERE "id" = $1::uuid
      AND "state" NOT IN ('succeeded','failed','cancelled','taken_over')
 `;

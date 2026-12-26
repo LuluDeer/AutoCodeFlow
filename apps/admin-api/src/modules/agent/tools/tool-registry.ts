@@ -9,6 +9,9 @@ import {
 import { DELEGATE_TOOL_SPEC } from "./delegate-tool";
 // Wave 34 · W34-4：无人值守侧的请示通道（read tier，靠 tier 自动进 employee_run）。
 import { RAISE_DECISION_ASYNC_TOOL_SPEC } from "./raise-decision-async";
+// Wave 38 · W38-1（r74 P0-1）：交付物声明工具——`agent_turn_deliverables` 的**第一个写者**。
+// 规格文件只导出常量（Wave 21 就写好了），本处是它第一次真正进入注册表。
+import { PRESENT_TOOL_SPEC } from "../deliverables/deliverables.tool-specs";
 
 /**
  * P3（agent-and-deployment）：Agent 工具注册表（设计文档 03）。
@@ -1499,6 +1502,18 @@ export const AGENT_INTERNAL_TOOL_SPECS: readonly AgentToolSpec[] = [
   // Wave 34 · W34-4：无人值守请示。read tier 同上，自动进 employee_run——那恰恰是
   // 最需要请示的一侧（raise_decision 被 EMPLOYEE_CHAT_ONLY_TOOLS 挡在外面）。
   RAISE_DECISION_ASYNC_TOOL_SPEC,
+  /**
+   * Wave 38 · W38-1（r74 P0-1）：`present`——本轮交付文件声明。
+   *
+   * 为什么是 `write` 而不是 `read`：它**写库**（`agent_turn_deliverables`），
+   * 用 read 只是为了让能力投影/白名单少过一道关——把「有副作用」说成「只读」，
+   * 正是本仓 `HIGH_RISK_NAME_PATTERN` 那条判据要防的形态。但它只**新建自己这一轮的
+   * 声明行**：不外发、不改任何业务对象、不改变既有行（唯一键 upsert 只覆盖同
+   * `(sessionId, turnSeq, path, source)` 的声明本身）⇒ 不挂逐工具审批，
+   * 无门理由登记在 `gate-inventory.ts`；非 read tier ⇒ 必须登记
+   * `CAPABILITY_TO_TOOLS`（deliverable.declare），否则员工会话 fail-closed。
+   */
+  PRESENT_TOOL_SPEC,
   // Wave 34 · W34-3：员工侧委派。write tier ⇒ 不进通用只读面，只在 employee_chat
   // 白名单里显式放行（有人值守）；无人值守会话不做横向派活。
   DELEGATE_TOOL_SPEC,
@@ -1651,6 +1666,13 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
       "notify.send",
       // P3-B：主管裁决（服务层强校验 L2 + 直接下属；manager 身份来自会话快照）。
       "resolve_subordinate_decision",
+      // Wave 38 · W38-1（r74 P0-1）：无人值守员工也要能声明「这一轮产出了哪些文件」——
+      // 「员工干成了什么」在数据面只能靠这张表回答，而 employee_run 恰恰是最主要的
+      // 产出一侧。它只写声明行、不改业务状态，故与 notify.send 同列为受控写例外；
+      // 放行不等于无条件执行：write tier ⇒ employee_run 门禁按 CAPABILITY_TO_TOOLS
+      // 求 deliverable.declare，员工版本未授予即 fail-closed，投影侧同一条映射还会
+      // 把工具从模型眼前裁掉（不是「看得见但必然被拒」）。
+      "present",
     ],
 
     /**
@@ -1664,6 +1686,9 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
     employee_chat: [
       ...READ_ONLY_TOOL_NAMES,
       "notify.send",
+      // Wave 38 · W38-1：有人值守会话同样声明本轮交付文件（判据同 employee_run：
+      // write tier ⇒ 求 deliverable.declare，未授予即 fail-closed + 投影裁掉）。
+      "present",
       "dispatch_to_my_node", // ADR-055 派活到本人 personal 节点
       // Wave 33 · C05：有人值守会话可把一条受控记忆写进 private 域。
       //

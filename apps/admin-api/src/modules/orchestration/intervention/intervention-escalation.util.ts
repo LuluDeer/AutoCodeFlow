@@ -40,6 +40,7 @@
  * 租约不匹配 ⇒ 409 且零写入）：值班人拿着别人的旧 token 来「接班」必须被拒。
  */
 
+import { withStaleResultCleared } from "./stale-result.util";
 import type { NotificationPayload } from "../../notification/channels/base.channel";
 
 /** 升级态的字面值（DDL `chk_orch_node_run_state` 既有取值，本批不新增状态）。 */
@@ -194,7 +195,7 @@ export const COUNT_PENDING_ESCALATIONS_SQL = `
  */
 export const RESUME_ESCALATED_NODE_SQL = `
   UPDATE "orchestration_node_run"
-     SET "state" = 'queued', "sla_at" = NULL, "finished_at" = NULL
+     SET ${withStaleResultCleared(`"state" = 'queued', "sla_at" = NULL, "finished_at" = NULL`)}
    WHERE "id" = $1::uuid AND "state" = 'escalated'
    RETURNING "id"
 `;

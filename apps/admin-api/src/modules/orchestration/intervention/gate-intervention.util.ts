@@ -67,6 +67,7 @@
  * 「干预视角」的两件新事：**读**等待事实、**续期/收口**它们 —— 这是 transport
  * 永远不会做也不需要做的事（它从不暂停自己），不是终态写的第二份。
  */
+import { withStaleResultCleared } from "./stale-result.util";
 import { isObject, rowsOf } from "../join/orchestration-shared.util";
 import {
   GATE_AWAIT_CHECKPOINT_KIND,
@@ -136,7 +137,7 @@ export const SELECT_GATE_WAIT_FACTS_SQL = `
  */
 export const RESUME_BLOCKED_GATE_NODE_SQL = `
   UPDATE "orchestration_node_run"
-     SET "state" = 'queued', "sla_at" = $2::timestamptz, "finished_at" = NULL
+     SET ${withStaleResultCleared(`"state" = 'queued', "sla_at" = $2::timestamptz, "finished_at" = NULL`)}
    WHERE "id" = $1::uuid AND "state" = 'blocked'
   RETURNING "id", "sla_at" AS "slaAt"
 `;
@@ -144,7 +145,7 @@ export const RESUME_BLOCKED_GATE_NODE_SQL = `
 /** 升级处置的 resume：与上条同口径，但起点是 `escalated`。 */
 export const RESUME_ESCALATED_GATE_NODE_SQL = `
   UPDATE "orchestration_node_run"
-     SET "state" = 'queued', "sla_at" = $2::timestamptz, "finished_at" = NULL
+     SET ${withStaleResultCleared(`"state" = 'queued', "sla_at" = $2::timestamptz, "finished_at" = NULL`)}
    WHERE "id" = $1::uuid AND "state" = 'escalated'
   RETURNING "id", "sla_at" AS "slaAt"
 `;

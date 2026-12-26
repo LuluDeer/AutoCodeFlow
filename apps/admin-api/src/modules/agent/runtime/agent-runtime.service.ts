@@ -1092,6 +1092,9 @@ export class AgentRuntimeService {
         // 本轮实际发送给 provider 的请求体（提出来是因为 S7-G1 要在**调用之前**
         // 对同一份对象取指纹——内联在调用实参里就没法在调用前拿到它）。
         const request: Parameters<AiService["chatMultimodal"]>[0] = {
+          // W38-4：token 台账的归属键（与 ai_usage_ledger."sessionId" 同口径）。
+          // 只进记账上下文，不进出站请求体。
+          sessionId,
           messages: prunedMessages,
           tools:
             tools.length > 0

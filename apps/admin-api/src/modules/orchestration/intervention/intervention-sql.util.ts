@@ -11,6 +11,7 @@
  *   · `SELECT_LEASE_SQL` 带 `expires_at`，resume 用它判定「是否仍有 active 租约」。
  */
 
+import { withStaleResultCleared } from "./stale-result.util";
 import { createHash } from "node:crypto";
 
 /** 干预轮转租约的 TTL（秒）：与工具层 acquire 的契约值对齐。 */
@@ -140,7 +141,7 @@ export const UPDATE_RUN_PAUSE_SQL = `
  */
 export const UPDATE_RETRY_SQL = `
   UPDATE "orchestration_node_run"
-     SET "state" = 'created', "attempt" = "attempt" + 1, "finished_at" = NULL
+     SET ${withStaleResultCleared(`"state" = 'created', "attempt" = "attempt" + 1, "finished_at" = NULL`)}
    WHERE "id" = $1::uuid AND "state" = 'failed' AND "attempt" = $2::int
   RETURNING "id"
 `;
@@ -268,9 +269,9 @@ export const CLEAR_GRAPH_END_SQL = `
 
 export const UPDATE_REASSIGN_SQL = `
   UPDATE "orchestration_node_run"
-     SET "state" = 'created', "attempt" = "attempt" + 1,
+     SET ${withStaleResultCleared(`"state" = 'created', "attempt" = "attempt" + 1,
          "assigned_employee_id" = $2::uuid, "assigned_clone_id" = $3::uuid,
-         "finished_at" = NULL
+         "finished_at" = NULL`)}
    WHERE "id" = $1::uuid
      AND "state" NOT IN ('succeeded','failed','cancelled','taken_over')
   RETURNING "id"

@@ -71,6 +71,18 @@ export const CAPABILITY_TO_TOOLS: Readonly<Record<string, readonly string[]>> =
     // Wave 34 · W34-3：员工侧委派（delegate_to_employee，仅 employee_chat）。
     // 同一个键复用既有语义「把活交出去」：没有它可以读、可以请示，就是不能派活。
     "delegation.propose": Object.freeze(["delegate_to_employee"]),
+    // Wave 38 · W38-1（r74 P0-1）：本轮交付物声明（present）。
+    //
+    // 这条映射有两个必要消费方，缺一即 fail-closed：
+    //   ① `employee_run` / `employee_chat` 门禁：present 是 write tier，非 read 工具
+    //      必须能在 `Capability.key` 空间里求值（`tool-capability-map.ts` 由本表反演），
+    //      否则 `UNMAPPED_TOOL` 直接拒绝——白名单放行也没用；
+    //   ② 投影侧：员工版本未授予该能力时，模型**看不见** present（而不是看得见却必然被拒）。
+    // 为什么单独开一个新 key 而不复用别的：「声明本轮产出了什么」是产出账本的门票，
+    // 与外发（notify.send）、裁决（decision.resolve）、记忆（memory.write）、委派
+    // （delegation.propose）都不是同一件事；复用任一既有 key 都会让那条能力悄悄
+    // 多解锁一个工具（能力语义被稀释）。
+    "deliverable.declare": Object.freeze(["present"]),
   });
 
 /**

@@ -23,6 +23,13 @@ export interface QuotaContext {
   providerId: string;
   callerUserId?: string | null;
   callerRef?: string | null;
+  /**
+   * W38-4：本次调用归属的 agent 会话（可空）。
+   *
+   * 只有 agent 运行时会话能带上这个键；analysis / 网关等非会话调用保持 null。
+   * `callerRef` 仍按既有口径写调用方覆盖的 provider 名，不拿它当会话键。
+   */
+  sessionId?: string | null;
   /** 预占 token 估值（输出预算 + 输入粗估）。 */
   estTokens: number;
   /** 预占调用次数，缺省 1。 */
@@ -58,6 +65,8 @@ export interface LedgerMeta {
   errorKind?: string | null;
   callerUserId?: string | null;
   callerRef?: string | null;
+  /** W38-4：归属会话；缺省时结算路径回落到 `hold.ctx.sessionId`。 */
+  sessionId?: string | null;
 }
 
 /** 规则 CRUD 入参。 */
@@ -255,7 +264,11 @@ export class AiQuotaService {
             latencyMs: 0,
             errorKind: "quota_exceeded",
           },
-          { callerUserId: ctx.callerUserId, callerRef: ctx.callerRef },
+          {
+            callerUserId: ctx.callerUserId,
+            callerRef: ctx.callerRef,
+            sessionId: ctx.sessionId,
+          },
         );
         throw new AiOpsError("AI_QUOTA_EXCEEDED", {
           purpose: ctx.purpose,
@@ -300,6 +313,8 @@ export class AiQuotaService {
     usage: LedgerUsage,
     meta: LedgerMeta,
   ): Promise<void> {
+    // W38-4：会话键以 meta 为准，缺省回落到过闸时留下的 hold 上下文。
+    const sessionId = meta.sessionId ?? hold?.ctx.sessionId ?? null;
     if (hold) {
       const actualTokens = Math.max(0, usage.tokensIn + usage.tokensOut);
       for (const entry of hold.entries) {
@@ -326,7 +341,11 @@ export class AiQuotaService {
         cachedTokens: usage.cachedTokens ?? 0,
         latencyMs: meta.latencyMs,
       },
-      { callerUserId: meta.callerUserId, callerRef: meta.callerRef },
+      {
+        callerUserId: meta.callerUserId,
+        callerRef: meta.callerRef,
+        sessionId,
+      },
     );
   }
 
@@ -335,6 +354,7 @@ export class AiQuotaService {
     hold: QuotaHold | null,
     meta: LedgerMeta & { errorKind: string },
   ): Promise<void> {
+    const sessionId = meta.sessionId ?? hold?.ctx.sessionId ?? null;
     if (hold) await this.releaseEntries(hold.entries);
     await this.recordLedger(
       {
@@ -347,7 +367,11 @@ export class AiQuotaService {
         latencyMs: meta.latencyMs,
         errorKind: meta.errorKind,
       },
-      { callerUserId: meta.callerUserId, callerRef: meta.callerRef },
+      {
+        callerUserId: meta.callerUserId,
+        callerRef: meta.callerRef,
+        sessionId,
+      },
     );
   }
 
@@ -399,7 +423,12 @@ export class AiQuotaService {
       latencyMs: number;
       errorKind?: string | null;
     },
-    caller: { callerUserId?: string | null; callerRef?: string | null },
+    caller: {
+      callerUserId?: string | null;
+      callerRef?: string | null;
+      /** W38-4：归属会话（裸 uuid；非会话调用为 null）。 */
+      sessionId?: string | null;
+    },
   ): Promise<void> {
     try {
       await this.ledgerRepo.insert({
@@ -415,6 +444,7 @@ export class AiQuotaService {
         errorKind: usage.errorKind ?? null,
         callerUserId: caller.callerUserId ?? null,
         callerRef: caller.callerRef ?? null,
+        sessionId: caller.sessionId ?? null,
       });
     } catch (err) {
       // 台账写入失败不回滚主调用——只记 warn，归因缺失不影响业务路径。

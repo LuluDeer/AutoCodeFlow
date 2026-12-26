@@ -112,6 +112,15 @@ import { KbRetrievalService } from "../../kb-retrieval/kb-retrieval.service";
 import { executeRememberTool, REMEMBER_TOOL_SPEC } from "./remember-tool";
 import { RememberFactService } from "../../memory/remember-fact.service";
 import { resolvePrivateMemorySubject } from "../../memory/private-memory-context";
+// Wave 38 · W38-1（r74 P0-1）：present——交付物表的第一个写者。服务只能经 ModuleRef
+// 惰性解析：AgentDeliverablesModule 反向 import 了 AgentModule（消费 AgentSessionService），
+// 这里直注会造模块环。判据与台账回查都在 deliverables.tool-handler.ts。
+import { AgentDeliverablesService } from "../deliverables/deliverables.service";
+import {
+  PRESENT_TOOL_NAME,
+  executePresentTool,
+  lookupPresentTurnSeq,
+} from "../deliverables/deliverables.tool-handler";
 
 /** 会话 createdBy 的用户主体前缀（与 private-memory-context 逐字一致，那边未导出）。 */
 const USER_PRINCIPAL_PREFIX = "user:";
@@ -223,6 +232,8 @@ export class ToolBinderService implements OnModuleInit {
     this.bindKbTools();
     // Wave 33 · C05：运行期写记忆（仅 employee_chat 白名单放行 + 能力投影裁剪）。
     this.bindMemoryTools();
+    // Wave 38 · W38-1：每轮交付物声明（present；两个员工面白名单 + 能力投影）。
+    this.bindDeliverablesTools();
     // R40-W2：入站 MCP 桥接（list_mcp_tools / call_mcp_tool）。
     this.bindMcpClientTools();
     // W3-3：会话内子代理（spawn_subagent / control_subagent）。
@@ -1760,6 +1771,35 @@ export class ToolBinderService implements OnModuleInit {
         default:
           throw new Error(`control_subagent: 未知 action "${action}"`);
       }
+    });
+  }
+
+  /**
+   * Wave 38 · W38-1（r74 P0-1）：`present`——`agent_turn_deliverables` 的第一个写者。
+   *
+   * 会话身份只取 `ctx.sessionId`（参数里的 sessionId 一律被 helper 拒），轮次号由
+   * 台账回查（`deliverables.tool-handler.ts` 的 `lookupPresentTurnSeq`：幂等键 →
+   * toolCallId → `agent_tool_calls.stepId` → `agent_steps.seq`）；拿不到就明确失败、
+   * 零写入（fail-closed）。三条判据全在 helper 里，这里只装配两个闭包——binder
+   * 不再长出第三套业务逻辑。
+   */
+  private bindDeliverablesTools(): void {
+    this.api.register(PRESENT_TOOL_NAME, async (args, ctx) => {
+      const sessionId = typeof ctx?.sessionId === "string" ? ctx.sessionId : "";
+      return executePresentTool(args, {
+        sessionId,
+        idempotencyKey: ctx?.idempotencyKey,
+        // 惰性解析：参数闸先跑，参数错时不碰 DI（局部装配/单测下错误更准确）。
+        resolveDeliverables: () =>
+          this.resolveAdjacent(AgentDeliverablesService, PRESENT_TOOL_NAME),
+        lookupTurnSeq: (toolCallId) =>
+          lookupPresentTurnSeq(
+            this.toolCalls,
+            this.steps,
+            sessionId,
+            toolCallId,
+          ),
+      });
     });
   }
 

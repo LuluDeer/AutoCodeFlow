@@ -135,6 +135,63 @@ const SETTLE_SQL = `
   RETURNING ${BUDGET_COLUMNS}
 `;
 
+/**
+ * W38-4（r74 P1-2）：settle 成功时**同事务**追加一条成本事件。
+ *
+ * 为什么不另开事务 / 不做 best-effort：聚合列（settled）与逐笔事件必须同生共死，
+ * 否则一笔钱要么只进了聚合、要么只进了事件，两账再也对不上。事件写失败时整笔
+ * settle 回滚（与 work-item 预算自动化既有口径一致）。
+ *
+ * 列的取法（`employee_cost_event` 的 CHECK 只允许 work_item / run）：
+ *  · `scope` / `scope_id` 直接取被结算的分配行；
+ *  · `work_item_id` 按账本层级补齐——work_item 层的 scope_id 就是工作项 id；
+ *    run 层的父分配**必然**是 work_item 层（层级 employee→clone→work_item→run），
+ *    取父行的 scope_id。所以每次 settle 落在哪个工作项上可由父链唯一确定；
+ *    分配行与事件行是 1:1（一条 settle 只插一条事件），不存在「一次结算对应
+ *    多行分配」的反向关系（reserve 才逐层扣，settle 只动本层）。
+ *  · `dedupe_key` = 分配行 + 结算前态 + 金额（见 `settleCostEventDedupeKey`），
+ *    重放时由 `ON CONFLICT DO NOTHING` 吸收，不重复记账。
+ *
+ * 为什么不把父 id 直接拼进 dedupe_key：父链只用于**归集**（work_item_id）；
+ * 幂等身份必须落在「被结算的那一行」上，否则同一个父下的两笔真实 settle 会被
+ * 父 id 合并成一行，把正常事件吞掉。
+ */
+const INSERT_SETTLE_COST_EVENT_SQL = `
+  INSERT INTO "employee_cost_event"
+    ("scope", "scope_id", "work_item_id", "amount_ru", "dedupe_key")
+  SELECT a."scope",
+         a."scope_id",
+         CASE
+           WHEN a."scope" = 'work_item' THEN a."scope_id"
+           WHEN a."scope" = 'run' THEN (
+             SELECT p."scope_id"
+               FROM "budget_allocation" p
+              WHERE p."id" = a."parent_id"
+                AND p."scope" = 'work_item'
+           )
+         END,
+         $2::numeric,
+         $3
+    FROM "budget_allocation" a
+   WHERE a."id" = $1::uuid
+     AND a."scope" IN ('work_item', 'run')
+  ON CONFLICT ("dedupe_key") WHERE "dedupe_key" IS NOT NULL DO NOTHING
+`;
+
+/**
+ * 结算事件的幂等身份：同一分配行、同一结算前态、同一金额 = 同一笔。
+ *
+ * 两次**真实不同**的 settle（金额不同 / 分配行不同 / 前态不同）必然得到不同键，
+ * 各自落一行；只有同一笔被重放（同一前态 + 同一金额）才撞键并被静默吸收。
+ */
+function settleCostEventDedupeKey(
+  allocationId: string,
+  settledBefore: string,
+  amountText: string,
+): string {
+  return `budget_settle:${allocationId}:${settledBefore}:${amountText}`;
+}
+
 const RELEASE_SQL = `
   UPDATE "budget_allocation"
      SET "reserved" = "reserved" - $2::numeric,
@@ -462,7 +519,14 @@ export class EmployeeBudgetService {
     return manager ? run(manager) : this.dataSource.transaction(run);
   }
 
-  /** POST /:id/settle：reserved → settled（只动本层）；可复用外部事务。 */
+  /**
+   * POST /:id/settle：reserved → settled（只动本层）；可复用外部事务。
+   *
+   * W38-4：**自开事务**时在同一事务里追加一条 `employee_cost_event`（真实
+   * tokens→RU 的节点结算走这里，此前只改聚合列、不留逐笔事实）。
+   * 外部传入 `manager` 的路径（work-item 预算自动化）仍由调用方自己写事件
+   * ——它已有一条同事务 INSERT，本方法不再重复写，避免同一笔钱落两行。
+   */
   async settle(
     allocationId: string,
     amountRu: unknown,
@@ -470,6 +534,9 @@ export class EmployeeBudgetService {
   ): Promise<EmployeeBudgetAllocationDto> {
     const amountUnits = requirePositiveAmountUnits(amountRu);
     const amountText = formatAmountRu(amountUnits);
+    // 外部事务由调用方负责成本事件（work-item 自动化的既有口径）；只有本方法
+    // 自己开事务时，才把 settle 与事件收进同一个 tx。
+    const writeCostEvent = manager === undefined;
     const run = async (
       tx: EntityManager,
     ): Promise<EmployeeBudgetAllocationDto> => {
@@ -484,6 +551,13 @@ export class EmployeeBudgetService {
         throw new AppError(ErrorCode.EMPLOYEE_BUDGET_INVALID, {
           detail: "settle exceeds reserved",
         });
+      }
+      if (writeCostEvent) {
+        await tx.query(INSERT_SETTLE_COST_EVENT_SQL, [
+          allocationId,
+          amountText,
+          settleCostEventDedupeKey(allocationId, exists[0].settled, amountText),
+        ]);
       }
       return toBudgetAllocationDto(updated[0]);
     };

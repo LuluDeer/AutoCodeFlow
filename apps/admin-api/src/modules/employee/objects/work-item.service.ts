@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, type EntityManager, In, Repository } from "typeorm";
 
@@ -52,6 +52,22 @@ export interface CreateWorkItemResult {
   row: WorkItemResponseDto;
 }
 
+/**
+ * 显式传入的执行归属（Wave 38 / W38-2）。
+ *
+ * `sessionId` = `agent_session.id`；`runId` = `agent_run.id`（一次具体执行行，
+ * 不是 `orchestration_run.id`）。两者都可选：缺的一边保持 NULL，不编造。
+ */
+export interface WorkItemExecutionRef {
+  sessionId?: string | null;
+  runId?: string | null;
+}
+
+/** uuid 形状闸：非 UUID 一律 null（写 uuid 列会 22P02，不能让它炸一次状态迁移）。 */
+function normalizeUuidOrNull(value: unknown): string | null {
+  return isUuidShape(value) ? (value as string) : null;
+}
+
 function isDuplicateOn(err: unknown, constraint: string): boolean {
   if (!isUniqueViolation(err)) return false;
   const name = uniqueConstraintName(err);
@@ -85,6 +101,8 @@ function isForeignKeyViolation(err: unknown): boolean {
  */
 @Injectable()
 export class WorkItemService {
+  private readonly logger = new Logger(WorkItemService.name);
+
   constructor(
     @InjectRepository(WorkItem)
     private readonly workItems: Repository<WorkItem>,
@@ -275,10 +293,15 @@ export class WorkItemService {
   /**
    * 状态迁移（§3.3）。`to === from` 幂等返回；非法迁移 409；
    * `blocked/escalated` 缺 `slaAt` 400（不落库）。
+   *
+   * Wave 38（W38-2）：同一次条件写里补执行归属 `executedBySessionId` /
+   * `executedByRunId`（见 `resolveExecutionRef`）。`to === from` 的幂等分支
+   * 不改写任何列（与迁移前一致）。
    */
   async transition(
     id: string,
     dto: TransitionWorkItemDto,
+    execution?: WorkItemExecutionRef | null,
   ): Promise<WorkItemResponseDto> {
     const row = await this.getEntity(id);
     const to = this.assertState(dto.to);
@@ -298,12 +321,17 @@ export class WorkItemService {
       });
     }
 
+    const executionRef = await this.resolveExecutionRef(id, to, execution);
     const result = await this.workItems
       .createQueryBuilder()
       .update(WorkItem)
       .set({
         state: to,
         slaAt,
+        ...(executionRef.sessionId
+          ? { executedBySessionId: executionRef.sessionId }
+          : {}),
+        ...(executionRef.runId ? { executedByRunId: executionRef.runId } : {}),
         updatedAt: () => "now()",
       })
       .where(`"id" = :id AND "state" = :from`, {
@@ -338,6 +366,57 @@ export class WorkItemService {
       });
     }
     return this.get(id);
+  }
+
+  /**
+   * 解析本次迁移要写入的执行归属（Wave 38 / W38-2）。
+   *
+   * 优先级：
+   *   ① 显式传入的 `execution`（既有执行路径有确切身份时传：编排节点完成 /
+   *      A2A 派发拿到 `agentSessionId` 之后）；
+   *   ② 否则在**终态**迁移时读该工作项最近一条 `agent_run`——它是唯一同时
+   *      带 `work_item_id` + `session_id` 的事实表：`sessionId` 取其
+   *      `session_id`，`runId` 取其 `id`；
+   *   ③ 都没有 ⇒ 两个 null（不编造）。
+   *
+   * 读 `agent_run` 是 fail-open：表不存在 / 查询失败（裁剪装配的最小 schema）
+   * 只记 debug，不让一次状态迁移因为「补观测列」失败。
+   */
+  private async resolveExecutionRef(
+    id: string,
+    to: WorkItemState,
+    execution?: WorkItemExecutionRef | null,
+  ): Promise<{ sessionId: string | null; runId: string | null }> {
+    const explicitSession = normalizeUuidOrNull(execution?.sessionId);
+    const explicitRun = normalizeUuidOrNull(execution?.runId);
+    if (explicitSession || explicitRun) {
+      return { sessionId: explicitSession, runId: explicitRun };
+    }
+    if (!WORK_ITEM_TERMINAL_STATES.has(to)) {
+      return { sessionId: null, runId: null };
+    }
+    try {
+      const rows = (await this.dataSource.query(
+        `SELECT "session_id" AS "sessionId", "id" AS "runId"
+           FROM "agent_run"
+          WHERE "work_item_id" = $1::uuid
+          ORDER BY "created_at" DESC
+          LIMIT 1`,
+        [id],
+      )) as Array<{ sessionId?: unknown; runId?: unknown }>;
+      const latest = Array.isArray(rows) ? rows[0] : undefined;
+      return {
+        sessionId: normalizeUuidOrNull(latest?.sessionId),
+        runId: normalizeUuidOrNull(latest?.runId),
+      };
+    } catch (err: unknown) {
+      this.logger.debug(
+        `work item ${id}: agent_run execution lookup skipped: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return { sessionId: null, runId: null };
+    }
   }
 
   /**

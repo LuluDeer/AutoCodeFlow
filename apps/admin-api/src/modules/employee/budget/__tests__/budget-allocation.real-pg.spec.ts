@@ -9,7 +9,8 @@
  *  - settle/release；列表 / 详情 / active；
  *  - 迁移 238 down×2 / up×2。
  *
- * 隔离：独立 schema `budget_<runId>`（search_path 打头），只跑迁移 238 的 DDL。
+ * 隔离：独立 schema `budget_<runId>`（search_path 打头），只跑迁移
+ * 238（预算分配）+ 242/370（成本事件及 W38-4 的 dedupe_key）的 DDL。
  * 无 DB_HOST 自动 skip（普通 npm test 不连库）。
  */
 import { randomUUID } from "node:crypto";
@@ -32,6 +33,8 @@ import { HttpExceptionFilter } from "../../../../common/filters/http-exception.f
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../../common/guards/roles.guard";
 import { CreateBudgetAllocation1790000000238 } from "../../../../migrations/1790000000238-CreateBudgetAllocation";
+import { CreateEmployeeCostEvent1790000000242 } from "../../../../migrations/1790000000242-CreateEmployeeCostEvent";
+import { AddEmployeeCostEventDedupeKey1790000000370 } from "../../../../migrations/1790000000370-AddEmployeeCostEventDedupeKey";
 import { BudgetAllocation } from "../budget-allocation.entity";
 import { EmployeeBudgetModule } from "../employee-budget.module";
 import { EmployeeBudgetService } from "../employee-budget.service";
@@ -159,6 +162,9 @@ beforeAll(async () => {
   await qr.connect();
   await qr.query(`SET search_path TO "${SCHEMA}", public`);
   await new CreateBudgetAllocation1790000000238().up(qr);
+  // W38-4：settle 自开事务会在同一事务插入 employee_cost_event，需要其 DDL。
+  await new CreateEmployeeCostEvent1790000000242().up(qr);
+  await new AddEmployeeCostEventDedupeKey1790000000370().up(qr);
   service = new EmployeeBudgetService(ds);
 
   httpModule = await Test.createTestingModule({
@@ -507,6 +513,19 @@ describeWithPg("BudgetAllocation real PG（P3-C §5）", () => {
     expect(settled.reserved).toBe(60);
     expect(settled.settled).toBe(40);
     expect(await reservedOf(ds, chain.clone.id)).toBe("100.0000");
+    const events = (await ds.query(
+      `SELECT "scope", "scope_id" AS "scopeId", "work_item_id" AS "workItemId",
+              "amount_ru"::text AS "amountRu", "dedupe_key" AS "dedupeKey"
+         FROM "employee_cost_event" WHERE "scope_id" = $1::uuid`,
+      [chain.run.scopeId],
+    )) as Array<Record<string, string>>;
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      scope: "run",
+      workItemId: chain.workItem.scopeId,
+      amountRu: "40.0000",
+    });
+    expect(String(events[0].dedupeKey)).toContain(chain.run.id);
 
     const overSettle = await captureAppError(() =>
       service.settle(chain.run.id, 999),

@@ -174,3 +174,89 @@ describe("AiQuotaService.preflight", () => {
     expect(bucket.usedCalls).toBe(0);
   });
 });
+
+/** W38-4（r74 P1-1）：token 台账必须带会话归属键。 */
+describe("AiQuotaService 台账 sessionId 归属（W38-4）", () => {
+  const SESSION_ID = "00000000-0000-4000-8000-0000000000aa";
+
+  it("quota_rejected 行：preflight 的 ctx.sessionId 落到台账", async () => {
+    const { service, ledger } = makeService([makeRule({ tokenBudget: "100" })]);
+    await service.preflight({
+      purpose: "agent",
+      providerId: "p1",
+      estTokens: 60,
+      sessionId: SESSION_ID,
+    });
+    await expect(
+      service.preflight({
+        purpose: "agent",
+        providerId: "p1",
+        estTokens: 60,
+        sessionId: SESSION_ID,
+      }),
+    ).rejects.toMatchObject({ errorCode: "AI_QUOTA_EXCEEDED" });
+
+    const rejected = ledger.find((l) => l.status === "quota_rejected");
+    expect(rejected?.sessionId).toBe(SESSION_ID);
+  });
+
+  it("succeeded 行：meta 未带时回落到 hold.ctx.sessionId", async () => {
+    const { service, ledger } = makeService([makeRule({ tokenBudget: "100" })]);
+    const hold = await service.preflight({
+      purpose: "agent",
+      providerId: "p1",
+      estTokens: 60,
+      sessionId: SESSION_ID,
+    });
+    await service.settleSuccess(
+      hold,
+      { tokensIn: 10, tokensOut: 20 },
+      { providerId: "p1", model: "m1", latencyMs: 12 },
+    );
+    const succeeded = ledger.find((l) => l.status === "succeeded");
+    expect(succeeded?.sessionId).toBe(SESSION_ID);
+    expect(succeeded?.tokensIn).toBe("10");
+    expect(succeeded?.tokensOut).toBe("20");
+  });
+
+  it("succeeded 行：无配额规则（hold=null）时用 meta.sessionId", async () => {
+    const { service, ledger } = makeService([]);
+    await service.settleSuccess(
+      null,
+      { tokensIn: 5, tokensOut: 6 },
+      {
+        providerId: "p1",
+        model: "m1",
+        latencyMs: 3,
+        sessionId: SESSION_ID,
+      },
+    );
+    expect(ledger[0]?.sessionId).toBe(SESSION_ID);
+  });
+
+  it("failed 行：sessionId 同样落到台账；无会话调用为 null", async () => {
+    const { service, ledger } = makeService([makeRule({ tokenBudget: "100" })]);
+    const hold = await service.preflight({
+      purpose: "agent",
+      providerId: "p1",
+      estTokens: 10,
+      sessionId: SESSION_ID,
+    });
+    await service.settleFailure(hold, {
+      providerId: "p1",
+      model: "m1",
+      latencyMs: 9,
+      errorKind: "http_500",
+    });
+    expect(ledger.find((l) => l.status === "failed")?.sessionId).toBe(
+      SESSION_ID,
+    );
+
+    await service.settleSuccess(
+      null,
+      { tokensIn: 1, tokensOut: 1 },
+      { providerId: "p1", model: "m1", latencyMs: 1 },
+    );
+    expect(ledger[ledger.length - 1]?.sessionId).toBeNull();
+  });
+});

@@ -90,9 +90,14 @@ function buildService() {
       throw new Error(`no session: ${id}`);
     }),
   };
+  // Wave 38：员工产出读面新增两个只读仓储；既有写入用例不触达它们。
+  const employees = { findOne: jest.fn(async () => null) };
+  const grants = { findOne: jest.fn(async () => null) };
   const service = new AgentDeliverablesService(
     repo as unknown as Repository<AgentTurnDeliverable>,
     sessions as unknown as AgentSessionService,
+    employees as never,
+    grants as never,
   );
   return { service, repo, sessions };
 }
@@ -527,6 +532,8 @@ describe("AgentDeliverablesService · getSessionDeliverableTurns 归属（与会
     const service = new AgentDeliverablesService(
       repo as unknown as Repository<AgentTurnDeliverable>,
       sessions as unknown as AgentSessionService,
+      { findOne: jest.fn(async () => null) } as never,
+      { findOne: jest.fn(async () => null) } as never,
     );
     return { service, createQueryBuilder };
   }

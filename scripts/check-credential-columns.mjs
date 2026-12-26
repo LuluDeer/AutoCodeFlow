@@ -177,6 +177,12 @@ export const CREDENTIAL_EXEMPTION_KINDS = [
  */
 export const CREDENTIAL_COLUMN_EXEMPTIONS = [
   {
+    file: "apps/admin-api/src/modules/ai/entities/ai-usage-ledger.entity.ts",
+    property: "sessionId",
+    kind: "not-a-credential",
+    note: "W38-4 成本归属：token 用量台账关联的 agent 会话 uuid（裸 uuid 无 FK），用于按员工归集 token；不是凭据、无令牌/密钥语义。",
+  },
+  {
     file: "apps/admin-api/src/modules/asset-transfer/entities/asset-transfer-report.entity.ts",
     property: "reason",
     kind: "not-a-credential",

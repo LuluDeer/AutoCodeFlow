@@ -13,6 +13,7 @@ export type AiUsageStatus = "succeeded" | "failed" | "quota_rejected";
 @Entity("ai_usage_ledger")
 @Index("idx_ai_usage_ledger_provider_created", ["providerId", "createdAt"])
 @Index("idx_ai_usage_ledger_createdAt", ["createdAt"])
+@Index("idx_ai_usage_ledger_sessionId", ["sessionId"])
 export class AiUsageLedger {
   @PrimaryGeneratedColumn("uuid")
   id: string;
@@ -52,6 +53,15 @@ export class AiUsageLedger {
 
   @Column({ type: "varchar", length: 128, nullable: true })
   callerRef: string | null;
+
+  /**
+   * W38-4：本次调用归属的 agent 会话（裸 uuid，无外键、无级联）。
+   *
+   * 会话删除后本列变成孤儿，但已发生的 token 花费仍保留——账本事实不随
+   * 会话生命周期回滚。存量行（本列上线前）为 NULL，零回填。
+   */
+  @Column({ type: "uuid", nullable: true })
+  sessionId: string | null;
 
   @Column({ type: "timestamptz", default: () => "now()" })
   createdAt: Date;

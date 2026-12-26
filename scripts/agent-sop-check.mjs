@@ -1304,6 +1304,10 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
     "get_work_item",
     "raise_decision_async",
     "delegate_to_employee",
+    // R75 / Wave 38：交付物声明（tier=write，只进 employee_run / employee_chat；
+    // GATE_INVENTORY 登记 upstream-gated；能力键 deliverable.declare）——它是
+    // `agent_turn_deliverables` 表的第一个生产者，所以必须在这张清单里显式亮名。
+    "present",
   ];
   check(
     `内部工具 ${EXPECTED_INTERNAL_TOOLS.length} 个且逐名登记（${EXPECTED_INTERNAL_TOOLS.join(", ")}）`,

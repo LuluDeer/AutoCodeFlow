@@ -72,10 +72,8 @@ import { ProjectAccessService } from "../project/project-access.service";
 import { recordOwnershipAssertion } from "../../common/guards/ownership-assertion.store";
 import { ExecutorService } from "./executor.service";
 import { ExecutorBindingService } from "./executor-binding.service";
-import {
-  ExecutorOwnershipGuard,
-  ExecutorBindingApiBase,
-} from "./executor-binding.guard";
+import { ExecutorOwnershipGuard } from "./executor-binding.guard";
+import { ExecutorPullAckApiBase } from "./executor-pull-ack.base";
 import { AgentApprovalsService } from "../agent/runtime/agent-approvals.service";
 import { AgentApproval } from "../agent/entities/agent-approval.entity";
 import { UserRole } from "../users/entities/user.entity";
@@ -252,19 +250,19 @@ function isUnauthorizedPushError(err: unknown): boolean {
 
 @ApiTags("Executors")
 @Controller("executors")
-export class ExecutorController extends ExecutorBindingApiBase {
+export class ExecutorController extends ExecutorPullAckApiBase {
   /** BUG-01：401 重签重试路径的 warn 日志（首发 401 / 重试结果）。 */
   private readonly logger = new Logger(ExecutorController.name);
 
   constructor(
-    private readonly svc: ExecutorService,
+    protected readonly svc: ExecutorService,
     private readonly configService: ConfigService,
     private readonly systemConfigService: SystemConfigService,
     // ARCH-32: @Optional + 默认值同 eventBus/audit 先例——存量单测三参
     // 构造不破，pull 端点运行时显式守卫。
     @Optional()
     @Inject(ExecutorPullService)
-    private readonly pullService: ExecutorPullService | null = null,
+    protected readonly pullService: ExecutorPullService | null = null,
     // N-02③（ADR-013 2026-10-02 温和下放）：项目角色判定。@Optional + 缺席
     // 退化「仅 ADMIN」（assertCanManageMetadata fail-closed：projectAccess 为
     // null 时非 ADMIN 恒 403——与 application.service 先例同型，且比下放更严，

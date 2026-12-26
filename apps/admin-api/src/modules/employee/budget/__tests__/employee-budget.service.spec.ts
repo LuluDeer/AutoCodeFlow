@@ -27,6 +27,8 @@ interface BudgetRow {
 const ROOT_ID = "00000000-0000-4000-8000-000000000001";
 const CHILD_ID = "00000000-0000-4000-8000-000000000002";
 const GRAND_ID = "00000000-0000-4000-8000-000000000003";
+const WORK_ITEM_ALLOC_ID = "00000000-0000-4000-8000-000000000004";
+const RUN_ALLOC_ID = "00000000-0000-4000-8000-000000000005";
 
 function row(overrides: Partial<BudgetRow> = {}): BudgetRow {
   return {
@@ -51,11 +53,28 @@ interface QueryStep {
   rows?: unknown;
 }
 
-function makeHarness(steps: QueryStep[]) {
+interface HarnessOptions {
+  /** true：成本事件 INSERT 抛出（验证「事件失败不吞、同事务回滚」）。 */
+  failCostEvent?: boolean;
+}
+
+function makeHarness(steps: QueryStep[], options: HarnessOptions = {}) {
   const calls: Array<{ sql: string; params: unknown[] }> = [];
+  /** 以 dedupe_key（$3）为幂等身份的内存事件账（唯一索引语义）。 */
+  const costEvents = new Map<string, unknown[]>();
   let cursor = 0;
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     calls.push({ sql, params });
+    // 成本事件：模拟 `ON CONFLICT ("dedupe_key") DO NOTHING`，不消费步骤计划。
+    if (sql.includes('INSERT INTO "employee_cost_event"')) {
+      if (options.failCostEvent) throw new Error("cost event write failed");
+      const dedupeKey = String(params[2] ?? "");
+      const existing = costEvents.get(dedupeKey);
+      if (existing) return [];
+      const inserted = [{ id: `event-${costEvents.size + 1}` }];
+      costEvents.set(dedupeKey, inserted);
+      return inserted;
+    }
     const step = steps[cursor];
     cursor += 1;
     if (!step) throw new Error(`unexpected query #${cursor}: ${sql}`);
@@ -72,7 +91,7 @@ function makeHarness(steps: QueryStep[]) {
     query,
   };
   const service = new EmployeeBudgetService(dataSource as never);
-  return { service, calls, dataSource, query };
+  return { service, calls, dataSource, query, costEvents };
 }
 
 async function captureAppError(run: () => Promise<unknown>): Promise<AppError> {
@@ -278,7 +297,7 @@ describe("EmployeeBudgetService.reserve（P3-C §2.2）", () => {
 
 describe("EmployeeBudgetService.settle/release 与列表（P3-C §2.3）", () => {
   it("settle 条件 UPDATE 0 行 → 409 EMPLOYEE_BUDGET_INVALID detail=settle exceeds reserved", async () => {
-    const { service } = makeHarness([
+    const { service, calls } = makeHarness([
       { match: /WHERE "id" = \$1::uuid\s+FOR UPDATE/, rows: [row()] },
       { match: /"settled" = "settled" \+ \$2::numeric/, rows: [] },
     ]);
@@ -286,6 +305,187 @@ describe("EmployeeBudgetService.settle/release 与列表（P3-C §2.3）", () =>
     expect(err.errorCode).toBe("EMPLOYEE_BUDGET_INVALID");
     expect(err.getStatus()).toBe(400);
     expect(err.params).toMatchObject({ detail: "settle exceeds reserved" });
+    // W38-4：settle 没成功 ⇒ 同事务也不会落成本事件。
+    expect(calls.some((c) => c.sql.includes('"employee_cost_event"'))).toBe(
+      false,
+    );
+  });
+
+  it("W38-4：settle 成功同事务追加成本事件（run 层 → 父 work_item 归集）", async () => {
+    const before = row({
+      id: RUN_ALLOC_ID,
+      scope: "run",
+      scope_id: "00000000-0000-4000-8000-0000000000bb",
+      parent_id: WORK_ITEM_ALLOC_ID,
+      settled: "1.0000",
+      reserved: "3.0000",
+    });
+    const after = row({
+      ...before,
+      settled: "2.0000",
+      reserved: "2.0000",
+    });
+    const { service, calls, costEvents } = makeHarness([
+      { match: /WHERE "id" = \$1::uuid\s+FOR UPDATE/, rows: [before] },
+      { match: /"settled" = "settled" \+ \$2::numeric/, rows: [after] },
+    ]);
+
+    const dto = await service.settle(RUN_ALLOC_ID, 1);
+    expect(dto.settled).toBe(2);
+
+    const insert = calls.find((c) =>
+      c.sql.includes('INSERT INTO "employee_cost_event"'),
+    );
+    expect(insert).toBeDefined();
+    // 金额与预算账本同口径（4 位小数）。
+    expect(insert?.params[0]).toBe(RUN_ALLOC_ID);
+    expect(insert?.params[1]).toBe("1.0000");
+    // 幂等身份 = 分配行 + 结算前态 + 金额。
+    expect(insert?.params[2]).toBe(
+      `budget_settle:${RUN_ALLOC_ID}:1.0000:1.0000`,
+    );
+    // work_item_id 由 run 层的父分配补齐，scope/scope_id 取被结算行。
+    const sql = String(insert?.sql);
+    expect(sql).toContain(`WHEN a."scope" = 'work_item' THEN a."scope_id"`);
+    expect(sql).toContain(`p."scope" = 'work_item'`);
+    expect(sql).toContain(`a."scope" IN ('work_item', 'run')`);
+    expect(sql).toContain("ON CONFLICT");
+    expect(costEvents.size).toBe(1);
+  });
+
+  it("W38-4：同一笔重放两次仍只落一行（ON CONFLICT DO NOTHING）", async () => {
+    const before = row({
+      id: RUN_ALLOC_ID,
+      scope: "run",
+      parent_id: WORK_ITEM_ALLOC_ID,
+      settled: "1.0000",
+      reserved: "3.0000",
+    });
+    const after = row({ ...before, settled: "2.0000", reserved: "2.0000" });
+    // 两次调用读到同一个「结算前态」= 同一笔被重放；第二次 INSERT 撞 dedupe_key。
+    const { service, costEvents } = makeHarness([
+      { match: /WHERE "id" = \$1::uuid\s+FOR UPDATE/, rows: [before] },
+      { match: /"settled" = "settled" \+ \$2::numeric/, rows: [after] },
+      { match: /WHERE "id" = \$1::uuid\s+FOR UPDATE/, rows: [before] },
+      { match: /"settled" = "settled" \+ \$2::numeric/, rows: [after] },
+    ]);
+
+    await service.settle(RUN_ALLOC_ID, 1);
+    await expect(service.settle(RUN_ALLOC_ID, 1)).resolves.toBeDefined();
+    expect(costEvents.size).toBe(1);
+  });
+
+  it("W38-4：两次真实不同的 settle（金额不同 / 分配行不同）必须落两行", async () => {
+    // 同一分配行、金额不同：前态也不同。
+    const firstBefore = row({
+      id: RUN_ALLOC_ID,
+      scope: "run",
+      parent_id: WORK_ITEM_ALLOC_ID,
+      settled: "1.0000",
+      reserved: "5.0000",
+    });
+    const firstAfter = row({
+      ...firstBefore,
+      settled: "2.0000",
+      reserved: "4.0000",
+    });
+    const secondBefore = firstAfter;
+    const secondAfter = row({
+      ...secondBefore,
+      settled: "4.0000",
+      reserved: "2.0000",
+    });
+    const { service, costEvents } = makeHarness([
+      {
+        match: /WHERE "id" = \$1::uuid\s+FOR UPDATE/,
+        rows: [firstBefore],
+      },
+      { match: /"settled" = "settled" \+ \$2::numeric/, rows: [firstAfter] },
+      {
+        match: /WHERE "id" = \$1::uuid\s+FOR UPDATE/,
+        rows: [secondBefore],
+      },
+      {
+        match: /"settled" = "settled" \+ \$2::numeric/,
+        rows: [secondAfter],
+      },
+    ]);
+
+    await service.settle(RUN_ALLOC_ID, 1);
+    await service.settle(RUN_ALLOC_ID, 2);
+    expect(costEvents.size).toBe(2);
+
+    // 分配行不同、金额相同：也不能被同一个幂等键吞掉（同一份 event 账里验）。
+    const otherBefore = row({
+      id: WORK_ITEM_ALLOC_ID,
+      scope: "work_item",
+      scope_id: "00000000-0000-4000-8000-0000000000cc",
+      parent_id: CHILD_ID,
+      settled: "1.0000",
+      reserved: "2.0000",
+    });
+    const otherAfter = row({
+      ...otherBefore,
+      settled: "2.0000",
+      reserved: "1.0000",
+    });
+    const sameAmount = makeHarness([
+      {
+        match: /WHERE "id" = \$1::uuid\s+FOR UPDATE/,
+        rows: [firstBefore],
+      },
+      { match: /"settled" = "settled" \+ \$2::numeric/, rows: [firstAfter] },
+      {
+        match: /WHERE "id" = \$1::uuid\s+FOR UPDATE/,
+        rows: [otherBefore],
+      },
+      {
+        match: /"settled" = "settled" \+ \$2::numeric/,
+        rows: [otherAfter],
+      },
+    ]);
+    await sameAmount.service.settle(RUN_ALLOC_ID, 1);
+    await sameAmount.service.settle(WORK_ITEM_ALLOC_ID, 1);
+    expect(sameAmount.costEvents.size).toBe(2);
+  });
+
+  it("W38-4：传 manager 的外部事务不追事件（work-item 自动化自写，防双写）", async () => {
+    const before = row({
+      id: WORK_ITEM_ALLOC_ID,
+      scope: "work_item",
+      scope_id: "00000000-0000-4000-8000-0000000000cc",
+      parent_id: CHILD_ID,
+      settled: "0.0000",
+      reserved: "2.0000",
+    });
+    const after = row({ ...before, settled: "1.0000", reserved: "1.0000" });
+    const harness = makeHarness([
+      { match: /WHERE "id" = \$1::uuid\s+FOR UPDATE/, rows: [before] },
+      { match: /"settled" = "settled" \+ \$2::numeric/, rows: [after] },
+    ]);
+
+    await harness.service.settle(WORK_ITEM_ALLOC_ID, 1, {
+      query: harness.query,
+    } as never);
+    expect(
+      harness.calls.some((c) => c.sql.includes('"employee_cost_event"')),
+    ).toBe(false);
+    expect(harness.costEvents.size).toBe(0);
+  });
+
+  it("W38-4：成本事件写失败不吞——错误外抛，让同一事务回滚", async () => {
+    const before = row({ settled: "0.0000", reserved: "2.0000" });
+    const after = row({ ...before, settled: "1.0000", reserved: "1.0000" });
+    const { service } = makeHarness(
+      [
+        { match: /WHERE "id" = \$1::uuid\s+FOR UPDATE/, rows: [before] },
+        { match: /"settled" = "settled" \+ \$2::numeric/, rows: [after] },
+      ],
+      { failCostEvent: true },
+    );
+    await expect(service.settle(ROOT_ID, 1)).rejects.toThrow(
+      "cost event write failed",
+    );
   });
 
   it("release 条件 UPDATE 0 行 → 409 EMPLOYEE_BUDGET_INVALID；成功返回更新后 DTO", async () => {

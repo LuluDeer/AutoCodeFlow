@@ -73,6 +73,11 @@ import type { AgentToolSpec } from "./tool-registry";
  * 却被转移给了签字人，比零门更糟。
  * 按判据①它不再属于本清单 ⇒ **条目删除**；保留本段作为历史说明。
  *
+ * **Wave 38（W38-1 / r74 P0-1）**：新增 `present`（每轮交付物声明，upstream-gated）；
+ * 本清单因此为 **20 条**，仍然是「今天所有 `write` 且无审批工具」的全集（判据①双向）。
+ * 它是交付物表 `agent_turn_deliverables` 的第一个生产者——在此之前那张表零写入者、
+ * 唯一入口是两个 HTTP POST，仓内零调用方。
+ *
  * 判据（与 spec 一一对应，可人工复核）：
  *   ① `write` 且无 `approvalRequired` 的工具集合 == 本清单的名字集合（双向）；
  *   ② 每条理由非空、非占位；`known-gap` 必须带 `ref`；
@@ -315,6 +320,23 @@ export const GATE_INVENTORY: readonly GateInventoryEntry[] = [
       "delegation.propose，未授予即 fail-closed，投影侧同一条映射还会把工具从模型眼前裁掉。" +
       "effectBound 如实声明为 persisted：handoffNote 会进编排 contextSnapshot，成为接收方" +
       "无人值守执行时的指令依据。",
+  },
+  {
+    name: "present",
+    kind: "upstream-gated",
+    note:
+      "只写**本轮交付物声明行**（`agent_turn_deliverables`，source=declared）：不经手任何业务对象、" +
+      "不改既有行（唯一键 (sessionId,turnSeq,path,source) 的 upsert 只覆盖声明本身）、不外发，" +
+      "也不改变会话状态；「这一轮声明了哪些文件」是自述事实，不是外部副作用。" +
+      "发放面由上游两道收窄：① SESSION_TOOL_ALLOWLIST 只给 employee_run / employee_chat（chat 的 null " +
+      "另算；ops_watch / plan 是纯只读面、incident 与 sop_* / app_scaffold 刻意不给）；" +
+      "② write tier ⇒ 两个员工面都按 CAPABILITY_TO_TOOLS 求 deliverable.declare，员工版本未授予即 " +
+      "fail-closed，投影侧同一条映射还会把工具从模型眼前裁掉。" +
+      "逐条 approvalRequired 刻意不挂：让人类逐次点头「我批准你声明你交付了什么」既不改变任何既有对象、" +
+      "也挡不住真正该挡的东西，且 employee_run 无人值守根本没有人可点头（与 notify.send / remember 同一理由）。" +
+      "turnSeq 不是自造：handler（deliverables/deliverables.tool-handler.ts:193 的 executePresentTool）" +
+      "从 ctx.idempotencyKey 取 toolCallId → agent_tool_calls.stepId → agent_steps.seq（:122 的 " +
+      "lookupPresentTurnSeq），台账缺行返回可读错误且**不写库**（fail-closed，绝不编造第 0 轮）。",
   },
 ];
 

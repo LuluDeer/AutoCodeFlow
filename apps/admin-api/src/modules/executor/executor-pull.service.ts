@@ -1,9 +1,37 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { InjectRepository } from "@nestjs/typeorm";
 import Redis from "ioredis";
 import { randomUUID } from "node:crypto";
+import { Raw, Repository } from "typeorm";
 import { EVENT_SCHEMA_VERSION } from "../../common/events/domain-events";
 import { EXECUTOR_PULL_POLL_INTERVAL_MS } from "../../common/utils/executor-pull-wait-contract.util";
+import { AppError } from "../../common/errors/app-error";
+import {
+  ExecutionStatus,
+  TaskExecution,
+} from "../task/entities/task-execution.entity";
+
+/** POST /api/executors/pull/ack 的入参（controller 从 body 取出的三个字段）。 */
+export interface PullClaimAckInput {
+  executionId: string;
+  attemptSeq: number;
+  /** 执行器本地账本的领取时刻（epoch 毫秒）。 */
+  claimedAt: number;
+}
+
+/** ack 结果：changed=false 表示同一 (executionId, attemptSeq) 的幂等重放（affected=0）。 */
+export interface PullClaimAckResult {
+  executionId: string;
+  attemptSeq: number;
+  changed: boolean;
+}
+
+/** per-executor 认证解析出的调用方行身份（ack 的归属校验用）。 */
+export interface PullClaimAckActor {
+  id: string;
+  address: string;
+}
 
 /**
  * ARCH-32（ADR-015）：pull 模式派发队列。
@@ -73,7 +101,16 @@ export class ExecutorPullService {
   /** 命令结果保留时长（排障读面；非业务事实源，业务终态另有回调收敛）。 */
   private static readonly COMMAND_RESULT_TTL_SECONDS = 600;
 
-  constructor(private configService: ConfigService) {}
+  constructor(
+    private configService: ConfigService,
+    // W38-3：ack 落库仓储。@Optional 是存量兼容——本服务的大批存量单测只提供
+    // ConfigService（Test.createTestingModule providers: [ExecutorPullService,
+    // ConfigService]），生产装配由 executor.module 的 forFeature(TaskExecution)
+    // 提供。缺席时 ackPullClaim 走 EXECUTOR_PULL_UNAVAILABLE，不静默成功。
+    @Optional()
+    @InjectRepository(TaskExecution)
+    private readonly execRepo: Repository<TaskExecution> | null = null,
+  ) {}
 
   /** 惰性建连（对齐 RedisLockService N3 先例：不依赖 onModuleInit 时序）。 */
   private ensureClient(): Redis | null {
@@ -761,6 +798,149 @@ export class ExecutorPullService {
     await client
       .del(this.commandQueueKey(executorId))
       .catch((): undefined => undefined);
+  }
+
+  /**
+   * W38-3（r73 P0-1 中台半边）：**pull 领取回执** `POST /api/executors/pull/ack`。
+   *
+   * 语义：执行器 acceptExecution 成功后调一次，告诉中台「这条 execution 已被
+   * 本机领取」。stale sweep 据此多给一倍孤儿宽限，且过期后**只收敛不重投**。
+   *
+   * - 只接受 `status=RUNNING` 且 `attemptSeq` 与回执相符的行；否则 409
+   *   （复用既有 409 码 `RESOURCE_LEASE_FENCED`：attemptSeq 正是尝试世代/
+   *   fencing token；本切片不新增错误码，避免动 scripts/error-status-registry
+   *   与四端错误码词表）。
+   * - 归属：行必须属于调用方执行器（executorId 优先；存量无 id 的行回落
+   *   executorAddress 唯一匹配），否则 409——否则任何执行器都能替别人的行
+   *   写 ack，白白压掉对方的 stale 恢复。
+   * - 幂等：同一 (executionId, attemptSeq) 重复 ack 只写一次；第二次起
+   *   affected=0，返回 `changed=false` 且不报错。并发双 ack 由条件 UPDATE 的
+   *   `claimedAttemptSeq IS DISTINCT FROM :attemptSeq` 兜住——恰有一个 affected=1，
+   *   另一个 affected=0 后重读，见同世代已 ack ⇒ 幂等返回（和读改写竞态说再见）。
+   * - 世代：`claimedAttemptSeq` 与 `attemptSeq` 联判。claim 自增 attemptSeq 后
+   *   旧回执自动失效，本方法无需（也不能）改 task.processor 的 claim 写路径。
+   * - execution 不存在：404（`TASK_EXECUTION_NOT_FOUND`）。
+   */
+  async ackPullClaim(
+    input: PullClaimAckInput,
+    actor: PullClaimAckActor,
+  ): Promise<PullClaimAckResult> {
+    if (!this.execRepo) throw new AppError("EXECUTOR_PULL_UNAVAILABLE");
+    const executionId =
+      typeof input?.executionId === "string" ? input.executionId.trim() : "";
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(executionId)) {
+      throw new AppError("VALIDATION_FAILED", {
+        detail: "executionId 形态非法",
+      });
+    }
+    const attemptSeq = input?.attemptSeq;
+    if (
+      typeof attemptSeq !== "number" ||
+      !Number.isInteger(attemptSeq) ||
+      attemptSeq < 0
+    ) {
+      throw new AppError("VALIDATION_FAILED", {
+        detail: "attemptSeq 必须是非负整数",
+      });
+    }
+    const claimedAtMs = input?.claimedAt;
+    if (
+      typeof claimedAtMs !== "number" ||
+      !Number.isFinite(claimedAtMs) ||
+      claimedAtMs < 0
+    ) {
+      throw new AppError("VALIDATION_FAILED", {
+        detail: "claimedAt 必须是毫秒时间戳",
+      });
+    }
+    const select = {
+      id: true,
+      status: true,
+      attemptSeq: true,
+      claimedAt: true,
+      claimedAttemptSeq: true,
+      executorId: true,
+      executorAddress: true,
+    } as const;
+    const row = await this.execRepo.findOne({
+      where: { id: executionId },
+      select,
+    });
+    if (!row) throw new AppError("TASK_EXECUTION_NOT_FOUND", { executionId });
+    this.assertPullAckable(row, attemptSeq, actor);
+    if (row.claimedAt != null && row.claimedAttemptSeq === attemptSeq) {
+      return { executionId, attemptSeq, changed: false };
+    }
+    const result = await this.execRepo.update(
+      {
+        id: executionId,
+        status: ExecutionStatus.RUNNING,
+        attemptSeq,
+        // SQL：("claimedAttemptSeq" IS DISTINCT FROM :attemptSeq)——NULL 与异世代
+        // 都命中（普通 `!=` 对 NULL 求值为 unknown，会漏掉首次 ack）。
+        claimedAttemptSeq: Raw(
+          (alias) => `${alias} IS DISTINCT FROM :ackAttemptSeq`,
+          { ackAttemptSeq: attemptSeq },
+        ),
+      },
+      { claimedAt: new Date(claimedAtMs), claimedAttemptSeq: attemptSeq },
+    );
+    if ((result.affected ?? 0) > 0) {
+      return { executionId, attemptSeq, changed: true };
+    }
+    // affected=0：要么并发 ack 先写成功（幂等），要么在读写之间行被重新 claim
+    // / 终态化 / 换了执行器（409）。重读一次区分，不猜。
+    const fresh = await this.execRepo.findOne({
+      where: { id: executionId },
+      select,
+    });
+    if (!fresh) throw new AppError("TASK_EXECUTION_NOT_FOUND", { executionId });
+    this.assertPullAckable(fresh, attemptSeq, actor);
+    if (fresh.claimedAt != null && fresh.claimedAttemptSeq === attemptSeq) {
+      return { executionId, attemptSeq, changed: false };
+    }
+    throw new AppError("RESOURCE_LEASE_FENCED", {
+      executionId,
+      attemptSeq,
+      currentAttemptSeq: fresh.attemptSeq,
+      status: fresh.status,
+      reason: "回执写入被并发变更抢先，当前行不可 ack",
+    });
+  }
+
+  /**
+   * ack 的前置判据（单点实现，首次读与并发重读共用一份口径）：
+   * RUNNING + attemptSeq 相符 + 属于调用方执行器。任一不成立 ⇒ 409。
+   */
+  private assertPullAckable(
+    row: Pick<
+      TaskExecution,
+      "id" | "status" | "attemptSeq" | "executorId" | "executorAddress"
+    >,
+    attemptSeq: number,
+    actor: PullClaimAckActor,
+  ): void {
+    const owned = row.executorId
+      ? row.executorId === actor.id
+      : row.executorAddress === actor.address;
+    if (
+      row.status === ExecutionStatus.RUNNING &&
+      row.attemptSeq === attemptSeq &&
+      owned
+    ) {
+      return;
+    }
+    throw new AppError("RESOURCE_LEASE_FENCED", {
+      executionId: row.id,
+      status: row.status,
+      attemptSeq,
+      currentAttemptSeq: row.attemptSeq,
+      reason: !owned
+        ? "执行行不属于当前执行器"
+        : row.status !== ExecutionStatus.RUNNING
+          ? "执行行已不在 RUNNING"
+          : "回执 attemptSeq 与当前世代不符",
+    });
   }
 
   /**

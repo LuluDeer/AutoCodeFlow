@@ -157,6 +157,14 @@ export interface MultimodalRequest {
    * 只在调用方明确需要时下发——强制 JSON 会毁掉"给结论"的自由文本输出。
    */
   responseFormat?: "json_object";
+  /**
+   * W38-4：本次调用归属的 agent 会话 id（裸 uuid；可空）。
+   *
+   * 只有 agent 运行时这类「有会话载体」的调用方会填；写出网关 / 失败分析 /
+   * 视频转 SOP 等非会话路径保持 null。它只进 token 台账与配额上下文，
+   * **不进出站请求体**（provider 不该看到平台内部会话键）。
+   */
+  sessionId?: string | null;
 }
 
 export interface MultimodalResponse {
@@ -1190,6 +1198,7 @@ export class AiService {
             (req.maxTokens ?? route.maxTokens) +
             estimateInputTokens(req.messages),
           callerRef: req.provider,
+          sessionId: req.sessionId ?? null,
         })) ?? null;
     } catch (err) {
       // 配额闸拒绝：远端未被调用，原样上抛（台账已记 quota_rejected）。
@@ -1213,6 +1222,7 @@ export class AiService {
         providerId: result.provider ?? route.provider,
         model: result.model,
         latencyMs: Date.now() - started,
+        sessionId: req.sessionId ?? null,
       });
       return result;
     } catch (err) {
@@ -1221,6 +1231,7 @@ export class AiService {
         model: route.model,
         latencyMs: Date.now() - started,
         errorKind: describeErrorKind(err),
+        sessionId: req.sessionId ?? null,
       });
       throw err;
     }
@@ -1398,6 +1409,7 @@ export class AiService {
             (req.maxTokens ?? route.maxTokens) +
             estimateInputTokens(req.messages),
           callerRef: req.provider,
+          sessionId: req.sessionId ?? null,
         })) ?? null;
     } catch (err) {
       // 配额闸拒绝：远端未被调用，原样上抛（台账已记 quota_rejected）。
@@ -1444,6 +1456,7 @@ export class AiService {
         providerId: result.provider ?? route.provider,
         model: result.model,
         latencyMs: Date.now() - started,
+        sessionId: req.sessionId ?? null,
       });
       return result;
     } catch (err) {
@@ -1452,6 +1465,7 @@ export class AiService {
         model: route.model,
         latencyMs: Date.now() - started,
         errorKind: describeErrorKind(err),
+        sessionId: req.sessionId ?? null,
       });
       throw err;
     }

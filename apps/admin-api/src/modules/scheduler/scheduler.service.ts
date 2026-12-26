@@ -95,6 +95,7 @@ import {
 import { TracingService } from "../../common/tracing/tracing.service";
 import { AuditService } from "../audit/audit.service";
 import { assertPinnedNodeOwner } from "../node/personal-node-dispatch";
+import * as ack from "./stale-claim-grace.util";
 
 /** TASK-006: Leader Election 锁 key（RedisLockService 会加 lock: 前缀） */
 export const SCHEDULER_LEADER_LOCK_KEY = "scheduler:leader";
@@ -1924,7 +1925,6 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
     // timeout=0 tasks), so short-timeout tasks are swept promptly while the
     // scan stays cheap.
     const now = Date.now();
-    const DEFAULT_STALE_MS = STALE_SCAN_FALLBACK_MS; // 1-hour fallback
     const initialCutoff = new Date(now - (await this.staleScanWindowMs()));
     // #3 止血观测：被 `broadcastRowExclusion()` 挡在候选集之外的广播行数。
     await this.reportExcludedBroadcastRows(initialCutoff);
@@ -2035,10 +2035,10 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       const staleMs =
         taskTimeoutSec && taskTimeoutSec > 0
           ? staleThresholdMs(taskTimeoutSec)
-          : DEFAULT_STALE_MS;
+          : STALE_SCAN_FALLBACK_MS;
 
       const ageMs = now - anchor.getTime();
-      if (ageMs > staleMs) {
+      if (ageMs > ack.staleThresholdForExecution(exec, staleMs)) {
         candidates.push({ exec, taskTimeoutSec, staleMs, ageMs });
       }
     }
@@ -2048,7 +2048,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       // 活性命中：执行器在线且明确上报仍在跑该 executionId，且未到绝对兜底 →
       // 本轮跳过，交由后续心跳 / 真实回调收敛。
       if (liveness.deferredIds.has(c.exec.id)) continue;
-      if (c.taskTimeoutSec && c.taskTimeoutSec > 0) {
+      if (ack.isTimeoutBucketCandidate(c)) {
         const bucket = timedOut.get(c.taskTimeoutSec) ?? [];
         bucket.push(c.exec);
         timedOut.set(c.taskTimeoutSec, bucket);
@@ -2172,8 +2172,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
           {
             status: ExecutionStatus.FAILED,
             endTime: finishedAt,
-            errorMessage:
-              "Execution did not complete (recovered by stale sweep)",
+            errorMessage: ack.claimedOrphanErrorMessageSql(),
             failureReason: ExecutionFailureReason.STALE_RECOVERED,
           },
           "stale_recovered",
@@ -2325,7 +2324,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
         if (gate && !gate.kill) continue;
         // 预算语义与 executor-restart 路径同源（ExecutorService）。预算耗尽
         // 时连 kill 都不发——没有新执行就不会双跑。
-        if (!this.executorService.hasRetryBudget(task, exec)) continue;
+        if (!ack.claimedRetryGate(exec, this.executorService, task)) continue;
         retryables.push({
           id: row.id,
           exec,

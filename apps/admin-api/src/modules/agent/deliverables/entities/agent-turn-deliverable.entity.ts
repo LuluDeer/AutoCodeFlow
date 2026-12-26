@@ -25,6 +25,11 @@ import {
  *
  * 唯一键 (sessionId, turnSeq, path, source) 保证同一轮同一路径同一来源只落一行；
  * 普通索引 (sessionId, turnSeq) 供按轮次读取。
+ *
+ * Wave 38（W38-2）：补 `employeeId` 归属键——交付物此前只能经
+ * `agent_thread.employee_id → session_id` 间接推员工，而 `session_id` 可空。
+ * 该列可空（非员工会话/存量行 = 不知道），写入时由会话上下文解析，
+ * (employeeId, createdAt DESC) 索引供员工产出读面翻页。
  */
 @Entity("agent_turn_deliverables")
 @Index(
@@ -36,9 +41,22 @@ import {
   "sessionId",
   "turnSeq",
 ])
+@Index("idx_agent_turn_deliverables_employeeId_createdAt", [
+  "employeeId",
+  "createdAt",
+])
 export class AgentTurnDeliverable {
   @PrimaryGeneratedColumn("uuid")
   id: string;
+
+  /**
+   * 归属员工（`employee.id`）。
+   *
+   * NULL = 无法确定（存量行 / 非员工会话 / 会话上下文未写明）。**不得编造**：
+   * 读取侧据此区分「这个员工的产出」与「不知道是谁的产出」。
+   */
+  @Column({ type: "uuid", nullable: true })
+  employeeId: string | null;
 
   @Column({ type: "uuid" })
   sessionId: string;

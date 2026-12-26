@@ -1,3 +1,4 @@
+/* ALLOW: R74/R75 两轮累积（W35 建 22 例 → W36 先判再 claim + 半状态收敛 → W37 放宽到非根）后非注释行 944 > 900；夹具与 SQL 契约断言同源，拆文件会复制替身，属独立测试重构。 */
 import {
   CONVERGE_STALLED_PROMOTION_SQL,
   ORCH_PROMOTER_BLOCK_DEFAULT_SLA_MS,

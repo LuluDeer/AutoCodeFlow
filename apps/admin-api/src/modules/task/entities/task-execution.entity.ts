@@ -481,6 +481,32 @@ export class TaskExecution {
   @Column({ type: "int", default: 0 }) attemptSeq: number;
 
   /**
+   * W38-3（r73 P0-1 中台半边）：**pull 领取回执时刻**（迁移 1790000000367）。
+   *
+   * pull 执行器在 `acceptExecution` 成功后调 `POST /api/executors/pull/ack`
+   * 写入。`NULL` = 从未收到回执——与「回执到但已过期」必须区分，故不设默认值。
+   *
+   * 为什么它不是 `startTime` 的别名：`startTime` 在 claim/派发时由另一条写路径
+   * 写入（那时执行器还未必接受），本列回答的是「执行器**确认接单**」这一事实；
+   * 两者混用会让 stale sweep 无法区分「派了但没人领取」与「已领取但没回调」。
+   */
+  @Column({ type: "timestamptz", nullable: true })
+  claimedAt: Date | null;
+
+  /**
+   * 回执对应的尝试世代——必须与 `attemptSeq` 联判才表示「**本次**尝试已 ack」。
+   *
+   * 为什么不能只存 `claimedAt`：claim 会把 `attemptSeq` 自增（见上），而 claim
+   * 的写路径在本列之外（`task.processor`）；若只看时间戳，重投后的**新回合**
+   * 会被误判成「已 ack」而永远不进 stale 候选。带上世代后，旧回执在下一次
+   * claim 时**自动失效**（`claimedAttemptSeq !== attemptSeq`），无需改 claim 写路径。
+   *
+   * `NULL` = 从未收到回执；与 `claimedAt` 同批写入，二者要么都有值要么都为 NULL。
+   */
+  @Column({ type: "int", nullable: true })
+  claimedAttemptSeq: number | null;
+
+  /**
    * 执行快照：本次 claim 派发时任务的 executeMode（single / broadcast）。
    *
    * 为什么必须是**执行行自己的快照**而不是读 `task.executeMode` 当前值：任务在
