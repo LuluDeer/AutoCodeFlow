@@ -5,7 +5,7 @@
  * 会话态：一行会话头（标题 + meta chips + 工作态 + 检查入口）→ 时间线（独立滚动）
  * → 底部 Composer dock。所有 data-testid / i18n key / onSend 语义逐字保留。
  */
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, Spin } from 'antd';
 import {
   BulbOutlined,
@@ -20,6 +20,7 @@ import WorkbenchComposer, { type ComposerDraft } from '../../components/workbenc
 import WorkbenchTimeline, { type WorkbenchApprovalDecide } from '../../components/workbench/WorkbenchTimeline';
 import WorkbenchSessionToolbar from '../../components/workbench/WorkbenchSessionToolbar';
 import SessionAttachmentsBar from '../../components/workbench/SessionAttachmentsBar';
+import WorkbenchPlanModeBar from '../../components/workbench/WorkbenchPlanModeBar';
 import {
   WorkbenchMessageQueue,
   type WorkbenchMessageQueueProps,
@@ -142,6 +143,10 @@ export default function WorkbenchCenter({
     setTraceOpen(false);
   }, [sessionId]);
 
+  const handleTimelineQuote = useCallback((text: string) => {
+    insertQuote.current?.(text);
+  }, []);
+
   const handleSlashCommand = (commandId: BuiltinSlashCommandId) => {
     if (commandId === 'crystallize') {
       setCrystallizeOpen(true);
@@ -206,7 +211,19 @@ export default function WorkbenchCenter({
           />
         </div>
       ) : null}
+      {!hero && activeSessionKey ? (
+        <div style={{ marginBottom: 6 }}>
+          <WorkbenchPlanModeBar
+            sessionId={activeSessionKey}
+            sessionKind={detail?.kind ?? null}
+            sessionTitle={detail?.title ?? null}
+            disabled={sessionTerminal}
+            refreshKey={detail?.stepCount ?? detail?.steps.length ?? 0}
+          />
+        </div>
+      ) : null}
       <WorkbenchComposer
+        sessionId={activeSessionKey || null}
         onSend={onSend}
         onDraftChange={onDraftChange}
         textOnly={Boolean(employeeDraft || employeeLinkStatus)}
@@ -401,12 +418,14 @@ export default function WorkbenchCenter({
           <WorkbenchTimeline
             detail={detail}
             live={live}
+            running={running}
             actingKey={actingKey}
             sessionAutoGrant={sessionAutoGrant}
             onDisableAutoGrant={onDisableAutoGrant}
             hideError={hideError}
             onDecide={onDecide}
             onRetry={onRetry}
+            onQuote={handleTimelineQuote}
             onAskUserAnswered={onAskUserAnswered}
           />
         ) : detailError != null ? (

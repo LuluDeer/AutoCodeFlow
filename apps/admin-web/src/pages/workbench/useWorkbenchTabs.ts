@@ -697,6 +697,13 @@ export function useWorkbenchTabs(options: UseWorkbenchTabsOptions = {}): UseWork
 
       const digit = parseAltDigitShortcut(e);
       if (digit !== null) {
+        if (
+          isEditableInputElement(e.target) ||
+          isEditableInputElement(document.activeElement) ||
+          hasOpenOverlayModal(e.target)
+        ) {
+          return;
+        }
         const tabs = stateRef.current.tabs;
         const target = digit === 9 ? tabs[tabs.length - 1] : tabs[digit - 1];
         if (!target) return;

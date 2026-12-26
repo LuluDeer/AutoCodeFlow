@@ -14,6 +14,8 @@ export interface TimelineScrollPillProps {
   stepCount: number;
   toolCallCount: number;
   approvalCount: number;
+  /** 是否正在流式输出实时草稿（用于展示轻脉动指示点与活跃边）。 */
+  isStreamingLive?: boolean;
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   /** 点击回到最新时回调，由时间线恢复 follow 态。 */
   onJumpToBottom: () => void;
@@ -25,6 +27,7 @@ export default function TimelineScrollPill({
   stepCount,
   toolCallCount,
   approvalCount,
+  isStreamingLive = false,
   scrollContainerRef,
   onJumpToBottom,
 }: TimelineScrollPillProps) {
@@ -98,6 +101,7 @@ export default function TimelineScrollPill({
     'cxwb-back-latest',
     'wb-ux-back-latest',
     'wb-ux-scroll-pill',
+    isStreamingLive ? 'wb-ux-scroll-pill--live' : '',
     hasNewApproval ? 'wb-ux-scroll-pill--warning' : '',
     nudging ? 'wb-ux-scroll-pill--nudge' : '',
   ]
@@ -131,10 +135,18 @@ export default function TimelineScrollPill({
       data-unread-count={effectiveUnread}
       data-has-new-approval={hasNewApproval ? 'true' : 'false'}
       data-approval-nudge={nudging ? 'true' : 'false'}
+      data-streaming-live={isStreamingLive ? 'true' : 'false'}
       aria-live={hasNewApproval ? 'polite' : 'off'}
       onClick={handleClick}
     >
-      {label}
+      {isStreamingLive ? (
+        <span
+          className="wb-ux-scroll-pill-live-dot"
+          data-testid="workbench-timeline-live-dot"
+          aria-hidden="true"
+        />
+      ) : null}
+      <span>{label}</span>
     </Button>
   );
 }

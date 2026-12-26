@@ -260,11 +260,12 @@ export interface SessionReplayDiffModalProps {
   /** 初始目标回放步骤序号（>= 1）。 */
   initialStepSeq?: number | null;
   /** 会话步骤摘要（用于步骤锚点选择器下拉展示）。 */
-  steps?: TraceStepSummary[];
+  steps?: readonly TraceStepSummary[];
   /** 可选：触发本次回放的原始调用记录，用于在配置区展示基线参考。 */
   sourceCall?: LlmTraceCallItem | null;
 }
 
+const EMPTY_STEPS: readonly TraceStepSummary[] = [];
 const TEMPERATURE_PRESETS = [0, 0.2, 0.7, 1.0] as const;
 
 interface ReplayCopy {
@@ -570,7 +571,7 @@ export default function SessionReplayDiffModal({
   open,
   onClose,
   initialStepSeq,
-  steps = [],
+  steps = EMPTY_STEPS,
   sourceCall = null,
 }: SessionReplayDiffModalProps) {
   const { i18n } = useTranslation();
@@ -594,8 +595,11 @@ export default function SessionReplayDiffModal({
   const [result, setResult] = useState<ReplayDryRunResponse | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const stepsRef = useRef<readonly TraceStepSummary[]>(steps);
+  stepsRef.current = steps;
 
   // 打开弹窗或切换锚点步骤/会话时同步初始步号并清理上次残留结果。
+  // 通过 ref 读取 steps，避免父组件重渲染传入新数组引用时误清已完成的回放结果。
   useEffect(() => {
     if (!open) {
       abortRef.current?.abort();
@@ -603,11 +607,11 @@ export default function SessionReplayDiffModal({
       setRunning(false);
       return;
     }
-    setStepSeq(defaultAnchorStepSeq(initialStepSeq, steps));
+    setStepSeq(defaultAnchorStepSeq(initialStepSeq, stepsRef.current));
     setValidationError(null);
     setRequestError(null);
     setResult(null);
-  }, [open, sessionId, initialStepSeq, steps]);
+  }, [open, sessionId, initialStepSeq]);
 
   // 静默拉取可用模型目录用于 AutoComplete 建议；不可用时退回纯自由输入。
   useEffect(() => {

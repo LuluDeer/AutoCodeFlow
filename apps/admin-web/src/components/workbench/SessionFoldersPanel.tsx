@@ -5,7 +5,7 @@ import {
   DeleteOutlined, EditOutlined, EllipsisOutlined, FolderAddOutlined,
   FolderOpenOutlined, FolderOutlined, LockOutlined, PlusOutlined,
   ProjectOutlined, ReloadOutlined, RocketOutlined, SearchOutlined,
-  StarOutlined, TeamOutlined,
+  SlidersOutlined, StarOutlined, TeamOutlined,
 } from '@ant-design/icons';
 import {
   Button, Dropdown, Input, Modal, Popover, Radio, Spin, Tooltip, theme,
@@ -27,6 +27,7 @@ import {
 import { isAdminUser, useAuthStore } from '../../store/auth';
 import { getErrMsg, showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
+import { FolderContextBadge, FolderContextModal } from './FolderContextModal';
 
 type BiFn = (zh: string, en: string) => string;
 
@@ -176,7 +177,7 @@ interface FolderRowProps {
   editable: boolean;
   bi: BiFn;
   onSelect: (folder: AgentSessionFolderViewDto) => void;
-  onAction: (folder: AgentSessionFolderViewDto, action: 'rename' | 'color' | 'delete') => void;
+  onAction: (folder: AgentSessionFolderViewDto, action: 'context' | 'rename' | 'color' | 'delete') => void;
   onDragOverFolder: (folderId: string) => void;
   onDragLeaveFolder: (folderId: string) => void;
   onDropSession: (folder: AgentSessionFolderViewDto, e: React.DragEvent<HTMLDivElement>) => void;
@@ -191,10 +192,22 @@ function FolderRow({
 
   const menu: MenuProps = useMemo(() => {
     if (!editable) {
-      return { items: [{ key: 'ro', label: bi('仅创建者或管理员可编辑', 'Owner or admin only'), disabled: true }] };
+      return {
+        items: [
+          { key: 'context', icon: <SlidersOutlined />, label: bi('查看上下文', 'View context') },
+          { type: 'divider' },
+          { key: 'ro', label: bi('仅创建者或管理员可编辑', 'Owner or admin only'), disabled: true },
+        ],
+        onClick: ({ key, domEvent }) => {
+          domEvent.stopPropagation();
+          if (key === 'context') onAction(folder, 'context');
+        },
+      };
     }
     return {
       items: [
+        { key: 'context', icon: <SlidersOutlined />, label: bi('配置上下文', 'Context settings') },
+        { type: 'divider' },
         { key: 'rename', icon: <EditOutlined />, label: bi('重命名', 'Rename') },
         { key: 'color', icon: <BgColorsOutlined />, label: bi('更改颜色与图标', 'Color & icon') },
         { type: 'divider' },
@@ -202,7 +215,7 @@ function FolderRow({
       ],
       onClick: ({ key, domEvent }) => {
         domEvent.stopPropagation();
-        if (key === 'rename' || key === 'color' || key === 'delete') onAction(folder, key);
+        if (key === 'context' || key === 'rename' || key === 'color' || key === 'delete') onAction(folder, key);
       },
     };
   }, [editable, bi, folder, onAction]);
@@ -245,6 +258,7 @@ function FolderRow({
         <ColorDot color={folder.color} borderFallback={token.colorTextQuaternary} />
         {renderFolderGlyph(folder.icon, selected, folder.color || (selected ? token.colorPrimary : token.colorTextSecondary))}
         <span style={ELLIPSIS}>{folder.name}</span>
+        <FolderContextBadge folder={folder} bi={bi} />
         {showTeamBadge ? (
           <Tooltip title={bi('团队共享', 'Team shared')} placement="top">
             <TeamOutlined style={{ fontSize: 11, color: token.colorTextTertiary, flexShrink: 0 }} />
@@ -456,6 +470,7 @@ export function SessionFoldersPanel({
   const [mutatingDropId, setMutatingDropId] = useState<string | null>(null);
   const [modal, setModal] = useState<FolderModalState>(null);
   const [modalBusy, setModalBusy] = useState(false);
+  const [contextFolder, setContextFolder] = useState<AgentSessionFolderViewDto | null>(null);
 
   const reqSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -522,6 +537,10 @@ export function SessionFoldersPanel({
   const privateFolders = useMemo(() => folders.filter((f) => f.scope === 'private'), [folders]);
   const teamFolders = useMemo(() => folders.filter((f) => f.scope === 'team'), [folders]);
   const visibleFolders = scopeFilter === 'private' ? privateFolders : scopeFilter === 'team' ? teamFolders : folders;
+  const selectedFolder = useMemo(
+    () => (selectedFolderId ? folders.find((f) => f.id === selectedFolderId) ?? null : null),
+    [selectedFolderId, folders],
+  );
 
   const canManage = useCallback(
     (f: AgentSessionFolderViewDto) => !currentUser || f.ownerUserId === currentUser.id || (f.scope === 'team' && isAdminUser(currentUser)),
@@ -557,7 +576,11 @@ export function SessionFoldersPanel({
     } catch (err) { showApiError(err); } finally { setMutatingDropId(null); }
   }, [folders, bi]);
 
-  const handleAction = useCallback((folder: AgentSessionFolderViewDto, action: 'rename' | 'color' | 'delete') => {
+  const handleAction = useCallback((folder: AgentSessionFolderViewDto, action: 'context' | 'rename' | 'color' | 'delete') => {
+    if (action === 'context') {
+      setContextFolder(folder);
+      return;
+    }
     setModal({ kind: action, folder });
   }, []);
 
@@ -600,6 +623,28 @@ export function SessionFoldersPanel({
           {folders.length > 0 ? <span style={{ fontSize: 11, fontWeight: 400, color: token.colorTextTertiary }}>{folders.length}</span> : null}
         </button>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+          {selectedFolder ? (
+            <Tooltip
+              title={
+                canManage(selectedFolder)
+                  ? bi(`配置「${selectedFolder.name}」上下文`, `Context settings · ${selectedFolder.name}`)
+                  : bi(`查看「${selectedFolder.name}」上下文`, `View context · ${selectedFolder.name}`)
+              }
+              placement="top"
+            >
+              <Button
+                type="text" size="small" data-testid="session-folders-context-btn"
+                aria-label={canManage(selectedFolder) ? bi('配置上下文', 'Context settings') : bi('查看上下文', 'View context')}
+                icon={<SlidersOutlined style={{ fontSize: 12 }} />}
+                onClick={() => setContextFolder(selectedFolder)}
+                style={{
+                  width: 22, height: 22, padding: 0,
+                  color: selectedFolder.hasContextOverrides ? 'var(--acf-color-primary)' : 'var(--acf-color-text-tertiary)',
+                  background: selectedFolder.hasContextOverrides ? 'var(--acf-color-accent-soft)' : 'transparent',
+                }}
+              />
+            </Tooltip>
+          ) : null}
           <Tooltip title={bi('刷新文件夹', 'Refresh folders')} placement="top">
             <Button type="text" size="small" aria-label={bi('刷新文件夹', 'Refresh folders')} icon={<ReloadOutlined spin={loading} style={{ fontSize: 12 }} />} onClick={() => void fetchFolders()} style={{ width: 22, height: 22, padding: 0, color: token.colorTextTertiary }} />
           </Tooltip>
@@ -707,6 +752,12 @@ export function SessionFoldersPanel({
           if (selectedIdRef.current === f.id) { emittedSigRef.current = null; onSelectFolder(null, null); }
           message.success(bi(`已删除文件夹「${f.name}」（会话未受影响）`, `Folder "${f.name}" deleted (sessions preserved)`));
         })}
+      />
+      <FolderContextModal
+        folder={contextFolder}
+        editable={contextFolder ? canManage(contextFolder) : false}
+        bi={bi}
+        onClose={() => setContextFolder(null)}
       />
     </section>
   );

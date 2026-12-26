@@ -25,7 +25,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
   type ComponentRef,
+  type DragEvent,
   type Ref,
 } from 'react';
 import {
@@ -42,11 +44,14 @@ import {
 import {
   ClockCircleOutlined,
   DownOutlined,
+  FontSizeOutlined,
+  HistoryOutlined,
   PaperClipOutlined,
   SendOutlined,
   SettingOutlined,
   StopOutlined,
   UpOutlined,
+  WarningOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import {
@@ -80,6 +85,25 @@ import {
   type ComposerTriggerMatch,
 } from './composer-triggers';
 import { useComposerInputHistory } from './useComposerInputHistory';
+import { useDraftAutosave } from './useDraftAutosave';
+import {
+  convertHtmlTableToMarkdown,
+  detectSecretsAcrossInputs,
+  extractClipboardFiles,
+  formatSnippetCharCount,
+  hasFileDragPayload,
+  isLongTextPaste,
+  isPastedSnippetName,
+  makePastedSnippetName,
+  maskSecretsInText,
+} from './composer-smart-paste.util';
+import {
+  WORKBENCH_PROSE_FONT_SIZES,
+  detectMacOs,
+  getComposerErgoCopy,
+  shouldSubmitOnKeyDown,
+  useWorkbenchComposerPreferences,
+} from './composer-preferences';
 import '../../styles/ux-workbench-composer.css';
 
 /**
@@ -345,6 +369,8 @@ export interface WorkbenchComposerProps {
   employeeId?: string | null;
   /** 是否已有激活会话（用于控制 `/fork` `/export` `/crystallize` `/trace` 是否可用）。 */
   hasSession?: boolean;
+  /** 当前会话 ID（用于按会话隔离本地未发送草稿，缺省回落 `'new'`）。 */
+  sessionId?: string | null;
   /** 执行工作台内置斜杠命令回调。 */
   onSlashCommand?: (commandId: BuiltinSlashCommandId) => void;
 }
@@ -366,9 +392,19 @@ function WorkbenchComposerImpl({
   insertQuoteRef,
   employeeId = null,
   hasSession = false,
+  sessionId = null,
   onSlashCommand,
 }: WorkbenchComposerProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const { prefs, setSubmitKey, setProseFontSize, setReadingWidth } =
+    useWorkbenchComposerPreferences();
+  const isMac = useMemo(() => detectMacOs(), []);
+  const ergoCopy = useMemo(
+    () => getComposerErgoCopy(i18n.language),
+    [i18n.language],
+  );
+  const { restoredDraft, dismissRestored, clearDraft, saveDraft } =
+    useDraftAutosave(sessionId ?? 'new', { enabled: !disabled });
   const [moreOpen, setMoreOpen] = useState(false);
   const [prompt, setPrompt] = useState(initialPrompt);
   const [cadence, setCadence] = useState<ComposerCadence>(initialCadence);
@@ -383,6 +419,10 @@ function WorkbenchComposerImpl({
   const [references, setReferences] = useState<WorkbenchReferenceChip[]>([]);
   const [resolvingRefs, setResolvingRefs] = useState(false);
   const [overLimitShakeSeq, setOverLimitShakeSeq] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [dismissedSecretKey, setDismissedSecretKey] = useState<string | null>(
+    null,
+  );
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<ComponentRef<typeof Input.TextArea>>(null);
   const mentionPopoverRef = useRef<EntityMentionPopoverHandle | null>(null);
@@ -407,6 +447,17 @@ function WorkbenchComposerImpl({
     node.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, []);
 
+  const updatePromptAndAutosave = useCallback(
+    (nextValue: string) => {
+      setPrompt(nextValue);
+      if (nextValue.trim().length > 0) {
+        dismissRestored();
+      }
+      saveDraft(nextValue);
+    },
+    [dismissRestored, saveDraft],
+  );
+
   const applyHistoryValue = useCallback(
     (nextValue: string, caret: number) => {
       replaceableExample.current = false;
@@ -419,9 +470,9 @@ function WorkbenchComposerImpl({
         return;
       }
       pendingCaret.current = caret;
-      setPrompt(nextValue);
+      updatePromptAndAutosave(nextValue);
     },
-    [focusDraft],
+    [focusDraft, updatePromptAndAutosave],
   );
 
   const inputHistory = useComposerInputHistory({
@@ -452,9 +503,18 @@ function WorkbenchComposerImpl({
       const next = replace ? example : prompt + separator + example;
       replaceableExample.current = replace;
       pendingCaret.current = next.length;
-      setPrompt(next);
+      updatePromptAndAutosave(next);
     },
-    [disabled, exitHistoryMode, focusDraft, prompt, running, sending, textOnly],
+    [
+      disabled,
+      exitHistoryMode,
+      focusDraft,
+      prompt,
+      running,
+      sending,
+      textOnly,
+      updatePromptAndAutosave,
+    ],
   );
 
   useImperativeHandle(
@@ -466,7 +526,7 @@ function WorkbenchComposerImpl({
       setTrigger(null);
       if (options?.replace) {
         pendingCaret.current = text.length;
-        setPrompt(text);
+        updatePromptAndAutosave(text);
         return;
       }
       const node = inputRef.current?.resizableTextArea?.textArea;
@@ -480,9 +540,16 @@ function WorkbenchComposerImpl({
         return;
       }
       pendingCaret.current = caret;
-      setPrompt(next);
+      updatePromptAndAutosave(next);
     },
-    [disabled, exitHistoryMode, focusDraft, prompt, sending],
+    [
+      disabled,
+      exitHistoryMode,
+      focusDraft,
+      prompt,
+      sending,
+      updatePromptAndAutosave,
+    ],
   );
 
   useEffect(() => {
@@ -493,7 +560,9 @@ function WorkbenchComposerImpl({
       // 新建会话 token 变化 ⇒ 无条件清掉上一会话的 draft；
       // starter 场景随后用 initialPrompt/initialCadence 回填新种子。
       exitHistoryMode();
+      clearDraft();
       setOverLimitShakeSeq(0);
+      setDismissedSecretKey(null);
       setPrompt('');
       setParams([]);
       setAttachments([]);
@@ -510,7 +579,7 @@ function WorkbenchComposerImpl({
       setPrompt(initialPrompt);
     }
     if (initialCadence) setCadence(initialCadence);
-  }, [exitHistoryMode, initialPrompt, initialCadence, seedToken]);
+  }, [clearDraft, exitHistoryMode, initialPrompt, initialCadence, seedToken]);
 
   const trimmed = prompt.trim();
   const tooLong = trimmed.length > WORKBENCH_PROMPT_MAX_CHARS;
@@ -640,7 +709,9 @@ function WorkbenchComposerImpl({
         submittingRef.current = false;
       }
     }
+    clearDraft();
     setOverLimitShakeSeq(0);
+    setDismissedSecretKey(null);
     setPrompt('');
     setParams([]);
     setAttachments([]);
@@ -651,7 +722,9 @@ function WorkbenchComposerImpl({
     if (fileRef.current) fileRef.current.value = '';
   };
 
-  const handleBrowserFiles = async (files: FileList | null): Promise<void> => {
+  const handleBrowserFiles = async (
+    files: FileList | readonly File[] | null,
+  ): Promise<void> => {
     const picked = Array.from(files ?? []);
     if (picked.length === 0) return;
     const total = attachments.reduce((sum, item) => sum + item.size, 0);
@@ -743,7 +816,165 @@ function WorkbenchComposerImpl({
     const caret = start + inserted.length;
     if (next === prompt) return focusDraft(caret);
     pendingCaret.current = caret;
-    setPrompt(next);
+    updatePromptAndAutosave(next);
+  };
+
+  const canAcceptDrop = !disabled && !running && !textOnly;
+
+  useEffect(() => {
+    if (!canAcceptDrop && isDragging) {
+      setIsDragging(false);
+    }
+  }, [canAcceptDrop, isDragging]);
+
+  const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (!canAcceptDrop || !hasFileDragPayload(e.dataTransfer)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    setIsDragging(true);
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!canAcceptDrop || !hasFileDragPayload(e.dataTransfer)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    if (!isDragging) setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!isDragging) return;
+    const next = e.relatedTarget as Node | null;
+    if (next && e.currentTarget.contains(next)) return;
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!hasFileDragPayload(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (!canAcceptDrop) return;
+    const dropped = e.dataTransfer.files;
+    if (dropped && dropped.length > 0) {
+      void handleBrowserFiles(dropped);
+    }
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (disabled || sending || submittingRef.current) return;
+    const clipboard = e.clipboardData;
+    if (!clipboard) return;
+
+    const html = clipboard.getData('text/html');
+    if (html) {
+      const markdownTable = convertHtmlTableToMarkdown(html);
+      if (markdownTable) {
+        e.preventDefault();
+        insertTextAtCursor(markdownTable);
+        message.info(ergoCopy.tableConverted);
+        return;
+      }
+    }
+
+    if (!textOnly && !running) {
+      const pastedFiles = extractClipboardFiles(clipboard);
+      if (pastedFiles.length > 0) {
+        e.preventDefault();
+        void handleBrowserFiles(pastedFiles);
+        return;
+      }
+    }
+
+    const plainText = clipboard.getData('text/plain');
+    if (!textOnly && plainText && isLongTextPaste(plainText)) {
+      e.preventDefault();
+      const name = makePastedSnippetName(attachments.map((item) => item.name));
+      const snippet: ComposerAttachment = {
+        name,
+        size: approximateBytes(plainText),
+        mimeType: 'text/plain',
+        content: plainText,
+        source: 'file',
+      };
+      if (acceptAttachments([snippet])) {
+        message.info(ergoCopy.snippetCollapsed);
+      }
+    }
+  };
+
+  const handleInlineSnippet = (index: number) => {
+    const target = attachments[index];
+    if (!target) return;
+    setAttachments((prev) => prev.filter((_, i) => i !== index));
+    insertTextAtCursor(target.content);
+  };
+
+  const handleRestoreDraft = () => {
+    if (!restoredDraft) return;
+    exitHistoryMode();
+    replaceableExample.current = false;
+    setTrigger(null);
+    pendingCaret.current = restoredDraft.length;
+    setPrompt(restoredDraft);
+    dismissRestored();
+  };
+
+  const handleDismissDraft = () => {
+    clearDraft();
+  };
+
+  const injectableAttachmentContents = useMemo(
+    () =>
+      attachments
+        .filter(isInjectableTextAttachment)
+        .map((item) => item.content),
+    [attachments],
+  );
+  const secretDetection = useMemo(
+    () => detectSecretsAcrossInputs(prompt, injectableAttachmentContents),
+    [prompt, injectableAttachmentContents],
+  );
+  const secretKey =
+    secretDetection.count > 0
+      ? `${secretDetection.count}:${secretDetection.kinds.join(',')}`
+      : null;
+  const showSecretBanner =
+    secretDetection.count > 0 &&
+    !disabled &&
+    !sending &&
+    dismissedSecretKey !== secretKey;
+  const showDraftBanner =
+    Boolean(restoredDraft && restoredDraft.trim().length > 0) &&
+    prompt.trim().length === 0 &&
+    !disabled &&
+    !sending;
+
+  const handleMaskSecrets = () => {
+    const promptMasked = maskSecretsInText(prompt);
+    let totalMasked = promptMasked.count;
+    if (promptMasked.count > 0) {
+      updatePromptAndAutosave(promptMasked.masked);
+    }
+    let attachmentUpdated = false;
+    const nextAttachments = attachments.map((item) => {
+      if (!isInjectableTextAttachment(item)) return item;
+      const res = maskSecretsInText(item.content);
+      if (res.count === 0) return item;
+      attachmentUpdated = true;
+      totalMasked += res.count;
+      return {
+        ...item,
+        content: res.masked,
+        size: approximateBytes(res.masked),
+      };
+    });
+    if (attachmentUpdated) {
+      setAttachments(nextAttachments);
+    }
+    setDismissedSecretKey(null);
+    if (totalMasked > 0) {
+      message.success(ergoCopy.secretMaskedToast(totalMasked));
+    }
   };
 
   const syncTrigger = (text: string, caret: number) => {
@@ -772,7 +1003,7 @@ function WorkbenchComposerImpl({
     if (trigger?.kind === 'mention') {
       const replaced = replaceTriggerRange(prompt, trigger, item.insertToken);
       pendingCaret.current = replaced.caret;
-      setPrompt(replaced.text);
+      updatePromptAndAutosave(replaced.text);
     }
     setTrigger(null);
     const chip: WorkbenchReferenceChip = {
@@ -807,7 +1038,7 @@ function WorkbenchComposerImpl({
           selection.snippet.content,
         );
         pendingCaret.current = replaced.caret;
-        setPrompt(replaced.text);
+        updatePromptAndAutosave(replaced.text);
       } else {
         insertTextAtCursor(selection.snippet.content);
       }
@@ -820,6 +1051,8 @@ function WorkbenchComposerImpl({
       : { text: prompt, caret: prompt.length };
 
     if (commandId === 'clear') {
+      clearDraft();
+      setDismissedSecretKey(null);
       setPrompt('');
       setParams([]);
       setAttachments([]);
@@ -835,13 +1068,13 @@ function WorkbenchComposerImpl({
       const seed = t('workbench.slash.planSeed');
       const nextText = stripped.text.trim() ? stripped.text : seed;
       pendingCaret.current = nextText.length;
-      setPrompt(nextText);
+      updatePromptAndAutosave(nextText);
       onSlashCommand?.('plan');
       return;
     }
 
     pendingCaret.current = stripped.caret;
-    setPrompt(stripped.text);
+    updatePromptAndAutosave(stripped.text);
     onSlashCommand?.(commandId);
   };
 
@@ -997,11 +1230,116 @@ function WorkbenchComposerImpl({
         : 'a'
       : undefined;
 
+  const activeEnterHint =
+    prefs.submitKey === 'mod+enter'
+      ? ergoCopy.modEnterHint(isMac)
+      : t('workbench.composer.enterHint');
+  const activePlaceholder =
+    prefs.submitKey === 'mod+enter'
+      ? `${t('workbench.composer.placeholder')}${ergoCopy.modEnterPlaceholderSuffix(isMac)}`
+      : t('workbench.composer.placeholder');
+
+  const prefsPopoverContent = (
+    <div
+      className="cxwb-prefs-popover"
+      data-testid="workbench-composer-prefs-popover"
+    >
+      <div className="cxwb-prefs-section">
+        <span className="cxwb-prefs-label">{ergoCopy.prefsSendKeyLabel}</span>
+        <div className="cxwb-prefs-pills" role="group" aria-label={ergoCopy.prefsSendKeyLabel}>
+          <button
+            type="button"
+            className="cxwb-prefs-pill"
+            data-active={prefs.submitKey === 'enter' ? 'true' : undefined}
+            aria-pressed={prefs.submitKey === 'enter'}
+            data-testid="workbench-prefs-submit-enter"
+            onClick={() => setSubmitKey('enter')}
+          >
+            {ergoCopy.prefsSendKeyEnter}
+          </button>
+          <button
+            type="button"
+            className="cxwb-prefs-pill"
+            data-active={prefs.submitKey === 'mod+enter' ? 'true' : undefined}
+            aria-pressed={prefs.submitKey === 'mod+enter'}
+            data-testid="workbench-prefs-submit-mod-enter"
+            onClick={() => setSubmitKey('mod+enter')}
+          >
+            {ergoCopy.prefsSendKeyModEnter(isMac)}
+          </button>
+        </div>
+      </div>
+
+      <div className="cxwb-prefs-section">
+        <span className="cxwb-prefs-label">{ergoCopy.prefsFontSizeLabel}</span>
+        <div className="cxwb-prefs-pills" role="group" aria-label={ergoCopy.prefsFontSizeLabel}>
+          {WORKBENCH_PROSE_FONT_SIZES.map((size) => (
+            <button
+              key={size}
+              type="button"
+              className="cxwb-prefs-pill"
+              data-active={prefs.proseFontSize === size ? 'true' : undefined}
+              aria-pressed={prefs.proseFontSize === size}
+              data-testid={`workbench-prefs-font-${size}`}
+              onClick={() => setProseFontSize(size)}
+            >
+              {size}px
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="cxwb-prefs-section">
+        <span className="cxwb-prefs-label">{ergoCopy.prefsReadingWidthLabel}</span>
+        <div className="cxwb-prefs-pills" role="group" aria-label={ergoCopy.prefsReadingWidthLabel}>
+          <button
+            type="button"
+            className="cxwb-prefs-pill"
+            data-active={prefs.readingWidth === 'comfortable' ? 'true' : undefined}
+            aria-pressed={prefs.readingWidth === 'comfortable'}
+            data-testid="workbench-prefs-width-comfortable"
+            onClick={() => setReadingWidth('comfortable')}
+          >
+            {ergoCopy.prefsWidthComfortable}
+          </button>
+          <button
+            type="button"
+            className="cxwb-prefs-pill"
+            data-active={prefs.readingWidth === 'wide' ? 'true' : undefined}
+            aria-pressed={prefs.readingWidth === 'wide'}
+            data-testid="workbench-prefs-width-wide"
+            onClick={() => setReadingWidth('wide')}
+          >
+            {ergoCopy.prefsWidthWide}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
   const composer = (
     <div
       className={`cxwb-composer wb-ux-composer${hero ? ' cxwb-composer--hero' : ''}`}
       data-testid="workbench-composer"
+      data-dragging={isDragging ? 'true' : undefined}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
     >
+      {isDragging ? (
+        <div
+          className="cxwb-drop-overlay"
+          aria-hidden="true"
+          data-testid="workbench-composer-drop-overlay"
+        >
+          <span className="cxwb-drop-overlay__pill">
+            <PaperClipOutlined aria-hidden />
+            <span>{ergoCopy.dropHint}</span>
+          </span>
+        </div>
+      ) : null}
+
       <EntityMentionPopover
         open={trigger?.kind === 'mention'}
         query={trigger?.kind === 'mention' ? trigger.query : ''}
@@ -1040,6 +1378,85 @@ function WorkbenchComposerImpl({
         style={references.length > 0 ? { padding: '6px 12px 0' } : undefined}
       />
 
+      {showDraftBanner || showSecretBanner ? (
+        <div className="cxwb-ergo-banners">
+          {showDraftBanner ? (
+            <div
+              className="cxwb-ergo-banner cxwb-ergo-banner--draft"
+              role="status"
+              data-testid="workbench-composer-draft-banner"
+            >
+              <span className="cxwb-ergo-banner__main">
+                <HistoryOutlined className="cxwb-ergo-banner__icon" aria-hidden />
+                <span>{ergoCopy.draftBannerLabel}</span>
+                <span
+                  className="cxwb-ergo-banner__preview"
+                  title={restoredDraft ?? undefined}
+                >
+                  · {(restoredDraft ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)}
+                </span>
+              </span>
+              <span className="cxwb-ergo-banner__actions">
+                <button
+                  type="button"
+                  className="cxwb-ergo-btn cxwb-ergo-btn--primary"
+                  data-testid="workbench-composer-draft-restore"
+                  onClick={handleRestoreDraft}
+                >
+                  {ergoCopy.draftRestore}
+                </button>
+                <button
+                  type="button"
+                  className="cxwb-ergo-btn"
+                  data-testid="workbench-composer-draft-dismiss"
+                  onClick={handleDismissDraft}
+                >
+                  {ergoCopy.draftDismiss}
+                </button>
+              </span>
+            </div>
+          ) : null}
+
+          {showSecretBanner ? (
+            <div
+              className="cxwb-ergo-banner cxwb-ergo-banner--secret"
+              role="alert"
+              data-testid="workbench-composer-secret-banner"
+            >
+              <span className="cxwb-ergo-banner__main">
+                <WarningOutlined className="cxwb-ergo-banner__icon" aria-hidden />
+                <span>
+                  {ergoCopy.secretBannerLabel(
+                    secretDetection.count,
+                    secretDetection.kinds
+                      .map((kind) => ergoCopy.secretKinds[kind])
+                      .join(' / '),
+                  )}
+                </span>
+              </span>
+              <span className="cxwb-ergo-banner__actions">
+                <button
+                  type="button"
+                  className="cxwb-ergo-btn cxwb-ergo-btn--warn"
+                  data-testid="workbench-composer-mask-secrets"
+                  onClick={handleMaskSecrets}
+                >
+                  {ergoCopy.secretMaskAction}
+                </button>
+                <button
+                  type="button"
+                  className="cxwb-ergo-btn"
+                  data-testid="workbench-composer-secret-dismiss"
+                  onClick={() => setDismissedSecretKey(secretKey)}
+                >
+                  {ergoCopy.secretDismiss}
+                </button>
+              </span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <Input.TextArea
         ref={inputRef}
         className="cxwb-composer-textarea ux-wb-composer-textarea"
@@ -1047,6 +1464,7 @@ function WorkbenchComposerImpl({
         aria-describedby={showStarterHint ? enterHintId : undefined}
         value={prompt}
         data-history-swap={inputHistory.swapPhase ?? undefined}
+        onPaste={handlePaste}
         onCompositionStart={() => {
           isComposingRef.current = true;
           setTrigger(null);
@@ -1065,7 +1483,7 @@ function WorkbenchComposerImpl({
           if (nextValue.length <= WORKBENCH_PROMPT_MAX_CHARS && overLimitShakeSeq > 0) {
             setOverLimitShakeSeq(0);
           }
-          setPrompt(nextValue);
+          updatePromptAndAutosave(nextValue);
           syncTrigger(nextValue, e.target.selectionStart ?? nextValue.length);
         }}
         onClick={(e) => {
@@ -1092,8 +1510,8 @@ function WorkbenchComposerImpl({
           if (!isComposingRef.current && inputHistory.handleKeyDown(e)) {
             return;
           }
-          if (e.key !== 'Enter' || e.shiftKey) return;
-          if (isImeComposingEvent(e)) return;
+          if (isComposingRef.current || isImeComposingEvent(e)) return;
+          if (!shouldSubmitOnKeyDown(e, prefs.submitKey)) return;
           e.preventDefault();
           // 长按 Enter 激活示例时，后续重复按键已落到输入框，不应直接发送。
           if (!e.repeat) {
@@ -1104,7 +1522,7 @@ function WorkbenchComposerImpl({
             void submit();
           }
         }}
-        placeholder={t('workbench.composer.placeholder')}
+        placeholder={activePlaceholder}
         autoSize={{ minRows: hero ? 3 : 2, maxRows: 8 }}
         disabled={disabled || sending}
         data-testid="workbench-composer-input"
@@ -1112,17 +1530,45 @@ function WorkbenchComposerImpl({
 
       {attachmentNames.length > 0 ? (
         <div className="cxwb-composer-tags">
-          {attachments.map((item, index) => (
-            <Tag
-              key={`${item.name}:${index}`}
-              closable
-              onClose={() =>
-                setAttachments((prev) => prev.filter((_, i) => i !== index))
-              }
-            >
-              {item.name}
-            </Tag>
-          ))}
+          {attachments.map((item, index) => {
+            const isSnippet = isPastedSnippetName(item.name);
+            const snippetPreview = isSnippet
+              ? `${item.content.slice(0, 160)}${item.content.length > 160 ? '…' : ''}`
+              : undefined;
+            return (
+              <Tag
+                key={`${item.name}:${index}`}
+                closable
+                onClose={() =>
+                  setAttachments((prev) => prev.filter((_, i) => i !== index))
+                }
+              >
+                {isSnippet ? (
+                  <span className="cxwb-snippet-tag">
+                    <Tooltip title={snippetPreview}>
+                      <span>{item.name}</span>
+                    </Tooltip>
+                    <span className="cxwb-snippet-meta">
+                      ({formatSnippetCharCount(item.content.length)})
+                    </span>
+                    <button
+                      type="button"
+                      className="cxwb-snippet-inline-btn"
+                      data-testid="workbench-composer-inline-snippet"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleInlineSnippet(index);
+                      }}
+                    >
+                      {ergoCopy.snippetInlineAction}
+                    </button>
+                  </span>
+                ) : (
+                  item.name
+                )}
+              </Tag>
+            );
+          })}
         </div>
       ) : null}
 
@@ -1235,6 +1681,23 @@ function WorkbenchComposerImpl({
           {!textOnly ? (
             <PromptLibraryPopover onInsert={insertTextAtCursor} />
           ) : null}
+          <Popover
+            content={prefsPopoverContent}
+            title={ergoCopy.prefsPopoverTitle}
+            trigger="click"
+            placement="topLeft"
+          >
+            <Button
+              size="small"
+              type="text"
+              className="cxwb-prefs-trigger"
+              icon={<FontSizeOutlined aria-hidden />}
+              title={ergoCopy.prefsTriggerTooltip}
+              aria-label={ergoCopy.prefsTriggerAria}
+              disabled={disabled}
+              data-testid="workbench-composer-prefs-trigger"
+            />
+          </Popover>
           {!textOnly && cadenceInFooter ? cadencePicker : null}
           {inputHistory.isActive ? (
             <div
@@ -1286,8 +1749,11 @@ function WorkbenchComposerImpl({
               {t('workbench.composer.disabledHint')}
             </Text>
           ) : showStarterHint ? null : (
-            <span className="cxwb-composer-hint">
-              {t('workbench.composer.enterHint')}
+            <span
+              className="cxwb-composer-hint"
+              data-testid="workbench-composer-submit-hint"
+            >
+              {activeEnterHint}
             </span>
           )}
           {running ? guardedStopButton : null}
@@ -1347,8 +1813,12 @@ function WorkbenchComposerImpl({
     <>
       {composer}
       {showStarterHint ? (
-        <span id={enterHintId} className="cxwb-starter-hint">
-          {t('workbench.composer.enterHint')}
+        <span
+          id={enterHintId}
+          className="cxwb-starter-hint"
+          data-testid="workbench-composer-submit-hint"
+        >
+          {activeEnterHint}
         </span>
       ) : null}
     </>

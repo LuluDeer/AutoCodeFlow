@@ -3,27 +3,34 @@
  * 收拢检查点分支、模型偏好切换、报告导出、资产沉淀、LLM Trace 与桌面端接力，
  * 保持主对话区零噪音；所有弹窗/抽屉按需挂载，不阻塞主路径。
  */
-import { Suspense, lazy, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Button, Divider, Tooltip, theme } from 'antd';
 import {
+  AppstoreOutlined,
   ExperimentOutlined,
   RadarChartOutlined,
+  ScheduleOutlined,
   ShareAltOutlined,
   SwapOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { sessionBookmarkStore } from '../../api/sessionBookmarks';
 import type { WorkbenchSessionDetail } from '../../pages/workbench/types-public';
 import SessionBranchBar, { type SessionBranchStepOption } from './SessionBranchBar';
+import { SessionBookmarkQuickActions } from './SessionBookmarkControls';
 import SessionModelSelector from './SessionModelSelector';
 import SessionReportExportButton from './SessionReportExportButton';
 import PersonalNodeHandoffChip from './PersonalNodeHandoffChip';
 import ContextWindowMeter from './ContextWindowMeter';
+import SideQuestionBtwPopover from './SideQuestionBtwPopover';
 
 // PERF-02 Slice 2A：重型诊断抽屉、多模型对比与复盘分享弹窗按需懒加载，仅打开时挂载。
 const CrystallizeAssetModal = lazy(() => import('./CrystallizeAssetModal'));
 const SessionLlmTraceDrawer = lazy(() => import('./SessionLlmTraceDrawer'));
 const SessionShareModal = lazy(() => import('./SessionShareModal'));
 const MultiModelArenaModal = lazy(() => import('./MultiModelArenaModal'));
+const SessionWorkspaceCanvasDrawer = lazy(() => import('./SessionWorkspaceCanvasDrawer'));
+const FollowUpTodosDrawer = lazy(() => import('./FollowUpTodosDrawer'));
 
 export interface WorkbenchSessionToolbarProps {
   sessionId: string | null | undefined;
@@ -64,6 +71,8 @@ export default function WorkbenchSessionToolbar({
   const [innerTraceOpen, setInnerTraceOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [arenaOpen, setArenaOpen] = useState(false);
+  const [canvasOpen, setCanvasOpen] = useState(false);
+  const [followupsOpen, setFollowupsOpen] = useState(false);
 
   const crystallizeOpen = controlledCrystallizeOpen ?? innerCrystallizeOpen;
   const setCrystallizeOpen = (next: boolean) => {
@@ -93,6 +102,12 @@ export default function WorkbenchSessionToolbar({
   }, [detail?.stepCount, detail?.steps]);
 
   const activeSessionId = sessionId?.trim() || null;
+
+  useEffect(() => {
+    if (!activeSessionId || sessionBookmarkStore.getSnapshot().loaded) return;
+    void sessionBookmarkStore.ensureLoaded().catch(() => undefined);
+  }, [activeSessionId]);
+
   if (!activeSessionId) return null;
 
   const sessionTitle = detail?.title?.trim() || null;
@@ -157,6 +172,18 @@ export default function WorkbenchSessionToolbar({
           minWidth: 0,
         }}
       >
+        <span
+          data-testid="workbench-toolbar-bookmarks"
+          style={{ display: 'inline-flex', alignItems: 'center' }}
+        >
+          <SessionBookmarkQuickActions
+            sessionId={activeSessionId}
+            size="small"
+            showInlineTags
+            placement="bottomRight"
+          />
+        </span>
+        <Divider orientation="vertical" style={{ marginInline: 2 }} />
         <SessionReportExportButton
           sessionId={activeSessionId}
           sessionTitle={sessionTitle}
@@ -207,6 +234,34 @@ export default function WorkbenchSessionToolbar({
             {isEn ? 'Share' : '分享'}
           </Button>
         </Tooltip>
+        <Tooltip title={isEn ? 'Open Session Workspace Canvas (Artifacts, Docs & Diffs)' : '打开会话工作画布（产物、文档与对比）'}>
+          <Button
+            size="small"
+            type="text"
+            icon={<AppstoreOutlined aria-hidden />}
+            data-testid="session-workspace-canvas-button"
+            onClick={() => setCanvasOpen(true)}
+          >
+            {isEn ? 'Canvas' : '画布'}
+          </Button>
+        </Tooltip>
+        <Tooltip title={isEn ? 'Follow-up Todos & Scheduled Self-Wakes' : '跨会话跟进待办与定时自唤醒'}>
+          <Button
+            size="small"
+            type="text"
+            icon={<ScheduleOutlined aria-hidden />}
+            data-testid="session-followup-todos-button"
+            onClick={() => setFollowupsOpen(true)}
+          >
+            {isEn ? 'Follow-ups' : '跟进'}
+          </Button>
+        </Tooltip>
+        <SideQuestionBtwPopover
+          sessionId={activeSessionId}
+          running={running}
+          size="small"
+          placement="bottomRight"
+        />
         <Divider orientation="vertical" style={{ marginInline: 2 }} />
         <PersonalNodeHandoffChip sessionId={activeSessionId} />
       </div>
@@ -248,6 +303,27 @@ export default function WorkbenchSessionToolbar({
             sessionId={activeSessionId}
             employeeId={employeeId}
             onClose={() => setArenaOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {canvasOpen ? (
+        <Suspense fallback={null}>
+          <SessionWorkspaceCanvasDrawer
+            open
+            sessionId={activeSessionId}
+            sessionTitle={sessionTitle}
+            refreshKey={detail?.stepCount ?? detail?.steps.length ?? 0}
+            onClose={() => setCanvasOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {followupsOpen ? (
+        <Suspense fallback={null}>
+          <FollowUpTodosDrawer
+            open
+            sessionId={activeSessionId}
+            employeeId={employeeId}
+            onClose={() => setFollowupsOpen(false)}
           />
         </Suspense>
       ) : null}

@@ -10,7 +10,20 @@ import '@autocodeflow/workbench-ui/styles/tokens.css';
 import '../styles/workbench-v2.css';
 import '../styles/console-v5.css';
 import '../styles/workbench-v5.css';
-import { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Component,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type MutableRefObject,
+  type ReactNode,
+  type SetStateAction,
+} from 'react';
 import { Alert } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -21,6 +34,11 @@ import WorkbenchSessionRail from '../components/workbench/WorkbenchSessionRail';
 import DesktopAgentStrip from '../components/workbench/DesktopAgentStrip';
 import AutoResumeRecoveryBanner from '../components/workbench/AutoResumeRecoveryBanner';
 import LivePresenceStrip from '../components/workbench/LivePresenceStrip';
+import KeyboardHintsFloatingBar from '../components/workbench/KeyboardHintsFloatingBar';
+import {
+  useWorkbenchPowerKeys,
+  type WorkbenchPowerKeyId,
+} from '../components/workbench/useWorkbenchPowerKeys';
 import { useWorkbenchMessageQueue } from '../components/workbench/WorkbenchMessageQueue';
 import type { EmployeeDeskItem, EmployeeDeskSessionItem } from '../api/employee-desk';
 import { employeeWorkbenchHash } from '../routes/workbench-employee-link';
@@ -37,6 +55,9 @@ import EmployeeDraftGuard from './workbench/EmployeeDraftGuard';
 import WorkbenchShell from './workbench/WorkbenchShell';
 import WorkbenchTabStrip from './workbench/WorkbenchTabStrip';
 import { useWorkbenchTabs } from './workbench/useWorkbenchTabs';
+import WorkbenchSplitComparePane, {
+  type SplitCompareSessionOption,
+} from '../components/workbench/WorkbenchSplitComparePane';
 import type { ComposerDraft } from '../components/workbench/WorkbenchComposer';
 import type { ComposerCadence } from './workbench/types-public';
 import { isRecoverableStatus, isTerminalStatus } from './workbench/session-status';
@@ -77,6 +98,246 @@ export function workbenchDraftPath(sessionId: string, sopId: string): string {
 const WORKBENCH_REPLAY_LIMIT = 5000;
 /** previewPlan 的 goal 后端 @MaxLength(500)；超长只跳过自动预览，不截断用户原文。 */
 const WORKBENCH_PREVIEW_GOAL_MAX_CHARS = 500;
+const VALID_DEEP_LINK_CADENCES = new Set<ComposerCadence>([
+  'once',
+  'hourly',
+  'daily',
+  'weekly',
+  'monthly',
+]);
+
+function readUrlSessionParam(params: URLSearchParams): string | null {
+  return params.get('session')?.trim() || params.get('sessionId')?.trim() || null;
+}
+
+function parseDeepLinkCadence(raw: string | null): ComposerCadence {
+  const normalized = raw?.trim().toLowerCase() as ComposerCadence | undefined;
+  return normalized && VALID_DEEP_LINK_CADENCES.has(normalized) ? normalized : 'once';
+}
+
+interface LaunchDeepLink {
+  prompt: string;
+  sop: string | null;
+  cadence: ComposerCadence;
+}
+
+function readLaunchDeepLink(params: URLSearchParams): LaunchDeepLink | null {
+  const prompt = params.get('starter')?.trim() || params.get('prompt')?.trim() || '';
+  if (!prompt) return null;
+  return {
+    prompt,
+    sop: params.get('sop')?.trim() || null,
+    cadence: parseDeepLinkCadence(params.get('cadence')),
+  };
+}
+
+function focusWorkbenchComposer(): void {
+  if (typeof document === 'undefined') return;
+  const input = document.querySelector<HTMLTextAreaElement>(
+    '[data-testid="workbench-composer-input"], [data-testid="workbench-composer"] textarea',
+  );
+  input?.focus();
+}
+
+function focusWorkbenchSearchInput(): boolean {
+  if (typeof document === 'undefined') return false;
+  const input = document.querySelector<HTMLInputElement>(
+    '.cxwb-search input, input.cxwb-search',
+  );
+  if (!input) return false;
+  input.focus();
+  input.select?.();
+  return true;
+}
+
+/** 按会话记忆检查面板显隐；宽屏常驻三栏，中窄屏仅记偏好不自动弹抽屉。 */
+function useInspectorPreference(sessionId: string | null) {
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const storageKey = sessionId ? `workbench.inspector.${sessionId}` : 'workbench.inspector.default';
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(storageKey);
+      if (saved !== null) setInspectorOpen(saved === '1');
+    } catch {
+      /* 存储不可用时保留默认态 */
+    }
+  }, [storageKey]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(storageKey, inspectorOpen ? '1' : '0');
+    } catch {
+      /* 存储不可用时不影响本次会话 */
+    }
+  }, [storageKey, inspectorOpen]);
+  return [inspectorOpen, setInspectorOpen] as const;
+}
+
+/** 深链同步：支持 ?session= / ?sessionId= 恢复，及无显式会话时的 ?starter= / ?prompt= 预填（绝不盲目自动提交）。 */
+function useWorkbenchDeepLinks(params: {
+  sessionIdRef: MutableRefObject<string | null>;
+  deskRef: MutableRefObject<ReturnType<typeof useWorkbenchEmployee>>;
+  sessionCtlRef: MutableRefObject<ReturnType<typeof useWorkbenchSession>>;
+  handleRestore: (id: string) => void;
+  setRestoredAnchor: Dispatch<SetStateAction<WorkbenchAnchor | null>>;
+  setTerminalNotice: Dispatch<SetStateAction<string | null>>;
+  setStarter: Dispatch<SetStateAction<Starter>>;
+  closeRail: () => void;
+}) {
+  const {
+    sessionIdRef,
+    deskRef,
+    sessionCtlRef,
+    handleRestore,
+    setRestoredAnchor,
+    setTerminalNotice,
+    setStarter,
+    closeRail,
+  } = params;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlSessionId = readUrlSessionParam(searchParams);
+  const launchLink = useMemo(
+    () => (urlSessionId ? null : readLaunchDeepLink(searchParams)),
+    [urlSessionId, searchParams],
+  );
+  const initialSessionSyncedRef = useRef(false);
+  const lastUrlSessionRef = useRef<string | null>(urlSessionId);
+
+  // 兼容 ?session= 与 ?sessionId=（如交接抽屉、⌘K 跳转与 MemoryRouter 首次挂载）。
+  useEffect(() => {
+    const firstRun = !initialSessionSyncedRef.current;
+    initialSessionSyncedRef.current = true;
+    if (urlSessionId) {
+      const changed = urlSessionId !== lastUrlSessionRef.current;
+      lastUrlSessionRef.current = urlSessionId;
+      if ((firstRun || changed) && urlSessionId !== sessionIdRef.current) {
+        // 员工深链（#workbench?employeeId=...）在首屏优先于历史 ?session=，避免抹掉员工草稿。
+        if (firstRun && deskRef.current.active) return;
+        handleRestore(urlSessionId);
+      }
+      return;
+    }
+    lastUrlSessionRef.current = null;
+  }, [urlSessionId, handleRestore, sessionIdRef, deskRef]);
+
+  // 消费 ?starter= / ?prompt=（可选 ?sop= 与 ?cadence=）：切到干净草稿、仅预填输入框，并 replace 清除已消费参数。
+  useEffect(() => {
+    if (!launchLink) return;
+    if (sessionIdRef.current || deskRef.current.active) {
+      sessionCtlRef.current.reset();
+      setRestoredAnchor(null);
+      deskRef.current.clearEmployeeLink();
+    }
+    setTerminalNotice(null);
+    setStarter((prev) => ({
+      prompt: launchLink.prompt,
+      kind: launchLink.sop ? 'sop_authoring' : 'chat',
+      cadence: launchLink.cadence,
+      token: prev.token + 1,
+    }));
+    closeRail();
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('starter');
+    nextParams.delete('prompt');
+    nextParams.delete('sop');
+    nextParams.delete('cadence');
+    setSearchParams(nextParams, { replace: true });
+  }, [
+    launchLink,
+    searchParams,
+    setSearchParams,
+    sessionIdRef,
+    deskRef,
+    sessionCtlRef,
+    setRestoredAnchor,
+    setTerminalNotice,
+    setStarter,
+    closeRail,
+  ]);
+}
+
+/** 绑定工作台全局高频快捷键与速查浮条动作（Alt+1..9 / ⌘⇧N / ⌘⇧K / ⌘⇧L / ⌘⇧M）。 */
+function useWorkbenchPowerKeyBindings(params: {
+  enabled: boolean;
+  isMobile: boolean;
+  tabsCtlRef: MutableRefObject<ReturnType<typeof useWorkbenchTabs>>;
+  handleNew: () => void;
+  openRail: () => void;
+  handleOpenInspector: () => void;
+}) {
+  const { enabled, isMobile, tabsCtlRef, handleNew, openRail, handleOpenInspector } = params;
+
+  const handleSwitchTabIndex = useCallback(
+    (idx: number) => {
+      const { tabs, activateTab } = tabsCtlRef.current;
+      if (tabs.length === 0) return;
+      const target = idx === 8 ? tabs[tabs.length - 1] : tabs[idx];
+      if (target) activateTab(target.id);
+    },
+    [tabsCtlRef],
+  );
+
+  const handleFocusSearch = useCallback(() => {
+    if (isMobile) openRail();
+    if (focusWorkbenchSearchInput()) return;
+    if (!isMobile) openRail();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (!focusWorkbenchSearchInput()) focusWorkbenchComposer();
+      });
+    } else {
+      focusWorkbenchComposer();
+    }
+  }, [isMobile, openRail]);
+
+  const handleOpenTrace = useCallback(() => {
+    const traceBtn =
+      typeof document !== 'undefined'
+        ? document.querySelector<HTMLButtonElement>('[data-testid="session-llm-trace-button"]')
+        : null;
+    if (traceBtn) {
+      traceBtn.click();
+      return;
+    }
+    handleOpenInspector();
+  }, [handleOpenInspector]);
+
+  const handleOpenArena = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    document.querySelector<HTMLButtonElement>('[data-testid="session-arena-button"]')?.click();
+  }, []);
+
+  useWorkbenchPowerKeys({
+    enabled,
+    onSwitchTabIndex: handleSwitchTabIndex,
+    onNewSession: handleNew,
+    onOpenTrace: handleOpenTrace,
+    onOpenArena: handleOpenArena,
+    onFocusSearch: handleFocusSearch,
+  });
+
+  return useCallback(
+    (id: WorkbenchPowerKeyId) => {
+      if (id === 'newSession') {
+        handleNew();
+      } else if (id === 'focusSearch') {
+        handleFocusSearch();
+      } else if (id === 'openTrace') {
+        handleOpenTrace();
+      } else if (id === 'openArena') {
+        handleOpenArena();
+      } else if (id === 'recallPrevious') {
+        focusWorkbenchComposer();
+      } else if (id === 'switchTab') {
+        const { tabs, activeTabId, activateTab } = tabsCtlRef.current;
+        if (tabs.length === 0) return;
+        const currentIdx = tabs.findIndex((tab) => tab.id === activeTabId);
+        const nextTab = tabs[(currentIdx + 1) % tabs.length];
+        if (nextTab) activateTab(nextTab.id);
+      }
+    },
+    [handleNew, handleFocusSearch, handleOpenTrace, handleOpenArena, tabsCtlRef],
+  );
+}
 
 function historyTruncatedNotice(t: import('i18next').TFunction) {
   return (
@@ -114,13 +375,9 @@ function workbenchSessionCounts(
 function WorkbenchChatPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  const urlSessionId = searchParams.get('session')?.trim() || null;
-  const lastUrlSessionRef = useRef<string | null>(urlSessionId);
   const isMobile = useIsMobile();
   const resolvedTheme = useThemeStore(selectResolvedTheme);
   const [railOpen, setRailOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
   // 窄屏下中栏的「检查面板」入口要打开的是抽屉（壳层自己持有抽屉状态），
   // 所以用序号把「用户点了」这个事件传下去，而不是只翻 inspectorOpen。
   const [inspectorRequest, setInspectorRequest] = useState(0);
@@ -131,6 +388,7 @@ function WorkbenchChatPage() {
   const [memoryEmployee, setMemoryEmployee] = useState<EmployeeDeskItem | null>(null);
   // 员工授权申请 v1：工作台根级「发现员工」抽屉开关（员工会话主路径不变）。
   const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [customSecondarySessionId, setCustomSecondarySessionId] = useState<string | null>(null);
 
   // Lazy forward of session.reset: the form hook must run first (it computes
   // the commit anchor needed by the session hook).
@@ -152,12 +410,6 @@ function WorkbenchChatPage() {
   }, []);
   const closeRail = useCallback(() => setRailOpen(false), []);
   const openRail = useCallback(() => setRailOpen(true), []);
-  const toggleInspector = useCallback(() => setInspectorOpen((v) => !v), []);
-  const closeInspector = useCallback(() => setInspectorOpen(false), []);
-  const handleOpenInspector = useCallback(() => {
-    setInspectorOpen(true);
-    setInspectorRequest((n) => n + 1);
-  }, []);
   const handleCloseMemory = useCallback(() => setMemoryEmployee(null), []);
   const handleOpenDiscover = useCallback(() => setDirectoryOpen(true), []);
   const handleCloseDirectory = useCallback(() => setDirectoryOpen(false), []);
@@ -171,6 +423,13 @@ function WorkbenchChatPage() {
   const { streamStatus } = sessionCtl;
   const detail = desk.active ? null : sessionCtl.detail;
   const sessionId = desk.active ? null : sessionCtl.sessionId;
+  const [inspectorOpen, setInspectorOpen] = useInspectorPreference(sessionId);
+  const toggleInspector = useCallback(() => setInspectorOpen((v) => !v), [setInspectorOpen]);
+  const closeInspector = useCallback(() => setInspectorOpen(false), [setInspectorOpen]);
+  const handleOpenInspector = useCallback(() => {
+    setInspectorOpen(true);
+    setInspectorRequest((n) => n + 1);
+  }, [setInspectorOpen]);
   // 页级终态提示属于触发它的那个会话：切换/恢复到另一个会话时必须清掉，
   // 否则新会话会挂着上一个会话的「会话已结束」错误横幅（restore 不清 page state）。
   useEffect(() => {
@@ -179,23 +438,6 @@ function WorkbenchChatPage() {
   const running = Boolean(detail && isRecoverableStatus(detail.status));
   const isLive = streamStatus === 'live' && running;
   const terminal = Boolean(detail && isTerminalStatus(detail.status));
-  // 检查面板的显隐按会话记忆；宽屏常驻三栏，中窄屏只记忆「启用」而不自动弹抽屉。
-  const inspectorStorageKey = sessionId ? `workbench.inspector.${sessionId}` : 'workbench.inspector.default';
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(inspectorStorageKey);
-      if (saved !== null) setInspectorOpen(saved === '1');
-    } catch {
-      /* 存储不可用时保留默认态 */
-    }
-  }, [inspectorStorageKey]);
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(inspectorStorageKey, inspectorOpen ? '1' : '0');
-    } catch {
-      /* 存储不可用时不影响本次会话 */
-    }
-  }, [inspectorStorageKey, inspectorOpen]);
 
   const pendingApprovalsCount =
     detail?.approvalItems.filter((item) => item.status === 'pending').length ?? 0;
@@ -245,20 +487,16 @@ function WorkbenchChatPage() {
     closeRail();
   }), [closeRail]);
 
-  // BUG-FE-04：已在 /workbench 时通过 ⌘K 或站内链接切到 /workbench?session=<id>，
-  // 需响应 searchParams 变化恢复对应会话，避免 URL 已变但对话区仍停留在旧会话。
-  useEffect(() => {
-    if (urlSessionId && urlSessionId !== lastUrlSessionRef.current) {
-      lastUrlSessionRef.current = urlSessionId;
-      if (urlSessionId !== sessionIdRef.current) {
-        handleRestore(urlSessionId);
-      }
-      return;
-    }
-    if (!urlSessionId) {
-      lastUrlSessionRef.current = null;
-    }
-  }, [urlSessionId, handleRestore]);
+  useWorkbenchDeepLinks({
+    sessionIdRef,
+    deskRef,
+    sessionCtlRef,
+    handleRestore,
+    setRestoredAnchor,
+    setTerminalNotice,
+    setStarter,
+    closeRail,
+  });
 
   const handleSelectSessionWithPrompt = useCallback((
     id: string,
@@ -315,6 +553,75 @@ function WorkbenchChatPage() {
     onSelectSession: handleSelectTabSession,
     onNewTab: handleNew,
     getScrollContainer: getTimelineScrollContainer,
+  });
+  const tabsCtlRef = useRef(tabsCtl);
+  tabsCtlRef.current = tabsCtl;
+
+  useEffect(() => {
+    setCustomSecondarySessionId(null);
+  }, [tabsCtl.splitCompare.enabled, tabsCtl.splitCompare.secondaryTabId]);
+
+  const secondarySessionId =
+    !isMobile && tabsCtl.splitCompare.enabled
+      ? (customSecondarySessionId ?? tabsCtl.secondaryTab?.sessionId ?? null)
+      : null;
+
+  const splitAvailableSessions = useMemo<SplitCompareSessionOption[]>(() => {
+    const seen = new Set<string>();
+    const options: SplitCompareSessionOption[] = [];
+    for (const tab of tabsCtl.tabs) {
+      if (!tab.sessionId || seen.has(tab.sessionId)) continue;
+      seen.add(tab.sessionId);
+      options.push({
+        id: tab.sessionId,
+        title: tab.title ?? null,
+        status: tab.status ?? null,
+      });
+    }
+    for (const item of sessionCtl.sessions) {
+      if (!item.sessionId || seen.has(item.sessionId)) continue;
+      seen.add(item.sessionId);
+      options.push({
+        id: item.sessionId,
+        title: item.title ?? null,
+        status: item.status ?? null,
+      });
+    }
+    return options;
+  }, [tabsCtl.tabs, sessionCtl.sessions]);
+
+  const handleSelectSecondarySession = useCallback((targetSessionId: string) => {
+    const current = tabsCtlRef.current;
+    const matchedTab = current.tabs.find(
+      (tab) => tab.sessionId === targetSessionId && tab.id !== current.activeTabId,
+    );
+    if (matchedTab) {
+      setCustomSecondarySessionId(null);
+      current.setSecondaryTab(matchedTab.id);
+    } else {
+      setCustomSecondarySessionId(targetSessionId);
+    }
+  }, []);
+
+  const handlePromoteSecondaryToPrimary = useCallback(
+    (targetSessionId: string) => {
+      setCustomSecondarySessionId(null);
+      handleRestore(targetSessionId);
+    },
+    [handleRestore],
+  );
+
+  const handleCloseSplit = useCallback(() => {
+    setCustomSecondarySessionId(null);
+    tabsCtlRef.current.closeSplitCompare();
+  }, []);
+  const handlePowerKeyAction = useWorkbenchPowerKeyBindings({
+    enabled: !directoryOpen && memoryEmployee === null,
+    isMobile,
+    tabsCtlRef,
+    handleNew,
+    openRail,
+    handleOpenInspector,
   });
 
   const handleStarter = useCallback((value: Omit<Starter, 'token'>) => {
@@ -525,13 +832,23 @@ function WorkbenchChatPage() {
   );
 
   const presenceStrip = (
-    <OptionalWidgetBoundary>
-      <LivePresenceStrip
-        compact
-        onOpenEmployeeChat={handleOpenPresenceEmployee}
-        onOpenSession={handleOpenPresenceSession}
-      />
-    </OptionalWidgetBoundary>
+    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+      <OptionalWidgetBoundary>
+        <LivePresenceStrip
+          compact
+          onOpenEmployeeChat={handleOpenPresenceEmployee}
+          onOpenSession={handleOpenPresenceSession}
+        />
+      </OptionalWidgetBoundary>
+      <OptionalWidgetBoundary>
+        <KeyboardHintsFloatingBar
+          mode="inline"
+          compact={isMobile}
+          placement="bottomRight"
+          onActionClick={handlePowerKeyAction}
+        />
+      </OptionalWidgetBoundary>
+    </div>
   );
 
   // 主内容区扣掉全局顶栏 + MainLayout 的上下 20px 内边距；时间线在 shell 内滚动，
@@ -560,10 +877,20 @@ function WorkbenchChatPage() {
           railOpen={railOpen}
           inspectorOpen={inspectorOpen}
           rail={rail}
-          center={center}
+          center={
+            <WorkbenchSplitComparePane
+              primaryContent={center}
+              secondarySessionId={secondarySessionId}
+              availableSessions={splitAvailableSessions}
+              onSelectSecondarySession={handleSelectSecondarySession}
+              onPromoteSecondaryToPrimary={handlePromoteSecondaryToPrimary}
+              onCloseSplit={handleCloseSplit}
+              primarySessionId={sessionId}
+            />
+          }
           inspector={inspector}
           headerExtra={presenceStrip}
-          tabStrip={<WorkbenchTabStrip controller={tabsCtl} />}
+          tabStrip={<WorkbenchTabStrip controller={tabsCtl} allowSplitCompare={!isMobile} />}
           error={aggregatedError}
           errorTitle={errorTitle}
           errorDescription={errorDescription}

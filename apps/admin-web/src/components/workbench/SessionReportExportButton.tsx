@@ -1,59 +1,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
-  Button,
-  Dropdown,
-  Empty,
-  Modal,
-  Segmented,
-  Space,
-  Spin,
-  Tag,
-  Tooltip,
-  Typography,
-  theme,
+  Alert, Button, Dropdown, Empty, Modal, Segmented, Space, Spin, Tag, Tooltip, Typography, theme,
 } from 'antd';
 import type { ButtonProps, DropdownProps, MenuProps } from 'antd';
 import {
-  CheckOutlined,
-  CodeOutlined,
-  CopyOutlined,
-  DownOutlined,
-  DownloadOutlined,
-  ExportOutlined,
-  FileMarkdownOutlined,
-  FileTextOutlined,
-  PrinterOutlined,
-  SafetyCertificateOutlined,
-  WarningOutlined,
+  CheckOutlined, CheckSquareOutlined, CodeOutlined, CopyOutlined, DownOutlined,
+  DownloadOutlined, ExportOutlined, FileMarkdownOutlined, FileTextOutlined,
+  PrinterOutlined, SafetyCertificateOutlined, WarningOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import '../../i18n';
 import {
-  downloadSessionJsonTranscript,
-  downloadSessionReportFile,
-  extractMarkdownSummary,
-  fetchSessionHtmlReport,
-  fetchSessionMarkdownReport,
-  fetchSessionRawTranscript,
-  formatReportBytes,
-  formatReportCostMicroUsd,
-  hardenReportHtml,
-  openPrintableHtmlReport,
-  type SessionReportExportPayload,
-  type SessionReportFormat,
-  type SessionReportStats,
+  downloadSessionJsonTranscript, downloadSessionReportFile, extractMarkdownSummary,
+  fetchSessionHtmlReport, fetchSessionMarkdownReport, fetchSessionRawTranscript,
+  formatReportBytes, formatReportCostMicroUsd, hardenReportHtml, openPrintableHtmlReport,
+  type SessionReportExportPayload, type SessionReportFormat, type SessionReportStats,
 } from '../../api/sessionExport';
 import { FONT_STACKS } from '../../theme/tokens';
 import { copyText } from '../../utils/clipboard';
 import { getErrMsg, showApiError } from '../../utils/error';
+import { formatDateTime } from '../../utils/timeFormat';
 import { message } from '../../utils/toast';
+import { SelectiveExportModal, type SelectiveExportStepInput } from './SelectiveExportModal';
 
 export interface SessionReportExportButtonProps {
   /** Agent session UUID. The button stays disabled when empty. */
   sessionId: string | null | undefined;
   /** Optional session title displayed in the preview modal subtitle. */
   sessionTitle?: string | null;
+  /** Optional pre-loaded steps for Selective Step Export; fetches transcript when omitted. */
+  steps?: readonly SelectiveExportStepInput[];
   /** AntD button size; defaults to `small` to fit workbench headers cleanly. */
   size?: ButtonProps['size'];
   /** AntD button visual variant; defaults to `default`. */
@@ -68,58 +44,37 @@ export interface SessionReportExportButtonProps {
   testId?: string;
 }
 
-type ExportMenuAction = 'markdown-preview' | 'html-pdf' | 'copy-summary' | 'raw-json';
+type ExportMenuAction =
+  | 'markdown-preview'
+  | 'selective-steps'
+  | 'html-pdf'
+  | 'copy-summary'
+  | 'raw-json';
 type MarkdownPreviewMode = 'rendered' | 'source';
 
 interface BilingualCopy {
-  buttonLabel: string;
-  noSessionTooltip: string;
-  menuMarkdownTitle: string;
-  menuMarkdownDesc: string;
-  menuHtmlTitle: string;
-  menuHtmlDesc: string;
-  menuCopySummaryTitle: string;
-  menuCopySummaryDesc: string;
-  menuRawJsonTitle: string;
-  menuRawJsonDesc: string;
-  modalMarkdownTitle: string;
-  modalHtmlTitle: string;
-  loadingReport: string;
-  loadErrorTitle: string;
-  loadErrorFallback: string;
-  retry: string;
-  close: string;
-  copyMarkdown: string;
-  copied: string;
-  downloadMd: string;
-  downloadHtml: string;
-  printPdf: string;
-  viewRendered: string;
-  viewSource: string;
-  statSteps: string;
-  statTools: string;
-  statToolsFailed: (n: number) => string;
-  statApprovals: string;
-  statApprovalsPending: (n: number) => string;
-  statDeliverables: string;
-  statCost: string;
-  statTokens: (n: string) => string;
-  unrecorded: string;
-  truncatedTag: string;
+  buttonLabel: string; noSessionTooltip: string;
+  menuMarkdownTitle: string; menuMarkdownDesc: string;
+  menuSelectiveTitle: string; menuSelectiveDesc: string;
+  menuHtmlTitle: string; menuHtmlDesc: string;
+  menuCopySummaryTitle: string; menuCopySummaryDesc: string;
+  menuRawJsonTitle: string; menuRawJsonDesc: string;
+  modalMarkdownTitle: string; modalHtmlTitle: string;
+  loadingReport: string; loadErrorTitle: string; loadErrorFallback: string;
+  retry: string; close: string; copyMarkdown: string; copied: string;
+  downloadMd: string; downloadHtml: string; printPdf: string;
+  viewRendered: string; viewSource: string;
+  statSteps: string; statTools: string; statToolsFailed: (n: number) => string;
+  statApprovals: string; statApprovalsPending: (n: number) => string;
+  statDeliverables: string; statCost: string; statTokens: (n: string) => string;
+  unrecorded: string; truncatedTag: string;
   truncatedTooltip: (tools: number, steps: number, deliverables: boolean) => string;
-  exportedAtLabel: string;
-  redactedBadge: string;
-  htmlPrintHint: string;
-  htmlIframeTitle: string;
-  emptyReport: string;
-  toastCopiedFull: string;
-  toastCopiedSummary: string;
-  toastCopyFailed: string;
+  exportedAtLabel: string; redactedBadge: string;
+  htmlPrintHint: string; htmlIframeTitle: string; emptyReport: string;
+  toastCopiedFull: string; toastCopiedSummary: string; toastCopyFailed: string;
   toastDownloaded: (filename: string) => string;
-  toastPrintOpened: string;
-  toastPopupBlocked: string;
-  toastPrintUnsupported: string;
-  toastExportFailed: string;
+  toastPrintOpened: string; toastPopupBlocked: string;
+  toastPrintUnsupported: string; toastExportFailed: string;
 }
 
 const COPY_ZH: BilingualCopy = {
@@ -127,6 +82,8 @@ const COPY_ZH: BilingualCopy = {
   noSessionTooltip: '请先选择或启动一个会话',
   menuMarkdownTitle: '预览并下载 Markdown 报告',
   menuMarkdownDesc: '查看统计指标与排版预览，一键复制或下载 .md',
+  menuSelectiveTitle: '精选步骤导出',
+  menuSelectiveDesc: '勾选关键轮次（支持 Shift 连选），脱敏预览后一键复制或下载 .md',
   menuHtmlTitle: '导出可打印 HTML / PDF 报告',
   menuHtmlDesc: '预览并下载自包含 .html，或新窗口安全打印导出 PDF',
   menuCopySummaryTitle: '快速复制 Markdown 摘要',
@@ -162,8 +119,7 @@ const COPY_ZH: BilingualCopy = {
     if (tools > 0) parts.push(`${tools} 条工具输出`);
     if (steps > 0) parts.push(`${steps} 条步骤正文`);
     if (deliverables) parts.push('交付物清单');
-    const zhSep = '\u3001';
-    return `凭据脱敏后已按上限安全截断：${parts.join(zhSep)}`;
+    return `凭据脱敏后已按上限安全截断：${parts.join('\u3001')}`;
   },
   exportedAtLabel: '导出时间',
   redactedBadge: '已自动脱敏 · 仅限授权成员查看',
@@ -185,6 +141,8 @@ const COPY_EN: BilingualCopy = {
   noSessionTooltip: 'Select or start a session first',
   menuMarkdownTitle: 'Preview & Download Markdown Report',
   menuMarkdownDesc: 'Inspect metrics & preview, copy for tickets/Wiki or download .md',
+  menuSelectiveTitle: 'Selective Step Export',
+  menuSelectiveDesc: 'Pick relevant turns (Shift+Click range), preview redacted Markdown, copy or download .md',
   menuHtmlTitle: 'Export Printable HTML / PDF Report',
   menuHtmlDesc: 'Download standalone .html or safely print to PDF in a new window',
   menuCopySummaryTitle: 'Quick Copy Markdown Summary',
@@ -237,12 +195,6 @@ const COPY_EN: BilingualCopy = {
   toastExportFailed: 'Session export failed. Please try again.',
 };
 
-// ---------------------------------------------------------------------------
-// Safe pure-React Markdown preview renderer (supports GFM tables, multi-tick
-// fenced code blocks, headings, blockquotes, lists, hr, inline formatting;
-// zero dangerouslySetInnerHTML).
-// ---------------------------------------------------------------------------
-
 type InlineToken =
   | { type: 'text'; text: string }
   | { type: 'code'; text: string }
@@ -273,31 +225,21 @@ function parseInlineTokens(text: string): InlineToken[] {
   let last = 0;
   for (const match of text.matchAll(INLINE_RE)) {
     const idx = match.index ?? 0;
-    if (idx > last) {
-      out.push({ type: 'text', text: text.slice(last, idx) });
-    }
+    if (idx > last) out.push({ type: 'text', text: text.slice(last, idx) });
     const raw = match[0];
-    if (raw.startsWith('`')) {
-      out.push({ type: 'code', text: raw.slice(1, -1) });
-    } else if (raw.startsWith('**')) {
-      out.push({ type: 'bold', children: parseInlineTokens(raw.slice(2, -2)) });
-    } else {
-      out.push({ type: 'italic', children: parseInlineTokens(raw.slice(1, -1)) });
-    }
+    if (raw.startsWith('`')) out.push({ type: 'code', text: raw.slice(1, -1) });
+    else if (raw.startsWith('**')) out.push({ type: 'bold', children: parseInlineTokens(raw.slice(2, -2)) });
+    else out.push({ type: 'italic', children: parseInlineTokens(raw.slice(1, -1)) });
     last = idx + raw.length;
   }
-  if (last < text.length) {
-    out.push({ type: 'text', text: text.slice(last) });
-  }
+  if (last < text.length) out.push({ type: 'text', text: text.slice(last) });
   return out;
 }
 
 function splitTableRow(line: string): string[] {
   let trimmed = line.trim();
   if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
-  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) {
-    trimmed = trimmed.slice(0, -1);
-  }
+  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1);
   const cells: string[] = [];
   let buf = '';
   for (let i = 0; i < trimmed.length; i += 1) {
@@ -322,50 +264,29 @@ function parseReportMarkdown(source: string): ReportMdBlock[] {
 
   while (i < lines.length) {
     const line = lines[i];
-
-    if (/^\s*$/.test(line)) {
-      i += 1;
-      continue;
-    }
+    if (/^\s*$/.test(line)) { i += 1; continue; }
 
     const fenceOpen = FENCE_OPEN_RE.exec(line);
     if (fenceOpen) {
-      const tickCount = fenceOpen[1].length;
-      const lang = fenceOpen[2].trim();
-      const closeRe = new RegExp(`^\\s*\`{${tickCount},}\\s*$`);
+      const closeRe = new RegExp(`^\\s*\`{${fenceOpen[1].length},}\\s*$`);
       const buf: string[] = [];
       i += 1;
-      while (i < lines.length && !closeRe.test(lines[i])) {
-        buf.push(lines[i]);
-        i += 1;
-      }
+      while (i < lines.length && !closeRe.test(lines[i])) { buf.push(lines[i]); i += 1; }
       if (i < lines.length) i += 1;
-      blocks.push({ type: 'code', lang, text: buf.join('\n') });
+      blocks.push({ type: 'code', lang: fenceOpen[2].trim(), text: buf.join('\n') });
       continue;
     }
 
-    if (HR_RE.test(line)) {
-      blocks.push({ type: 'hr' });
-      i += 1;
-      continue;
-    }
+    if (HR_RE.test(line)) { blocks.push({ type: 'hr' }); i += 1; continue; }
 
     const heading = HEADING_RE.exec(line);
     if (heading) {
-      blocks.push({
-        type: 'heading',
-        level: heading[1].length,
-        children: parseInlineTokens(heading[2].trim()),
-      });
+      blocks.push({ type: 'heading', level: heading[1].length, children: parseInlineTokens(heading[2].trim()) });
       i += 1;
       continue;
     }
 
-    if (
-      line.includes('|') &&
-      i + 1 < lines.length &&
-      TABLE_SEP_RE.test(lines[i + 1])
-    ) {
+    if (line.includes('|') && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1])) {
       const headers = splitTableRow(line).map(parseInlineTokens);
       const rows: InlineToken[][][] = [];
       i += 2;
@@ -409,14 +330,9 @@ function parseReportMarkdown(source: string): ReportMdBlock[] {
 
     const paraLines: string[] = [];
     while (
-      i < lines.length &&
-      !/^\s*$/.test(lines[i]) &&
-      !FENCE_OPEN_RE.test(lines[i]) &&
-      !HEADING_RE.test(lines[i]) &&
-      !HR_RE.test(lines[i]) &&
-      !QUOTE_RE.test(lines[i]) &&
-      !UL_RE.test(lines[i]) &&
-      !OL_RE.test(lines[i]) &&
+      i < lines.length && !/^\s*$/.test(lines[i]) && !FENCE_OPEN_RE.test(lines[i]) &&
+      !HEADING_RE.test(lines[i]) && !HR_RE.test(lines[i]) && !QUOTE_RE.test(lines[i]) &&
+      !UL_RE.test(lines[i]) && !OL_RE.test(lines[i]) &&
       !(lines[i].includes('|') && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1]))
     ) {
       paraLines.push(lines[i]);
@@ -431,26 +347,19 @@ function parseReportMarkdown(source: string): ReportMdBlock[] {
 function renderInlineNodes(nodes: InlineToken[], prefix: string): React.ReactNode {
   return nodes.map((node, idx) => {
     const key = `${prefix}-${idx}`;
-    switch (node.type) {
-      case 'code':
-        return (
-          <Typography.Text key={key} code style={{ fontFamily: FONT_STACKS.mono, fontSize: 12 }}>
-            {node.text}
-          </Typography.Text>
-        );
-      case 'bold':
-        return <strong key={key}>{renderInlineNodes(node.children, `${key}-b`)}</strong>;
-      case 'italic':
-        return <em key={key}>{renderInlineNodes(node.children, `${key}-i`)}</em>;
-      default:
-        return <span key={key}>{node.text}</span>;
+    if (node.type === 'code') {
+      return <Typography.Text key={key} code style={{ fontFamily: FONT_STACKS.mono, fontSize: 12 }}>{node.text}</Typography.Text>;
     }
+    if (node.type === 'bold') return <strong key={key}>{renderInlineNodes(node.children, `${key}-b`)}</strong>;
+    if (node.type === 'italic') return <em key={key}>{renderInlineNodes(node.children, `${key}-i`)}</em>;
+    return <span key={key}>{node.text}</span>;
   });
 }
 
 function ReportMarkdownPreview({ source }: { source: string }) {
   const { token } = theme.useToken();
   const blocks = useMemo(() => parseReportMarkdown(source), [source]);
+  const border = `1px solid ${token.colorBorderSecondary}`;
 
   return (
     <div style={{ fontSize: 13, lineHeight: 1.65, color: token.colorText }}>
@@ -464,11 +373,9 @@ function ReportMarkdownPreview({ source }: { source: string }) {
               <div
                 key={key}
                 style={{
-                  fontSize: sizeMap[block.level] ?? 13,
-                  fontWeight: 600,
+                  fontSize: sizeMap[block.level] ?? 13, fontWeight: 600,
                   margin: block.level === 1 ? '4px 0 10px' : '16px 0 8px',
-                  paddingBottom: isMajor ? 6 : 0,
-                  borderBottom: isMajor ? `1px solid ${token.colorBorderSecondary}` : undefined,
+                  paddingBottom: isMajor ? 6 : 0, borderBottom: isMajor ? border : undefined,
                   color: token.colorTextHeading,
                 }}
               >
@@ -481,16 +388,9 @@ function ReportMarkdownPreview({ source }: { source: string }) {
               <pre
                 key={key}
                 style={{
-                  margin: '8px 0 12px',
-                  padding: '10px 12px',
-                  borderRadius: token.borderRadius,
-                  background: token.colorFillQuaternary,
-                  border: `1px solid ${token.colorBorderSecondary}`,
-                  fontFamily: FONT_STACKS.mono,
-                  fontSize: 12,
-                  lineHeight: 1.55,
-                  overflowX: 'auto',
-                  whiteSpace: 'pre',
+                  margin: '8px 0 12px', padding: '10px 12px', borderRadius: token.borderRadius,
+                  background: token.colorFillQuaternary, border, fontFamily: FONT_STACKS.mono,
+                  fontSize: 12, lineHeight: 1.55, overflowX: 'auto', whiteSpace: 'pre',
                 }}
               >
                 <code>{block.text}</code>
@@ -499,28 +399,15 @@ function ReportMarkdownPreview({ source }: { source: string }) {
           case 'table':
             return (
               <div key={key} style={{ overflowX: 'auto', margin: '8px 0 14px' }}>
-                <table
-                  style={{
-                    width: '100%',
-                    borderCollapse: 'collapse',
-                    fontSize: 12,
-                    border: `1px solid ${token.colorBorderSecondary}`,
-                  }}
-                >
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, border }}>
                   <thead>
                     <tr style={{ background: token.colorFillQuaternary }}>
                       {block.headers.map((cell, ci) => (
                         <th
                           key={ci}
                           style={{
-                            textAlign: 'left',
-                            padding: '6px 10px',
-                            fontWeight: 600,
-                            borderBottom: `1px solid ${token.colorBorderSecondary}`,
-                            borderRight:
-                              ci < block.headers.length - 1
-                                ? `1px solid ${token.colorBorderSecondary}`
-                                : undefined,
+                            textAlign: 'left', padding: '6px 10px', fontWeight: 600,
+                            borderBottom: border, borderRight: ci < block.headers.length - 1 ? border : undefined,
                             whiteSpace: 'nowrap',
                           }}
                         >
@@ -536,17 +423,9 @@ function ReportMarkdownPreview({ source }: { source: string }) {
                           <td
                             key={ci}
                             style={{
-                              padding: '6px 10px',
-                              verticalAlign: 'top',
-                              borderBottom:
-                                ri < block.rows.length - 1
-                                  ? `1px solid ${token.colorBorderSecondary}`
-                                  : undefined,
-                              borderRight:
-                                ci < block.headers.length - 1
-                                  ? `1px solid ${token.colorBorderSecondary}`
-                                  : undefined,
-                              wordBreak: 'break-word',
+                              padding: '6px 10px', verticalAlign: 'top', wordBreak: 'break-word',
+                              borderBottom: ri < block.rows.length - 1 ? border : undefined,
+                              borderRight: ci < block.headers.length - 1 ? border : undefined,
                             }}
                           >
                             {renderInlineNodes(row[ci] ?? [], `${key}-td-${ri}-${ci}`)}
@@ -563,11 +442,8 @@ function ReportMarkdownPreview({ source }: { source: string }) {
               <blockquote
                 key={key}
                 style={{
-                  margin: '8px 0 12px',
-                  padding: '8px 12px',
-                  borderLeft: `3px solid ${token.colorPrimaryBorder}`,
-                  background: token.colorFillQuaternary,
-                  borderRadius: `0 ${token.borderRadiusSM}px ${token.borderRadiusSM}px 0`,
+                  margin: '8px 0 12px', padding: '8px 12px', borderLeft: `3px solid ${token.colorPrimaryBorder}`,
+                  background: token.colorFillQuaternary, borderRadius: `0 ${token.borderRadiusSM}px ${token.borderRadiusSM}px 0`,
                   color: token.colorTextSecondary,
                 }}
               >
@@ -579,40 +455,20 @@ function ReportMarkdownPreview({ source }: { source: string }) {
           case 'ul':
             return (
               <ul key={key} style={{ margin: '6px 0 10px', paddingLeft: 20 }}>
-                {block.items.map((item, li) => (
-                  <li key={li} style={{ marginBottom: 4 }}>
-                    {renderInlineNodes(item, `${key}-ul-${li}`)}
-                  </li>
-                ))}
+                {block.items.map((item, li) => <li key={li} style={{ marginBottom: 4 }}>{renderInlineNodes(item, `${key}-ul-${li}`)}</li>)}
               </ul>
             );
           case 'ol':
             return (
               <ol key={key} style={{ margin: '6px 0 10px', paddingLeft: 20 }}>
-                {block.items.map((item, li) => (
-                  <li key={li} style={{ marginBottom: 4 }}>
-                    {renderInlineNodes(item, `${key}-ol-${li}`)}
-                  </li>
-                ))}
+                {block.items.map((item, li) => <li key={li} style={{ marginBottom: 4 }}>{renderInlineNodes(item, `${key}-ol-${li}`)}</li>)}
               </ol>
             );
           case 'hr':
-            return (
-              <hr
-                key={key}
-                style={{
-                  border: 0,
-                  borderTop: `1px solid ${token.colorBorderSecondary}`,
-                  margin: '14px 0',
-                }}
-              />
-            );
+            return <hr key={key} style={{ border: 0, borderTop: border, margin: '14px 0' }} />;
           default:
             return (
-              <Typography.Paragraph
-                key={key}
-                style={{ margin: '6px 0', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
-              >
+              <Typography.Paragraph key={key} style={{ margin: '6px 0', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
                 {renderInlineNodes(block.children, `${key}-p`)}
               </Typography.Paragraph>
             );
@@ -622,122 +478,60 @@ function ReportMarkdownPreview({ source }: { source: string }) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Stats summary strip rendered at the top of the report preview modal
-// ---------------------------------------------------------------------------
-
 function ReportStatsStrip({
-  stats,
-  copy,
-  locale,
-}: {
-  stats: SessionReportStats;
-  copy: BilingualCopy;
-  locale: string;
-}) {
+  stats, copy, locale,
+}: { stats: SessionReportStats; copy: BilingualCopy; locale: string }) {
   const { token } = theme.useToken();
   const fmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const totalTokens = (stats.totalTokensIn || 0) + (stats.totalTokensOut || 0);
   const costText = formatReportCostMicroUsd(stats.totalCostMicroUsd, copy.unrecorded);
-  const isTruncated =
-    stats.truncatedToolOutputs > 0 ||
-    stats.truncatedSteps > 0 ||
-    stats.deliverablesTruncated;
+  const isTruncated = stats.truncatedToolOutputs > 0 || stats.truncatedSteps > 0 || stats.deliverablesTruncated;
 
   const pillStyle: React.CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 6,
-    padding: '4px 10px',
-    borderRadius: token.borderRadius,
-    background: token.colorFillQuaternary,
-    border: `1px solid ${token.colorBorderSecondary}`,
-    fontSize: 12,
-    lineHeight: 1.4,
+    display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px',
+    borderRadius: token.borderRadius, background: token.colorFillQuaternary,
+    border: `1px solid ${token.colorBorderSecondary}`, fontSize: 12, lineHeight: 1.4,
   };
 
   return (
-    <div
-      data-testid="session-report-stats"
-      style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        gap: 8,
-        marginBottom: 12,
-      }}
-    >
+    <div data-testid="session-report-stats" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 12 }}>
       <div style={pillStyle} data-testid="session-report-stat-steps">
         <Typography.Text type="secondary">{copy.statSteps}</Typography.Text>
         <Typography.Text strong>{fmt.format(stats.totalSteps)}</Typography.Text>
       </div>
-
       <div style={pillStyle} data-testid="session-report-stat-tools">
         <Typography.Text type="secondary">{copy.statTools}</Typography.Text>
         <Typography.Text strong>{fmt.format(stats.totalToolCalls)}</Typography.Text>
-        {stats.failedToolCalls > 0 ? (
-          <Tag color="error" style={{ marginInlineEnd: 0 }}>
-            {copy.statToolsFailed(stats.failedToolCalls)}
-          </Tag>
-        ) : null}
+        {stats.failedToolCalls > 0 ? <Tag color="error" style={{ marginInlineEnd: 0 }}>{copy.statToolsFailed(stats.failedToolCalls)}</Tag> : null}
       </div>
-
       <div style={pillStyle} data-testid="session-report-stat-approvals">
         <Typography.Text type="secondary">{copy.statApprovals}</Typography.Text>
         <Typography.Text strong>{fmt.format(stats.totalApprovals)}</Typography.Text>
-        {stats.pendingApprovals > 0 ? (
-          <Tag color="warning" style={{ marginInlineEnd: 0 }}>
-            {copy.statApprovalsPending(stats.pendingApprovals)}
-          </Tag>
-        ) : null}
+        {stats.pendingApprovals > 0 ? <Tag color="warning" style={{ marginInlineEnd: 0 }}>{copy.statApprovalsPending(stats.pendingApprovals)}</Tag> : null}
       </div>
-
       <div style={pillStyle} data-testid="session-report-stat-deliverables">
         <Typography.Text type="secondary">{copy.statDeliverables}</Typography.Text>
         <Typography.Text strong>{fmt.format(stats.totalDeliverables)}</Typography.Text>
       </div>
-
       <div style={pillStyle} data-testid="session-report-stat-cost">
         <Typography.Text type="secondary">{copy.statCost}</Typography.Text>
-        <Typography.Text strong style={{ fontFamily: FONT_STACKS.mono }}>
-          {costText}
-        </Typography.Text>
-        {totalTokens > 0 ? (
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-            ({copy.statTokens(fmt.format(totalTokens))})
-          </Typography.Text>
-        ) : null}
+        <Typography.Text strong style={{ fontFamily: FONT_STACKS.mono }}>{costText}</Typography.Text>
+        {totalTokens > 0 ? <Typography.Text type="secondary" style={{ fontSize: 11 }}>({copy.statTokens(fmt.format(totalTokens))})</Typography.Text> : null}
       </div>
-
       {isTruncated ? (
-        <Tooltip
-          title={copy.truncatedTooltip(
-            stats.truncatedToolOutputs,
-            stats.truncatedSteps,
-            stats.deliverablesTruncated,
-          )}
-        >
-          <Tag
-            color="warning"
-            icon={<WarningOutlined aria-hidden />}
-            style={{ marginInlineEnd: 0 }}
-          >
-            {copy.truncatedTag}
-          </Tag>
+        <Tooltip title={copy.truncatedTooltip(stats.truncatedToolOutputs, stats.truncatedSteps, stats.deliverablesTruncated)}>
+          <Tag color="warning" icon={<WarningOutlined aria-hidden />} style={{ marginInlineEnd: 0 }}>{copy.truncatedTag}</Tag>
         </Tooltip>
       ) : null}
     </div>
   );
 }
 
-function formatExportedTimestamp(iso: string, locale: string): string {
+function formatExportedTimestamp(iso: string, _locale: string): string {
+  void _locale;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  try {
-    return date.toLocaleString(locale, { hour12: false });
-  } catch {
-    return iso;
-  }
+  return formatDateTime(date);
 }
 
 function isAbortError(err: unknown): boolean {
@@ -746,21 +540,146 @@ function isAbortError(err: unknown): boolean {
   return e.code === 'ERR_CANCELED' || e.name === 'AbortError' || e.name === 'CanceledError';
 }
 
-// ---------------------------------------------------------------------------
-// Main Component: SessionReportExportButton
-// ---------------------------------------------------------------------------
+interface ReportPreviewModalProps {
+  modalFormat: SessionReportFormat | null; modalLoading: boolean; modalError: string | null;
+  payload: SessionReportExportPayload | null; mdViewMode: MarkdownPreviewMode; copiedFull: boolean;
+  cleanSessionId: string; sessionTitle?: string | null; locale: string; copy: BilingualCopy;
+  onMdViewModeChange: (mode: MarkdownPreviewMode) => void;
+  onClose: () => void; onRetry: (format: SessionReportFormat) => void;
+  onCopyFullMarkdown: () => void; onDownload: () => void; onPrintHtml: () => void;
+}
 
-/**
- * Workbench session readable report export dropdown & preview modal.
- *
- * Consumes W44-4 endpoints:
- * - `GET /api/agent/sessions/:id/export/markdown`
- * - `GET /api/agent/sessions/:id/export/html`
- * - `GET /api/agent/sessions/:id/export` (raw JSON transcript)
- */
+function ReportPreviewModal({
+  modalFormat, modalLoading, modalError, payload, mdViewMode, copiedFull,
+  cleanSessionId, sessionTitle, locale, copy, onMdViewModeChange, onClose,
+  onRetry, onCopyFullMarkdown, onDownload, onPrintHtml,
+}: ReportPreviewModalProps) {
+  const { token } = theme.useToken();
+  const hardenedHtml = useMemo(
+    () => (modalFormat === 'html' && payload?.content ? hardenReportHtml(payload.content) : ''),
+    [modalFormat, payload],
+  );
+  const modalTitleText = modalFormat === 'html' ? copy.modalHtmlTitle : copy.modalMarkdownTitle;
+
+  const modalFooter = (
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+      <Typography.Text type="secondary" style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <SafetyCertificateOutlined aria-hidden />
+        <span>{copy.redactedBadge}</span>
+      </Typography.Text>
+      <Space wrap>
+        <Button onClick={onClose} data-testid="session-report-modal-close">{copy.close}</Button>
+        {modalFormat === 'markdown' ? (
+          <>
+            <Button icon={copiedFull ? <CheckOutlined aria-hidden /> : <CopyOutlined aria-hidden />} disabled={modalLoading || !payload?.content} onClick={onCopyFullMarkdown} data-testid="session-report-copy-md">
+              {copiedFull ? copy.copied : copy.copyMarkdown}
+            </Button>
+            <Button type="primary" icon={<DownloadOutlined aria-hidden />} disabled={modalLoading || !payload} onClick={onDownload} data-testid="session-report-download-md">
+              {copy.downloadMd}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button icon={<DownloadOutlined aria-hidden />} disabled={modalLoading || !payload} onClick={onDownload} data-testid="session-report-download-html">
+              {copy.downloadHtml}
+            </Button>
+            <Button type="primary" icon={<PrinterOutlined aria-hidden />} disabled={modalLoading || !payload?.content} onClick={onPrintHtml} data-testid="session-report-print-pdf">
+              {copy.printPdf}
+            </Button>
+          </>
+        )}
+      </Space>
+    </div>
+  );
+
+  return (
+    <Modal
+      open={modalFormat !== null} onCancel={onClose} width={900} destroyOnHidden centered
+      footer={modalFooter} styles={{ body: { paddingTop: 12 } }}
+      title={
+        <Space size={8} wrap>
+          {modalFormat === 'html' ? <PrinterOutlined aria-hidden /> : <FileMarkdownOutlined aria-hidden />}
+          <span>{modalTitleText}</span>
+          {sessionTitle?.trim() ? (
+            <Typography.Text type="secondary" ellipsis style={{ fontWeight: 400, fontSize: 13, maxWidth: 360 }}>· {sessionTitle.trim()}</Typography.Text>
+          ) : cleanSessionId ? (
+            <Typography.Text code style={{ fontWeight: 400, fontSize: 12, fontFamily: FONT_STACKS.mono }}>{cleanSessionId.slice(0, 8)}</Typography.Text>
+          ) : null}
+        </Space>
+      }
+    >
+      {modalLoading ? (
+        <div data-testid="session-report-loading" style={{ minHeight: 320, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+          <Spin size="large" />
+          <Typography.Text type="secondary">{copy.loadingReport}</Typography.Text>
+        </div>
+      ) : modalError ? (
+        <div style={{ paddingBlock: 24 }} data-testid="session-report-error">
+          <Alert
+            type="error" showIcon title={copy.loadErrorTitle} description={modalError}
+            action={modalFormat ? <Button size="small" onClick={() => onRetry(modalFormat)} data-testid="session-report-retry">{copy.retry}</Button> : undefined}
+          />
+        </div>
+      ) : payload ? (
+        <div>
+          <ReportStatsStrip stats={payload.stats} copy={copy} locale={locale} />
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
+            <Space size={8} wrap>
+              <Typography.Text code style={{ fontFamily: FONT_STACKS.mono, fontSize: 12 }} data-testid="session-report-filename">{payload.filename}</Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>{formatReportBytes(payload.stats.contentBytes)}</Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>· {copy.exportedAtLabel}: {formatExportedTimestamp(payload.exportedAt, locale)}</Typography.Text>
+            </Space>
+            {modalFormat === 'markdown' ? (
+              <Segmented<MarkdownPreviewMode>
+                size="small" value={mdViewMode} onChange={onMdViewModeChange}
+                options={[
+                  { value: 'rendered', label: copy.viewRendered, icon: <FileTextOutlined aria-hidden /> },
+                  { value: 'source', label: copy.viewSource, icon: <CodeOutlined aria-hidden /> },
+                ]}
+              />
+            ) : null}
+          </div>
+          {modalFormat === 'html' ? <Alert type="info" showIcon style={{ marginBottom: 10 }} title={copy.htmlPrintHint} /> : null}
+          {!payload.content.trim() ? (
+            <div style={{ minHeight: 260, display: 'flex', alignItems: 'center', justifyContent: 'center', border: `1px solid ${token.colorBorderSecondary}`, borderRadius: token.borderRadiusLG }}>
+              <Empty description={copy.emptyReport} />
+            </div>
+          ) : modalFormat === 'markdown' ? (
+            <div data-testid="session-report-md-preview" style={{ height: '56vh', minHeight: 320, maxHeight: 560, overflowY: 'auto', padding: '16px 20px', borderRadius: token.borderRadiusLG, border: `1px solid ${token.colorBorderSecondary}`, background: token.colorBgContainer }}>
+              {mdViewMode === 'rendered' ? (
+                <ReportMarkdownPreview source={payload.content} />
+              ) : (
+                <pre data-testid="session-report-md-source" style={{ margin: 0, fontFamily: FONT_STACKS.mono, fontSize: 12, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: token.colorText }}>
+                  {payload.content}
+                </pre>
+              )}
+            </div>
+          ) : (
+            <div data-testid="session-report-html-preview" style={{ height: '56vh', minHeight: 340, maxHeight: 580, overflow: 'hidden', borderRadius: token.borderRadiusLG, border: `1px solid ${token.colorBorderSecondary}`, background: token.colorBgContainer }}>
+              <iframe title={copy.htmlIframeTitle} sandbox="" srcDoc={hardenedHtml} style={{ width: '100%', height: '100%', border: 0, display: 'block' }} />
+            </div>
+          )}
+        </div>
+      ) : null}
+    </Modal>
+  );
+}
+
+function menuItemLabel(title: string, desc: string) {
+  return (
+    <div style={{ paddingBlock: 2, maxWidth: 290 }}>
+      <div style={{ fontWeight: 500, lineHeight: 1.35 }}>{title}</div>
+      <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 2 }}>
+        {desc}
+      </Typography.Text>
+    </div>
+  );
+}
+
 export function SessionReportExportButton({
   sessionId,
   sessionTitle,
+  steps,
   size = 'small',
   type = 'default',
   className,
@@ -769,8 +688,6 @@ export function SessionReportExportButton({
   testId = 'session-report-export-button',
 }: SessionReportExportButtonProps) {
   const { i18n } = useTranslation();
-  const { token } = theme.useToken();
-
   const isEn = (i18n.language || 'zh').toLowerCase().startsWith('en');
   const lang: 'zh' | 'en' = isEn ? 'en' : 'zh';
   const locale = isEn ? 'en-US' : 'zh-CN';
@@ -779,24 +696,22 @@ export function SessionReportExportButton({
   const cleanSessionId = sessionId?.trim() || '';
   const isDisabled = disabled || !cleanSessionId;
 
-  // Direct action state (quick copy summary / raw JSON download)
   const [directBusy, setDirectBusy] = useState(false);
   const directLockRef = useRef(false);
   const directAbortRef = useRef<AbortController | null>(null);
 
-  // Preview modal state (shared cleanly between Markdown preview and HTML/PDF preview)
   const [modalFormat, setModalFormat] = useState<SessionReportFormat | null>(null);
   const [modalLoading, setModalLoading] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [payload, setPayload] = useState<SessionReportExportPayload | null>(null);
   const [mdViewMode, setMdViewMode] = useState<MarkdownPreviewMode>('rendered');
   const [copiedFull, setCopiedFull] = useState(false);
+  const [selectiveOpen, setSelectiveOpen] = useState(false);
 
   const modalAbortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
   const copiedTimerRef = useRef<number | null>(null);
 
-  // Reset modal & abort in-flight fetches whenever sessionId changes or component unmounts
   useEffect(() => {
     modalAbortRef.current?.abort();
     modalAbortRef.current = null;
@@ -809,13 +724,12 @@ export function SessionReportExportButton({
     setModalError(null);
     setPayload(null);
     setCopiedFull(false);
+    setSelectiveOpen(false);
 
     return () => {
       modalAbortRef.current?.abort();
       directAbortRef.current?.abort();
-      if (copiedTimerRef.current !== null) {
-        window.clearTimeout(copiedTimerRef.current);
-      }
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
     };
   }, [cleanSessionId]);
 
@@ -832,27 +746,19 @@ export function SessionReportExportButton({
       setModalError(null);
       setPayload(null);
       setCopiedFull(false);
-      if (format === 'markdown') {
-        setMdViewMode('rendered');
-      }
+      if (format === 'markdown') setMdViewMode('rendered');
 
       try {
-        const data =
-          format === 'markdown'
-            ? await fetchSessionMarkdownReport(cleanSessionId, controller.signal)
-            : await fetchSessionHtmlReport(cleanSessionId, controller.signal);
-
+        const data = format === 'markdown'
+          ? await fetchSessionMarkdownReport(cleanSessionId, controller.signal)
+          : await fetchSessionHtmlReport(cleanSessionId, controller.signal);
         if (seq !== requestSeqRef.current || controller.signal.aborted) return;
         setPayload(data);
       } catch (err: unknown) {
-        if (seq !== requestSeqRef.current || controller.signal.aborted || isAbortError(err)) {
-          return;
-        }
+        if (seq !== requestSeqRef.current || controller.signal.aborted || isAbortError(err)) return;
         setModalError(getErrMsg(err, copy.loadErrorFallback));
       } finally {
-        if (seq === requestSeqRef.current) {
-          setModalLoading(false);
-        }
+        if (seq === requestSeqRef.current) setModalLoading(false);
       }
     },
     [cleanSessionId, copy.loadErrorFallback],
@@ -881,19 +787,12 @@ export function SessionReportExportButton({
       if (controller.signal.aborted) return;
       const summary = extractMarkdownSummary(report.content, report.stats, lang);
       const ok = await copyText(summary || report.content);
-      if (ok) {
-        message.success(copy.toastCopiedSummary);
-      } else {
-        message.error(copy.toastCopyFailed);
-      }
+      if (ok) message.success(copy.toastCopiedSummary);
+      else message.error(copy.toastCopyFailed);
     } catch (err: unknown) {
-      if (!controller.signal.aborted && !isAbortError(err)) {
-        showApiError(err, copy.toastExportFailed);
-      }
+      if (!controller.signal.aborted && !isAbortError(err)) showApiError(err, copy.toastExportFailed);
     } finally {
-      if (directAbortRef.current === controller) {
-        directAbortRef.current = null;
-      }
+      if (directAbortRef.current === controller) directAbortRef.current = null;
       directLockRef.current = false;
       setDirectBusy(false);
     }
@@ -913,13 +812,9 @@ export function SessionReportExportButton({
       const filename = downloadSessionJsonTranscript(cleanSessionId, transcript);
       message.success(copy.toastDownloaded(filename));
     } catch (err: unknown) {
-      if (!controller.signal.aborted && !isAbortError(err)) {
-        showApiError(err, copy.toastExportFailed);
-      }
+      if (!controller.signal.aborted && !isAbortError(err)) showApiError(err, copy.toastExportFailed);
     } finally {
-      if (directAbortRef.current === controller) {
-        directAbortRef.current = null;
-      }
+      if (directAbortRef.current === controller) directAbortRef.current = null;
       directLockRef.current = false;
       setDirectBusy(false);
     }
@@ -928,15 +823,10 @@ export function SessionReportExportButton({
   const handleCopyFullMarkdown = useCallback(async () => {
     if (!payload?.content) return;
     const ok = await copyText(payload.content);
-    if (!ok) {
-      message.error(copy.toastCopyFailed);
-      return;
-    }
+    if (!ok) { message.error(copy.toastCopyFailed); return; }
     setCopiedFull(true);
     message.success(copy.toastCopiedFull);
-    if (copiedTimerRef.current !== null) {
-      window.clearTimeout(copiedTimerRef.current);
-    }
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
     copiedTimerRef.current = window.setTimeout(() => {
       setCopiedFull(false);
       copiedTimerRef.current = null;
@@ -947,42 +837,26 @@ export function SessionReportExportButton({
     if (!payload || !modalFormat) return;
     const shortId = cleanSessionId.slice(0, 8) || 'session';
     const ext = modalFormat === 'markdown' ? 'md' : 'html';
-    const filename = downloadSessionReportFile(
-      payload,
-      `agent-session-${shortId}.${ext}`,
-    );
+    const filename = downloadSessionReportFile(payload, `agent-session-${shortId}.${ext}`);
     message.success(copy.toastDownloaded(filename));
   }, [cleanSessionId, copy, modalFormat, payload]);
 
   const handlePrintHtmlReport = useCallback(() => {
     if (!payload?.content) return;
     const result = openPrintableHtmlReport(payload.content);
-    if (result.ok) {
-      message.info(copy.toastPrintOpened, 4);
-      return;
-    }
-    if (result.reason === 'popup_blocked') {
-      message.warning(copy.toastPopupBlocked, 5);
-    } else {
-      message.warning(copy.toastPrintUnsupported, 4);
-    }
+    if (result.ok) { message.info(copy.toastPrintOpened, 4); return; }
+    if (result.reason === 'popup_blocked') message.warning(copy.toastPopupBlocked, 5);
+    else message.warning(copy.toastPrintUnsupported, 4);
   }, [copy.toastPopupBlocked, copy.toastPrintOpened, copy.toastPrintUnsupported, payload]);
 
   const handleMenuClick = useCallback<NonNullable<MenuProps['onClick']>>(
     ({ key }) => {
       switch (key as ExportMenuAction) {
-        case 'markdown-preview':
-          void loadModalReport('markdown');
-          break;
-        case 'html-pdf':
-          void loadModalReport('html');
-          break;
-        case 'copy-summary':
-          void handleQuickCopySummary();
-          break;
-        case 'raw-json':
-          void handleExportRawJson();
-          break;
+        case 'markdown-preview': void loadModalReport('markdown'); break;
+        case 'selective-steps': setSelectiveOpen(true); break;
+        case 'html-pdf': void loadModalReport('html'); break;
+        case 'copy-summary': void handleQuickCopySummary(); break;
+        case 'raw-json': void handleExportRawJson(); break;
       }
     },
     [handleExportRawJson, handleQuickCopySummary, loadModalReport],
@@ -990,62 +864,14 @@ export function SessionReportExportButton({
 
   const menuItems = useMemo<MenuProps['items']>(
     () => [
-      {
-        key: 'markdown-preview',
-        icon: <FileMarkdownOutlined aria-hidden />,
-        label: (
-          <div style={{ paddingBlock: 2, maxWidth: 290 }}>
-            <div style={{ fontWeight: 500, lineHeight: 1.35 }}>{copy.menuMarkdownTitle}</div>
-            <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 2 }}>
-              {copy.menuMarkdownDesc}
-            </Typography.Text>
-          </div>
-        ),
-      },
-      {
-        key: 'html-pdf',
-        icon: <PrinterOutlined aria-hidden />,
-        label: (
-          <div style={{ paddingBlock: 2, maxWidth: 290 }}>
-            <div style={{ fontWeight: 500, lineHeight: 1.35 }}>{copy.menuHtmlTitle}</div>
-            <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 2 }}>
-              {copy.menuHtmlDesc}
-            </Typography.Text>
-          </div>
-        ),
-      },
-      {
-        key: 'copy-summary',
-        icon: <CopyOutlined aria-hidden />,
-        label: (
-          <div style={{ paddingBlock: 2, maxWidth: 290 }}>
-            <div style={{ fontWeight: 500, lineHeight: 1.35 }}>{copy.menuCopySummaryTitle}</div>
-            <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 2 }}>
-              {copy.menuCopySummaryDesc}
-            </Typography.Text>
-          </div>
-        ),
-      },
+      { key: 'markdown-preview', icon: <FileMarkdownOutlined aria-hidden />, label: menuItemLabel(copy.menuMarkdownTitle, copy.menuMarkdownDesc) },
+      { key: 'selective-steps', icon: <CheckSquareOutlined aria-hidden />, label: menuItemLabel(copy.menuSelectiveTitle, copy.menuSelectiveDesc) },
+      { key: 'html-pdf', icon: <PrinterOutlined aria-hidden />, label: menuItemLabel(copy.menuHtmlTitle, copy.menuHtmlDesc) },
+      { key: 'copy-summary', icon: <CopyOutlined aria-hidden />, label: menuItemLabel(copy.menuCopySummaryTitle, copy.menuCopySummaryDesc) },
       { type: 'divider' },
-      {
-        key: 'raw-json',
-        icon: <CodeOutlined aria-hidden />,
-        label: (
-          <div style={{ paddingBlock: 2, maxWidth: 290 }}>
-            <div style={{ fontWeight: 500, lineHeight: 1.35 }}>{copy.menuRawJsonTitle}</div>
-            <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 2 }}>
-              {copy.menuRawJsonDesc}
-            </Typography.Text>
-          </div>
-        ),
-      },
+      { key: 'raw-json', icon: <CodeOutlined aria-hidden />, label: menuItemLabel(copy.menuRawJsonTitle, copy.menuRawJsonDesc) },
     ],
     [copy],
-  );
-
-  const hardenedHtml = useMemo(
-    () => (modalFormat === 'html' && payload?.content ? hardenReportHtml(payload.content) : ''),
-    [modalFormat, payload],
   );
 
   const triggerButton = (
@@ -1066,81 +892,10 @@ export function SessionReportExportButton({
     </Button>
   );
 
-  const modalTitleText =
-    modalFormat === 'html' ? copy.modalHtmlTitle : copy.modalMarkdownTitle;
-
-  const modalFooter = (
-    <div
-      style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 12,
-      }}
-    >
-      <Typography.Text
-        type="secondary"
-        style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}
-      >
-        <SafetyCertificateOutlined aria-hidden />
-        <span>{copy.redactedBadge}</span>
-      </Typography.Text>
-      <Space wrap>
-        <Button onClick={closeModal} data-testid="session-report-modal-close">
-          {copy.close}
-        </Button>
-        {modalFormat === 'markdown' ? (
-          <>
-            <Button
-              icon={copiedFull ? <CheckOutlined aria-hidden /> : <CopyOutlined aria-hidden />}
-              disabled={modalLoading || !payload?.content}
-              onClick={() => void handleCopyFullMarkdown()}
-              data-testid="session-report-copy-md"
-            >
-              {copiedFull ? copy.copied : copy.copyMarkdown}
-            </Button>
-            <Button
-              type="primary"
-              icon={<DownloadOutlined aria-hidden />}
-              disabled={modalLoading || !payload}
-              onClick={handleDownloadModalReport}
-              data-testid="session-report-download-md"
-            >
-              {copy.downloadMd}
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button
-              icon={<DownloadOutlined aria-hidden />}
-              disabled={modalLoading || !payload}
-              onClick={handleDownloadModalReport}
-              data-testid="session-report-download-html"
-            >
-              {copy.downloadHtml}
-            </Button>
-            <Button
-              type="primary"
-              icon={<PrinterOutlined aria-hidden />}
-              disabled={modalLoading || !payload?.content}
-              onClick={handlePrintHtmlReport}
-              data-testid="session-report-print-pdf"
-            >
-              {copy.printPdf}
-            </Button>
-          </>
-        )}
-      </Space>
-    </div>
-  );
-
   return (
     <>
       {isDisabled && !cleanSessionId ? (
-        <Tooltip title={copy.noSessionTooltip}>
-          <span>{triggerButton}</span>
-        </Tooltip>
+        <Tooltip title={copy.noSessionTooltip}><span>{triggerButton}</span></Tooltip>
       ) : (
         <Dropdown
           trigger={['click']}
@@ -1152,211 +907,32 @@ export function SessionReportExportButton({
         </Dropdown>
       )}
 
-      <Modal
-        open={modalFormat !== null}
-        onCancel={closeModal}
-        width={900}
-        destroyOnHidden
-        centered
-        footer={modalFooter}
-        styles={{ body: { paddingTop: 12 } }}
-        title={
-          <Space size={8} wrap>
-            {modalFormat === 'html' ? (
-              <PrinterOutlined aria-hidden />
-            ) : (
-              <FileMarkdownOutlined aria-hidden />
-            )}
-            <span>{modalTitleText}</span>
-            {sessionTitle?.trim() ? (
-              <Typography.Text
-                type="secondary"
-                ellipsis
-                style={{ fontWeight: 400, fontSize: 13, maxWidth: 360 }}
-              >
-                · {sessionTitle.trim()}
-              </Typography.Text>
-            ) : cleanSessionId ? (
-              <Typography.Text
-                code
-                style={{ fontWeight: 400, fontSize: 12, fontFamily: FONT_STACKS.mono }}
-              >
-                {cleanSessionId.slice(0, 8)}
-              </Typography.Text>
-            ) : null}
-          </Space>
-        }
-      >
-        {modalLoading ? (
-          <div
-            data-testid="session-report-loading"
-            style={{
-              minHeight: 320,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 12,
-            }}
-          >
-            <Spin size="large" />
-            <Typography.Text type="secondary">{copy.loadingReport}</Typography.Text>
-          </div>
-        ) : modalError ? (
-          <div style={{ paddingBlock: 24 }} data-testid="session-report-error">
-            <Alert
-              type="error"
-              showIcon
-              title={copy.loadErrorTitle}
-              description={modalError}
-              action={
-                modalFormat ? (
-                  <Button
-                    size="small"
-                    onClick={() => void loadModalReport(modalFormat)}
-                    data-testid="session-report-retry"
-                  >
-                    {copy.retry}
-                  </Button>
-                ) : undefined
-              }
-            />
-          </div>
-        ) : payload ? (
-          <div>
-            <ReportStatsStrip stats={payload.stats} copy={copy} locale={locale} />
+      <ReportPreviewModal
+        modalFormat={modalFormat}
+        modalLoading={modalLoading}
+        modalError={modalError}
+        payload={payload}
+        mdViewMode={mdViewMode}
+        copiedFull={copiedFull}
+        cleanSessionId={cleanSessionId}
+        sessionTitle={sessionTitle}
+        locale={locale}
+        copy={copy}
+        onMdViewModeChange={setMdViewMode}
+        onClose={closeModal}
+        onRetry={(format) => void loadModalReport(format)}
+        onCopyFullMarkdown={() => void handleCopyFullMarkdown()}
+        onDownload={handleDownloadModalReport}
+        onPrintHtml={handlePrintHtmlReport}
+      />
 
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                marginBottom: 10,
-              }}
-            >
-              <Space size={8} wrap>
-                <Typography.Text
-                  code
-                  style={{ fontFamily: FONT_STACKS.mono, fontSize: 12 }}
-                  data-testid="session-report-filename"
-                >
-                  {payload.filename}
-                </Typography.Text>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {formatReportBytes(payload.stats.contentBytes)}
-                </Typography.Text>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  · {copy.exportedAtLabel}: {formatExportedTimestamp(payload.exportedAt, locale)}
-                </Typography.Text>
-              </Space>
-
-              {modalFormat === 'markdown' ? (
-                <Segmented<MarkdownPreviewMode>
-                  size="small"
-                  value={mdViewMode}
-                  onChange={setMdViewMode}
-                  options={[
-                    {
-                      value: 'rendered',
-                      label: copy.viewRendered,
-                      icon: <FileTextOutlined aria-hidden />,
-                    },
-                    {
-                      value: 'source',
-                      label: copy.viewSource,
-                      icon: <CodeOutlined aria-hidden />,
-                    },
-                  ]}
-                />
-              ) : null}
-            </div>
-
-            {modalFormat === 'html' ? (
-              <Alert
-                type="info"
-                showIcon
-                style={{ marginBottom: 10 }}
-                title={copy.htmlPrintHint}
-              />
-            ) : null}
-
-            {!payload.content.trim() ? (
-              <div
-                style={{
-                  minHeight: 260,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  border: `1px solid ${token.colorBorderSecondary}`,
-                  borderRadius: token.borderRadiusLG,
-                }}
-              >
-                <Empty description={copy.emptyReport} />
-              </div>
-            ) : modalFormat === 'markdown' ? (
-              <div
-                data-testid="session-report-md-preview"
-                style={{
-                  height: '56vh',
-                  minHeight: 320,
-                  maxHeight: 560,
-                  overflowY: 'auto',
-                  padding: '16px 20px',
-                  borderRadius: token.borderRadiusLG,
-                  border: `1px solid ${token.colorBorderSecondary}`,
-                  background: token.colorBgContainer,
-                }}
-              >
-                {mdViewMode === 'rendered' ? (
-                  <ReportMarkdownPreview source={payload.content} />
-                ) : (
-                  <pre
-                    data-testid="session-report-md-source"
-                    style={{
-                      margin: 0,
-                      fontFamily: FONT_STACKS.mono,
-                      fontSize: 12,
-                      lineHeight: 1.6,
-                      whiteSpace: 'pre-wrap',
-                      wordBreak: 'break-word',
-                      color: token.colorText,
-                    }}
-                  >
-                    {payload.content}
-                  </pre>
-                )}
-              </div>
-            ) : (
-              <div
-                data-testid="session-report-html-preview"
-                style={{
-                  height: '56vh',
-                  minHeight: 340,
-                  maxHeight: 580,
-                  overflow: 'hidden',
-                  borderRadius: token.borderRadiusLG,
-                  border: `1px solid ${token.colorBorderSecondary}`,
-                  background: token.colorBgContainer,
-                }}
-              >
-                <iframe
-                  title={copy.htmlIframeTitle}
-                  sandbox=""
-                  srcDoc={hardenedHtml}
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    border: 0,
-                    display: 'block',
-                  }}
-                />
-              </div>
-            )}
-          </div>
-        ) : null}
-      </Modal>
+      <SelectiveExportModal
+        open={selectiveOpen}
+        sessionId={cleanSessionId}
+        sessionTitle={sessionTitle}
+        steps={steps}
+        onClose={() => setSelectiveOpen(false)}
+      />
     </>
   );
 }

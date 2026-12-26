@@ -10,6 +10,24 @@ export const AGENT_SESSION_FOLDER_SCOPES = ['private', 'team'] as const;
 export type AgentSessionFolderScope = (typeof AGENT_SESSION_FOLDER_SCOPES)[number];
 export type SessionFolderScopeFilter = 'all' | AgentSessionFolderScope;
 
+/** 会话文件夹记忆隔离模式（对齐后端 `AGENT_SESSION_FOLDER_MEMORY_MODES`）。 */
+export const AGENT_SESSION_FOLDER_MEMORY_MODES = [
+  'inherit',
+  'folder_only',
+  'disabled',
+] as const;
+export type AgentSessionFolderMemoryMode =
+  (typeof AGENT_SESSION_FOLDER_MEMORY_MODES)[number];
+
+/** 文件夹可继承上下文字段长度与数量上限（与后端实体常量逐一对齐）。 */
+export const SESSION_FOLDER_CONTEXT_LIMITS = {
+  systemPromptMaxLength: 4000,
+  maxBoundKbDocs: 20,
+  kbPrefixMaxLength: 200,
+  modelRefMaxLength: 160,
+  workingDirMaxLength: 512,
+} as const;
+
 /** 单用户个人私有文件夹上限（与后端 `MAX_PRIVATE_FOLDERS_PER_USER` 一致）。 */
 export const MAX_PRIVATE_SESSION_FOLDERS = 50;
 
@@ -47,8 +65,21 @@ export type SessionFolderIconKey = (typeof SESSION_FOLDER_ICON_KEYS)[number];
 /** axios 请求配置透传类型（支持 `signal`、`skipGlobalToast` 等）。 */
 export type SessionFolderRequestConfig = Parameters<typeof client.get>[1];
 
+/** 文件夹可继承上下文公共字段（对应后端 `AgentSessionFolderViewDto` 与 `EffectiveSessionFolderContextDto`）。 */
+export interface AgentSessionFolderContextFields {
+  systemPromptOverride: string | null;
+  boundKbDocIds: string[];
+  kbFolderPrefix: string | null;
+  defaultModelRef: string | null;
+  defaultEmployeeId: string | null;
+  defaultExecutorId: string | null;
+  defaultWorkingDir: string | null;
+  memoryMode: AgentSessionFolderMemoryMode;
+  hasContextOverrides: boolean;
+}
+
 /** 单个会话文件夹视图（对应后端 `AgentSessionFolderViewDto`）。 */
-export interface AgentSessionFolderViewDto {
+export interface AgentSessionFolderViewDto extends AgentSessionFolderContextFields {
   id: string;
   ownerUserId: number;
   projectId: string | null;
@@ -61,6 +92,24 @@ export interface AgentSessionFolderViewDto {
   sessionIds: string[];
   createdAt: string;
   updatedAt: string;
+}
+
+/** GET /api/agent/session-folders/:id/effective-context 响应视图。 */
+export interface EffectiveSessionFolderContextDto extends AgentSessionFolderContextFields {
+  folderId: string;
+  folderName: string;
+}
+
+/** PATCH /api/agent/session-folders/:id/context 请求体（所有字段可选；传 null 或空数组清空）。 */
+export interface UpdateAgentSessionFolderContextPayload {
+  systemPromptOverride?: string | null;
+  boundKbDocIds?: string[] | null;
+  kbFolderPrefix?: string | null;
+  defaultModelRef?: string | null;
+  defaultEmployeeId?: string | null;
+  defaultExecutorId?: string | null;
+  defaultWorkingDir?: string | null;
+  memoryMode?: AgentSessionFolderMemoryMode | null;
 }
 
 /** 文件夹列表响应信封（对应后端 `AgentSessionFolderListDto`）。 */
@@ -83,10 +132,18 @@ export interface CreateAgentSessionFolderPayload {
   color?: string | null;
   icon?: string | null;
   sortOrder?: number;
+  systemPromptOverride?: string | null;
+  boundKbDocIds?: string[];
+  kbFolderPrefix?: string | null;
+  defaultModelRef?: string | null;
+  defaultEmployeeId?: string | null;
+  defaultExecutorId?: string | null;
+  defaultWorkingDir?: string | null;
+  memoryMode?: AgentSessionFolderMemoryMode;
 }
 
 /** PATCH /api/agent/session-folders/:id 请求体。 */
-export interface UpdateAgentSessionFolderPayload {
+export interface UpdateAgentSessionFolderPayload extends UpdateAgentSessionFolderContextPayload {
   name?: string;
   color?: string | null;
   icon?: string | null;
@@ -130,12 +187,107 @@ function buildListQueryParams(
   return Object.keys(query).length > 0 ? query : undefined;
 }
 
+const UUID_SHAPE_RE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/** UUID 形状校验（与后端 `@IsUuidShape()` 逐字节对齐，不限定 RFC 4122 版本位）。 */
+export function isFolderUuidShape(value: string): boolean {
+  return UUID_SHAPE_RE.test(value.trim());
+}
+
+function isMemoryMode(value: unknown): value is AgentSessionFolderMemoryMode {
+  return (
+    typeof value === 'string' &&
+    (AGENT_SESSION_FOLDER_MEMORY_MODES as readonly string[]).includes(value)
+  );
+}
+
+/** 判断归一化后的文件夹上下文是否存在任意非默认覆盖项（与后端口径一致）。 */
+export function computeHasContextOverrides(ctx: {
+  systemPromptOverride: string | null;
+  boundKbDocIds: readonly string[];
+  kbFolderPrefix: string | null;
+  defaultModelRef: string | null;
+  defaultEmployeeId: string | null;
+  defaultExecutorId: string | null;
+  defaultWorkingDir: string | null;
+  memoryMode: AgentSessionFolderMemoryMode;
+}): boolean {
+  return (
+    ctx.systemPromptOverride !== null ||
+    ctx.boundKbDocIds.length > 0 ||
+    ctx.kbFolderPrefix !== null ||
+    ctx.defaultModelRef !== null ||
+    ctx.defaultEmployeeId !== null ||
+    ctx.defaultExecutorId !== null ||
+    ctx.defaultWorkingDir !== null ||
+    ctx.memoryMode !== 'inherit'
+  );
+}
+
+function normalizeNullableString(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeFolderContext(
+  raw: Partial<AgentSessionFolderContextFields> | null | undefined,
+): AgentSessionFolderContextFields {
+  const systemPromptOverride = normalizeNullableString(raw?.systemPromptOverride);
+  const boundKbDocIds = Array.isArray(raw?.boundKbDocIds)
+    ? raw.boundKbDocIds
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        .map((id) => id.trim())
+        .slice(0, SESSION_FOLDER_CONTEXT_LIMITS.maxBoundKbDocs)
+    : [];
+  const kbFolderPrefix = normalizeNullableString(raw?.kbFolderPrefix);
+  const defaultModelRef = normalizeNullableString(raw?.defaultModelRef);
+  const defaultEmployeeId = normalizeNullableString(raw?.defaultEmployeeId);
+  const defaultExecutorId = normalizeNullableString(raw?.defaultExecutorId);
+  const defaultWorkingDir = normalizeNullableString(raw?.defaultWorkingDir);
+  const memoryMode: AgentSessionFolderMemoryMode = isMemoryMode(raw?.memoryMode)
+    ? raw.memoryMode
+    : 'inherit';
+
+  const base = {
+    systemPromptOverride,
+    boundKbDocIds,
+    kbFolderPrefix,
+    defaultModelRef,
+    defaultEmployeeId,
+    defaultExecutorId,
+    defaultWorkingDir,
+    memoryMode,
+  };
+  return {
+    ...base,
+    hasContextOverrides:
+      typeof raw?.hasContextOverrides === 'boolean'
+        ? raw.hasContextOverrides
+        : computeHasContextOverrides(base),
+  };
+}
+
 function normalizeFolderView(raw: AgentSessionFolderViewDto): AgentSessionFolderViewDto {
   const sessionIds = Array.isArray(raw.sessionIds) ? raw.sessionIds : [];
+  const context = normalizeFolderContext(raw);
   return {
     ...raw,
+    ...context,
     sessionIds,
     sessionCount: typeof raw.sessionCount === 'number' ? raw.sessionCount : sessionIds.length,
+  };
+}
+
+function normalizeEffectiveContext(
+  raw: EffectiveSessionFolderContextDto,
+): EffectiveSessionFolderContextDto {
+  const context = normalizeFolderContext(raw);
+  return {
+    folderId: raw.folderId,
+    folderName: raw.folderName,
+    ...context,
   };
 }
 
@@ -287,6 +439,32 @@ export async function removeSessionFromFolder(
   );
 }
 
+/** 7. GET /api/agent/session-folders/:id/effective-context */
+export async function getSessionFolderEffectiveContext(
+  folderId: string,
+  config?: SessionFolderRequestConfig,
+): Promise<EffectiveSessionFolderContextDto> {
+  const res = await client.get<EffectiveSessionFolderContextDto>(
+    `/agent/session-folders/${encodeURIComponent(folderId)}/effective-context`,
+    config,
+  );
+  return normalizeEffectiveContext(res);
+}
+
+/** 8. PATCH /api/agent/session-folders/:id/context */
+export async function updateSessionFolderContext(
+  folderId: string,
+  dto: UpdateAgentSessionFolderContextPayload,
+  config?: SessionFolderRequestConfig,
+): Promise<AgentSessionFolderViewDto> {
+  const res = await client.patch<AgentSessionFolderViewDto>(
+    `/agent/session-folders/${encodeURIComponent(folderId)}/context`,
+    dto,
+    config,
+  );
+  return normalizeFolderView(res);
+}
+
 export const sessionFoldersApi = {
   list: listSessionFolders,
   create: createSessionFolder,
@@ -294,6 +472,8 @@ export const sessionFoldersApi = {
   remove: deleteSessionFolder,
   addSessions: addSessionsToFolder,
   removeSession: removeSessionFromFolder,
+  getEffectiveContext: getSessionFolderEffectiveContext,
+  updateContext: updateSessionFolderContext,
 };
 
 /* ── 跨组件轻量共享快照（供 SessionFoldersPanel 与各行 SessionMoveToFolderMenu 实时同步） ── */

@@ -1,0 +1,196 @@
+/* Markdown rich code block, fold mask, inline preview, and diagram styles.
+ * Uses ACF design tokens so light & dark themes stay consistent automatically.
+ * No `transition: all`; honors prefers-reduced-motion.
+ */
+
+.acf-md-card {
+  margin: 8px 0;
+  border-radius: 8px;
+  border: 1px solid var(--acf-color-border);
+  overflow: hidden;
+  background: var(--acf-color-surface-raised);
+}
+
+.acf-md-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--acf-color-border);
+  background: var(--acf-color-table-head);
+}
+
+.acf-md-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.acf-md-lang {
+  font-family: var(--acf-font-family-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--acf-color-text-secondary);
+  user-select: none;
+  letter-spacing: 0.01em;
+}
+
+.acf-md-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-family: var(--acf-font-family-mono);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--acf-color-neutral-text);
+  background: var(--acf-color-neutral-bg);
+  border: 1px solid var(--acf-color-neutral-border);
+  user-select: none;
+  white-space: nowrap;
+}
+
+.acf-md-code-body {
+  position: relative;
+  background: var(--acf-color-surface-raised);
+}
+
+.acf-md-code-body--folded {
+  max-height: 286px;
+  overflow: hidden;
+}
+
+.acf-md-code-pre {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: var(--acf-font-family-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-x: auto;
+  color: var(--acf-color-text);
+  background: transparent;
+}
+
+.acf-md-code-pre--wrap {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.acf-md-code-pre--nowrap {
+  white-space: pre;
+  word-break: normal;
+}
+
+.acf-md-code-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 60px;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    var(--acf-color-surface-raised) 86%
+  );
+}
+
+.acf-md-expand-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 0;
+  border-top: 1px solid var(--acf-color-border);
+  background: var(--acf-color-table-head);
+  color: var(--acf-color-link);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--acf-dur-fast) var(--acf-ease),
+    color var(--acf-dur-fast) var(--acf-ease);
+}
+
+.acf-md-expand-bar:hover {
+  background: var(--acf-color-table-row-hover);
+  color: var(--acf-color-link-hover);
+}
+
+.acf-md-expand-bar:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: -2px;
+}
+
+.acf-md-preview-wrap {
+  padding: 8px;
+  background: var(--acf-color-surface);
+}
+
+.acf-md-diagram-stage {
+  position: relative;
+  overflow: auto;
+  max-height: 520px;
+  min-height: 180px;
+  padding: 16px;
+  background-color: var(--acf-color-surface);
+  background-image: radial-gradient(
+    var(--acf-color-border) 1px,
+    transparent 1px
+  );
+  background-size: 16px 16px;
+}
+
+.acf-md-diagram-stage--fullscreen {
+  max-height: 74vh;
+  min-height: 460px;
+}
+
+.acf-md-diagram-canvas {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: fit-content;
+  margin: 0 auto;
+}
+
+.acf-md-diagram-svg {
+  display: block;
+  user-select: text;
+  transition:
+    width var(--acf-dur-fast) var(--acf-ease),
+    height var(--acf-dur-fast) var(--acf-ease);
+}
+
+.acf-md-diagram-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--acf-color-text-secondary);
+  background: var(--acf-color-info-bg);
+  border-bottom: 1px solid var(--acf-color-info-border);
+}
+
+.acf-md-zoom-readout {
+  min-width: 44px;
+  font-family: var(--acf-font-family-mono);
+  font-size: 11px;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-md-expand-bar,
+  .acf-md-diagram-svg {
+    transition: none;
+  }
+}

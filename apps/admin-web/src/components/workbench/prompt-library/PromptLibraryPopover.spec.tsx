@@ -32,10 +32,14 @@ vi.mock('../../../api/promptSnippets', () => ({
   promptSnippetsApi: {
     list: vi.fn(),
     get: vi.fn(),
+    getMacros: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
     remove: vi.fn(),
     render: vi.fn(),
+    listVersions: vi.fn(),
+    diffVersion: vi.fn(),
+    restoreVersion: vi.fn(),
     importLocal: vi.fn(),
   },
 }));

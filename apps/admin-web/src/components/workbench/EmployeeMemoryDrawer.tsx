@@ -184,7 +184,7 @@ function EmployeeMemoryEmpty({ searching }: { searching: boolean }) {
       style={{
         padding: '32px 8px',
         textAlign: 'center',
-        color: 'var(--text-secondary, #888)',
+        color: 'var(--acf-color-text-secondary)',
       }}
     >
       <BookOutlined
@@ -265,7 +265,7 @@ function EmployeeMemoryList({
             data-testid="employee-memory-item"
             style={{
               padding: '10px 0',
-              borderBottom: '1px solid var(--border-color, #f0f0f0)',
+              borderBottom: '1px solid var(--acf-color-border)',
             }}
           >
             <div
@@ -637,7 +637,7 @@ function TeamMemoryEmpty({ noGrant }: { noGrant: boolean }) {
       style={{
         padding: '32px 8px',
         textAlign: 'center',
-        color: 'var(--text-secondary, #888)',
+        color: 'var(--acf-color-text-secondary)',
       }}
     >
       <TeamOutlined
@@ -717,7 +717,7 @@ function TeamMemoryList({
             data-testid="employee-memory-team-item"
             style={{
               padding: '10px 0',
-              borderBottom: '1px solid var(--border-color, #f0f0f0)',
+              borderBottom: '1px solid var(--acf-color-border)',
             }}
           >
             <div

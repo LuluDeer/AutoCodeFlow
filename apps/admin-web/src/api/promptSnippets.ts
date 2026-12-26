@@ -11,6 +11,13 @@ export type PromptSnippetsRequestConfig = Parameters<typeof client.get>[1];
 
 export type PromptSnippetScope = 'private' | 'team';
 export type PromptSnippetQueryScope = 'all' | 'private' | 'team';
+export type PromptSnippetVariableType =
+  | 'text'
+  | 'textarea'
+  | 'select'
+  | 'number'
+  | 'date'
+  | 'boolean';
 
 export interface PromptSnippetVariable {
   name: string;
@@ -18,6 +25,11 @@ export interface PromptSnippetVariable {
   defaultValue?: string;
   required?: boolean;
   placeholder?: string;
+  type?: PromptSnippetVariableType;
+  options?: string[];
+  min?: number;
+  max?: number;
+  pattern?: string;
 }
 
 export interface PromptSnippet {
@@ -66,6 +78,7 @@ export interface CreatePromptSnippetPayload {
   employeeId?: string | null;
   slashCommand?: string | null;
   isPinned?: boolean;
+  commitMessage?: string | null;
 }
 
 export interface UpdatePromptSnippetPayload {
@@ -79,15 +92,125 @@ export interface UpdatePromptSnippetPayload {
   employeeId?: string | null;
   slashCommand?: string | null;
   isPinned?: boolean;
+  commitMessage?: string | null;
+}
+
+export interface RenderPromptSnippetContext {
+  timezone?: string;
+  activeProject?: string;
+  activeEmployee?: string;
+  sessionId?: string;
+  clipboard?: string;
+  selectedText?: string;
 }
 
 export interface RenderPromptSnippetPayload {
   values?: Record<string, string>;
+  context?: RenderPromptSnippetContext;
+}
+
+export interface PromptSnippetValueValidationError {
+  name: string;
+  reason: string;
 }
 
 export interface RenderPromptSnippetResponse {
   rendered: string;
   missingRequired: string[];
+  resolvedMacros?: Record<string, string>;
+  validationErrors?: PromptSnippetValueValidationError[];
+}
+
+export interface PromptSnippetMacroCatalogItem {
+  name: string;
+  token: string;
+  source: 'system' | 'context' | 'client';
+  optional: boolean;
+  description: string;
+  descriptionEn: string;
+  example: string;
+}
+
+export interface PromptSnippetShorthandExample {
+  syntax: string;
+  description: string;
+  descriptionEn: string;
+}
+
+export interface PromptSnippetMacroCatalog {
+  macros: PromptSnippetMacroCatalogItem[];
+  shorthandExamples: PromptSnippetShorthandExample[];
+  supportedVariableTypes: PromptSnippetVariableType[];
+}
+
+export interface PromptSnippetVersion {
+  id: string;
+  snippetId: string;
+  version: number;
+  title: string;
+  content: string;
+  variables: PromptSnippetVariable[];
+  slashCommand: string | null;
+  commitMessage: string | null;
+  authorUserId: number | null;
+  createdAt: string;
+}
+
+export interface ListPromptSnippetVersionsParams {
+  page?: number;
+  pageSize?: number;
+}
+
+export interface PromptSnippetVersionListResponse {
+  snippetId: string;
+  latestVersion: number | null;
+  items: PromptSnippetVersion[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface PromptSnippetDiffLine {
+  kind: 'context' | 'add' | 'remove';
+  content: string;
+  oldLineNumber: number | null;
+  newLineNumber: number | null;
+}
+
+export interface PromptSnippetVersionDiffSide {
+  label: string;
+  version: number | null;
+  title: string;
+  slashCommand: string | null;
+  variables: PromptSnippetVariable[];
+  createdAt: string | null;
+}
+
+export interface PromptSnippetVersionDiffStats {
+  added: number;
+  removed: number;
+  unchanged: number;
+}
+
+export interface PromptSnippetVersionDiffResponse {
+  snippetId: string;
+  compareTo: string;
+  hasChanges: boolean;
+  from: PromptSnippetVersionDiffSide;
+  to: PromptSnippetVersionDiffSide;
+  titleChanged: boolean;
+  slashCommandChanged: boolean;
+  variablesChanged: boolean;
+  stats: PromptSnippetVersionDiffStats;
+  lines: PromptSnippetDiffLine[];
+  unifiedDiff: string;
+}
+
+export interface RestorePromptSnippetVersionResponse {
+  snippet: PromptSnippet;
+  restoredFromVersion: number;
+  newVersion: number;
+  version: PromptSnippetVersion;
 }
 
 export interface ImportLocalPromptEntry {
@@ -155,6 +278,16 @@ export async function listPromptSnippets(
   };
 }
 
+/** GET /api/prompt-snippets/macros：获取支持的内置动态上下文宏与简写示例目录。 */
+export function getPromptSnippetMacros(
+  config?: PromptSnippetsRequestConfig,
+): Promise<PromptSnippetMacroCatalog> {
+  return client.get<PromptSnippetMacroCatalog>(
+    '/prompt-snippets/macros',
+    config,
+  );
+}
+
 /** GET /api/prompt-snippets/:id：获取单条片段详情。 */
 export function getPromptSnippet(
   id: string,
@@ -174,7 +307,7 @@ export function createPromptSnippet(
   return client.post<PromptSnippet>('/prompt-snippets', payload, config);
 }
 
-/** PATCH /api/prompt-snippets/:id：更新片段（仅属主或管理员）。 */
+/** PATCH /api/prompt-snippets/:id：更新片段（仅属主或管理员，并写入版本快照）。 */
 export function updatePromptSnippet(
   id: string,
   payload: UpdatePromptSnippetPayload,
@@ -198,7 +331,7 @@ export async function deletePromptSnippet(
   );
 }
 
-/** POST /api/prompt-snippets/:id/render：按变量值渲染提示词并自增使用计数。 */
+/** POST /api/prompt-snippets/:id/render：按变量值与动态上下文宏渲染提示词并自增使用计数。 */
 export function renderPromptSnippet(
   id: string,
   payload: RenderPromptSnippetPayload = {},
@@ -207,6 +340,72 @@ export function renderPromptSnippet(
   return client.post<RenderPromptSnippetResponse>(
     `/prompt-snippets/${encodeURIComponent(id)}/render`,
     payload,
+    config,
+  );
+}
+
+/** GET /api/prompt-snippets/:id/versions：列出指令片段的不可变历史版本（按版本号倒序）。 */
+export async function listPromptSnippetVersions(
+  id: string,
+  params?: ListPromptSnippetVersionsParams,
+  config?: PromptSnippetsRequestConfig,
+): Promise<PromptSnippetVersionListResponse> {
+  const query: Record<string, number> = {};
+  if (typeof params?.page === 'number' && Number.isFinite(params.page)) {
+    query.page = params.page;
+  }
+  if (typeof params?.pageSize === 'number' && Number.isFinite(params.pageSize)) {
+    query.pageSize = params.pageSize;
+  }
+  const res = await client.get<PromptSnippetVersionListResponse>(
+    `/prompt-snippets/${encodeURIComponent(id)}/versions`,
+    {
+      ...config,
+      params: Object.keys(query).length > 0 ? query : undefined,
+    },
+  );
+  return {
+    snippetId: res?.snippetId ?? id,
+    latestVersion:
+      typeof res?.latestVersion === 'number' ? res.latestVersion : null,
+    items: Array.isArray(res?.items) ? res.items : [],
+    total: typeof res?.total === 'number' ? res.total : 0,
+    page: typeof res?.page === 'number' ? res.page : (params?.page ?? 1),
+    pageSize:
+      typeof res?.pageSize === 'number'
+        ? res.pageSize
+        : (params?.pageSize ?? 20),
+  };
+}
+
+/** GET /api/prompt-snippets/:id/versions/:version/diff：获取指定版本的行级 Diff。 */
+export function diffPromptSnippetVersion(
+  id: string,
+  version: number,
+  compareTo?: string,
+  config?: PromptSnippetsRequestConfig,
+): Promise<PromptSnippetVersionDiffResponse> {
+  const trimmedCompare = compareTo?.trim();
+  return client.get<PromptSnippetVersionDiffResponse>(
+    `/prompt-snippets/${encodeURIComponent(id)}/versions/${encodeURIComponent(String(version))}/diff`,
+    {
+      ...config,
+      params: trimmedCompare ? { compareTo: trimmedCompare } : undefined,
+    },
+  );
+}
+
+/** POST /api/prompt-snippets/:id/versions/:version/restore：回滚到指定历史版本并写入新快照。 */
+export function restorePromptSnippetVersion(
+  id: string,
+  version: number,
+  commitMessage?: string | null,
+  config?: PromptSnippetsRequestConfig,
+): Promise<RestorePromptSnippetVersionResponse> {
+  const trimmedMsg = commitMessage?.trim();
+  return client.post<RestorePromptSnippetVersionResponse>(
+    `/prompt-snippets/${encodeURIComponent(id)}/versions/${encodeURIComponent(String(version))}/restore`,
+    trimmedMsg ? { commitMessage: trimmedMsg } : {},
     config,
   );
 }
@@ -226,9 +425,13 @@ export function importLocalPromptSnippets(
 export const promptSnippetsApi = {
   list: listPromptSnippets,
   get: getPromptSnippet,
+  getMacros: getPromptSnippetMacros,
   create: createPromptSnippet,
   update: updatePromptSnippet,
   remove: deletePromptSnippet,
   render: renderPromptSnippet,
+  listVersions: listPromptSnippetVersions,
+  diffVersion: diffPromptSnippetVersion,
+  restoreVersion: restorePromptSnippetVersion,
   importLocal: importLocalPromptSnippets,
 };

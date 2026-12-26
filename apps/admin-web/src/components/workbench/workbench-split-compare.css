@@ -1,0 +1,805 @@
+/* ============================================================================
+ * Workbench Dual-Pane Resizable Split Compare Styles
+ *
+ * Paired with `WorkbenchSplitComparePane.tsx` and Wave 51 `SplitPaneContainer`
+ * + `LiveStatusPulse`.
+ *
+ * Guardrails:
+ *  - Dual-theme (`:root` + `html[data-theme='dark'], [data-theme='dark']`)
+ *    derived strictly from `--acf-*` / `--cx-*` tokens — zero light-only fills.
+ *  - Explicit non-layout `transition-property` on every transitioned rule
+ *    (NEVER `transition: all`; NEVER width/height/left/top/inset/margin/padding).
+ *  - Complete `@media (prefers-reduced-motion: reduce)` downgrade for every
+ *    keyframe and transition.
+ * ============================================================================ */
+
+:root {
+  --acf-wb-split-dur-snappy: 130ms;
+  --acf-wb-split-dur-base: 200ms;
+  --acf-wb-split-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --acf-wb-split-pane-bg: color-mix(in srgb, var(--acf-color-bg) 52%, var(--acf-color-surface));
+  --acf-wb-split-header-bg: color-mix(in srgb, var(--acf-color-surface) 92%, transparent);
+  --acf-wb-split-subbar-bg: color-mix(in srgb, var(--acf-color-surface-raised) 66%, var(--acf-color-surface));
+  --acf-wb-split-border: var(--cx-border, var(--acf-color-border));
+  --acf-wb-split-border-strong: var(--cx-border-strong, var(--acf-color-border-strong));
+
+  --acf-wb-split-badge-bg: var(--acf-color-accent-soft);
+  --acf-wb-split-badge-border: var(--acf-color-accent-line);
+  --acf-wb-split-badge-ink: var(--acf-color-primary);
+
+  --acf-wb-split-card-bg: var(--acf-color-surface);
+  --acf-wb-split-card-border: var(--acf-color-border);
+  --acf-wb-split-card-shadow: var(--acf-shadow-1);
+  --acf-wb-split-user-bg: color-mix(in srgb, var(--acf-color-accent-soft) 72%, var(--acf-color-surface));
+  --acf-wb-split-user-border: color-mix(in srgb, var(--acf-color-accent-line) 78%, var(--acf-color-border));
+  --acf-wb-split-muted-bg: color-mix(in srgb, var(--acf-color-surface-raised) 74%, var(--acf-color-surface));
+  --acf-wb-split-code-bg: var(--acf-color-surface-raised);
+
+  --acf-wb-split-avatar-user-bg: var(--acf-color-primary);
+  --acf-wb-split-avatar-user-ink: var(--acf-color-on-primary);
+  --acf-wb-split-avatar-assistant-bg: var(--acf-color-accent-soft);
+  --acf-wb-split-avatar-assistant-ink: var(--acf-color-primary);
+  --acf-wb-split-avatar-neutral-bg: var(--acf-color-neutral-bg);
+  --acf-wb-split-avatar-neutral-ink: var(--acf-color-neutral-text);
+
+  --acf-wb-split-conclusion-bg: color-mix(in srgb, var(--acf-color-success-bg) 55%, var(--acf-color-surface));
+  --acf-wb-split-conclusion-border: var(--acf-color-success-border);
+  --acf-wb-split-conclusion-accent: var(--acf-color-success);
+
+  --acf-wb-split-shimmer-track: color-mix(in srgb, var(--acf-color-border) 50%, transparent);
+  --acf-wb-split-shimmer-bar: var(--acf-color-info);
+  --acf-wb-split-skeleton-base: color-mix(in srgb, var(--acf-color-surface-raised) 86%, var(--acf-color-border));
+  --acf-wb-split-skeleton-sheen: color-mix(in srgb, var(--acf-color-surface) 75%, transparent);
+
+  --acf-wb-split-pill-bg: color-mix(in srgb, var(--acf-color-surface) 90%, transparent);
+  --acf-wb-split-pill-border: var(--acf-color-border-strong);
+  --acf-wb-split-pill-shadow: var(--acf-shadow-2);
+
+  --acf-wb-split-close-hover-bg: var(--acf-color-danger-bg);
+  --acf-wb-split-close-hover-ink: var(--acf-color-danger-text);
+  --acf-wb-split-close-hover-border: var(--acf-color-danger-border);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --acf-wb-split-pane-bg: color-mix(in srgb, var(--acf-color-bg) 42%, var(--acf-color-surface));
+  --acf-wb-split-header-bg: color-mix(in srgb, var(--acf-color-surface) 88%, transparent);
+  --acf-wb-split-subbar-bg: color-mix(in srgb, var(--acf-color-surface-raised) 72%, var(--acf-color-surface));
+  --acf-wb-split-border: var(--cx-border, var(--acf-color-border));
+  --acf-wb-split-border-strong: var(--cx-border-strong, var(--acf-color-border-strong));
+
+  --acf-wb-split-badge-bg: var(--acf-color-accent-soft);
+  --acf-wb-split-badge-border: var(--acf-color-accent-line);
+  --acf-wb-split-badge-ink: var(--acf-color-link);
+
+  --acf-wb-split-card-bg: color-mix(in srgb, var(--acf-color-surface-raised) 62%, var(--acf-color-surface));
+  --acf-wb-split-card-border: var(--acf-color-border);
+  --acf-wb-split-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --acf-wb-split-user-bg: color-mix(in srgb, var(--acf-color-accent-soft) 52%, var(--acf-color-surface-raised));
+  --acf-wb-split-user-border: color-mix(in srgb, var(--acf-color-accent-line) 74%, var(--acf-color-border));
+  --acf-wb-split-muted-bg: color-mix(in srgb, var(--acf-color-surface-raised) 86%, var(--acf-color-surface));
+  --acf-wb-split-code-bg: color-mix(in srgb, var(--acf-color-bg) 72%, var(--acf-color-surface));
+
+  --acf-wb-split-avatar-user-bg: var(--acf-color-primary);
+  --acf-wb-split-avatar-user-ink: var(--acf-color-on-primary);
+  --acf-wb-split-avatar-assistant-bg: var(--acf-color-accent-soft);
+  --acf-wb-split-avatar-assistant-ink: var(--acf-color-link);
+  --acf-wb-split-avatar-neutral-bg: var(--acf-color-neutral-bg);
+  --acf-wb-split-avatar-neutral-ink: var(--acf-color-neutral-text);
+
+  --acf-wb-split-conclusion-bg: color-mix(in srgb, var(--acf-color-success-bg) 48%, var(--acf-color-surface-raised));
+  --acf-wb-split-conclusion-border: var(--acf-color-success-border);
+  --acf-wb-split-conclusion-accent: var(--acf-color-success);
+
+  --acf-wb-split-shimmer-track: color-mix(in srgb, var(--acf-color-border) 58%, transparent);
+  --acf-wb-split-shimmer-bar: var(--acf-color-info);
+  --acf-wb-split-skeleton-base: color-mix(in srgb, var(--acf-color-surface-raised) 88%, var(--acf-color-border));
+  --acf-wb-split-skeleton-sheen: rgba(255, 255, 255, 0.08);
+
+  --acf-wb-split-pill-bg: color-mix(in srgb, var(--acf-color-surface-raised) 90%, transparent);
+  --acf-wb-split-pill-border: var(--acf-color-border-strong);
+  --acf-wb-split-pill-shadow: 0 10px 26px -8px rgba(0, 0, 0, 0.65);
+
+  --acf-wb-split-close-hover-bg: var(--acf-color-danger-bg);
+  --acf-wb-split-close-hover-ink: var(--acf-color-danger-text);
+  --acf-wb-split-close-hover-border: var(--acf-color-danger-border);
+}
+
+/* ============================================================================
+ * GPU-Composited Keyframes (`transform` and `opacity` only)
+ * ============================================================================ */
+
+@keyframes acf-wb-split-pane-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes acf-wb-split-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes acf-wb-split-shimmer {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes acf-wb-split-pill-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+/* ============================================================================
+ * SplitPaneContainer Host Integration (Preserves Sticky Composer & Scroll)
+ * ============================================================================ */
+
+.acf-wb-split-compare {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.acf-wb-split-compare__primary,
+.acf-wb-split-compare__secondary-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.acf-wb-split-compare__secondary-wrap {
+  background-color: var(--acf-wb-split-pane-bg);
+}
+
+/* ============================================================================
+ * Secondary Session Pane Shell
+ * ============================================================================ */
+
+.acf-wb-split-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  color: var(--acf-color-text);
+  animation-name: acf-wb-split-pane-in;
+  animation-duration: var(--acf-wb-split-dur-base);
+  animation-timing-function: var(--acf-wb-split-ease);
+}
+
+/* Top live/fetching 2px hairline shimmer */
+.acf-wb-split-shimmer {
+  position: relative;
+  flex-shrink: 0;
+  height: 2px;
+  width: 100%;
+  overflow: hidden;
+  background-color: var(--acf-wb-split-shimmer-track);
+}
+
+.acf-wb-split-shimmer__bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 38%;
+  border-radius: 999px;
+  background-color: var(--acf-wb-split-shimmer-bar);
+  opacity: 0.9;
+  animation: acf-wb-split-shimmer 1.35s var(--acf-wb-split-ease) infinite;
+}
+
+/* ============================================================================
+ * Compact Header & Telemetry Subbar
+ * ============================================================================ */
+
+.acf-wb-split-header {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--acf-wb-split-header-bg);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--acf-wb-split-border);
+  z-index: 2;
+}
+
+.acf-wb-split-header__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  min-width: 0;
+}
+
+.acf-wb-split-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-wb-split-badge-border);
+  background-color: var(--acf-wb-split-badge-bg);
+  color: var(--acf-wb-split-badge-ink);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-semibold);
+  line-height: 1;
+  letter-spacing: 0.01em;
+}
+
+.acf-wb-split-switcher {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.acf-wb-split-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.acf-wb-split-option__main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.acf-wb-split-option__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--acf-font-sm);
+  color: var(--acf-color-text);
+}
+
+.acf-wb-split-option__meta {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-tertiary);
+}
+
+.acf-wb-split-option__primary-tag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background-color: var(--acf-color-neutral-bg);
+  color: var(--acf-color-neutral-text);
+  font-size: 11px;
+  font-weight: var(--acf-fw-medium);
+}
+
+.acf-wb-split-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background-color: var(--acf-color-text-tertiary);
+}
+
+.acf-wb-split-dot--running {
+  background-color: var(--acf-color-info);
+}
+
+.acf-wb-split-dot--warning {
+  background-color: var(--acf-color-warning);
+}
+
+.acf-wb-split-dot--online {
+  background-color: var(--acf-color-success);
+}
+
+.acf-wb-split-dot--error {
+  background-color: var(--acf-color-danger);
+}
+
+.acf-wb-split-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.acf-wb-split-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition-property: transform, opacity, background-color, border-color, color, box-shadow;
+  transition-duration: var(--acf-wb-split-dur-snappy);
+  transition-timing-function: var(--acf-wb-split-ease);
+}
+
+.acf-wb-split-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.acf-wb-split-btn--close:hover:not(:disabled) {
+  background-color: var(--acf-wb-split-close-hover-bg) !important;
+  border-color: var(--acf-wb-split-close-hover-border) !important;
+  color: var(--acf-wb-split-close-hover-ink) !important;
+}
+
+.acf-wb-split-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 12px 6px;
+  background-color: var(--acf-wb-split-subbar-bg);
+  border-top: 1px solid color-mix(in srgb, var(--acf-wb-split-border) 68%, transparent);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.acf-wb-split-subbar__left,
+.acf-wb-split-subbar__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.acf-wb-split-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-secondary);
+  white-space: nowrap;
+}
+
+.acf-wb-split-id-chip {
+  font-family: var(--acf-font-family-mono);
+  font-size: 11px;
+  color: var(--acf-color-text-tertiary);
+  padding: 1px 6px;
+  border-radius: 4px;
+  background-color: var(--acf-color-neutral-bg);
+  border: 1px solid color-mix(in srgb, var(--acf-wb-split-border) 80%, transparent);
+}
+
+/* ============================================================================
+ * Scrollable Transcript Body
+ * ============================================================================ */
+
+.acf-wb-split-body-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.acf-wb-split-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 14px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scrollbar-gutter: stable;
+}
+
+/* ============================================================================
+ * Step Cards & Markdown Stream
+ * ============================================================================ */
+
+.acf-wb-split-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--acf-wb-split-card-border);
+  background-color: var(--acf-wb-split-card-bg);
+  box-shadow: var(--acf-wb-split-card-shadow);
+  min-width: 0;
+  transition-property: border-color, box-shadow, background-color;
+  transition-duration: var(--acf-wb-split-dur-snappy);
+  transition-timing-function: var(--acf-wb-split-ease);
+}
+
+.acf-wb-split-step--animated {
+  animation-name: acf-wb-split-step-in;
+  animation-duration: var(--acf-wb-split-dur-base);
+  animation-timing-function: var(--acf-wb-split-ease);
+  animation-fill-mode: backwards;
+  animation-delay: calc(min(var(--split-step-index, 0), 8) * 20ms);
+}
+
+.acf-wb-split-step:hover {
+  border-color: var(--acf-wb-split-border-strong);
+}
+
+.acf-wb-split-step--user {
+  background-color: var(--acf-wb-split-user-bg);
+  border-color: var(--acf-wb-split-user-border);
+}
+
+.acf-wb-split-step--reasoning,
+.acf-wb-split-step--tool,
+.acf-wb-split-step--system {
+  background-color: var(--acf-wb-split-muted-bg);
+}
+
+.acf-wb-split-step__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.acf-wb-split-step__role-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.acf-wb-split-step__avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  font-size: 12px;
+  background-color: var(--acf-wb-split-avatar-neutral-bg);
+  color: var(--acf-wb-split-avatar-neutral-ink);
+}
+
+.acf-wb-split-step--user .acf-wb-split-step__avatar {
+  background-color: var(--acf-wb-split-avatar-user-bg);
+  color: var(--acf-wb-split-avatar-user-ink);
+}
+
+.acf-wb-split-step--assistant .acf-wb-split-step__avatar {
+  background-color: var(--acf-wb-split-avatar-assistant-bg);
+  color: var(--acf-wb-split-avatar-assistant-ink);
+}
+
+.acf-wb-split-step__role {
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-semibold);
+  color: var(--acf-color-text);
+}
+
+.acf-wb-split-step__seq {
+  font-family: var(--acf-font-family-mono);
+  font-size: 11px;
+  color: var(--acf-color-text-tertiary);
+}
+
+.acf-wb-split-step__time {
+  font-size: 11px;
+  color: var(--acf-color-text-tertiary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.acf-wb-split-step__body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-snug);
+  color: var(--acf-color-text);
+}
+
+.acf-wb-split-reasoning-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--acf-radius-sm);
+  background-color: transparent;
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-xs);
+  cursor: pointer;
+  transition-property: background-color, border-color, color;
+  transition-duration: var(--acf-wb-split-dur-snappy);
+  transition-timing-function: var(--acf-wb-split-ease);
+}
+
+.acf-wb-split-reasoning-toggle:hover {
+  background-color: var(--acf-color-neutral-bg);
+  color: var(--acf-color-text);
+}
+
+.acf-wb-split-reasoning-toggle:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.acf-wb-split-reasoning-chevron {
+  display: inline-flex;
+  transition-property: transform;
+  transition-duration: var(--acf-wb-split-dur-snappy);
+  transition-timing-function: var(--acf-wb-split-ease);
+}
+
+.acf-wb-split-reasoning-chevron--open {
+  transform: rotate(90deg);
+}
+
+/* ============================================================================
+ * Tool Calls Accordion & Conclusion Card
+ * ============================================================================ */
+
+.acf-wb-split-tools {
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--acf-wb-split-border);
+  background-color: var(--acf-wb-split-muted-bg);
+  overflow: hidden;
+}
+
+.acf-wb-split-tool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.acf-wb-split-tool-item {
+  padding: 8px 10px;
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid var(--acf-wb-split-border);
+  background-color: var(--acf-wb-split-card-bg);
+}
+
+.acf-wb-split-tool-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.acf-wb-split-tool-item__name {
+  font-family: var(--acf-font-family-mono);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-semibold);
+  color: var(--acf-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acf-wb-split-tool-item__pre {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  border-radius: var(--acf-radius-sm);
+  background-color: var(--acf-wb-split-code-bg);
+  border: 1px solid color-mix(in srgb, var(--acf-wb-split-border) 75%, transparent);
+  font-family: var(--acf-font-family-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--acf-color-text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 140px;
+  overflow-y: auto;
+}
+
+.acf-wb-split-conclusion {
+  padding: 10px 12px;
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--acf-wb-split-conclusion-border);
+  border-inline-start: 3px solid var(--acf-wb-split-conclusion-accent);
+  background-color: var(--acf-wb-split-conclusion-bg);
+}
+
+.acf-wb-split-conclusion__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-semibold);
+  color: var(--acf-color-success-text);
+}
+
+/* ============================================================================
+ * Loading Skeleton, Empty State & Jump-to-Latest Pill
+ * ============================================================================ */
+
+.acf-wb-split-skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.acf-wb-split-skeleton-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--acf-wb-split-border);
+  background-color: var(--acf-wb-split-card-bg);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.acf-wb-split-skeleton-line {
+  position: relative;
+  overflow: hidden;
+  height: 11px;
+  border-radius: 6px;
+  background-color: var(--acf-wb-split-skeleton-base);
+}
+
+.acf-wb-split-skeleton-line::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--acf-wb-split-skeleton-sheen) 50%,
+    transparent 100%
+  );
+  animation: acf-wb-split-shimmer 1.4s var(--acf-wb-split-ease) infinite;
+}
+
+.acf-wb-split-skeleton-line--short {
+  width: 34%;
+}
+
+.acf-wb-split-skeleton-line--med {
+  width: 72%;
+}
+
+.acf-wb-split-skeleton-line--full {
+  width: 96%;
+}
+
+.acf-wb-split-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-wb-split-empty__icon {
+  font-size: 26px;
+  color: var(--acf-color-text-tertiary);
+  opacity: 0.72;
+}
+
+.acf-wb-split-jump-pill {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-wb-split-pill-border);
+  background-color: var(--acf-wb-split-pill-bg);
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  box-shadow: var(--acf-wb-split-pill-shadow);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  cursor: pointer;
+  animation: acf-wb-split-pill-pop var(--acf-wb-split-dur-snappy) var(--acf-wb-split-ease);
+  transition-property: transform, background-color, border-color, color, box-shadow;
+  transition-duration: var(--acf-wb-split-dur-snappy);
+  transition-timing-function: var(--acf-wb-split-ease);
+}
+
+.acf-wb-split-jump-pill:hover {
+  transform: translate(-50%, -1px);
+  border-color: var(--acf-color-primary);
+  color: var(--acf-color-primary);
+}
+
+.acf-wb-split-jump-pill:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+/* ============================================================================
+ * Container Queries — Keep Switcher Roomy Down to 320px Minimum Pane Width
+ * ============================================================================ */
+
+@container (max-width: 440px) {
+  .acf-wb-split-action-label {
+    display: none;
+  }
+
+  .acf-wb-split-badge-text {
+    display: none;
+  }
+}
+
+@container (max-width: 360px) {
+  .acf-wb-split-header__row {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .acf-wb-split-subbar {
+    padding: 4px 8px 5px;
+  }
+
+  .acf-wb-split-body {
+    padding: 10px 10px 24px;
+  }
+}
+
+/* ============================================================================
+ * Reduced Motion Accessibility Fallback
+ * ============================================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-wb-split-pane,
+  .acf-wb-split-shimmer__bar,
+  .acf-wb-split-step--animated,
+  .acf-wb-split-skeleton-line::after,
+  .acf-wb-split-jump-pill {
+    animation: none !important;
+  }
+
+  .acf-wb-split-btn,
+  .acf-wb-split-step,
+  .acf-wb-split-reasoning-toggle,
+  .acf-wb-split-reasoning-chevron,
+  .acf-wb-split-jump-pill {
+    transition-duration: 0.01ms !important;
+  }
+}

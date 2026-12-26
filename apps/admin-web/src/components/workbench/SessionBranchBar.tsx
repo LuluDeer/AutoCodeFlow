@@ -507,7 +507,7 @@ export default function SessionBranchBar({
               </Tag>
             </Space>
             {branch.isCurrent ? (
-              <CheckOutlined style={{ color: '#1677ff', fontSize: 12 }} />
+              <CheckOutlined style={{ color: 'var(--acf-color-link)', fontSize: 12 }} />
             ) : null}
           </div>
           <Space size={6} wrap style={{ fontSize: 11 }}>

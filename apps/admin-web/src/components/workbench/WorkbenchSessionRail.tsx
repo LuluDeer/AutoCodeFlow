@@ -46,6 +46,27 @@ import SessionRailLoadMore from './session-prefs/SessionRailLoadMore';
 import SessionArchivedGroup from './session-prefs/SessionArchivedGroup';
 import { SessionFoldersPanel, SessionMoveToFolderMenu } from './SessionFoldersPanel';
 import { setSessionDragData } from '../../api/sessionFolders';
+import {
+  SessionBookmarkFilterBar,
+  SessionBookmarkQuickActions,
+} from './SessionBookmarkControls';
+import {
+  EMPTY_SESSION_BOOKMARK_FILTER,
+  SESSION_BOOKMARK_FILTER_PINNED_LABEL,
+  SESSION_BOOKMARK_FILTER_STARRED_LABEL,
+  SESSION_BOOKMARK_GROUP_PINNED_LABEL,
+  createEmptySessionBookmark,
+  isBookmarkFilterActive,
+  isSessionBookmarkEmpty,
+  matchesSessionBookmarkFilter,
+  sessionBookmarkStore,
+  sortSessionsByBookmarkPin,
+  upsertSessionBookmark,
+  type SessionBookmarkFilterValue,
+  type SessionBookmarkView,
+  type SessionBookmarksSnapshot,
+} from '../../api/sessionBookmarks';
+import { showApiError } from '../../utils/error';
 // 状态文案只此一份（statusLabel.ts 的 sessionStatusLabel 是事实标准）。
 // C-12 D1：这里原先有一份私有副本，漂移出两处差异 —— ① 它独有 waiting_approval
 // 分支（已补回模块）；② 未知状态兜底直接回显英文原值 status（现统一为
@@ -118,11 +139,14 @@ interface SessionRowContext {
   activeId: string | null;
   density: SessionRowDensity;
   selectedFolderId: string | null;
+  bookmarksBySessionId: Readonly<Record<string, SessionBookmarkView>>;
+  activeTag: string | null;
   onRestore: (id: string) => void;
   t: TFunction;
   onTogglePin: (id: string) => void;
   onToggleArchive: (id: string, title?: string) => void;
   onRename: (id: string, title: string) => void;
+  onToggleTagFilter: (tag: string) => void;
 }
 
 function SessionRailRow({
@@ -130,13 +154,19 @@ function SessionRailRow({
   activeId,
   density,
   selectedFolderId,
+  bookmarksBySessionId,
+  activeTag,
   onRestore,
   t,
   onTogglePin,
   onToggleArchive,
   onRename,
+  onToggleTagFilter,
 }: SessionRowContext & { view: SessionView<WorkbenchSessionListItem> }) {
   const { item, displayTitle, pinned, archived, customTitle } = view;
+  const bookmark = bookmarksBySessionId[item.sessionId] ?? null;
+  const effectivePinned = pinned || Boolean(bookmark?.pinned);
+  const hasBookmark = Boolean(bookmark && !isSessionBookmarkEmpty(bookmark));
   const tone = statusTone(item.status);
   const active = item.sessionId === activeId;
   const awaiting = item.status === 'waiting_approval';
@@ -145,6 +175,9 @@ function SessionRailRow({
   return (
     <div
       className="cxwb-session-item"
+      data-bookmarked={hasBookmark ? 'true' : 'false'}
+      data-active={active ? 'true' : 'false'}
+      style={bookmark?.color ? { boxShadow: `inset 2.5px 0 0 ${bookmark.color}` } : undefined}
       draggable
       onDragStart={(event) => {
         setSessionDragData(event.dataTransfer, {
@@ -181,18 +214,53 @@ function SessionRailRow({
       <SessionRowMoreMenu
         sessionId={item.sessionId}
         displayTitle={displayTitle}
-        pinned={pinned}
+        pinned={effectivePinned}
         archived={archived}
         customTitle={customTitle}
         onTogglePin={() => onTogglePin(item.sessionId)}
         onToggleArchive={() => onToggleArchive(item.sessionId, displayTitle)}
         onRename={(title) => onRename(item.sessionId, title)}
       />
-      <SessionMoveToFolderMenu
-        sessionId={item.sessionId}
-        currentFolderId={selectedFolderId}
-        size="small"
-      />
+      <div className="cxwb-session-quickbar">
+        {bookmark && bookmark.tags.length > 0 ? (
+          <div className="cxwb-session-quickbar-tags" data-testid={`workbench-rail-tags-${item.sessionId}`}>
+            {bookmark.tags.slice(0, 2).map((tag) => {
+              const tagActive = activeTag === tag;
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  className="cxwb-session-tag-chip"
+                  data-active={tagActive ? 'true' : 'false'}
+                  aria-pressed={tagActive}
+                  title={`#${tag}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onToggleTagFilter(tag);
+                  }}
+                >
+                  #{tag}
+                </button>
+              );
+            })}
+            {bookmark.tags.length > 2 ? (
+              <span className="cxwb-session-tag-more">+{bookmark.tags.length - 2}</span>
+            ) : null}
+          </div>
+        ) : null}
+        <div className="cxwb-session-quickbar-actions">
+          <SessionBookmarkQuickActions
+            sessionId={item.sessionId}
+            size="small"
+            placement="bottomRight"
+          />
+          <SessionMoveToFolderMenu
+            sessionId={item.sessionId}
+            currentFolderId={selectedFolderId}
+            size="small"
+          />
+        </div>
+      </div>
     </div>
   );
 }
@@ -200,21 +268,16 @@ function SessionRailRow({
 function SessionRailGroup({
   label,
   items,
-  activeId,
-  density,
-  selectedFolderId,
-  onRestore,
-  t,
-  onTogglePin,
-  onToggleArchive,
-  onRename,
+  testId,
+  ...rowContext
 }: SessionRowContext & {
   label: string;
   items: SessionView<WorkbenchSessionListItem>[];
+  testId?: string;
 }) {
   if (items.length === 0) return null;
   return (
-    <div className="cxwb-session-group">
+    <div className="cxwb-session-group" data-testid={testId}>
       <div className="cxwb-group-label">
         <span>{label}</span>
         <span className="cxwb-rail-count">{items.length}</span>
@@ -223,14 +286,7 @@ function SessionRailGroup({
         <SessionRailRow
           key={view.item.sessionId}
           view={view}
-          activeId={activeId}
-          density={density}
-          selectedFolderId={selectedFolderId}
-          onRestore={onRestore}
-          t={t}
-          onTogglePin={onTogglePin}
-          onToggleArchive={onToggleArchive}
-          onRename={onRename}
+          {...rowContext}
         />
       ))}
     </div>
@@ -301,7 +357,8 @@ function WorkbenchSessionRailImpl({
   onOpenDiscover,
   onToggleFavorite,
 }: WorkbenchSessionRailProps) { // ALLOW: R40 侧边栏会话筛选与记忆收藏入口集中在同一主组件，函数体略超 300 行阈值
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const searchRef = useRef<InputRef>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
@@ -309,6 +366,12 @@ function WorkbenchSessionRailImpl({
   const [kind, setKind] = useState<SessionKindFilter>('all');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [folderSessionIds, setFolderSessionIds] = useState<string[] | null>(null);
+  const [bookmarks, setBookmarks] = useState<SessionBookmarksSnapshot>(() =>
+    sessionBookmarkStore.getSnapshot(),
+  );
+  const [bookmarkFilter, setBookmarkFilter] = useState<SessionBookmarkFilterValue>(() => ({
+    ...EMPTY_SESSION_BOOKMARK_FILTER,
+  }));
   const [filterOpen, setFilterOpen] = useState(false);
   const [startersOpen, setStartersOpen] = useState(false);
   // 本地视图偏好：初始值同步读 localStorage（坏值 / 不可用由 loader 安全回落默认）。
@@ -320,35 +383,63 @@ function WorkbenchSessionRailImpl({
     [folderSessionIds],
   );
 
+  useEffect(() => sessionBookmarkStore.subscribe(setBookmarks), []);
+
   // 工具带吸顶时可能已滚至列表深处；只在条件改变时回顶，续页不打断阅读。
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [query, status, kind, selectedFolderId]);
+  }, [
+    query,
+    status,
+    kind,
+    selectedFolderId,
+    bookmarkFilter.pinnedOnly,
+    bookmarkFilter.starredOnly,
+    bookmarkFilter.tag,
+  ]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return sessions.filter((item) => {
       if (folderSessionSet && !folderSessionSet.has(item.sessionId)) return false;
+      if (!matchesSessionBookmarkFilter(item.sessionId, bookmarkFilter, bookmarks.bySessionId)) {
+        return false;
+      }
       if (status !== 'all' && item.status !== status) return false;
       if (kind !== 'all' && sessionKindOf(item) !== kind) return false;
       if (!needle) return true;
+      const bookmark = bookmarks.bySessionId[item.sessionId];
       return prefs.overrides[item.sessionId]?.customTitle?.toLowerCase().includes(needle)
         || sessionFallbackTitle(item).toLowerCase().includes(needle)
-        || item.sessionId.toLowerCase().includes(needle);
+        || item.sessionId.toLowerCase().includes(needle)
+        || Boolean(bookmark?.tags.some((tag) => tag.toLowerCase().includes(needle)))
+        || Boolean(bookmark?.note?.toLowerCase().includes(needle));
     });
-  }, [sessions, folderSessionSet, query, status, kind, prefs.overrides]);
+  }, [sessions, folderSessionSet, bookmarkFilter, bookmarks.bySessionId, query, status, kind, prefs.overrides]);
 
   // 排序是纯本地派生：`recent` 按 updatedAt ?? createdAt 倒序（缺失回退 createdAt）；
   // 不改 sessions、不触发请求。
   const ordered = useMemo(() => sortSessionListItems(filtered, preferences.sort), [filtered, preferences.sort]);
 
-  // R40-S8：覆盖态投影——置顶优先，归档项单独入 archived 桶由开关控制展示。
-  const { visible, archived } = useMemo(
-    () => applySessionOverrides(ordered, prefs.overrides),
-    [ordered, prefs.overrides],
+  // 书签置顶优先（按 pinnedAt 倒序，稳定保留未置顶会话相对顺序）。
+  const pinOrdered = useMemo(
+    () => sortSessionsByBookmarkPin(ordered, bookmarks.bySessionId),
+    [ordered, bookmarks.bySessionId],
   );
 
-  const filterActive = Boolean(query.trim()) || status !== 'all' || kind !== 'all' || selectedFolderId !== null;
+  // R40-S8：覆盖态投影——置顶优先，归档项单独入 archived 桶由开关控制展示。
+  const { visible, archived } = useMemo(
+    () => applySessionOverrides(pinOrdered, prefs.overrides),
+    [pinOrdered, prefs.overrides],
+  );
+
+  const bookmarkFilterActive = isBookmarkFilterActive(bookmarkFilter);
+  const filterActive =
+    Boolean(query.trim())
+    || status !== 'all'
+    || kind !== 'all'
+    || selectedFolderId !== null
+    || bookmarkFilterActive;
   const loadingFiltered = filterActive && hasMore && !error && Boolean(onLoadMore);
   const pageFailed = state === 'ready' && hasMore && Boolean(error && onLoadMore);
   useEffect(() => {
@@ -357,8 +448,12 @@ function WorkbenchSessionRailImpl({
 
   const isActiveStatus = (value: string) =>
     value === 'running' || value === 'waiting_input' || value === 'waiting_approval';
-  const activeItems = visible.filter((view) => isActiveStatus(view.item.status));
-  const recentItems = visible.filter((view) => !isActiveStatus(view.item.status));
+  const isPinnedView = (view: SessionView<WorkbenchSessionListItem>) =>
+    Boolean(bookmarks.bySessionId[view.item.sessionId]?.pinned) || view.pinned;
+  const pinnedItems = visible.filter(isPinnedView);
+  const unpinnedVisible = visible.filter((view) => !isPinnedView(view));
+  const activeItems = unpinnedVisible.filter((view) => isActiveStatus(view.item.status));
+  const recentItems = unpinnedVisible.filter((view) => !isActiveStatus(view.item.status));
   const visibleCount = visible.length + (prefs.showArchived ? archived.length : 0);
   const archivedOnly = visibleCount === 0 && archived.length > 0;
   const isEmpty = !error && filtered.length === 0;
@@ -370,6 +465,7 @@ function WorkbenchSessionRailImpl({
     setKind('all');
     setSelectedFolderId(null);
     setFolderSessionIds(null);
+    setBookmarkFilter({ ...EMPTY_SESSION_BOOKMARK_FILTER });
     setFilterOpen(false);
     searchRef.current?.focus();
   };
@@ -383,6 +479,40 @@ function WorkbenchSessionRailImpl({
   overridesRef.current = prefs.overrides;
   const toggleArchiveRef = useRef(prefs.toggleArchive);
   toggleArchiveRef.current = prefs.toggleArchive;
+
+  const handleTogglePin = (sessionId: string) => {
+    const localPinned = Boolean(overridesRef.current[sessionId]?.pinned);
+    const prev =
+      sessionBookmarkStore.getSnapshot().bySessionId[sessionId]
+      ?? createEmptySessionBookmark(sessionId);
+    const nextPinned = !(localPinned || prev.pinned);
+    if (localPinned) {
+      prefs.togglePin(sessionId);
+    }
+    if (!nextPinned && !prev.pinned) return;
+    const optimistic: SessionBookmarkView = {
+      ...prev,
+      pinned: nextPinned,
+      pinnedAt: nextPinned ? new Date().toISOString() : null,
+      updatedAt: new Date().toISOString(),
+    };
+    sessionBookmarkStore.upsert(optimistic, isSessionBookmarkEmpty(optimistic));
+    void upsertSessionBookmark(sessionId, { pinned: nextPinned })
+      .then((res) => {
+        sessionBookmarkStore.upsert(res, res.cleanedUp);
+      })
+      .catch((err) => {
+        sessionBookmarkStore.upsert(prev, isSessionBookmarkEmpty(prev));
+        showApiError(err);
+      });
+  };
+
+  const handleToggleTagFilter = (tag: string) => {
+    setBookmarkFilter((prev) => ({
+      ...prev,
+      tag: prev.tag === tag ? null : tag,
+    }));
+  };
 
   const handleToggleArchive = (sessionId: string, title?: string) => {
     const wasArchived = Boolean(overridesRef.current[sessionId]?.archived);
@@ -404,15 +534,28 @@ function WorkbenchSessionRailImpl({
     }
   };
 
+  const pinnedGroupLabel = isEn
+    ? SESSION_BOOKMARK_GROUP_PINNED_LABEL.en
+    : SESSION_BOOKMARK_GROUP_PINNED_LABEL.zh;
+  const pinnedFilterLabel = isEn
+    ? SESSION_BOOKMARK_FILTER_PINNED_LABEL.en
+    : SESSION_BOOKMARK_FILTER_PINNED_LABEL.zh;
+  const starredFilterLabel = isEn
+    ? SESSION_BOOKMARK_FILTER_STARRED_LABEL.en
+    : SESSION_BOOKMARK_FILTER_STARRED_LABEL.zh;
+
   const rowContext: SessionRowContext = {
     activeId,
     density: preferences.density,
     selectedFolderId,
+    bookmarksBySessionId: bookmarks.bySessionId,
+    activeTag: bookmarkFilter.tag,
     onRestore,
     t,
-    onTogglePin: prefs.togglePin,
+    onTogglePin: handleTogglePin,
     onToggleArchive: handleToggleArchive,
     onRename: prefs.rename,
+    onToggleTagFilter: handleToggleTagFilter,
   };
 
   // 搜会话时结果先于员工区展示；保留同一个 key，避免重置员工收藏等局部状态。
@@ -503,10 +646,20 @@ function WorkbenchSessionRailImpl({
               aria-label={t('workbench.session.search')}
             />
 
+            <SessionBookmarkFilterBar
+              value={bookmarkFilter}
+              onChange={setBookmarkFilter}
+              hideClearButton
+              silentLoadError
+            />
+
             {filterActive ? (
               <div className="cxwb-rail-active-filters" data-testid="workbench-rail-active-filters">
                 <span className="cxwb-rail-filter-summary" role="status">
                   {selectedFolderId !== null && <span>{t('workbench.rail.folderFilterLabel')}</span>}
+                  {bookmarkFilter.pinnedOnly && <span>{pinnedFilterLabel}</span>}
+                  {bookmarkFilter.starredOnly && <span>{starredFilterLabel}</span>}
+                  {bookmarkFilter.tag && <span>#{bookmarkFilter.tag}</span>}
                   {status !== 'all' && <span>{sessionStatusLabel(t, status)}</span>}
                   {kind !== 'all' && <span>{kindLabel(t, kind)}</span>}
                   {!loadingFiltered && !error && !archivedOnly && (
@@ -676,6 +829,12 @@ function WorkbenchSessionRailImpl({
               </div>
             ) : null}
 
+            <SessionRailGroup
+              label={pinnedGroupLabel}
+              items={pinnedItems}
+              testId="workbench-rail-group-pinned"
+              {...rowContext}
+            />
             <SessionRailGroup label={t('workbench.session.groupActive')} items={activeItems} {...rowContext} />
             <SessionRailGroup label={t('workbench.session.recent')} items={recentItems} {...rowContext} />
             <SessionArchivedGroup show={prefs.showArchived && archived.length > 0}>

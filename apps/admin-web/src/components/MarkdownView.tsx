@@ -14,9 +14,22 @@ import {
 import { FONT_STACKS } from '../theme/tokens';
 import { copyText } from '../utils/clipboard';
 import { message } from '../utils/toast';
-import DiffCodePreview from './rich-preview/DiffCodePreview';
+import CodeBlockCard from './markdown/CodeBlockCard';
+import CitationPill, {
+  type CitationScoreTier,
+  type CitationSensitivity,
+  type CitationSourceKind,
+  type MarkdownCitationItem,
+} from './markdown/CitationPill';
 import { useRichPreviewI18n } from './rich-preview/rich-preview-i18n';
 import '../i18n';
+
+export type {
+  CitationScoreTier,
+  CitationSensitivity,
+  CitationSourceKind,
+  MarkdownCitationItem,
+};
 
 const { Text, Paragraph } = Typography;
 
@@ -26,15 +39,104 @@ const LONG_CHARS = 280;
 const COLLAPSED_HEIGHT = 180;
 const EXPANDED_HEIGHT = 520;
 
-const DIFF_LANGS = new Set(['diff', 'patch', 'udiff']);
+/** 行内引用标记：`[1]` 或 `[1#2]`（仅数字编号，避免误伤普通方括号）。 */
+const CITATION_MARKER_RE = /\[(\d{1,3})(?:#(\d{1,3}))?\]/g;
 
 type TokenSet = ReturnType<typeof theme.useToken>['token'];
+
+interface CitationRenderContext {
+  byIndex: Map<number, MarkdownCitationItem>;
+  byIndexPart: Map<string, MarkdownCitationItem>;
+  onSelect?: (citation: MarkdownCitationItem) => void;
+}
+
+function buildCitationContext(
+  citations: MarkdownCitationItem[] | undefined,
+  onSelect: ((citation: MarkdownCitationItem) => void) | undefined,
+): CitationRenderContext | null {
+  if (!citations || citations.length === 0) return null;
+  const byIndex = new Map<number, MarkdownCitationItem>();
+  const byIndexPart = new Map<string, MarkdownCitationItem>();
+  for (const item of citations) {
+    if (!Number.isInteger(item.index) || item.index < 1) continue;
+    if (!byIndex.has(item.index)) byIndex.set(item.index, item);
+    if (typeof item.part === 'number' && Number.isInteger(item.part) && item.part >= 1) {
+      byIndexPart.set(`${item.index}#${item.part}`, item);
+    }
+    if (
+      typeof item.ordinal === 'number' &&
+      Number.isInteger(item.ordinal) &&
+      item.ordinal >= 1 &&
+      !byIndexPart.has(`${item.index}#${item.ordinal}`)
+    ) {
+      byIndexPart.set(`${item.index}#${item.ordinal}`, item);
+    }
+  }
+  if (byIndex.size === 0) return null;
+  return { byIndex, byIndexPart, onSelect };
+}
+
+/** 将纯文本中的 `[n]` / `[n#p]` 替换为可点击引用胶囊；未命中的标记保持原样。 */
+function renderTextWithCitations(
+  text: string,
+  keyPrefix: string,
+  ctx: CitationRenderContext,
+): React.ReactNode {
+  if (!text.includes('[')) return <span key={keyPrefix}>{text}</span>;
+
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let matchIndex = 0;
+  const re = new RegExp(CITATION_MARKER_RE.source, 'g');
+  let match: RegExpExecArray | null;
+
+  while ((match = re.exec(text)) !== null) {
+    const idx = Number(match[1]);
+    const part = match[2] !== undefined ? Number(match[2]) : undefined;
+    const exactPartHit =
+      part !== undefined ? ctx.byIndexPart.get(`${idx}#${part}`) : undefined;
+    const matched = exactPartHit ?? ctx.byIndex.get(idx);
+    if (!matched) continue;
+
+    if (match.index > lastIndex) {
+      parts.push(
+        <span key={`${keyPrefix}-t${matchIndex}`}>
+          {text.slice(lastIndex, match.index)}
+        </span>,
+      );
+    }
+
+    const resolved =
+      part !== undefined && !exactPartHit && matched.part !== part
+        ? { ...matched, part }
+        : matched;
+    parts.push(
+      <CitationPill
+        key={`${keyPrefix}-c${matchIndex}`}
+        citation={resolved}
+        part={part}
+        label={match[0]}
+        onSelect={ctx.onSelect}
+      />,
+    );
+    lastIndex = match.index + match[0].length;
+    matchIndex += 1;
+  }
+
+  if (matchIndex === 0) return <span key={keyPrefix}>{text}</span>;
+  if (lastIndex < text.length) {
+    parts.push(<span key={`${keyPrefix}-tail`}>{text.slice(lastIndex)}</span>);
+  }
+  return parts;
+}
 
 /** 行内 AST → React 节点；文本默认由 React 转义，外链经协议白名单二次校验。 */
 function renderInline(
   nodes: InlineNode[],
   keyPrefix: string,
   token: TokenSet,
+  citationCtx: CitationRenderContext | null,
+  insideLink = false,
 ): React.ReactNode {
   return nodes.map((node, idx) => {
     const key = `${keyPrefix}-${idx}`;
@@ -46,15 +148,31 @@ function renderInline(
           </Text>
         );
       case 'bold':
-        return <strong key={key}>{renderInline(node.children, `${key}-b`, token)}</strong>;
+        return (
+          <strong key={key}>
+            {renderInline(node.children, `${key}-b`, token, citationCtx, insideLink)}
+          </strong>
+        );
       case 'italic':
-        return <em key={key}>{renderInline(node.children, `${key}-i`, token)}</em>;
+        return (
+          <em key={key}>
+            {renderInline(node.children, `${key}-i`, token, citationCtx, insideLink)}
+          </em>
+        );
       case 'strike':
-        return <del key={key}>{renderInline(node.children, `${key}-s`, token)}</del>;
+        return (
+          <del key={key}>
+            {renderInline(node.children, `${key}-s`, token, citationCtx, insideLink)}
+          </del>
+        );
       case 'link': {
         const safeHref = sanitizeUrl(node.href);
         if (!safeHref) {
-          return <span key={key}>{renderInline(node.children, `${key}-t`, token)}</span>;
+          return (
+            <span key={key}>
+              {renderInline(node.children, `${key}-t`, token, citationCtx, insideLink)}
+            </span>
+          );
         }
         return (
           <a
@@ -69,128 +187,29 @@ function renderInline(
               wordBreak: 'break-word',
             }}
           >
-            {renderInline(node.children, `${key}-l`, token)}
+            {renderInline(node.children, `${key}-l`, token, citationCtx, true)}
           </a>
         );
       }
       default:
+        if (citationCtx && !insideLink) {
+          return renderTextWithCitations(node.text, key, citationCtx);
+        }
         return <span key={key}>{node.text}</span>;
     }
   });
-}
-
-function CodeBlockCard({
-  lang,
-  text,
-  token,
-}: {
-  lang: string;
-  text: string;
-  token: TokenSet;
-}) {
-  const { t } = useTranslation();
-  const { rt } = useRichPreviewI18n();
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    };
-  }, []);
-
-  if (DIFF_LANGS.has(lang.toLowerCase())) {
-    return (
-      <div style={{ margin: '8px 0' }}>
-        <DiffCodePreview content={text} compact maxHeight={360} />
-      </div>
-    );
-  }
-
-  const handleCopy = async () => {
-    const ok = await copyText(text);
-    if (ok) {
-      setCopied(true);
-      message.success(rt('richPreview.copied'));
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => setCopied(false), 1800);
-    } else {
-      message.error(t('common.copyFailed'));
-    }
-  };
-
-  return (
-    <div
-      data-testid="markdown-code-block"
-      data-lang={lang || 'text'}
-      style={{
-        margin: '8px 0',
-        borderRadius: 8,
-        border: `1px solid ${token.colorBorderSecondary}`,
-        overflow: 'hidden',
-        background: token.colorFillQuaternary,
-      }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          padding: '4px 10px',
-          borderBottom: `1px solid ${token.colorBorderSecondary}`,
-          background: token.colorFillTertiary,
-        }}
-      >
-        <Text
-          type="secondary"
-          style={{
-            fontFamily: FONT_STACKS.mono,
-            fontSize: 11,
-            fontWeight: 500,
-            userSelect: 'none',
-          }}
-        >
-          {lang || 'text'}
-        </Text>
-        <Tooltip title={rt('richPreview.copyCode')}>
-          <Button
-            size="small"
-            type="text"
-            data-testid="markdown-code-copy-btn"
-            style={{ height: 22, paddingInline: 6, fontSize: 12 }}
-            icon={copied ? <CheckOutlined style={{ color: token.colorSuccess }} /> : <CopyOutlined />}
-            onClick={() => void handleCopy()}
-          >
-            {copied ? rt('richPreview.copied') : rt('richPreview.copy')}
-          </Button>
-        </Tooltip>
-      </div>
-      <pre
-        style={{
-          margin: 0,
-          padding: '10px 12px',
-          fontFamily: FONT_STACKS.mono,
-          fontSize: 12,
-          lineHeight: 1.55,
-          overflowX: 'auto',
-          color: token.colorText,
-        }}
-      >
-        <code>{text}</code>
-      </pre>
-    </div>
-  );
 }
 
 function GfmTableCard({
   block,
   keyPrefix,
   token,
+  citationCtx,
 }: {
   block: Extract<MarkdownBlock, { type: 'table' }>;
   keyPrefix: string;
   token: TokenSet;
+  citationCtx: CitationRenderContext | null;
 }) {
   const { t } = useTranslation();
   const { rt } = useRichPreviewI18n();
@@ -320,7 +339,7 @@ function GfmTableCard({
                         : undefined,
                   }}
                 >
-                  {renderInline(headerNodes, `${keyPrefix}-th-${colIdx}`, token)}
+                  {renderInline(headerNodes, `${keyPrefix}-th-${colIdx}`, token, citationCtx)}
                 </th>
               ))}
             </tr>
@@ -352,7 +371,7 @@ function GfmTableCard({
                           : undefined,
                     }}
                   >
-                    {renderInline(cellNodes, `${keyPrefix}-td-${rowIdx}-${colIdx}`, token)}
+                    {renderInline(cellNodes, `${keyPrefix}-td-${rowIdx}-${colIdx}`, token, citationCtx)}
                   </td>
                 ))}
               </tr>
@@ -368,14 +387,23 @@ function renderBlock(
   block: MarkdownBlock,
   idx: number,
   token: TokenSet,
+  citationCtx: CitationRenderContext | null,
   keyPrefix = 'block',
 ): React.ReactNode {
   const key = `${keyPrefix}-${idx}`;
   switch (block.type) {
     case 'code':
-      return <CodeBlockCard key={key} lang={block.lang} text={block.text} token={token} />;
+      return <CodeBlockCard key={key} lang={block.lang} text={block.text} />;
     case 'table':
-      return <GfmTableCard key={key} block={block} keyPrefix={key} token={token} />;
+      return (
+        <GfmTableCard
+          key={key}
+          block={block}
+          keyPrefix={key}
+          token={token}
+          citationCtx={citationCtx}
+        />
+      );
     case 'heading': {
       const level = Math.min(block.level, 6);
       const fontSize =
@@ -390,7 +418,7 @@ function renderBlock(
             color: token.colorText,
           }}
         >
-          {renderInline(block.children, `${key}-h`, token)}
+          {renderInline(block.children, `${key}-h`, token, citationCtx)}
         </div>
       );
     }
@@ -408,7 +436,7 @@ function renderBlock(
           }}
         >
           {block.children.map((child, childIdx) =>
-            renderBlock(child, childIdx, token, `${key}-q`),
+            renderBlock(child, childIdx, token, citationCtx, `${key}-q`),
           )}
         </blockquote>
       );
@@ -427,7 +455,7 @@ function renderBlock(
       return (
         <ul key={key} style={{ margin: '6px 0', paddingLeft: 20 }}>
           {block.items.map((item, i) => (
-            <li key={i}>{renderInline(item, `${key}-u${i}`, token)}</li>
+            <li key={i}>{renderInline(item, `${key}-u${i}`, token, citationCtx)}</li>
           ))}
         </ul>
       );
@@ -435,14 +463,14 @@ function renderBlock(
       return (
         <ol key={key} style={{ margin: '6px 0', paddingLeft: 20 }}>
           {block.items.map((item, i) => (
-            <li key={i}>{renderInline(item, `${key}-o${i}`, token)}</li>
+            <li key={i}>{renderInline(item, `${key}-o${i}`, token, citationCtx)}</li>
           ))}
         </ol>
       );
     default:
       return (
         <Paragraph key={key} style={{ margin: '6px 0' }}>
-          {renderInline(block.children, `${key}-p`, token)}
+          {renderInline(block.children, `${key}-p`, token, citationCtx)}
         </Paragraph>
       );
   }
@@ -454,20 +482,31 @@ export interface MarkdownViewProps {
   style?: React.CSSProperties;
   /** 禁用长文自动折叠（产物预览弹窗等全高容器使用；默认 false 保持工作台/任务详情原有折叠体验） */
   disableCollapse?: boolean;
+  /** 可选行内引用来源列表；提供非空数组时将正文中的 `[n]` / `[n#p]` 解析为交互式引用胶囊。 */
+  citations?: MarkdownCitationItem[];
+  /** 点击行内引用胶囊时的回调（例如在右侧检查面板停靠预览来源）。 */
+  onSelectCitation?: (citation: MarkdownCitationItem) => void;
 }
 
 /**
- * 安全 Markdown 渲染组件：支持 GFM 表格（对齐 + 一键复制 TSV/CSV）、代码块
- * （语言标签 + 复制 + diff/patch 自动红绿行号高亮）、安全外链白名单与长文折叠。
+ * 安全 Markdown 渲染组件：支持 GFM 表格（对齐 + 一键复制 TSV/CSV）、增强代码块
+ * （>18 行折叠 + 软换行 + 复制 + diff 自动高亮 + 内联沙箱 HTML/SVG 预览 + 离线 Mermaid 流程图/时序图）、
+ * 安全外链白名单、可选行内引用胶囊（`[n]` / `[n#p]`）与长文折叠。
  */
 function MarkdownViewImpl({
   source,
   style,
   disableCollapse = false,
+  citations,
+  onSelectCitation,
 }: MarkdownViewProps) {
   const { t } = useTranslation();
   const { token } = theme.useToken();
   const blocks = useMemo(() => parseMarkdown(source), [source]);
+  const citationCtx = useMemo(
+    () => buildCitationContext(citations, onSelectCitation),
+    [citations, onSelectCitation],
+  );
   const long = !disableCollapse && (blocks.length > LONG_BLOCKS || source.length > LONG_CHARS);
   const [expanded, setExpanded] = useState(false);
 
@@ -485,7 +524,7 @@ function MarkdownViewImpl({
               }
         }
       >
-        {blocks.map((block, idx) => renderBlock(block, idx, token))}
+        {blocks.map((block, idx) => renderBlock(block, idx, token, citationCtx))}
       </div>
       {long && (
         <Button

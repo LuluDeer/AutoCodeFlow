@@ -280,7 +280,7 @@ export default function ExperienceHub({ employeeId }: ExperienceHubProps) {
                 data-testid="memory-hub-experience-item"
                 style={{
                   padding: '10px 0',
-                  borderBottom: '1px solid var(--border-color, #f0f0f0)',
+                  borderBottom: '1px solid var(--acf-color-border)',
                 }}
               >
                 <div

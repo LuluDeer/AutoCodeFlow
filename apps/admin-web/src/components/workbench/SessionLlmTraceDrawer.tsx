@@ -41,6 +41,7 @@ import {
   getSessionLlmTrace,
   type LlmTraceCallItem,
   type SessionLlmTraceResponse,
+  type TraceStepSummary,
 } from '../../api/sessionDiagnostics';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { getErrMsg } from '../../utils/error';
@@ -53,6 +54,7 @@ const SessionReplayDiffModal = lazy(() => import('./SessionReplayDiffModal'));
 const SessionTraceWaterfallChart = lazy(() => import('./SessionTraceWaterfallChart'));
 
 const { Text } = Typography;
+const EMPTY_STEPS: readonly TraceStepSummary[] = [];
 
 export interface SessionLlmTraceDrawerProps {
   /** 当前检查的 Agent 会话 ID（UUID）；null 时展示未选中引导态。 */
@@ -1065,7 +1067,7 @@ export default function SessionLlmTraceDrawer({
             open
             onClose={() => setReplayTarget(null)}
             initialStepSeq={replayTarget.stepSeq}
-            steps={data?.steps ?? []}
+            steps={data?.steps ?? EMPTY_STEPS}
             sourceCall={replayTarget.sourceCall}
           />
         </Suspense>

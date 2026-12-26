@@ -87,7 +87,7 @@ function TaskBoardEmpty({ noGrant }: { noGrant: boolean }) {
   return (
     <div
       data-testid={noGrant ? 'employee-task-board-no-grant' : 'employee-task-board-empty'}
-      style={{ padding: '32px 8px', textAlign: 'center', color: 'var(--text-secondary, #888)' }}
+      style={{ padding: '32px 8px', textAlign: 'center', color: 'var(--acf-color-text-secondary)' }}
     >
       <div style={{ fontSize: 14, marginBottom: 4 }}>
         {noGrant ? t('workbench.taskBoard.noGrant') : t('workbench.taskBoard.empty')}
@@ -164,7 +164,7 @@ function TaskBoardList({
             }}
             style={{
               padding: '10px 0',
-              borderBottom: '1px solid var(--border-color, #f0f0f0)',
+              borderBottom: '1px solid var(--acf-color-border)',
               cursor: 'pointer',
             }}
           >
@@ -267,7 +267,7 @@ function TaskBoardCreateForm({
         <div
           role="alert"
           data-testid="employee-task-board-create-invalid-json"
-          style={{ color: 'var(--color-error, #ff4d4f)', fontSize: 12, marginTop: 4 }}
+          style={{ color: 'var(--acf-color-danger)', fontSize: 12, marginTop: 4 }}
         >
           {t('workbench.taskBoard.invalidJson')}
         </div>
@@ -385,7 +385,7 @@ function TaskBoardEditDialog({
           <div
             role="alert"
             data-testid="employee-task-board-edit-invalid-json"
-            style={{ color: 'var(--color-error, #ff4d4f)', fontSize: 12, marginTop: 4 }}
+            style={{ color: 'var(--acf-color-danger)', fontSize: 12, marginTop: 4 }}
           >
             {t('workbench.taskBoard.invalidJson')}
           </div>

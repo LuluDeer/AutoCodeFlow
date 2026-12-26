@@ -274,7 +274,7 @@ export default function AggregatedMemorySection({
                       data-testid="memory-hub-item"
                       style={{
                         padding: '10px 0',
-                        borderBottom: '1px solid var(--border-color, #f0f0f0)',
+                        borderBottom: '1px solid var(--acf-color-border)',
                       }}
                     >
                       <div

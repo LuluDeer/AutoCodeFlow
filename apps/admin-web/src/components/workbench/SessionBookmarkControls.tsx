@@ -37,6 +37,8 @@ import {
   MAX_SESSION_BOOKMARK_TAG_LENGTH,
   MAX_SESSION_BOOKMARK_TAGS,
   SESSION_BOOKMARK_COLOR_PRESETS,
+  SESSION_BOOKMARK_FILTER_PINNED_LABEL,
+  SESSION_BOOKMARK_FILTER_STARRED_LABEL,
   aggregateSessionBookmarkTagCounts,
   batchTagSessionBookmarks,
   createEmptySessionBookmark,
@@ -183,6 +185,10 @@ export interface SessionBookmarkFilterBarProps {
   autoLoad?: boolean;
   /** 折叠态最多展示的高频标签数量，默认 `8`。 */
   maxVisibleTags?: number;
+  /** 隐藏内联清除按钮（宿主已有统一激活筛选条时使用），默认 `false`。 */
+  hideClearButton?: boolean;
+  /** 后台加载失败时不渲染 `role="alert"` 报错块，改以轻量重试图标兜底，默认 `false`。 */
+  silentLoadError?: boolean;
   /** 初次加载或重试成功后回调，便于外部接线保存快照。 */
   onBookmarksLoaded?: (res: SessionBookmarkListResponse) => void;
   className?: string;
@@ -1239,6 +1245,8 @@ export function SessionBookmarkFilterBar({
   loading: propLoading,
   autoLoad = true,
   maxVisibleTags = 8,
+  hideClearButton = false,
+  silentLoadError = false,
   onBookmarksLoaded,
   className,
 }: SessionBookmarkFilterBarProps) {
@@ -1254,45 +1262,47 @@ export function SessionBookmarkFilterBar({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tagsExpanded, setTagsExpanded] = useState(false);
 
-  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+  const reqSeqRef = useRef(0);
   const onLoadedRef = useRef(onBookmarksLoaded);
   onLoadedRef.current = onBookmarksLoaded;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => sessionBookmarkStore.subscribe(setShared), []);
 
   const hasExternalSource = propBookmarks !== undefined && propTagCounts !== undefined;
 
-  const fetchBookmarks = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setFetching(true);
-    setLoadError(null);
-    try {
-      const res = await listSessionBookmarks(undefined, {
-        signal: controller.signal,
-        skipGlobalToast: true,
-      });
-      if (controller.signal.aborted) return;
-      sessionBookmarkStore.publish(res);
-      onLoadedRef.current?.(res);
-    } catch (err) {
-      if (controller.signal.aborted || isAbortedRequest(err)) return;
-      setLoadError(bi('书签加载失败', 'Failed to load bookmarks'));
-    } finally {
-      if (!controller.signal.aborted) {
-        setFetching(false);
+  const fetchBookmarks = useCallback(
+    async (force = false) => {
+      const seq = ++reqSeqRef.current;
+      setFetching(true);
+      setLoadError(null);
+      try {
+        const snap = await sessionBookmarkStore.ensureLoaded({ force });
+        if (!mountedRef.current || seq !== reqSeqRef.current) return;
+        onLoadedRef.current?.({ items: snap.items, tagCounts: snap.tagCounts });
+      } catch (err) {
+        if (!mountedRef.current || seq !== reqSeqRef.current || isAbortedRequest(err)) return;
+        setLoadError(bi('书签加载失败', 'Failed to load bookmarks'));
+      } finally {
+        if (mountedRef.current && seq === reqSeqRef.current) {
+          setFetching(false);
+        }
       }
-    }
-  }, [bi]);
+    },
+    [bi],
+  );
 
   useEffect(() => {
-    if (!autoLoad || hasExternalSource) return undefined;
-    if (sessionBookmarkStore.getSnapshot().loaded) return undefined;
-    void fetchBookmarks();
-    return () => {
-      abortRef.current?.abort();
-    };
+    if (!autoLoad || hasExternalSource) return;
+    if (sessionBookmarkStore.getSnapshot().loaded) return;
+    void fetchBookmarks(false);
   }, [autoLoad, hasExternalSource, fetchBookmarks]);
 
   const effectiveItems = propBookmarks ?? shared.items;
@@ -1371,7 +1381,7 @@ export function SessionBookmarkFilterBar({
           ) : (
             <PushpinOutlined style={{ fontSize: 11 }} aria-hidden />
           )}
-          <span>{bi('置顶', 'Pinned')}</span>
+          <span>{bi(SESSION_BOOKMARK_FILTER_PINNED_LABEL.zh, SESSION_BOOKMARK_FILTER_PINNED_LABEL.en)}</span>
           <span
             data-testid="session-bookmark-filter-pinned-count"
             style={{
@@ -1403,7 +1413,7 @@ export function SessionBookmarkFilterBar({
           ) : (
             <StarOutlined style={{ fontSize: 11 }} aria-hidden />
           )}
-          <span>{bi('星标', 'Starred')}</span>
+          <span>{bi(SESSION_BOOKMARK_FILTER_STARRED_LABEL.zh, SESSION_BOOKMARK_FILTER_STARRED_LABEL.en)}</span>
           <span
             data-testid="session-bookmark-filter-starred-count"
             style={{
@@ -1426,7 +1436,28 @@ export function SessionBookmarkFilterBar({
           </span>
         ) : null}
 
-        {filterActive ? (
+        {silentLoadError && loadError && !effectiveLoading ? (
+          <Tooltip title={bi('书签加载失败，点击重试', 'Failed to load bookmarks, click to retry')}>
+            <button
+              type="button"
+              className="acf-bm-icon-btn"
+              data-testid="session-bookmark-filter-retry"
+              aria-label={bi('重试加载书签', 'Retry loading bookmarks')}
+              onClick={() => void fetchBookmarks(true)}
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: token.borderRadiusSM,
+                color: token.colorTextTertiary,
+                transition: reducedMotion ? 'none' : undefined,
+              }}
+            >
+              <ReloadOutlined style={{ fontSize: 11 }} aria-hidden />
+            </button>
+          </Tooltip>
+        ) : null}
+
+        {!hideClearButton && filterActive ? (
           <button
             type="button"
             className="acf-bm-pill"
@@ -1447,7 +1478,7 @@ export function SessionBookmarkFilterBar({
         ) : null}
       </div>
 
-      {loadError && !effectiveLoading ? (
+      {!silentLoadError && loadError && !effectiveLoading ? (
         <div
           role="alert"
           data-testid="session-bookmark-filter-error"
@@ -1470,7 +1501,7 @@ export function SessionBookmarkFilterBar({
             size="small"
             icon={<ReloadOutlined aria-hidden />}
             data-testid="session-bookmark-filter-retry"
-            onClick={() => void fetchBookmarks()}
+            onClick={() => void fetchBookmarks(true)}
             style={{ padding: 0, height: 'auto', fontSize: 11 }}
           >
             {bi('重试', 'Retry')}
