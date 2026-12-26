@@ -1,0 +1,446 @@
+/**
+ * Enterprise Notification Templates Console (.acf-nt-page)
+ * Scoped layout & surface polish; theme colors derive from Ant Design 6 tokens.
+ */
+
+.acf-nt-page {
+  width: 100%;
+}
+
+/* ── Summary Strip ──────────────────────────────────────────────────────── */
+
+.acf-nt-summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.acf-nt-summary-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.acf-nt-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+/* ── 3-Pane Workspace Grid ──────────────────────────────────────────────── */
+
+.acf-nt-workspace {
+  display: grid;
+  grid-template-columns: 304px minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1279px) {
+  .acf-nt-workspace {
+    grid-template-columns: 280px minmax(0, 1fr);
+  }
+
+  .acf-nt-preview-col {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 991px) {
+  .acf-nt-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.acf-nt-sidebar-col,
+.acf-nt-editor-col,
+.acf-nt-preview-col {
+  min-width: 0;
+}
+
+/* ── Left Sidebar ───────────────────────────────────────────────────────── */
+
+.acf-nt-channel-filter {
+  margin-bottom: 10px;
+}
+
+.acf-nt-channel-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.acf-nt-channel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: opacity 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+  font-family: inherit;
+}
+
+.acf-nt-channel-chip:hover {
+  opacity: 0.9;
+}
+
+.acf-nt-channel-chip-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.acf-nt-search-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.acf-nt-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.acf-nt-event-list {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 320px);
+  min-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+@media (max-width: 991px) {
+  .acf-nt-event-list {
+    max-height: 360px;
+    min-height: 0;
+  }
+}
+
+.acf-nt-event-group-label {
+  display: block;
+  margin-bottom: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-weight: 600;
+}
+
+.acf-nt-event-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.acf-nt-event-item {
+  width: 100%;
+  text-align: left;
+  padding: 10px 11px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  font-family: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.acf-nt-event-item:hover {
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+.acf-nt-event-item:focus-visible {
+  outline: 2px solid var(--acf-color-primary, #1677ff);
+  outline-offset: 1px;
+}
+
+.acf-nt-event-item-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.acf-nt-event-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.acf-nt-event-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.acf-nt-event-code {
+  font-size: 11.5px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.acf-nt-event-badges {
+  margin-top: 2px;
+}
+
+.acf-nt-event-overrides {
+  margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Middle Editor ──────────────────────────────────────────────────────── */
+
+.acf-nt-event-banner {
+  padding: 10px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.acf-nt-event-banner-main {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.acf-nt-event-banner-actions {
+  flex: 0 0 auto;
+}
+
+.acf-nt-variables-box {
+  padding: 10px 12px;
+}
+
+.acf-nt-variables-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.acf-nt-variable-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.acf-nt-var-chip {
+  margin: 0 !important;
+  cursor: pointer;
+  user-select: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.acf-nt-var-chip:hover {
+  transform: translateY(-1px);
+  opacity: 0.92;
+}
+
+.acf-nt-var-chip:active {
+  transform: translateY(0);
+}
+
+.acf-nt-var-chip-code {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.acf-nt-var-chip-label {
+  font-size: 11.5px;
+  opacity: 0.85;
+}
+
+.acf-nt-var-required {
+  font-weight: 700;
+  margin-left: 1px;
+}
+
+.acf-nt-form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.acf-nt-meta-controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 639px) {
+  .acf-nt-meta-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.acf-nt-field {
+  display: flex;
+  flex-direction: column;
+}
+
+.acf-nt-field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.acf-nt-field-label {
+  font-size: 13px;
+  font-weight: 500;
+  margin-bottom: 6px;
+  display: inline-block;
+}
+
+.acf-nt-field-label-row .acf-nt-field-label {
+  margin-bottom: 0;
+}
+
+.acf-nt-mono-input,
+.acf-nt-mono-input textarea,
+.acf-nt-mono-input input {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace) !important;
+  font-size: 13px !important;
+  line-height: 1.55 !important;
+}
+
+.acf-nt-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* ── Right Preview ──────────────────────────────────────────────────────── */
+
+.acf-nt-validation-details {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.acf-nt-validation-heading {
+  font-weight: 600;
+  font-size: 12.5px;
+  margin-bottom: 2px;
+}
+
+.acf-nt-preview-card-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.acf-nt-preview-section {
+  padding: 10px 12px;
+}
+
+.acf-nt-preview-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.acf-nt-preview-raw {
+  margin: 0;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  line-height: 1.6;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.acf-nt-preview-md-wrap {
+  max-height: 360px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.65;
+  word-break: break-word;
+}
+
+.acf-nt-md-para {
+  margin: 0 0 8px;
+}
+
+.acf-nt-md-para:last-child {
+  margin-bottom: 0;
+}
+
+.acf-nt-md-list {
+  margin: 4px 0 8px;
+  padding-left: 20px;
+}
+
+.acf-nt-md-list li {
+  margin-bottom: 3px;
+}
+
+.acf-nt-md-codeblock {
+  margin: 6px 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.acf-nt-preview-html-iframe {
+  width: 100%;
+  min-height: 220px;
+  max-height: 360px;
+  display: block;
+}
+
+.acf-nt-referenced-vars {
+  margin-top: 10px;
+}
+
+.acf-nt-sample-json-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.acf-nt-sample-defaults-row {
+  margin-bottom: 8px;
+}

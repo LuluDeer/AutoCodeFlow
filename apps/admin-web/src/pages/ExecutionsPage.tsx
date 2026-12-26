@@ -64,6 +64,8 @@ import '../i18n';
 import type { SavedView } from '../utils/savedViews';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import ColumnSettingsPopover from '../components/columns/ColumnSettingsPopover';
+import { useTableDensity } from '../hooks/useTableDensity';
+import TableDensityToggle from '../components/TableDensityToggle';
 import { useSavedViews, type SaveResult } from '../hooks/useSavedViews';
 import SavedViewsBar from '../components/views/SavedViewsBar';
 import { useBatchKill } from '../hooks/useBatchKill';
@@ -276,6 +278,7 @@ export default function ExecutionsPage() {
   const { t } = useTranslation();
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
+  const tableDensity = useTableDensity('acf.tableDensity.executions.v1');
   // S3（R8）：1024 内容宽 762，九列 1158 会内部横滚 396px。
   // <1440 只保留值班首查五列（任务/状态/开始时间/错误/操作）；
   // 触发方式/执行器/耗时收进紧凑模式，≥1440 全部恢复。
@@ -1018,6 +1021,13 @@ export default function ExecutionsPage() {
                 onReset={cols.reset}
               />
             )}
+            {!isMobile && (
+              <TableDensityToggle
+                value={tableDensity.density}
+                onChange={tableDensity.setDensity}
+                testId="executions-density-toggle"
+              />
+            )}
           </div>
         </div>
 
@@ -1096,8 +1106,9 @@ export default function ExecutionsPage() {
             </div>
           ) : (
           <Table
-            className="acf-table-enhanced acf-table-striped"
+            className={`acf-table-enhanced acf-table-striped ${tableDensity.densityClassName}`}
             rootClassName="cx-table-scroll"
+            size={tableDensity.tableSize}
             rowKey="id"
             columns={visibleColumns}
             dataSource={executions}

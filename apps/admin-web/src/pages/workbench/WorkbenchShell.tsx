@@ -133,6 +133,10 @@ export interface WorkbenchShellProps {
   rail: ReactNode;
   center: ReactNode;
   inspector: ReactNode;
+  /** 可选顶栏附加槽（如实时在岗动态条 LivePresenceStrip）。 */
+  headerExtra?: ReactNode;
+  /** 可选多会话标签栏（置于顶栏与三栏工作区之间）。 */
+  tabStrip?: ReactNode;
   error: string | null;
   /** 面向用户的错误标题；缺省时退回原始 error 文案。 */
   errorTitle?: ReactNode;
@@ -276,6 +280,7 @@ function InspectorDrawerContent({
 
 export default function WorkbenchShell({
   isMobile, newConversation = false, railOpen, inspectorOpen, inspectorTarget, rail, center, inspector,
+  headerExtra, tabStrip,
   error, errorTitle, errorDescription, fallback, onRetry,
   streamStatus = null, sessionCount = 0, activeCount = 0,
   contextTitle = null, inspectorRequest = 0, onNewTask,
@@ -403,6 +408,11 @@ export default function WorkbenchShell({
               </span>
             ) : null}
           </div>
+          {headerExtra ? (
+            <div style={{ display: 'inline-flex', alignItems: 'center', minWidth: 0 }}>
+              {headerExtra}
+            </div>
+          ) : null}
           <div className="cx-actions">
             <Button
               ref={railToggleRef}
@@ -473,6 +483,8 @@ export default function WorkbenchShell({
             />
           </div>
         ) : null}
+
+        {tabStrip}
 
         <div
           className={workspaceClass}

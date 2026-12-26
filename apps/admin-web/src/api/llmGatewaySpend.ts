@@ -19,6 +19,7 @@ export type {
   GatewayPolicyCapPayload,
   GatewayPolicyView,
   LlmBudgetPeriod,
+  ModelPriceTier,
   ModelPriceView,
   SpendSummaryRow,
   UpsertModelPricePayload,

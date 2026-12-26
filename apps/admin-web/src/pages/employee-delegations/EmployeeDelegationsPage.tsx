@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Empty, Select, Space, Table, Tabs, Tag } from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, PlusOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -17,6 +17,7 @@ import { getDelegation, listDelegations } from './api';
 import DelegationChildrenBadge from './DelegationChildrenBadge';
 import DelegationDetailDrawer from './DelegationDetailDrawer';
 import ProposeDelegationModal from './ProposeDelegationModal';
+import { SaveDelegationAsGraphModal } from './SaveDelegationAsGraphModal';
 import { statusLabel, statusTagColor } from './statusMeta';
 import type {
   Delegation,
@@ -47,7 +48,10 @@ const STATUS_FILTERS: DelegationStatus[] = [
 type LoadState = 'loading' | 'ready' | 'error';
 
 export function EmployeeDelegationsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
+    .toLowerCase()
+    .startsWith('en');
   const [searchParams, setSearchParams] = useSearchParams();
 
   const rawBox = searchParams.get('box');
@@ -70,6 +74,8 @@ export function EmployeeDelegationsPage() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [graphModalDelegation, setGraphModalDelegation] =
+    useState<Delegation | null>(null);
   const [selected, setSelected] = useState<DelegationDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const detailReqRef = useRef(0);
@@ -210,6 +216,26 @@ export function EmployeeDelegationsPage() {
       width: 170,
       render: (value: string) => formatDateTime(value),
     },
+    {
+      title: isEn ? 'Actions' : '操作',
+      key: 'actions',
+      width: 140,
+      render: (_: unknown, row: Delegation) => (
+        <Button
+          type="link"
+          size="small"
+          icon={<ApartmentOutlined />}
+          style={{ padding: 0 }}
+          data-testid={`delegation-save-graph-${row.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            setGraphModalDelegation(row);
+          }}
+        >
+          {isEn ? 'Save as Graph' : '存为编排图'}
+        </Button>
+      ),
+    },
   ];
 
   return (
@@ -302,6 +328,15 @@ export function EmployeeDelegationsPage() {
         loading={detailLoading}
         onClose={() => setDrawerOpen(false)}
         onChanged={reload}
+      />
+
+      <SaveDelegationAsGraphModal
+        open={graphModalDelegation !== null}
+        rootDelegationId={graphModalDelegation?.id ?? null}
+        activeDelegationId={graphModalDelegation?.id ?? null}
+        onClose={() => setGraphModalDelegation(null)}
+        onSaved={reload}
+        onHandoffUpdated={reload}
       />
     </div>
   );

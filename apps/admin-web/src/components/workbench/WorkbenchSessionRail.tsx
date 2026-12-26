@@ -8,7 +8,7 @@
  * 筛选（搜索 / 状态 / 类型）是纯前端 useMemo 过滤；`filterActive && hasMore`
  * 时自动翻页，失败则保留已有结果、等待用户重试。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input, Select, Tooltip, type InputRef } from 'antd';
 import {
   BulbOutlined,
@@ -44,11 +44,14 @@ import ShowArchivedToggle from './session-prefs/ShowArchivedToggle';
 import { applySessionOverrides, type SessionView } from './session-prefs/session-overrides';
 import SessionRailLoadMore from './session-prefs/SessionRailLoadMore';
 import SessionArchivedGroup from './session-prefs/SessionArchivedGroup';
+import { SessionFoldersPanel, SessionMoveToFolderMenu } from './SessionFoldersPanel';
+import { setSessionDragData } from '../../api/sessionFolders';
 // 状态文案只此一份（statusLabel.ts 的 sessionStatusLabel 是事实标准）。
 // C-12 D1：这里原先有一份私有副本，漂移出两处差异 —— ① 它独有 waiting_approval
 // 分支（已补回模块）；② 未知状态兜底直接回显英文原值 status（现统一为
 // statusLabel.status.unknown 本地化兜底，属**有意行为修正**，见 PR 说明）。
 import { sessionStatusLabel } from './statusLabel';
+import { showUndoToast } from '../feedback/undoToast';
 import './workbench-session-rail.css';
 
 interface Starter {
@@ -114,10 +117,11 @@ function statusDotTone(tone: ReturnType<typeof statusTone>): 'success' | 'info' 
 interface SessionRowContext {
   activeId: string | null;
   density: SessionRowDensity;
+  selectedFolderId: string | null;
   onRestore: (id: string) => void;
   t: TFunction;
   onTogglePin: (id: string) => void;
-  onToggleArchive: (id: string) => void;
+  onToggleArchive: (id: string, title?: string) => void;
   onRename: (id: string, title: string) => void;
 }
 
@@ -125,6 +129,7 @@ function SessionRailRow({
   view,
   activeId,
   density,
+  selectedFolderId,
   onRestore,
   t,
   onTogglePin,
@@ -138,7 +143,16 @@ function SessionRailRow({
   // 行时间与「最近更新」排序同源：updatedAt 优先，旧数据缺省回退 createdAt。
   const rowTime = item.updatedAt ?? item.createdAt;
   return (
-    <div className="cxwb-session-item">
+    <div
+      className="cxwb-session-item"
+      draggable
+      onDragStart={(event) => {
+        setSessionDragData(event.dataTransfer, {
+          sessionId: item.sessionId,
+          fromFolderId: selectedFolderId,
+        });
+      }}
+    >
       <button
         type="button"
         data-testid="workbench-rail-session"
@@ -171,8 +185,13 @@ function SessionRailRow({
         archived={archived}
         customTitle={customTitle}
         onTogglePin={() => onTogglePin(item.sessionId)}
-        onToggleArchive={() => onToggleArchive(item.sessionId)}
+        onToggleArchive={() => onToggleArchive(item.sessionId, displayTitle)}
         onRename={(title) => onRename(item.sessionId, title)}
+      />
+      <SessionMoveToFolderMenu
+        sessionId={item.sessionId}
+        currentFolderId={selectedFolderId}
+        size="small"
       />
     </div>
   );
@@ -183,6 +202,7 @@ function SessionRailGroup({
   items,
   activeId,
   density,
+  selectedFolderId,
   onRestore,
   t,
   onTogglePin,
@@ -205,6 +225,7 @@ function SessionRailGroup({
           view={view}
           activeId={activeId}
           density={density}
+          selectedFolderId={selectedFolderId}
           onRestore={onRestore}
           t={t}
           onTogglePin={onTogglePin}
@@ -251,7 +272,7 @@ export interface WorkbenchSessionRailProps {
   onToggleFavorite?: WorkbenchEmployeeSectionProps['onToggleFavorite'];
 }
 
-export default function WorkbenchSessionRail({
+function WorkbenchSessionRailImpl({
   sessions,
   state,
   error,
@@ -286,21 +307,28 @@ export default function WorkbenchSessionRail({
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [kind, setKind] = useState<SessionKindFilter>('all');
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [folderSessionIds, setFolderSessionIds] = useState<string[] | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const [startersOpen, setStartersOpen] = useState(false);
   // 本地视图偏好：初始值同步读 localStorage（坏值 / 不可用由 loader 安全回落默认）。
   const [preferences, setPreferences] = useState<SessionListPreferences>(() => loadSessionListPreferences());
   // R40-S8：置顶 / 归档 / 重命名覆盖态（纯本地 localStorage，纯函数层容错）。
   const prefs = useSessionOverrides();
+  const folderSessionSet = useMemo(
+    () => (folderSessionIds ? new Set(folderSessionIds) : null),
+    [folderSessionIds],
+  );
 
   // 工具带吸顶时可能已滚至列表深处；只在条件改变时回顶，续页不打断阅读。
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [query, status, kind]);
+  }, [query, status, kind, selectedFolderId]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return sessions.filter((item) => {
+      if (folderSessionSet && !folderSessionSet.has(item.sessionId)) return false;
       if (status !== 'all' && item.status !== status) return false;
       if (kind !== 'all' && sessionKindOf(item) !== kind) return false;
       if (!needle) return true;
@@ -308,7 +336,7 @@ export default function WorkbenchSessionRail({
         || sessionFallbackTitle(item).toLowerCase().includes(needle)
         || item.sessionId.toLowerCase().includes(needle);
     });
-  }, [sessions, query, status, kind, prefs.overrides]);
+  }, [sessions, folderSessionSet, query, status, kind, prefs.overrides]);
 
   // 排序是纯本地派生：`recent` 按 updatedAt ?? createdAt 倒序（缺失回退 createdAt）；
   // 不改 sessions、不触发请求。
@@ -320,7 +348,7 @@ export default function WorkbenchSessionRail({
     [ordered, prefs.overrides],
   );
 
-  const filterActive = Boolean(query.trim()) || status !== 'all' || kind !== 'all';
+  const filterActive = Boolean(query.trim()) || status !== 'all' || kind !== 'all' || selectedFolderId !== null;
   const loadingFiltered = filterActive && hasMore && !error && Boolean(onLoadMore);
   const pageFailed = state === 'ready' && hasMore && Boolean(error && onLoadMore);
   useEffect(() => {
@@ -340,6 +368,8 @@ export default function WorkbenchSessionRail({
     setQuery('');
     setStatus('all');
     setKind('all');
+    setSelectedFolderId(null);
+    setFolderSessionIds(null);
     setFilterOpen(false);
     searchRef.current?.focus();
   };
@@ -349,13 +379,39 @@ export default function WorkbenchSessionRail({
   };
   const changeSort = (sort: SessionSortMode) => applyPreferences({ ...preferences, sort });
   const changeDensity = (density: SessionRowDensity) => applyPreferences({ ...preferences, density });
+  const overridesRef = useRef(prefs.overrides);
+  overridesRef.current = prefs.overrides;
+  const toggleArchiveRef = useRef(prefs.toggleArchive);
+  toggleArchiveRef.current = prefs.toggleArchive;
+
+  const handleToggleArchive = (sessionId: string, title?: string) => {
+    const wasArchived = Boolean(overridesRef.current[sessionId]?.archived);
+    prefs.toggleArchive(sessionId);
+    if (!wasArchived) {
+      showUndoToast({
+        key: `wb-archive-${sessionId}`,
+        content: title
+          ? t('workbench.session.archivedWithTitle', { title })
+          : t('workbench.session.archived'),
+        undoLabel: t('common.undo'),
+        onUndo: () => {
+          if (overridesRef.current[sessionId]?.archived) {
+            toggleArchiveRef.current(sessionId);
+          }
+        },
+        onUndoSuccess: t('workbench.session.archiveRestored'),
+      });
+    }
+  };
+
   const rowContext: SessionRowContext = {
     activeId,
     density: preferences.density,
+    selectedFolderId,
     onRestore,
     t,
     onTogglePin: prefs.togglePin,
-    onToggleArchive: prefs.toggleArchive,
+    onToggleArchive: handleToggleArchive,
     onRename: prefs.rename,
   };
 
@@ -450,6 +506,7 @@ export default function WorkbenchSessionRail({
             {filterActive ? (
               <div className="cxwb-rail-active-filters" data-testid="workbench-rail-active-filters">
                 <span className="cxwb-rail-filter-summary" role="status">
+                  {selectedFolderId !== null && <span>{t('workbench.rail.folderFilterLabel')}</span>}
                   {status !== 'all' && <span>{sessionStatusLabel(t, status)}</span>}
                   {kind !== 'all' && <span>{kindLabel(t, kind)}</span>}
                   {!loadingFiltered && !error && !archivedOnly && (
@@ -465,6 +522,16 @@ export default function WorkbenchSessionRail({
             <UnitBoundary unit="workbenchPrefs">
               <ShowArchivedToggle checked={prefs.showArchived} count={archived.length} onChange={prefs.setShowArchived} />
             </UnitBoundary>
+
+            <SessionFoldersPanel
+              selectedFolderId={selectedFolderId}
+              onSelectFolder={(folderId, sessionIds) => {
+                setSelectedFolderId(folderId);
+                setFolderSessionIds(sessionIds);
+              }}
+              totalSessionCount={typeof count === 'number' ? count : undefined}
+              defaultCollapsed
+            />
 
             {filterOpen ? (
               <div
@@ -647,3 +714,8 @@ export default function WorkbenchSessionRail({
     </div>
   );
 }
+
+const WorkbenchSessionRail = memo(WorkbenchSessionRailImpl);
+WorkbenchSessionRail.displayName = 'WorkbenchSessionRail';
+
+export default WorkbenchSessionRail;

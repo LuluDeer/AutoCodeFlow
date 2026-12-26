@@ -5,15 +5,20 @@
  * 数据只来自 GET /api/me/todo；不合成他人待办、不伪造归属。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Empty, Pagination, Space, Spin } from 'antd';
+import { Alert, Button, Pagination, Space } from 'antd';
+import { AppstoreOutlined, CheckCircleOutlined, InboxOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 
 import PageHeader from '../../components/PageHeader';
+import PageSkeleton from '../../components/PageSkeleton';
 import StateError from '../../components/StateError';
+import StateBlock from '../../components/feedback/StateBlock';
 import { listMyTodo } from './api';
 import TodoItemCard from './TodoItemCard';
 import TodoKindTabs, { type TodoTabKey } from './TodoKindTabs';
 import type { MyTodoItem, MyTodoKind, MyTodoPartialError } from './types';
+import '../../styles/ux-approval-urgency.css';
 import './my-todo.css';
 
 const PAGE_SIZE = 20;
@@ -22,6 +27,7 @@ type LoadState = 'loading' | 'ready' | 'error';
 
 export default function MyTodoPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
 
   const [active, setActive] = useState<TodoTabKey>('all');
   const [page, setPage] = useState(1);
@@ -97,11 +103,39 @@ export default function MyTodoPage() {
       {state === 'error' ? (
         <StateError error={loadError} onRetry={() => void load()} />
       ) : state === 'loading' ? (
-        <div className="my-todo-loading">
-          <Spin />
+        <div className="my-todo-skeleton-wrap" data-testid="my-todo-loading">
+          <PageSkeleton variant="cards" rows={4} />
         </div>
       ) : rows.length === 0 ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('myTodo.empty')} />
+        <div className="my-todo-empty-surface" data-testid="my-todo-empty">
+          <StateBlock
+            tone="success"
+            size="md"
+            dataKind="zero"
+            icon={<CheckCircleOutlined style={{ fontSize: 32 }} />}
+            title={t('myTodo.empty')}
+            description={t('myTodo.emptyDesc')}
+            actions={
+              <Space wrap size="small">
+                <Button
+                  type="primary"
+                  icon={<AppstoreOutlined aria-hidden />}
+                  data-testid="my-todo-empty-workbench"
+                  onClick={() => navigate('/workbench')}
+                >
+                  {t('myTodo.emptyActionWorkbench')}
+                </Button>
+                <Button
+                  icon={<InboxOutlined aria-hidden />}
+                  data-testid="my-todo-empty-inbox"
+                  onClick={() => navigate('/inbox')}
+                >
+                  {t('myTodo.emptyActionInbox')}
+                </Button>
+              </Space>
+            }
+          />
+        </div>
       ) : (
         <>
           <Space orientation="vertical" size="middle" style={{ width: '100%' }}>

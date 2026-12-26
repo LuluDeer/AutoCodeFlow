@@ -9,13 +9,16 @@ import {
   DashboardOutlined,
   DatabaseOutlined,
   DesktopOutlined,
+  FileProtectOutlined,
   FileTextOutlined,
   FolderOpenOutlined,
   FlagOutlined,
   HistoryOutlined,
   KeyOutlined,
   LinkOutlined,
+  LockOutlined,
   MailOutlined,
+  NotificationOutlined,
   ProfileOutlined,
   ShoppingOutlined,
   RobotOutlined,
@@ -90,6 +93,11 @@ const ROUTE_ICON: Readonly<Record<string, ReactNode>> = {
   '/change-ledger': <FileTextOutlined />,
   '/mcp-servers': <ApiOutlined />,
   '/a2a-callbacks': <LinkOutlined />,
+  '/notification-templates': <NotificationOutlined />,
+  '/evidence-packs': <FileProtectOutlined />,
+  '/inbound-triggers': <ThunderboltOutlined />,
+  '/sandbox-policies': <LockOutlined />,
+  '/ops-briefing': <FileTextOutlined />,
 };
 
 /** 直达项只放日常工作入口，不能以“未登记分组”推断一个页面是高频入口。 */
@@ -114,13 +122,13 @@ const SPECIALTIES = [
   {
     key: 'g-adm-integrations', labelKey: 'nav.group.integrations',
     paths: ['/settings/llm-gateway', '/llm-gateway/routing-variants', '/llm-gateway/spend',
-      '/cost-attribution', '/mcp-servers', '/a2a-callbacks', '/settings/loop-guard'],
+      '/cost-attribution', '/mcp-servers', '/a2a-callbacks', '/inbound-triggers', '/settings/loop-guard'],
   },
   {
     key: 'g-adm-quality', labelKey: 'nav.group.quality',
     paths: ['/operation-quality', '/agent-quality', '/agent-evals', '/agent-evals/candidates',
-      '/incident-postmortems', '/compliance-checks', '/guardrails', '/access-reviews',
-      '/memory-governance', '/privacy', '/data-retention', '/agent-grants'],
+      '/incident-postmortems', '/compliance-checks', '/guardrails', '/sandbox-policies',
+      '/evidence-packs', '/access-reviews', '/memory-governance', '/privacy', '/data-retention', '/agent-grants'],
   },
 ];
 export const SHELL_GROUP_KEYS = [

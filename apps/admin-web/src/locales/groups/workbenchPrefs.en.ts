@@ -34,4 +34,14 @@ export default {
   'workbenchPrefs.library.emptyHistory': 'No sent history yet',
   'workbenchPrefs.library.emptyLibrary':
     'No saved prompts yet — click "New prompt" to save one',
+
+  'workbenchPrefs.composer.historyPosition': 'History {{current}}/{{total}}',
+  'workbenchPrefs.composer.historyRestoreHint': 'Restore draft',
+  'workbenchPrefs.composer.historyRestoreAria':
+    'Press Esc to exit history and restore draft',
+  'workbenchPrefs.composer.historyNavAria':
+    'History entry {{current}} of {{total}}',
+  'workbenchPrefs.composer.charRemaining': '{{count}} left',
+  'workbenchPrefs.composer.charOver': '{{count}} over',
+  'workbenchPrefs.composer.charBudgetTitle': '{{current}} / {{max}} characters',
 };

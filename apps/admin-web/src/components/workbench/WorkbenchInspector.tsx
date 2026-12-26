@@ -5,7 +5,7 @@
  * 只读说明、校验详情与历史。产物仍可预览/下载。
  * 审批处置仍然只在主时间线，这里只做只读摘要与跳转。既有 data-testid 全部保留。
  */
-import { useContext, useEffect, useState } from 'react';
+import { Suspense, lazy, memo, useContext, useEffect, useState } from 'react';
 import { Alert, Collapse, Image, Modal, Spin, Tabs, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { fetchWorkbenchArtifactPreview } from '../../api/workbench';
@@ -18,10 +18,15 @@ import type {
 import type { WorkbenchApprovalAction } from './WorkbenchTimeline';
 import { formatBytes, parseArtifactUrl } from '../../pages/workbench/format';
 import { InspectorNavigation } from '../../pages/workbench/inspector-navigation';
+import { showApiError } from '../../utils/error';
 import { artifactPreviewErrorLabel } from './statusLabel';
+import ArtifactRichViewer from '../rich-preview/ArtifactRichViewer';
 // 事实/说明两页签各自外提（本组件按最长函数体计量，页内局部片段不减少任何行）
 import InspectorFacts from './inspector/InspectorFacts';
 import InspectorNotes from './inspector/InspectorNotes';
+
+// PERF-02 Slice 2A：子 Agent 协作树仅在切到 subagents Tab 时按需加载与挂载。
+const SubagentTreePanel = lazy(() => import('./SubagentTreePanel'));
 
 const { Text } = Typography;
 
@@ -93,13 +98,17 @@ export interface WorkbenchInspectorProps {
   /** 保留兼容旧调用方；Inspector 不提供第二个审批处置入口。 */
   onDecide?: (key: string, decision: WorkbenchApprovalAction) => void;
   verification?: { cardHash?: string; policyGeneration?: string } | null;
+  /** 子 Agent 协作树点击跳转会话回调。 */
+  onSelectSession?: (sessionId: string) => void;
 }
 
-export default function WorkbenchInspector({
-  detail, verification,
+function WorkbenchInspectorImpl({
+  detail, verification, onSelectSession,
 }: WorkbenchInspectorProps) {
   const { t } = useTranslation();
+  const [activeTab, setActiveTab] = useState('facts');
   const [previewTarget, setPreviewTarget] = useState<WorkbenchArtifact | null>(null);
+  const [downloadingPreview, setDownloadingPreview] = useState(false);
   const preview = useArtifactPreview(previewTarget);
   /**
    * IMAGE-FALLBACK：产物 kind 仅按扩展名判定，blob 可能不是可解码图片。
@@ -179,14 +188,45 @@ export default function WorkbenchInspector({
     />
   );
 
+  const handleDownloadPreview = async (artifact: WorkbenchArtifact) => {
+    const parsed = parseArtifactUrl(artifact);
+    if (!parsed) return;
+    setDownloadingPreview(true);
+    try {
+      await artifactsApi.downloadArtifact(parsed.execId, parsed.name);
+    } catch (err) {
+      showApiError(err, t('workbench.action.failed'));
+    } finally {
+      setDownloadingPreview(false);
+    }
+  };
+
   return (
     <div data-testid="workbench-inspector" className="cxwb-inspector-body">
       <Tabs
         className="cxwb-inspector-tabs"
-        defaultActiveKey="facts"
+        activeKey={activeTab}
+        onChange={setActiveTab}
         items={[
           { key: 'facts', label: t('workbench.inspector.tabs.facts'), children: facts, forceRender: true },
           { key: 'notes', label: t('workbench.inspector.tabs.about'), children: notes, forceRender: true },
+          {
+            key: 'subagents',
+            label: t('workbench.inspector.tabs.subagents'),
+            children: activeTab === 'subagents' ? (
+              <div data-testid="workbench-inspector-subagents" style={{ padding: '8px 0' }}>
+                <Suspense fallback={<div style={{ padding: '16px 0', textAlign: 'center' }}><Spin size="small" /></div>}>
+                  <SubagentTreePanel
+                    sessionId={detail?.sessionId ?? null}
+                    activeSessionId={detail?.sessionId ?? null}
+                    onSelectSession={onSelectSession ? (sid) => navigate(() => onSelectSession(sid)) : undefined}
+                    compact
+                    bordered={false}
+                  />
+                </Suspense>
+              </div>
+            ) : null,
+          },
         ]}
       />
 
@@ -195,7 +235,7 @@ export default function WorkbenchInspector({
         onCancel={() => setPreviewTarget(null)}
         title={previewTarget?.name ?? t('workbench.artifact.preview')}
         footer={null}
-        width={720}
+        width={840}
         destroyOnHidden
       >
         {preview.loading ? <div className="cxwb-preview-loading"><Spin /></div> : null}
@@ -215,27 +255,41 @@ export default function WorkbenchInspector({
         ) : null}
         {preview.data ? (
           <div>
-            <Text type="secondary" className="cxwb-artifact-meta">
-              {preview.data.mimeType} · {formatBytes(preview.data.size)}
-              {preview.data.truncated ? ` · ${t('workbench.artifact.truncated')}` : ''}
-            </Text>
             {preview.data.kind === 'text' ? (
-              <pre className="cxwb-code cxwb-code--preview">
-                {preview.data.content ?? ''}
-              </pre>
-            ) : preview.data.kind === 'image' && preview.imageUrl ? (
-              imageLoadFailed ? (
-                <Alert type="error" showIcon title={t('statusLabel.artifact.failed')} />
-              ) : (
-                <Image
-                  src={preview.imageUrl}
-                  alt={previewTarget?.name}
-                  className="cxwb-preview-image"
-                  onError={() => setImageLoadFailed(true)}
-                />
-              )
+              <ArtifactRichViewer
+                name={previewTarget?.name ?? preview.data.name}
+                mimeType={preview.data.mimeType}
+                kind={preview.data.kind}
+                content={preview.data.content}
+                size={preview.data.size}
+                truncated={preview.data.truncated}
+                maxHeight={520}
+                onDownload={previewTarget && parseArtifactUrl(previewTarget)
+                  ? () => void handleDownloadPreview(previewTarget)
+                  : undefined}
+                downloading={downloadingPreview}
+              />
             ) : (
-              <Alert type="info" showIcon title={t('workbench.artifact.binary')} />
+              <>
+                <Text type="secondary" className="cxwb-artifact-meta">
+                  {preview.data.mimeType} · {formatBytes(preview.data.size)}
+                  {preview.data.truncated ? ` · ${t('workbench.artifact.truncated')}` : ''}
+                </Text>
+                {preview.data.kind === 'image' && preview.imageUrl ? (
+                  imageLoadFailed ? (
+                    <Alert type="error" showIcon title={t('statusLabel.artifact.failed')} />
+                  ) : (
+                    <Image
+                      src={preview.imageUrl}
+                      alt={previewTarget?.name}
+                      className="cxwb-preview-image"
+                      onError={() => setImageLoadFailed(true)}
+                    />
+                  )
+                ) : (
+                  <Alert type="info" showIcon title={t('workbench.artifact.binary')} />
+                )}
+              </>
             )}
           </div>
         ) : null}
@@ -243,3 +297,8 @@ export default function WorkbenchInspector({
     </div>
   );
 }
+
+const WorkbenchInspector = memo(WorkbenchInspectorImpl);
+WorkbenchInspector.displayName = 'WorkbenchInspector';
+
+export default WorkbenchInspector;

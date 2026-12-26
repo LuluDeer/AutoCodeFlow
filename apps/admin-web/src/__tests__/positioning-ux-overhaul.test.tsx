@@ -85,17 +85,22 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('共享路由注册表：侧栏与命令面板角色口径一致', () => {
-  it('/inbox 全角色可见；/sops、/agent-sessions 仅 admin；/artifacts 不再误标 adminOnly', () => {
+  it('/inbox 全角色可见；/sops、/agent-sessions、/memory-governance 仅 admin；/artifacts 不再误标 adminOnly', () => {
     expect(isAdminOnlyRoute('/inbox')).toBe(false);
     expect(isAdminOnlyRoute('/artifacts')).toBe(false);
     expect(isAdminOnlyRoute('/sops')).toBe(true);
     expect(isAdminOnlyRoute('/agent-sessions')).toBe(true);
+    expect(isAdminOnlyRoute('/memory-governance')).toBe(true);
     const userMenu = menuRoutes(false).map((r) => r.path);
     const adminMenu = menuRoutes(true).map((r) => r.path);
     expect(userMenu).toContain('/inbox');
     expect(userMenu).not.toContain('/sops');
+    expect(userMenu).not.toContain('/memory-governance');
     expect(adminMenu).toContain('/sops');
-    expect(paletteRoutes(false).map((r) => r.path)).toContain('/inbox');
+    expect(adminMenu).toContain('/memory-governance');
+    const userPalette = paletteRoutes(false).map((r) => r.path);
+    expect(userPalette).toContain('/inbox');
+    expect(userPalette).not.toContain('/memory-governance');
   });
 });
 

@@ -68,6 +68,9 @@ const REPLAY_TERMINAL_KINDS = new Set([
   'session_finished', 'succeeded', 'failed', 'aborted', 'budget_exceeded',
 ]);
 
+/** PERF-03：仅纯文本流式增量帧合批到单次 RAF，其余结构/状态/终态帧同步 flush。 */
+const RAF_BATCHED_DELTA_TYPES = new Set(['token_delta', 'reasoning_delta']);
+
 const POLL_INTERVAL_MS = 2000;
 
 /** Backend replay is `seq > fromSeq`; resume with the last observed seq itself. */
@@ -130,6 +133,55 @@ export function useWorkbenchLiveSession({
     let promotedFromPolling = false;
     const activeId = sessionId;
 
+    // PERF-03：高频 token_delta / reasoning_delta 合批到单次 requestAnimationFrame
+    // 递交 React 状态更新；同时同步推进 detailRef.current，保证后续帧、快照合并与
+    // 既有单测读取 detailRef 始终看到最新累计文本。遇到非 delta 帧、终态或清理时
+    // 立即取消挂起 RAF 并同步 flush。
+    let pendingDeltaDetail: WorkbenchSessionDetail | null = null;
+    let deltaRafId: number | null = null;
+
+    const cancelPendingDeltaRaf = () => {
+      if (deltaRafId !== null) {
+        if (typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(deltaRafId);
+        }
+        deltaRafId = null;
+      }
+    };
+
+    const flushPendingDelta = () => {
+      cancelPendingDeltaRaf();
+      if (!alive || !pendingDeltaDetail) {
+        pendingDeltaDetail = null;
+        return;
+      }
+      const committed = pendingDeltaDetail;
+      pendingDeltaDetail = null;
+      setDetail(committed);
+    };
+
+    const scheduleDeltaCommit = (next: WorkbenchSessionDetail) => {
+      detailRef.current = next;
+      if (typeof requestAnimationFrame !== 'function') {
+        cancelPendingDeltaRaf();
+        pendingDeltaDetail = null;
+        setDetail(next);
+        return;
+      }
+      pendingDeltaDetail = next;
+      if (deltaRafId !== null) return;
+      deltaRafId = requestAnimationFrame(() => {
+        deltaRafId = null;
+        if (!alive || !pendingDeltaDetail) {
+          pendingDeltaDetail = null;
+          return;
+        }
+        const committed = pendingDeltaDetail;
+        pendingDeltaDetail = null;
+        setDetail(committed);
+      });
+    };
+
     /**
      * R260：`replace` 只属于 bootstrap 首次加载（权威首屏）；轮询、`synced` 与
      * `rebuildStream` 的 REST 快照都是「已落库」视图，可能落后于本地最后一拍
@@ -142,6 +194,8 @@ export function useWorkbenchLiveSession({
       mode: 'replace' | 'merge' = 'replace',
     ): WorkbenchSessionDetail | null => {
       if (!alive || !next) return null;
+      cancelPendingDeltaRaf();
+      pendingDeltaDetail = null;
       const local = detailRef.current;
       if (mode === 'replace' || !local || local.sessionId !== next.sessionId) {
         setDetail(next);
@@ -212,6 +266,7 @@ export function useWorkbenchLiveSession({
 
     function rebuildStream() {
       if (!alive) return;
+      flushPendingDelta();
       // Invalidate frames queued by the old subscriber before closing it.
       streamEpoch += 1;
       client?.close();
@@ -241,6 +296,7 @@ export function useWorkbenchLiveSession({
       if (syncedSeq !== null) lastSeqRef.current = Math.max(lastSeqRef.current, syncedSeq);
 
       if (frame.type === 'synced') {
+        flushPendingDelta();
         syncedReceived = true;
         setHistoryTruncated?.(frame.truncated === true || frame.hasMore === true);
         const status = typeof frame.status === 'string' && frame.status ? frame.status : null;
@@ -306,6 +362,21 @@ export function useWorkbenchLiveSession({
       const previous = detailRef.current;
       if (!previous) return;
       const next = applyWorkbenchFrame(previous, frame);
+      const isPureTextDelta =
+        RAF_BATCHED_DELTA_TYPES.has(frame.type)
+        && !frame.step
+        && !frame.toolCall
+        && !frame.approval
+        && !frame.status
+        && !frame.session
+        && !frame.snapshot
+        && !isTerminalStatus(next.status);
+      if (isPureTextDelta) {
+        if (next !== previous) scheduleDeltaCommit(next);
+        return;
+      }
+      cancelPendingDeltaRaf();
+      pendingDeltaDetail = null;
       setDetail(next);
       if (isTerminalStatus(next.status)) {
         // 仅「重放期的 durable 终态 kind」推迟关闭；synced 之后或非持久化的
@@ -366,6 +437,8 @@ export function useWorkbenchLiveSession({
 
     return () => {
       alive = false;
+      cancelPendingDeltaRaf();
+      pendingDeltaDetail = null;
       streamEpoch += 1;
       detailRetry.dispose();
       retryDetailRef.current = null;

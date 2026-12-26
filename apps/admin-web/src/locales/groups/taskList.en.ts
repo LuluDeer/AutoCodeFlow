@@ -110,6 +110,7 @@ export default {
   'taskList.params.label': 'Execution parameters',
   'taskList.pauseFail': 'Pause failed',
   'taskList.paused': 'Paused',
+  'taskList.pausedUndo': 'Task paused',
   'taskList.resumeFail': 'Resume failed',
   'taskList.resumed': 'Resumed',
   'taskList.schedule.min': '{{min}}min',

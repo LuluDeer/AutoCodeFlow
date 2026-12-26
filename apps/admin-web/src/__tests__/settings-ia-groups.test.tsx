@@ -28,6 +28,10 @@ vi.mock('../pages/settings/AiProvidersSettings', () => ({ default: () => <div da
 vi.mock('../pages/settings/ApiKeysSettings', () => ({ default: () => <div data-testid="mock-api-keys" /> }));
 vi.mock('../pages/settings/EventSubscriptionsSettings', () => ({ default: () => <div data-testid="mock-events" /> }));
 vi.mock('../pages/settings/PriceSettings', () => ({ default: () => <div data-testid="mock-price" /> }));
+vi.mock('../pages/settings/web-search/WebSearchSettingsPanel', () => ({ default: () => <div data-testid="mock-web-search" /> }));
+vi.mock('../pages/settings/tool-permissions/ToolPermissionPolicyPanel', () => ({ default: () => <div data-testid="mock-tool-permissions" /> }));
+vi.mock('../pages/settings/ChannelRoutesPanel', () => ({ default: () => <div data-testid="mock-channel-routes" /> }));
+vi.mock('../pages/settings/hooks/AgentHooksAndInstructionsPanel', () => ({ default: () => <div data-testid="mock-agent-hooks" /> }));
 
 vi.mock('../api/config', () => ({
   configApi: {
@@ -87,17 +91,21 @@ const ADMIN_TABS = [
   { key: 'ai', label: 'AI 配置', group: '平台配置' },
   { key: 'agent-trigger', label: 'Agent 触发器', group: '平台配置' },
   { key: 'config', label: '系统配置', group: '平台配置' },
+  { key: 'web-search', label: '联网搜索', group: '平台配置' },
+  { key: 'agent-hooks', label: 'Agent 钩子与指令', group: '平台配置' },
   { key: 'security', label: '安全设置', group: '安全与审计' },
   { key: 'api-keys', label: 'API Keys', group: '安全与审计' },
   { key: 'event-subscriptions', label: '事件订阅', group: '集成与计费' },
+  { key: 'channel-routes', label: 'IM 渠道路由', group: '集成与计费' },
   { key: 'telemetry', label: 'TTFV 授权', group: '安全与审计' },
+  { key: 'tool-permissions', label: '工具权限策略', group: '安全与审计' },
   { key: 'price', label: '价目表', group: '集成与计费' },
 ] as const;
 
 const GROUP_ORDER: Record<string, string[]> = {
-  平台配置: ['系统配置', 'AI 配置', 'Agent 触发器'],
-  集成与计费: ['执行器 Token', '事件订阅', '价目表'],
-  安全与审计: ['安全设置', 'API Keys', 'TTFV 授权'],
+  平台配置: ['系统配置', 'AI 配置', 'Agent 触发器', '联网搜索', 'Agent 钩子与指令'],
+  集成与计费: ['执行器 Token', '事件订阅', '价目表', 'IM 渠道路由'],
+  安全与审计: ['安全设置', 'API Keys', 'TTFV 授权', '工具权限策略'],
 };
 
 function LocationProbe() {
@@ -150,7 +158,7 @@ const groupRadio = (name: string) =>
 const tabLabels = () => screen.getAllByRole('tab').map((el) => el.textContent ?? '');
 
 describe('R12 设置页一级分组：归属与可达', () => {
-  it('ADMIN 默认落「集成与计费」，三组各带且只带自己的 3 个二级 Tab', async () => {
+  it('ADMIN 默认落「集成与计费」，三组各带且只带自己归属的二级 Tab', async () => {
     renderSettings();
     await screen.findAllByRole('tab');
 
@@ -186,7 +194,7 @@ describe('R12 设置页一级分组：归属与可达', () => {
   });
 });
 
-describe('R12 设置页 9 个 ?tab= 深链', () => {
+describe('R12 设置页 13 个 ?tab= 深链', () => {
   it.each(ADMIN_TABS)('?tab=$key 激活「$label」并落在「$group」组，URL 保持 $key', async ({ key, label, group }) => {
     renderSettings([`/settings?tab=${key}`]);
 

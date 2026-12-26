@@ -10,17 +10,20 @@ import '@autocodeflow/workbench-ui/styles/tokens.css';
 import '../styles/workbench-v2.css';
 import '../styles/console-v5.css';
 import '../styles/workbench-v5.css';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { PageCanvas } from '../components/ui/page-kit';
+import PageFallback from '../components/PageFallback';
 import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
 import WorkbenchSessionRail from '../components/workbench/WorkbenchSessionRail';
-import EmployeeMemoryDrawer from '../components/workbench/EmployeeMemoryDrawer';
-import EmployeeDirectoryDrawer from '../components/workbench/EmployeeDirectoryDrawer';
 import DesktopAgentStrip from '../components/workbench/DesktopAgentStrip';
-import type { EmployeeDeskItem } from '../api/employee-desk';
+import AutoResumeRecoveryBanner from '../components/workbench/AutoResumeRecoveryBanner';
+import LivePresenceStrip from '../components/workbench/LivePresenceStrip';
+import { useWorkbenchMessageQueue } from '../components/workbench/WorkbenchMessageQueue';
+import type { EmployeeDeskItem, EmployeeDeskSessionItem } from '../api/employee-desk';
+import { employeeWorkbenchHash } from '../routes/workbench-employee-link';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useWorkbenchForm } from '../hooks/workbench-form';
 import {
@@ -32,6 +35,8 @@ import {
 import WorkbenchCenter from './workbench/WorkbenchCenter';
 import EmployeeDraftGuard from './workbench/EmployeeDraftGuard';
 import WorkbenchShell from './workbench/WorkbenchShell';
+import WorkbenchTabStrip from './workbench/WorkbenchTabStrip';
+import { useWorkbenchTabs } from './workbench/useWorkbenchTabs';
 import type { ComposerDraft } from '../components/workbench/WorkbenchComposer';
 import type { ComposerCadence } from './workbench/types-public';
 import { isRecoverableStatus, isTerminalStatus } from './workbench/session-status';
@@ -40,11 +45,28 @@ import { LAYOUT_TOKENS } from '../theme/tokens';
 import { selectResolvedTheme, useThemeStore } from '../theme/store';
 import { useWorkbenchEmployee } from './workbench/useWorkbenchEmployee';
 import { useAutoGrant } from './workbench/useAutoGrant';
-import CockpitPage from './workbench/cockpit/CockpitPage';
 import { workbenchNoModelErrorDescription } from './workbench-page-parts';
+
+// PERF-02 Slice 2A：重型按需抽屉与次级驾驶舱视图改为动态懒加载，避免拉入工作台首屏主 chunk。
+const CockpitPage = lazy(() => import('./workbench/cockpit/CockpitPage'));
+const EmployeeMemoryDrawer = lazy(() => import('../components/workbench/EmployeeMemoryDrawer'));
+const EmployeeDirectoryDrawer = lazy(() => import('../components/workbench/EmployeeDirectoryDrawer'));
+
+const EMPTY_HISTORY_SESSIONS: EmployeeDeskSessionItem[] = [];
 
 type Starter = { prompt: string; kind: 'chat' | 'sop_authoring' | 'plan'; cadence: ComposerCadence; token: number };
 const EMPTY_STARTER: Starter = { prompt: '', kind: 'chat', cadence: 'once', token: 0 };
+
+/** 辅助挂件 fail-open 边界：接口返回缺字段或异常时静默降级，不阻断工作台主对话路径。 */
+class OptionalWidgetBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 /** USER 深链落回自己的工作台会话；后端地址函数保留，供深链构造与回归使用。 */
 export function workbenchDraftPath(sessionId: string, sopId: string): string {
@@ -91,6 +113,10 @@ function workbenchSessionCounts(
 
 function WorkbenchChatPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const urlSessionId = searchParams.get('session')?.trim() || null;
+  const lastUrlSessionRef = useRef<string | null>(urlSessionId);
   const isMobile = useIsMobile();
   const resolvedTheme = useThemeStore(selectResolvedTheme);
   const [railOpen, setRailOpen] = useState(false);
@@ -124,7 +150,17 @@ function WorkbenchChatPage() {
   const resetComposer = useCallback(() => {
     setStarter((prev) => ({ ...EMPTY_STARTER, token: prev.token + 1 }));
   }, []);
-  const closeRail = () => setRailOpen(false);
+  const closeRail = useCallback(() => setRailOpen(false), []);
+  const openRail = useCallback(() => setRailOpen(true), []);
+  const toggleInspector = useCallback(() => setInspectorOpen((v) => !v), []);
+  const closeInspector = useCallback(() => setInspectorOpen(false), []);
+  const handleOpenInspector = useCallback(() => {
+    setInspectorOpen(true);
+    setInspectorRequest((n) => n + 1);
+  }, []);
+  const handleCloseMemory = useCallback(() => setMemoryEmployee(null), []);
+  const handleOpenDiscover = useCallback(() => setDirectoryOpen(true), []);
+  const handleCloseDirectory = useCallback(() => setDirectoryOpen(false), []);
   const desk = useWorkbenchEmployee({
     restoreSession: sessionCtl.restore,
     reloadSessions: sessionCtl.reloadSessions,
@@ -160,37 +196,137 @@ function WorkbenchChatPage() {
       /* 存储不可用时不影响本次会话 */
     }
   }, [inspectorStorageKey, inspectorOpen]);
+
+  const pendingApprovalsCount =
+    detail?.approvalItems.filter((item) => item.status === 'pending').length ?? 0;
+
+  const messageQueue = useWorkbenchMessageQueue(sessionId, {
+    status: detail?.status ?? null,
+    running,
+    hasPendingApprovals: pendingApprovalsCount > 0,
+    stepCount: detail?.steps.length,
+    sendMessage: sessionCtl.sendMessage,
+  });
+
+  // PERF-03：通过最新引用容器稳定下传回调身份，确保流式 token 刷新期间
+  // React.memo 包裹的 Rail / Inspector / Composer 不因内联闭包重建而反复重渲染。
+  const deskRef = useRef(desk);
+  deskRef.current = desk;
+  const formRef = useRef(form);
+  formRef.current = form;
+  const sessionCtlRef = useRef(sessionCtl);
+  sessionCtlRef.current = sessionCtl;
+  const messageQueueRef = useRef(messageQueue);
+  messageQueueRef.current = messageQueue;
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  const terminalRef = useRef(terminal);
+  terminalRef.current = terminal;
+
   /** 终态会话不允许追加：后端会回 rejected_terminal，前端先本地挡住并给明确出口。 */
-  const rejectIfTerminal = () => {
-    if (!terminal) return false;
+  const rejectIfTerminal = useCallback(() => {
+    if (!terminalRef.current) return false;
     setTerminalNotice(t('workbench.session.terminalReject'));
     return true;
-  };
+  }, [t]);
 
-  const handleNew = () => desk.changeConversation(() => {
-    sessionCtl.reset();
+  const handleNew = useCallback(() => deskRef.current.changeConversation(() => {
+    sessionCtlRef.current.reset();
     setRestoredAnchor(null);
     setTerminalNotice(null);
-    desk.clearEmployeeLink();
+    deskRef.current.clearEmployeeLink();
     resetComposer();
     closeRail();
-  });
+  }), [resetComposer, closeRail]);
 
-  const handleRestore = (id: string) => desk.changeConversation(() => {
-    sessionCtl.restore(id);
-    desk.clearEmployeeLink();
+  const handleRestore = useCallback((id: string) => deskRef.current.changeConversation(() => {
+    sessionCtlRef.current.restore(id);
+    deskRef.current.clearEmployeeLink();
     closeRail();
+  }), [closeRail]);
+
+  // BUG-FE-04：已在 /workbench 时通过 ⌘K 或站内链接切到 /workbench?session=<id>，
+  // 需响应 searchParams 变化恢复对应会话，避免 URL 已变但对话区仍停留在旧会话。
+  useEffect(() => {
+    if (urlSessionId && urlSessionId !== lastUrlSessionRef.current) {
+      lastUrlSessionRef.current = urlSessionId;
+      if (urlSessionId !== sessionIdRef.current) {
+        handleRestore(urlSessionId);
+      }
+      return;
+    }
+    if (!urlSessionId) {
+      lastUrlSessionRef.current = null;
+    }
+  }, [urlSessionId, handleRestore]);
+
+  const handleSelectSessionWithPrompt = useCallback((
+    id: string,
+    options?: { followUpPrompt?: string | null },
+  ) => {
+    handleRestore(id);
+    const followUp = options?.followUpPrompt?.trim();
+    if (followUp) {
+      setStarter((prev) => ({
+        prompt: followUp,
+        kind: 'chat',
+        cadence: 'once',
+        token: prev.token + 1,
+      }));
+    }
+  }, [handleRestore]);
+
+  const tabSessions = useMemo(
+    () =>
+      sessionCtl.sessions.map((item) => ({
+        sessionId: item.sessionId,
+        title: item.title ?? null,
+        status: item.status ?? null,
+      })),
+    [sessionCtl.sessions],
+  );
+
+  const activeTabSession = useMemo(
+    () =>
+      sessionId
+        ? {
+            sessionId,
+            title: detail?.title ?? null,
+            employeeName: desk.draft?.name ?? null,
+            status: detail?.status ?? null,
+          }
+        : null,
+    [sessionId, detail?.title, desk.draft?.name, detail?.status],
+  );
+
+  const handleSelectTabSession = useCallback((nextSessionId: string | null) => {
+    if (nextSessionId) handleRestore(nextSessionId);
+    else handleNew();
+  }, [handleRestore, handleNew]);
+
+  const getTimelineScrollContainer = useCallback(
+    () => document.querySelector<HTMLElement>('#wb-ux-center-timeline .wb-ux-timeline-scroll'),
+    [],
+  );
+
+  const tabsCtl = useWorkbenchTabs({
+    activeSession: activeTabSession,
+    sessions: tabSessions,
+    onSelectSession: handleSelectTabSession,
+    onNewTab: handleNew,
+    getScrollContainer: getTimelineScrollContainer,
   });
 
-  const handleStarter = (value: Omit<Starter, 'token'>) => {
-    if (desk.active) return;
+  const handleStarter = useCallback((value: Omit<Starter, 'token'>) => {
+    if (deskRef.current.active) return;
     setTerminalNotice(null);
     setStarter((prev) => ({ ...value, token: prev.token + 1 }));
     closeRail();
-  };
+  }, [closeRail]);
 
-  const handleSend = (draft: ComposerDraft) => {
-    if (desk.active) return desk.draft ? desk.startEmployee(desk.draft, draft) : false;
+  const handleSend = useCallback((draft: ComposerDraft) => {
+    const currentDesk = deskRef.current;
+    if (currentDesk.active) return currentDesk.draft ? currentDesk.startEmployee(currentDesk.draft, draft) : false;
     if (rejectIfTerminal()) return false;
     const context: Record<string, unknown> = {};
     if (draft.cadence !== 'once') context.cadence = draft.cadence;
@@ -202,21 +338,24 @@ function WorkbenchChatPage() {
       if (key.trim() && value.trim()) cardParams[key.trim()] = value.trim();
     }
     if (draft.prompt.trim().length <= WORKBENCH_PREVIEW_GOAL_MAX_CHARS) {
-      void form.previewFromDraft({
+      void formRef.current.previewFromDraft({
         goal: draft.prompt.trim(),
         cadence: draft.cadence,
         ...(Object.keys(cardParams).length > 0 ? { params: cardParams } : {}),
       });
     }
-    if (!sessionId || terminal) {
+    if (!sessionIdRef.current || terminalRef.current) {
       // 透传 hook 的成功/失败布尔：失败时 Composer 保留原文不清空（对齐员工路径）。
-      return sessionCtl.startChat({
+      return sessionCtlRef.current.startChat({
         prompt: draft.prompt,
         ...(Object.keys(context).length > 0 ? { context } : {}),
       });
     }
-    return sessionCtl.sendMessage(draft.prompt, 'followup');
-  };
+    if (messageQueueRef.current.isActivelyRunning) {
+      return messageQueueRef.current.submit(draft.prompt);
+    }
+    return sessionCtlRef.current.sendMessage(draft.prompt, 'followup');
+  }, [rejectIfTerminal]);
 
   // 会话级自动允许策略：状态、去重集合、重试出口与处置回调收在独立 hook。
   const autoGrant = useAutoGrant({
@@ -225,10 +364,69 @@ function WorkbenchChatPage() {
     decideApproval: sessionCtl.decideApproval,
   });
 
-  const handleRetry = (text: string) => {
+  const handleRetry = useCallback((text: string) => {
     if (rejectIfTerminal()) return;
-    if (sessionId) void sessionCtl.sendMessage(text, 'followup');
-  };
+    if (sessionIdRef.current) void sessionCtlRef.current.sendMessage(text, 'followup');
+  }, [rejectIfTerminal]);
+
+  const handleCancel = useCallback(() => {
+    void sessionCtlRef.current.cancel();
+  }, []);
+
+  const handleExitEmployee = useCallback(() => {
+    deskRef.current.changeConversation(deskRef.current.clearEmployeeLink);
+  }, []);
+
+  const handleRefreshDesk = useCallback(() => {
+    void deskRef.current.refreshDesk();
+  }, []);
+
+  const handleLoadMoreEmployees = useCallback(() => {
+    void deskRef.current.loadMoreEmployees();
+  }, []);
+
+  const handleSelectEmployee = useCallback((employee: EmployeeDeskItem) => {
+    deskRef.current.selectEmployee(employee);
+  }, []);
+
+  const handleRetryHistory = useCallback(() => {
+    deskRef.current.retryHistory();
+  }, []);
+
+  const handleRestoreEmployeeSession = useCallback((id: string) => {
+    deskRef.current.changeConversation(() => {
+      deskRef.current.restoreEmployeeSession(id);
+      closeRail();
+    });
+  }, [closeRail]);
+
+  const handleOpenPresenceEmployee = useCallback((employee: { employeeId: string }) => {
+    const currentDesk = deskRef.current;
+    const matched = currentDesk.employees.find((item) => item.employeeId === employee.employeeId);
+    if (matched) {
+      currentDesk.selectEmployee(matched);
+      return;
+    }
+    currentDesk.changeConversation(() => {
+      void navigate({
+        pathname: '/workbench',
+        search: '',
+        hash: employeeWorkbenchHash(employee.employeeId),
+      });
+      closeRail();
+    }, true);
+  }, [navigate, closeRail]);
+
+  const handleOpenPresenceSession = useCallback((session: { sessionId: string }) => {
+    handleRestore(session.sessionId);
+  }, [handleRestore]);
+
+  const cancelConfirmation = useMemo(() => cancelConfirmationText(t), [t]);
+  const inspectorVerification = useMemo(
+    () => ({ cardHash: form.result?.cardHash, policyGeneration: form.result?.policyGeneration }),
+    [form.result?.cardHash, form.result?.policyGeneration],
+  );
+  const stableHistorySessions = desk.historySessions.length > 0 ? desk.historySessions : EMPTY_HISTORY_SESSIONS;
 
   const lastUserPrompt = [...(detail?.steps ?? [])].reverse().find((step) => step.role === 'user')?.content;
   const aggregatedError = desk.active ? (desk.linkStatus ? null : desk.error) : (autoGrant.autoGrantFailedKeys.length > 0
@@ -267,30 +465,25 @@ function WorkbenchChatPage() {
       employees={desk.employees}
       employeeDeskStatus={desk.showListStatus ? desk.deskStatus : undefined}
       hasMoreEmployees={desk.showListStatus && desk.hasMoreEmployees}
-      onLoadMoreEmployees={desk.loadMoreEmployees}
-      onRetryEmployees={desk.refreshDesk}
+      onLoadMoreEmployees={handleLoadMoreEmployees}
+      onRetryEmployees={handleRefreshDesk}
       activeEmployeeId={desk.draft?.employeeId ?? null}
-      onSelectEmployee={desk.selectEmployee}
-      historySessions={desk.historySessions}
+      onSelectEmployee={handleSelectEmployee}
+      historySessions={stableHistorySessions}
       historyState={desk.historyState}
-      onRetryHistory={desk.retryHistory}
-      onRestoreSession={(id) => desk.changeConversation(() => {
-        desk.restoreEmployeeSession(id);
-        closeRail();
-      })}
+      onRetryHistory={handleRetryHistory}
+      onRestoreSession={handleRestoreEmployeeSession}
       onOpenMemory={setMemoryEmployee}
-      onOpenDiscover={() => setDirectoryOpen(true)}
-      onToggleFavorite={() => {
-        // 收藏是个人偏好：只重拉 desk 让「收藏优先」排序生效，不动选择/会话/历史。
-        void desk.refreshDesk();
-      }}
+      onOpenDiscover={handleOpenDiscover}
+      onToggleFavorite={handleRefreshDesk}
     />
   );
 
   const inspector = (
     <WorkbenchInspector
       detail={detail}
-      verification={{ cardHash: form.result?.cardHash, policyGeneration: form.result?.policyGeneration }}
+      verification={inspectorVerification}
+      onSelectSession={handleRestore}
     />
   );
 
@@ -313,21 +506,32 @@ function WorkbenchChatPage() {
       seedToken={starter.token}
       onSend={handleSend}
       onDraftChange={desk.onDraftChange}
-      onCancel={() => void sessionCtl.cancel()}
-      cancelConfirmation={cancelConfirmationText(t)}
+      onCancel={handleCancel}
+      cancelConfirmation={cancelConfirmation}
       onDecide={autoGrant.handleDecide}
       onRetry={handleRetry}
       employeeDraft={desk.draft}
       employeeLinkStatus={desk.linkStatus}
       employeeAccessBusy={desk.active && desk.busy}
       employeeLinkMessage={desk.linkStatus ? desk.error : null}
-      onRetryEmployeeLink={desk.refreshDesk}
-      onExitEmployee={() => desk.changeConversation(desk.clearEmployeeLink)}
-      onOpenInspector={() => {
-        setInspectorOpen(true);
-        setInspectorRequest((n) => n + 1);
-      }}
+      onRetryEmployeeLink={handleRefreshDesk}
+      onExitEmployee={handleExitEmployee}
+      onSelectSession={handleSelectSessionWithPrompt}
+      onSessionsChanged={sessionCtl.reloadSessions}
+      onAskUserAnswered={sessionCtl.retryDetail}
+      messageQueueProps={sessionId && !terminal ? messageQueue.panelProps : null}
+      onOpenInspector={handleOpenInspector}
     />
+  );
+
+  const presenceStrip = (
+    <OptionalWidgetBoundary>
+      <LivePresenceStrip
+        compact
+        onOpenEmployeeChat={handleOpenPresenceEmployee}
+        onOpenSession={handleOpenPresenceSession}
+      />
+    </OptionalWidgetBoundary>
   );
 
   // 主内容区扣掉全局顶栏 + MainLayout 的上下 20px 内边距；时间线在 shell 内滚动，
@@ -341,6 +545,15 @@ function WorkbenchChatPage() {
       <PageCanvas testId="workbench-page">
         {!desk.active && sessionCtl.historyTruncated ? historyTruncatedNotice(t) : null}
         <div className="wb-ux-page-strip"><DesktopAgentStrip /></div>
+        <OptionalWidgetBoundary>
+          <AutoResumeRecoveryBanner
+            onSelectSession={handleRestore}
+            onResumed={() => {
+              sessionCtl.reloadSessions();
+            }}
+            style={{ marginBottom: 'var(--space-xs)' }}
+          />
+        </OptionalWidgetBoundary>
         <WorkbenchShell
           isMobile={isMobile}
           newConversation={!desk.active && !sessionId && !detail}
@@ -349,6 +562,8 @@ function WorkbenchChatPage() {
           rail={rail}
           center={center}
           inspector={inspector}
+          headerExtra={presenceStrip}
+          tabStrip={<WorkbenchTabStrip controller={tabsCtl} />}
           error={aggregatedError}
           errorTitle={errorTitle}
           errorDescription={errorDescription}
@@ -360,28 +575,33 @@ function WorkbenchChatPage() {
           activeCount={activeCount}
           contextTitle={detail?.title?.trim() || null}
           inspectorRequest={inspectorRequest}
-          pendingApprovals={detail?.approvalItems.filter((item) => item.status === 'pending').length ?? 0}
+          pendingApprovals={pendingApprovalsCount}
           onNewTask={handleNew}
-          onOpenRail={() => setRailOpen(true)}
-          onCloseRail={() => setRailOpen(false)}
-          onToggleInspector={() => setInspectorOpen((v) => !v)}
-          onCloseInspector={() => setInspectorOpen(false)}
+          onOpenRail={openRail}
+          onCloseRail={closeRail}
+          onToggleInspector={toggleInspector}
+          onCloseInspector={closeInspector}
         />
       </PageCanvas>
       <EmployeeDraftGuard {...desk.guardProps} />
-      <EmployeeMemoryDrawer
-        employee={memoryEmployee}
-        open={memoryEmployee !== null}
-        onClose={() => setMemoryEmployee(null)}
-      />
-      <EmployeeDirectoryDrawer
-        open={directoryOpen}
-        onClose={() => setDirectoryOpen(false)}
-        onChanged={() => {
-          // 目录里星标/申请后刷新「我的员工」，关闭抽屉即可看到收藏置顶。
-          void desk.refreshDesk();
-        }}
-      />
+      {memoryEmployee !== null ? (
+        <Suspense fallback={null}>
+          <EmployeeMemoryDrawer
+            employee={memoryEmployee}
+            open
+            onClose={handleCloseMemory}
+          />
+        </Suspense>
+      ) : null}
+      {directoryOpen ? (
+        <Suspense fallback={null}>
+          <EmployeeDirectoryDrawer
+            open
+            onClose={handleCloseDirectory}
+            onChanged={handleRefreshDesk}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
@@ -392,5 +612,12 @@ function WorkbenchChatPage() {
  */
 export default function WorkbenchPage() {
   const [searchParams] = useSearchParams();
-  return searchParams.get('view') === 'cockpit' ? <CockpitPage /> : <WorkbenchChatPage />;
+  if (searchParams.get('view') === 'cockpit') {
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <CockpitPage />
+      </Suspense>
+    );
+  }
+  return <WorkbenchChatPage />;
 }

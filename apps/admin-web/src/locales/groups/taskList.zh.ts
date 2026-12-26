@@ -110,6 +110,7 @@ export default {
   'taskList.params.label': '执行参数',
   'taskList.pauseFail': '暂停失败',
   'taskList.paused': '已暂停',
+  'taskList.pausedUndo': '已暂停该任务',
   'taskList.resumeFail': '恢复失败',
   'taskList.resumed': '已恢复',
   'taskList.schedule.min': '{{min}} 分钟',

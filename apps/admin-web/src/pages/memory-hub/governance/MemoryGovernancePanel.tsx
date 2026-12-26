@@ -5,14 +5,19 @@
  * 可选 `employeeId` 传入时全部请求按该员工过滤。挂载点由 lead 负责。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Card, Space, Tabs } from 'antd';
+import { Button, Card, Progress, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
+import type { TableProps } from 'antd';
+import { BookOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { message } from '../../../utils/toast';
 import { showApiError } from '../../../utils/error';
+import { formatDateTime } from '../../../utils/timeFormat';
+import { MemoryPromoteAssetModal } from '../MemoryPromoteAssetModal';
 import { memoryGovApi } from './api';
 import GovernanceStatsCards from './GovernanceStatsCards';
 import ConflictPairs from './ConflictPairs';
 import GovernanceMemoryTable from './GovernanceMemoryTable';
+import { statusColor, statusLabelKey } from './labels';
 import type {
   ConflictPair,
   GovernanceMemoriesQuery,
@@ -21,6 +26,8 @@ import type {
   MergeStrategy,
 } from './types';
 
+const { Paragraph, Text } = Typography;
+
 interface MemoryGovernancePanelProps {
   /** 只治理指定员工的记忆（可选）。 */
   employeeId?: string;
@@ -28,8 +35,150 @@ interface MemoryGovernancePanelProps {
 
 const DEFAULT_PAGE_SIZE = 20;
 
-export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePanelProps) {
+interface GovernanceMemoryListProps {
+  items: GovernanceMemory[];
+  total: number;
+  loading: boolean;
+  page: number;
+  pageSize: number;
+  statusFilter: string | undefined;
+  isEn: boolean;
+  onStatusChange: (value: string | undefined) => void;
+  onPageChange: (page: number, pageSize: number) => void;
+  onArchive: (id: string) => void;
+  onRestore: (id: string) => void;
+  onPromote: (memory: GovernanceMemory) => void;
+  actingId: string | null;
+}
+
+function GovernanceMemoryListWithPromote({
+  items,
+  total,
+  loading,
+  page,
+  pageSize,
+  statusFilter,
+  isEn,
+  onStatusChange,
+  onPageChange,
+  onArchive,
+  onRestore,
+  onPromote,
+  actingId,
+}: GovernanceMemoryListProps) {
   const { t } = useTranslation();
+
+  const statusOptions = [
+    { value: 'active', label: t('memoryGov.status.active') },
+    { value: 'superseded', label: t('memoryGov.status.superseded') },
+    { value: 'archived', label: t('memoryGov.status.archived') },
+    { value: 'pending_review', label: t('memoryGov.status.pendingReview') },
+  ];
+
+  const columns: TableProps<GovernanceMemory>['columns'] = [
+    {
+      title: t('memoryGov.list.colContent'),
+      dataIndex: 'content',
+      render: (content: string) => (
+        <Paragraph ellipsis={{ rows: 2 }} style={{ marginBottom: 0 }}>
+          {content}
+        </Paragraph>
+      ),
+    },
+    {
+      title: t('memoryGov.list.colEmployee'),
+      dataIndex: 'employeeId',
+      width: 180,
+      render: (value: string) => <Text type="secondary">{value}</Text>,
+    },
+    { title: t('memoryGov.list.colScope'), dataIndex: 'scope', width: 100 },
+    {
+      title: t('memoryGov.list.colImportance'),
+      dataIndex: 'importance',
+      width: 120,
+      render: (value: number) => (
+        <Progress percent={Math.round(value * 100)} size="small" showInfo={false} />
+      ),
+    },
+    {
+      title: t('memoryGov.list.colStatus'),
+      dataIndex: 'status',
+      width: 110,
+      render: (status: string) => <Tag color={statusColor(status)}>{t(statusLabelKey(status))}</Tag>,
+    },
+    {
+      title: t('memoryGov.list.colTime'),
+      dataIndex: 'createdAt',
+      width: 170,
+      render: (value: string) => formatDateTime(value),
+    },
+    {
+      title: t('memoryGov.action.merge'),
+      key: 'actions',
+      width: 260,
+      render: (_, record) => {
+        const disabled = actingId !== null && actingId !== record.id;
+        if (record.status === 'active') {
+          return (
+            <Space size={4} wrap>
+              <Button
+                size="small"
+                icon={<BookOutlined />}
+                disabled={disabled}
+                data-testid={`memory-gov-promote-${record.id}`}
+                onClick={() => onPromote(record)}
+              >
+                {isEn ? 'Promote to KB / SOP' : '沉淀为知识库 / SOP 修订'}
+              </Button>
+              <Button size="small" danger disabled={disabled} onClick={() => onArchive(record.id)}>
+                {t('memoryGov.action.archive')}
+              </Button>
+            </Space>
+          );
+        }
+        if (record.status === 'archived') {
+          return (
+            <Button size="small" disabled={disabled} onClick={() => onRestore(record.id)}>
+              {t('memoryGov.action.restore')}
+            </Button>
+          );
+        }
+        return <Text type="secondary">—</Text>;
+      },
+    },
+  ];
+
+  return (
+    <Space orientation="vertical" style={{ width: '100%' }} size={12}>
+      <Select
+        allowClear
+        style={{ minWidth: 180 }}
+        placeholder={t('memoryGov.list.filterStatus')}
+        options={statusOptions}
+        value={statusFilter}
+        onChange={(value) => onStatusChange(value)}
+      />
+      <Table<GovernanceMemory>
+        rowKey="id"
+        columns={columns}
+        dataSource={items}
+        loading={loading}
+        pagination={{
+          current: page,
+          pageSize,
+          total,
+          showSizeChanger: true,
+          onChange: (nextPage, nextPageSize) => onPageChange(nextPage, nextPageSize),
+        }}
+      />
+    </Space>
+  );
+}
+
+export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePanelProps) {
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const [promoteTarget, setPromoteTarget] = useState<GovernanceMemory | null>(null);
 
   const [stats, setStats] = useState<GovernanceStats | null>(null);
   const [pairs, setPairs] = useState<ConflictPair[]>([]);
@@ -286,17 +435,19 @@ export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePa
               key: 'memories',
               label: t('memoryGov.tab.memories'),
               children: (
-                <GovernanceMemoryTable
+                <GovernanceMemoryListWithPromote
                   items={items}
                   total={total}
                   loading={listLoading}
                   page={page}
                   pageSize={pageSize}
                   statusFilter={statusFilter}
+                  isEn={isEn}
                   onStatusChange={handleStatusChange}
                   onPageChange={handlePageChange}
                   onArchive={handleArchive}
                   onRestore={handleRestore}
+                  onPromote={(memory) => setPromoteTarget(memory)}
                   actingId={actingId}
                 />
               ),
@@ -324,6 +475,15 @@ export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePa
           ]}
         />
       </Space>
+      <MemoryPromoteAssetModal
+        open={promoteTarget !== null}
+        memory={promoteTarget}
+        onClose={() => setPromoteTarget(null)}
+        onPromotedToKb={() => {
+          void loadStats();
+          void loadMemories({ employeeId, status: statusFilter, page, pageSize });
+        }}
+      />
     </Card>
   );
 }

@@ -24,6 +24,7 @@ import {
   Space,
   Switch,
   Table,
+  Tabs,
   Tag,
   Tooltip,
   Typography,
@@ -39,6 +40,7 @@ import {
   UnorderedListOutlined,
 } from '@ant-design/icons';
 import { mcpServersApi } from './api';
+import { McpHealthAndToolsPanel } from './McpHealthAndToolsPanel';
 import { getErrMsg, showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -448,7 +450,11 @@ function InvokeModal({ target, onClose, onRefreshed }: InvokeModalProps) {
 // ───────────────────────── 主页面 ─────────────────────────
 
 export function McpServersPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
+    .toLowerCase()
+    .startsWith('en');
+  const [activeTab, setActiveTab] = useState<'servers' | 'health'>('servers');
   const [list, setList] = useState<ListState>({ status: 'loading' });
   const [reloadToken, setReloadToken] = useState(0);
   const [page, setPage] = useState(1);
@@ -679,32 +685,58 @@ export function McpServersPage() {
         }
       />
 
-      {list.status === 'loading' && <LoadingState />}
-      {list.status === 'error' && (
-        <Alert
-          type="error"
-          title={t('mcpServers.loadFail')}
-          description={list.message}
-        />
-      )}
-      {list.status === 'ready' && (
-        <Table
-          rowKey="id"
-          size="middle"
-          dataSource={list.items}
-          columns={columns}
-          pagination={{
-            current: page,
-            pageSize,
-            total: list.total,
-            showSizeChanger: true,
-            onChange: (p, ps) => {
-              setPage(p);
-              setPageSize(ps);
-            },
-          }}
-        />
-      )}
+      <Tabs
+        activeKey={activeTab}
+        onChange={(key) => setActiveTab(key as 'servers' | 'health')}
+        destroyOnHidden
+        items={[
+          {
+            key: 'servers',
+            label: isEn ? 'MCP Servers' : '服务器列表',
+            children: (
+              <>
+                {list.status === 'loading' && <LoadingState />}
+                {list.status === 'error' && (
+                  <Alert
+                    type="error"
+                    title={t('mcpServers.loadFail')}
+                    description={list.message}
+                  />
+                )}
+                {list.status === 'ready' && (
+                  <Table
+                    rowKey="id"
+                    size="middle"
+                    dataSource={list.items}
+                    columns={columns}
+                    pagination={{
+                      current: page,
+                      pageSize,
+                      total: list.total,
+                      showSizeChanger: true,
+                      onChange: (p, ps) => {
+                        setPage(p);
+                        setPageSize(ps);
+                      },
+                    }}
+                  />
+                )}
+              </>
+            ),
+          },
+          {
+            key: 'health',
+            label: isEn ? 'Health & Tools' : '健康探活与工具目录',
+            children:
+              activeTab === 'health' ? (
+                <McpHealthAndToolsPanel
+                  servers={list.status === 'ready' ? list.items : undefined}
+                  onProbed={reload}
+                />
+              ) : null,
+          },
+        ]}
+      />
 
       <ServerFormModal
         open={formOpen}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Alert,
@@ -25,6 +25,7 @@ import {
 import { message } from '../../../utils/toast';
 import { showApiError } from '../../../utils/error';
 import { formatDateTime } from '../../../utils/timeFormat';
+import PageSkeleton from '../../../components/PageSkeleton';
 import { opsApi } from './api';
 import type {
   Dashboard,
@@ -66,17 +67,25 @@ const emptyRuleForm: RuleFormState = {
   enabled: true,
 };
 
+const FallbackPolicyPanel = lazy(() => import('./FallbackPolicyPanel'));
+const KeyPoolAndBudgetsPanel = lazy(() => import('./KeyPoolAndBudgetsPanel'));
+const DoctorReportCard = lazy(() => import('./DoctorReportCard'));
+
 /**
  * W3-2：AI Ops 自包含面板。
  *
- * 三个 Tab：① Provider 健康看板（冷却 / Key 池 / 近窗口用量聚合 + 主动探测）；
+ * 六个 Tab：① Provider 健康看板（冷却 / Key 池 / 近窗口用量聚合 + 主动探测）；
  * ② 多 Key 池管理（指纹 / 掩码 / 冷却状态，明文不落管理面）；
- * ③ 配额规则与消耗台账（规则 CRUD + 用量余量 + 最近台账）。
+ * ③ 配额规则与消耗台账（规则 CRUD + 用量余量 + 最近台账）；
+ * ④ 模型回退策略与模拟（FallbackPolicyPanel）；
+ * ⑤ 多 Key 池熔断与供应商预算（KeyPoolAndBudgetsPanel）；
+ * ⑥ 控制面零消耗体检（DoctorReportCard）。
  *
  * 数据全部由本面板自行拉取，不依赖父级注入；路由与守卫由 lead 接线。
  */
 export default function AiOpsPanel() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.toLowerCase().startsWith('en');
 
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [loading, setLoading] = useState(false);
@@ -624,6 +633,33 @@ export default function AiOpsPanel() {
           { key: 'health', label: t('aiOps.tab.health'), children: renderHealthTab() },
           { key: 'keys', label: t('aiOps.tab.keys'), children: renderKeysTab() },
           { key: 'quota', label: t('aiOps.tab.quota'), children: renderQuotaTab() },
+          {
+            key: 'fallback-policy',
+            label: isEn ? 'Fallback Policy & Simulator' : '模型回退策略与模拟',
+            children: (
+              <Suspense fallback={<PageSkeleton />}>
+                <FallbackPolicyPanel />
+              </Suspense>
+            ),
+          },
+          {
+            key: 'key-pool-budgets',
+            label: isEn ? 'Key Pool & Budgets' : '多 Key 池熔断与预算',
+            children: (
+              <Suspense fallback={<PageSkeleton />}>
+                <KeyPoolAndBudgetsPanel defaultProviderId={providerId || undefined} />
+              </Suspense>
+            ),
+          },
+          {
+            key: 'doctor',
+            label: isEn ? 'Doctor Diagnostics' : '控制面体检 (Doctor)',
+            children: (
+              <Suspense fallback={<PageSkeleton />}>
+                <DoctorReportCard />
+              </Suspense>
+            ),
+          },
         ]}
       />
 

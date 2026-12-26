@@ -5,7 +5,7 @@
  * 会话态：一行会话头（标题 + meta chips + 工作态 + 检查入口）→ 时间线（独立滚动）
  * → 底部 Composer dock。所有 data-testid / i18n key / onSend 语义逐字保留。
  */
-import { useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Spin } from 'antd';
 import {
   BulbOutlined,
@@ -18,9 +18,20 @@ import {
 import { useTranslation } from 'react-i18next';
 import WorkbenchComposer, { type ComposerDraft } from '../../components/workbench/WorkbenchComposer';
 import WorkbenchTimeline, { type WorkbenchApprovalDecide } from '../../components/workbench/WorkbenchTimeline';
+import WorkbenchSessionToolbar from '../../components/workbench/WorkbenchSessionToolbar';
+import SessionAttachmentsBar from '../../components/workbench/SessionAttachmentsBar';
+import {
+  WorkbenchMessageQueue,
+  type WorkbenchMessageQueueProps,
+} from '../../components/workbench/WorkbenchMessageQueue';
+import WorkbenchSelectionQuoteBar from '../../components/workbench/WorkbenchSelectionQuoteBar';
+import WorkbenchStructuredLaunchForm from '../../components/workbench/WorkbenchStructuredLaunchForm';
+import type { BuiltinSlashCommandId } from '../../components/workbench/SlashCommandPopover';
 import StateError from '../../components/StateError';
+import PageSkeleton from '../../components/PageSkeleton';
 import type { WorkbenchSessionDetail } from './types-public';
 import { clip } from './format';
+import { isTerminalStatus } from './session-status';
 import type { EmployeeDeskItem } from '../../api/employee-desk';
 import EmployeeLocalFileAccess from './EmployeeLocalFileAccess';
 
@@ -73,6 +84,17 @@ export interface WorkbenchCenterProps {
   employeeAccessBusy?: boolean;
   employeeLinkMessage?: string | null;
   onRetryEmployeeLink?: () => void;
+  /** 分支切换或复刻新会话时通知宿主切换（可携带续跑提示词）。 */
+  onSelectSession?: (
+    targetSessionId: string,
+    options?: { followUpPrompt?: string | null },
+  ) => void;
+  /** 分支或资产变更后刷新会话列表。 */
+  onSessionsChanged?: () => void;
+  /** `ask_user` 卡片作答后刷新会话详情。 */
+  onAskUserAnswered?: () => void;
+  /** 运行中发送排队与 Steer 插队面板属性（无会话或终态传 null）。 */
+  messageQueueProps?: WorkbenchMessageQueueProps | null;
 }
 
 function EmployeeLinkNotice({
@@ -104,11 +126,33 @@ export default function WorkbenchCenter({
   starterPrompt, starterCadence, seedToken,
   onSend, onDraftChange, onCancel, cancelConfirmation, onDecide, onRetry, onOpenInspector,
   employeeDraft = null, onExitEmployee, employeeLinkStatus, employeeAccessBusy, employeeLinkMessage, onRetryEmployeeLink,
+  onSelectSession, onSessionsChanged, onAskUserAnswered, messageQueueProps = null,
 }: WorkbenchCenterProps) {
   const { t, i18n } = useTranslation();
 
   const insertExample = useRef<(example: string) => void>(null);
+  const insertQuote = useRef<(text: string, options?: { replace?: boolean }) => void>(null);
+  const timelineContainerRef = useRef<HTMLDivElement | null>(null);
+  const [crystallizeOpen, setCrystallizeOpen] = useState(false);
+  const [traceOpen, setTraceOpen] = useState(false);
   const suggestLabelId = useId();
+
+  useEffect(() => {
+    setCrystallizeOpen(false);
+    setTraceOpen(false);
+  }, [sessionId]);
+
+  const handleSlashCommand = (commandId: BuiltinSlashCommandId) => {
+    if (commandId === 'crystallize') {
+      setCrystallizeOpen(true);
+    } else if (commandId === 'trace') {
+      setTraceOpen(true);
+    } else if (commandId === 'fork') {
+      document.querySelector<HTMLButtonElement>('[data-testid="session-branch-fork-btn"]')?.click();
+    } else if (commandId === 'export') {
+      document.querySelector<HTMLButtonElement>('[data-testid="session-report-export-button"]')?.click();
+    }
+  };
   const quickStarts = [
     {
       key: 'summarize',
@@ -141,11 +185,27 @@ export default function WorkbenchCenter({
   ];
 
 
+  const activeSessionKey = detail?.sessionId ?? sessionId ?? '';
+  const sessionTerminal = Boolean(detail && isTerminalStatus(detail.status));
+
   const composer = (testId: string, hero: boolean) => (
     <div
       className={`cxwb-composer-dock wb-ux-composer-dock${hero ? ' cxwb-composer-dock--empty wb-ux-composer-dock--empty' : ''}`}
       data-testid={testId}
     >
+      {!hero && messageQueueProps ? (
+        <WorkbenchMessageQueue {...messageQueueProps} />
+      ) : null}
+      {!hero && activeSessionKey ? (
+        <div style={{ marginBottom: 6 }}>
+          <SessionAttachmentsBar
+            sessionId={activeSessionKey}
+            disabled={sessionTerminal}
+            compact
+            hideWhenNoSession
+          />
+        </div>
+      ) : null}
       <WorkbenchComposer
         onSend={onSend}
         onDraftChange={onDraftChange}
@@ -160,6 +220,10 @@ export default function WorkbenchCenter({
         seedToken={seedToken}
         hero={hero}
         insertExampleRef={hero ? insertExample : undefined}
+        insertQuoteRef={insertQuote}
+        employeeId={employeeDraft?.employeeId ?? null}
+        hasSession={Boolean(activeSessionKey)}
+        onSlashCommand={handleSlashCommand}
       />
     </div>
   );
@@ -196,13 +260,24 @@ export default function WorkbenchCenter({
             <p className="cxwb-hero-desc">{t('workbench.empty.desc')}</p>
           </div>)}
 
+          {employeeDraft && !employeeLinkStatus ? (
+            <WorkbenchStructuredLaunchForm
+              employeeId={employeeDraft.employeeId}
+              versionId={employeeDraft.currentVersion?.id ?? null}
+              disabled={sending || running || employeeAccessBusy}
+              onFillPrompt={(generatedPrompt) => {
+                insertQuote.current?.(generatedPrompt, { replace: true });
+              }}
+            />
+          ) : null}
+
           {composer('workbench-empty-composer', true)}
 
           {!employeeDraft && !employeeLinkStatus ? (
           <div className="cxwb-suggest-block">
             <div className="cxwb-suggest-label" id={suggestLabelId}>{t('console.wb.suggestTitle')}</div>
             <div
-              className="cxwb-suggest"
+              className="cxwb-suggest acf-motion-stagger"
               role="group"
               aria-label={t('workbench.starter.title')}
               data-testid="workbench-center-empty"
@@ -301,8 +376,22 @@ export default function WorkbenchCenter({
         </div>
       </div>
 
+      <WorkbenchSessionToolbar
+        sessionId={sessionKey || null}
+        detail={detail}
+        running={running}
+        employeeId={employeeDraft?.employeeId ?? null}
+        onSelectSession={onSelectSession}
+        onSessionsChanged={onSessionsChanged}
+        crystallizeOpen={crystallizeOpen}
+        onCrystallizeOpenChange={setCrystallizeOpen}
+        traceOpen={traceOpen}
+        onTraceOpenChange={setTraceOpen}
+      />
+
       <div
         id="wb-ux-center-timeline"
+        ref={timelineContainerRef}
         className="cxwb-center-scroll v4-col-scroll wb-ux-center-timeline"
         data-testid="workbench-center-timeline"
         tabIndex={-1}
@@ -318,6 +407,7 @@ export default function WorkbenchCenter({
             hideError={hideError}
             onDecide={onDecide}
             onRetry={onRetry}
+            onAskUserAnswered={onAskUserAnswered}
           />
         ) : detailError != null ? (
           <div
@@ -344,11 +434,24 @@ export default function WorkbenchCenter({
             ) : null}
           </div>
         ) : (
-          <div className="cxwb-center-loading" role="status" aria-live="polite">
-            <Spin size="small" />
+          <div
+            className="cxwb-center-loading cxwb-center-loading--skeleton"
+            role="status"
+            aria-live="polite"
+            data-testid="workbench-detail-loading"
+          >
+            <PageSkeleton variant="timeline" />
           </div>
         )}
       </div>
+
+      <WorkbenchSelectionQuoteBar
+        containerRef={timelineContainerRef}
+        disabled={!detail}
+        onQuote={(quotedText) => {
+          insertQuote.current?.(`${quotedText}\n\n`);
+        }}
+      />
 
       {composer('workbench-composer-dock', false)}
     </div>

@@ -61,6 +61,8 @@ import type { ThemeMode } from '../theme/store';
 import NotificationBell from '../components/layout/NotificationBell';
 // P1-4：待办收件箱顶栏入口（聚合审批/接管待办计数），全角色可见
 import InboxBadge from '../components/InboxBadge';
+// UI-19：全局 Kill-Switch 紧急熔断开关（仅已登录态展示；空闲态仅管理员见电源入口，拉闸态全角色可见脉冲胶囊）
+import KillSwitchHeaderControl from '../components/KillSwitchHeaderControl';
 // BRAND（2026-11-02）：狐狸是中台的**产品形象**（侧边栏标志位），六边形留给托盘与
 // 状态指示——分层见 design-system/brand/README.md §4。
 import BrandFox from '../components/BrandFox';
@@ -318,7 +320,7 @@ export default function MainLayout() {
   const nav = useNavigate();
   const location = useLocation();
   const { t, i18n } = useTranslation();
-  const { user, setUser, setProfileError } = useAuthStore();
+  const { token: authToken, user, setUser, setProfileError } = useAuthStore();
   const isAdmin = user?.role === 'admin';
   // 375 头部收敛：≤768px 把主题/语言/搜索三个次要控件收进「更多」下拉，
   // 顶栏只留高频入口（项目切换/待办/通知/用户），不隐藏任何可达入口。
@@ -803,6 +805,10 @@ export default function MainLayout() {
 
             {/* F-24（DEEP_REVIEW 0ef3bbe）：原帮助按钮无 onClick（纯摆设、有 aria-label 却无行为），
                 且项目无文档/关于落地页——按评审建议移除该占位按钮，避免误导。 */}
+
+            {/* UI-19：全局紧急熔断开关——仅已登录态渲染；内部自持 15s 静默轮询与 fail-open，
+                桌面/移动端均自适应（非拉闸态对普通用户隐藏，零视觉噪音）。 */}
+            {authToken && <KillSwitchHeaderControl />}
 
             {/* IA-HEADER：InboxBadge（ADMIN 待办总入口）对全角色显示；
                 R359 通知铃 = 用户收件箱（Badge 未读 + Dropdown），与 InboxBadge 并存不互替。 */}

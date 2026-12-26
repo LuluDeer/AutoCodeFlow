@@ -28,7 +28,15 @@ describe('按角色划分的导航层级', () => {
     expect(activeShellItem(entries, '/scim').selectedGroupKey).toBe('g-adm-sys');
     expect(activeShellItem(entries, '/executor-network-policies').selectedGroupKey).toBe('g-adm-res');
     expect(activeShellItem(entries, '/kb-retrieval').selectedGroupKey).toBe('g-adm-knowledge');
+    expect(activeShellItem(entries, '/notification-templates').selectedGroupKey).toBe('g-adm-sys');
+    expect(activeShellItem(entries, '/inbound-triggers').selectedGroupKey).toBe('g-adm-integrations');
+    expect(activeShellItem(entries, '/evidence-packs').selectedGroupKey).toBe('g-adm-quality');
+    expect(activeShellItem(entries, '/sandbox-policies').selectedGroupKey).toBe('g-adm-quality');
+    expect(activeShellItem(entries, '/memory-governance').selectedGroupKey).toBe('g-adm-quality');
     expect(activeShellItem(menu(false), '/scim').selectedKey).toBe('');
+    for (const adminPath of ['/notification-templates', '/inbound-triggers', '/evidence-packs', '/sandbox-policies', '/memory-governance']) {
+      expect(activeShellItem(menu(false), adminPath).selectedKey).toBe('');
+    }
   });
 
   it.each([
@@ -92,5 +100,15 @@ describe('导航自动定位与手动偏好', () => {
     expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual(['g-adm-sop', 'g-adm-res']);
     fireEvent.click(nav.getByText('工作台'));
     expect(nav.getByRole('menuitem', { name: /模型与集成/, expanded: false })).toBeTruthy();
+  });
+
+  it('顶栏 Kill-Switch 开关仅在已登录态挂载（管理员空闲态显示电源触发器，未登录态不渲染）', () => {
+    mount('/workbench');
+    expect(screen.getByTestId('kill-switch-header-trigger')).toBeTruthy();
+    cleanup();
+    useAuthStore.getState().logout();
+    mount('/workbench');
+    expect(screen.queryByTestId('kill-switch-header-trigger')).toBeNull();
+    expect(screen.queryByTestId('kill-switch-active-pill')).toBeNull();
   });
 });

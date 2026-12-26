@@ -1,0 +1,602 @@
+/* ============================================================================
+ * UX-OPT-7: Isomorphic Page Skeletons & Actionable Empty-State Starter Cards
+ *
+ * Design discipline:
+ *  - Explicit non-layout transition-property declarations ONLY (zero `all`).
+ *  - Full light + dark dual-theme token parity via `--acf-*` + `color-mix()`.
+ *  - Complete `@media (prefers-reduced-motion: reduce)` downgrade.
+ *  - Reuses `.acf-motion-shimmer`, `.acf-motion-card-lift`, `.acf-motion-stagger`.
+ * ============================================================================ */
+
+:root {
+  --acf-ux-skel-surface: var(--acf-color-surface);
+  --acf-ux-skel-head-bg: var(--acf-color-table-head);
+  --acf-ux-skel-border: var(--acf-color-border);
+  --acf-ux-skel-row-divider: color-mix(in srgb, var(--acf-color-border) 72%, transparent);
+  --acf-ux-skel-bubble-user-bg: color-mix(in srgb, var(--acf-color-primary) 7%, var(--acf-color-surface));
+  --acf-ux-skel-bubble-user-border: color-mix(in srgb, var(--acf-color-primary) 18%, var(--acf-color-border));
+  --acf-ux-skel-fold-bg: var(--acf-color-surface-raised);
+  --acf-ux-skel-fold-border: color-mix(in srgb, var(--acf-color-border-strong) 70%, transparent);
+
+  --acf-ux-empty-icon-wrap-bg: color-mix(in srgb, var(--acf-color-primary) 8%, var(--acf-color-surface-raised));
+  --acf-ux-empty-icon-wrap-border: color-mix(in srgb, var(--acf-color-primary) 16%, var(--acf-color-border));
+  --acf-ux-empty-card-bg: var(--acf-color-surface);
+  --acf-ux-empty-card-border: var(--acf-color-border);
+  --acf-ux-empty-card-hover-bg: color-mix(in srgb, var(--acf-color-primary) 4%, var(--acf-color-surface));
+  --acf-ux-empty-card-icon-bg: var(--acf-color-accent-soft);
+  --acf-ux-empty-card-icon-color: var(--acf-color-primary);
+  --acf-ux-empty-card-badge-bg: color-mix(in srgb, var(--acf-color-primary) 10%, var(--acf-color-surface-raised));
+  --acf-ux-empty-card-badge-text: var(--acf-color-primary);
+  --acf-ux-empty-shadow: var(--acf-shadow-1);
+  --acf-ux-empty-hover-shadow: var(--acf-polish-card-hover-shadow, var(--acf-shadow-2));
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --acf-ux-skel-surface: var(--acf-color-surface);
+  --acf-ux-skel-head-bg: var(--acf-color-table-head);
+  --acf-ux-skel-border: var(--acf-color-border);
+  --acf-ux-skel-row-divider: color-mix(in srgb, var(--acf-color-border) 78%, transparent);
+  --acf-ux-skel-bubble-user-bg: color-mix(in srgb, var(--acf-color-info) 12%, var(--acf-color-surface));
+  --acf-ux-skel-bubble-user-border: color-mix(in srgb, var(--acf-color-info) 26%, var(--acf-color-border));
+  --acf-ux-skel-fold-bg: var(--acf-color-surface-raised);
+  --acf-ux-skel-fold-border: color-mix(in srgb, var(--acf-color-border-strong) 72%, transparent);
+
+  --acf-ux-empty-icon-wrap-bg: color-mix(in srgb, var(--acf-color-info) 14%, var(--acf-color-surface-raised));
+  --acf-ux-empty-icon-wrap-border: color-mix(in srgb, var(--acf-color-info) 28%, var(--acf-color-border));
+  --acf-ux-empty-card-bg: var(--acf-color-surface);
+  --acf-ux-empty-card-border: var(--acf-color-border);
+  --acf-ux-empty-card-hover-bg: color-mix(in srgb, var(--acf-color-info) 9%, var(--acf-color-surface));
+  --acf-ux-empty-card-icon-bg: var(--acf-color-accent-soft);
+  --acf-ux-empty-card-icon-color: var(--acf-color-link);
+  --acf-ux-empty-card-badge-bg: color-mix(in srgb, var(--acf-color-info) 16%, var(--acf-color-surface-raised));
+  --acf-ux-empty-card-badge-text: var(--acf-color-link);
+  --acf-ux-empty-shadow: var(--acf-shadow-1);
+  --acf-ux-empty-hover-shadow: var(--acf-polish-card-hover-shadow, var(--acf-shadow-2));
+}
+
+/* ── 1. Isomorphic PageSkeleton Primitives ──────────────────────────────── */
+
+.acf-page-skel {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+.acf-skel-bar {
+  display: block;
+  height: 12px;
+  border-radius: var(--acf-radius-sm, 6px);
+}
+
+.acf-skel-bar--sm {
+  height: 10px;
+}
+
+.acf-skel-bar--md {
+  height: 14px;
+}
+
+.acf-skel-bar--lg {
+  height: 22px;
+}
+
+.acf-skel-bar--btn {
+  height: 30px;
+  border-radius: var(--acf-radius-sm, 6px);
+}
+
+.acf-skel-bar--action {
+  height: 14px;
+  width: 58px;
+  margin-left: auto;
+}
+
+.acf-skel-pill {
+  display: inline-block;
+  height: 22px;
+  border-radius: 999px;
+}
+
+.acf-skel-circle {
+  display: inline-block;
+  flex: none;
+  border-radius: 50%;
+}
+
+/* ── 1a. Table Variant (Fake Header + Staggered Multi-Column Rows) ──────── */
+
+.acf-skel-table {
+  width: 100%;
+  border: 1px solid var(--acf-ux-skel-border);
+  border-radius: var(--acf-radius-md, 10px);
+  background: var(--acf-ux-skel-surface);
+  overflow: hidden;
+}
+
+.acf-skel-table__head,
+.acf-skel-table__row {
+  display: grid;
+  grid-template-columns: minmax(160px, 2.2fr) minmax(88px, 0.9fr) minmax(108px, 1.1fr) 84px;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+}
+
+.acf-skel-table__head {
+  background: var(--acf-ux-skel-head-bg);
+  border-bottom: 1px solid var(--acf-ux-skel-border);
+}
+
+.acf-skel-table__row {
+  border-bottom: 1px solid var(--acf-ux-skel-row-divider);
+  min-height: 48px;
+}
+
+.acf-skel-table__row:last-child {
+  border-bottom: none;
+}
+
+.acf-skel-table__primary {
+  min-width: 0;
+}
+
+.acf-skel-table__primary .ant-skeleton-paragraph {
+  margin: 0 !important;
+}
+
+.acf-skel-table__cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.acf-skel-table__cell--end {
+  justify-content: flex-end;
+}
+
+@media (max-width: 640px) {
+  .acf-skel-table__head,
+  .acf-skel-table__row {
+    grid-template-columns: minmax(0, 1fr) 76px;
+    gap: 12px;
+    padding: 11px 12px;
+  }
+
+  .acf-skel-table__cell--hide-sm {
+    display: none;
+  }
+}
+
+/* ── 1b. Cards Variant (Responsive 2–3 Column Grid) ─────────────────────── */
+
+.acf-skel-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 268px), 1fr));
+  gap: 16px;
+  width: 100%;
+}
+
+.acf-skel-card {
+  border-radius: var(--acf-radius-md, 10px);
+  border-color: var(--acf-ux-skel-border);
+  background: var(--acf-ux-skel-surface);
+}
+
+.acf-skel-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.acf-skel-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--acf-ux-skel-row-divider);
+}
+
+/* ── 1c. Detail Variant (Top Title + Meta Strip + Two-Column Panels) ────── */
+
+.acf-skel-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.acf-skel-detail__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px;
+  border: 1px solid var(--acf-ux-skel-border);
+  border-radius: var(--acf-radius-md, 10px);
+  background: var(--acf-ux-skel-surface);
+}
+
+.acf-skel-detail__title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.acf-skel-detail__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.acf-skel-detail__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.acf-skel-detail__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(240px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.acf-skel-detail__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid var(--acf-ux-skel-border);
+  border-radius: var(--acf-radius-md, 10px);
+  background: var(--acf-ux-skel-surface);
+}
+
+.acf-skel-detail__code {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--acf-radius-sm, 6px);
+  background: var(--acf-ux-skel-fold-bg);
+  border: 1px solid var(--acf-ux-skel-fold-border);
+}
+
+.acf-skel-detail__kv {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--acf-ux-skel-row-divider);
+}
+
+.acf-skel-detail__kv:last-child {
+  border-bottom: none;
+}
+
+@media (max-width: 860px) {
+  .acf-skel-detail__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── 1d. Timeline Variant (Workbench Bubbles + Collapsible Tool Fold) ───── */
+
+.cxwb-center-loading--skeleton {
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 20px 24px;
+  width: 100%;
+}
+
+.acf-skel-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto;
+}
+
+.acf-skel-turn {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.acf-skel-turn--user {
+  justify-content: flex-end;
+}
+
+.acf-skel-bubble--user {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(68%, 360px);
+  padding: 13px 16px;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--acf-ux-skel-bubble-user-bg);
+  border: 1px solid var(--acf-ux-skel-bubble-user-border);
+}
+
+.acf-skel-turn--assistant {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.acf-skel-turn__avatar {
+  width: 30px;
+  height: 30px;
+  margin-top: 2px;
+}
+
+.acf-skel-turn__content {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.acf-skel-turn__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.acf-skel-tool-fold {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--acf-radius-md, 10px);
+  background: var(--acf-ux-skel-fold-bg);
+  border: 1px solid var(--acf-ux-skel-fold-border);
+}
+
+.acf-skel-tool-fold__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.acf-skel-tool-fold__lead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.acf-skel-tool-fold__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-left: 18px;
+}
+
+/* ── 2. ActionableEmptyState & Clickable Starter Cards ──────────────────── */
+
+.acf-actionable-empty {
+  padding: 36px 20px;
+}
+
+.acf-actionable-empty__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--acf-radius-lg, 14px);
+  background: var(--acf-ux-empty-icon-wrap-bg);
+  border: 1px solid var(--acf-ux-empty-icon-wrap-border);
+  color: var(--acf-ux-empty-card-icon-color);
+  font-size: 24px;
+}
+
+.acf-actionable-empty__guide {
+  margin-top: 14px;
+  margin-bottom: 2px;
+  font-size: var(--acf-font-xs, 12px);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--acf-color-text-tertiary);
+}
+
+.acf-empty-starters {
+  display: grid;
+  gap: 14px;
+  width: 100%;
+  margin-top: 10px;
+  text-align: left;
+}
+
+.acf-empty-starters[data-cols='1'] {
+  max-width: 380px;
+  grid-template-columns: 1fr;
+}
+
+.acf-empty-starters[data-cols='2'] {
+  max-width: 680px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.acf-empty-starters[data-cols='3'] {
+  max-width: 960px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.acf-empty-starter {
+  box-sizing: border-box;
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 18px;
+  border-radius: var(--acf-radius-lg, 14px);
+  border: 1px solid var(--acf-ux-empty-card-border);
+  background: var(--acf-ux-empty-card-bg);
+  color: var(--acf-color-text);
+  box-shadow: var(--acf-ux-empty-shadow);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition-property: transform, border-color, box-shadow, background-color;
+  transition-duration: var(--acf-motion-fast, 165ms);
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.acf-empty-starter:hover:not(:disabled) {
+  background-color: var(--acf-ux-empty-card-hover-bg);
+  border-color: var(--acf-polish-card-hover-border, var(--acf-color-primary));
+  box-shadow: var(--acf-ux-empty-hover-shadow);
+  transform: translateY(-2px);
+}
+
+.acf-empty-starter:active:not(:disabled) {
+  transform: translateY(0) scale(0.994);
+}
+
+.acf-empty-starter:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--acf-polish-focus-halo, transparent);
+}
+
+.acf-empty-starter:disabled {
+  opacity: var(--acf-opacity-disabled, 0.5);
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+.acf-empty-starter__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.acf-empty-starter__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: var(--acf-radius-md, 10px);
+  background: var(--acf-ux-empty-card-icon-bg);
+  color: var(--acf-ux-empty-card-icon-color);
+  font-size: 17px;
+  transition-property: transform, background-color, color;
+  transition-duration: var(--acf-motion-fast, 165ms);
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.acf-empty-starter:hover:not(:disabled) .acf-empty-starter__icon {
+  transform: scale(1.06);
+}
+
+.acf-empty-starter__trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.acf-empty-starter__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--acf-ux-empty-card-badge-bg);
+  color: var(--acf-ux-empty-card-badge-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.acf-empty-starter__arrow {
+  display: inline-flex;
+  align-items: center;
+  color: var(--acf-color-text-tertiary);
+  font-size: 13px;
+  transition-property: transform, color;
+  transition-duration: var(--acf-motion-fast, 165ms);
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.acf-empty-starter:hover:not(:disabled) .acf-empty-starter__arrow,
+.acf-empty-starter:focus-visible .acf-empty-starter__arrow {
+  color: var(--acf-ux-empty-card-icon-color);
+  transform: translateX(3px);
+}
+
+.acf-empty-starter__title {
+  font-size: var(--acf-font-md, 14px);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--acf-color-text);
+}
+
+.acf-empty-starter__desc {
+  font-size: var(--acf-font-xs, 12px);
+  line-height: 1.6;
+  color: var(--acf-color-text-secondary);
+}
+
+@media (max-width: 720px) {
+  .acf-actionable-empty {
+    padding: 28px 14px;
+  }
+
+  .acf-empty-starters[data-cols='2'],
+  .acf-empty-starters[data-cols='3'] {
+    grid-template-columns: 1fr;
+    max-width: 440px;
+  }
+}
+
+/* ── 3. Complete prefers-reduced-motion Downgrade ───────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-page-skel .acf-motion-shimmer,
+  .acf-empty-starters.acf-motion-stagger > *,
+  .acf-actionable-empty {
+    animation: none !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  .acf-empty-starter,
+  .acf-empty-starter__icon,
+  .acf-empty-starter__arrow {
+    transition-property: none !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  .acf-empty-starter:hover:not(:disabled),
+  .acf-empty-starter:active:not(:disabled),
+  .acf-empty-starter:hover:not(:disabled) .acf-empty-starter__icon,
+  .acf-empty-starter:hover:not(:disabled) .acf-empty-starter__arrow,
+  .acf-empty-starter:focus-visible .acf-empty-starter__arrow {
+    transform: none !important;
+  }
+}

@@ -1,0 +1,453 @@
+/**
+ * UX-OPT-1 —— 工作台时间线微交互与流式动效样式表。
+ *
+ * 契约：
+ * - 只由 WorkbenchTimeline.tsx 按需引入，不修改共享样式入口；
+ * - 全部颜色消费 --cx-* / --acf-* 语义令牌，亮/暗双主题完整适配；
+ * - 严禁裸 transition-duration / transition: all，每条过渡显式声明 transition-property；
+ * - 完整 @media (prefers-reduced-motion: reduce) 降级；
+ * - 不破坏 .cxwb-msg-fold 窄屏单行契约。
+ */
+
+:root {
+  --wb-ux-reasoning-bg: var(--cx-surface-2);
+  --wb-ux-reasoning-border: var(--cx-border);
+  --wb-ux-reasoning-active-border: var(--cx-info-line);
+  --wb-ux-reasoning-breathe-a: color-mix(in srgb, var(--cx-info-soft) 72%, var(--cx-surface));
+  --wb-ux-reasoning-breathe-b: color-mix(in srgb, var(--cx-accent-soft) 92%, var(--cx-surface));
+  --wb-ux-reasoning-ink: var(--cx-ink-2);
+  --wb-ux-reasoning-muted: var(--cx-ink-3);
+  --wb-ux-cursor-color: var(--cx-accent);
+  --wb-ux-kbd-bg: var(--cx-surface);
+  --wb-ux-kbd-border: var(--cx-border-strong);
+  --wb-ux-kbd-ink: var(--cx-ink);
+  --wb-ux-kbd-shadow: 0 1px 0 var(--cx-border-strong), 0 2px 6px rgba(15, 23, 42, 0.12);
+  --wb-ux-pill-warn-bg: var(--cx-warn-soft);
+  --wb-ux-pill-warn-border: var(--cx-warn);
+  --wb-ux-pill-warn-ink: var(--cx-warn);
+  --wb-ux-pill-warn-ring: color-mix(in srgb, var(--cx-warn) 24%, transparent);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --wb-ux-reasoning-bg: var(--cx-surface-2);
+  --wb-ux-reasoning-border: var(--cx-border);
+  --wb-ux-reasoning-active-border: var(--cx-info-line);
+  --wb-ux-reasoning-breathe-a: color-mix(in srgb, var(--cx-info-soft) 78%, var(--cx-surface-2));
+  --wb-ux-reasoning-breathe-b: color-mix(in srgb, var(--cx-accent-soft) 90%, var(--cx-surface-2));
+  --wb-ux-reasoning-ink: var(--cx-ink-2);
+  --wb-ux-reasoning-muted: var(--cx-ink-3);
+  --wb-ux-cursor-color: var(--cx-info);
+  --wb-ux-kbd-bg: var(--cx-surface-3);
+  --wb-ux-kbd-border: var(--cx-border-strong);
+  --wb-ux-kbd-ink: var(--cx-ink);
+  --wb-ux-kbd-shadow: 0 1px 0 var(--cx-border-strong), 0 2px 8px rgba(0, 0, 0, 0.45);
+  --wb-ux-pill-warn-bg: var(--cx-warn-soft);
+  --wb-ux-pill-warn-border: var(--cx-warn);
+  --wb-ux-pill-warn-ink: var(--cx-warn);
+  --wb-ux-pill-warn-ring: color-mix(in srgb, var(--cx-warn) 32%, transparent);
+}
+
+/* ── 1. StreamingReasoningPanel & 流式脉动光标 ────────────────────────── */
+
+@keyframes wb-ux-reasoning-breathe {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes wb-ux-cursor-pulse {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.22;
+  }
+}
+
+.cxwb-timeline .wb-ux-reasoning {
+  margin-bottom: 6px;
+  padding: 0;
+  border: 1px solid var(--wb-ux-reasoning-border);
+  border-radius: var(--cx-radius-sm, 8px);
+  background-color: var(--wb-ux-reasoning-bg);
+  background-image: none;
+  overflow: hidden;
+  transition-property: border-color, background-color, box-shadow !important;
+  transition-duration: var(--acf-dur-normal, 220ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.cxwb-timeline .wb-ux-reasoning[data-streaming='false'] {
+  animation: none !important;
+  background-image: none;
+}
+
+.cxwb-timeline .wb-ux-reasoning.wb-ux-reasoning--streaming {
+  border-color: var(--wb-ux-reasoning-active-border);
+  background-image: linear-gradient(
+    115deg,
+    var(--wb-ux-reasoning-bg) 0%,
+    var(--wb-ux-reasoning-breathe-a) 38%,
+    var(--wb-ux-reasoning-breathe-b) 54%,
+    var(--wb-ux-reasoning-bg) 100%
+  );
+  background-size: 240% 100%;
+  animation: wb-ux-reasoning-breathe 2.6s var(--acf-ease) infinite !important;
+}
+
+.wb-ux-reasoning-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--wb-ux-reasoning-ink);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
+  transition-property: background-color, color !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-reasoning-head:hover {
+  background: color-mix(in srgb, var(--cx-surface-3) 65%, transparent);
+}
+
+.wb-ux-reasoning-head:focus-visible {
+  outline: 2px solid var(--wb-focus, var(--acf-color-focus-ring));
+  outline-offset: -2px;
+}
+
+.wb-ux-reasoning-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--cx-info);
+  font-size: 12px;
+}
+
+.wb-ux-reasoning-status {
+  flex: 0 0 auto;
+  font-weight: 600;
+  color: var(--cx-ink);
+  white-space: nowrap;
+}
+
+.wb-ux-reasoning-elapsed {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--wb-ux-reasoning-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wb-ux-reasoning-sep {
+  flex: 0 0 auto;
+  color: var(--wb-ux-reasoning-muted);
+  user-select: none;
+}
+
+.wb-ux-reasoning-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--wb-ux-reasoning-muted);
+  font-size: 11.5px;
+}
+
+.wb-ux-reasoning-chevron {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  color: var(--wb-ux-reasoning-muted);
+  font-size: 10px;
+  transform: rotate(0deg);
+  transition-property: transform, color !important;
+  transition-duration: 180ms !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-reasoning-chevron[data-expanded='true'] {
+  transform: rotate(90deg);
+}
+
+.wb-ux-reasoning-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition-property: grid-template-rows, opacity !important;
+  transition-duration: 220ms, 180ms !important;
+  transition-timing-function: var(--acf-ease), ease !important;
+}
+
+.wb-ux-reasoning-collapse[data-expanded='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.wb-ux-reasoning-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wb-ux-reasoning-body {
+  padding: 6px 10px 8px;
+  border-top: 1px solid color-mix(in srgb, var(--wb-ux-reasoning-border) 75%, transparent);
+  color: var(--wb-ux-reasoning-ink);
+  font-size: 12.5px;
+}
+
+.wb-ux-stream-content {
+  position: relative;
+}
+
+.wb-ux-stream-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-inline-start: 2px;
+  border-radius: 1px;
+  background: var(--wb-ux-cursor-color);
+  vertical-align: text-bottom;
+  opacity: 0.92;
+  animation: wb-ux-cursor-pulse 1.05s var(--acf-ease) infinite;
+}
+
+/* ── 2. ToolElapsedBadge & 运行态转终态 450ms 状态边框轻高亮 ──────────── */
+
+.wb-ux-tool-elapsed {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wb-ux-tool-elapsed--live {
+  color: var(--cx-info);
+  font-weight: 500;
+}
+
+.cxwb-timeline .cxwb-msg-fold.wb-ux-tool-fold {
+  border-radius: var(--cx-radius-sm, 8px);
+  transition-property: border-color, box-shadow, background-color !important;
+  transition-duration: 450ms !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.cxwb-timeline .cxwb-msg-fold.wb-ux-tool-fold--flash-success {
+  border-color: var(--cx-success-line) !important;
+  box-shadow: 0 0 0 2px var(--cx-success-soft);
+}
+
+.cxwb-timeline .cxwb-msg-fold.wb-ux-tool-fold--flash-error {
+  border-color: var(--cx-danger-line) !important;
+  box-shadow: 0 0 0 2px var(--cx-danger-soft);
+}
+
+.cxwb-timeline .cxwb-msg-fold.wb-ux-tool-fold--flash-default {
+  border-color: var(--cx-accent-line) !important;
+  box-shadow: 0 0 0 2px var(--cx-accent-soft);
+}
+
+/* ── 3. TimelineScrollPill 未读计数胶囊 + 新审批 warning 轻弹 ─────────── */
+
+@keyframes wb-ux-pill-nudge {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  30% {
+    translate: 0 -5px;
+  }
+  60% {
+    translate: 0 1px;
+  }
+  80% {
+    translate: 0 -2px;
+  }
+}
+
+.cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill.ant-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill--warning.ant-btn {
+  border-color: var(--wb-ux-pill-warn-border) !important;
+  background: var(--wb-ux-pill-warn-bg) !important;
+  color: var(--wb-ux-pill-warn-ink) !important;
+  box-shadow: 0 0 0 2px var(--wb-ux-pill-warn-ring), var(--cx-shadow-hover);
+  font-weight: 600;
+}
+
+.cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill--nudge.ant-btn {
+  animation: wb-ux-pill-nudge 520ms var(--acf-ease) 1 !important;
+}
+
+/* ── 4. ApprovalCardFeedback 键帽提示 / 等待时长感知 / 260ms 缩放确认 ─── */
+
+@keyframes wb-ux-approval-confirm {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(0.982);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.wb-ux-approval-head-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.wb-ux-approval-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--cx-border);
+  border-radius: 999px;
+  background: var(--cx-surface-2);
+  color: var(--cx-ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition-property: background-color, border-color, color !important;
+  transition-duration: var(--acf-dur-normal, 220ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-approval-wait--warning {
+  border-color: var(--cx-warn-line);
+  background: var(--cx-warn-soft);
+  color: var(--cx-warn);
+  font-weight: 600;
+}
+
+.wb-ux-approval-wait--danger {
+  border-color: var(--cx-danger-line);
+  background: var(--cx-danger-soft);
+  color: var(--cx-danger);
+  font-weight: 600;
+}
+
+.wb-ux-decision-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.wb-ux-kbd-cap {
+  position: absolute;
+  top: -8px;
+  inset-inline-end: -5px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border: 1px solid var(--wb-ux-kbd-border);
+  border-radius: 4px;
+  background: var(--wb-ux-kbd-bg);
+  color: var(--wb-ux-kbd-ink);
+  box-shadow: var(--wb-ux-kbd-shadow);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px) scale(0.9);
+  transition-property: opacity, transform !important;
+  transition-duration: var(--acf-dur-fast, 140ms) !important;
+  transition-timing-function: var(--acf-ease) !important;
+}
+
+.wb-ux-kbd-cap--grant {
+  border-color: var(--cx-accent-line);
+  color: var(--cx-accent-ink);
+}
+
+.wb-ux-kbd-cap--deny {
+  border-color: var(--cx-danger-line);
+  color: var(--cx-danger);
+}
+
+.wb-ux-kbd-cap--visible,
+.cxwb-approval.is-pending[data-can-kbd='true']:focus .wb-ux-kbd-cap,
+.cxwb-approval.is-pending[data-can-kbd='true']:focus-within .wb-ux-kbd-cap {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.cxwb-timeline .cxwb-approval.wb-ux-approval-card--kbd-confirm {
+  animation: wb-ux-approval-confirm 260ms var(--acf-ease) 1 !important;
+}
+
+.cxwb-timeline .cxwb-approval.wb-ux-approval-card--kbd-confirm-grant {
+  border-color: var(--cx-success-line) !important;
+  box-shadow: 0 0 0 2px var(--cx-success-soft);
+}
+
+.cxwb-timeline .cxwb-approval.wb-ux-approval-card--kbd-confirm-deny {
+  border-color: var(--cx-danger-line) !important;
+  box-shadow: 0 0 0 2px var(--cx-danger-soft);
+}
+
+/* ── 完整 prefers-reduced-motion 降级 ─────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .cxwb-timeline .wb-ux-reasoning,
+  .cxwb-timeline .wb-ux-reasoning.wb-ux-reasoning--streaming,
+  .wb-ux-reasoning-head,
+  .wb-ux-reasoning-chevron,
+  .wb-ux-reasoning-collapse,
+  .cxwb-timeline .cxwb-msg-fold.wb-ux-tool-fold,
+  .cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill.ant-btn,
+  .cxwb-timeline .cxwb-back-latest.wb-ux-scroll-pill--nudge.ant-btn,
+  .wb-ux-approval-wait,
+  .wb-ux-kbd-cap,
+  .cxwb-timeline .cxwb-approval.wb-ux-approval-card--kbd-confirm {
+    animation: none !important;
+    transition-duration: 0.001ms !important;
+  }
+
+  .wb-ux-stream-cursor {
+    animation: none !important;
+    opacity: 0.85;
+  }
+}

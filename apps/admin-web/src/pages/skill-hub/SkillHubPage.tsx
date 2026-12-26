@@ -13,27 +13,171 @@
  * 各 Tab 面板 JSX 已抽到同目录 `*Panel.tsx`，本组件只保留编排与写面。
  */
 import { useMemo, useState } from 'react';
-import { Button, Tabs } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { Alert, Button, Popconfirm, Space, Table, Tabs, Tag, Typography } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import { HistoryOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { skillHubApi, SKILL_HUB_PAGE_SIZE } from './api';
+import { CapabilityRevisionHistoryDrawer } from './CapabilityRevisionHistoryDrawer';
 import { DetailDrawer } from './DetailDrawer';
 import { DiscoverPanel } from './DiscoverPanel';
 import { FavoritesPanel } from './FavoritesPanel';
-import { InstalledPanel } from './InstalledPanel';
+import { SkillHubPagination } from './SkillHubPagination';
 import SkillRecommendPanel from '../skill-recommend/SkillRecommendPanel';
 import type { InstallationItem, ReviewSummary, SkillHubCapability } from './types';
 import { message } from '../../utils/toast';
 import { showApiError } from '../../utils/error';
 import './skill-hub.css';
 
+const { Text } = Typography;
+
 type TabKey = 'discover' | 'favorites' | 'installed' | 'recommend';
 
 const KIND_VALUES = ['skill', 'mcp', 'agent', 'provider', 'template'] as const;
 
-export function SkillHubPage() {
+interface InstalledSectionProps {
+  rows: InstallationItem[];
+  page: number;
+  pageSize: number;
+  total: number;
+  error: boolean;
+  isEn: boolean;
+  upgradingId?: string;
+  uninstallingId?: string;
+  onUpgrade: (row: InstallationItem) => void;
+  onOpenHistory: (row: InstallationItem) => void;
+  onUninstall: (row: InstallationItem) => void;
+  onPageChange: (page: number, pageSize: number) => void;
+}
+
+function InstalledCapabilitiesSection({
+  rows,
+  page,
+  pageSize,
+  total,
+  error,
+  isEn,
+  upgradingId,
+  uninstallingId,
+  onUpgrade,
+  onOpenHistory,
+  onUninstall,
+  onPageChange,
+}: InstalledSectionProps) {
   const { t } = useTranslation();
+
+  const columns: ColumnsType<InstallationItem> = [
+    {
+      title: t('skillHub.col.key'),
+      dataIndex: 'capabilityKey',
+      key: 'capabilityKey',
+      width: 200,
+      render: (value: string) => <span className="sys-mono">{value}</span>,
+    },
+    {
+      title: t('skillHub.col.label'),
+      dataIndex: 'capabilityLabel',
+      key: 'capabilityLabel',
+      width: 180,
+    },
+    {
+      title: t('skillHub.col.version'),
+      dataIndex: 'version',
+      key: 'version',
+      width: 160,
+      render: (value: string, row) => (
+        <Space size={4}>
+          <Text className="sys-mono">{value}</Text>
+          {row.updateAvailable ? (
+            <Tag color="orange" data-testid={`skill-hub-update-${row.capabilityKey}`}>
+              {t('skillHub.card.upgrade')}
+            </Tag>
+          ) : null}
+        </Space>
+      ),
+    },
+    {
+      title: t('skillHub.col.latestVersion'),
+      dataIndex: 'latestVersion',
+      key: 'latestVersion',
+      width: 120,
+      render: (value: string) => <span className="sys-mono">{value}</span>,
+    },
+    {
+      title: t('skillHub.col.actions'),
+      key: 'actions',
+      width: 240,
+      render: (_: unknown, row) => (
+        <Space size={4} wrap>
+          {row.updateAvailable ? (
+            <Button
+              type="link"
+              size="small"
+              loading={upgradingId === row.id}
+              onClick={() => onUpgrade(row)}
+              data-testid={`skill-hub-upgrade-${row.capabilityKey}`}
+            >
+              {t('skillHub.card.upgrade')}
+            </Button>
+          ) : null}
+          <Button
+            type="link"
+            size="small"
+            icon={<HistoryOutlined />}
+            onClick={() => onOpenHistory(row)}
+            data-testid={`skill-hub-history-${row.capabilityKey}`}
+          >
+            {isEn ? 'History' : '版本历史'}
+          </Button>
+          <Popconfirm
+            title={t('skillHub.installed.uninstallConfirm')}
+            onConfirm={() => onUninstall(row)}
+          >
+            <Button
+              type="link"
+              size="small"
+              danger
+              loading={uninstallingId === row.id}
+              data-testid={`skill-hub-uninstall-${row.capabilityKey}`}
+            >
+              {t('skillHub.installed.uninstall')}
+            </Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      {error ? (
+        <Alert type="error" showIcon title={t('skillHub.loadFailed')} style={{ marginBottom: 16 }} />
+      ) : null}
+      <Table<InstallationItem>
+        data-testid="skill-hub-installed-table"
+        rowKey="id"
+        loading={false}
+        dataSource={rows}
+        pagination={false}
+        columns={columns}
+        locale={{ emptyText: t('skillHub.installed.empty') }}
+      />
+      {rows.length > 0 ? (
+        <SkillHubPagination
+          current={page}
+          pageSize={pageSize}
+          total={total}
+          onChange={onPageChange}
+        />
+      ) : null}
+    </>
+  );
+}
+
+export function SkillHubPage() {
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const queryClient = useQueryClient();
 
   const [tab, setTab] = useState<TabKey>('discover');
@@ -46,6 +190,7 @@ export function SkillHubPage() {
   const [instPage, setInstPage] = useState(1);
   const [instPageSize, setInstPageSize] = useState(SKILL_HUB_PAGE_SIZE);
   const [detailKey, setDetailKey] = useState<string | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<InstallationItem | null>(null);
   const [favOverride, setFavOverride] = useState<Record<string, boolean>>({});
   const [installingKey, setInstallingKey] = useState<string | undefined>();
   const [upgradingId, setUpgradingId] = useState<string | undefined>();
@@ -258,18 +403,20 @@ export function SkillHubPage() {
       label: t('skillHub.tab.installed'),
       badge: upgradePendingCount,
       children: (
-        <InstalledPanel
+        <InstalledCapabilitiesSection
           rows={installedRows}
           page={installed.data?.page ?? instPage}
           pageSize={installed.data?.pageSize ?? instPageSize}
           total={installed.data?.total ?? installedRows.length}
           error={!!installed.error}
+          isEn={isEn}
           upgradingId={upgradingId}
           uninstallingId={uninstallingId}
           onUpgrade={(row) => {
             setUpgradingId(row.id);
             installMutation.mutate({ key: row.capabilityKey, row }, { onSettled: () => setUpgradingId(undefined) });
           }}
+          onOpenHistory={(row) => setHistoryTarget(row)}
           onUninstall={(row) => uninstallMutation.mutate(row)}
           onPageChange={(nextPage, nextSize) => {
             setInstPage(nextPage);
@@ -314,6 +461,20 @@ export function SkillHubPage() {
             queryKey: ['skillHub', 'summary'],
           })
         }
+      />
+
+      <CapabilityRevisionHistoryDrawer
+        installation={historyTarget}
+        open={historyTarget !== null}
+        onClose={() => setHistoryTarget(null)}
+        onRolledBack={() => {
+          void queryClient.invalidateQueries({
+            queryKey: ['skillHub', 'installed'],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ['skillHub', 'install-map'],
+          });
+        }}
       />
     </section>
   );

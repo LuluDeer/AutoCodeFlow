@@ -19,6 +19,7 @@ import {
   Select,
   Space,
   Table,
+  Tabs,
   Tag,
   Typography,
 } from 'antd';
@@ -26,6 +27,8 @@ import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { myCredentialsApi } from './api';
 import { credentialStatus, type CredentialStatus } from './helpers';
 import { CredentialCreateModal } from './CredentialCreateModal';
+import { CredentialGrantLedgerPanel } from './CredentialGrantLedgerPanel';
+import { CredentialImpactDrawer } from './CredentialImpactDrawer';
 import { CredentialRotateModal } from './CredentialRotateModal';
 import { GrantsDrawer } from './GrantsDrawer';
 import { getErrMsg, showApiError } from '../../utils/error';
@@ -56,7 +59,11 @@ const STATUS_TAG: Record<CredentialStatus, { color: string; key: string }> = {
 };
 
 export function MyCredentialsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
+    .toLowerCase()
+    .startsWith('en');
+  const [activeTab, setActiveTab] = useState<'credentials' | 'ledger'>('credentials');
   const [list, setList] = useState<ListState>({ status: 'loading' });
   const [reloadToken, setReloadToken] = useState(0);
   const [page, setPage] = useState(1);
@@ -67,6 +74,7 @@ export function MyCredentialsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [rotateTarget, setRotateTarget] = useState<UserCredential | null>(null);
   const [grantsTarget, setGrantsTarget] = useState<UserCredential | null>(null);
+  const [impactTarget, setImpactTarget] = useState<UserCredential | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -219,6 +227,13 @@ export function MyCredentialsPage() {
             >
               {t('myCredentials.actionGrants')}
             </Button>
+            <Button
+              size="small"
+              disabled={revoked}
+              onClick={() => setImpactTarget(row)}
+            >
+              {isEn ? 'Impact' : '影响预检'}
+            </Button>
             {revoked ? (
               <Text type="secondary">—</Text>
             ) : (
@@ -272,71 +287,92 @@ export function MyCredentialsPage() {
           </Space>
         }
       />
-      <Card variant="borderless">
-        <Space size={16} style={{ marginBottom: 16 }} wrap>
-          <Select
-            value={kindFilter}
-            onChange={handleKindChange}
-            style={{ minWidth: 160 }}
-            options={[
-              { value: 'all', label: t('myCredentials.kindAll') },
-              { value: 'oauth2', label: t('myCredentials.kind.oauth2') },
-              { value: 'api_key', label: t('myCredentials.kind.api_key') },
-              { value: 'basic', label: t('myCredentials.kind.basic') },
-            ]}
-          />
-          <Select
-            value={statusFilter}
-            onChange={handleStatusChange}
-            style={{ minWidth: 160 }}
-            options={[
-              { value: 'all', label: t('myCredentials.statusAll') },
-              { value: 'active', label: t('myCredentials.statusActive') },
-              { value: 'revoked', label: t('myCredentials.statusRevoked') },
-              { value: 'expired', label: t('myCredentials.statusExpired') },
-            ]}
-          />
-        </Space>
+      <Tabs
+        activeKey={activeTab}
+        onChange={(key) => setActiveTab(key as 'credentials' | 'ledger')}
+        destroyOnHidden
+        items={[
+          {
+            key: 'credentials',
+            label: isEn ? 'My Credentials' : '凭据列表',
+            children: (
+              <Card variant="borderless">
+                <Space size={16} style={{ marginBottom: 16 }} wrap>
+                  <Select
+                    value={kindFilter}
+                    onChange={handleKindChange}
+                    style={{ minWidth: 160 }}
+                    options={[
+                      { value: 'all', label: t('myCredentials.kindAll') },
+                      { value: 'oauth2', label: t('myCredentials.kind.oauth2') },
+                      { value: 'api_key', label: t('myCredentials.kind.api_key') },
+                      { value: 'basic', label: t('myCredentials.kind.basic') },
+                    ]}
+                  />
+                  <Select
+                    value={statusFilter}
+                    onChange={handleStatusChange}
+                    style={{ minWidth: 160 }}
+                    options={[
+                      { value: 'all', label: t('myCredentials.statusAll') },
+                      { value: 'active', label: t('myCredentials.statusActive') },
+                      { value: 'revoked', label: t('myCredentials.statusRevoked') },
+                      { value: 'expired', label: t('myCredentials.statusExpired') },
+                    ]}
+                  />
+                </Space>
 
-        {list.status === 'loading' && (
-          <LoadingState ariaLabel={t('myCredentials.loading')} />
-        )}
-        {list.status === 'error' && (
-          <Result
-            status="warning"
-            title={t('myCredentials.loadFail')}
-            subTitle={list.message}
-            extra={<Button onClick={reload}>{t('stateError.retry')}</Button>}
-          />
-        )}
-        {list.status === 'ready' &&
-          (list.items.length === 0 ? (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={t('myCredentials.empty')}
-            />
-          ) : (
-            <Table<UserCredential>
-              rowKey="id"
-              size="middle"
-              dataSource={list.items}
-              columns={columns}
-              scroll={{ x: 'max-content' }}
-              pagination={{
-                current: page,
-                pageSize,
-                total: list.total,
-                showSizeChanger: true,
-                pageSizeOptions: [20, 50, 100],
-                showTotal: (count) => t('myCredentials.count', { count }),
-                onChange: (nextPage, nextPageSize) => {
-                  setPageSize(nextPageSize);
-                  setPage(nextPageSize === pageSize ? nextPage : 1);
-                },
-              }}
-            />
-          ))}
-      </Card>
+                {list.status === 'loading' && (
+                  <LoadingState ariaLabel={t('myCredentials.loading')} />
+                )}
+                {list.status === 'error' && (
+                  <Result
+                    status="warning"
+                    title={t('myCredentials.loadFail')}
+                    subTitle={list.message}
+                    extra={<Button onClick={reload}>{t('stateError.retry')}</Button>}
+                  />
+                )}
+                {list.status === 'ready' &&
+                  (list.items.length === 0 ? (
+                    <Empty
+                      image={Empty.PRESENTED_IMAGE_SIMPLE}
+                      description={t('myCredentials.empty')}
+                    />
+                  ) : (
+                    <Table<UserCredential>
+                      rowKey="id"
+                      size="middle"
+                      dataSource={list.items}
+                      columns={columns}
+                      scroll={{ x: 'max-content' }}
+                      pagination={{
+                        current: page,
+                        pageSize,
+                        total: list.total,
+                        showSizeChanger: true,
+                        pageSizeOptions: [20, 50, 100],
+                        showTotal: (count) => t('myCredentials.count', { count }),
+                        onChange: (nextPage, nextPageSize) => {
+                          setPageSize(nextPageSize);
+                          setPage(nextPageSize === pageSize ? nextPage : 1);
+                        },
+                      }}
+                    />
+                  ))}
+              </Card>
+            ),
+          },
+          {
+            key: 'ledger',
+            label: isEn ? 'Grant Ledger' : '授权与到期台账',
+            children:
+              activeTab === 'ledger' ? (
+                <CredentialGrantLedgerPanel onGrantRevoked={reload} />
+              ) : null,
+          },
+        ]}
+      />
 
       <CredentialCreateModal
         open={createOpen}
@@ -351,6 +387,15 @@ export function MyCredentialsPage() {
       <GrantsDrawer
         credential={grantsTarget}
         onClose={() => setGrantsTarget(null)}
+      />
+      <CredentialImpactDrawer
+        credential={impactTarget}
+        onClose={() => setImpactTarget(null)}
+        onProceedRevoke={() => {
+          const target = impactTarget;
+          setImpactTarget(null);
+          if (target) void handleRevoke(target);
+        }}
       />
     </PageCanvas>
   );

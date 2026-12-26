@@ -21,6 +21,15 @@ export default {
 
   'myTodo.jumpAction': 'Open',
   'myTodo.empty': 'Nothing to do right now',
+  'myTodo.emptyDesc':
+    'No approvals, delegations, or expiring items need your action right now. Start a run in Workbench or inspect global alerts in Inbox.',
+  'myTodo.emptyActionWorkbench': 'Go to Workbench',
+  'myTodo.emptyActionInbox': 'Go to Inbox',
+
+  'myTodo.urgency.dueSoon': 'Due within 2h',
+  'myTodo.urgency.elevated': 'Waiting 10m+',
+  'myTodo.urgency.overdue': 'Overdue',
+  'myTodo.urgency.urgent': 'Waiting 30m+',
 
   'myTodo.degradedTitle': 'Some data sources are unavailable',
   'myTodo.degradedDesc': 'Other available todos are shown; refresh later to retry.',

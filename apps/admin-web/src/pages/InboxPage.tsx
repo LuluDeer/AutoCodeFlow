@@ -29,6 +29,11 @@ import PageSkeleton from '../components/PageSkeleton';
 import StateError from '../components/StateError';
 import InboxFilterBar, { type InboxFilterMode } from '../components/inbox/InboxFilterBar';
 import { INBOX_GROUPS, matchesInboxQuery } from '../components/inbox/InboxGroups';
+import ApprovalUrgencyBadge, {
+  computeApprovalUrgency,
+  urgencyRowClassName,
+} from '../components/inbox/ApprovalUrgencyBadge';
+import { useInboxKeyboardNav } from '../components/inbox/useInboxKeyboardNav';
 import { useInboxWriteActions } from '../components/inbox/useInboxWriteActions';
 import PublishApprovalCard, { PUBLISH_TOOL_NAME } from './inbox/PublishApprovalCard';
 import InboxSection from './inbox/InboxSection';
@@ -354,6 +359,14 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
   const title = inboxTitleText(item, t);
   // 只读小节以字重区别于需要处置的待办，详情深链仍由权限决定。
   const readonly = READONLY_SECTIONS.has(item.section);
+  const urgencyLevel = readonly ? 'normal' : computeApprovalUrgency({ waitingSince: item.waitingSince }).level;
+  const urgencyClass = urgencyRowClassName(urgencyLevel);
+  const urgencyLabels = {
+    elevated: t('inbox.urgency.elevated'),
+    urgent: t('inbox.urgency.urgent'),
+    dueSoon: t('inbox.urgency.dueSoon'),
+    overdue: t('inbox.urgency.overdue'),
+  };
   // ADR-045：发布审批行（`sop_publish`）走专用卡——通用行只有「会话标题 · 工具名 ·
   // 理由」，主管看不到被批的是哪份方案、批下去会发生什么。判定只看工具名（逐工具
   // 审批闸，不随全局策略放宽），其余小节/行的版式与文案一行未动。
@@ -361,7 +374,19 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
   // 函数体（默认导出已 296 行，离 300 红线只剩 4 行）。
   if (item.section === 'agentApprovals' && item.approval?.toolName === PUBLISH_TOOL_NAME) {
     return (
-      <div data-testid={`inbox-row-${item.section}`}>
+      <div
+        data-testid={`inbox-row-${item.section}`}
+        data-inbox-row="true"
+        data-inbox-row-id={item.id}
+        data-urgency-level={urgencyLevel}
+        tabIndex={-1}
+        className={['acf-inbox-row', urgencyClass].filter(Boolean).join(' ')}
+      >
+        {urgencyLevel !== 'normal' && (
+          <div className="acf-publish-urgency-strip">
+            <ApprovalUrgencyBadge waitingSince={item.waitingSince} labels={urgencyLabels} />
+          </div>
+        )}
         <PublishApprovalCard
           item={item}
           title={title}
@@ -381,10 +406,18 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
      * 全在 CSS）。行为契约不变：`data-testid` 仍在行根，标题/时间/副标题/动作的
      * 层级与 DOM 顺序一致。
      */
-    <div data-testid={`inbox-row-${item.section}`} className={`qp-row${readonly ? ' qp-row--readonly' : ''}`}>
+    <div
+      data-testid={`inbox-row-${item.section}`}
+      data-inbox-row="true"
+      data-inbox-row-id={item.id}
+      data-urgency-level={urgencyLevel}
+      tabIndex={-1}
+      className={['qp-row', 'acf-inbox-row', readonly ? 'qp-row--readonly' : '', urgencyClass].filter(Boolean).join(' ')}
+    >
       <div className="qp-row-main">
         <div className="qp-row-title">
           <span>{title}</span>
+          <ApprovalUrgencyBadge waitingSince={item.waitingSince} level={readonly ? 'normal' : undefined} labels={urgencyLabels} />
           <span className="qp-row-time">
             {item.section === 'stalled' ? t('inbox.inspectProgress') : item.waitingSince
               ? formatRelativeTime(item.waitingSince, t)
@@ -513,6 +546,7 @@ export default function InboxPage() {
   // 队列未停摆 / 没有「只计入总数却没行」的待办）收在 api/inbox.isInboxAllClear
   // 里——页面只读一个布尔，判定不再散落在组件体里（check:size-caps 是结构闸）。
   const allClear = sections ? isInboxAllClear(sections) : false;
+  const { containerRef, kbdHint } = useInboxKeyboardNav({ enabled: !loading && !allClear && !rejectTarget });
   const queueStall = sections?.queueStall.snapshot;
   // 分组标题、实际小节和筛选空态共享同一份交集。计数未知或读取失败的小节仍可见。
   const visibleGroups = sections ? INBOX_GROUPS.map((group) => ({
@@ -590,7 +624,7 @@ export default function InboxPage() {
   };
 
   return (
-    <div data-testid="inbox-page" className="cx-page cx-list-page inbox-list">
+    <div ref={containerRef} data-testid="inbox-page" className="cx-page cx-list-page inbox-list">
       <PageHeader
         title={t('inbox.title')}
         description={t(canWrite ? 'inbox.description' : 'dashboard.createFirstHint')}
@@ -628,6 +662,7 @@ export default function InboxPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
+            {kbdHint}
           </div>
           {sectionFilter && visibleGroups.length > 0 && (
             <div className="inbox-scope">

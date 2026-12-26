@@ -20,6 +20,15 @@ export default {
 
   'myTodo.jumpAction': '前往处理',
   'myTodo.empty': '暂无待办事项',
+  'myTodo.emptyDesc':
+    '当前没有需要你处理的审批、委派或临期提醒；可前往工作台发起任务，或到收件箱查看全局巡检。',
+  'myTodo.emptyActionWorkbench': '前往工作台',
+  'myTodo.emptyActionInbox': '前往收件箱',
+
+  'myTodo.urgency.dueSoon': '2 小时内到期',
+  'myTodo.urgency.elevated': '等待较久',
+  'myTodo.urgency.overdue': '已逾期',
+  'myTodo.urgency.urgent': '滞留超时',
 
   'myTodo.degradedTitle': '部分数据源暂不可用',
   'myTodo.degradedDesc': '已展示其余可用待办，稍后可刷新重试。',

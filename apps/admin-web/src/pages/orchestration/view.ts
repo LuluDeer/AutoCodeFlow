@@ -1,6 +1,7 @@
 /** P4-C 纯视图映射（非组件模块，避免 react-refresh 导出告警）。 */
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import type { TFunction } from 'i18next';
+import { useVisibleNow } from '../../hooks/useVisibleNow';
 import type { GraphNode } from './api';
 
 interface I18nBridge {
@@ -34,21 +35,14 @@ export function useT(): TFunction {
 }
 
 /**
- * 每秒推进的「现在」。只在真有倒计时要数时才起表——run 详情页会长期开着，
- * 没有 SLA 就不该常驻一个 1s 定时器。取值口径与 EmployeeDecisionsPage 一致：
- * `useState(() => Date.now())` + 1s `setInterval`。
+ * 每秒推进的「现在」。只在真有倒计时要数且标签页可见时才起表——run 详情页会长期开着，
+ * 没有 SLA 或切到后台标签页时都不应空转 1s 定时器，切回前台立刻刷新当前时间。
  *
  * 放在本模块而不是某个组件里，是因为等待面板与「卡住原因」两处都要用同一只表；
  * 各自实现会让「几秒钟算超时」出现第二个定义（同 `slaRemainingInfo` 的取舍）。
  */
 export function useNowMs(active: boolean): number {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return undefined;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [active]);
-  return nowMs;
+  return useVisibleNow(active);
 }
 
 export const NODE_KIND_CLASS: Record<GraphNode['nodeType'], string> = {

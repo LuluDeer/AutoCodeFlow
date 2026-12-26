@@ -28,6 +28,8 @@ import './styles/acf-page-overrides.css';
 // console-lists-v5 只含列表/面板/工具条词汇；页面私有细节仍留在各自 *-v5.css。
 import './styles/console-v5.css';
 import './styles/console-lists-v5.css';
+import './styles/motion-polish.css';
+import './styles/workbench-polish.css';
 
 // UI-02：data-theme 属性 + system 态 matchMedia 订阅（模块加载期接线一次）
 wireThemeSync();

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Table,
   Button,
+  Segmented,
   Space,
   Tag,
   Input,
@@ -35,6 +36,7 @@ import { LIST_TABLE_NARROW_HIDDEN_KEYS, useListTableCompact, useListTableNarrow 
 // MOBILE-CARD-01 / AR-381-04：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../hooks/useIsMobile';
 import EmployeeMobileList from './employee-list/EmployeeMobileList';
+const EmployeeRoiScorecardPanel = lazy(() => import('./employees/EmployeeRoiScorecardPanel'));
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 import '../styles/viewport-pages-r13.css';
@@ -48,7 +50,9 @@ const STATUS_COLORS: Record<EmployeeStatus, string> = {
 /** 列表页：数字员工实体清单（名称 / 岗位 / 状态 / 当前版本 / 更新时间）。 */
 export default function EmployeeListPage() {
   const nav = useNavigate();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const [viewMode, setViewMode] = useState<'list' | 'roi'>('list');
   const { backendProjectId } = useProjectFilter();
   const raceGuard = useRaceGuard();
   // S3（R8）：1024 内容宽 762，六列 980 会内部横滚 218px。
@@ -241,6 +245,16 @@ export default function EmployeeListPage() {
         description={t('empList.description')}
         extra={
           <>
+            <Segmented<'list' | 'roi'>
+              size="small"
+              value={viewMode}
+              onChange={(val) => setViewMode(val)}
+              data-testid="employee-list-view-switch"
+              options={[
+                { value: 'list', label: isEn ? 'Employees' : '员工清单' },
+                { value: 'roi', label: isEn ? 'ROI Scorecard' : 'ROI 效能记分卡' },
+              ]}
+            />
             <EmployeeGrantRequestsEntry />
             <Button icon={<ReloadOutlined />} onClick={refreshAfterMutation} loading={loading}>
               {t('empList.refresh')}
@@ -252,13 +266,21 @@ export default function EmployeeListPage() {
         }
       />
 
-      {loadError !== null && !loading && (
+      {viewMode === 'roi' ? (
+        <section className="cx-card cx-res-panel" style={{ padding: 16 }}>
+          <Suspense fallback={<PageSkeleton variant="cards" rows={4} />}>
+            <EmployeeRoiScorecardPanel projectId={backendProjectId} />
+          </Suspense>
+        </section>
+      ) : null}
+
+      {viewMode === 'list' && loadError !== null && !loading && (
         <StateError error={loadError} onRetry={fetchList} style={{ marginBottom: 16 }} />
       )}
 
       {/* 读失败时只保留上方 StateError（重试 + 复制）：搜索/状态筛选工具条与空表壳
           再出现在错误块下方，会形成「错误 + 空数据」双重噪声。重试成功后面板自然恢复。 */}
-      {!(loadError !== null && !loading) && (
+      {viewMode === 'list' && !(loadError !== null && !loading) && (
       <section className="cx-card cx-res-panel">
         {/* 本页卡头没有标题块，只承载搜索 + 状态筛选；--toolbar 变体避免
             `.cx-card-head > div:first-child` 把工具条误当标题块竖排（AW-05）。 */}

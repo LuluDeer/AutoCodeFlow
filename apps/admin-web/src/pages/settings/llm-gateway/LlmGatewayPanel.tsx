@@ -1,11 +1,16 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Space, Tabs, Typography } from 'antd';
+import PageSkeleton from '../../../components/PageSkeleton';
 import AliasesCard from './AliasesCard';
 import PoliciesCard from './PoliciesCard';
 import LogsCard from './LogsCard';
 import CapabilitiesCard from './CapabilitiesCard';
 import QuickConnectDrawer from './QuickConnectDrawer';
+
+const GatewayStrategyAndDryRunPanel = lazy(
+  () => import('../../llm-gateway/GatewayStrategyAndDryRunPanel'),
+);
 
 /**
  * W4-1：OpenAI 兼容 LLM 网关管理面板（自包含，路由与守卫由 lead 接线）。
@@ -15,7 +20,8 @@ import QuickConnectDrawer from './QuickConnectDrawer';
  * `compact` 供窄槽位布局使用，全部 props 可选。
  */
 export default function LlmGatewayPanel({ compact = false }: { compact?: boolean } = {}) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.toLowerCase().startsWith('en');
   const [quickConnectOpen, setQuickConnectOpen] = useState(false);
 
   return (
@@ -66,6 +72,15 @@ export default function LlmGatewayPanel({ compact = false }: { compact?: boolean
             key: 'logs',
             label: t('llmGateway.tab.logs'),
             children: <LogsCard compact={compact} />,
+          },
+          {
+            key: 'strategy-dry-run',
+            label: isEn ? 'Routing Strategy & Dry-Run' : '路由策略与模拟 (Dry-Run)',
+            children: (
+              <Suspense fallback={<PageSkeleton />}>
+                <GatewayStrategyAndDryRunPanel compact={compact} />
+              </Suspense>
+            ),
           },
         ]}
       />

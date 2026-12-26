@@ -178,7 +178,7 @@ describe('ShortcutHelpModal uses the shared WorkbenchKbd', () => {
   it('renders every keycap as <kbd data-slot="wb-kbd"> with the original keycap style', () => {
     render(<ShortcutHelpModal open onOpenChange={vi.fn()} />);
     const kbds = document.querySelectorAll('kbd[data-slot="wb-kbd"]');
-    expect(kbds.length).toBe(7);
+    expect(kbds.length).toBe(17);
     const ctrlK = screen.getByText('Ctrl K');
     expect(ctrlK.tagName).toBe('KBD');
     expect(ctrlK.getAttribute('data-slot')).toBe('wb-kbd');

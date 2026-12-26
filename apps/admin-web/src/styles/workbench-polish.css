@@ -1,0 +1,675 @@
+/* ============================================================================
+ * AutoCodeFlow Workbench Visual & Motion Polish (UX-MOTION-1)
+ *
+ * Scoped to Workbench surfaces (`.cxwb*`, `.wb-ux-*`, `.acf-wb-*`, and
+ * workbench `data-testid` hooks) plus reusable `.acf-motion-wb-*` utilities.
+ *
+ * Design discipline:
+ *  - Explicit non-layout transition properties only (NEVER `transition: all`,
+ *    NEVER left/top/right/bottom/inset/width/height/margin/padding/flex/grid).
+ *  - Full light + dark dual-theme parity via `--cx-*` / `--acf-*` / `--surface-*`
+ *    tokens and `color-mix()` (zero hardcoded light-only opaque backgrounds).
+ *  - Never overrides `--wb-focus` / `--color-focus-ring` / primary CTA colors.
+ *  - Complete `@media (prefers-reduced-motion: reduce)` downgrade for every
+ *    keyframe animation and micro-interaction.
+ * ============================================================================ */
+
+:root {
+  /* ── Workbench Dual-Theme Glass & Surface Depth Tokens (Light) ────────── */
+  --acf-wb-panel-rim: rgba(255, 255, 255, 0.72);
+  --acf-wb-panel-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), inset 0 1px 0 var(--acf-wb-panel-rim);
+  --acf-wb-toolband-glass: color-mix(in srgb, var(--surface-sidebar, var(--cx-surface-2, var(--acf-color-surface-raised))) 84%, transparent);
+  --acf-wb-composer-glass: color-mix(in srgb, var(--surface-card, var(--cx-surface, var(--acf-color-surface))) 92%, transparent);
+  --acf-wb-composer-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.06), 0 8px 24px -14px rgba(15, 23, 42, 0.11);
+  --acf-wb-quote-glass-bg: color-mix(in srgb, var(--surface-popover, var(--cx-surface, var(--acf-color-surface))) 88%, transparent);
+  --acf-wb-quote-shadow: 0 10px 28px -8px rgba(15, 23, 42, 0.2), 0 2px 6px rgba(15, 23, 42, 0.08);
+  --acf-wb-tab-strip-bg: color-mix(in srgb, var(--surface-header, var(--cx-surface-2, var(--acf-color-surface-raised))) 86%, transparent);
+  --acf-wb-tab-active-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --acf-wb-tab-indicator: var(--cx-accent, var(--acf-color-primary));
+
+  /* ── Message, Thinking & Approval Signal Tokens (Light) ───────────────── */
+  --acf-wb-user-bubble-bg: color-mix(in srgb, var(--cx-accent-soft, var(--acf-color-accent-soft)) 44%, var(--cx-surface-2, var(--acf-color-surface-raised)));
+  --acf-wb-user-bubble-border: color-mix(in srgb, var(--cx-accent-line, var(--acf-color-accent-line)) 65%, var(--cx-border, var(--acf-color-border)));
+  --acf-wb-user-bubble-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --acf-wb-live-rail: color-mix(in srgb, var(--cx-info, var(--acf-color-info)) 52%, transparent);
+  --acf-wb-thinking-bg: color-mix(in srgb, var(--cx-info-soft, var(--acf-color-info-bg)) 52%, var(--cx-surface-2, var(--acf-color-surface-raised)));
+  --acf-wb-thinking-sheen: color-mix(in srgb, var(--cx-surface, var(--acf-color-surface)) 74%, var(--cx-info-soft, var(--acf-color-info-bg)));
+  --acf-wb-thinking-border: color-mix(in srgb, var(--cx-info-line, var(--acf-color-info-border)) 72%, var(--cx-border, var(--acf-color-border)));
+  --acf-wb-fold-open-bg: color-mix(in srgb, var(--cx-surface-2, var(--acf-color-surface-raised)) 72%, transparent);
+  --acf-wb-approval-border: color-mix(in srgb, var(--cx-warn, var(--acf-color-warning)) 52%, var(--cx-border, var(--acf-color-border)));
+  --acf-wb-approval-border-peak: color-mix(in srgb, var(--cx-warn, var(--acf-color-warning)) 82%, var(--cx-border, var(--acf-color-border)));
+  --acf-wb-approval-glow: color-mix(in srgb, var(--cx-warn, var(--acf-color-warning)) 14%, transparent);
+  --acf-wb-approval-glow-peak: color-mix(in srgb, var(--cx-warn, var(--acf-color-warning)) 26%, transparent);
+  --acf-wb-ask-border: color-mix(in srgb, var(--cx-info, var(--acf-color-info)) 46%, var(--cx-border, var(--acf-color-border)));
+  --acf-wb-ask-glow: color-mix(in srgb, var(--cx-info, var(--acf-color-info)) 16%, transparent);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  /* ── Workbench Dual-Theme Glass & Surface Depth Tokens (Dark) ─────────── */
+  --acf-wb-panel-rim: rgba(255, 255, 255, 0.055);
+  --acf-wb-panel-shadow: 0 2px 10px rgba(0, 0, 0, 0.42), inset 0 1px 0 var(--acf-wb-panel-rim);
+  --acf-wb-toolband-glass: color-mix(in srgb, var(--surface-sidebar, var(--cx-surface, var(--acf-color-surface))) 82%, transparent);
+  --acf-wb-composer-glass: color-mix(in srgb, var(--surface-card, var(--cx-surface-2, var(--acf-color-surface))) 86%, transparent);
+  --acf-wb-composer-shadow: 0 4px 16px -4px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --acf-wb-quote-glass-bg: color-mix(in srgb, var(--surface-popover, var(--cx-surface-2, var(--acf-color-surface-raised))) 84%, transparent);
+  --acf-wb-quote-shadow: 0 14px 36px -8px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(148, 163, 184, 0.16);
+  --acf-wb-tab-strip-bg: color-mix(in srgb, var(--surface-header, var(--cx-surface, var(--acf-color-surface))) 84%, transparent);
+  --acf-wb-tab-active-shadow: 0 2px 8px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --acf-wb-tab-indicator: var(--cx-info, var(--acf-color-link));
+
+  /* ── Message, Thinking & Approval Signal Tokens (Dark) ────────────────── */
+  --acf-wb-user-bubble-bg: color-mix(in srgb, var(--cx-accent-soft, var(--acf-color-accent-soft)) 56%, var(--cx-surface-2, var(--acf-color-surface-raised)));
+  --acf-wb-user-bubble-border: color-mix(in srgb, var(--cx-accent-line, var(--acf-color-accent-line)) 70%, var(--cx-border, var(--acf-color-border)));
+  --acf-wb-user-bubble-shadow: 0 2px 6px rgba(0, 0, 0, 0.34);
+  --acf-wb-live-rail: color-mix(in srgb, var(--cx-info, var(--acf-color-info)) 64%, transparent);
+  --acf-wb-thinking-bg: color-mix(in srgb, var(--cx-info-soft, var(--acf-color-info-bg)) 56%, var(--cx-surface-2, var(--acf-color-surface-raised)));
+  --acf-wb-thinking-sheen: color-mix(in srgb, var(--cx-info, var(--acf-color-info)) 18%, var(--cx-surface-3, var(--acf-color-surface-raised)));
+  --acf-wb-thinking-border: color-mix(in srgb, var(--cx-info-line, var(--acf-color-info-border)) 78%, var(--cx-border, var(--acf-color-border)));
+  --acf-wb-fold-open-bg: color-mix(in srgb, var(--cx-surface-2, var(--acf-color-surface-raised)) 76%, transparent);
+  --acf-wb-approval-border: color-mix(in srgb, var(--cx-warn, var(--acf-color-warning)) 54%, var(--cx-border, var(--acf-color-border)));
+  --acf-wb-approval-border-peak: color-mix(in srgb, var(--cx-warn, var(--acf-color-warning)) 86%, var(--cx-border, var(--acf-color-border)));
+  --acf-wb-approval-glow: color-mix(in srgb, var(--cx-warn, var(--acf-color-warning)) 18%, transparent);
+  --acf-wb-approval-glow-peak: color-mix(in srgb, var(--cx-warn, var(--acf-color-warning)) 32%, transparent);
+  --acf-wb-ask-border: color-mix(in srgb, var(--cx-info, var(--acf-color-info)) 52%, var(--cx-border, var(--acf-color-border)));
+  --acf-wb-ask-glow: color-mix(in srgb, var(--cx-info, var(--acf-color-info)) 22%, transparent);
+}
+
+/* ── Workbench Keyframes ────────────────────────────────────────────────── */
+
+@keyframes acf-wb-msg-enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes acf-wb-fold-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes acf-wb-thinking-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes acf-wb-live-rail-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes acf-wb-approval-pulse {
+  0%,
+  100% {
+    border-color: var(--acf-wb-approval-border);
+    box-shadow: 0 0 0 1px var(--acf-wb-approval-glow), 0 2px 10px -4px var(--acf-wb-approval-glow);
+  }
+  50% {
+    border-color: var(--acf-wb-approval-border-peak);
+    box-shadow: 0 0 0 4px var(--acf-wb-approval-glow-peak), 0 6px 20px -6px var(--acf-wb-approval-glow-peak);
+  }
+}
+
+@keyframes acf-wb-ask-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px var(--acf-wb-ask-glow);
+  }
+  50% {
+    box-shadow: 0 0 0 4px var(--acf-wb-ask-glow);
+  }
+}
+
+@keyframes acf-wb-tab-switch {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes acf-wb-quote-enter-above {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes acf-wb-quote-enter-below {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes acf-wb-popover-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes acf-wb-float-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(8px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+/* ── Exported `.acf-motion-wb-*` Reusable Utility Classes ───────────────── */
+
+.acf-motion-wb-msg {
+  animation: acf-wb-msg-enter var(--acf-motion-base, 220ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+}
+
+.acf-motion-wb-fold {
+  animation: acf-wb-fold-reveal var(--acf-motion-fast, 165ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+}
+
+.acf-motion-wb-thinking,
+.acf-wb-thinking-shimmer {
+  background-color: var(--acf-wb-thinking-bg);
+  background-image: linear-gradient(
+    110deg,
+    var(--acf-wb-thinking-bg) 22%,
+    var(--acf-wb-thinking-sheen) 50%,
+    var(--acf-wb-thinking-bg) 78%
+  );
+  background-size: 220% 100%;
+  border: 1px solid var(--acf-wb-thinking-border);
+  animation: acf-wb-thinking-shimmer 2.1s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
+}
+
+.acf-motion-wb-approval-pulse {
+  border-color: var(--acf-wb-approval-border);
+  animation: acf-wb-approval-pulse 2.4s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
+}
+
+.acf-motion-wb-tab {
+  animation: acf-wb-tab-switch var(--acf-motion-fast, 165ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+}
+
+.acf-motion-wb-quote {
+  animation: acf-wb-quote-enter-above var(--acf-motion-fast, 165ms) var(--acf-ease-spring, cubic-bezier(0.34, 1.38, 0.64, 1)) backwards;
+}
+
+.acf-motion-wb-glass {
+  background: var(--acf-wb-composer-glass);
+  backdrop-filter: saturate(165%) blur(12px);
+  -webkit-backdrop-filter: saturate(165%) blur(12px);
+}
+
+/* ── 1. Message Bubble Gentle Entrance & Dual-Theme Surface Polish ──────── */
+
+.cxwb-timeline .cxwb-msg {
+  animation: acf-wb-msg-enter var(--acf-motion-base, 220ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+}
+
+.cxwb-timeline .cxwb-msg--user .cxwb-msg-body {
+  background: var(--acf-wb-user-bubble-bg);
+  border-color: var(--acf-wb-user-bubble-border);
+  box-shadow: var(--acf-wb-user-bubble-shadow);
+  transition-property: border-color, background-color, box-shadow !important;
+  transition-duration: var(--acf-motion-fast, 165ms) !important;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.cxwb-timeline .cxwb-msg--user .cxwb-msg-body:hover {
+  border-color: var(--cx-accent-line, var(--acf-color-accent-line));
+}
+
+.cxwb-timeline .cxwb-live-draft,
+.cxwb-timeline [data-testid='workbench-live-draft'] {
+  position: relative;
+  padding-inline-start: 10px;
+  animation: acf-wb-msg-enter var(--acf-motion-base, 220ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+}
+
+.cxwb-timeline .cxwb-live-draft::before,
+.cxwb-timeline [data-testid='workbench-live-draft']::before {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--acf-wb-live-rail);
+  content: '';
+  animation: acf-wb-live-rail-pulse 1.8s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
+}
+
+.cxwb-timeline .cxwb-back-latest.ant-btn,
+.cxwb-timeline [data-testid='workbench-timeline-back-latest'] {
+  background: var(--acf-wb-quote-glass-bg);
+  border-color: var(--cx-border-strong, var(--acf-color-border-strong));
+  box-shadow: var(--acf-wb-quote-shadow);
+  backdrop-filter: saturate(165%) blur(10px);
+  -webkit-backdrop-filter: saturate(165%) blur(10px);
+  animation: acf-wb-float-in var(--acf-motion-fast, 165ms) var(--acf-ease-spring, cubic-bezier(0.34, 1.38, 0.64, 1)) backwards;
+}
+
+/* ── 2. Tool Call Card & Execution Fold Smooth Expand Transition ────────── */
+
+.cxwb-timeline [data-testid='workbench-tool-card'] {
+  animation: acf-wb-msg-enter var(--acf-motion-fast, 165ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+}
+
+.cxwb-timeline .cxwb-msg-fold,
+.cxwb-timeline .cxwb-process-fold {
+  border: 1px solid transparent;
+  transition-property: background-color, border-color, box-shadow !important;
+  transition-duration: var(--acf-motion-fast, 165ms) !important;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.cxwb-timeline .cxwb-msg-fold:hover,
+.cxwb-timeline .cxwb-process-fold:hover {
+  border-color: var(--cx-border, var(--acf-color-border));
+  background: var(--acf-wb-fold-open-bg);
+}
+
+.cxwb-timeline .cxwb-msg-fold:has(.ant-collapse-item-active),
+.cxwb-timeline .cxwb-process-fold:has(.ant-collapse-item-active) {
+  border-color: var(--cx-border, var(--acf-color-border));
+  background: var(--acf-wb-fold-open-bg);
+}
+
+.cxwb-timeline .cxwb-msg-fold .ant-collapse-expand-icon,
+.cxwb-timeline .cxwb-msg-fold .ant-collapse-arrow,
+.cxwb-timeline .cxwb-msg-fold .ant-collapse-expand-icon svg {
+  transition-property: transform, color, opacity !important;
+  transition-duration: var(--acf-motion-fast, 165ms) !important;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.cxwb-timeline .cxwb-msg-fold .ant-collapse-content-active .cxwb-fold-body {
+  animation: acf-wb-fold-reveal var(--acf-motion-fast, 165ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+}
+
+.cxwb-timeline .cxwb-fold-body .cxwb-code {
+  border: 1px solid var(--cx-border, var(--acf-color-border));
+  box-shadow: inset 0 1px 0 var(--acf-wb-panel-rim);
+}
+
+/* ── 3. Thinking & Reasoning Shimmer ────────────────────────────────────── */
+
+.cxwb-timeline [data-testid='workbench-live-draft-reasoning'] {
+  position: relative;
+  margin-bottom: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--acf-wb-thinking-border);
+  border-radius: var(--cx-radius-sm, 8px);
+  background-color: var(--acf-wb-thinking-bg);
+  background-image: linear-gradient(
+    110deg,
+    var(--acf-wb-thinking-bg) 22%,
+    var(--acf-wb-thinking-sheen) 50%,
+    var(--acf-wb-thinking-bg) 78%
+  );
+  background-size: 220% 100%;
+  animation:
+    acf-wb-msg-enter var(--acf-motion-base, 220ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards,
+    acf-wb-thinking-shimmer 2.1s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
+}
+
+.cxwb-timeline [data-testid='workbench-live-draft-reasoning'] > .ant-typography {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.cxwb-timeline .cxwb-msg[data-role='reasoning'] {
+  padding-inline: 10px;
+  border-radius: var(--cx-radius-sm, 8px);
+  background: var(--acf-wb-thinking-bg);
+  border-inline-start: 2px solid var(--acf-wb-thinking-border);
+}
+
+.cxwb-center-tools .cxwb-working,
+.cxwb-center-tools [data-testid='workbench-working-indicator'] {
+  padding: 2px 9px;
+  border: 1px solid var(--acf-wb-thinking-border);
+  border-radius: 999px;
+  background-color: var(--acf-wb-thinking-bg);
+  background-image: linear-gradient(
+    110deg,
+    var(--acf-wb-thinking-bg) 22%,
+    var(--acf-wb-thinking-sheen) 50%,
+    var(--acf-wb-thinking-bg) 78%
+  );
+  background-size: 220% 100%;
+  animation: acf-wb-thinking-shimmer 2.1s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
+}
+
+/* ── 4. Approval Card High-Signal Pulsing Border & Ask-User Signal ──────── */
+
+.cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending,
+.cxwb-timeline [data-testid='workbench-approval-card'].is-pending {
+  border: 1px solid var(--acf-wb-approval-border);
+  box-shadow: 0 0 0 1px var(--acf-wb-approval-glow), 0 2px 10px -4px var(--acf-wb-approval-glow);
+  animation:
+    acf-wb-msg-enter var(--acf-motion-base, 220ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards,
+    acf-wb-approval-pulse 2.4s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
+  transition-property: border-color, box-shadow, background-color, transform !important;
+  transition-duration: var(--acf-motion-fast, 165ms) !important;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending:hover,
+.cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending:focus-within {
+  border-color: var(--acf-wb-approval-border-peak);
+}
+
+.cxwb-timeline .cxwb-approval-list .cxwb-approval.is-resolved {
+  transition-property: background-color, border-color, opacity !important;
+  transition-duration: var(--acf-motion-base, 220ms) !important;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.cxwb-timeline [data-testid^='workbench-ask-user-card-'] {
+  border-color: var(--acf-wb-ask-border);
+  animation:
+    acf-wb-msg-enter var(--acf-motion-base, 220ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards,
+    acf-wb-ask-pulse 2.8s var(--acf-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
+}
+
+/* ── 5. Workbench Tab Strip & Inspector Tab Switch Transitions ──────────── */
+
+.acf-wb-tab-strip,
+[data-testid='workbench-tab-strip'] {
+  background: var(--acf-wb-tab-strip-bg) !important;
+  box-shadow: inset 0 1px 0 var(--acf-wb-panel-rim);
+  backdrop-filter: saturate(160%) blur(10px);
+  -webkit-backdrop-filter: saturate(160%) blur(10px);
+}
+
+.acf-wb-tab-strip [role='tab'] {
+  position: relative;
+  transition-property: transform, background-color, border-color, color, box-shadow, opacity !important;
+  transition-duration: var(--acf-motion-fast, 165ms) !important;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.acf-wb-tab-strip [role='tab']::after {
+  position: absolute;
+  right: 10px;
+  bottom: -1px;
+  left: 10px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--acf-wb-tab-indicator);
+  opacity: 0;
+  transform: scaleX(0.35);
+  content: '';
+  pointer-events: none;
+  transition-property: transform, opacity !important;
+  transition-duration: var(--acf-motion-fast, 165ms) !important;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.acf-wb-tab-strip [role='tab']:hover:not([aria-selected='true']) {
+  background: var(--surface-menu-hover, var(--cx-surface-3, var(--acf-color-surface-raised))) !important;
+}
+
+.acf-wb-tab-strip [role='tab']:active {
+  transform: scale(0.985);
+}
+
+.acf-wb-tab-strip [role='tab'][aria-selected='true'] {
+  box-shadow: var(--acf-wb-tab-active-shadow) !important;
+}
+
+.acf-wb-tab-strip [role='tab'][aria-selected='true']::after {
+  opacity: 1;
+  transform: scaleX(1);
+}
+
+.acf-wb-tab-strip [role='tab'] [data-testid^='workbench-tab-close-'] {
+  opacity: 0.65;
+  transition-property: opacity, background-color, color, transform !important;
+  transition-duration: var(--acf-motion-micro, 130ms) !important;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.acf-wb-tab-strip [role='tab']:hover [data-testid^='workbench-tab-close-'],
+.acf-wb-tab-strip [role='tab'][aria-selected='true'] [data-testid^='workbench-tab-close-'],
+.acf-wb-tab-strip [role='tab'] [data-testid^='workbench-tab-close-']:focus-visible {
+  opacity: 1;
+}
+
+.acf-wb-tab-strip [role='tab'] [data-testid^='workbench-tab-close-']:hover {
+  background: var(--surface-menu-hover, var(--cx-surface-3, var(--acf-color-surface-raised))) !important;
+}
+
+.acf-wb-tab-strip [role='tab'] [data-testid^='workbench-tab-close-']:active {
+  transform: scale(0.9);
+}
+
+.cxwb .cxwb-inspector-tabs .ant-tabs-tabpane-active {
+  animation: acf-wb-tab-switch var(--acf-motion-fast, 165ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+}
+
+/* ── 6. Selection Quote Floating Toolbar & Composer Popover Entrance ────── */
+
+[data-testid='workbench-selection-quote'] {
+  background: var(--acf-wb-quote-glass-bg) !important;
+  box-shadow: var(--acf-wb-quote-shadow) !important;
+  backdrop-filter: saturate(175%) blur(14px);
+  -webkit-backdrop-filter: saturate(175%) blur(14px);
+  animation: acf-wb-quote-enter-above var(--acf-motion-fast, 165ms) var(--acf-ease-spring, cubic-bezier(0.34, 1.38, 0.64, 1)) backwards;
+}
+
+[data-testid='workbench-selection-quote'][data-placement='below'] {
+  animation: acf-wb-quote-enter-below var(--acf-motion-fast, 165ms) var(--acf-ease-spring, cubic-bezier(0.34, 1.38, 0.64, 1)) backwards;
+}
+
+[data-testid='workbench-slash-command-popover'],
+[data-testid='workbench-entity-mention-popover'] {
+  background: var(--acf-wb-quote-glass-bg);
+  box-shadow: var(--acf-wb-quote-shadow);
+  backdrop-filter: saturate(170%) blur(14px);
+  -webkit-backdrop-filter: saturate(170%) blur(14px);
+  animation: acf-wb-popover-enter var(--acf-motion-fast, 165ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+}
+
+[data-testid='workbench-message-queue'] {
+  animation: acf-wb-msg-enter var(--acf-motion-fast, 165ms) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+}
+
+/* ── 7. Light/Dark Dual-Theme Glass & Surface Layering Polish ───────────── */
+
+.wb-ux-page .cxwb-panel {
+  box-shadow: var(--acf-wb-panel-shadow);
+  transition-property: border-color, background-color, box-shadow !important;
+  transition-duration: var(--acf-motion-base, 220ms) !important;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.cxwb .cxwb-rail-toolband {
+  background: var(--acf-wb-toolband-glass);
+  backdrop-filter: saturate(160%) blur(10px);
+  -webkit-backdrop-filter: saturate(160%) blur(10px);
+}
+
+.cxwb .cxwb-composer-dock .cxwb-composer {
+  background: var(--acf-wb-composer-glass);
+  box-shadow: var(--acf-wb-composer-shadow);
+  backdrop-filter: saturate(150%) blur(8px);
+  -webkit-backdrop-filter: saturate(150%) blur(8px);
+  transition-property: border-color, box-shadow, background-color !important;
+  transition-duration: var(--acf-motion-fast, 165ms) !important;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.cxwb .cxwb-session,
+.cxwb .cxwb-employee,
+.cxwb .cxwb-inspector-row {
+  transition-property: background-color, border-color, color, box-shadow, transform !important;
+  transition-duration: var(--acf-motion-micro, 130ms) !important;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.cxwb .cxwb-session:active,
+.cxwb .cxwb-employee:active,
+.cxwb .cxwb-inspector-row:active {
+  transform: scale(0.992);
+}
+
+.cxwb .cxwb-suggest-item {
+  transition-property: background-color, border-color, box-shadow, transform !important;
+  transition-duration: var(--acf-motion-fast, 165ms) !important;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.cxwb .cxwb-suggest-item:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: var(--acf-wb-user-bubble-shadow);
+}
+
+.cxwb .cxwb-suggest-item:active:not(:disabled) {
+  transform: translateY(0) scale(0.99);
+}
+
+.cxwb .cxwb-suggest-item .cxwb-suggest-icon {
+  transition-property: transform, background-color, color !important;
+  transition-duration: var(--acf-motion-fast, 165ms) !important;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+}
+
+.cxwb .cxwb-suggest-item:hover:not(:disabled) .cxwb-suggest-icon {
+  transform: scale(1.06);
+}
+
+.cxwb .cxwb-dot--processing {
+  --acf-breathe-ring-color: var(--acf-breathe-info-ring, color-mix(in srgb, var(--cx-info, var(--acf-color-info)) 32%, transparent));
+  animation: acf-motion-breathe-glow var(--acf-motion-breathe-dur, 2.2s) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) infinite;
+}
+
+.cxwb .cxwb-dot--warning {
+  --acf-breathe-ring-color: var(--acf-breathe-warning-ring, color-mix(in srgb, var(--cx-warn, var(--acf-color-warning)) 32%, transparent));
+  animation: acf-motion-breathe-glow var(--acf-motion-breathe-dur, 2.2s) var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) infinite;
+}
+
+/* ── 8. Complete Reduced-Motion Downgrade ───────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-motion-wb-msg,
+  .acf-motion-wb-fold,
+  .acf-motion-wb-thinking,
+  .acf-wb-thinking-shimmer,
+  .acf-motion-wb-approval-pulse,
+  .acf-motion-wb-tab,
+  .acf-motion-wb-quote,
+  .cxwb-timeline .cxwb-msg,
+  .cxwb-timeline .cxwb-live-draft,
+  .cxwb-timeline [data-testid='workbench-live-draft'],
+  .cxwb-timeline .cxwb-live-draft::before,
+  .cxwb-timeline [data-testid='workbench-live-draft']::before,
+  .cxwb-timeline .cxwb-back-latest.ant-btn,
+  .cxwb-timeline [data-testid='workbench-timeline-back-latest'],
+  .cxwb-timeline [data-testid='workbench-tool-card'],
+  .cxwb-timeline .cxwb-msg-fold .ant-collapse-content-active .cxwb-fold-body,
+  .cxwb-timeline [data-testid='workbench-live-draft-reasoning'],
+  .cxwb-center-tools .cxwb-working,
+  .cxwb-center-tools [data-testid='workbench-working-indicator'],
+  .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending,
+  .cxwb-timeline [data-testid='workbench-approval-card'].is-pending,
+  .cxwb-timeline [data-testid^='workbench-ask-user-card-'],
+  .cxwb .cxwb-inspector-tabs .ant-tabs-tabpane-active,
+  [data-testid='workbench-selection-quote'],
+  [data-testid='workbench-selection-quote'][data-placement='below'],
+  [data-testid='workbench-slash-command-popover'],
+  [data-testid='workbench-entity-mention-popover'],
+  [data-testid='workbench-message-queue'],
+  .cxwb .cxwb-dot--processing,
+  .cxwb .cxwb-dot--warning {
+    animation: none !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  /* Keep static high-signal border visible on pending approvals without pulse. */
+  .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending,
+  .cxwb-timeline [data-testid='workbench-approval-card'].is-pending {
+    border-color: var(--acf-wb-approval-border-peak);
+    box-shadow: 0 0 0 2px var(--acf-wb-approval-glow);
+  }
+
+  .cxwb-timeline .cxwb-msg--user .cxwb-msg-body,
+  .cxwb-timeline .cxwb-msg-fold,
+  .cxwb-timeline .cxwb-process-fold,
+  .cxwb-timeline .cxwb-msg-fold .ant-collapse-expand-icon,
+  .cxwb-timeline .cxwb-msg-fold .ant-collapse-arrow,
+  .cxwb-timeline .cxwb-msg-fold .ant-collapse-expand-icon svg,
+  .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-pending,
+  .cxwb-timeline [data-testid='workbench-approval-card'].is-pending,
+  .cxwb-timeline .cxwb-approval-list .cxwb-approval.is-resolved,
+  .acf-wb-tab-strip [role='tab'],
+  .acf-wb-tab-strip [role='tab']::after,
+  .acf-wb-tab-strip [role='tab'] [data-testid^='workbench-tab-close-'],
+  .wb-ux-page .cxwb-panel,
+  .cxwb .cxwb-composer-dock .cxwb-composer,
+  .cxwb .cxwb-session,
+  .cxwb .cxwb-employee,
+  .cxwb .cxwb-inspector-row,
+  .cxwb .cxwb-suggest-item,
+  .cxwb .cxwb-suggest-item .cxwb-suggest-icon {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  .acf-wb-tab-strip [role='tab']:active,
+  .acf-wb-tab-strip [role='tab'] [data-testid^='workbench-tab-close-']:active,
+  .cxwb .cxwb-session:active,
+  .cxwb .cxwb-employee:active,
+  .cxwb .cxwb-inspector-row:active,
+  .cxwb .cxwb-suggest-item:hover:not(:disabled),
+  .cxwb .cxwb-suggest-item:active:not(:disabled),
+  .cxwb .cxwb-suggest-item:hover:not(:disabled) .cxwb-suggest-icon {
+    transform: none !important;
+  }
+}

@@ -32,4 +32,13 @@ export default {
   'workbenchPrefs.library.searchPlaceholder': '按标题或内容筛选',
   'workbenchPrefs.library.emptyHistory': '暂无发送历史',
   'workbenchPrefs.library.emptyLibrary': '暂无常用语，点「新建常用语」保存',
+
+  'workbenchPrefs.composer.historyPosition': '历史 {{current}}/{{total}}',
+  'workbenchPrefs.composer.historyRestoreHint': '还原草稿',
+  'workbenchPrefs.composer.historyRestoreAria': '按 Esc 退出历史并还原草稿',
+  'workbenchPrefs.composer.historyNavAria':
+    '历史记录第 {{current}} 条，共 {{total}} 条',
+  'workbenchPrefs.composer.charRemaining': '余 {{count}} 字',
+  'workbenchPrefs.composer.charOver': '超出 {{count}} 字',
+  'workbenchPrefs.composer.charBudgetTitle': '已输入 {{current}} / {{max}} 字符',
 };

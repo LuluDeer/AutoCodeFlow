@@ -141,4 +141,12 @@ export default {
   'inbox.success.denied': 'Denied',
   'inbox.success.rejected': 'Rejected',
   'inbox.success.resumed': 'Session re-enqueued',
+  'inbox.urgency.dueSoon': 'Due soon',
+  'inbox.urgency.elevated': 'Waiting 10m+',
+  'inbox.urgency.overdue': 'Overdue',
+  'inbox.urgency.urgent': 'Waiting 30m+',
+  'inbox.hotkey.hintAria':
+    'Keyboard triage: J next item, K previous item, Enter focus primary action or open detail',
+  'inbox.hotkey.navigate': 'Navigate',
+  'inbox.hotkey.open': 'Focus action',
 } as const;

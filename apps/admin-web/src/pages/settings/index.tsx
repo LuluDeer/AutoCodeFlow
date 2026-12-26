@@ -1,5 +1,5 @@
 /** ALLOW: 系统设置聚合所有管理域（AI/API Keys/安全/价格/遥测/Agent 触发器），拆分属独立重构任务。 */
-import { useState, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { Card,
   Input,
   Button,
@@ -26,6 +26,7 @@ import {
   PlusOutlined, EditOutlined, DeleteOutlined, HistoryOutlined,
   ReloadOutlined, RobotOutlined, ThunderboltOutlined, SafetyCertificateOutlined,
   ApiOutlined, BellOutlined, BarChartOutlined, DollarOutlined,
+  GlobalOutlined, ToolOutlined, NodeIndexOutlined, BranchesOutlined,
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { configApi, SystemConfig, ConfigHistory, type UpsertConfigPayload } from '../../api/config';
@@ -62,6 +63,12 @@ import ApiKeysSettings from './ApiKeysSettings';
 import EventSubscriptionsSettings from './EventSubscriptionsSettings';
 // N20: token 价目表 Tab（列出 + 新增/覆盖；后端无 DELETE，不做删除入口）
 import PriceSettings from './PriceSettings';
+
+// 新增管理域 Tab 走懒加载，避免拉大系统设置首屏体积
+const WebSearchSettingsPanel = lazy(() => import('./web-search/WebSearchSettingsPanel'));
+const ToolPermissionPolicyPanel = lazy(() => import('./tool-permissions/ToolPermissionPolicyPanel'));
+const ChannelRoutesPanel = lazy(() => import('./ChannelRoutesPanel'));
+const AgentHooksAndInstructionsPanel = lazy(() => import('./hooks/AgentHooksAndInstructionsPanel'));
 import { useTranslation } from 'react-i18next';
 // D-P2-14：Tab 选择进 URL ?tab=（与 ExecutionDetailPage 同源范式）。
 import { useSearchParams } from 'react-router-dom';
@@ -1155,7 +1162,8 @@ export function AgentTriggerSection() {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function SettingsPage() {
   const isAdmin = useIsAdmin();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.toLowerCase().startsWith('en');
   // D-P2-14：Tabs 用 ?tab= 深链；默认第一个 Tab——
   // ADMIN 保持原顺序（token），USER 直接落到「安全 / API Keys」账号设置。
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1224,6 +1232,42 @@ export default function SettingsPage() {
           key: 'price',
           label: <Space><DollarOutlined aria-hidden />{t('sysSettings.tab.price')}</Space>,
           children: <PriceSettings />,
+        },
+        {
+          key: 'web-search',
+          label: <Space><GlobalOutlined aria-hidden />{isEn ? 'Web Search' : '联网搜索'}</Space>,
+          children: (
+            <Suspense fallback={<PageSkeleton />}>
+              <WebSearchSettingsPanel />
+            </Suspense>
+          ),
+        },
+        {
+          key: 'agent-hooks',
+          label: <Space><BranchesOutlined aria-hidden />{isEn ? 'Agent Hooks & Instructions' : 'Agent 钩子与指令'}</Space>,
+          children: (
+            <Suspense fallback={<PageSkeleton />}>
+              <AgentHooksAndInstructionsPanel />
+            </Suspense>
+          ),
+        },
+        {
+          key: 'channel-routes',
+          label: <Space><NodeIndexOutlined aria-hidden />{isEn ? 'IM Channel Routes' : 'IM 渠道路由'}</Space>,
+          children: (
+            <Suspense fallback={<PageSkeleton />}>
+              <ChannelRoutesPanel />
+            </Suspense>
+          ),
+        },
+        {
+          key: 'tool-permissions',
+          label: <Space><ToolOutlined aria-hidden />{isEn ? 'Tool Permissions' : '工具权限策略'}</Space>,
+          children: (
+            <Suspense fallback={<PageSkeleton />}>
+              <ToolPermissionPolicyPanel />
+            </Suspense>
+          ),
         },
       ]
     : [

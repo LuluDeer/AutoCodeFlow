@@ -29,6 +29,15 @@ import { logLineHighlightClass, jsonLineTokens } from '../utils/logLevel';
 import type { JsonToken } from '../utils/logLevel';
 // UI-05: 搜索高亮分段（纯函数）+ 防抖常量
 import { buildLogSearchSegments, LOG_SEARCH_DEBOUNCE_MS } from '../utils/log-search';
+// UX-OPT-5: 单遍行索引器（ERROR / WARN / 搜索命中跳行定位）+ 动效偏好降级 + 专属样式
+import {
+  buildLogLineIndex,
+  LOG_FOCUS_FLASH_MS,
+  stepCyclicIndex,
+  type LogJumpTarget,
+} from '../utils/log-line-index';
+import { prefersReducedMotion } from '../utils/scroll-reduced';
+import '../styles/ux-execution-logs.css';
 // R284-LOGPURGE-01：空日志区三态判定（已清理 / 真没输出 / 无法判定）
 import { useEmptyLogsVerdict } from '../hooks/useEmptyLogsVerdict';
 // R284-LOGPURGE-01：三态空态卡片（三条文案的唯一出口，见其头注）
@@ -308,6 +317,19 @@ export default function ExecutionLogSection({
   // 防抖后生效触发分段重算（大日志逐键重切分代价高）。
   const [inputKeyword, setInputKeyword] = useState('');
   const [activeKeyword, setActiveKeyword] = useState('');
+  // UX-OPT-5: 错误/告警/搜索命中跳行游标与定位目标（seq 递增支持重复定位同一行）
+  const jumpSeqRef = useRef(0);
+  const [jumpTarget, setJumpTarget] = useState<LogJumpTarget | null>(null);
+  const [errorCursor, setErrorCursor] = useState(-1);
+  const [warnCursor, setWarnCursor] = useState(-1);
+  const [searchNav, setSearchNav] = useState<{ keyword: string; cursor: number }>({
+    keyword: '',
+    cursor: -1,
+  });
+  // UX-OPT-5: 非虚拟化 <pre> 路径的 900ms 聚焦闪烁态
+  const [focusedPreLine, setFocusedPreLine] = useState<LogJumpTarget | null>(null);
+  const preFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastPreJumpSeqRef = useRef<number | null>(null);
 
   /**
    * SSE 生命周期 → 父页（页头徽标/断流告警）。合并去重避免无谓的父渲染。
@@ -525,7 +547,25 @@ export default function ExecutionLogSection({
     setFilteredLogs(null);
     setInputKeyword('');
     setActiveKeyword('');
+    setErrorCursor(-1);
+    setWarnCursor(-1);
+    setSearchNav({ keyword: '', cursor: -1 });
+    setJumpTarget(null);
+    setFocusedPreLine(null);
+    lastPreJumpSeqRef.current = null;
+    if (preFocusTimerRef.current !== null) {
+      clearTimeout(preFocusTimerRef.current);
+      preFocusTimerRef.current = null;
+    }
   }, [execId]);
+
+  // 卸载清理 <pre> 900ms 闪烁定时器
+  useEffect(() => () => {
+    if (preFocusTimerRef.current !== null) {
+      clearTimeout(preFocusTimerRef.current);
+      preFocusTimerRef.current = null;
+    }
+  }, []);
 
   // UI-05: 搜索关键词防抖（LOG_SEARCH_DEBOUNCE_MS 后生效）
   useEffect(() => {
@@ -548,14 +588,133 @@ export default function ExecutionLogSection({
   // R284-LOGPURGE-01：空日志区三态判定（判定逻辑与触发条件见 hook 头注）。
   const emptyLogsVerdict = useEmptyLogsVerdict({ taskId, execId, status: data?.status, displayLogs });
 
-  // LOG-WIN-01：行数超过阈值即切换 LogWindow 窗口化渲染（见组件头注释）。
-  // 行数从 displayLogs 派生——SSE 流式追加时随 text 变化自动在两态间切换。
-  // 第 6 轮审计 P2：搜索框每敲一个字符都会重渲染，而 split 是 O(文本长度)
-  // ——十万行日志下纯属白工；rawLogs 已按 PERF-06 用 useMemo，这行是漏网。
-  const logLineCount = useMemo(
-    () => (displayLogs ? displayLogs.split('\n').length : 0),
-    [displayLogs],
+  // UX-OPT-5 + LOG-WIN-01：单遍扫描同时算出总行数、ERROR/WARN 行索引与搜索命中行索引；
+  // 超过 LOG_VIRTUAL_THRESHOLD 切换 LogWindow 窗口化渲染，避免大日志重复 split。
+  const lineIndex = useMemo(
+    () => buildLogLineIndex(displayLogs, activeKeyword),
+    [displayLogs, activeKeyword],
   );
+  const logLineCount = lineIndex.totalLines;
+  const isVirtualized = logLineCount > LOG_VIRTUAL_THRESHOLD;
+
+  const activeErrorIndex =
+    errorCursor >= 0 && errorCursor < lineIndex.errorLines.length ? errorCursor : -1;
+  const activeWarnIndex =
+    warnCursor >= 0 && warnCursor < lineIndex.warnLines.length ? warnCursor : -1;
+  const activeSearchIndex =
+    searchNav.keyword === activeKeyword
+    && searchNav.cursor >= 0
+    && searchNav.cursor < lineIndex.searchMatchLines.length
+      ? searchNav.cursor
+      : -1;
+
+  const triggerJump = useCallback((lineIndexToFocus: number) => {
+    jumpSeqRef.current += 1;
+    setJumpTarget({ lineIndex: lineIndexToFocus, seq: jumpSeqRef.current });
+  }, []);
+
+  const handleJumpError = useCallback((direction: 1 | -1) => {
+    const targets = lineIndex.errorLines;
+    if (targets.length === 0) return;
+    const next = stepCyclicIndex(targets.length, activeErrorIndex, direction);
+    if (next < 0) return;
+    setErrorCursor(next);
+    triggerJump(targets[next]);
+  }, [lineIndex.errorLines, activeErrorIndex, triggerJump]);
+
+  const handleJumpWarn = useCallback((direction: 1 | -1) => {
+    const targets = lineIndex.warnLines;
+    if (targets.length === 0) return;
+    const next = stepCyclicIndex(targets.length, activeWarnIndex, direction);
+    if (next < 0) return;
+    setWarnCursor(next);
+    triggerJump(targets[next]);
+  }, [lineIndex.warnLines, activeWarnIndex, triggerJump]);
+
+  const handleJumpSearch = useCallback((direction: 1 | -1) => {
+    const trimmed = inputKeyword.trim();
+    if (!trimmed) return;
+    let matches = lineIndex.searchMatchLines;
+    let currentIdx = activeSearchIndex;
+    if (trimmed !== activeKeyword) {
+      // 用户敲完关键词立刻按 Enter 时同步生效，避免干等 300ms 防抖
+      setActiveKeyword(trimmed);
+      matches = buildLogLineIndex(displayLogs, trimmed).searchMatchLines;
+      currentIdx = -1;
+    }
+    if (matches.length === 0) {
+      setSearchNav({ keyword: trimmed, cursor: -1 });
+      return;
+    }
+    const next = stepCyclicIndex(matches.length, currentIdx, direction);
+    if (next < 0) return;
+    setSearchNav({ keyword: trimmed, cursor: next });
+    triggerJump(matches[next]);
+  }, [
+    inputKeyword,
+    activeKeyword,
+    displayLogs,
+    lineIndex.searchMatchLines,
+    activeSearchIndex,
+    triggerJump,
+  ]);
+
+  // UX-OPT-5：全局 F8 / Shift+F8 快捷键——在不切换级别过滤、不丢上下文的前提下循环跳转错误行
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== 'F8') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (lineIndex.errorLines.length === 0) return;
+      e.preventDefault();
+      handleJumpError(e.shiftKey ? -1 : 1);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lineIndex.errorLines.length, handleJumpError]);
+
+  // UX-OPT-5：<pre> 路径（≤500 行）接收 jumpTarget 后挂 900ms 聚焦闪烁态
+  useEffect(() => {
+    if (!jumpTarget || isVirtualized) return;
+    if (jumpTarget.seq === lastPreJumpSeqRef.current) return;
+    if (lineIndex.totalLines <= 0) return;
+
+    lastPreJumpSeqRef.current = jumpTarget.seq;
+    const clampedIndex = Math.max(0, Math.min(jumpTarget.lineIndex, lineIndex.totalLines - 1));
+    setFocusedPreLine({ lineIndex: clampedIndex, seq: jumpTarget.seq });
+
+    if (preFocusTimerRef.current !== null) {
+      clearTimeout(preFocusTimerRef.current);
+    }
+    preFocusTimerRef.current = setTimeout(() => {
+      preFocusTimerRef.current = null;
+      setFocusedPreLine((curr) => (curr && curr.seq === jumpTarget.seq ? null : curr));
+    }, LOG_FOCUS_FLASH_MS);
+  }, [jumpTarget, isVirtualized, lineIndex.totalLines]);
+
+  // UX-OPT-5：<pre> 目标行节点提交 DOM 后执行精确定位滚动（遵循 prefersReducedMotion）
+  useEffect(() => {
+    if (!focusedPreLine || isVirtualized) return;
+    const preEl = logRef.current;
+    if (!preEl) return;
+    const targetEl = preEl.querySelector<HTMLElement>(
+      `[data-log-line="${focusedPreLine.lineIndex}"]`,
+    );
+    if (!targetEl) return;
+    const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth';
+    if (typeof targetEl.scrollIntoView === 'function') {
+      targetEl.scrollIntoView({ block: 'center', inline: 'nearest', behavior });
+    } else {
+      const top = Math.max(
+        0,
+        targetEl.offsetTop - Math.floor((preEl.clientHeight || 400) / 3),
+      );
+      if (typeof preEl.scrollTo === 'function') {
+        preEl.scrollTo({ top, behavior });
+      } else {
+        preEl.scrollTop = top;
+      }
+    }
+  }, [focusedPreLine, isVirtualized]);
   /**
    * P1-25（UX-AUDIT-2026-09-21）：截断告警必须描述**当前正在显示的那份日志**。
    *
@@ -597,12 +756,13 @@ export default function ExecutionLogSection({
    * `<pre>` 的 textContent 与 displayLogs 仍逐字符一致（复制/下载不受影响，
    * execution-detail-log-level 的保真用例锚定这一点）。
    */
+  const focusedPreLineIndex = !isVirtualized ? (focusedPreLine?.lineIndex ?? null) : null;
   const logSegments = useMemo(() => {
-    if (!displayLogs) return null;
+    if (!displayLogs || isVirtualized) return null;
     if (!activeKeyword) {
-      // OBS-03 原分段：无高亮行聚合为单块，控制节点数量
+      // OBS-03 原分段：无高亮行聚合为单块，控制节点数量；仅高亮/JSON/当前聚焦行单独成段
       const lines = displayLogs.split('\n');
-      const segs: { text: string; cls: string; tokens?: JsonToken[] }[] = [];
+      const segs: PlainLogSegment[] = [];
       let buf = '';
       const flush = () => {
         if (buf) {
@@ -615,7 +775,7 @@ export default function ExecutionLogSection({
         const cls = logLineHighlightClass(lines[i]);
         if (cls) {
           flush();
-          segs.push({ text: lines[i] + sep, cls });
+          segs.push({ text: lines[i] + sep, cls, lineIndex: i });
           continue;
         }
         // LOG-JSON-01：JSON 载荷行单独成段并携带着色 token；非法 JSON 行
@@ -623,7 +783,12 @@ export default function ExecutionLogSection({
         const tokens = jsonLineTokens(lines[i]);
         if (tokens) {
           flush();
-          segs.push({ text: lines[i] + sep, cls: '', tokens });
+          segs.push({ text: lines[i] + sep, cls: '', tokens, lineIndex: i });
+          continue;
+        }
+        if (focusedPreLineIndex === i) {
+          flush();
+          segs.push({ text: lines[i] + sep, cls: '', lineIndex: i });
           continue;
         }
         buf += lines[i] + sep;
@@ -632,7 +797,7 @@ export default function ExecutionLogSection({
       return segs;
     }
     return buildLogSearchSegments(displayLogs, activeKeyword, logLineHighlightClass);
-  }, [displayLogs, activeKeyword]);
+  }, [displayLogs, activeKeyword, isVirtualized, focusedPreLineIndex]);
 
   /**
    * U2/OBS-03 共用：分页拉全日志行（后端 limit 封顶 2000/页，LOG_MAX_PAGES
@@ -727,6 +892,11 @@ export default function ExecutionLogSection({
    */
   const handleLevelFilterChange = async (value: LogLevelFilter) => {
     setLevelFilter(value);
+    setErrorCursor(-1);
+    setWarnCursor(-1);
+    setSearchNav({ keyword: '', cursor: -1 });
+    setJumpTarget(null);
+    setFocusedPreLine(null);
     const seq = ++levelFetchSeq.current;
     const loadSeq = ++levelLoadingSeq.current;
     setLoadingFilteredLogs(true);
@@ -851,6 +1021,16 @@ export default function ExecutionLogSection({
             onWrapLinesChange={setWrapLines}
             displayLogs={displayLogs}
             execId={execId}
+            errorCount={lineIndex.errorLines.length}
+            warnCount={lineIndex.warnLines.length}
+            activeErrorIndex={activeErrorIndex}
+            activeWarnIndex={activeWarnIndex}
+            onJumpError={handleJumpError}
+            onJumpWarn={handleJumpWarn}
+            activeKeyword={activeKeyword}
+            searchMatchCount={lineIndex.searchMatchLines.length}
+            activeSearchIndex={activeSearchIndex}
+            onJumpSearch={handleJumpSearch}
           />
         }
       >
@@ -884,7 +1064,7 @@ export default function ExecutionLogSection({
           />
         )}
         <EmptyLogsAlert verdict={emptyLogsVerdict} t={t} />
-        {activeKeyword && displayLogs && !displayLogs.includes(activeKeyword) && (
+        {activeKeyword && displayLogs && lineIndex.searchMatchLines.length === 0 && (
           <Alert
             type="info"
             showIcon
@@ -896,12 +1076,13 @@ export default function ExecutionLogSection({
             不再整段重排），≤500 行保持原 <pre> 形态（pre-wrap 折行 +
             分段高亮完整保留，行为与单测锚定不变）。两态共用同一份
             displayLogs 字符串：复制/下载/截断告警全部不受影响。 */}
-        {logLineCount > LOG_VIRTUAL_THRESHOLD ? (
+        {isVirtualized ? (
           <LogWindow
             text={displayLogs}
             keyword={activeKeyword}
             height={500}
             testId="log-window"
+            jumpTarget={jumpTarget}
           />
         ) : (
           <pre
@@ -925,12 +1106,21 @@ export default function ExecutionLogSection({
           >
             {logSegments === null
               ? displayLogs
-              : logSegments.map((seg, i) => renderLogSegment(seg, i, activeKeyword))}
+              : logSegments.map((seg, i) =>
+                  renderLogSegment(seg, i, activeKeyword, focusedPreLine),
+                )}
           </pre>
         )}
       </Card>
     </>
   );
+}
+
+interface PlainLogSegment {
+  text: string;
+  cls: string;
+  tokens?: JsonToken[];
+  lineIndex?: number;
 }
 
 /**
@@ -941,20 +1131,31 @@ export default function ExecutionLogSection({
  * LOG-JSON-01：无关键词路径下，携带着色 token 的段（含 JSON 载荷的行）渲染为
  * 「可点开的单行着色」——浮层给出缩进美化形态。文本拼接严格 === 原文，故
  * `<pre>` 的 textContent 保真契约不变。
+ *
+ * UX-OPT-5：目标跳行节点携带 `data-log-line` 与 `.acf-log-line--focused` 类，
+ * 不向文本流注入任何额外字符，严格保持 `pre.textContent === displayLogs`。
  */
 function renderLogSegment(
   seg: unknown,
   index: number,
   activeKeyword: string,
+  focusedPreLine: LogJumpTarget | null,
 ): React.ReactNode {
   if (!activeKeyword) {
-    const s = seg as { text: string; cls: string; tokens?: JsonToken[] };
+    const s = seg as PlainLogSegment;
+    const isFocused = s.lineIndex !== undefined && focusedPreLine?.lineIndex === s.lineIndex;
+    const focusCls = isFocused
+      ? focusedPreLine.seq % 2 === 0
+        ? 'acf-log-line--focused acf-log-line--flash-b'
+        : 'acf-log-line--focused'
+      : '';
+    const mergedCls = [s.cls, focusCls].filter(Boolean).join(' ') || undefined;
     // LOG-JSON-01：JSON 载荷行——单行着色 + 点开看缩进美化。着色 token 的
     // 文本拼接 === 该段原文（含尾随换行），故保真不变。
     if (s.tokens && s.tokens.length > 0) {
       const body = s.text.replace(/\n$/, '');
       return (
-        <span key={index} className={s.cls || undefined}>
+        <span key={index} data-log-line={s.lineIndex} className={mergedCls}>
           <JsonPrettyPopover line={body}>
             <JsonLine tokens={s.tokens} />
           </JsonPrettyPopover>
@@ -962,14 +1163,21 @@ function renderLogSegment(
         </span>
       );
     }
-    return s.cls ? (
-      <span key={index} className={s.cls}>{s.text}</span>
+    return mergedCls ? (
+      <span key={index} data-log-line={s.lineIndex} className={mergedCls}>{s.text}</span>
     ) : (
       s.text
     );
   }
   const line = seg as import('../utils/log-search').LogLineSegments;
   const separator = line.isLast ? '' : '\n';
+  const isFocused = focusedPreLine?.lineIndex === index;
+  const focusCls = isFocused
+    ? focusedPreLine.seq % 2 === 0
+      ? 'acf-log-line--focused acf-log-line--flash-b'
+      : 'acf-log-line--focused'
+    : '';
+  const mergedCls = [line.lineClass, focusCls].filter(Boolean).join(' ') || undefined;
   const inner = line.segments.map((piece, j) =>
     piece.hit ? (
       <mark key={j} className="log-search-hit">{piece.text}</mark>
@@ -977,13 +1185,8 @@ function renderLogSegment(
       piece.text
     ),
   );
-  return line.lineClass ? (
-    <span key={index} className={line.lineClass}>
-      {inner}
-      {separator}
-    </span>
-  ) : (
-    <span key={index}>
+  return (
+    <span key={index} data-log-line={index} className={mergedCls}>
       {inner}
       {separator}
     </span>

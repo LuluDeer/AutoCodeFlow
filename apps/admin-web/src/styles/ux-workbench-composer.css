@@ -1,0 +1,409 @@
+/* ============================================================================
+ * Workbench Composer Input History & Character Budget Micro-Interactions
+ * (UX-OPT-2)
+ *
+ * Design discipline:
+ *  - Explicit non-layout `transition-property` only (never shorthand "all",
+ *    never left/top/right/bottom/inset/width/height/margin/padding/flex/grid).
+ *  - Full Light + Dark dual-theme parity via `--acf-*` / `--cx-*` tokens.
+ *  - Complete `@media (prefers-reduced-motion: reduce)` downgrade preserving
+ *    static color signals (`--acf-color-warning` / `--acf-color-danger`).
+ * ============================================================================ */
+
+:root {
+  --ux-wb-history-bg: color-mix(
+    in srgb,
+    var(--cx-accent-soft, var(--acf-color-accent-soft)) 68%,
+    var(--cx-surface, var(--acf-color-surface))
+  );
+  --ux-wb-history-border: color-mix(
+    in srgb,
+    var(--cx-accent-line, var(--acf-color-accent-line)) 78%,
+    var(--cx-border, var(--acf-color-border))
+  );
+  --ux-wb-history-ink: var(--cx-accent-ink, var(--acf-color-primary));
+  --ux-wb-history-muted: var(--cx-ink-2, var(--acf-color-text-secondary));
+  --ux-wb-history-kbd-bg: var(--cx-surface, var(--acf-color-surface));
+  --ux-wb-history-kbd-border: var(--cx-border-strong, var(--acf-color-border-strong));
+  --ux-wb-history-hover-bg: color-mix(
+    in srgb,
+    var(--cx-accent, var(--acf-color-primary)) 12%,
+    transparent
+  );
+
+  --ux-wb-budget-track: color-mix(
+    in srgb,
+    var(--cx-border-strong, var(--acf-color-border-strong)) 60%,
+    transparent
+  );
+  --ux-wb-budget-warn-bg: color-mix(
+    in srgb,
+    var(--acf-color-warning) 8%,
+    var(--cx-surface, var(--acf-color-surface))
+  );
+  --ux-wb-budget-warn-border: color-mix(
+    in srgb,
+    var(--acf-color-warning) 34%,
+    var(--cx-border, var(--acf-color-border))
+  );
+  --ux-wb-budget-danger-bg: color-mix(
+    in srgb,
+    var(--acf-color-danger) 7%,
+    var(--cx-surface, var(--acf-color-surface))
+  );
+  --ux-wb-budget-danger-border: color-mix(
+    in srgb,
+    var(--acf-color-danger) 40%,
+    var(--cx-border, var(--acf-color-border))
+  );
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --ux-wb-history-bg: color-mix(
+    in srgb,
+    var(--cx-accent-soft, var(--acf-color-accent-soft)) 62%,
+    var(--cx-surface-2, var(--acf-color-surface-raised))
+  );
+  --ux-wb-history-border: color-mix(
+    in srgb,
+    var(--cx-accent-line, var(--acf-color-accent-line)) 74%,
+    var(--cx-border, var(--acf-color-border))
+  );
+  --ux-wb-history-ink: var(--acf-color-link, #93c5fd);
+  --ux-wb-history-muted: var(--cx-ink-2, var(--acf-color-text-secondary));
+  --ux-wb-history-kbd-bg: color-mix(
+    in srgb,
+    var(--cx-surface-3, var(--acf-color-surface-raised)) 85%,
+    transparent
+  );
+  --ux-wb-history-kbd-border: var(--cx-border-strong, var(--acf-color-border-strong));
+  --ux-wb-history-hover-bg: color-mix(
+    in srgb,
+    var(--acf-color-link, #93c5fd) 16%,
+    transparent
+  );
+
+  --ux-wb-budget-track: color-mix(
+    in srgb,
+    var(--cx-border-strong, var(--acf-color-border-strong)) 75%,
+    transparent
+  );
+  --ux-wb-budget-warn-bg: color-mix(
+    in srgb,
+    var(--acf-color-warning) 14%,
+    var(--cx-surface-2, var(--acf-color-surface))
+  );
+  --ux-wb-budget-warn-border: color-mix(
+    in srgb,
+    var(--acf-color-warning) 36%,
+    var(--cx-border, var(--acf-color-border))
+  );
+  --ux-wb-budget-danger-bg: color-mix(
+    in srgb,
+    var(--acf-color-danger) 15%,
+    var(--cx-surface-2, var(--acf-color-surface))
+  );
+  --ux-wb-budget-danger-border: color-mix(
+    in srgb,
+    var(--acf-color-danger) 44%,
+    var(--cx-border, var(--acf-color-border))
+  );
+}
+
+/* ── Keyframes ──────────────────────────────────────────────────────────── */
+
+@keyframes ux-wb-history-pill-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ux-wb-history-swap-a {
+  from {
+    opacity: 0.45;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ux-wb-history-swap-b {
+  from {
+    opacity: 0.45;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ux-wb-budget-enter {
+  from {
+    opacity: 0;
+    transform: translateX(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes ux-wb-budget-shake-a {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-3px);
+  }
+  42% {
+    transform: translateX(3px);
+  }
+  64% {
+    transform: translateX(-2px);
+  }
+  82% {
+    transform: translateX(1px);
+  }
+}
+
+@keyframes ux-wb-budget-shake-b {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-3px);
+  }
+  42% {
+    transform: translateX(3px);
+  }
+  64% {
+    transform: translateX(-2px);
+  }
+  82% {
+    transform: translateX(1px);
+  }
+}
+
+/* ── 1. Textarea 140ms History-Switch Subtle Fade-In ───────────────────── */
+
+.ux-wb-composer-textarea[data-history-swap='a'] {
+  animation: ux-wb-history-swap-a 140ms
+    var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.ux-wb-composer-textarea[data-history-swap='b'] {
+  animation: ux-wb-history-swap-b 140ms
+    var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+/* ── 2. History Position Capsule (Bottom-Left) ─────────────────────────── */
+
+.ux-wb-history-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 100%;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--ux-wb-history-border);
+  border-radius: 999px;
+  background-color: var(--ux-wb-history-bg);
+  color: var(--ux-wb-history-ink);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  animation: ux-wb-history-pill-enter 165ms
+    var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  transition-property: opacity, transform, background-color, border-color, color !important;
+  transition-duration: 165ms !important;
+  transition-timing-function: var(
+    --acf-ease-out-expo,
+    cubic-bezier(0.16, 1, 0.3, 1)
+  ) !important;
+}
+
+.ux-wb-history-pill__label {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ux-wb-history-pill__sep {
+  color: var(--ux-wb-history-muted);
+  opacity: 0.65;
+  user-select: none;
+}
+
+.ux-wb-history-pill__restore {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 999px;
+  background-color: transparent;
+  color: var(--ux-wb-history-muted);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  transition-property: background-color, color, transform, opacity !important;
+  transition-duration: 165ms !important;
+  transition-timing-function: var(
+    --acf-ease-out-expo,
+    cubic-bezier(0.16, 1, 0.3, 1)
+  ) !important;
+}
+
+.ux-wb-history-pill__restore:hover {
+  background-color: var(--ux-wb-history-hover-bg);
+  color: var(--ux-wb-history-ink);
+}
+
+.ux-wb-history-pill__restore:active {
+  transform: scale(0.96);
+}
+
+.ux-wb-history-pill__restore:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 1px;
+}
+
+.ux-wb-history-pill__kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 15px;
+  padding: 0 4px;
+  border: 1px solid var(--ux-wb-history-kbd-border);
+  border-radius: 4px;
+  background-color: var(--ux-wb-history-kbd-bg);
+  color: var(--ux-wb-history-ink);
+  font-family: var(--acf-font-family-mono, monospace);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* ── 3. Character Budget Progress Pill (Next to Send) ──────────────────── */
+
+.ux-wb-char-budget {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--ux-wb-budget-warn-border);
+  border-radius: 999px;
+  background-color: var(--ux-wb-budget-warn-bg);
+  color: var(--acf-color-warning);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  animation: ux-wb-budget-enter 165ms
+    var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  transition-property: opacity, transform, color, background-color, border-color !important;
+  transition-duration: 165ms !important;
+  transition-timing-function: var(
+    --acf-ease-out-expo,
+    cubic-bezier(0.16, 1, 0.3, 1)
+  ) !important;
+}
+
+.ux-wb-char-budget[data-level='warning'] {
+  color: var(--acf-color-warning);
+  background-color: var(--ux-wb-budget-warn-bg);
+  border-color: var(--ux-wb-budget-warn-border);
+}
+
+.ux-wb-char-budget[data-level='near-limit'] {
+  color: var(--acf-color-danger);
+  background-color: var(--ux-wb-budget-danger-bg);
+  border-color: var(--ux-wb-budget-danger-border);
+}
+
+.ux-wb-char-budget[data-level='over'] {
+  color: var(--acf-color-danger);
+  background-color: var(--ux-wb-budget-danger-bg);
+  border-color: var(--ux-wb-budget-danger-border);
+  animation: ux-wb-budget-shake-a 280ms
+    var(--acf-ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.ux-wb-char-budget[data-level='over'][data-shake='b'] {
+  animation: ux-wb-budget-shake-b 280ms
+    var(--acf-ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.ux-wb-char-budget__ring {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  transform: rotate(-90deg);
+}
+
+.ux-wb-char-budget__track {
+  fill: none;
+  stroke: var(--ux-wb-budget-track);
+  stroke-width: 2;
+}
+
+.ux-wb-char-budget__arc {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition-property: stroke-dashoffset, stroke !important;
+  transition-duration: 165ms !important;
+  transition-timing-function: var(
+    --acf-ease-out-expo,
+    cubic-bezier(0.16, 1, 0.3, 1)
+  ) !important;
+}
+
+.ux-wb-char-budget__count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 4. Complete Reduced-Motion Downgrade ──────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .ux-wb-composer-textarea[data-history-swap='a'],
+  .ux-wb-composer-textarea[data-history-swap='b'],
+  .ux-wb-history-pill,
+  .ux-wb-char-budget,
+  .ux-wb-char-budget[data-level='over'],
+  .ux-wb-char-budget[data-level='over'][data-shake='b'] {
+    animation: none !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  .ux-wb-history-pill,
+  .ux-wb-history-pill__restore,
+  .ux-wb-char-budget,
+  .ux-wb-char-budget__arc {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  .ux-wb-history-pill__restore:active {
+    transform: none !important;
+  }
+}

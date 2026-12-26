@@ -1,7 +1,7 @@
 import { Tag, Typography, Button, Space, Badge, Alert, Popconfirm, Result, Tabs, theme, Modal, Card, Checkbox, Tooltip, Empty } from 'antd';
 import { message } from '../utils/toast';
-import { ArrowLeftOutlined, SyncOutlined, RedoOutlined, StopOutlined, RobotOutlined, FieldTimeOutlined, AppstoreOutlined } from '@ant-design/icons';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeftOutlined, DiffOutlined, SyncOutlined, RedoOutlined, StopOutlined, RobotOutlined, FieldTimeOutlined, AppstoreOutlined } from '@ant-design/icons';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { tasksApi } from '../api/tasks';
@@ -38,6 +38,8 @@ import { buildRetryChain, nextPendingRetryAt, type RetryChainLink } from './retr
 // 失败诊断卡片与日志 Tab 内的失败卡片共用同一份 runbook 纯逻辑，避免两套建议动作漂移。
 // 页首失败诊断卡外提（本页 ceiling 已顶格，卡内自带状态但与本页数据流零耦合）
 import FailureDiagnosisCard from './executions/FailureDiagnosisCard';
+const ExecutionDiffDrawer = lazy(() => import('../components/executions/ExecutionDiffDrawer'));
+const ExecutionFailureTriagePanel = lazy(() => import('./executions/ExecutionFailureTriagePanel'));
 // 诊断口径（错误码/分类/原因/建议动作）外提成纯函数：外提卡片后行数降、分支没降，
 // 密度会被动上升，必须把分子（分支）也搬走。
 import { resolveDiagnosis } from './executions/diagnosis';
@@ -93,12 +95,15 @@ function ExecutionArtifactsPanel({ execId }: { execId: string }) {
 }
 
 export default function ExecutionDetailPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   // F-15（DEEP_REVIEW 0ef3bbe）：语义色/边框走 antd token，暗色主题自适应。
   const { token: antdToken } = theme.useToken();
   const statusMap = STATUS_MAP(t);
   const { taskId, execId } = useParams<{ taskId: string; execId: string }>();
   const nav = useNavigate();
+  const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
+  const [diffBaseId, setDiffBaseId] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   // P1-26：重新触发确认 Modal 可见性
   const [retriggerOpen, setRetriggerOpen] = useState(false);
@@ -401,6 +406,16 @@ export default function ExecutionDetailPage() {
                 />
               </Tooltip>
             )}
+            <Tooltip title={isEn ? 'Compare with last successful execution' : '对比最近一次成功执行'}>
+              <Button
+                className="cdp-icon-btn"
+                type="text"
+                icon={<DiffOutlined />}
+                aria-label={isEn ? 'Compare execution diff' : '对比执行差异'}
+                data-testid="exec-detail-compare-btn"
+                onClick={() => { setDiffBaseId(null); setDiffDrawerOpen(true); }}
+              />
+            </Tooltip>
             <Tooltip title={t('execDetail.refresh')}>
               <Button
                 className="cdp-icon-btn"
@@ -466,6 +481,21 @@ export default function ExecutionDetailPage() {
           onOpenTask={() => nav(`/tasks/${taskId}`)}
           onRetrigger={openRetrigger}
         />
+      )}
+      {showDiagnosis && taskId && execId && (
+        <Suspense fallback={null}>
+          <ExecutionFailureTriagePanel
+            taskId={taskId}
+            execId={execId}
+            executionStatus={data?.status ?? null}
+            onOpenDiff={(baseId) => {
+              setDiffBaseId(baseId ?? null);
+              setDiffDrawerOpen(true);
+            }}
+            onRetrigger={openRetrigger}
+            style={{ marginBottom: 16 }}
+          />
+        </Suspense>
       )}
 
       {/* UI-05: 信息卡保留 Tab 外顶部——执行状态/耗时/执行器常驻视野
@@ -665,6 +695,18 @@ export default function ExecutionDetailPage() {
           <Text type="secondary">{t('execDetail.retriggerConfirm.noParams')}</Text>
         )}
       </Modal>
+      {diffDrawerOpen && execId ? (
+        <Suspense fallback={null}>
+          <ExecutionDiffDrawer
+            open
+            onClose={() => setDiffDrawerOpen(false)}
+            taskId={taskId ?? null}
+            targetExecutionId={execId}
+            baseExecutionId={diffBaseId}
+            taskName={taskData?.name}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

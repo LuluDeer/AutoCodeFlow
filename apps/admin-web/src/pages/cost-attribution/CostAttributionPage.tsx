@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   Button,
   Card,
@@ -25,6 +25,7 @@ import {
   getCostAttribution,
 } from '../../api/costAttribution';
 import PageHeader from '../../components/PageHeader';
+import PageSkeleton from '../../components/PageSkeleton';
 import { message } from '../../utils/toast';
 import { getErrMsg } from '../../utils/error';
 import CostAttributionSnapshotsPanel from './CostAttributionSnapshotsPanel';
@@ -42,10 +43,14 @@ import type {
 
 type DateRange = [Dayjs | null, Dayjs | null] | null;
 
-/** W16-10 / W41 Slice D 企业成本分摊页：实时分摊（项目等分 / 部门维度 / Agent 步骤对账）+ 月度冻结快照。 */
+const BudgetForecastPanel = lazy(() => import('./BudgetForecastPanel'));
+const CostOptimizerPanel = lazy(() => import('./CostOptimizerPanel'));
+
+/** W16-10 / W41 Slice D 企业成本分摊页：实时分摊（项目等分 / 部门维度 / Agent 步骤对账）+ 预算预测与突变告警 + 省钱优化顾问 + 月度冻结快照。 */
 export default function CostAttributionPage() {
-  const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<'realtime' | 'snapshots'>(
+  const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.toLowerCase().startsWith('en');
+  const [activeTab, setActiveTab] = useState<'realtime' | 'forecast' | 'optimizer' | 'snapshots'>(
     'realtime',
   );
   const [groupBy, setGroupBy] = useState<CostAttributionGroupBy>('project');
@@ -299,12 +304,32 @@ export default function CostAttributionPage() {
 
       <Tabs
         activeKey={activeTab}
-        onChange={(key) => setActiveTab(key as 'realtime' | 'snapshots')}
+        onChange={(key) =>
+          setActiveTab(key as 'realtime' | 'forecast' | 'optimizer' | 'snapshots')
+        }
         items={[
           {
             key: 'realtime',
             label: t('costAttribution.tab.realtime'),
             children: realtimeContent,
+          },
+          {
+            key: 'forecast',
+            label: isEn ? 'Budget Forecast & Alerts' : '预算预测与告警',
+            children: (
+              <Suspense fallback={<PageSkeleton />}>
+                <BudgetForecastPanel />
+              </Suspense>
+            ),
+          },
+          {
+            key: 'optimizer',
+            label: isEn ? 'Cost Optimizer' : '省钱优化顾问',
+            children: (
+              <Suspense fallback={<PageSkeleton />}>
+                <CostOptimizerPanel />
+              </Suspense>
+            ),
           },
           {
             key: 'snapshots',

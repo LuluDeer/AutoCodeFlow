@@ -10,9 +10,13 @@ const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), de
 const toast = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }));
 vi.mock('../api/client', () => ({ client: http }));
 vi.mock('../utils/toast', () => ({ message: toast }));
-vi.mock('../store/auth', () => ({
-  useAuthStore: (select: (state: { user: { id: number } }) => unknown) => select({ user: { id: 7 } }),
-}));
+vi.mock('../store/auth', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../store/auth')>();
+  return {
+    ...actual,
+    useAuthStore: (select: (state: { user: { id: number } }) => unknown) => select({ user: { id: 7 } }),
+  };
+});
 
 beforeEach(() => {
   vi.resetAllMocks();

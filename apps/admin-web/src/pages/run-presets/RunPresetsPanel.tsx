@@ -8,10 +8,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Card, Empty, Select, Space, Spin, Tag, Tabs } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { sopsApi } from '../../api/sops';
 import { taskTemplatesApi } from '../../api/task-templates';
 import { useAuthStore } from '../../store/auth';
+import { useRaceGuard } from '../../utils/raceGuard';
 import { runPresetsApi } from './api';
 import PresetFormModal from './PresetFormModal';
 import RunConfirmModal from './RunConfirmModal';
@@ -37,7 +38,10 @@ const TARGET_KIND_OPTIONS: PresetTargetKind[] = ['sop', 'task_template'];
 
 export default function RunPresetsPanel({ targetKind, targetId, compact }: RunPresetsPanelProps) {
   const { t } = useTranslation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const currentUser = useAuthStore((s) => s.user);
+  const targetsGuard = useRaceGuard();
+  const listGuard = useRaceGuard();
 
   const boundKind = targetKind;
   const boundTargetId = targetId;
@@ -64,36 +68,47 @@ export default function RunPresetsPanel({ targetKind, targetId, compact }: RunPr
 
   const loadTargets = useCallback(async () => {
     if (boundKind) return;
+    const seq = targetsGuard.next();
     setLoadingTargets(true);
     try {
       if (kind === 'sop') {
         const res = await sopsApi.list({ pageSize: 100 });
+        if (!targetsGuard.isLatest(seq)) return;
         setTargetOptions(res.items.map((sop) => ({ label: sop.title, value: sop.id })));
       } else {
         const tpls = await taskTemplatesApi.list();
+        if (!targetsGuard.isLatest(seq)) return;
         setTargetOptions(tpls.map((tpl) => ({ label: tpl.name, value: tpl.id })));
       }
     } catch (err) {
+      if (!targetsGuard.isLatest(seq)) return;
       showApiError(err);
     } finally {
-      setLoadingTargets(false);
+      if (targetsGuard.isLatest(seq)) {
+        setLoadingTargets(false);
+      }
     }
-  }, [kind, boundKind]);
+  }, [kind, boundKind, targetsGuard]);
 
   const loadList = useCallback(async () => {
+    const seq = listGuard.next();
     setLoadingList(true);
     try {
       const res = await runPresetsApi.list({
         targetKind: effectiveTargetKind,
         targetId: effectiveTargetId || undefined,
       });
+      if (!listGuard.isLatest(seq)) return;
       setPresets(res.items);
     } catch (err) {
+      if (!listGuard.isLatest(seq)) return;
       showApiError(err);
     } finally {
-      setLoadingList(false);
+      if (listGuard.isLatest(seq)) {
+        setLoadingList(false);
+      }
     }
-  }, [effectiveTargetKind, effectiveTargetId]);
+  }, [effectiveTargetKind, effectiveTargetId, listGuard]);
 
   useEffect(() => {
     void loadTargets();
@@ -102,6 +117,67 @@ export default function RunPresetsPanel({ targetKind, targetId, compact }: RunPr
   useEffect(() => {
     void loadList();
   }, [loadList]);
+
+  const rawPresetIdParam = searchParams.get('presetId');
+  const deepLinkPresetId = rawPresetIdParam?.trim() ?? '';
+  const deepLinkRun =
+    searchParams.get('run') === '1' || searchParams.get('run') === 'true';
+
+  useEffect(() => {
+    const clearPresetParams = () => {
+      setSearchParams(
+        (prev) => {
+          if (!prev.has('presetId') && !prev.has('run')) return prev;
+          const next = new URLSearchParams(prev);
+          next.delete('presetId');
+          next.delete('run');
+          return next;
+        },
+        { replace: true },
+      );
+    };
+
+    if (rawPresetIdParam !== null && !deepLinkPresetId) {
+      clearPresetParams();
+      return;
+    }
+    if (!deepLinkPresetId) return;
+
+    let cancelled = false;
+    runPresetsApi
+      .get(encodeURIComponent(deepLinkPresetId))
+      .then((preset) => {
+        if (cancelled) return;
+        if (!boundKind) {
+          setKind(preset.targetKind);
+        }
+        if (!boundTargetId) {
+          setSelectedTargetId(preset.targetId);
+        }
+        setActiveTab(preset.visibility === 'team' ? 'team' : 'mine');
+        if (deepLinkRun) {
+          setRunning(preset);
+          setRunModalOpen(true);
+        }
+        clearPresetParams();
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        showApiError(err);
+        clearPresetParams();
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    rawPresetIdParam,
+    deepLinkPresetId,
+    deepLinkRun,
+    boundKind,
+    boundTargetId,
+    setSearchParams,
+  ]);
 
   const handleFetchSchema = async () => {
     if (!effectiveTargetId) return;
@@ -174,12 +250,13 @@ export default function RunPresetsPanel({ targetKind, targetId, compact }: RunPr
               }))}
             />
             <Select
-              value={selectedTargetId}
+              value={selectedTargetId || undefined}
               style={{ width: 280 }}
               loading={loadingTargets}
               placeholder={t('runPresets.target.selectPlaceholder')}
-              onChange={setSelectedTargetId}
+              onChange={(value) => setSelectedTargetId(value ?? '')}
               options={targetOptions}
+              allowClear
               showSearch
               optionFilterProp="label"
             />

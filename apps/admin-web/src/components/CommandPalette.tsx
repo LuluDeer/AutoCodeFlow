@@ -50,6 +50,7 @@ import PaletteGroupTruncationHint from './PaletteGroupTruncationHint';
 import { PaletteCandidateTruncation, PaletteRetry } from './PaletteResultNotices';
 import type { TFunction } from 'i18next';
 import '../i18n';
+import '../styles/ux-command-palette.css';
 import { Input, Modal, Typography, theme } from 'antd';
 import { message } from '../utils/toast';
 import { LAYOUT_TOKENS } from '../theme/tokens';
@@ -58,6 +59,7 @@ import {
   AppstoreOutlined,
   AuditOutlined,
   BellOutlined,
+  ClockCircleOutlined,
   ClusterOutlined,
   DashboardOutlined,
   DatabaseOutlined,
@@ -85,8 +87,36 @@ import { applicationsApi } from '../api/applications';
 import { useAuthStore, isAdminUser } from '../store/auth';
 import { showApiError } from '../utils/error';
 import { useDebounce } from '../hooks/useDebounce';
-import { computeSections, GROUP_ORDER, IDLE_RESULTS, LOADING_RESULTS } from './palette-sections';
+import {
+  applyEntryBudget,
+  computeSections,
+  GROUP_ORDER,
+  IDLE_RESULTS,
+  LOADING_RESULTS,
+  WORKSPACE_ENTITY_KINDS,
+} from './palette-sections';
+import {
+  dispatchWorkspaceSearch,
+  getWorkspacePaletteLabels,
+  PALETTE_GROUP_ICON,
+  renderSnippetHighlight,
+  resolveGroupTitle,
+  resolvePaletteTarget,
+} from './palette-workspace-sources';
 import { useExtraCommandPaletteItems } from './command-palette-sources/useExtraCommandPaletteItems';
+import {
+  PaletteHighlightText,
+  clearRecentVisits,
+  computeNextGroupIndex,
+  readRecentVisits,
+  recordRecentVisit,
+  type PaletteRecentEntry,
+} from './command-palette-sources/palette-highlight';
+import {
+  PalettePreviewPane,
+  extractPreviewStatus,
+  type PalettePreviewEntry,
+} from './command-palette-sources/PalettePreviewPane';
 import { paletteRoutes } from '../routes/route-registry';
 import type {
   EntityKind,
@@ -127,25 +157,6 @@ const SR_ONLY_STYLE: React.CSSProperties = {
   clip: 'rect(0 0 0 0)',
   whiteSpace: 'nowrap',
   borderWidth: 0,
-};
-
-/** 分组图标（标题文案走 i18n 键，渲染处用 t() 求值） */
-const GROUP_ICON: Record<EntityKind, ReactNode> = {
-  action: <PlusOutlined />,
-  page: <HomeOutlined />,
-  task: <ThunderboltOutlined />,
-  execution: <HistoryOutlined />,
-  executor: <ClusterOutlined />,
-  application: <AppstoreOutlined />,
-};
-
-const GROUP_TITLE_KEY: Record<EntityKind, string> = {
-  action: 'palette.group.action',
-  page: 'palette.group.pages',
-  task: 'palette.group.task',
-  execution: 'palette.group.execution',
-  executor: 'palette.group.executor',
-  application: 'palette.group.application',
 };
 
 const TASK_ACTION_ICON: Record<TaskActionKind, ReactNode> = {
@@ -203,38 +214,6 @@ const PAGE_NAV_ICON: Record<string, ReactNode> = {
   '/agent-sessions': <RobotOutlined />, '/agent-grants': <SafetyCertificateOutlined />, '/workbench': <AppstoreOutlined />, '/inbox': <MailOutlined />,
 };
 
-/** 单一条目模型：全面板最多 120 条，按稳定 id 去重，常用命令永不被裁掉。 */
-const ENTRY_LIMIT = 120;
-const COMMON_ENTRY_IDS: ReadonlySet<string> = new Set([
-  'action:new-task', 'action:new-application',
-  'page:/workbench', 'page:/tasks', 'page:/inbox', 'page:/dashboard',
-]);
-
-function stableEntryId(kind: EntityKind, action: StaticAction | undefined, item: PaletteItem | undefined): string {
-  let id = 'unknown';
-  if (action) id = kind === 'action' ? action.id || id : action.to || action.id || id;
-  else if (item) id = item.id || item.key || id;
-  return `${kind}:${id}`;
-}
-
-function applyEntryBudget(sections: Section[]): Section[] {
-  const ids = sections.flatMap((s) => [
-    ...(s.statics ?? []).map((a) => stableEntryId(s.kind, a, undefined)),
-    ...s.items.map((i) => stableEntryId(s.kind, undefined, i)),
-  ]);
-  const unique = [...new Set(ids)];
-  const ordered = [...unique.filter((id) => COMMON_ENTRY_IDS.has(id)), ...unique.filter((id) => !COMMON_ENTRY_IDS.has(id))];
-  const keep = new Set(ordered.slice(0, ENTRY_LIMIT));
-  let offset = 0;
-  return sections.map((s) => {
-    const statics = s.statics?.filter((a) => keep.has(stableEntryId(s.kind, a, undefined)));
-    const items = s.items.filter((i) => keep.has(stableEntryId(s.kind, undefined, i)));
-    const next = { ...s, statics, items, offset };
-    offset += (statics?.length ?? 0) + items.length;
-    return next;
-  });
-}
-
 /** ⌘K 打开时后台预取静态命令的搜索索引：微任务执行、不请求网络、不触碰焦点。 */
 function useWarmSearchIndex(open: boolean, isAdmin: boolean, t: TFunction) {
   const ref = useRef(new Map<string, string>());
@@ -263,6 +242,34 @@ const getPageNavActions = (t: TFunction, isAdmin: boolean): StaticAction[] =>
     icon: PAGE_NAV_ICON[route.path] ?? <HomeOutlined />,
   }));
 
+const WIDE_PALETTE_QUERY = '(min-width: 768px)';
+
+/** 桌面宽屏（≥768px）检测：扩宽至 720px 并启用右侧预览分栏；窄屏保持单列。 */
+function useWidePalette(): boolean {
+  const [isWide, setIsWide] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (typeof window.matchMedia === 'function') {
+      return window.matchMedia(WIDE_PALETTE_QUERY).matches;
+    }
+    return window.innerWidth >= 768;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(WIDE_PALETTE_QUERY);
+    setIsWide(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setIsWide(e.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
+
+  return isWide;
+}
+
 export interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -281,15 +288,21 @@ export default function CommandPalette({
   onOpenChange,
   hotkeys = true,
 }: CommandPaletteProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const nav = useNavigate();
   const { token } = theme.useToken();
   const user = useAuthStore((s) => s.user);
   /** R5 角色门控：admin-only 静态动作/行内动作按此出键（对齐 ApplicationListPage） */
   const isAdmin = isAdminUser(user);
+  const isWide = useWidePalette();
   const searchIndexRef = useWarmSearchIndex(open, isAdmin, t);
+  const workspaceLabels = useMemo(() => getWorkspacePaletteLabels(i18n.language, t), [i18n.language, t]);
+  const sessionTitlesRef = useRef<Promise<Map<string, string>> | null>(null);
   const [keyword, setKeyword] = useState('');
   const debouncedKeyword = useDebounce(keyword, DEBOUNCE_MS);
+  const [recentEntries, setRecentEntries] = useState<PaletteRecentEntry[]>(() =>
+    readRecentVisits(user?.id, isAdmin),
+  );
   /** UX-AUDIT：加载失败后手动重试的触发键（递增即重跑四路请求）。 */
   const [retryToken, setRetryToken] = useState(0);
   /** UX-AUDIT：候选池截断告知——记录服务端命中总数，与已取回条数对比。 */
@@ -320,12 +333,16 @@ export default function CommandPalette({
 
   // 每次打开重置为全新搜索，并使上一轮在途请求失效
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      sessionTitlesRef.current = null;
+      return;
+    }
     seqRef.current += 1;
     setKeyword('');
     setResults(IDLE_RESULTS);
     setActiveIndex(0);
-  }, [open]);
+    setRecentEntries(readRecentVisits(user?.id, isAdmin));
+  }, [open, user?.id, isAdmin]);
 
   const focusCycle = useRef(0);
   useLayoutEffect(() => {
@@ -359,6 +376,9 @@ export default function CommandPalette({
     const seq = ++seqRef.current;
     setResults(LOADING_RESULTS);
     const alive = () => seqRef.current === seq;
+    const controller = new AbortController();
+
+    dispatchWorkspaceSearch({ kw, signal: controller.signal, alive, sessionTitlesRef, setResults });
 
     tasksApi
       // FEAT-TASK-SEARCH：发 `q`（name OR description）而非 `name`。
@@ -413,6 +433,7 @@ export default function CommandPalette({
         if (!alive()) return;
         setResults((prev) => ({ ...prev, execution: { status: 'error', items: [] } }));
       });
+    return () => controller.abort();
   }, [debouncedKeyword, retryToken]);
 
   /** 手动重试：只重跑当前关键词的四路请求，不清空输入。 */
@@ -434,55 +455,164 @@ export default function CommandPalette({
 
   // 单一模型：稳定 id 去重 + 全面板上限 120 + 常用命令白名单；分组偏移同步重算。
   const sections = useMemo<Section[]>(
-    () => applyEntryBudget(computeSections({ results, kwLower, visibleActions, pageNavActions })),
-    [results, kwLower, visibleActions, pageNavActions],
+    () =>
+      applyEntryBudget(
+        computeSections({ results, kwLower, visibleActions, pageNavActions, workspaceLabels }),
+      ),
+    [results, kwLower, visibleActions, pageNavActions, workspaceLabels],
   );
 
-  /** 扁平条目：kind + 实体 item（action 组为占位）+ 可选静态动作引用 */
+  const highlightQuery = keyword.trim();
+  const showRecentSection = !kwLower && recentEntries.length > 0;
+
+  type RenderBlock =
+    | { type: 'section'; section: Section; offset: number }
+    | { type: 'recent'; entries: PaletteRecentEntry[]; offset: number };
+
+  const renderBlocks = useMemo<RenderBlock[]>(() => {
+    const blocks: RenderBlock[] = [];
+    let offset = 0;
+    for (const section of sections) {
+      const count =
+        section.kind === 'action' || section.kind === 'page'
+          ? (section.statics?.length ?? 0)
+          : results[section.kind].status === 'ok'
+            ? section.items.length
+            : 0;
+      blocks.push({ type: 'section', section, offset });
+      offset += count;
+      // UX-OPT-4：空关键词态在操作组下方展示「最近访问」，保留操作组首位顺序
+      if (section.kind === 'action' && showRecentSection) {
+        blocks.push({ type: 'recent', entries: recentEntries, offset });
+        offset += recentEntries.length;
+      }
+    }
+    return blocks;
+  }, [sections, results, showRecentSection, recentEntries]);
+
+  /** 扁平条目：kind + 实体 item（action/recent 组为占位）+ 可选静态动作/最近访问引用 */
   interface FlatEntry {
-    kind: EntityKind;
+    kind: EntityKind | 'recent';
     item: PaletteItem;
     action?: StaticAction;
+    recent?: PaletteRecentEntry;
   }
 
-  const flatItems = useMemo<FlatEntry[]>(
-    () =>
-      sections.flatMap<FlatEntry>((s) =>
-        s.kind === 'action' || s.kind === 'page'
-          ? (s.statics ?? []).map((action) => ({
-              kind: s.kind,
-              // 占位 item（静态动作不携带实体详情，title 供键盘执行无歧义）
-              item: { key: action.key, id: action.id, title: action.title },
-              action,
-            }))
-          : s.items.map((item) => ({
-              kind: s.kind,
-              item,
-              action: undefined,
-            })),
-      ),
-    [sections],
-  );
+  const { flatItems, groupStarts } = useMemo(() => {
+    const flat: FlatEntry[] = [];
+    const starts: number[] = [];
+    for (const block of renderBlocks) {
+      if (block.type === 'recent') {
+        if (block.entries.length === 0) continue;
+        starts.push(block.offset);
+        for (const entry of block.entries) {
+          flat.push({
+            kind: 'recent',
+            item: {
+              key: `recent-${entry.key}`,
+              id: entry.id,
+              title: entry.title,
+              description: entry.description,
+            },
+            recent: entry,
+          });
+        }
+        continue;
+      }
+      const { section } = block;
+      if (section.kind === 'action' || section.kind === 'page') {
+        const statics = section.statics ?? [];
+        if (statics.length === 0) continue;
+        starts.push(block.offset);
+        for (const action of statics) {
+          flat.push({
+            kind: section.kind,
+            item: { key: action.key, id: action.id, title: action.title, description: action.description },
+            action,
+          });
+        }
+      } else if (results[section.kind].status === 'ok' && section.items.length > 0) {
+        starts.push(block.offset);
+        for (const item of section.items) {
+          flat.push({ kind: section.kind, item });
+        }
+      }
+    }
+    return { flatItems: flat, groupStarts: starts };
+  }, [renderBlocks, results]);
+
+  const safeActiveIndex = flatItems.length > 0 ? Math.min(activeIndex, flatItems.length - 1) : 0;
+
+  useEffect(() => {
+    if (flatItems.length === 0 && activeIndex !== 0) {
+      setActiveIndex(0);
+    } else if (flatItems.length > 0 && activeIndex >= flatItems.length) {
+      setActiveIndex(flatItems.length - 1);
+    }
+  }, [flatItems.length, activeIndex]);
 
   const go = useCallback(
     (kind: EntityKind, item: PaletteItem) => {
-      if (kind === 'task') nav(`/tasks/${item.id}`);
-      else if (kind === 'executor') nav(`/executors/${item.id}`);
-      else if (kind === 'application') nav(`/applications/${item.id}`);
-      else nav(`/tasks/${item.taskId}/executions/${item.id}`);
+      const target = resolvePaletteTarget(kind, item);
+      setRecentEntries(
+        recordRecentVisit(
+          user?.id,
+          {
+            key: `${kind}:${item.id}`,
+            kind,
+            id: item.id,
+            title: item.title,
+            description: item.description,
+            to: target,
+          },
+          isAdmin,
+        ),
+      );
+      nav(target);
       onOpenChange(false);
     },
-    [nav, onOpenChange],
+    [nav, onOpenChange, user?.id, isAdmin],
   );
 
-  /** UI-11 静态动作执行：按预置路由跳转 */
+  /** UI-11 静态动作执行：按预置路由跳转（仅记录管理页面访问，操作组始终置顶不重复记） */
   const runStaticAction = useCallback(
-    (action: StaticAction) => {
+    (action: StaticAction, kind: EntityKind = 'action') => {
+      if (kind === 'page' && action.to) {
+        setRecentEntries(
+          recordRecentVisit(
+            user?.id,
+            {
+              key: `page:${action.to}`,
+              kind: 'page',
+              id: action.id,
+              title: action.title,
+              description: action.description,
+              to: action.to,
+              adminOnly: action.adminOnly,
+            },
+            isAdmin,
+          ),
+        );
+      }
       if (action.to) nav(action.to);
       onOpenChange(false);
     },
-    [nav, onOpenChange],
+    [nav, onOpenChange, user?.id, isAdmin],
   );
+
+  const openRecent = useCallback(
+    (entry: PaletteRecentEntry) => {
+      setRecentEntries(recordRecentVisit(user?.id, entry, isAdmin));
+      nav(entry.to);
+      onOpenChange(false);
+    },
+    [nav, onOpenChange, user?.id, isAdmin],
+  );
+
+  const handleClearRecent = useCallback(() => {
+    clearRecentVisits(user?.id);
+    setRecentEntries([]);
+  }, [user?.id]);
 
   /** UI-11 任务行内动作：触发/暂停/恢复（语义对齐 TaskListPage 单行操作） */
   const runTaskAction = useCallback(
@@ -501,6 +631,20 @@ export default function CommandPalette({
           await tasksApi.resume(item.id);
           message.success(t('palette.resumed'));
         }
+        setRecentEntries(
+          recordRecentVisit(
+            user?.id,
+            {
+              key: `task:${item.id}`,
+              kind: 'task',
+              id: item.id,
+              title: item.title,
+              description: item.description,
+              to: `/tasks/${item.id}`,
+            },
+            isAdmin,
+          ),
+        );
         nav(`/tasks/${item.id}`);
         onOpenChange(false);
       } catch (err: unknown) {
@@ -509,7 +653,7 @@ export default function CommandPalette({
         setActingKey(null);
       }
     },
-    [actingKey, nav, onOpenChange, t],
+    [actingKey, nav, onOpenChange, t, user?.id, isAdmin],
   );
 
   // ⌘K / Ctrl+K 全局唤起/再按切换：window keydown，输入框焦点内同样生效
@@ -533,9 +677,9 @@ export default function CommandPalette({
 
   // 高亮行跟随滚动（jsdom 无 scrollIntoView 实现，须守卫）
   useEffect(() => {
-    const el = listRef.current?.querySelector(`[data-palette-index="${activeIndex}"]`);
+    const el = listRef.current?.querySelector(`[data-palette-index="${safeActiveIndex}"]`);
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
-  }, [activeIndex, sections]);
+  }, [safeActiveIndex, renderBlocks]);
 
   const onInputKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') {
@@ -544,9 +688,16 @@ export default function CommandPalette({
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       if (flatItems.length) setActiveIndex((i) => (i - 1 + flatItems.length) % flatItems.length);
+    } else if (e.key === 'Tab') {
+      if (groupStarts.length > 1) {
+        e.preventDefault();
+        setActiveIndex((current) =>
+          computeNextGroupIndex(groupStarts, current, e.shiftKey ? -1 : 1),
+        );
+      }
     } else if (e.key === 'ArrowRight') {
       const btn = listRef.current?.querySelector<HTMLButtonElement>(
-        `[data-palette-index="${activeIndex}"] button:not(:disabled)`,
+        `[data-palette-index="${safeActiveIndex}"] button:not(:disabled)`,
       );
       if (btn) {
         e.preventDefault();
@@ -554,32 +705,197 @@ export default function CommandPalette({
       }
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      const entry = flatItems[Math.min(activeIndex, Math.max(flatItems.length - 1, 0))];
+      const entry = flatItems[safeActiveIndex];
       if (!entry) return;
-      // 操作 / 管理页面分组条目走静态动作执行器（to 路由各异），其余走详情跳转
-      if ((entry.kind === 'action' || entry.kind === 'page') && entry.action) runStaticAction(entry.action);
-      else go(entry.kind, entry.item);
+      if (entry.kind === 'recent' && entry.recent) openRecent(entry.recent);
+      else if ((entry.kind === 'action' || entry.kind === 'page') && entry.action) {
+        runStaticAction(entry.action, entry.kind);
+      } else if (entry.kind !== 'recent') {
+        go(entry.kind, entry.item);
+      }
     } else if (e.key === 'Escape') {
       // 显式关闭（与 Modal keyboard 行为幂等，保证任意 antd 版本下 Esc 均生效）
       onOpenChange(false);
     }
   };
 
-  const renderSection = (section: Section) => {
-    const metaTitle = t(GROUP_TITLE_KEY[section.kind]);
-    const metaIcon = GROUP_ICON[section.kind];
+  const activePreview = useMemo<PalettePreviewEntry | null>(() => {
+    const entry = flatItems[safeActiveIndex];
+    if (!entry) return null;
+
+    if (entry.kind === 'recent' && entry.recent) {
+      const recent = entry.recent;
+      const sourceGroup = resolveGroupTitle(recent.kind, workspaceLabels, t);
+      const status = extractPreviewStatus(recent.kind, recent.description);
+      return {
+        key: `recent:${recent.key}`,
+        kind: 'recent',
+        sourceKind: recent.kind,
+        icon: PALETTE_GROUP_ICON[recent.kind] ?? <ClockCircleOutlined />,
+        groupLabel: `${t('palette.group.recent')} · ${sourceGroup}`,
+        title: recent.title,
+        description: recent.description,
+        statusText: status?.text,
+        statusTone: status?.tone,
+        targetPath: recent.to,
+        isRecent: true,
+      };
+    }
+
+    if ((entry.kind === 'action' || entry.kind === 'page') && entry.action) {
+      return {
+        key: `${entry.kind}:${entry.action.key}`,
+        kind: entry.kind,
+        icon: entry.action.icon,
+        groupLabel: resolveGroupTitle(entry.kind, workspaceLabels, t),
+        title: entry.action.title,
+        description: entry.action.description,
+        targetPath: entry.action.to ?? '/',
+      };
+    }
+
+    const kind = entry.kind as EntityKind;
+    const explicitStatus =
+      kind === 'application'
+        ? results.application.items.find((a) => a.id === entry.item.id)?.status
+        : undefined;
+    const status = extractPreviewStatus(kind, entry.item.description, explicitStatus);
+    const inlineActionLabels =
+      kind === 'task' && isAdmin && entry.item.actions
+        ? entry.item.actions.map((ak) => t(TASK_ACTION_LABEL_KEY[ak]))
+        : undefined;
+
+    return {
+      key: `${kind}:${entry.item.key}`,
+      kind,
+      icon: PALETTE_GROUP_ICON[kind],
+      groupLabel: resolveGroupTitle(kind, workspaceLabels, t),
+      title: entry.item.title,
+      description: entry.item.description,
+      statusText: status?.text,
+      statusTone: status?.tone,
+      targetPath: resolvePaletteTarget(kind, entry.item),
+      inlineActionLabels,
+      hasSessionSnippet: kind === 'session' && Boolean(entry.item.description?.includes('[[')),
+    };
+  }, [flatItems, safeActiveIndex, workspaceLabels, t, results.application.items, isAdmin]);
+
+  const renderGroupHeader = (
+    icon: ReactNode,
+    title: string,
+    count: number,
+    extra?: ReactNode,
+  ) => (
+    <div className="acf-palette-group-header" data-testid="palette-group-header">
+      <span className="acf-palette-group-title">
+        <span className="acf-palette-group-icon" aria-hidden="true">
+          {icon}
+        </span>
+        <span>{title}</span>
+      </span>
+      <span className="acf-palette-group-right">
+        {extra}
+        {count > 0 && (
+          <span
+            className="acf-palette-group-count"
+            data-testid="palette-group-count"
+            aria-label={t('palette.groupCountAria', { count })}
+          >
+            {count}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+
+  const renderRecentBlock = (entries: PaletteRecentEntry[], offset: number) => {
+    if (!entries.length) return null;
+    const recentTitle = t('palette.group.recent');
+    return (
+      <div key="recent" className="acf-palette-group" data-testid="palette-recent-group">
+        {renderGroupHeader(
+          <ClockCircleOutlined />,
+          recentTitle,
+          entries.length,
+          <button
+            type="button"
+            className="acf-palette-clear-recent"
+            aria-label={t('palette.recent.clearAria')}
+            data-testid="palette-recent-clear"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleClearRecent}
+          >
+            {t('palette.recent.clear')}
+          </button>,
+        )}
+        <div role="group" aria-label={recentTitle}>
+          {entries.map((entry, idx) => {
+            const flatIdx = offset + idx;
+            const active = flatIdx === safeActiveIndex;
+            const sourceGroupTitle = resolveGroupTitle(entry.kind, workspaceLabels, t);
+            const sourceIcon = PALETTE_GROUP_ICON[entry.kind] ?? <ClockCircleOutlined />;
+            return (
+              <div
+                key={`recent-${entry.key}`}
+                role="option"
+                id={`${OPTION_ID_PREFIX}${flatIdx}`}
+                aria-selected={active}
+                data-palette-index={flatIdx}
+                data-palette-recent-to={entry.to}
+                className={`acf-palette-row${active ? ' acf-palette-row--active' : ''}`}
+                onClick={() => openRecent(entry)}
+                onMouseEnter={() => setActiveIndex(flatIdx)}
+              >
+                <span style={{ fontSize: 15, color: token.colorPrimary, display: 'inline-flex' }}>
+                  {sourceIcon}
+                </span>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span
+                    style={{
+                      display: 'block',
+                      fontSize: 14,
+                      color: token.colorText,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {`${sourceGroupTitle} · ${entry.title}`}
+                  </span>
+                  <span
+                    style={{
+                      display: 'block',
+                      fontSize: 12,
+                      color: token.colorTextSecondary,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {entry.description || entry.to}
+                  </span>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const renderSection = (section: Section, blockOffset: number) => {
+    const metaTitle = resolveGroupTitle(section.kind, workspaceLabels, t);
+    const metaIcon = PALETTE_GROUP_ICON[section.kind];
     // 操作 / 管理页面分组：静态条目始终可见（角色过滤后非空即渲染）
     if (section.kind === 'action' || section.kind === 'page') {
       if (!section.statics?.length) return null;
       return (
-        <div key={section.kind} style={{ marginBottom: 4 }}>
-          <Text type="secondary" style={{ fontSize: 12, paddingLeft: 4 }}>
-            {metaIcon} {metaTitle}
-          </Text>
+        <div key={section.kind} className="acf-palette-group">
+          {renderGroupHeader(metaIcon, metaTitle, section.statics.length)}
           <div role="group" aria-label={section.kind === 'action' ? t('palette.aria.quickAction') : metaTitle}>
             {section.statics.map((action, idx) => {
-              const flatIdx = section.offset + idx;
-              const active = flatIdx === activeIndex;
+              const flatIdx = blockOffset + idx;
+              const active = flatIdx === safeActiveIndex;
               return (
                 <div
                   key={action.key}
@@ -587,18 +903,9 @@ export default function CommandPalette({
                   id={`${OPTION_ID_PREFIX}${flatIdx}`}
                   aria-selected={active}
                   data-palette-index={flatIdx}
-                  onClick={() => runStaticAction(action)}
+                  className={`acf-palette-row${active ? ' acf-palette-row--active' : ''}`}
+                  onClick={() => runStaticAction(action, section.kind)}
                   onMouseEnter={() => setActiveIndex(flatIdx)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    padding: '7px 10px',
-                    borderRadius: 8,
-                    borderLeft: active ? '2px solid var(--color-link)' : '2px solid transparent',
-                    cursor: 'pointer',
-                    background: active ? token.colorBgTextHover : undefined,
-                  }}
                 >
                   <span style={{ fontSize: 15, color: token.colorPrimary, display: 'inline-flex' }}>
                     {action.icon}
@@ -614,7 +921,7 @@ export default function CommandPalette({
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {action.title}
+                      <PaletteHighlightText text={action.title} query={highlightQuery} />
                     </span>
                     <span
                       style={{
@@ -637,15 +944,17 @@ export default function CommandPalette({
       );
     }
     // 空闲未搜索、或搜索完成但该组无匹配 → 整组隐藏（配合全局空态）
+    // 工作台四组采用静默容错策略：仅在有命中条目时展示，不渲染空载「搜索中…」占位行。
     const res = results[section.kind];
-    const hasContent =
-      res.status === 'loading' || res.status === 'error' || section.items.length > 0;
+    const isWorkspaceGroup = WORKSPACE_ENTITY_KINDS.has(section.kind);
+    const hasContent = isWorkspaceGroup
+      ? section.items.length > 0
+      : res.status === 'loading' || res.status === 'error' || section.items.length > 0;
     if (!hasContent) return null;
+    const hitCount = res.status === 'ok' ? (section.total ?? section.items.length) : 0;
     return (
-      <div key={section.kind} style={{ marginBottom: 4 }}>
-        <Text type="secondary" style={{ fontSize: 12, paddingLeft: 4 }}>
-          {metaIcon} {metaTitle}
-        </Text>
+      <div key={section.kind} className="acf-palette-group">
+        {renderGroupHeader(metaIcon, metaTitle, hitCount)}
         {res.status === 'loading' && (
           <Text type="secondary" style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}>
             {t('palette.searching')}
@@ -662,25 +971,16 @@ export default function CommandPalette({
         {res.status === 'ok' && section.items.length > 0 && (
           <div role="group" aria-label={t('palette.aria.searchResults', { group: metaTitle })}>
             {section.items.map((item, idx) => {
-              const flatIdx = section.offset + idx;
-              const active = flatIdx === activeIndex;
+              const flatIdx = blockOffset + idx;
+              const active = flatIdx === safeActiveIndex;
               return (
                 <div
                   key={item.key}
                   role="presentation"
                   data-palette-index={flatIdx}
+                  className={`acf-palette-row${active ? ' acf-palette-row--active' : ''}`}
                   onClick={() => go(section.kind, item)}
                   onMouseEnter={() => setActiveIndex(flatIdx)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    padding: '7px 10px',
-                    borderRadius: 8,
-                    borderLeft: active ? '2px solid var(--color-link)' : '2px solid transparent',
-                    cursor: 'pointer',
-                    background: active ? token.colorBgTextHover : undefined,
-                  }}
                 >
                   {/* A11Y-P2：option 只承载标题/描述；行内按钮作为同级 group，不嵌进 option。 */}
                   <div role="option" id={`${OPTION_ID_PREFIX}${flatIdx}`} aria-selected={active}
@@ -699,7 +999,7 @@ export default function CommandPalette({
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {item.title}
+                        <PaletteHighlightText text={item.title} query={highlightQuery} />
                       </span>
                       {item.description && (
                         <span
@@ -712,7 +1012,9 @@ export default function CommandPalette({
                             whiteSpace: 'nowrap',
                           }}
                         >
-                          {item.description}
+                          {section.kind === 'session'
+                            ? renderSnippetHighlight(item.description, token.colorPrimaryBg, token.colorPrimaryText)
+                            : item.description}
                         </span>
                       )}
                     </span>
@@ -797,69 +1099,72 @@ export default function CommandPalette({
       title={<span id="command-palette-title" style={SR_ONLY_STYLE}>{t('palette.dialogTitle')}</span>}
       afterOpenChange={visible => { if (visible) focusSearch(); }}
       footer={null}
-      width={560}
+      width={isWide ? 720 : 560}
+      className="acf-palette-modal"
       destroyOnHidden
       closable={false}
-      style={{ top: LAYOUT_TOKENS.anchorScrollOffset }}
+      style={{ top: LAYOUT_TOKENS.anchorScrollOffset, maxWidth: 'calc(100vw - 32px)' }}
       styles={{
         header: { padding: 0, marginBottom: 0, background: 'transparent', borderBottom: 'none' },
         body: { paddingTop: 12 },
       }}
     >
-      <Input
-        ref={attachInput}
-        size="large"
-        variant="borderless"
-        value={keyword}
-        onChange={(e) => setKeyword(e.target.value)}
-        onKeyDown={onInputKeyDown}
-        placeholder={t('palette.placeholder')}
-        prefix={<SearchOutlined style={{ color: token.colorTextTertiary }} />}
-        allowClear
-        // UI-12：组合框语义——读屏据此播报「可编辑组合框」，并把候选列表与
-        // 当前高亮项（aria-activedescendant）关联起来，↑↓ 移动可被感知。
-        aria-label={t('palette.aria.search')}
-        role="combobox"
-        aria-expanded={flatItems.length > 0}
-        aria-controls={LISTBOX_ID}
-        aria-autocomplete="list"
-        aria-activedescendant={
-          flatItems.length > 0 ? `${OPTION_ID_PREFIX}${activeIndex}` : undefined
-        }
-      />
-      <div
-        ref={listRef}
-        id={LISTBOX_ID}
-        role="listbox"
-        aria-label={t('palette.aria.results')}
-        style={{ maxHeight: 380, overflowY: 'auto' }}
-      >
-        {sections.map(renderSection)}
-        {/* UX-AUDIT：候选池截断告知（tasks 前 50 / executions 前 20），指向完整列表页。 */}
-        <PaletteCandidateTruncation
-          total={totals.task} shown={results.task.items.length}
-          href={`/tasks?q=${encodeURIComponent(kwLower)}`} label={t('palette.viewFullList')}
+      <div className="acf-palette-search-bar">
+        <Input
+          ref={attachInput}
+          size="large"
+          variant="borderless"
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+          onKeyDown={onInputKeyDown}
+          placeholder={t('palette.placeholder')}
+          prefix={<SearchOutlined style={{ color: token.colorTextTertiary }} />}
+          allowClear
+          // UI-12：组合框语义——读屏据此播报「可编辑组合框」，并把候选列表与
+          // 当前高亮项（aria-activedescendant）关联起来，↑↓ 移动可被感知。
+          aria-label={t('palette.aria.search')}
+          role="combobox"
+          aria-expanded={flatItems.length > 0}
+          aria-controls={LISTBOX_ID}
+          aria-autocomplete="list"
+          aria-activedescendant={
+            flatItems.length > 0 ? `${OPTION_ID_PREFIX}${safeActiveIndex}` : undefined
+          }
         />
-        <PaletteCandidateTruncation
-          total={totals.execution} shown={results.execution.items.length}
-          href={`/executions?q=${encodeURIComponent(kwLower)}`} label={t('palette.viewFullList')}
-        />
-        {showGlobalEmpty && (
-          <Text type="secondary" style={{ display: 'block', textAlign: 'center', padding: '16px 0', fontSize: 13 }}>
-            {t('palette.noResults')}
-          </Text>
-        )}
       </div>
-      <div
-        style={{
-          borderTop: `1px solid ${token.colorBorderSecondary}`,
-          paddingTop: 8,
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: 16,
-        }}
-      >
+      <div className={`acf-palette-body${isWide ? ' acf-palette-body--split' : ''}`}>
+        <div
+          ref={listRef}
+          id={LISTBOX_ID}
+          role="listbox"
+          aria-label={t('palette.aria.results')}
+          className="acf-palette-list-col"
+        >
+          {renderBlocks.map((block) =>
+            block.type === 'recent'
+              ? renderRecentBlock(block.entries, block.offset)
+              : renderSection(block.section, block.offset),
+          )}
+          {/* UX-AUDIT：候选池截断告知（tasks 前 50 / executions 前 20），指向完整列表页。 */}
+          <PaletteCandidateTruncation
+            total={totals.task} shown={results.task.items.length}
+            href={`/tasks?q=${encodeURIComponent(kwLower)}`} label={t('palette.viewFullList')}
+          />
+          <PaletteCandidateTruncation
+            total={totals.execution} shown={results.execution.items.length}
+            href={`/executions?q=${encodeURIComponent(kwLower)}`} label={t('palette.viewFullList')}
+          />
+          {showGlobalEmpty && (
+            <Text type="secondary" style={{ display: 'block', textAlign: 'center', padding: '16px 0', fontSize: 13 }}>
+              {t('palette.noResults')}
+            </Text>
+          )}
+        </div>
+        {isWide && <PalettePreviewPane entry={activePreview} query={highlightQuery} />}
+      </div>
+      <div className="acf-palette-footer">
         <Text type="secondary" style={{ fontSize: 12 }}>{t('palette.hint.navigate')}</Text>
+        <Text type="secondary" style={{ fontSize: 12 }}>{t('palette.hint.groupJump')}</Text>
         <Text type="secondary" style={{ fontSize: 12 }}>{t('palette.hint.enter')}</Text>
         <Text type="secondary" style={{ fontSize: 12 }}>{t('palette.hint.esc')}</Text>
         <Text type="secondary" style={{ fontSize: 12, marginLeft: 'auto' }}>

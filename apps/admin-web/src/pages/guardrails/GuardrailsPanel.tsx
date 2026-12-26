@@ -5,7 +5,7 @@
  * 以便命中记录的策略筛选下拉始终拿到完整策略清单。所有文案走 i18n
  * （unit `guardrails`）。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import {
   Button,
@@ -22,6 +22,7 @@ import {
 import { ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
+import PageSkeleton from '../../components/PageSkeleton';
 import StateError from '../../components/StateError';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
@@ -46,11 +47,19 @@ import type {
   GuardrailRule,
 } from './types';
 
+const OutboundGuardrailTesterPanel = lazy(
+  () => import('./OutboundGuardrailTesterPanel'),
+);
+const GuardrailRedteamPanel = lazy(
+  () => import('./GuardrailRedteamPanel'),
+);
+
 type EnabledFilter = 'all' | 'enabled' | 'disabled';
-type TabKey = 'policies' | 'preview' | 'hits';
+type TabKey = 'policies' | 'preview' | 'outbound-tester' | 'redteam' | 'hits';
 
 export default function GuardrailsPanel() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.toLowerCase().startsWith('en');
 
   const [policies, setPolicies] = useState<GuardrailPolicy[]>([]);
   const [loading, setLoading] = useState(false);
@@ -61,6 +70,7 @@ export default function GuardrailsPanel() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<GuardrailPolicy | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('policies');
+  const [hitsVersion, setHitsVersion] = useState(0);
 
   const loadPolicies = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -277,13 +287,36 @@ export default function GuardrailsPanel() {
         children: <GuardrailPreview />,
       },
       {
+        key: 'outbound-tester',
+        label: isEn ? 'Outbound Tester' : '出站护栏测试',
+        children: (
+          <Suspense fallback={<PageSkeleton />}>
+            <OutboundGuardrailTesterPanel
+              onHitsPersisted={(count) => {
+                if (count > 0) setHitsVersion((v) => v + 1);
+              }}
+            />
+          </Suspense>
+        ),
+      },
+      {
+        key: 'redteam',
+        label: isEn ? 'Red-Team Security Bench' : '红队攻防自测台',
+        children: (
+          <Suspense fallback={<PageSkeleton />}>
+            <GuardrailRedteamPanel />
+          </Suspense>
+        ),
+      },
+      {
         key: 'hits',
         label: t('guardrails.tab.hits'),
-        children: <GuardrailHitsPanel policies={policies} />,
+        children: <GuardrailHitsPanel key={hitsVersion} policies={policies} />,
       },
     ],
     [
       t,
+      isEn,
       enabledFilter,
       loadError,
       loadPolicies,
@@ -292,6 +325,7 @@ export default function GuardrailsPanel() {
       visiblePolicies,
       loading,
       policies,
+      hitsVersion,
     ],
   );
 

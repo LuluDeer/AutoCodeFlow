@@ -1,0 +1,389 @@
+/* ============================================================================
+ * UX-OPT-5: Execution Log Error/Warn Jump Capsules, Search Match Navigator &
+ * Focused Line Flash Highlight
+ *
+ * Design discipline:
+ *  - Explicit non-layout transition-property declarations only (NEVER `all`,
+ *    NEVER left/top/right/bottom/inset/width/height/margin/padding/flex/grid).
+ *  - Light + dark dual-theme parity via --acf-* custom properties.
+ *  - Complete `@media (prefers-reduced-motion: reduce)` downgrade keeping a
+ *    static high-contrast highlight on focused lines.
+ * ============================================================================ */
+
+:root {
+  --acf-log-pill-error-bg: var(--acf-color-danger-bg, #fef2f2);
+  --acf-log-pill-error-bg-hover: color-mix(in srgb, var(--acf-color-danger, #dc2626) 14%, var(--acf-color-surface, #ffffff));
+  --acf-log-pill-error-border: var(--acf-color-danger-border, #fecaca);
+  --acf-log-pill-error-text: var(--acf-color-danger-text, #b42318);
+  --acf-log-pill-error-dot: var(--acf-color-danger, #dc2626);
+
+  --acf-log-pill-warn-bg: var(--acf-color-warning-bg, #fffbeb);
+  --acf-log-pill-warn-bg-hover: color-mix(in srgb, var(--acf-color-warning, #d97706) 16%, var(--acf-color-surface, #ffffff));
+  --acf-log-pill-warn-border: var(--acf-color-warning-border, #fcd34d);
+  --acf-log-pill-warn-text: var(--acf-color-warning-text, #92400e);
+  --acf-log-pill-warn-dot: var(--acf-color-warning, #d97706);
+
+  --acf-log-kbd-bg: color-mix(in srgb, var(--acf-color-surface, #ffffff) 76%, transparent);
+  --acf-log-kbd-border: color-mix(in srgb, currentColor 24%, transparent);
+
+  --acf-log-search-nav-bg: var(--acf-color-surface-raised, #f8fafc);
+  --acf-log-search-nav-border: var(--acf-color-border, #cbd5e1);
+  --acf-log-search-nav-text: var(--acf-color-text-secondary, #475569);
+  --acf-log-search-nav-hover-bg: var(--acf-color-accent-soft, #eaf2ff);
+  --acf-log-search-nav-empty-text: var(--acf-color-danger-text, #b42318);
+
+  --acf-log-focus-bg: color-mix(in srgb, var(--acf-color-primary, #1677ff) 14%, transparent);
+  --acf-log-focus-peak: color-mix(in srgb, var(--acf-color-primary, #1677ff) 28%, transparent);
+  --acf-log-focus-bar: var(--acf-color-primary, #1677ff);
+
+  --acf-log-focus-error-bg: color-mix(in srgb, var(--acf-color-danger, #dc2626) 14%, transparent);
+  --acf-log-focus-error-peak: color-mix(in srgb, var(--acf-color-danger, #dc2626) 28%, transparent);
+  --acf-log-focus-error-bar: var(--acf-color-danger, #dc2626);
+
+  --acf-log-focus-warn-bg: color-mix(in srgb, var(--acf-color-warning, #d97706) 16%, transparent);
+  --acf-log-focus-warn-peak: color-mix(in srgb, var(--acf-color-warning, #d97706) 32%, transparent);
+  --acf-log-focus-warn-bar: var(--acf-color-warning, #d97706);
+
+  --acf-log-new-badge-bg: var(--acf-color-primary, #1677ff);
+  --acf-log-new-badge-text: var(--acf-color-on-primary, #ffffff);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --acf-log-pill-error-bg: var(--acf-color-danger-bg, rgba(248, 113, 113, 0.15));
+  --acf-log-pill-error-bg-hover: rgba(248, 113, 113, 0.24);
+  --acf-log-pill-error-border: var(--acf-color-danger-border, rgba(248, 113, 113, 0.34));
+  --acf-log-pill-error-text: var(--acf-color-danger-text, #fca5a5);
+  --acf-log-pill-error-dot: var(--acf-color-danger, #f87171);
+
+  --acf-log-pill-warn-bg: var(--acf-color-warning-bg, rgba(251, 191, 36, 0.15));
+  --acf-log-pill-warn-bg-hover: rgba(251, 191, 36, 0.24);
+  --acf-log-pill-warn-border: var(--acf-color-warning-border, rgba(251, 191, 36, 0.34));
+  --acf-log-pill-warn-text: var(--acf-color-warning-text, #fcd34d);
+  --acf-log-pill-warn-dot: var(--acf-color-warning, #fcd34d);
+
+  --acf-log-kbd-bg: rgba(2, 6, 23, 0.42);
+  --acf-log-kbd-border: color-mix(in srgb, currentColor 32%, transparent);
+
+  --acf-log-search-nav-bg: var(--acf-color-surface-raised, #1a1e2f);
+  --acf-log-search-nav-border: var(--acf-color-border, #334155);
+  --acf-log-search-nav-text: var(--acf-color-text-secondary, #cbd5e1);
+  --acf-log-search-nav-hover-bg: var(--acf-color-accent-soft, #192e4c);
+  --acf-log-search-nav-empty-text: var(--acf-color-danger-text, #fca5a5);
+
+  --acf-log-focus-bg: color-mix(in srgb, var(--acf-color-info, #60a5fa) 20%, transparent);
+  --acf-log-focus-peak: color-mix(in srgb, var(--acf-color-info, #60a5fa) 36%, transparent);
+  --acf-log-focus-bar: var(--acf-color-info, #60a5fa);
+
+  --acf-log-focus-error-bg: color-mix(in srgb, var(--acf-color-danger, #f87171) 20%, transparent);
+  --acf-log-focus-error-peak: color-mix(in srgb, var(--acf-color-danger, #f87171) 36%, transparent);
+  --acf-log-focus-error-bar: var(--acf-color-danger, #f87171);
+
+  --acf-log-focus-warn-bg: color-mix(in srgb, var(--acf-color-warning, #fcd34d) 18%, transparent);
+  --acf-log-focus-warn-peak: color-mix(in srgb, var(--acf-color-warning, #fcd34d) 34%, transparent);
+  --acf-log-focus-warn-bar: var(--acf-color-warning, #fcd34d);
+
+  --acf-log-new-badge-bg: var(--acf-color-info, #60a5fa);
+  --acf-log-new-badge-text: #020617;
+}
+
+/* ── Compact Error / Warn Count Jump Capsules ─────────────────────────────── */
+
+.acf-log-jump-group {
+  display: inline-flex;
+  align-items: stretch;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+}
+
+.acf-log-jump-group--error {
+  background-color: var(--acf-log-pill-error-bg);
+  border-color: var(--acf-log-pill-error-border);
+  color: var(--acf-log-pill-error-text);
+}
+
+.acf-log-jump-group--warn {
+  background-color: var(--acf-log-pill-warn-bg);
+  border-color: var(--acf-log-pill-warn-border);
+  color: var(--acf-log-pill-warn-text);
+}
+
+.acf-log-jump-pill,
+.acf-log-jump-step {
+  appearance: none;
+  border: 0;
+  background-color: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  line-height: 1;
+  transition-property: background-color, color, opacity, transform;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-log-jump-pill {
+  gap: 5px;
+  padding: 0 8px 0 9px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.acf-log-jump-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.acf-log-jump-group--error .acf-log-jump-dot {
+  background-color: var(--acf-log-pill-error-dot);
+}
+
+.acf-log-jump-group--warn .acf-log-jump-dot {
+  background-color: var(--acf-log-pill-warn-dot);
+}
+
+.acf-log-jump-pos {
+  font-weight: 500;
+  opacity: 0.82;
+  font-size: 11px;
+}
+
+.acf-log-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  background-color: var(--acf-log-kbd-bg);
+  border: 1px solid var(--acf-log-kbd-border);
+  opacity: 0.9;
+}
+
+.acf-log-jump-step {
+  width: 22px;
+  padding: 0;
+  border-left: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  font-size: 10px;
+}
+
+.acf-log-jump-group--error .acf-log-jump-pill:hover,
+.acf-log-jump-group--error .acf-log-jump-step:hover {
+  background-color: var(--acf-log-pill-error-bg-hover);
+}
+
+.acf-log-jump-group--warn .acf-log-jump-pill:hover,
+.acf-log-jump-group--warn .acf-log-jump-step:hover {
+  background-color: var(--acf-log-pill-warn-bg-hover);
+}
+
+.acf-log-jump-pill:active,
+.acf-log-jump-step:active {
+  transform: scale(0.96);
+}
+
+.acf-log-jump-pill:focus-visible,
+.acf-log-jump-step:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring, #1677ff);
+  outline-offset: -2px;
+}
+
+/* ── Search Counter & Prev/Next Navigator ─────────────────────────────────── */
+
+.acf-log-search-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.acf-log-search-nav {
+  display: inline-flex;
+  align-items: stretch;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--acf-log-search-nav-border);
+  background-color: var(--acf-log-search-nav-bg);
+  color: var(--acf-log-search-nav-text);
+  overflow: hidden;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-log-search-counter {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.acf-log-search-counter--empty {
+  color: var(--acf-log-search-nav-empty-text);
+}
+
+.acf-log-search-step {
+  appearance: none;
+  border: 0;
+  border-left: 1px solid var(--acf-log-search-nav-border);
+  background-color: transparent;
+  color: inherit;
+  width: 22px;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  transition-property: background-color, color, opacity;
+  transition-duration: var(--acf-dur-fast, 140ms);
+  transition-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.acf-log-search-step:hover:not(:disabled) {
+  background-color: var(--acf-log-search-nav-hover-bg);
+  color: var(--acf-color-primary, #1677ff);
+}
+
+.acf-log-search-step:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.acf-log-search-step:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring, #1677ff);
+  outline-offset: -2px;
+}
+
+/* ── Focused Line Flash Highlight (900ms, dual-path LogWindow & <pre>) ────── */
+
+@keyframes acf-log-line-flash-a {
+  0% {
+    background-color: var(--acf-log-focus-row-peak, var(--acf-log-focus-peak));
+    box-shadow: inset 3px 0 0 var(--acf-log-focus-row-bar, var(--acf-log-focus-bar));
+  }
+  38% {
+    background-color: var(--acf-log-focus-row-peak, var(--acf-log-focus-peak));
+    box-shadow: inset 3px 0 0 var(--acf-log-focus-row-bar, var(--acf-log-focus-bar));
+  }
+  100% {
+    background-color: var(--acf-log-focus-row-bg, var(--acf-log-focus-bg));
+    box-shadow: inset 3px 0 0 transparent;
+  }
+}
+
+@keyframes acf-log-line-flash-b {
+  0% {
+    background-color: var(--acf-log-focus-row-peak, var(--acf-log-focus-peak));
+    box-shadow: inset 3px 0 0 var(--acf-log-focus-row-bar, var(--acf-log-focus-bar));
+  }
+  38% {
+    background-color: var(--acf-log-focus-row-peak, var(--acf-log-focus-peak));
+    box-shadow: inset 3px 0 0 var(--acf-log-focus-row-bar, var(--acf-log-focus-bar));
+  }
+  100% {
+    background-color: var(--acf-log-focus-row-bg, var(--acf-log-focus-bg));
+    box-shadow: inset 3px 0 0 transparent;
+  }
+}
+
+.acf-log-line--focused {
+  --acf-log-focus-row-bg: var(--acf-log-focus-bg);
+  --acf-log-focus-row-peak: var(--acf-log-focus-peak);
+  --acf-log-focus-row-bar: var(--acf-log-focus-bar);
+  border-radius: 3px;
+  background-color: var(--acf-log-focus-row-bg);
+  box-shadow: inset 3px 0 0 var(--acf-log-focus-row-bar);
+  animation-name: acf-log-line-flash-a;
+  animation-duration: 900ms;
+  animation-timing-function: var(--acf-ease, cubic-bezier(0.22, 1, 0.36, 1));
+  animation-fill-mode: both;
+}
+
+.acf-log-line--focused.acf-log-line--flash-b {
+  animation-name: acf-log-line-flash-b;
+}
+
+.log-line-error.acf-log-line--focused {
+  --acf-log-focus-row-bg: var(--acf-log-focus-error-bg);
+  --acf-log-focus-row-peak: var(--acf-log-focus-error-peak);
+  --acf-log-focus-row-bar: var(--acf-log-focus-error-bar);
+}
+
+.log-line-warn.acf-log-line--focused {
+  --acf-log-focus-row-bg: var(--acf-log-focus-warn-bg);
+  --acf-log-focus-row-peak: var(--acf-log-focus-warn-peak);
+  --acf-log-focus-row-bar: var(--acf-log-focus-warn-bar);
+}
+
+/* Keep inline spans inside <pre> crisp when wrapped across multiple lines */
+pre[data-testid='log-pre'] .acf-log-line--focused {
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* ── Back-to-Bottom Floating Button + "+N" New Lines Pill ─────────────────── */
+
+.acf-log-back-to-bottom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.acf-log-new-lines-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  height: 16px;
+  border-radius: 999px;
+  background-color: var(--acf-log-new-badge-bg);
+  color: var(--acf-log-new-badge-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 768px) {
+  .acf-log-kbd {
+    display: none;
+  }
+}
+
+/* ── Complete Reduced-Motion Downgrade ────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-log-jump-pill,
+  .acf-log-jump-step,
+  .acf-log-search-step {
+    transition-duration: 0.01ms;
+    transform: none;
+  }
+
+  .acf-log-jump-pill:active,
+  .acf-log-jump-step:active {
+    transform: none;
+  }
+
+  .acf-log-line--focused,
+  .acf-log-line--focused.acf-log-line--flash-b {
+    animation-name: none;
+    animation-duration: 0.01ms;
+    background-color: var(--acf-log-focus-row-bg);
+    box-shadow: inset 3px 0 0 var(--acf-log-focus-row-bar);
+  }
+}

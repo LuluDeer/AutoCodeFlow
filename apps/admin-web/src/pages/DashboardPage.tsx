@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Alert, Button, Segmented, Tooltip } from 'antd';
 import {
   CheckCircleOutlined,
+  FileDoneOutlined,
   ReloadOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
@@ -29,7 +30,10 @@ import DashboardCockpitSection from '../components/dashboard/DashboardCockpitSec
 // 分析区三卡外提（本页按最长函数体计量，页内 const xSection 片段一行都不减）
 import DashboardAnalysisGrid from '../components/dashboard/sections/DashboardAnalysisGrid';
 import DashboardQuickLinks from '../components/dashboard/sections/DashboardQuickLinks';
+import OpsBriefingQuickBanner from '../components/dashboard/OpsBriefingQuickBanner';
 import NorthStarCard from '../components/dashboard/NorthStarCard';
+
+const ShiftHandoverDrawer = lazy(() => import('../components/handover/ShiftHandoverDrawer'));
 import RecentExecutionsTimeline from '../components/dashboard/RecentExecutionsTimeline';
 import { buildTrendSeries } from '../utils/trendSeries';
 import {
@@ -188,8 +192,10 @@ export function streamStatusBadge(status: MetricsStreamStatus): { color: string;
 
 export default function DashboardPage() {
   const nav = useNavigate();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const [trendDays, setTrendDays] = useState<number>(7);
+  const [handoverOpen, setHandoverOpen] = useState(false);
   const isDark = useThemeStore(selectResolvedTheme) === 'dark';
   const isAdmin = isAdminUser(useAuthStore(s => s.user));
 
@@ -417,11 +423,23 @@ export default function DashboardPage() {
               <Button icon={<ReloadOutlined />} size="small" onClick={refetchAll}>
                 {t('dashboard.refresh')}
               </Button>
+              {isAdmin ? (
+                <Button
+                  icon={<FileDoneOutlined />}
+                  size="small"
+                  data-testid="dashboard-shift-handover-btn"
+                  onClick={() => setHandoverOpen(true)}
+                >
+                  {isEn ? 'Handover' : '值班交接'}
+                </Button>
+              ) : null}
               <StreamChip status={streamStatus} />
             </>
           }
         />
       </div>
+
+      <OpsBriefingQuickBanner />
 
       {dashboardError ? (
         <Alert
@@ -465,6 +483,11 @@ export default function DashboardPage() {
           </div>
         }
       />
+      {handoverOpen ? (
+        <Suspense fallback={null}>
+          <ShiftHandoverDrawer open onClose={() => setHandoverOpen(false)} />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

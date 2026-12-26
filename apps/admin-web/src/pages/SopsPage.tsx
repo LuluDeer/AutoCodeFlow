@@ -29,7 +29,13 @@ import { message } from '../utils/toast';
 import { Modal as confirmModal } from '../utils/modal';
 // 归档/恢复的 409（有未结束指派）要透出后端文案而非通用失败
 import { showApiError } from '../utils/error';
-import { ReloadOutlined, VideoCameraOutlined } from '@ant-design/icons';
+import {
+  FileAddOutlined,
+  FileTextOutlined,
+  ReloadOutlined,
+  RobotOutlined,
+  VideoCameraOutlined,
+} from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 
 import PageHeader from '../components/PageHeader';
@@ -37,6 +43,7 @@ import PageHeader from '../components/PageHeader';
 import '../styles/queue-pages-v5.css';
 // UI-08：首屏数据未达时以 Skeleton 替代表格 Spin（ApplicationListPage 同款）
 import PageSkeleton from '../components/PageSkeleton';
+import ActionableEmptyState from '../components/feedback/ActionableEmptyState';
 import StateError from '../components/StateError';
 // UX-06 第二扫：SOP 域裸枚举收敛到唯一事实源（状态/工单状态/机器验收状态）
 import {
@@ -180,6 +187,54 @@ const SOPS_FIELD_ID = {
  * Form.Item 默认 24px 会把弹窗撑长，故统一压回 0 交给 Space 的 gap 管。
  */
 const FIELD_ITEM_STYLE = { marginBottom: 0 } as const;
+
+/** UX-OPT-7：SOP 真正零数据空态的一键起步引导（模块级函数，避免拉长主组件）。 */
+function renderSopsZeroEmpty(
+  t: ReturnType<typeof useTranslation>['t'],
+  actions: {
+    onNewDraft: () => void;
+    onFromVideo: () => void;
+    onWorkbench: () => void;
+  },
+) {
+  return (
+    <ActionableEmptyState
+      testId="sops-empty-starters"
+      dataKind="zero"
+      icon={<FileTextOutlined aria-hidden />}
+      title={t('sops.empty')}
+      description={t('sops.emptyStarter.desc')}
+      startersLabel={t('sops.emptyStarter.guide')}
+      starters={[
+        {
+          key: 'new-draft',
+          title: t('sops.emptyStarter.draft.title'),
+          description: t('sops.emptyStarter.draft.desc'),
+          badge: t('sops.emptyStarter.draft.badge'),
+          icon: <FileAddOutlined />,
+          testId: 'sops-starter-new-draft',
+          onClick: actions.onNewDraft,
+        },
+        {
+          key: 'from-video',
+          title: t('sops.emptyStarter.video.title'),
+          description: t('sops.emptyStarter.video.desc'),
+          icon: <VideoCameraOutlined />,
+          testId: 'sops-starter-from-video',
+          onClick: actions.onFromVideo,
+        },
+        {
+          key: 'workbench',
+          title: t('sops.emptyStarter.workbench.title'),
+          description: t('sops.emptyStarter.workbench.desc'),
+          icon: <RobotOutlined />,
+          testId: 'sops-starter-workbench',
+          onClick: actions.onWorkbench,
+        },
+      ]}
+    />
+  );
+}
 
 export default function SopsPage() {
   const { t } = useTranslation();
@@ -849,6 +904,12 @@ export default function SopsPage() {
     && detail.status !== 'deprecated'
     && !!detail.frontMatterJson
     && !!detail.bodyMarkdown;
+  const isZeroData = !loading && !loadError && items.length === 0 && total === 0;
+  const zeroEmptyActions = {
+    onNewDraft: () => setDraftOpen(true),
+    onFromVideo: () => navigate('/sops/from-video'),
+    onWorkbench: () => navigate('/workbench'),
+  };
 
   return (
     <div className="cx-page cx-list-page">
@@ -912,7 +973,8 @@ export default function SopsPage() {
           {shouldShowSkeleton(loading, loadError, items.length) && (
             <PageSkeleton variant="cards" />
           )}
-          {!loading && !loadError && items.length === 0 && (
+          {isZeroData && renderSopsZeroEmpty(t, zeroEmptyActions)}
+          {!loading && !loadError && items.length === 0 && !isZeroData && (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('sops.empty')} />
           )}
           {items.map((sop) => (
@@ -944,25 +1006,29 @@ export default function SopsPage() {
         /* QUEUE-PAGES-V5：一张表 = 一张卡；分页挪到 `cx-panel-foot`（与「共 N 条」同一条底栏）。 */
         <section className="cx-card qp-panel">
           <div className="cx-card-body cx-card-body--table">
-            <Table<Sop>
-              rowKey="id"
-              loading={loading}
-              columns={sopColumns}
-              dataSource={items}
-              pagination={false}
-              size="middle"
-              /* 2026-10-23：此前无 scroll——列宽合计 ≈930，抽屉/小窗下会把操作列挤到看不见。 */
-              scroll={{ x: 940 }}
-              /* UX-05 + UI-08：加载失败不渲染「暂无数据」空态（上方 StateError 已如实呈现）；
-                 首屏（无数据未出错）以骨架替代 Spin，翻页/刷新仍走表格 loading。 */
-              locale={loadError ? { emptyText: null }
-                : (shouldShowSkeleton(loading, loadError, items.length) ? { emptyText: <PageSkeleton variant="table" /> } : undefined)}
-            />
+            {isZeroData ? (
+              <div style={{ padding: 24 }}>{renderSopsZeroEmpty(t, zeroEmptyActions)}</div>
+            ) : (
+              <Table<Sop>
+                rowKey="id"
+                loading={loading}
+                columns={sopColumns}
+                dataSource={items}
+                pagination={false}
+                size="middle"
+                /* 2026-10-23：此前无 scroll——列宽合计 ≈930，抽屉/小窗下会把操作列挤到看不见。 */
+                scroll={{ x: 940 }}
+                /* UX-05 + UI-08：加载失败不渲染「暂无数据」空态（上方 StateError 已如实呈现）；
+                   首屏（无数据未出错）以骨架替代 Spin，翻页/刷新仍走表格 loading。 */
+                locale={loadError ? { emptyText: null }
+                  : (shouldShowSkeleton(loading, loadError, items.length) ? { emptyText: <PageSkeleton variant="table" /> } : undefined)}
+              />
+            )}
           </div>
           {/* R5 缺陷（D 组 P2-4）：loadError 非空时整条底栏不渲染——错误被读成
               空数据时，「共 0 条」+ 分页器会二次谎报「确实没有 SOP」。移动端
               原本只在 items>0 时显示底栏，保持不变。 */}
-          {loadError === null && (
+          {loadError === null && !isZeroData && (
             <div className="cx-panel-foot">
               <span className="cx-panel-foot-info">{t('taskList.count', { count: total })}</span>
               <Pagination current={page} pageSize={pageSize} total={total} showSizeChanger

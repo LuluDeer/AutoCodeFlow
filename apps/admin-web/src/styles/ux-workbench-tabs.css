@@ -1,0 +1,463 @@
+/* ============================================================================
+ * UX-OPT-3: Workbench Multi-Tab Strip Tokenized Styles, Alt Keycap Overlay,
+ *           Horizontal Overflow Fade Masks & Subtle Tab Entrance Motion
+ *
+ * Design discipline:
+ *  - Zero hardcoded palette colors: built strictly on `--acf-color-*` / `--cx-*`
+ *    tokens with complete light + dark dual-theme parity.
+ *  - Explicit non-layout `transition-property` on every transition rule
+ *    (no wildcard transitions, no layout properties).
+ *  - Complete `@media (prefers-reduced-motion: reduce)` downgrade for every
+ *    keyframe animation and micro-interaction.
+ * ============================================================================ */
+
+:root {
+  --acf-wb-tabs-surface: var(--acf-wb-tab-strip-bg, var(--acf-color-surface-raised));
+  --acf-wb-tabs-border: var(--acf-color-border);
+  --acf-wb-tabs-fade-edge: var(--acf-color-surface-raised);
+  --acf-wb-tabs-item-bg-active: var(--acf-color-surface);
+  --acf-wb-tabs-item-bg-secondary: var(--acf-color-accent-soft);
+  --acf-wb-tabs-item-bg-hover: color-mix(in srgb, var(--acf-color-surface) 70%, var(--acf-color-surface-raised));
+  --acf-wb-tabs-item-border-active: var(--acf-color-accent-line);
+  --acf-wb-tabs-item-border-secondary: var(--acf-color-info-border);
+  --acf-wb-tabs-item-shadow-active: var(--acf-wb-tab-active-shadow, var(--acf-shadow-1));
+  --acf-wb-tabs-text: var(--acf-color-text);
+  --acf-wb-tabs-text-secondary: var(--acf-color-text-secondary);
+  --acf-wb-tabs-text-tertiary: var(--acf-color-text-tertiary);
+  --acf-wb-tabs-chip-bg: var(--acf-color-neutral-bg);
+  --acf-wb-tabs-secondary-badge-bg: var(--acf-color-primary);
+  --acf-wb-tabs-secondary-badge-text: var(--acf-color-on-primary);
+
+  --acf-wb-tabs-dot-running: var(--acf-color-primary);
+  --acf-wb-tabs-dot-waiting: var(--acf-color-warning);
+  --acf-wb-tabs-dot-succeeded: var(--acf-color-success);
+  --acf-wb-tabs-dot-failed: var(--acf-color-danger);
+  --acf-wb-tabs-dot-pending: var(--acf-color-info);
+  --acf-wb-tabs-dot-idle: var(--acf-color-text-tertiary);
+  --acf-wb-tabs-pulse-ring: color-mix(in srgb, var(--acf-color-warning) 55%, transparent);
+  --acf-wb-tabs-pulse-ring-end: color-mix(in srgb, var(--acf-color-warning) 0%, transparent);
+
+  --acf-wb-tabs-keycap-bg: var(--acf-color-surface);
+  --acf-wb-tabs-keycap-border: var(--acf-color-border-strong);
+  --acf-wb-tabs-keycap-text: var(--acf-color-text);
+  --acf-wb-tabs-keycap-shadow:
+    0 2px 6px color-mix(in srgb, var(--acf-color-text) 16%, transparent),
+    0 1px 0 var(--acf-color-border-strong);
+  --acf-wb-tabs-keycap-active-bg: var(--acf-color-primary);
+  --acf-wb-tabs-keycap-active-border: var(--acf-color-primary-active);
+  --acf-wb-tabs-keycap-active-text: var(--acf-color-on-primary);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --acf-wb-tabs-surface: var(--acf-wb-tab-strip-bg, var(--acf-color-surface));
+  --acf-wb-tabs-border: var(--acf-color-border);
+  --acf-wb-tabs-fade-edge: var(--acf-color-surface);
+  --acf-wb-tabs-item-bg-active: var(--acf-color-surface-raised);
+  --acf-wb-tabs-item-bg-secondary: var(--acf-color-accent-soft);
+  --acf-wb-tabs-item-bg-hover: color-mix(in srgb, var(--acf-color-surface-raised) 82%, var(--acf-color-border));
+  --acf-wb-tabs-item-border-active: var(--acf-color-accent-line);
+  --acf-wb-tabs-item-border-secondary: var(--acf-color-info-border);
+  --acf-wb-tabs-item-shadow-active: var(--acf-wb-tab-active-shadow, var(--acf-shadow-1));
+  --acf-wb-tabs-text: var(--acf-color-text);
+  --acf-wb-tabs-text-secondary: var(--acf-color-text-secondary);
+  --acf-wb-tabs-text-tertiary: var(--acf-color-text-tertiary);
+  --acf-wb-tabs-chip-bg: var(--acf-color-neutral-bg);
+  --acf-wb-tabs-secondary-badge-bg: var(--acf-color-primary);
+  --acf-wb-tabs-secondary-badge-text: var(--acf-color-on-primary);
+
+  --acf-wb-tabs-dot-running: var(--acf-color-info);
+  --acf-wb-tabs-dot-waiting: var(--acf-color-warning);
+  --acf-wb-tabs-dot-succeeded: var(--acf-color-success);
+  --acf-wb-tabs-dot-failed: var(--acf-color-danger);
+  --acf-wb-tabs-dot-pending: var(--acf-color-info);
+  --acf-wb-tabs-dot-idle: var(--acf-color-text-tertiary);
+  --acf-wb-tabs-pulse-ring: color-mix(in srgb, var(--acf-color-warning) 62%, transparent);
+  --acf-wb-tabs-pulse-ring-end: color-mix(in srgb, var(--acf-color-warning) 0%, transparent);
+
+  --acf-wb-tabs-keycap-bg: var(--acf-color-surface-raised);
+  --acf-wb-tabs-keycap-border: var(--acf-color-border-strong);
+  --acf-wb-tabs-keycap-text: var(--acf-color-text);
+  --acf-wb-tabs-keycap-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.65),
+    0 1px 0 var(--acf-color-border-strong);
+  --acf-wb-tabs-keycap-active-bg: var(--acf-color-primary);
+  --acf-wb-tabs-keycap-active-border: var(--acf-color-link);
+  --acf-wb-tabs-keycap-active-text: var(--acf-color-on-primary);
+}
+
+/* ── Keyframes (opacity & transform / token-driven pulse only) ──────────── */
+
+@keyframes acf-wb-tab-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--acf-wb-tabs-pulse-ring);
+    opacity: 1;
+  }
+  50% {
+    box-shadow: 0 0 0 5px var(--acf-wb-tabs-pulse-ring-end);
+    opacity: 0.78;
+  }
+}
+
+@keyframes acf-wb-tab-enter {
+  from {
+    opacity: 0;
+    transform: translateX(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+/* ── Strip Shell & Horizontal Overflow Edge Fade Masks ──────────────────── */
+
+.acf-wb-tab-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  min-width: 0;
+  padding: 4px 8px;
+  margin-bottom: 8px;
+  border-radius: var(--acf-radius-md, 10px);
+  border: 1px solid var(--acf-wb-tabs-border);
+  background: var(--acf-wb-tabs-surface);
+}
+
+.acf-wb-tab-scroller-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.acf-wb-tab-scroller-wrap::before,
+.acf-wb-tab-scroller-wrap::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  transition-property: opacity;
+  transition-duration: 130ms;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.acf-wb-tab-scroller-wrap::before {
+  left: 0;
+  background: linear-gradient(to right, var(--acf-wb-tabs-fade-edge), transparent);
+}
+
+.acf-wb-tab-scroller-wrap::after {
+  right: 0;
+  background: linear-gradient(to left, var(--acf-wb-tabs-fade-edge), transparent);
+}
+
+.acf-wb-tab-scroller-wrap[data-overflow-left='true']::before {
+  opacity: 1;
+}
+
+.acf-wb-tab-scroller-wrap[data-overflow-right='true']::after {
+  opacity: 1;
+}
+
+.acf-wb-tab-tablist {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.acf-wb-tab-tablist[data-overflow-left='true'][data-overflow-right='false'] {
+  mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 100%);
+}
+
+.acf-wb-tab-tablist[data-overflow-left='false'][data-overflow-right='true'] {
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+}
+
+.acf-wb-tab-tablist[data-overflow-left='true'][data-overflow-right='true'] {
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 22px,
+    #000 calc(100% - 22px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 22px,
+    #000 calc(100% - 22px),
+    transparent 100%
+  );
+}
+
+/* ── Tab Item & Entrance Motion ─────────────────────────────────────────── */
+
+.acf-wb-tab-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  min-width: 108px;
+  max-width: 216px;
+  padding: 0 6px 0 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--acf-wb-tabs-text-secondary);
+  font-weight: var(--acf-fw-regular, 400);
+  font-size: var(--acf-font-xs, 12px);
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+  box-shadow: none;
+  animation: acf-wb-tab-enter 165ms var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform;
+  transition-duration: 140ms;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.acf-wb-tab-item:hover:not(.acf-wb-tab-item--active) {
+  background: var(--acf-wb-tabs-item-bg-hover);
+  color: var(--acf-wb-tabs-text);
+}
+
+.acf-wb-tab-item:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: -2px;
+}
+
+.acf-wb-tab-item--secondary {
+  border-color: var(--acf-wb-tabs-item-border-secondary);
+  background: var(--acf-wb-tabs-item-bg-secondary);
+}
+
+.acf-wb-tab-item--active {
+  border-color: var(--acf-wb-tabs-item-border-active);
+  background: var(--acf-wb-tabs-item-bg-active);
+  color: var(--acf-wb-tabs-text);
+  font-weight: var(--acf-fw-semibold, 600);
+  box-shadow: var(--acf-wb-tabs-item-shadow-active);
+}
+
+/* ── Status Indicator Dot ───────────────────────────────────────────────── */
+
+.acf-wb-tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+  background: var(--acf-wb-tabs-dot-idle);
+  transition-property: opacity;
+  transition-duration: 130ms;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.acf-wb-tab-dot--running {
+  background: var(--acf-wb-tabs-dot-running);
+}
+
+.acf-wb-tab-dot--waiting_input {
+  background: var(--acf-wb-tabs-dot-waiting);
+}
+
+.acf-wb-tab-dot--succeeded {
+  background: var(--acf-wb-tabs-dot-succeeded);
+}
+
+.acf-wb-tab-dot--failed {
+  background: var(--acf-wb-tabs-dot-failed);
+}
+
+.acf-wb-tab-dot--pending {
+  background: var(--acf-wb-tabs-dot-pending);
+}
+
+.acf-wb-tab-dot--cancelled,
+.acf-wb-tab-dot--idle {
+  background: var(--acf-wb-tabs-dot-idle);
+}
+
+.acf-wb-tab-dot--pulse {
+  animation: acf-wb-tab-pulse 1.6s ease-in-out infinite;
+}
+
+.acf-wb-tab-strip[data-alt-held='true'] .acf-wb-tab-dot {
+  opacity: 0.14;
+}
+
+/* ── Alt Hold Compact Floating Numeric Keycap (1..8) ────────────────────── */
+
+.acf-wb-tab-keycap {
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--acf-wb-tabs-keycap-border);
+  border-bottom-width: 2px;
+  background: var(--acf-wb-tabs-keycap-bg);
+  color: var(--acf-wb-tabs-keycap-text);
+  font-family: var(--acf-font-family-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 10px;
+  font-weight: var(--acf-fw-semibold, 600);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--acf-wb-tabs-keycap-shadow);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(calc(-50% + 4px)) scale(0.84);
+  transition-property: opacity, transform;
+  transition-duration: 130ms;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.acf-wb-tab-keycap--active {
+  background: var(--acf-wb-tabs-keycap-active-bg);
+  border-color: var(--acf-wb-tabs-keycap-active-border);
+  color: var(--acf-wb-tabs-keycap-active-text);
+}
+
+.acf-wb-tab-strip[data-alt-held='true'] .acf-wb-tab-keycap,
+.acf-wb-tab-keycap[data-visible='true'] {
+  opacity: 1;
+  transform: translateY(-50%) scale(1);
+}
+
+/* ── Tab Inner Labels, Chips & Close Button ─────────────────────────────── */
+
+.acf-wb-tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acf-wb-tab-employee {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 72px;
+  padding: 0 5px;
+  height: 18px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 18px;
+  background: var(--acf-wb-tabs-chip-bg);
+  color: var(--acf-wb-tabs-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.acf-wb-tab-employee-icon {
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+.acf-wb-tab-employee-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acf-wb-tab-secondary-badge {
+  padding: 0 4px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: var(--acf-fw-semibold, 600);
+  background: var(--acf-wb-tabs-secondary-badge-bg);
+  color: var(--acf-wb-tabs-secondary-badge-text);
+  flex-shrink: 0;
+}
+
+.acf-wb-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--acf-wb-tabs-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition-property: opacity, background-color, color, transform;
+  transition-duration: 130ms;
+  transition-timing-function: var(--acf-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.acf-wb-tab-close:hover {
+  color: var(--acf-wb-tabs-text);
+  background: var(--acf-wb-tabs-chip-bg);
+}
+
+.acf-wb-tab-close:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 1px;
+}
+
+.acf-wb-tab-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.acf-wb-tab-action-new {
+  height: 26px;
+  min-width: 26px;
+  padding-inline: 6px;
+}
+
+.acf-wb-tab-action-split {
+  height: 26px;
+  font-size: var(--acf-font-xs, 12px);
+  padding-inline: 8px;
+}
+
+/* ── Reduced Motion Full Downgrade ──────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-wb-tab-dot--pulse,
+  .acf-wb-tab-item {
+    animation: none;
+  }
+
+  .acf-wb-tab-item,
+  .acf-wb-tab-dot,
+  .acf-wb-tab-keycap,
+  .acf-wb-tab-close,
+  .acf-wb-tab-scroller-wrap::before,
+  .acf-wb-tab-scroller-wrap::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+}

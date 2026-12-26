@@ -668,7 +668,11 @@ export const router = createBrowserRouter(
         },
         {
           path: 'memory-governance',
-          element: gatedPage(['memoryGov'], () => import('./pages/memory-hub/governance/MemoryGovernancePanel')),
+          element: (
+            <RequireAdmin>
+              {gatedPage(['memoryGov'], () => import('./pages/memory-hub/governance/MemoryGovernancePanel'))}
+            </RequireAdmin>
+          ),
         },
         {
           path: 'settings/llm-gateway',
@@ -677,6 +681,50 @@ export const router = createBrowserRouter(
               {gatedPage(['llmGateway'], () => import('./pages/settings/llm-gateway/LlmGatewayPanel'))}
             </RequireAdmin>
           ),
+        },
+        {
+          path: 'notification-templates',
+          element: (
+            <RequireAdmin>
+              {gatedPage([], () => import('./pages/notification-templates/NotificationTemplatesPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'evidence-packs',
+          element: (
+            <RequireAdmin>
+              {gatedPage([], () => import('./pages/evidence-packs/EvidencePacksPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'inbound-triggers',
+          element: (
+            <RequireAdmin>
+              {gatedPage([], () => import('./pages/inbound-triggers/InboundTriggersPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'sandbox-policies',
+          element: (
+            <RequireAdmin>
+              {gatedPage([], () => import('./pages/sandbox-policies/SandboxPoliciesPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'ops-briefing',
+          element: (
+            <RequireAdmin>
+              {gatedPage([], () => import('./pages/ops-briefing/OpsBriefingPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'shared-sessions/:token',
+          element: gatedPage([], () => import('./pages/shared-session/SharedSessionViewPage')),
         },
       ],
     },

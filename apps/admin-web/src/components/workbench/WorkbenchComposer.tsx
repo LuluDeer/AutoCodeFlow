@@ -16,10 +16,13 @@
  * 任意时刻 DOM 中只有一个（单测按此取节点）。
  */
 import {
+  memo,
+  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentRef,
@@ -53,8 +56,31 @@ import {
   type DesktopPickedFile,
 } from '../../api/desktop-bridge';
 import type { ComposerCadence } from '../../pages/workbench/types-public';
+import type { WorkbenchMentionItem } from '../../api/workbenchMentions';
+import { message } from '../../utils/toast';
 import PromptLibraryPopover from './prompt-library/PromptLibraryPopover';
 import { recordPromptHistory } from './prompt-library/prompt-library';
+import EntityMentionPopover, { type EntityMentionPopoverHandle } from './EntityMentionPopover';
+import SlashCommandPopover, {
+  type BuiltinSlashCommandId,
+  type SlashCommandPopoverHandle,
+  type SlashCommandSelection,
+} from './SlashCommandPopover';
+import ReferenceChipsBar, {
+  MAX_WORKBENCH_REFERENCES,
+  resolveReferencesIntoPrompt,
+  type WorkbenchReferenceChip,
+} from './ReferenceChipsBar';
+import {
+  appendWorkbenchReference,
+  detectComposerTrigger,
+  isImeComposingEvent,
+  removeTriggerRange,
+  replaceTriggerRange,
+  type ComposerTriggerMatch,
+} from './composer-triggers';
+import { useComposerInputHistory } from './useComposerInputHistory';
+import '../../styles/ux-workbench-composer.css';
 
 /**
  * Prompt-first composer: auto-growing textarea, Enter to send / Shift+Enter
@@ -83,6 +109,14 @@ export const WORKBENCH_ATTACHMENT_TOTAL_BYTES = 4 * 1024 * 1024;
  * 原 prompt（按 trimmed 计）更长时不再注入，绝不截断用户原文。
  */
 export const WORKBENCH_PROMPT_MAX_CHARS = 4_000;
+const WORKBENCH_PROMPT_WARN_CHARS = Math.floor(
+  WORKBENCH_PROMPT_MAX_CHARS * 0.8,
+);
+const WORKBENCH_PROMPT_NEAR_LIMIT_CHARS = Math.floor(
+  WORKBENCH_PROMPT_MAX_CHARS * 0.95,
+);
+const CHAR_BUDGET_RING_RADIUS = 6;
+const CHAR_BUDGET_RING_CIRCUMFERENCE = 2 * Math.PI * CHAR_BUDGET_RING_RADIUS;
 const STAGED_ATTACHMENTS_KEY = 'workbench.attachments.staged.v1';
 const TEXT_ATTACHMENT_HEADING = '\n\nAttached file: ';
 
@@ -305,9 +339,17 @@ export interface WorkbenchComposerProps {
   hero?: boolean;
   /** 插入示例只改当前文本，不走重置整份草稿的 seedToken。 */
   insertExampleRef?: Ref<(example: string) => void>;
+  /** 划词引用 / 结构化表单回填入口（允许在 textOnly 与 running 态下回填）。 */
+  insertQuoteRef?: Ref<(text: string, options?: { replace?: boolean }) => void>;
+  /** 当前关联数字员工 ID（用于 `/` 快捷指令过滤员工片段）。 */
+  employeeId?: string | null;
+  /** 是否已有激活会话（用于控制 `/fork` `/export` `/crystallize` `/trace` 是否可用）。 */
+  hasSession?: boolean;
+  /** 执行工作台内置斜杠命令回调。 */
+  onSlashCommand?: (commandId: BuiltinSlashCommandId) => void;
 }
 
-export default function WorkbenchComposer({
+function WorkbenchComposerImpl({
   onSend,
   onDraftChange,
   textOnly = false,
@@ -321,6 +363,10 @@ export default function WorkbenchComposer({
   seedToken = 0,
   hero = false,
   insertExampleRef,
+  insertQuoteRef,
+  employeeId = null,
+  hasSession = false,
+  onSlashCommand,
 }: WorkbenchComposerProps) {
   const { t } = useTranslation();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -333,8 +379,17 @@ export default function WorkbenchComposer({
   const [textPreviews, setTextPreviews] = useState<DesktopPickedFile[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
+  const [trigger, setTrigger] = useState<ComposerTriggerMatch | null>(null);
+  const [references, setReferences] = useState<WorkbenchReferenceChip[]>([]);
+  const [resolvingRefs, setResolvingRefs] = useState(false);
+  const [overLimitShakeSeq, setOverLimitShakeSeq] = useState(0);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<ComponentRef<typeof Input.TextArea>>(null);
+  const mentionPopoverRef = useRef<EntityMentionPopoverHandle | null>(null);
+  const slashPopoverRef = useRef<SlashCommandPopoverHandle | null>(null);
+  const isComposingRef = useRef(false);
+  const promptRef = useRef(prompt);
+  promptRef.current = prompt;
   const enterHintId = useId();
   const showStarterHint = hero && !textOnly && !disabled && !sending && !running;
   const replaceableExample = useRef(false);
@@ -343,26 +398,51 @@ export default function WorkbenchComposer({
   const submittingRef = useRef(false);
 
   // 等受控值提交到 textarea 后再落光标，长草稿同时露出末行；不延迟抢回后续焦点。
-  const focusDraft = (position: number) => {
+  const focusDraft = useCallback((position: number) => {
     const node = inputRef.current?.resizableTextArea?.textArea;
     if (!node || node.disabled) return;
     node.focus({ preventScroll: true });
     node.setSelectionRange(position, position);
     if (position >= node.value.length) node.scrollTop = node.scrollHeight;
     node.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  };
+  }, []);
+
+  const applyHistoryValue = useCallback(
+    (nextValue: string, caret: number) => {
+      replaceableExample.current = false;
+      setTrigger(null);
+      if (nextValue.length <= WORKBENCH_PROMPT_MAX_CHARS) {
+        setOverLimitShakeSeq(0);
+      }
+      if (nextValue === promptRef.current) {
+        focusDraft(caret);
+        return;
+      }
+      pendingCaret.current = caret;
+      setPrompt(nextValue);
+    },
+    [focusDraft],
+  );
+
+  const inputHistory = useComposerInputHistory({
+    value: prompt,
+    onApplyValue: applyHistoryValue,
+    blocked: trigger !== null || Boolean(disabled || sending),
+  });
+  const { exitHistoryMode } = inputHistory;
 
   useLayoutEffect(() => {
     if (pendingCaret.current === null) return;
     focusDraft(pendingCaret.current);
     pendingCaret.current = null;
-  }, [prompt]);
+  }, [focusDraft, prompt]);
 
   useImperativeHandle(
     insertExampleRef,
     () => (example: string) => {
       if (disabled || sending || running || textOnly || submittingRef.current)
         return;
+      exitHistoryMode();
       const replace = !prompt || replaceableExample.current;
       if (prompt === example || (!replace && prompt.trimEnd().endsWith(example))) {
         focusDraft(prompt.length);
@@ -374,7 +454,35 @@ export default function WorkbenchComposer({
       pendingCaret.current = next.length;
       setPrompt(next);
     },
-    [disabled, prompt, running, sending, textOnly],
+    [disabled, exitHistoryMode, focusDraft, prompt, running, sending, textOnly],
+  );
+
+  useImperativeHandle(
+    insertQuoteRef,
+    () => (text: string, options?: { replace?: boolean }) => {
+      if (disabled || sending || submittingRef.current) return;
+      exitHistoryMode();
+      replaceableExample.current = false;
+      setTrigger(null);
+      if (options?.replace) {
+        pendingCaret.current = text.length;
+        setPrompt(text);
+        return;
+      }
+      const node = inputRef.current?.resizableTextArea?.textArea;
+      const start = node?.selectionStart ?? prompt.length;
+      const end = node?.selectionEnd ?? prompt.length;
+      const inserted = !node && prompt ? `\n${text}` : text;
+      const next = prompt.slice(0, start) + inserted + prompt.slice(end);
+      const caret = start + inserted.length;
+      if (next === prompt) {
+        focusDraft(caret);
+        return;
+      }
+      pendingCaret.current = caret;
+      setPrompt(next);
+    },
+    [disabled, exitHistoryMode, focusDraft, prompt, sending],
   );
 
   useEffect(() => {
@@ -384,26 +492,35 @@ export default function WorkbenchComposer({
     if (tokenChanged) {
       // 新建会话 token 变化 ⇒ 无条件清掉上一会话的 draft；
       // starter 场景随后用 initialPrompt/initialCadence 回填新种子。
+      exitHistoryMode();
+      setOverLimitShakeSeq(0);
       setPrompt('');
       setParams([]);
       setAttachments([]);
       setTextPreviews([]);
       setAttachmentError(null);
       setAttachmentNotice(null);
+      setReferences([]);
+      setTrigger(null);
       clearStagedWorkbenchAttachments();
       if (fileRef.current) fileRef.current.value = '';
     }
-    if (initialPrompt) setPrompt(initialPrompt);
+    if (initialPrompt) {
+      exitHistoryMode();
+      setPrompt(initialPrompt);
+    }
     if (initialCadence) setCadence(initialCadence);
-  }, [initialPrompt, initialCadence, seedToken]);
+  }, [exitHistoryMode, initialPrompt, initialCadence, seedToken]);
 
   const trimmed = prompt.trim();
   const tooLong = trimmed.length > WORKBENCH_PROMPT_MAX_CHARS;
-  const canSend = trimmed.length > 0 && !tooLong && !disabled && !sending;
+  const canSend =
+    trimmed.length > 0 && !tooLong && !disabled && !sending && !resolvingRefs;
   const attachmentNames = attachments.map((item) => item.name);
   const dirty =
     prompt.length > 0 ||
     attachments.length > 0 ||
+    references.length > 0 ||
     params.some(({ key, value }) => key || value) ||
     cadence !== initialCadence;
   useLayoutEffect(() => {
@@ -474,8 +591,27 @@ export default function WorkbenchComposer({
     // 截断/不支持是发送前就已知的数据损失：在调用 onSend 之前设置，
     // 发送失败也保留提示；已完整注入时不显示提示。
     setAttachmentNotice(nextNotice || null);
+    let finalPrompt = injection.prompt;
+    if (references.length > 0) {
+      submittingRef.current = true;
+      setResolvingRefs(true);
+      try {
+        const resolved = await resolveReferencesIntoPrompt(
+          injection.prompt,
+          references,
+          {
+            maxTotalChars: WORKBENCH_PROMPT_MAX_CHARS,
+            gracefulFallback: true,
+          },
+        );
+        finalPrompt = resolved.prompt;
+      } finally {
+        setResolvingRefs(false);
+        submittingRef.current = false;
+      }
+    }
     const draft: ComposerDraft = {
-      prompt: injection.prompt,
+      prompt: finalPrompt,
       cadence,
       params: record,
       attachmentNames,
@@ -491,6 +627,7 @@ export default function WorkbenchComposer({
     }
     // R40-S8：发送文案最小挂钩记入本地历史（去重/截断/容错见 prompt-library 纯函数层）。
     recordPromptHistory(draft.prompt);
+    exitHistoryMode();
     const result = onSend(draft);
     if (result === false) return;
     if (result) {
@@ -503,11 +640,14 @@ export default function WorkbenchComposer({
         submittingRef.current = false;
       }
     }
+    setOverLimitShakeSeq(0);
     setPrompt('');
     setParams([]);
     setAttachments([]);
     setTextPreviews([]);
     setAttachmentError(null);
+    setReferences([]);
+    setTrigger(null);
     if (fileRef.current) fileRef.current.value = '';
   };
 
@@ -593,6 +733,7 @@ export default function WorkbenchComposer({
   // 只改草稿，不自动发送。
   const insertTextAtCursor = (text: string) => {
     if (disabled || sending || submittingRef.current) return;
+    exitHistoryMode();
     replaceableExample.current = false;
     const node = inputRef.current?.resizableTextArea?.textArea;
     const start = node?.selectionStart ?? prompt.length;
@@ -603,6 +744,105 @@ export default function WorkbenchComposer({
     if (next === prompt) return focusDraft(caret);
     pendingCaret.current = caret;
     setPrompt(next);
+  };
+
+  const syncTrigger = (text: string, caret: number) => {
+    if (disabled || sending || isComposingRef.current) {
+      setTrigger(null);
+      return;
+    }
+    setTrigger(
+      detectComposerTrigger(text, caret, { isComposing: isComposingRef.current }),
+    );
+  };
+
+  const disabledSlashCommands = useMemo(() => {
+    if (hasSession) return undefined;
+    const reason = t('workbench.slash.needSession');
+    return {
+      fork: reason,
+      export: reason,
+      crystallize: reason,
+      trace: reason,
+    };
+  }, [hasSession, t]);
+
+  const handleSelectMention = (item: WorkbenchMentionItem) => {
+    exitHistoryMode();
+    if (trigger?.kind === 'mention') {
+      const replaced = replaceTriggerRange(prompt, trigger, item.insertToken);
+      pendingCaret.current = replaced.caret;
+      setPrompt(replaced.text);
+    }
+    setTrigger(null);
+    const chip: WorkbenchReferenceChip = {
+      kind: item.kind,
+      id: item.id,
+      label: item.label,
+      subtitle: item.subtitle,
+      badge: item.badge,
+      insertToken: item.insertToken,
+    };
+    const appended = appendWorkbenchReference(references, chip);
+    if (appended.limitReached) {
+      message.warning(
+        t('workbench.mentions.limitReached', { max: MAX_WORKBENCH_REFERENCES }),
+      );
+      return;
+    }
+    if (appended.added) {
+      setReferences(appended.items);
+    }
+  };
+
+  const handleSelectSlash = (selection: SlashCommandSelection) => {
+    exitHistoryMode();
+    const activeRange = trigger?.kind === 'slash' ? trigger : null;
+    setTrigger(null);
+    if (selection.kind === 'snippet') {
+      if (activeRange) {
+        const replaced = replaceTriggerRange(
+          prompt,
+          activeRange,
+          selection.snippet.content,
+        );
+        pendingCaret.current = replaced.caret;
+        setPrompt(replaced.text);
+      } else {
+        insertTextAtCursor(selection.snippet.content);
+      }
+      return;
+    }
+
+    const commandId = selection.command.id;
+    const stripped = activeRange
+      ? removeTriggerRange(prompt, activeRange)
+      : { text: prompt, caret: prompt.length };
+
+    if (commandId === 'clear') {
+      setPrompt('');
+      setParams([]);
+      setAttachments([]);
+      setTextPreviews([]);
+      setAttachmentError(null);
+      setAttachmentNotice(null);
+      setReferences([]);
+      pendingCaret.current = 0;
+      return;
+    }
+
+    if (commandId === 'plan') {
+      const seed = t('workbench.slash.planSeed');
+      const nextText = stripped.text.trim() ? stripped.text : seed;
+      pendingCaret.current = nextText.length;
+      setPrompt(nextText);
+      onSlashCommand?.('plan');
+      return;
+    }
+
+    pendingCaret.current = stripped.caret;
+    setPrompt(stripped.text);
+    onSlashCommand?.(commandId);
   };
 
   const kvEditor = (
@@ -727,27 +967,142 @@ export default function WorkbenchComposer({
     />
   );
 
+  const charCount = prompt.length;
+  const showCharBudget = charCount >= WORKBENCH_PROMPT_WARN_CHARS;
+  const charRemaining = WORKBENCH_PROMPT_MAX_CHARS - charCount;
+  const charBudgetLevel: 'warning' | 'near-limit' | 'over' =
+    charCount > WORKBENCH_PROMPT_MAX_CHARS
+      ? 'over'
+      : charCount > WORKBENCH_PROMPT_NEAR_LIMIT_CHARS
+        ? 'near-limit'
+        : 'warning';
+  const charBudgetRatio = Math.min(
+    1,
+    Math.max(0, charCount / WORKBENCH_PROMPT_MAX_CHARS),
+  );
+  const charBudgetDashOffset =
+    CHAR_BUDGET_RING_CIRCUMFERENCE * (1 - charBudgetRatio);
+  const charBudgetLabel =
+    charRemaining >= 0
+      ? t('workbenchPrefs.composer.charRemaining', { count: charRemaining })
+      : t('workbenchPrefs.composer.charOver', { count: -charRemaining });
+  const charBudgetTitle = t('workbenchPrefs.composer.charBudgetTitle', {
+    current: charCount,
+    max: WORKBENCH_PROMPT_MAX_CHARS,
+  });
+  const overShakePhase =
+    charBudgetLevel === 'over' && overLimitShakeSeq > 0
+      ? overLimitShakeSeq % 2 === 1
+        ? 'b'
+        : 'a'
+      : undefined;
+
   const composer = (
     <div
       className={`cxwb-composer wb-ux-composer${hero ? ' cxwb-composer--hero' : ''}`}
       data-testid="workbench-composer"
     >
+      <EntityMentionPopover
+        open={trigger?.kind === 'mention'}
+        query={trigger?.kind === 'mention' ? trigger.query : ''}
+        entityFilter={trigger?.kind === 'mention' ? trigger.entityFilter : undefined}
+        selectedRefs={references}
+        keyboardMode="manual"
+        popoverRef={mentionPopoverRef}
+        onSelect={handleSelectMention}
+        onClose={() => setTrigger(null)}
+      >
+        <span style={{ display: 'block', width: '100%', height: 0 }} aria-hidden="true" />
+      </EntityMentionPopover>
+      <SlashCommandPopover
+        open={trigger?.kind === 'slash'}
+        query={trigger?.kind === 'slash' ? trigger.query : ''}
+        employeeId={employeeId}
+        disabledCommands={disabledSlashCommands}
+        keyboardMode="manual"
+        popoverRef={slashPopoverRef}
+        onSelect={handleSelectSlash}
+        onClose={() => setTrigger(null)}
+      >
+        <span style={{ display: 'block', width: '100%', height: 0 }} aria-hidden="true" />
+      </SlashCommandPopover>
+
+      <ReferenceChipsBar
+        references={references}
+        onRemove={(ref) =>
+          setReferences((prev) =>
+            prev.filter((item) => !(item.kind === ref.kind && item.id === ref.id)),
+          )
+        }
+        onClear={() => setReferences([])}
+        disabled={disabled || sending || resolvingRefs}
+        resolving={resolvingRefs}
+        style={references.length > 0 ? { padding: '6px 12px 0' } : undefined}
+      />
+
       <Input.TextArea
         ref={inputRef}
-        className="cxwb-composer-textarea"
+        className="cxwb-composer-textarea ux-wb-composer-textarea"
         aria-label={t('workbench.composer.placeholder')}
         aria-describedby={showStarterHint ? enterHintId : undefined}
         value={prompt}
+        data-history-swap={inputHistory.swapPhase ?? undefined}
+        onCompositionStart={() => {
+          isComposingRef.current = true;
+          setTrigger(null);
+        }}
+        onCompositionEnd={(e) => {
+          isComposingRef.current = false;
+          syncTrigger(
+            e.currentTarget.value,
+            e.currentTarget.selectionStart ?? e.currentTarget.value.length,
+          );
+        }}
         onChange={(e) => {
           replaceableExample.current = false;
-          setPrompt(e.target.value);
+          exitHistoryMode();
+          const nextValue = e.target.value;
+          if (nextValue.length <= WORKBENCH_PROMPT_MAX_CHARS && overLimitShakeSeq > 0) {
+            setOverLimitShakeSeq(0);
+          }
+          setPrompt(nextValue);
+          syncTrigger(nextValue, e.target.selectionStart ?? nextValue.length);
+        }}
+        onClick={(e) => {
+          syncTrigger(
+            e.currentTarget.value,
+            e.currentTarget.selectionStart ?? e.currentTarget.value.length,
+          );
+        }}
+        onKeyUp={(e) => {
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+            syncTrigger(
+              e.currentTarget.value,
+              e.currentTarget.selectionStart ?? e.currentTarget.value.length,
+            );
+          }
         }}
         onKeyDown={(e) => {
+          if (trigger?.kind === 'mention' && mentionPopoverRef.current?.handleKeyDown(e)) {
+            return;
+          }
+          if (trigger?.kind === 'slash' && slashPopoverRef.current?.handleKeyDown(e)) {
+            return;
+          }
+          if (!isComposingRef.current && inputHistory.handleKeyDown(e)) {
+            return;
+          }
           if (e.key !== 'Enter' || e.shiftKey) return;
-          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+          if (isImeComposingEvent(e)) return;
           e.preventDefault();
           // 长按 Enter 激活示例时，后续重复按键已落到输入框，不应直接发送。
-          if (!e.repeat) void submit();
+          if (!e.repeat) {
+            if (tooLong) {
+              setOverLimitShakeSeq((n) => n + 1);
+              return;
+            }
+            void submit();
+          }
         }}
         placeholder={t('workbench.composer.placeholder')}
         autoSize={{ minRows: hero ? 3 : 2, maxRows: 8 }}
@@ -881,6 +1236,40 @@ export default function WorkbenchComposer({
             <PromptLibraryPopover onInsert={insertTextAtCursor} />
           ) : null}
           {!textOnly && cadenceInFooter ? cadencePicker : null}
+          {inputHistory.isActive ? (
+            <div
+              className="ux-wb-history-pill"
+              role="status"
+              aria-live="polite"
+              aria-label={t('workbenchPrefs.composer.historyNavAria', {
+                current: inputHistory.position,
+                total: inputHistory.total,
+              })}
+              data-testid="workbench-composer-history-pill"
+            >
+              <span className="ux-wb-history-pill__label">
+                {t('workbenchPrefs.composer.historyPosition', {
+                  current: inputHistory.position,
+                  total: inputHistory.total,
+                })}
+              </span>
+              <span className="ux-wb-history-pill__sep" aria-hidden="true">
+                ·
+              </span>
+              <button
+                type="button"
+                className="ux-wb-history-pill__restore"
+                onClick={() => {
+                  inputHistory.restoreDraft();
+                }}
+                aria-label={t('workbenchPrefs.composer.historyRestoreAria')}
+                data-testid="workbench-composer-history-restore"
+              >
+                <kbd className="ux-wb-history-pill__kbd">Esc</kbd>
+                <span>{t('workbenchPrefs.composer.historyRestoreHint')}</span>
+              </button>
+            </div>
+          ) : null}
         </div>
 
         <div className="cxwb-composer-right">
@@ -902,6 +1291,39 @@ export default function WorkbenchComposer({
             </span>
           )}
           {running ? guardedStopButton : null}
+          {showCharBudget ? (
+            <span
+              className="ux-wb-char-budget"
+              data-testid="workbench-composer-char-budget"
+              data-level={charBudgetLevel}
+              data-remaining={charRemaining}
+              data-shake={overShakePhase}
+              title={charBudgetTitle}
+              aria-label={`${charBudgetTitle} · ${charBudgetLabel}`}
+            >
+              <svg
+                className="ux-wb-char-budget__ring"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <circle
+                  className="ux-wb-char-budget__track"
+                  cx="8"
+                  cy="8"
+                  r={CHAR_BUDGET_RING_RADIUS}
+                />
+                <circle
+                  className="ux-wb-char-budget__arc"
+                  cx="8"
+                  cy="8"
+                  r={CHAR_BUDGET_RING_RADIUS}
+                  strokeDasharray={CHAR_BUDGET_RING_CIRCUMFERENCE}
+                  strokeDashoffset={charBudgetDashOffset}
+                />
+              </svg>
+              <span className="ux-wb-char-budget__count">{charBudgetLabel}</span>
+            </span>
+          ) : null}
           <Button
             type="primary"
             className="wb2-cta-token"
@@ -932,3 +1354,8 @@ export default function WorkbenchComposer({
     </>
   );
 }
+
+const WorkbenchComposer = memo(WorkbenchComposerImpl);
+WorkbenchComposer.displayName = 'WorkbenchComposer';
+
+export default WorkbenchComposer;

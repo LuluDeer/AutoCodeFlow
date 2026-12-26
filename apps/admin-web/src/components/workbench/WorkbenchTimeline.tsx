@@ -8,11 +8,10 @@
  * 行为逐字保留：审批命令按 callId 关联 argsRaw（同名工具不串单）、
  * 新审批自动跟到底、滚动离心判定、终态结论卡、重试入口。
  */
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Alert, Button, Collapse, Typography } from 'antd';
 import {
-  ArrowDownOutlined,
   BulbOutlined,
   CopyOutlined,
   LoadingOutlined,
@@ -31,6 +30,14 @@ import { isTerminalStatus } from '../../pages/workbench/session-status';
 import { approvalDisplay, approvalTone, sessionStatusLabel, toolStatusLabel } from './statusLabel';
 import ApprovalNoteField from './ApprovalNoteField';
 import { isApprovalNoteTooLong, normalizeApprovalNote } from './approvalNote';
+import WorkbenchAskUserCard from './WorkbenchAskUserCard';
+import SessionFeedbackButton from './SessionFeedbackButton';
+import { prefersReducedMotion } from '../../utils/scroll-reduced';
+import StreamingReasoningPanel, { StreamingCursor } from './StreamingReasoningPanel';
+import ToolElapsedBadge, { useToolTerminalFlash } from './ToolElapsedBadge';
+import TimelineScrollPill from './TimelineScrollPill';
+import ApprovalCardFeedback, { ApprovalKeycap, useApprovalCardFeedback } from './ApprovalCardFeedback';
+import '../../styles/ux-workbench-timeline.css';
 
 import type {
   WorkbenchApprovalDecision,
@@ -221,15 +228,6 @@ function approvalCommandOf(
   return { text: clip(value, COMMAND_PREVIEW_LIMIT), truncated: value.length > COMMAND_PREVIEW_LIMIT };
 }
 
-function toolDuration(call: WorkbenchToolCall): string | null {
-  if (!call.createdAt || !call.stateChangedAt) return null;
-  const start = new Date(call.createdAt).getTime();
-  const end = new Date(call.stateChangedAt).getTime();
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
-  const ms = end - start;
-  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
-}
-
 /**
  * 阶段 3 · 活动折叠摘要：折叠默认收起，用户此前只看得到「工具调用（N）」，
  * 看不到里面有没有失败、整体多久。两值都只从已有 toolCalls 事实推导，缺时间
@@ -255,7 +253,15 @@ function toolActivityDurationMs(calls: readonly WorkbenchToolCall[]): number | n
  *   assistant 无气泡、整行宽（正文才是主体）；
  *   tool      紧凑单行（图标 20px + 弱化正文），不再和对话抢同一份视觉重量。
  */
-function StepCard({ step }: { step: WorkbenchStep }) {
+const StepCard = memo(function StepCard({
+  step,
+  sessionId,
+  showFeedback = false,
+}: {
+  step: WorkbenchStep;
+  sessionId?: string;
+  showFeedback?: boolean;
+}) {
   const { t } = useTranslation();
   // 最后一道防线：即使调用方直接喂了未归一化的快照（回放/测试），
   // 也不让后端 `[user:<id>]` 归因前缀进气泡。
@@ -279,22 +285,37 @@ function StepCard({ step }: { step: WorkbenchStep }) {
         </div>
         <div className="cxwb-msg-body">
           {body
-            ? (dense ? <span className="cxwb-msg-dense">{body}</span> : <MarkdownView source={body} />)
+            ? step.role === 'reasoning'
+              ? <StreamingReasoningPanel text={body} streaming={false} createdAt={step.createdAt} />
+              : (dense ? <span className="cxwb-msg-dense">{body}</span> : <MarkdownView source={body} />)
             : <Text type="secondary">{t('workbench.timeline.emptyStep')}</Text>}
         </div>
+        {isAssistant && showFeedback && body && sessionId ? (
+          <div style={{ marginTop: 6 }}>
+            <SessionFeedbackButton sessionId={sessionId} turnSeq={step.seq} size="small" />
+          </div>
+        ) : null}
       </div>
     </div>
   );
-}
+});
+StepCard.displayName = 'StepCard';
 
-function ToolCard({ call }: { call: WorkbenchToolCall }) {
+const ToolCard = memo(function ToolCard({ call }: { call: WorkbenchToolCall }) {
   const { t } = useTranslation();
-  const duration = toolDuration(call);
+  const flashTone = useToolTerminalFlash(call.status);
+  const foldClass = [
+    'cxwb-msg-fold',
+    'wb-ux-tool-fold',
+    flashTone ? `wb-ux-tool-fold--flash-${flashTone}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   return (
     <div data-testid="workbench-tool-card" className="cxwb-msg cxwb-msg--tool">
       <span className="cxwb-msg-avatar" aria-hidden="true"><ToolOutlined /></span>
       <div className="cxwb-msg-main">
-        <div className="cxwb-msg-fold">
+        <div className={foldClass} data-terminal-flash={flashTone ?? undefined}>
           <Collapse
             ghost
             items={[{
@@ -303,7 +324,7 @@ function ToolCard({ call }: { call: WorkbenchToolCall }) {
                 <span className="cxwb-fold-label">
                   <Text strong>{call.toolName}</Text>
                   <span className={pillClass(statusTone(call.status))}>{toolStatusLabel(t, call.status)}</span>
-                  {duration ? <span className="cxwb-msg-time">{duration}</span> : null}
+                  <ToolElapsedBadge call={call} />
                   {call.errorSummary ? <Text type="danger" className="cxwb-msg-time">{clip(call.errorSummary, 120)}</Text> : null}
                 </span>
               ),
@@ -329,7 +350,8 @@ function ToolCard({ call }: { call: WorkbenchToolCall }) {
       </div>
     </div>
   );
-}
+});
+ToolCard.displayName = 'ToolCard';
 
 function ApprovalDecisionButtons({
   item,
@@ -345,15 +367,18 @@ function ApprovalDecisionButtons({
   const sessionEligible = item.sessionGrantEligible === true;
   return (
     <div className="cxwb-approval-decisions">
-      <Button
-        size="small"
-        danger
-        loading={acting}
-        data-testid="workbench-approval-decision-deny"
-        onClick={() => onDecide('deny')}
-      >
-        {t('workbench.approval.deny')}
-      </Button>
+      <span className="wb-ux-decision-slot">
+        <Button
+          size="small"
+          danger
+          loading={acting}
+          data-testid="workbench-approval-decision-deny"
+          onClick={() => onDecide('deny')}
+        >
+          {t('workbench.approval.deny')}
+        </Button>
+        <ApprovalKeycap keyLabel="N" tone="deny" />
+      </span>
       {sessionEligible ? (
         <Button
           size="small"
@@ -367,17 +392,20 @@ function ApprovalDecisionButtons({
           {t('workbench.approval.grantSessionSameArgs')}
         </Button>
       ) : null}
-      <Button
-        size="small"
-        type="primary"
-        className="wb2-cta-token"
-        loading={acting}
-        title={t('workbench.approval.grant')}
-        data-testid="workbench-approval-decision-grant-once"
-        onClick={() => onDecide('grant')}
-      >
-        {t('workbench.approval.grantOnce')}
-      </Button>
+      <span className="wb-ux-decision-slot">
+        <Button
+          size="small"
+          type="primary"
+          className="wb2-cta-token"
+          loading={acting}
+          title={t('workbench.approval.grant')}
+          data-testid="workbench-approval-decision-grant-once"
+          onClick={() => onDecide('grant')}
+        >
+          {t('workbench.approval.grantOnce')}
+        </Button>
+        <ApprovalKeycap keyLabel="Y" tone="grant" />
+      </span>
     </div>
   );
 }
@@ -415,17 +443,19 @@ function ApprovalCopy({ value, kind }: { value: string; kind: 'command' | 'diges
   );
 }
 
-function ApprovalCard({
-  item,
-  command,
-  acting,
-  onDecide,
-}: {
+interface ApprovalCardProps {
   item: WorkbenchApprovalItem;
   command: ApprovalCommand | null;
   acting: boolean;
   onDecide: WorkbenchApprovalDecide;
-}) {
+}
+
+const ApprovalCard = memo(function ApprovalCard({
+  item,
+  command,
+  acting,
+  onDecide,
+}: ApprovalCardProps) {
   const { t } = useTranslation();
   const pending = item.status === 'pending';
   const digest = item.argsDigest?.trim();
@@ -435,6 +465,8 @@ function ApprovalCard({
   // R34：每张卡自己的受控附言草稿。仅 pending 且可裁决/可撤回时显示输入。
   // 显式动作成功（onDecide 返回 true）才清空；失败或旧替身（false/undefined）保留可重试。
   const [note, setNote] = useState('');
+  const canShowKeycaps = pending && !acting && item.canDecide !== false;
+  const feedback = useApprovalCardFeedback(pending, canShowKeycaps);
   const showNote = pending && (item.canDecide || item.canWithdraw);
   const decide = (decision: WorkbenchApprovalAction): void => {
     const trimmed = normalizeApprovalNote(note);
@@ -474,30 +506,49 @@ function ApprovalCard({
       || target.closest('button, a, [role="button"], input, textarea, select, [contenteditable="true"]') !== null)) {
       return;
     }
-    const decision: WorkbenchApprovalAction | null =
+    const decision: 'grant' | 'deny' | null =
       event.key === 'Enter' || event.key === 'y' || event.key === 'Y' ? 'grant'
       : event.key === 'n' || event.key === 'N' ? 'deny'
       : null;
     if (!decision) return;
     event.preventDefault();
     event.stopPropagation();
+    feedback.triggerKbdConfirm(decision);
     decide(decision);
   };
 
+  const cardClassName = [
+    pending ? 'cxwb-approval is-pending' : 'cxwb-approval is-resolved',
+    'wb-ux-approval-card',
+    feedback.kbdConfirm ? `wb-ux-approval-card--kbd-confirm wb-ux-approval-card--kbd-confirm-${feedback.kbdConfirm}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <div
+      ref={feedback.cardRef}
       data-testid="workbench-approval-card"
       data-approval-key={item.approvalKey}
       data-approval-outcome={outcome}
+      data-can-kbd={canShowKeycaps ? 'true' : 'false'}
+      data-kbd-confirm={feedback.kbdConfirm ?? undefined}
       tabIndex={-1}
       role="group"
       aria-label={item.toolName}
+      onFocus={feedback.onFocus}
+      onBlur={feedback.onBlur}
       onKeyDown={onCardKeyDown}
-      className={pending ? 'cxwb-approval is-pending' : 'cxwb-approval is-resolved'}
+      className={cardClassName}
     >
       <div className="cxwb-approval-head">
         <span className="cxwb-approval-title">{item.toolName}</span>
-        {pending ? <span className={pillClass(tone)}>{status}</span> : (
+        {pending ? (
+          <span className="wb-ux-approval-head-meta">
+            <ApprovalCardFeedback createdAt={item.createdAt} pending={pending} />
+            <span className={pillClass(tone)}>{status}</span>
+          </span>
+        ) : (
           <span className="cxwb-approval-receipt" role="status">
             {actor ? <span>{actor}</span> : null}
             <span className={pillClass(tone)}>{status}</span>
@@ -592,7 +643,14 @@ function ApprovalCard({
       ) : null}
     </div>
   );
-}
+}, (prev, next) => (
+  prev.item === next.item
+  && prev.acting === next.acting
+  && prev.onDecide === next.onDecide
+  && prev.command?.text === next.command?.text
+  && prev.command?.truncated === next.command?.truncated
+));
+ApprovalCard.displayName = 'ApprovalCard';
 
 /**
  * R261 P2-2：tool-loop 里最后一个 tool step 之后若已有本轮同 role 的非空 step，
@@ -628,18 +686,33 @@ export interface WorkbenchTimelineProps {
   hideError?: boolean;
   onDecide: WorkbenchApprovalDecide;
   onRetry: (text: string) => void;
+  /** `ask_user` 互动追问卡提交回答后的刷新回调。 */
+  onAskUserAnswered?: () => void;
 }
 
 export default function WorkbenchTimeline({
   detail, live, actingKey, sessionAutoGrant = false, onDisableAutoGrant,
-  hideError = false, onDecide, onRetry,
+  hideError = false, onDecide, onRetry, onAskUserAnswered,
 }: WorkbenchTimelineProps) {
   const { t } = useTranslation();
   const [processOpen, setProcessOpen] = useState(false);
   const [follow, setFollow] = useState(true);
+  const [askUserObservedFor, setAskUserObservedFor] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const approvalCountRef = useRef(detail.approvalItems.length);
+  const skipNextPinRef = useRef(false);
+  const jumpingDownRef = useRef(false);
+  const prevScrollTopRef = useRef(0);
   const isTerminal = isTerminalStatus(detail.status);
+  const hasAskUserSignal =
+    detail.status === 'waiting_input'
+    || Boolean(detail.waitingFor)
+    || detail.toolCalls.some((call) => call.toolName === 'ask_user' || call.toolName.endsWith('.ask_user'));
+  useEffect(() => {
+    if (hasAskUserSignal && detail.sessionId) {
+      setAskUserObservedFor(detail.sessionId);
+    }
+  }, [hasAskUserSignal, detail.sessionId]);
+  const showAskUserCard = Boolean(detail.sessionId) && (hasAskUserSignal || askUserObservedFor === detail.sessionId);
   /**
    * R261：tool-loop 的 synced.snapshot 是会话级累计文本，无法归属到既有 step，
    * 只作为 detail 观测字段存在。非终态时在这里渲染成尾部「实时草稿」，
@@ -684,39 +757,70 @@ export default function WorkbenchTimeline({
   ].join(':');
 
   useEffect(() => {
-    if (detail.approvalItems.length > approvalCountRef.current) setFollow(true);
-    approvalCountRef.current = detail.approvalItems.length;
-  }, [detail.approvalItems.length]);
+    setFollow(true);
+    skipNextPinRef.current = false;
+    jumpingDownRef.current = false;
+  }, [detail.sessionId]);
+  const lastContentKeyRef = useRef(contentKey);
   useEffect(() => {
+    if (lastContentKeyRef.current !== contentKey) {
+      lastContentKeyRef.current = contentKey;
+      jumpingDownRef.current = false;
+    }
     const node = scrollRef.current;
-    if (node && follow) node.scrollTop = node.scrollHeight;
+    if (!node || !follow) return;
+    if (skipNextPinRef.current) {
+      skipNextPinRef.current = false;
+      return;
+    }
+    node.scrollTop = node.scrollHeight;
   }, [contentKey, follow]);
   /**
    * 首帧贴底不够：审批卡里的 Collapse 展开后才落定高度，直接读 scrollHeight
    * 会停在「差几十像素」的位置（实测 1440×900 下 scrollTop=191 / 应 276），
    * 表现为刚进来就看不到最新一条。下一帧再贴一次，并在容器尺寸变化时补。
+   * PERF-03：将 ResizeObserver 拆入仅依赖 [follow] 的独立 effect，避免每个流式
+   * token 改变 contentKey 时反复销毁重建 ResizeObserver；contentKey 变化仅走上方轻贴底。
    */
   useEffect(() => {
     const node = scrollRef.current;
     if (!node || !follow) return undefined;
     let raf = 0;
-    const pin = () => { node.scrollTop = node.scrollHeight; };
+    const pin = () => {
+      if (!jumpingDownRef.current) node.scrollTop = node.scrollHeight;
+    };
     raf = requestAnimationFrame(() => { pin(); raf = requestAnimationFrame(pin); });
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => { if (follow) pin(); });
+      observer = new ResizeObserver(() => { pin(); });
       observer.observe(node);
     }
     return () => {
       cancelAnimationFrame(raf);
       observer?.disconnect();
     };
-  }, [contentKey, follow]);
+  }, [follow]);
+  const handleJumpToBottom = useCallback(() => {
+    const smooth = !prefersReducedMotion();
+    skipNextPinRef.current = smooth;
+    jumpingDownRef.current = smooth;
+    setFollow(true);
+  }, []);
   const onScroll = () => {
     const node = scrollRef.current;
     if (!node) return;
-    const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
-    setFollow(nearBottom);
+    const currentTop = node.scrollTop;
+    const nearBottom = node.scrollHeight - currentTop - node.clientHeight < 48;
+    if (nearBottom) {
+      jumpingDownRef.current = false;
+      setFollow(true);
+    } else if (jumpingDownRef.current && currentTop > prevScrollTopRef.current) {
+      // 平滑回到底部动画中向下滚动时，不误判为离心。
+    } else {
+      jumpingDownRef.current = false;
+      setFollow(false);
+    }
+    prevScrollTopRef.current = currentTop;
   };
 
   return (
@@ -767,8 +871,16 @@ export default function WorkbenchTimeline({
           ) : null}
 
           <div className="cxwb-timeline-group">{t('workbench.v2.conversation')}</div>
-          {conversationSteps.map((step) => (
-            <StepCard key={`${step.role}-${step.seq}`} step={step} />
+          {conversationSteps.map((step, idx) => (
+            <StepCard
+              key={`${step.role}-${step.seq}`}
+              step={step}
+              sessionId={detail.sessionId}
+              showFeedback={
+                step.role === 'assistant'
+                && (!live || isTerminal || idx < conversationSteps.length - 1)
+              }
+            />
           ))}
           {liveDraft ? (
             <div className="cxwb-msg cxwb-msg--assistant cxwb-live-draft" data-testid="workbench-live-draft">
@@ -779,14 +891,17 @@ export default function WorkbenchTimeline({
                   </span>
                 </div>
                 {liveDraft.reasoning ? (
-                  <div className="cxwb-msg-body" data-testid="workbench-live-draft-reasoning">
-                    <Text type="secondary">{t('workbench.role.reasoning')}</Text>
-                    <MarkdownView source={liveDraft.reasoning} />
-                  </div>
+                  <StreamingReasoningPanel
+                    text={liveDraft.reasoning}
+                    streaming={live && !isTerminal}
+                    hasContentOutput={Boolean(liveDraft.content)}
+                    testId="workbench-live-draft-reasoning"
+                  />
                 ) : null}
                 {liveDraft.content ? (
-                  <div className="cxwb-msg-body" data-testid="workbench-live-draft-content">
+                  <div className="cxwb-msg-body wb-ux-stream-content" data-testid="workbench-live-draft-content">
                     <MarkdownView source={liveDraft.content} />
+                    {live && !isTerminal ? <StreamingCursor /> : null}
                   </div>
                 ) : null}
               </div>
@@ -814,6 +929,15 @@ export default function WorkbenchTimeline({
             actingKey={actingKey}
             onDecide={onDecide}
           />
+
+          {showAskUserCard ? (
+            <WorkbenchAskUserCard
+              sessionId={detail.sessionId}
+              refreshKey={`${detail.status}:${detail.stepCount ?? detail.steps.length}:${detail.toolCalls.length}`}
+              disabled={isTerminal}
+              onAnswered={() => onAskUserAnswered?.()}
+            />
+          ) : null}
 
           {processSteps.length > 0 || detail.toolCalls.length > 0 ? (
             <div className="cxwb-msg-fold cxwb-process-fold">
@@ -860,16 +984,15 @@ export default function WorkbenchTimeline({
             </div>
           ) : null}
         </div>
-        {!follow ? (
-          <Button
-            className="cxwb-back-latest wb-ux-back-latest"
-            icon={<ArrowDownOutlined aria-hidden />}
-            data-testid="workbench-timeline-back-latest"
-            onClick={() => { setFollow(true); if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }}
-          >
-            {t('workbench.timeline.backToLatest')}
-          </Button>
-        ) : null}
+        <TimelineScrollPill
+          follow={follow}
+          sessionId={detail.sessionId}
+          stepCount={detail.stepCount ?? detail.steps.length}
+          toolCallCount={detail.toolCallCount ?? detail.toolCalls.length}
+          approvalCount={detail.approvalItems.length}
+          scrollContainerRef={scrollRef}
+          onJumpToBottom={handleJumpToBottom}
+        />
       </div>
     </div>
   );

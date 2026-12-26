@@ -10,7 +10,7 @@
  * 入口：侧栏「自动化 → 产物库」、命令面板；任务详情 / 应用详情的「查看全部产物」
  * 携带 taskId / applicationId 深链预填筛选。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Button,
@@ -18,6 +18,7 @@ import {
   Empty,
   Input,
   Pagination,
+  Segmented,
   Select,
   Space,
   Spin,
@@ -29,9 +30,12 @@ import {
 import {
   DownloadOutlined,
   EyeOutlined,
+  FolderOpenOutlined,
+  HistoryOutlined,
   LinkOutlined,
   ReloadOutlined,
   RightOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -55,8 +59,10 @@ import {
 } from '../utils/artifactLibrary';
 import PageHeader from '../components/PageHeader';
 import PageSkeleton from '../components/PageSkeleton';
+import ActionableEmptyState from '../components/feedback/ActionableEmptyState';
 import StateError from '../components/StateError';
 import ArtifactPreviewModal from '../components/ArtifactPreviewModal';
+const ArtifactHubPanel = lazy(() => import('./artifacts/ArtifactHubPanel'));
 // VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
 import '../styles/list-pages-v5.css';
 // Round4-B 三页页面级精修（表格密度 / 工具条分组 / 移动卡片节奏）
@@ -590,36 +596,80 @@ function renderArtifactsEmpty(
     hasFilters: boolean;
     onFirst: () => void;
     onClear: () => void;
+    onOpenWorkbench: () => void;
+    onOpenExecutions: () => void;
   },
 ) {
-  const { outOfRange, total, hasFilters, onFirst, onClear } = opts;
-  return outOfRange ? (
-    <Empty
-      image={Empty.PRESENTED_IMAGE_SIMPLE}
-      description={t('artifactLibrary.empty.outOfRange', { count: total })}
-    >
-      <Button type="primary" onClick={onFirst}>
-        {t('artifactLibrary.backToFirstPage')}
-      </Button>
-    </Empty>
-  ) : (
-    <Empty
-      image={Empty.PRESENTED_IMAGE_SIMPLE}
-      description={hasFilters ? t('artifactLibrary.empty.noMatch') : t('artifactLibrary.empty.desc')}
-    >
-      {hasFilters && (
+  const {
+    outOfRange,
+    total,
+    hasFilters,
+    onFirst,
+    onClear,
+    onOpenWorkbench,
+    onOpenExecutions,
+  } = opts;
+  if (outOfRange) {
+    return (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description={t('artifactLibrary.empty.outOfRange', { count: total })}
+      >
+        <Button type="primary" onClick={onFirst}>
+          {t('artifactLibrary.backToFirstPage')}
+        </Button>
+      </Empty>
+    );
+  }
+  if (hasFilters) {
+    return (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description={t('artifactLibrary.empty.noMatch')}
+      >
         <Button type="link" size="small" onClick={onClear}>
           {t('artifactLibrary.clearFilters')}
         </Button>
-      )}
-    </Empty>
+      </Empty>
+    );
+  }
+  return (
+    <ActionableEmptyState
+      testId="artifacts-empty-starters"
+      dataKind="zero"
+      icon={<FolderOpenOutlined aria-hidden />}
+      title={t('artifactLibrary.emptyStarter.title')}
+      description={t('artifactLibrary.empty.desc')}
+      startersLabel={t('artifactLibrary.emptyStarter.guide')}
+      starters={[
+        {
+          key: 'workbench',
+          title: t('artifactLibrary.emptyStarter.workbench.title'),
+          description: t('artifactLibrary.emptyStarter.workbench.desc'),
+          badge: t('artifactLibrary.emptyStarter.workbench.badge'),
+          icon: <ThunderboltOutlined />,
+          testId: 'artifacts-starter-workbench',
+          onClick: onOpenWorkbench,
+        },
+        {
+          key: 'executions',
+          title: t('artifactLibrary.emptyStarter.executions.title'),
+          description: t('artifactLibrary.emptyStarter.executions.desc'),
+          icon: <HistoryOutlined />,
+          testId: 'artifacts-starter-executions',
+          onClick: onOpenExecutions,
+        },
+      ]}
+    />
   );
 }
 
 export default function ArtifactsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const nav = useNavigate();
   const isMobile = useIsMobile();
+  const [libraryView, setLibraryView] = useState<'executions' | 'hub'>('executions');
   // AR-389-02：<1440 收掉类型/大小与产出时间两列；移动端卡片继续用全列。
   const isCompactTable = useListTableCompact() && !isMobile;
 
@@ -772,6 +822,8 @@ export default function ArtifactsPage() {
     hasFilters,
     onFirst: () => setPage(1),
     onClear: clearAllFilters,
+    onOpenWorkbench: () => nav('/workbench'),
+    onOpenExecutions: () => nav('/executions'),
   });
 
   // VISUAL（列表页 V5）：三页统一骨架——页头 → 页级计数 → 一张面板（卡头 + 工具条
@@ -783,12 +835,32 @@ export default function ArtifactsPage() {
         title={t('artifactLibrary.title')}
         description={t('artifactLibrary.description')}
         extra={
-          <Button icon={<ReloadOutlined aria-hidden />} onClick={() => void refetch()} loading={isLoading}>
-            {t('sops.refresh')}
-          </Button>
+          <Space wrap>
+            <Segmented<'executions' | 'hub'>
+              size="small"
+              value={libraryView}
+              onChange={(val) => setLibraryView(val)}
+              data-testid="artifacts-view-switch"
+              options={[
+                { value: 'executions', label: isEn ? 'Execution Artifacts' : '执行产物索引' },
+                { value: 'hub', label: isEn ? 'Unified Deliverable Hub' : '统一交付物中心' },
+              ]}
+            />
+            {libraryView === 'executions' ? (
+              <Button icon={<ReloadOutlined aria-hidden />} onClick={() => void refetch()} loading={isLoading}>
+                {t('sops.refresh')}
+              </Button>
+            ) : null}
+          </Space>
         }
       />
 
+      {libraryView === 'hub' ? (
+        <Suspense fallback={<PageSkeleton variant="cards" rows={4} />}>
+          <ArtifactHubPanel taskId={taskId} onNavigate={(deepLink) => nav(deepLink)} />
+        </Suspense>
+      ) : (
+      <>
       <InvalidDeepLinkFilterNotice />
 
       {isError ? (
@@ -904,6 +976,8 @@ export default function ArtifactsPage() {
       </section>
 
       <ArtifactPreviewModal key={previewRow?.id ?? 'closed'} row={previewRow} onClose={() => setPreviewRow(null)} />
+      </>
+      )}
     </div>
   );
 }

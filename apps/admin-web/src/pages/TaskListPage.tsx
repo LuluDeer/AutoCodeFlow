@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { Table,
   Button,
   Space,
@@ -17,7 +17,7 @@ import { message } from '../utils/toast';
 import {
   PlusOutlined, SearchOutlined, FilterOutlined, ThunderboltOutlined,
   DeleteOutlined, ImportOutlined,
-  CheckSquareOutlined, FileTextOutlined,
+  CheckSquareOutlined, FileTextOutlined, FireOutlined, RadarChartOutlined,
   LeftOutlined, RightOutlined,
 } from '@ant-design/icons';
 // PK-02（DEEP_REVIEW 0ef3bbe）：clone payload 经 Object.keys 删除 undefined 后
@@ -54,6 +54,9 @@ import {
 import type { SavedView } from '../utils/savedViews';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import ColumnSettingsPopover from '../components/columns/ColumnSettingsPopover';
+import { useTableDensity } from '../hooks/useTableDensity';
+import DensityToggle from '../components/TableDensityToggle';
+import { showUndoToast } from '../components/feedback/undoToast';
 import { useSavedViews, type SaveResult } from '../hooks/useSavedViews';
 import SavedViewsBar from '../components/views/SavedViewsBar';
 import {
@@ -64,6 +67,12 @@ import {
 import { summarizeBatchSelection } from './task-list/batchOutcome';
 import ParamsEditor from '../components/ParamsEditor';
 import TaskImportModal from '../components/TaskImportModal';
+const ScheduleHeatmapDrawer = lazy(() =>
+  import('../components/tasks/ScheduleHeatmapDrawer').then((m) => ({ default: m.ScheduleHeatmapDrawer })),
+);
+const TaskFlakinessDrawer = lazy(() =>
+  import('../components/tasks/TaskFlakinessDrawer').then((m) => ({ default: m.TaskFlakinessDrawer })),
+);
 import TaskListVacuumEmpty from '../components/task-list/TaskListVacuumEmpty';
 import TaskMobileCard from './task-list/mobileCards';
 import PageHeader from '../components/PageHeader';
@@ -195,6 +204,7 @@ export default function TaskListPage() {
   const nav = useNavigate();
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
+  const tableDensity = useTableDensity('acf.tableDensity.tasks.v1');
   // S3（R8）：1024×768 内容宽 762，缺省六列 940 会内部横滚 178px；
   // <1440 只保留值班首查五列（名称/状态/上次执行/启用/操作），
   // 「下次执行」与四个可勾选的辅助列收进紧凑模式，≥1440 全部恢复。
@@ -203,7 +213,10 @@ export default function TaskListPage() {
   const isNarrowTable = useListTableNarrow();
   // P1-5：写操作仅管理员可用（普通用户按钮禁用+提示，不发起会 403 的请求）。
   const isAdmin = isAdminUser(useAuthStore((s) => s.user));
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const [heatmapOpen, setHeatmapOpen] = useState(false);
+  const [flakinessOpen, setFlakinessOpen] = useState(false);
   // F-15（DEEP_REVIEW 0ef3bbe）：主色/淡色背景走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
   // URL-SYNC-01：筛选/分页以 URL 查询参数为初始源并回写——刷新/分享不丢状态
@@ -508,8 +521,41 @@ export default function TaskListPage() {
   const handleBatchPause = async () => {
     if (batchAction) return;
     setBatchAction('pause');
-    try { reportBatch(await tasksApi.batchPause(selectedRowKeys), 'taskList.batchPaused'); }
-    catch (err: unknown) { showApiError(err, t('taskList.batchPauseFail')); }
+    try {
+      const results = await tasksApi.batchPause(selectedRowKeys);
+      const { succeeded, failed, failures, failedIds } = summarizeBatchSelection(results);
+      const succeededIds = (Array.isArray(results) ? results : [])
+        .filter((r) => r && !r.error && typeof r.id === 'string')
+        .map((r) => r.id);
+      if (failed > 0 && succeeded === 0) {
+        message.error(t('taskList.batchAllFailed', { count: failed }));
+      } else {
+        const content =
+          failed > 0
+            ? `${t('taskList.batchPaused', { count: succeeded })} / ${t('taskList.batchPartialFailed', {
+                count: failed,
+                reasons: failures.map((f) => f.error).join(t('common.listSep.semicolon')),
+              })}`
+            : t('taskList.batchPaused', { count: succeeded });
+        if (succeededIds.length > 0) {
+          showUndoToast({
+            key: 'task-batch-pause-undo',
+            type: failed > 0 ? 'warning' : 'success',
+            content,
+            undoLabel: t('common.undo'),
+            onUndo: async () => {
+              const resumeResults = await tasksApi.batchResume(succeededIds);
+              reportBatch(resumeResults, 'taskList.batchResumed');
+            },
+            onUndoError: (err) => showApiError(err, t('taskList.batchResumeFail')),
+          });
+        } else {
+          message.success(content);
+        }
+      }
+      setSelectedRowKeys(failedIds);
+      refresh();
+    } catch (err: unknown) { showApiError(err, t('taskList.batchPauseFail')); }
     finally { setBatchAction(null); }
   };
   const handleBatchResume = async () => {
@@ -576,7 +622,16 @@ export default function TaskListPage() {
     // OPTIMISTIC-01 段注释（含与 SSE invalidateExecutionData 的互操作）。
     try {
       await pauseMutation.mutateAsync(id);
-      message.success(t('taskList.paused'));
+      showUndoToast({
+        key: `task-pause-${id}`,
+        content: t('taskList.pausedUndo'),
+        undoLabel: t('common.undo'),
+        onUndo: async () => {
+          await resumeMutation.mutateAsync(id);
+        },
+        onUndoSuccess: t('taskList.resumed'),
+        onUndoError: (err) => showApiError(err, t('taskList.resumeFail')),
+      });
     } catch (err: unknown) {
       showApiError(err, t('taskList.pauseFail'));
     } finally {
@@ -768,6 +823,9 @@ export default function TaskListPage() {
             <Button icon={<FileTextOutlined />} onClick={() => nav('/task-templates')}>
               {t('taskList.templates')}
             </Button>
+            {/* INNOV-4: 24 小时并发热力图与一键错峰顾问 */}
+            <Button icon={<FireOutlined />} data-testid="tasklist-schedule-heatmap-btn" onClick={() => setHeatmapOpen(true)}>{isEn ? '24h Heatmap' : '24h 并发热力图'}</Button>
+            <Button icon={<RadarChartOutlined />} data-testid="tasklist-flakiness-radar-btn" onClick={() => setFlakinessOpen(true)}>{isEn ? 'Flakiness Radar' : '抖动雷达'}</Button>
             {/* P1-5：任务定义导入（导出 JSON 回灌）；写操作与新建同口径，非管理员禁用。 */}
             <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}>
               <Button icon={<ImportOutlined />} disabled={!isAdmin} onClick={() => setImportOpen(true)}>
@@ -893,6 +951,13 @@ export default function TaskListPage() {
             />
             {/* §2.1：稳定翻页开关与保存视图同组，避免在第二行孤立换行。 */}
             <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('taskList.stablePaging')} hint={t('taskList.stablePaging.hint')} ariaLabel={t('taskList.stablePaging.aria')} />
+            {!isMobile && (
+              <DensityToggle
+                value={tableDensity.density}
+                onChange={tableDensity.setDensity}
+                testId="tasklist-density-toggle"
+              />
+            )}
           </div>
 
           {/* 第 2 行：仅承载口径说明 / 计数等上下文提示（有内容才出现）。 */}
@@ -915,7 +980,7 @@ export default function TaskListPage() {
         </div>
 
         {selectedRowKeys.length > 0 && (
-          <div className="lpx-bulkbar">
+          <div className="lpx-bulkbar acf-bulkbar-enter">
             <span className="lpx-bulkbar-label">
               <CheckSquareOutlined />
               <Trans i18nKey="taskList.selected" values={{ count: selectedRowKeys.length }}><strong>0</strong></Trans>
@@ -968,8 +1033,9 @@ export default function TaskListPage() {
             </div>
           ) : (
           <Table
-            className="acf-table-enhanced acf-table-striped"
+            className={`acf-table-enhanced acf-table-striped ${tableDensity.densityClassName}`}
             rootClassName="cx-table-scroll"
+            size={tableDensity.tableSize}
             rowKey="id"
             rowSelection={rowSelection}
             columns={visibleColumns}
@@ -1078,14 +1144,9 @@ export default function TaskListPage() {
         </Form>
       </Modal>
 
-      <TaskImportModal
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        existing={tasks}
-        currentProjectId={backendProjectId}
-        onImported={refresh}
-        onViewDetail={(id) => nav(`/tasks/${id}`)}
-      />
+      <TaskImportModal open={importOpen} onClose={() => setImportOpen(false)} existing={tasks} currentProjectId={backendProjectId} onImported={refresh} onViewDetail={(id) => nav(`/tasks/${id}`)} />
+      {heatmapOpen ? <Suspense fallback={null}><ScheduleHeatmapDrawer open onClose={() => setHeatmapOpen(false)} onNavigateTask={(id) => nav(`/tasks/${id}`)} /></Suspense> : null}
+      {flakinessOpen ? <Suspense fallback={null}><TaskFlakinessDrawer open onClose={() => setFlakinessOpen(false)} onNavigateTask={(id) => nav(`/tasks/${id}`)} /></Suspense> : null}
     </div>
   );
 }

@@ -133,4 +133,12 @@ export default {
   'inbox.success.denied': '已拒绝',
   'inbox.success.rejected': '已拒绝',
   'inbox.success.resumed': '会话已重新入队',
+  'inbox.urgency.dueSoon': '即将到期',
+  'inbox.urgency.elevated': '等待较久',
+  'inbox.urgency.overdue': '已逾期',
+  'inbox.urgency.urgent': '滞留超时',
+  'inbox.hotkey.hintAria':
+    '键盘巡检：J 下一条，K 上一条，Enter 聚焦主操作或打开详情',
+  'inbox.hotkey.navigate': '上下巡检',
+  'inbox.hotkey.open': '聚焦操作',
 } as const;

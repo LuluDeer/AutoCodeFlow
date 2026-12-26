@@ -31,6 +31,8 @@ import PageSkeleton from '../components/PageSkeleton';
 // UI-09 第三轮：≤768px 表格 → 卡片列表的结构级降级（对齐 TaskListPage/
 // ApplicationListPage 的 MOBILE-CARD-01 先例；断点与 index.css ui09 媒体查询同值）
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useTableDensity } from '../hooks/useTableDensity';
+import TableDensityToggle from '../components/TableDensityToggle';
 // QUEUE-PAGES-V5：本页私有版式词汇（计数格点缀 / 面板底栏 / 行内主次），只消费 --cx-* 令牌
 import '../styles/queue-pages-v5.css';
 // A11Y-DRAWER-01：Drawer 打开后焦点移入内容、关闭归还触发按钮
@@ -267,6 +269,7 @@ export default function AgentSessionsPage() {
   const { token } = theme.useToken();
   // UI-09 第三轮：≤768px 结构级降级开关（表格→卡片、抽屉满宽、筛选堆叠）
   const isMobile = useIsMobile();
+  const tableDensity = useTableDensity('acf.tableDensity.agentSessions.v1');
   // A11Y-DRAWER-01：会话详情抽屉焦点管理（开→聚焦首个可交互元素；关→归还触发按钮）
   const drawerA11y = useDrawerA11y();
   const { page, pageSize, kindFilter, statusFilter, stalledOnly, sessionId, tab, approvalKey, paginate,
@@ -860,6 +863,16 @@ export default function AgentSessionsPage() {
               </Button>
             )}
             {budgetNode}
+            {!isMobile && (
+              <>
+                <span className="cx-toolbar-spacer" />
+                <TableDensityToggle
+                  value={tableDensity.density}
+                  onChange={tableDensity.setDensity}
+                  testId="agent-sessions-density-toggle"
+                />
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -945,7 +958,8 @@ export default function AgentSessionsPage() {
                 emptyText: emptyNode,
               }}
               pagination={false}
-              size="middle"
+              size={tableDensity.tableSize}
+              className={tableDensity.densityClassName}
             />
           </div>
           {loadError ? null : <div className="cx-panel-foot">

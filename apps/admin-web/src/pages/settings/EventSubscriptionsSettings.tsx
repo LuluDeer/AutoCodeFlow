@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { Card,
   Button,
   Space,
@@ -13,7 +13,8 @@ import { Card,
   Popconfirm,
   Divider,
   Tooltip,
-  Skeleton } from 'antd';
+  Skeleton,
+  Tabs } from 'antd';
 import { message } from '../../utils/toast';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
 import { Modal as confirmModal } from '../../utils/modal';
@@ -38,6 +39,7 @@ import { formatDateTime } from '../../utils/timeFormat';
 import { useTranslation } from 'react-i18next';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../../i18n';
+import PageSkeleton from '../../components/PageSkeleton';
 import StateError from '../../components/StateError';
 // SUB-SCOPE-01：新建订阅收紧为 ADMIN-only（后端 @Roles）。前端据此隐藏入口，
 // 避免非管理员点了才吃 403（与 ApiKeysSettings / 设置页其他 Tab 同款「不可见或禁用」先例）。
@@ -48,6 +50,8 @@ import { useListTableCompact } from '../task-list/useListTableCompact';
 import { omitColumns } from './tableColumns';
 
 const { Text, Paragraph } = Typography;
+
+const SubscriptionHealthPanel = lazy(() => import('./SubscriptionHealthPanel'));
 
 /**
  * FEAT-15: 设置区「事件订阅」Tab——webhook 出站事件订阅管理（FEAT-07）。
@@ -538,7 +542,8 @@ function SubscriptionFormModal(props: {
 
 export default function EventSubscriptionsSettings() {
   const qc = useQueryClient();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.toLowerCase().startsWith('en');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<EventSubscription | null>(null);
   // SUB-SCOPE-01：新建仅 ADMIN；已有行按后端 assertCanManage（ADMIN 或属主）
@@ -658,7 +663,7 @@ export default function EventSubscriptionsSettings() {
     },
   ];
 
-  return (
+  const subscriptionsContent = (
     <Card
       title={<Space><BellOutlined aria-hidden /> {t('eventSub.title')}</Space>}
       extra={
@@ -710,5 +715,27 @@ export default function EventSubscriptionsSettings() {
 
       <DeadLetterSection subscriptions={subscriptions} canManage={canManageSub} />
     </Card>
+  );
+
+  return (
+    <Tabs
+      defaultActiveKey="subscriptions"
+      items={[
+        {
+          key: 'subscriptions',
+          label: isEn ? 'Subscriptions' : '订阅配置',
+          children: subscriptionsContent,
+        },
+        {
+          key: 'health',
+          label: isEn ? 'Health & Dead-Letter Replay' : '健康与死信回放',
+          children: (
+            <Suspense fallback={<PageSkeleton />}>
+              <SubscriptionHealthPanel />
+            </Suspense>
+          ),
+        },
+      ]}
+    />
   );
 }

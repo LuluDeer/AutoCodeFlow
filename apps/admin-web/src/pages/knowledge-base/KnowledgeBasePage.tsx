@@ -7,7 +7,7 @@
  * 安全约束：正文不引入 markdown 渲染依赖，纯文本 `<pre>` 白名单预览，
  * 不使用 dangerouslySetInnerHTML。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Col,
@@ -22,6 +22,7 @@ import {
 } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router-dom';
 
 import PageHeader from '../../components/PageHeader';
 import PageSkeleton from '../../components/PageSkeleton';
@@ -44,6 +45,7 @@ const PAGE_SIZE = 20;
 
 export function KnowledgeBasePage() {
   const { t } = useTranslation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
   const admin = isAdminUser(user);
 
@@ -127,6 +129,60 @@ export function KnowledgeBasePage() {
     },
     [admin, user],
   );
+
+  const canWriteRef = useRef(canWrite);
+  canWriteRef.current = canWrite;
+
+  const rawDocIdParam = searchParams.get('docId');
+  const deepLinkDocId = rawDocIdParam?.trim() ?? '';
+  const deepLinkEdit =
+    searchParams.get('edit') === '1' || searchParams.get('edit') === 'true';
+
+  useEffect(() => {
+    const clearDocParams = () => {
+      setSearchParams(
+        (prev) => {
+          if (!prev.has('docId') && !prev.has('edit')) return prev;
+          const next = new URLSearchParams(prev);
+          next.delete('docId');
+          next.delete('edit');
+          return next;
+        },
+        { replace: true },
+      );
+    };
+
+    if (rawDocIdParam !== null && !deepLinkDocId) {
+      clearDocParams();
+      return;
+    }
+    if (!deepLinkDocId) return;
+
+    let cancelled = false;
+    kbDocsApi
+      .get(encodeURIComponent(deepLinkDocId))
+      .then((doc) => {
+        if (cancelled) return;
+        if (deepLinkEdit && canWriteRef.current(doc)) {
+          setDetailDoc(null);
+          setFormMode('edit');
+          setFormDoc(doc);
+          setFormOpen(true);
+        } else {
+          setDetailDoc(doc);
+        }
+        clearDocParams();
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        showApiError(err, t('knowledgeBase.loadFailed'));
+        clearDocParams();
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [rawDocIdParam, deepLinkDocId, deepLinkEdit, setSearchParams, t]);
 
   const openCreate = () => {
     setFormMode('create');

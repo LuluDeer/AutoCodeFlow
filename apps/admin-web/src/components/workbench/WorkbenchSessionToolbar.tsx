@@ -1,0 +1,256 @@
+/**
+ * 会话级紧凑动作条（挂在对话头部下方）：
+ * 收拢检查点分支、模型偏好切换、报告导出、资产沉淀、LLM Trace 与桌面端接力，
+ * 保持主对话区零噪音；所有弹窗/抽屉按需挂载，不阻塞主路径。
+ */
+import { Suspense, lazy, useMemo, useState } from 'react';
+import { Button, Divider, Tooltip, theme } from 'antd';
+import {
+  ExperimentOutlined,
+  RadarChartOutlined,
+  ShareAltOutlined,
+  SwapOutlined,
+} from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import type { WorkbenchSessionDetail } from '../../pages/workbench/types-public';
+import SessionBranchBar, { type SessionBranchStepOption } from './SessionBranchBar';
+import SessionModelSelector from './SessionModelSelector';
+import SessionReportExportButton from './SessionReportExportButton';
+import PersonalNodeHandoffChip from './PersonalNodeHandoffChip';
+import ContextWindowMeter from './ContextWindowMeter';
+
+// PERF-02 Slice 2A：重型诊断抽屉、多模型对比与复盘分享弹窗按需懒加载，仅打开时挂载。
+const CrystallizeAssetModal = lazy(() => import('./CrystallizeAssetModal'));
+const SessionLlmTraceDrawer = lazy(() => import('./SessionLlmTraceDrawer'));
+const SessionShareModal = lazy(() => import('./SessionShareModal'));
+const MultiModelArenaModal = lazy(() => import('./MultiModelArenaModal'));
+
+export interface WorkbenchSessionToolbarProps {
+  sessionId: string | null | undefined;
+  detail: WorkbenchSessionDetail | null;
+  running: boolean;
+  employeeId?: string | null;
+  /** 切换或复刻到其他会话分支时通知宿主切换（可携带续跑提示词）。 */
+  onSelectSession?: (
+    targetSessionId: string,
+    options?: { followUpPrompt?: string | null },
+  ) => void;
+  /** 分支或资产变更后刷新工作台会话列表。 */
+  onSessionsChanged?: () => void;
+  /** 外部受控打开「沉淀资产」弹窗（如 `/crystallize` 快捷指令）。 */
+  crystallizeOpen?: boolean;
+  onCrystallizeOpenChange?: (open: boolean) => void;
+  /** 外部受控打开「LLM Trace」抽屉（如 `/trace` 快捷指令）。 */
+  traceOpen?: boolean;
+  onTraceOpenChange?: (open: boolean) => void;
+}
+
+export default function WorkbenchSessionToolbar({
+  sessionId,
+  detail,
+  running,
+  employeeId = null,
+  onSelectSession,
+  onSessionsChanged,
+  crystallizeOpen: controlledCrystallizeOpen,
+  onCrystallizeOpenChange,
+  traceOpen: controlledTraceOpen,
+  onTraceOpenChange,
+}: WorkbenchSessionToolbarProps) {
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  const { token } = theme.useToken();
+  const [innerCrystallizeOpen, setInnerCrystallizeOpen] = useState(false);
+  const [innerTraceOpen, setInnerTraceOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [arenaOpen, setArenaOpen] = useState(false);
+
+  const crystallizeOpen = controlledCrystallizeOpen ?? innerCrystallizeOpen;
+  const setCrystallizeOpen = (next: boolean) => {
+    setInnerCrystallizeOpen(next);
+    onCrystallizeOpenChange?.(next);
+  };
+
+  const traceOpen = controlledTraceOpen ?? innerTraceOpen;
+  const setTraceOpen = (next: boolean) => {
+    setInnerTraceOpen(next);
+    onTraceOpenChange?.(next);
+  };
+
+  const stepOptions = useMemo<SessionBranchStepOption[]>(() => {
+    const steps = detail?.steps ?? [];
+    return steps.map((step) => ({
+      seq: step.seq,
+      role: step.role,
+      preview: step.contentPreview ?? step.content ?? null,
+    }));
+  }, [detail?.steps]);
+
+  const maxStepSeq = useMemo(() => {
+    const steps = detail?.steps ?? [];
+    if (steps.length === 0) return detail?.stepCount;
+    return steps.reduce((max, step) => Math.max(max, step.seq), 0);
+  }, [detail?.stepCount, detail?.steps]);
+
+  const activeSessionId = sessionId?.trim() || null;
+  if (!activeSessionId) return null;
+
+  const sessionTitle = detail?.title?.trim() || null;
+
+  return (
+    <div
+      className="cxwb-session-toolbar"
+      data-testid="workbench-session-toolbar"
+      role="toolbar"
+      aria-label={t('workbench.toolbar.aria')}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: 6,
+        padding: '4px 16px',
+        borderBottom: `1px solid ${token.colorBorderSecondary}`,
+        background: token.colorFillAlter,
+        flexShrink: 0,
+      }}
+    >
+      <div
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 4,
+          minWidth: 0,
+        }}
+      >
+        <SessionBranchBar
+          sessionId={activeSessionId}
+          maxStepSeq={maxStepSeq}
+          stepOptions={stepOptions}
+          onSelectSession={onSelectSession}
+          onForked={() => onSessionsChanged?.()}
+          compact
+          refreshKey={detail?.stepCount ?? detail?.steps.length ?? 0}
+        />
+        <Divider orientation="vertical" style={{ marginInline: 2 }} />
+        <SessionModelSelector
+          sessionId={activeSessionId}
+          employeeId={employeeId}
+          disabled={running}
+          size="small"
+          placement="bottomLeft"
+        />
+        <ContextWindowMeter
+          sessionId={activeSessionId}
+          detail={detail}
+          onOpenTrace={() => setTraceOpen(true)}
+        />
+      </div>
+
+      <div
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 4,
+          minWidth: 0,
+        }}
+      >
+        <SessionReportExportButton
+          sessionId={activeSessionId}
+          sessionTitle={sessionTitle}
+          size="small"
+          type="text"
+        />
+        <Tooltip title={t('workbench.toolbar.crystallizeTip')}>
+          <Button
+            size="small"
+            type="text"
+            icon={<ExperimentOutlined aria-hidden />}
+            data-testid="crystallize-asset-button"
+            onClick={() => setCrystallizeOpen(true)}
+          >
+            {t('workbench.toolbar.crystallize')}
+          </Button>
+        </Tooltip>
+        <Tooltip title={t('workbench.toolbar.traceTip')}>
+          <Button
+            size="small"
+            type="text"
+            icon={<RadarChartOutlined aria-hidden />}
+            data-testid="session-llm-trace-button"
+            onClick={() => setTraceOpen(true)}
+          >
+            {t('workbench.toolbar.trace')}
+          </Button>
+        </Tooltip>
+        <Tooltip title={isEn ? 'Compare 2–3 models side-by-side in Arena' : '多模型并行竞技对比'}>
+          <Button
+            size="small"
+            type="text"
+            icon={<SwapOutlined aria-hidden />}
+            data-testid="session-arena-button"
+            onClick={() => setArenaOpen(true)}
+          >
+            {isEn ? 'Arena' : '模型对比'}
+          </Button>
+        </Tooltip>
+        <Tooltip title={isEn ? 'Create read-only redacted review share link' : '创建只读脱敏复盘分享链接'}>
+          <Button
+            size="small"
+            type="text"
+            icon={<ShareAltOutlined aria-hidden />}
+            data-testid="session-share-button"
+            onClick={() => setShareOpen(true)}
+          >
+            {isEn ? 'Share' : '分享'}
+          </Button>
+        </Tooltip>
+        <Divider orientation="vertical" style={{ marginInline: 2 }} />
+        <PersonalNodeHandoffChip sessionId={activeSessionId} />
+      </div>
+
+      {crystallizeOpen ? (
+        <Suspense fallback={null}>
+          <CrystallizeAssetModal
+            open
+            sessionId={activeSessionId}
+            sessionTitle={sessionTitle}
+            onClose={() => setCrystallizeOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {traceOpen ? (
+        <Suspense fallback={null}>
+          <SessionLlmTraceDrawer
+            sessionId={activeSessionId}
+            sessionTitle={sessionTitle}
+            open
+            onClose={() => setTraceOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {shareOpen ? (
+        <Suspense fallback={null}>
+          <SessionShareModal
+            open
+            sessionId={activeSessionId}
+            sessionTitle={sessionTitle}
+            onClose={() => setShareOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {arenaOpen ? (
+        <Suspense fallback={null}>
+          <MultiModelArenaModal
+            open
+            sessionId={activeSessionId}
+            employeeId={employeeId}
+            onClose={() => setArenaOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+    </div>
+  );
+}

@@ -1,0 +1,373 @@
+/**
+ * UX-OPT-8: Table density switcher, 6s reversible undo toast, and smooth batch-bar motion.
+ *
+ * Design rules:
+ * - Strictly consumes `--acf-*` and `--cx-*` tokens (light & dark themes); zero raw hex.
+ * - NEVER uses `transition: all` or transitions layout properties; every rule with
+ *   `transition-duration` explicitly declares a `transition-property` whitelist.
+ * - Full `@media (prefers-reduced-motion: reduce)` downgrade: hides countdown progress bar
+ *   (keeping the static undo button) and disables entrance/highlight animations.
+ */
+
+/* ── 1. Table density toggle (segmented radio group in list toolbars) ─────────── */
+
+.acf-density-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 2px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+  background: var(--cx-surface-3);
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+
+.acf-density-toggle__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px 0 6px;
+  color: var(--cx-ink-3);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.acf-density-toggle__option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--cx-radius-sm) - 2px);
+  background: transparent;
+  color: var(--cx-ink-2);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition-property: background-color, border-color, color, box-shadow;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.acf-density-toggle__option:hover:not(.acf-density-toggle__option--active) {
+  background: var(--cx-surface-2);
+  color: var(--cx-ink);
+}
+
+.acf-density-toggle__option--active {
+  background: var(--cx-surface);
+  border-color: var(--cx-border);
+  color: var(--cx-ink);
+  font-weight: var(--acf-fw-semibold);
+  box-shadow: var(--acf-shadow-1);
+}
+
+.acf-density-toggle__option:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 1px;
+}
+
+/* ── 2. Table density cell rhythm classes (.acf-table-density--*) ───────────────
+ * Specificity beats `.lpx-panel .ant-table-tbody > tr > td` in list-slice.css
+ * so compact / comfortable visibly apply inside `.lpx-panel` as well as `.qp-panel`.
+ * No padding transitions (layout property, instant density switch avoids jank).
+ */
+
+.acf-table-density--compact .ant-table-thead > tr > th,
+.lpx-panel .acf-table-density--compact .ant-table-thead > tr > th {
+  padding: 6px 12px !important;
+  font-size: var(--acf-font-xs);
+}
+
+.acf-table-density--compact .ant-table-tbody > tr > td,
+.lpx-panel .acf-table-density--compact .ant-table-tbody > tr > td {
+  padding: 6px 12px !important;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.acf-table-density--default .ant-table-thead > tr > th {
+  font-size: var(--acf-font-xs);
+}
+
+.acf-table-density--comfortable .ant-table-thead > tr > th,
+.lpx-panel .acf-table-density--comfortable .ant-table-thead > tr > th {
+  padding: 14px 18px !important;
+  font-size: 12.5px;
+}
+
+.acf-table-density--comfortable .ant-table-tbody > tr > td,
+.lpx-panel .acf-table-density--comfortable .ant-table-tbody > tr > td {
+  padding: 16px 18px !important;
+  line-height: 1.55;
+}
+
+/* ── 3. Reversible 6s Undo Toast ──────────────────────────────────────────────── */
+
+@keyframes acf-undo-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.acf-undo-toast-notice .ant-message-notice-content {
+  position: relative;
+  overflow: hidden;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+  background: var(--cx-surface);
+  color: var(--cx-ink);
+  box-shadow: var(--acf-shadow-2);
+}
+
+.acf-undo-toast {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 220px;
+  max-width: 460px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.acf-undo-toast__row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.acf-undo-toast__text {
+  color: var(--cx-ink);
+  font-size: var(--acf-font-sm);
+  font-weight: var(--acf-fw-medium);
+  line-height: var(--acf-lh-snug);
+}
+
+.acf-undo-toast__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-primary);
+  color: var(--acf-color-on-primary);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-semibold);
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  transition-property: background-color, border-color, color, opacity, transform;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.acf-undo-toast__btn:hover:not(:disabled) {
+  background: var(--acf-color-primary-hover);
+}
+
+.acf-undo-toast__btn:active:not(:disabled) {
+  background: var(--acf-color-primary-active);
+  transform: translateY(0.5px);
+}
+
+.acf-undo-toast__btn:disabled {
+  opacity: var(--acf-opacity-loading);
+  cursor: wait;
+}
+
+.acf-undo-toast__btn:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.acf-undo-toast__track {
+  display: block;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--cx-border);
+}
+
+.acf-undo-toast__bar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--acf-color-primary);
+  transform-origin: left center;
+  animation-name: acf-undo-countdown;
+  animation-duration: var(--acf-undo-duration, 6000ms);
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+/* Hover or keyboard focus pauses the visual countdown bar cleanly. */
+.acf-undo-toast:hover .acf-undo-toast__bar,
+.acf-undo-toast:focus-within .acf-undo-toast__bar,
+.acf-undo-toast-notice:hover .acf-undo-toast__bar,
+.acf-undo-toast-notice:focus-within .acf-undo-toast__bar {
+  animation-play-state: paused;
+}
+
+/* Dark theme high-contrast boost for Undo CTA and progress bar. */
+html[data-theme='dark'] .acf-undo-toast-notice .ant-message-notice-content,
+[data-theme='dark'] .acf-undo-toast-notice .ant-message-notice-content {
+  border-color: var(--cx-border-strong);
+  background: var(--cx-surface-2);
+}
+
+html[data-theme='dark'] .acf-undo-toast__btn,
+[data-theme='dark'] .acf-undo-toast__btn {
+  background: var(--acf-color-link);
+  color: var(--acf-color-bg);
+}
+
+html[data-theme='dark'] .acf-undo-toast__btn:hover:not(:disabled),
+[data-theme='dark'] .acf-undo-toast__btn:hover:not(:disabled) {
+  background: var(--acf-color-link-hover);
+}
+
+html[data-theme='dark'] .acf-undo-toast__bar,
+[data-theme='dark'] .acf-undo-toast__bar {
+  background: var(--acf-color-link);
+}
+
+/* ── 4. Bulk / Session batch bar smooth entrance & count micro-highlight ──────── */
+
+@keyframes acf-bulkbar-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes acf-batch-actions-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes acf-count-bump-a {
+  0% {
+    transform: scale(1);
+    background-color: transparent;
+  }
+  35% {
+    transform: scale(1.06);
+    background-color: var(--cx-accent-soft);
+  }
+  100% {
+    transform: scale(1);
+    background-color: transparent;
+  }
+}
+
+@keyframes acf-count-bump-b {
+  0% {
+    transform: scale(1);
+    background-color: transparent;
+  }
+  35% {
+    transform: scale(1.06);
+    background-color: var(--cx-accent-soft);
+  }
+  100% {
+    transform: scale(1);
+    background-color: transparent;
+  }
+}
+
+.lpx-bulkbar,
+.acf-bulkbar-enter {
+  animation: acf-bulkbar-slide-in var(--acf-dur-normal) var(--acf-ease) both;
+}
+
+.acf-session-batch-bar {
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--cx-radius-sm);
+  transition-property: background-color, border-color, opacity, transform;
+  transition-duration: var(--acf-dur-normal);
+  transition-timing-function: var(--acf-ease);
+}
+
+.acf-session-batch-bar--active {
+  border-color: var(--cx-accent-line);
+  background: var(--cx-accent-soft);
+  animation: acf-bulkbar-slide-in var(--acf-dur-normal) var(--acf-ease) both;
+}
+
+.acf-session-batch-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  animation: acf-batch-actions-in var(--acf-dur-normal) var(--acf-ease) both;
+}
+
+.acf-batch-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--acf-radius-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-batch-count--bump-a {
+  animation: acf-count-bump-a 320ms var(--acf-ease) both;
+}
+
+.acf-batch-count--bump-b {
+  animation: acf-count-bump-b 320ms var(--acf-ease) both;
+}
+
+/* ── 5. Reduced-motion accessibility downgrade ────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-undo-toast__track {
+    display: none;
+  }
+
+  .acf-undo-toast__bar,
+  .lpx-bulkbar,
+  .acf-bulkbar-enter,
+  .acf-session-batch-bar--active,
+  .acf-session-batch-actions,
+  .acf-batch-count--bump-a,
+  .acf-batch-count--bump-b {
+    animation: none;
+  }
+
+  .acf-density-toggle__option,
+  .acf-undo-toast__btn,
+  .acf-session-batch-bar {
+    transition-property: none;
+    transition-duration: 0.001ms;
+    transition-delay: 0s;
+  }
+}

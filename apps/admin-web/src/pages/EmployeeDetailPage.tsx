@@ -4,9 +4,9 @@
  * Tab 状态语义，属独立重构任务。
  * ALLOW: P3-UI 两个只读 Tab 的组装集中在 304 行，拆分属独立重构任务
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Empty, Space, Tabs } from 'antd';
-import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { message } from '../utils/toast';
@@ -40,6 +40,8 @@ import EmployeeRoleMemoriesPanel from './employee-detail/EmployeeRoleMemoriesPan
 import EmployeeSessionArchivesPanel from './employee-detail/EmployeeSessionArchivesPanel';
 import EmployeeLifecyclePanel from './employee-detail/EmployeeLifecyclePanel';
 import EmployeeReactivateAction from './employee-detail/EmployeeReactivateAction';
+import { EmployeeEnvBindingsPanel } from './employees/EmployeeEnvBindingsPanel';
+const EmployeePreflightDrawer = lazy(() => import('./employees/EmployeePreflightDrawer'));
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 import '../styles/detail-pages-v5.css';
@@ -55,6 +57,7 @@ const EMP_DETAIL_TAB_DEFAULT = 'overview';
 const EMP_DETAIL_TABS = [
   'overview',
   'grants',
+  'envBindings',
   'workItems',
   'org',
   'usage',
@@ -74,7 +77,8 @@ function normalizeEmployeeDetailTab(raw: string | null): EmployeeDetailTabKey {
 export default function EmployeeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const nav = useNavigate();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const raceGuard = useRaceGuard();
   // 版本请求独立守卫：与员工本体请求分开编号，避免「保存/重试」互相作废。
   const versionsRaceGuard = useRaceGuard();
@@ -98,6 +102,7 @@ export default function EmployeeDetailPage() {
   const [versionSaving, setVersionSaving] = useState(false);
   const [versionCreating, setVersionCreating] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [preflightOpen, setPreflightOpen] = useState(false);
 
   const fetchEmployee = useCallback(async () => {
     if (!id) return;
@@ -308,6 +313,18 @@ export default function EmployeeDetailPage() {
       ) : null,
     },
     {
+      key: 'envBindings',
+      label: isEn ? 'Env & Credential Bindings' : '环境变量与凭据绑定',
+      children:
+        id && activeTab === 'envBindings' ? (
+          <EmployeeEnvBindingsPanel
+            key={`env-bindings-${id}`}
+            employeeId={employee?.id ?? id}
+            readOnly={archived}
+          />
+        ) : null,
+    },
+    {
       key: 'workItems',
       label: t('empDetail.tab.workItems'),
       children: id ? <EmployeeWorkItemsTab key={id} employeeId={id} /> : null,
@@ -379,6 +396,15 @@ export default function EmployeeDetailPage() {
             <Button icon={<ArrowLeftOutlined />} onClick={() => nav('/employees')}>
               {t('empDetail.back')}
             </Button>
+            {id && !archived && (
+              <Button
+                icon={<SafetyCertificateOutlined />}
+                data-testid="employee-preflight-btn"
+                onClick={() => setPreflightOpen(true)}
+              >
+                {isEn ? 'Preflight' : '发布预检'}
+              </Button>
+            )}
             <Button icon={<ReloadOutlined />} onClick={refreshAfterMutation} loading={loading}>
               {t('empDetail.refresh')}
             </Button>
@@ -401,6 +427,17 @@ export default function EmployeeDetailPage() {
         destroyOnHidden={false}
         items={tabItems}
       />
+      {preflightOpen && id ? (
+        <Suspense fallback={null}>
+          <EmployeePreflightDrawer
+            open
+            employeeId={employee?.id ?? id}
+            employeeName={employee?.name}
+            versionId={selectedVersionId ?? undefined}
+            onClose={() => setPreflightOpen(false)}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
