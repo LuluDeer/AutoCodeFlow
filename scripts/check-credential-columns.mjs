@@ -605,6 +605,66 @@ export const CREDENTIAL_COLUMN_EXEMPTIONS = [
     kind: "not-a-credential",
     note: "上下文压缩后的 token 计数指标（非凭据 token），压缩账本展示需要返回。",
   },
+  {
+    file: "apps/admin-api/src/modules/employee/env-bindings/entities/employee-env-binding.entity.ts",
+    property: "plainValue",
+    kind: "sanitized-at-write",
+    note: "仅 value_kind='plain_config' 存放非敏感配置值（DB CHECK 约束 credential_ref 时恒为 NULL）；写入路径经 validatePlainConfigValue → detectSuspectedSecretInPlainConfig（env-binding.validation.ts:228-268）机械拦截疑似密钥与敏感键名，敏感值强制走 credential_ref，故视图与运行时需常规读取。",
+  },
+  {
+    file: "apps/admin-api/src/modules/employee/env-bindings/entities/employee-env-binding.entity.ts",
+    property: "credentialId",
+    kind: "not-a-credential",
+    note: "指向 user_credentials.id 的 UUID 外键引用（仅在 value_kind='credential_ref' 时有值），不含任何凭据明文或密文；列表视图与运行时凭据状态检查必须常规读取该引用 ID。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "cachedInputTokens",
+    kind: "not-a-credential",
+    note: "LLM Prompt Cache 命中输入 token 计数指标（非认证凭据 token），与 promptTokens/completionTokens 同类，用量统计与计费汇总核心字段。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "cacheWriteTokens",
+    kind: "not-a-credential",
+    note: "LLM Prompt Cache 写入 token 计数指标（非认证凭据 token），用量统计与缓存计费核心字段。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "reasoningTokens",
+    kind: "not-a-credential",
+    note: "LLM 推理思考过程 token 计数指标（非认证凭据 token），用量统计与成本分析核心字段。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/llm-gateway-call-log.entity.ts",
+    property: "keyFingerprint",
+    kind: "hashed",
+    note: "API Key 脱敏短指纹（≤16 字符前缀/短哈希摘要，llm-gateway-policy.service.ts:225 截断落库），绝不存明文密钥且无法反推完整 Key；网关调用台账排障展示需常规读取。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/model-price.entity.ts",
+    property: "cacheReadMicroUsdPer1k",
+    kind: "not-a-credential",
+    note: "Prompt Cache 读单价配置（微美元/1k token，bigint），注释含 token 计费单位触发启发式误报；并非认证凭据，计费与价格列表必须常规读取。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/model-price.entity.ts",
+    property: "cacheWriteMicroUsdPer1k",
+    kind: "not-a-credential",
+    note: "Prompt Cache 写单价配置（微美元/1k token，bigint），注释含 token 计费单位触发启发式误报；并非认证凭据，计费与价格列表必须常规读取。",
+  },
+  {
+    file: "apps/admin-api/src/modules/llm-gateway/entities/model-price.entity.ts",
+    property: "tieredPricing",
+    kind: "not-a-credential",
+    note: "长上下文阶梯定价规则数组（jsonb），注释含「按总输入 token 匹配最高档位」触发启发式误报；纯计价配置而非凭据，计费与价格管理必须常规读取。",
+  },
+  {
+    file: "apps/admin-api/src/modules/mcp-client/entities/mcp-client-server.entity.ts",
+    property: "oauthConfigJson",
+    kind: "sanitized-at-write",
+    note: "仅存非密 OAuth 2.1 发现元数据（authorizationEndpoint / tokenEndpoint / scopes / clientId）；create/update 写入点均强制经 sanitizeOAuthConfig（mcp-health.util.ts:246-337）按四键白名单清洗并显式拒绝任何 secret/refreshToken/accessToken 键，绝不存密钥，视图展示与发现流程需常规读取。",
+  },
 ];
 
 // ── 文本工具 ────────────────────────────────────────────────────────────────
