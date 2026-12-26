@@ -18,6 +18,8 @@ import { AddEmployeeDecision1790000000232 } from "../../../../migrations/1790000
 import { AddEmployeeManagerGrade1790000000235 } from "../../../../migrations/1790000000235-AddEmployeeManagerGrade";
 import { AddEmployeeDecisionLeaseUnique1790000000236 } from "../../../../migrations/1790000000236-AddEmployeeDecisionLeaseUnique";
 import { AddEmployeeDecisionManager1790000000237 } from "../../../../migrations/1790000000237-AddEmployeeDecisionManager";
+import { AddEmployeeDecisionEscalation1790000000365 } from "../../../../migrations/1790000000365-AddEmployeeDecisionEscalation";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../../../../migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
 
 import { AuditAction } from "../../../employee/entities/audit-action.entity";
 import { AgentThread } from "../../../employee/entities/agent-thread.entity";
@@ -209,12 +211,15 @@ beforeAll(async () => {
     ],
     synchronize: false,
     installExtensions: false,
-    extra: { max: 4, options: `-c search_path=${SCHEMA},public` },
+    extra: { max: 4, options: `-c search_path=${SCHEMA}` },
   }).initialize();
   qr = ds.createQueryRunner();
   await qr.connect();
-  await qr.query(`SET search_path TO "${SCHEMA}", public`);
-  await qr.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
+
+  // 迁移 211、231 只依赖这些外键目标；所有连接都只在本 schema 里读写夹具。
+  await qr.query(`CREATE TABLE "users" ("id" int PRIMARY KEY)`);
+  await qr.query(`CREATE TABLE "executors" ("id" uuid PRIMARY KEY)`);
+  await qr.query(`CREATE TABLE "agent_sessions" ("id" uuid PRIMARY KEY)`);
 
   for (const migration of [
     new CreateCapabilities1790000000103(),
@@ -231,6 +236,8 @@ beforeAll(async () => {
     new AddEmployeeDecisionLeaseUnique1790000000236(),
     new AddEmployeeDecisionManager1790000000237(),
     new AddCapabilityContentHash1790000000248(),
+    new AddEmployeeDecisionEscalation1790000000365(),
+    new AddEmployeeAppointmentsAndLifecycle1790000000382(),
   ]) {
     await migration.up(qr);
   }
@@ -291,12 +298,7 @@ beforeAll(async () => {
   );
 
   // employee_clone.owner_user_id 指向 users.id（int），先补一行夹具用户。
-  await ds.query(
-    `INSERT INTO "users" ("id","username","email","password")
-     VALUES ($1,'brain-adapter','brain-adapter@autoflow.local','fixture-not-a-secret')
-     ON CONFLICT ("id") DO NOTHING`,
-    [OWNER_USER_ID],
-  );
+  await ds.query(`INSERT INTO "users" ("id") VALUES ($1)`, [OWNER_USER_ID]);
   await ds.query(
     `INSERT INTO "employee_clone"
        ("id","employee_id","employee_version_id","owner_user_id","status","created_at")
@@ -330,7 +332,6 @@ afterAll(async () => {
   if (!HAS_DB) return;
   try {
     if (qr) {
-      await qr.query(`SET search_path TO "${SCHEMA}", public`);
       await qr.release();
     }
     if (ds?.isInitialized) await ds.destroy();

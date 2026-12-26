@@ -86,6 +86,18 @@ import {
   seedUser,
   type DbHarness,
 } from "./employee-favorites-real-pg.helpers";
+import { CreateCapabilityVersions1790000000253 } from "../src/migrations/1790000000253-CreateCapabilityVersions";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../src/migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
+import { AddMemoryEpisodeKind1790000000260 } from "../src/migrations/1790000000260-AddMemoryEpisodeKind";
+import { AddMemoryImportanceAndStatus1790000000288 } from "../src/migrations/1790000000288-AddMemoryImportanceAndStatus";
+import { AddMemoryPendingReviewStatus1790000000291 } from "../src/migrations/1790000000291-AddMemoryPendingReviewStatus";
+import { AddMemoryVitality1790000000341 } from "../src/migrations/1790000000341-AddMemoryVitality";
+import { AddAgentSessionAssignedToUser1790000000376 } from "../src/migrations/1790000000376-AddAgentSessionAssignedToUser";
+import { AddAgentSessionAutoResumeCount1790000000074 } from "../src/migrations/1790000000074-AddAgentSessionAutoResumeCount";
+import { AddAgentContextFoldLedger1790000000086 } from "../src/migrations/1790000000086-AddAgentContextFoldLedger";
+import { AddBacklogReenqueueCount1790000000099 } from "../src/migrations/1790000000099-AddBacklogReenqueueCount";
+import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
+import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
 
 jest.setTimeout(180_000);
 
@@ -207,6 +219,18 @@ beforeAll(async () => {
     new CreateEmployeeGrantRequest1790000000222(),
     new CreateEmployeeFavorite1790000000223(),
     new AddCapabilityContentHash1790000000248(),
+    new CreateCapabilityVersions1790000000253(),
+    new AddEmployeeAppointmentsAndLifecycle1790000000382(),
+    new AddMemoryEpisodeKind1790000000260(),
+    new AddMemoryImportanceAndStatus1790000000288(),
+    new AddMemoryPendingReviewStatus1790000000291(),
+    new AddMemoryVitality1790000000341(),
+    new AddAgentSessionAssignedToUser1790000000376(),
+    new AddAgentSessionAutoResumeCount1790000000074(),
+    new AddAgentContextFoldLedger1790000000086(),
+    new AddBacklogReenqueueCount1790000000099(),
+    new AddSubagentTimeoutAt1790000000337(),
+    new AddAgentSessionTitleMeta1790000000347(),
   ]) {
     await migration.up(h.qr);
   }

@@ -503,9 +503,9 @@ export default function UserManagementPage() {
       width: 250,
       fixed: 'right' as const,
       render: (_: unknown, record: User) => (
-        // R346：四个入口挤在固定 250px 操作列——统一收紧 Space/内边距，
-        // 离职入口走图标「更多」菜单（文字项在弹层，不占列宽）。
-        <Space size={4}>
+        // 加入本地文件访问后，五个入口在窄列按需换行，避免溢出撑大
+        // scrollWidth，导致横滚到最右时固定操作列与可视区右缘错位。
+        <Space size={4} wrap>
           <Button
             type="link"
             size="small"

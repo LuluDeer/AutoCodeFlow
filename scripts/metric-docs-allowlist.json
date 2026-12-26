@@ -35,6 +35,153 @@
       "reason": "Admin Web 的 localStorage 键名（值为 'true' 时走外网 API），不是指标",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_r40",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_r44",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_r46",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_r51_replica",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w17_verify",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w18_verify",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w19_verify",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w20_verify",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w21_verify",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w3_notify",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w3_touch",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w4_bulk",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w4_change",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w4_duty",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w4_llm",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w4_mem",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w4_plan",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w4_preset",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w4_todo",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w4_transfer",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "name": "autoflow_w5_pins",
+      "kind": "non-metric",
+      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
     }
   ]
 }

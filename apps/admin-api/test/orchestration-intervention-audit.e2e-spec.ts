@@ -55,6 +55,7 @@ import { OrchestrationNodeRun } from "../src/modules/orchestration/entities/orch
 import { OrchestrationRun } from "../src/modules/orchestration/entities/orchestration-run.entity";
 import { OrchestrationTraceSpan } from "../src/modules/orchestration/entities/orchestration-trace-span.entity";
 import { OrchestrationInterventionService } from "../src/modules/orchestration/intervention/orchestration-intervention.service";
+import { AddAuditLogHashChain1790000000379 } from "../src/migrations/1790000000379-AddAuditLogHashChain";
 
 function readRootEnv(): Record<string, string> {
   const file = path.resolve(__dirname, "../../../.env");
@@ -335,6 +336,7 @@ beforeAll(async () => {
       new CreateAgentCheckpoint1790000000245(),
       new CreateOrchestrationTraceSpan1790000000246(),
       new AuditLogsAppendOnlyGuard1790000000006(),
+      new AddAuditLogHashChain1790000000379(),
     ]) {
       await migration.up(qr);
     }

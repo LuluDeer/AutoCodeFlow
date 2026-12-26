@@ -12,7 +12,9 @@ describe("OrchestrationRunController · run 详情追加只读等待面", () => 
   const NODE_ID = "22222222-2222-2222-2222-222222222222";
   const NODE_RUN_ID = "33333333-3333-3333-3333-333333333333";
   const T0 = new Date("2026-12-26T07:30:00.000Z");
-  const FUTURE = new Date("2026-12-26T08:30:00.000Z");
+  // 不注入时钟的用例按真实墙上时钟判 overdue：FUTURE 必须离当前足够远，
+  // 写死近期时刻会随日期推移过期，把 overdue=false 变成定时炸弹。
+  const FUTURE = new Date("2099-01-01T00:00:00.000Z");
   const PAST = new Date("2026-12-26T07:59:59.999Z");
 
   /** controller 用例走真实系统时钟（不注入 now），逾期判定用足够早的绝对时刻。 */

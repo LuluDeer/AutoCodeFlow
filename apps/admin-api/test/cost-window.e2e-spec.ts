@@ -120,9 +120,9 @@ describe("Cost conversion follows stats time window (real PG e2e)", () => {
 
   /**
    * createdAt 直接 INSERT 指定（@CreateDateColumn 的库默认 now() 被显式值覆盖）。
-   * 必须显式 $7::timestamptz：agent_steps.createdAt 是 timestamp without time zone，
-   * 若把 JS Date 直接交给 pg 驱动，它会按进程本地时区（+08）序列化成墙上时间，
-   * 库里存成 10:xx 而非 ISO 的 02:xx，边界测试就会假红（真 PG 实测）。
+   * agent_steps.createdAt 是 timestamp without time zone。用 timestamptz 写入时，
+   * PG 和 DEFAULT now() 一样按会话时区落墙钟值。读回时先按同一时区还原时刻，
+   * 再转成 UTC 比较；直接 AT TIME ZONE 'UTC' 会把本地墙钟误认成 UTC。
    */
   const insertStep = async (
     sessionId: string,
@@ -280,7 +280,7 @@ describe("Cost conversion follows stats time window (real PG e2e)", () => {
     // 副作用对账：真库里确有 4 行本 runId 的 step，且 createdAt 按造数分布落库。
     const rows = await rowsOf(
       `SELECT provider,
-              to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS iso
+              to_char("createdAt"::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS iso
          FROM agent_steps WHERE "sessionId" = ANY($1::uuid[])
         ORDER BY provider, seq`,
       [sessionIds],
@@ -337,10 +337,10 @@ describe("Cost conversion follows stats time window (real PG e2e)", () => {
   });
 
   it("④ ISO 边界：createdAt 恰等于 from / to 的两行都被纳入 → 2.0（闭区间）", async () => {
-    // 副作用对账：两行的真实 createdAt 就是 from / to 的 UTC 墙上时间，不是 8 小时偏移值。
+    // 副作用对账：会话墙钟还原出的两个时刻应当精确落在闭区间端点。
     const boundaryRows = await rowsOf(
       `SELECT seq,
-              to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS iso
+              to_char("createdAt"::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS iso
          FROM agent_steps WHERE "sessionId" = $1 ORDER BY seq`,
       [sessionC],
     );

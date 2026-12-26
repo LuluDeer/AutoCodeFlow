@@ -2,8 +2,8 @@
  * Wave 42 DESK-1：Quick-Ask / Spotlight 悬浮启动器窗口（主进程）。
  *
  * 形态：
- *  · 预创建（hidden）的 frameless 单例 BrowserWindow，加载入口页的 `#quick-ask` 路由；
- *    首次 show()/hide() 只切可见性，零创建延迟；
+ *  · 启用热键时预创建（hidden）的 frameless 单例 BrowserWindow，加载入口页的
+ *    `#quick-ask` 路由；运行中首次启用也可由热键按需创建；
  *  · 窗口安全基线对齐 window-manager 的 hardenWindow + sharedWebPreferences：
  *    同一 preload / sandbox / contextIsolation / 导航白名单 / 弹窗与 webview 拒绝；
  *    创建前调用 installSessionPermissionPolicy()（与主窗同一 session 权限闸门）；
@@ -16,6 +16,7 @@
 import { BrowserWindow, app, nativeTheme, screen, type Rectangle } from 'electron';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
+import { getQuickAskShortcutStatus } from './global-shortcut';
 import log from './logger';
 import { isAllowedNavigation } from './navigation-policy';
 import { windowBackground } from './theme-colors';
@@ -39,7 +40,6 @@ export interface QuickAskWorkArea {
 export type QuickAskBounds = QuickAskWorkArea;
 
 let quickAskWindow: BrowserWindow | null = null;
-let quickAskQuitting = false;
 let quickAskLifecycleHooked = false;
 
 function rendererBaseUrl(): string | null {
@@ -159,12 +159,9 @@ function positionOnCursorDisplay(win: BrowserWindow): void {
 function installQuickAskLifecycleHook(): void {
   if (quickAskLifecycleHooked) return;
   quickAskLifecycleHooked = true;
-  app.on('before-quit', () => {
-    quickAskQuitting = true;
-  });
-  app.on('will-quit', () => {
-    destroyQuickAskWindow();
-  });
+  // Windows 在关闭所有窗口时遇到 closable:false 会取消退出，根本到不了 will-quit。
+  // 每次尝试退出都先销毁；若其他监听器阻止退出，热键仍能按需重建。
+  app.on('before-quit', destroyQuickAskWindow);
 }
 
 /** 创建（或返回已有）隐藏的 Quick-Ask 窗口；只能在 app ready 之后调用。 */
@@ -204,14 +201,13 @@ export function ensureQuickAskWindow(): BrowserWindow | null {
 
     // 未置顶时失焦即自动收起（devtools 打开期间不抢焦点隐藏，便于调试）。
     win.on('blur', () => {
-      if (quickAskQuitting || win.isDestroyed()) return;
+      if (win.isDestroyed()) return;
       if (win.isAlwaysOnTop()) return;
       if (win.webContents.isDevToolsOpened()) return;
       if (win.isVisible()) win.hide();
     });
     // closable:false 兜底：任何程序化 close 也转成隐藏；真正退出时 destroy 不走 close。
     win.on('close', (event) => {
-      if (quickAskQuitting) return;
       event.preventDefault();
       if (!win.isDestroyed()) win.hide();
     });
@@ -242,18 +238,17 @@ export function ensureQuickAskWindow(): BrowserWindow | null {
   }
 }
 
-/** 预创建隐藏窗口（app 未 ready 时延后到 ready 再创建）。 */
+/** 仅为已启用的热键预热，避免未启用时隐藏窗抢占首窗并常驻渲染进程。 */
 export function preloadQuickAskWindow(): void {
   if (quickAskWindow && !quickAskWindow.isDestroyed()) return;
   if (app.isReady()) {
-    ensureQuickAskWindow();
+    // 注册恢复在 whenReady 微任务中执行，此处看已落盘的 enabled，而非 registered。
+    if (getQuickAskShortcutStatus().enabled) ensureQuickAskWindow();
     return;
   }
   void app
     .whenReady()
-    .then(() => {
-      ensureQuickAskWindow();
-    })
+    .then(preloadQuickAskWindow)
     .catch((error: unknown) => {
       log.warn(
         `[quick-ask] app.whenReady before preload failed: ${
@@ -302,7 +297,7 @@ export function hideQuickAskWindow(): void {
 }
 
 /**
- * 切换 quick-ask 可见性（零延迟：预创建隐藏窗口，只切可见性/聚焦）。
+ * 切换 quick-ask 可见性（优先使用预热窗口，否则按需创建）。
  * 可见且已聚焦 → 隐藏；可见但未聚焦（置顶场景）→ 拉回焦点；隐藏 → 按光标屏定位后展示。
  */
 export function toggleQuickAskWindow(): void {

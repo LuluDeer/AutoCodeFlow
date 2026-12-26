@@ -241,7 +241,7 @@ export default function CostAttributionSnapshotsPanel() {
           type="error"
           showIcon
           style={{ marginBottom: 16 }}
-          message={t('costAttribution.snapshot.loadFailed', { error })}
+          title={t('costAttribution.snapshot.loadFailed', { error })}
           action={
             <Button size="small" onClick={() => void reload()}>
               {t('costAttribution.action.retry')}
@@ -273,7 +273,7 @@ export default function CostAttributionSnapshotsPanel() {
             : t('costAttribution.snapshot.drawerTitlePlain')
         }
         open={Boolean(selected)}
-        width={960}
+        size={960}
         onClose={() => setSelected(null)}
         destroyOnHidden
       >
@@ -284,7 +284,7 @@ export default function CostAttributionSnapshotsPanel() {
                 type="warning"
                 showIcon
                 style={{ marginBottom: 16 }}
-                message={t('costAttribution.snapshot.lowerBoundAlert')}
+                title={t('costAttribution.snapshot.lowerBoundAlert')}
                 description={t('costAttribution.snapshot.lowerBoundDescription', {
                   count: detailSummary?.unpricedCalls ?? 0,
                   coverage: formatCoverage(detailSummary?.unpricedCoverage ?? 0),

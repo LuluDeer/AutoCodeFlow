@@ -1,11 +1,14 @@
 /**
  * C10（Wave 26）：员工快捷键动作 + 系统热键桥纯逻辑自检。
- * 直接 Node ESM import .ts（Node 26 类型擦除），不依赖 React/DOM。
+ * Node ESM 导入纯逻辑；设置页用 React 服务端渲染核对双槽位，不启动 Electron。
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
 import {
   DEFAULT_SHORTCUT_BINDINGS,
   SHORTCUT_ACTIONS,
@@ -249,9 +252,28 @@ const sectionSrc = readFileSync(resolve(here, '../pages/settings/ShortcutSetting
 ok(sectionSrc.includes('GlobalShortcutToggle') && sectionSrc.includes('<GlobalShortcutToggle'),
   '设置页快捷键分区挂载系统热键开关');
 const toggleSrc = readFileSync(resolve(here, '../pages/settings/GlobalShortcutToggle.tsx'), 'utf8');
-ok(toggleSrc.includes('global-shortcut-status') && toggleSrc.includes('global-shortcut-warning'),
-  '设置页有状态与冲突提示锚点');
 ok(toggleSrc.includes('resolveGlobalShortcutBridge') && toggleSrc.includes('unavailable'),
   '设置页缺桥时显示不可用');
+
+// ⑨ 双槽位按行生成 data-testid，检查实际渲染结果而非源码里的字符串拼接方式。
+const modules = {
+  react: await import('react'),
+  'react/jsx-runtime': await import('react/jsx-runtime'),
+  '../../shortcuts/global-shortcut-bridge': await import('./global-shortcut-bridge.ts'),
+  '../../ui': { Switch: ({ id, disabled }) => createElement('button', { id, disabled }) },
+};
+const toggleModule = {};
+const { outputText } = ts.transpileModule(toggleSrc, {
+  fileName: 'GlobalShortcutToggle.tsx',
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
+});
+new Function('exports', 'require', outputText)(toggleModule, (id) => modules[id]);
+const html = renderToStaticMarkup(createElement(toggleModule.default, { locale: 'zh' }));
+for (const prefix of ['global-shortcut', 'quick-ask-shortcut']) {
+  eq(html.split(`data-testid="${prefix}-status"`).length - 1, 1, `${prefix} 具有独立且唯一的状态锚点`);
+  ok(html.includes(`data-testid="${prefix}-toggle"`), `${prefix} 具有独立的开关`);
+}
+ok(/data-testid="global-shortcut-warning"[^>]*>[^<]*冲突[^<]*自动恢复为关闭/.test(html),
+  '设置页冲突提示保留原锚点，且说明启用失败会回滚');
 
 console.log(`employee-shortcuts.selftest: ${checked} assertions passed`);

@@ -22,8 +22,22 @@ import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/
 import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000000217-AddThreadSystemPrincipal";
 import { CreateEmployeeTaskBoard1790000000226 } from "../src/migrations/1790000000226-CreateEmployeeTaskBoard";
 import { CreateEmployeeLocalFileAccess1790000000229 } from "../src/migrations/1790000000229-CreateEmployeeLocalFileAccess";
+import { AddEmployeeLocalFileAccessScope1790000000361 } from "../src/migrations/1790000000361-AddEmployeeLocalFileAccessScope";
 import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
 import { randomUUID } from "node:crypto";
+import { CreateCapabilityVersions1790000000253 } from "../src/migrations/1790000000253-CreateCapabilityVersions";
+import { AddUserDepartmentAndCostSnapshots1790000000378 } from "../src/migrations/1790000000378-AddUserDepartmentAndCostSnapshots";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../src/migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
+import { AddMemoryEpisodeKind1790000000260 } from "../src/migrations/1790000000260-AddMemoryEpisodeKind";
+import { AddMemoryImportanceAndStatus1790000000288 } from "../src/migrations/1790000000288-AddMemoryImportanceAndStatus";
+import { AddMemoryPendingReviewStatus1790000000291 } from "../src/migrations/1790000000291-AddMemoryPendingReviewStatus";
+import { AddMemoryVitality1790000000341 } from "../src/migrations/1790000000341-AddMemoryVitality";
+import { AddAgentSessionAssignedToUser1790000000376 } from "../src/migrations/1790000000376-AddAgentSessionAssignedToUser";
+import { AddAgentSessionAutoResumeCount1790000000074 } from "../src/migrations/1790000000074-AddAgentSessionAutoResumeCount";
+import { AddAgentContextFoldLedger1790000000086 } from "../src/migrations/1790000000086-AddAgentContextFoldLedger";
+import { AddBacklogReenqueueCount1790000000099 } from "../src/migrations/1790000000099-AddBacklogReenqueueCount";
+import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
+import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
 
 function readRootEnv(): Record<string, string> {
   const file = path.resolve(__dirname, "../../../.env");
@@ -55,13 +69,13 @@ export async function initSchema(qr: QueryRunner): Promise<void> {
   await qr.query(`SET search_path TO "${SCHEMA}", public`);
   await qr.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
   await qr.query(
-    `CREATE TABLE "users" ("id" int PRIMARY KEY,"username" varchar(64),"email" varchar(128),"isActive" boolean NOT NULL DEFAULT true,"sessionVersion" int NOT NULL DEFAULT 0)`,
+    `CREATE TABLE "users" ("id" int PRIMARY KEY,"username" varchar(64),"email" varchar(128),"isActive" boolean NOT NULL DEFAULT true,"sessionVersion" int NOT NULL DEFAULT 0,"department" varchar(128) NULL)`,
   );
   await qr.query(
     `CREATE TABLE "refresh_tokens" ("id" serial PRIMARY KEY,"jti" varchar(64) UNIQUE NOT NULL,"userId" int NOT NULL,"revoked" boolean NOT NULL DEFAULT false,"expiresAt" timestamptz NOT NULL,"userAgent" varchar(256),"ip" varchar(64),"createdAt" timestamp NOT NULL DEFAULT now())`,
   );
   await qr.query(
-    `CREATE TABLE "agent_sessions" ("id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),"kind" varchar(32),"status" varchar(16),"title" varchar(256),"triggerSource" varchar(32),"createdBy" varchar(64),"contextJson" jsonb,"scopeJson" jsonb,"budgetJson" jsonb,"errorMessage" text,"createdAt" timestamptz NOT NULL DEFAULT now(),"updatedAt" timestamptz NOT NULL DEFAULT now())`,
+    `CREATE TABLE "agent_sessions" ("id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),"kind" varchar(32),"status" varchar(16),"waitingFor" varchar(255),"title" varchar(256),"triggerSource" varchar(32),"createdBy" varchar(64),"contextJson" jsonb,"scopeJson" jsonb,"budgetJson" jsonb,"errorMessage" text,"createdAt" timestamptz NOT NULL DEFAULT now(),"updatedAt" timestamptz NOT NULL DEFAULT now())`,
   );
   await qr.query(
     `CREATE TABLE "executors" ("id" uuid PRIMARY KEY DEFAULT gen_random_uuid())`,
@@ -78,8 +92,22 @@ export async function initSchema(qr: QueryRunner): Promise<void> {
     new AddThreadSystemPrincipal1790000000217(),
     new CreateEmployeeTaskBoard1790000000226(),
     new CreateEmployeeLocalFileAccess1790000000229(),
+    new AddEmployeeLocalFileAccessScope1790000000361(),
     new AddEmployeeClone1790000000231(),
     new AddCapabilityContentHash1790000000248(),
+    new CreateCapabilityVersions1790000000253(),
+    new AddUserDepartmentAndCostSnapshots1790000000378(),
+    new AddEmployeeAppointmentsAndLifecycle1790000000382(),
+    new AddMemoryEpisodeKind1790000000260(),
+    new AddMemoryImportanceAndStatus1790000000288(),
+    new AddMemoryPendingReviewStatus1790000000291(),
+    new AddMemoryVitality1790000000341(),
+    new AddAgentSessionAssignedToUser1790000000376(),
+    new AddAgentSessionAutoResumeCount1790000000074(),
+    new AddAgentContextFoldLedger1790000000086(),
+    new AddBacklogReenqueueCount1790000000099(),
+    new AddSubagentTimeoutAt1790000000337(),
+    new AddAgentSessionTitleMeta1790000000347(),
   ];
   for (const migration of migrations) await migration.up(qr);
 }

@@ -435,6 +435,11 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
       switch (path) {
         case '/api/auth/profile': return reply(route, { id: 7, username: '值班员', role: accountRole });
         case '/api/projects': case '/api/metrics/failures': return reply(route, []);
+        // 收件箱主动汇报面板的员工下拉：ADMIN / USER 均可读，USER 仅见 id/name/status。
+        // 只登记下拉请求的第一页；空名册不触发默认选中员工后的汇报、静音查询。
+        case '/api/employees':
+          if (q.size !== 2 || q.get('page') !== '1' || q.get('pageSize') !== '100') return block('意外的员工列表查询');
+          return reply(route, { data: [], total: 0, page: 1, pageSize: 100 });
         case '/api/app-deployments/approvals/pending': return reply(route, { data: [], total: 0 });
         // R278：顶栏徽标唯一计数源（AgentInboxCountsResponseDto，扁平、非 {counts} 包裹）。
         // 全 0 是安全空值；failedWindowHours 必须正数（0 会退化成默认窗口的运动量）。

@@ -1,3 +1,4 @@
+/* ALLOW: A2A 任务服务构造器 9 参：任务/回调/审计/网关等既有模块的仓储注入，聚合成 options 对象属独立 DI 重构。 */
 import { randomUUID } from "crypto";
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";

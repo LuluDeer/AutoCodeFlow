@@ -65,6 +65,17 @@ import { AgentApprovalsService } from "../src/modules/agent/runtime/agent-approv
 import { AgentBudgetService } from "../src/modules/agent/runtime/agent-budget.service";
 import { SOP_CLARIFY_PORT } from "../src/modules/agent/tools/sop-clarify.port";
 import { SopService } from "../src/modules/sop/sop.service";
+import { AddUserDepartmentAndCostSnapshots1790000000378 } from "../src/migrations/1790000000378-AddUserDepartmentAndCostSnapshots";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../src/migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
+import { AddMemoryEpisodeKind1790000000260 } from "../src/migrations/1790000000260-AddMemoryEpisodeKind";
+import { AddMemoryImportanceAndStatus1790000000288 } from "../src/migrations/1790000000288-AddMemoryImportanceAndStatus";
+import { AddMemoryPendingReviewStatus1790000000291 } from "../src/migrations/1790000000291-AddMemoryPendingReviewStatus";
+import { AddMemoryVitality1790000000341 } from "../src/migrations/1790000000341-AddMemoryVitality";
+import { AddAgentSessionAssignedToUser1790000000376 } from "../src/migrations/1790000000376-AddAgentSessionAssignedToUser";
+import { AddTaskExecutionsClaimAck1790000000367 } from "../src/migrations/1790000000367-AddTaskExecutionsClaimAck";
+import { AddExecutionDispatchOverride1790000000374 } from "../src/migrations/1790000000374-AddExecutionDispatchOverride";
+import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
+import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
 
 jest.setTimeout(180_000);
 
@@ -110,7 +121,6 @@ const migrations = [
   new AddAgentSessionCreatedBy1790000000078(),
   new AddAgentContextFoldLedger1790000000086(),
   new AddBacklogReenqueueCount1790000000099(),
-  new AddAgentSessionReviewDedup1790000000206(),
   new AddEmployeeTables1790000000209(),
   new AddEmployeeManagerGrade1790000000235(),
   new AddDigitalEmployeePhase1Tables1790000000211(),
@@ -120,6 +130,18 @@ const migrations = [
   new CreateSystemEmployeeGrants1790000000216(),
   new AddThreadSystemPrincipal1790000000217(),
   new AddEmployeeClone1790000000231(),
+  new AddUserDepartmentAndCostSnapshots1790000000378(),
+  new AddEmployeeAppointmentsAndLifecycle1790000000382(),
+  new AddMemoryEpisodeKind1790000000260(),
+  new AddMemoryImportanceAndStatus1790000000288(),
+  new AddMemoryPendingReviewStatus1790000000291(),
+  new AddMemoryVitality1790000000341(),
+  new AddAgentSessionAssignedToUser1790000000376(),
+  new AddTaskExecutionsClaimAck1790000000367(),
+  new AddExecutionDispatchOverride1790000000374(),
+  new AddSubagentTimeoutAt1790000000337(),
+  new AddAgentSessionTitleMeta1790000000347(),
+  new AddAgentSessionReviewDedup1790000000206(),
 ];
 
 let admin: DataSource;

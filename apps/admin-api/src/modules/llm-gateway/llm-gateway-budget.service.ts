@@ -516,7 +516,9 @@ export class LlmGatewayBudgetService {
           WHERE "apiKeyId" = $1`;
     const rows: unknown = await this.logRepo.query(
       sql,
-      start ? [apiKeyId, start.toISOString()] : [apiKeyId],
+      // createdAt 为 timestamptz：直接传 Date 参数，由 pg 驱动按进程墙钟序列化（与 DEFAULT now() 同口径），
+      // 不再手工 toISOString() 绑定到原始 SQL 参数上（check-timestamp-caliber 守卫）。
+      start ? [apiKeyId, start] : [apiKeyId],
     );
     if (!Array.isArray(rows) || rows.length === 0) return 0n;
     return safeMicroUsd(

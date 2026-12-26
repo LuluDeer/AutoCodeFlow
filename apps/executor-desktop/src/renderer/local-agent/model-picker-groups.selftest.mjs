@@ -467,7 +467,13 @@ try {
   const landingSrc = readFileSync(resolve(here, 'components', 'WorkbenchLanding.tsx'), 'utf8');
   const helperSrc = readFileSync(resolve(here, 'model-picker-groups.ts'), 'utf8');
   const match = (src, re, msg) => { ok(re.test(src), msg); };
-  match(landingSrc, /import \{ modelPickerGroups \} from '\.\.\/model-picker-groups';/, 'WorkbenchLanding 引入 modelPickerGroups');
+  // Wave 43（R78）：WorkbenchLanding 的 picker 改走混合分组入口 buildHybridPickerSections
+  // （其内部对「本机直连」段仍调用 modelPickerGroups），直接 import 的锚点随之改为混合入口。
+  match(
+    landingSrc,
+    /import \{[^}]*buildHybridPickerSections,[^}]*\} from '\.\.\/model-picker-groups';/s,
+    'WorkbenchLanding 从 model-picker-groups 引入 buildHybridPickerSections',
+  );
   match(landingSrc, /buildHybridPickerSections\(\{/, 'picker 复用 buildHybridPickerSections 构建混合分组');
   match(landingSrc, /models,\s+currentModel: currentModel \?\? model,/, 'picker 用真实模型列表 + 当前模型调用纯函数');
   match(landingSrc, /filterHybridPickerSections\(/, 'picker 支持搜索过滤');

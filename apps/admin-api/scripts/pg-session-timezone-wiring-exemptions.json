@@ -8,6 +8,16 @@
  ],
  "exemptions": [
   {
+   "file": "apps/admin-api/src/modules/agent-plan/__tests__/agent-plan.service.spec.ts",
+   "kind": "test-fixture",
+   "reason": "计划卡单测使用未初始化的 DataSource 构造仓储替身，不建立数据库连接。"
+  },
+  {
+   "file": "apps/admin-api/src/modules/cost-attribution/__tests__/cost-attribution-steps-boundaries.spec.ts",
+   "kind": "test-fixture",
+   "reason": "成本汇总单测对未初始化的 DataSource.query 注入内存结果，不建立数据库连接。"
+  },
+  {
    "file": "apps/admin-api/scripts/export-openapi.ts",
    "kind": "script-no-connect",
    "reason": "OpenAPI 导出脚本：`manualInitialization: true` + `retryAttempts: 0`，仅注册元数据、从不建立真实连接，会话时区参数无对象可钉"

@@ -481,7 +481,7 @@ describe("CostAttributionSnapshotService", () => {
     // 非 Leader：handleMonthlySnapshot 直接跳过，不写库
     const nonLeaderGate = {
       isLeader: false,
-    } as unknown as import("../../common/leader-gate/leader-gate.service").LeaderGateService;
+    } as unknown as import("../../../common/leader-gate/leader-gate.service").LeaderGateService;
     const followerSvc = new CostAttributionSnapshotService(
       ds,
       attribution,

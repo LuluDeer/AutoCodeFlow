@@ -499,7 +499,13 @@ describeWithPg("P4-B fork/join + 干预（真实 PG · 243-246）", () => {
     // 预算码 + 稳定 reason）；事实面与旧行为一致：整批回滚、零残留。
     expect(res.status).toBe(409);
     expect(res.body.errorCode).toBe("EMPLOYEE_BUDGET_EXHAUSTED");
-    expect(res.body.params.layer).toBe("run");
+    // budget-rejection 归一：layer 恒为闸层 employee_budget；scope/scopeId 才是
+    // 判出 deny 的那一层（run 级上限 ⇒ run + runId）。
+    expect(res.body.params.layer).toBe("employee_budget");
+    expect(res.body.params.scope).toBe("run");
+    expect(res.body.params.scopeId).toBe(
+      res.body.params.runId ?? res.body.params.scopeId,
+    );
     expect(res.body.params.reason).toBe(RUN_BUDGET_REASONS.exceeded);
     expect(res.body.params.requestedRu).toBe("3.0000");
     expect(

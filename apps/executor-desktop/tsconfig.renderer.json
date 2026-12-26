@@ -33,10 +33,10 @@
     // main 侧共用代码会用到）。react 的类型走 import 解析，不依赖全局注入。
     // 若不写这一行，node_modules/@types 下任意包都会成为全局，检查面不可控。
     "types": ["node"],
-    "baseUrl": ".",
     // 与 vite.renderer.config.ts 的 alias 对齐（@ → src/renderer，@autocodeflow/workbench-ui → packages/workbench-ui/src）
+    // 未设 baseUrl：paths 相对本 tsconfig 所在目录解析（TS 4.1+ 无需 baseUrl，TS 6.0 弃用 / TS 7.0 移除）
     "paths": {
-      "@/*": ["src/renderer/*"],
+      "@/*": ["./src/renderer/*"],
       "@autocodeflow/workbench-ui": ["../../packages/workbench-ui/src/index.ts"],
       "@autocodeflow/workbench-ui/*": ["../../packages/workbench-ui/src/*"],
       "react": ["./node_modules/@types/react/index.d.ts"],

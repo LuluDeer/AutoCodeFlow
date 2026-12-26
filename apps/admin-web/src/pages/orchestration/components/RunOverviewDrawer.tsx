@@ -97,8 +97,8 @@ function ToolCallsBlock({ t, segment }: { t: TFunction; segment: OverviewSegment
       {data ? (
         <div>
           <Field label={t('orch.overview.toolCalls.total')} value={String(data.total)} />
-          <Field label={t('orch.overview.toolCalls.byStatus')} value={entries(data.byStatus).join('，') || '—'} />
-          <Field label={t('orch.overview.toolCalls.byTier')} value={entries(data.byTier).join('，') || '—'} />
+          <Field label={t('orch.overview.toolCalls.byStatus')} value={entries(data.byStatus).join(t('common.listSep.comma')) || '—'} />
+          <Field label={t('orch.overview.toolCalls.byTier')} value={entries(data.byTier).join(t('common.listSep.comma')) || '—'} />
         </div>
       ) : null}
     </section>

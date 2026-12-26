@@ -751,7 +751,7 @@ describe("EmployeeDelegationService", () => {
       errorCode: "DELEGATION_BACKLOG_FULL",
       params: { limit: 20, count: 20 },
     });
-    const err = await propose(ALICE).catch((e: unknown) => e as AppError);
+    const err = (await propose(ALICE).catch((e: unknown) => e)) as AppError;
     expect(err.getStatus()).toBe(429);
     expect(repos.delegations).toHaveLength(before);
   });

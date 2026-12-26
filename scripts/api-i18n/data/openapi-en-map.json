@@ -2064,7 +2064,7 @@
   "展示名": "Display name",
   "展示名称": "Display name",
   "展示名（≤256 字符）": "Display name (up to 256 characters)",
-  "展示名；查不到归属时为「无项目」/「未分组」": "Display label; falls back to '无项目' / '未分组' when unattributed",
+  "展示名；查不到归属时为「无项目」/「未分组」": "Display label; falls back to \"Unattributed\" / \"Ungrouped\" when no project/group matches",
   "展示标题（缺失时由服务层回填可读兜底）": "Display title (the service backfills a readable fallback when missing)",
   "属主用户 ID": "Owner user id",
   "属主用户 ID（整数）。null = 系统级订阅（由 ADMIN 管理，对所有管理员可见，并为排查问题向所有用户开放读权限）。": "Owner user ID (integer). null = system-level subscription (managed by ADMIN, visible to all administrators, and readable by all users for troubleshooting).",
@@ -5743,5 +5743,7 @@
   "执行器心跳上报的日志保留天数（null = 未上报）": "Log retention days reported by the executor heartbeat (null = not reported)",
   "执行器本地最早保留日志时间（null = 未上报或无文件）": "Earliest retained log time on the executor (null = not reported or no files)",
   "配方英文展示名（英文界面用）": "Recipe display name in English (for English UI)",
-  "配方英文说明（英文界面用）": "Recipe description in English (for English UI)"
+  "配方英文说明（英文界面用）": "Recipe description in English (for English UI)",
+  "pull 领取回执时刻（执行器确认接单）；null 表示从未收到回执，与 claimedAttemptSeq 同批写入": "pull claim acknowledgement timestamp (the executor confirmed acceptance); null means no acknowledgement was ever received; written together with claimedAttemptSeq",
+  "回执对应的尝试世代（与 attemptSeq 相等才表示本次尝试已 ack，重投后旧回执自动失效）；null 表示从未收到回执": "attempt generation the acknowledgement belongs to (equal to attemptSeq only when this attempt has been acked; stale acknowledgements automatically stop matching after a re-dispatch); null means no acknowledgement was ever received"
 }

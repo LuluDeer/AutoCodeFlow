@@ -96,7 +96,7 @@ function build(
   options: {
     run?: unknown;
     session?: unknown;
-    sessionRows?: unknown;
+    sessionRows?: unknown[];
     toolCount?: number;
     toolStatusRows?: unknown[];
     toolTierRows?: unknown[];

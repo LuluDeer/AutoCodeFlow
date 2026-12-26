@@ -6,6 +6,7 @@
  */
 import type { Response } from "express";
 
+import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../users/entities/user.entity";
 import type { KbDoc } from "../entities/kb-doc.entity";
 import { KbDocController } from "../kb-doc.controller";
@@ -40,12 +41,18 @@ function makeRes() {
   return {
     writableEnded: false,
     setHeader: jest.fn(),
-    write: jest.fn(() => true),
+    write: jest.fn((_chunk: unknown) => true),
     end: jest.fn(),
   };
 }
 
-const user = { id: 22, role: UserRole.USER, username: "u2" };
+const user: AuthUser = {
+  id: 22,
+  role: UserRole.USER,
+  username: "u2",
+  email: "u2@example.com",
+  isActive: true,
+};
 
 describe("KbDocController · GET /kb-docs/export", () => {
   it("md 格式：Markdown 附件头 + 写出 Markdown 正文 + end", async () => {

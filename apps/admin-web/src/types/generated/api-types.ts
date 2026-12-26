@@ -22821,6 +22821,13 @@ export interface components {
             /** @description 本次广播的扇出目标集合：实际接单的执行器行 id（`executors.id`）。null/空 = 未知或不广播（存量行、单播行，或扇出面超过落库上限的广播行）。消费方：stale sweep 活性探测、恢复期逐目标 kill 与占坑释放、产物上传鉴权。 */
             broadcastTargetIds?: string[] | null;
             /**
+             * Format: date-time
+             * @description pull 领取回执时刻（执行器确认接单）；null 表示从未收到回执，与 claimedAttemptSeq 同批写入
+             */
+            claimedAt: string | null;
+            /** @description 回执对应的尝试世代（与 attemptSeq 相等才表示本次尝试已 ack，重投后旧回执自动失效）；null 表示从未收到回执 */
+            claimedAttemptSeq: number | null;
+            /**
              * Format: uuid
              * @description 跨多次触发串联同一业务请求的关联 id。请求未提供时由服务端生成；依赖扇出时继承父执行的关联 id。
              */
@@ -29008,6 +29015,13 @@ export interface components {
             attemptSeq: number;
             /** @description 本次广播的扇出目标集合：实际接单的执行器行 id（`executors.id`）。null/空 = 未知或不广播（存量行、单播行，或扇出面超过落库上限的广播行）。消费方：stale sweep 活性探测、恢复期逐目标 kill 与占坑释放、产物上传鉴权。 */
             broadcastTargetIds?: string[] | null;
+            /**
+             * Format: date-time
+             * @description pull 领取回执时刻（执行器确认接单）；null 表示从未收到回执，与 claimedAttemptSeq 同批写入
+             */
+            claimedAt: string | null;
+            /** @description 回执对应的尝试世代（与 attemptSeq 相等才表示本次尝试已 ack，重投后旧回执自动失效）；null 表示从未收到回执 */
+            claimedAttemptSeq: number | null;
             /**
              * Format: uuid
              * @description 跨多次触发串联同一业务请求的关联 id。请求未提供时由服务端生成；依赖扇出时继承父执行的关联 id。

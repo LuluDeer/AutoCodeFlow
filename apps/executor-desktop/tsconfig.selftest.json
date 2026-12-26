@@ -44,6 +44,7 @@
     "src/main/release-retention.ts",
     "src/main/release-retention.selftest.ts",
     "src/main/main-index.selftest.ts",
+    "src/main/quick-ask-window.selftest.ts",
     "src/main/log-incremental.selftest.ts",
     "src/main/log-tail.selftest.ts",
     "src/main/log-tail-scan.ts",

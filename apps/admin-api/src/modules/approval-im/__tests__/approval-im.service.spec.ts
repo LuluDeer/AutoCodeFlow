@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 
 import { ApprovalImCardService } from "../approval-im.service";
+import { AlertChannel } from "../../notification/notification.service";
 
 function memoryRepo<T extends Record<string, any>>(rows: T[] = []) {
   const state: T[] = [...rows];
@@ -121,7 +122,7 @@ describe("ApprovalImCardService.sendCard", () => {
     const card = await service.sendCard({
       source: "agent_approval",
       id: "ap-1",
-      channel: "dingtalk",
+      channel: AlertChannel.DINGTALK,
     });
     expect(card.status).toBe("pending");
     expect(card.approvalId).toBe("ap-1");

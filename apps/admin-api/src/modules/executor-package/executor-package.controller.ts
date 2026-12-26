@@ -53,7 +53,10 @@ import {
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../common/guards/roles.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
-import { ExecutorPackageService } from "./executor-package.service";
+import {
+  ExecutorPackageService,
+  type ExecutorPushResult,
+} from "./executor-package.service";
 import { PACKAGE_UPLOAD_TMP_DIR } from "./executor-package.service";
 import { ExecutorSharedTokenGuard } from "./executor-shared-token.guard";
 import { ExecutorService } from "../executor/executor.service";
@@ -577,9 +580,7 @@ export class ExecutorPackageController {
   async push(
     @Param("id", ParseUUIDPipe) id: string,
     @Body() body: PushExecutorPackageDto,
-  ): Promise<
-    { executorId: string; address: string; success: boolean; error?: string }[]
-  > {
+  ): Promise<ExecutorPushResult[]> {
     // A-9（执行器域审计 P3）：push 场景专用目标查询（findPushTargets）——
     // 空 executorIds = 全部 ONLINE 全量分页扫描，不再经 findAll() 的列表投影
     //（take=500 最新行、含离线行）：在线机队 > 500 时老机器被静默漏推。

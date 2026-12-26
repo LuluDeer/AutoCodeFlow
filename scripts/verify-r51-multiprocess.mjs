@@ -2,7 +2,8 @@
 /**
  * R51 / Wave 14 (W14-2) —— 双 Nest admin-api 进程副本并发去抖真机断言（第 4 级）
  *
- * 由 scripts/verify-r51-multiprocess.sh 在拉起两个独立 `node dist/main.js` 进程后调用。
+ * 由 scripts/verify-r51-multiprocess.sh 在拉起两个独立 API 副本后调用。
+ * 副本启动与环境隔离由 shell 负责；本脚本只观察现有进程，不启动 API。
  * 所有业务写入均走真实 HTTP API（不直接调 service、不直接 insert 业务表）；
  * DB 仅做只读 SELECT 取证，Redis 仅做只读 KEYS / PTTL 取证。
  *
@@ -69,7 +70,7 @@ const evidence = {
   healthBefore: null,
   healthDetailed: null,
   processModel: {
-    description: '两个完全独立的 OS 进程（各自 node dist/main.js），各自独立内存空间与 PID，仅共享同一 PostgreSQL 库与同一 Redis 实例',
+    description: '两个独立的 Nest API 进程，各自独立内存空间与 PID，仅共享同一 PostgreSQL 库与同一 Redis 实例',
     A: null,
     B: null,
   },

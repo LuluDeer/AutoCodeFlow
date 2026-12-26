@@ -52,6 +52,7 @@ import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000
 import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
 import { CreateEmployeeGrantRequest1790000000222 } from "../src/migrations/1790000000222-CreateEmployeeGrantRequest";
 import { CreateUserNotification1790000000227 } from "../src/migrations/1790000000227-CreateUserNotification";
+import { CreateApprovalDelegations1790000000295 } from "../src/migrations/1790000000295-CreateApprovalDelegations";
 
 import { Employee } from "../src/modules/employee/entities/employee.entity";
 import { EmployeeVersion } from "../src/modules/employee/entities/employee-version.entity";
@@ -90,6 +91,19 @@ import {
   seedUser,
   type DbHarness,
 } from "./employee-grant-request-real-pg.helpers";
+import { CreateCapabilityVersions1790000000253 } from "../src/migrations/1790000000253-CreateCapabilityVersions";
+import { AddAuditLogHashChain1790000000379 } from "../src/migrations/1790000000379-AddAuditLogHashChain";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../src/migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
+import { AddMemoryEpisodeKind1790000000260 } from "../src/migrations/1790000000260-AddMemoryEpisodeKind";
+import { AddMemoryImportanceAndStatus1790000000288 } from "../src/migrations/1790000000288-AddMemoryImportanceAndStatus";
+import { AddMemoryPendingReviewStatus1790000000291 } from "../src/migrations/1790000000291-AddMemoryPendingReviewStatus";
+import { AddMemoryVitality1790000000341 } from "../src/migrations/1790000000341-AddMemoryVitality";
+import { AddAgentSessionAssignedToUser1790000000376 } from "../src/migrations/1790000000376-AddAgentSessionAssignedToUser";
+import { AddAgentSessionAutoResumeCount1790000000074 } from "../src/migrations/1790000000074-AddAgentSessionAutoResumeCount";
+import { AddAgentContextFoldLedger1790000000086 } from "../src/migrations/1790000000086-AddAgentContextFoldLedger";
+import { AddBacklogReenqueueCount1790000000099 } from "../src/migrations/1790000000099-AddBacklogReenqueueCount";
+import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
+import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
 
 jest.setTimeout(180_000);
 
@@ -269,15 +283,21 @@ async function notificationById(
   return rows[0];
 }
 
-async function notificationsForRequest(
+async function decisionNotificationsForRequest(
   h: DbHarness,
   requestId: string,
 ): Promise<NotificationRow[]> {
-  return (await exec(
+  const rows = (await exec(
     h,
     `${NOTIFICATION_SELECT} WHERE "payload"->>'requestId' = $1`,
     [requestId],
   )) as NotificationRow[];
+  // 仅有一名启用的管理员且无委托；提交时就已送达待办，早于审批结果的故障注入。
+  const pending = "employee.grant.request.pending";
+  expect(rows.filter((row) => row.kind === pending)).toMatchObject([
+    { userId: ADMIN_USER.id, payload: { requesterUserId: USER_A.id } },
+  ]);
+  return rows.filter((row) => row.kind !== pending);
 }
 
 async function countAudit(
@@ -293,6 +313,8 @@ async function countAudit(
 
 beforeAll(async () => {
   h = await createDbHarness(SCHEMA);
+  await h.qr.query(`SET search_path TO "${SCHEMA}"`);
+  await createAuditLogsTable(h);
   for (const migration of [
     new CreateCapabilities1790000000103(),
     new AddCapabilityAttestation1790000000107(),
@@ -307,11 +329,24 @@ beforeAll(async () => {
     new AddEmployeeClone1790000000231(),
     new CreateEmployeeGrantRequest1790000000222(),
     new CreateUserNotification1790000000227(),
+    new CreateApprovalDelegations1790000000295(),
     new AddCapabilityContentHash1790000000248(),
+    new CreateCapabilityVersions1790000000253(),
+    new AddAuditLogHashChain1790000000379(),
+    new AddEmployeeAppointmentsAndLifecycle1790000000382(),
+    new AddMemoryEpisodeKind1790000000260(),
+    new AddMemoryImportanceAndStatus1790000000288(),
+    new AddMemoryPendingReviewStatus1790000000291(),
+    new AddMemoryVitality1790000000341(),
+    new AddAgentSessionAssignedToUser1790000000376(),
+    new AddAgentSessionAutoResumeCount1790000000074(),
+    new AddAgentContextFoldLedger1790000000086(),
+    new AddBacklogReenqueueCount1790000000099(),
+    new AddSubagentTimeoutAt1790000000337(),
+    new AddAgentSessionTitleMeta1790000000347(),
   ]) {
     await migration.up(h.qr);
   }
-  await createAuditLogsTable(h);
 
   await seedUser(h, { ...USER_A, password: "p@ss-A-never-in-audit" });
   await seedUser(h, { ...USER_B, password: "p@ss-B-never-in-audit" });
@@ -368,7 +403,7 @@ beforeAll(async () => {
         ],
         synchronize: false,
         installExtensions: false,
-        extra: { max: 4, options: `-c search_path=${SCHEMA},public` },
+        extra: { max: 4, options: `-c search_path=${SCHEMA}` },
       }),
       TypeOrmModule.forFeature([
         Employee,
@@ -445,7 +480,7 @@ describe("R359 站内通知中心 v1 · 真 PG 验收（C1–C3 + 反假绿）",
       grantId,
     });
 
-    const rows = await notificationsForRequest(h!, req.eApproved);
+    const rows = await decisionNotificationsForRequest(h!, req.eApproved);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       userId: USER_A.id,
@@ -498,7 +533,7 @@ describe("R359 站内通知中心 v1 · 真 PG 验收（C1–C3 + 反假绿）",
     const res = await reject(req.fRejected, { note: "暂不开放" }).expect(200);
     expect(res.body).toMatchObject({ id: req.fRejected, status: "rejected" });
 
-    const rows = await notificationsForRequest(h!, req.fRejected);
+    const rows = await decisionNotificationsForRequest(h!, req.fRejected);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       userId: USER_A.id,
@@ -520,7 +555,9 @@ describe("R359 站内通知中心 v1 · 真 PG 验收（C1–C3 + 反假绿）",
     expect(
       await countAudit(h!, "employee.grant.request.reject", req.fRejected),
     ).toBe(1);
-    expect(await notificationsForRequest(h!, req.eApproved)).toHaveLength(1);
+    expect(
+      await decisionNotificationsForRequest(h!, req.eApproved),
+    ).toHaveLength(1);
   });
 
   it("C2 B 隔离 + 标记 A 通知 404/零影响 + A 单条/全部已读 count=0 且幂等", async () => {
@@ -592,9 +629,9 @@ describe("R359 站内通知中心 v1 · 真 PG 验收（C1–C3 + 反假绿）",
     expect((await readRequestRow(h!, req.gFaultApprove))?.status).toBe(
       "approved",
     );
-    expect(await notificationsForRequest(h!, req.gFaultApprove)).toHaveLength(
-      0,
-    );
+    expect(
+      await decisionNotificationsForRequest(h!, req.gFaultApprove),
+    ).toHaveLength(0);
     expect(await notificationRows(h!, USER_A.id)).toHaveLength(
       beforeNotifications.length,
     );
@@ -619,7 +656,9 @@ describe("R359 站内通知中心 v1 · 真 PG 验收（C1–C3 + 反假绿）",
     expect((await readRequestRow(h!, req.hFaultReject))?.status).toBe(
       "rejected",
     );
-    expect(await notificationsForRequest(h!, req.hFaultReject)).toHaveLength(0);
+    expect(
+      await decisionNotificationsForRequest(h!, req.hFaultReject),
+    ).toHaveLength(0);
     expect(await readGrantRows(h!, ids.employeeH, USER_A.id)).toHaveLength(0);
     expect(
       await countAudit(h!, "employee.grant.request.reject", req.hFaultReject),

@@ -385,6 +385,16 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'scim.group_sync': 'audit.action.scim_group_sync',
   'employee.memory.remember': 'audit.action.employee_memory_remember',
   'guardrails.inbound_blocked': 'audit.action.guardrails_inbound_blocked',
+  'agent_eval.alert_rule_create': 'audit.action.agent_eval_alert_rule_create',
+  'agent_eval.alert_rule_update': 'audit.action.agent_eval_alert_rule_update',
+  'agent_eval.judge_run': 'audit.action.agent_eval_judge_run',
+  'agent_eval.schedule_create': 'audit.action.agent_eval_schedule_create',
+  'agent_eval.schedule_delete': 'audit.action.agent_eval_schedule_delete',
+  'agent_eval.schedule_update': 'audit.action.agent_eval_schedule_update',
+  'capability.version.publish_blocked': 'audit.action.capability_version_publish_blocked',
+  'capability.version.security_scan': 'audit.action.capability_version_security_scan',
+  'personal_automation.webhook_token.rotate': 'audit.action.personal_automation_webhook_token_rotate',
+  'task.retryExecution': 'audit.action.task_retryExecution',
 };
 
 /**

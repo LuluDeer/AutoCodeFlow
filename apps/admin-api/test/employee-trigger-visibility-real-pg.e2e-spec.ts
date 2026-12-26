@@ -49,6 +49,7 @@ import { AddAgentSessionReviewDedup1790000000206 } from "../src/migrations/17900
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
 import { AddEmployeeManagerGrade1790000000235 } from "../src/migrations/1790000000235-AddEmployeeManagerGrade";
 import { AddEmployeeTriggers1790000000210 } from "../src/migrations/1790000000210-AddEmployeeTriggers";
+import { CreateEmployeeTriggerRuns1790000000259 } from "../src/migrations/1790000000259-CreateEmployeeTriggerRuns";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
 import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/1790000000213-AddThreadSessionCapabilities";
@@ -60,12 +61,14 @@ import { CreateEmployeeGrantRequest1790000000222 } from "../src/migrations/17900
 import { Employee } from "../src/modules/employee/entities/employee.entity";
 import { EmployeeVersion } from "../src/modules/employee/entities/employee-version.entity";
 import { EmployeeTrigger } from "../src/modules/employee/entities/employee-trigger.entity";
+import { EmployeeTriggerRun } from "../src/modules/employee/entities/employee-trigger-run.entity";
 import { EmployeeGrant } from "../src/modules/employee/entities/employee-grant.entity";
 import { AuditLog } from "../src/modules/audit/entities/audit-log.entity";
 import { EmployeeController } from "../src/modules/employee/employee.controller";
 import { EmployeeService } from "../src/modules/employee/employee.service";
 import { EmployeeVersionService } from "../src/modules/employee/employee-version.service";
 import { EmployeeTriggerService } from "../src/modules/employee/trigger/employee-trigger.service";
+import { EmployeeTriggerRunService } from "../src/modules/employee/trigger/employee-trigger-run.service";
 import { EmployeeTriggerVisibilityService } from "../src/modules/employee/employee-trigger-visibility.service";
 // R352 给 EmployeeController 追加的运营动作依赖：本 spec 只读可见性，空桩仅满足 DI。
 import { EmployeeTriggerControlService } from "../src/modules/employee/employee-trigger-control.service";
@@ -89,6 +92,16 @@ import {
   seedThread,
   type DbHarness,
 } from "./employee-trigger-visibility-real-pg.helpers";
+import { AddUserDepartmentAndCostSnapshots1790000000378 } from "../src/migrations/1790000000378-AddUserDepartmentAndCostSnapshots";
+import { AddAuditLogHashChain1790000000379 } from "../src/migrations/1790000000379-AddAuditLogHashChain";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../src/migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
+import { AddMemoryEpisodeKind1790000000260 } from "../src/migrations/1790000000260-AddMemoryEpisodeKind";
+import { AddMemoryImportanceAndStatus1790000000288 } from "../src/migrations/1790000000288-AddMemoryImportanceAndStatus";
+import { AddMemoryPendingReviewStatus1790000000291 } from "../src/migrations/1790000000291-AddMemoryPendingReviewStatus";
+import { AddMemoryVitality1790000000341 } from "../src/migrations/1790000000341-AddMemoryVitality";
+import { AddAgentSessionAssignedToUser1790000000376 } from "../src/migrations/1790000000376-AddAgentSessionAssignedToUser";
+import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
+import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
 
 jest.setTimeout(180_000);
 
@@ -147,16 +160,17 @@ const runsUrl = (employeeId: string, qs = ""): string =>
 
 beforeAll(async () => {
   h = await createDbHarness(SCHEMA);
+  await createAuditLogsTable(h);
   for (const migration of [
     new AddAgentRuntimeTables1790000000040(),
     new AddAgentSessionAutoResumeCount1790000000074(),
     new AddAgentSessionCreatedBy1790000000078(),
     new AddAgentContextFoldLedger1790000000086(),
     new AddBacklogReenqueueCount1790000000099(),
-    new AddAgentSessionReviewDedup1790000000206(),
     new AddEmployeeTables1790000000209(),
     new AddEmployeeManagerGrade1790000000235(),
     new AddEmployeeTriggers1790000000210(),
+    new CreateEmployeeTriggerRuns1790000000259(),
     new AddDigitalEmployeePhase1Tables1790000000211(),
     new CreateAuditAction1790000000212(),
     new AddThreadSessionCapabilities1790000000213(),
@@ -164,10 +178,20 @@ beforeAll(async () => {
     new CreateSystemEmployeeGrants1790000000216(),
     new AddThreadSystemPrincipal1790000000217(),
     new CreateEmployeeGrantRequest1790000000222(),
+    new AddUserDepartmentAndCostSnapshots1790000000378(),
+    new AddAuditLogHashChain1790000000379(),
+    new AddEmployeeAppointmentsAndLifecycle1790000000382(),
+    new AddMemoryEpisodeKind1790000000260(),
+    new AddMemoryImportanceAndStatus1790000000288(),
+    new AddMemoryPendingReviewStatus1790000000291(),
+    new AddMemoryVitality1790000000341(),
+    new AddAgentSessionAssignedToUser1790000000376(),
+    new AddSubagentTimeoutAt1790000000337(),
+    new AddAgentSessionTitleMeta1790000000347(),
+    new AddAgentSessionReviewDedup1790000000206(),
   ]) {
     await migration.up(h.qr);
   }
-  await createAuditLogsTable(h);
   await exec(
     h,
     `INSERT INTO "users" ("id", "username") VALUES (4901, 'etrg-chat-user')`,
@@ -186,6 +210,7 @@ beforeAll(async () => {
           Employee,
           EmployeeVersion,
           EmployeeTrigger,
+          EmployeeTriggerRun,
           EmployeeGrant,
           AuditLog,
         ],
@@ -197,6 +222,7 @@ beforeAll(async () => {
         Employee,
         EmployeeVersion,
         EmployeeTrigger,
+        EmployeeTriggerRun,
         EmployeeGrant,
         AuditLog,
       ]),
@@ -206,6 +232,7 @@ beforeAll(async () => {
       EmployeeService,
       EmployeeVersionService,
       EmployeeTriggerService,
+      EmployeeTriggerRunService,
       EmployeeTriggerVisibilityService,
       { provide: EmployeeTriggerControlService, useValue: {} },
       // 真 AuditService（真 repo + 真 DataSource 写真 audit_logs）。

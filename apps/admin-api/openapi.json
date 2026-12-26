@@ -11449,7 +11449,7 @@
           "label": {
             "description": "展示名；查不到归属时为「无项目」/「未分组」",
             "type": "string",
-            "x-i18n-en": "Display label; falls back to '无项目' / '未分组' when unattributed"
+            "x-i18n-en": "Display label; falls back to \"Unattributed\" / \"Ungrouped\" when no project/group matches"
           },
           "pricedCalls": {
             "description": "命中单价的调用次数",
@@ -22628,6 +22628,19 @@
             "type": "array",
             "x-i18n-en": "Broadcast fan-out targets: the executor row ids that actually accepted this broadcast (empty/null = unknown or not a broadcast). Consumers: stale-sweep liveness probe, per-target kill/slot release, artifact-upload authorization."
           },
+          "claimedAt": {
+            "description": "pull 领取回执时刻（执行器确认接单）；null 表示从未收到回执，与 claimedAttemptSeq 同批写入",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "pull claim acknowledgement timestamp (the executor confirmed acceptance); null means no acknowledgement was ever received; written together with claimedAttemptSeq"
+          },
+          "claimedAttemptSeq": {
+            "description": "回执对应的尝试世代（与 attemptSeq 相等才表示本次尝试已 ack，重投后旧回执自动失效）；null 表示从未收到回执",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "attempt generation the acknowledgement belongs to (equal to attemptSeq only when this attempt has been acked; stale acknowledgements automatically stop matching after a re-dispatch); null means no acknowledgement was ever received"
+          },
           "correlationId": {
             "description": "跨多次触发串联同一业务请求的关联 id。请求未提供时由服务端生成；依赖扇出时继承父执行的关联 id。",
             "format": "uuid",
@@ -22892,6 +22905,8 @@
           "synthetic",
           "executorAddress",
           "executorId",
+          "claimedAt",
+          "claimedAttemptSeq",
           "logStorage",
           "logObjectKey",
           "params",
@@ -40189,6 +40204,19 @@
             "type": "array",
             "x-i18n-en": "Broadcast fan-out targets: the executor row ids that actually accepted this broadcast (empty/null = unknown or not a broadcast). Consumers: stale-sweep liveness probe, per-target kill/slot release, artifact-upload authorization."
           },
+          "claimedAt": {
+            "description": "pull 领取回执时刻（执行器确认接单）；null 表示从未收到回执，与 claimedAttemptSeq 同批写入",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "pull claim acknowledgement timestamp (the executor confirmed acceptance); null means no acknowledgement was ever received; written together with claimedAttemptSeq"
+          },
+          "claimedAttemptSeq": {
+            "description": "回执对应的尝试世代（与 attemptSeq 相等才表示本次尝试已 ack，重投后旧回执自动失效）；null 表示从未收到回执",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "attempt generation the acknowledgement belongs to (equal to attemptSeq only when this attempt has been acked; stale acknowledgements automatically stop matching after a re-dispatch); null means no acknowledgement was ever received"
+          },
           "correlationId": {
             "description": "跨多次触发串联同一业务请求的关联 id。请求未提供时由服务端生成；依赖扇出时继承父执行的关联 id。",
             "format": "uuid",
@@ -40453,6 +40481,8 @@
           "synthetic",
           "executorAddress",
           "executorId",
+          "claimedAt",
+          "claimedAttemptSeq",
           "logs",
           "logStorage",
           "logObjectKey",

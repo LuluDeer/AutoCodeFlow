@@ -21,6 +21,7 @@ import { AddEmployeeTriggers1790000000210 } from "../src/migrations/179000000021
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { AddEmployeeGrantExpiredStatus1790000000221 } from "../src/migrations/1790000000221-AddEmployeeGrantExpiredStatus";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../src/migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
 
 // 连接参数口径与 v1 / quota / batch spec 同款：只取所需键，不把 .env 灌进 process.env。
 export function pickDbEnv(key: string): string | undefined {
@@ -96,6 +97,7 @@ export const migrations: MigrationInterface[] = [
   new AddDigitalEmployeePhase1Tables1790000000211(),
   new AddEmployeeGrantSystemPrincipal1790000000215(),
   migration221,
+  new AddEmployeeAppointmentsAndLifecycle1790000000382(),
 ];
 
 /** DataSource / QueryRunner 共有的最小 query 形状（seed / 回读都只用到它）。 */
@@ -128,6 +130,7 @@ export async function bootstrapSchema(
       "sessionVersion" INTEGER NOT NULL DEFAULT 0,
       "lastTotpCounter" INTEGER NULL,
       "oidcSub" VARCHAR(255) NULL,
+      "department" VARCHAR(128) NULL,
       "createdAt" TIMESTAMP NOT NULL DEFAULT now(),
       "updatedAt" TIMESTAMP NOT NULL DEFAULT now()
     )
@@ -153,6 +156,8 @@ export async function bootstrapSchema(
       "detail"     JSONB,
       "ip"         VARCHAR,
       "result"     VARCHAR NOT NULL DEFAULT 'success',
+      "prevHash"   VARCHAR(64) NULL,
+      "rowHash"    VARCHAR(64) NULL,
       "createdAt"  TIMESTAMP NOT NULL DEFAULT now()
     )
   `);

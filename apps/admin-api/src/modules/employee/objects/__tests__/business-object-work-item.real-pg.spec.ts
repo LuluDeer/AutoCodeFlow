@@ -43,6 +43,21 @@ import { BusinessObject } from "../entities/business-object.entity";
 import { WorkItem } from "../entities/work-item.entity";
 import { BusinessObjectService } from "../business-object.service";
 import { WorkItemService } from "../work-item.service";
+import { CreateCapabilityVersions1790000000253 } from "../../../../migrations/1790000000253-CreateCapabilityVersions";
+import { AddUserDepartmentAndCostSnapshots1790000000378 } from "../../../../migrations/1790000000378-AddUserDepartmentAndCostSnapshots";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../../../../migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
+import { AddMemoryEpisodeKind1790000000260 } from "../../../../migrations/1790000000260-AddMemoryEpisodeKind";
+import { AddMemoryImportanceAndStatus1790000000288 } from "../../../../migrations/1790000000288-AddMemoryImportanceAndStatus";
+import { AddMemoryPendingReviewStatus1790000000291 } from "../../../../migrations/1790000000291-AddMemoryPendingReviewStatus";
+import { AddMemoryVitality1790000000341 } from "../../../../migrations/1790000000341-AddMemoryVitality";
+import { AddAgentSessionAssignedToUser1790000000376 } from "../../../../migrations/1790000000376-AddAgentSessionAssignedToUser";
+import { AddAgentSessionAutoResumeCount1790000000074 } from "../../../../migrations/1790000000074-AddAgentSessionAutoResumeCount";
+import { AddAgentContextFoldLedger1790000000086 } from "../../../../migrations/1790000000086-AddAgentContextFoldLedger";
+import { AddBacklogReenqueueCount1790000000099 } from "../../../../migrations/1790000000099-AddBacklogReenqueueCount";
+import { AddSubagentTimeoutAt1790000000337 } from "../../../../migrations/1790000000337-AddSubagentTimeoutAt";
+import { AddAgentSessionTitleMeta1790000000347 } from "../../../../migrations/1790000000347-AddAgentSessionTitleMeta";
+import { CreateAgentTurnDeliverables1790000000354 } from "../../../../migrations/1790000000354-CreateAgentTurnDeliverables";
+import { AddDeliverableOwnershipAndWorkItemExecution1790000000368 } from "../../../../migrations/1790000000368-AddDeliverableOwnershipAndWorkItemExecution";
 
 jest.setTimeout(180_000);
 
@@ -154,6 +169,11 @@ beforeAll(async () => {
   await qr.query(
     `CREATE TABLE "users" ("id" int PRIMARY KEY, "username" varchar(64) NULL, "email" varchar(128) NULL)`,
   );
+  // 211 的外键和 368 的回填依赖：在本 schema 建最小表，避免读写 public 的会话。
+  await qr.query(`CREATE TABLE "executors" ("id" uuid PRIMARY KEY)`);
+  await qr.query(
+    `CREATE TABLE "agent_sessions" ("id" uuid PRIMARY KEY, "contextJson" jsonb, "createdBy" varchar(128))`,
+  );
   for (const migration of [
     new CreateCapabilities1790000000103(),
     new AddCapabilityAttestation1790000000107(),
@@ -169,6 +189,21 @@ beforeAll(async () => {
     new CreateBudgetAllocation1790000000238(),
     new AddWorkItemBudgetReservation1790000000240(),
     new AddCapabilityContentHash1790000000248(),
+    new CreateCapabilityVersions1790000000253(),
+    new AddUserDepartmentAndCostSnapshots1790000000378(),
+    new AddEmployeeAppointmentsAndLifecycle1790000000382(),
+    new AddMemoryEpisodeKind1790000000260(),
+    new AddMemoryImportanceAndStatus1790000000288(),
+    new AddMemoryPendingReviewStatus1790000000291(),
+    new AddMemoryVitality1790000000341(),
+    new AddAgentSessionAssignedToUser1790000000376(),
+    new AddAgentSessionAutoResumeCount1790000000074(),
+    new AddAgentContextFoldLedger1790000000086(),
+    new AddBacklogReenqueueCount1790000000099(),
+    new AddSubagentTimeoutAt1790000000337(),
+    new AddAgentSessionTitleMeta1790000000347(),
+    new CreateAgentTurnDeliverables1790000000354(),
+    new AddDeliverableOwnershipAndWorkItemExecution1790000000368(),
   ]) {
     await migration.up(qr);
   }

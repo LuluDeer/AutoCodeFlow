@@ -1,4 +1,5 @@
 /**
+ * ALLOW: Wave16 页面真栈 e2e 用例共用一个桩与接线夹具，拆分需先抽公共 harness，属独立测试重构。
  * R53 / Wave 16（W17-11）Wave 16 新页面 · 第 4 级浏览器真栈验收。
  *
  * CI-SKIP: 第 4 级真栈用例需本机真 PG/Redis + 真 Nest admin-api + 真 admin-web 静态构建 + Chromium，CI 无该夹具；手工执行见 scripts/verify-w17-browser.sh。

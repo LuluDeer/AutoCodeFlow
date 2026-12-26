@@ -69,6 +69,7 @@ import { AuditLog } from "../src/modules/audit/entities/audit-log.entity";
 import { UsersController } from "../src/modules/users/users.controller";
 import { UsersService } from "../src/modules/users/users.service";
 import { UserImportService } from "../src/modules/users/user-import.service";
+import { UserLocalFileAccessService } from "../src/modules/users/user-local-file-access.service";
 import { UserOffboardingService } from "../src/modules/users/user-offboarding.service";
 import { AuthController } from "../src/modules/auth/auth.controller";
 import { AuthService } from "../src/modules/auth/auth.service";
@@ -77,6 +78,8 @@ import { JwtAuthGuard } from "../src/common/guards/jwt-auth.guard";
 import { RolesGuard } from "../src/common/guards/roles.guard";
 import { HttpExceptionFilter } from "../src/common/filters/http-exception.filter";
 import { ResponseInterceptor } from "../src/common/interceptors/response.interceptor";
+import { AddUserDepartmentAndCostSnapshots1790000000378 } from "../src/migrations/1790000000378-AddUserDepartmentAndCostSnapshots";
+import { AddAuditLogHashChain1790000000379 } from "../src/migrations/1790000000379-AddAuditLogHashChain";
 
 jest.setTimeout(180_000);
 
@@ -289,6 +292,8 @@ beforeAll(async () => {
     new AddUsersOidcSub1790000000016(),
     new AddUserSessionVersion1790000000017(),
     new AddUserLastTotpCounter1790000000031(),
+    new AddUserDepartmentAndCostSnapshots1790000000378(),
+    new AddAuditLogHashChain1790000000379(),
   ];
   for (const migration of migrations) {
     await migration.up(qr);
@@ -316,6 +321,7 @@ beforeAll(async () => {
     providers: [
       UsersService,
       UserImportService,
+      { provide: UserLocalFileAccessService, useValue: {} },
       // UsersController 的既有依赖（本 spec 不走离职路径，但 DI 需要真实 provider；
       // 其构造器只依赖 User 仓储 + AuditService，不引入额外表）。
       UserOffboardingService,

@@ -46,6 +46,22 @@ import { EmployeeDecision } from "../../entities/employee-decision.entity";
 import { Capability } from "../../../capability/entities/capability.entity";
 import { EmployeeDecisionService } from "../../decision/employee-decision.service";
 import { BrainDecisionService } from "../../decision/brain-decision.service";
+import { CreateCapabilityVersions1790000000253 } from "../../../../migrations/1790000000253-CreateCapabilityVersions";
+import { AddEmployeeDecisionEscalation1790000000365 } from "../../../../migrations/1790000000365-AddEmployeeDecisionEscalation";
+import { AddUserDepartmentAndCostSnapshots1790000000378 } from "../../../../migrations/1790000000378-AddUserDepartmentAndCostSnapshots";
+import { AddAuditLogHashChain1790000000379 } from "../../../../migrations/1790000000379-AddAuditLogHashChain";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../../../../migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
+import { AddMemoryEpisodeKind1790000000260 } from "../../../../migrations/1790000000260-AddMemoryEpisodeKind";
+import { AddMemoryImportanceAndStatus1790000000288 } from "../../../../migrations/1790000000288-AddMemoryImportanceAndStatus";
+import { AddMemoryPendingReviewStatus1790000000291 } from "../../../../migrations/1790000000291-AddMemoryPendingReviewStatus";
+import { AddMemoryVitality1790000000341 } from "../../../../migrations/1790000000341-AddMemoryVitality";
+import { AddAgentSessionAssignedToUser1790000000376 } from "../../../../migrations/1790000000376-AddAgentSessionAssignedToUser";
+import { AddAgentStepCostAndPromptVersion1790000000373 } from "../../../../migrations/1790000000373-AddAgentStepCostAndPromptVersion";
+import { AddAgentSessionAutoResumeCount1790000000074 } from "../../../../migrations/1790000000074-AddAgentSessionAutoResumeCount";
+import { AddAgentContextFoldLedger1790000000086 } from "../../../../migrations/1790000000086-AddAgentContextFoldLedger";
+import { AddBacklogReenqueueCount1790000000099 } from "../../../../migrations/1790000000099-AddBacklogReenqueueCount";
+import { AddSubagentTimeoutAt1790000000337 } from "../../../../migrations/1790000000337-AddSubagentTimeoutAt";
+import { AddAgentSessionTitleMeta1790000000347 } from "../../../../migrations/1790000000347-AddAgentSessionTitleMeta";
 
 jest.setTimeout(180_000);
 
@@ -281,6 +297,22 @@ beforeAll(async () => {
     new AddEmployeeDecisionLeaseUnique1790000000236(),
     new AddEmployeeDecisionManager1790000000237(),
     new AddCapabilityContentHash1790000000248(),
+    new CreateCapabilityVersions1790000000253(),
+    new AddEmployeeDecisionEscalation1790000000365(),
+    new AddUserDepartmentAndCostSnapshots1790000000378(),
+    new AddAuditLogHashChain1790000000379(),
+    new AddEmployeeAppointmentsAndLifecycle1790000000382(),
+    new AddMemoryEpisodeKind1790000000260(),
+    new AddMemoryImportanceAndStatus1790000000288(),
+    new AddMemoryPendingReviewStatus1790000000291(),
+    new AddMemoryVitality1790000000341(),
+    new AddAgentSessionAssignedToUser1790000000376(),
+    new AddAgentStepCostAndPromptVersion1790000000373(),
+    new AddAgentSessionAutoResumeCount1790000000074(),
+    new AddAgentContextFoldLedger1790000000086(),
+    new AddBacklogReenqueueCount1790000000099(),
+    new AddSubagentTimeoutAt1790000000337(),
+    new AddAgentSessionTitleMeta1790000000347(),
   ]) {
     await migration.up(qr);
   }

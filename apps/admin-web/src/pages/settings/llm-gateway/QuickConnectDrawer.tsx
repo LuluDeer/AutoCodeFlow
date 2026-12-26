@@ -213,7 +213,7 @@ export default function QuickConnectDrawer({
       open={open}
       onClose={onClose}
       title={t('llmGateway.quickConnect.title')}
-      width={640}
+      size={640}
     >
       <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
         <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>

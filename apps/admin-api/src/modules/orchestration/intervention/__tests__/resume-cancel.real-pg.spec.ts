@@ -108,28 +108,31 @@ const jwtGuard = {
 async function query<T = any>(sql: string, params?: unknown[]): Promise<T[]> {
   return (await ds.query(sql, params)) as T[];
 }
-async function count(table: string, where = ""): Promise<number> {
+async function count(
+  table: string,
+  where = "",
+  params?: unknown[],
+): Promise<number> {
   const rows = await query<{ n: number }>(
     `SELECT count(*)::int AS n FROM "${table}" ${where}`,
+    params,
   );
   return Number(rows[0].n);
 }
 
 /** 计数一律按本次 seed 的 run / 节点收敛：同 schema 内其它用例的行不能混进来。 */
-async function countAgentRuns(runId: string): Promise<number> {
-  const rows = await query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM "agent_run" WHERE "node_run_id" IN (
+function countAgentRuns(runId: string): Promise<number> {
+  return count(
+    "agent_run",
+    `WHERE "node_run_id" IN (
        SELECT "id" FROM "orchestration_node_run" WHERE "run_id" = $1::uuid)`,
     [runId],
   );
-  return Number(rows[0].n);
 }
-async function countInterventions(runId: string): Promise<number> {
-  const rows = await query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM "orchestration_intervention" WHERE "run_id" = $1::uuid`,
-    [runId],
-  );
-  return Number(rows[0].n);
+function countInterventions(runId: string): Promise<number> {
+  return count("orchestration_intervention", `WHERE "run_id" = $1::uuid`, [
+    runId,
+  ]);
 }
 async function readRun(runId: string) {
   const [row] = await query<{
@@ -145,13 +148,10 @@ async function readRun(runId: string) {
   );
   return row;
 }
-async function countLeasesFor(ids: string[]): Promise<number> {
-  const rows = await query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM "resource_lease"
-      WHERE "resource_key" = ANY($1::text[])`,
-    [ids.map((id) => `node:${id}`)],
-  );
-  return Number(rows[0].n);
+function countLeasesFor(ids: string[]): Promise<number> {
+  return count("resource_lease", `WHERE "resource_key" = ANY($1::text[])`, [
+    ids.map((id) => `node:${id}`),
+  ]);
 }
 function post(route: string, body: unknown, user = USER, role = "admin") {
   return request(app.getHttpServer())
@@ -444,6 +444,11 @@ beforeAll(async () => {
   ]) {
     await migration.up(qr);
   }
+  // 节点 span 用应用时钟，干预 span 用 PG now()。在私有表记录实际插入顺序，避免跨时钟比较。
+  await qr.query(
+    `ALTER TABLE "${SCHEMA}"."orchestration_trace_span"
+       ADD COLUMN "insert_seq" bigint GENERATED ALWAYS AS IDENTITY`,
+  );
 
   const moduleRef: TestingModule = await Test.createTestingModule({
     imports: [
@@ -545,12 +550,7 @@ describeWithPg("ADR-053 resume/cancel（真实 PG · 243-246）", () => {
       [s.runId],
     );
     expect(run[0].state).toBe("running");
-    expect(
-      await count(
-        "resource_lease",
-        `WHERE "resource_key" = 'node:${s.rootId}'`,
-      ),
-    ).toBe(1);
+    expect(await countLeasesFor([s.rootId])).toBe(1);
     expect(await countAgentRuns(s.runId)).toBe(0);
     const interventions = await query<{ action: string }>(
       `SELECT "action" FROM "orchestration_intervention"
@@ -820,7 +820,7 @@ describeWithPg("ADR-053 resume/cancel（真实 PG · 243-246）", () => {
     expect(terminals("failed")).toBe(failures + 1);
     expect(terminals("succeeded")).toBe(successes + 1);
     const events = await query(
-      `SELECT "kind", "payload" FROM "orchestration_trace_span" WHERE "run_id" = $1::uuid ORDER BY "started_at"`,
+      `SELECT "kind", "payload" FROM "orchestration_trace_span" WHERE "run_id" = $1::uuid ORDER BY "insert_seq"`,
       [s.runId],
     );
     expect(events).toMatchObject([

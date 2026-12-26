@@ -1,4 +1,5 @@
 /**
+ * ALLOW: Wave 39–43 该管理面板的读面/编辑表单/抽屉交互编排集中在单组件，纯判据已外提、余下为最小接线成本，拆分属独立重构。
  * W17-4：LLM 网关模型路由 A/B 变体管理面板。
  *
  * - `GET|PUT /ai/llm-gateway/routing-variants/:alias`：按 alias 读 / 整组替换

@@ -1,3 +1,4 @@
+/* ALLOW: Agent Evals 服务回归用例集中在同一夹具 spec（Wave 39–43 增量），拆分需先抽共享夹具，属独立测试重构。 */
 import { FindOperator } from "typeorm";
 
 import { UserRole } from "../../users/entities/user.entity";

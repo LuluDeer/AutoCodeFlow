@@ -52,14 +52,12 @@ cleanup() {
   for p in "${PIDS[@]:-}"; do kill -9 "$p" 2>/dev/null || true; done
   # 回收子进程，避免 bash 在退出时打印 "Killed: 9" 作业通知（噪声，非失败）
   for p in "${PIDS[@]:-}"; do wait "$p" 2>/dev/null || true; done
-  # 兜底清理同端口残留（仅精确匹配本脚本启动的工作目录/端口）
-  pkill -f "PORT=$PORT_API node dist/main.js" 2>/dev/null || true
-  pkill -f "PORT=$PORT_EXECUTOR node dist/main.js" 2>/dev/null || true
-  pkill -f "verify-r50-executor-llm.mjs --stub" 2>/dev/null || true
   # 日志已复制到 artifacts 后删除本次临时日志目录（进程停止后再删，避免残留）
   if [[ -n "${LOG_DIR:-}" && -d "$LOG_DIR" ]]; then rm -rf "$LOG_DIR" 2>/dev/null || true; fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # 全局时长闸（任务要求整脚本 ≤ 5 分钟）：超时即 TERM，EXIT trap 清理子进程。
 ( sleep 285; echo "✗ 总时长超过 285s，强制终止（≤5 分钟约束）" >&2; kill -TERM $$ 2>/dev/null || true ) &
@@ -92,7 +90,7 @@ for _ in $(seq 1 20); do
   fi
   sleep 0.5
 done
-[[ "$DROP_OK" == "1" ]] || { echo "✗ 无法重建测试库 $DB_NAME（仍有活动连接）" >&2; exit 1; }
+[[ "$DROP_OK" == "1" ]] || { echo "✗ 无法重建测试库 ${DB_NAME}（仍有活动连接）" >&2; exit 1; }
 docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d postgres -c "CREATE DATABASE \"$DB_NAME\";" >/dev/null
 
 (

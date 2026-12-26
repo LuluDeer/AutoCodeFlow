@@ -320,6 +320,7 @@ export class KbIngestService {
     const now = new Date();
 
     // hash 未变：只记一次抓取时间。docId / title / content 全部不动。
+    // constant-time-exempt: contentHash 是对刚抓到的 title/content 自算的 sha256，与库里上次的内容哈希比对「内容变没变」；同源值，无秘密可泄
     if (row.docId && row.contentHash === contentHash) {
       row.status = "ready";
       row.lastFetchedAt = now;

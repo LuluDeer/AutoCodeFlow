@@ -35,7 +35,7 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
 }[] = [
   {
     labelKey: 'audit.group.task',
-    resources: ['run_preset', 'task', 'task_execution', 'task_template'],
+    resources: ['run_preset', 'task', 'task_execution', 'task_template', 'work_item'],
   },
   {
     labelKey: 'audit.group.application',
@@ -94,8 +94,10 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
       'bulk_ops',
       'change-ledger',
       'memory',
+      'memory_provenance',
       'employee_duty_charter',
       'workbench_pin',
+      'guardrail',
       'guardrail_policy',
       'operation_quality',
       'agent_eval',
@@ -109,6 +111,8 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
       'llm_gateway_key_policy',
       'model_price',
       'executor_network_policy',
+      'agent_session',
+      'agent_session_checkpoint',
       'loop_guard',
       'llm_gateway_routing_variant',
       'scim_token',

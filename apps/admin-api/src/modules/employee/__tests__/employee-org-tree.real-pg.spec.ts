@@ -31,6 +31,7 @@ import request from "supertest";
 
 import { AddEmployeeTables1790000000209 } from "../../../migrations/1790000000209-AddEmployeeTables";
 import { AddEmployeeManagerGrade1790000000235 } from "../../../migrations/1790000000235-AddEmployeeManagerGrade";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../../../migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
 
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
 import { Employee } from "../entities/employee.entity";
@@ -152,6 +153,8 @@ beforeAll(async () => {
 
   await new AddEmployeeTables1790000000209().up(qr);
   await new AddEmployeeManagerGrade1790000000235().up(qr);
+  // 382：Employee 实体已带 hired_at / regularized_at（与全量迁移后列齐平）。
+  await new AddEmployeeAppointmentsAndLifecycle1790000000382().up(qr);
   // 幂等复跑：up 可重复执行。
   await new AddEmployeeManagerGrade1790000000235().up(qr);
 

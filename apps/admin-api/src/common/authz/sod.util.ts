@@ -194,7 +194,12 @@ export function sodAuditDetail(
 export async function guardDistinctApprover(
   input: AssertDistinctApproverInput & {
     resourceId: string;
-    writeAudit?: SodAuditWriter | null;
+    /**
+     * 审计写入口——**必填**（R126 optional-dep 守卫）：可选 + 可选调用会让漏接线
+     * 静默退化成 no-op，SoD 命中/放行的审计就永远不写。调用方若确实无审计上下文，
+     * 也须显式传一个函数，由它决定如何处理。
+     */
+    writeAudit: SodAuditWriter;
   },
 ): Promise<DistinctApproverResult> {
   const normalized = normalizeApproverPolicy(input);
@@ -204,7 +209,7 @@ export async function guardDistinctApprover(
   } catch (err: unknown) {
     if (isSodSelfApprovalDenied(err)) {
       try {
-        await input.writeAudit?.(
+        await input.writeAudit(
           SOD_AUDIT_SELF_APPROVAL_DENIED,
           sodAuditDetail(
             normalized.resource,
@@ -220,7 +225,7 @@ export async function guardDistinctApprover(
   }
   if (result.warned) {
     try {
-      await input.writeAudit?.(
+      await input.writeAudit(
         SOD_AUDIT_SELF_APPROVAL_WARNED,
         sodAuditDetail(
           normalized.resource,

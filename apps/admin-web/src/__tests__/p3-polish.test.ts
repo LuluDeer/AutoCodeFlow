@@ -296,15 +296,17 @@ describe('F-36 执行器编辑字段白名单', () => {
     tags: ['gpu'],
     description: 'desc',
     maxConcurrentTasks: 5,
+    ownerNote: 'owner-note',
   } as Executor;
 
-  it('回填只取可编辑四字段，不含只读字段', () => {
+  it('回填只取可编辑字段（含 ownerNote），不含只读字段', () => {
     const values = executorEditFormValues(executor);
     expect(values).toEqual({
       groupName: 'edge',
       tags: ['gpu'],
       description: 'desc',
       maxConcurrentTasks: 5,
+      ownerNote: 'owner-note',
     });
     for (const readonly of ['id', 'status', 'lastHeartbeat', 'cpuUsage', 'memUsage', 'appName']) {
       expect(readonly in values).toBe(false);

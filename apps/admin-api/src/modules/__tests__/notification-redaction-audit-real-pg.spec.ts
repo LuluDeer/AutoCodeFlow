@@ -2,8 +2,7 @@
  * Wave 11 (R48) W11-1 通知出站脱敏命中审计真 PG 断言（验收级别：第 3 级 真实 PG + 生产 Service 直装）；
  * Wave 13 (R50) W13-3 升级为可靠等待写后的立即回查断言。
  *
- * 专属库 `autoflow_r48_pg`（127.0.0.1:5432，全量迁移已应用）；严禁触碰
- * autoflow / autoflow_test / autoflow_r48_browser 等库。
+ * 只连已迁移的本地专属库 `autoflow_r48_pg` 或 CI 的 `autoflow_test`。
  *
  * 直接实例化真 `AuditService` + 真 TypeORM `Repository<AuditLog>` + 真 DataSource，
  * 并把它注入真 `NotificationService`（仅渠道 transport 用 jest mock 替代真实网络），
@@ -11,28 +10,22 @@
  * W13-3: 发送方法返回后**立即**查 `audit_logs`（无 sleep / poll / 等 Promise 数组），
  * 证明审计已在方法返回前落库。
  *
- * 运行（显式开 PG 门控）：
+ * 运行（先导出测试库 DB_PASSWORD）：
  *   cd apps/admin-api && DB_HOST=127.0.0.1 DB_DATABASE=autoflow_r48_pg \
  *     npm test -- src/modules/__tests__/notification-redaction-audit-real-pg.spec.ts --runInBand
  * 不带 DB_HOST 时整组 skip，不污染常规单测。
  */
 import "reflect-metadata";
-import { config } from "dotenv";
-import { parse as parseEnv } from "dotenv";
-import { readFileSync } from "node:fs";
-
-config({ path: "/Users/zou/project/AutoCodeFlow/.env" });
-// 单测 setupFiles 预置了占位 DB_PASSWORD，真 PG 模式从根 .env 读取本机密码。
-if (process.env.DB_HOST) {
-  const rootEnv = parseEnv(
-    readFileSync("/Users/zou/project/AutoCodeFlow/.env", "utf8"),
-  );
-  if (rootEnv.DB_PASSWORD) process.env.DB_PASSWORD = rootEnv.DB_PASSWORD;
-}
+import {
+  beginFixture,
+  describeWithPg,
+  endFixture,
+  realPgOptions,
+} from "./real-pg.fixture";
 
 jest.setTimeout(120_000);
 
-import { DataSource } from "typeorm";
+import { DataSource, type QueryRunner } from "typeorm";
 import { ConfigService } from "@nestjs/config";
 import { AuditLog } from "../audit/entities/audit-log.entity";
 import { AuditService } from "../audit/audit.service";
@@ -49,22 +42,20 @@ import { SlackChannel } from "../notification/channels/slack.channel";
 import { WebhookChannel } from "../notification/channels/webhook.channel";
 import { FeishuChannel } from "../notification/channels/feishu.channel";
 
-const describeWithPg =
-  process.env.DB_HOST === "127.0.0.1" ? describe : describe.skip;
-
 const AUDIT_ACTION = "notification.payload_redacted";
 const SECRET_DB = "DB_PASSWORD=Sup3rSecret123";
 const SECRET_API = "apiKey=sk-live-abc";
 
 describeWithPg("W11-1 通知出站脱敏命中审计真 PG 断言", () => {
   let dataSource: DataSource;
+  let fixture: QueryRunner;
   let notificationService: NotificationService;
   let configService: NotificationConfigService;
   let slackSend: jest.Mock;
   let webhookSend: jest.Mock;
 
   const sql = (query: string, params?: unknown[]) =>
-    dataSource.query(query, params ?? []);
+    fixture.query(query, params ?? []);
 
   /** 立即回查真实 audit_logs 行（W13-3: 不再 sleep/poll/flush）。 */
   const countRedactionRows = async (): Promise<number> => {
@@ -76,31 +67,17 @@ describeWithPg("W11-1 通知出站脱敏命中审计真 PG 断言", () => {
   };
 
   beforeAll(async () => {
-    // 防误连生产库：仅允许专属库 autoflow_r48*。
-    const database = process.env.DB_DATABASE;
-    if (!database || !database.startsWith("autoflow_r48")) {
-      throw new Error(
-        `refuse to run real-PG suite against database=${String(database)}`,
-      );
-    }
-
     dataSource = new DataSource({
-      type: "postgres",
-      host: process.env.DB_HOST ?? "127.0.0.1",
-      port: Number(process.env.DB_PORT ?? 5432),
-      username: process.env.DB_USERNAME ?? "autoflow",
-      password: process.env.DB_PASSWORD ?? "",
-      database,
+      ...realPgOptions("autoflow_r48_pg"),
       entities: [AuditLog],
-      synchronize: false,
-      logging: false,
     });
     await dataSource.initialize();
+    fixture = await beginFixture(dataSource);
 
     // 真 AuditService 落真 PG，不包任何 Promise 收集器：发送方法返回时
     // 审计必须已经完成落库，测试立即回查真实表行。
     const auditService = new AuditService(
-      dataSource.getRepository(AuditLog),
+      fixture.manager.getRepository(AuditLog),
       dataSource,
     );
     slackSend = jest.fn().mockResolvedValue("sent");
@@ -136,12 +113,7 @@ describeWithPg("W11-1 通知出站脱敏命中审计真 PG 断言", () => {
     );
   });
 
-  afterAll(async () => {
-    if (!dataSource?.isInitialized) return;
-    // audit_logs 是 append-only（DELETE 触发器拒绝；仅维护任务走 bypass 事务），
-    // 本 spec 使用独立专属库且只写白名单元数据，故保留落库行作为真实证据。
-    await dataSource.destroy();
-  });
+  afterAll(() => endFixture(dataSource, fixture));
 
   it("sendToChannels 返回后立即查 audit_logs 即有真落行，detail 不含原文与正文", async () => {
     const before = await countRedactionRows();

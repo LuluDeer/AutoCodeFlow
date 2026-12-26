@@ -1,3 +1,4 @@
+/* ALLOW: 护栏服务回归用例集中在同一夹具 spec（Wave 39–43 增量），拆分需先抽共享夹具，属独立测试重构。 */
 import { UserRole } from "../../users/entities/user.entity";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { GuardrailsService } from "../guardrails.service";

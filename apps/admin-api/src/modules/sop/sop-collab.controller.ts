@@ -630,16 +630,10 @@ export class SopCollabController {
     const isClientGone = () =>
       clientGone || (res ? res.destroyed || res.writableEnded : false);
 
-    for (;;) {
-      // P3-1：断连即停——不再发起下一轮 DB 查询（结果也送不出去了）。
-      if (isClientGone()) {
-        return {
-          items: [],
-          sopPolicy: this.sopPolicy(),
-          maxAssignmentsPerPoll: POLL_ASSIGNMENTS_MAX,
-        };
-      }
-      const items = await this.sops.pollPending({
+    let items: unknown[] = [];
+    // P3-1：断连即停——不再发起下一轮 DB 查询（结果也送不出去了）。
+    while (!isClientGone()) {
+      items = await this.sops.pollPending({
         executorId: executor.id,
         // B-5：按 id 重发的数组形态必须透传（DTO 声明支持、service 支持）——
         // 此前 `=== true` 把数组丢成 false，P7d 崩溃恢复的定向重发永远收不到
@@ -655,14 +649,15 @@ export class SopCollabController {
         claimContext,
       });
       if (items.length > 0 || Date.now() - start >= deadline) {
-        return {
-          items,
-          sopPolicy: this.sopPolicy(),
-          maxAssignmentsPerPoll: POLL_ASSIGNMENTS_MAX,
-        };
+        break;
       }
       await new Promise((r) => setTimeout(r, POLL_TICK_MS));
     }
+    return {
+      items,
+      sopPolicy: this.sopPolicy(),
+      maxAssignmentsPerPoll: POLL_ASSIGNMENTS_MAX,
+    };
   }
 
   /**
@@ -674,6 +669,10 @@ export class SopCollabController {
    * ollama 转 OpenAI 兼容）的 provider，并按 allowedModels / deniedModels /
    * modelEnabled 收敛可切换模型（与 llmRelay 的 routeFor 校验同口径）。
    */
+  @WriteGuard("agent-collab-models", {
+    scope: "token",
+    reason: AGENT_TOKEN_AUTH_REASON,
+  })
   @Get("models")
   @ApiOkResponse({
     schema: {

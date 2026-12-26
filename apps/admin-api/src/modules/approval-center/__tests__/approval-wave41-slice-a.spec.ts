@@ -14,6 +14,7 @@ import {
   resolveSessionCreatorUserId,
 } from "../approval-recipient.util";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import type { CreateUserNotificationInput } from "../../user-notification/user-notification.service";
 import { UserRole } from "../../users/entities/user.entity";
 
 const ADMIN: AuthUser = {
@@ -192,16 +193,21 @@ describe("W41 A-1/A-2 approval-decide-authz.util", () => {
   });
 
   it("buildNonAdminVisibilityParams：本人候选 + 管理员委托整来源 + 普通委托会话归属", () => {
-    const vis = buildNonAdminVisibilityParams(ALICE, [
-      delegation({ delegatorRole: UserRole.ADMIN, sourceScope: "all" }),
-      delegation({
-        id: "del-2",
-        delegatorUserId: "6",
-        delegatorUsername: "bob",
-        delegatorRole: UserRole.USER,
-        sourceScope: "agent_approval",
-      }),
-    ]);
+    // 显式传 NOW：默认参数是真实 new Date()，固定窗口会随墙上时钟过期变成定时炸弹。
+    const vis = buildNonAdminVisibilityParams(
+      ALICE,
+      [
+        delegation({ delegatorRole: UserRole.ADMIN, sourceScope: "all" }),
+        delegation({
+          id: "del-2",
+          delegatorUserId: "6",
+          delegatorUsername: "bob",
+          delegatorRole: UserRole.USER,
+          sourceScope: "agent_approval",
+        }),
+      ],
+      NOW,
+    );
     expect(vis.ownerCandidates).toEqual(
       expect.arrayContaining(["5", "user:5", "alice", "user:alice"]),
     );
@@ -257,7 +263,9 @@ describe("W41 A-3 approval-recipient.util", () => {
       }),
     };
     const notifications = {
-      create: jest.fn(async () => ({ id: "n1" })),
+      create: jest.fn(async (_payload: CreateUserNotificationInput) => ({
+        id: "n1",
+      })),
     };
 
     const delivered = await notifyPendingAgentApproval({
@@ -474,13 +482,23 @@ describe("W41 A-3/A-4 ApprovalEscalationService", () => {
 
 describe("W41 A-1/A-2/E-2 ApprovalCenterService 服务层鉴权与逐条审计", () => {
   it("非 ADMIN 持生效委托可处置 employee_grant_request，逐条审计记录 basis/onBehalfOf/channel", async () => {
-    const auditLog = jest.fn(async () => undefined);
+    const auditLog = jest.fn(
+      async (_payload: Record<string, unknown>) => undefined,
+    );
     const grant = {
       approve: jest.fn(async (id: string) => ({ id, status: "approved" })),
       reject: jest.fn(async (id: string) => ({ id, status: "rejected" })),
     };
     const delegationSvc = {
-      effectiveFor: jest.fn(async () => [delegation({ sourceScope: "all" })]),
+      // batchDecide 内部用真实 new Date() 取 now 并透传给 effectiveFor；
+      // 委托窗口按传入的 at 构造，避免写死 NOW 的窗口随墙上时钟过期。
+      effectiveFor: jest.fn(async (_userId: number | string, at: Date) => [
+        delegation({
+          sourceScope: "all",
+          startsAt: new Date(at.getTime() - 3600_000),
+          endsAt: new Date(at.getTime() + 3600_000),
+        }),
+      ]),
     };
     const dataSource = {
       query: jest.fn(async () => [{ userId: 2 }]),

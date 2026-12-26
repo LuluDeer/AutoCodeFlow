@@ -294,7 +294,7 @@ export default function PoliciesCard({ compact = false }: { compact?: boolean })
                 <Space size={4}>
                   <Button
                     size="small"
-                    loading={savingId === row.apiKeyId}
+                    loading={/* constant-time-exempt: savingId 是 UI 本地 loading 状态里的策略行 apiKeyId（标识符），不是凭据值 */ savingId === row.apiKeyId}
                     onClick={() => void onSave(row)}
                   >
                     {t('llmGateway.policies.edit')}

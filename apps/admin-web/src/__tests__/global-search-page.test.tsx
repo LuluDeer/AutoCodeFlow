@@ -120,7 +120,8 @@ describe('SearchPage（W6-5）', () => {
     const link = screen.getByText('发布 SOP').closest('a');
     expect(link?.getAttribute('href')).toBe('/sops?sop=s-1');
     // truncated=true → 每组至多 limit 条的提示必须出现（不能静默少结果）。
-    expect(screen.getByText(/10/)).toBeTruthy();
+    // 精确匹配截断提示文案：/10/ 会同时命中时间戳 10:00:00 与提示里的「前 10 条」。
+    expect(screen.getByText('结果较多，每组仅显示前 10 条')).toBeTruthy();
   });
 
   it('空结果渲染空态而不是空白', async () => {

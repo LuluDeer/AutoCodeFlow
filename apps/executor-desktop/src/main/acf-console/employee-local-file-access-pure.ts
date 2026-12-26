@@ -206,6 +206,7 @@ export function evaluateEmployeeFileAccessCurrent(facts: EmployeeFileAccessCurre
     && facts.bindingUserId === facts.expectedUserId
     && typeof facts.expectedMachineTokenEnc === 'string'
     && facts.expectedMachineTokenEnc !== ''
+    // constant-time-exempt: 比较的是落库密文信封句柄（非明文秘密），只判断「绑定是否还是同一个句柄」；明文凭据校验不在此处
     && facts.bindingMachineTokenEnc === facts.expectedMachineTokenEnc
   );
 }

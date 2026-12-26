@@ -46,10 +46,24 @@ import { BusinessObject } from "../entities/business-object.entity";
 import { WorkItem } from "../entities/work-item.entity";
 import { BusinessObjectService } from "../business-object.service";
 import { WorkItemService } from "../work-item.service";
+import { DomainEventBus } from "../../../../common/services/domain-event-bus.service";
 import { WorkItemController } from "../work-item.controller";
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../../common/guards/roles.guard";
 import { HttpExceptionFilter } from "../../../../common/filters/http-exception.filter";
+import { CreateCapabilityVersions1790000000253 } from "../../../../migrations/1790000000253-CreateCapabilityVersions";
+import { AddUserDepartmentAndCostSnapshots1790000000378 } from "../../../../migrations/1790000000378-AddUserDepartmentAndCostSnapshots";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../../../../migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
+import { AddMemoryEpisodeKind1790000000260 } from "../../../../migrations/1790000000260-AddMemoryEpisodeKind";
+import { AddMemoryImportanceAndStatus1790000000288 } from "../../../../migrations/1790000000288-AddMemoryImportanceAndStatus";
+import { AddMemoryPendingReviewStatus1790000000291 } from "../../../../migrations/1790000000291-AddMemoryPendingReviewStatus";
+import { AddMemoryVitality1790000000341 } from "../../../../migrations/1790000000341-AddMemoryVitality";
+import { AddAgentSessionAssignedToUser1790000000376 } from "../../../../migrations/1790000000376-AddAgentSessionAssignedToUser";
+import { AddAgentSessionAutoResumeCount1790000000074 } from "../../../../migrations/1790000000074-AddAgentSessionAutoResumeCount";
+import { AddAgentContextFoldLedger1790000000086 } from "../../../../migrations/1790000000086-AddAgentContextFoldLedger";
+import { AddBacklogReenqueueCount1790000000099 } from "../../../../migrations/1790000000099-AddBacklogReenqueueCount";
+import { AddSubagentTimeoutAt1790000000337 } from "../../../../migrations/1790000000337-AddSubagentTimeoutAt";
+import { AddAgentSessionTitleMeta1790000000347 } from "../../../../migrations/1790000000347-AddAgentSessionTitleMeta";
 
 jest.setTimeout(180_000);
 
@@ -214,9 +228,37 @@ beforeAll(async () => {
     new CreateBudgetAllocation1790000000238(),
     new AddWorkItemBudgetReservation1790000000240(),
     new AddCapabilityContentHash1790000000248(),
+    new CreateCapabilityVersions1790000000253(),
+    new AddUserDepartmentAndCostSnapshots1790000000378(),
+    new AddEmployeeAppointmentsAndLifecycle1790000000382(),
+    new AddMemoryEpisodeKind1790000000260(),
+    new AddMemoryImportanceAndStatus1790000000288(),
+    new AddMemoryPendingReviewStatus1790000000291(),
+    new AddMemoryVitality1790000000341(),
+    new AddAgentSessionAssignedToUser1790000000376(),
+    new AddAgentSessionAutoResumeCount1790000000074(),
+    new AddAgentContextFoldLedger1790000000086(),
+    new AddBacklogReenqueueCount1790000000099(),
+    new AddSubagentTimeoutAt1790000000337(),
+    new AddAgentSessionTitleMeta1790000000347(),
   ]) {
     await migration.up(qr);
   }
+  // 368 的 work_item 列（executed_by_session_id / executed_by_run_id）：
+  // 整条 368 还会改 agent_turn_deliverables/agent_sessions（本 schema 不建），
+  // 这里只补 WorkItem 实体读面需要的两列 + 索引，口径与 368 逐字一致。
+  await qr.query(
+    `ALTER TABLE "work_item" ADD COLUMN IF NOT EXISTS "executed_by_session_id" uuid NULL`,
+  );
+  await qr.query(
+    `ALTER TABLE "work_item" ADD COLUMN IF NOT EXISTS "executed_by_run_id" uuid NULL`,
+  );
+  await qr.query(
+    `CREATE INDEX IF NOT EXISTS "idx_work_item_executed_by_session_id" ON "work_item" ("executed_by_session_id")`,
+  );
+  await qr.query(
+    `CREATE INDEX IF NOT EXISTS "idx_work_item_executed_by_run_id" ON "work_item" ("executed_by_run_id")`,
+  );
   await new AddWorkItemBudgetReservation1790000000240().up(qr);
   await new AddWorkItemBudgetReservation1790000000240().up(qr);
 
@@ -265,6 +307,7 @@ beforeAll(async () => {
     providers: [
       BusinessObjectService,
       WorkItemService,
+      DomainEventBus,
       { provide: APP_GUARD, useValue: jwtGuard },
       { provide: APP_GUARD, useClass: RolesGuard },
     ],

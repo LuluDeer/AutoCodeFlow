@@ -185,6 +185,7 @@ export function makeFakeShareRepo(
         },
       );
       builder.getOne = jest.fn(
+        // constant-time-exempt: 内存替身模拟 SQL WHERE shareHash = ? 的行查找（测试夹具），不是凭据校验，无时序语义
         async () => rows.find((row) => row.shareHash === sought) ?? null,
       );
       return builder;

@@ -1,5 +1,8 @@
+import type { Logger } from "@nestjs/common";
+import type { Repository } from "typeorm";
 import { DeploymentRolloutPersist } from "../deployment-rollout-persist";
 import { AppDeployment, RolloutState } from "../entities/app-deployment.entity";
+import type { DeploymentRollout } from "../entities/deployment-rollout.entity";
 import type { RolloutBatch } from "../app-deployment-rollout.collaborator";
 
 const makeLogger = () => ({
@@ -13,8 +16,10 @@ const makeRolloutRepo = () => {
   return {
     find: jest.fn(),
     findOne: jest.fn(),
-    create: jest.fn((d: Record<string, unknown>) => ({ ...d })),
-    save: jest.fn((e: unknown) => Promise.resolve(e)),
+    create: jest.fn(
+      (d: Partial<DeploymentRollout>) => ({ ...d }) as DeploymentRollout,
+    ),
+    save: jest.fn((e: DeploymentRollout) => Promise.resolve(e)),
     manager: { getRepository: jest.fn(() => innerRepo) },
   };
 };
@@ -57,7 +62,10 @@ describe("DeploymentRolloutPersist（X-10 批次台账持久化）", () => {
   beforeEach(() => {
     logger = makeLogger();
     repo = makeRolloutRepo();
-    persist = new DeploymentRolloutPersist(repo, logger);
+    persist = new DeploymentRolloutPersist(
+      repo as unknown as Repository<DeploymentRollout>,
+      logger as unknown as Logger,
+    );
   });
 
   it("批次落表：新建行写入 batchId/strategy/percentage/两轮拆分/targetIds/state/pending", async () => {
@@ -199,7 +207,10 @@ describe("DeploymentRolloutPersist（X-10 批次台账持久化）", () => {
   });
 
   it("仓储缺席 fail-open：upsert / markTerminal / resumeActive 均不抛错", async () => {
-    const broken = new DeploymentRolloutPersist(null, logger);
+    const broken = new DeploymentRolloutPersist(
+      null,
+      logger as unknown as Logger,
+    );
     await expect(
       broken.upsert(makeBatch(), RolloutState.PENDING),
     ).resolves.toBeUndefined();

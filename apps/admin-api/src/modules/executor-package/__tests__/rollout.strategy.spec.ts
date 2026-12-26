@@ -70,15 +70,18 @@ describe("rollout.strategy", () => {
       });
     });
 
-    it.each([
+    // 表内最后一行刻意塞字符串 percent："20"（运行时非法类型）：单测表须允许它，
+    // 故按入参类型显式标注并 as unknown as number，而不是让 it.each 推出联合类型。
+    const invalidInputs: Array<Parameters<typeof resolveRollout>[0]> = [
       { strategy: "ring", ring: "bogus" },
       { strategy: "percent", percent: 0 },
       { strategy: "percent", percent: 101 },
       { strategy: "percent", percent: 1.5 },
-      { strategy: "percent", percent: "20" },
+      { strategy: "percent", percent: "20" as unknown as number },
       { strategy: "canary" },
       { strategy: "percent", percent: -3 },
-    ])("非法入参 %j → 400 ROLLOUT_INVALID", (input) => {
+    ];
+    it.each(invalidInputs)("非法入参 %j → 400 ROLLOUT_INVALID", (input) => {
       try {
         resolveRollout(input);
         throw new Error("应当抛错");

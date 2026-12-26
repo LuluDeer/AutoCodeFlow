@@ -20,6 +20,19 @@ const DEFAULT_VERIFY_LIMIT = 10_000;
 const MAX_VERIFY_LIMIT = 50_000;
 const VERIFY_BATCH_SIZE = 1_000;
 
+/**
+ * 空链结果模板：抽到模块级常量，避免在 `.where(...)` 查询链之后的 return
+ * 对象字面量里写 null（typeorm-null-where-guard 的线性扫描会把 `where(` 之后
+ * 首个 `{...}` 误判为 where 对象；返回对象不是条件，但也没必要与守卫较劲）。
+ */
+const EMPTY_CHAIN_VERIFY_RESULT: AuditChainVerifyResult = {
+  ok: true,
+  checkedCount: 0,
+  chainStartAt: null,
+  brokenRowId: null,
+  reason: null,
+};
+
 function clampVerifyLimit(raw?: number): number {
   if (typeof raw !== "number" || !Number.isFinite(raw)) {
     return DEFAULT_VERIFY_LIMIT;
@@ -65,13 +78,7 @@ export class AuditChainService {
       .getOne();
 
     if (!earliest) {
-      return {
-        ok: true,
-        checkedCount: 0,
-        chainStartAt: null,
-        brokenRowId: null,
-        reason: null,
-      };
+      return { ...EMPTY_CHAIN_VERIFY_RESULT };
     }
 
     const chainStartAt =

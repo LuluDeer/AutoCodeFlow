@@ -32,9 +32,12 @@ import { randomUUID } from "node:crypto";
 import { Test, TestingModule } from "@nestjs/testing";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
+import { ConfigModule } from "@nestjs/config";
 import {
   ExecutionContext,
+  Global,
   INestApplication,
+  Module,
   UnauthorizedException,
   ValidationPipe,
 } from "@nestjs/common";
@@ -55,12 +58,13 @@ import { CreateUserNotification1790000000227 } from "../src/migrations/179000000
 import { Memory } from "../src/modules/memory/entities/memory.entity";
 import { MemoryPromotionRequest } from "../src/modules/memory/entities/memory-promotion-request.entity";
 import { MemoryModule } from "../src/modules/memory/memory.module";
+import { MemoryEpisodeListener } from "../src/modules/memory/episode.listener";
 import { AuditModule } from "../src/modules/audit/audit.module";
 import { AuditLog } from "../src/modules/audit/entities/audit-log.entity";
 import { AuditAction } from "../src/modules/employee/entities/audit-action.entity";
 import { UserNotification } from "../src/modules/user-notification/entities/user-notification.entity";
-import { UserNotificationModule } from "../src/modules/user-notification/user-notification.module";
 import { UserNotificationService } from "../src/modules/user-notification/user-notification.service";
+import { UserNotificationController } from "../src/modules/user-notification/user-notification.controller";
 import { JwtAuthGuard } from "../src/common/guards/jwt-auth.guard";
 import { RolesGuard } from "../src/common/guards/roles.guard";
 import { WriteGuardEnforcementInterceptor } from "../src/common/guards/write-guard-enforcement.interceptor";
@@ -78,6 +82,33 @@ import {
   seedUser,
   type DbHarness,
 } from "./memory-promotion-real-pg.helpers";
+import { AddAuditLogHashChain1790000000379 } from "../src/migrations/1790000000379-AddAuditLogHashChain";
+import { AddEmployeeAppointmentsAndLifecycle1790000000382 } from "../src/migrations/1790000000382-AddEmployeeAppointmentsAndLifecycle";
+import { AddMemoryEpisodeKind1790000000260 } from "../src/migrations/1790000000260-AddMemoryEpisodeKind";
+import { AddMemoryImportanceAndStatus1790000000288 } from "../src/migrations/1790000000288-AddMemoryImportanceAndStatus";
+import { AddMemoryPendingReviewStatus1790000000291 } from "../src/migrations/1790000000291-AddMemoryPendingReviewStatus";
+import { AddMemoryVitality1790000000341 } from "../src/migrations/1790000000341-AddMemoryVitality";
+import { AddAgentSessionAssignedToUser1790000000376 } from "../src/migrations/1790000000376-AddAgentSessionAssignedToUser";
+import { AddAgentSessionAutoResumeCount1790000000074 } from "../src/migrations/1790000000074-AddAgentSessionAutoResumeCount";
+import { AddAgentContextFoldLedger1790000000086 } from "../src/migrations/1790000000086-AddAgentContextFoldLedger";
+import { AddBacklogReenqueueCount1790000000099 } from "../src/migrations/1790000000099-AddBacklogReenqueueCount";
+import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
+import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
+
+/**
+ * 该 spec 只消费 UserNotification 的收件箱与写入能力；直接 import
+ * UserNotificationModule 会经 NotificationPrefsModule→SchedulerModule→TaskModule
+ * 拉起 BullMQ 队列 worker（standalone 模块无 BullModule.forRoot 连接）。这里用
+ * @Global 的最小装配替代：同控制器/同服务/同仓储，不牵入调度与队列。
+ */
+@Global()
+@Module({
+  imports: [TypeOrmModule.forFeature([UserNotification])],
+  controllers: [UserNotificationController],
+  providers: [UserNotificationService],
+  exports: [UserNotificationService],
+})
+class TestUserNotificationModule {}
 
 jest.setTimeout(180_000);
 
@@ -266,6 +297,8 @@ async function countAudit(
 
 beforeAll(async () => {
   h = await createDbHarness(SCHEMA);
+  await h.qr.query(`SET search_path TO "${SCHEMA}"`);
+  await createAuditLogsTable(h);
   for (const migration of [
     new AddEmployeeTables1790000000209(),
     new AddEmployeeManagerGrade1790000000235(),
@@ -278,10 +311,21 @@ beforeAll(async () => {
     new AddEmployeeClone1790000000231(),
     new CreateMemoryPromotionRequest1790000000225(),
     new CreateUserNotification1790000000227(),
+    new AddAuditLogHashChain1790000000379(),
+    new AddEmployeeAppointmentsAndLifecycle1790000000382(),
+    new AddMemoryEpisodeKind1790000000260(),
+    new AddMemoryImportanceAndStatus1790000000288(),
+    new AddMemoryPendingReviewStatus1790000000291(),
+    new AddMemoryVitality1790000000341(),
+    new AddAgentSessionAssignedToUser1790000000376(),
+    new AddAgentSessionAutoResumeCount1790000000074(),
+    new AddAgentContextFoldLedger1790000000086(),
+    new AddBacklogReenqueueCount1790000000099(),
+    new AddSubagentTimeoutAt1790000000337(),
+    new AddAgentSessionTitleMeta1790000000347(),
   ]) {
     await migration.up(h.qr);
   }
-  await createAuditLogsTable(h);
 
   await seedUser(h, { ...ADMIN_USER, password: "p@ss-ADMIN-never-in-audit" });
   await seedUser(h, { ...USER_A, password: "p@ss-A-never-in-audit" });
@@ -319,19 +363,15 @@ beforeAll(async () => {
         ],
         synchronize: false,
         installExtensions: false,
-        extra: { max: 4, options: `-c search_path=${SCHEMA},public` },
+        extra: { max: 4, options: `-c search_path=${SCHEMA}` },
       }),
+      ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
       // AuditModule 是 @Global()：standalone TestingModule 必须显式 import 一次，
       // MemoryPromotionService 的 @Optional() AuditService 才会拿到真实例。
       AuditModule,
-      // MemoryModule 经 A 切片导入/导出 UserNotificationModule；standalone 显式
-      // 再 import 一次 UserNotificationController 所在模块，给 A 的收件箱 HTTP 断言用。
-      // MemoryModule 经 A 切片导入/导出 UserNotificationModule；standalone 显式
-      // 再 import 一次同一模块（Nest 按 module token 去重为同一实例），既给
-      // 收件箱 HTTP 断言用，也保证 C3 的 spy 命中 MemoryPromotionService 实际
-      // 调用的那个 UserNotificationService 实例。
+      // 收件箱 HTTP、升格审批及 C3 故障注入共享同一个真实通知服务。
       MemoryModule,
-      UserNotificationModule,
+      TestUserNotificationModule,
     ],
     providers: [
       RolesGuard,
@@ -342,6 +382,8 @@ beforeAll(async () => {
   })
     .overrideGuard(JwtAuthGuard)
     .useValue(jwtGuard)
+    .overrideProvider(MemoryEpisodeListener)
+    .useValue({ onModuleInit: jest.fn() })
     .compile();
 
   app = moduleRef.createNestApplication();

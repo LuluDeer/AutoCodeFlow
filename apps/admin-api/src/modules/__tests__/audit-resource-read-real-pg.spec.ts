@@ -2,44 +2,35 @@
  * Wave 12 (R49) W12-2：W11-4 审计单资源受控读面真 PG 进程内业务断言
  * （验收级别：第 3 级 真实 PG + 生产 Service/Controller 直装）。
  *
- * 专属库 `autoflow_r49_pg`（127.0.0.1:5432，全量迁移已应用）；严禁触碰
- * autoflow / autoflow_test / autoflow_r48* 等库，严禁 DROP 库或 TRUNCATE 公共表。
+ * 只连已迁移的本地专属库 `autoflow_r49_pg` 或 CI 的 `autoflow_test`。
  *
  * 直接实例化真 `AuditService` + 真 `AuditController` + 真 TypeORM Repository
  * （AuditLog / Task / TaskExecution / ProjectMember / EmployeeGrant）+ 真 DataSource，
  * 写入真实 `audit_logs` / `tasks` / `project_members` / `employee_grant` 行，
  * 断言归属放行、403 不触达审计表、分页/过滤/total 与真实行一致。
  *
- * 运行（显式开 PG 门控）：
+ * 运行（先导出测试库 DB_PASSWORD）：
  *   cd apps/admin-api && DB_HOST=127.0.0.1 DB_DATABASE=autoflow_r49_pg \
  *     npm test -- src/modules/__tests__/audit-resource-read-real-pg.spec.ts --runInBand
  * 不带 DB_HOST 时整组 skip，不污染常规单测。
  *
- * 所有写入带随机后缀；结束后按 FK 反序清理本测试所建行（audit_logs 是 append-only，
- * 仅在事务内 SET LOCAL app.bypass_audit_guard='on' 删除本测试自己创建的审计行）。
+ * 所有写入带随机后缀；结束后整套回滚，不绕过审计表的 append-only 保护。
  */
 import "reflect-metadata";
-import { config } from "dotenv";
-import { parse as parseEnv } from "dotenv";
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-
-config({ path: "/Users/zou/project/AutoCodeFlow/.env" });
-// 单测 setupFiles（test/setup-env-file.ts）预置了占位 DB_PASSWORD，
-// 真 PG 模式需要从根目录 .env 读取本机密码，仅在显式 DB_HOST 时覆盖。
-if (process.env.DB_HOST) {
-  const rootEnv = parseEnv(
-    readFileSync("/Users/zou/project/AutoCodeFlow/.env", "utf8"),
-  );
-  if (rootEnv.DB_PASSWORD) process.env.DB_PASSWORD = rootEnv.DB_PASSWORD;
-}
+import {
+  beginFixture,
+  describeWithPg,
+  endFixture,
+  realPgOptions,
+} from "./real-pg.fixture";
 
 jest.setTimeout(120_000);
 
 import { ForbiddenException } from "@nestjs/common";
 import { APP_GUARD, Reflector } from "@nestjs/core";
 import { GUARDS_METADATA } from "@nestjs/common/constants";
-import { DataSource, type Repository } from "typeorm";
+import { DataSource, type QueryRunner, type Repository } from "typeorm";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 
@@ -61,34 +52,22 @@ import {
   AuditResourceQueryDto,
 } from "../audit/dto/audit-query.dto";
 
-const describeWithPg =
-  process.env.DB_HOST === "127.0.0.1" ? describe : describe.skip;
-
 const suffix = randomUUID().replace(/-/g, "").slice(0, 10);
 const uid = (tag: string) => `w12-2-${tag}-${suffix}`;
-/** 本 spec 的审计写入标记；清理时只删带此前缀的行，绝不碰其他 agent/测试的行。 */
+/** 全局审计读面按本次标记过滤，不依赖共享库最新一页恰好有本套的行。 */
 const auditMarker = uid("audit");
 
 describeWithPg("W12-2 W11-4 审计单资源受控读面真 PG 断言", () => {
   let dataSource: DataSource;
+  let fixture: QueryRunner;
   let auditService: AuditService;
   let auditController: AuditController;
   let owner: AuthUser;
   let outsider: AuthUser;
   let admin: AuthUser;
 
-  const cleanup = {
-    userIds: [] as number[],
-    projectIds: [] as string[],
-    taskIds: [] as string[],
-    executionIds: [] as string[],
-    employeeIds: [] as string[],
-    grantIds: [] as string[],
-    memberIds: [] as string[],
-  };
-
   const sql = (query: string, params?: unknown[]) =>
-    dataSource.query(query, params ?? []);
+    fixture.query(query, params ?? []);
 
   const count = async (table: string, where: string, params: unknown[]) => {
     const rows = await sql(
@@ -99,7 +78,7 @@ describeWithPg("W12-2 W11-4 审计单资源受控读面真 PG 断言", () => {
   };
 
   const repo = <T>(entity: new () => T): Repository<T> =>
-    dataSource.getRepository(entity);
+    fixture.manager.getRepository(entity);
 
   const makeUser = (
     id: number,
@@ -149,7 +128,6 @@ describeWithPg("W12-2 W11-4 审计单资源受控读面真 PG 断言", () => {
       [name, `${name}@example.com`, role],
     );
     const id = Number(rows[0].id);
-    cleanup.userIds.push(id);
     return makeUser(id, name, role);
   };
 
@@ -158,9 +136,7 @@ describeWithPg("W12-2 W11-4 审计单资源受控读面真 PG 断言", () => {
       `INSERT INTO projects (name) VALUES ($1) RETURNING id`,
       [uid(tag)],
     );
-    const id = String(rows[0].id);
-    cleanup.projectIds.push(id);
-    return id;
+    return String(rows[0].id);
   };
 
   const insertTask = async (
@@ -173,9 +149,7 @@ describeWithPg("W12-2 W11-4 审计单资源受控读面真 PG 断言", () => {
        VALUES ($1, $2::task_triggertype_enum, 'active', $3, $4) RETURNING id`,
       [uid(tag), TaskTriggerType.MANUAL, projectId, ownerUserId],
     );
-    const id = String(rows[0].id);
-    cleanup.taskIds.push(id);
-    return id;
+    return String(rows[0].id);
   };
 
   const insertEmployee = async (tag: string): Promise<string> => {
@@ -183,9 +157,7 @@ describeWithPg("W12-2 W11-4 审计单资源受控读面真 PG 断言", () => {
       `INSERT INTO employee (name) VALUES ($1) RETURNING id`,
       [uid(tag)],
     );
-    const id = String(rows[0].id);
-    cleanup.employeeIds.push(id);
-    return id;
+    return String(rows[0].id);
   };
 
   /** 调用控制器（依次执行归属断言 + 受控读面），与 GET /audit/resource/... 同序。 */
@@ -208,27 +180,13 @@ describeWithPg("W12-2 W11-4 审计单资源受控读面真 PG 断言", () => {
     );
 
   beforeAll(async () => {
-    const database = process.env.DB_DATABASE;
-    // 防误连生产库：仅允许显式配置的本轮专属库。
-    if (!database || !database.startsWith("autoflow_r49")) {
-      throw new Error(
-        `refuse to run real-PG suite against database=${String(database)}`,
-      );
-    }
-
     dataSource = new DataSource({
-      type: "postgres",
-      host: process.env.DB_HOST ?? "127.0.0.1",
-      port: Number(process.env.DB_PORT ?? 5432),
-      username: process.env.DB_USERNAME ?? "autoflow",
-      password: process.env.DB_PASSWORD ?? "",
-      database,
+      ...realPgOptions("autoflow_r49_pg"),
       // 与生产配置（configuration.ts）同口径加载全部实体，避免关系实体元数据缺失。
       entities: [__dirname + "/../**/*.entity{.ts,.js}"],
-      synchronize: false,
-      logging: false,
     });
     await dataSource.initialize();
+    fixture = await beginFixture(dataSource);
 
     // 真 AuditService 接入真归属仓储（顺序与构造函数一致）。
     auditService = new AuditService(
@@ -247,38 +205,7 @@ describeWithPg("W12-2 W11-4 审计单资源受控读面真 PG 断言", () => {
     admin = await insertUser("admin", UserRole.ADMIN);
   });
 
-  afterAll(async () => {
-    if (!dataSource?.isInitialized) return;
-    try {
-      // audit_logs 有 append-only 触发器，仅维护任务专用的 GUC 放行 DELETE；
-      // 这里只删本 spec 带唯一 marker 的行，不动其他测试/生产数据。
-      await dataSource.transaction(async (em) => {
-        await em.query(`SET LOCAL app.bypass_audit_guard = 'on'`);
-        await em.query(`DELETE FROM audit_logs WHERE "username" = $1`, [
-          auditMarker,
-        ]);
-      });
-      await sql(`DELETE FROM employee_grant WHERE id = ANY($1)`, [
-        cleanup.grantIds,
-      ]);
-      await sql(`DELETE FROM project_members WHERE id = ANY($1)`, [
-        cleanup.memberIds,
-      ]);
-      await sql(`DELETE FROM task_executions WHERE id = ANY($1)`, [
-        cleanup.executionIds,
-      ]);
-      await sql(`DELETE FROM tasks WHERE id = ANY($1)`, [cleanup.taskIds]);
-      await sql(`DELETE FROM employee WHERE id = ANY($1)`, [
-        cleanup.employeeIds,
-      ]);
-      await sql(`DELETE FROM projects WHERE id = ANY($1)`, [
-        cleanup.projectIds,
-      ]);
-      await sql(`DELETE FROM users WHERE id = ANY($1)`, [cleanup.userIds]);
-    } finally {
-      await dataSource.destroy();
-    }
-  });
+  afterAll(() => endFixture(dataSource, fixture));
 
   it("1. task 归属：仅 owner 读到该 task 的 2 条审计行；其他用户 403 且不读审计表；ADMIN 可读", async () => {
     const projectId = await insertProject("task-proj");
@@ -352,18 +279,16 @@ describeWithPg("W12-2 W11-4 审计单资源受控读面真 PG 断言", () => {
     const projectId = await insertProject("audit-proj");
     const projectAdmin = await insertUser("proj-admin", UserRole.USER);
     const viewer = await insertUser("proj-viewer", UserRole.USER);
-    const adminRows = await sql(
+    await sql(
       `INSERT INTO project_members ("projectId", "userId", role)
-       VALUES ($1, $2, 'admin') RETURNING id`,
+       VALUES ($1, $2, 'admin')`,
       [projectId, projectAdmin.id],
     );
-    cleanup.memberIds.push(String(adminRows[0].id));
-    const viewerRows = await sql(
+    await sql(
       `INSERT INTO project_members ("projectId", "userId", role)
-       VALUES ($1, $2, 'viewer') RETURNING id`,
+       VALUES ($1, $2, 'viewer')`,
       [projectId, viewer.id],
     );
-    cleanup.memberIds.push(String(viewerRows[0].id));
 
     await insertAudit({
       marker: auditMarker,
@@ -395,7 +320,6 @@ describeWithPg("W12-2 W11-4 审计单资源受控读面真 PG 断言", () => {
       [employeeId, grantHolder.id],
     );
     const grantId = String(rows[0].id);
-    cleanup.grantIds.push(grantId);
 
     await insertAudit({
       marker: auditMarker,
@@ -612,6 +536,7 @@ describeWithPg("W12-2 W11-4 审计单资源受控读面真 PG 断言", () => {
       expect(forbidden.body.message).toBe("Forbidden resource");
       const allowed = await http
         .get("/audit")
+        .query({ username: auditMarker })
         .set("x-test-user", "admin")
         .expect(200);
       expect(allowed.body.total).toBeGreaterThanOrEqual(5);
@@ -624,7 +549,11 @@ describeWithPg("W12-2 W11-4 审计单资源受控读面真 PG 断言", () => {
       await app.close();
     }
 
-    const all = await auditService.findAll({ page: 1, pageSize: 500 });
+    const all = await auditService.findAll({
+      username: auditMarker,
+      page: 1,
+      pageSize: 500,
+    });
     expect(all.total).toBeGreaterThanOrEqual(5);
     const ours = all.data.filter((r) => r.username === auditMarker);
     expect(ours.length).toBeGreaterThanOrEqual(5);

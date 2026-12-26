@@ -476,6 +476,57 @@
           "202": "已受理：先完整落 {ok:true, message}，再延迟 50ms 进入 gracefulShutdown（停止 pull → 30s 排空任务 → flushLogs → notifyOffline）",
           "401": "Authorization: Bearer 凭据与共享令牌/当前动态令牌不符，或执行器未配置任何凭据（fail-closed）+ {error}"
         }
+      },
+      "GET /api/oplog": {
+        "$comment": "Wave 41 Slice F（F-1）：执行器本机运行/运维日志尾部读面（live oplog tail）。实现事实源 = apps/executor-node/src/routes/oplog.ts 的 oplogRouter.get('/oplog')，经 main.ts 的 app.use('/api', verifyToken, oplogRouter) 挂在 /api 下（与 /api/execute、/api/logs 同一 verifyToken 鉴权）。Wave 39–43 合入后由 R67-C8 对拍 spec 抓出未登记，本条补齐。",
+        "request": null,
+        "requestQuery": {
+          "tail": {
+            "type": "string",
+            "description": "可选；期望返回的日志行数，clampOplogTail 钳制到 [1, MAX_OPLOG_LINES]（非法/缺省回落 200）"
+          }
+        },
+        "response": {
+          "type": "object",
+          "required": [
+            "lines",
+            "totalBuffered",
+            "logRetentionDays",
+            "oldestLogAt",
+            "collectedAt"
+          ],
+          "properties": {
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "经 sanitizeOplogLine 清洗（控制字符 / URL 凭据 / Bearer / JWT / KV 秘钥掩码，超长截断）后的尾部日志行，最多 tail 行"
+            },
+            "totalBuffered": {
+              "type": "integer",
+              "description": "环形缓冲区当前总行数（lines 只是尾部截断，两者独立）"
+            },
+            "logRetentionDays": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "配置的日志保留天数；未配置或非法为 null"
+            },
+            "oldestLogAt": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "日志目录里最早一天的日期（YYYY-MM-DD）；读不到为 null"
+            },
+            "collectedAt": {
+              "type": "string",
+              "description": "读取时刻的 ISO-8601 时间戳"
+            }
+          }
+        }
       }
     },
     "xConsumption": "guard-only",

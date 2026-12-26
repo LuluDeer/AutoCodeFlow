@@ -72,7 +72,7 @@
  *   总体 p50/p90/p99 → 按 provider/model 分组 → 结论（四选一）+ 理由。
  */
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, registerHooks, stripTypeScriptTypes } from "node:module";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -98,13 +98,38 @@ export const MIN_SAMPLES = 30;
 /** `TOOL_RESULT_REPLAY_MAX_CHARS` 的兜底值（真实值从源码读，见 readReplayMaxChars）。 */
 export const REPLAY_MAX_CHARS_FALLBACK = 2000;
 
-// ── 加载仓库内真实实现（Node ≥ 24 原生 TS 类型擦除；零 npm 依赖）────────────
+// ── 加载仓库内真实实现（Node ≥ 24 原生 TS 转换；零 npm 依赖）────────────
 let estimateTokens = null;
 let estimateMessageTokens = null;
 let shapeToolResultForModel = null;
 
 async function loadRuntimeEstimator() {
   if (estimateTokens) return;
+  // 运行时源码使用 TS 相对导入，原生 ESM 不会自动补文件扩展名或目录入口。
+  // 只在导入真实估算器的依赖树期间启用；不改变外部包的解析方式。
+  const sourceRoot = pathToFileURL(join(ROOT, "apps/admin-api/src/")).href;
+  const hooks = registerHooks({
+    load(url, context, nextLoad) {
+      if (!url.startsWith(sourceRoot) || !url.endsWith(".ts")) return nextLoad(url, context);
+      // context-guard 含构造器参数属性，仅擦除类型无法解析。
+      const source = stripTypeScriptTypes(readFileSync(new URL(url), "utf8"), { mode: "transform" });
+      return { format: "module", source, shortCircuit: true };
+    },
+    resolve(specifier, context, nextResolve) {
+      try {
+        return nextResolve(specifier, context);
+      } catch (error) {
+        if (!specifier.startsWith(".") || !context.parentURL?.startsWith(sourceRoot)) throw error;
+        if (error.code === "ERR_UNSUPPORTED_DIR_IMPORT") {
+          return nextResolve(`${specifier}/index.ts`, context);
+        }
+        if (error.code === "ERR_MODULE_NOT_FOUND" && !specifier.endsWith(".ts")) {
+          return nextResolve(`${specifier}.ts`, context);
+        }
+        throw error;
+      }
+    },
+  });
   const originalEmitWarning = process.emitWarning;
   // Node 对无 "type":"module" 的包内的 .ts 会打 MODULE_TYPELESS_PACKAGE_JSON
   // 警告——那是 import 机制的正常噪音，不是本脚本的问题，暂时静音。
@@ -128,6 +153,7 @@ async function loadRuntimeEstimator() {
     }
   } finally {
     process.emitWarning = originalEmitWarning;
+    hooks.deregister();
   }
 }
 
@@ -1271,7 +1297,7 @@ async function main(argv = process.argv.slice(2)) {
     await loadRuntimeEstimator();
   } catch (err) {
     console.error(
-      `✗ 无法从源码加载真实估算函数（Node ≥ 24 的类型擦除）：${err.message}\n` +
+      `✗ 无法从源码加载真实估算函数（Node ≥ 24 的 TS 转换）：${err.message}\n` +
         `  本脚本刻意不自己复刻系数（复刻必然与源码漂移），因此加载失败时如实退出。`,
     );
     return 2;

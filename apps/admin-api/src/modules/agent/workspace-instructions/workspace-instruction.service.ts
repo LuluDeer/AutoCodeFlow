@@ -153,6 +153,7 @@ export class WorkspaceInstructionService {
     const nextEnabled = enabled === undefined ? existing.enabled : enabled;
     if (
       existing.content === content &&
+      // constant-time-exempt: contentHash 是自己刚对 content 算出的 sha256，比的是「内容变没变」；两侧同源，无攻击者可控输入、无秘密可泄
       existing.contentHash === contentHash &&
       existing.enabled === nextEnabled
     ) {
@@ -175,6 +176,7 @@ export class WorkspaceInstructionService {
       if (
         latest &&
         latest.content === content &&
+        // constant-time-exempt: 同上——与自己刚算出的 contentHash 比较判断是否已落成同一版本，同源值非凭据
         latest.contentHash === contentHash &&
         latest.enabled === nextEnabled
       ) {

@@ -79,6 +79,8 @@ const FIXTURE_DDL = [
      "created_by" varchar(64) NULL,
      "published_by" varchar(64) NULL,
      "published_at" timestamptz NULL,
+     "hired_at" timestamptz NULL,
+     "regularized_at" timestamptz NULL,
      "created_at" timestamptz NOT NULL DEFAULT now(),
      "updated_at" timestamptz NOT NULL DEFAULT now()
    )`,

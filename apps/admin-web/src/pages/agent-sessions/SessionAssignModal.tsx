@@ -124,7 +124,7 @@ export default function SessionAssignModal({
       }}
       destroyOnHidden
     >
-      <Space direction="vertical" size={12} style={{ width: '100%' }}>
+      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
         <Text type="secondary" style={{ fontSize: 12 }}>
           {t('agents.assign.hint')}
         </Text>
@@ -158,11 +158,11 @@ export default function SessionAssignModal({
         </div>
 
         {usersLoadFailed ? (
-          <Space direction="vertical" size={8} style={{ width: '100%' }}>
+          <Space orientation="vertical" size={8} style={{ width: '100%' }}>
             <Alert
               type="info"
               showIcon
-              message={t('agents.assign.directoryUnavailable')}
+              title={t('agents.assign.directoryUnavailable')}
               action={
                 <Button
                   size="small"
