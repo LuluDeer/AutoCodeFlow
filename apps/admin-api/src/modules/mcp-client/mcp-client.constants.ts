@@ -33,3 +33,27 @@ export const MCP_PROTOCOL_VERSION = "2025-03-26";
 
 /** Bearer Token 在 system_configs 里的键前缀：`mcp.client.<serverId>.token`。 */
 export const MCP_TOKEN_CONFIG_KEY_PREFIX = "mcp.client.";
+
+/** OAuth 2.1 令牌与元数据在 system_configs 里的键后缀：`mcp.client.<serverId>.oauth`。 */
+export const MCP_OAUTH_CONFIG_KEY_SUFFIX = ".oauth";
+
+/** OAuth 2.1 交互式 PKCE 授权 state TTL（10 分钟）。 */
+export const MCP_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+
+/** 内存回退 TTL Map 最大 pending state 条目数（防未完成授权耗尽内存）。 */
+export const MCP_OAUTH_STATE_MAX_ENTRIES = 1_000;
+
+/** OAuth 2.1 令牌兑换 / 刷新 / 撤销出站 HTTP 超时（ms）。 */
+export const MCP_OAUTH_HTTP_TIMEOUT_MS = 10_000;
+
+/** 分布式 OAuth 刷新互斥租约时长（ms），防并发调用竞态打废轮换 refresh_token。 */
+export const MCP_OAUTH_REFRESH_LEASE_TTL_MS = 20_000;
+
+/** 同辈实例持刷新租约时的有界等待超时（ms）。 */
+export const MCP_OAUTH_REFRESH_WAIT_TIMEOUT_MS = 6_000;
+
+/** 访问令牌距到期不足该安全余量时自动触发刷新（ms）。 */
+export const MCP_OAUTH_REFRESH_SAFETY_MARGIN_MS = 60_000;
+
+/** 远端 `expires_in` 上限钳制（30 天，秒）。 */
+export const MCP_OAUTH_MAX_EXPIRES_IN_SECONDS = 30 * 24 * 3_600;

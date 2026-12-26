@@ -74,6 +74,8 @@ export interface McpDriftSummary {
 export interface McpOAuthConfig {
   authorizationEndpoint?: string;
   tokenEndpoint?: string;
+  revocationEndpoint?: string;
+  redirectUri?: string;
   scopes?: string[];
   clientId?: string;
 }

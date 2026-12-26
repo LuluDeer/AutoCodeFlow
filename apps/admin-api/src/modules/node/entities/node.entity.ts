@@ -111,6 +111,34 @@ export class Node {
   @Column({ name: "last_heartbeat_at", type: "timestamptz", nullable: true })
   lastHeartbeatAt: Date | null;
 
+  /** 节点最近一次上报声明的命令面集合（迁移 1790000000426）。 */
+  @Column({
+    name: "declared_commands_json",
+    type: "jsonb",
+    default: () => "'[]'::jsonb",
+  })
+  declaredCommandsJson: string[];
+
+  /** 已审批放行的命令集合（升级申报新命令时不中断既有授权）。 */
+  @Column({
+    name: "approved_commands_json",
+    type: "jsonb",
+    default: () => "'[]'::jsonb",
+  })
+  approvedCommandsJson: string[];
+
+  /** 本次升级新增、挂起待审批的命令集合（仅存 `declared \ approved`）。 */
+  @Column({
+    name: "pending_commands_json",
+    type: "jsonb",
+    default: () => "'[]'::jsonb",
+  })
+  pendingCommandsJson: string[];
+
+  /** 最近一次命令面审批时间戳。 */
+  @Column({ name: "surface_reviewed_at", type: "timestamptz", nullable: true })
+  surfaceReviewedAt: Date | null;
+
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;
 

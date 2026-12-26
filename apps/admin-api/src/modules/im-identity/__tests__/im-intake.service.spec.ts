@@ -27,13 +27,16 @@ jest.mock("../../../common/errors/app-error", () => ({
   },
 }));
 
-// 三个协作者以最小结构面注入；模块本体不加载，避免拖入 TypeORM / Nest DI。
+// 协作者以最小结构面注入；模块本体不加载，避免拖入 TypeORM / Nest DI。
 jest.mock("../im-identity.service", () => ({ ImIdentityService: class {} }));
 jest.mock("../../project/project-access.service", () => ({
   ProjectAccessService: class {},
 }));
 jest.mock("../channel-inbound-router.service", () => ({
   ChannelInboundRouterService: class {},
+}));
+jest.mock("../im-pairing.service", () => ({
+  ImPairingService: class {},
 }));
 
 import type { ProjectAccessService } from "../../project/project-access.service";

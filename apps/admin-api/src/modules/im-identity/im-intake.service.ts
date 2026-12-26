@@ -1,4 +1,4 @@
-import { Injectable, Optional } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
@@ -15,19 +15,22 @@ import {
   type ChannelRoutePlatform,
 } from "./entities/channel-route-rule.entity";
 import { ImIdentityService } from "./im-identity.service";
+import { ImPairingService } from "./im-pairing.service";
 import { scanImMessage, type ImInjectionScanResult } from "./injection-guard";
 
 const MAX_EXTERNAL_ID_LEN = 160;
 
 /**
  * 可选通道上下文扩展：兼容既有 `ImIntakeDto`，同时支持上层/webhook 透传群聊与线程 ID
- * 以精确命中 `channel_route_rules` 并复用线程绑定会话。
+ * 以精确命中 `channel_route_rules` 并复用线程绑定会话；未绑定时可透传 `senderDisplay`
+ * 用于签发自服务配对码。
  */
 export type ImIntakeChannelInput = ImIntakeDto & {
   externalChatId?: string;
   externalThreadId?: string;
   chatId?: string;
   threadId?: string;
+  senderDisplay?: string;
 };
 
 /** 命中 `employee_chat` 路由规则后附带的双向员工对话派发结果。 */
@@ -74,11 +77,15 @@ function isChannelRoutePlatform(
  */
 @Injectable()
 export class ImIntakeService {
+  private readonly logger = new Logger(ImIntakeService.name);
+
   constructor(
     private readonly imIdentity: ImIdentityService,
     private readonly projectAccess: ProjectAccessService,
     @Optional()
     private readonly channelRouter?: ChannelInboundRouterService,
+    @Optional()
+    private readonly pairingSvc?: ImPairingService,
   ) {}
 
   async intake(dto: ImIntakeChannelInput): Promise<ImIntakeServiceResult> {
@@ -104,6 +111,33 @@ export class ImIntakeService {
       identity.verified !== true ||
       identity.platformUserId == null
     ) {
+      // 零 LLM 成本自助配对引导：当挂载了 ImPairingService 且平台受支持时，
+      // 幂等签发/复用 10 分钟一次性配对码并附在拒绝详情中，不阻断 fail-closed 拦截。
+      if (this.pairingSvc && isChannelRoutePlatform(dto.platform)) {
+        const channelId = normalizeOptionalExternalId(
+          dto.externalChatId ?? dto.chatId,
+        );
+        try {
+          const issued = await this.pairingSvc.issueOrReusePairingCode(
+            dto.platform,
+            dto.imSenderId,
+            dto.senderDisplay ?? null,
+            channelId,
+          );
+          throw new AppError(ErrorCode.VALIDATION_FAILED, {
+            detail: `IM 发送方未绑定平台用户或验签未通过，禁止生成方案卡。${issued.replyText}`,
+            pairingCode: issued.pairing.code,
+            pairingExpiresAt: issued.pairing.expiresAt.toISOString(),
+            pairingReused: issued.reused,
+            pairingReplyText: issued.replyText,
+          });
+        } catch (err: unknown) {
+          if (err instanceof AppError) throw err;
+          this.logger.warn(
+            `[ImIntakeService] pairing code issuance failed (falling back to standard unbound rejection): ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
       throw new AppError(ErrorCode.VALIDATION_FAILED, {
         detail:
           "IM 发送方未绑定平台用户或验签未通过，禁止生成方案卡（请先完成 verify-bind）",

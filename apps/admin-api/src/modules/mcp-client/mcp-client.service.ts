@@ -34,6 +34,7 @@ import {
   MCP_MAX_LIST_PAGES,
   MCP_TOKEN_CONFIG_KEY_PREFIX,
 } from "./mcp-client.constants";
+import { McpOAuthService, mcpOAuthConfigKey } from "./mcp-oauth.service";
 import type {
   CreateMcpClientDto,
   McpClientActor,
@@ -109,6 +110,9 @@ export class McpClientService {
     // W3-1 凭据受控代取：@Optional 缺席时，绑定凭据的服务器在调用面 fail-closed。
     @Optional()
     private readonly credentialsService: UserCredentialsService | null = null,
+    // 交互式 OAuth 2.1 + PKCE 令牌服务：@Optional 缺席时回落既有静态 token 路径。
+    @Optional()
+    private readonly oauthService: McpOAuthService | null = null,
   ) {}
 
   // ───────────────────────── 读面 ─────────────────────────
@@ -760,6 +764,8 @@ export class McpClientService {
    * - 绑定 `credentialId` → 经 `UserCredentialsService.resolveForSubject` 受控代取
    *   （授权 / 白名单 / SSRF / 自动刷新全部在凭据域内收口）；缺主体、无授权、凭据
    *   失效时直接抛错，**请求不发往目标 server**。
+   * - 已完成交互式 OAuth 2.1 授权 → 经 `McpOAuthService.resolveAccessToken` 解密、
+   *   校验 `serverFingerprint` 并在临期时经互斥租约自动刷新。
    * - 未绑定 → 既有静态 token / 静态 headers 路径。
    */
   private async loadCredentials(
@@ -768,7 +774,7 @@ export class McpClientService {
   ): Promise<{
     bearerToken: string | null;
     staticHeaders: Record<string, string>;
-    source: "static" | "credential" | "none";
+    source: "static" | "credential" | "oauth" | "none";
   }> {
     if (row.credentialId) {
       if (!subject) {
@@ -799,28 +805,42 @@ export class McpClientService {
       return { bearerToken: bearer, staticHeaders: {}, source: "credential" };
     }
 
+    let staticHeaders: Record<string, string> = {};
+    if (this.configService) {
+      try {
+        const headersCfg = await this.configService.findOne(headersKey(row.id));
+        const parsed = JSON.parse(headersCfg.value || "{}") as Record<
+          string,
+          unknown
+        >;
+        staticHeaders = Object.fromEntries(
+          Object.entries(parsed).filter(([, v]) => typeof v === "string"),
+        ) as Record<string, string>;
+      } catch {
+        staticHeaders = {};
+      }
+    }
+
+    if (this.oauthService) {
+      const oauthToken = await this.oauthService.resolveAccessToken(row);
+      if (oauthToken) {
+        return {
+          bearerToken: oauthToken.accessToken,
+          staticHeaders,
+          source: "oauth",
+        };
+      }
+    }
+
     if (!this.configService) {
-      return { bearerToken: null, staticHeaders: {}, source: "none" };
+      return { bearerToken: null, staticHeaders, source: "none" };
     }
     let bearerToken: string | null = null;
-    let staticHeaders: Record<string, string> = {};
     try {
       const tokenCfg = await this.configService.findOne(tokenKey(row.id));
       bearerToken = tokenCfg.value || null;
     } catch {
       bearerToken = null;
-    }
-    try {
-      const headersCfg = await this.configService.findOne(headersKey(row.id));
-      const parsed = JSON.parse(headersCfg.value || "{}") as Record<
-        string,
-        unknown
-      >;
-      staticHeaders = Object.fromEntries(
-        Object.entries(parsed).filter(([, v]) => typeof v === "string"),
-      ) as Record<string, string>;
-    } catch {
-      staticHeaders = {};
     }
     return {
       bearerToken,
@@ -831,7 +851,7 @@ export class McpClientService {
 
   private async removeSecret(id: string): Promise<void> {
     if (!this.configService) return;
-    for (const key of [tokenKey(id), headersKey(id)]) {
+    for (const key of [tokenKey(id), headersKey(id), mcpOAuthConfigKey(id)]) {
       try {
         await this.configService.remove(key);
       } catch {
@@ -850,6 +870,9 @@ export class McpClientService {
       } catch {
         hasToken = false;
       }
+    }
+    if (!hasToken && this.oauthService) {
+      hasToken = await this.oauthService.hasStoredOAuthToken(row.id);
     }
     return {
       id: row.id,

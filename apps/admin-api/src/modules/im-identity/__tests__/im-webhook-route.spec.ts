@@ -11,6 +11,7 @@
 jest.mock("@nestjs/common", () => ({
   Body: () => () => undefined,
   Controller: () => () => undefined,
+  Delete: () => () => undefined,
   Get: () => () => undefined,
   Headers: () => () => undefined,
   HttpCode: () => () => undefined,
@@ -23,6 +24,7 @@ jest.mock("@nestjs/common", () => ({
   },
   Optional: () => () => undefined,
   Param: () => () => undefined,
+  ParseUUIDPipe: class {},
   Post: () => () => undefined,
   Query: () => () => undefined,
   Req: () => () => undefined,
@@ -33,6 +35,8 @@ jest.mock("@nestjs/common", () => ({
 jest.mock("@nestjs/swagger", () => ({
   ApiBearerAuth: () => () => undefined,
   ApiBody: () => () => undefined,
+  ApiForbiddenResponse: () => () => undefined,
+  ApiNotFoundResponse: () => () => undefined,
   ApiOkResponse: () => () => undefined,
   ApiOperation: () => () => undefined,
   ApiParam: () => () => undefined,

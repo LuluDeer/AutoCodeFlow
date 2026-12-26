@@ -8,8 +8,17 @@ import {
 
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
-import type { AuthUser } from "../../common/interfaces/auth-user.interface";
+import type {
+  AuthUser,
+  RequestUser,
+} from "../../common/interfaces/auth-user.interface";
+import { FacetedSearchService } from "./faceted-search.service";
 import { SearchService } from "./search.service";
+import {
+  FacetedSearchQueryDto,
+  FacetedSearchResponseDto,
+  SearchFacetsCatalogResponseDto,
+} from "./dto/faceted-search.dto";
 import { SearchQueryDto, SearchSuggestQueryDto } from "./dto/search-query.dto";
 import {
   SearchResultDto,
@@ -17,24 +26,28 @@ import {
 } from "./dto/search-result.dto";
 
 /**
- * W6-5 全局搜索 —— `/api/search`。
+ * W6-5 全局搜索与企业级分面搜索 —— `/api/search`。
  *
- * 两个端点都是**读面**：登录即可（@UseGuards(JwtAuthGuard)），不挂 @Roles——搜索
+ * 所有端点都是**读面**：登录即可（@UseGuards(JwtAuthGuard)），不挂 @Roles——搜索
  * 是全员入口；越权收窄发生在服务层（ADMIN 全量，非 ADMIN 按各域归属 / 发布态 /
- * 可见性过滤），调用方无法通过参数越过。
+ * 可见性 / 项目角色过滤），调用方无法通过参数越过。
  *
  * 参数语义（校验失败走本域稳定错误码，见 catalog/search-codes.ts）：
- *  - `q` trim 后至少 2 字符，否则 400 SEARCH_QUERY_TOO_SHORT——空 q 全表扫既无
- *    意义又昂贵，且"还没输入完"与"确实没命中"在 UI 上无法区分；
- *  - `types` 只接受白名单，未知值 400 SEARCH_INVALID_TYPE（不静默忽略）；
- *  - `limit` 非法值回落缺省并夹到 [1,50]，不报错。
+ *  - `GET /search` & `GET /search/suggest`：`q` trim 后至少 2 字符，否则 400
+ *    SEARCH_QUERY_TOO_SHORT；`types` 未知值 400 SEARCH_INVALID_TYPE；
+ *  - `GET /search/faceted`：支持内联分面（`kind:` / `after:` / `before:` /
+ *    `status:` / `tag:` / `emp:` / `in:`）与自由文本，单源故障降级写入 `degradedKinds`；
+ *  - `GET /search/facets`：返回内联分面语法提示目录，供命令面板与搜索框自动补全。
  */
 @ApiTags("Search")
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller("search")
 export class SearchController {
-  constructor(private readonly search: SearchService) {}
+  constructor(
+    private readonly search: SearchService,
+    private readonly facetedSearch: FacetedSearchService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -61,5 +74,30 @@ export class SearchController {
     @Query() dto: SearchSuggestQueryDto,
   ): Promise<SearchSuggestResultDto> {
     return this.search.suggest(user, dto);
+  }
+
+  @Get("faceted")
+  @ApiOperation({
+    summary:
+      "企业级统一分面搜索（会话 / 知识库 / SOP / 任务 / 数字员工 / 产物）",
+    description:
+      "支持内联分面语法（kind:/after:/before:/status:/tag:/emp:/in:）与自由文本跨源相关性排序，严格按调用方 RBAC / 属主 / 项目隔离，单源异常安全降级。",
+  })
+  @ApiOkResponse({ type: FacetedSearchResponseDto })
+  faceted(
+    @CurrentUser() user: RequestUser,
+    @Query() dto: FacetedSearchQueryDto,
+  ): Promise<FacetedSearchResponseDto> {
+    return this.facetedSearch.search(user, dto);
+  }
+
+  @Get("facets")
+  @ApiOperation({
+    summary: "获取分面搜索语法目录（自动补全提示）",
+    description: "返回所有受支持的内联分面 token、标签、示例与说明。",
+  })
+  @ApiOkResponse({ type: SearchFacetsCatalogResponseDto })
+  facets(): SearchFacetsCatalogResponseDto {
+    return this.facetedSearch.getFacetCatalog();
   }
 }

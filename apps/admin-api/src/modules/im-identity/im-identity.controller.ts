@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   HttpCode,
@@ -15,6 +16,8 @@ import type { ConfigService } from "@nestjs/config";
 import {
   ApiBearerAuth,
   ApiBody,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
@@ -27,9 +30,11 @@ import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { WriteGuard } from "../../common/decorators/write-guard.decorator";
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { verifyWebhookSignature } from "../../common/utils/webhook-hmac.util";
 import { UserRole } from "../users/entities/user.entity";
 import { ImIntakeDto, ImIntakeResultDto } from "./dto/im-intake.dto";
+import { RevokeImIdentityBindingResponseDto } from "./dto/im-pairing.dto";
 import { ImWebhookBodyDto } from "./dto/im-webhook.dto";
 import { ImIdentityViewDto } from "./dto/im-identity-view.dto";
 import { ImInjectionScanResultDto } from "./dto/scan-result.dto";
@@ -88,6 +93,24 @@ export class ImIdentityController {
   @ApiOkResponse({ type: [ImIdentityViewDto] })
   list(): Promise<ImIdentity[]> {
     return this.svc.list();
+  }
+
+  @Delete("bindings/:id")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "即时撤销已绑定的 IM 身份映射（ADMIN）",
+    description:
+      "硬删 `im_identities` 绑定行并记录审计日志；撤销后该外部 IM 发送方立即失效，再次入站需重新配对或验签绑定。",
+  })
+  @ApiParam({ name: "id", format: "uuid", description: "IM 身份绑定 UUID" })
+  @ApiOkResponse({ type: RevokeImIdentityBindingResponseDto })
+  @ApiNotFoundResponse({ description: "IM 身份绑定不存在" })
+  @ApiForbiddenResponse({ description: "仅管理员可访问" })
+  revokeBinding(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: { id: number; username: string },
+  ): Promise<RevokeImIdentityBindingResponseDto> {
+    return this.svc.revokeBinding(id, user);
   }
 
   @Post("verify-bind")

@@ -5,6 +5,7 @@ import { ConfigModule } from "@nestjs/config";
 import { HealthController } from "./health.controller";
 import { HealthService } from "./health.service";
 import { ControlPlaneDoctorService } from "./doctor.service";
+import { ControlPlaneDoctorFixService } from "./doctor-fix.service";
 import { Task } from "../task/entities/task.entity";
 import { Executor } from "../executor/entities/executor.entity";
 import { TaskExecution } from "../task/entities/task-execution.entity";
@@ -16,6 +17,10 @@ import { TaskExecution } from "../task/entities/task-execution.entity";
     ConfigModule,
   ],
   controllers: [HealthController],
-  providers: [HealthService, ControlPlaneDoctorService],
+  providers: [
+    HealthService,
+    ControlPlaneDoctorService,
+    ControlPlaneDoctorFixService,
+  ],
 })
 export class HealthModule {}

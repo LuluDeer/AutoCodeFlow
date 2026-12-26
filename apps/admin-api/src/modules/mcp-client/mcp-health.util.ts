@@ -19,6 +19,8 @@ export const MCP_TOOL_SUMMARY_MAX_CHARS = 160;
 const OAUTH_ALLOWED_KEYS = new Set([
   "authorizationEndpoint",
   "tokenEndpoint",
+  "revocationEndpoint",
+  "redirectUri",
   "scopes",
   "clientId",
 ]);
@@ -285,6 +287,26 @@ export function sanitizeOAuthConfig(
     out.tokenEndpoint = validateOAuthEndpointUrl(
       "tokenEndpoint",
       record.tokenEndpoint,
+    );
+  }
+  if (
+    record.revocationEndpoint !== undefined &&
+    record.revocationEndpoint !== null &&
+    record.revocationEndpoint !== ""
+  ) {
+    out.revocationEndpoint = validateOAuthEndpointUrl(
+      "revocationEndpoint",
+      record.revocationEndpoint,
+    );
+  }
+  if (
+    record.redirectUri !== undefined &&
+    record.redirectUri !== null &&
+    record.redirectUri !== ""
+  ) {
+    out.redirectUri = validateOAuthEndpointUrl(
+      "redirectUri",
+      record.redirectUri,
     );
   }
   if (

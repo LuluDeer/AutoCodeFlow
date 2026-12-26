@@ -48,6 +48,24 @@ export class McpOAuthConfigDto implements McpOAuthConfig {
   tokenEndpoint?: string;
 
   @ApiPropertyOptional({
+    description: "OAuth 2.1 令牌撤销端点 URL（可选，RFC 7009，≤500 字符）",
+    maxLength: 500,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  revocationEndpoint?: string;
+
+  @ApiPropertyOptional({
+    description: "默认 OAuth 回调地址（可选，≤500 字符）",
+    maxLength: 500,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  redirectUri?: string;
+
+  @ApiPropertyOptional({
     type: [String],
     description: "OAuth 2.1 权限范围列表（非密元数据）",
   })
