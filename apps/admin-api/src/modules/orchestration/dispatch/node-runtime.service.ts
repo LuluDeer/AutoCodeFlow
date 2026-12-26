@@ -28,6 +28,10 @@ import { OrchestrationRun } from "../entities/orchestration-run.entity";
 import { OrchestrationTraceSpan } from "../entities/orchestration-trace-span.entity";
 import { writeGraphEndIfComplete } from "../trace-writer.util";
 import {
+  type UpstreamNodeRunFact,
+  resolveNodeStartParent,
+} from "../transport/span-parent.util";
+import {
   type CompleteNodeRunDto,
   type NodeClaimHandle,
   type NodeCompleteHandle,
@@ -196,6 +200,42 @@ function rowsOf(value: unknown): RawRow[] {
 }
 
 /**
+ * P1-5 · 本节点的**入边上游**事实，每个上游节点只取一行。
+ *
+ * `orchestration_edge` 是「谁把输入交给本节点」的唯一真值；上游行必须按 `run_id`
+ * 收窄——同一节点定义在别的 run 里的行不算因果。`orchestration_node_run` **没有
+ * created_at 列**（见实体注释），所以“新近”只能靠 attempt 表达，并让已成功的 attempt 优先。
+ */
+const UPSTREAM_NODE_RUNS_SQL = `
+  SELECT DISTINCT ON (up."node_id")
+         up."id" AS "nodeRunId",
+         up."node_id" AS "nodeId",
+         up."attempt" AS "attempt"
+    FROM "orchestration_edge" e
+    JOIN "orchestration_node_run" up
+      ON up."run_id" = $1 AND up."node_id" = e."from_node_id"
+   WHERE e."graph_id" = $2 AND e."to_node_id" = $3
+   ORDER BY up."node_id",
+            (up."state" = 'succeeded') DESC,
+            up."attempt" DESC,
+            up."id" DESC
+`;
+
+/**
+ * P1-5 · 本 run 的 `graph.start` span id（根节点的因果父）。
+ *
+ * 按 span 表实际写入的 id 读，而不是在本地用 `traceSpanId(...)` 复算：复算要求
+ * 同时持有 rootNodeRunId，而 start 只拿到当前节点；读表让口径只有一个真值。
+ */
+const GRAPH_START_SPAN_SQL = `
+  SELECT s."span_id" AS "spanId"
+    FROM "orchestration_trace_span" s
+   WHERE s."trace_id" = $1 AND s."run_id" = $2 AND s."kind" = 'graph.start'
+   ORDER BY s."started_at" ASC
+   LIMIT 1
+`;
+
+/**
  * P4-B · 节点运行时（节点派发/启动/恢复/完成）。
  *
  * 边界：只做「状态机 + 事实行 + span」，**不直接调 LLM**（模型/执行器由
@@ -240,6 +280,38 @@ export class NodeRuntimeService {
 
   private resourceKey(nodeRunId: string): string {
     return `${NODE_RESOURCE_KEY_PREFIX}${nodeRunId}`;
+  }
+
+  /**
+   * P1-5 取数：本节点的入边上游（每个上游节点一行，最新成功 attempt 优先）。
+   *
+   * 查询失败**不吞**：它跑在 start 的同一事务里，PG 一旦报错整个事务已中止，
+   * 吞掉只会把「因果缺失」伪装成成功。宁可让 start 失败也不写一条假因果。
+   */
+  private async loadUpstreamNodeRuns(
+    manager: EntityManager,
+    nodeRun: OrchestrationNodeRun,
+    graphId: string,
+  ): Promise<UpstreamNodeRunFact[]> {
+    const rows = await manager.query(UPSTREAM_NODE_RUNS_SQL, [
+      nodeRun.runId,
+      graphId,
+      nodeRun.nodeId,
+    ]);
+    return Array.isArray(rows) ? (rows as UpstreamNodeRunFact[]) : [];
+  }
+
+  /** P1-5 取数：本 run 的 graph.start span id（不存在 ⇒ null，由 util 判 causalSource）。 */
+  private async graphStartSpanId(
+    manager: EntityManager,
+    traceId: string,
+    runId: string,
+  ): Promise<string | null> {
+    const rows = await manager.query(GRAPH_START_SPAN_SQL, [traceId, runId]);
+    const row = Array.isArray(rows)
+      ? (rows[0] as { spanId?: unknown } | undefined)
+      : undefined;
+    return asText(row?.spanId) ?? null;
   }
 
   private async requireNodeRun(
@@ -542,10 +614,29 @@ export class NodeRuntimeService {
         where: { traceId, spanId },
       });
       if (!existingSpan) {
+        // P1-5：parentSpanId 不再恒为 null。口径集中在 transport/span-parent.util.ts
+        // （同一输入恒同输出：无时钟、无随机、无 locale）：
+        //   · 有入边 ⇒ 挂**上游节点的 node.end**，回答「这次 start 是谁的产出触发的」；
+        //   · 无入边（根节点）⇒ 回落 graph.start；
+        //   · 两者皆无 ⇒ null + causalSource="none"，不编造父节点。
+        // 刻意不把 graph.start 当通用父：它已用 node_run_id 锚定根节点，若所有
+        // node.start 都挂它会令同 run 内节点成为并列兄弟，DAG 形状当场丢失。
+        const parent = resolveNodeStartParent({
+          nodeRunId,
+          attempt: nodeRun.attempt,
+          upstreamNodeRuns: run
+            ? await this.loadUpstreamNodeRuns(manager, nodeRun, run.graphId)
+            : [],
+          graphStartSpanId: await this.graphStartSpanId(
+            manager,
+            traceId,
+            nodeRun.runId,
+          ),
+        });
         await manager.insert(OrchestrationTraceSpan, {
           traceId,
           spanId,
-          parentSpanId: null,
+          parentSpanId: parent.parentSpanId,
           runId: nodeRun.runId,
           nodeRunId,
           agentRunId,
@@ -564,6 +655,8 @@ export class NodeRuntimeService {
             workItemId,
             inputSnapshotKeys: Object.keys(inputSnapshot),
             fencingToken,
+            // 因果附言只放 id 与计数，不放正文（与 span payload 的脱敏纪律一致）。
+            causal: parent.extras,
           },
           correlationId,
           startedAt: new Date(),

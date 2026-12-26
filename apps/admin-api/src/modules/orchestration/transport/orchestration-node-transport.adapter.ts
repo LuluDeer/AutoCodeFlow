@@ -15,6 +15,10 @@ import type {
 import { AgentNodeCompletionService } from "./agent-node-completion.service";
 import { HumanApprovalTransportAdapter } from "./human-approval-transport.adapter";
 import { MergeDecisionTransportAdapter } from "./merge-decision-transport.adapter";
+import {
+  type UpstreamNodeResult,
+  resolveNodeInstruction,
+} from "./node-prompt.util";
 import { ScriptSopTransportAdapter } from "./script-sop-transport.adapter";
 import type { OrchestrationNodeRoute } from "./script-sop-transport.adapter";
 import { WaitEventTransportAdapter } from "./wait-event-transport.adapter";
@@ -36,9 +40,6 @@ import {
 /** 会话创建人 / 触发源（模型不可改的服务端主体）。 */
 export const ORCH_TRANSPORT_CREATED_BY = "system:orchestration";
 export const ORCH_TRANSPORT_TRIGGER_SOURCE = "orchestration:agent_node";
-
-/** 节点未声明指令时的兜底目标（与 employee_run 的 DEFAULT_GOAL 同风格）。 */
-const DEFAULT_INSTRUCTION = "按节点职责执行本次编排任务";
 
 interface AgentRunRow {
   id: string;
@@ -68,6 +69,43 @@ const SELECT_EMPLOYEE_SQL = `
   SELECT "id", "name", "project_id" AS "projectId",
          "current_version_id" AS "currentVersionId", "status"
     FROM "employee" WHERE "id" = $1::uuid LIMIT 1
+`;
+
+/**
+ * 本次 run 的上下文快照（P0-1：`startRun` 写进 `orchestration_run.context_snapshot`
+ * 的指令/委派正文，此前只被投影成 `graph.start` span 的**键名**，从没进过节点
+ * 提示）。走 `agent_run.node_run_id → orchestration_node_run.run_id → run` 这一条
+ * 已存在的外键链，任一环缺失 ⇒ 空行 ⇒ 调用侧按「没有 run 层指令」处理。
+ */
+const SELECT_RUN_CONTEXT_SQL = `
+  SELECT "context_snapshot" AS "contextSnapshot"
+    FROM "orchestration_run"
+   WHERE "id" = (
+     SELECT "run_id" FROM "orchestration_node_run" WHERE "id" = $1::uuid
+   )
+   LIMIT 1
+`;
+
+/**
+ * 直接前驱节点的产出（P0-1 的第 4 层）：只认本节点的**入边**
+ * （`edge.to_node_id = 本节点`），同 run、每个前驱的**最新 attempt**、`result`
+ * 非空的行。隔层与旁支不进来——那些文本不是本节点的输入。
+ *
+ * `DISTINCT ON` + `attempt DESC NULLS LAST` 与 merge 适配器的入边查询同口径
+ * （同一前驱的重跑只取最新一次，不会把历史 attempt 的结果拼在一起）。
+ */
+const SELECT_UPSTREAM_RESULTS_SQL = `
+  SELECT DISTINCT ON (edge."from_node_id")
+         edge."from_node_id" AS "nodeId",
+         node."node_key" AS "nodeKey",
+         run."result" AS "result"
+    FROM "orchestration_edge" edge
+    LEFT JOIN "orchestration_node" node ON node."id" = edge."from_node_id"
+    LEFT JOIN "orchestration_node_run" run
+      ON run."node_id" = edge."from_node_id" AND run."run_id" = $2::uuid
+   WHERE edge."to_node_id" = $1::uuid
+     AND run."result" IS NOT NULL
+   ORDER BY edge."from_node_id", run."attempt" DESC NULLS LAST
 `;
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -186,12 +224,13 @@ export class OrchestrationNodeTransportAdapter implements OrchestrationNodeTrans
         reason: `unsupported_node_type:${node.nodeType}`,
       });
     }
-    await this.dispatchAgentRunNode(input);
+    await this.dispatchAgentRunNode(input, node);
   }
 
   /** T1 的 agent 节点接线（会话 + 线程 + 条件绑定 + 入队）。 */
   private async dispatchAgentRunNode(
     input: OrchestrationDispatchAgentNodeInput,
+    node: OrchestrationNodeRoute,
   ): Promise<void> {
     const agentRun = await this.loadAgentRun(input.agentRunId);
     if (!agentRun) {
@@ -252,8 +291,33 @@ export class OrchestrationNodeTransportAdapter implements OrchestrationNodeTrans
       capabilityKeysOf(grantSource),
       employeeSet,
     );
-    const instruction = this.resolveInstruction(inputSnapshot, input.nodeId);
+    // P0-1：指令分层解析（节点配置 > 节点实例快照 > run 上下文 > 上游结果 > 兜底），
+    // 来源标注一并进会话快照，trace/排障能直接看出这次提示是哪一层给的。
+    const prompt = resolveNodeInstruction({
+      // 节点定义里的部署态指令此前**读不到**（只读了快照里的 `nodeConfig` 副本）；
+      // 两者都是「节点配置」这一层，合并后快照仍覆盖定义（保留既有 fork 语义）。
+      nodeConfig: {
+        ...(node.config ?? {}),
+        ...(isObject(inputSnapshot.nodeConfig) ? inputSnapshot.nodeConfig : {}),
+      },
+      nodeInputSnapshot: inputSnapshot,
+      runContextSnapshot: await this.loadRunContextSnapshot(agentRun.nodeRunId),
+      upstreamResults: await this.loadUpstreamResults(
+        input.nodeId,
+        input.runId,
+      ),
+      nodeId: input.nodeId,
+    });
+    const instruction = prompt.instruction;
     const projectId = asText(employee.projectId);
+
+    if (prompt.sources[0] === "default") {
+      // 落回兜底文案就是 P0-1 的原始症状：只记 debug，不当错误——没有指令的节点
+      // 仍然要跑（兜底语义是有意保留的），但排障时这条日志能直接指出来源层。
+      this.logger.debug(
+        `Orchestration node prompt fell back to default: nodeRun=${input.nodeRunId} node=${input.nodeId}`,
+      );
+    }
 
     const session = await this.sessions.create({
       kind: "employee_run",
@@ -274,6 +338,8 @@ export class OrchestrationNodeTransportAdapter implements OrchestrationNodeTrans
         traceId: input.traceId,
         correlationId: input.correlationId ?? null,
         orchestration: "p4d-transport",
+        // 指令来源（`nodeConfig.x` / `runContextSnapshot.x` / `upstream:<节点>` / `default`）。
+        instructionSources: prompt.sources,
       },
       // 无人值守：scope 保守为空，工具面由 employee_run 白名单收窄。
       scope: {},
@@ -363,23 +429,36 @@ export class OrchestrationNodeTransportAdapter implements OrchestrationNodeTrans
     return row?.grantSnapshot ?? null;
   }
 
-  /** 指令：快照里的 instruction/goal 优先，其次节点 config，最后兜底文案。 */
-  private resolveInstruction(
-    inputSnapshot: Record<string, unknown>,
+  /**
+   * 本次 run 的上下文快照（`orchestration_run.context_snapshot`）。
+   *
+   * 关联链是既有的外键链：`agent_run.node_run_id → orchestration_node_run.run_id
+   * → orchestration_run.id`；run 行缺失或快照畸形一律退化成 `{}`（调用侧据此
+   * 继续往下一层找，不编造指令）。
+   */
+  private async loadRunContextSnapshot(
+    nodeRunId: string,
+  ): Promise<Record<string, unknown>> {
+    const rows = rowsOf<{ contextSnapshot: unknown }>(
+      await this.dataSource.query(SELECT_RUN_CONTEXT_SQL, [nodeRunId]),
+    );
+    const snapshot = rows[0]?.contextSnapshot;
+    return isObject(snapshot) ? snapshot : {};
+  }
+
+  /**
+   * 直接前驱节点的产出（本节点入边、同 run、每前驱最新 attempt、`result` 非空）。
+   *
+   * 只查不判：哪些结果能进提示（结论字段、400/2000 字符预算、整条停止）由
+   * `node-prompt.util` 决定，本方法只把行捞回来。
+   */
+  private async loadUpstreamResults(
     nodeId: string,
-  ): string {
-    for (const field of ["instruction", "goal"]) {
-      const text = asText(inputSnapshot[field]);
-      if (text) return text;
-    }
-    const config = inputSnapshot.nodeConfig;
-    if (isObject(config)) {
-      for (const field of ["instruction", "goal"]) {
-        const text = asText(config[field]);
-        if (text) return text;
-      }
-    }
-    return `${DEFAULT_INSTRUCTION}（node=${nodeId}）`;
+    runId: string,
+  ): Promise<UpstreamNodeResult[]> {
+    return rowsOf<UpstreamNodeResult>(
+      await this.dataSource.query(SELECT_UPSTREAM_RESULTS_SQL, [nodeId, runId]),
+    );
   }
 
   private async loadNodeRoute(

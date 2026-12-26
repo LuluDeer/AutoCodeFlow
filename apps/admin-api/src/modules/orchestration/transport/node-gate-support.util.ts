@@ -75,6 +75,7 @@ import {
   cursorApprovalKey,
   resolveNodeBudgetAmount,
 } from "./transport-support.util";
+import { nodeStartSpanId } from "./span-parent.util";
 
 /** 闸门节点的两种类型（`chk_orch_node_type` 闭集内的成员）。 */
 export const GATE_NODE_TYPES = ["human_approval", "wait_event"] as const;
@@ -572,7 +573,7 @@ export async function registerGateCheckpoint(
       randomUUID(),
       traceId,
       gateRegisterSpanId(input.nodeRunId, attempt),
-      "node.start:" + input.nodeRunId + ":" + String(attempt),
+      nodeStartSpanId(input.nodeRunId, attempt),
       node.runId,
       input.nodeRunId,
       agentRun?.agentRunId ?? null,
@@ -749,7 +750,7 @@ export async function finalizeGateNode(
       randomUUID(),
       traceId,
       gateNodeEndSpanId(input.nodeRunId, attempt),
-      "node.start:" + input.nodeRunId + ":" + String(attempt),
+      nodeStartSpanId(input.nodeRunId, attempt),
       node.runId,
       input.nodeRunId,
       agentRun?.agentRunId ?? null,

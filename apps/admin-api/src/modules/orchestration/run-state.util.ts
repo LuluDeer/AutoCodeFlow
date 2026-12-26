@@ -4,6 +4,11 @@ import type { OrchestrationRunState } from "./entities/orchestration-run.entity"
 import { edgeConditionMatches } from "./intervention/intervention-branch.util";
 import { rowsOf } from "./join/orchestration-shared.util";
 import type { SqlExecutor } from "./trace-writer.util";
+import {
+  selectRunWaitingOn,
+  type RunWaitingOn,
+  type WaitingNode,
+} from "./waiting-on.util";
 
 export const RUN_TERMINAL_STATES: readonly OrchestrationRunState[] = [
   "succeeded",
@@ -133,4 +138,21 @@ export function assertRunAcceptsNodes(
   if (RUN_TERMINAL_STATES.includes(state)) {
     throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, { runId, state });
   }
+}
+
+/**
+ * P1-4 · run 级等待摘要（**只读派生**，不改 run 的 stored state，也不改
+ * `terminalRunStatus` / `RUN_TERMINAL_STATES` 的收束判据）。
+ *
+ * 「run 在等谁」的读面口径：run 已终态 ⇒ 没有等待（null）；否则从 waitingNodes
+ * 选一个最能解释「为什么还没收束」的节点（见 `selectRunWaitingOn`），并把等待
+ * 节点数一并带出。`escalated` 仍**不是**终态 —— 这里只是让读面能说出
+ * 「在等人工裁决」，sweep / 预算回收的语义一格未动。
+ */
+export function deriveRunWaitingOn(
+  runState: OrchestrationRunState,
+  waitingNodes: readonly WaitingNode[],
+): RunWaitingOn | null {
+  if (RUN_TERMINAL_STATES.includes(runState)) return null;
+  return selectRunWaitingOn(waitingNodes);
 }

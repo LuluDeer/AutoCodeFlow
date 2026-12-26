@@ -131,11 +131,128 @@ export const UPDATE_RUN_PAUSE_SQL = `
   RETURNING "id"
 `;
 
+/**
+ * 重跑：`failed` → `created` 的条件写（人工重跑与自动重跑**共用**这一条）。
+ *
+ * P1-1：自动重跑不新造迁移，正是复用这条 `failed → created` 的既有迁移；
+ * 条件谓词里的 `"attempt" = $2` 同时充当乐观并发闸（人工重跑与自动重跑撞上时
+ * 只有一个能写成功，另一个 0 行退出，不会把两次重跑叠成一次）。
+ */
 export const UPDATE_RETRY_SQL = `
   UPDATE "orchestration_node_run"
      SET "state" = 'created', "attempt" = "attempt" + 1, "finished_at" = NULL
    WHERE "id" = $1::uuid AND "state" = 'failed' AND "attempt" = $2::int
   RETURNING "id"
+`;
+
+/** 图定义上的自动尝试预算（`orchestration_node.max_attempts`，DDL 值域 1..5）。 */
+export const SELECT_NODE_MAX_ATTEMPTS_SQL = `
+  SELECT "max_attempts" FROM "orchestration_node" WHERE "id" = $1::uuid
+`;
+
+/**
+ * 该节点实例**已发生**的人工重跑次数：`orchestration_intervention` 里
+ * `action='retry'` 的行数。
+ *
+ * 为什么用审计表而不是加一列：DDL 冻结在 246，而人工重跑本来就必须落一行审计
+ * （幂等键、理由、before/after 状态都在那里），行数就是事实，不需要第二份计数
+ * 去跟它对齐（两份计数一定会漂）。
+ */
+export const SELECT_HUMAN_RETRY_COUNT_SQL = `
+  SELECT count(*)::int AS "count"
+    FROM "orchestration_intervention"
+   WHERE "node_run_id" = $1::uuid AND "action" = 'retry'
+`;
+
+/**
+ * 人工重跑次数的横向子查询：`attempt` 与人工重跑的分离口径（见 retry-attempt.util.ts）。
+ *
+ * `LEFT JOIN LATERAL ... ON true` 比在 SELECT 列表里重复三段子查询更不容易漏改：
+ * 自动重跑候选与死信查询共用同一份计数表达式，判据不会两处漂移。
+ */
+const HUMAN_RETRY_LATERAL_SQL = `
+  LEFT JOIN LATERAL (
+    SELECT count(*)::int AS "humanRetries"
+      FROM "orchestration_intervention" i
+     WHERE i."node_run_id" = n."id" AND i."action" = 'retry'
+  ) c ON true
+`;
+
+/**
+ * 自动重跑的候选（P1-1 退避的执行面）。
+ *
+ * 口径刻意窄，任何一条不满足都不进候选：
+ *   · `state='failed'` —— 自动重跑只从失败行出发，不复活 blocked/escalated/取消；
+ *   · run 仍在 `created`/`running` —— run 已 `failed` 的重开要走预算复核（那条路
+ *     属于人工 retry 的 `assertRetryBudget` + `REOPEN_FAILED_RUN_SQL`），自动路径
+ *     不碰，避免一次 cron 就把已退预留的图重新拉开；
+ *   · **无 active 租约** —— 有在途 holder 时置回 `created` 只会让 claim 撞 fencing；
+ *     等租约自然过期（TTL 300s）比强抢安全；
+ *   · **预算预留仍在位**（`reserved > 0`）—— 节点终态时结算会消费预留、归还余量，
+ *     若已退干净，置回 `created` 只会在 `start` 那里撞 ORCH_BUDGET_REQUIRED 并卡住
+ *     （既有 claim 也不会替它重新预留）；宁可留在 `failed` 等人 retry（那条路会
+ *     `assertRetryBudget` 并重开失败图），也不制造「有状态无预算」的半态行；
+ *   · **自动额度未耗尽**：`attempt − humanRetries < max_attempts`。这一条必须下沉到
+ *     SQL：死信行若留在候选里，会按 `finished_at` 排在前面，每拍把 `LIMIT` 占满，
+ *     把真正到期的可重跑行饿死。TS 侧仍会用同一个纯函数复核（防两边漂移）。
+ *     `attempt` / `humanRetries` / `max_attempts` 三个事实一起带出，判据不在 SQL 里
+ *     另写一份。
+ *
+ * 排序以 `finished_at` 升序：最先失败的节点先到期，退避不会被后来的节点插队。
+ */
+export const SELECT_AUTO_RETRY_CANDIDATES_SQL = `
+  SELECT n."id" AS "nodeRunId",
+         n."run_id" AS "runId",
+         n."node_id" AS "nodeId",
+         n."attempt" AS "attempt",
+         n."finished_at" AS "finishedAt",
+         COALESCE(node."max_attempts", 1) AS "maxAttempts",
+         COALESCE(c."humanRetries", 0) AS "humanRetries"
+    FROM "orchestration_node_run" n
+    JOIN "orchestration_run" r ON r."id" = n."run_id"
+    LEFT JOIN "orchestration_node" node ON node."id" = n."node_id"
+    ${HUMAN_RETRY_LATERAL_SQL}
+   WHERE n."state" = 'failed'
+     AND r."state" IN ('created','running')
+     AND n."attempt" - COALESCE(c."humanRetries", 0)
+         < COALESCE(node."max_attempts", 1)
+     AND NOT EXISTS (
+       SELECT 1 FROM "resource_lease" l
+        WHERE l."resource_key" = 'node:' || n."id"::text
+          AND l."expires_at" > now()
+     )
+     AND EXISTS (
+       SELECT 1 FROM "budget_allocation" b
+        WHERE b."id" = n."budget_allocation_id"
+          AND b."reserved" > 0
+     )
+   ORDER BY n."finished_at" ASC NULLS LAST, n."id" ASC
+   LIMIT $1::int
+`;
+
+/**
+ * 死信可查询面：`failed` 且自动额度已耗尽的节点（`attempt - humanRetries >= max_attempts`）。
+ *
+ * 为什么是**派生查询**而不是写一列/写一个标记：DDL 冻结、且行数/attempt 本身就是
+ * 事实；再补一份标记就得跟 `complete` 的整列覆盖抢写入（`result` 会被整体替换），
+ * 判据反而更容易失真。判据与 `retry-attempt.util.ts#isDeadLettered` 逐字同口径。
+ */
+export const SELECT_RETRY_DEAD_LETTERS_SQL = `
+  SELECT n."id" AS "nodeRunId",
+         n."run_id" AS "runId",
+         n."node_id" AS "nodeId",
+         n."attempt" AS "attempt",
+         n."finished_at" AS "finishedAt",
+         COALESCE(node."max_attempts", 1) AS "maxAttempts",
+         COALESCE(c."humanRetries", 0) AS "humanRetries"
+    FROM "orchestration_node_run" n
+    LEFT JOIN "orchestration_node" node ON node."id" = n."node_id"
+    ${HUMAN_RETRY_LATERAL_SQL}
+   WHERE n."state" = 'failed'
+     AND n."attempt" - COALESCE(c."humanRetries", 0)
+         >= COALESCE(node."max_attempts", 1)
+   ORDER BY n."finished_at" ASC NULLS LAST, n."id" ASC
+   LIMIT $1::int
 `;
 
 /** 重试仅重新打开失败的 run。其它在途状态（包括暂停）由原动作控制。 */

@@ -45,6 +45,12 @@ import {
   writeGraphEndIfComplete,
   writeTraceSpan,
 } from "./trace-writer.util";
+import {
+  judgeRunBudget,
+  RUN_BUDGET_GATE_SNAPSHOT_KEY,
+  SELECT_ACTIVE_RUN_BUDGET_SQL,
+  type RunBudgetAllocationRow,
+} from "./budget/run-budget-gate.util";
 
 /** 图级 advisory lock 的 key 前缀（与 ADR-050 口径一致）。 */
 const GRAPH_LOCK_PREFIX = "orchgraph:";
@@ -357,8 +363,30 @@ export class OrchestrationService {
   // ── 运行实例 ────────────────────────────────────────────────────────────
 
   /**
+   * 只读该 run 当前生效的 run-scope 预算分配（`scope='run'` + `scope_id=runId`，
+   * `period @> now()`，多条取最新一条）。任何读取失败（含旧测试 schema 没有
+   * `budget_allocation` 表）都视同「没有这一行」⇒ runLimit 缺失 ⇒ 按 util 的
+   * fail-open 口径不收紧，绝不因读预算而阻断 startRun。
+   */
+  private async readActiveRunBudget(
+    runId: string,
+  ): Promise<RunBudgetAllocationRow | null> {
+    try {
+      const rows: unknown = await this.dataSource.query(
+        SELECT_ACTIVE_RUN_BUDGET_SQL,
+        [runId],
+      );
+      if (!Array.isArray(rows) || rows.length === 0) return null;
+      return rows[0] as RunBudgetAllocationRow;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * 幂等键命中 ⇒ 原样返回既有 run（零新增 node_run）；版本不符 ⇒ 409；
-   * 否则建 run + **恰好一个** state=created、attempt=1 的根 node_run。
+   * 否则先过 run 级预算闸（deny 不建 run），再建 run + **恰好一个**
+   * state=created、attempt=1 的根 node_run。
    */
   async startRun(
     graphId: string,
@@ -412,6 +440,36 @@ export class OrchestrationService {
       ordered.find((node) => indegree.get(node.id) === 0) ?? ordered[0];
 
     const runId = randomUUID();
+    // P1-3 · run 级预算闸：事务之前只读账本并判定；deny ⇒ 不建 run（不开始事务）。
+    // requested 传 0：startRun 阶段还没有节点，图和节点定义也没有「节点预算金额」
+    // 字段（node.config 无此约定），不臆造估算；本入口只判既有账本事实。本切片
+    // 只判定，不做任何预留（不 UPDATE reserved）。
+    const runBudget = await this.readActiveRunBudget(runId);
+    const budgetGate = judgeRunBudget({
+      runReserved: runBudget?.reserved ?? null,
+      runSettled: runBudget?.settled ?? null,
+      runLimit: runBudget?.amountRu ?? null,
+      requested: 0,
+    });
+    if (budgetGate.verdict === "deny") {
+      // 复用既有预算耗尽码（409）：不新增错误码表条目。
+      throw new AppError(ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED, {
+        layer: "run",
+        scopeId: runId,
+        availableRu: 0,
+        requestedRu: 0,
+        reason: budgetGate.reason,
+      });
+    }
+    // degrade 在本入口没有对应的「派生」动作可拒：只把 verdict 记进 run 的
+    // 可观测字段（contextSnapshot.runBudgetGate），不造新表 / 新列。
+    const contextSnapshot: Record<string, unknown> = {
+      ...(dto.contextSnapshot ?? {}),
+      [RUN_BUDGET_GATE_SNAPSHOT_KEY]: {
+        verdict: budgetGate.verdict,
+        reason: budgetGate.reason,
+      },
+    };
     const traceId = dto.traceId || randomUUID();
     // 根 node_run 的 id 必须与 graph.start span 的 node_run_id 同源：span 表这一列
     // 记的是**节点实例**（与 node.start / node.end 同口径）。历史上这里直接写了
@@ -427,7 +485,7 @@ export class OrchestrationService {
         traceId,
         state: "created",
         idempotencyKey: dto.idempotencyKey,
-        contextSnapshot: dto.contextSnapshot ?? {},
+        contextSnapshot,
       });
       await manager.insert(OrchestrationNodeRun, {
         id: rootNodeRunId,

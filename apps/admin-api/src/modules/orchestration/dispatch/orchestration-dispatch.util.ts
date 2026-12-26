@@ -1,6 +1,7 @@
 import type { ConfigService } from "@nestjs/config";
 
 import { isObject, isUuid } from "../join/orchestration-shared.util";
+import { DISPATCH_BUDGET_DEFER_PREDICATE_SQL } from "./budget-unavailable.util";
 import type { NodeStartHandle } from "./dto/dispatch.dto";
 
 /**
@@ -11,6 +12,12 @@ import type { NodeStartHandle } from "./dto/dispatch.dto";
  * 一律不消费（由干预/回收面负责收口）。排序固定为
  * `run.created_at ASC, node_run.dedupe_key ASC, node_run.id ASC`，limit 有
  * 硬上限，不允许无界扫描。
+ *
+ * P0-2：还排除「预算暂时不可用、退避未到点」的节点——判据在
+ * `budget-unavailable.util.ts` 的 `DISPATCH_BUDGET_DEFER_PREDICATE_SQL`
+ * （`result.dispatch.budget.nextEligibleAtMs` 仍未到点 ⇒ 这一拍不参与扫描）。
+ * 没有这条谓词，一个「预算还没预留」的节点会每一拍都排在最前面、吃掉 limit
+ * 名额却什么都写不出来。
  */
 
 export const ORCH_DISPATCH_LIMIT_DEFAULT = 50;
@@ -61,11 +68,19 @@ export interface DispatchCandidateRow {
   traceId: string | null;
   nodeConfig: unknown;
   hasIncomingEdge: boolean | string | number | null;
+  /** 既有 `result`（预算暂时态的退避标记就写在这里；旧行没有该列值时缺席）。 */
+  result?: unknown;
+  /** 节点定义上的 `sla_ms`（预算终态写 blocked 的期限来源之一；节点行缺失时缺席）。 */
+  nodeSlaMs?: number | string | null;
 }
 
 /**
  * 一轮候选查询：不先取 id 再逐条查列，node_run / run / node config / 入边
- * 存在性一次带出。`$1` = 本轮 limit（调用方已夹紧上限）。
+ * 存在性 / 既有 `result` 一次带出。`$1` = 本轮 limit（调用方已夹紧上限）。
+ *
+ * `result` 带上来的用途只有一个：读 `result.dispatch.budget` 的退避事实
+ * （判据在 `budget-unavailable.util.ts`）。预算暂时不可用的节点因此能在
+ * `nextEligibleAtMs` 之前退出候选集，不再每一拍占据队首。
  */
 export const SELECT_DISPATCH_CANDIDATES_SQL = `
   SELECT n."id" AS "nodeRunId",
@@ -83,6 +98,8 @@ export const SELECT_DISPATCH_CANDIDATES_SQL = `
          r."state" AS "runState",
          r."trace_id" AS "traceId",
          node."config" AS "nodeConfig",
+         node."sla_ms" AS "nodeSlaMs",
+         n."result" AS "result",
          EXISTS (
            SELECT 1
              FROM "orchestration_edge" e
@@ -94,6 +111,7 @@ export const SELECT_DISPATCH_CANDIDATES_SQL = `
     LEFT JOIN "orchestration_node" node ON node."id" = n."node_id"
    WHERE n."state" = 'queued'
      AND r."state" IN ('created','running')
+     AND ${DISPATCH_BUDGET_DEFER_PREDICATE_SQL}
    ORDER BY r."created_at" ASC, n."dedupe_key" ASC, n."id" ASC
    LIMIT $1::int
 `;

@@ -31,6 +31,10 @@ interface HarnessOptions {
   /** 节点定义的 node_type（P4-D T2 起端口按它分流；缺省 agent_run）。 */
   nodeType?: string;
   nodeConfig?: Record<string, unknown> | null;
+  /** P0-1：`orchestration_run.context_snapshot`（run 层指令来源）。 */
+  runContextSnapshot?: Record<string, unknown>;
+  /** P0-1：本节点入边前驱的 result 行（每前驱最新 attempt）。 */
+  upstreamResults?: Array<Record<string, unknown>>;
 }
 
 function makeHarness(options: HarnessOptions = {}) {
@@ -38,6 +42,15 @@ function makeHarness(options: HarnessOptions = {}) {
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     const w = sql.replace(/\s+/g, " ").trim();
     writes.push(w.slice(0, 70));
+    // P0-1：run 上下文快照 / 入边前驱结果。两条都必须排在最前面——run 快照的
+    // SQL 里含子查询 `FROM "orchestration_node_run"`，会被下面的
+    // `FROM "orchestration_node"` 分支误命中。
+    if (w.includes('FROM "orchestration_run"')) {
+      return [{ contextSnapshot: options.runContextSnapshot ?? {} }];
+    }
+    if (w.includes('FROM "orchestration_edge"')) {
+      return options.upstreamResults ?? [];
+    }
     if (w.includes('FROM "orchestration_node"')) {
       return [
         {
@@ -94,12 +107,14 @@ function makeHarness(options: HarnessOptions = {}) {
     close: jest.fn(async () => true),
   };
   const events = {
-    sendMessageAndResume: jest.fn(async () => ({
-      sessionId: SESSION_ID,
-      status: "pending",
-      stepSeq: 1,
-      action: "enqueued",
-    })),
+    sendMessageAndResume: jest.fn(
+      async (_sessionId: string, _message: Record<string, unknown>) => ({
+        sessionId: SESSION_ID,
+        status: "pending",
+        stepSeq: 1,
+        action: "enqueued",
+      }),
+    ),
   };
   const completion = { failTransport: jest.fn(async () => ({ won: true })) };
   // P4-D T2：端口新增 script/sop 分流，T1 用例只断言 agent 分支不被误用。
@@ -368,6 +383,91 @@ describe("OrchestrationNodeTransportAdapter", () => {
     expect(h.events.sendMessageAndResume).toHaveBeenCalledWith(
       SESSION_ID,
       expect.objectContaining({ content: "整理日报" }),
+    );
+  });
+
+  it("P0-1：run 上下文快照的指令进会话提示，来源标注一并进会话快照", async () => {
+    const h = makeHarness({
+      runContextSnapshot: { instruction: "核对昨天的对账差异" },
+    });
+    await h.adapter.dispatchAgentNode(
+      portInput({ inputSnapshot: { employeeId: EMPLOYEE_ID } }),
+    );
+
+    expect(h.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          instruction: "核对昨天的对账差异",
+          instructionSources: ["runContextSnapshot.instruction"],
+        }),
+      }),
+    );
+    expect(h.events.sendMessageAndResume).toHaveBeenCalledWith(
+      SESSION_ID,
+      expect.objectContaining({ content: "核对昨天的对账差异" }),
+    );
+  });
+
+  it("P0-1：委派写的 handoffNote 进提示（不再是兜底文案）", async () => {
+    const h = makeHarness({
+      runContextSnapshot: {
+        handoffNote: "差异集中在 3 号仓。",
+        expectedOutcome: "一份差异清单",
+      },
+    });
+    await h.adapter.dispatchAgentNode(
+      portInput({ inputSnapshot: { employeeId: EMPLOYEE_ID } }),
+    );
+    expect(h.events.sendMessageAndResume).toHaveBeenCalledWith(
+      SESSION_ID,
+      expect.objectContaining({
+        content: expect.stringContaining("差异集中在 3 号仓。"),
+      }),
+    );
+  });
+
+  it("P0-1：入边前驱结论进提示，且只取结论字段（不 dump result 全文）", async () => {
+    const h = makeHarness({
+      upstreamResults: [
+        {
+          nodeId: "12341234-1234-1234-1234-123412341234",
+          nodeKey: "collect",
+          result: { summary: "今日新增 12 张工单。", notes: "y".repeat(5000) },
+        },
+      ],
+    });
+    await h.adapter.dispatchAgentNode(
+      portInput({ inputSnapshot: { employeeId: EMPLOYEE_ID } }),
+    );
+    const [sessionId, message] = h.events.sendMessageAndResume.mock.calls[0];
+    expect(sessionId).toBe(SESSION_ID);
+    const content = String(message.content ?? "");
+    expect(content).toContain("今日新增 12 张工单。");
+    expect(content).not.toContain("y".repeat(50));
+    expect(h.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          instructionSources: ["upstream:collect"],
+        }),
+      }),
+    );
+  });
+
+  it("P0-1：四层全空时明确落兜底文案（带 nodeId）并标注 default", async () => {
+    const h = makeHarness({ nodeConfig: { employeeId: EMPLOYEE_ID } });
+    await h.adapter.dispatchAgentNode(
+      portInput({ inputSnapshot: { employeeId: EMPLOYEE_ID } }),
+    );
+    expect(h.events.sendMessageAndResume).toHaveBeenCalledWith(
+      SESSION_ID,
+      expect.objectContaining({
+        content: expect.stringContaining(`node=${NODE_ID}`),
+      }),
+    );
+    expect(h.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        context: expect.objectContaining({ instructionSources: ["default"] }),
+      }),
     );
   });
 

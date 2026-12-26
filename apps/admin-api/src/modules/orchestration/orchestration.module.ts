@@ -9,9 +9,15 @@ import { OrchestrationBrainDecisionAdapter } from "./adapters/orchestration-brai
 import { CheckpointController } from "./checkpoint/checkpoint.controller";
 import { NodeRuntimeService } from "./dispatch/node-runtime.service";
 import { OrchestrationDispatchService } from "./dispatch/orchestration-dispatch.service";
+import { OrchestrationRunPromoterService } from "./dispatch/orchestration-run-promoter.service";
+import { OrchestrationRetrySweepService } from "./intervention/orchestration-retry-sweep.service";
 import { OrchestrationInterventionService } from "./intervention/orchestration-intervention.service";
 import { OrchestrationEscalationNotifierService } from "./intervention/orchestration-escalation-notifier.service";
 import { NotificationModule } from "../notification/notification.module";
+// P0-3：claim 推进器的 kill-switch 读面。SystemConfigModule **不是 @Global**
+// （config.module.ts 只 exports SystemConfigService），不显式 import 的话
+// `@Optional() systemConfig` 恒为 null ⇒ 开关永远打不开（先例：artifacts / approval-im）。
+import { SystemConfigModule } from "../config/config.module";
 import { OrchestrationJoinController } from "./join/orchestration-join.controller";
 import { OrchestrationJoinService } from "./join/orchestration-join.service";
 import { ORCH_BRAIN_DECISION_PORT } from "./join/dto/join.dto";
@@ -77,6 +83,7 @@ import { WaitEventTransportAdapter } from "./transport/wait-event-transport.adap
     // 不在编排侧另起一套总线。NotificationModule 只依赖 Task 实体与
     // AuditModule，不回指编排，故无环、无需 forwardRef。
     NotificationModule,
+    SystemConfigModule,
     TypeOrmModule.forFeature([
       OrchestrationGraph,
       OrchestrationNode,
@@ -115,6 +122,8 @@ import { WaitEventTransportAdapter } from "./transport/wait-event-transport.adap
     OrchestrationInterventionService,
     OrchestrationBrainDecisionAdapter,
     OrchestrationBudgetReclaimSweepService,
+    OrchestrationRunPromoterService,
+    OrchestrationRetrySweepService,
     {
       provide: ORCH_BRAIN_DECISION_PORT,
       useExisting: OrchestrationBrainDecisionAdapter,

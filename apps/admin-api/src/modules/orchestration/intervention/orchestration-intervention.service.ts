@@ -25,6 +25,7 @@ import {
   type InterventionActor,
   type InterventionHandle,
   type InterventionInput,
+  type RetryHandleFacts,
   type RunInterventionHandle,
   type RunInterventionInput,
   type RunResumeHandle,
@@ -90,6 +91,8 @@ import {
   SELECT_EMPLOYEE_SQL,
   SELECT_FIRST_NODE_SQL,
   SELECT_LEASE_SQL,
+  SELECT_HUMAN_RETRY_COUNT_SQL,
+  SELECT_NODE_MAX_ATTEMPTS_SQL,
   SELECT_NODE_RUN_SQL,
   SELECT_RUN_SQL,
   SLA_MS,
@@ -104,6 +107,11 @@ import {
 } from "./intervention-sql.util";
 import { InterventionRunResume } from "./intervention-run-resume";
 import { InterventionSupport } from "./intervention-support";
+import {
+  RETRY_RATIONALE_MIN_LENGTH,
+  type RetryPlan,
+  resolveRetryPlan,
+} from "./retry-attempt.util";
 import {
   gateCancelFacts,
   gateCancelRationale,
@@ -1277,6 +1285,8 @@ export class OrchestrationInterventionService {
     const reason = requireText(input?.reason, "reason");
     const key = requireText(input?.idempotencyKey, "idempotencyKey");
     const actor = this.requireActor(input?.actor);
+    // P1-1：只有 retry 会填它；reassign / takeover 保持既有口径（不记账）。
+    let retryPlan: RetryPlan | null = null;
 
     const nodeRun = await this.loadNodeRun(input?.runId, input?.nodeRunId);
     const run = await this.loadRun(nodeRun.run_id);
@@ -1299,6 +1309,10 @@ export class OrchestrationInterventionService {
       }
       // 已收束的失败图可能已退还预留。先核验，避免重试被拒时换掉原租约。
       if (run.state === "failed") await this.assertRetryBudget(nodeRun);
+      // 人工重跑必须记账：人工次数与自动 attempt 分开，超配额要显式理由（P1-1）。
+      // 顺序刻在 rotateLease 之前：被拒时不得换发租约，否则人只是被拒了，
+      // 旧 holder 的写入却已经因为 fencing 失效。
+      retryPlan = await this.planHumanRetry(nodeRun, input?.rationale);
     }
 
     const rotated = await this.rotateLease(
@@ -1340,12 +1354,23 @@ export class OrchestrationInterventionService {
                 ? (actor.employeeId ?? null)
                 : null,
           binding,
-          extra: { fencingRotated: rotated !== null },
+          extra: {
+            fencingRotated: rotated !== null,
+            ...(retryPlan
+              ? {
+                  retry: retryFactsOf(retryPlan),
+                  retryRationale: retryRationaleOf(input?.rationale),
+                }
+              : {}),
+          },
         });
         return {
           ...record.handle,
           fencingToken: rotated?.token ?? null,
-          attempt: Number(nodeRun.attempt) + 1,
+          attempt: retryPlan
+            ? retryPlan.nextAttempt
+            : Number(nodeRun.attempt) + 1,
+          ...(retryPlan ? { retry: retryFactsOf(retryPlan) } : {}),
         };
       });
       if (action === "takeover") {
@@ -1374,6 +1399,51 @@ export class OrchestrationInterventionService {
     if (!runState || runState === "succeeded" || runState === "cancelled") {
       throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, { runId, runState });
     }
+  }
+
+  /**
+   * P1-1 · 人工重跑的配额与记账判据。
+   *
+   * 两个计数必须分开：`attempt` 是**执行序号**（首次运行 = 1），`humanRetries`
+   * 是审计表里 `action='retry'` 的行数；自动额度 = `attempt − humanRetries`。
+   * 人点重跑只涨人工额度，自动重跑只涨自动额度，两边互不侵蚀
+   * （中心口径见 `retry-attempt.util.ts` 的头注）。
+   *
+   * 读两处都是**只读事实**，判据全在纯函数里；拒绝用既有 409
+   * `ORCH_NODE_NOT_RUNNABLE` + 稳定 `reason`（`human_retry_rationale_required`），
+   * 不新增错误码：新码要 error-codes/registry/docs 四处联动，本轮不碰。
+   */
+  private async planHumanRetry(
+    nodeRun: NodeRunRow,
+    rationale: unknown,
+  ): Promise<RetryPlan> {
+    const nodeRow = this.support.one<{ max_attempts?: string | number }>(
+      await this.dataSource.query(SELECT_NODE_MAX_ATTEMPTS_SQL, [
+        nodeRun.node_id,
+      ]),
+    );
+    const humanRows = this.support.one<{ count?: string | number }>(
+      await this.dataSource.query(SELECT_HUMAN_RETRY_COUNT_SQL, [nodeRun.id]),
+    );
+    const plan = resolveRetryPlan({
+      attempt: nodeRun.attempt,
+      maxAttempts: nodeRow?.max_attempts ?? null,
+      retriedByHuman: true,
+      humanRetries: humanRows?.count ?? 0,
+      rationale: retryRationaleOf(rationale),
+    });
+    if (!plan.allowed) {
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+        nodeRunId: nodeRun.id,
+        state: nodeRun.state,
+        reason: plan.reason,
+        attempt: Number(nodeRun.attempt),
+        maxAttempts: plan.maxAttempts,
+        humanRetries: plan.humanRetries,
+        rationaleMinLength: RETRY_RATIONALE_MIN_LENGTH,
+      });
+    }
+    return plan;
   }
 
   private async assertRetryBudget(
@@ -1658,4 +1728,29 @@ function clampInt(
       : Number.parseInt(String(value ?? ""), 10);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.min(max, Math.max(min, Math.trunc(parsed)));
+}
+
+/**
+ * 重跑记账的响应/审计投影：人工重跑次数与自动 attempt 计数分列。
+ *
+ * 刻意不从 `attempt` 反推：`attempt` 是执行序号，两个计数要能被人直接核对，
+ * 而不是再去减一次审计表的行数。
+ */
+function retryFactsOf(plan: RetryPlan): RetryHandleFacts {
+  return {
+    humanRetries: plan.humanRetries,
+    autoAttempts: plan.autoAttempts,
+    maxAttempts: plan.maxAttempts,
+    reason: plan.reason,
+    delayMs: plan.delayMs,
+    requiresRationale: plan.requiresRationale,
+    autoExhausted: plan.autoExhausted,
+  };
+}
+
+/** 显式理由的窄化：非字符串 / 空白 ⇒ null（空串绝不能被当成「签过字」）。 */
+function retryRationaleOf(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
 }

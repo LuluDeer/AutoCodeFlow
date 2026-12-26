@@ -28,6 +28,7 @@ import {
   TRACE_SPAN_KINDS,
   type TraceSpanKind,
 } from "../entities/orchestration-trace-span.entity";
+import { WAITING_ON_KINDS, type WaitingOnKind } from "../waiting-on.util";
 
 /**
  * P4-A · 编排模块全部请求 / 响应 DTO（集中一文件，便于 service / controller 共享签名）。
@@ -447,6 +448,83 @@ export class OrchestrationNodeRunDto {
   finishedAt: Date | null;
 }
 
+/**
+ * P1-4 · 单个等待节点（`GET /orchestration-runs/:id` 的 `waitingNodes[]` 元素）。
+ * 只读派生，**不落库**；等待类型与 `waiting-on.util.ts` 的 `WAITING_KINDS` 同一份闭集。
+ */
+export class OrchestrationWaitingNodeDto {
+  @ApiProperty({ format: "uuid", description: "等待节点实例 ID" })
+  nodeRunId: string;
+
+  @ApiProperty({ format: "uuid", description: "等待节点定义 ID" })
+  nodeId: string;
+
+  @ApiProperty({
+    description:
+      "等待类型：approval=等审批；human_decision=等人工裁决；slave_node=等从节点/执行器；budget=等预算；sla=已过 SLA 等升级",
+    enum: [...WAITING_ON_KINDS],
+  })
+  waitingOnKind: WaitingOnKind;
+
+  @ApiPropertyOptional({
+    type: Date,
+    nullable: true,
+    description: "本次等待的可见起点；未知 ⇒ null（不编造）",
+  })
+  since: Date | null;
+
+  @ApiPropertyOptional({
+    type: Date,
+    nullable: true,
+    description: "节点 SLA 截止时刻（原样读 sla_at）；缺失 ⇒ null",
+  })
+  slaAt: Date | null;
+
+  @ApiProperty({
+    description:
+      "是否已过 SLA：严格 now > slaAt（与 sweepSlaBreaches 的 sla_at < now 同边界；相等不算逾期）",
+  })
+  overdue: boolean;
+}
+
+/**
+ * P1-4 · run 级等待摘要（`GET /orchestration-runs/:id` 的 `waitingOn`）。
+ * 等于 `waitingNodes` 里最该被看到的那个节点 + 等待节点总数；无等待 / run 终态 ⇒ null。
+ */
+export class OrchestrationRunWaitingOnDto {
+  @ApiProperty({ format: "uuid", description: "主等待节点实例 ID" })
+  nodeRunId: string;
+
+  @ApiProperty({ format: "uuid", description: "主等待节点定义 ID" })
+  nodeId: string;
+
+  @ApiProperty({
+    description: "主等待节点的等待类型（闭集同 waitingNodes[].waitingOnKind）",
+    enum: [...WAITING_ON_KINDS],
+  })
+  waitingOnKind: WaitingOnKind;
+
+  @ApiPropertyOptional({
+    type: Date,
+    nullable: true,
+    description: "主等待节点本次等待的可见起点；未知 ⇒ null",
+  })
+  since: Date | null;
+
+  @ApiPropertyOptional({
+    type: Date,
+    nullable: true,
+    description: "主等待节点的 SLA 截止时刻；缺失 ⇒ null",
+  })
+  slaAt: Date | null;
+
+  @ApiProperty({ description: "主等待节点是否已过 SLA（口径同上）" })
+  overdue: boolean;
+
+  @ApiProperty({ description: "waitingNodes 的节点总数（含主等待节点）" })
+  waitingNodeCount: number;
+}
+
 export class OrchestrationRunDto {
   @ApiProperty({ format: "uuid", description: "run ID" }) id: string;
 
@@ -489,6 +567,21 @@ export class OrchestrationRunDto {
     description: "全部节点实例（GET 详情时带出）",
   })
   nodeRuns?: OrchestrationNodeRunDto[];
+
+  @ApiPropertyOptional({
+    type: () => OrchestrationRunWaitingOnDto,
+    nullable: true,
+    description:
+      "P1-4：run 级等待摘要（只读派生，不改 state；无等待节点 / run 已终态 ⇒ null）",
+  })
+  waitingOn?: OrchestrationRunWaitingOnDto | null;
+
+  @ApiPropertyOptional({
+    type: () => [OrchestrationWaitingNodeDto],
+    description:
+      "P1-4：当前在等待的节点（只读派生；无等待 ⇒ []，只含 waitingOnKind 非 null 的节点）",
+  })
+  waitingNodes?: OrchestrationWaitingNodeDto[];
 }
 
 export class OrchestrationTraceSpanDto {

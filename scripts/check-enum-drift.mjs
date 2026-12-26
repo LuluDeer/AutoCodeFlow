@@ -381,6 +381,21 @@ const TS_TO_PG = {
  */
 const ALLOWLIST = [
   {
+    // R72 / Wave 35：run 级预算闸的判定理由码。**不落任何列值域**——它只出现在
+    // run.contextSnapshot.runBudgetGate.reason 的 jsonb 值与日志里，没有 PG enum
+    // 可以比；登记在这里是为了让「这 4 个值域不许漂移」这件事仍然被扫到。
+    name: "RUN_BUDGET_REASONS",
+    reason:
+      "预算闸判定理由码（jsonb 快照值与日志文案），无对应 PG enum、非持久化枚举列",
+  },
+  {
+    // R72 / Wave 35：预算不可用的稳定 reason code。同上，是 result.dispatch.budget
+    // .reason 这个 jsonb 命名空间的值，不是列。
+    name: "BUDGET_UNAVAILABLE_REASONS",
+    reason:
+      "预算不可用的稳定理由码（写入 result jsonb 命名空间与 skipped 摘要），无对应 PG enum",
+  },
+  {
     name: "DUTY_AUDIT_ACTIONS",
     reason: "值守职责审计 action 字符串常量表（写入 varchar 类型审计列），非持久化枚举列、非 PG enum 类型",
   },

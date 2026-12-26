@@ -2,6 +2,8 @@ import {
   Body,
   Controller,
   Get,
+  Logger,
+  Optional,
   Param,
   Post,
   Query,
@@ -16,6 +18,8 @@ import {
   ApiOperation,
   ApiTags,
 } from "@nestjs/swagger";
+import { InjectRepository } from "@nestjs/typeorm";
+import type { Repository } from "typeorm";
 
 import { isUuidShape } from "../../common/decorators/is-uuid-shape.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
@@ -24,6 +28,9 @@ import { ErrorCode } from "../../common/errors/error-codes";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { UserRole } from "../users/entities/user.entity";
+import { AgentCheckpoint } from "./entities/agent-checkpoint.entity";
+import { MergeDecision } from "./entities/merge-decision.entity";
+import { OrchestrationIntervention } from "./entities/orchestration-intervention.entity";
 import {
   CreateOrchestrationNodeRunDto,
   ListOrchestrationRunsQueryDto,
@@ -34,6 +41,12 @@ import {
   StartOrchestrationRunDto,
 } from "./dto/orchestration.dto";
 import { OrchestrationService } from "./orchestration.service";
+import { deriveRunWaitingOn } from "./run-state.util";
+import {
+  loadRunWaitingFacts,
+  type NodeWaitingFacts,
+} from "./waiting-on-facts.util";
+import { deriveWaitingNodes } from "./waiting-on.util";
 
 /** 运行实例读面 + 兼容别名写面（POST /orchestration-runs，body 带 graphId）。 */
 @ApiTags("OrchestrationRuns")
@@ -41,7 +54,23 @@ import { OrchestrationService } from "./orchestration.service";
 @UseGuards(JwtAuthGuard)
 @Controller("orchestration-runs")
 export class OrchestrationRunController {
-  constructor(private readonly orchestration: OrchestrationService) {}
+  private readonly logger = new Logger(OrchestrationRunController.name);
+
+  constructor(
+    private readonly orchestration: OrchestrationService,
+    // P1-4 只读等待读面的取数面：三张实体已在 module 的 forFeature 注册，无需
+    // 改 module。@Optional：单测直接 new / 裁剪装配时缺席 ⇒ 对应事实为空，降级为
+    // 只依据 nodeRuns 自身列派生（escalated/blocked/逾期 SLA 仍有非 null waitingOn）。
+    @Optional()
+    @InjectRepository(AgentCheckpoint)
+    private readonly checkpoints?: Repository<AgentCheckpoint> | null,
+    @Optional()
+    @InjectRepository(OrchestrationIntervention)
+    private readonly interventions?: Repository<OrchestrationIntervention> | null,
+    @Optional()
+    @InjectRepository(MergeDecision)
+    private readonly mergeDecisions?: Repository<MergeDecision> | null,
+  ) {}
 
   @Post()
   @Roles(UserRole.ADMIN)
@@ -74,13 +103,75 @@ export class OrchestrationRunController {
   }
 
   @Get(":id")
-  @ApiOperation({ summary: "run 状态 + 全部 node_run" })
+  @ApiOperation({
+    summary: "run 状态 + 全部 node_run（P1-4 追加只读 waitingOn/waitingNodes）",
+  })
   @ApiOkResponse({ type: OrchestrationRunDto })
   @ApiNotFoundResponse({ description: "ORCH_RUN_NOT_FOUND" })
-  getRun(
+  async getRun(
     @Param("id", ParseUuidShapePipe) id: string,
   ): Promise<OrchestrationRunDto> {
-    return this.orchestration.getRun(id);
+    const run = await this.orchestration.getRun(id);
+    return this.withWaitingOn(run);
+  }
+
+  /**
+   * P1-4：run 详情的只读等待读面。**不改既有字段语义**（浅拷贝原 run，只追加
+   * waitingOn / waitingNodes）。等待事实查询失败时降级：仍依据 nodeRuns 自身的
+   * state / result / slaAt 派生（escalated、预算、逾期 SLA 照样可见），只打 warn，
+   * 绝不把整个 run 详情打挂。
+   *
+   * 不变量：run 已终态 ⇒ waitingOn=null 且 waitingNodes=[]（终态 run 没有「在等」
+   * 的语义）；否则 waitingOn 非 null 当且仅当 waitingNodes 非空。
+   */
+  private async withWaitingOn(
+    run: OrchestrationRunDto,
+  ): Promise<OrchestrationRunDto> {
+    const nodeRuns = run.nodeRuns ?? [];
+    let facts = new Map<string, NodeWaitingFacts>();
+    if (nodeRuns.length > 0) {
+      try {
+        facts = await loadRunWaitingFacts(
+          {
+            checkpoints: this.checkpoints,
+            interventions: this.interventions,
+            merges: this.mergeDecisions,
+          },
+          run.id,
+          nodeRuns.map((node) => ({
+            nodeRunId: node.id,
+            attempt: node.attempt,
+          })),
+        );
+      } catch (error) {
+        this.logger.warn(
+          `orchestration run ${run.id} waiting facts unavailable (degraded to node_run columns): ` +
+            (error instanceof Error ? error.message : String(error)),
+        );
+      }
+    }
+    const waitingNodes = deriveWaitingNodes(
+      nodeRuns.map((node) => {
+        const fact = facts.get(node.id);
+        return {
+          nodeRunId: node.id,
+          nodeId: node.nodeId,
+          nodeState: node.state,
+          checkpoint: fact?.checkpoint ?? null,
+          intervention: fact?.intervention ?? null,
+          merge: fact?.merge ?? null,
+          result: node.result,
+          slaAt: node.slaAt,
+        };
+      }),
+      new Date(),
+    );
+    const waitingOn = deriveRunWaitingOn(run.state, waitingNodes);
+    return {
+      ...run,
+      waitingOn,
+      waitingNodes: waitingOn ? waitingNodes : [],
+    };
   }
 
   /**

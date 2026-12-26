@@ -146,7 +146,13 @@ describe("OrchestrationRunController（P4-A §8 读面 + 兼容别名）", () =>
   it("getRun / getTrace 透传 id；trace 为空数组原样返回", async () => {
     const service = makeService();
     const controller = new OrchestrationRunController(service as never);
-    await expect(controller.getRun("run-1")).resolves.toBe(RUN);
+    // P1-4：run 详情追加只读 waitingOn/waitingNodes（无 nodeRuns ⇒ null/[]），
+    // 既有字段逐字不变。
+    await expect(controller.getRun("run-1")).resolves.toEqual({
+      ...RUN,
+      waitingOn: null,
+      waitingNodes: [],
+    });
     expect(service.getRun).toHaveBeenCalledWith("run-1");
     await expect(controller.getTrace("run-1")).resolves.toBe(SPANS);
     expect(service.getTrace).toHaveBeenCalledWith("run-1");
