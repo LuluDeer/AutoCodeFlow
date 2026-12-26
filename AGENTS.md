@@ -140,10 +140,18 @@ make check NO_SYNC=1                         # 跳过 codegraph sync
 | R4 | Agent 框架（消息总线、上下文图、通道、cron） |
 | R5 | 多智能体协作（角色分工、任务编排） |
 | R6 | 助手网关（可信网关/不可信执行、渠道、插件、cron、凭据隔离） |
+| R7 | 主流 AI 对话工作台（Web 单页壳，信息架构与视觉对照） |
+| R8 | AI Chat UI 组件原语（thread/composer/tool-call/streaming） |
+| R9 | 桌面 AI 助手工作台（Electron，侧栏/对话/设置/多模型） |
+| R10 | 自托管 AI 对话工作台（会话管理、模型管理、文件/RAG 界面） |
+| R11 | AI 员工/进化工作流平台（岗位/值班/审批、Plan/Goal、治理、沙箱） |
+| R12 | AI 编程工作台（桌面/CLI/运行时拆分、Plan 模式与权限边界） |
+| R13 | Harness（一切皆插件内核、会话压缩、凭据隔离、沙箱、MCP） |
+| R14 | 桌面端 Agent 工作台（Chat/Agent/Plan 模式、子会话、内嵌终端/浏览器） |
 
 - 代号 ↔ 真名的映射只存在于该目录的 `REFS.md` / `refs.json`，不要复制进本仓库。
 - 已有的 ADR/归档引用是历史证据链，保留原样、不追溯改写；只约束**新增**内容。
 - 找参考：`make ref Q="中文需求" EN="english keywords"`；命中后用 `python3 /Users/zou/project/opensource/tools/refsearch.py code R1 "<符号>"` 看逐字实现。
 - 跨项目对照：`python3 /Users/zou/project/opensource/tools/refsearch.py analog R6 src/gateway/xxx.ts`，找其他库的同类实现。
-- 只借结构与思路，不复制代码（R2 为 AGPL-3.0，搬运会传染整仓许可）；借鉴记录写在该目录 `notes/`。
+- 只借结构与思路，不复制代码（R2、R9、R14 为 AGPL-3.0，R11 为 PolyForm Noncommercial，搬运会传染整仓许可；R10 带 branding 条款）；借鉴记录写在该目录 `notes/`。
 - 提交前跑 `python3 /Users/zou/project/opensource/tools/ref-leak-check.py`，有命中就改成代号。
