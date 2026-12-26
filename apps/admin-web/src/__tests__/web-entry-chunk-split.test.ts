@@ -26,8 +26,8 @@ describe('WEB-2 · entry 不静态包含仅按需使用的浮层', () => {
   });
 
   it('两个浮层都只在打开时挂载（未打开不请求各自 chunk）', () => {
-    expect(layout).toMatch(/\{paletteOpen && \(/);
-    expect(layout).toMatch(/\{helpOpen && \(/);
+    expect(layout).toMatch(/\{paletteMounted && \(/);
+    expect(layout).toMatch(/\{helpMounted && \(/);
   });
 
   it('⌘K 监听到位：事件监听不能只活在面板内部（面板未挂载时必须能唤起）', () => {

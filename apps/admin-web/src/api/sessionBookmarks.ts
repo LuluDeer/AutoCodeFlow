@@ -84,6 +84,11 @@ export const EMPTY_SESSION_BOOKMARK_FILTER: SessionBookmarkFilterValue = {
   tag: null,
 };
 
+/** 侧边栏与筛选条共用的双语标签常量（单源保持中英一致）。 */
+export const SESSION_BOOKMARK_GROUP_PINNED_LABEL = { zh: '已置顶', en: 'Pinned' } as const;
+export const SESSION_BOOKMARK_FILTER_PINNED_LABEL = { zh: '置顶', en: 'Pinned' } as const;
+export const SESSION_BOOKMARK_FILTER_STARRED_LABEL = { zh: '仅看收藏', en: 'Starred' } as const;
+
 /** 与后端 `UNSAFE_TAG_CONTROL_RE` 一致：禁止 ASCII 控制字符。 */
 // eslint-disable-next-line no-control-regex
 const UNSAFE_TAG_CONTROL_RE = /[\u0000-\u001f\u007f]/;
@@ -373,6 +378,9 @@ function rebuildFromMap(
   });
 }
 
+let storeGeneration = 0;
+let inflightLoad: Promise<SessionBookmarksSnapshot> | null = null;
+
 /** 侧边栏过滤条、会话行快捷按钮与批量打标弹层共享的响应式书签同步器。 */
 export const sessionBookmarkStore = {
   getSnapshot: (): SessionBookmarksSnapshot => ({ ...storeState }),
@@ -382,6 +390,29 @@ export const sessionBookmarkStore = {
     return () => {
       storeListeners.delete(listener);
     };
+  },
+
+  ensureLoaded: (options?: { force?: boolean }): Promise<SessionBookmarksSnapshot> => {
+    const force = Boolean(options?.force);
+    if (!force && storeState.loaded) {
+      return Promise.resolve({ ...storeState });
+    }
+    if (!force && inflightLoad) {
+      return inflightLoad;
+    }
+    const gen = storeGeneration;
+    const request = listSessionBookmarks(undefined, { skipGlobalToast: true })
+      .then((res) => {
+        if (gen !== storeGeneration) return { ...storeState };
+        return sessionBookmarkStore.publish(res);
+      })
+      .finally(() => {
+        if (gen === storeGeneration && inflightLoad === request) {
+          inflightLoad = null;
+        }
+      });
+    inflightLoad = request;
+    return request;
   },
 
   publish: (res: SessionBookmarkListResponse): SessionBookmarksSnapshot => {
@@ -420,6 +451,8 @@ export const sessionBookmarkStore = {
   },
 
   reset: (): void => {
+    storeGeneration += 1;
+    inflightLoad = null;
     emitSnapshot({
       items: [],
       bySessionId: {},

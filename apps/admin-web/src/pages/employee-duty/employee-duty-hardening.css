@@ -1,0 +1,172 @@
+/* Proactive Duty Charter Hardening & Telemetry Scorecard styles.
+ * Uses canonical --acf-* dual-theme tokens (light & dark), explicit transitions only,
+ * and respects prefers-reduced-motion. */
+
+.acf-duty-scorecard {
+  background: var(--acf-color-surface);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-md);
+  padding: var(--acf-space-4);
+  box-shadow: var(--acf-shadow-1);
+}
+
+.acf-duty-scorecard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--acf-space-3);
+}
+
+.acf-duty-scorecard-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.acf-duty-scorecard-title-main {
+  font-size: var(--acf-font-md);
+  font-weight: var(--acf-fw-semibold);
+  color: var(--acf-color-text);
+  line-height: var(--acf-lh-tight);
+}
+
+.acf-duty-scorecard-title-sub {
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-duty-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--acf-space-3);
+}
+
+.acf-duty-kpi-tile {
+  background: var(--acf-color-surface-raised);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-sm);
+  padding: var(--acf-space-3);
+  transition: border-color var(--acf-dur-fast) var(--acf-ease),
+    background-color var(--acf-dur-fast) var(--acf-ease);
+}
+
+.acf-duty-kpi-tile--warn {
+  background: var(--acf-color-warning-bg);
+  border-color: var(--acf-color-warning-border);
+}
+
+.acf-duty-kpi-tile--ok {
+  background: var(--acf-color-success-bg);
+  border-color: var(--acf-color-success-border);
+}
+
+.acf-duty-kpi-label {
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-secondary);
+  margin-bottom: var(--acf-space-1);
+}
+
+.acf-duty-kpi-value {
+  font-size: var(--acf-font-xl);
+  font-weight: var(--acf-fw-bold);
+  color: var(--acf-color-text);
+  line-height: var(--acf-lh-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-duty-kpi-value--warn {
+  color: var(--acf-color-warning-text);
+}
+
+.acf-duty-kpi-value--ok {
+  color: var(--acf-color-success-text);
+}
+
+.acf-duty-kpi-sub {
+  margin-top: var(--acf-space-1);
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-duty-stepdown-strip {
+  margin-top: var(--acf-space-3);
+  background: var(--acf-color-warning-bg);
+  border: 1px solid var(--acf-color-warning-border);
+  border-radius: var(--acf-radius-sm);
+  padding: var(--acf-space-3);
+}
+
+.acf-duty-stepdown-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-2);
+}
+
+.acf-duty-stepdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+  flex-wrap: wrap;
+  padding: var(--acf-space-2) var(--acf-space-3);
+  background: var(--acf-color-surface);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-sm);
+}
+
+.acf-duty-form-section {
+  margin-top: var(--acf-space-3);
+  margin-bottom: var(--acf-space-3);
+  padding: var(--acf-space-3);
+  background: var(--acf-color-surface-raised);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-sm);
+}
+
+.acf-duty-form-section-title {
+  font-size: var(--acf-font-sm);
+  font-weight: var(--acf-fw-semibold);
+  color: var(--acf-color-text);
+  margin-bottom: var(--acf-space-3);
+}
+
+.acf-duty-overlap-panel {
+  margin-top: var(--acf-space-3);
+}
+
+.acf-duty-overlap-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-2);
+}
+
+.acf-duty-overlap-card {
+  background: var(--acf-color-surface);
+  border: 1px solid var(--acf-color-warning-border);
+  border-radius: var(--acf-radius-sm);
+  padding: var(--acf-space-2) var(--acf-space-3);
+}
+
+.acf-duty-overlap-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+  flex-wrap: wrap;
+}
+
+.acf-duty-overlap-meta {
+  font-family: var(--acf-font-family-mono);
+  font-size: var(--acf-font-xs);
+  color: var(--acf-color-text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-duty-kpi-tile {
+    transition: none;
+  }
+}

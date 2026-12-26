@@ -411,7 +411,7 @@ describe('ShiftHandoverDrawer & shiftHandover API', () => {
 
     // 点击未结会话行直达工作台会话深链
     fireEvent.click(screen.getByTestId('shift-handover-session-nav-0'));
-    expect(screen.getByTestId('current-route').textContent).toBe('/workbench?sessionId=sess-101');
+    expect(screen.getByTestId('current-route').textContent).toBe('/workbench?session=sess-101');
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 

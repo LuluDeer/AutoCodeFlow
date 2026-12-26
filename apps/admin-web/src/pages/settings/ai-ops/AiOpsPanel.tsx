@@ -70,6 +70,7 @@ const emptyRuleForm: RuleFormState = {
 const FallbackPolicyPanel = lazy(() => import('./FallbackPolicyPanel'));
 const KeyPoolAndBudgetsPanel = lazy(() => import('./KeyPoolAndBudgetsPanel'));
 const DoctorReportCard = lazy(() => import('./DoctorReportCard'));
+const CognitiveProfilesPanel = lazy(() => import('./CognitiveProfilesPanel'));
 
 /**
  * W3-2：AI Ops 自包含面板。
@@ -657,6 +658,15 @@ export default function AiOpsPanel() {
             children: (
               <Suspense fallback={<PageSkeleton />}>
                 <DoctorReportCard />
+              </Suspense>
+            ),
+          },
+          {
+            key: 'cognitive-profiles',
+            label: isEn ? 'Cognitive Role Profiles' : '认知角色模型路由',
+            children: (
+              <Suspense fallback={<PageSkeleton />}>
+                <CognitiveProfilesPanel />
               </Suspense>
             ),
           },

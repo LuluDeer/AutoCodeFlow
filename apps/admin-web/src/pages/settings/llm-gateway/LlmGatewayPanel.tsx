@@ -11,6 +11,7 @@ import QuickConnectDrawer from './QuickConnectDrawer';
 const GatewayStrategyAndDryRunPanel = lazy(
   () => import('../../llm-gateway/GatewayStrategyAndDryRunPanel'),
 );
+const LlmMaskingSandboxTab = lazy(() => import('./LlmMaskingSandboxTab'));
 
 /**
  * W4-1：OpenAI 兼容 LLM 网关管理面板（自包含，路由与守卫由 lead 接线）。
@@ -79,6 +80,15 @@ export default function LlmGatewayPanel({ compact = false }: { compact?: boolean
             children: (
               <Suspense fallback={<PageSkeleton />}>
                 <GatewayStrategyAndDryRunPanel compact={compact} />
+              </Suspense>
+            ),
+          },
+          {
+            key: 'privacy-masking',
+            label: isEn ? 'Privacy Masking' : '隐私脱敏',
+            children: (
+              <Suspense fallback={<PageSkeleton />}>
+                <LlmMaskingSandboxTab compact={compact} />
               </Suspense>
             ),
           },

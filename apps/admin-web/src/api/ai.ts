@@ -54,8 +54,8 @@ export interface ScheduleSuggestion {
   currentCron: string | null;
   suggestedCron: string;
   reasoning: string;
-  successRate: number;
-  p95Duration: number;
+  successRate?: number;
+  p95Duration?: number;
 }
 
 // ── 模型接入与分配（推理质量轮）──────────────────────────────────

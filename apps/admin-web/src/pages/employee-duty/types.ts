@@ -20,6 +20,33 @@ export type DutyRunStatus =
 /** 触发来源。 */
 export type DutyTriggerSource = 'cron' | 'manual';
 
+/** 零 token 预检门控类型（对齐后端 DUTY_PRECHECK_KINDS）。 */
+export type DutyPrecheckKind = 'http_health' | 'backlog_threshold';
+
+/** 巡检效能 KPI 状态（对齐后端 DUTY_EFFECTIVENESS_KPI_STATUSES）。 */
+export type DutyEffectivenessKpiStatus =
+  | 'healthy'
+  | 'noisy'
+  | 'stepdown_recommended'
+  | 'idle';
+
+/** 零 token 预检门控配置（对齐后端 DutyPrecheckConfigDto）。 */
+export interface DutyPrecheckConfig {
+  kind: DutyPrecheckKind;
+  url?: string;
+  maxBacklog?: number;
+  timeoutMs?: number;
+}
+
+/** 缓存的巡检效能快照（对齐后端 DutyEffectivenessSnapshotDto）。 */
+export interface DutyEffectivenessSnapshot {
+  patrolRounds: number;
+  actionableCount: number;
+  noopCount: number;
+  actionableRate: number;
+  kpiStatus: DutyEffectivenessKpiStatus;
+}
+
 /** 触发条件：关键词 / 事件类型 / 最低优先级（均可空）。 */
 export interface DutyTriggerConditions {
   keywords?: string[];
@@ -57,6 +84,12 @@ export interface EmployeeDutyCharter {
   cooldownMinutes: number;
   maxRunsPerHour: number;
   budgetQuotaLimit: number | null;
+  maxWorkItemsPerRound?: number;
+  quietReplyEnabled?: boolean;
+  precheckConfig?: DutyPrecheckConfig | null;
+  consecutiveNoopRuns?: number;
+  noopStepdownThreshold?: number;
+  lastEffectiveness?: DutyEffectivenessSnapshot | null;
   enabled: boolean;
   version: number;
   lastRunAt: string | null;
@@ -94,6 +127,10 @@ export interface CreateDutyCharterPayload {
   cooldownMinutes?: number;
   maxRunsPerHour?: number;
   budgetQuotaLimit?: number | null;
+  maxWorkItemsPerRound?: number;
+  quietReplyEnabled?: boolean;
+  precheckConfig?: DutyPrecheckConfig | null;
+  noopStepdownThreshold?: number;
   enabled?: boolean;
 }
 
@@ -109,6 +146,11 @@ export interface UpdateDutyCharterPayload {
   cooldownMinutes?: number;
   maxRunsPerHour?: number;
   budgetQuotaLimit?: number | null;
+  maxWorkItemsPerRound?: number;
+  quietReplyEnabled?: boolean;
+  precheckConfig?: DutyPrecheckConfig | null;
+  noopStepdownThreshold?: number;
+  resetNoopCounter?: boolean;
   enabled?: boolean;
 }
 
@@ -145,4 +187,88 @@ export interface DutyPage<T> {
   total: number;
   page: number;
   pageSize: number;
+}
+
+/** POST /employee-duty/check-overlap 请求体（对齐后端 CheckDutyOverlapDto）。 */
+export interface CheckDutyOverlapPayload {
+  excludeCharterId?: string;
+  employeeId?: string;
+  scopeType: DutyScopeType;
+  scopeRef?: string | null;
+  name?: string;
+  title?: string;
+  description?: string;
+  triggerCondition?: string;
+  triggerConditions?: DutyTriggerConditions;
+  threshold?: number;
+  includeDisabled?: boolean;
+}
+
+/** 单个职责重叠候选条目（对齐后端 DutyOverlapMatchDto）。 */
+export interface DutyOverlapMatch {
+  charterId: string;
+  charterName: string;
+  employeeId: string;
+  scopeType: DutyScopeType;
+  scopeRef: string | null;
+  enabled: boolean;
+  score: number;
+  tokenJaccard: number;
+  bigramJaccard: number;
+  scopeOverlap: boolean;
+  matchedKeywords: string[];
+  reasons: string[];
+}
+
+/** POST /employee-duty/check-overlap 响应体（仅预警，不硬拦截）。 */
+export interface CheckDutyOverlapResponse {
+  hasOverlap: boolean;
+  threshold: number;
+  candidates: DutyOverlapMatch[];
+}
+
+/** GET /employee-duty/effectiveness 查询过滤。 */
+export interface DutyEffectivenessQuery {
+  employeeId?: string;
+  enabled?: boolean;
+  windowDays?: number;
+}
+
+/** 单本 charter 的效能指标明细（对齐后端 DutyCharterEffectivenessItemDto）。 */
+export interface DutyCharterEffectivenessItem {
+  charterId: string;
+  charterName: string;
+  employeeId: string;
+  scopeType: DutyScopeType;
+  scopeRef: string | null;
+  enabled: boolean;
+  patrolRounds: number;
+  actionableCount: number;
+  noopCount: number;
+  actionableRate: number;
+  consecutiveNoopRuns: number;
+  noopStepdownThreshold: number;
+  stepdownRecommended: boolean;
+  kpiStatus: DutyEffectivenessKpiStatus;
+  duplicateRiskCount: number;
+  maxWorkItemsPerRound: number;
+  quietReplyEnabled: boolean;
+  hasPrecheck: boolean;
+  lastRunAt: string | null;
+}
+
+/** GET /employee-duty/effectiveness 汇总响应体（对齐后端 DutyEffectivenessSummaryDto）。 */
+export interface DutyEffectivenessSummary {
+  totalCharters: number;
+  enabledCharters: number;
+  patrolRounds: number;
+  actionableCount: number;
+  noopCount: number;
+  actionableRate: number;
+  consecutiveNoopRuns: number;
+  stepdownRecommended: boolean;
+  stepdownRecommendedCount: number;
+  duplicateRiskCount: number;
+  windowDays: number;
+  items: DutyCharterEffectivenessItem[];
 }

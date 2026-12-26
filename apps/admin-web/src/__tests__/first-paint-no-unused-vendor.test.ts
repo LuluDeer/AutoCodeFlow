@@ -252,19 +252,23 @@ describe.skipIf(!hasBuild)('首屏 preload 白名单（PERF-01 monaco / WEB-1 re
     // （0.5KB gz，比一条 404 响应的头部还小），属按需装载的请求拆分，不是首屏回退。
     // 判据仍有牙：壳层 chunk 回退会一次带进 14 个 chunk（F2 记录的数字），远超 26；
     // 且 modulepreload ≤ 24 那条（不含 CSS/script）原样保留。
+    // Wave 51–52（2026-12-27）：上界 26→27，新增的是 `useReducedMotion-*.js`
+    // （647 B raw）——全局减弱动效感知钩子，新增 20+ 动效消费方后被 rolldown 提成独立
+    // 微型共享 chunk（与 F4 `context-*.js` 同理，非 vendor/壳层回退，modulepreload 仍 ≤24）。
     const basenames = firstPaintBasenames();
-    expect(basenames.length, `首屏资源 ${basenames.length} 条（>26）`).toBeLessThanOrEqual(26);
-    // 24 条以上多出的名额只留给两类已知件：preload-helper 与 context。
+    expect(basenames.length, `首屏资源 ${basenames.length} 条（>27）`).toBeLessThanOrEqual(27);
+    // 24 条以上多出的名额只留给三类已知微拆分件：preload-helper、context 与 useReducedMotion。
     // 若资源数 ≤24，说明本轮产物没用到额外名额（如 bundler 不再产出 helper），
     // 不要求它们存在；一旦超过 24 条，至少其中一个必须在——否则红，判据的牙不变。
-    // F4 复跑（Linux rolldown）会把 preload-helper 内联掉，只剩 context；两者
-    // 都是 0.5KB 级的请求拆分件，不是 vendor 回退，故按「任一存在」判定。
     if (basenames.length > 24) {
       expect(
         basenames.filter(
-          (f) => f.startsWith('preload-helper') || f.startsWith('context'),
+          (f) =>
+            f.startsWith('preload-helper') ||
+            f.startsWith('context') ||
+            f.startsWith('useReducedMotion'),
         ),
-        '首屏资源数超限又找不到 preload-helper/context——说明多出来的不是已知拆分件，请找真正的新 chunk',
+        '首屏资源数超限又找不到 preload-helper/context/useReducedMotion——说明多出来的不是已知拆分件，请找真正的新 chunk',
       ).not.toEqual([]);
     }
   });

@@ -1,0 +1,442 @@
+/* ============================================================================
+ * Runtime Ops Panel & Global Workspace Broadcast Banner Strip Styles
+ *
+ * Dual-theme tokens anchored exclusively on `--acf-*` design tokens.
+ * Guardrails:
+ *  - ZERO `transition: all` and ZERO layout-property transitions.
+ *  - Explicit non-layout `transition-property` on every transitioned rule.
+ *  - Full `@media (prefers-reduced-motion: reduce)` motion suppression.
+ * ============================================================================ */
+
+:root {
+  --acf-ro-surface: var(--acf-color-surface);
+  --acf-ro-surface-subtle: var(--acf-color-surface-raised);
+  --acf-ro-border: var(--acf-color-border);
+  --acf-ro-border-strong: var(--acf-color-border-strong);
+  --acf-ro-ink: var(--acf-color-text);
+  --acf-ro-ink-2: var(--acf-color-text-secondary);
+  --acf-ro-ink-3: var(--acf-color-text-tertiary);
+  --acf-ro-shadow: var(--acf-shadow-1);
+  --acf-ro-shadow-hover: var(--acf-shadow-2);
+  --acf-ro-mono: var(--acf-font-family-mono);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --acf-ro-surface: var(--acf-color-surface);
+  --acf-ro-surface-subtle: var(--acf-color-surface-raised);
+  --acf-ro-border: var(--acf-color-border);
+  --acf-ro-border-strong: var(--acf-color-border-strong);
+  --acf-ro-ink: var(--acf-color-text);
+  --acf-ro-ink-2: var(--acf-color-text-secondary);
+  --acf-ro-ink-3: var(--acf-color-text-tertiary);
+  --acf-ro-shadow: var(--acf-shadow-1);
+  --acf-ro-shadow-hover: var(--acf-shadow-2);
+}
+
+/* ── Global Workspace Broadcast Banner Strip ──────────────────────────────── */
+
+.acf-broadcast-strip {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border-bottom: 1px solid var(--acf-ro-border);
+}
+
+.acf-broadcast-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  padding: 9px var(--acf-space-5);
+  border-bottom: 1px solid var(--acf-ro-border);
+  font-size: var(--acf-font-sm);
+  line-height: var(--acf-lh-snug);
+  transition-property: background-color, border-color, color;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.acf-broadcast-banner:last-child {
+  border-bottom: none;
+}
+
+.acf-broadcast-banner--info {
+  background: var(--acf-color-info-bg);
+  border-color: var(--acf-color-info-border);
+  color: var(--acf-color-info-text);
+}
+
+.acf-broadcast-banner--warning {
+  background: var(--acf-color-warning-bg);
+  border-color: var(--acf-color-warning-border);
+  color: var(--acf-color-warning-text);
+}
+
+.acf-broadcast-banner--danger {
+  background: var(--acf-color-danger-bg);
+  border-color: var(--acf-color-danger-border);
+  color: var(--acf-color-danger-text);
+}
+
+.acf-broadcast-banner-main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--acf-space-2);
+  min-width: 0;
+  flex: 1;
+}
+
+.acf-broadcast-banner-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+  font-size: var(--acf-font-md);
+  flex-shrink: 0;
+}
+
+.acf-broadcast-banner-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--acf-space-2);
+  row-gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.acf-broadcast-banner-title {
+  font-weight: var(--acf-fw-semibold);
+  color: inherit;
+  white-space: nowrap;
+}
+
+.acf-broadcast-banner-message {
+  color: var(--acf-ro-ink);
+  word-break: break-word;
+}
+
+html[data-theme='dark'] .acf-broadcast-banner-message,
+[data-theme='dark'] .acf-broadcast-banner-message {
+  color: var(--acf-ro-ink);
+}
+
+.acf-broadcast-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  flex-shrink: 0;
+}
+
+.acf-broadcast-banner-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid currentColor;
+  color: inherit;
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-semibold);
+  text-decoration: none;
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition-property: background-color, opacity, border-color;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.acf-broadcast-banner-cta:hover {
+  opacity: 0.86;
+  text-decoration: none;
+}
+
+.acf-broadcast-banner-cta:focus-visible,
+.acf-broadcast-banner-dismiss:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.acf-broadcast-banner-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--acf-radius-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.78;
+  transition-property: background-color, opacity;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.acf-broadcast-banner-dismiss:hover {
+  opacity: 1;
+  background: var(--acf-color-neutral-bg);
+}
+
+/* ── Runtime Ops Panel (Settings Tab) ─────────────────────────────────────── */
+
+.ro-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-5);
+}
+
+.ro-section-card {
+  background: var(--acf-ro-surface);
+  border: 1px solid var(--acf-ro-border);
+  border-radius: var(--acf-radius-md);
+  box-shadow: var(--acf-ro-shadow);
+  padding: var(--acf-space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-4);
+}
+
+.ro-section-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--acf-space-3);
+}
+
+.ro-section-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ro-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  margin: 0;
+  font-size: var(--acf-font-lg);
+  font-weight: var(--acf-fw-semibold);
+  color: var(--acf-ro-ink);
+  line-height: var(--acf-lh-tight);
+}
+
+.ro-section-desc {
+  margin: 0;
+  font-size: var(--acf-font-sm);
+  color: var(--acf-ro-ink-2);
+  line-height: var(--acf-lh-snug);
+}
+
+.ro-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--acf-space-2);
+}
+
+.ro-meta-stamp {
+  font-size: var(--acf-font-xs);
+  color: var(--acf-ro-ink-3);
+  font-family: var(--acf-ro-mono);
+}
+
+/* ── Event-Loop KPI Tiles ─────────────────────────────────────────────────── */
+
+.ro-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--acf-space-3);
+}
+
+.ro-kpi-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-1);
+  padding: var(--acf-space-3) var(--acf-space-4);
+  border-radius: var(--acf-radius-md);
+  background: var(--acf-ro-surface-subtle);
+  border: 1px solid var(--acf-ro-border);
+  min-width: 0;
+  transition-property: border-color, box-shadow;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.ro-kpi-tile:hover {
+  border-color: var(--acf-ro-border-strong);
+  box-shadow: var(--acf-ro-shadow-hover);
+}
+
+.ro-kpi-tile--healthy {
+  border-top: 3px solid var(--acf-color-success);
+}
+
+.ro-kpi-tile--degraded {
+  border-top: 3px solid var(--acf-color-warning);
+}
+
+.ro-kpi-tile--stalled {
+  border-top: 3px solid var(--acf-color-danger);
+}
+
+.ro-kpi-tile--info {
+  border-top: 3px solid var(--acf-color-info);
+}
+
+.ro-kpi-label {
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  color: var(--acf-ro-ink-2);
+}
+
+.ro-kpi-value {
+  font-size: var(--acf-font-xl);
+  font-weight: var(--acf-fw-bold);
+  font-family: var(--acf-ro-mono);
+  color: var(--acf-ro-ink);
+  line-height: var(--acf-lh-tight);
+}
+
+.ro-kpi-sub {
+  font-size: var(--acf-font-xs);
+  color: var(--acf-ro-ink-3);
+}
+
+/* ── Memory & Process Telemetry Strip ─────────────────────────────────────── */
+
+.ro-memory-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--acf-space-3);
+  padding: var(--acf-space-3) var(--acf-space-4);
+  border-radius: var(--acf-radius-md);
+  background: var(--acf-ro-surface-subtle);
+  border: 1px solid var(--acf-ro-border);
+}
+
+.ro-memory-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ro-memory-label {
+  font-size: var(--acf-font-xs);
+  color: var(--acf-ro-ink-3);
+}
+
+.ro-memory-val {
+  font-size: var(--acf-font-md);
+  font-weight: var(--acf-fw-semibold);
+  font-family: var(--acf-ro-mono);
+  color: var(--acf-ro-ink);
+}
+
+/* ── Storage Cleanup Bar & Receipt ────────────────────────────────────────── */
+
+.ro-cleanup-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--acf-space-3);
+  padding: var(--acf-space-3) var(--acf-space-4);
+  border-radius: var(--acf-radius-md);
+  background: var(--acf-ro-surface-subtle);
+  border: 1px solid var(--acf-ro-border);
+}
+
+.ro-cleanup-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--acf-space-3);
+}
+
+.ro-bucket-path {
+  font-family: var(--acf-ro-mono);
+  font-size: var(--acf-font-xs);
+  color: var(--acf-ro-ink-2);
+  word-break: break-all;
+}
+
+.ro-receipt-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3);
+  padding: var(--acf-space-4);
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--acf-color-info-border);
+  background: var(--acf-color-info-bg);
+}
+
+.ro-receipt-box--executed {
+  border-color: var(--acf-color-success-border);
+  background: var(--acf-color-success-bg);
+}
+
+.ro-receipt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--acf-space-2);
+}
+
+.ro-receipt-title {
+  font-size: var(--acf-font-sm);
+  font-weight: var(--acf-fw-semibold);
+  color: var(--acf-ro-ink);
+}
+
+.ro-receipt-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--acf-space-4);
+  font-size: var(--acf-font-sm);
+  color: var(--acf-ro-ink);
+}
+
+.ro-mono {
+  font-family: var(--acf-ro-mono);
+}
+
+/* ── Responsive Breakpoints ───────────────────────────────────────────────── */
+
+@media (max-width: 960px) {
+  .ro-kpi-grid,
+  .ro-memory-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .ro-kpi-grid,
+  .ro-memory-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .acf-broadcast-banner {
+    padding: 8px var(--acf-space-3);
+  }
+}
+
+/* ── Reduced Motion Suppression ───────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-broadcast-banner,
+  .acf-broadcast-banner-cta,
+  .acf-broadcast-banner-dismiss,
+  .ro-kpi-tile {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

@@ -158,7 +158,7 @@ export const router = createBrowserRouter(
         },
         {
           path: 'executions',
-          element: gatedPage(['executions'], () => import('./pages/ExecutionsPage')),
+          element: gatedPage(['executions', 'dashboard', 'executorDetail', 'taskDetail'], () => import('./pages/ExecutionsPage')),
         },
         // P1-3：产物库——业务人员可见"我的交付物"（ADR-044 白名单内自主）；
         // 数据面由后端按 ownerUserId/项目角色过滤，管理页门控不动。
@@ -168,7 +168,7 @@ export const router = createBrowserRouter(
         },
         {
           path: 'executors',
-          element: gatedPage(['executorList'], () => import('./pages/ExecutorListPage')),
+          element: gatedPage(['executorList', 'dashboard', 'executorDetail', 'activationStats'], () => import('./pages/ExecutorListPage')),
         },
         // R5 RBAC: 安装向导依赖 ADMIN-only 的 install-cmd / executor-shared-token
         {
@@ -719,6 +719,38 @@ export const router = createBrowserRouter(
           element: (
             <RequireAdmin>
               {gatedPage([], () => import('./pages/ops-briefing/OpsBriefingPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'maintenance-windows',
+          element: gatedPage([], () => import('./pages/maintenance-windows/MaintenanceWindowsPage')),
+        },
+        {
+          path: 'env-promotion',
+          element: (
+            <RequireAdmin>
+              {gatedPage(['orchestration'], () => import('./pages/env-promotion/EnvPromotionPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'delivery-diagnostics',
+          element: (
+            <RequireAdmin>
+              {gatedPage([], () => import('./pages/delivery-diagnostics/DeliveryDiagnosticsPage'))}
+            </RequireAdmin>
+          ),
+        },
+        {
+          path: 'model-presets',
+          element: gatedPage([], () => import('./pages/model-presets/ModelPresetsPage')),
+        },
+        {
+          path: 'governance/change-impact',
+          element: (
+            <RequireAdmin>
+              {gatedPage([], () => import('./pages/change-impact/BlastRadiusPage'))}
             </RequireAdmin>
           ),
         },

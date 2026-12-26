@@ -21,6 +21,7 @@ import type { Dayjs } from 'dayjs';
 import { useTranslation } from 'react-i18next';
 
 import PageHeader from '../../components/PageHeader';
+import PolicyExplainDrawer from './PolicyExplainDrawer';
 import StateError from '../../components/StateError';
 import { MetricTile, PageCanvas, SectionBlock } from '../../components/ui/page-kit';
 import { copyText } from '../../utils/clipboard';
@@ -934,6 +935,7 @@ export default function SandboxPoliciesPage() {
   const [catalogSeq, setCatalogSeq] = useState(0);
   const [prefillContext, setPrefillContext] = useState<ResolveSandboxPolicyPayload | null>(null);
   const [prefillVersion, setPrefillVersion] = useState(0);
+  const [explainOpen, setExplainOpen] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -959,11 +961,10 @@ export default function SandboxPoliciesPage() {
     <PageCanvas testId="sandbox-policies-page">
       <PageHeader
         title={bi('沙箱姿态策略与拦截审计', 'Sandbox Posture Policies & Audit')}
-        description={bi(
-          '按全局 / 项目 / 数字员工 / 能力四级作用域配置执行器沙箱边界，支持最严交集合成预演与越界拦截审计追溯。',
-          'Configure multi-scope executor sandbox boundaries (Global / Project / Employee / Capability), preview strictest-intersection synthesis, and audit violation logs.',
-        )}
+        description={bi('按全局 / 项目 / 数字员工 / 能力四级作用域配置执行器沙箱边界，支持最严交集合成预演与越界拦截审计追溯。', 'Configure multi-scope executor sandbox boundaries (Global / Project / Employee / Capability), preview strictest-intersection synthesis, and audit violation logs.')}
+        extra={<Button type="primary" icon={<SearchOutlined />} data-testid="open-policy-explain-btn" onClick={() => setExplainOpen(true)}>{bi('全链路策略溯源', 'Policy Explain')}</Button>}
       />
+      <PolicyExplainDrawer open={explainOpen} onClose={() => setExplainOpen(false)} />
       <Tabs
         activeKey={activeTab}
         onChange={(key) => setActiveTab(key as SandboxTabKey)}

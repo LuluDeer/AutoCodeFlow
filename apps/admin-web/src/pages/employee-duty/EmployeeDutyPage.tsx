@@ -1,10 +1,11 @@
 /**
  * W4-7：值守职责管理面板（默认导出，无 props，供路由懒加载挂载）。
  *
- * 列表：职责名称、归属数字员工、范围、周期、启停、上次运行；操作含新建、编辑、
- * 立即运行、运行账本、删除。启停切换与删除走后端 CAS / 守卫收口。
+ * 列表：职责名称、归属数字员工、范围、周期、加固与效能、启停、上次运行；
+ * 顶部集成值守效能总览记分卡（巡检轮次、有效产出率、降级预警、重叠风险）。
  */
-import { useCallback, useEffect, useState } from 'react';
+import './employee-duty-hardening.css';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Button,
   Popconfirm,
@@ -22,9 +23,17 @@ import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
 import { employeeDutyApi } from './api';
 import CharterFormModal from './CharterFormModal';
+import DutyEffectivenessBanner from './DutyEffectivenessBanner';
 import RunsDrawer from './RunsDrawer';
 import { SCOPE_LABELS } from './labels';
-import type { EmployeeDutyCharter, DutyScopeType } from './types';
+import { useDutyHardeningCopy } from './duty-hardening-copy';
+import type {
+  DutyCharterEffectivenessItem,
+  DutyEffectivenessKpiStatus,
+  DutyEffectivenessSummary,
+  DutyScopeType,
+  EmployeeDutyCharter,
+} from './types';
 
 type EnabledFilter = 'all' | 'enabled' | 'disabled';
 
@@ -35,22 +44,50 @@ const SCOPE_TAG_COLOR: Record<DutyScopeType, string> = {
   global_readonly: 'default',
 };
 
+const KPI_STATUS_COLOR: Record<DutyEffectivenessKpiStatus, string> = {
+  healthy: 'success',
+  noisy: 'warning',
+  stepdown_recommended: 'error',
+  idle: 'default',
+};
+
 export default function EmployeeDutyPage() {
   const { t } = useTranslation();
+  const copy = useDutyHardeningCopy();
   const [charters, setCharters] = useState<EmployeeDutyCharter[]>([]);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<EnabledFilter>('all');
+
+  const [windowDays, setWindowDays] = useState(30);
+  const [effectiveness, setEffectiveness] = useState<DutyEffectivenessSummary | null>(null);
+  const [effectivenessLoading, setEffectivenessLoading] = useState(false);
+  const [resettingId, setResettingId] = useState<string | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<EmployeeDutyCharter | null>(null);
   const [drawerCharter, setDrawerCharter] = useState<EmployeeDutyCharter | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
 
+  const loadEffectiveness = useCallback(
+    async (enabled?: boolean, days = windowDays) => {
+      if (typeof employeeDutyApi.effectiveness !== 'function') return;
+      setEffectivenessLoading(true);
+      try {
+        const summary = await employeeDutyApi.effectiveness({ enabled, windowDays: days });
+        setEffectiveness(summary);
+      } catch {
+        // 效能汇总为旁路遥测，失败不阻塞主表操作
+      } finally {
+        setEffectivenessLoading(false);
+      }
+    },
+    [windowDays],
+  );
+
   const load = useCallback(async () => {
     setLoading(true);
+    const enabled = filter === 'all' ? undefined : filter === 'enabled';
     try {
-      const enabled =
-        filter === 'all' ? undefined : filter === 'enabled';
       const page = await employeeDutyApi.list({ enabled, page: 1, pageSize: 100 });
       setCharters(page.items ?? []);
     } catch (err) {
@@ -58,11 +95,20 @@ export default function EmployeeDutyPage() {
     } finally {
       setLoading(false);
     }
-  }, [filter, t]);
+    void loadEffectiveness(enabled, windowDays);
+  }, [filter, t, loadEffectiveness, windowDays]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const effectivenessById = useMemo(() => {
+    const map = new Map<string, DutyCharterEffectivenessItem>();
+    for (const item of effectiveness?.items ?? []) {
+      map.set(item.charterId, item);
+    }
+    return map;
+  }, [effectiveness]);
 
   const openCreate = () => {
     setEditing(null);
@@ -72,6 +118,29 @@ export default function EmployeeDutyPage() {
   const openEdit = (row: EmployeeDutyCharter) => {
     setEditing(row);
     setFormOpen(true);
+  };
+
+  const openEditById = (charterId: string) => {
+    const target = charters.find((item) => item.id === charterId);
+    if (target) openEdit(target);
+  };
+
+  const handleResetNoop = async (charterId: string) => {
+    const target = charters.find((item) => item.id === charterId);
+    if (!target) return;
+    setResettingId(charterId);
+    try {
+      await employeeDutyApi.update(target.id, {
+        expectedVersion: target.version,
+        resetNoopCounter: true,
+      });
+      message.success(copy.stepdownResetSuccess);
+      void load();
+    } catch (err) {
+      showApiError(err, t('employeeDuty.msg.loadFailed'));
+    } finally {
+      setResettingId(null);
+    }
   };
 
   const handleToggle = async (row: EmployeeDutyCharter, enabled: boolean) => {
@@ -136,6 +205,17 @@ export default function EmployeeDutyPage() {
           </Space>
         }
       />
+
+      <DutyEffectivenessBanner
+        summary={effectiveness}
+        loading={effectivenessLoading}
+        windowDays={windowDays}
+        onWindowDaysChange={(days) => setWindowDays(days)}
+        onEditCharter={openEditById}
+        onResetNoop={(id) => void handleResetNoop(id)}
+        resettingId={resettingId}
+      />
+
       <Select
         value={filter}
         options={filterOptions}
@@ -172,6 +252,44 @@ export default function EmployeeDutyPage() {
             title: t('employeeDuty.column.interval'),
             dataIndex: 'intervalMinutes',
             render: (value: number) => `${value} ${t('employeeDuty.unit.minutes')}`,
+          },
+          {
+            title: copy.colHardening,
+            key: 'hardening',
+            render: (_: unknown, row) => {
+              const eff = effectivenessById.get(row.id);
+              const kpi = eff?.kpiStatus ?? row.lastEffectiveness?.kpiStatus;
+              const cap = row.maxWorkItemsPerRound ?? eff?.maxWorkItemsPerRound;
+              const quiet = row.quietReplyEnabled ?? eff?.quietReplyEnabled ?? false;
+              const precheckKind = row.precheckConfig?.kind;
+              const dupRisk = eff?.duplicateRiskCount ?? 0;
+
+              return (
+                <Space size={4} wrap>
+                  {kpi && (
+                    <Tag color={KPI_STATUS_COLOR[kpi]}>
+                      {copy.kpiStatusLabels[kpi]}
+                      {eff && eff.patrolRounds > 0
+                        ? ` · ${Math.round(eff.actionableRate * 100)}%`
+                        : ''}
+                    </Tag>
+                  )}
+                  {typeof cap === 'number' && (
+                    <Tag>
+                      {cap === 0 ? copy.badgeReadonlyCap : copy.badgeWorkItemsCap(cap)}
+                    </Tag>
+                  )}
+                  {quiet && <Tag color="cyan">{copy.badgeQuietReply}</Tag>}
+                  {precheckKind === 'http_health' && (
+                    <Tag color="geekblue">{copy.badgePrecheckHttp}</Tag>
+                  )}
+                  {precheckKind === 'backlog_threshold' && (
+                    <Tag color="purple">{copy.badgePrecheckBacklog}</Tag>
+                  )}
+                  {dupRisk > 0 && <Tag color="warning">{copy.badgeDupRisk(dupRisk)}</Tag>}
+                </Space>
+              );
+            },
           },
           {
             title: t('employeeDuty.column.enabled'),

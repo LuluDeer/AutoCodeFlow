@@ -50,10 +50,12 @@ import PaletteGroupTruncationHint from './PaletteGroupTruncationHint';
 import { PaletteCandidateTruncation, PaletteRetry } from './PaletteResultNotices';
 import type { TFunction } from 'i18next';
 import '../i18n';
+import { availableLanguages, setLanguage } from '../i18n';
 import '../styles/ux-command-palette.css';
 import { Input, Modal, Typography, theme } from 'antd';
 import { message } from '../utils/toast';
 import { LAYOUT_TOKENS } from '../theme/tokens';
+import { selectResolvedTheme, useThemeStore } from '../theme/store';
 import type { InputRef } from 'antd';
 import {
   AppstoreOutlined,
@@ -67,8 +69,13 @@ import {
   FolderOpenOutlined,
   HistoryOutlined,
   HomeOutlined,
+  KeyOutlined,
   LoadingOutlined,
   MailOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  MessageOutlined,
+  MoonOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   PlusOutlined,
@@ -76,8 +83,10 @@ import {
   SafetyCertificateOutlined,
   SearchOutlined,
   SettingOutlined,
+  SunOutlined,
   TeamOutlined,
   ThunderboltOutlined,
+  TranslationOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
@@ -117,6 +126,16 @@ import {
   extractPreviewStatus,
   type PalettePreviewEntry,
 } from './command-palette-sources/PalettePreviewPane';
+import CommandPaletteFacetBar, {
+  FacetedResultsBlock,
+  buildFacetedPreviewEntry,
+  extractFacetKeywords,
+  hasFacetToken,
+  sanitizeFacetedRoute,
+  toRecentEntityKind,
+  useFacetedPaletteSearch,
+  type FacetedSearchItem,
+} from './CommandPaletteFacetBar';
 import { paletteRoutes } from '../routes/route-registry';
 import type {
   EntityKind,
@@ -281,16 +300,41 @@ export interface CommandPaletteProps {
    * 这里传 false 避免双监听（两个监听器会互相 toggle 成空操作）。
    */
   hotkeys?: boolean;
+  /** 壳层侧边栏当前折叠态（用于切换侧边栏工作区命令的图标与文案） */
+  sidebarCollapsed?: boolean;
+  /** 切换壳层侧边栏折叠态 */
+  onToggleSidebar?: () => void;
+  /** 切换界面语言（缺省时由面板内部直接走 setLanguage 兜底） */
+  onToggleLanguage?: () => void;
+  /** 打开全局快捷键速查 Modal（?） */
+  onOpenShortcuts?: () => void;
+}
+
+interface WorkspaceCommand {
+  key: string;
+  id: string;
+  title: string;
+  description: string;
+  keywords: string;
+  targetLabel: string;
+  icon: ReactNode;
+  run: () => void;
 }
 
 export default function CommandPalette({
   open,
   onOpenChange,
   hotkeys = true,
+  sidebarCollapsed = false,
+  onToggleSidebar,
+  onToggleLanguage,
+  onOpenShortcuts,
 }: CommandPaletteProps) {
   const { t, i18n } = useTranslation();
   const nav = useNavigate();
   const { token } = theme.useToken();
+  const resolvedTheme = useThemeStore(selectResolvedTheme);
+  const setThemeMode = useThemeStore((s) => s.setMode);
   const user = useAuthStore((s) => s.user);
   /** R5 角色门控：admin-only 静态动作/行内动作按此出键（对齐 ApplicationListPage） */
   const isAdmin = isAdminUser(user);
@@ -366,9 +410,12 @@ export default function CommandPalette({
   // 防抖 300ms 后并行请求四个列表端点；各路独立 catch —— 单组失败降级为
   // 「加载失败」行，不阻塞其他组。取消以序号守卫实现（过期响应直接丢弃），
   // 与 api 层薄封装/既有 mock 风格兼容，语义等价于 AbortController。
+  const isFacetedQuery = hasFacetToken(debouncedKeyword);
+  const faceted = useFacetedPaletteSearch(debouncedKeyword, retryToken, open);
+
   useEffect(() => {
     const kw = debouncedKeyword.trim();
-    if (!kw) {
+    if (!kw || hasFacetToken(kw)) {
       seqRef.current += 1;
       setResults(IDLE_RESULTS);
       return;
@@ -440,6 +487,11 @@ export default function CommandPalette({
   const retrySearch = useCallback(() => setRetryToken((n) => n + 1), []);
 
   const kwLower = debouncedKeyword.trim().toLowerCase();
+  const facetedKeywords = useMemo(
+    () => faceted.parsedFacets?.keywords?.trim() || extractFacetKeywords(keyword),
+    [faceted.parsedFacets?.keywords, keyword],
+  );
+  const staticFilterLower = isFacetedQuery ? extractFacetKeywords(debouncedKeyword).toLowerCase() : kwLower;
 
   /** UI-11 静态动作按角色过滤（admin-only 项对普通用户隐藏，优于跳转后 403） */
   const visibleActions = useMemo(
@@ -450,8 +502,12 @@ export default function CommandPalette({
   // P1-6：静态页面导航——角色过滤后始终出现在「管理页面」分组；
   // 有关键词时再按标题/描述客户端包含匹配收窄，零输入时列出全部可达页面。
   const extraPageItems = useExtraCommandPaletteItems();
-  const pageNavActions = useMemo(() => { const base = getPageNavActions(t, isAdmin); const seenTo = new Set(base.map((a) => a.to));
-    return [...base, ...extraPageItems.filter((a) => !seenTo.has(a.to) && (!a.adminOnly || isAdmin))].filter((a) => !kwLower || (searchIndexRef.current.get(`page:${a.to ?? ''}`) ?? `${a.title} ${a.description}`.toLowerCase()).includes(kwLower)); }, [isAdmin, t, kwLower, extraPageItems]);
+  const pageNavActions = useMemo(() => {
+    if (isFacetedQuery && !staticFilterLower) return [];
+    const base = getPageNavActions(t, isAdmin);
+    const seenTo = new Set(base.map((a) => a.to));
+    return [...base, ...extraPageItems.filter((a) => !seenTo.has(a.to) && (!a.adminOnly || isAdmin))].filter((a) => !staticFilterLower || (searchIndexRef.current.get(`page:${a.to ?? ''}`) ?? `${a.title} ${a.description}`.toLowerCase()).includes(staticFilterLower));
+  }, [isAdmin, t, staticFilterLower, isFacetedQuery, extraPageItems, searchIndexRef]);
 
   // 单一模型：稳定 id 去重 + 全面板上限 120 + 常用命令白名单；分组偏移同步重算。
   const sections = useMemo<Section[]>(
@@ -465,13 +521,116 @@ export default function CommandPalette({
   const highlightQuery = keyword.trim();
   const showRecentSection = !kwLower && recentEntries.length > 0;
 
+  const currentLang: 'zh' | 'en' = i18n.language === 'en' ? 'en' : 'zh';
+  const nextLang: 'zh' | 'en' = currentLang === 'en' ? 'zh' : 'en';
+
+  /** 高频工作区命令：主题 / 侧边栏 / 语言 / 快捷键速查 / 新建工作台会话。 */
+  const workspaceCommands = useMemo<WorkspaceCommand[]>(() => {
+    const toggleLanguage = () => {
+      if (onToggleLanguage) {
+        onToggleLanguage();
+        return;
+      }
+      const codes = availableLanguages.map((l) => l.code);
+      const idx = codes.indexOf(currentLang);
+      const next = (codes[(idx + 1) % codes.length] ?? nextLang) as 'zh' | 'en';
+      void setLanguage(next).then(() => {
+        message.success(
+          i18n.t('nav.lang.switched', { label: i18n.t(`nav.lang.${next}`) }),
+        );
+      });
+    };
+
+    const nextTheme = resolvedTheme === 'dark' ? 'light' : 'dark';
+    return [
+      {
+        key: 'workspace-toggle-theme',
+        id: 'toggle-theme',
+        title: t('nav.theme.tooltip', {
+          label: t(resolvedTheme === 'dark' ? 'nav.theme.dark' : 'nav.theme.light'),
+        }),
+        description: `${t('nav.theme.light')} ↔ ${t('nav.theme.dark')}`,
+        keywords: 'theme dark light toggle appearance color mode',
+        targetLabel: `theme:${nextTheme}`,
+        icon: resolvedTheme === 'dark' ? <SunOutlined /> : <MoonOutlined />,
+        run: () => setThemeMode(nextTheme),
+      },
+      {
+        key: 'workspace-toggle-sidebar',
+        id: 'toggle-sidebar',
+        title: sidebarCollapsed ? t('nav.sider.expand.aria') : t('nav.sider.collapse.aria'),
+        description: `${t('nav.sider.expand')} · ${t('nav.sider.collapse')}`,
+        keywords: 'sidebar sider navigation menu collapse expand toggle',
+        targetLabel: sidebarCollapsed ? 'sider:expand' : 'sider:collapse',
+        icon: sidebarCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />,
+        run: () => onToggleSidebar?.(),
+      },
+      {
+        key: 'workspace-switch-language',
+        id: 'switch-language',
+        title: t('nav.lang.switch.aria', { label: t(`nav.lang.${currentLang}`) }),
+        description: `${t('nav.lang.zh')} ↔ ${t('nav.lang.en')}`,
+        keywords: 'language lang locale zh en chinese english i18n switch',
+        targetLabel: `lang:${nextLang}`,
+        icon: <TranslationOutlined />,
+        run: toggleLanguage,
+      },
+      {
+        key: 'workspace-open-shortcuts',
+        id: 'open-shortcuts',
+        title: t('hotkeys.help'),
+        description: `${t('hotkeys.title')} (?)`,
+        keywords: 'shortcuts hotkeys keyboard help ? cheat sheet keybindings',
+        targetLabel: '?',
+        icon: <KeyOutlined />,
+        run: () => onOpenShortcuts?.(),
+      },
+      {
+        key: 'workspace-new-workbench-session',
+        id: 'new-workbench-session',
+        title: `${t('nav.new')} · ${t('nav.workbench')}`,
+        description: t('palette.pageNav.workbenchDesc'),
+        keywords: 'new workbench session chat agent conversation start',
+        targetLabel: '/workbench',
+        icon: <MessageOutlined />,
+        run: () => nav('/workbench'),
+      },
+    ];
+  }, [
+    currentLang,
+    i18n,
+    nav,
+    nextLang,
+    onOpenShortcuts,
+    onToggleLanguage,
+    onToggleSidebar,
+    resolvedTheme,
+    setThemeMode,
+    sidebarCollapsed,
+    t,
+  ]);
+
+  const filteredWorkspaceCommands = useMemo(() => {
+    if (!staticFilterLower) return workspaceCommands;
+    return workspaceCommands.filter((cmd) =>
+      `${cmd.title} ${cmd.description} ${cmd.keywords}`.toLowerCase().includes(staticFilterLower),
+    );
+  }, [workspaceCommands, staticFilterLower]);
+
   type RenderBlock =
+    | { type: 'faceted'; items: FacetedSearchItem[]; offset: number }
     | { type: 'section'; section: Section; offset: number }
-    | { type: 'recent'; entries: PaletteRecentEntry[]; offset: number };
+    | { type: 'recent'; entries: PaletteRecentEntry[]; offset: number }
+    | { type: 'workspace'; commands: WorkspaceCommand[]; offset: number };
 
   const renderBlocks = useMemo<RenderBlock[]>(() => {
     const blocks: RenderBlock[] = [];
     let offset = 0;
+    if (isFacetedQuery) {
+      const facetedItems = faceted.status === 'ok' ? faceted.items : [];
+      blocks.push({ type: 'faceted', items: facetedItems, offset });
+      offset += facetedItems.length;
+    }
     for (const section of sections) {
       const count =
         section.kind === 'action' || section.kind === 'page'
@@ -482,26 +641,51 @@ export default function CommandPalette({
       blocks.push({ type: 'section', section, offset });
       offset += count;
       // UX-OPT-4：空关键词态在操作组下方展示「最近访问」，保留操作组首位顺序
-      if (section.kind === 'action' && showRecentSection) {
-        blocks.push({ type: 'recent', entries: recentEntries, offset });
-        offset += recentEntries.length;
+      if (section.kind === 'action') {
+        if (showRecentSection) {
+          blocks.push({ type: 'recent', entries: recentEntries, offset });
+          offset += recentEntries.length;
+        }
+        if (filteredWorkspaceCommands.length > 0) {
+          blocks.push({ type: 'workspace', commands: filteredWorkspaceCommands, offset });
+          offset += filteredWorkspaceCommands.length;
+        }
       }
     }
     return blocks;
-  }, [sections, results, showRecentSection, recentEntries]);
+  }, [isFacetedQuery, faceted.status, faceted.items, sections, results, showRecentSection, recentEntries, filteredWorkspaceCommands]);
 
-  /** 扁平条目：kind + 实体 item（action/recent 组为占位）+ 可选静态动作/最近访问引用 */
+  /** 扁平条目：kind + 实体 item（action/recent/workspace/faceted 组为占位）+ 可选引用 */
   interface FlatEntry {
-    kind: EntityKind | 'recent';
+    kind: EntityKind | 'recent' | 'workspace' | 'faceted';
     item: PaletteItem;
     action?: StaticAction;
     recent?: PaletteRecentEntry;
+    workspace?: WorkspaceCommand;
+    faceted?: FacetedSearchItem;
   }
 
   const { flatItems, groupStarts } = useMemo(() => {
     const flat: FlatEntry[] = [];
     const starts: number[] = [];
     for (const block of renderBlocks) {
+      if (block.type === 'faceted') {
+        if (block.items.length === 0) continue;
+        starts.push(block.offset);
+        for (const hit of block.items) {
+          flat.push({
+            kind: 'faceted',
+            item: {
+              key: `faceted-${hit.kind}-${hit.id}`,
+              id: hit.id,
+              title: hit.title,
+              description: hit.snippet,
+            },
+            faceted: hit,
+          });
+        }
+        continue;
+      }
       if (block.type === 'recent') {
         if (block.entries.length === 0) continue;
         starts.push(block.offset);
@@ -515,6 +699,23 @@ export default function CommandPalette({
               description: entry.description,
             },
             recent: entry,
+          });
+        }
+        continue;
+      }
+      if (block.type === 'workspace') {
+        if (block.commands.length === 0) continue;
+        starts.push(block.offset);
+        for (const cmd of block.commands) {
+          flat.push({
+            kind: 'workspace',
+            item: {
+              key: cmd.key,
+              id: cmd.id,
+              title: cmd.title,
+              description: cmd.description,
+            },
+            workspace: cmd,
           });
         }
         continue;
@@ -609,6 +810,29 @@ export default function CommandPalette({
     [nav, onOpenChange, user?.id, isAdmin],
   );
 
+  const openFacetedItem = useCallback(
+    (item: FacetedSearchItem) => {
+      const target = sanitizeFacetedRoute(item.route, item.kind);
+      setRecentEntries(
+        recordRecentVisit(
+          user?.id,
+          {
+            key: `faceted:${item.kind}:${item.id}`,
+            kind: toRecentEntityKind(item.kind),
+            id: item.id,
+            title: item.title,
+            description: item.snippet || undefined,
+            to: target,
+          },
+          isAdmin,
+        ),
+      );
+      nav(target);
+      onOpenChange(false);
+    },
+    [nav, onOpenChange, user?.id, isAdmin],
+  );
+
   const handleClearRecent = useCallback(() => {
     clearRecentVisits(user?.id);
     setRecentEntries([]);
@@ -681,6 +905,77 @@ export default function CommandPalette({
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
   }, [safeActiveIndex, renderBlocks]);
 
+  const runWorkspaceCommand = useCallback(
+    (cmd: WorkspaceCommand) => {
+      onOpenChange(false);
+      cmd.run();
+    },
+    [onOpenChange],
+  );
+
+  const focusSearchInput = useCallback(() => {
+    const input = inputRef.current?.input;
+    if (input?.isConnected) {
+      input.focus();
+    }
+  }, []);
+
+  const onInlineActionKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLElement>) => {
+      const buttons = Array.from(
+        e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+      );
+      const currentIdx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+
+      if (e.key === 'ArrowLeft' || e.key === 'Backspace') {
+        e.preventDefault();
+        e.stopPropagation();
+        focusSearchInput();
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (buttons.length > 0) {
+          const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % buttons.length : 0;
+          buttons[nextIdx].focus();
+        }
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (flatItems.length) setActiveIndex((i) => (i + 1) % flatItems.length);
+        focusSearchInput();
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (flatItems.length) setActiveIndex((i) => (i - 1 + flatItems.length) % flatItems.length);
+        focusSearchInput();
+        return;
+      }
+      if (e.key === 'Tab') {
+        if (groupStarts.length > 1) {
+          e.preventDefault();
+          e.stopPropagation();
+          setActiveIndex((current) =>
+            computeNextGroupIndex(groupStarts, current, e.shiftKey ? -1 : 1),
+          );
+          focusSearchInput();
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onOpenChange(false);
+      }
+    },
+    [flatItems.length, focusSearchInput, groupStarts, onOpenChange],
+  );
+
   const onInputKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -696,21 +991,30 @@ export default function CommandPalette({
         );
       }
     } else if (e.key === 'ArrowRight') {
-      const btn = listRef.current?.querySelector<HTMLButtonElement>(
-        `[data-palette-index="${safeActiveIndex}"] button:not(:disabled)`,
-      );
-      if (btn) {
-        e.preventDefault();
-        btn.focus();
+      const inputEl = e.currentTarget;
+      const atEnd =
+        inputEl.selectionStart === null ||
+        (inputEl.selectionStart === inputEl.selectionEnd &&
+          inputEl.selectionStart >= inputEl.value.length);
+      if (atEnd) {
+        const btn = listRef.current?.querySelector<HTMLButtonElement>(
+          `[data-palette-index="${safeActiveIndex}"] button:not(:disabled)`,
+        );
+        if (btn) {
+          e.preventDefault();
+          btn.focus();
+        }
       }
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const entry = flatItems[safeActiveIndex];
       if (!entry) return;
-      if (entry.kind === 'recent' && entry.recent) openRecent(entry.recent);
+      if (entry.kind === 'faceted' && entry.faceted) openFacetedItem(entry.faceted);
+      else if (entry.kind === 'recent' && entry.recent) openRecent(entry.recent);
+      else if (entry.kind === 'workspace' && entry.workspace) runWorkspaceCommand(entry.workspace);
       else if ((entry.kind === 'action' || entry.kind === 'page') && entry.action) {
         runStaticAction(entry.action, entry.kind);
-      } else if (entry.kind !== 'recent') {
+      } else if (entry.kind !== 'recent' && entry.kind !== 'workspace' && entry.kind !== 'faceted') {
         go(entry.kind, entry.item);
       }
     } else if (e.key === 'Escape') {
@@ -722,6 +1026,10 @@ export default function CommandPalette({
   const activePreview = useMemo<PalettePreviewEntry | null>(() => {
     const entry = flatItems[safeActiveIndex];
     if (!entry) return null;
+
+    if (entry.kind === 'faceted' && entry.faceted) {
+      return buildFacetedPreviewEntry(entry.faceted, i18n.language);
+    }
 
     if (entry.kind === 'recent' && entry.recent) {
       const recent = entry.recent;
@@ -739,6 +1047,18 @@ export default function CommandPalette({
         statusTone: status?.tone,
         targetPath: recent.to,
         isRecent: true,
+      };
+    }
+
+    if (entry.kind === 'workspace' && entry.workspace) {
+      return {
+        key: `workspace:${entry.workspace.key}`,
+        kind: 'action',
+        icon: entry.workspace.icon,
+        groupLabel: `${t('nav.workbench')} · ${t('palette.group.action')}`,
+        title: entry.workspace.title,
+        description: entry.workspace.description,
+        targetPath: entry.workspace.targetLabel,
       };
     }
 
@@ -778,7 +1098,7 @@ export default function CommandPalette({
       inlineActionLabels,
       hasSessionSnippet: kind === 'session' && Boolean(entry.item.description?.includes('[[')),
     };
-  }, [flatItems, safeActiveIndex, workspaceLabels, t, results.application.items, isAdmin]);
+  }, [flatItems, safeActiveIndex, workspaceLabels, t, i18n.language, results.application.items, isAdmin]);
 
   const renderGroupHeader = (
     icon: ReactNode,
@@ -873,6 +1193,65 @@ export default function CommandPalette({
                     }}
                   >
                     {entry.description || entry.to}
+                  </span>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const renderWorkspaceBlock = (commands: WorkspaceCommand[], offset: number) => {
+    if (!commands.length) return null;
+    const groupTitle = `${t('nav.workbench')} · ${t('palette.group.action')}`;
+    return (
+      <div key="workspace" className="acf-palette-group" data-testid="palette-workspace-group">
+        {renderGroupHeader(<SettingOutlined />, groupTitle, commands.length)}
+        <div role="group" aria-label={groupTitle}>
+          {commands.map((cmd, idx) => {
+            const flatIdx = offset + idx;
+            const active = flatIdx === safeActiveIndex;
+            return (
+              <div
+                key={cmd.key}
+                role="option"
+                id={`${OPTION_ID_PREFIX}${flatIdx}`}
+                aria-selected={active}
+                data-palette-index={flatIdx}
+                data-testid={`palette-cmd-${cmd.id}`}
+                className={`acf-palette-row${active ? ' acf-palette-row--active' : ''}`}
+                onClick={() => runWorkspaceCommand(cmd)}
+                onMouseEnter={() => setActiveIndex(flatIdx)}
+              >
+                <span style={{ fontSize: 15, color: token.colorPrimary, display: 'inline-flex' }}>
+                  {cmd.icon}
+                </span>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span
+                    style={{
+                      display: 'block',
+                      fontSize: 14,
+                      color: token.colorText,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <PaletteHighlightText text={cmd.title} query={highlightQuery} />
+                  </span>
+                  <span
+                    style={{
+                      display: 'block',
+                      fontSize: 12,
+                      color: token.colorTextSecondary,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {cmd.description}
                   </span>
                 </span>
               </div>
@@ -1025,6 +1404,7 @@ export default function CommandPalette({
                       role="group"
                       aria-label={t('palette.aria.inlineActions', { name: item.title })}
                       onClick={(e) => e.stopPropagation()}
+                      onKeyDown={onInlineActionKeyDown}
                       style={{ display: 'inline-flex', gap: 4, flexShrink: 0 }}
                     >
                       {item.actions.map((ak) => {
@@ -1087,7 +1467,7 @@ export default function CommandPalette({
   // 匹配时列表静默无反馈。改为：有关键词 + 四路请求均已 ok + 无实体命中
   // 时显示「无结果」；零输入（idle）不提示，error 态由各组的加载失败行兜底。
   const hasEntityResults = sections.some((s) => !STATIC_KINDS.has(s.kind) && s.items.length > 0);
-  const showGlobalEmpty = allSettled && !hasError && !hasEntityResults && !!kwLower;
+  const showGlobalEmpty = !isFacetedQuery && allSettled && !hasError && !hasEntityResults && !!kwLower;
 
   return (
     <Modal
@@ -1132,6 +1512,14 @@ export default function CommandPalette({
           }
         />
       </div>
+      <CommandPaletteFacetBar
+        query={keyword}
+        onQueryChange={setKeyword}
+        onFocusInput={focusSearchInput}
+        countsByKind={faceted.countsByKind}
+        degradedKinds={faceted.degradedKinds}
+        isFacetedActive={isFacetedQuery}
+      />
       <div className={`acf-palette-body${isWide ? ' acf-palette-body--split' : ''}`}>
         <div
           ref={listRef}
@@ -1141,26 +1529,49 @@ export default function CommandPalette({
           className="acf-palette-list-col"
         >
           {renderBlocks.map((block) =>
-            block.type === 'recent'
+            block.type === 'faceted' ? (
+              <FacetedResultsBlock
+                key="faceted"
+                state={faceted}
+                offset={block.offset}
+                safeActiveIndex={safeActiveIndex}
+                optionIdPrefix={OPTION_ID_PREFIX}
+                highlightKeywords={facetedKeywords}
+                onSelect={openFacetedItem}
+                onHoverIndex={setActiveIndex}
+                onRetry={retrySearch}
+              />
+            ) : block.type === 'recent'
               ? renderRecentBlock(block.entries, block.offset)
-              : renderSection(block.section, block.offset),
+              : block.type === 'workspace'
+                ? renderWorkspaceBlock(block.commands, block.offset)
+                : renderSection(block.section, block.offset),
           )}
           {/* UX-AUDIT：候选池截断告知（tasks 前 50 / executions 前 20），指向完整列表页。 */}
-          <PaletteCandidateTruncation
-            total={totals.task} shown={results.task.items.length}
-            href={`/tasks?q=${encodeURIComponent(kwLower)}`} label={t('palette.viewFullList')}
-          />
-          <PaletteCandidateTruncation
-            total={totals.execution} shown={results.execution.items.length}
-            href={`/executions?q=${encodeURIComponent(kwLower)}`} label={t('palette.viewFullList')}
-          />
+          {!isFacetedQuery && (
+            <>
+              <PaletteCandidateTruncation
+                total={totals.task} shown={results.task.items.length}
+                href={`/tasks?q=${encodeURIComponent(kwLower)}`} label={t('palette.viewFullList')}
+              />
+              <PaletteCandidateTruncation
+                total={totals.execution} shown={results.execution.items.length}
+                href={`/executions?q=${encodeURIComponent(kwLower)}`} label={t('palette.viewFullList')}
+              />
+            </>
+          )}
           {showGlobalEmpty && (
             <Text type="secondary" style={{ display: 'block', textAlign: 'center', padding: '16px 0', fontSize: 13 }}>
               {t('palette.noResults')}
             </Text>
           )}
         </div>
-        {isWide && <PalettePreviewPane entry={activePreview} query={highlightQuery} />}
+        {isWide && (
+          <PalettePreviewPane
+            entry={activePreview}
+            query={isFacetedQuery ? facetedKeywords : highlightQuery}
+          />
+        )}
       </div>
       <div className="acf-palette-footer">
         <Text type="secondary" style={{ fontSize: 12 }}>{t('palette.hint.navigate')}</Text>

@@ -32,14 +32,10 @@ export function getEmployeeRoiScorecard(
   signal?: AbortSignal,
 ): Promise<EmployeeRoiScorecardResponse> {
   const days = params.days ?? 30;
-  const query: Record<string, number | string> = { days };
-  if (params.projectId) {
-    query.projectId = params.projectId;
-  }
   return client.get<EmployeeRoiScorecardResponse>(
     '/employees/analytics/roi-scorecard',
     {
-      params: query,
+      params: { days },
       ...(signal ? { signal } : {}),
     },
   );

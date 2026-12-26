@@ -1,0 +1,469 @@
+/* ============================================================================
+ * Auditable Cross-Environment Configuration Promotion (`EnvPromotionPage`)
+ *
+ * Dual-theme `--acf-*` tokens (light + dark), explicit non-layout transition properties only,
+ * full reduced-motion support.
+ * ============================================================================ */
+
+:root {
+  --acf-promo-surface: var(--acf-color-surface);
+  --acf-promo-surface-subtle: var(--acf-color-surface-raised);
+  --acf-promo-border: var(--acf-color-border);
+  --acf-promo-border-strong: var(--acf-color-border-strong);
+  --acf-promo-ink: var(--acf-color-text);
+  --acf-promo-ink-2: var(--acf-color-text-secondary);
+  --acf-promo-ink-3: var(--acf-color-text-tertiary);
+
+  /* Environment tier pills (Light) */
+  --acf-promo-env-dev-bg: var(--acf-color-info-bg);
+  --acf-promo-env-dev-border: var(--acf-color-info-border);
+  --acf-promo-env-dev-ink: var(--acf-color-info-text);
+
+  --acf-promo-env-staging-bg: var(--acf-color-warning-bg);
+  --acf-promo-env-staging-border: var(--acf-color-warning-border);
+  --acf-promo-env-staging-ink: var(--acf-color-warning-text);
+
+  --acf-promo-env-prod-bg: var(--acf-color-danger-bg);
+  --acf-promo-env-prod-border: var(--acf-color-danger-border);
+  --acf-promo-env-prod-ink: var(--acf-color-danger-text);
+
+  /* Risk tiers & diff surfaces (Light) */
+  --acf-promo-risk-low-bg: var(--acf-color-success-bg);
+  --acf-promo-risk-low-border: var(--acf-color-success-border);
+  --acf-promo-risk-low-ink: var(--acf-color-success-text);
+
+  --acf-promo-risk-med-bg: var(--acf-color-warning-bg);
+  --acf-promo-risk-med-border: var(--acf-color-warning-border);
+  --acf-promo-risk-med-ink: var(--acf-color-warning-text);
+
+  --acf-promo-risk-high-bg: var(--acf-color-danger-bg);
+  --acf-promo-risk-high-border: var(--acf-color-danger-border);
+  --acf-promo-risk-high-ink: var(--acf-color-danger-text);
+
+  --acf-promo-diff-before-bg: color-mix(in srgb, var(--acf-color-danger-bg) 70%, var(--acf-color-surface));
+  --acf-promo-diff-after-bg: color-mix(in srgb, var(--acf-color-success-bg) 75%, var(--acf-color-surface));
+  --acf-promo-code-bg: var(--acf-color-surface-raised);
+  --acf-promo-callout-bg: linear-gradient(
+    135deg,
+    var(--acf-color-surface) 0%,
+    color-mix(in srgb, var(--acf-color-success-bg) 52%, var(--acf-color-surface)) 100%
+  );
+  --acf-promo-shadow: var(--acf-shadow-1);
+}
+
+html[data-theme='dark'],
+[data-theme='dark'] {
+  --acf-promo-surface: var(--acf-color-surface);
+  --acf-promo-surface-subtle: var(--acf-color-surface-raised);
+  --acf-promo-border: var(--acf-color-border);
+  --acf-promo-border-strong: var(--acf-color-border-strong);
+  --acf-promo-ink: var(--acf-color-text);
+  --acf-promo-ink-2: var(--acf-color-text-secondary);
+  --acf-promo-ink-3: var(--acf-color-text-tertiary);
+
+  --acf-promo-env-dev-bg: color-mix(in srgb, var(--acf-color-info) 18%, var(--acf-color-surface));
+  --acf-promo-env-dev-border: color-mix(in srgb, var(--acf-color-info) 44%, var(--acf-color-border));
+  --acf-promo-env-dev-ink: var(--acf-color-info-text);
+
+  --acf-promo-env-staging-bg: color-mix(in srgb, var(--acf-color-warning) 18%, var(--acf-color-surface));
+  --acf-promo-env-staging-border: color-mix(in srgb, var(--acf-color-warning) 44%, var(--acf-color-border));
+  --acf-promo-env-staging-ink: var(--acf-color-warning-text);
+
+  --acf-promo-env-prod-bg: color-mix(in srgb, var(--acf-color-danger) 20%, var(--acf-color-surface));
+  --acf-promo-env-prod-border: color-mix(in srgb, var(--acf-color-danger) 48%, var(--acf-color-border));
+  --acf-promo-env-prod-ink: var(--acf-color-danger-text);
+
+  --acf-promo-risk-low-bg: color-mix(in srgb, var(--acf-color-success) 18%, var(--acf-color-surface));
+  --acf-promo-risk-low-border: color-mix(in srgb, var(--acf-color-success) 44%, var(--acf-color-border));
+  --acf-promo-risk-low-ink: var(--acf-color-success-text);
+
+  --acf-promo-risk-med-bg: color-mix(in srgb, var(--acf-color-warning) 18%, var(--acf-color-surface));
+  --acf-promo-risk-med-border: color-mix(in srgb, var(--acf-color-warning) 44%, var(--acf-color-border));
+  --acf-promo-risk-med-ink: var(--acf-color-warning-text);
+
+  --acf-promo-risk-high-bg: color-mix(in srgb, var(--acf-color-danger) 20%, var(--acf-color-surface));
+  --acf-promo-risk-high-border: color-mix(in srgb, var(--acf-color-danger) 48%, var(--acf-color-border));
+  --acf-promo-risk-high-ink: var(--acf-color-danger-text);
+
+  --acf-promo-diff-before-bg: color-mix(in srgb, var(--acf-color-danger) 16%, var(--acf-color-surface));
+  --acf-promo-diff-after-bg: color-mix(in srgb, var(--acf-color-success) 16%, var(--acf-color-surface));
+  --acf-promo-code-bg: color-mix(in srgb, var(--acf-color-surface-raised) 88%, var(--acf-color-bg));
+  --acf-promo-callout-bg: linear-gradient(
+    135deg,
+    var(--acf-color-surface) 0%,
+    color-mix(in srgb, var(--acf-color-success) 14%, var(--acf-color-surface)) 100%
+  );
+  --acf-promo-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+/* ── Environment Pills & Route Connector ─────────────────────────────────── */
+
+.acf-promo-route {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.acf-promo-env-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-promo-border);
+  font-family: var(--acf-font-family-mono);
+  font-size: 11px;
+  font-weight: var(--acf-fw-semibold);
+  letter-spacing: 0.03em;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.acf-promo-env-pill--dev {
+  background-color: var(--acf-promo-env-dev-bg);
+  border-color: var(--acf-promo-env-dev-border);
+  color: var(--acf-promo-env-dev-ink);
+}
+
+.acf-promo-env-pill--staging {
+  background-color: var(--acf-promo-env-staging-bg);
+  border-color: var(--acf-promo-env-staging-border);
+  color: var(--acf-promo-env-staging-ink);
+}
+
+.acf-promo-env-pill--prod {
+  background-color: var(--acf-promo-env-prod-bg);
+  border-color: var(--acf-promo-env-prod-border);
+  color: var(--acf-promo-env-prod-ink);
+}
+
+.acf-promo-env-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: currentColor;
+  flex-shrink: 0;
+}
+
+.acf-promo-route-arrow {
+  color: var(--acf-promo-ink-3);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+/* ── Quick Pipeline Filter Bar ───────────────────────────────────────────── */
+
+.acf-promo-pipeline-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--acf-space-3);
+  margin-bottom: var(--acf-space-4);
+}
+
+.acf-promo-route-shortcuts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  flex-wrap: wrap;
+}
+
+.acf-promo-route-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-promo-border);
+  background-color: var(--acf-promo-surface);
+  color: var(--acf-promo-ink-2);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  cursor: pointer;
+  transition-property: background-color, border-color, color, box-shadow;
+  transition-duration: var(--acf-dur-fast);
+  transition-timing-function: var(--acf-ease);
+}
+
+.acf-promo-route-chip:hover {
+  border-color: var(--acf-color-primary);
+  color: var(--acf-promo-ink);
+}
+
+.acf-promo-route-chip--active {
+  background-color: var(--acf-color-accent-soft);
+  border-color: var(--acf-color-primary);
+  color: var(--acf-color-primary);
+  font-weight: var(--acf-fw-semibold);
+}
+
+/* ── SHA-256 Integrity & Dual-Control Chips ──────────────────────────────── */
+
+.acf-promo-sha-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid var(--acf-promo-border);
+  background-color: var(--acf-promo-code-bg);
+  font-family: var(--acf-font-family-mono);
+  font-size: var(--acf-font-xs);
+  color: var(--acf-promo-ink);
+  max-width: 100%;
+}
+
+.acf-promo-sha-chip--valid {
+  border-color: var(--acf-promo-risk-low-border);
+  background-color: var(--acf-promo-risk-low-bg);
+  color: var(--acf-promo-risk-low-ink);
+}
+
+.acf-promo-sha-chip--invalid {
+  border-color: var(--acf-promo-risk-high-border);
+  background-color: var(--acf-promo-risk-high-bg);
+  color: var(--acf-promo-risk-high-ink);
+}
+
+.acf-promo-dual-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-color-accent-line);
+  background-color: var(--acf-color-accent-soft);
+  color: var(--acf-color-primary);
+  font-size: 11px;
+  font-weight: var(--acf-fw-semibold);
+  white-space: nowrap;
+}
+
+/* ── Zero-Secret Guarantee Callout ───────────────────────────────────────── */
+
+.acf-promo-zero-secret-card {
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--acf-promo-risk-low-border);
+  background: var(--acf-promo-callout-bg);
+  padding: var(--acf-space-3) var(--acf-space-4);
+  margin-bottom: var(--acf-space-4);
+}
+
+.acf-promo-zero-secret-header {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  color: var(--acf-promo-risk-low-ink);
+  font-weight: var(--acf-fw-semibold);
+  font-size: var(--acf-font-sm);
+  margin-bottom: 4px;
+}
+
+.acf-promo-zero-secret-desc {
+  color: var(--acf-promo-ink-2);
+  font-size: var(--acf-font-xs);
+  line-height: var(--acf-lh-snug);
+  margin: 0;
+}
+
+/* ── Preflight Summary, Risk Tier, Dependencies & Structural Diff ────────── */
+
+.acf-promo-preflight-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--acf-space-3);
+  padding: var(--acf-space-3) var(--acf-space-4);
+  border-radius: var(--acf-radius-md);
+  border: 1px solid var(--acf-promo-border);
+  background-color: var(--acf-promo-surface-subtle);
+}
+
+.acf-promo-risk-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--acf-promo-border);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-semibold);
+}
+
+.acf-promo-risk-pill--low {
+  background-color: var(--acf-promo-risk-low-bg);
+  border-color: var(--acf-promo-risk-low-border);
+  color: var(--acf-promo-risk-low-ink);
+}
+
+.acf-promo-risk-pill--medium {
+  background-color: var(--acf-promo-risk-med-bg);
+  border-color: var(--acf-promo-risk-med-border);
+  color: var(--acf-promo-risk-med-ink);
+}
+
+.acf-promo-risk-pill--high {
+  background-color: var(--acf-promo-risk-high-bg);
+  border-color: var(--acf-promo-risk-high-border);
+  color: var(--acf-promo-risk-high-ink);
+}
+
+.acf-promo-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: var(--acf-space-2);
+}
+
+.acf-promo-stat-box {
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid var(--acf-promo-border);
+  background-color: var(--acf-promo-surface);
+}
+
+.acf-promo-stat-label {
+  font-size: 11px;
+  color: var(--acf-promo-ink-3);
+  margin-bottom: 2px;
+}
+
+.acf-promo-stat-val {
+  font-size: var(--acf-font-lg);
+  font-weight: var(--acf-fw-bold);
+  color: var(--acf-promo-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-promo-dep-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid var(--acf-promo-border);
+  background-color: var(--acf-promo-surface);
+}
+
+.acf-promo-dep-card--error {
+  border-color: var(--acf-promo-risk-high-border);
+  background-color: var(--acf-promo-risk-high-bg);
+}
+
+.acf-promo-dep-card--warning {
+  border-color: var(--acf-promo-risk-med-border);
+  background-color: var(--acf-promo-risk-med-bg);
+}
+
+.acf-promo-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--acf-font-xs);
+  border: 1px solid var(--acf-promo-border);
+  border-radius: var(--acf-radius-sm);
+  overflow: hidden;
+}
+
+.acf-promo-diff-table th {
+  text-align: left;
+  padding: 6px 10px;
+  background-color: var(--acf-color-table-head);
+  color: var(--acf-promo-ink-2);
+  font-weight: var(--acf-fw-semibold);
+  border-bottom: 1px solid var(--acf-promo-border);
+}
+
+.acf-promo-diff-table td {
+  padding: 6px 10px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--acf-promo-border);
+  color: var(--acf-promo-ink);
+}
+
+.acf-promo-diff-table tr:last-child td {
+  border-bottom: none;
+}
+
+.acf-promo-diff-path {
+  font-family: var(--acf-font-family-mono);
+  font-weight: var(--acf-fw-medium);
+  word-break: break-word;
+}
+
+.acf-promo-diff-val {
+  margin: 0;
+  padding: 4px 6px;
+  border-radius: 4px;
+  font-family: var(--acf-font-family-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 140px;
+  overflow-y: auto;
+}
+
+.acf-promo-diff-val--before {
+  background-color: var(--acf-promo-diff-before-bg);
+}
+
+.acf-promo-diff-val--after {
+  background-color: var(--acf-promo-diff-after-bg);
+}
+
+.acf-promo-json-pre {
+  margin: 0;
+  padding: var(--acf-space-3);
+  border-radius: var(--acf-radius-sm);
+  border: 1px solid var(--acf-promo-border);
+  background-color: var(--acf-promo-code-bg);
+  color: var(--acf-promo-ink);
+  font-family: var(--acf-font-family-mono);
+  font-size: var(--acf-font-xs);
+  line-height: 1.5;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ── Drawer Lifecycle Footer & Manifest Cards ────────────────────────────── */
+
+.acf-promo-manifest-item {
+  border: 1px solid var(--acf-promo-border);
+  border-radius: var(--acf-radius-md);
+  background-color: var(--acf-promo-surface);
+  padding: var(--acf-space-3);
+  box-shadow: var(--acf-promo-shadow);
+}
+
+.acf-promo-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--acf-space-2);
+  padding-top: var(--acf-space-2);
+}
+
+.acf-promo-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+/* ── Reduced Motion & Responsive ─────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-promo-route-chip {
+    transition-duration: 0.01ms;
+  }
+}
+
+@media (max-width: 768px) {
+  .acf-promo-preflight-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

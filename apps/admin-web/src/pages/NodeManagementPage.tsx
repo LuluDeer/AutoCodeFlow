@@ -1,11 +1,33 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, Card, Empty, Pagination, Select, Space, Spin, Table, Tag, Typography } from 'antd';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Empty,
+  Pagination,
+  Select,
+  Space,
+  Spin,
+  Table,
+  Tabs,
+  Tag,
+  Typography,
+} from 'antd';
 import type { TableProps } from 'antd';
-import { DeleteOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
+import {
+  DeleteOutlined,
+  ReloadOutlined,
+  SafetyCertificateOutlined,
+  StopOutlined,
+} from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { nodesApi, type NodeItem, type NodeStatus } from '../api/nodes';
+import { nodePairingApi } from '../api/nodePairing';
+import NodePairingGovernanceCard from './node/NodePairingGovernanceCard';
+import { extractNodeSurfaceFields } from './node/nodePairingTypes';
 import { showApiError } from '../utils/error';
 import { message } from '../utils/toast';
 import { Modal as confirmModal } from '../utils/modal';
@@ -123,6 +145,8 @@ function buildColumns(
 interface NodeManagementPageProps {
   /** 测试注入点：默认走真实 nodesApi。 */
   api?: typeof nodesApi;
+  /** 测试注入点：默认走真实 nodePairingApi。 */
+  pairingApi?: typeof nodePairingApi;
 }
 
 /**
@@ -137,17 +161,24 @@ interface NodeManagementPageProps {
  *
  * 移动端（≤768px）表格结构级降级为卡片列表（同 EmployeeGrantsPanel 口径）。
  */
-export default function NodeManagementPage({ api = nodesApi }: NodeManagementPageProps) {
-  const { t } = useTranslation();
+export default function NodeManagementPage({
+  api = nodesApi,
+  pairingApi = nodePairingApi,
+}: NodeManagementPageProps) {
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const isMobile = useIsMobile();
   const raceGuard = useRaceGuard();
 
+  const [activeTab, setActiveTab] = useState<'nodes' | 'governance'>('nodes');
   const [nodes, setNodes] = useState<NodeItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [statusFilter, setStatusFilter] = useState<NodeStatus | undefined>(undefined);
   const [page, setPage] = useState(1);
   const [actingId, setActingId] = useState<string | null>(null);
+  const [pendingPairingCount, setPendingPairingCount] = useState(0);
+  const pairingBadgeAbortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
     const seq = raceGuard.next();
@@ -165,9 +196,50 @@ export default function NodeManagementPage({ api = nodesApi }: NodeManagementPag
     }
   }, [api, raceGuard]);
 
+  const loadPendingPairingBadge = useCallback(async () => {
+    pairingBadgeAbortRef.current?.abort();
+    const controller = new AbortController();
+    pairingBadgeAbortRef.current = controller;
+    try {
+      const list = await pairingApi.listRequests(
+        { status: 'pending', limit: 100 },
+        controller.signal,
+        { skipGlobalToast: true },
+      );
+      if (controller.signal.aborted) return;
+      const now = Date.now();
+      const active = list.filter((item) => {
+        if (item.status !== 'pending') return false;
+        const expMs = Date.parse(item.expiresAt);
+        return !Number.isFinite(expMs) || expMs > now;
+      }).length;
+      setPendingPairingCount(active);
+    } catch {
+      // 静默忽略徽标探针错误，避免干扰主节点列表加载与单测替身。
+    }
+  }, [pairingApi]);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadPendingPairingBadge();
+    return () => {
+      pairingBadgeAbortRef.current?.abort();
+    };
+  }, [load, loadPendingPairingBadge]);
+
+  const driftNodeCount = useMemo(
+    () => nodes.filter((node) => extractNodeSurfaceFields(node).pendingCommands.length > 0).length,
+    [nodes],
+  );
+
+  const governanceBadgeCount = pendingPairingCount + driftNodeCount;
+
+  const handlePendingCountChange = useCallback(
+    (counts: { pendingRequests: number; driftNodes: number }) => {
+      setPendingPairingCount(counts.pendingRequests);
+    },
+    [],
+  );
 
   // 筛选变化回到第 1 页，避免停留在只有旧数据时才存在的页码。
   useEffect(() => {
@@ -341,72 +413,137 @@ export default function NodeManagementPage({ api = nodesApi }: NodeManagementPag
     );
   };
 
+  const nodeInventoryContent = (
+    <Card variant="borderless">
+      <Space style={{ marginBottom: 12 }} wrap>
+        <Select<NodeStatus>
+          allowClear
+          aria-label={t('nodes.filter.status')}
+          placeholder={t('nodes.filter.status')}
+          style={{ width: 180 }}
+          value={statusFilter}
+          onChange={(value) => setStatusFilter(value)}
+          options={STATUS_OPTIONS.map((status) => ({
+            value: status,
+            label: t(`nodes.status.${status}`),
+          }))}
+        />
+        <Text type="secondary">{t('nodes.total', { total: filteredNodes.length })}</Text>
+      </Space>
+
+      {loadError !== null && (
+        <StateError
+          error={loadError}
+          title={t('nodes.loadFail')}
+          onRetry={() => void load()}
+          style={{ marginBottom: 16 }}
+        />
+      )}
+
+      {loadError === null &&
+        (isMobile ? (
+          renderMobileCards()
+        ) : (
+          <Table<NodeItem>
+            rowKey="id"
+            data-testid="nodes-table"
+            size="middle"
+            dataSource={pagedNodes}
+            columns={columns}
+            loading={loading}
+            pagination={false}
+            scroll={{ x: 1150 }}
+            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('nodes.empty')} /> }}
+          />
+        ))}
+
+      {loadError === null && filteredNodes.length > 0 && (
+        <Pagination
+          style={{ marginTop: 16, textAlign: 'right' }}
+          current={page}
+          pageSize={NODES_PAGE_SIZE}
+          total={filteredNodes.length}
+          showSizeChanger={false}
+          onChange={(nextPage) => setPage(nextPage)}
+        />
+      )}
+    </Card>
+  );
+
   return (
     <div className="cx-page cx-res-page">
       <PageHeader
         title={t('nodes.title')}
         description={t('nodes.description')}
         extra={
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
+          <Button
+            icon={<ReloadOutlined />}
+            loading={loading}
+            onClick={() => {
+              void load();
+              void loadPendingPairingBadge();
+            }}
+          >
             {t('nodes.refresh')}
           </Button>
         }
       />
 
-      <Card variant="borderless">
-        <Space style={{ marginBottom: 12 }} wrap>
-          <Select<NodeStatus>
-            allowClear
-            aria-label={t('nodes.filter.status')}
-            placeholder={t('nodes.filter.status')}
-            style={{ width: 180 }}
-            value={statusFilter}
-            onChange={(value) => setStatusFilter(value)}
-            options={STATUS_OPTIONS.map((status) => ({
-              value: status,
-              label: t(`nodes.status.${status}`),
-            }))}
-          />
-          <Text type="secondary">{t('nodes.total', { total: filteredNodes.length })}</Text>
-        </Space>
+      {governanceBadgeCount > 0 && activeTab === 'nodes' ? (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          data-testid="nodes-governance-alert"
+          title={
+            isEn
+              ? `${pendingPairingCount} pending device pairing request(s) and ${driftNodeCount} node(s) with pending command-surface drift`
+              : `当前有 ${pendingPairingCount} 条待审批设备配对、${driftNodeCount} 台节点存在待审批新增命令面`
+          }
+          action={
+            <Button
+              size="small"
+              type="primary"
+              onClick={() => setActiveTab('governance')}
+            >
+              {isEn ? 'Review Governance' : '前往治理'}
+            </Button>
+          }
+        />
+      ) : null}
 
-        {loadError !== null && (
-          <StateError
-            error={loadError}
-            title={t('nodes.loadFail')}
-            onRetry={() => void load()}
-            style={{ marginBottom: 16 }}
-          />
-        )}
-
-        {loadError === null &&
-          (isMobile ? (
-            renderMobileCards()
-          ) : (
-            <Table<NodeItem>
-              rowKey="id"
-              data-testid="nodes-table"
-              size="middle"
-              dataSource={pagedNodes}
-              columns={columns}
-              loading={loading}
-              pagination={false}
-              scroll={{ x: 1150 }}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('nodes.empty')} /> }}
-            />
-          ))}
-
-        {loadError === null && filteredNodes.length > 0 && (
-          <Pagination
-            style={{ marginTop: 16, textAlign: 'right' }}
-            current={page}
-            pageSize={NODES_PAGE_SIZE}
-            total={filteredNodes.length}
-            showSizeChanger={false}
-            onChange={(nextPage) => setPage(nextPage)}
-          />
-        )}
-      </Card>
+      <Tabs
+        activeKey={activeTab}
+        onChange={(key) => setActiveTab(key as 'nodes' | 'governance')}
+        destroyOnHidden
+        items={[
+          {
+            key: 'nodes',
+            label: isEn ? 'Node Inventory' : '节点列表',
+            children: nodeInventoryContent,
+          },
+          {
+            key: 'governance',
+            label: (
+              <Space size={6}>
+                <SafetyCertificateOutlined aria-hidden />
+                <span>{isEn ? 'Pairing & Command Surface' : '配对与命令面治理'}</span>
+                {governanceBadgeCount > 0 ? (
+                  <Badge count={governanceBadgeCount} size="small" />
+                ) : null}
+              </Space>
+            ),
+            children: (
+              <NodePairingGovernanceCard
+                nodes={nodes}
+                onNodesChanged={load}
+                onPendingCountChange={handlePendingCountChange}
+                api={pairingApi}
+              />
+            ),
+          },
+        ]}
+      />
     </div>
   );
 }

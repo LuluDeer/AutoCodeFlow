@@ -17,7 +17,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { BarChartOutlined, ImportOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
 import StateError from '../../components/StateError';
@@ -25,9 +25,15 @@ import { isAdminUser, useAuthStore } from '../../store/auth';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
 import { formatDateTime } from '../../utils/timeFormat';
-import { deleteEvalDataset, listEvalDatasets } from '../../api/agentEvals';
+import {
+  deleteEvalDataset,
+  listEvalDatasets,
+  listEvalRuns,
+} from '../../api/agentEvals';
 import DatasetDetailPanel from './DatasetDetailPanel';
 import DatasetEditorDrawer from './DatasetEditorDrawer';
+import EvalFailureTaxonomyCard from './EvalFailureTaxonomyCard';
+import HarvestSessionToEvalModal from './HarvestSessionToEvalModal';
 import {
   formatPassRate,
   runStatusColor,
@@ -39,12 +45,14 @@ import {
   EVAL_DATASET_SCOPES,
   type EvalDataset,
   type EvalDatasetScope,
+  type EvalRun,
 } from './types';
 
 const PAGE_SIZE = 10;
 
 export default function AgentEvalsPanel() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = (i18n.language || '').toLowerCase().startsWith('en');
   const user = useAuthStore((state) => state.user);
   const admin = isAdminUser(user);
 
@@ -60,6 +68,14 @@ export default function AgentEvalsPanel() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<EvalDataset | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detailRefreshKey, setDetailRefreshKey] = useState(0);
+  const [runsRefreshKey, setRunsRefreshKey] = useState(0);
+
+  // 会话采集用例弹窗 & 运行失败根因 Pareto 分析状态
+  const [harvestOpen, setHarvestOpen] = useState(false);
+  const [datasetRuns, setDatasetRuns] = useState<EvalRun[]>([]);
+  const [runsLoading, setRunsLoading] = useState(false);
+  const [taxonomyRunId, setTaxonomyRunId] = useState<string | null>(null);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -85,11 +101,50 @@ export default function AgentEvalsPanel() {
     return () => controller.abort();
   }, [load]);
 
+  useEffect(() => {
+    if (!selectedId) {
+      setDatasetRuns([]);
+      return;
+    }
+    const controller = new AbortController();
+    setRunsLoading(true);
+    listEvalRuns({ datasetId: selectedId, page: 1, pageSize: 20 }, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const items = res.items ?? [];
+        setDatasetRuns(items);
+        setTaxonomyRunId((prev) => {
+          if (prev && items.some((r) => r.id === prev)) return prev;
+          const withFailures = items.find((r) => r.failedCases > 0);
+          return withFailures?.id ?? items[0]?.id ?? null;
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setDatasetRuns([]);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setRunsLoading(false);
+      });
+    return () => controller.abort();
+  }, [selectedId, runsRefreshKey]);
+
   const canManage = useCallback(
     (dataset: EvalDataset) =>
       admin || dataset.createdByUserId === String(user?.id ?? ''),
     [admin, user?.id],
   );
+
+  const manageableDatasets = useMemo(
+    () => rows.filter((d) => canManage(d)),
+    [rows, canManage],
+  );
+
+  const openTaxonomyForRun = useCallback((datasetId: string, runId: string) => {
+    setSelectedId(datasetId);
+    setTaxonomyRunId(runId);
+  }, []);
 
   const openCreate = useCallback(() => {
     setEditing(null);
@@ -153,8 +208,8 @@ export default function AgentEvalsPanel() {
         title: t('agentEvals.column.latestRun'),
         dataIndex: 'latestRun',
         key: 'latestRun',
-        width: 180,
-        render: (value: EvalDataset['latestRun']) => {
+        width: 240,
+        render: (value: EvalDataset['latestRun'], record) => {
           if (!value) return t('agentEvals.latestRun.none');
           return (
             <Space size={4} wrap>
@@ -162,6 +217,15 @@ export default function AgentEvalsPanel() {
                 {runStatusLabel(t, value.status)}
               </Tag>
               <span>{formatPassRate(value.passRate, t)}</span>
+              <Button
+                type="link"
+                size="small"
+                icon={<BarChartOutlined />}
+                style={{ padding: '0 4px' }}
+                onClick={() => openTaxonomyForRun(record.id, value.id)}
+              >
+                {isEn ? 'Taxonomy' : '根因分析'}
+              </Button>
             </Space>
           );
         },
@@ -203,7 +267,12 @@ export default function AgentEvalsPanel() {
         ),
       },
     ],
-    [t, canManage, openEdit, handleDelete],
+    [t, isEn, canManage, openEdit, handleDelete, openTaxonomyForRun],
+  );
+
+  const selectedTaxonomyRun = useMemo(
+    () => datasetRuns.find((r) => r.id === taxonomyRunId) ?? null,
+    [datasetRuns, taxonomyRunId],
   );
 
   return (
@@ -227,6 +296,13 @@ export default function AgentEvalsPanel() {
         />
         <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
           {t('agentEvals.refreshLabel')}
+        </Button>
+        <Button
+          icon={<ImportOutlined />}
+          data-testid="agent-evals-harvest-btn"
+          onClick={() => setHarvestOpen(true)}
+        >
+          {isEn ? 'Harvest from Session' : '从会话采集用例'}
         </Button>
         <Button type="primary" onClick={openCreate}>
           {t('agentEvals.createLabel')}
@@ -261,12 +337,51 @@ export default function AgentEvalsPanel() {
       )}
 
       {selectedId ? (
-        <DatasetDetailPanel
-          key={selectedId}
-          datasetId={selectedId}
-          onClose={() => setSelectedId(null)}
-          onChanged={() => void load()}
-        />
+        <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+          <DatasetDetailPanel
+            key={`${selectedId}-${detailRefreshKey}`}
+            datasetId={selectedId}
+            onClose={() => {
+              setSelectedId(null);
+              setTaxonomyRunId(null);
+            }}
+            onChanged={() => {
+              setRunsRefreshKey((k) => k + 1);
+              void load();
+            }}
+          />
+
+          <Space orientation="vertical" size="small" style={{ width: '100%' }}>
+            <Space wrap align="center" size="small">
+              <Typography.Text strong>
+                {isEn ? 'Inspect Run Failure Taxonomy:' : '选择运行查看失败根因分析：'}
+              </Typography.Text>
+              <Select<string>
+                style={{ minWidth: 320 }}
+                loading={runsLoading}
+                value={taxonomyRunId ?? undefined}
+                placeholder={
+                  isEn
+                    ? 'Select an eval run for Pareto failure analysis'
+                    : '选择一次评测运行以展开 Pareto 根因分析'
+                }
+                onChange={(val) => setTaxonomyRunId(val)}
+                options={datasetRuns.map((run) => ({
+                  value: run.id,
+                  label: `${run.id.slice(0, 8)} · ${runStatusLabel(t, run.status)} · ${formatPassRate(run.passRate, t)} (${run.failedCases}/${run.totalCases} ${isEn ? 'failed' : '失败'}) · ${formatDateTime(run.startedAt)}`,
+                }))}
+              />
+            </Space>
+            <EvalFailureTaxonomyCard
+              runId={taxonomyRunId}
+              runLabel={
+                selectedTaxonomyRun
+                  ? `${selectedTaxonomyRun.id.slice(0, 8)} · ${formatPassRate(selectedTaxonomyRun.passRate, t)}`
+                  : undefined
+              }
+            />
+          </Space>
+        </Space>
       ) : (
         <Typography.Text type="secondary">{t('agentEvals.selectHint')}</Typography.Text>
       )}
@@ -282,6 +397,19 @@ export default function AgentEvalsPanel() {
           setEditorOpen(false);
           setEditing(null);
           setSelectedId(saved.id);
+          void load();
+        }}
+      />
+
+      <HarvestSessionToEvalModal
+        open={harvestOpen}
+        datasets={manageableDatasets.length > 0 ? manageableDatasets : rows}
+        defaultDatasetId={selectedId}
+        onClose={() => setHarvestOpen(false)}
+        onImported={(res) => {
+          setSelectedId(res.datasetId);
+          setDetailRefreshKey((k) => k + 1);
+          setRunsRefreshKey((k) => k + 1);
           void load();
         }}
       />

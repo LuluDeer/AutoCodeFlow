@@ -26,7 +26,7 @@ import {
   PlusOutlined, EditOutlined, DeleteOutlined, HistoryOutlined,
   ReloadOutlined, RobotOutlined, ThunderboltOutlined, SafetyCertificateOutlined,
   ApiOutlined, BellOutlined, BarChartOutlined, DollarOutlined,
-  GlobalOutlined, ToolOutlined, NodeIndexOutlined, BranchesOutlined,
+  GlobalOutlined, ToolOutlined, NodeIndexOutlined, BranchesOutlined, DashboardOutlined,
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { configApi, SystemConfig, ConfigHistory, type UpsertConfigPayload } from '../../api/config';
@@ -69,6 +69,7 @@ const WebSearchSettingsPanel = lazy(() => import('./web-search/WebSearchSettings
 const ToolPermissionPolicyPanel = lazy(() => import('./tool-permissions/ToolPermissionPolicyPanel'));
 const ChannelRoutesPanel = lazy(() => import('./ChannelRoutesPanel'));
 const AgentHooksAndInstructionsPanel = lazy(() => import('./hooks/AgentHooksAndInstructionsPanel'));
+const RuntimeOpsPanel = lazy(() => import('./RuntimeOpsPanel'));
 import { useTranslation } from 'react-i18next';
 // D-P2-14：Tab 选择进 URL ?tab=（与 ExecutionDetailPage 同源范式）。
 import { useSearchParams } from 'react-router-dom';
@@ -337,11 +338,19 @@ function EditModal({ record, onClose, onSaved }: EditModalProps) {
         if (isFormValidationError(err)) return;
         throw err;
       }
+      // 仅透传后端 UpsertConfigDto 白名单字段（forbidNonWhitelisted 严拒未声明键）。
+      const payload: UpsertConfigPayload = {
+        key: vals.key,
+        value: vals.value,
+        ...(vals.description != null ? { description: vals.description } : {}),
+        ...(vals.valueType != null ? { valueType: vals.valueType } : {}),
+        ...(vals.isSecret != null ? { isSecret: vals.isSecret } : {}),
+      };
       // R92：save 是 mutateAsync ⇒ reject 时 promifse 浮空（Modal 的 footer onOk 同步调用、
       // 不消费返回值）。失败反馈由 onError（showApiError）负责；Modal 保持打开由
       // 受控 open + 只在 onSuccess 里 onSaved() 保证，故此处消费 rejection 即可。
       try {
-        await save(vals);
+        await save(payload);
       } catch {
         /* onError 已提示；此处仅消费 rejection */
       }
@@ -380,9 +389,6 @@ function EditModal({ record, onClose, onSaved }: EditModalProps) {
         </Form.Item>
         <Form.Item name="description" label={t('sysSettings.config.field.desc')}>
           <Input />
-        </Form.Item>
-        <Form.Item name="tag" label={t('sysSettings.config.field.tag')}>
-          <Input placeholder={t('sysSettings.config.field.tagPlaceholder')} />
         </Form.Item>
         <Form.Item name="isSecret" label={t('sysSettings.config.field.secret')} valuePropName="checked">
           <Switch />
@@ -571,10 +577,6 @@ function SystemConfigTab() {
       onHeaderCell: () => ({ className: 'ui09-hide-mobile' }),
       onCell: () => ({ className: 'ui09-hide-mobile' }),
       render: (v: string) => <Tag>{valueTypeLabel(v, t)}</Tag> },
-    { key: 'tag', title: t('sysSettings.config.col.tag'), dataIndex: 'tag', width: tableWidths.tag,
-      onHeaderCell: () => ({ className: 'ui09-hide-mobile' }),
-      onCell: () => ({ className: 'ui09-hide-mobile' }),
-      render: (v: string) => v ? <Tag color="blue">{v}</Tag> : null },
     // 说明列是全表唯一的无 width 弹性列：<900px 必须留着吸收剩余宽度，
     // 否则表格右侧留死白、操作按钮停在表格中间（实测见 configTableLayout.ts）。
     { key: 'desc', title: t('sysSettings.config.col.desc'), dataIndex: 'description', ellipsis: true,
@@ -1248,6 +1250,15 @@ export default function SettingsPage() {
           children: (
             <Suspense fallback={<PageSkeleton />}>
               <AgentHooksAndInstructionsPanel />
+            </Suspense>
+          ),
+        },
+        {
+          key: 'runtime-ops',
+          label: <Space><DashboardOutlined aria-hidden />{isEn ? 'Runtime Ops' : '运行时运维'}</Space>,
+          children: (
+            <Suspense fallback={<PageSkeleton />}>
+              <RuntimeOpsPanel />
             </Suspense>
           ),
         },

@@ -190,7 +190,6 @@ function LocationProbe() {
 function renderPanel(options?: {
   dark?: boolean;
   initialDays?: 7 | 30 | 90;
-  projectId?: string;
   onSelectEmployee?: (employeeId: string) => void;
 }) {
   const isDark = options?.dark === true;
@@ -211,7 +210,6 @@ function renderPanel(options?: {
             element={
               <EmployeeRoiScorecardPanel
                 initialDays={options?.initialDays}
-                projectId={options?.projectId}
                 onSelectEmployee={options?.onSelectEmployee}
               />
             }
@@ -263,7 +261,7 @@ describe('EmployeeRoiScorecardPanel (INNOV-21)', () => {
     );
 
     const scopedRes = await actualModule.employeeRoiApi.getScorecard(
-      { days: 7, projectId: 'proj-alpha' },
+      { days: 7 },
       controller.signal,
     );
     expect(scopedRes.windowDays).toBe(7);
@@ -271,7 +269,7 @@ describe('EmployeeRoiScorecardPanel (INNOV-21)', () => {
       2,
       '/employees/analytics/roi-scorecard',
       {
-        params: { days: 7, projectId: 'proj-alpha' },
+        params: { days: 7 },
         signal: controller.signal,
       },
     );

@@ -35,6 +35,7 @@ import {
   PlusOutlined,
   ReloadOutlined,
   RobotOutlined,
+  SafetyCertificateOutlined,
   SearchOutlined,
   SendOutlined,
   StarOutlined,
@@ -63,7 +64,9 @@ import {
   type UpdateChannelRouteRulePayload,
 } from '../../api/channelRoutes';
 import { employeesApi, type Employee } from '../../api/employees';
+import { listImPairings } from '../../api/imPairings';
 import StateError from '../../components/StateError';
+import ImPairingsSection from './ImPairingsSection';
 import { isAdminUser, useAuthStore } from '../../store/auth';
 import { copyText } from '../../utils/clipboard';
 import { isFormValidationError, showApiError } from '../../utils/error';
@@ -72,7 +75,7 @@ import { message } from '../../utils/toast';
 
 const { Text, Title } = Typography;
 
-type PanelTabKey = 'rules' | 'bindings';
+type PanelTabKey = 'rules' | 'bindings' | 'pairings';
 type EnabledFilter = 'all' | 'enabled' | 'disabled';
 type ReceiptFilter = 'all' | ChannelReceiptStatus | 'none';
 
@@ -106,6 +109,7 @@ const ZH = {
   summaryWildcards: '默认兜底 (*)',
   tabRules: '入站路由规则',
   tabBindings: '线程绑定与回执状态',
+  tabPairings: '身份配对审批与撤销',
   testerTitle: '入站路由模拟测试',
   testerHint: '只读预演：先匹配精确群/会话 ID，未命中则回落该平台 `*` 默认兜底规则。',
   testerPlatformPlaceholder: '选择 IM 平台',
@@ -236,6 +240,7 @@ const EN: typeof ZH = {
   summaryWildcards: 'Wildcard (*)',
   tabRules: 'Inbound Route Rules',
   tabBindings: 'Thread Bindings & Receipts',
+  tabPairings: 'Pairing Approval & Revocation',
   testerTitle: 'Inbound Route Match Simulator',
   testerHint:
     'Read-only dry run: checks enabled exact chat ID first, then falls back to platform `*` wildcard rule.',
@@ -381,6 +386,7 @@ export function ChannelRoutesPanel() {
   const blockedByNonAdmin = user !== null && !isAdminUser(user);
 
   const [activeTab, setActiveTab] = useState<PanelTabKey>('rules');
+  const [pendingPairingsCount, setPendingPairingsCount] = useState(0);
 
   // ── 规则列表状态 ────────────────────────────────────────────────────────────
   const [rules, setRules] = useState<ChannelRouteRuleView[]>([]);
@@ -535,6 +541,13 @@ export function ChannelRoutesPanel() {
       .finally(() => {
         if (!controller.signal.aborted) setEmployeesLoading(false);
       });
+    listImPairings({ status: 'pending', limit: 1 }, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setPendingPairingsCount(res.total ?? (res.items?.length ?? 0));
+        }
+      })
+      .catch(() => undefined);
     return () => controller.abort();
   }, [blockedByNonAdmin]);
 
@@ -1549,6 +1562,25 @@ export function ChannelRoutesPanel() {
                     />
                   )}
                 </Space>
+              ),
+            },
+            {
+              key: 'pairings',
+              label: (
+                <Space size={6}>
+                  <SafetyCertificateOutlined />
+                  <span>{copy.tabPairings}</span>
+                  {pendingPairingsCount > 0 ? (
+                    <Badge
+                      count={pendingPairingsCount}
+                      color={token.colorWarning}
+                      style={{ boxShadow: 'none' }}
+                    />
+                  ) : null}
+                </Space>
+              ),
+              children: (
+                <ImPairingsSection onPendingCountChange={setPendingPairingsCount} />
               ),
             },
           ]}

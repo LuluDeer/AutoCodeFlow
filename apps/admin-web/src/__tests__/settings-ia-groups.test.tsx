@@ -32,6 +32,7 @@ vi.mock('../pages/settings/web-search/WebSearchSettingsPanel', () => ({ default:
 vi.mock('../pages/settings/tool-permissions/ToolPermissionPolicyPanel', () => ({ default: () => <div data-testid="mock-tool-permissions" /> }));
 vi.mock('../pages/settings/ChannelRoutesPanel', () => ({ default: () => <div data-testid="mock-channel-routes" /> }));
 vi.mock('../pages/settings/hooks/AgentHooksAndInstructionsPanel', () => ({ default: () => <div data-testid="mock-agent-hooks" /> }));
+vi.mock('../pages/settings/RuntimeOpsPanel', () => ({ default: () => <div data-testid="mock-runtime-ops" /> }));
 
 vi.mock('../api/config', () => ({
   configApi: {
@@ -93,6 +94,7 @@ const ADMIN_TABS = [
   { key: 'config', label: '系统配置', group: '平台配置' },
   { key: 'web-search', label: '联网搜索', group: '平台配置' },
   { key: 'agent-hooks', label: 'Agent 钩子与指令', group: '平台配置' },
+  { key: 'runtime-ops', label: '运行时运维', group: '平台配置' },
   { key: 'security', label: '安全设置', group: '安全与审计' },
   { key: 'api-keys', label: 'API Keys', group: '安全与审计' },
   { key: 'event-subscriptions', label: '事件订阅', group: '集成与计费' },
@@ -103,7 +105,7 @@ const ADMIN_TABS = [
 ] as const;
 
 const GROUP_ORDER: Record<string, string[]> = {
-  平台配置: ['系统配置', 'AI 配置', 'Agent 触发器', '联网搜索', 'Agent 钩子与指令'],
+  平台配置: ['系统配置', 'AI 配置', 'Agent 触发器', '联网搜索', 'Agent 钩子与指令', '运行时运维'],
   集成与计费: ['执行器 Token', '事件订阅', '价目表', 'IM 渠道路由'],
   安全与审计: ['安全设置', 'API Keys', 'TTFV 授权', '工具权限策略'],
 };

@@ -5,9 +5,12 @@ import {
   BookOutlined,
   AuditOutlined,
   BellOutlined,
+  CalendarOutlined,
+  CloudUploadOutlined,
   ClusterOutlined,
   DashboardOutlined,
   DatabaseOutlined,
+  DeploymentUnitOutlined,
   DesktopOutlined,
   FileProtectOutlined,
   FileTextOutlined,
@@ -20,10 +23,12 @@ import {
   MailOutlined,
   NotificationOutlined,
   ProfileOutlined,
+  RadarChartOutlined,
   ShoppingOutlined,
   RobotOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
+  SlidersOutlined,
   SwapOutlined,
   TeamOutlined,
   ThunderboltOutlined,
@@ -98,6 +103,11 @@ const ROUTE_ICON: Readonly<Record<string, ReactNode>> = {
   '/inbound-triggers': <ThunderboltOutlined />,
   '/sandbox-policies': <LockOutlined />,
   '/ops-briefing': <FileTextOutlined />,
+  '/maintenance-windows': <CalendarOutlined />,
+  '/env-promotion': <CloudUploadOutlined />,
+  '/delivery-diagnostics': <RadarChartOutlined />,
+  '/model-presets': <SlidersOutlined />,
+  '/governance/change-impact': <DeploymentUnitOutlined />,
 };
 
 /** 直达项只放日常工作入口，不能以“未登记分组”推断一个页面是高频入口。 */
@@ -122,13 +132,15 @@ const SPECIALTIES = [
   {
     key: 'g-adm-integrations', labelKey: 'nav.group.integrations',
     paths: ['/settings/llm-gateway', '/llm-gateway/routing-variants', '/llm-gateway/spend',
-      '/cost-attribution', '/mcp-servers', '/a2a-callbacks', '/inbound-triggers', '/settings/loop-guard'],
+      '/model-presets', '/cost-attribution', '/mcp-servers', '/a2a-callbacks', '/inbound-triggers',
+      '/delivery-diagnostics', '/settings/loop-guard'],
   },
   {
     key: 'g-adm-quality', labelKey: 'nav.group.quality',
     paths: ['/operation-quality', '/agent-quality', '/agent-evals', '/agent-evals/candidates',
       '/incident-postmortems', '/compliance-checks', '/guardrails', '/sandbox-policies',
-      '/evidence-packs', '/access-reviews', '/memory-governance', '/privacy', '/data-retention', '/agent-grants'],
+      '/governance/change-impact', '/evidence-packs', '/access-reviews', '/memory-governance',
+      '/privacy', '/data-retention', '/agent-grants'],
   },
 ];
 export const SHELL_GROUP_KEYS = [

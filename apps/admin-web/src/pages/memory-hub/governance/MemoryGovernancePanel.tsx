@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Card, Progress, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
 import type { TableProps } from 'antd';
-import { BookOutlined } from '@ant-design/icons';
+import { BookOutlined, HistoryOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { message } from '../../../utils/toast';
 import { showApiError } from '../../../utils/error';
@@ -17,6 +17,8 @@ import { memoryGovApi } from './api';
 import GovernanceStatsCards from './GovernanceStatsCards';
 import ConflictPairs from './ConflictPairs';
 import GovernanceMemoryTable from './GovernanceMemoryTable';
+import MemoryConsolidationRevisionsDrawer from './MemoryConsolidationRevisionsDrawer';
+import { useConsolidationCopy } from './consolidation-copy';
 import { statusColor, statusLabelKey } from './labels';
 import type {
   ConflictPair,
@@ -177,8 +179,10 @@ function GovernanceMemoryListWithPromote({
 
 export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePanelProps) {
   const { t, i18n } = useTranslation();
+  const consolidationCopy = useConsolidationCopy();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const [promoteTarget, setPromoteTarget] = useState<GovernanceMemory | null>(null);
+  const [revisionsOpen, setRevisionsOpen] = useState(false);
 
   const [stats, setStats] = useState<GovernanceStats | null>(null);
   const [pairs, setPairs] = useState<ConflictPair[]>([]);
@@ -257,51 +261,42 @@ export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePa
     [],
   );
 
-  useEffect(() => {
+  const refreshAll = useCallback(() => {
     void loadStats();
     void loadConflicts();
     void loadMemories({ employeeId, status: statusFilter, page, pageSize });
     void loadPending({ employeeId, page: pendingPage, pageSize: pendingPageSize });
-  }, [
-    loadStats,
-    loadConflicts,
-    loadMemories,
-    loadPending,
-    employeeId,
-    statusFilter,
-    page,
-    pageSize,
-    pendingPage,
-    pendingPageSize,
-  ]);
+  }, [loadStats, loadConflicts, loadMemories, loadPending, employeeId, statusFilter, page, pageSize, pendingPage, pendingPageSize]);
 
-  const handlePreview = useCallback(async () => {
-    setScoring(true);
-    try {
-      const res = await memoryGovApi.autoScore({ dryRun: true, employeeId });
-      message.success(
-        t('memoryGov.message.scorePreview', { total: res.total, updated: res.results.length }),
-      );
-    } catch (err) {
-      showApiError(err);
-    } finally {
-      setScoring(false);
-    }
-  }, [employeeId, t]);
+  useEffect(() => {
+    refreshAll();
+  }, [refreshAll]);
 
-  const handleAutoScore = useCallback(async () => {
-    setScoring(true);
-    try {
-      const res = await memoryGovApi.autoScore({ dryRun: false, employeeId });
-      message.success(t('memoryGov.message.scoreDone', { updated: res.updated }));
-      void loadStats();
-      void loadMemories({ employeeId, status: statusFilter, page, pageSize });
-    } catch (err) {
-      showApiError(err);
-    } finally {
-      setScoring(false);
-    }
-  }, [employeeId, t, loadStats, loadMemories, statusFilter, page, pageSize]);
+  const runScore = useCallback(
+    async (dryRun: boolean) => {
+      setScoring(true);
+      try {
+        const res = await memoryGovApi.autoScore({ dryRun, employeeId });
+        if (dryRun) {
+          message.success(
+            t('memoryGov.message.scorePreview', { total: res.total, updated: res.results.length }),
+          );
+        } else {
+          message.success(t('memoryGov.message.scoreDone', { updated: res.updated }));
+          void loadStats();
+          void loadMemories({ employeeId, status: statusFilter, page, pageSize });
+        }
+      } catch (err) {
+        showApiError(err);
+      } finally {
+        setScoring(false);
+      }
+    },
+    [employeeId, t, loadStats, loadMemories, statusFilter, page, pageSize],
+  );
+
+  const handlePreview = useCallback(() => void runScore(true), [runScore]);
+  const handleAutoScore = useCallback(() => void runScore(false), [runScore]);
 
   const handleConfirmMerge = useCallback(
     async (payload: { sourceId: string; targetId: string; strategy: MergeStrategy }) => {
@@ -322,13 +317,21 @@ export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePa
     [employeeId, t, loadStats, loadConflicts, loadMemories, statusFilter, page, pageSize],
   );
 
-  const handleArchive = useCallback(
-    async (id: string) => {
+  const runRowAction = useCallback(
+    async (
+      id: string,
+      action: (targetId: string) => Promise<unknown>,
+      successMsg: string,
+      refreshPending = false,
+    ) => {
       setActingId(id);
       try {
-        await memoryGovApi.archive(id);
-        message.success(t('memoryGov.message.archived'));
+        await action(id);
+        message.success(successMsg);
         void loadStats();
+        if (refreshPending) {
+          void loadPending({ employeeId, page: pendingPage, pageSize: pendingPageSize });
+        }
         void loadMemories({ employeeId, status: statusFilter, page, pageSize });
       } catch (err) {
         showApiError(err);
@@ -336,60 +339,29 @@ export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePa
         setActingId(null);
       }
     },
-    [employeeId, t, loadStats, loadMemories, statusFilter, page, pageSize],
+    [employeeId, loadStats, loadPending, loadMemories, statusFilter, page, pageSize, pendingPage, pendingPageSize],
+  );
+
+  const handleArchive = useCallback(
+    (id: string) => void runRowAction(id, memoryGovApi.archive, t('memoryGov.message.archived')),
+    [runRowAction, t],
   );
 
   const handleRestore = useCallback(
-    async (id: string) => {
-      setActingId(id);
-      try {
-        await memoryGovApi.restore(id);
-        message.success(t('memoryGov.message.restored'));
-        void loadStats();
-        void loadMemories({ employeeId, status: statusFilter, page, pageSize });
-      } catch (err) {
-        showApiError(err);
-      } finally {
-        setActingId(null);
-      }
-    },
-    [employeeId, t, loadStats, loadMemories, statusFilter, page, pageSize],
+    (id: string) => void runRowAction(id, memoryGovApi.restore, t('memoryGov.message.restored')),
+    [runRowAction, t],
   );
 
   const handleApprove = useCallback(
-    async (id: string) => {
-      setActingId(id);
-      try {
-        await memoryGovApi.approveReview(id);
-        message.success(t('memoryGov.message.approved'));
-        void loadStats();
-        void loadPending({ employeeId, page: pendingPage, pageSize: pendingPageSize });
-        void loadMemories({ employeeId, status: statusFilter, page, pageSize });
-      } catch (err) {
-        showApiError(err);
-      } finally {
-        setActingId(null);
-      }
-    },
-    [employeeId, t, loadStats, loadPending, loadMemories, statusFilter, page, pageSize, pendingPage, pendingPageSize],
+    (id: string) =>
+      void runRowAction(id, memoryGovApi.approveReview, t('memoryGov.message.approved'), true),
+    [runRowAction, t],
   );
 
   const handleReject = useCallback(
-    async (id: string) => {
-      setActingId(id);
-      try {
-        await memoryGovApi.rejectReview(id);
-        message.success(t('memoryGov.message.rejected'));
-        void loadStats();
-        void loadPending({ employeeId, page: pendingPage, pageSize: pendingPageSize });
-        void loadMemories({ employeeId, status: statusFilter, page, pageSize });
-      } catch (err) {
-        showApiError(err);
-      } finally {
-        setActingId(null);
-      }
-    },
-    [employeeId, t, loadStats, loadPending, loadMemories, statusFilter, page, pageSize, pendingPage, pendingPageSize],
+    (id: string) =>
+      void runRowAction(id, memoryGovApi.rejectReview, t('memoryGov.message.rejected'), true),
+    [runRowAction, t],
   );
 
   const handlePendingPageChange = useCallback((nextPage: number, nextPageSize: number) => {
@@ -408,7 +380,18 @@ export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePa
   }, []);
 
   return (
-    <Card title={t('memoryGov.panel.title')}>
+    <Card
+      title={t('memoryGov.panel.title')}
+      extra={
+        <Button
+          icon={<HistoryOutlined />}
+          data-testid="memory-gov-open-revisions"
+          onClick={() => setRevisionsOpen(true)}
+        >
+          {consolidationCopy.entryButton}
+        </Button>
+      }
+    >
       <Space orientation="vertical" style={{ width: '100%' }} size={16}>
         <GovernanceStatsCards
           stats={stats}
@@ -483,6 +466,11 @@ export default function MemoryGovernancePanel({ employeeId }: MemoryGovernancePa
           void loadStats();
           void loadMemories({ employeeId, status: statusFilter, page, pageSize });
         }}
+      />
+      <MemoryConsolidationRevisionsDrawer
+        open={revisionsOpen}
+        onClose={() => setRevisionsOpen(false)}
+        onMutated={refreshAll}
       />
     </Card>
   );

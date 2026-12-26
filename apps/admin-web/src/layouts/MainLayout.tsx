@@ -45,13 +45,15 @@ import './shellNavigation.css';
 // 不再整块塞进 entry（首屏 24 个资源里少两个大依赖，HTTP/1.1 下少一波）。
 const CommandPalette = lazy(() => import('../components/CommandPalette'));
 // HOTKEY-01：全站快捷键（g 前缀跳转 + ? 速查 Modal）——在本壳层挂载一次
-import useGlobalHotkeys from '../hooks/useGlobalHotkeys';
+import useGlobalHotkeys, { getVisibleGoToHotkeys, type GoToHotkeyId } from '../hooks/useGlobalHotkeys';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useLazyMount } from '../hooks/useLazyMount';
 const ShortcutHelpModal = lazy(
   () => import('../components/ShortcutHelpModal'),
 );
 import { isMacPlatform, searchShortcutHint } from './shortcut-hint';
 import { useThemeStore } from '../theme/store';
+import WorkspaceBroadcastBanners from '../components/layout/WorkspaceBroadcastBanners';
 // D-P2-16（设计审计）：品牌渐变唯一事实源（Logo / 用户头像共用）
 import { BRAND_GRADIENT, LAYOUT_TOKENS } from '../theme/tokens';
 import type { ThemeMode } from '../theme/store';
@@ -316,6 +318,89 @@ function useAutoCollapseSider(
   }, [isMobile, setCollapsedState]);
 }
 
+/** HUD 展示的主干 g-chord 键序与 i18n 键（全部在预载 shell 单元内，零 CJK 字面量）。 */
+const CHORD_HUD_META: Partial<Record<GoToHotkeyId, string>> = {
+  workbench: 'nav.workbench',
+  inbox: 'inbox.title',
+  sops: 'nav.sops',
+  tasks: 'nav.tasks',
+  dashboard: 'nav.dashboard',
+  orchestrationGraphs: 'nav.orchestrationGraphs',
+  artifacts: 'nav.artifacts',
+  employees: 'nav.employees',
+};
+
+const CHORD_HUD_KBD_STYLE: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  minWidth: 18,
+  height: 18,
+  padding: '0 5px',
+  borderRadius: 5,
+  border: '1px solid var(--acf-color-border-strong)',
+  borderBottomWidth: 2,
+  background: 'var(--acf-color-surface-raised)',
+  color: 'var(--acf-color-text)',
+  fontFamily: 'var(--acf-font-family-mono)',
+  fontSize: 11,
+  fontWeight: 600,
+  lineHeight: 1,
+};
+
+/** 右下角悬浮玻璃态 g-chord HUD（仅在 gPending 为真时挂载，自动尊重 reduced-motion）。 */
+function GoToChordHud({ isAdmin, t }: { isAdmin: boolean; t: (key: string) => string }) {
+  const items = getVisibleGoToHotkeys(isAdmin).filter((h) => Boolean(CHORD_HUD_META[h.id]));
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-label={t('hotkeys.group.goto')}
+      data-testid="goto-chord-hud"
+      className="acf-motion-glass acf-motion-scale-in"
+      style={{
+        position: 'fixed',
+        right: 20,
+        bottom: 20,
+        zIndex: 1050,
+        pointerEvents: 'none',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 8,
+        maxWidth: 'calc(100vw - 32px)',
+        overflowX: 'auto',
+        whiteSpace: 'nowrap',
+        padding: '8px 14px',
+        borderRadius: 999,
+        boxShadow: 'var(--acf-polish-overlay-shadow, var(--acf-shadow-3))',
+        color: 'var(--acf-color-text)',
+        fontSize: 12,
+      }}
+    >
+      <kbd
+        style={{
+          ...CHORD_HUD_KBD_STYLE,
+          background: 'var(--acf-color-accent-soft)',
+          borderColor: 'var(--acf-color-accent-line)',
+          color: 'var(--acf-color-link)',
+          fontWeight: 700,
+        }}
+      >
+        g
+      </kbd>
+      {items.map((h, idx) => (
+        <span key={h.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          {idx > 0 ? <span aria-hidden="true" style={{ color: 'var(--acf-color-text-tertiary)' }}>·</span> : null}
+          <kbd style={CHORD_HUD_KBD_STYLE}>{h.secondKey}</kbd>
+          <span style={{ color: 'var(--acf-color-text-secondary)', fontWeight: 500 }}>
+            {t(CHORD_HUD_META[h.id]!)}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export default function MainLayout() {
   const nav = useNavigate();
   const location = useLocation();
@@ -339,12 +424,14 @@ export default function MainLayout() {
   };
   // FEAT-09: 全局命令面板（⌘K / Ctrl+K 唤起，头部搜索按钮同快捷键行为）
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const paletteMounted = useLazyMount(paletteOpen);
   // HOTKEY-01：快捷键速查 Modal（? / Shift+/ 唤起，Esc 关闭）
   const [helpOpen, setHelpOpen] = useState(false);
+  const helpMounted = useLazyMount(helpOpen);
   const handleToggleHelp = useCallback(() => setHelpOpen((v) => !v), []);
   // ⌘K 面板 / 速查 Modal 任一打开中：g 序列与 ? 一律忽略（hook 内另有输入态/弹层护栏）
   const isOverlayOpen = useCallback(() => paletteOpen || helpOpen, [paletteOpen, helpOpen]);
-  useGlobalHotkeys({ onToggleHelp: handleToggleHelp, isOverlayOpen });
+  const { gPending } = useGlobalHotkeys({ onToggleHelp: handleToggleHelp, isOverlayOpen, isAdmin });
   const { token } = theme.useToken();
   // UI-02：主题三态——mode 为用户意愿（按钮图标/文案随态变化）
   const themeMode = useThemeStore((s) => s.mode);
@@ -482,6 +569,7 @@ export default function MainLayout() {
     capabilities: t('nav.capabilities'),
     'activation-stats': t('nav.activationStats'),
     workbench: t('nav.workbench'),
+    governance: t('nav.group.quality'),
     'from-video': t('nav.fromVideo'),
     install: t('nav.executorInstall'),
     new: t('nav.new'),
@@ -862,6 +950,9 @@ export default function MainLayout() {
           </Space>
         </Header>
 
+        {/* 全局工作区广播公告条：无公告或未登录返回 null（零高度、零 CLS），有活跃公告时贴顶呈现。 */}
+        {authToken && <WorkspaceBroadcastBanners />}
+
         {/* UI-12：主内容 landmark——skip-link 的落点；tabIndex=-1 使其可编程聚焦
             但不进入 Tab 序列 */}
         <Content id="main-content" role="main" tabIndex={-1}
@@ -877,19 +968,30 @@ export default function MainLayout() {
       </Layout>
 
       {/* FEAT-09: 全局命令面板——⌘K/Ctrl+K 或头部搜索按钮唤起。
-          未打开时不挂载（lazy chunk 也不会被请求）。 */}
-      {paletteOpen && (
+          首次打开前不挂载（保持 lazy chunk 按需分包），首次打开后保活让 AntD 播放平滑关闭动效。 */}
+      {paletteMounted && (
         <Suspense fallback={null}>
-          <CommandPalette open onOpenChange={setPaletteOpen} hotkeys={false} />
+          <CommandPalette
+            open={paletteOpen}
+            onOpenChange={setPaletteOpen}
+            hotkeys={false}
+            sidebarCollapsed={collapsed}
+            onToggleSidebar={() => setCollapsed(!collapsed)}
+            onToggleLanguage={handleLanguageToggle}
+            onOpenShortcuts={() => setHelpOpen(true)}
+          />
         </Suspense>
       )}
 
-      {/* HOTKEY-01：快捷键速查 Modal——? / Shift+/ 唤起，Esc 关闭 */}
-      {helpOpen && (
+      {/* HOTKEY-01：快捷键速查 Modal——? / Shift+/ 唤起，Esc 关闭（useLazyMount 保留退场动画） */}
+      {helpMounted && (
         <Suspense fallback={null}>
-          <ShortcutHelpModal open onOpenChange={setHelpOpen} />
+          <ShortcutHelpModal open={helpOpen} onOpenChange={setHelpOpen} />
         </Suspense>
       )}
+
+      {/* HOTKEY-01：右下角悬浮玻璃态 g-chord HUD（按 g 后展示可达跳转键） */}
+      {gPending && <GoToChordHud isAdmin={isAdmin} t={t} />}
 
       {/* UI-09：移动端抽屉遮罩（≤768px 且抽屉展开时显示，点击收起）
           UI-12：原为裸 div + onClick（键盘不可达），改为原生 button——可聚焦、

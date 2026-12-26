@@ -1,8 +1,9 @@
 /**
  * W4-7：新建 / 编辑值守职责弹窗。
  *
- * 表单字段：归属数字员工、范围类型与引用、巡检周期、冷却 / 配额、动作策略与
- * 触发关键词。CAS 版本号在编辑模式随表单回显，提交时随更新请求带上。
+ * 表单字段：归属数字员工、范围类型与引用、巡检周期、冷却 / 配额、动作策略、
+ * 触发关键词，以及加固项（单轮工作项上限、静默 NO_REPLY、连续无发现降级阈值、
+ * 零 Token 预检门控）与草稿职责重叠检测。CAS 版本号在编辑模式随表单回显。
  */
 import { useEffect, useState } from 'react';
 import {
@@ -16,13 +17,20 @@ import {
   Space,
   message,
 } from 'antd';
+import { RadarChartOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { employeeDutyApi } from './api';
 import { showApiError } from '../../utils/error';
 import { ACTION_TYPE_LABELS, SCOPE_LABELS } from './labels';
+import { useDutyHardeningCopy } from './duty-hardening-copy';
+import CharterHardeningFields, { type PrecheckKindChoice } from './CharterHardeningFields';
+import DutyOverlapAlert from './DutyOverlapAlert';
 import type {
+  CheckDutyOverlapPayload,
+  CheckDutyOverlapResponse,
   DutyActionConfig,
   DutyActionType,
+  DutyPrecheckConfig,
   DutyScopeType,
   EmployeeDutyCharter,
 } from './types';
@@ -51,11 +59,20 @@ interface FormValues {
   targetUserId?: number;
   skillKey?: string;
   skillArgs?: string;
+  maxWorkItemsPerRound: number;
+  quietReplyEnabled: boolean;
+  noopStepdownThreshold: number;
+  resetNoopCounter?: boolean;
+  precheckKind: PrecheckKindChoice;
+  precheckUrl?: string;
+  precheckTimeoutMs?: number;
+  precheckMaxBacklog?: number;
   enabled: boolean;
 }
 
 const SCOPE_OPTIONS: DutyScopeType[] = ['project', 'skill', 'queue', 'global_readonly'];
 const ACTION_OPTIONS: DutyActionType[] = ['notify', 'create_work_item', 'run_skill'];
+const UUID_SHAPE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** 解析技能入参 JSON；空串返回 undefined，非法 JSON 抛错交由表单提示。 */
 function parseSkillArgs(raw?: string): Record<string, unknown> | undefined {
@@ -73,6 +90,69 @@ function parseSkillArgs(raw?: string): Record<string, unknown> | undefined {
   return parsed as Record<string, unknown>;
 }
 
+function splitKeywords(raw?: string): string[] {
+  return (raw ?? '')
+    .split(',')
+    .map((k) => k.trim())
+    .filter(Boolean);
+}
+
+function buildActionConfig(values: FormValues): DutyActionConfig {
+  const actionConfig: DutyActionConfig = { actionType: values.actionType };
+  if (values.actionType === 'notify') {
+    if (values.targetUserId != null && Number.isFinite(values.targetUserId)) {
+      actionConfig.target = { userId: values.targetUserId };
+    }
+    if (values.notifyTitle || values.notifySummary) {
+      actionConfig.template = { title: values.notifyTitle, summary: values.notifySummary };
+    }
+  } else if (values.actionType === 'create_work_item') {
+    if (values.notifyTitle || values.notifySummary) {
+      actionConfig.template = { title: values.notifyTitle, summary: values.notifySummary };
+    }
+  } else {
+    actionConfig.target = { skillKey: values.skillKey?.trim() };
+    const args = parseSkillArgs(values.skillArgs);
+    if (args) actionConfig.params = args;
+  }
+  return actionConfig;
+}
+
+function buildPrecheckConfig(values: FormValues): DutyPrecheckConfig | null {
+  if (values.precheckKind === 'http_health') {
+    return {
+      kind: 'http_health',
+      url: values.precheckUrl?.trim(),
+      timeoutMs: values.precheckTimeoutMs ?? 3000,
+    };
+  }
+  if (values.precheckKind === 'backlog_threshold') {
+    return {
+      kind: 'backlog_threshold',
+      maxBacklog: values.precheckMaxBacklog ?? 0,
+    };
+  }
+  return null;
+}
+
+function buildOverlapPayload(
+  values: Partial<FormValues>,
+  initial: EmployeeDutyCharter | null,
+): CheckDutyOverlapPayload {
+  const keywords = splitKeywords(values.keywords);
+  const trimmedEmp = values.employeeId?.trim();
+  return {
+    excludeCharterId: initial?.id,
+    employeeId: trimmedEmp && UUID_SHAPE_RE.test(trimmedEmp) ? trimmedEmp : undefined,
+    scopeType: values.scopeType ?? 'project',
+    scopeRef: values.scopeRef?.trim() || null,
+    name: values.name?.trim() || undefined,
+    title: values.notifyTitle?.trim() || undefined,
+    description: values.notifySummary?.trim() || undefined,
+    triggerConditions: keywords.length > 0 ? { keywords } : undefined,
+  };
+}
+
 export default function CharterFormModal({
   open,
   initial,
@@ -80,16 +160,25 @@ export default function CharterFormModal({
   onSubmitted,
 }: CharterFormModalProps) {
   const { t } = useTranslation();
+  const copy = useDutyHardeningCopy();
   const [form] = Form.useForm<FormValues>();
   const [busy, setBusy] = useState(false);
+  const [checkingOverlap, setCheckingOverlap] = useState(false);
+  const [overlapResult, setOverlapResult] = useState<CheckDutyOverlapResponse | null>(null);
 
   const scopeType = Form.useWatch('scopeType', form);
   const actionType = Form.useWatch('actionType', form);
+  const precheckKind = Form.useWatch('precheckKind', form) ?? 'none';
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setOverlapResult(null);
+      return;
+    }
+    setOverlapResult(null);
     const conditions = initial?.triggerConditions ?? {};
     const config = initial?.actionConfig ?? { actionType: 'notify' as DutyActionType };
+    const precheck = initial?.precheckConfig ?? null;
     const skillArgs = config.params && Object.keys(config.params).length > 0
       ? JSON.stringify(config.params, null, 2)
       : '';
@@ -109,69 +198,61 @@ export default function CharterFormModal({
       targetUserId: config.target?.userId,
       skillKey: config.target?.skillKey ?? '',
       skillArgs,
+      maxWorkItemsPerRound: initial?.maxWorkItemsPerRound ?? 3,
+      quietReplyEnabled: initial?.quietReplyEnabled ?? false,
+      noopStepdownThreshold: initial?.noopStepdownThreshold ?? 10,
+      resetNoopCounter: false,
+      precheckKind: precheck?.kind ?? 'none',
+      precheckUrl: precheck?.url ?? '',
+      precheckTimeoutMs: precheck?.timeoutMs ?? 3000,
+      precheckMaxBacklog: precheck?.maxBacklog ?? 0,
       enabled: initial?.enabled ?? true,
     });
   }, [open, initial, form]);
 
-  const scopeOptions = SCOPE_OPTIONS.map((value) => ({
-    value,
-    label: t(SCOPE_LABELS[value]),
-  }));
-  const actionOptions = ACTION_OPTIONS.map((value) => ({
-    value,
-    label: t(ACTION_TYPE_LABELS[value]),
-  }));
+  const scopeOptions = SCOPE_OPTIONS.map((value) => ({ value, label: t(SCOPE_LABELS[value]) }));
+  const actionOptions = ACTION_OPTIONS.map((value) => ({ value, label: t(ACTION_TYPE_LABELS[value]) }));
+
+  const handleCheckOverlap = async () => {
+    if (typeof employeeDutyApi.checkOverlap !== 'function') return;
+    setCheckingOverlap(true);
+    try {
+      const payload = buildOverlapPayload(form.getFieldsValue(), initial);
+      const result = await employeeDutyApi.checkOverlap(payload);
+      setOverlapResult(result);
+    } catch (err) {
+      showApiError(err, copy.overlapFailed);
+    } finally {
+      setCheckingOverlap(false);
+    }
+  };
 
   const handleSubmit = async () => {
     setBusy(true);
     try {
       const values = await form.validateFields();
-      const keywords = values.keywords
-        .split(',')
-        .map((k) => k.trim())
-        .filter(Boolean);
-
-      const actionConfig: DutyActionConfig = { actionType: values.actionType };
-  if (values.actionType === 'notify') {
-        if (values.targetUserId != null && Number.isFinite(values.targetUserId)) {
-          actionConfig.target = { userId: values.targetUserId };
-        }
-        if (values.notifyTitle || values.notifySummary) {
-          actionConfig.template = {
-            title: values.notifyTitle,
-            summary: values.notifySummary,
-          };
-        }
-      } else if (values.actionType === 'create_work_item') {
-        if (values.notifyTitle || values.notifySummary) {
-          actionConfig.template = {
-            title: values.notifyTitle,
-            summary: values.notifySummary,
-          };
-        }
-      } else {
-        actionConfig.target = { skillKey: values.skillKey?.trim() };
-        const args = parseSkillArgs(values.skillArgs);
-        if (args) actionConfig.params = args;
-      }
-
       const payload = {
         name: values.name.trim(),
         employeeId: values.employeeId,
         scopeType: values.scopeType,
         scopeRef: values.scopeRef?.trim() || undefined,
         intervalMinutes: values.intervalMinutes,
-        triggerConditions: { keywords },
-        actionConfig,
+        triggerConditions: { keywords: splitKeywords(values.keywords) },
+        actionConfig: buildActionConfig(values),
         cooldownMinutes: values.cooldownMinutes,
         maxRunsPerHour: values.maxRunsPerHour,
         budgetQuotaLimit: values.budgetQuotaLimit ?? null,
+        maxWorkItemsPerRound: values.maxWorkItemsPerRound ?? 3,
+        quietReplyEnabled: Boolean(values.quietReplyEnabled),
+        noopStepdownThreshold: values.noopStepdownThreshold ?? 10,
+        precheckConfig: buildPrecheckConfig(values),
         enabled: values.enabled,
       };
       if (initial) {
         await employeeDutyApi.update(initial.id, {
           ...payload,
           expectedVersion: initial.version,
+          ...(values.resetNoopCounter ? { resetNoopCounter: true } : {}),
         });
         message.success(t('employeeDuty.msg.updated'));
       } else {
@@ -191,19 +272,30 @@ export default function CharterFormModal({
       open={open}
       title={initial ? t('employeeDuty.form.titleEdit') : t('employeeDuty.form.titleCreate')}
       onCancel={onClose}
+      width={620}
       destroyOnHidden
       footer={
-        <Space>
-          <Button onClick={onClose}>{t('employeeDuty.form.cancel')}</Button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <Button
-            type="primary"
-            loading={busy}
-            data-testid="duty-charter-form-submit"
-            onClick={handleSubmit}
+            icon={<RadarChartOutlined />}
+            loading={checkingOverlap}
+            data-testid="duty-charter-check-overlap"
+            onClick={() => void handleCheckOverlap()}
           >
-            {t('employeeDuty.form.submit')}
+            {checkingOverlap ? copy.overlapChecking : copy.checkOverlapBtn}
           </Button>
-        </Space>
+          <Space>
+            <Button onClick={onClose}>{t('employeeDuty.form.cancel')}</Button>
+            <Button
+              type="primary"
+              loading={busy}
+              data-testid="duty-charter-form-submit"
+              onClick={handleSubmit}
+            >
+              {t('employeeDuty.form.submit')}
+            </Button>
+          </Space>
+        </div>
       }
     >
       <Form form={form} layout="vertical" preserve={false}>
@@ -313,6 +405,15 @@ export default function CharterFormModal({
             </Form.Item>
           </>
         )}
+
+        <CharterHardeningFields
+          precheckKind={precheckKind}
+          consecutiveNoopRuns={initial?.consecutiveNoopRuns ?? 0}
+          isEdit={Boolean(initial)}
+        />
+
+        <DutyOverlapAlert result={overlapResult} />
+
         <Form.Item label={t('employeeDuty.form.enabled')} name="enabled" valuePropName="checked">
           <Switch />
         </Form.Item>

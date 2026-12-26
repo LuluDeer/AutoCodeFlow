@@ -6,7 +6,12 @@
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Empty, Space, Tabs } from 'antd';
-import { ArrowLeftOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import {
+  ArrowLeftOutlined,
+  MessageOutlined,
+  ReloadOutlined,
+  SafetyCertificateOutlined,
+} from '@ant-design/icons';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { message } from '../utils/toast';
@@ -24,7 +29,9 @@ import {
   showApiError,
 } from '../utils/error';
 import { useRaceGuard } from '../utils/raceGuard';
+import { employeeWorkbenchHash } from '../routes/workbench-employee-link';
 import PageHeader from '../components/PageHeader';
+import PageSkeleton from '../components/PageSkeleton';
 import StateError from '../components/StateError';
 import { type EmployeeInfoValues } from './employee-detail/EmployeeInfoForm';
 import EmployeeDecisionBadge from './employee-detail/EmployeeDecisionBadge';
@@ -42,6 +49,9 @@ import EmployeeLifecyclePanel from './employee-detail/EmployeeLifecyclePanel';
 import EmployeeReactivateAction from './employee-detail/EmployeeReactivateAction';
 import { EmployeeEnvBindingsPanel } from './employees/EmployeeEnvBindingsPanel';
 const EmployeePreflightDrawer = lazy(() => import('./employees/EmployeePreflightDrawer'));
+const EmployeeEvolutionProposalsPanel = lazy(
+  () => import('../components/employee/EmployeeEvolutionProposalsPanel'),
+);
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 import '../styles/detail-pages-v5.css';
@@ -64,6 +74,7 @@ const EMP_DETAIL_TABS = [
   'audit',
   'roleMemories',
   'archives',
+  'evolution',
 ] as const;
 type EmployeeDetailTabKey = (typeof EMP_DETAIL_TABS)[number];
 
@@ -364,6 +375,20 @@ export default function EmployeeDetailPage() {
         <EmployeeSessionArchivesPanel key={`archives-${id}`} employeeId={id} />
       ) : null,
     },
+    {
+      key: 'evolution',
+      label: isEn ? 'Self-Evolution' : '自进化提案',
+      children: employee ? (
+        <Suspense fallback={<PageSkeleton />}>
+          <EmployeeEvolutionProposalsPanel
+            key={`evolution-${employee.id}`}
+            employeeId={employee.id}
+            archived={archived}
+            onStaged={refreshAfterMutation}
+          />
+        </Suspense>
+      ) : null,
+    },
   ];
 
   if (notFound) {
@@ -408,6 +433,18 @@ export default function EmployeeDetailPage() {
             <Button icon={<ReloadOutlined />} onClick={refreshAfterMutation} loading={loading}>
               {t('empDetail.refresh')}
             </Button>
+            {id && (
+              <Button
+                type="primary"
+                icon={<MessageOutlined />}
+                disabled={archived}
+                title={archived ? t('empDetail.archivedNotice') : undefined}
+                data-testid="employee-chat-workbench-btn"
+                onClick={() => nav(`/workbench${employeeWorkbenchHash(employee?.id ?? id)}`)}
+              >
+                {isEn ? 'Chat in Workbench' : '在工作台对话'}
+              </Button>
+            )}
           </Space>
         }
       />

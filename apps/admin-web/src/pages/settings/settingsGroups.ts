@@ -14,18 +14,19 @@ export interface SettingsGroupDef {
 }
 
 export const SETTINGS_GROUPS: readonly SettingsGroupDef[] = [
-  { key: 'platform', tabKeys: ['config', 'ai', 'agent-trigger', 'web-search', 'agent-hooks'] },
+  { key: 'platform', tabKeys: ['config', 'ai', 'agent-trigger', 'web-search', 'agent-hooks', 'runtime-ops'] },
   { key: 'billing', tabKeys: ['token', 'event-subscriptions', 'price', 'channel-routes'] },
   { key: 'security', tabKeys: ['security', 'api-keys', 'telemetry', 'tool-permissions'] },
 ];
 
-/** 所有 `?tab=` 值 → 一级分组（既有 9 个深链一个不改，新增 4 个按语义归组）。 */
+/** 所有 `?tab=` 值 → 一级分组（既有 9 个深链一个不改，新增 Tab 按语义归组）。 */
 export const SETTINGS_GROUP_OF: Readonly<Record<string, SettingsGroupKey | undefined>> = {
   config: 'platform',
   ai: 'platform',
   'agent-trigger': 'platform',
   'web-search': 'platform',
   'agent-hooks': 'platform',
+  'runtime-ops': 'platform',
   token: 'billing',
   'event-subscriptions': 'billing',
   price: 'billing',
