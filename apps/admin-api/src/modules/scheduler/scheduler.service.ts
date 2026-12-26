@@ -4191,6 +4191,13 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
                 // 一次任务行（修前回调一次 + enqueue 内 N8 一次 = 2 次整行）。
                 await this.enqueue(latest, "fixed_rate", fireTime, latest);
               }
+            } catch (err: unknown) {
+              this.logger.error(
+                `Fixed_rate task "${task.name}" (${taskId}) tick failed: ${
+                  err instanceof Error ? err.message : String(err)
+                }`,
+                err instanceof Error ? err.stack : undefined,
+              );
             } finally {
               this.runningTasks.delete(taskId);
             }
@@ -4281,6 +4288,13 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
               // C6：本拍已读过该行（上面的投影读取）⇒ 作为 freshTask 下沉，
               // 单次 cron 触发只查一次任务行（修前 2 次整行水合）。
               await this.enqueue(latest, "cron", fireTime, latest);
+            } catch (err: unknown) {
+              this.logger.error(
+                `Cron task "${task.name}" (${taskId}) tick failed: ${
+                  err instanceof Error ? err.message : String(err)
+                }`,
+                err instanceof Error ? err.stack : undefined,
+              );
             } finally {
               this.runningTasks.delete(taskId);
             }

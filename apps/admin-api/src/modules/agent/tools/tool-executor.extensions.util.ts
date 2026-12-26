@@ -96,6 +96,16 @@ export async function tryConsumeDurableApprovalIfNeeded(
   ) {
     return { verdict: args.verdict, durableApprovalId: null };
   }
+  // 逐工具人工闸（approvalRequired）、持久化副作用（effectBound=persisted）及可执行代码源闸
+  // 永不交由持久化票据放行。
+  if (
+    args.verdict.spec.approvalRequired === true ||
+    args.verdict.spec.effectBound === "persisted" ||
+    args.verdict.approvalCause === "approval_required" ||
+    args.verdict.approvalCause === "executable_source"
+  ) {
+    return { verdict: args.verdict, durableApprovalId: null };
+  }
   const ctxJson = (args.session.contextJson ?? {}) as Record<string, unknown>;
   const match = await ports.durableApprovals
     .tryConsumeMatch({
@@ -103,6 +113,7 @@ export async function tryConsumeDurableApprovalIfNeeded(
       employeeId: trimNonEmptyString(ctxJson.employeeId),
       projectId: resolveSessionProjectId(args.session),
       toolName: args.toolName,
+      toolTier: args.verdict.spec.tier,
       args: args.toolArgs ?? {},
       policyFingerprint: args.currentPolicyFingerprint,
       isSubagent: Boolean(args.session.parentSessionId),

@@ -63,6 +63,18 @@ import { SystemConfigService } from "../config/config.service";
 const GRAPH_LOCK_PREFIX = "orchgraph:";
 const GRAPH_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext($1))";
 
+function isArchivedOrchestrationNode(
+  node: Pick<OrchestrationNode, "config"> | null | undefined,
+): boolean {
+  const cfg = node?.config;
+  return (
+    typeof cfg === "object" &&
+    cfg !== null &&
+    !Array.isArray(cfg) &&
+    (cfg as Record<string, unknown>).__archived === true
+  );
+}
+
 /**
  * P4-A 编排图定义与运行实例的服务面。
  *
@@ -154,7 +166,7 @@ export class OrchestrationService {
     if (!graph) {
       throw new AppError(ErrorCode.ORCH_GRAPH_NOT_FOUND, { graphId: id });
     }
-    const [nodes, edges] = await Promise.all([
+    const [rawNodes, rawEdges] = await Promise.all([
       this.nodes().find({
         where: { graphId: id },
         order: { createdAt: "ASC", id: "ASC" },
@@ -164,6 +176,18 @@ export class OrchestrationService {
         order: { createdAt: "ASC", id: "ASC" },
       }),
     ]);
+    const nodes = rawNodes.filter((node) => !isArchivedOrchestrationNode(node));
+    const archivedNodeIds = new Set(
+      rawNodes.filter(isArchivedOrchestrationNode).map((node) => node.id),
+    );
+    const edges =
+      archivedNodeIds.size === 0
+        ? rawEdges
+        : rawEdges.filter(
+            (edge) =>
+              !archivedNodeIds.has(edge.fromNodeId) &&
+              !archivedNodeIds.has(edge.toNodeId),
+          );
     return {
       id: graph.id,
       name: graph.name,
@@ -308,7 +332,12 @@ export class OrchestrationService {
         nodes.findOne({ where: { id: dto.fromNodeId, graphId } }),
         nodes.findOne({ where: { id: dto.toNodeId, graphId } }),
       ]);
-      if (!from || !to) {
+      if (
+        !from ||
+        !to ||
+        isArchivedOrchestrationNode(from) ||
+        isArchivedOrchestrationNode(to)
+      ) {
         throw new AppError(ErrorCode.ORCH_NODE_NOT_FOUND, {
           graphId,
           fromNodeId: dto.fromNodeId,
@@ -418,16 +447,28 @@ export class OrchestrationService {
       });
     }
 
-    const [nodes, edges] = await Promise.all([
+    const [rawNodes, rawEdges] = await Promise.all([
       this.nodes().find({
         where: { graphId },
         order: { createdAt: "ASC", nodeKey: "ASC" },
       }),
       this.edges().find({ where: { graphId } }),
     ]);
+    const nodes = rawNodes.filter((node) => !isArchivedOrchestrationNode(node));
     if (nodes.length === 0) {
       throw new AppError(ErrorCode.ORCH_GRAPH_NO_ROOT, { graphId });
     }
+    const archivedNodeIds = new Set(
+      rawNodes.filter(isArchivedOrchestrationNode).map((node) => node.id),
+    );
+    const edges =
+      archivedNodeIds.size === 0
+        ? rawEdges
+        : rawEdges.filter(
+            (edge) =>
+              !archivedNodeIds.has(edge.fromNodeId) &&
+              !archivedNodeIds.has(edge.toNodeId),
+          );
 
     // 决定性：created_at ASC, node_key ASC；多根时恒取第一个。
     const ordered = [...nodes].sort((a, b) => {

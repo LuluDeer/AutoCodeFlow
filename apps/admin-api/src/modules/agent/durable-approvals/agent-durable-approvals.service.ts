@@ -6,6 +6,7 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, Repository } from "typeorm";
 
@@ -19,14 +20,19 @@ import { sanitizeSecrets } from "../../../common/utils/sanitize-secrets.util";
 import { AuditService } from "../../audit/audit.service";
 import { UserRole } from "../../users/entities/user.entity";
 import { AgentBoundaryService } from "../boundary/agent-boundary.service";
-import { computeApprovalPolicyFingerprint } from "../runtime/agent-approvals.service";
+import type { AgentToolTier } from "../entities/agent-tool-call.entity";
+import { isApprovalSelfDecision } from "../runtime/agent-approval-wakeup.service";
+import {
+  computeApprovalPolicyFingerprint,
+  SESSION_SCOPE_EXCLUDED_TOOLS,
+} from "../runtime/agent-approvals.service";
 import {
   canOperateAgentSession,
   resolveViewerUserId,
   viewerOwnerTokens,
 } from "../runtime/agent-session-ownership";
 import { AgentSessionService } from "../runtime/agent-session.service";
-import { AGENT_TOOL_BY_NAME } from "../tools/tool-registry";
+import { AGENT_TOOL_BY_NAME, type AgentToolSpec } from "../tools/tool-registry";
 import {
   buildDurableApprovalPattern,
   isDurableApprovalPatternError,
@@ -69,6 +75,8 @@ export interface TryConsumeDurableApprovalContext {
   employeeId?: string | null;
   projectId?: string | null;
   toolName: string;
+  /** 可选由执行器边界透传的工具分级（仅允许收紧为 session-only，绝不降级未知或 dangerous 工具）。 */
+  toolTier?: AgentToolTier | null;
   args?: Record<string, unknown> | null;
   policyFingerprint?: string | null;
   /** 为 true 时严禁消费跨会话（employee / project）票据。 */
@@ -81,6 +89,8 @@ export interface TryConsumeDurableApprovalContext {
 export type DurableApprovalConsumeDenialReason =
   | "unsafe_pattern"
   | "hard_disabled_tool"
+  | "ineligible_tool"
+  | "cosign_required"
   | "policy_fingerprint_unreadable"
   | "subagent_cross_session_blocked"
   | "no_active_match";
@@ -236,6 +246,8 @@ export class AgentDurableApprovalsService {
     private readonly boundary?: AgentBoundaryService | null,
     @Optional()
     private readonly audit?: AuditService | null,
+    @Optional()
+    private readonly config?: ConfigService | null,
   ) {}
 
   /** 签发一张有界的同类持久化审批票据。 */
@@ -277,9 +289,20 @@ export class AgentDurableApprovalsService {
         `工具 ${pattern.toolName} 已被永久禁用，禁止签发持久化审批票据`,
       );
     }
-    const isDangerous = spec
-      ? spec.tier === "dangerous"
-      : dto.toolTier === "dangerous";
+    const ineligibleReason = this.getIneligibleToolReason(
+      pattern.toolName,
+      spec,
+    );
+    if (ineligibleReason) {
+      throw new BadRequestException(ineligibleReason);
+    }
+    // 未知/外部/MCP 工具一律按 session-only 对待，绝不信任调用方传入的 dto.toolTier 降级放宽
+    if (!spec && dto.scopeType !== "session") {
+      throw new BadRequestException(
+        `未知或外部/MCP 工具（${pattern.toolName}）仅允许签发 session 作用域持久化审批票据，禁止跨会话（${dto.scopeType}）签发`,
+      );
+    }
+    const isDangerous = spec?.tier === "dangerous";
     if (isDangerous && dto.scopeType !== "session") {
       throw new BadRequestException(
         `禁止对 dangerous 级别工具（${pattern.toolName}）签发跨会话（${dto.scopeType}）持久化审批票据`,
@@ -297,6 +320,15 @@ export class AgentDurableApprovalsService {
 
     // 5. 属主 / 管理员权限收窄校验
     await this.assertCanManageScope(dto.scopeType, scopeId, actor);
+
+    // 6. 四眼原则（blockSelfApproval / isApprovalSelfDecision）与多人会签（requiredApprovers >= 2）防护
+    await this.assertGrantFourEyesAndCosign(
+      dto.scopeType,
+      scopeId,
+      pattern.toolName,
+      actor,
+      actorId,
+    );
     recordOwnershipAssertion(DURABLE_APPROVAL_OWNERSHIP_RESOURCE, "write");
 
     const sanitizedReason = this.sanitizeReason(dto.reason);
@@ -362,6 +394,14 @@ export class AgentDurableApprovalsService {
         message: `工具 ${trimmedTool} 已被永久禁用`,
       };
     }
+    const earlyIneligible = this.getIneligibleToolReason(trimmedTool, spec);
+    if (earlyIneligible) {
+      return {
+        matched: false,
+        deniedReason: "ineligible_tool",
+        message: earlyIneligible,
+      };
+    }
 
     const pattern = buildDurableApprovalPattern(ctx.toolName, ctx.args ?? {});
     if (isDurableApprovalPatternError(pattern)) {
@@ -369,6 +409,26 @@ export class AgentDurableApprovalsService {
         matched: false,
         deniedReason: "unsafe_pattern",
         message: pattern.reason,
+      };
+    }
+
+    const patternSpec = AGENT_TOOL_BY_NAME.get(pattern.toolName);
+    if (patternSpec?.hardDisabled) {
+      return {
+        matched: false,
+        deniedReason: "hard_disabled_tool",
+        message: `工具 ${pattern.toolName} 已被永久禁用`,
+      };
+    }
+    const patternIneligible = this.getIneligibleToolReason(
+      pattern.toolName,
+      patternSpec,
+    );
+    if (patternIneligible) {
+      return {
+        matched: false,
+        deniedReason: "ineligible_tool",
+        message: patternIneligible,
       };
     }
 
@@ -399,18 +459,31 @@ export class AgentDurableApprovalsService {
       effectiveFingerprint = null;
     }
 
+    // 多人会签闸（requiredApprovers >= 2）：存在待会签审批单时，禁止消费任何作用域的持久化票据
+    const sessionId = ctx.sessionId.trim();
+    if (await this.hasPendingCosignApproval(sessionId, pattern.toolName)) {
+      return {
+        matched: false,
+        deniedReason: "cosign_required",
+        message:
+          "该会话存在需多人会签（requiredApprovers >= 2）的待审批单，禁止消费持久化审批票据",
+      };
+    }
+
     const isSubagent = Boolean(ctx.isSubagent);
-    const isDangerous = spec?.tier === "dangerous";
+    const isUnknownTool = !patternSpec;
+    const isDangerous =
+      patternSpec?.tier === "dangerous" || ctx.toolTier === "dangerous";
 
     const scopes: Array<{
       scopeType: DurableApprovalScopeType;
       scopeId: string;
-    }> = [{ scopeType: "session", scopeId: ctx.sessionId.trim() }];
+    }> = [{ scopeType: "session", scopeId: sessionId }];
 
     const hasCrossSessionContext =
       isUuidShape(ctx.employeeId) || isUuidShape(ctx.projectId);
 
-    if (!isSubagent && !isDangerous) {
+    if (!isSubagent && !isUnknownTool && !isDangerous) {
       if (isUuidShape(ctx.employeeId)) {
         scopes.push({
           scopeType: "employee",
@@ -808,6 +881,113 @@ export class AgentDurableApprovalsService {
     const trimmed = reason.trim();
     if (!trimmed) return null;
     return sanitizeSecrets(trimmed, { maxLength: 300 }).slice(0, 300);
+  }
+
+  private getIneligibleToolReason(
+    toolName: string,
+    spec: AgentToolSpec | undefined,
+  ): string | null {
+    if (SESSION_SCOPE_EXCLUDED_TOOLS.has(toolName)) {
+      return `工具 ${toolName} 在显式排除清单中，禁止签发或消费持久化审批票据`;
+    }
+    if (spec?.approvalRequired === true) {
+      return `工具 ${toolName} 声明了逐工具人工审批闸（approvalRequired），禁止签发或消费持久化审批票据`;
+    }
+    if (spec?.effectBound === "persisted") {
+      return `工具 ${toolName} 具有持久化副作用（effectBound=persisted），禁止签发或消费持久化审批票据`;
+    }
+    return null;
+  }
+
+  private async loadSessionCreatedBy(
+    sessionId: string,
+  ): Promise<string | null> {
+    if (this.sessions) {
+      const session = await this.sessions.findById(sessionId);
+      return session?.createdBy ?? null;
+    }
+    if (!this.dataSource) return null;
+    const rows = (await this.dataSource.query(
+      `SELECT "createdBy" FROM "agent_sessions" WHERE "id" = $1 LIMIT 1`,
+      [sessionId],
+    )) as Array<{ createdBy?: string | null }>;
+    return rows.length > 0 ? (rows[0].createdBy ?? null) : null;
+  }
+
+  private async hasPendingCosignApproval(
+    sessionId: string,
+    toolName: string,
+  ): Promise<boolean> {
+    if (!this.dataSource) return false;
+    try {
+      const rows = (await this.dataSource.query(
+        `SELECT 1
+         FROM "agent_approvals"
+         WHERE "sessionId" = $1
+           AND "toolName" = $2
+           AND "status" = 'pending'
+           AND "requiredApprovers" >= 2
+         LIMIT 1`,
+        [sessionId, toolName],
+      )) as unknown[];
+      return Array.isArray(rows) && rows.length > 0;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Pending cosign approval check failed (sessionId=${sessionId}, tool=${toolName}), failing closed: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return true;
+    }
+  }
+
+  private async assertGrantFourEyesAndCosign(
+    scopeType: DurableApprovalScopeType,
+    scopeId: string,
+    toolName: string,
+    actor: AuthUser,
+    actorId: number,
+  ): Promise<void> {
+    const blockSelfApproval =
+      this.config?.get<boolean>("agent.policy.blockSelfApproval") === true;
+
+    if (scopeType === "session") {
+      const sessionCreatedBy = await this.loadSessionCreatedBy(scopeId);
+      if (
+        isApprovalSelfDecision({
+          createdBy: sessionCreatedBy,
+          username: actor.username,
+          userId: actorId,
+          toolName,
+          config: this.config,
+        })
+      ) {
+        throw new ForbiddenException(
+          "四眼原则生效期间，禁止会话发起人自行签发会话持久化审批票据",
+        );
+      }
+      if (
+        blockSelfApproval &&
+        actor.role !== UserRole.ADMIN &&
+        !sessionCreatedBy
+      ) {
+        throw new ForbiddenException(
+          "已启用四眼原则（blockSelfApproval），无法确认会话发起人身份时禁止非管理员签发会话持久化审批票据",
+        );
+      }
+      if (await this.hasPendingCosignApproval(scopeId, toolName)) {
+        throw new ForbiddenException(
+          "该会话存在需多人会签（requiredApprovers >= 2）的待审批单，禁止签发单人持久化审批票据绕过会签",
+        );
+      }
+      return;
+    }
+
+    if (blockSelfApproval && actor.role !== UserRole.ADMIN) {
+      throw new ForbiddenException(
+        "已启用四眼原则（blockSelfApproval），非管理员禁止自行签发跨会话持久化审批票据",
+      );
+    }
   }
 
   private async assertCanManageScope(

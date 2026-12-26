@@ -62,6 +62,14 @@ import {
   GuardrailRuleViewDto,
 } from "./dto/guardrail-view.dto";
 
+/** 单窗口正则扫描上限（20000 字符）与跨窗重叠宽度（512 字符），防止边界切片逃逸。 */
+const EVALUATE_WINDOW_SIZE = MAX_EVALUATE_TEXT_LENGTH;
+const EVALUATE_WINDOW_OVERLAP = 512;
+const EVALUATE_WINDOW_STEP = EVALUATE_WINDOW_SIZE - EVALUATE_WINDOW_OVERLAP;
+/** 文本评估硬上限（500000 字符）：超限按 fail-closed 拦截，绝不静默截断放行。 */
+export const MAX_EVALUATE_HARD_CEILING = 500_000;
+const SYSTEM_CEILING_POLICY_ID = "00000000-0000-0000-0000-000000000000";
+
 /** 编译后的规则展开单元（keyword / regex / pii 子项 / secret 子项）。 */
 interface ResolvedRuleUnit {
   pattern: string;
@@ -98,10 +106,12 @@ interface ResolvedPolicy {
  *  - 命中记录分页查询（管理员）。
  *
  * 安全口径：
- *  - 评估文本截断到 `MAX_EVALUATE_TEXT_LENGTH`（20000 字符）；
+ *  - 文本按 `MAX_EVALUATE_TEXT_LENGTH`（20000 字符）分窗 + 512 字符重叠扫描，
+ *    消除 20KB 前缀绕过与静默截断；超过 `MAX_EVALUATE_HARD_CEILING`（500000 字符）
+ *    按 fail-closed 直接拦截（`action: "block"`）；
  *  - 规则 pattern 上限 200 字符，regex 在创建 / 更新时编译校验；
  *  - excerpt 只保留脱敏后片段（≤500 字符），不落原文；
- *  - 正则执行基于 JS 引擎（无回溯超时），依赖长度上限控制最坏耗时。
+ *  - 正则执行基于 JS 引擎（无回溯超时），单窗长度上限控制最坏耗时。
  */
 @Injectable()
 export class GuardrailsService implements OnModuleInit {
@@ -342,7 +352,8 @@ export class GuardrailsService implements OnModuleInit {
       const createdAt = new Date();
       const entities = result.hits.map((hit) =>
         this.hits.create({
-          policyId: hit.policyId,
+          policyId:
+            hit.policyId === SYSTEM_CEILING_POLICY_ID ? null : hit.policyId,
           policyName: hit.policyName,
           direction: dto.direction,
           action: hit.action,
@@ -379,10 +390,10 @@ export class GuardrailsService implements OnModuleInit {
   ): Promise<GuardrailEvaluateResultDto> {
     this.assertEvaluateDirection(direction);
     const original = typeof rawText === "string" ? rawText : "";
-    const text =
-      original.length > MAX_EVALUATE_TEXT_LENGTH
-        ? original.slice(0, MAX_EVALUATE_TEXT_LENGTH)
-        : original;
+    if (original.length > MAX_EVALUATE_HARD_CEILING) {
+      return this.buildCeilingBlockedResult(original);
+    }
+    const text = original;
 
     const enabled = await this.loadEnabledPolicies();
     const matching = enabled.filter(
@@ -434,7 +445,12 @@ export class GuardrailsService implements OnModuleInit {
           });
           if (policy.action === "redact") {
             const redacted = this.maskText(working, unit);
-            if (redacted.matched) working = redacted.masked;
+            if (redacted.matched) {
+              working = redacted.masked;
+              if (working.length > MAX_EVALUATE_HARD_CEILING) {
+                return this.buildCeilingBlockedResult(original);
+              }
+            }
           }
         }
       }
@@ -455,6 +471,28 @@ export class GuardrailsService implements OnModuleInit {
     const blocked = action === "block";
     const output = !blocked && action === "redact" ? working : text;
     return { action, blocked, output, hits };
+  }
+
+  private buildCeilingBlockedResult(
+    original: string,
+  ): GuardrailEvaluateResultDto {
+    const excerpt =
+      `Text length (${original.length}) exceeds maximum evaluable ceiling ` +
+      `(${MAX_EVALUATE_HARD_CEILING}); blocked fail-closed.`;
+    return {
+      action: "block",
+      blocked: true,
+      output: original,
+      hits: [
+        {
+          policyId: SYSTEM_CEILING_POLICY_ID,
+          policyName: "system:max-evaluate-length",
+          action: "block",
+          ruleLabel: "guardrail:text_too_large",
+          excerpt: excerpt.slice(0, MAX_EXCERPT_LENGTH),
+        },
+      ],
+    };
   }
 
   /**
@@ -831,36 +869,72 @@ export class GuardrailsService implements OnModuleInit {
   // ── 内部：匹配与脱敏 ──────────────────────────────────────────────────
 
   /**
-   * 用单个规则单元扫描文本：收集全部匹配并替换为 replacement。
+   * 按有界重叠窗口（每窗 20000 字符、重叠 512 字符）扫描全文本，返回按原文偏移
+   * 排序并合并重叠区间后的全局命中列表；严格相邻而不重叠的命中保持各自独立。
+   */
+  private findUnitMatches(
+    text: string,
+    unit: ResolvedRuleUnit,
+  ): Array<{ start: number; end: number }> {
+    const spans: Array<{ start: number; end: number }> = [];
+    const scanSlice = (slice: string, offset: number): void => {
+      const regex = new RegExp(unit.pattern, unit.flags);
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(slice)) !== null) {
+        const full = match[0];
+        if (full.length === 0) {
+          regex.lastIndex = match.index + 1;
+          continue;
+        }
+        spans.push({
+          start: offset + match.index,
+          end: offset + match.index + full.length,
+        });
+      }
+    };
+
+    if (text.length <= EVALUATE_WINDOW_SIZE) {
+      scanSlice(text, 0);
+      return spans;
+    }
+
+    let windowStart = 0;
+    while (windowStart < text.length) {
+      const windowEnd = Math.min(
+        text.length,
+        windowStart + EVALUATE_WINDOW_SIZE,
+      );
+      scanSlice(text.slice(windowStart, windowEnd), windowStart);
+      if (windowEnd >= text.length) break;
+      windowStart += EVALUATE_WINDOW_STEP;
+    }
+
+    if (spans.length <= 1) return spans;
+
+    spans.sort((a, b) => a.start - b.start || b.end - a.end);
+    const merged: Array<{ start: number; end: number }> = [spans[0]];
+    for (let i = 1; i < spans.length; i += 1) {
+      const prev = merged[merged.length - 1];
+      const next = spans[i];
+      if (next.start < prev.end) {
+        if (next.end > prev.end) {
+          prev.end = next.end;
+        }
+      } else {
+        merged.push({ start: next.start, end: next.end });
+      }
+    }
+    return merged;
+  }
+
+  /**
+   * 用单个规则单元扫描文本：收集全部匹配并替换为 replacement（支持超 20KB 文本的有界重叠分窗拼接）。
    * 返回 masked（全部命中替换后的文本）与首个匹配在原文中的下标 / 长度。
    * 零长度匹配会被跳过，避免 exec 死循环。
    */
   private maskText(text: string, unit: ResolvedRuleUnit): MaskResult {
-    const regex = new RegExp(unit.pattern, unit.flags);
-    let masked = "";
-    let last = 0;
-    let matched = false;
-    let firstMatchIndex = -1;
-    let firstMatchLength = 0;
-    let match: RegExpExecArray | null;
-
-    while ((match = regex.exec(text)) !== null) {
-      const full = match[0];
-      if (full.length === 0) {
-        regex.lastIndex = match.index + 1;
-        continue;
-      }
-      if (!matched) {
-        matched = true;
-        firstMatchIndex = match.index;
-        firstMatchLength = full.length;
-      }
-      masked += text.slice(last, match.index);
-      masked += unit.replacement;
-      last = match.index + full.length;
-    }
-
-    if (!matched) {
+    const spans = this.findUnitMatches(text, unit);
+    if (spans.length === 0) {
       return {
         matched: false,
         masked: text,
@@ -868,8 +942,21 @@ export class GuardrailsService implements OnModuleInit {
         firstMatchLength: 0,
       };
     }
-    masked += text.slice(last);
-    return { matched: true, masked, firstMatchIndex, firstMatchLength };
+
+    const parts: string[] = [];
+    let last = 0;
+    for (const span of spans) {
+      parts.push(text.slice(last, span.start));
+      parts.push(unit.replacement);
+      last = span.end;
+    }
+    parts.push(text.slice(last));
+    return {
+      matched: true,
+      masked: parts.join(""),
+      firstMatchIndex: spans[0].start,
+      firstMatchLength: spans[0].end - spans[0].start,
+    };
   }
 
   /**
@@ -877,25 +964,18 @@ export class GuardrailsService implements OnModuleInit {
    * 供 excerpt 按原文下标安全切片。
    */
   private maskLengthPreserving(text: string, unit: ResolvedRuleUnit): string {
-    const regex = new RegExp(unit.pattern, unit.flags);
-    let out = "";
-    let last = 0;
-    let matched = false;
-    let match: RegExpExecArray | null;
+    const spans = this.findUnitMatches(text, unit);
+    if (spans.length === 0) return text;
 
-    while ((match = regex.exec(text)) !== null) {
-      const full = match[0];
-      if (full.length === 0) {
-        regex.lastIndex = match.index + 1;
-        continue;
-      }
-      matched = true;
-      out += text.slice(last, match.index);
-      out += full.replace(/[^\n\r]/g, "*");
-      last = match.index + full.length;
+    const parts: string[] = [];
+    let last = 0;
+    for (const span of spans) {
+      parts.push(text.slice(last, span.start));
+      parts.push(text.slice(span.start, span.end).replace(/[^\n\r]/g, "*"));
+      last = span.end;
     }
-    if (!matched) return text;
-    return out + text.slice(last);
+    parts.push(text.slice(last));
+    return parts.join("");
   }
 
   /**

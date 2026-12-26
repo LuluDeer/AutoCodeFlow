@@ -52,6 +52,27 @@ export class InboundTriggerDelivery {
   })
   payloadSummary: Record<string, unknown>;
 
+  @Column({
+    name: "raw_payload_redacted",
+    type: "jsonb",
+    nullable: true,
+  })
+  rawPayloadRedacted?: unknown | null;
+
+  @Column({
+    name: "headers_redacted",
+    type: "jsonb",
+    nullable: true,
+  })
+  headersRedacted?: Record<string, string> | null;
+
+  @Column({
+    name: "signature_verified",
+    type: "boolean",
+    nullable: true,
+  })
+  signatureVerified?: boolean | null;
+
   @Column({ name: "session_id", type: "uuid", nullable: true })
   sessionId: string | null;
 

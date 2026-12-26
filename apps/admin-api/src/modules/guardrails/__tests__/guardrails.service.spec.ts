@@ -731,7 +731,7 @@ describe("GuardrailsService", () => {
       expect(result.hits).toHaveLength(1);
     });
 
-    it("评估文本超过 20000 字符时截断，截断后的内容不参与匹配", async () => {
+    it("评估文本超过 20000 字符时分窗重叠扫描，拦截 20KB 之后及跨边界敏感串且不静默截断", async () => {
       const { service } = makeService([
         seedPolicy({
           id: P1,
@@ -740,10 +740,63 @@ describe("GuardrailsService", () => {
         }),
       ]);
 
-      const longText = "a".repeat(20000) + "sk-abc12345";
-      const result = await service.evaluateText("input", longText);
-      expect(result.action).toBe("allow");
-      expect(result.output).toHaveLength(20000);
+      // 20KB 之后的敏感串必须命中拦截（禁止 20KB 前缀绕过）
+      const tailSecretText = "a".repeat(20000) + "sk-abc12345";
+      const tailResult = await service.evaluateText("input", tailSecretText);
+      expect(tailResult.action).toBe("block");
+      expect(tailResult.blocked).toBe(true);
+      expect(tailResult.output).toBe(tailSecretText);
+      expect(tailResult.hits).toHaveLength(1);
+
+      // 跨越 20000 边界的敏感串同样必须命中
+      const boundarySecretText =
+        "a".repeat(19999) + "sk-boundary999" + "b".repeat(100);
+      const boundaryResult = await service.evaluateText(
+        "input",
+        boundarySecretText,
+      );
+      expect(boundaryResult.action).toBe("block");
+      expect(boundaryResult.blocked).toBe(true);
+
+      // 无命中的超长文本（≤500000）完整保留，绝不静默截断
+      const benignLongText = "a".repeat(25000);
+      const benignResult = await service.evaluateText("input", benignLongText);
+      expect(benignResult.action).toBe("allow");
+      expect(benignResult.output).toHaveLength(25000);
+    });
+
+    it("评估文本超过 20000 字符时对跨边界及尾部敏感串完整脱敏拼接且超硬上限 fail-closed 拦截", async () => {
+      const { service } = makeService([
+        seedPolicy({
+          id: P1,
+          action: "redact",
+          rules: [{ type: "secret" }],
+        }),
+      ]);
+
+      const longWithSecrets =
+        "a".repeat(19996) +
+        " sk-boundaryToken123 " +
+        "c".repeat(2000) +
+        " sk-tailSecret456 z";
+      const redactResult = await service.evaluateText(
+        "output",
+        longWithSecrets,
+      );
+      expect(redactResult.action).toBe("redact");
+      expect(redactResult.blocked).toBe(false);
+      expect(redactResult.output).toBe(
+        "a".repeat(19996) + " [REDACTED] " + "c".repeat(2000) + " [REDACTED] z",
+      );
+      expect(redactResult.output).not.toContain("sk-boundaryToken123");
+      expect(redactResult.output).not.toContain("sk-tailSecret456");
+
+      // 超过硬上限（500000 字符）按 fail-closed 直接拦截
+      const overCeiling = "x".repeat(500_001);
+      const ceilingResult = await service.evaluateText("input", overCeiling);
+      expect(ceilingResult.action).toBe("block");
+      expect(ceilingResult.blocked).toBe(true);
+      expect(ceilingResult.hits[0]?.ruleLabel).toBe("guardrail:text_too_large");
     });
 
     it("非法评估方向（直接调用 service）返回 400 GUARDRAIL_INVALID_RULE", async () => {

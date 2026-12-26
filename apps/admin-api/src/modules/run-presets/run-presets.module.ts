@@ -27,7 +27,8 @@ import { ExecutorModule } from "../executor/executor.module";
     TaskTemplateModule,
     ExecutorModule,
   ],
-  controllers: [RunPresetsController, RunPresetScheduleController],
+  // 静态路由控制器（GET /run-presets/schedules）必须注册在参数路由（GET /run-presets/:id）之前
+  controllers: [RunPresetScheduleController, RunPresetsController],
   providers: [RunPresetsService, RunPresetScheduleService],
   exports: [RunPresetsService],
 })

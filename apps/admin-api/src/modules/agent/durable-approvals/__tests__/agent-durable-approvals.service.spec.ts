@@ -144,7 +144,7 @@ describe("AgentDurableApprovalsService", () => {
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
 
-    // dangerous tool: cross-session rejected
+    // dangerous + approvalRequired tool (delete_application): rejected at ALL scopes
     await expect(
       svc.grant(
         {
@@ -157,12 +157,37 @@ describe("AgentDurableApprovalsService", () => {
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
 
-    // dangerous tool: session scope allowed
+    await expect(
+      svc.grant(
+        {
+          scopeType: "session",
+          scopeId: SESSION_ID,
+          toolName: "delete_application",
+          args: { id: PROJECT_ID },
+        },
+        ADMIN_USER,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    // dangerous tool without per-tool approvalRequired (delete_mutex_group):
+    // cross-session rejected, session scope allowed
+    await expect(
+      svc.grant(
+        {
+          scopeType: "employee",
+          scopeId: EMPLOYEE_ID,
+          toolName: "delete_mutex_group",
+          args: { id: PROJECT_ID },
+        },
+        ADMIN_USER,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
     const sessionDangerous = await svc.grant(
       {
         scopeType: "session",
         scopeId: SESSION_ID,
-        toolName: "delete_application",
+        toolName: "delete_mutex_group",
         args: { id: PROJECT_ID },
       },
       ADMIN_USER,
@@ -401,5 +426,119 @@ describe("AgentDurableApprovalsService", () => {
         resourceId: TICKET_ID,
       }),
     );
+  });
+
+  it("blocks approvalRequired, effectBound=persisted, excluded tools, unknown cross-session downgrade, four-eyes self-grant, and pending cosign bypass", async () => {
+    const { repo, raw } = makeRepoMock();
+    const sessions = {
+      findById: jest.fn().mockResolvedValue({
+        id: SESSION_ID,
+        createdBy: "user:alice",
+        assignedToUserId: null,
+      }),
+    } as unknown as AgentSessionService;
+    const dataSource = {
+      query: jest.fn().mockResolvedValue([]),
+    };
+    const config = {
+      get: jest.fn((key: string) =>
+        key === "agent.policy.blockSelfApproval" ? true : undefined,
+      ),
+    };
+    const svc = new AgentDurableApprovalsService(
+      repo,
+      dataSource as never,
+      sessions,
+      null,
+      null,
+      config as never,
+    );
+
+    // 1. approvalRequired / effectBound=persisted / excluded tools blocked in BOTH grant() and tryConsumeMatch()
+    for (const blockedTool of [
+      "sop_publish",
+      "update_task",
+      "create_task_from_template",
+      "delete_application",
+      "sop_draft",
+      "remember",
+      "dispatch_to_my_node",
+    ]) {
+      await expect(
+        svc.grant(
+          { scopeType: "session", scopeId: SESSION_ID, toolName: blockedTool },
+          ADMIN_USER,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      const consumeRes = await svc.tryConsumeMatch({
+        sessionId: SESSION_ID,
+        toolName: blockedTool,
+        policyFingerprint: FP_A,
+      });
+      expect(consumeRes.matched).toBe(false);
+      expect(consumeRes.deniedReason).toBe("ineligible_tool");
+    }
+
+    // 2. Unknown / MCP tool cannot be downgraded via caller-supplied dto.toolTier to cross-session
+    await expect(
+      svc.grant(
+        {
+          scopeType: "employee",
+          scopeId: EMPLOYEE_ID,
+          toolName: "mcp_custom_write",
+          toolTier: "write",
+        },
+        ADMIN_USER,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    // Unknown tool is session-only in tryConsumeMatch() (never queries employee/project scopes)
+    raw.query.mockResolvedValueOnce([[], 0]);
+    const unknownRes = await svc.tryConsumeMatch({
+      sessionId: SESSION_ID,
+      employeeId: EMPLOYEE_ID,
+      projectId: PROJECT_ID,
+      toolName: "mcp_custom_write",
+      toolTier: "write",
+      policyFingerprint: FP_A,
+    });
+    expect(unknownRes.matched).toBe(false);
+    expect(raw.query).toHaveBeenCalledTimes(1);
+    expect(raw.query.mock.calls[0][1][0]).toBe("session");
+
+    // 3. Four-eyes (blockSelfApproval=true): session creator alice CANNOT self-grant session ticket
+    await expect(
+      svc.grant(
+        { scopeType: "session", scopeId: SESSION_ID, toolName: "trigger_task" },
+        NORMAL_USER,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // Second reviewer (ADMIN, not creator) CAN grant session ticket when no cosign is pending
+    const secondEyes = await svc.grant(
+      { scopeType: "session", scopeId: SESSION_ID, toolName: "trigger_task" },
+      ADMIN_USER,
+    );
+    expect(secondEyes.grantedBy).toBe(ADMIN_USER.id);
+
+    // 4. Pending cosign (requiredApprovers >= 2) blocks BOTH grant() and tryConsumeMatch()
+    dataSource.query.mockResolvedValueOnce([{ "?column?": 1 }]);
+    await expect(
+      svc.grant(
+        { scopeType: "session", scopeId: SESSION_ID, toolName: "trigger_task" },
+        ADMIN_USER,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    dataSource.query.mockResolvedValueOnce([{ "?column?": 1 }]);
+    const cosignConsume = await svc.tryConsumeMatch({
+      sessionId: SESSION_ID,
+      employeeId: EMPLOYEE_ID,
+      toolName: "trigger_task",
+      policyFingerprint: FP_A,
+    });
+    expect(cosignConsume.matched).toBe(false);
+    expect(cosignConsume.deniedReason).toBe("cosign_required");
   });
 });

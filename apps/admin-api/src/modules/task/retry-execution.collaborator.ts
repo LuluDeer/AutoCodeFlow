@@ -60,6 +60,7 @@ import {
 // 与 trigger 同源的入队参数（退避抖动 / 优先级方向换算）。
 import { jitteredRetryDelayMs } from "./retry-backoff.util";
 import { toBullPriority } from "../../common/utils/task-priority.util";
+import { unwrapPgReturningRows } from "../../common/utils/pg-returning.util";
 import { normalizeTaskPriority } from "./entities/task.entity";
 
 /** 调用方主体（JWT）。刻意带 `id`+`role`：'write' 证据需要它们判 ADMIN / 属主。 */
@@ -172,7 +173,7 @@ export class RetryExecution {
     //    就命中 0 行 ⇒ 让位（重读后 409），绝不按旧快照盖回去。
     //    状态值走 $N 占位（不拼字符串）；无覆写的路径显式写 NULL：一次「按机队重派」
     //    不得继承上一次改派的目标。
-    const updated = (await dataSource.query(
+    const rawUpdated: unknown = await dataSource.query(
       `UPDATE task_executions
           SET status = 'pending', dispatch_override = $2::jsonb
         WHERE id = $1 AND "taskId" = $3
@@ -184,8 +185,9 @@ export class RetryExecution {
         taskId,
         previousStatus,
       ],
-    )) as Array<{ id: string }> | undefined;
-    if (!updated || updated.length === 0) {
+    );
+    const updated = unwrapPgReturningRows<{ id: string }>(rawUpdated);
+    if (updated.length === 0) {
       // 命中 0 行 = 抢输（已被别人 claim / 已被另一次 retry 写回 / 已终态化）：
       // warn 让位，重读一次如实报当前状态——不猜，也不把「抢输了」说成「已改派」。
       const fresh = await this.facade.getExecution(executionId, taskId);
@@ -227,15 +229,16 @@ export class RetryExecution {
       try {
         // 补偿同样是**条件写**（ADR-026）：只在「这一行仍是我刚写成的 PENDING」时
         // 还原。别人已经推进过它（claim 了 / 又终态化了）就命中 0 行 ⇒ warn 让位。
-        const restored = (await dataSource.query(
+        const rawRestored: unknown = await dataSource.query(
           `UPDATE task_executions
               SET status = $2::execution_status_enum
             WHERE id = $1
               AND status IS NOT DISTINCT FROM $3::execution_status_enum
             RETURNING id`,
           [executionId, previousStatus, ExecutionStatus.PENDING],
-        )) as Array<{ id: string }> | undefined;
-        if (!restored || restored.length === 0) {
+        );
+        const restored = unwrapPgReturningRows<{ id: string }>(rawRestored);
+        if (restored.length === 0) {
           logger.warn(
             "Skipped status restore for execution " +
               executionId +

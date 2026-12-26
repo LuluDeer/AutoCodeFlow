@@ -11,6 +11,7 @@ import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource } from "typeorm";
 
 import { LeaderGateService } from "../../common/leader-gate/leader-gate.service";
+import { unwrapPgReturningRows } from "../../common/utils/pg-returning.util";
 import { AuditService } from "../audit/audit.service";
 import { NotificationService } from "../notification/notification.service";
 import {
@@ -666,7 +667,7 @@ export class BudgetForecastService {
       if (!UUID_SHAPE_RE.test(cleanId)) {
         throw new BadRequestException(`非法规则 ID：${dto.id}`);
       }
-      const updated = (await this.dataSource.query(
+      const rawUpdated: unknown = await this.dataSource.query(
         `UPDATE "budget_alert_rules"
             SET "scope" = $2,
                 "target_id" = $3,
@@ -689,15 +690,16 @@ export class BudgetForecastService {
           enabled,
           updatedBy,
         ],
-      )) as AlertRuleDbRow[];
+      );
+      const updated = unwrapPgReturningRows<AlertRuleDbRow>(rawUpdated);
 
-      if (!Array.isArray(updated) || updated.length === 0) {
+      if (updated.length === 0) {
         throw new NotFoundException(`预算预警规则不存在：${cleanId}`);
       }
       return mapRuleRow(updated[0]);
     }
 
-    const rows = (await this.dataSource.query(
+    const rawRows: unknown = await this.dataSource.query(
       `INSERT INTO "budget_alert_rules"
          ("scope", "target_id", "thresholds_pct", "spike_multiplier",
           "min_spike_micro_usd", "enabled", "updated_by", "created_at", "updated_at")
@@ -721,7 +723,8 @@ export class BudgetForecastService {
         enabled,
         updatedBy,
       ],
-    )) as AlertRuleDbRow[];
+    );
+    const rows = unwrapPgReturningRows<AlertRuleDbRow>(rawRows);
 
     return mapRuleRow(rows[0]);
   }
@@ -732,12 +735,13 @@ export class BudgetForecastService {
     if (!UUID_SHAPE_RE.test(cleanId)) {
       throw new BadRequestException(`非法规则 ID：${String(id ?? "")}`);
     }
-    const rows = (await this.dataSource.query(
+    const rawRows: unknown = await this.dataSource.query(
       `DELETE FROM "budget_alert_rules" WHERE "id" = $1::uuid RETURNING "id"`,
       [cleanId],
-    )) as Array<{ id: string }>;
+    );
+    const rows = unwrapPgReturningRows<{ id: string }>(rawRows);
 
-    if (!Array.isArray(rows) || rows.length === 0) {
+    if (rows.length === 0) {
       throw new NotFoundException(`预算预警规则不存在：${cleanId}`);
     }
     return { deleted: true, id: String(rows[0].id) };

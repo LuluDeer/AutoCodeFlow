@@ -71,6 +71,29 @@ function edgeCompositeKey(
   return `${fromNodeId}|${toNodeId}|${branchKey ?? ""}`;
 }
 
+function isArchivedOrchestrationNode(
+  node: Pick<OrchestrationNode, "config"> | null | undefined,
+): boolean {
+  const cfg = node?.config;
+  return (
+    typeof cfg === "object" &&
+    cfg !== null &&
+    !Array.isArray(cfg) &&
+    (cfg as Record<string, unknown>).__archived === true
+  );
+}
+
+function stripArchivedFlag(
+  config: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  if (!config || typeof config !== "object" || Array.isArray(config)) {
+    return {};
+  }
+  const copy: Record<string, unknown> = { ...config };
+  delete copy.__archived;
+  return copy;
+}
+
 /**
  * W49-5-ORCH-BE · 编排图不可变版本快照、语义 Diff 与一键安全回滚服务。
  *
@@ -162,10 +185,25 @@ export class OrchestrationRevisionsService {
         );
       }
 
+      const activeNodes = nodes.filter(
+        (node) => !isArchivedOrchestrationNode(node),
+      );
+      const archivedNodeIds = new Set(
+        nodes.filter(isArchivedOrchestrationNode).map((node) => node.id),
+      );
+      const activeEdges =
+        archivedNodeIds.size === 0
+          ? edges
+          : edges.filter(
+              (edge) =>
+                !archivedNodeIds.has(edge.fromNodeId) &&
+                !archivedNodeIds.has(edge.toNodeId),
+            );
+
       const snapshotDoc = buildGraphExportDocument(
         { ...graph, version: targetVersion },
-        nodes,
-        edges,
+        activeNodes,
+        activeEdges,
         now,
       );
       const snapshotJson = snapshotDoc as unknown as Record<string, unknown>;
@@ -347,6 +385,7 @@ export class OrchestrationRevisionsService {
       const restoredNodeEntities: OrchestrationNode[] = [];
 
       for (const snapNode of parsed.nodes) {
+        const cleanedConfig = stripArchivedFlag(snapNode.config);
         const existing = currentNodeByKey.get(snapNode.nodeKey);
         if (existing) {
           await nodeRepo.update(
@@ -354,7 +393,7 @@ export class OrchestrationRevisionsService {
             {
               nodeType: snapNode.nodeType,
               joinPolicy: snapNode.joinPolicy,
-              config: snapNode.config,
+              config: cleanedConfig,
               slaMs: snapNode.slaMs,
               maxAttempts: snapNode.maxAttempts,
             },
@@ -364,7 +403,7 @@ export class OrchestrationRevisionsService {
             ...existing,
             nodeType: snapNode.nodeType,
             joinPolicy: snapNode.joinPolicy,
-            config: snapNode.config,
+            config: cleanedConfig,
             slaMs: snapNode.slaMs,
             maxAttempts: snapNode.maxAttempts,
           });
@@ -376,7 +415,7 @@ export class OrchestrationRevisionsService {
             nodeKey: snapNode.nodeKey,
             nodeType: snapNode.nodeType,
             joinPolicy: snapNode.joinPolicy,
-            config: snapNode.config,
+            config: cleanedConfig,
             slaMs: snapNode.slaMs,
             maxAttempts: snapNode.maxAttempts,
           });
@@ -387,7 +426,7 @@ export class OrchestrationRevisionsService {
             nodeKey: snapNode.nodeKey,
             nodeType: snapNode.nodeType,
             joinPolicy: snapNode.joinPolicy,
-            config: snapNode.config,
+            config: cleanedConfig,
             slaMs: snapNode.slaMs,
             maxAttempts: snapNode.maxAttempts,
             createdAt: now,
@@ -478,7 +517,10 @@ export class OrchestrationRevisionsService {
         await edgeRepo.delete({ id: In(obsoleteEdgeIds), graphId });
       }
 
-      // 3. 安全清理多余节点：若已被运行中或历史 node_run 外键引用则保留脱链行，绝不破坏运行实例
+      // 3. 安全清理多余节点：
+      //    - 未被 node_run 引用的节点直接物理删除；
+      //    - 已被运行中或历史 node_run 外键引用的节点保留行并标记 `config.__archived = true`，
+      //      避免破坏 FK，同时防止其成为入度为 0 的幽灵根节点被 `startRun()` / `getGraph()` / `createSnapshot()` 选中。
       const targetKeySet = new Set(parsed.nodes.map((node) => node.nodeKey));
       const extraNodes = currentNodes.filter(
         (node) => !targetKeySet.has(node.nodeKey),
@@ -493,6 +535,26 @@ export class OrchestrationRevisionsService {
         const deletableIds = extraIds.filter((id) => !referencedIds.has(id));
         if (deletableIds.length > 0) {
           await nodeRepo.delete({ id: In(deletableIds), graphId });
+        }
+        const archivedNodes = extraNodes.filter((node) =>
+          referencedIds.has(node.id),
+        );
+        for (const ghostNode of archivedNodes) {
+          const baseConfig =
+            ghostNode.config &&
+            typeof ghostNode.config === "object" &&
+            !Array.isArray(ghostNode.config)
+              ? ghostNode.config
+              : {};
+          await nodeRepo.update(
+            { id: ghostNode.id },
+            {
+              config: {
+                ...baseConfig,
+                __archived: true,
+              },
+            },
+          );
         }
       }
 

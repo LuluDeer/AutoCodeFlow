@@ -3,6 +3,8 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { createHash } from "node:crypto";
 import { DataSource, type FindOptionsWhere, IsNull, Repository } from "typeorm";
 
+import { unwrapPgReturningRows } from "../../../common/utils/pg-returning.util";
+
 import { stableKey } from "../../capability/scope/merge-rules";
 import {
   classifyCapabilityPermission,
@@ -992,7 +994,7 @@ export class EmployeeEvaluationService {
     const ids = (sessionIds ?? []).filter((id) => UUID_RE.test(id));
     if (ids.length === 0) return 0;
     try {
-      const rows = await this.dataSource.query(
+      const rawRows: unknown = await this.dataSource.query(
         `UPDATE audit_action a SET result_status = 'rejected'
          FROM agent_approvals ap
          WHERE a.approval_id = ap.id
@@ -1003,7 +1005,7 @@ export class EmployeeEvaluationService {
          RETURNING a.id`,
         now ? [ids, now.toISOString()] : [ids],
       );
-      return Array.isArray(rows) ? rows.length : 0;
+      return unwrapPgReturningRows<{ id: string }>(rawRows).length;
     } catch (err: unknown) {
       this.logger.warn(
         `audit_action expired-approval backfill failed: ` +

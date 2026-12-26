@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  forwardRef,
   Inject,
   Injectable,
   Logger,
@@ -43,6 +44,7 @@ import {
   validateSafePath,
   verifyAndExtractInboundEvent,
 } from "./inbound-trigger-adapters";
+import type { InboundTriggerLiveService } from "./inbound-trigger-live.service";
 import {
   INBOUND_TRIGGER_ACTIVE_SESSION_LOOKBACK_MS,
   INBOUND_TRIGGER_DISPATCH_PORT,
@@ -61,6 +63,16 @@ export interface InboundIngestInput {
 }
 
 const MASKED_SECRET_PLACEHOLDER = `${INBOUND_TRIGGER_SECRET_PREFIX}********`;
+
+/**
+ * 惰性加载 `inbound-trigger-live.service`：
+ * `InboundTriggerLiveService` 静态导入了 `InboundTriggersService`（用于读取共享 dispatchPort），
+ * 这里通过惰性 `require` 彻底消除 CJS 循环初始化对 `design:paramtypes` 的破坏。
+ */
+function loadInboundTriggerLiveModule(): typeof import("./inbound-trigger-live.service") {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require("./inbound-trigger-live.service") as typeof import("./inbound-trigger-live.service");
+}
 
 /** 统一验签失败出口：不区分触发器不存在 / 已停用 / 签名无效，防止 ID 枚举。 */
 function authFailed(): UnauthorizedException {
@@ -110,6 +122,16 @@ export class InboundTriggersService {
     @Optional()
     @Inject(INBOUND_TRIGGER_DISPATCH_PORT)
     dispatchPort?: InboundTriggerDispatchPort,
+    @Optional()
+    @Inject(
+      forwardRef(
+        () => loadInboundTriggerLiveModule().InboundTriggerLiveService,
+      ),
+    )
+    private readonly liveService?: Pick<
+      InboundTriggerLiveService,
+      "publishDeliveryEvent"
+    >,
   ) {
     this.dispatchPort = dispatchPort ?? null;
   }
@@ -539,6 +561,10 @@ export class InboundTriggersService {
       adapter.eventType,
       input.rawBody?.length,
     );
+    const { redactPayload, redactHeaders } = loadInboundTriggerLiveModule();
+    const rawPayloadRedacted = redactPayload(input.payload);
+    const headersRedacted = redactHeaders(input.headers);
+    const signatureVerified = true;
 
     // ③ 投递 ID 幂等去重
     if (deliveryId) {
@@ -553,8 +579,17 @@ export class InboundTriggersService {
           dedupKey,
           status: "deduplicated",
           payloadSummary,
+          rawPayloadRedacted,
+          headersRedacted,
+          signatureVerified,
           sessionId: existing.sessionId ?? null,
         });
+        this.publishIngestLiveEvent(
+          trigger,
+          dupRow,
+          rawPayloadRedacted,
+          headersRedacted,
+        );
         return this.buildIngestResponse(dupRow, false);
       }
     }
@@ -571,8 +606,17 @@ export class InboundTriggersService {
         dedupKey,
         status: "filtered",
         payloadSummary,
+        rawPayloadRedacted,
+        headersRedacted,
+        signatureVerified,
         sessionId: null,
       });
+      this.publishIngestLiveEvent(
+        trigger,
+        filteredRow,
+        rawPayloadRedacted,
+        headersRedacted,
+      );
       return this.buildIngestResponse(filteredRow, false);
     }
 
@@ -590,8 +634,17 @@ export class InboundTriggersService {
           dedupKey,
           status: "coalesced",
           payloadSummary,
+          rawPayloadRedacted,
+          headersRedacted,
+          signatureVerified,
           sessionId: recent.sessionId ?? null,
         });
+        this.publishIngestLiveEvent(
+          trigger,
+          coalescedRow,
+          rawPayloadRedacted,
+          headersRedacted,
+        );
         return this.buildIngestResponse(coalescedRow, false);
       }
     }
@@ -609,9 +662,18 @@ export class InboundTriggersService {
       dedupKey,
       status: "accepted",
       payloadSummary,
+      rawPayloadRedacted,
+      headersRedacted,
+      signatureVerified,
       sessionId: null,
     });
     if (acceptedRow.status === "deduplicated") {
+      this.publishIngestLiveEvent(
+        trigger,
+        acceptedRow,
+        rawPayloadRedacted,
+        headersRedacted,
+      );
       return this.buildIngestResponse(acceptedRow, false);
     }
 
@@ -622,6 +684,12 @@ export class InboundTriggersService {
     );
 
     if (!this.dispatchPort) {
+      this.publishIngestLiveEvent(
+        trigger,
+        acceptedRow,
+        rawPayloadRedacted,
+        headersRedacted,
+      );
       return this.buildIngestResponse(acceptedRow, false);
     }
 
@@ -655,6 +723,12 @@ export class InboundTriggersService {
       );
       acceptedRow.status = "dispatched";
       acceptedRow.sessionId = resolvedSessionId;
+      this.publishIngestLiveEvent(
+        trigger,
+        acceptedRow,
+        rawPayloadRedacted,
+        headersRedacted,
+      );
       return this.buildIngestResponse(acceptedRow, Boolean(result?.steered));
     } catch (err: unknown) {
       const errorMessage = (
@@ -672,6 +746,12 @@ export class InboundTriggersService {
       );
       acceptedRow.status = "failed";
       acceptedRow.errorMessage = errorMessage;
+      this.publishIngestLiveEvent(
+        trigger,
+        acceptedRow,
+        rawPayloadRedacted,
+        headersRedacted,
+      );
       return this.buildIngestResponse(acceptedRow, false);
     }
   }
@@ -743,6 +823,9 @@ export class InboundTriggersService {
     dedupKey: string | null;
     status: InboundTriggerDeliveryStatus;
     payloadSummary: Record<string, unknown>;
+    rawPayloadRedacted?: unknown | null;
+    headersRedacted?: Record<string, string> | null;
+    signatureVerified?: boolean | null;
     sessionId: string | null;
     errorMessage?: string | null;
   }): Promise<InboundTriggerDelivery> {
@@ -752,6 +835,9 @@ export class InboundTriggersService {
       dedupKey: input.dedupKey,
       status: input.status,
       payloadSummary: input.payloadSummary,
+      rawPayloadRedacted: input.rawPayloadRedacted ?? null,
+      headersRedacted: input.headersRedacted ?? null,
+      signatureVerified: input.signatureVerified ?? null,
       sessionId: input.sessionId,
       errorMessage: input.errorMessage ?? null,
     });
@@ -764,6 +850,9 @@ export class InboundTriggersService {
     dedupKey: string | null;
     status: InboundTriggerDeliveryStatus;
     payloadSummary: Record<string, unknown>;
+    rawPayloadRedacted?: unknown | null;
+    headersRedacted?: Record<string, string> | null;
+    signatureVerified?: boolean | null;
     sessionId: string | null;
   }): Promise<InboundTriggerDelivery> {
     try {
@@ -780,10 +869,48 @@ export class InboundTriggersService {
           dedupKey: input.dedupKey,
           status: "deduplicated",
           payloadSummary: input.payloadSummary,
+          rawPayloadRedacted: input.rawPayloadRedacted ?? null,
+          headersRedacted: input.headersRedacted ?? null,
+          signatureVerified: input.signatureVerified ?? null,
           sessionId: winner?.sessionId ?? null,
         });
       }
       throw err;
+    }
+  }
+
+  private publishIngestLiveEvent(
+    trigger: InboundTrigger,
+    row: InboundTriggerDelivery,
+    rawPayloadRedacted: unknown | null,
+    headersRedacted: Record<string, string> | null,
+  ): void {
+    if (!this.liveService) return;
+    try {
+      this.liveService.publishDeliveryEvent({
+        eventType: "delivery",
+        deliveryRecordId: row.id,
+        triggerId: trigger.id,
+        triggerName: trigger.name,
+        sourceType: trigger.sourceType,
+        deliveryId: row.deliveryId ?? null,
+        dedupKey: row.dedupKey ?? null,
+        status: row.status,
+        signatureVerified: row.signatureVerified ?? true,
+        replayedFromDeliveryId: null,
+        payloadSummary: row.payloadSummary ?? {},
+        rawPayload: rawPayloadRedacted,
+        headers: headersRedacted,
+        sessionId: row.sessionId ?? null,
+        errorMessage: row.errorMessage ?? null,
+        receivedAt: row.receivedAt,
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Inbound trigger live event publish failed: triggerId=${trigger.id} deliveryRecordId=${row.id} — ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
     }
   }
 
