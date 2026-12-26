@@ -25,6 +25,7 @@ import {
   assertGitRepoNetworkPolicyResolved,
   categoryAllowed,
   gitRepoHost,
+  stripGitRepoUserinfo,
   type RestrictedCategory,
 } from './git-repo-network-policy';
 import { isRestrictedAddressForPolicy } from './lib/ssrf-guard';
@@ -403,5 +404,82 @@ describe('A7 DNS 级闸：主机名解析后逐地址判定（fail-closed）', (
       }),
     ).resolves.toBeUndefined();
     expect(resolveCalled).toBe(false);
+  });
+});
+
+describe('BUG-PLAT-03 纵深防御：报错消息剥离 gitRepo userinfo', () => {
+  it('stripGitRepoUserinfo 剥离标准 URL、畸形 URL 与 scp-like 中的 userinfo', () => {
+    expect(stripGitRepoUserinfo('https://alice:s3cr3t@127.0.0.1/org/repo.git')).toBe(
+      'https://127.0.0.1/org/repo.git',
+    );
+    expect(stripGitRepoUserinfo('https://ghp_secret@internal.corp/org/repo.git')).toBe(
+      'https://internal.corp/org/repo.git',
+    );
+    expect(stripGitRepoUserinfo('ssh://git:s3cr3t@169.254.169.254/org/repo.git')).toBe(
+      'ssh://169.254.169.254/org/repo.git',
+    );
+    expect(stripGitRepoUserinfo('ssh://git:s3cr3t@[fe80::1%eth0]/org/repo.git')).toBe(
+      'ssh://[fe80::1%eth0]/org/repo.git',
+    );
+    expect(stripGitRepoUserinfo('https://alice:s3cr3t@127.0.0.1:notaport/repo.git')).toBe(
+      'https://127.0.0.1:notaport/repo.git',
+    );
+    expect(stripGitRepoUserinfo('https://alice:s3cr3t@/repo.git')).toBe(
+      'https:///repo.git',
+    );
+    expect(stripGitRepoUserinfo('alice:s3cr3t@10.0.0.1:org/repo.git')).toBe(
+      '10.0.0.1:org/repo.git',
+    );
+    // 无 userinfo 原样保留
+    expect(stripGitRepoUserinfo('https://127.0.0.1/org/repo.git')).toBe(
+      'https://127.0.0.1/org/repo.git',
+    );
+  });
+
+  it('同步闸与异步闸全部 5 条报错路径均不回显 userinfo 凭据', async () => {
+    const captureSync = (url: string): string => {
+      try {
+        assertGitRepoNetworkPolicy(url);
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+      throw new Error(`expected throw for ${url}`);
+    };
+    const captureAsync = async (
+      url: string,
+      resolve: (host: string) => Promise<string[]>,
+    ): Promise<string> => {
+      try {
+        await assertGitRepoNetworkPolicyResolved(url, {}, resolve);
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+      throw new Error(`expected reject for ${url}`);
+    };
+
+    const messages = [
+      // ① 同步闸：受限 IP 字面量
+      captureSync('https://alice:s3cr3t@127.0.0.1/org/repo.git'),
+      // ② 同步闸：远端形态但无法解析主机名（fail-closed）
+      captureSync('https://alice:s3cr3t@/org/repo.git'),
+      // ③ 同步闸：畸形 IPv6 zone id（new URL 抛错走兜底）
+      captureSync('ssh://alice:s3cr3t@[fe80::1%eth0]/org/repo.git'),
+      // ④ 异步闸：DNS 解析失败
+      await captureAsync('https://alice:s3cr3t@nxdomain.invalid/org/repo.git', async () => {
+        throw new Error('ENOTFOUND');
+      }),
+      // ⑤ 异步闸：DNS 返回空地址表
+      await captureAsync('https://alice:s3cr3t@empty.corp/org/repo.git', async () => []),
+      // ⑥ 异步闸：DNS 解析到受限地址
+      await captureAsync('https://alice:s3cr3t@rebind.corp/org/repo.git', async () => [
+        '169.254.169.254',
+      ]),
+    ];
+
+    for (const msg of messages) {
+      expect(msg).toMatch(/gitRepo URL 指向受限网络地址/);
+      expect(msg).not.toContain('alice');
+      expect(msg).not.toContain('s3cr3t');
+    }
   });
 });

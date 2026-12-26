@@ -393,17 +393,33 @@ export function runProcess(
       }
     };
 
-    proc.stdout.on('data', (d: Buffer) => {
+    const onStdoutData = (d: Buffer) => {
       const output = stdoutDecoder.write(d);
       processOutput(output, 'stdout');
-    });
-    proc.stderr.on('data', (d: Buffer) => {
+    };
+    const onStderrData = (d: Buffer) => {
       const output = stderrDecoder.write(d);
       processOutput(output, 'stderr');
-    });
+    };
+    proc.stdout?.on('data', onStdoutData);
+    proc.stderr?.on('data', onStderrData);
 
     const unregister = () => {
       unregisterRunningTaskProcess(executionId ?? `pid-${proc.pid}`);
+    };
+
+    // BUG-PLAT-12: 超时/内存看门狗强杀时摘除 stdout/stderr 的 data 监听并销毁管道，
+    // 防止仍存活的孙进程继续持有 fd 导致句柄泄漏或在终态结算后写入晚到日志。
+    // 保留 error 守卫（见上方 W-24）以免 destroy() 触发未捕获异常。
+    const detachStdio = () => {
+      proc.stdout?.off('data', onStdoutData);
+      proc.stderr?.off('data', onStderrData);
+      if (typeof proc.stdout?.destroy === 'function') {
+        proc.stdout.destroy();
+      }
+      if (typeof proc.stderr?.destroy === 'function') {
+        proc.stderr.destroy();
+      }
     };
 
     // 改动4：timeoutSec=0/Infinity → 不限时，不挂 kill 定时器（setTimeout
@@ -416,6 +432,7 @@ export function runProcess(
             stopMemoryWatchdog();
             stopMemoryWatchdog = null;
           }
+          detachStdio();
           // RT-LOG: Fire-and-forget final flush of log stream pusher before timeout
           if (logStreamPusher) {
             logStreamPusher.finalFlush().catch(err => {
@@ -424,6 +441,7 @@ export function runProcess(
           }
           // B-06: kill the entire process group so child processes spawned by the task are also terminated
           killProcessTree(proc, 'SIGKILL');
+          unregister();
           // Attach collected logs like the close path does — otherwise the
           // failure callback carries no logs and the admin-side full-log
           // backfill (LOG-01) never triggers.
@@ -454,6 +472,7 @@ export function runProcess(
             stopMemoryWatchdog();
             stopMemoryWatchdog = null;
           }
+          detachStdio();
           // RT-LOG: Fire-and-forget final flush of log stream pusher before memory limit kill
           if (logStreamPusher) {
             logStreamPusher.finalFlush().catch(err => {
@@ -478,6 +497,8 @@ export function runProcess(
         stopMemoryWatchdog = null;
       }
       unregister();
+      if (settled) return;
+      settled = true;
       // NETOPT-9-8: flush any trailing partial multi-byte sequence buffered
       // in the decoders so the terminal callback/logs carry the complete
       // output (end() is a no-op when nothing is buffered).
@@ -505,8 +526,6 @@ export function runProcess(
           logger.debug(`[runProcess] Final log stream flush failed for execution ${executionId}: ${err}`);
         });
       }
-      if (settled) return;
-      settled = true;
       // EN-04：signal 形参此前被整个丢弃，SIGKILL(OOM)/SIGSEGV/SIGTERM 与
       // 「用户代码 return 1」逐字同形。可归因的退出原因见 describeProcessExit。
       const outcome = describeProcessExit(code, signal ?? null);
@@ -536,14 +555,14 @@ export function runProcess(
         stopMemoryWatchdog = null;
       }
       unregister();
+      if (settled) return;
+      settled = true;
       // RT-LOG: Fire-and-forget final flush of log stream pusher on error
       if (logStreamPusher) {
         logStreamPusher.finalFlush().catch(e => {
           logger.debug(`[runProcess] Error handler log stream flush failed for execution ${executionId}: ${e}`);
         });
       }
-      if (settled) return;
-      settled = true;
       // W-24: surface spawn failures (ENOENT on Windows from an unreachable
       // cwd, incl. >260-char WORK_DIR without LongPathsEnabled) with a hint
       // pointing at the most likely cause + the OS toggle, instead of a bare

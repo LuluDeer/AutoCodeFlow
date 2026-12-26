@@ -51,10 +51,14 @@ function clamp(value: number, min: number, max: number): number {
 
 /**
  * 连续失败 N 次后的 error 退避（毫秒）：
- * `min(max, base * 2^(N-1)) * (1 + ratio * rand)`，再夹回 max。
+ * `min(max / (1 + ratio), base * 2^(N-1)) * (1 + ratio * rand)`，再夹回 max。
  *
  * 与 python `_pull_error_backoff_seconds` 同口径：**只加正向抖动**（0–ratio），
  * 不是 ±——退避路径宁可多等一点也不要因为负抖动突破下限形成密集重试。
+ *
+ * BUG-PLAT-11：先用 `max / (1 + ratio)` 对指数基线封顶再乘 `(1 + ratio * rand)`，
+ * 确保触顶时在 `[max / (1 + ratio), max]` 区间内保持均匀随机抖动，既不突破 `max`
+ * 上限，又避免先夹 `max` 再加正抖动导致触顶后抖动被钳死为 0ms（多节点同步惊群）。
  */
 export function pullErrorBackoffMs(
   consecutiveFailures: number,
@@ -69,7 +73,8 @@ export function pullErrorBackoffMs(
   const max = Math.max(base, config.errorBackoffMaxMs);
   const ratio = clamp(config.errorBackoffJitterRatio, 0, 1);
   const exponent = Math.min(failures - 1, 16);
-  const exponential = Math.min(max, base * 2 ** exponent);
+  const cappedBase = max / (1 + ratio);
+  const exponential = Math.min(cappedBase, base * 2 ** exponent);
   const jittered = exponential * (1 + ratio * clamp(random(), 0, 1));
   return Math.max(1, Math.round(Math.min(max, jittered)));
 }

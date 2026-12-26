@@ -189,10 +189,51 @@ export interface GitRepoPolicyOptions {
  *
  * @throws Error（文案与 node 既有 gitRepo 闸同形：「gitRepo URL 指向受限网络地址：<url>」）
  */
+/**
+ * 纵深防御（BUG-PLAT-03）：报错消息插值 gitRepo 前剥离 userinfo，防止任何调用
+ * 路径把 `https://user:pass@...` / `ssh://user:pass@...` / 畸形或 scp-like
+ * URL 中的凭据回显到日志或回调。
+ */
+export function stripGitRepoUserinfo(raw: string): string {
+  if (!raw) return raw;
+  if (raw.includes('://')) {
+    try {
+      const u = new URL(raw);
+      if (u.username !== '' || u.password !== '') {
+        u.username = '';
+        u.password = '';
+        return u.toString();
+      }
+      return raw;
+    } catch {
+      const sep = raw.indexOf('://');
+      const prefix = raw.slice(0, sep + 3);
+      const afterScheme = raw.slice(sep + 3);
+      const tailMatch = /[/?#]/.exec(afterScheme);
+      const authority = tailMatch ? afterScheme.slice(0, tailMatch.index) : afterScheme;
+      const tail = tailMatch ? afterScheme.slice(tailMatch.index) : '';
+      const lastAt = authority.lastIndexOf('@');
+      if (lastAt >= 0) {
+        return `${prefix}${authority.slice(lastAt + 1)}${tail}`;
+      }
+      return raw;
+    }
+  }
+  const firstSlash = raw.indexOf('/');
+  const head = firstSlash >= 0 ? raw.slice(0, firstSlash) : raw;
+  const tail = firstSlash >= 0 ? raw.slice(firstSlash) : '';
+  const lastAt = head.lastIndexOf('@');
+  if (lastAt >= 0) {
+    return `${head.slice(lastAt + 1)}${tail}`;
+  }
+  return raw;
+}
+
 export function assertGitRepoNetworkPolicy(
   gitRepo: string,
   options: GitRepoPolicyOptions = {},
 ): void {
+  const safeGitRepo = stripGitRepoUserinfo(gitRepo);
   const host = gitRepoHost(gitRepo);
   if (!host) {
     // R70：取不到主机时区分两种情形 ——
@@ -203,7 +244,7 @@ export function assertGitRepoNetworkPolicy(
     //     无 userinfo）与 `weird+user@…` 这类 git 真实会连过去的写法整条绕过闸门。
     if (isRemoteShapedGitRepo(gitRepo)) {
       throw new Error(
-        `gitRepo URL 指向受限网络地址：${gitRepo}` +
+        `gitRepo URL 指向受限网络地址：${safeGitRepo}` +
           '（远端形态但无法解析主机名，fail-closed）',
       );
     }
@@ -217,7 +258,7 @@ export function assertGitRepoNetworkPolicy(
   // （`localhost` / `localhost.localdomain` / `*.localhost`，含尾点归一化）。
   // 文案保持原形状，既有断言不变。
   if (!verdictForAddress(host, allowPrivate, METADATA_ADDRESSES, ALLOWED_UNDER_PRIVATE).allowed) {
-    throw new Error(`gitRepo URL 指向受限网络地址：${gitRepo}`);
+    throw new Error(`gitRepo URL 指向受限网络地址：${safeGitRepo}`);
   }
 }
 
@@ -243,6 +284,7 @@ export async function assertGitRepoNetworkPolicyResolved(
   if (/^[\d.]+$/.test(host) || host.includes(':')) return;
   if (isLocalhostSynonym(host)) return; // 同步闸已拒，走不到这里
 
+  const safeGitRepo = stripGitRepoUserinfo(gitRepo);
   const allowPrivate =
     options.allowPrivateNetwork ?? privateNetworkAllowed();
 
@@ -261,13 +303,13 @@ export async function assertGitRepoNetworkPolicyResolved(
   } catch {
     // fail-closed：解析不出来 = 无法证明安全。
     throw new Error(
-      `gitRepo URL 指向受限网络地址：${gitRepo}` +
+      `gitRepo URL 指向受限网络地址：${safeGitRepo}` +
         `（主机 ${host} DNS 解析失败，fail-closed）`,
     );
   }
   if (addresses.length === 0) {
     throw new Error(
-      `gitRepo URL 指向受限网络地址：${gitRepo}` +
+      `gitRepo URL 指向受限网络地址：${safeGitRepo}` +
         `（主机 ${host} 未解析出任何地址，fail-closed）`,
     );
   }
@@ -276,7 +318,7 @@ export async function assertGitRepoNetworkPolicyResolved(
     const verdict = verdictForAddress(address, allowPrivate, METADATA_ADDRESSES, ALLOWED_UNDER_PRIVATE);
     if (!verdict.allowed) {
       throw new Error(
-        `gitRepo URL 指向受限网络地址：${gitRepo}` +
+        `gitRepo URL 指向受限网络地址：${safeGitRepo}` +
           `（主机 ${host} 解析到 ${address}，类别 ${verdict.category}）`,
       );
     }
