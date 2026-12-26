@@ -2,12 +2,26 @@ import { Injectable, Logger, Optional } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 import { DataSource } from "typeorm";
 
+import { ErrorCode } from "../../../common/errors/error-codes";
 import { LeaderGateService } from "../../../common/leader-gate/leader-gate.service";
 import { guardedCron } from "../../../common/utils/cron-guard.util";
 import { SystemConfigService } from "../../config/config.service";
+import {
+  formatSkipSummary,
+  observeSkipped,
+} from "../sweep/skipped-observe.util";
+import { NodeRuntimeService } from "./node-runtime.service";
+import {
+  CONVERGE_STALLED_PROMOTION_SQL,
+  ORCH_PROMOTER_BLOCK_DEFAULT_SLA_MS,
+  SELECT_PROMOTION_CANDIDATES_SQL,
+  affectedRowsOf,
+  derivePromotionVerdict,
+  type PromotionCandidateRow,
+} from "./orchestration-promoter-guard.util";
 
 /**
- * P0-3 · `created → queued` 的仓内推进器（cron 维护面）。
+ * P0 · `created → queued` 的仓内推进器（cron 维护面）。
  *
  * ## 缺陷现场（先纠正一个容易写错的对象）
  *
@@ -18,52 +32,49 @@ import { SystemConfigService } from "../../config/config.service";
  *     无后续 ALTER）是
  *     `('created','running','paused','blocked','succeeded','failed','cancelled')`
  *     —— **没有 'queued'**。写 run→queued 直接被 PG 以 23514 拒绝（`chk_orch_run_state`）。
- *   · dispatch 的候选 SQL（`orchestration-dispatch.util.ts:95-96`）是
+ *   · dispatch 的候选 SQL（`orchestration-dispatch.util.ts:112-113`）是
  *     `WHERE n."state" = 'queued' AND r."state" IN ('created','running')`
  *     —— **run 停在 'created' 完全不影响派发**。
  *
  * 所以真正卡住「一次 run 起不来」的不是 run，而是**根 node_run 停在 'created'**：
- * `orchestration.service.ts:420-443` 的 `startRun` 在同一个事务里插
- * `run(state='created')` + `根 node_run(state='created')`，而 `node_run` 的
- * `created → queued` 在仓内**只有 HTTP `/claim`**
- * （`orchestration-node-run.controller.ts:73`「仅 created→queued」）。
- * 于是「一次 run 真正起步」确实完全依赖仓外调度器 —— 这正是本切片要补的那一拍。
+ * `startRun` 在同一个事务里插 run + 根 node_run，而 `node_run` 的 `created → queued`
+ * 在仓内只有两条路：HTTP `/claim`，以及本服务。本片补的就是后者。
  *
- * 本服务因此把**根 node_run** 条件写成 `queued`，写完 dispatch 既有查询立刻能
- * 捞到它（`n.state='queued'` 成立），零迁移、零改动既有文件。
+ * ## 两条 pass（Wave 36 的关键修正）
  *
- * ## 根的定义（与 `startRun` 逐字同口径）
+ * **pass 1 · 先判「派得出去」再 claim。**Wave 35 用一条裸 UPDATE 把节点写成 queued，
+ * 这里改成 `NodeRuntimeService.claim`，并在此之前用 dispatch 的同两个函数
+ * （`deriveDispatchWorkItemId` / `deriveDispatchEmployeeId`，import，不复制）判一遍：
+ * 判不过的节点**根本不 claim**，只记一条可数的 skipped。理由是 claim 之后没有回头路：
  *
- * `orchestration.service.ts:399-411` 认定根 = run 所属图里**入度为 0** 的节点，
- * 多根时按 `created_at ASC, node_key ASC` 恒取第一个 —— 且 `startRun` 只插这**一个**
- * 根 node_run。故候选用 `DISTINCT ON (r.id) ... ORDER BY r.id, nd.created_at, nd.node_key`
- * 复刻同一次平手裁决，绝不把多根图里第二个根也推出去（那会与 startRun 的单根语义分叉）。
+ *   · claim 的唯一写入谓词是 `state = 'created'`（`node-runtime.service.ts:340-343`），
+ *     `queued` 一律 409；
+ *   · `start` 要求「holder 是本节点且未过期」的租约（`node-runtime.service.ts:470-477`），
+ *     TTL 300s 过后必然 `ORCH_LEASE_REQUIRED`；dispatch 把它归成
+ *     `skipped: lease_required` 且**零写入**（`orchestration-dispatch.service.ts:76,390-401`）。
+ *
+ * 于是「claim 了却派不出去」的节点会永久停在 queued：dispatch 每拍扫到、每拍失败、
+ * 状态一格不动。**这也是 Wave 35 那版裸 UPDATE 的既有缺陷**：它写 queued 却从不为
+ * 节点取租约，所以每一个被它推出去的节点都注定 start 失败（`ORCH_LEASE_REQUIRED`）。
+ *
+ * **pass 2 · 半状态收敛。**仍然漏过去的行（claim 成功但 dispatch 起不来、或租约过期）
+ * 由 `CONVERGE_STALLED_PROMOTION_SQL` 条件写成 `blocked` + `sla_at`，reason 落
+ * `result.promoter`。判据是「queued 且没有活租约」——那种节点**本来就已经派不出去**
+ * （见 guard util 的头注），因此收敛不夺走任何成功机会，只把死等变成带期限的可见状态。
  *
  * ## 安全性（逐条对应任务书的硬约束）
  *
- * - **单语句、无显式事务**：整拍只有**一条** `UPDATE ... FROM`。被锁的只有
- *   `orchestration_node_run` 的那几行；`run/graph/node/edge` 只在该语句内持
- *   AccessShareLock 且随语句结束释放。**不会在一个事务里跨表持锁**。
- * - **条件写**：`AND t."state" = 'created'` 是唯一写入谓词。并发者先推 ⇒ 本语句
- *   affected=0 ⇒ **静默继续**（不重试、不报错、不写日志噪音），下一拍自然不再命中。
- * - **完全幂等**：写后状态离开 'created'，候选谓词 `n.state='created'` 与写入谓词
- *   同时失效，同一 run 被推多次只成功一次。
- * - **有界批**：`LIMIT $1` 夹在 1..200（默认 50），一拍绝不全表扫结果集。
- *   候选扫描面走既有 `idx_orch_run_state ("state","created_at")`。
+ * - **条件写**：两条写入都以状态列为唯一写入谓词（claim 内部 `= 'created'`，
+ *   收敛 `= 'queued'`），并发者先动 ⇒ affected=0 ⇒ **静默继续**。
+ * - **完全幂等**：写后状态离开谓词，同一行被扫多次只成功一次。
+ * - **有界批**：两条 pass 共用同一个夹紧后的 limit（1..200，默认 50），一拍绝不全表扫。
  * - **多副本**：先过 `LeaderGateService.isLeader`（与 `sweep/` 既有 cron 同款），
  *   非 leader 直接 return，零查询。
- * - **异常闸**：整拍由 `guardedCron` 包住（`scripts/check-cron-guard.mjs` 的判据词），
- *   与 `sweep/` 既有 cron 同款，DB 抖动只 warn 不把整实例拖进 exit(1)。
- * - **kill-switch 默认关闭**：`SystemConfigService` 读
- *   `orchestration.promoter.enabled`，**缺 key / 读失败 / 服务缺席一律当关闭** ⇒
- *   今天的行为一字不变，取值由 lead 决定上线时再打开。
- *
- * ## 刻意不做的事
- *
- * - 不改 run 的 state（schema 不允许，见上）。
- * - 不写 trace span：写 span 要进 `orchestration_trace_span`（第二张表），会与
- *   「不得在同一事务里锁多表」冲突。本切片按任务书「附一次 trace/日志」取**日志**形态。
- * - 不派生 agent_run / 租约 / 预算预留 —— 那些是 claim/start 的职责，这里只推进状态。
+ * - **异常闸**：整拍由 `guardedCron` 包住（`scripts/check-cron-guard.mjs` 的判据词）。
+ * - **kill-switch**：`SystemConfigService` 读 `orchestration.promoter.enabled`，
+ *   缺 key / 读失败 / 服务缺席一律当关闭（今天的行为一字不变），取值由 lead 定。
+ * - **不写 trace span**：写 span 要进 `orchestration_trace_span`（第二张表），与
+ *   「不得在同一事务里锁多表」冲突；本片按日志形态留证据。
  */
 
 /** kill-switch 的配置键（`system_configs.key`）。 */
@@ -73,12 +84,15 @@ export const ORCH_PROMOTER_ENABLED_CONFIG_KEY =
 /**
  * 开关缺省值：**false（关闭）**。
  *
- * 今天仓内没有推进器，默认关闭 ⇒ 部署本文件后行为与今天逐字相同；由 lead 决定
- * 上线时改成 true（或写一条 system_configs 行）。
+ * Wave 36 的判断：两道护栏（先判再 claim / 半状态收敛）已在单测层面证明「派不出去的
+ * 节点不会被 claim」，但两条新 SQL 尚未在真实 PG 上跑过（本片最高验证级别=单测）。
+ * 缺省开口径的代价是「一条没跑过的语句变成每个环境都在跑的语句」；而打开只需要一条
+ * `system_configs` 行或一次常量翻转，本文件刻意不替部署方决定。
+ * 复核口径：真实 PG 上两条语句各有一次绿测之后，把它改成 true。
  */
 export const ORCH_PROMOTER_ENABLED_DEFAULT = false;
 
-/** 单拍默认推进行数（对齐 dispatch 的 50 默认）。 */
+/** 单拍默认批上限（对齐 dispatch 的 50 默认）。 */
 export const ORCH_PROMOTER_LIMIT_DEFAULT = 50;
 
 /** 单拍硬上限（对齐 dispatch 的 200 硬上限）。 */
@@ -87,59 +101,28 @@ export const ORCH_PROMOTER_LIMIT_MAX = 200;
 /** 服务名式的 cron 标签，出现在 `guardedCron` 的告警文案里。 */
 export const ORCH_PROMOTER_CRON_NAME = "orchestration.runPromotion";
 
-/**
- * 单拍推进语句：候选（run created + 图 active + 根 node_run created）→ 条件写 queued。
- *
- * 三段式，**一条语句**：
- *   1. `roots`：每 run 取唯一根（入度 0，平手按 node.created_at, node.node_key）；
- *   2. `batch`：按 run 老化排序取前 `$1` 条 —— 有界批，且饥饿面朝最老的 run；
- *   3. `UPDATE`：唯一写入谓词 `t."state" = 'created'`，affected=0 即静默。
- */
-export const PROMOTE_ROOT_NODE_RUNS_SQL = `
-  WITH roots AS (
-    SELECT DISTINCT ON (r."id")
-           r."id" AS "runId",
-           r."created_at" AS "runCreatedAt",
-           n."id" AS "nodeRunId"
-      FROM "orchestration_run" r
-      JOIN "orchestration_graph" g ON g."id" = r."graph_id"
-      JOIN "orchestration_node_run" n ON n."run_id" = r."id"
-      JOIN "orchestration_node" nd ON nd."id" = n."node_id"
-     WHERE r."state" = 'created'
-       AND g."status" = 'active'
-       AND n."state" = 'created'
-       AND NOT EXISTS (
-             SELECT 1
-               FROM "orchestration_edge" e
-              WHERE e."to_node_id" = nd."id"
-                AND e."graph_id" = r."graph_id"
-           )
-     ORDER BY r."id", nd."created_at" ASC, nd."node_key" ASC, n."id" ASC
-  ),
-  batch AS (
-    SELECT "runId", "nodeRunId"
-      FROM roots
-     ORDER BY "runCreatedAt" ASC, "runId" ASC
-     LIMIT $1::int
-  )
-  UPDATE "orchestration_node_run" t
-     SET "state" = 'queued'
-    FROM batch b
-   WHERE t."id" = b."nodeRunId"
-     AND t."state" = 'created'
-  RETURNING t."id" AS "nodeRunId", t."run_id" AS "runId"
-`;
-
 /** 单拍结果（测试与调用方共用；字段只记录事实，不含推断）。 */
 export interface RunPromoterResult {
   /** 本拍开关是否生效（false ⇒ 零查询、零写入）。 */
   enabled: boolean;
-  /** 本拍实际生效的批上限（已夹紧）。 */
+  /** 本拍实际生效的批上限（已夹紧，两条 pass 共用）。 */
   limit: number;
-  /** 本拍真正被推成 queued 的行数（affected=0 ⇒ 0，正常且静默）。 */
+  /** 本拍 claim 成功、真正被推成 queued 的行数（affected=0 ⇒ 0，正常且静默）。 */
   promoted: number;
   /** 被推的 node_run id（有界，至多 limit 条）。 */
   promotedNodeRunIds: string[];
+  /** 判不过「派得出去」、因此**一行都没写**的候选数。 */
+  skipped: number;
+  /** 与 dispatch 同口径的一行摘要（`observeSkipped`/`formatSkipSummary`）。 */
+  skippedSummary: string;
+  /** claim 落败（并发者先推进）：正常竞态，静默，不算失败。 */
+  raced: number;
+  /** claim 抛出的非竞态错误（不重试；下一拍自然重来）。 */
+  failed: number;
+  /** 本拍收敛成 blocked + sla_at 的半状态行数（affected=0 ⇒ 0，静默）。 */
+  converged: number;
+  /** 被收敛的 node_run id（有界，至多 limit 条）。 */
+  convergedNodeRunIds: string[];
 }
 
 /** 测试/调用方注入面（生产全部从 SystemConfigService + 常量取）。 */
@@ -180,6 +163,34 @@ function rowsOf<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
 }
 
+/** claim 落败（`ORCH_NODE_NOT_RUNNABLE`）= 并发者已先把这一行推进了，属正常竞态。 */
+function isClaimRace(err: unknown): boolean {
+  const obj = err as { errorCode?: unknown; code?: unknown } | null;
+  const code =
+    typeof obj?.errorCode === "string"
+      ? obj.errorCode
+      : typeof obj?.code === "string"
+        ? obj.code
+        : "";
+  return code === ErrorCode.ORCH_NODE_NOT_RUNNABLE;
+}
+
+/** 空结果（关闭 / 装配缺席两条早退路径共用，字段恒定，调用方不必判空）。 */
+function emptyResult(enabled: boolean, limit: number): RunPromoterResult {
+  return {
+    enabled,
+    limit,
+    promoted: 0,
+    promotedNodeRunIds: [],
+    skipped: 0,
+    skippedSummary: "skipped=0",
+    raced: 0,
+    failed: 0,
+    converged: 0,
+    convergedNodeRunIds: [],
+  };
+}
+
 @Injectable()
 export class OrchestrationRunPromoterService {
   private readonly logger = new Logger(OrchestrationRunPromoterService.name);
@@ -192,10 +203,15 @@ export class OrchestrationRunPromoterService {
     // kill-switch 读面：@Optional。缺席即退化为「默认关闭」，不得因此抛错。
     @Optional()
     private readonly systemConfig: SystemConfigService | null = null,
+    // claim 的唯一入口（同时落 queued 与租约）：@Optional，缺席即本拍不推进。
+    // 刻意**不**在缺席时回落到裸 UPDATE —— 那条路写得出 queued 却取不到租约，
+    // 正是本片要消灭的半状态来源。
+    @Optional()
+    private readonly runtime: NodeRuntimeService | null = null,
   ) {}
 
   /**
-   * 每 30s 一拍：leader 门禁 → `guardedCron` 异常闸 → 单条条件写。
+   * 每 30s 一拍：leader 门禁 → `guardedCron` 异常闸 → 判据 + claim → 半状态收敛。
    *
    * 门禁写在**方法体**里（不是包在 lambda 里）：`scripts/check-cron-leader-gate.mjs`
    * 的判据是「`@Cron` 方法体内出现 leaderGate|isLeader 词边界」，与 `sweep/` 同款。
@@ -211,36 +227,107 @@ export class OrchestrationRunPromoterService {
   /**
    * 推一拍（测试直接调这个，与 cron 同一实现）。
    *
-   * 顺序刻意如此：**开关先于任何查询** —— 关闭时必须零 SQL，而不是「查完再判断」。
+   * 顺序刻意如此：
+   *   ① **开关先于任何查询** —— 关闭时零 SQL，而不是「查完再判断」；
+   *   ② 装配缺席（runtime=null）也在查询之前短路，避免「推进器在跑但推不动」的静默；
+   *   ③ 先 claim 后收敛 —— 否则本拍刚 claim 出来的节点会在同一拍被收敛掉。
    */
   async promoteOnce(
     options: RunPromoterOptions = {},
   ): Promise<RunPromoterResult> {
     const enabled = options.enabled ?? (await this.isEnabled());
     const limit = resolveOrchestrationPromoterLimit(options.limit);
-    if (!enabled) {
-      return { enabled: false, limit, promoted: 0, promotedNodeRunIds: [] };
+    const result = emptyResult(enabled, limit);
+    if (!enabled) return result;
+
+    if (!this.runtime) {
+      // 装配缺失（module 里没注入 NodeRuntimeService）：不推、不收敛、不猜。
+      // 打一条 warn 而不是静默 —— 「enabled 但一直不动」必须能被日志解释。
+      this.logger.warn(
+        `${ORCH_PROMOTER_CRON_NAME}: NodeRuntimeService 缺席，本拍不推进（装配缺失，不是数据问题）`,
+      );
+      return result;
     }
-    const updated = rowsOf<{ nodeRunId: string; runId: string }>(
-      await this.dataSource.query(PROMOTE_ROOT_NODE_RUNS_SQL, [limit]),
+
+    const candidates = rowsOf<PromotionCandidateRow>(
+      await this.dataSource.query(SELECT_PROMOTION_CANDIDATES_SQL, [limit]),
     );
-    const promotedNodeRunIds = updated
-      .map((row) => String(row.nodeRunId ?? ""))
-      .filter((id) => id !== "");
+    const skips: { nodeRunId: string; reason: string }[] = [];
+
+    for (const row of candidates) {
+      const nodeRunId = String(row?.nodeRunId ?? "");
+      if (!nodeRunId) continue;
+      // ① 先判「派得出去」：判不过的**一行都不写**（零 claim、零状态改写）。
+      const verdict = derivePromotionVerdict(row);
+      if (verdict.ticket === null) {
+        skips.push({ nodeRunId, reason: verdict.reason });
+        continue;
+      }
+      // ② 判过了才 claim：queued 与租约在 claim 内部一起落，不会留下「queued 无租约」。
+      try {
+        await this.runtime.claim(nodeRunId);
+        result.promotedNodeRunIds.push(nodeRunId);
+      } catch (err) {
+        if (isClaimRace(err)) {
+          // 并发者先推：正常竞态，静默（下一拍它自然不在候选里）。
+          result.raced += 1;
+          continue;
+        }
+        result.failed += 1;
+        this.logger.warn(
+          `Orchestration run promotion claim failed for ${nodeRunId}: ` +
+            (err instanceof Error ? err.message : String(err)),
+        );
+      }
+    }
+    result.promoted = result.promotedNodeRunIds.length;
+
+    // ③ 半状态收敛（同一个 limit，独立一次条件写）。
+    result.convergedNodeRunIds = await this.convergeStalledOnce(limit);
+    result.converged = result.convergedNodeRunIds.length;
+
+    const observation = observeSkipped(skips);
+    result.skipped = observation.total;
+    result.skippedSummary = formatSkipSummary(observation);
+
     // affected=0 是**正常**结局（并发者先推 / 候选已被别处推进）：
-    // 静默继续，不重试、不报错、不打 warn。只有真的推进了才记一行日志。
-    if (promotedNodeRunIds.length > 0) {
-      this.logger.log(
-        `Orchestration run promotion: promoted ${promotedNodeRunIds.length} root node_run(s) to queued ` +
-          `(limit=${limit}): ${promotedNodeRunIds.join(",")}`,
+    // 静默继续，不重试、不报错、不打 warn。只有真的有事实变化才各记一行。
+    if (observation.total > 0) {
+      this.logger.warn(
+        `Orchestration run promotion skipped (limit=${limit}): ${result.skippedSummary} | ` +
+          `promoted=${result.promoted} converged=${result.converged}`,
       );
     }
-    return {
-      enabled: true,
-      limit,
-      promoted: promotedNodeRunIds.length,
-      promotedNodeRunIds,
-    };
+    if (result.promoted > 0 || result.converged > 0) {
+      this.logger.log(
+        `Orchestration run promotion: promoted ${result.promoted} root node_run(s) to queued, ` +
+          `converged ${result.converged} stalled node_run(s) to blocked ` +
+          `(limit=${limit}, raced=${result.raced}, failed=${result.failed})` +
+          (result.promotedNodeRunIds.length > 0
+            ? `: ${result.promotedNodeRunIds.join(",")}`
+            : ""),
+      );
+    }
+    return result;
+  }
+
+  /**
+   * pass 2：把「queued 且没有活租约」的根节点收敛成 `blocked` + `sla_at`。
+   *
+   * 调用方负责过闸（kill-switch / leader）；本方法只做一次条件写并返回被收敛的 id。
+   * `affected=0` 是**正常**结局（重复扫 / 已被别处推进）⇒ 返回空数组、不打日志。
+   * 判据与安全论证见 `CONVERGE_STALLED_PROMOTION_SQL` 的头注。
+   */
+  async convergeStalledOnce(limit: number): Promise<string[]> {
+    // 这条语句是 UPDATE ... RETURNING，`query()` 给的是 [rows, affected] 元组，
+    // 必须经 affectedRowsOf 归一（见 util 头注里的实测形状）。
+    const converged = affectedRowsOf<{ nodeRunId: string }>(
+      await this.dataSource.query(CONVERGE_STALLED_PROMOTION_SQL, [
+        limit,
+        ORCH_PROMOTER_BLOCK_DEFAULT_SLA_MS,
+      ]),
+    ).map((row) => String(row?.nodeRunId ?? ""));
+    return converged.filter((id) => id !== "");
   }
 
   /**

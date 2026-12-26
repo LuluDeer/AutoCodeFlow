@@ -39,6 +39,65 @@ export type RunRow = Pick<RunDto, 'id' | 'graphId' | 'traceId' | 'createdAt'> & 
   status: RunDto['state'];
 };
 
+/**
+ * P1-4 · run 读面「在等谁、等多久」的本地契约（`waitingOn` / `waitingNodes`）。
+ *
+ * ## 为什么不取生成类型
+ * 字段由后端 `OrchestrationRunWaitingOnDto` / `OrchestrationWaitingNodeDto` 定义
+ * （orchestration.dto.ts），但 `types/generated/api-types.ts` 是 openapi 生成物，
+ * 本轮不重跑生成链，里面还没有这两个字段（`grep waitingOn` 零命中）。生成物禁止
+ * 手改，故按仓内既有口径手写本地类型（同 `api/tasks.ts` 的 `lastStatus`、
+ * `pages/capabilities-page/versions-api-r39.ts`）：字段名与后端 DTO 逐字对齐，
+ * openapi 重导出后整块删掉、回退到 `RunDto['waitingOn']` 即可，调用方不受影响。
+ *
+ * ## 与会话侧 `waitingKind` 不是同一个枚举（硬约束）
+ * 这里是**编排侧精化词表** `waitingOnKind`（5 值，另以 null 表示「没在等」）；
+ * 会话侧读面的是 `waitingKind: 'approval' | 'auto_resume' | 'other'`。两者名字
+ * 相近、值域不同，后端 `toSessionWaitingKind` 负责把这边收敛回去。前端**不得**
+ * 把同一份联合类型同时用在两个字段上，也不得把会话侧三值喂进等待面板。
+ *
+ * ## 空值与未知
+ * 两个字段整体可选：滚动升级窗口里老后端不返回它们，「缺省」必须读作「没有等待
+ * 信息」，不能读成「没有人在等」。`since` / `slaAt` 后端明确「未知 ⇒ null
+ * （不编造）」，渲染层因此必须有不占位的空值分支。
+ */
+export type WaitingOnKind =
+  | 'approval'
+  | 'human_decision'
+  | 'slave_node'
+  | 'budget'
+  | 'sla';
+
+/** `waitingNodes[]` 元素：单个正在等待的节点实例（只读派生，不落库）。 */
+export interface WaitingNode {
+  nodeRunId: string;
+  nodeId: string;
+  waitingOnKind: WaitingOnKind;
+  since: string | null;
+  slaAt: string | null;
+  overdue: boolean;
+}
+
+/**
+ * run 级等待摘要：等于 `waitingNodes` 里最该被看到的那个节点。
+ * 比 `WaitingNode` 多 `waitingNodeCount`（含主等待节点），所以「共 N 个在等」
+ * 直接取它，不靠 `waitingNodes.length` 猜。
+ */
+export interface RunWaitingOn extends WaitingNode {
+  waitingNodeCount: number;
+}
+
+/**
+ * run 详情读模型 = 生成 DTO + 未生成的等待字段。
+ *
+ * 用交叉类型而不是重写整个 DTO：`RunDetail` 仍是 `RunDto` 的子类型，所有把
+ * 详情当 `RunDto` 用的既有调用方（列表行、节点抽屉的 `Pick`、图详情页）无需改动。
+ */
+export type RunDetail = RunDto & {
+  waitingOn?: RunWaitingOn | null;
+  waitingNodes?: WaitingNode[];
+};
+
 export interface PageResult<T> {
   data: T[];
   total: number;
@@ -147,10 +206,14 @@ export const orchestrationApi = {
     ) as Promise<RunDto>,
   listRuns: (params: ListParams, signal?: AbortSignal) =>
     fetchPage<RunRow>('/orchestration-runs', params, signal),
+  /**
+   * run 详情。响应含 Wave 35 新增的 `waitingOn` / `waitingNodes`（老后端缺省
+   * 这两键，见 `RunDetail` 注释）；`RunDetail` 仍是 `RunDto` 的子类型。
+   */
   getRun: (id: string, signal?: AbortSignal) =>
     client.get(`/orchestration-runs/${encodeURIComponent(id)}`, {
       ...(signal ? { signal } : {}),
-    }) as Promise<RunDto>,
+    }) as Promise<RunDetail>,
   getTrace: (id: string, signal?: AbortSignal) =>
     client.get(`/orchestration-runs/${encodeURIComponent(id)}/trace`, {
       ...(signal ? { signal } : {}),

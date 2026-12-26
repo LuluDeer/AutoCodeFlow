@@ -1,11 +1,12 @@
 import { useEffect, useReducer, useState } from 'react';
-import type { RunDto, TraceSpan } from './api';
+// RunDetail = 生成 DTO + 未生成的 waitingOn / waitingNodes；仍是 RunDto 的子类型。
+import type { RunDetail, TraceSpan } from './api';
 import { getOrchestrationApi } from './view';
 
 interface RunTrace {
   runId: string;
   graphId?: string;
-  run: RunDto | null;
+  run: RunDetail | null;
   spans: TraceSpan[];
   error: unknown;
   loading: boolean;

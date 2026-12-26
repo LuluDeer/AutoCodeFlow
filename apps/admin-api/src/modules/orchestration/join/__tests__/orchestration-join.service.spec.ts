@@ -1,4 +1,6 @@
+import { AppError } from "../../../../common/errors/app-error";
 import { ErrorCode } from "../../../../common/errors/error-codes";
+import { RUN_BUDGET_REASONS } from "../../budget/run-budget-gate.util";
 import { SELECT_ORPHAN_NODE_SLICES_SQL } from "../../sweep/orchestration-budget-reclaim.util";
 import {
   OrchestrationJoinService,
@@ -42,6 +44,14 @@ function makeHarness(over: Record<string, unknown> = {}) {
     },
     trace: { trace_id: "trace-1" },
     spans: [] as Array<{ span_id: string; payload: Record<string, unknown> }>,
+    // P0 · 预留前判定读的那一行（默认够用；各用例按需要覆盖）。
+    allocation: {
+      scope: "run",
+      scopeId: RUN,
+      amountRu: "100.0000",
+      reserved: "0.0000",
+      settled: "0.0000",
+    } as Record<string, unknown> | null,
     merges: [] as unknown[],
     branches: [] as unknown[],
     inserts: [] as string[],
@@ -145,6 +155,10 @@ function makeHarness(over: Record<string, unknown> = {}) {
                 unknown
               >,
             });
+          }
+          // P0 · 预留前判定对 budget_allocation 的只读 SELECT。
+          if (/FROM "budget_allocation"/.test(sql) && Array.isArray(params)) {
+            return state.allocation ? [state.allocation] : [];
           }
           return [];
         }),
@@ -273,6 +287,88 @@ describe("P4-B fork/join service（单测/内存替身）", () => {
         sql.includes('"orchestration_trace_span"'),
       ),
     ).toBe(true);
+  });
+
+  it("P0 · fork 预留前 deny：不调 reserve、不建任何节点事实行，reason 稳定", async () => {
+    const { service, state, budget } = makeHarness({
+      allocation: {
+        scope: "run",
+        scopeId: RUN,
+        amountRu: "1.0000",
+        reserved: "1.0000",
+        settled: "0.0000",
+      },
+    });
+    await expect(
+      service.fork(RUN, PARENT, [child({ budgetRu: "0.5000" })]),
+    ).rejects.toMatchObject({
+      errorCode: ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED,
+      params: expect.objectContaining({
+        layer: "run",
+        scopeId: RUN,
+        requestedRu: "0.5000",
+        availableRu: "0.0000",
+        reason: RUN_BUDGET_REASONS.exceeded,
+      }),
+    });
+    // 额度不够 ⇒ 不预留，也不留任何节点事实行（事务回滚前就没写）。
+    expect(budget.reserve).not.toHaveBeenCalled();
+    expect(
+      state.inserts.some((sql: string) =>
+        sql.includes('INSERT INTO "orchestration_node_run"'),
+      ),
+    ).toBe(false);
+    expect(
+      state.inserts.some((sql: string) =>
+        sql.includes('INSERT INTO "work_item"'),
+      ),
+    ).toBe(false);
+  });
+
+  it("P0 · fork degrade：仍预留，但把 verdict 记进既有 fork span", async () => {
+    const { service, state, budget } = makeHarness({
+      allocation: {
+        scope: "run",
+        scopeId: RUN,
+        amountRu: "10.0000",
+        reserved: "0.0000",
+        settled: "8.0000",
+      },
+    });
+    const handle = await service.fork(RUN, PARENT, [child()]);
+    expect(handle.children).toHaveLength(1);
+    expect(budget.reserve).toHaveBeenCalledTimes(1);
+    const forkSpan = state.spans.find(
+      (span: { payload: Record<string, unknown> }) =>
+        Boolean(span.payload?.budgetGate),
+    );
+    expect(forkSpan?.payload).toMatchObject({
+      childCount: 1,
+      budgetGate: {
+        allocationId: ALLOC,
+        verdict: "degrade",
+        reason: RUN_BUDGET_REASONS.settledNearLimit,
+        checked: 1,
+        degraded: 1,
+        requestedRu: ["1.0000"],
+      },
+    });
+  });
+
+  it("P0 · 账本自己判预算耗尽：409 原样上抛，不改写成快照非法", async () => {
+    const { service, budget } = makeHarness();
+    budget.reserve.mockRejectedValueOnce(
+      new AppError(ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED, {
+        layer: "employee",
+        scopeId: "emp-A",
+        availableRu: 0,
+        requestedRu: 1,
+      }),
+    );
+    await expect(service.fork(RUN, PARENT, [child()])).rejects.toMatchObject({
+      errorCode: ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED,
+      params: expect.objectContaining({ layer: "employee" }),
+    });
   });
 
   it("reportResult 重复幂等键：读回 span 中原结果，零事务", async () => {

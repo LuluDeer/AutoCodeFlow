@@ -198,6 +198,11 @@
    "reason": "P4 dispatch worker 真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排/租约/预算行，断言 queued 消费与 resume/retry 幂等，不写生产表、不依赖会话时区"
   },
   {
+   "file": "apps/admin-api/src/modules/orchestration/dispatch/__tests__/orchestration-promoter-guard.real-pg.spec.ts",
+   "kind": "test-fixture",
+   "reason": "真 PG 集成夹具：在独立 schema 里自建连接池执行推进器与收敛 SQL 的断言，不读业务时区列、不跑服务运行路径，故无会话时区可钉"
+  },
+  {
    "file": "apps/admin-api/src/modules/orchestration/intervention/__tests__/resume-cancel.real-pg.spec.ts",
    "kind": "test-fixture",
    "reason": "P4 resume/cancel 真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排与预算行，断言 fencing/幂等/预算释放，不写生产表、不依赖会话时区"

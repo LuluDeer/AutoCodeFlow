@@ -90,6 +90,12 @@ export class EmployeeService {
     private readonly offboarding: EmployeeOffboardingService | null = null,
   ) {}
 
+  /**
+   * 员工分页列表。
+   *
+   * 本方法不做角色判定：ADMIN / 非 ADMIN 的字段投影选择在 controller
+   * （`EmployeePickerItemDto` 窄投影），避免 service 出现第二份鉴权真源。
+   */
   async findAll(opts: {
     projectId?: string;
     status?: string;
@@ -160,7 +166,9 @@ export class EmployeeService {
   /**
    * 全量组织树（只读）：扁平节点 + 根节点 id。
    *
-   * 与员工列表同口径（JWT 可读面），不做权限裁剪；P3-B 再按主管视角收窄。
+   * 不做权限裁剪——收窄在路由层：`GET /employees/org-tree` 是 `@Roles(ADMIN)`（P0，
+   * r72 §6.2 第 2 条）。本方法的消费者只有 ADMIN 页面（`EmployeeOrgTab`、
+   * `CockpitPage` 的 `OrgPanel`），因此这里保持「全量」语义，不引入第二套裁剪口径。
    */
   async getOrgTree(): Promise<OrgTree> {
     const employees = await this.repo.find({
@@ -169,7 +177,11 @@ export class EmployeeService {
     return buildOrgTree(employees);
   }
 
-  /** 某员工的直接下级（`managerId = :id`）；员工不存在仍 404。 */
+  /**
+   * 某员工的直接下级（`managerId = :id`）；员工不存在仍 404。
+   *
+   * 收窄同样在路由层：`GET /employees/:id/reports` 是 `@Roles(ADMIN)`（P0）。
+   */
   async listReports(employeeId: string): Promise<Employee[]> {
     await this.findById(employeeId);
     return this.repo.find({

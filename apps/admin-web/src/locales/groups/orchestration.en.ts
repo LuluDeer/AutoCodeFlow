@@ -159,6 +159,23 @@ export default {
   'orch.escalation.pending.hint': 'These nodes exceeded their SLA. Open a node to take over, cancel or resume it.',
   'orch.escalation.pending.loadFail': 'Could not load pending escalations. Refresh to try again.',
   'orch.escalation.pending.total': '{{total}} node(s) awaiting disposition',
+  // P1-4 waiting visibility (run detail): turns the backend-derived waitingOn /
+  // waitingNodes facts into plain language. One label per waitingOnKind; unknown
+  // values fall back to "other" so a raw code never reaches the user.
+  'orch.waiting.title': 'Waiting on',
+  'orch.waiting.count': '{{total}} node(s) waiting',
+  'orch.waiting.kind.approval': 'Waiting for approval',
+  'orch.waiting.kind.human_decision': 'Waiting for a human decision',
+  'orch.waiting.kind.slave_node': 'Waiting for a slave node',
+  'orch.waiting.kind.budget': 'Waiting for budget',
+  'orch.waiting.kind.sla': 'Past SLA, awaiting escalation',
+  'orch.waiting.kind.other': 'Waiting on another condition',
+  'orch.waiting.sinceUnknown': 'Start time unknown',
+  'orch.waiting.waited': 'Waiting for {{duration}}',
+  'orch.waiting.remaining': '{{duration}} left',
+  'orch.waiting.overdue': 'Overdue by {{duration}}',
+  'orch.waiting.noSla': 'No SLA set',
+  'orch.waiting.slaUnknown': 'SLA time unreadable',
   // Gate node actions (P4-D): approve/deny for human_approval and event delivery for
   // wait_event. The only criterion is gate node type + state=running (see ../gates):
   // the transport layer deliberately keeps the node running while it waits, and

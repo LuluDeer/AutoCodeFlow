@@ -3,7 +3,7 @@
  * 所有 span 均来自 GET /orchestration-runs/:id/trace，不写 trace、不重放事件。
  */
 import { useEffect, useRef } from 'react';
-import type { NodeRun, RunDto, RunRow, TraceSpan } from '../api';
+import type { NodeRun, RunDetail, RunRow, TraceSpan } from '../api';
 import { useT } from '../view';
 import { displayDuration, displayTime, isHandleableState } from '../view';
 import { RunStateLabel, SpanKindLabel } from './Labels';
@@ -13,12 +13,14 @@ import { canCreateNodeRun } from './nodeRunCreateForm';
 import RunActions from './RunActions';
 import TakeoverSkeleton from './TakeoverSkeleton';
 import { EmptyHint, ErrorBlock, Skeleton } from './Ui';
+import WaitingOnPanel from './WaitingOnPanel';
 
 interface RunTracePanelProps {
   runs: readonly RunRow[];
   selectedRunId?: string;
   onSelectRun: (id: string) => void;
-  runDetail?: RunDto | null;
+  /** 详情读模型（含 waitingOn / waitingNodes，见 api.ts 的 RunDetail）。 */
+  runDetail?: RunDetail | null;
   spans: readonly TraceSpan[];
   runsLoading?: boolean;
   runsError?: unknown;
@@ -128,6 +130,7 @@ export default function RunTracePanel({
               onError={onRunError}
             />
           ) : null}
+          <WaitingOnPanel detail={runDetail} />
           {targetId !== undefined && !target ? (
             <p
               ref={unavailableRef}

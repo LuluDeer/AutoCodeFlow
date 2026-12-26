@@ -711,3 +711,39 @@ html[data-theme="dark"] .acf-orch-node--employee,
   color: var(--acf-color-text-secondary);
   font-size: var(--acf-font-sm);
 }
+
+/* P1-4 等待可见：run 详情「在等谁、等多久」。一行一条等待事实（节点 / 等待类型 /
+   起始 / SLA）；节点名是 UUID，必须可换行。超时复用与错误条同一组 danger token，
+   不另立色值。 */
+.acf-orch-wait__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--acf-space-2);
+  font-size: var(--acf-font-sm);
+}
+
+.acf-orch-wait__node {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--acf-font-family-mono);
+}
+
+.acf-orch-wait__kind {
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-orch-wait__sla {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-orch-wait__sla--overdue {
+  color: var(--acf-color-danger-text);
+  font-weight: 600;
+}
+
+.acf-orch-wait__muted {
+  color: var(--acf-color-text-tertiary);
+}
+

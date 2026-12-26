@@ -1,7 +1,10 @@
 import { DataSource, FindOperator } from "typeorm";
 
 import { AuditService } from "../../audit/audit.service";
+import { AppError } from "../../../common/errors/app-error";
+import { ErrorCode } from "../../../common/errors/error-codes";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import { RUN_BUDGET_REASONS } from "../../orchestration/budget/run-budget-gate.util";
 import { WorkItemService } from "../../employee/objects/work-item.service";
 import { UserRole } from "../../users/entities/user.entity";
 import {
@@ -570,6 +573,48 @@ describe("EmployeeDelegationService", () => {
   it("(h) cancelForArchivedEmployee：空 employeeId → 0，不查库", async () => {
     await expect(service.cancelForArchivedEmployee("  ", "x")).resolves.toBe(0);
     expect(repos.delegationRepo.find).not.toHaveBeenCalled();
+  });
+
+  it("(j) dispatch：startRun 预算拒绝 → dispatch_failed，且原因是人话不是系统出错", async () => {
+    await propose(ALICE);
+    const row = repos.delegations[0];
+    // accept 之后的真实形状：accepted + workItemId + pending_dispatch。
+    row.status = "accepted";
+    row.workItemId = "wi-1";
+    row.dispatchStatus = "pending_dispatch";
+
+    const orchestration = {
+      getGraph: jest.fn(async () => ({ version: 1 })),
+      startRun: jest.fn(async () => {
+        throw new AppError(ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED, {
+          layer: "run",
+          scopeId: "run-1",
+          availableRu: 0,
+          requestedRu: 0,
+          reason: RUN_BUDGET_REASONS.exceeded,
+        });
+      }),
+    };
+    const serviceWithOrchestration = new EmployeeDelegationService(
+      repos.delegationRepo,
+      repos.eventRepo,
+      repos.employeeRepo,
+      repos.grantRepo,
+      workItemStub as unknown as WorkItemService,
+      audit as unknown as AuditService,
+      dataSourceStub as unknown as DataSource,
+      { get: () => "graph-1" } as any,
+      { get: () => orchestration } as any,
+    );
+
+    const detail = await serviceWithOrchestration.dispatch(row.id, ALICE);
+
+    expect(orchestration.startRun).toHaveBeenCalledTimes(1);
+    expect(detail.dispatchStatus).toBe("dispatch_failed");
+    // 「额度不够」必须能被读成额度不够：带人话 + 稳定 reason code。
+    expect(detail.dispatchLastError).toContain("预算不足");
+    expect(detail.dispatchLastError).toContain(RUN_BUDGET_REASONS.exceeded);
+    expect(detail.orchestrationRunId ?? null).toBeNull();
   });
 
   it("(i) truncateHandoff：2KB 截断并保留尾部省略号，空白归一为 null", () => {

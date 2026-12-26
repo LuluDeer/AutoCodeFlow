@@ -364,9 +364,20 @@ export class OrchestrationService {
 
   /**
    * 只读该 run 当前生效的 run-scope 预算分配（`scope='run'` + `scope_id=runId`，
-   * `period @> now()`，多条取最新一条）。任何读取失败（含旧测试 schema 没有
-   * `budget_allocation` 表）都视同「没有这一行」⇒ runLimit 缺失 ⇒ 按 util 的
-   * fail-open 口径不收紧，绝不因读预算而阻断 startRun。
+   * `period @> now()`，多条取最新一条）。
+   *
+   * ⚠️ **今天这道闸不具备否决力**，保留只为并发 / 重放兜底，别把它当既有防线：
+   * `runId` 就在 `startRun` 里才生成，此刻不可能存在 `scope_id=runId` 的分配行
+   * （全仓没有任何代码会在这一刻建 run 级分配行——行由 employee 预算 API 预先
+   * 配置），读不到行 ⇒ runLimit 缺失 ⇒ fail-open；即便真有行，`requested` 也只能
+   * 传 0，而 `reserved + 0 > amount` 被 `chk_budget_not_over` 排除，同样永不 deny。
+   *
+   * 真正的否决点在**额度被申请**的那一步：
+   * `join/orchestration-join.service.ts` 的 `fork()` 逐子预留前调
+   * `judgeNodeReservation`（`budget/run-budget-reservation.util.ts`）。
+   *
+   * 任何读取失败（含旧测试 schema 没有 `budget_allocation` 表）都视同「没有这一
+   * 行」，绝不因读预算而阻断 startRun。
    */
   private async readActiveRunBudget(
     runId: string,
@@ -441,9 +452,12 @@ export class OrchestrationService {
 
     const runId = randomUUID();
     // P1-3 · run 级预算闸：事务之前只读账本并判定；deny ⇒ 不建 run（不开始事务）。
+    // ⚠️ 如上（`readActiveRunBudget`）：本入口今天恒 fail-open，**不具备否决力**，
+    // 只作并发 / 重放兜底；真正会拦住「额度不够」的是 fork 预留前的
+    // `judgeNodeReservation`（budget/run-budget-reservation.util.ts）。
     // requested 传 0：startRun 阶段还没有节点，图和节点定义也没有「节点预算金额」
-    // 字段（node.config 无此约定），不臆造估算；本入口只判既有账本事实。本切片
-    // 只判定，不做任何预留（不 UPDATE reserved）。
+    // 字段（node.config 无此约定），不臆造估算；本入口只判既有账本事实，不做任何
+    // 预留（不 UPDATE reserved）。
     const runBudget = await this.readActiveRunBudget(runId);
     const budgetGate = judgeRunBudget({
       runReserved: runBudget?.reserved ?? null,

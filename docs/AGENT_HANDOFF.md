@@ -14,6 +14,20 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-26 · R73 / Wave 36 收口：把接缝变成能力，把越权面关上）
+
+| 项 | 内容 |
+|---|---|
+| 范围 | `apps/admin-api` 16 文件（4 新增）+ `apps/admin-web` 6 文件（2 新增）+ 文档 3。**零迁移**、无新错误码、无新审计动作。 |
+| W36-1 DI 装配 | 根因不是 e2e：`work-item-read.port.ts` 用 **`import type`** 引 `DataSource`，`emitDecoratorMetadata` 于是发出 `design:paramtypes = [Function]`（切片在 ts-jest 与 nest build 两条路径实测），Nest 去找名为 `Function` 的 provider ⇒ **整个 EmployeeModule 装配失败**。修法是显式 `@InjectDataSource()`（`self:paramtypes` 优先），**不改测试**。它活过了一个轮次的原因：`make check` 从不启动真实 Nest 应用。 |
+| W36-2 预算闸落点 | 核实到：**仓内没有任何代码创建 run/node 的 `budget_allocation` 行**（唯一 INSERT 在 `employee-budget.service.ts:92` 的管理端接口），编排侧只有 fork 时逐子预留（`join/orchestration-join.service.ts:309`）+ 20 多处 release/settle。闸改落在**预留之前**：`requested` = 这次真要扣的 `child.budgetRu`，deny ⇒ 写任何事实行之前抛出、事务整体回滚；degrade 记账进既有 fork span。同时修掉「所有 reserve 异常都被吞成 `ORCH_FORK_SNAPSHOT_INVALID(layer=budget)`」——那让「额度不够」在监控面上长得像「系统非法」。 |
+| W36-3 推进器 | 补两个出口：**先判再 claim**（判据逐字复用 `orchestration-dispatch.util.ts` 的两个派生函数，不复制第二份）与**半状态收敛**（本 run 的根 + `queued` + 租约不存在/已过期 ⇒ 条件写成 `blocked` + `sla_at`）。用租约状态而非新列识别「本服务 claim 过」，因为 DDL 冻结在 246；这个上界安全，因为租约不存在时任何执行者都进不了 `start`。 |
+| W36-4 名册收窄 | 三条读面此前任意登录用户可读全员名册。**不加 `@Roles`**：三个真实消费者（`/inbox`、`/employee-delegations`、`/bulk-ops`）都只取 `id`+`name`。改为对非 ADMIN 返回窄投影 `{id,name,status}`，岗位/项目/主管/职级/创建人/版本引用一律不外泄。**刻意不按 grant 收窄列表**——`propose` 只校验发起方，按 grant 收窄会把委派目标候选清空。 |
+| W36-5 等待面板 | 新增 `WaitingOnPanel.tsx`：无等待整块不渲染（空占位会让「没人在等」与「读不到」长得一样）；倒计时**复用** `slaRemainingInfo()`（已有四处消费）；`overdue` = 后端判定 OR 本地时钟越过截止点（只信后端则永不红，只信本地则会与后端打架）。 |
+| 验证 | 后端 133 套 / 1575 例绿（2 套 real-pg 为存量无库红）；前端 `pages/orchestration` 21 套 / 234 例绿；`tsc` 双端与 eslint 干净；i18n 三项全过；守卫链 **12/157 零新增**（过程中 enum-drift / pg-session-timezone-wiring / atlas-counts 真红，按判据登记后转绿）。 |
+| 未验证（诚实） | ① **真 Nest 启动仍然没跑过**——3.1 修的是「已知的解析失败原因」，不等于「应用能起来」；② 没有真 PG：join 判定、推进器收敛、预算门的 SQL 只到单测与内存替身，26 套 real-pg skipped；③ 收敛 pass 只处理根节点，非根 `queued` 半状态仍是缺口；④ **run 上限的来源仍未落地**（`limit_missing` 现在是可观测事实，但没人给 run 设上限）；⑤ 名册窄投影解决的是「不泄露档案字段」，不是「按范围可见」；⑥ 前端只做了等待面板，`blocked` 的原因文案还没消费。 |
+| 下一批 | ① **加一条「真 Nest 启动」判据**——`import type` + 装饰器元数据这类问题 tsc 与单测都看不见；② 决定 run 上限来源（管理面建行 or 配置键），否则预算闸一直是「有痕迹的空闸」；③ 前端消费 `result.dispatch.*.reason`；④ 非根 queued 半状态的出路；⑤ r73 调研（451 行，19 条：P0 3 / P1 9 / P2 7）的落地顺序：**先 P0-1+P0-3 合并做「执行端 in-flight 账本 + ack」**，它同时把 P0-2 的「静默消失」变成「可见的未确认」；协议兼容矩阵运行时零消费，不要先动。 |
+
 ## 本次交接（2026-12-26 · R72 / Wave 35 编排运行期：把「一次 run 自己跑完」的断线接上）
 
 | 项 | 内容 |

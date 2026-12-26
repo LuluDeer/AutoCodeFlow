@@ -381,6 +381,13 @@ const TS_TO_PG = {
  */
 const ALLOWLIST = [
   {
+    // R73 / Wave 36：推进器「派不出去」的跳过原因码。它只出现在 Logger 摘要与
+    // result jsonb 里，没有 PG enum 可以比。
+    name: "PROMOTION_SKIP_REASONS",
+    reason:
+      "推进器跳过原因码（日志摘要与 result jsonb），无对应 PG enum、非持久化枚举列",
+  },
+  {
     // R72 / Wave 35：run 级预算闸的判定理由码。**不落任何列值域**——它只出现在
     // run.contextSnapshot.runBudgetGate.reason 的 jsonb 值与日志里，没有 PG enum
     // 可以比；登记在这里是为了让「这 4 个值域不许漂移」这件事仍然被扫到。

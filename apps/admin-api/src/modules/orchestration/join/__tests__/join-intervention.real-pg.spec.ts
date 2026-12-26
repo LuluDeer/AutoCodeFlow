@@ -28,6 +28,7 @@ import { HttpExceptionFilter } from "../../../../common/filters/http-exception.f
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../../common/guards/roles.guard";
 import { ORCH_EMPLOYEE_PROVIDERS } from "../../__tests__/employee-port.providers";
+import { RUN_BUDGET_REASONS } from "../../budget/run-budget-gate.util";
 import { EmployeeLeaseService } from "../../../employee/lease/employee-lease.service";
 import { OrchestrationInterventionController } from "../../orchestration-intervention.controller";
 import { ORCH_BRAIN_DECISION_PORT } from "../dto/join.dto";
@@ -494,9 +495,13 @@ describeWithPg("P4-B fork/join + 干预（真实 PG · 243-246）", () => {
   it("fork 预算不足：整批回滚零子行、预留归零，失败 fork span 留痕", async () => {
     const s = await seed({ amount: "5.0000" });
     const res = await post(`/nodes/${s.parentId}/fork`, forkBody(s, "3.0000"));
-    expect(res.status).toBe(422);
-    expect(res.body.errorCode).toBe("ORCH_FORK_SNAPSHOT_INVALID");
-    expect(res.body.params.layer).toBe("budget");
+    // P0：额度不够不再是「快照非法」（422）——预留前的判定直接拒绝（409 既有
+    // 预算码 + 稳定 reason）；事实面与旧行为一致：整批回滚、零残留。
+    expect(res.status).toBe(409);
+    expect(res.body.errorCode).toBe("EMPLOYEE_BUDGET_EXHAUSTED");
+    expect(res.body.params.layer).toBe("run");
+    expect(res.body.params.reason).toBe(RUN_BUDGET_REASONS.exceeded);
+    expect(res.body.params.requestedRu).toBe("3.0000");
     expect(
       await count(
         "orchestration_node_run",

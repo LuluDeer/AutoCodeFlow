@@ -576,8 +576,24 @@ export class EmployeeDelegationService {
         },
       );
     } catch (err: unknown) {
+      // P0：预算类拒绝必须说人话——「额度不够」不能被写成「系统出错」。
+      // startRun 的 run 级闸 / fork 预留前的预算闸都抛既有
+      // EMPLOYEE_BUDGET_EXHAUSTED(409)，params.reason 是稳定 code；其余异常沿用
+      // 原来的脱敏摘要。
+      const failure = err as {
+        errorCode?: unknown;
+        params?: Record<string, unknown> | null;
+      } | null;
+      const budgetReason =
+        typeof failure?.params?.reason === "string"
+          ? failure.params.reason
+          : null;
       const message = this.truncateDispatchError(
-        err instanceof Error ? err.message : String(err),
+        failure?.errorCode === ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED
+          ? `预算不足，本次派发未启动编排运行${budgetReason ? `（原因 ${budgetReason}）` : ""}：run 级额度不可用，请补充预算额度或调高上限后重试`
+          : err instanceof Error
+            ? err.message
+            : String(err),
       );
       // adr-026-exempt: 前置 dispatching CAS 已独占派发权的 catch 分支，回写本次派发失败摘要，失败态可安全覆盖
       await this.delegations.update(

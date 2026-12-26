@@ -1,4 +1,5 @@
 import { Injectable, type OnModuleInit } from "@nestjs/common";
+import { InjectDataSource } from "@nestjs/typeorm";
 import type { DataSource, Repository } from "typeorm";
 import { In } from "typeorm";
 
@@ -117,7 +118,13 @@ export class WorkItemReadPortAdapter implements WorkItemReadPort, OnModuleInit {
   private readonly employees: Repository<Employee>;
   private readonly objects: Repository<BusinessObject>;
 
-  constructor(dataSource: DataSource) {
+  // 必须显式 @InjectDataSource()：本文件对 DataSource 用的是纯类型导入（import type），
+  // 而 emitDecoratorMetadata 在**两条编译路径**下都会把它序列化成全局 Function 构造器
+  // （ts-jest 单文件转译与 nest build 全程序，实测均发出 design:paramtypes = [Function]）。
+  // 于是 Nest 去找名为 Function 的 provider ⇒ EmployeeModule 整体装配失败，不只是 e2e。
+  // 显式 token 落在 self:paramtypes，优先级高于 design:paramtypes；与
+  // NorthStarMetricsService / ExecutionsStreamController 的既有写法一致。
+  constructor(@InjectDataSource() dataSource: DataSource) {
     this.workItems = dataSource.getRepository(WorkItem);
     this.employees = dataSource.getRepository(Employee);
     this.objects = dataSource.getRepository(BusinessObject);

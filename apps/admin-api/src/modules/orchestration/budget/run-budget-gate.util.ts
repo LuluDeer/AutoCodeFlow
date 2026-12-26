@@ -104,6 +104,22 @@ function ruUnits(raw: unknown): bigint | null {
 }
 
 /**
+ * 把 numeric(18,4) 文本 / number 换成 1e-4 RU 的 bigint 整数（导出给「预留点」
+ * 判定复用）。只包一层 `ruUnits`：金额解析全仓只有这一份实现，第二份必然漂移。
+ */
+export function toRuUnits(raw: unknown): bigint | null {
+  return ruUnits(raw);
+}
+
+/** 1e-4 RU 整数 → numeric(18,4) 文本（定点换算，全程不经过浮点）。 */
+export function formatRuUnits(units: bigint): string {
+  const negative = units < 0n;
+  const abs = negative ? -units : units;
+  const fraction = String(abs % RU_SCALE).padStart(4, "0");
+  return `${negative ? "-" : ""}${abs / RU_SCALE}.${fraction}`;
+}
+
+/**
  * 判定一次 run 级预算请求。
  *
  * 优先级：limit 缺失（allow / fail-open）→ 超限（deny）→ settle 逼近上限

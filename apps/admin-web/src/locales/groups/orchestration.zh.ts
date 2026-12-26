@@ -159,6 +159,22 @@ export default {
   'orch.escalation.pending.hint': '这些节点已超过 SLA。点击节点名进入运行详情，选择接管、取消执行或继续。',
   'orch.escalation.pending.loadFail': '待处置节点加载失败，请刷新重试。',
   'orch.escalation.pending.total': '共 {{total}} 个节点待处置',
+  // P1-4 等待可见（run 详情）：把后端只读派生的 waitingOn / waitingNodes 翻成人话。
+  // 五个 waitingOnKind 各一个人话标签，未知取值落 other —— 面板不直出原始 code。
+  'orch.waiting.title': '等待中',
+  'orch.waiting.count': '共 {{total}} 个节点在等待',
+  'orch.waiting.kind.approval': '等待审批',
+  'orch.waiting.kind.human_decision': '等待人工裁决',
+  'orch.waiting.kind.slave_node': '等待从节点',
+  'orch.waiting.kind.budget': '等待预算',
+  'orch.waiting.kind.sla': '已过 SLA，等待升级',
+  'orch.waiting.kind.other': '等待其它条件',
+  'orch.waiting.sinceUnknown': '起始时间未知',
+  'orch.waiting.waited': '已等待 {{duration}}',
+  'orch.waiting.remaining': '剩余 {{duration}}',
+  'orch.waiting.overdue': '已超时 {{duration}}',
+  'orch.waiting.noSla': '未设 SLA',
+  'orch.waiting.slaUnknown': 'SLA 时刻无法解析',
   // 闸门节点人工操作（P4-D）：human_approval 的批准/拒绝与 wait_event 的事件上报。
   // 判据只有「闸门类型 + state=running」（见 ../gates）：传输层不改节点状态，所以
   // 「在等」就是 running；blocked / escalated 各有自己的收口入口，不在这里重复。
