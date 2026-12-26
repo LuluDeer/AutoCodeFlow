@@ -29,6 +29,8 @@ import { AiProviderBudgetService } from "./ai-provider-budget.service";
 import { AiOpsService } from "./ai-ops.service";
 import { AiOpsController } from "./ai-ops.controller";
 import { AiEmbeddingsCollaborator } from "./ai-embeddings.collaborator";
+import { CognitiveProfilesController } from "./cognitive-profiles/cognitive-profiles.controller";
+import { CognitiveProfilesService } from "./cognitive-profiles/cognitive-profiles.service";
 
 @Module({
   imports: [
@@ -51,6 +53,7 @@ import { AiEmbeddingsCollaborator } from "./ai-embeddings.collaborator";
     AiSopSessionController,
     AiFallbackController,
     AiOpsController,
+    CognitiveProfilesController,
   ],
   providers: [
     AiService,
@@ -66,6 +69,7 @@ import { AiEmbeddingsCollaborator } from "./ai-embeddings.collaborator";
     AiProviderBudgetService,
     AiOpsService,
     AiEmbeddingsCollaborator,
+    CognitiveProfilesService,
   ],
   exports: [
     AiService,
@@ -77,6 +81,7 @@ import { AiEmbeddingsCollaborator } from "./ai-embeddings.collaborator";
     AiProviderHealthService,
     AiKeyPoolService,
     AiProviderBudgetService,
+    CognitiveProfilesService,
   ],
 })
 export class AiModule {}

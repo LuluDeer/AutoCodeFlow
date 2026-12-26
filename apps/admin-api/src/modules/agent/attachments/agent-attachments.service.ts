@@ -27,6 +27,14 @@ import {
 } from "./agent-attachments.constants";
 import { attachmentsError } from "./agent-attachments.errors";
 import { redactAttachmentText } from "./agent-attachments.redactor";
+import {
+  type AttachmentExtractionMeta,
+  detectExtractableFormat,
+  extractAttachmentDocument,
+  extractStructuredCsv,
+  extractXlsxDocument,
+  filterAttachmentTextByQuery,
+} from "./attachment-extractor.util";
 import type {
   AgentAttachmentDetailDto,
   AgentAttachmentListResponseDto,
@@ -81,10 +89,12 @@ export interface ToolAttachmentListResult {
   totalBytes: number;
 }
 
-/** `read_attachment` 工具选项（切片分页，避免撑爆上下文窗口）。 */
+/** `read_attachment` 工具选项（切片分页 + 关键词聚焦摘录 + XLSX 工作表选择）。 */
 export interface ReadAttachmentForToolOptions {
   maxChars?: number;
   offset?: number;
+  query?: string;
+  sheetName?: string;
 }
 
 /** `read_attachment` 工具结构化返回。 */
@@ -99,6 +109,9 @@ export interface ToolReadAttachmentResult {
   hasMore: boolean;
   nextOffset: number | null;
   note: string | null;
+  query?: string | null;
+  matchCount?: number;
+  sheetName?: string | null;
 }
 
 interface RawAttachmentMetaRow {
@@ -190,6 +203,7 @@ export class AgentAttachmentsService {
     let storageRef: string | null = null;
     let redacted = false;
     let redactedRules: string[] = [];
+    let extractionMeta: AttachmentExtractionMeta | null = null;
     let persistedBuffer = extracted.buffer;
 
     if (kind === "text") {
@@ -205,8 +219,26 @@ export class AgentAttachmentsService {
           maxMb: Math.round(ATTACHMENT_MAX_FILE_BYTES / (1024 * 1024)),
         });
       }
+      if (detectExtractableFormat(filename, mimeType) === "csv") {
+        extractionMeta = extractStructuredCsv(textContent, {
+          filename,
+          mimeType,
+        }).meta;
+      }
     } else {
       storageRef = `data:${mimeType};base64,${persistedBuffer.toString("base64")}`;
+      if (kind === "document" || kind === "binary") {
+        const extraction = extractAttachmentDocument(persistedBuffer, {
+          filename,
+          mimeType,
+        });
+        if (extraction.meta !== null) {
+          extractionMeta = extraction.meta;
+          textContent = extraction.text;
+          redacted = extraction.redacted;
+          redactedRules = extraction.redactedRules;
+        }
+      }
     }
 
     const sizeBytes = persistedBuffer.length;
@@ -217,6 +249,7 @@ export class AgentAttachmentsService {
       source: extracted.source,
       redactedRules,
       textContent,
+      extractionMeta,
     });
 
     const entity = this.attachments.create({
@@ -416,6 +449,13 @@ export class AgentAttachmentsService {
     };
 
     if (row.textContent === null) {
+      const extraction = readExtractionMeta(row.metadata);
+      const note =
+        extraction?.status === "rejected_security"
+          ? `Attachment "${row.filename}" (${row.kind}, ${row.mimeType}, ${row.sizeBytes} bytes) ` +
+            `extraction was blocked by security guard (${extraction.securityReason ?? "unsafe_archive"}).`
+          : `Attachment "${row.filename}" (${row.kind}, ${row.mimeType}, ${row.sizeBytes} bytes) ` +
+            "is not a plain-text attachment and cannot be read as sliced text.";
       return {
         found: true,
         readable: false,
@@ -426,27 +466,104 @@ export class AgentAttachmentsService {
         totalChars: 0,
         hasMore: false,
         nextOffset: null,
-        note:
-          `Attachment "${row.filename}" (${row.kind}, ${row.mimeType}, ${row.sizeBytes} bytes) ` +
-          "is not a plain-text attachment and cannot be read as sliced text.",
+        note,
       };
     }
 
     const maxChars = clampToolMaxChars(opts?.maxChars);
     const requestedOffset = clampToolOffset(opts?.offset);
-    const safeOffset = Math.min(requestedOffset, totalChars);
-    const content = row.textContent.slice(safeOffset, safeOffset + maxChars);
-    const endOffset = safeOffset + content.length;
-    const hasMore = endOffset < totalChars;
-    const nextOffset = hasMore ? endOffset : null;
+    const requestedSheet =
+      typeof opts?.sheetName === "string" && opts.sheetName.trim().length > 0
+        ? opts.sheetName.trim()
+        : undefined;
+    const normalizedQuery =
+      typeof opts?.query === "string" && opts.query.trim().length > 0
+        ? opts.query.trim()
+        : undefined;
 
+    let sourceText = row.textContent;
+    let effectiveRedacted = row.redacted === true;
+    let resolvedSheetName: string | null = null;
     const notes: string[] = [];
-    if (row.redacted) {
+
+    if (requestedSheet) {
+      const format = detectExtractableFormat(row.filename, row.mimeType);
+      if (format === "xlsx" && row.storageRef) {
+        const rawBuf = this.decodeStoredBuffer(row);
+        const sheetExtraction = extractXlsxDocument(rawBuf, {
+          sheetName: requestedSheet,
+        });
+        if (sheetExtraction.text !== null) {
+          sourceText = sheetExtraction.text;
+          effectiveRedacted = effectiveRedacted || sheetExtraction.redacted;
+          resolvedSheetName = sheetExtraction.meta?.selectedSheet ?? null;
+          if (sheetExtraction.meta?.warnings?.length) {
+            notes.push(...sheetExtraction.meta.warnings);
+          }
+        }
+      } else {
+        notes.push(
+          "sheetName is only applicable to .xlsx workbook attachments; reading default extracted content.",
+        );
+      }
+    }
+
+    if (effectiveRedacted) {
       notes.push("Sensitive credentials in this text were redacted at upload.");
     }
+
+    if (normalizedQuery) {
+      const filtered = filterAttachmentTextByQuery(
+        sourceText,
+        normalizedQuery,
+        {
+          offset: requestedOffset,
+          maxChars,
+        },
+      );
+      if (filtered.matchCount === 0) {
+        notes.push(
+          `No matches found for query "${normalizedQuery}" in "${row.filename}". Try broader keywords or omit query to read from offset 0.`,
+        );
+      } else {
+        notes.push(
+          `Query "${normalizedQuery}" matched ${filtered.matchedLineCount} line(s) across ${filtered.matchCount} section(s).`,
+        );
+      }
+      if (filtered.hasMore && filtered.nextOffset !== null) {
+        notes.push(
+          `Filtered excerpts truncated at ${filtered.offset + filtered.length}/${filtered.totalChars} chars; ` +
+            `call read_attachment again with query="${normalizedQuery}" and offset=${filtered.nextOffset} to continue.`,
+        );
+      }
+
+      return {
+        found: true,
+        readable: true,
+        attachment: summary,
+        content: filtered.content,
+        offset: filtered.offset,
+        length: filtered.length,
+        totalChars: filtered.totalChars,
+        hasMore: filtered.hasMore,
+        nextOffset: filtered.nextOffset,
+        note: notes.length > 0 ? notes.join(" ") : null,
+        query: normalizedQuery,
+        matchCount: filtered.matchCount,
+        ...(resolvedSheetName ? { sheetName: resolvedSheetName } : {}),
+      };
+    }
+
+    const effectiveTotalChars = sourceText.length;
+    const safeOffset = Math.min(requestedOffset, effectiveTotalChars);
+    const content = sourceText.slice(safeOffset, safeOffset + maxChars);
+    const endOffset = safeOffset + content.length;
+    const hasMore = endOffset < effectiveTotalChars;
+    const nextOffset = hasMore ? endOffset : null;
+
     if (hasMore && nextOffset !== null) {
       notes.push(
-        `Truncated at ${endOffset}/${totalChars} chars; call read_attachment again with offset=${nextOffset} to continue.`,
+        `Truncated at ${endOffset}/${effectiveTotalChars} chars; call read_attachment again with offset=${nextOffset} to continue.`,
       );
     }
 
@@ -457,10 +574,11 @@ export class AgentAttachmentsService {
       content,
       offset: safeOffset,
       length: content.length,
-      totalChars,
+      totalChars: effectiveTotalChars,
       hasMore,
       nextOffset,
       note: notes.length > 0 ? notes.join(" ") : null,
+      ...(resolvedSheetName ? { sheetName: resolvedSheetName } : {}),
     };
   }
 
@@ -601,7 +719,7 @@ export class AgentAttachmentsService {
   }
 
   private decodeStoredBuffer(row: AgentSessionAttachment): Buffer {
-    if (row.textContent !== null) {
+    if (row.kind === "text" && row.textContent !== null) {
       return Buffer.from(row.textContent, "utf8");
     }
     if (typeof row.storageRef === "string" && row.storageRef.length > 0) {
@@ -610,6 +728,9 @@ export class AgentAttachmentsService {
         return Buffer.from(match[2], "base64");
       }
       return Buffer.from(row.storageRef, "utf8");
+    }
+    if (row.textContent !== null) {
+      return Buffer.from(row.textContent, "utf8");
     }
     return Buffer.alloc(0);
   }
@@ -620,6 +741,7 @@ export class AgentAttachmentsService {
       source: ExtractedUploadPayload["source"];
       redactedRules: string[];
       textContent: string | null;
+      extractionMeta: AttachmentExtractionMeta | null;
     },
   ): Record<string, unknown> {
     let base: Record<string, unknown> = {};
@@ -651,6 +773,9 @@ export class AgentAttachmentsService {
     }
     if (extra.redactedRules.length > 0) {
       out.redactedRules = extra.redactedRules;
+    }
+    if (extra.extractionMeta !== null) {
+      out.extraction = extra.extractionMeta;
     }
 
     return out;
@@ -757,4 +882,13 @@ function toBoolean(value: unknown): boolean {
 function toIsoString(value: Date | string): string {
   if (value instanceof Date) return value.toISOString();
   return String(value ?? "");
+}
+
+function readExtractionMeta(
+  metadata: Record<string, unknown> | null | undefined,
+): AttachmentExtractionMeta | null {
+  if (!metadata || typeof metadata !== "object") return null;
+  const raw = metadata.extraction;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  return raw as AttachmentExtractionMeta;
 }

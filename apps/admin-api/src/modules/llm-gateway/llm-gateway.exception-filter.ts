@@ -20,8 +20,17 @@ export class LlmGatewayExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     if (exception instanceof LlmGatewayError) {
       const res = host.switchToHttp().getResponse<{
+        headersSent?: boolean;
+        writableEnded?: boolean;
+        end?: () => void;
         status: (code: number) => { json: (body: unknown) => void };
       }>();
+      if (res.headersSent) {
+        if (!res.writableEnded) {
+          res.end?.();
+        }
+        return;
+      }
       res.status(exception.getStatus()).json({ error: exception.openai });
       return;
     }

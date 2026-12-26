@@ -6,6 +6,13 @@
  * `denied` 也算一次——被拒后原样重提正是典型死循环形态，不能因为没产生
  * 副作用就从计数里消失。
  *
+ * 工具分类感知精度：
+ *   · `exclude`：完全豁免工具（如纯探测/心跳辅助工具），永不追踪、也不重置既有计数；
+ *   · `restartCountAfter`：如 `ask_user` / `wait_subagent` / `read_spill`，成功调用后
+ *     干净重启连续重复计数且不递增警告，而失败或被拒调用仍照常计入死循环；
+ *   · `argumentsPreviewChars`（默认 500）：在触发的提醒文案中附带脱敏后的紧凑参数预览，
+ *     让模型立刻看清自己正在重复哪一组参数。
+ *
  * 规范化必须深度排序：对象键顺序是 JSON 序列化细节，不该让
  * `{"a":1,"b":2}` 与 `{"b":2,"a":1}` 被判成两次不同调用；数组顺序有语义，
  * 保持原样。循环引用/超大参数不会让守卫把主链弄死——退化成稳定占位串。
@@ -14,14 +21,37 @@
  * 两类判据共用同一份会话历史与同一个 observe 入口，不设第二套平行拦截。
  */
 
+import { sanitizeSecrets } from "../../../common/utils/sanitize-secrets.util";
 import { detectLoopCycle, type LoopObservation } from "../context-guard";
-import { readContextGuardConfig } from "../context-guard";
+import {
+  DEFAULT_DOOM_LOOP_ARGUMENTS_PREVIEW_CHARS,
+  DEFAULT_DOOM_LOOP_EXCLUDE,
+  DEFAULT_DOOM_LOOP_RESTART_COUNT_AFTER,
+  readContextGuardConfig,
+  type DoomLoopGuardConfig,
+} from "../context-guard/config";
+
+export {
+  DEFAULT_DOOM_LOOP_ARGUMENTS_PREVIEW_CHARS,
+  DEFAULT_DOOM_LOOP_EXCLUDE,
+  DEFAULT_DOOM_LOOP_RESTART_COUNT_AFTER,
+};
 
 export interface DoomLoopCall {
   toolName: string;
   args: unknown;
   /** 该次调用是否因边界闸门/审批被拒（被拒仍计入连续次数）。 */
   denied?: boolean;
+  /**
+   * 该次调用是否执行失败（报错 / 超时 / 异常）。
+   * 对 `restartCountAfter` 工具，成功调用会重启连续计数，而失败/被拒调用仍计入死循环。
+   */
+  failed?: boolean;
+}
+
+export interface DoomLoopGuardOptions extends Partial<DoomLoopGuardConfig> {
+  /** 进程内最大滞留会话数（LRU 淘汰）。 */
+  maxEntries?: number;
 }
 
 export type DoomLoopLevel = 0 | 3 | 5 | 8;
@@ -47,6 +77,19 @@ export interface DoomLoopVerdict {
 export const DOOM_LOOP_THRESHOLDS: readonly DoomLoopLevel[] = [
   3, 5, 8,
 ] as const;
+
+const PREVIEW_SECRET_KEYS_RE =
+  /token|password|passwd|secret|api[-_]?key|access[-_]?key|private[-_]?key|credential/i;
+
+const NEUTRAL_VERDICT: DoomLoopVerdict = {
+  count: 0,
+  level: 0,
+  reminder: null,
+  converge: false,
+  reasonCode: null,
+  fingerprint: null,
+  blocked: false,
+};
 
 /** 深度排序规范化：同构对象键顺序无关，数组顺序保留。 */
 export function canonicalCallKey(toolName: string, args: unknown): string {
@@ -83,15 +126,120 @@ function canonicalValue(value: unknown, depth: number): string {
     .join(",")}}`;
 }
 
+function sanitizeForPreview(
+  value: unknown,
+  depth: number,
+  ancestors: Set<object>,
+): unknown {
+  if (depth > 12) return "[TRUNCATED_NESTED]";
+  if (value === null || value === undefined) return value;
+  if (typeof value === "string") return sanitizeSecrets(value);
+  if (typeof value === "bigint") return String(value);
+  if (typeof value === "function") return "<function>";
+  if (typeof value === "symbol") return "<symbol>";
+  if (typeof value !== "object") return value;
+  if (ancestors.has(value)) return "[CIRCULAR]";
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) =>
+        sanitizeForPreview(item, depth + 1, ancestors),
+      );
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (PREVIEW_SECRET_KEYS_RE.test(k)) {
+        out[k] = "[REDACTED]";
+        continue;
+      }
+      out[sanitizeSecrets(k)] = sanitizeForPreview(v, depth + 1, ancestors);
+    }
+    return out;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+/** 生成注入到死循环提醒里的紧凑、已脱敏参数预览（<= maxChars；0 或 undefined 返回 null）。 */
+export function formatDoomLoopArgumentsPreview(
+  args: unknown,
+  maxChars: number = DEFAULT_DOOM_LOOP_ARGUMENTS_PREVIEW_CHARS,
+): string | null {
+  if (!Number.isFinite(maxChars) || maxChars <= 0 || args === undefined) {
+    return null;
+  }
+  const limit = Math.trunc(maxChars);
+  let raw: string;
+  if (typeof args === "string") {
+    let parsed: unknown;
+    let parsedOk = false;
+    try {
+      parsed = JSON.parse(args);
+      parsedOk = true;
+    } catch {
+      parsedOk = false;
+    }
+    if (parsedOk && parsed !== null && typeof parsed === "object") {
+      raw = safeStringifyPreview(sanitizeForPreview(parsed, 0, new Set()));
+    } else if (parsedOk && typeof parsed === "string") {
+      raw = sanitizeSecrets(parsed);
+    } else if (parsedOk) {
+      raw = String(parsed);
+    } else {
+      raw = sanitizeSecrets(args);
+    }
+  } else if (args !== null && typeof args === "object") {
+    raw = safeStringifyPreview(sanitizeForPreview(args, 0, new Set()));
+  } else {
+    raw = String(args);
+  }
+
+  const compact = raw.replace(/\s+/g, " ").trim();
+  if (!compact) return null;
+  if (compact.length <= limit) return compact;
+  return limit > 1
+    ? `${compact.slice(0, limit - 1)}…`
+    : compact.slice(0, limit);
+}
+
+function safeStringifyPreview(value: unknown): string {
+  try {
+    return (
+      JSON.stringify(value, (_key, v) =>
+        typeof v === "bigint" ? String(v) : v,
+      ) ?? ""
+    );
+  } catch {
+    return "[UNSERIALIZABLE]";
+  }
+}
+
+function toNameSet(names: readonly string[]): Set<string> {
+  const set = new Set<string>();
+  for (const name of names) {
+    const trimmed = name.trim();
+    if (trimmed) set.add(trimmed);
+  }
+  return set;
+}
+
 /** 各档提醒文案（中文；调用方直接插入模型上下文）。 */
-function reminderFor(level: DoomLoopLevel, count: number): string {
+function reminderFor(
+  level: DoomLoopLevel,
+  count: number,
+  toolName: string,
+  argsPreview: string | null,
+): string {
+  const detail = argsPreview
+    ? `（工具：${toolName}，重复参数：${argsPreview}）`
+    : "";
   switch (level) {
     case 3:
-      return `检测到连续 ${count} 次相同工具调用，请先改用只读工具确认现状，或给出结论。`;
+      return `检测到连续 ${count} 次相同工具调用${detail}，请先改用只读工具确认现状，或给出结论。`;
     case 5:
-      return `已连续 ${count} 次重复同一调用（含被拒调用），不要再以相同参数重试；换一条路径或直接给出结论。`;
+      return `已连续 ${count} 次重复同一调用（含被拒调用）${detail}，不要再以相同参数重试；换一条路径或直接给出结论。`;
     case 8:
-      return `连续 ${count} 次重复同一调用，已判定为死循环；请立即停止工具调用并给出结论。`;
+      return `连续 ${count} 次重复同一调用${detail}，已判定为死循环；请立即停止工具调用并给出结论。`;
     default:
       return "";
   }
@@ -109,18 +257,62 @@ export class AgentDoomLoopGuard {
   /** W4-6：周期震荡检测用的近期调用指纹（有界环形历史）。 */
   private readonly history = new Map<string, LoopObservation[]>();
   private readonly maxEntries: number;
+  private readonly excludeOverride: ReadonlySet<string> | null;
+  private readonly restartCountAfterOverride: ReadonlySet<string> | null;
+  private readonly argumentsPreviewCharsOverride: number | null;
   private static readonly HISTORY_LIMIT = 12;
 
-  constructor(maxEntries: number = DOOM_LOOP_MAX_ENTRIES) {
+  constructor(
+    maxEntriesOrOptions: number | DoomLoopGuardOptions = DOOM_LOOP_MAX_ENTRIES,
+    maybeOptions?: DoomLoopGuardOptions,
+  ) {
+    const opts =
+      typeof maxEntriesOrOptions === "object" && maxEntriesOrOptions !== null
+        ? maxEntriesOrOptions
+        : (maybeOptions ?? {});
+    const rawMaxEntries =
+      typeof maxEntriesOrOptions === "number"
+        ? maxEntriesOrOptions
+        : (opts.maxEntries ?? DOOM_LOOP_MAX_ENTRIES);
     this.maxEntries =
-      Number.isFinite(maxEntries) && maxEntries > 0
-        ? Math.trunc(maxEntries)
+      Number.isFinite(rawMaxEntries) && rawMaxEntries > 0
+        ? Math.trunc(rawMaxEntries)
         : DOOM_LOOP_MAX_ENTRIES;
+    this.excludeOverride =
+      opts.exclude !== undefined ? toNameSet(opts.exclude) : null;
+    this.restartCountAfterOverride =
+      opts.restartCountAfter !== undefined
+        ? toNameSet(opts.restartCountAfter)
+        : null;
+    this.argumentsPreviewCharsOverride =
+      opts.argumentsPreviewChars !== undefined &&
+      Number.isFinite(opts.argumentsPreviewChars)
+        ? Math.max(0, Math.trunc(opts.argumentsPreviewChars))
+        : null;
   }
 
   /** 当前滞留的会话数（有界性诊断口径）。 */
   get size(): number {
     return Math.max(this.counters.size, this.history.size);
+  }
+
+  private resolvePolicy(): {
+    cycleMinRepeats: number;
+    exclude: ReadonlySet<string>;
+    restartCountAfter: ReadonlySet<string>;
+    argumentsPreviewChars: number;
+  } {
+    const cfg = readContextGuardConfig();
+    return {
+      cycleMinRepeats: cfg.cycleMinRepeats,
+      exclude: this.excludeOverride ?? toNameSet(cfg.doomLoop.exclude),
+      restartCountAfter:
+        this.restartCountAfterOverride ??
+        toNameSet(cfg.doomLoop.restartCountAfter),
+      argumentsPreviewChars:
+        this.argumentsPreviewCharsOverride ??
+        cfg.doomLoop.argumentsPreviewChars,
+    };
   }
 
   private setBounded<V>(map: Map<string, V>, key: string, value: V): void {
@@ -136,6 +328,18 @@ export class AgentDoomLoopGuard {
 
   /** 记一次工具调用；返回本次是否触发升级提醒。 */
   observe(sessionId: string, call: DoomLoopCall): DoomLoopVerdict {
+    const policy = this.resolvePolicy();
+    if (policy.exclude.has(call.toolName)) {
+      return { ...NEUTRAL_VERDICT };
+    }
+
+    const isFailed = call.denied === true || call.failed === true;
+    if (policy.restartCountAfter.has(call.toolName) && !isFailed) {
+      this.counters.delete(sessionId);
+      this.history.delete(sessionId);
+      return { ...NEUTRAL_VERDICT };
+    }
+
     const key = canonicalCallKey(call.toolName, call.args);
     const previous = this.counters.get(sessionId);
     const count = previous?.key === key ? previous.count + 1 : 1;
@@ -144,8 +348,7 @@ export class AgentDoomLoopGuard {
       .reverse()
       .find((threshold) => count >= threshold) as DoomLoopLevel | undefined;
     const hit = level ?? 0;
-    const repeatReminder =
-      hit === 0 || count !== hit ? null : reminderFor(hit, count);
+    const shouldEmitRepeatReminder = hit > 0 && count === hit;
 
     // W4-6：周期震荡检测（A-B-A-B / A-B-C-A-B-C）。
     const obs: LoopObservation = {
@@ -157,10 +360,18 @@ export class AgentDoomLoopGuard {
       -AgentDoomLoopGuard.HISTORY_LIMIT,
     );
     this.setBounded(this.history, sessionId, nextHistory);
-    const cycle = detectLoopCycle(
-      nextHistory,
-      readContextGuardConfig().cycleMinRepeats,
-    );
+    const cycle = detectLoopCycle(nextHistory, policy.cycleMinRepeats);
+
+    const argsPreview =
+      shouldEmitRepeatReminder || cycle.hit
+        ? formatDoomLoopArgumentsPreview(
+            call.args,
+            policy.argumentsPreviewChars,
+          )
+        : null;
+    const repeatReminder = shouldEmitRepeatReminder
+      ? reminderFor(hit, count, call.toolName, argsPreview)
+      : null;
 
     let reasonCode: DoomLoopVerdict["reasonCode"] =
       hit > 0 ? "TOOL_LOOP_REPEAT" : null;
@@ -168,7 +379,10 @@ export class AgentDoomLoopGuard {
     if (cycle.hit) {
       reasonCode = "TOOL_LOOP_CYCLE";
       if (!reminder) {
-        reminder = `检测到多轮工具调用在两个候选之间交替震荡（周期 ${cycle.period}，已重复 ${cycle.repeats} 轮），结果反复相似；请更换参数或先用只读工具核实现状，必要时向用户澄清，不要再在两个候选间反复横跳。`;
+        const detail = argsPreview
+          ? `（当前工具：${call.toolName}，参数：${argsPreview}）`
+          : "";
+        reminder = `检测到多轮工具调用在两个候选之间交替震荡（周期 ${cycle.period}，已重复 ${cycle.repeats} 轮）${detail}，结果反复相似；请更换参数或先用只读工具核实现状，必要时向用户澄清，不要再在两个候选间反复横跳。`;
       }
     }
 

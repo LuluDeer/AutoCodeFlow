@@ -1,6 +1,7 @@
 export * from "./agent-attachments.constants";
 export * from "./agent-attachments.errors";
 export * from "./agent-attachments.redactor";
+export * from "./attachment-extractor.util";
 export * from "./agent-attachments.service";
 export * from "./agent-attachments.controller";
 export * from "./agent-attachments.module";

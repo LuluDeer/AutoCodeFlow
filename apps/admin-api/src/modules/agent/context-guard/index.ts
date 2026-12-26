@@ -31,8 +31,13 @@ export type {
   CycleVerdict,
 } from "./loop-cycle";
 
-export { readContextGuardConfig } from "./config";
-export type { ContextGuardConfig } from "./config";
+export {
+  readContextGuardConfig,
+  DEFAULT_DOOM_LOOP_EXCLUDE,
+  DEFAULT_DOOM_LOOP_RESTART_COUNT_AFTER,
+  DEFAULT_DOOM_LOOP_ARGUMENTS_PREVIEW_CHARS,
+} from "./config";
+export type { ContextGuardConfig, DoomLoopGuardConfig } from "./config";
 
 export {
   raceToolCall,

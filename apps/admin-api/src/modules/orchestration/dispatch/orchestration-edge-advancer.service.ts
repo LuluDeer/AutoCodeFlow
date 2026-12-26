@@ -14,13 +14,13 @@ import {
 } from "../../../common/events/domain-events";
 import { DomainEventBus } from "../../../common/services/domain-event-bus.service";
 import { OrchestrationEdge } from "../entities/orchestration-edge.entity";
+import { OrchestrationGraph } from "../entities/orchestration-graph.entity";
 import { OrchestrationNode } from "../entities/orchestration-node.entity";
 import {
   OrchestrationNodeRun,
   type OrchestrationNodeRunState,
 } from "../entities/orchestration-node-run.entity";
 import { OrchestrationRun } from "../entities/orchestration-run.entity";
-import { edgeConditionMatches } from "../intervention/intervention-branch.util";
 import { isObject, isUuid } from "../join/orchestration-shared.util";
 import { OrchestrationService } from "../orchestration.service";
 import { RUN_TERMINAL_STATES } from "../run-state.util";
@@ -30,17 +30,29 @@ import {
 } from "./edge-handoff-mapper.util";
 import { NodeRuntimeService } from "./node-runtime.service";
 import { derivePromotionVerdict } from "./orchestration-promoter-guard.util";
+import {
+  buildSanitizedFailureContext,
+  countUsedReplans,
+  edgeMatchesNodeOutcome,
+  extractFailureEvalFields,
+  resolveReplanPolicy,
+  type FailureContextEnvelope,
+  type ReplanPolicy,
+} from "./orchestration-replan.util";
 
 /**
  * MA-F2 · 多数字员工编排图出边自动推进引擎。
  *
  * 监听 `DOMAIN_EVENTS.ORCH_NODE_RUN_COMPLETED`（同时暴露幂等方法
  * `advanceFromCompletedNode(runId, completedNodeRunId)` 供手动/补偿扫描调用）：
- * 1. 仅在节点终态为 `succeeded` 时沿出边评估条件（复用 `edgeConditionMatches`）；
+ * 1. 支持 `succeeded` 与 `failed` 终态按边条件 `triggerOn`（`'succeeded' | 'failed' | 'always'`，
+ *    缺省 `'succeeded'`）评估出边；失败路由受图级 `replanPolicy.maxReplans`（0..3）有界约束，
+ *    命中时向兜底/重规划目标注入脱敏 `failureContext` 信封；
  * 2. 对每个命中目标节点检查其前置入边是否全部满足进入条件（默认/`all`/`brain`
- *    要求所有入边前驱均已终态 `succeeded` 且命中条件；`any` 任一命中即放行）；
- * 3. 经 `buildDownstreamInputSnapshot` 构造下游 `inputSnapshot`（含 `upstreamResults`
- *    与 `inputMapping` 映射结果），并继承 `run.rootWorkItemId` 保障非根节点可派发；
+ *    要求所有入边前驱均已满足对应触发条件；`any` 任一命中即放行）；
+ * 3. 经 `buildDownstreamInputSnapshot` 构造下游 `inputSnapshot`（含 `upstreamResults`、
+ *    上下文边界隔离的 `handoffEnvelope` 与 `inputMapping` 映射结果），并继承 `run.rootWorkItemId`
+ *    保障非根节点可派发；
  * 4. 以确定性幂等键 `edge:${runId}:${toNodeId}:${completedNodeRunId}` 调用既有
  *    `OrchestrationService.createNodeRun`，满足派发前置时自动 `claim` 入队；
  * 5. 单分支与事件顶层双层容错，绝不拖垮上游事件派发。
@@ -59,12 +71,25 @@ export type EdgeAdvanceSkipReason =
   | "condition_not_matched"
   | "prerequisites_not_ready"
   | "already_exists"
-  | "run_not_runnable";
+  | "run_not_runnable"
+  | "replan_budget_exhausted";
 
 export interface EdgeAdvanceSkippedItem {
   toNodeId: string;
   toNodeKey?: string;
   reason: EdgeAdvanceSkipReason;
+}
+
+export interface EdgeAdvanceReplanExhaustedInfo {
+  failedNodeKey: string;
+  usedReplans: number;
+  maxReplans: number;
+  escalateOnExhausted: boolean;
+}
+
+export interface EdgeAdvanceOptions {
+  /** 事件入口透传期望终态，防止乱序或过时事件误触发推进。 */
+  expectedState?: "succeeded" | "failed";
 }
 
 export interface EdgeAdvanceResult {
@@ -74,6 +99,7 @@ export interface EdgeAdvanceResult {
   created: EdgeAdvanceCreatedItem[];
   skipped: EdgeAdvanceSkippedItem[];
   errors: Array<{ toNodeId: string; message: string }>;
+  replanExhausted?: EdgeAdvanceReplanExhaustedInfo;
 }
 
 interface SatisfiedUpstream {
@@ -123,8 +149,10 @@ function groupEdgesByFromNode(
 
 function collectMatchedTargets(
   outgoing: readonly OrchestrationEdge[],
+  completedState: "succeeded" | "failed",
   result: Record<string, unknown> | null,
   nodeById: ReadonlyMap<string, OrchestrationNode>,
+  failureEvalFields: Record<string, unknown> | null,
 ): {
   matched: Map<string, OrchestrationEdge>;
   unmatched: EdgeAdvanceSkippedItem[];
@@ -135,7 +163,12 @@ function collectMatchedTargets(
   for (const edge of sorted) {
     allTargets.add(edge.toNodeId);
     if (
-      edgeConditionMatches(edge.condition, result) &&
+      edgeMatchesNodeOutcome(
+        edge.condition,
+        completedState,
+        result,
+        failureEvalFields,
+      ) &&
       !matched.has(edge.toNodeId)
     ) {
       matched.set(edge.toNodeId, edge);
@@ -166,14 +199,25 @@ function resolveSatisfiedUpstreams(
 
   for (const [fromNodeId, edgesFromUpstream] of byFromNode.entries()) {
     const upstreamRun = latestByNodeId.get(fromNodeId);
-    const matchedEdge =
-      upstreamRun && upstreamRun.state === "succeeded"
-        ? [...edgesFromUpstream]
-            .sort(compareEdges)
-            .find((edge) =>
-              edgeConditionMatches(edge.condition, upstreamRun.result),
-            )
-        : undefined;
+    const eligible =
+      upstreamRun &&
+      (upstreamRun.state === "succeeded" || upstreamRun.state === "failed");
+    const evalFields =
+      eligible && upstreamRun.state === "failed"
+        ? extractFailureEvalFields(upstreamRun.result)
+        : null;
+    const matchedEdge = eligible
+      ? [...edgesFromUpstream]
+          .sort(compareEdges)
+          .find((edge) =>
+            edgeMatchesNodeOutcome(
+              edge.condition,
+              upstreamRun.state,
+              upstreamRun.result,
+              evalFields,
+            ),
+          )
+      : undefined;
     if (!upstreamRun || !matchedEdge) {
       missingCount += 1;
       continue;
@@ -247,16 +291,23 @@ export class OrchestrationEdgeAdvancerService
     );
   }
 
-  /** 事件入口：仅消费 `succeeded`，全程 fail-open，不向总线抛错。 */
+  /** 事件入口：消费 `succeeded` 与 `failed`（触发 `on_failure`/`always` 边），全程 fail-open，不向总线抛错。 */
   private async handleNodeRunCompleted(
     payload: OrchestrationNodeRunCompletedEventPayload,
   ): Promise<void> {
-    if (!payload || payload.state !== "succeeded") return;
+    if (
+      !payload ||
+      (payload.state !== "succeeded" && payload.state !== "failed")
+    ) {
+      return;
+    }
     const runId = asTrimmed(payload.runId);
     const nodeRunId = asTrimmed(payload.nodeRunId);
     if (!runId || !nodeRunId) return;
     try {
-      await this.advanceFromCompletedNode(runId, nodeRunId);
+      await this.advanceFromCompletedNode(runId, nodeRunId, {
+        expectedState: payload.state,
+      });
     } catch (err: unknown) {
       this.logger.warn(
         `edge advance listener failed (fail-open): runId=${runId} completedNodeRunId=${nodeRunId} err=${errorMessageOf(err)}`,
@@ -265,12 +316,14 @@ export class OrchestrationEdgeAdvancerService
   }
 
   /**
-   * 幂等推进入口：给定已终态成功的节点实例，评估其出边条件与下游前置依赖，
-   * 构造交接 `inputSnapshot` 并建行（可安全派发时一并 `claim` 入队）。
+   * 幂等推进入口：给定已终态（`succeeded` 或 `failed`）的节点实例，评估其出边条件、
+   * 有界重规划预算与下游前置依赖，构造上下文隔离的交接 `inputSnapshot` 并建行
+   * （可安全派发时一并 `claim` 入队）。
    */
   async advanceFromCompletedNode(
     runId: string,
     completedNodeRunId: string,
+    options?: EdgeAdvanceOptions,
   ): Promise<EdgeAdvanceResult> {
     const summary: EdgeAdvanceResult = {
       runId,
@@ -298,7 +351,17 @@ export class OrchestrationEdgeAdvancerService
     const completedNodeRun = await this.dataSource
       .getRepository(OrchestrationNodeRun)
       .findOne({ where: { id: completedNodeRunId, runId } });
-    if (!completedNodeRun || completedNodeRun.state !== "succeeded") {
+    if (
+      !completedNodeRun ||
+      (completedNodeRun.state !== "succeeded" &&
+        completedNodeRun.state !== "failed")
+    ) {
+      return summary;
+    }
+    if (
+      options?.expectedState &&
+      completedNodeRun.state !== options.expectedState
+    ) {
       return summary;
     }
     summary.completedNodeId = completedNodeRun.nodeId;
@@ -321,10 +384,17 @@ export class OrchestrationEdgeAdvancerService
     );
     if (outgoing.length === 0) return summary;
 
+    const isFailureTrigger = completedNodeRun.state === "failed";
+    const failureEvalFields = isFailureTrigger
+      ? extractFailureEvalFields(completedNodeRun.result)
+      : null;
+
     const { matched, unmatched } = collectMatchedTargets(
       outgoing,
+      completedNodeRun.state,
       completedNodeRun.result,
       nodeById,
+      failureEvalFields,
     );
     summary.skipped.push(...unmatched);
     if (matched.size === 0) return summary;
@@ -336,6 +406,49 @@ export class OrchestrationEdgeAdvancerService
       return aKey.localeCompare(bKey);
     });
 
+    let failureContext: FailureContextEnvelope | null = null;
+    if (isFailureTrigger) {
+      const replanPolicy = await this.loadReplanPolicy(run);
+      const usedReplans = countUsedReplans(runNodeRuns, run.contextSnapshot);
+      const failedNodeKey =
+        nodeById.get(completedNodeRun.nodeId)?.nodeKey ??
+        completedNodeRun.nodeId;
+
+      if (usedReplans >= replanPolicy.maxReplans) {
+        for (const [toNodeId] of orderedTargets) {
+          summary.skipped.push({
+            toNodeId,
+            toNodeKey: nodeById.get(toNodeId)?.nodeKey,
+            reason: "replan_budget_exhausted",
+          });
+        }
+        summary.replanExhausted = {
+          failedNodeKey,
+          usedReplans,
+          maxReplans: replanPolicy.maxReplans,
+          escalateOnExhausted: replanPolicy.escalateOnExhausted,
+        };
+        this.logger.warn(
+          `on_failure edge advance blocked (replan budget exhausted): runId=${runId} ` +
+            `failedNodeKey=${failedNodeKey} usedReplans=${usedReplans} maxReplans=${replanPolicy.maxReplans} ` +
+            `escalateOnExhausted=${replanPolicy.escalateOnExhausted}`,
+        );
+        return summary;
+      }
+
+      const remainingReplans = Math.max(
+        0,
+        replanPolicy.maxReplans - usedReplans - 1,
+      );
+      failureContext = buildSanitizedFailureContext({
+        failedNodeKey,
+        failedNodeId: completedNodeRun.nodeId,
+        failedNodeRunId: completedNodeRun.id,
+        result: completedNodeRun.result,
+        remainingReplans,
+      });
+    }
+
     for (const [toNodeId, triggerEdge] of orderedTargets) {
       await this.advanceTargetNode({
         run,
@@ -345,6 +458,7 @@ export class OrchestrationEdgeAdvancerService
         graphEdges,
         nodeById,
         latestByNodeId,
+        failureContext,
         summary,
       });
     }
@@ -352,11 +466,27 @@ export class OrchestrationEdgeAdvancerService
     if (summary.created.length > 0 || summary.errors.length > 0) {
       this.logger.log(
         `edge advance completed: runId=${runId} fromNodeId=${completedNodeRun.nodeId} ` +
-          `completedNodeRunId=${completedNodeRunId} created=${summary.created.length} ` +
-          `skipped=${summary.skipped.length} errors=${summary.errors.length}`,
+          `completedState=${completedNodeRun.state} completedNodeRunId=${completedNodeRunId} ` +
+          `created=${summary.created.length} skipped=${summary.skipped.length} errors=${summary.errors.length}`,
       );
     }
     return summary;
+  }
+
+  private async loadReplanPolicy(run: OrchestrationRun): Promise<ReplanPolicy> {
+    let graphSpec: unknown = null;
+    try {
+      const graph = await this.dataSource
+        .getRepository(OrchestrationGraph)
+        .findOne({ where: { id: run.graphId } });
+      graphSpec = graph?.spec ?? null;
+    } catch {
+      graphSpec = null;
+    }
+    return resolveReplanPolicy({
+      graphSpec,
+      runContext: run.contextSnapshot,
+    });
   }
 
   private async advanceTargetNode(ctx: {
@@ -367,9 +497,17 @@ export class OrchestrationEdgeAdvancerService
     graphEdges: readonly OrchestrationEdge[];
     nodeById: ReadonlyMap<string, OrchestrationNode>;
     latestByNodeId: ReadonlyMap<string, OrchestrationNodeRun>;
+    failureContext: FailureContextEnvelope | null;
     summary: EdgeAdvanceResult;
   }): Promise<void> {
-    const { run, completedNodeRunId, toNodeId, triggerEdge, summary } = ctx;
+    const {
+      run,
+      completedNodeRunId,
+      toNodeId,
+      triggerEdge,
+      failureContext,
+      summary,
+    } = ctx;
     const targetNode = ctx.nodeById.get(toNodeId);
     if (!targetNode) return;
 
@@ -403,6 +541,9 @@ export class OrchestrationEdgeAdvancerService
     const inputSnapshot = buildDownstreamInputSnapshot({
       upstreamResults: satisfied.map((item) => item.entry),
       runContext: run.contextSnapshot,
+      failureContext: failureContext
+        ? (failureContext as unknown as Record<string, unknown>)
+        : null,
     });
     if (!isUuid(inputSnapshot.workItemId) && isUuid(run.rootWorkItemId)) {
       inputSnapshot.workItemId = run.rootWorkItemId;

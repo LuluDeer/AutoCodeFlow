@@ -1,4 +1,8 @@
 import { validateInputMapping } from "../dispatch/edge-handoff-mapper.util";
+import {
+  validateEdgeTriggerOn,
+  validateReplanPolicy,
+} from "../dispatch/orchestration-replan.util";
 import type { OrchestrationEdge } from "../entities/orchestration-edge.entity";
 import type { OrchestrationGraph } from "../entities/orchestration-graph.entity";
 import {
@@ -7,6 +11,7 @@ import {
   type OrchestrationNode,
 } from "../entities/orchestration-node.entity";
 import { isObject } from "../join/orchestration-shared.util";
+import { validateMergeModeConfig } from "../transport/merge-decision-modes.util";
 import type {
   GraphValidationIssueDto,
   OrchestrationGraphExportDto,
@@ -60,6 +65,16 @@ function validateGraphHeader(
       path: "spec",
       message: "图 spec 必须是 JSON 对象",
     });
+  } else if (isObject(dto.spec) && dto.spec.replanPolicy !== undefined) {
+    errors.push(
+      ...validateReplanPolicy(dto.spec.replanPolicy, "spec.replanPolicy"),
+    );
+  }
+  const topLevelReplan = isObject(dto)
+    ? (dto as unknown as Record<string, unknown>).replanPolicy
+    : undefined;
+  if (topLevelReplan !== undefined) {
+    errors.push(...validateReplanPolicy(topLevelReplan, "replanPolicy"));
   }
   if (
     dto.inputSchema !== undefined &&
@@ -166,6 +181,8 @@ function validateNodeFields(
       path: `${base}.config`,
       message: "节点 config 必须是 JSON 对象",
     });
+  } else if (isObject(node?.config)) {
+    errors.push(...validateMergeModeConfig(nodeType, node.config, base));
   }
 
   if (node?.slaMs !== undefined && node.slaMs !== null) {
@@ -254,6 +271,10 @@ function validateEdges(
         path: `${base}.condition`,
         message: "边 condition 必须是 JSON 对象",
       });
+    } else if (isObject(edge?.condition)) {
+      errors.push(
+        ...validateEdgeTriggerOn(edge.condition, `${base}.condition`),
+      );
     }
 
     for (const issue of validateInputMapping(edge?.inputMapping)) {

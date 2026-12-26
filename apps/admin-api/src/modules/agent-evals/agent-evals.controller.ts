@@ -25,6 +25,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { AgentEvalsService } from "./agent-evals.service";
+import { SessionEvalHarvesterService } from "./session-eval-harvester.service";
 import {
   CreateEvalDatasetDto,
   ListEvalDatasetsQueryDto,
@@ -37,6 +38,12 @@ import {
   ListEvalRunsQueryDto,
   SubmitEvalResultDto,
 } from "./dto/eval-run.dto";
+import {
+  EvalFailureTaxonomyCatalogDto,
+  EvalRunFailureTaxonomyDto,
+  HarvestFromSessionResultDto,
+  ImportEvalCaseFromSessionDto,
+} from "./dto/eval-taxonomy-harvester.dto";
 import {
   EvalCaseListDto,
   EvalCaseViewDto,
@@ -64,7 +71,21 @@ import {
 @UseGuards(JwtAuthGuard)
 @Controller("agent-evals")
 export class AgentEvalsController {
-  constructor(private readonly evals: AgentEvalsService) {}
+  constructor(
+    private readonly evals: AgentEvalsService,
+    private readonly harvester: SessionEvalHarvesterService,
+  ) {}
+
+  // ── 失败根因分类目录（静态路由置于动态参数之前） ──────────────────────
+
+  @Get("taxonomy/categories")
+  @ApiOperation({
+    summary: "获取评测失败根因分类目录与对应修复模式（8 类标准桶 + other）",
+  })
+  @ApiOkResponse({ type: EvalFailureTaxonomyCatalogDto })
+  getFailureTaxonomyCatalog(): EvalFailureTaxonomyCatalogDto {
+    return this.evals.getFailureTaxonomyCatalog();
+  }
 
   // ── 评测集 ────────────────────────────────────────────────────────────
 
@@ -130,6 +151,28 @@ export class AgentEvalsController {
     @Body() dto: CreateEvalCaseDto,
   ): Promise<EvalCaseViewDto> {
     return this.evals.createCase(user, id, dto);
+  }
+
+  @Post("datasets/:datasetId/import-from-session")
+  @WriteGuard("agent-evals", { scope: "authenticated" })
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "从脱敏生产会话收获回归评测用例（支持 dryRun 预览）",
+    description:
+      "校验目标评测集写权限与源会话读权限（发起人/交接接收人/管理员），提取首轮提示词、助手最终回复与成功工具里程碑，经密钥/PII 脱敏后预览或写入 eval_cases。",
+  })
+  @ApiOkResponse({ type: HarvestFromSessionResultDto })
+  importCaseFromSession(
+    @CurrentUser() user: AuthUser,
+    @Param("datasetId", ParseUuidShapePipe) datasetId: string,
+    @Body() dto: ImportEvalCaseFromSessionDto,
+  ): Promise<HarvestFromSessionResultDto> {
+    return this.harvester.harvestFromSession(
+      datasetId,
+      dto.sessionId,
+      dto,
+      user,
+    );
   }
 
   @Get("datasets/:id")
@@ -224,6 +267,21 @@ export class AgentEvalsController {
     @Query() query: ListEvalRunsQueryDto,
   ): Promise<EvalRunListDto> {
     return this.evals.listRuns(user, query);
+  }
+
+  @Get("runs/:runId/failure-taxonomy")
+  @ApiOperation({
+    summary:
+      "获取单次评测运行的失败根因 Pareto 分析报告（纯确定性、零 LLM 成本）",
+    description:
+      "基于该次运行的评测结果与 LLM Judge 裁决，将失败用例归入 8 类标准根因桶并输出 Pareto 排序、累计占比与修复建议。",
+  })
+  @ApiOkResponse({ type: EvalRunFailureTaxonomyDto })
+  getRunFailureTaxonomy(
+    @CurrentUser() user: AuthUser,
+    @Param("runId", ParseUuidShapePipe) runId: string,
+  ): Promise<EvalRunFailureTaxonomyDto> {
+    return this.evals.getRunFailureTaxonomy(user, runId);
   }
 
   @Get("runs/:id")

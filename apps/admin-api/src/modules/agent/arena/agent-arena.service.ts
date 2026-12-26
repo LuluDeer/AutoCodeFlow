@@ -1,13 +1,22 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
+  NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { InjectDataSource } from "@nestjs/typeorm";
-import type { DataSource } from "typeorm";
+import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
+import {
+  In,
+  type DataSource,
+  type EntityManager,
+  type Repository,
+} from "typeorm";
 
+import { recordOwnershipAssertion } from "../../../common/guards/ownership-assertion.store";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { RuntimeSecretScrubber } from "../../../common/utils/runtime-secret-scrubber.util";
 import {
@@ -43,18 +52,57 @@ import { resolveSystemContent } from "../runtime/agent-runtime-realtime.collabor
 import { assertAgentSessionAccess } from "../runtime/agent-session-ownership";
 import { AgentSessionService } from "../runtime/agent-session.service";
 import {
+  ARENA_ELO_BASE,
+  ARENA_ELO_K,
+  computeArenaLeaderboard,
+  computeVoteEloDeltas,
+  redactBlindErrorMessage,
+  shuffleLanesWithCryptoRandom,
+} from "./arena-elo.util";
+import {
   ArenaCompareRequestDto,
   ArenaCompareResponseDto,
   ArenaCompareSummaryDto,
+  ArenaEloDeltaDto,
+  ArenaLeaderboardQueryDto,
+  ArenaLeaderboardResponseDto,
   ArenaModelResultDto,
+  ArenaRevealedLaneDto,
+  ArenaRevealResponseDto,
+  ArenaVoteRequestDto,
+  ArenaVoteResponseDto,
 } from "./dto/arena.dto";
+import {
+  ARENA_LANE_KEYS,
+  AgentArenaRun,
+  type AgentArenaLaneRecord,
+  type ArenaLaneKey,
+} from "./entities/agent-arena-run.entity";
+import {
+  ARENA_VOTE_OUTCOMES,
+  AgentArenaVote,
+  type ArenaVoteWinnerLane,
+} from "./entities/agent-arena-vote.entity";
 
 const PROMPT_MAX_CHARS = 16_000;
+const PROMPT_PREVIEW_MAX_CHARS = 300;
 const SYSTEM_PROMPT_MAX_CHARS = 8_000;
 const MODEL_REF_MAX_CHARS = 160;
 const MIN_MODEL_REFS = 2;
 const MAX_MODEL_REFS = 4;
 const MAX_TOKENS_LIMIT = 8_192;
+
+const TASK_TAG_MAX_CHARS = 64;
+const VOTE_NOTE_MAX_CHARS = 500;
+const DEFAULT_LEADERBOARD_RANGE_DAYS = 30;
+const MIN_LEADERBOARD_RANGE_DAYS = 1;
+const MAX_LEADERBOARD_RANGE_DAYS = 365;
+const RUN_LOOKUP_CHUNK_SIZE = 500;
+
+const ARENA_RUN_OWNERSHIP_RESOURCE = "agent_arena_run";
+const TASK_TAG_RE = /^[a-z0-9][a-z0-9_.:/-]{0,63}$/;
+const VOTE_OUTCOME_SET = new Set<string>(ARENA_VOTE_OUTCOMES);
+const LANE_KEY_SET = new Set<string>(ARENA_LANE_KEYS);
 
 const MAX_CONTEXT_STEPS = 16;
 const MAX_CONTEXT_CHARS = 24_000;
@@ -168,8 +216,51 @@ function formatToolLedgerSummary(
   return `【历史工具调用状态：${row.status}${errNote}】`;
 }
 
+function isPgUniqueViolation(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const candidate = err as {
+    code?: unknown;
+    driverError?: { code?: unknown };
+  };
+  return candidate.code === "23505" || candidate.driverError?.code === "23505";
+}
+
+function hasTransactionalManager<T extends object>(
+  repo: Repository<T>,
+): repo is Repository<T> & { manager: EntityManager } {
+  const manager = (repo as { manager?: { transaction?: unknown } }).manager;
+  return Boolean(manager && typeof manager.transaction === "function");
+}
+
+function resolveCanonicalModelRef(result: ArenaModelResultDto): string {
+  const provider = result.resolvedProvider?.trim().toLowerCase();
+  const model = result.resolvedModel?.trim();
+  if (provider && model) {
+    return formatProviderModelRef(provider, model).slice(
+      0,
+      MODEL_REF_MAX_CHARS,
+    );
+  }
+  if (model) {
+    return model.slice(0, MODEL_REF_MAX_CHARS);
+  }
+  return result.modelRef.trim().slice(0, MODEL_REF_MAX_CHARS);
+}
+
+function dedupeNonEmptyStrings(items: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    const clean = item.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
 /**
- * FEAT-MULTI-MODEL-ARENA：多模型并行对比竞技场服务。
+ * FEAT-MULTI-MODEL-ARENA / FEAT-ARENA-BLIND-ELO：多模型并行对比竞技场服务。
  *
  * 硬性隔离不变量：
  *  1. 强制 `tools: []`、`toolChoice: "none"` 且 `sessionId: null`，绝不执行任何外部工具，
@@ -178,7 +269,10 @@ function formatToolLedgerSummary(
  *     校验属主（非属主同形 404），仅只读加载脱敏后的最近若干轮上下文作为背景；
  *  3. 通过 `Promise.allSettled` 与单路独立超时信号并行调用 2..4 路模型，单路超时或异常
  *     绝不中断兄弟模型返回；
- *  4. 历史上下文、模型正文与错误文案均通过 `RuntimeSecretScrubber` 做兜底脱敏。
+ *  4. 历史上下文、提示词摘要、模型正文、错误文案与评审备注均通过 `RuntimeSecretScrubber`
+ *     做兜底脱敏；
+ *  5. 盲测模式下使用密码学随机数（`crypto.randomInt`）打乱通道顺序，在投票或主动揭晓前
+ *     彻底隐去 Provider / 模型名 / 估算费用，投票采用属主校验 + `(arena_run_id, user_id)` 唯一约束。
  */
 @Injectable()
 export class AgentArenaService {
@@ -192,6 +286,12 @@ export class AgentArenaService {
     @Optional() private readonly aliasService?: LlmGatewayAliasService,
     @Optional() @InjectDataSource() private readonly dataSource?: DataSource,
     @Optional() private readonly configService?: ConfigService,
+    @Optional()
+    @InjectRepository(AgentArenaRun)
+    private readonly runRepo?: Repository<AgentArenaRun>,
+    @Optional()
+    @InjectRepository(AgentArenaVote)
+    private readonly voteRepo?: Repository<AgentArenaVote>,
   ) {}
 
   async compare(
@@ -204,6 +304,7 @@ export class AgentArenaService {
     const temperature = this.validateTemperature(dto?.temperature);
     const maxTokens = this.validateMaxTokens(dto?.maxTokens);
     const sessionId = this.validateSessionId(dto?.sessionId);
+    const blindMode = this.validateBlindMode(dto?.blindMode);
 
     const scrubber = new RuntimeSecretScrubber();
 
@@ -253,7 +354,7 @@ export class AgentArenaService {
 
     const totalWallMs = Math.max(0, Date.now() - wallStartedAt);
 
-    const results: ArenaModelResultDto[] = settled.map((entry, idx) => {
+    const rawResults: ArenaModelResultDto[] = settled.map((entry, idx) => {
       if (entry.status === "fulfilled") {
         return entry.value;
       }
@@ -270,10 +371,90 @@ export class AgentArenaService {
       });
     });
 
-    const summary = this.buildSummary(results, totalWallMs);
+    // 盲测模式使用密码学安全随机洗牌消除通道位置与品牌偏见；非盲测保持原始顺序兼容既有调用方。
+    const orderedResults = blindMode
+      ? shuffleLanesWithCryptoRandom(rawResults)
+      : rawResults;
+
+    const persistedLanes: AgentArenaLaneRecord[] = orderedResults.map(
+      (item, idx) => {
+        const laneKey: ArenaLaneKey = ARENA_LANE_KEYS[idx];
+        return {
+          laneKey,
+          modelRef: resolveCanonicalModelRef(item),
+          requestedModelRef: item.modelRef,
+          providerId: item.resolvedProvider ?? null,
+          model: item.resolvedModel ?? null,
+          alias: STANDARD_ALIAS_SET.has(item.modelRef) ? item.modelRef : null,
+          status: item.status,
+          latencyMs: item.latencyMs,
+          ttftMs: item.ttftMs ?? null,
+          costMicroUsd: item.estimatedCostMicroUsd ?? null,
+          inputTokens: item.promptTokens ?? null,
+          outputTokens: item.completionTokens ?? null,
+        };
+      },
+    );
+
+    const arenaRunId = await this.persistArenaRun({
+      viewer: viewer ?? null,
+      sessionId,
+      blindMode,
+      prompt,
+      lanes: persistedLanes,
+      scrubber,
+    });
+
+    const displayedResults: ArenaModelResultDto[] = orderedResults.map(
+      (item, idx) => {
+        const laneKey: ArenaLaneKey = ARENA_LANE_KEYS[idx];
+        if (!blindMode) {
+          return {
+            ...item,
+            laneKey,
+            blindMasked: false,
+          };
+        }
+        const maskedErr =
+          item.errorMessage !== undefined
+            ? redactBlindErrorMessage(item.errorMessage, laneKey, [
+                item.modelRef,
+                item.resolvedProvider,
+                item.resolvedModel,
+                item.resolvedProvider && item.resolvedModel
+                  ? formatProviderModelRef(
+                      item.resolvedProvider,
+                      item.resolvedModel,
+                    )
+                  : undefined,
+              ])
+            : undefined;
+        return {
+          laneKey,
+          blindMasked: true,
+          modelRef: `Model ${laneKey}`,
+          status: item.status,
+          content: item.content,
+          ...(maskedErr !== undefined ? { errorMessage: maskedErr } : {}),
+          latencyMs: item.latencyMs,
+          ...(item.ttftMs !== undefined ? { ttftMs: item.ttftMs } : {}),
+          ...(item.promptTokens !== undefined
+            ? { promptTokens: item.promptTokens }
+            : {}),
+          ...(item.completionTokens !== undefined
+            ? { completionTokens: item.completionTokens }
+            : {}),
+          ...(item.finishReason !== undefined
+            ? { finishReason: item.finishReason }
+            : {}),
+        };
+      },
+    );
+
+    const summary = this.buildSummary(displayedResults, totalWallMs, blindMode);
 
     return {
-      results,
+      results: displayedResults,
       summary,
       ...(sessionId
         ? {
@@ -281,6 +462,298 @@ export class AgentArenaService {
             contextMessageCount: sessionContext?.historyMessages.length ?? 0,
           }
         : {}),
+      ...(arenaRunId ? { arenaRunId } : {}),
+      blindMode,
+      revealed: !blindMode,
+    };
+  }
+
+  /**
+   * 为指定竞技场对比记录提交成对投票（属主校验 + 防重复 409 + 自动揭晓 + 返回即时 Elo 增量）。
+   */
+  async voteRun(
+    runId: string,
+    dto: ArenaVoteRequestDto,
+    viewer: AuthUser | null | undefined,
+  ): Promise<ArenaVoteResponseDto> {
+    if (!this.runRepo || !this.voteRepo) {
+      throw new ServiceUnavailableException(
+        "当前运行环境未装配竞技场投票持久化仓储",
+      );
+    }
+
+    const userId = this.requireUserId(viewer);
+    const cleanRunId = this.validateRequiredRunId(runId);
+    const winnerLane = this.validateWinnerLane(dto?.winnerLane);
+    const taskTag = this.validateTaskTag(dto?.taskTag);
+    const scrubber = new RuntimeSecretScrubber();
+    const note = this.validateAndScrubNote(dto?.note, scrubber);
+
+    const run = await this.runRepo.findOne({ where: { id: cleanRunId } });
+    if (!run || run.userId !== userId) {
+      throw new NotFoundException("竞技场对比记录不存在或无权操作");
+    }
+    recordOwnershipAssertion(ARENA_RUN_OWNERSHIP_RESOURCE, "write");
+
+    const lanes = Array.isArray(run.lanesJson) ? run.lanesJson : [];
+    if (lanes.length < MIN_MODEL_REFS) {
+      throw new BadRequestException("该次对比记录缺少有效通道数据，无法投票");
+    }
+
+    let winnerModelRef: string | null = null;
+    let loserModelRefs: string[] = [];
+
+    if (LANE_KEY_SET.has(winnerLane)) {
+      const winnerLaneRecord = lanes.find((l) => l.laneKey === winnerLane);
+      if (!winnerLaneRecord) {
+        throw new BadRequestException(
+          `通道「${winnerLane}」不存在于本次对比中`,
+        );
+      }
+      winnerModelRef = winnerLaneRecord.modelRef.slice(0, MODEL_REF_MAX_CHARS);
+      loserModelRefs = dedupeNonEmptyStrings(
+        lanes
+          .filter((l) => l.laneKey !== winnerLane)
+          .map((l) => l.modelRef)
+          .filter((ref) => ref && ref !== winnerModelRef),
+      );
+    } else {
+      winnerModelRef = null;
+      loserModelRefs = dedupeNonEmptyStrings(lanes.map((l) => l.modelRef));
+    }
+
+    const now = new Date();
+    const targetRevealedAt = run.revealedAt ?? now;
+
+    const persistVoteAndReveal = async (
+      runsRepo: Repository<AgentArenaRun>,
+      votesRepo: Repository<AgentArenaVote>,
+    ): Promise<AgentArenaVote> => {
+      const existing = await votesRepo.findOne({
+        where: { arenaRunId: run.id, userId },
+      });
+      if (existing) {
+        throw new ConflictException("本次对比已完成投票，不能重复投票");
+      }
+
+      const created = votesRepo.create({
+        arenaRunId: run.id,
+        userId,
+        winnerLane,
+        winnerModelRef,
+        loserModelRefsJson: loserModelRefs,
+        taskTag,
+        note,
+      });
+      const saved = await votesRepo.save(created);
+
+      if (!run.revealedAt) {
+        await runsRepo.update({ id: run.id }, { revealedAt: targetRevealedAt });
+      }
+      return saved;
+    };
+
+    let savedVote: AgentArenaVote;
+    try {
+      if (hasTransactionalManager(this.runRepo)) {
+        savedVote = await this.runRepo.manager.transaction((em) =>
+          persistVoteAndReveal(
+            em.getRepository(AgentArenaRun),
+            em.getRepository(AgentArenaVote),
+          ),
+        );
+      } else {
+        savedVote = await persistVoteAndReveal(this.runRepo, this.voteRepo);
+      }
+    } catch (err: unknown) {
+      if (err instanceof ConflictException) {
+        throw err;
+      }
+      if (isPgUniqueViolation(err)) {
+        throw new ConflictException("本次对比已完成投票，不能重复投票");
+      }
+      throw err;
+    }
+
+    const since = new Date(
+      Date.now() - DEFAULT_LEADERBOARD_RANGE_DAYS * 24 * 60 * 60 * 1000,
+    );
+    const windowVotes = await this.loadVotesSince(since, null);
+    const allVotesIncludingTarget = windowVotes.some(
+      (v) => v.id === savedVote.id,
+    )
+      ? windowVotes
+      : [...windowVotes, savedVote];
+
+    const deltaMap = computeVoteEloDeltas({
+      allVotesIncludingTarget,
+      targetVote: savedVote,
+      baseRating: ARENA_ELO_BASE,
+      kFactor: ARENA_ELO_K,
+    });
+
+    const revealedLanes: ArenaRevealedLaneDto[] = lanes.map((lane) => {
+      const delta = deltaMap.get(lane.modelRef);
+      return {
+        laneKey: lane.laneKey,
+        modelRef: lane.modelRef,
+        ...(lane.requestedModelRef !== undefined
+          ? { requestedModelRef: lane.requestedModelRef }
+          : {}),
+        providerId: lane.providerId ?? null,
+        model: lane.model ?? null,
+        ...(lane.alias !== undefined ? { alias: lane.alias } : {}),
+        status: lane.status,
+        latencyMs: lane.latencyMs,
+        ...(lane.ttftMs !== undefined ? { ttftMs: lane.ttftMs } : {}),
+        costMicroUsd: lane.costMicroUsd ?? null,
+        inputTokens: lane.inputTokens ?? null,
+        outputTokens: lane.outputTokens ?? null,
+        ...(delta
+          ? {
+              eloBefore: delta.eloBefore,
+              eloAfter: delta.eloAfter,
+              eloDelta: delta.delta,
+            }
+          : {}),
+      };
+    });
+
+    const seenDeltaRefs = new Set<string>();
+    const eloDeltas: ArenaEloDeltaDto[] = [];
+    for (const lane of lanes) {
+      if (seenDeltaRefs.has(lane.modelRef)) continue;
+      seenDeltaRefs.add(lane.modelRef);
+      const delta = deltaMap.get(lane.modelRef);
+      if (delta) {
+        eloDeltas.push({
+          modelRef: delta.modelRef,
+          eloBefore: delta.eloBefore,
+          eloAfter: delta.eloAfter,
+          delta: delta.delta,
+        });
+      }
+    }
+
+    return {
+      voteId: savedVote.id,
+      arenaRunId: run.id,
+      winnerLane: savedVote.winnerLane,
+      winnerModelRef: savedVote.winnerModelRef ?? null,
+      loserModelRefs: savedVote.loserModelRefsJson ?? [],
+      taskTag: savedVote.taskTag ?? null,
+      note: savedVote.note ?? null,
+      revealedAt: targetRevealedAt.toISOString(),
+      createdAt: (savedVote.createdAt instanceof Date
+        ? savedVote.createdAt
+        : now
+      ).toISOString(),
+      revealedLanes,
+      eloDeltas,
+    };
+  }
+
+  /**
+   * 在不投票的情况下主动揭晓盲测对比的真实模型身份（属主校验 + 幂等写入 `revealedAt`）。
+   */
+  async revealRun(
+    runId: string,
+    viewer: AuthUser | null | undefined,
+  ): Promise<ArenaRevealResponseDto> {
+    if (!this.runRepo) {
+      throw new ServiceUnavailableException(
+        "当前运行环境未装配竞技场运行持久化仓储",
+      );
+    }
+
+    const userId = this.requireUserId(viewer);
+    const cleanRunId = this.validateRequiredRunId(runId);
+
+    const run = await this.runRepo.findOne({ where: { id: cleanRunId } });
+    if (!run || run.userId !== userId) {
+      throw new NotFoundException("竞技场对比记录不存在或无权操作");
+    }
+    recordOwnershipAssertion(ARENA_RUN_OWNERSHIP_RESOURCE, "write");
+
+    let revealedAt = run.revealedAt;
+    if (!revealedAt) {
+      revealedAt = new Date();
+      await this.runRepo.update({ id: run.id }, { revealedAt });
+    }
+
+    const existingVote = this.voteRepo
+      ? await this.voteRepo.findOne({
+          where: { arenaRunId: run.id, userId },
+        })
+      : null;
+
+    const lanes = (Array.isArray(run.lanesJson) ? run.lanesJson : []).map(
+      (lane): ArenaRevealedLaneDto => ({
+        laneKey: lane.laneKey,
+        modelRef: lane.modelRef,
+        ...(lane.requestedModelRef !== undefined
+          ? { requestedModelRef: lane.requestedModelRef }
+          : {}),
+        providerId: lane.providerId ?? null,
+        model: lane.model ?? null,
+        ...(lane.alias !== undefined ? { alias: lane.alias } : {}),
+        status: lane.status,
+        latencyMs: lane.latencyMs,
+        ...(lane.ttftMs !== undefined ? { ttftMs: lane.ttftMs } : {}),
+        costMicroUsd: lane.costMicroUsd ?? null,
+        inputTokens: lane.inputTokens ?? null,
+        outputTokens: lane.outputTokens ?? null,
+      }),
+    );
+
+    return {
+      arenaRunId: run.id,
+      blindMode: Boolean(run.blindMode),
+      revealedAt: revealedAt.toISOString(),
+      voted: Boolean(existingVote),
+      ...(existingVote ? { winnerLane: existingVote.winnerLane } : {}),
+      lanes,
+    };
+  }
+
+  /**
+   * 计算确定性企业多模型 Elo 排行榜与紧凑两两交锋胜负矩阵（`base = 1000, K = 32`）。
+   */
+  async getLeaderboard(
+    query: ArenaLeaderboardQueryDto = {},
+  ): Promise<ArenaLeaderboardResponseDto> {
+    if (!this.voteRepo || !this.runRepo) {
+      throw new ServiceUnavailableException(
+        "当前运行环境未装配竞技场投票持久化仓储",
+      );
+    }
+
+    const rangeDays = this.validateRangeDays(query?.rangeDays);
+    const tag = this.validateTaskTag(query?.tag);
+    const since = new Date(Date.now() - rangeDays * 24 * 60 * 60 * 1000);
+
+    const votes = await this.loadVotesSince(since, tag);
+    const runIds = dedupeNonEmptyStrings(votes.map((v) => v.arenaRunId));
+    const runsById = await this.loadRunsByIds(runIds);
+
+    const computed = computeArenaLeaderboard({
+      votes,
+      runsById,
+      baseRating: ARENA_ELO_BASE,
+      kFactor: ARENA_ELO_K,
+    });
+
+    return {
+      rangeDays,
+      tag,
+      baseElo: computed.baseElo,
+      kFactor: computed.kFactor,
+      totalVotes: computed.totalVotes,
+      totalMatches: computed.totalMatches,
+      generatedAt: new Date().toISOString(),
+      models: computed.models,
+      headToHead: computed.headToHead,
+      availableTags: computed.availableTags,
     };
   }
 
@@ -396,6 +869,223 @@ export class AgentArenaService {
       throw new BadRequestException("sessionId 格式非法，必须为合法 UUID");
     }
     return trimmed;
+  }
+
+  private validateBlindMode(raw: unknown): boolean {
+    if (raw === undefined || raw === null) return false;
+    if (typeof raw !== "boolean") {
+      throw new BadRequestException("blindMode 必须为布尔值");
+    }
+    return raw;
+  }
+
+  private validateRequiredRunId(raw: unknown): string {
+    if (typeof raw !== "string") {
+      throw new BadRequestException("runId 必须为合法 UUID 字符串");
+    }
+    const trimmed = raw.trim();
+    if (!UUID_SHAPE_RE.test(trimmed)) {
+      throw new BadRequestException("runId 格式非法，必须为合法 UUID");
+    }
+    return trimmed;
+  }
+
+  private validateWinnerLane(raw: unknown): ArenaVoteWinnerLane {
+    if (typeof raw !== "string" || !VOTE_OUTCOME_SET.has(raw)) {
+      throw new BadRequestException(
+        "winnerLane 必须为 A、B、C、D、tie 或 both_bad",
+      );
+    }
+    return raw as ArenaVoteWinnerLane;
+  }
+
+  private validateTaskTag(raw: unknown): string | null {
+    if (raw === undefined || raw === null || raw === "") return null;
+    if (typeof raw !== "string") {
+      throw new BadRequestException("taskTag 必须为字符串");
+    }
+    const normalized = raw.trim().toLowerCase();
+    if (!normalized) return null;
+    if (normalized.length > TASK_TAG_MAX_CHARS) {
+      throw new BadRequestException(
+        `taskTag 长度不能超过 ${TASK_TAG_MAX_CHARS} 字符`,
+      );
+    }
+    if (!TASK_TAG_RE.test(normalized)) {
+      throw new BadRequestException(
+        "taskTag 仅支持小写字母、数字及 _ . : / -，且须以字母或数字开头",
+      );
+    }
+    return normalized;
+  }
+
+  private validateAndScrubNote(
+    raw: unknown,
+    scrubber: RuntimeSecretScrubber,
+  ): string | null {
+    if (raw === undefined || raw === null || raw === "") return null;
+    if (typeof raw !== "string") {
+      throw new BadRequestException("note 必须为字符串");
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.length > VOTE_NOTE_MAX_CHARS) {
+      throw new BadRequestException(
+        `note 长度不能超过 ${VOTE_NOTE_MAX_CHARS} 字符`,
+      );
+    }
+    const scrubbed = scrubber
+      .scrub(trimmed, {
+        preserveDigests: true,
+        maxLength: VOTE_NOTE_MAX_CHARS,
+      })
+      .trim()
+      .slice(0, VOTE_NOTE_MAX_CHARS);
+    return scrubbed || null;
+  }
+
+  private validateRangeDays(raw: unknown): number {
+    if (raw === undefined || raw === null || raw === "") {
+      return DEFAULT_LEADERBOARD_RANGE_DAYS;
+    }
+    const parsed = typeof raw === "string" ? Number(raw.trim()) : Number(raw);
+    if (
+      !Number.isSafeInteger(parsed) ||
+      parsed < MIN_LEADERBOARD_RANGE_DAYS ||
+      parsed > MAX_LEADERBOARD_RANGE_DAYS
+    ) {
+      throw new BadRequestException(
+        `rangeDays 必须为 ${MIN_LEADERBOARD_RANGE_DAYS}..${MAX_LEADERBOARD_RANGE_DAYS} 的整数`,
+      );
+    }
+    return parsed;
+  }
+
+  private extractValidUserId(
+    viewer: AuthUser | null | undefined,
+  ): number | null {
+    const id = viewer?.id;
+    return typeof id === "number" && Number.isSafeInteger(id) && id > 0
+      ? id
+      : null;
+  }
+
+  private requireUserId(viewer: AuthUser | null | undefined): number {
+    const id = this.extractValidUserId(viewer);
+    if (id === null) {
+      throw new BadRequestException("无法识别当前登录用户身份");
+    }
+    return id;
+  }
+
+  private buildPromptPreview(
+    prompt: string,
+    scrubber: RuntimeSecretScrubber,
+  ): string {
+    const collapsed = prompt.replace(/\s+/g, " ").trim();
+    return scrubber
+      .scrub(collapsed, {
+        preserveDigests: true,
+        maxLength: PROMPT_PREVIEW_MAX_CHARS,
+      })
+      .slice(0, PROMPT_PREVIEW_MAX_CHARS);
+  }
+
+  private async persistArenaRun(input: {
+    viewer: AuthUser | null;
+    sessionId: string | null;
+    blindMode: boolean;
+    prompt: string;
+    lanes: AgentArenaLaneRecord[];
+    scrubber: RuntimeSecretScrubber;
+  }): Promise<string | undefined> {
+    if (!this.runRepo) return undefined;
+    const userId = this.extractValidUserId(input.viewer);
+    if (userId === null) {
+      if (input.blindMode) {
+        throw new BadRequestException(
+          "无法识别当前登录用户身份，无法持久化盲测对比记录",
+        );
+      }
+      return undefined;
+    }
+
+    const entity = this.runRepo.create({
+      userId,
+      sessionId: input.sessionId,
+      blindMode: input.blindMode,
+      promptPreview: this.buildPromptPreview(input.prompt, input.scrubber),
+      lanesJson: input.lanes,
+      revealedAt: input.blindMode ? null : new Date(),
+    });
+    const saved = await this.runRepo.save(entity);
+    return saved.id;
+  }
+
+  private async loadVotesSince(
+    since: Date,
+    tag: string | null,
+  ): Promise<AgentArenaVote[]> {
+    if (!this.voteRepo) return [];
+    if (typeof this.voteRepo.createQueryBuilder === "function") {
+      const qb = this.voteRepo
+        .createQueryBuilder("v")
+        .where("v.createdAt >= :since", { since });
+      if (tag !== null) {
+        qb.andWhere("v.taskTag = :tag", { tag });
+      }
+      return qb
+        .orderBy("v.createdAt", "ASC")
+        .addOrderBy("v.id", "ASC")
+        .getMany();
+    }
+
+    // 兼容轻量单测 mock repository（未提供 QueryBuilder 时按内存过滤与排序）。
+    const all = await this.voteRepo.find();
+    const sinceMs = since.getTime();
+    return all
+      .filter((v) => {
+        const createdMs =
+          v.createdAt instanceof Date
+            ? v.createdAt.getTime()
+            : Date.parse(String(v.createdAt));
+        if (!Number.isFinite(createdMs) || createdMs < sinceMs) return false;
+        if (tag !== null && (v.taskTag ?? null) !== tag) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const diff =
+          (a.createdAt instanceof Date
+            ? a.createdAt.getTime()
+            : Date.parse(String(a.createdAt))) -
+          (b.createdAt instanceof Date
+            ? b.createdAt.getTime()
+            : Date.parse(String(b.createdAt)));
+        if (diff !== 0) return diff;
+        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+      });
+  }
+
+  private async loadRunsByIds(
+    runIds: readonly string[],
+  ): Promise<Map<string, AgentArenaRun>> {
+    const map = new Map<string, AgentArenaRun>();
+    if (!this.runRepo || runIds.length === 0) return map;
+
+    for (
+      let offset = 0;
+      offset < runIds.length;
+      offset += RUN_LOOKUP_CHUNK_SIZE
+    ) {
+      const chunk = runIds.slice(offset, offset + RUN_LOOKUP_CHUNK_SIZE);
+      const rows = await this.runRepo.find({
+        where: { id: In(chunk) },
+      });
+      for (const row of rows) {
+        map.set(row.id, row);
+      }
+    }
+    return map;
   }
 
   // ── 2. 可选会话只读上下文加载与脱敏 ──────────────────────────────────────
@@ -1013,6 +1703,7 @@ export class AgentArenaService {
   private buildSummary(
     results: readonly ArenaModelResultDto[],
     totalWallMs: number,
+    blindMode = false,
   ): ArenaCompareSummaryDto {
     let succeededCount = 0;
     let failedCount = 0;
@@ -1031,7 +1722,7 @@ export class AgentArenaService {
         ) {
           fastest = item;
         }
-        if (typeof item.estimatedCostMicroUsd === "number") {
+        if (!blindMode && typeof item.estimatedCostMicroUsd === "number") {
           if (
             !cheapest ||
             item.estimatedCostMicroUsd <
@@ -1049,7 +1740,10 @@ export class AgentArenaService {
 
     return {
       ...(fastest ? { fastestModelRef: fastest.modelRef } : {}),
-      ...(cheapest ? { cheapestModelRef: cheapest.modelRef } : {}),
+      ...(fastest?.laneKey ? { fastestLaneKey: fastest.laneKey } : {}),
+      ...(!blindMode && cheapest
+        ? { cheapestModelRef: cheapest.modelRef }
+        : {}),
       succeededCount,
       failedCount,
       totalWallMs,

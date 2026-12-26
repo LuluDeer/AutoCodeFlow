@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsNumber,
   IsObject,
   IsOptional,
   IsString,
@@ -19,12 +20,20 @@ import { PageQueryDto } from "../../../common/dto/pagination.dto";
 import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import {
   DUTY_ACTION_TYPES,
+  DUTY_EFFECTIVENESS_KPI_STATUSES,
   DUTY_INTERVAL_MAX,
   DUTY_INTERVAL_MIN,
+  DUTY_MAX_WORK_ITEMS_PER_ROUND_LIMIT,
+  DUTY_NOOP_STEPDOWN_THRESHOLD_MAX,
+  DUTY_PRECHECK_KINDS,
+  DUTY_PRECHECK_MAX_TIMEOUT_MS,
+  DUTY_PRECHECK_MIN_TIMEOUT_MS,
   DUTY_RUN_STATUSES,
   DUTY_SCOPE_TYPES,
   DUTY_TRIGGER_SOURCES,
   type DutyActionType,
+  type DutyEffectivenessKpiStatus,
+  type DutyPrecheckKind,
   type DutyScopeType,
   type DutyTriggerConditions,
 } from "../employee-duty.constants";
@@ -113,6 +122,70 @@ export class DutyActionConfigDto {
   @IsOptional()
   @IsObject()
   params?: Record<string, unknown>;
+}
+
+/** 零 token 预检门控配置（仅管理员可配）。 */
+export class DutyPrecheckConfigDto {
+  @ApiProperty({
+    enum: DUTY_PRECHECK_KINDS,
+    description: "预检类型：http_health / backlog_threshold",
+  })
+  @IsIn([...DUTY_PRECHECK_KINDS])
+  kind: DutyPrecheckKind;
+
+  @ApiPropertyOptional({
+    maxLength: 500,
+    description: "http_health 探测目标 HTTP(S) URL（经 SSRF 校验）",
+  })
+  @ValidateIf((dto: DutyPrecheckConfigDto) => dto.kind === "http_health")
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  url?: string;
+
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: 0,
+    maximum: 100000,
+    description: "backlog_threshold 最大允许积压数（<= 阈值时零 token 放行）",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  maxBacklog?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: DUTY_PRECHECK_MIN_TIMEOUT_MS,
+    maximum: DUTY_PRECHECK_MAX_TIMEOUT_MS,
+    description: "http_health 探测超时毫秒数（默认 3000）",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(DUTY_PRECHECK_MIN_TIMEOUT_MS)
+  @Max(DUTY_PRECHECK_MAX_TIMEOUT_MS)
+  timeoutMs?: number;
+}
+
+/** 缓存的巡检效能快照。 */
+export class DutyEffectivenessSnapshotDto {
+  @ApiProperty({ type: Number })
+  patrolRounds: number;
+
+  @ApiProperty({ type: Number })
+  actionableCount: number;
+
+  @ApiProperty({ type: Number })
+  noopCount: number;
+
+  @ApiProperty({ type: Number })
+  actionableRate: number;
+
+  @ApiProperty({ enum: DUTY_EFFECTIVENESS_KPI_STATUSES })
+  kpiStatus: DutyEffectivenessKpiStatus;
 }
 
 /**
@@ -208,6 +281,50 @@ export class CreateEmployeeDutyCharterDto {
   @Min(0)
   budgetQuotaLimit?: number | null;
 
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: 0,
+    maximum: DUTY_MAX_WORK_ITEMS_PER_ROUND_LIMIT,
+    description: "单轮巡检最多创建的工作项数（0 = 只读巡检，缺省 3）",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(DUTY_MAX_WORK_ITEMS_PER_ROUND_LIMIT)
+  maxWorkItemsPerRound?: number;
+
+  @ApiPropertyOptional({
+    description: "是否启用无发现静默收口（NO_REPLY），缺省 false",
+  })
+  @IsOptional()
+  @IsBoolean()
+  quietReplyEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    type: DutyPrecheckConfigDto,
+    nullable: true,
+    description: "零 token 预检门控配置（仅管理员可配）",
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null && value !== undefined)
+  @ValidateNested()
+  @Type(() => DutyPrecheckConfigDto)
+  precheckConfig?: DutyPrecheckConfigDto | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: 0,
+    maximum: DUTY_NOOP_STEPDOWN_THRESHOLD_MAX,
+    description: "连续无发现自动降级/推荐降频阈值（0 = 关闭，缺省 10）",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(DUTY_NOOP_STEPDOWN_THRESHOLD_MAX)
+  noopStepdownThreshold?: number;
+
   @ApiPropertyOptional({ description: "是否启用，缺省 true" })
   @IsOptional()
   @IsBoolean()
@@ -285,6 +402,53 @@ export class UpdateEmployeeDutyCharterDto {
   @IsInt()
   @Min(0)
   budgetQuotaLimit?: number | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: 0,
+    maximum: DUTY_MAX_WORK_ITEMS_PER_ROUND_LIMIT,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(DUTY_MAX_WORK_ITEMS_PER_ROUND_LIMIT)
+  maxWorkItemsPerRound?: number;
+
+  @ApiPropertyOptional({ description: "是否启用无发现静默收口（NO_REPLY）" })
+  @IsOptional()
+  @IsBoolean()
+  quietReplyEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    type: DutyPrecheckConfigDto,
+    nullable: true,
+    description: "零 token 预检门控配置（传 null 清空）",
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null && value !== undefined)
+  @ValidateNested()
+  @Type(() => DutyPrecheckConfigDto)
+  precheckConfig?: DutyPrecheckConfigDto | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: 0,
+    maximum: DUTY_NOOP_STEPDOWN_THRESHOLD_MAX,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(DUTY_NOOP_STEPDOWN_THRESHOLD_MAX)
+  noopStepdownThreshold?: number;
+
+  @ApiPropertyOptional({
+    description: "是否手动清零连续无发现计数（重置降级退避状态）",
+  })
+  @IsOptional()
+  @IsBoolean()
+  resetNoopCounter?: boolean;
 
   @ApiPropertyOptional({ description: "是否启用" })
   @IsOptional()
@@ -409,6 +573,24 @@ export class DutyCharterResponseDto {
   @ApiPropertyOptional({ type: Number, nullable: true })
   budgetQuotaLimit: number | null;
 
+  @ApiProperty({ type: Number })
+  maxWorkItemsPerRound: number;
+
+  @ApiProperty({})
+  quietReplyEnabled: boolean;
+
+  @ApiPropertyOptional({ type: DutyPrecheckConfigDto, nullable: true })
+  precheckConfig: DutyPrecheckConfigDto | null;
+
+  @ApiProperty({ type: Number })
+  consecutiveNoopRuns: number;
+
+  @ApiProperty({ type: Number })
+  noopStepdownThreshold: number;
+
+  @ApiPropertyOptional({ type: DutyEffectivenessSnapshotDto, nullable: true })
+  lastEffectiveness: DutyEffectivenessSnapshotDto | null;
+
   @ApiProperty({})
   enabled: boolean;
 
@@ -474,4 +656,276 @@ export class DutyRunListDto {
 
   @ApiProperty()
   pageSize: number;
+}
+
+// ── 职责重叠检测 & 巡检效能汇总 DTO ────────────────────────────────────────────
+
+/** POST /employee-duty/check-overlap：草稿/编辑态职责重叠检测请求。 */
+export class CheckDutyOverlapDto {
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "编辑存量 charter 时传入自身 ID 以排除自匹配",
+  })
+  @IsOptional()
+  @IsUuidShape()
+  excludeCharterId?: string;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "归属数字员工 ID（可选）",
+  })
+  @IsOptional()
+  @IsUuidShape()
+  employeeId?: string;
+
+  @ApiProperty({ enum: DUTY_SCOPE_TYPES, description: "职责范围类型" })
+  @IsIn([...DUTY_SCOPE_TYPES])
+  scopeType: DutyScopeType;
+
+  @ApiPropertyOptional({ maxLength: DUTY_SCOPE_REF_MAX, nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(DUTY_SCOPE_REF_MAX)
+  scopeRef?: string | null;
+
+  @ApiPropertyOptional({ maxLength: DUTY_NAME_MAX, description: "职责名称" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(DUTY_NAME_MAX)
+  name?: string;
+
+  @ApiPropertyOptional({ maxLength: 200, description: "职责标题/模板标题" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  title?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 1000,
+    description: "职责描述/巡检目标说明",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  description?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 1000,
+    description: "文本形式触发条件（与 triggerConditions 合并参与匹配）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  triggerCondition?: string;
+
+  @ApiPropertyOptional({
+    type: Object,
+    description: "结构化触发条件（keywords / eventTypes / minPriority）",
+  })
+  @IsOptional()
+  @IsObject()
+  triggerConditions?: DutyTriggerConditions;
+
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: 0.1,
+    maximum: 1,
+    description: "相似度预警阈值（默认 0.35）",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0.1)
+  @Max(1)
+  threshold?: number;
+
+  @ApiPropertyOptional({
+    description: "是否纳入已停用的 charter 进行比对，默认 false",
+  })
+  @IsOptional()
+  @IsBoolean()
+  includeDisabled?: boolean;
+}
+
+/** 单个职责重叠候选条目。 */
+export class DutyOverlapMatchDto {
+  @ApiProperty({ format: "uuid" })
+  charterId: string;
+
+  @ApiProperty()
+  charterName: string;
+
+  @ApiProperty({ format: "uuid" })
+  employeeId: string;
+
+  @ApiProperty({ enum: DUTY_SCOPE_TYPES })
+  scopeType: DutyScopeType;
+
+  @ApiPropertyOptional({ nullable: true })
+  scopeRef: string | null;
+
+  @ApiProperty()
+  enabled: boolean;
+
+  @ApiProperty({ type: Number })
+  score: number;
+
+  @ApiProperty({ type: Number })
+  tokenJaccard: number;
+
+  @ApiProperty({ type: Number })
+  bigramJaccard: number;
+
+  @ApiProperty()
+  scopeOverlap: boolean;
+
+  @ApiProperty({ type: [String] })
+  matchedKeywords: string[];
+
+  @ApiProperty({ type: [String] })
+  reasons: string[];
+}
+
+/** POST /employee-duty/check-overlap 响应体（仅预警，不硬拦截）。 */
+export class CheckDutyOverlapResponseDto {
+  @ApiProperty()
+  hasOverlap: boolean;
+
+  @ApiProperty({ type: Number })
+  threshold: number;
+
+  @ApiProperty({ type: [DutyOverlapMatchDto] })
+  candidates: DutyOverlapMatchDto[];
+}
+
+/** GET /employee-duty/effectiveness 查询过滤。 */
+export class DutyEffectivenessQueryDto {
+  @ApiPropertyOptional({ format: "uuid", description: "按归属数字员工过滤" })
+  @IsOptional()
+  @IsUuidShape()
+  employeeId?: string;
+
+  @ApiPropertyOptional({ description: "按启停状态过滤" })
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === true || value === "true"
+      ? true
+      : value === false || value === "false"
+        ? false
+        : value,
+  )
+  @IsBoolean()
+  enabled?: boolean;
+
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: 1,
+    maximum: 90,
+    description: "统计时间窗（天），默认 30",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(90)
+  windowDays?: number;
+}
+
+/** 单本 charter 的效能指标明细。 */
+export class DutyCharterEffectivenessItemDto {
+  @ApiProperty({ format: "uuid" })
+  charterId: string;
+
+  @ApiProperty()
+  charterName: string;
+
+  @ApiProperty({ format: "uuid" })
+  employeeId: string;
+
+  @ApiProperty({ enum: DUTY_SCOPE_TYPES })
+  scopeType: DutyScopeType;
+
+  @ApiPropertyOptional({ nullable: true })
+  scopeRef: string | null;
+
+  @ApiProperty()
+  enabled: boolean;
+
+  @ApiProperty({ type: Number })
+  patrolRounds: number;
+
+  @ApiProperty({ type: Number })
+  actionableCount: number;
+
+  @ApiProperty({ type: Number })
+  noopCount: number;
+
+  @ApiProperty({ type: Number })
+  actionableRate: number;
+
+  @ApiProperty({ type: Number })
+  consecutiveNoopRuns: number;
+
+  @ApiProperty({ type: Number })
+  noopStepdownThreshold: number;
+
+  @ApiProperty()
+  stepdownRecommended: boolean;
+
+  @ApiProperty({ enum: DUTY_EFFECTIVENESS_KPI_STATUSES })
+  kpiStatus: DutyEffectivenessKpiStatus;
+
+  @ApiProperty({ type: Number })
+  duplicateRiskCount: number;
+
+  @ApiProperty({ type: Number })
+  maxWorkItemsPerRound: number;
+
+  @ApiProperty()
+  quietReplyEnabled: boolean;
+
+  @ApiProperty()
+  hasPrecheck: boolean;
+
+  @ApiPropertyOptional({ type: String, format: "date-time", nullable: true })
+  lastRunAt: Date | null;
+}
+
+/** GET /employee-duty/effectiveness 汇总响应体。 */
+export class DutyEffectivenessSummaryDto {
+  @ApiProperty({ type: Number })
+  totalCharters: number;
+
+  @ApiProperty({ type: Number })
+  enabledCharters: number;
+
+  @ApiProperty({ type: Number })
+  patrolRounds: number;
+
+  @ApiProperty({ type: Number })
+  actionableCount: number;
+
+  @ApiProperty({ type: Number })
+  noopCount: number;
+
+  @ApiProperty({ type: Number })
+  actionableRate: number;
+
+  @ApiProperty({ type: Number })
+  consecutiveNoopRuns: number;
+
+  @ApiProperty({ type: Boolean })
+  stepdownRecommended: boolean;
+
+  @ApiProperty({ type: Number })
+  stepdownRecommendedCount: number;
+
+  @ApiProperty({ type: Number })
+  duplicateRiskCount: number;
+
+  @ApiProperty({ type: Number })
+  windowDays: number;
+
+  @ApiProperty({ type: [DutyCharterEffectivenessItemDto] })
+  items: DutyCharterEffectivenessItemDto[];
 }

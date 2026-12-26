@@ -20,6 +20,7 @@ import {
 } from "@nestjs/swagger";
 
 import { CurrentUser } from "../../../common/decorators/current-user.decorator";
+import { SkipTimeout } from "../../../common/decorators/skip-timeout.decorator";
 import { WriteGuard } from "../../../common/decorators/write-guard.decorator";
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
@@ -80,6 +81,7 @@ export class AgentDiagnosticsController {
   }
 
   @Post("replay-dry-run")
+  @SkipTimeout()
   @HttpCode(HttpStatus.OK)
   @WriteGuard("agent-session", { scope: "ownership" })
   @ApiOperation({

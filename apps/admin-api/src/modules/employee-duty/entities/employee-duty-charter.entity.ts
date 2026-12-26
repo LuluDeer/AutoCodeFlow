@@ -9,6 +9,8 @@ import {
 
 import {
   type DutyActionConfig,
+  type DutyEffectivenessSnapshot,
+  type DutyPrecheckConfig,
   type DutyScopeType,
   type DutyTriggerConditions,
 } from "../employee-duty.constants";
@@ -67,6 +69,30 @@ export class EmployeeDutyCharter {
   /** 预算配额上限（单位计数，可空 = 不限制）。 */
   @Column({ type: "integer", nullable: true })
   budgetQuotaLimit: number | null;
+
+  /** 单轮巡检最多创建的工作项数（0 = 只读巡检；迁移 424）。 */
+  @Column({ name: "max_work_items_per_round", type: "integer", default: 3 })
+  maxWorkItemsPerRound: number;
+
+  /** 是否启用无发现静默收口（NO_REPLY；迁移 424）。 */
+  @Column({ name: "quiet_reply_enabled", type: "boolean", default: false })
+  quietReplyEnabled: boolean;
+
+  /** 零 token 预检门控配置（仅管理员可配；可空 = 不启用；迁移 424）。 */
+  @Column({ name: "precheck_config_json", type: "jsonb", nullable: true })
+  precheckConfig: DutyPrecheckConfig | null;
+
+  /** 连续无发现（no-op）巡检轮次计数（迁移 424）。 */
+  @Column({ name: "consecutive_noop_runs", type: "integer", default: 0 })
+  consecutiveNoopRuns: number;
+
+  /** 连续无发现自动降级/推荐降频阈值（0 = 关闭；迁移 424）。 */
+  @Column({ name: "noop_stepdown_threshold", type: "integer", default: 10 })
+  noopStepdownThreshold: number;
+
+  /** 最近一次巡检后缓存的效能快照（迁移 424）。 */
+  @Column({ name: "last_effectiveness_json", type: "jsonb", nullable: true })
+  lastEffectiveness: DutyEffectivenessSnapshot | null;
 
   /** 是否启用。 */
   @Column({ type: "boolean", default: true })

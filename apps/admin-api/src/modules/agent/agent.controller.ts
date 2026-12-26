@@ -979,17 +979,26 @@ export class AgentController {
     decision: "granted" | "denied";
     decidedBy: string;
     session: AgentSession;
+    feedback?: string;
   }): Promise<DenyResumeResult> {
     const { sessionId, approvalKey, decision, decidedBy, session } = input;
     if (decision === "denied") {
       const settled = await this.sessions.settleToolCallByApprovalId(
         approvalKey,
         "denied",
-        `已被 ${decidedBy} 人工拒绝（审批单 ${approvalKey}）——不得重试同一调用`,
+        AgentApprovalGrantDto.formatDeniedError(
+          decidedBy,
+          approvalKey,
+          input.feedback,
+        ),
       );
       // S7-G1：库里没变 ⇒ 事件也不能说变（并发输家不得写出「已拒绝」的事实）。
       if (settled > 0) {
-        await this.emitToolCallSettledEvents(sessionId, approvalKey);
+        await this.emitToolCallSettledEvents(
+          sessionId,
+          approvalKey,
+          input.feedback,
+        );
       }
       // R288-A：人工拒绝的审计终态回填。ModuleRef 缺席或回填失败都只 warn，
       // 不改变 deny 的既有处置/恢复语义（幂等条件 result_status IS NULL）。
@@ -1043,10 +1052,9 @@ export class AgentController {
     decision: "granted" | "denied",
     user: AuthUser,
     /**
-     * R295：批准作用域。`"once"` = 仅本次、不派生会话级免审；缺省/`"session"`
-     * = 派生（与改造前逐字等价）。deny 路径忽略本参数（deny 永不派生）。
+     * R295：可选请求体（grant 仅消费 scope，deny 仅消费 feedback；互不串用）。
      */
-    grantScope?: "once" | "session",
+    body?: AgentApprovalGrantDto,
   ) {
     const session = await this.sessions.requireById(sessionId);
     // 切片 C / Wave 41：USER 仅原发起人可处置审批单（交接接收人仅只读，不可批/拒）。
@@ -1078,7 +1086,7 @@ export class AgentController {
       user.username,
       undefined,
       decision === "granted"
-        ? { deriveSessionGrant: grantScope !== "once" }
+        ? { deriveSessionGrant: body?.scope !== "once" }
         : undefined,
     );
     if (!row) {
@@ -1105,6 +1113,7 @@ export class AgentController {
       decision,
       decidedBy: user.username,
       session,
+      feedback: decision === "denied" ? body?.feedback : undefined,
     });
     return {
       ok: true,
@@ -1177,10 +1186,15 @@ export class AgentController {
   private async emitToolCallSettledEvents(
     sessionId: string,
     approvalKey: string,
+    feedback?: string,
   ): Promise<void> {
     // 实现与旁路纪律已外提到共享模块，供 grant/deny/phrase 三条路径复用。
     await appendToolCallStatusChangedEvent(
-      this.sessions,
+      AgentApprovalGrantDto.wrapSettledPort(
+        this.sessions,
+        approvalKey,
+        feedback,
+      ),
       this.logger,
       sessionId,
       approvalKey,
@@ -1201,12 +1215,13 @@ export class AgentController {
     @CurrentUser() user: AuthUser,
     @Body() body?: AgentApprovalGrantDto,
   ) {
-    return this.decideApproval(id, approvalKey, "granted", user, body?.scope);
+    return this.decideApproval(id, approvalKey, "granted", user, body);
   }
 
   @Post("sessions/:id/approvals/:approvalKey/deny")
   @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({ summary: "拒绝 Agent 审批单" })
+  @ApiBody({ type: AgentApprovalGrantDto, required: false })
   @ApiOkResponse({
     type: AgentApprovalDecisionResponseDto,
     description: "审批处置结果（含 deny 后自动恢复失败原因）",
@@ -1214,11 +1229,11 @@ export class AgentController {
   async denyApproval(
     @Param("id") id: string,
     @Param("approvalKey") approvalKey: string,
-    // R349：仅为 MCP ↔ DTO 对账与 grant 同形保留可选 body；deny 语义忽略 scope。
+    // R349：与 grant 共用可选 body；deny 语义忽略 scope，仅消费可选 feedback。
     @CurrentUser() user: AuthUser,
-    @Body() _body?: AgentApprovalGrantDto,
+    @Body() body?: AgentApprovalGrantDto,
   ) {
-    return this.decideApproval(id, approvalKey, "denied", user);
+    return this.decideApproval(id, approvalKey, "denied", user, body);
   }
 
   /**

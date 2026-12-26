@@ -9,6 +9,10 @@ import {
 } from "../tools/tool-registry";
 import { recordRuntime } from "../../metrics/runtime-metrics-entry";
 import type { AgentPolicySnapshotSource } from "./agent-policy-snapshot.service";
+import {
+  detectBatchDeleteRisk,
+  evaluateNonOverridableCommandDeny,
+} from "./non-overridable-denylist.util";
 
 /**
  * P3（agent-and-deployment）：边界闸门（设计文档 03 §5）。
@@ -124,8 +128,7 @@ export const EXECUTABLE_SOURCE_KEYS: ReadonlySet<string> = new Set([
   "runtimeVersion",
 ]);
 
-/**
- * 嵌套扫描深度上限。
+/** 嵌套扫描深度上限。
  *
  * scanValue 对嵌套对象/数组递归；参数来自 LLM 的 JSON 输出，`[[[…]]]`
  * 形态在 100KB 字符预算内可嵌数万层——递归本身会先于任何模式匹配爆栈
@@ -134,6 +137,34 @@ export const EXECUTABLE_SOURCE_KEYS: ReadonlySet<string> = new Set([
  * 两三层结构），拒绝是如实的语义而不是猜测。
  */
 const MAX_SCAN_DEPTH = 32;
+
+/** 显式命令执行字段名集合：即便出现在自由文本容器内，仍必须走不可覆盖命令黑名单预检。 */
+const EXPLICIT_COMMAND_ARG_KEYS: ReadonlySet<string> = new Set([
+  "command",
+  "cmd",
+  "shell",
+  "shellCommand",
+  "shell_command",
+  "exec",
+  "execCommand",
+  "exec_command",
+  "cmdline",
+  "commandLine",
+  "command_line",
+  "argv",
+]);
+
+function joinArgvForDenylist(items: readonly string[]): string {
+  return items
+    .map((item) => {
+      if (item.length === 0) return "''";
+      if (/[\s"'\\]/.test(item)) {
+        return `'${item.replace(/'/g, "'\\''")}'`;
+      }
+      return item;
+    })
+    .join(" ");
+}
 
 /**
  * 危险模式扫描（设计文档 03 §5.2）。
@@ -203,6 +234,14 @@ export class AgentBoundaryService {
     approvedApprovalKey: string | null = null,
   ): BoundaryVerdict {
     const spec = AGENT_TOOL_BY_NAME.get(toolName);
+
+    // ── ⓪ 不可覆盖的命令黑名单（预策略 fail-closed，任何会话授权/审批/规则均不可覆盖）──
+    const denylistVerdict = this.validateNonOverridableCommands(
+      toolName,
+      spec,
+      args,
+    );
+    if (denylistVerdict) return denylistVerdict;
 
     // ── ① 工具存在性 + 会话白名单 ──────────────────────────────────
     if (!spec) {
@@ -331,6 +370,13 @@ export class AgentBoundaryService {
           approvalCause: "write_policy",
         };
       }
+
+      // 批量删除高危命令：即便写策略放宽，也必须强制人工单次确认（approval_required 不可被 allow 规则覆盖）。
+      const batchDeleteVerdict = this.validateBatchDeleteConfirmation(
+        spec,
+        args,
+      );
+      if (batchDeleteVerdict) return batchDeleteVerdict;
     }
 
     // ── ⑦ 可执行代码源（C1；审批不能把它放宽）────────────────────────
@@ -350,6 +396,199 @@ export class AgentBoundaryService {
     return approvedApprovalKey
       ? { kind: "ALLOW", spec, approvedApprovalKey }
       : { kind: "ALLOW", spec };
+  }
+
+  // ── ⓪ 不可覆盖命令黑名单 & 批量删除高危确认 ────────────────────
+
+  private validateNonOverridableCommands(
+    toolName: string,
+    spec: AgentToolSpec | undefined,
+    args: Record<string, unknown> | null,
+  ): BoundaryVerdict | null {
+    if (!args || typeof args !== "object") return null;
+    for (const [key, value] of Object.entries(args)) {
+      const inFreeText = spec?.freeTextFields?.includes(key) ?? false;
+      const isExplicitCmdKey = EXPLICIT_COMMAND_ARG_KEYS.has(key);
+      const verdict = this.scanCommandDenylist(
+        toolName,
+        key,
+        key,
+        value,
+        0,
+        inFreeText && !isExplicitCmdKey,
+      );
+      if (verdict) return verdict;
+    }
+    return null;
+  }
+
+  private scanCommandDenylist(
+    toolName: string,
+    path: string,
+    leafKey: string,
+    value: unknown,
+    depth: number,
+    skipNonCommandStrings: boolean,
+  ): BoundaryVerdict | null {
+    if (depth > MAX_SCAN_DEPTH) return null;
+
+    if (typeof value === "string") {
+      if (skipNonCommandStrings || value.length > MAX_STRING_LEN) return null;
+      const hit = evaluateNonOverridableCommandDeny(value);
+      if (hit.denied) {
+        return this.deny(
+          "invalid_params",
+          `${toolName}.${path}: 命中不可覆盖命令黑名单（${hit.category ?? "denied"}）——${hit.reason ?? "禁止执行高危破坏性命令"}`,
+        );
+      }
+      return null;
+    }
+
+    if (Array.isArray(value)) {
+      if (
+        EXPLICIT_COMMAND_ARG_KEYS.has(leafKey) &&
+        value.length > 0 &&
+        value.every((item): item is string => typeof item === "string")
+      ) {
+        const joined = joinArgvForDenylist(value);
+        if (joined.length <= MAX_STRING_LEN) {
+          const hit = evaluateNonOverridableCommandDeny(joined);
+          if (hit.denied) {
+            return this.deny(
+              "invalid_params",
+              `${toolName}.${path}: 命中不可覆盖命令黑名单（${hit.category ?? "denied"}）——${hit.reason ?? "禁止执行高危破坏性命令"}`,
+            );
+          }
+        }
+      }
+      for (const item of value) {
+        const verdict = this.scanCommandDenylist(
+          toolName,
+          path,
+          leafKey,
+          item,
+          depth + 1,
+          skipNonCommandStrings,
+        );
+        if (verdict) return verdict;
+      }
+      return null;
+    }
+
+    if (value && typeof value === "object") {
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        const childSkip =
+          skipNonCommandStrings && !EXPLICIT_COMMAND_ARG_KEYS.has(k);
+        const verdict = this.scanCommandDenylist(
+          toolName,
+          `${path}.${k}`,
+          k,
+          v,
+          depth + 1,
+          childSkip,
+        );
+        if (verdict) return verdict;
+      }
+    }
+
+    return null;
+  }
+
+  private validateBatchDeleteConfirmation(
+    spec: AgentToolSpec,
+    args: Record<string, unknown> | null,
+  ): BoundaryVerdict | null {
+    if (!args || typeof args !== "object") return null;
+    for (const [key, value] of Object.entries(args)) {
+      const inFreeText = spec.freeTextFields?.includes(key) ?? false;
+      const isExplicitCmdKey = EXPLICIT_COMMAND_ARG_KEYS.has(key);
+      const verdict = this.scanBatchDeleteRisk(
+        spec,
+        key,
+        key,
+        value,
+        0,
+        inFreeText && !isExplicitCmdKey,
+      );
+      if (verdict) return verdict;
+    }
+    return null;
+  }
+
+  private scanBatchDeleteRisk(
+    spec: AgentToolSpec,
+    path: string,
+    leafKey: string,
+    value: unknown,
+    depth: number,
+    skipNonCommandStrings: boolean,
+  ): BoundaryVerdict | null {
+    if (depth > MAX_SCAN_DEPTH) return null;
+
+    if (typeof value === "string") {
+      if (skipNonCommandStrings || value.length > MAX_STRING_LEN) return null;
+      const risk = detectBatchDeleteRisk(value);
+      if (risk.isBatchDelete) {
+        return {
+          kind: "NEED_APPROVAL",
+          spec,
+          message: `${spec.name}.${path}: ${risk.reason ?? "检测到批量删除高危命令，需人工单次确认。"}`,
+          approvalCause: "approval_required",
+        };
+      }
+      return null;
+    }
+
+    if (Array.isArray(value)) {
+      if (
+        EXPLICIT_COMMAND_ARG_KEYS.has(leafKey) &&
+        value.length > 0 &&
+        value.every((item): item is string => typeof item === "string")
+      ) {
+        const joined = joinArgvForDenylist(value);
+        if (joined.length <= MAX_STRING_LEN) {
+          const risk = detectBatchDeleteRisk(joined);
+          if (risk.isBatchDelete) {
+            return {
+              kind: "NEED_APPROVAL",
+              spec,
+              message: `${spec.name}.${path}: ${risk.reason ?? "检测到批量删除高危命令，需人工单次确认。"}`,
+              approvalCause: "approval_required",
+            };
+          }
+        }
+      }
+      for (const item of value) {
+        const verdict = this.scanBatchDeleteRisk(
+          spec,
+          path,
+          leafKey,
+          item,
+          depth + 1,
+          skipNonCommandStrings,
+        );
+        if (verdict) return verdict;
+      }
+      return null;
+    }
+
+    if (value && typeof value === "object") {
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        const childSkip =
+          skipNonCommandStrings && !EXPLICIT_COMMAND_ARG_KEYS.has(k);
+        const verdict = this.scanBatchDeleteRisk(
+          spec,
+          `${path}.${k}`,
+          k,
+          v,
+          depth + 1,
+          childSkip,
+        );
+        if (verdict) return verdict;
+      }
+    }
+
+    return null;
   }
 
   // ── ⑦ 可执行代码源（C1）──────────────────────────────────────────

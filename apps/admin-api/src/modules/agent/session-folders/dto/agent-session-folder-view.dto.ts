@@ -1,11 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
 import {
+  AGENT_SESSION_FOLDER_MEMORY_MODES,
   AGENT_SESSION_FOLDER_SCOPES,
+  type AgentSessionFolderMemoryMode,
   type AgentSessionFolderScope,
 } from "../entities/agent-session-folder.entity";
 
-/** 单个会话文件夹视图（附当前用户可见的会话数量与会话 ID 列表）。 */
+/** 单个会话文件夹视图（附受治理可继承上下文配置与当前用户可见会话列表）。 */
 export class AgentSessionFolderViewDto {
   @ApiProperty({ description: "文件夹 ID（UUID）" })
   id: string;
@@ -45,6 +47,66 @@ export class AgentSessionFolderViewDto {
 
   @ApiProperty({ description: "排序序号（越小越靠前）" })
   sortOrder: number;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      "受控追加式文件夹系统指令层（上限 4,000 字符；永不覆盖管理员安全护栏）",
+  })
+  systemPromptOverride: string | null;
+
+  @ApiProperty({
+    type: [String],
+    description: "绑定的知识库文档 UUID 列表（最多 20 篇）",
+  })
+  boundKbDocIds: string[];
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: "绑定的知识库目录前缀",
+  })
+  kbFolderPrefix: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: "默认模型引用（别名或 provider/model）",
+  })
+  defaultModelRef: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: "默认数字员工 ID（UUID）",
+  })
+  defaultEmployeeId: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: "默认执行器 ID（UUID）",
+  })
+  defaultExecutorId: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: "默认工作目录路径",
+  })
+  defaultWorkingDir: string | null;
+
+  @ApiProperty({
+    enum: [...AGENT_SESSION_FOLDER_MEMORY_MODES],
+    description: "记忆隔离模式：inherit | folder_only | disabled",
+  })
+  memoryMode: AgentSessionFolderMemoryMode;
+
+  @ApiProperty({
+    description: "是否配置了任意非默认可继承上下文覆盖",
+  })
+  hasContextOverrides: boolean;
 
   @ApiProperty({
     description: "文件夹内对当前用户可见的会话数量",

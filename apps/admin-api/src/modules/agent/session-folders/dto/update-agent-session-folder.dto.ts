@@ -9,9 +9,10 @@ import {
 } from "class-validator";
 
 import { IsUuidShape } from "../../../../common/decorators/is-uuid-shape.decorator";
+import { UpdateAgentSessionFolderContextDto } from "./session-folder-context.dto";
 
-/** 更新会话文件夹请求体（重命名 / 改色 / 换图标 / 改排序 / 改绑定项目）。 */
-export class UpdateAgentSessionFolderDto {
+/** 更新会话文件夹请求体（基础元信息 + 可继承工作区上下文配置）。 */
+export class UpdateAgentSessionFolderDto extends UpdateAgentSessionFolderContextDto {
   @IsOptional()
   @IsString()
   @MaxLength(80)

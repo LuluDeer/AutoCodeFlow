@@ -1,7 +1,9 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { ModuleRef } from "@nestjs/core";
 import { Cron } from "@nestjs/schedule";
 import { getQueueToken } from "@nestjs/bullmq";
+import axios from "axios";
 import type { Queue } from "bullmq";
 import { InjectRepository } from "@nestjs/typeorm";
 import { randomUUID } from "node:crypto";
@@ -9,6 +11,12 @@ import { DataSource, In, Repository } from "typeorm";
 
 import { LeaderGateService } from "../../common/leader-gate/leader-gate.service";
 import { guardedCron } from "../../common/utils/cron-guard.util";
+import {
+  assertAndPinHttpUrl,
+  pinnedAxiosConfig,
+  type PinnedHttpTarget,
+} from "../../common/utils/safe-http.util";
+import { AuditService } from "../audit/audit.service";
 import { UserNotificationService } from "../user-notification/user-notification.service";
 import { OncallService } from "../oncall/oncall.service";
 import { Employee } from "../employee/entities/employee.entity";
@@ -20,13 +28,24 @@ import {
 } from "../agent/runtime/agent.processor";
 import {
   DUTY_ACTION_TYPES,
+  DUTY_DEFAULT_MAX_WORK_ITEMS_PER_ROUND,
+  DUTY_DEFAULT_NOOP_STEPDOWN_THRESHOLD,
+  DUTY_INTERVAL_MAX,
   DUTY_NOTIFICATION_KIND,
+  DUTY_PRECHECK_DEFAULT_TIMEOUT_MS,
+  DUTY_PRECHECK_MAX_TIMEOUT_MS,
+  DUTY_PRECHECK_MIN_TIMEOUT_MS,
+  DUTY_QUIET_REPLY_MARKER,
   DUTY_SKILL_ACTOR,
   DUTY_SKILL_SESSION_KIND,
+  DUTY_STEPDOWN_NOTIFICATION_KIND,
   DUTY_TICK_CRON,
   DUTY_TERMINAL_RUN_STATUSES,
   DUTY_WORK_ITEM_SOURCE,
   type DutyActionConfig,
+  type DutyEffectivenessKpiStatus,
+  type DutyEffectivenessSnapshot,
+  type DutyPrecheckConfig,
   type DutyRunStatus,
   type DutyTriggerSource,
 } from "./employee-duty.constants";
@@ -49,6 +68,26 @@ const OPEN_WORK_ITEM_STATES = [
   "blocked",
   "escalated",
 ] as const;
+
+/** HTTP 健康检查预检响应体最大字节数（防恶意大响应）。 */
+const PRECHECK_HTTP_MAX_BYTES = 64 * 1024;
+
+interface PrecheckGateResult {
+  outcome: "bypass" | "skip_healthy" | "proceed_alert";
+  kind?: DutyPrecheckConfig["kind"];
+  reason?: string;
+}
+
+interface DutyActionOutcome {
+  summary: string;
+  unitUsage: number;
+  actionable: boolean;
+}
+
+interface MatchedDutyItem {
+  id: string;
+  objectName: string | null;
+}
 
 /** 巡检执行结果（控制器读面出参）。未启用短路时 `run` 为 null（未落账本）。 */
 export interface DutyRunOutcome {
@@ -91,6 +130,10 @@ export class EmployeeDutyRunnerService {
     private readonly leaderGate?: LeaderGateService | null,
     @Optional()
     private readonly moduleRef?: ModuleRef,
+    @Optional()
+    private readonly audit?: AuditService | null,
+    @Optional()
+    private readonly config?: ConfigService | null,
   ) {}
 
   // ── 跨模块执行载体惰性解析（同 approval-center 先例，避免与 agent 巨型模块成环） ──
@@ -269,23 +312,47 @@ export class EmployeeDutyRunnerService {
     const runId = claimed.row.id;
 
     try {
-      const matches = await this.scanMatches(charter, now);
+      // ── 零 token 预检门控（配置了 precheckConfig 时先做零成本判定） ─────────
+      const precheck = await this.evaluatePrecheckGate(charter);
+      if (precheck.outcome === "skip_healthy") {
+        const baseSummary =
+          precheck.reason ?? "零 token 预检通过，跳过本次唤醒";
+        const summary = charter.quietReplyEnabled
+          ? `${DUTY_QUIET_REPLY_MARKER}: ${baseSummary}`
+          : baseSummary;
+        await this.finishRun(runId, "succeeded", 0, summary, 0, null);
+        await this.recordRunTelemetry(charter, false, runId);
+        const run = await this.runRepo.findOne({ where: { id: runId } });
+        return { run: run!, claimed: true };
+      }
+
+      let matches = await this.scanMatches(charter, now);
+      if (
+        matches.length === 0 &&
+        precheck.outcome === "proceed_alert" &&
+        precheck.kind === "http_health"
+      ) {
+        matches = [
+          {
+            id: `precheck:${runId}`,
+            objectName: precheck.reason ?? "http_health_unhealthy",
+          },
+        ];
+      }
+
       if (matches.length === 0) {
-        await this.finishRun(
-          runId,
-          "succeeded",
-          0,
-          "范围内无待办或告警",
-          0,
-          null,
-        );
+        const summary = charter.quietReplyEnabled
+          ? `${DUTY_QUIET_REPLY_MARKER}: 范围内无待办或告警`
+          : "范围内无待办或告警";
+        await this.finishRun(runId, "succeeded", 0, summary, 0, null);
+        await this.recordRunTelemetry(charter, false, runId);
         const run = await this.runRepo.findOne({ where: { id: runId } });
         return { run: run!, claimed: true };
       }
 
       const actionSummary = await this.executeAction(
         charter,
-        matches.length,
+        matches,
         runId,
         triggerSource,
         now,
@@ -298,6 +365,7 @@ export class EmployeeDutyRunnerService {
         actionSummary.unitUsage,
         null,
       );
+      await this.recordRunTelemetry(charter, actionSummary.actionable, runId);
       const run = await this.runRepo.findOne({ where: { id: runId } });
       return { run: run!, claimed: true };
     } catch (err: unknown) {
@@ -310,11 +378,42 @@ export class EmployeeDutyRunnerService {
 
   // ── 门控谓词 ────────────────────────────────────────────────────────────────
 
-  /** 是否到期：从未运行过，或距上次运行已超过一个巡检周期。 */
+  /** 解析单轮工作项上限（兼容旧内存夹具缺省字段）。 */
+  private resolveMaxWorkItemsPerRound(charter: EmployeeDutyCharter): number {
+    return typeof charter.maxWorkItemsPerRound === "number" &&
+      Number.isFinite(charter.maxWorkItemsPerRound) &&
+      charter.maxWorkItemsPerRound >= 0
+      ? Math.floor(charter.maxWorkItemsPerRound)
+      : DUTY_DEFAULT_MAX_WORK_ITEMS_PER_ROUND;
+  }
+
+  /** 解析连续无发现降级阈值（0 = 关闭自动降级）。 */
+  private resolveStepdownThreshold(charter: EmployeeDutyCharter): number {
+    return typeof charter.noopStepdownThreshold === "number" &&
+      Number.isFinite(charter.noopStepdownThreshold) &&
+      charter.noopStepdownThreshold >= 0
+      ? Math.floor(charter.noopStepdownThreshold)
+      : DUTY_DEFAULT_NOOP_STEPDOWN_THRESHOLD;
+  }
+
+  /** 是否处于连续无发现降级退避态。 */
+  private isStepdownActive(charter: EmployeeDutyCharter): boolean {
+    const threshold = this.resolveStepdownThreshold(charter);
+    const noopRuns = charter.consecutiveNoopRuns ?? 0;
+    return threshold > 0 && noopRuns >= threshold;
+  }
+
+  /** 生效巡检间隔：处于降级退避态时自动倍增间隔（上限 1440 分钟）。 */
+  private effectiveIntervalMinutes(charter: EmployeeDutyCharter): number {
+    if (!this.isStepdownActive(charter)) return charter.intervalMinutes;
+    return Math.min(DUTY_INTERVAL_MAX, charter.intervalMinutes * 2);
+  }
+
+  /** 是否到期：从未运行过，或距上次运行已超过一个（含退避后的）巡检周期。 */
   private isDue(charter: EmployeeDutyCharter, now: Date): boolean {
     if (!charter.lastRunAt) return true;
     const elapsed = now.getTime() - new Date(charter.lastRunAt).getTime();
-    return elapsed >= charter.intervalMinutes * 60_000;
+    return elapsed >= this.effectiveIntervalMinutes(charter) * 60_000;
   }
 
   /**
@@ -476,22 +575,261 @@ export class EmployeeDutyRunnerService {
     );
   }
 
+  // ── 零 token 预检门控 & 连续无发现遥测 ──────────────────────────────────────
+
+  /**
+   * 零 token 预检门控：在扫描/唤醒 LLM 或发通知之前做零成本判定。
+   * - `http_health`：经 SSRF 校验与 DNS pin 探测健康端点，2xx 放行跳过，非 2xx/网络失败触发告警巡检；
+   * - `backlog_threshold`：统计范围内未关闭待办总数，`<= maxBacklog` 时跳过，`> maxBacklog` 放行巡检。
+   */
+  private async evaluatePrecheckGate(
+    charter: EmployeeDutyCharter,
+  ): Promise<PrecheckGateResult> {
+    const precheck = charter.precheckConfig;
+    if (!precheck) {
+      return { outcome: "bypass" };
+    }
+
+    if (precheck.kind === "http_health") {
+      const rawUrl =
+        typeof precheck.url === "string" ? precheck.url.trim() : "";
+      if (!rawUrl) {
+        throw new EmployeeDutyError("EMPLOYEE_DUTY_PRECHECK_URL_REQUIRED", {
+          charterId: charter.id,
+        });
+      }
+      const allowPrivateNetwork =
+        this.config?.get<boolean>("eventWebhook.allowPrivateNetwork") === true;
+      // SSRF 校验与 DNS pin 失败一律 fail-closed（直接抛错记 failed，不静默放行）
+      const pinned = await assertAndPinHttpUrl(rawUrl, {
+        allowPrivateNetwork,
+      });
+      const timeoutMs = this.clampPrecheckTimeout(precheck.timeoutMs);
+
+      try {
+        const res = await this.probeHttpHealth(rawUrl, timeoutMs, pinned);
+        if (res.status >= 200 && res.status < 300) {
+          return {
+            outcome: "skip_healthy",
+            kind: "http_health",
+            reason: `零 token 预检通过（http_health HTTP ${res.status}）`,
+          };
+        }
+        return {
+          outcome: "proceed_alert",
+          kind: "http_health",
+          reason: `http_health 异常（HTTP ${res.status}）`,
+        };
+      } catch (err: unknown) {
+        const detail = err instanceof Error ? err.message : String(err);
+        return {
+          outcome: "proceed_alert",
+          kind: "http_health",
+          reason: `http_health 探测失败（${this.sanitizeError(detail)}）`,
+        };
+      }
+    }
+
+    if (precheck.kind === "backlog_threshold") {
+      const threshold =
+        typeof precheck.maxBacklog === "number" &&
+        Number.isFinite(precheck.maxBacklog) &&
+        precheck.maxBacklog >= 0
+          ? Math.floor(precheck.maxBacklog)
+          : 0;
+      const openCount = await this.countOpenBacklog(charter);
+      if (openCount <= threshold) {
+        return {
+          outcome: "skip_healthy",
+          kind: "backlog_threshold",
+          reason: `零 token 预检通过（backlog_threshold：积压 ${openCount} <= 阈值 ${threshold}）`,
+        };
+      }
+      return {
+        outcome: "proceed_alert",
+        kind: "backlog_threshold",
+        reason: `backlog_threshold 超限（积压 ${openCount} > 阈值 ${threshold}）`,
+      };
+    }
+
+    throw new EmployeeDutyError("EMPLOYEE_DUTY_INVALID_PRECHECK_CONFIG", {
+      charterId: charter.id,
+      kind: (precheck as { kind?: unknown }).kind,
+    });
+  }
+
+  /** 执行经 DNS pin 保护的 HTTP GET 探测（独立方法便于单测覆写）。 */
+  protected async probeHttpHealth(
+    url: string,
+    timeoutMs: number,
+    pinned: PinnedHttpTarget,
+  ): Promise<{ status: number }> {
+    const pinCfg = pinnedAxiosConfig(pinned);
+    const res = await axios.get(url, {
+      timeout: timeoutMs,
+      maxRedirects: 0,
+      maxContentLength: PRECHECK_HTTP_MAX_BYTES,
+      maxBodyLength: PRECHECK_HTTP_MAX_BYTES,
+      validateStatus: () => true,
+      ...pinCfg,
+    });
+    return { status: res.status };
+  }
+
+  private clampPrecheckTimeout(raw: unknown): number {
+    if (typeof raw !== "number" || !Number.isFinite(raw)) {
+      return DUTY_PRECHECK_DEFAULT_TIMEOUT_MS;
+    }
+    return Math.min(
+      DUTY_PRECHECK_MAX_TIMEOUT_MS,
+      Math.max(DUTY_PRECHECK_MIN_TIMEOUT_MS, Math.floor(raw)),
+    );
+  }
+
+  /**
+   * 回写连续无发现计数与缓存效能快照，达到降级阈值时记录结构化告警日志并提醒（fail-open）。
+   */
+  private async recordRunTelemetry(
+    charter: EmployeeDutyCharter,
+    actionable: boolean,
+    runId: string,
+  ): Promise<void> {
+    const prevNoop = Math.max(0, charter.consecutiveNoopRuns ?? 0);
+    const nextNoop = actionable ? 0 : prevNoop + 1;
+    const threshold = this.resolveStepdownThreshold(charter);
+
+    const prevEff = charter.lastEffectiveness;
+    const patrolRounds = (prevEff?.patrolRounds ?? 0) + 1;
+    const actionableCount =
+      (prevEff?.actionableCount ?? 0) + (actionable ? 1 : 0);
+    const noopCount = (prevEff?.noopCount ?? 0) + (actionable ? 0 : 1);
+    const actionableRate =
+      Math.round((actionableCount / patrolRounds) * 10_000) / 10_000;
+    const stepdownActive = threshold > 0 && nextNoop >= threshold;
+    const kpiStatus: DutyEffectivenessKpiStatus = stepdownActive
+      ? "stepdown_recommended"
+      : patrolRounds >= 5 && actionableRate < 0.1
+        ? "noisy"
+        : "healthy";
+
+    const snapshot: DutyEffectivenessSnapshot = {
+      patrolRounds,
+      actionableCount,
+      noopCount,
+      actionableRate,
+      kpiStatus,
+    };
+
+    charter.consecutiveNoopRuns = nextNoop;
+    charter.lastEffectiveness = snapshot;
+
+    if (typeof this.charterRepo.update === "function") {
+      try {
+        await this.charterRepo.update(
+          { id: charter.id },
+          {
+            consecutiveNoopRuns: nextNoop,
+            lastEffectiveness: snapshot,
+          },
+        );
+      } catch (err: unknown) {
+        this.logger.warn(
+          `duty charter ${charter.id} telemetry persist failed (fail-open): ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+
+    // 首次跨越降级阈值时打结构化遥测日志 + 审计 + 温和提醒（不重复刷屏）
+    if (threshold > 0 && prevNoop < threshold && nextNoop >= threshold) {
+      const backedOffInterval = this.effectiveIntervalMinutes(charter);
+      this.logger.warn(
+        JSON.stringify({
+          event: "employee_duty.auto_stepdown_triggered",
+          charterId: charter.id,
+          charterName: charter.name,
+          runId,
+          consecutiveNoopRuns: nextNoop,
+          noopStepdownThreshold: threshold,
+          baseIntervalMinutes: charter.intervalMinutes,
+          backedOffIntervalMinutes: backedOffInterval,
+          actionableRate,
+        }),
+      );
+      await this.writeRunnerAudit(
+        "employee_duty.charter.stepdown_flagged",
+        charter.id,
+        {
+          runId,
+          consecutiveNoopRuns: nextNoop,
+          noopStepdownThreshold: threshold,
+          backedOffIntervalMinutes: backedOffInterval,
+        },
+      );
+      if (this.notifications && charter.createdBy) {
+        try {
+          await this.notifications.create({
+            userId: charter.createdBy,
+            kind: DUTY_STEPDOWN_NOTIFICATION_KIND,
+            severity: "info",
+            summary: `值守职责「${charter.name}」已连续 ${nextNoop} 轮无发现，已自动退避巡检间隔至 ${backedOffInterval} 分钟并建议配置零 token 预检或降频`,
+            payload: {
+              charterId: charter.id,
+              charterName: charter.name,
+              consecutiveNoopRuns: nextNoop,
+              noopStepdownThreshold: threshold,
+              backedOffIntervalMinutes: backedOffInterval,
+              runId,
+            },
+          });
+        } catch (err: unknown) {
+          this.logger.warn(
+            `duty stepdown notification failed (fail-open): ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+      }
+    }
+  }
+
+  private async writeRunnerAudit(
+    action: string,
+    charterId: string,
+    detail: Record<string, unknown>,
+  ): Promise<void> {
+    if (!this.audit) return;
+    try {
+      await this.audit.log({
+        userId: null,
+        username: DUTY_SKILL_ACTOR,
+        action,
+        resource: "employee_duty_charter",
+        resourceId: charterId,
+        detail,
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `duty runner audit failed (fail-open): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
   // ── 条件扫描与动作执行 ──────────────────────────────────────────────────────
 
-  /** 扫描归属数字员工范围内的未关闭工作项，按关键词 / 范围引用过滤（真实 SQL）。 */
-  private async scanMatches(
-    charter: EmployeeDutyCharter,
-    _now: Date,
-  ): Promise<Array<{ id: string; objectName: string | null }>> {
+  private buildOpenWorkItemFilter(charter: EmployeeDutyCharter): {
+    whereSql: string;
+    params: unknown[];
+  } {
     const conditions = charter.triggerConditions ?? {};
     const keywords = (conditions.keywords ?? []).filter(
       (k) => typeof k === "string" && k.trim(),
     );
     const params: unknown[] = [charter.employeeId];
-    let sql = `
-      SELECT wi.id, bo.name AS "objectName"
-        FROM work_item wi
-        LEFT JOIN business_object bo ON bo.id = wi.business_object_id
+    let whereSql = `
        WHERE wi.employee_id = $1
          AND wi.state IN (${OPEN_WORK_ITEM_STATES.map((_, i) => `$${i + 2}`).join(", ")})
     `;
@@ -499,29 +837,62 @@ export class EmployeeDutyRunnerService {
 
     if (charter.scopeRef && charter.scopeType !== "global_readonly") {
       params.push(charter.scopeRef);
-      sql += ` AND (bo.external_ref = $${params.length} OR bo.name ILIKE $${params.length})`;
+      whereSql += ` AND (bo.external_ref = $${params.length} OR bo.name ILIKE $${params.length})`;
     }
     if (keywords.length > 0) {
       params.push(keywords);
-      sql += ` AND bo.name ILIKE ANY($${params.length})`;
+      whereSql += ` AND bo.name ILIKE ANY($${params.length})`;
     }
-    sql += ` ORDER BY wi.updated_at DESC`;
+    return { whereSql, params };
+  }
 
+  /** 零 token 统计归属数字员工范围内的未关闭工作项数（供 backlog_threshold 预检使用）。 */
+  private async countOpenBacklog(
+    charter: EmployeeDutyCharter,
+  ): Promise<number> {
+    const { whereSql, params } = this.buildOpenWorkItemFilter(charter);
+    const sql = `
+      SELECT COUNT(*)::int AS "count"
+        FROM work_item wi
+        LEFT JOIN business_object bo ON bo.id = wi.business_object_id
+      ${whereSql}
+    `;
     const rows = (await this.dataSource.query(sql, params)) as Array<{
-      id: string;
-      objectName: string | null;
+      count?: number | string;
     }>;
+    const raw = Number(rows[0]?.count ?? 0);
+    return Number.isFinite(raw) ? raw : 0;
+  }
+
+  /** 扫描归属数字员工范围内的未关闭工作项，按关键词 / 范围引用过滤（真实 SQL）。 */
+  private async scanMatches(
+    charter: EmployeeDutyCharter,
+    _now: Date,
+  ): Promise<MatchedDutyItem[]> {
+    const { whereSql, params } = this.buildOpenWorkItemFilter(charter);
+    const sql = `
+      SELECT wi.id, bo.name AS "objectName"
+        FROM work_item wi
+        LEFT JOIN business_object bo ON bo.id = wi.business_object_id
+      ${whereSql}
+       ORDER BY wi.updated_at DESC
+    `;
+
+    const rows = (await this.dataSource.query(
+      sql,
+      params,
+    )) as MatchedDutyItem[];
     return rows;
   }
 
-  /** 按动作策略执行；返回结果摘要与本轮单位消耗。 */
+  /** 按动作策略执行；返回结果摘要、本轮单位消耗与是否产生有效产出。 */
   private async executeAction(
     charter: EmployeeDutyCharter,
-    matchedCount: number,
+    matches: MatchedDutyItem[],
     runId: string,
     triggerSource: DutyTriggerSource,
     now: Date,
-  ): Promise<{ summary: string; unitUsage: number }> {
+  ): Promise<DutyActionOutcome> {
     const config = charter.actionConfig ?? ({} as DutyActionConfig);
     if (!DUTY_ACTION_TYPES.includes(config.actionType)) {
       throw new EmployeeDutyError("EMPLOYEE_DUTY_ACTION_UNSUPPORTED", {
@@ -531,19 +902,13 @@ export class EmployeeDutyRunnerService {
 
     switch (config.actionType) {
       case "notify":
-        return this.executeNotify(charter, matchedCount, runId, config, now);
+        return this.executeNotify(charter, matches.length, runId, config, now);
       case "create_work_item":
-        return this.executeCreateWorkItem(
-          charter,
-          matchedCount,
-          runId,
-          config,
-          now,
-        );
+        return this.executeCreateWorkItem(charter, matches, runId, config, now);
       case "run_skill":
         return this.executeRunSkill(
           charter,
-          matchedCount,
+          matches.length,
           runId,
           triggerSource,
           config,
@@ -558,7 +923,7 @@ export class EmployeeDutyRunnerService {
     runId: string,
     config: DutyActionConfig,
     _now: Date,
-  ): Promise<{ summary: string; unitUsage: number }> {
+  ): Promise<DutyActionOutcome> {
     const recipient = await this.resolveRecipient(charter, config);
     const title =
       config.template?.title ?? `值守职责「${charter.name}」巡检命中`;
@@ -566,10 +931,18 @@ export class EmployeeDutyRunnerService {
       config.template?.summary ?? `职责范围内命中 ${matchedCount} 条待办或告警`;
 
     if (!recipient) {
-      return { summary: "无可用接收人，通知未投递", unitUsage: 0 };
+      return {
+        summary: "无可用接收人，通知未投递",
+        unitUsage: 0,
+        actionable: false,
+      };
     }
     if (!this.notifications) {
-      return { summary: "通知服务未装配，通知未投递", unitUsage: 0 };
+      return {
+        summary: "通知服务未装配，通知未投递",
+        unitUsage: 0,
+        actionable: false,
+      };
     }
     await this.notifications.create({
       userId: recipient,
@@ -588,6 +961,7 @@ export class EmployeeDutyRunnerService {
     return {
       summary: `已向用户 ${recipient} 投递通知`,
       unitUsage: matchedCount,
+      actionable: true,
     };
   }
 
@@ -613,21 +987,157 @@ export class EmployeeDutyRunnerService {
     return charter.createdBy;
   }
 
-  /** 工作项动作：按幂等键为归属员工建一条内部工作项（命中既有行则去重返回）。 */
+  /**
+   * 工作项动作：受 `maxWorkItemsPerRound` 单轮创建上限硬门控约束。
+   * - `maxWorkItemsPerRound === 0`：只读巡检模式，跳过建单并打结构化遥测/审计日志；
+   * - `params.perMatch === true` 或提供 `params.workItems` 批量条目：逐条建单但严格截断到
+   *   `maxWorkItemsPerRound`，超出部分优雅跳过并记录结构化审计日志，防止单轮刷爆看板；
+   * - 默认聚合模式：同周期按幂等键建 1 条内部工作项（命中数超上限时同步记录收敛遥测）。
+   */
   private async executeCreateWorkItem(
     charter: EmployeeDutyCharter,
-    matchedCount: number,
+    matches: MatchedDutyItem[],
     runId: string,
     config: DutyActionConfig,
     _now: Date,
-  ): Promise<{ summary: string; unitUsage: number }> {
+  ): Promise<DutyActionOutcome> {
     if (!this.workItems) {
       throw new EmployeeDutyError("EMPLOYEE_DUTY_ACTION_UNSUPPORTED", {
         actionType: "create_work_item",
         reason: "工作项服务未装配",
       });
     }
+
+    const maxWorkItems = this.resolveMaxWorkItemsPerRound(charter);
+    const matchedCount = matches.length;
+
+    if (maxWorkItems === 0) {
+      const telemetry = {
+        event: "employee_duty.work_item_ceiling",
+        charterId: charter.id,
+        charterName: charter.name,
+        runId,
+        maxWorkItemsPerRound: 0,
+        requestedCount: matchedCount,
+        createdCount: 0,
+        skippedCount: matchedCount,
+        readOnly: true,
+      };
+      this.logger.log(JSON.stringify(telemetry));
+      await this.writeRunnerAudit(
+        "employee_duty.charter.work_item_capped",
+        charter.id,
+        telemetry,
+      );
+      return {
+        summary: `只读巡检模式（maxWorkItemsPerRound=0），跳过 ${matchedCount} 条工作项创建`,
+        unitUsage: 0,
+        actionable: false,
+      };
+    }
+
     const bucket = Math.floor(Date.now() / (charter.intervalMinutes * 60_000));
+    const params =
+      config.params && typeof config.params === "object" ? config.params : {};
+    const explicitItems = Array.isArray(params.workItems)
+      ? params.workItems
+      : null;
+    const isPerMatchMode = params.perMatch === true || explicitItems !== null;
+
+    if (isPerMatchMode) {
+      const targets: Array<{
+        key: string;
+        label: string | null;
+        extra?: unknown;
+      }> = explicitItems
+        ? explicitItems.map((item, idx) => ({
+            key: `item-${idx}`,
+            label:
+              typeof item === "string"
+                ? item
+                : typeof (item as { title?: unknown })?.title === "string"
+                  ? String((item as { title?: unknown }).title)
+                  : null,
+            extra: item,
+          }))
+        : matches.map((m) => ({
+            key: m.id,
+            label: m.objectName,
+          }));
+
+      const allowed = targets.slice(0, maxWorkItems);
+      const skippedCount = Math.max(0, targets.length - allowed.length);
+      const createdIds: string[] = [];
+      const dedupedIds: string[] = [];
+
+      for (const target of allowed) {
+        const dedupeKey = `duty-${charter.id}-${bucket}-${target.key}`;
+        const result = await this.workItems.create({
+          employeeId: charter.employeeId,
+          objectType: "internal",
+          externalRef: `duty:${charter.id}:${bucket}:${target.key}`,
+          dedupeKey,
+          source: DUTY_WORK_ITEM_SOURCE,
+          priority: 0,
+          acceptanceCriteria: {
+            charterId: charter.id,
+            charterName: charter.name,
+            scopeType: charter.scopeType,
+            scopeRef: charter.scopeRef,
+            matchedCount,
+            matchId: target.key,
+            matchLabel: target.label,
+            runId,
+            template: config.template ?? {},
+            ...(target.extra !== undefined ? { item: target.extra } : {}),
+          },
+        });
+        if (result.deduped) {
+          dedupedIds.push(result.row.id);
+        } else {
+          createdIds.push(result.row.id);
+        }
+      }
+
+      if (skippedCount > 0) {
+        const telemetry = {
+          event: "employee_duty.work_item_ceiling_exceeded",
+          charterId: charter.id,
+          charterName: charter.name,
+          runId,
+          maxWorkItemsPerRound: maxWorkItems,
+          requestedCount: targets.length,
+          createdCount: createdIds.length,
+          dedupedCount: dedupedIds.length,
+          skippedCount,
+        };
+        this.logger.warn(JSON.stringify(telemetry));
+        await this.writeRunnerAudit(
+          "employee_duty.charter.work_item_capped",
+          charter.id,
+          telemetry,
+        );
+      }
+
+      const parts: string[] = [];
+      if (createdIds.length > 0) {
+        parts.push(
+          `已创建 ${createdIds.length} 条工作项 (${createdIds.join(", ")})`,
+        );
+      }
+      if (dedupedIds.length > 0) {
+        parts.push(`幂等命中 ${dedupedIds.length} 条`);
+      }
+      if (skippedCount > 0) {
+        parts.push(`因单轮上限 ${maxWorkItems} 跳过 ${skippedCount} 条`);
+      }
+      return {
+        summary: parts.join("；") || "未创建工作项",
+        unitUsage: createdIds.length + dedupedIds.length,
+        actionable: createdIds.length > 0 || dedupedIds.length > 0,
+      };
+    }
+
     const dedupeKey = `duty-${charter.id}-${bucket}`;
     const result = await this.workItems.create({
       employeeId: charter.employeeId,
@@ -646,11 +1156,32 @@ export class EmployeeDutyRunnerService {
         template: config.template ?? {},
       },
     });
+
+    if (matchedCount > maxWorkItems) {
+      const telemetry = {
+        event: "employee_duty.work_item_ceiling_consolidated",
+        charterId: charter.id,
+        charterName: charter.name,
+        runId,
+        maxWorkItemsPerRound: maxWorkItems,
+        matchedCount,
+        createdCount: result.deduped ? 0 : 1,
+        excessMatches: matchedCount - maxWorkItems,
+      };
+      this.logger.log(JSON.stringify(telemetry));
+      await this.writeRunnerAudit(
+        "employee_duty.charter.work_item_capped",
+        charter.id,
+        telemetry,
+      );
+    }
+
     return {
       summary: result.deduped
         ? `工作项已存在（幂等命中 ${result.row.id}）`
         : `已创建工作项 ${result.row.id}`,
       unitUsage: matchedCount,
+      actionable: true,
     };
   }
 
@@ -668,7 +1199,7 @@ export class EmployeeDutyRunnerService {
     runId: string,
     triggerSource: DutyTriggerSource,
     config: DutyActionConfig,
-  ): Promise<{ summary: string; unitUsage: number }> {
+  ): Promise<DutyActionOutcome> {
     const skillKey =
       (config.target?.skillKey ?? "").trim() ||
       (charter.scopeType === "skill" ? (charter.scopeRef?.trim() ?? "") : "");
@@ -703,6 +1234,7 @@ export class EmployeeDutyRunnerService {
     const instruction =
       config.template?.summary?.trim() ||
       `值守职责「${charter.name}」触发技能 ${skillKey}`;
+    const maxWorkItemsPerRound = this.resolveMaxWorkItemsPerRound(charter);
 
     const session = await sessions.create({
       kind: DUTY_SKILL_SESSION_KIND,
@@ -718,6 +1250,12 @@ export class EmployeeDutyRunnerService {
         skillLabel: skill.label,
         matchedCount,
         instruction,
+        maxWorkItemsPerRound,
+        readOnlyPatrol: maxWorkItemsPerRound === 0,
+        quietReplyEnabled: charter.quietReplyEnabled === true,
+        ...(charter.quietReplyEnabled === true
+          ? { quietReplyMarker: DUTY_QUIET_REPLY_MARKER }
+          : {}),
         params: this.truncateParams(params),
       },
       // 保守空作用域：值守会话只能触碰本职责上下文绑定的资源。
@@ -733,6 +1271,7 @@ export class EmployeeDutyRunnerService {
     return {
       summary: `已触发技能会话 ${session.id}`,
       unitUsage: 1,
+      actionable: true,
     };
   }
 

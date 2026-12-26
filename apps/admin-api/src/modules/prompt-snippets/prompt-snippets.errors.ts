@@ -48,6 +48,12 @@ export const PROMPT_SNIPPETS_CODES = {
     zh: "请求参数不合法：{{detail}}",
     en: "Invalid input: {{detail}}",
   },
+  /** 指定历史版本不存在。 */
+  PROMPT_SNIPPET_VERSION_NOT_FOUND: {
+    status: 404,
+    zh: "指令片段版本 v{{version}} 不存在",
+    en: "Prompt snippet version v{{version}} does not exist",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;
 
 export type PromptSnippetErrorCode = keyof typeof PROMPT_SNIPPETS_CODES;

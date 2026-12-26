@@ -15,9 +15,20 @@ import { UserRole } from "../users/entities/user.entity";
 import { EvalCase } from "./entities/eval-case.entity";
 import { EvalCaseResult } from "./entities/eval-case-result.entity";
 import { EvalDataset } from "./entities/eval-dataset.entity";
+import { EvalJudgeResult } from "./entities/eval-judge-result.entity";
 import { EvalRun } from "./entities/eval-run.entity";
 import { AgentEvalsError } from "./agent-evals.errors";
 import { EvalJudgeService } from "./eval-judge.service";
+import {
+  buildFailureTaxonomyReport,
+  EVAL_FAILURE_TAXONOMY_CATALOG,
+  extractExpectedToolsFromRubric,
+  type EvalTaxonomySourceItem,
+} from "./eval-failure-taxonomy.util";
+import type {
+  EvalFailureTaxonomyCatalogDto,
+  EvalRunFailureTaxonomyDto,
+} from "./dto/eval-taxonomy-harvester.dto";
 import type {
   CreateEvalDatasetDto,
   ListEvalDatasetsQueryDto,
@@ -92,6 +103,9 @@ export class AgentEvalsService {
     private readonly audit: AuditService | null = null,
     @Optional()
     private readonly evalJudge: EvalJudgeService | null = null,
+    @Optional()
+    @InjectRepository(EvalJudgeResult)
+    private readonly judgeResults: Repository<EvalJudgeResult> | null = null,
   ) {}
 
   // ── 评测集 ────────────────────────────────────────────────────────────
@@ -685,6 +699,75 @@ export class AgentEvalsService {
         passedCases: row.passedCases,
         totalCases: row.totalCases,
       })),
+    };
+  }
+
+  // ── 失败根因分类与 Pareto 分析 ────────────────────────────────────────
+
+  /** 返回标准 8 类失败根因桶（含 `other`）目录与对应修复建议。 */
+  getFailureTaxonomyCatalog(): EvalFailureTaxonomyCatalogDto {
+    return {
+      categories: EVAL_FAILURE_TAXONOMY_CATALOG.map((item) => ({
+        ...item,
+        typicalSignals: [...item.typicalSignals],
+      })),
+    };
+  }
+
+  /**
+   * 对指定评测运行执行纯确定性失败根因归类与 Pareto 聚合（零 LLM 成本）。
+   * 合并 `eval_case_results` 与历史 `eval_judge_results` 裁决依据，按数据集可见性鉴权。
+   */
+  async getRunFailureTaxonomy(
+    user: AuthUser,
+    runId: string,
+  ): Promise<EvalRunFailureTaxonomyDto> {
+    const { run } = await this.loadVisibleRun(user, runId);
+    const resultRows = await this.results.find({
+      where: { runId: run.id },
+      order: { createdAt: "ASC", id: "ASC" },
+    });
+
+    let judgeRows: EvalJudgeResult[] = [];
+    if (this.judgeResults) {
+      judgeRows = await this.judgeResults.find({ where: { runId: run.id } });
+    } else if (typeof this.dataSource?.getRepository === "function") {
+      judgeRows = await this.dataSource
+        .getRepository(EvalJudgeResult)
+        .find({ where: { runId: run.id } });
+    }
+    const judgeByCaseResultId = new Map(
+      judgeRows.map((row) => [row.caseResultId, row]),
+    );
+
+    const items: EvalTaxonomySourceItem[] = resultRows.map((row) => {
+      const judge = judgeByCaseResultId.get(row.id);
+      const reasonParts: string[] = [];
+      if (judge?.reason?.trim()) reasonParts.push(judge.reason.trim());
+      if (row.note?.trim() && !reasonParts.includes(row.note.trim())) {
+        reasonParts.push(row.note.trim());
+      }
+      const expectedTools = extractExpectedToolsFromRubric(row.rubricSnapshot);
+      return {
+        caseId: row.caseId,
+        caseResultId: row.id,
+        weight: row.weight,
+        passed: row.passed ?? judge?.passed ?? null,
+        reason: reasonParts.length > 0 ? reasonParts.join("\n") : null,
+        expectedTools: expectedTools.length > 0 ? expectedTools : null,
+        errorText: judge?.evidenceQuote ?? null,
+        outputText: row.actualOutput ?? null,
+        rubricText: row.rubricSnapshot ?? null,
+      };
+    });
+
+    const report = buildFailureTaxonomyReport(items);
+    return {
+      runId: run.id,
+      datasetId: run.datasetId,
+      runStatus: run.status,
+      passRate: this.normalizePassRate(run.passRate),
+      ...report,
     };
   }
 

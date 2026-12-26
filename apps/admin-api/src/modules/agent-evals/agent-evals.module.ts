@@ -8,6 +8,7 @@ import { EvalCandidatesService } from "./candidates/eval-candidates.service";
 import { EvalAutomationController } from "./eval-automation.controller";
 import { EvalJudgeService } from "./eval-judge.service";
 import { EvalScheduleService } from "./eval-schedule.service";
+import { SessionEvalHarvesterService } from "./session-eval-harvester.service";
 import { EvalAlert } from "./entities/eval-alert.entity";
 import { EvalAlertRule } from "./entities/eval-alert-rule.entity";
 import { EvalCase } from "./entities/eval-case.entity";
@@ -56,12 +57,14 @@ import { EvalSchedule } from "./entities/eval-schedule.entity";
     EvalCandidatesService,
     EvalJudgeService,
     EvalScheduleService,
+    SessionEvalHarvesterService,
   ],
   exports: [
     AgentEvalsService,
     EvalCandidatesService,
     EvalJudgeService,
     EvalScheduleService,
+    SessionEvalHarvesterService,
   ],
 })
 export class AgentEvalsModule {}

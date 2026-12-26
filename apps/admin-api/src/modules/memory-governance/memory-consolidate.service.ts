@@ -1,13 +1,24 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Cron } from "@nestjs/schedule";
-import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
+import { DataSource, Repository } from "typeorm";
 
 import { LeaderGateService } from "../../common/leader-gate/leader-gate.service";
 import { guardedCron } from "../../common/utils/cron-guard.util";
 import { AuditService } from "../audit/audit.service";
 import { Memory } from "../memory/entities/memory.entity";
+import type {
+  MemoryConsolidationOperation,
+  MemoryConsolidationRevision,
+  MemoryConsolidationTriggerMode,
+} from "./memory-consolidation-revision.entity";
+import {
+  buildContentPreview,
+  MEMORY_CONSOLIDATION_LOCK_KEY,
+  MEMORY_CONSOLIDATION_LOCK_SQL,
+  MemoryConsolidationRevisionService,
+} from "./memory-consolidation-revision.service";
 
 /** 记忆衰减 / 自动整合 / 归档的阈值配置（默认值对齐参考口径）。 */
 export interface MemoryConsolidateConfig {
@@ -95,11 +106,16 @@ export interface MemoryConsolidateResult {
   config: MemoryConsolidateConfig;
   startedAt: string;
   finishedAt: string;
+  revisionId?: string;
+  revisionSeq?: number;
 }
 
 export interface MemoryConsolidateOptions {
   dryRun?: boolean;
   now?: Date;
+  triggerMode?: MemoryConsolidationTriggerMode;
+  actorUserId?: number | null;
+  actorUsername?: string | null;
 }
 
 export interface MemoryDecayResult {
@@ -146,6 +162,11 @@ export class MemoryConsolidateService {
     private readonly leaderGate: LeaderGateService | null = null,
     @Optional()
     private readonly audit: AuditService | null = null,
+    @Optional()
+    private readonly revisionService: MemoryConsolidationRevisionService | null = null,
+    @Optional()
+    @InjectDataSource()
+    private readonly dataSource: DataSource | null = null,
   ) {}
 
   // ---------------------------------------------------------------- 配置
@@ -240,7 +261,8 @@ export class MemoryConsolidateService {
    *     similarityMerge），保留高优先级者，低者 superseded 并设 supersededById；
    *  3. confidence < gcMinConfidence 且 idle >= gcIdleDays 的 active → archived。
    *
-   * dryRun：只算不写库（repo.update 一次都不调），仍返回完整 counts/candidates。
+   * dryRun：只算不写库（repo.update 一次都不调），仍返回完整 counts/candidates，不落修订。
+   * 非 dryRun：捕获全部变更前/后操作明细并在同事务（带 SAVEPOINT fail-safe）持久化版本修订。
    */
   async consolidate(
     options: MemoryConsolidateOptions = {},
@@ -249,8 +271,147 @@ export class MemoryConsolidateService {
     const cfg = this.getConfig();
     const now = options.now ?? new Date();
     const dryRun = options.dryRun === true;
+    const triggerMode: MemoryConsolidationTriggerMode =
+      options.triggerMode === "cron" ? "cron" : "manual";
+    const actorUserId =
+      typeof options.actorUserId === "number" ? options.actorUserId : null;
+    const actorUsername =
+      typeof options.actorUsername === "string" &&
+      options.actorUsername.length > 0
+        ? options.actorUsername
+        : undefined;
 
-    const rows = await this.repo.find({
+    let counts: MemoryConsolidateCounts;
+    let candidates: MemoryConsolidateCandidate[];
+    let finishedAt: string;
+    let savedRevision: MemoryConsolidationRevision | null = null;
+
+    if (dryRun) {
+      const pass = await this.executeConsolidatePass(this.repo, cfg, now, true);
+      counts = pass.counts;
+      candidates = pass.candidates;
+      finishedAt = new Date().toISOString();
+    } else if (this.dataSource) {
+      const txOut = await this.dataSource.transaction(async (manager) => {
+        await manager.query(MEMORY_CONSOLIDATION_LOCK_SQL, [
+          MEMORY_CONSOLIDATION_LOCK_KEY,
+        ]);
+        const memoryRepo = manager.getRepository(Memory);
+        const pass = await this.executeConsolidatePass(
+          memoryRepo,
+          cfg,
+          now,
+          false,
+        );
+        const txFinishedAt = new Date().toISOString();
+        let revision: MemoryConsolidationRevision | null = null;
+        if (this.revisionService) {
+          revision =
+            await this.revisionService.recordRevisionSafelyInTransaction(
+              manager,
+              {
+                triggerMode,
+                actorUserId,
+                summary: {
+                  counts: pass.counts,
+                  config: cfg,
+                  startedAt,
+                  finishedAt: txFinishedAt,
+                  operationCount: pass.operations.length,
+                },
+                operations: pass.operations,
+              },
+            );
+        }
+        return { pass, finishedAt: txFinishedAt, revision };
+      });
+      counts = txOut.pass.counts;
+      candidates = txOut.pass.candidates;
+      finishedAt = txOut.finishedAt;
+      savedRevision = txOut.revision;
+    } else {
+      const pass = await this.executeConsolidatePass(
+        this.repo,
+        cfg,
+        now,
+        false,
+      );
+      counts = pass.counts;
+      candidates = pass.candidates;
+      finishedAt = new Date().toISOString();
+      if (this.revisionService) {
+        try {
+          savedRevision = await this.revisionService.recordRevision({
+            triggerMode,
+            actorUserId,
+            summary: {
+              counts,
+              config: cfg,
+              startedAt,
+              finishedAt,
+              operationCount: pass.operations.length,
+            },
+            operations: pass.operations,
+          });
+        } catch (err: unknown) {
+          this.logger.warn(
+            `memory consolidation revision record failed (fail-safe): err=${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+      }
+    }
+
+    const result: MemoryConsolidateResult = {
+      dryRun,
+      counts,
+      candidates,
+      config: cfg,
+      startedAt,
+      finishedAt,
+      ...(savedRevision
+        ? {
+            revisionId: savedRevision.id,
+            revisionSeq: Number(savedRevision.revisionSeq),
+          }
+        : {}),
+    };
+    this.lastResult = result;
+
+    if (!dryRun) {
+      await this.writeAudit({
+        action: "memory_governance.memory_consolidate",
+        resource: "memory",
+        resourceId: savedRevision?.id,
+        userId: actorUserId ?? undefined,
+        username: actorUsername,
+        detail: {
+          counts,
+          triggerMode,
+          ...(savedRevision
+            ? {
+                revisionId: savedRevision.id,
+                revisionSeq: Number(savedRevision.revisionSeq),
+              }
+            : {}),
+        },
+      });
+    }
+    return result;
+  }
+
+  private async executeConsolidatePass(
+    memoryRepo: Repository<Memory>,
+    cfg: MemoryConsolidateConfig,
+    now: Date,
+    dryRun: boolean,
+  ): Promise<{
+    counts: MemoryConsolidateCounts;
+    candidates: MemoryConsolidateCandidate[];
+    operations: MemoryConsolidationOperation[];
+  }> {
+    const rows = await memoryRepo.find({
       where: { status: "active" },
       order: { createdAt: "ASC", id: "ASC" },
     });
@@ -266,11 +427,14 @@ export class MemoryConsolidateService {
       activeAfter: rows.length,
     };
     const candidates: MemoryConsolidateCandidate[] = [];
+    const operations: MemoryConsolidationOperation[] = [];
 
     const vitality = new Map<string, number>();
+    const previewById = new Map<string, string>();
     const alive = new Set<string>();
     for (const row of rows) {
       vitality.set(row.id, normalizeVitality(row.vitality));
+      previewById.set(row.id, buildContentPreview(row.content));
       alive.add(row.id);
     }
 
@@ -282,11 +446,29 @@ export class MemoryConsolidateService {
       if (Math.abs(after - before) < 1e-9) continue;
 
       if (!dryRun) {
-        const res = await this.repo.update(
+        const res = await memoryRepo.update(
           { id: row.id, status: "active" },
           { vitality: after },
         );
         if ((res.affected ?? 0) === 0) continue;
+        const contentPreview = previewById.get(row.id) ?? "";
+        const supersededById = row.supersededById ?? null;
+        operations.push({
+          memoryId: row.id,
+          action: "decayed",
+          before: {
+            status: "active",
+            vitality: before,
+            supersededById,
+            contentPreview,
+          },
+          after: {
+            status: "active",
+            vitality: after,
+            supersededById,
+            contentPreview,
+          },
+        });
       }
 
       vitality.set(row.id, after);
@@ -306,11 +488,29 @@ export class MemoryConsolidateService {
       if (current > cfg.archiveVitality) continue;
 
       if (!dryRun) {
-        const res = await this.repo.update(
+        const res = await memoryRepo.update(
           { id: row.id, status: "active" },
           { status: "archived" },
         );
         if ((res.affected ?? 0) === 0) continue;
+        const contentPreview = previewById.get(row.id) ?? "";
+        const supersededById = row.supersededById ?? null;
+        operations.push({
+          memoryId: row.id,
+          action: "archived",
+          before: {
+            status: "active",
+            vitality: current,
+            supersededById,
+            contentPreview,
+          },
+          after: {
+            status: "archived",
+            vitality: current,
+            supersededById,
+            contentPreview,
+          },
+        });
       }
 
       alive.delete(row.id);
@@ -327,13 +527,39 @@ export class MemoryConsolidateService {
       const aliveRows = rows.filter((row) => alive.has(row.id));
       const pair = findBestNearDuplicatePair(aliveRows, cfg.similarityMerge);
       if (!pair) break;
+      const roundedSimilarity = Number(pair.similarity.toFixed(4));
 
       if (!dryRun) {
-        const res = await this.repo.update(
+        const res = await memoryRepo.update(
           { id: pair.drop.id, status: "active" },
           { status: "superseded", supersededById: pair.keep.id },
         );
         if ((res.affected ?? 0) === 0) break;
+        const dropVitality =
+          vitality.get(pair.drop.id) ?? normalizeVitality(pair.drop.vitality);
+        const dropPreview = previewById.get(pair.drop.id) ?? "";
+        const keepPreview = previewById.get(pair.keep.id) ?? "";
+        operations.push({
+          memoryId: pair.drop.id,
+          action: "merged",
+          before: {
+            status: "active",
+            vitality: dropVitality,
+            supersededById: pair.drop.supersededById ?? null,
+            contentPreview: dropPreview,
+          },
+          after: {
+            status: "superseded",
+            vitality: dropVitality,
+            supersededById: pair.keep.id,
+            contentPreview: dropPreview,
+          },
+          meta: {
+            similarity: roundedSimilarity,
+            keepId: pair.keep.id,
+            keepContentPreview: keepPreview,
+          },
+        });
       }
 
       alive.delete(pair.drop.id);
@@ -342,7 +568,7 @@ export class MemoryConsolidateService {
         kind: "near_duplicate_merge",
         keepId: pair.keep.id,
         dropId: pair.drop.id,
-        similarity: Number(pair.similarity.toFixed(4)),
+        similarity: roundedSimilarity,
       });
     }
 
@@ -353,13 +579,37 @@ export class MemoryConsolidateService {
       if (confidence >= cfg.gcMinConfidence) continue;
       const idleDays = daysSince(activityAnchor(row), now);
       if (idleDays < cfg.gcIdleDays) continue;
+      const roundedIdleDays = Number(idleDays.toFixed(2));
 
       if (!dryRun) {
-        const res = await this.repo.update(
+        const res = await memoryRepo.update(
           { id: row.id, status: "active" },
           { status: "archived" },
         );
         if ((res.affected ?? 0) === 0) continue;
+        const current = vitality.get(row.id) ?? normalizeVitality(row.vitality);
+        const contentPreview = previewById.get(row.id) ?? "";
+        const supersededById = row.supersededById ?? null;
+        operations.push({
+          memoryId: row.id,
+          action: "gc",
+          before: {
+            status: "active",
+            vitality: current,
+            supersededById,
+            contentPreview,
+          },
+          after: {
+            status: "archived",
+            vitality: current,
+            supersededById,
+            contentPreview,
+          },
+          meta: {
+            confidence,
+            idleDays: roundedIdleDays,
+          },
+        });
       }
 
       alive.delete(row.id);
@@ -368,31 +618,13 @@ export class MemoryConsolidateService {
         kind: "gc_archive",
         memoryId: row.id,
         confidence,
-        idleDays: Number(idleDays.toFixed(2)),
+        idleDays: roundedIdleDays,
       });
     }
 
     counts.archived = counts.archivedLowVitality + counts.archivedGc;
     counts.activeAfter = alive.size;
-
-    const result: MemoryConsolidateResult = {
-      dryRun,
-      counts,
-      candidates,
-      config: cfg,
-      startedAt,
-      finishedAt: new Date().toISOString(),
-    };
-    this.lastResult = result;
-
-    if (!dryRun) {
-      await this.writeAudit({
-        action: "memory_governance.memory_consolidate",
-        resource: "memory",
-        detail: { counts },
-      });
-    }
-    return result;
+    return { counts, candidates, operations };
   }
 
   // ---------------------------------------------------------------- 日 cron
@@ -405,7 +637,7 @@ export class MemoryConsolidateService {
       "memory-consolidate.handleDailyConsolidate",
       this.logger,
       async () => {
-        const result = await this.consolidate();
+        const result = await this.consolidate({ triggerMode: "cron" });
         const { archived, merged, decayed } = result.counts;
         if (archived + merged + decayed > 0) {
           this.logger.log(
@@ -421,6 +653,9 @@ export class MemoryConsolidateService {
   private async writeAudit(payload: {
     action: string;
     resource: string;
+    resourceId?: string;
+    userId?: number;
+    username?: string;
     detail?: Record<string, unknown>;
   }): Promise<void> {
     if (!this.audit) return;

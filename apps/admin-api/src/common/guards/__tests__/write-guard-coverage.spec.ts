@@ -708,19 +708,31 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
 
     expect(ids).toEqual(
       [
+        // 多模型竞技场投票与揭盲：按竞赛运行发起人属主或 ADMIN 校验并落 'agent_arena_run:write' 证据。
+        "AgentArenaController.revealRun",
+        "AgentArenaController.voteRun",
         // 会话附件上传/删除：服务层按会话属主或 ADMIN 校验并落写面证据。
         "AgentAttachmentsController.remove",
         "AgentAttachmentsController.upload",
         // 会话诊断干跑回放：校验目标会话归属或 ADMIN 权限后落写面证据。
         "AgentDiagnosticsController.replayDryRun",
+        // 跨会话跟进待办与有界自唤醒调度：按待办/会话属主或 ADMIN 校验并落 'agent_followup_todo' / 'agent_session_wake' 写面证据。
+        "AgentFollowupsController.cancelWake",
+        "AgentFollowupsController.createTodo",
+        "AgentFollowupsController.dismissTodo",
+        "AgentFollowupsController.handoverTodo",
+        "AgentFollowupsController.resetWakeRelay",
+        "AgentFollowupsController.scheduleWake",
+        "AgentFollowupsController.updateTodoStatus",
         // 会话书签与批量打标签：按当前登录用户专属书签属主校验落证。
         "AgentSessionBookmarksController.batchTag",
         "AgentSessionBookmarksController.upsert",
-        // 会话文件夹管理：更新/删除/增删会话均按文件夹属主或团队管理员校验落证。
+        // 会话文件夹管理：更新/删除/增删会话/更新上下文均按文件夹属主或团队管理员校验落证。
         "AgentSessionFoldersController.addSessions",
         "AgentSessionFoldersController.remove",
         "AgentSessionFoldersController.removeSession",
         "AgentSessionFoldersController.update",
+        "AgentSessionFoldersController.updateContext",
         // 会话只读复盘分享链接创建/撤销：按会话属主或 ADMIN 校验落证。
         "AgentSessionSharesController.create",
         "AgentSessionSharesController.revoke",
@@ -776,12 +788,21 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         // Wave 4 W4-3：预设更新/删除校验属主或 ADMIN 并落 'run-preset:write' 证据。
         "RunPresetsController.update",
         "RunPresetsController.remove",
-        // 提示词片段更新/删除：按片段属主（private 仅本人，team 需属主或 ADMIN）校验落证。
+        // 提示词片段更新/删除/版本回滚：按片段属主（private 仅本人，team 需属主或 ADMIN）校验落证。
         "PromptSnippetsController.remove",
+        "PromptSnippetsController.restoreVersion",
         "PromptSnippetsController.update",
         // 会话级模型偏好设置/清除：按会话属主或 ADMIN 校验后落写面证据。
         "SessionModelPreferenceController.clearPreference",
         "SessionModelPreferenceController.setPreference",
+        // 会话画布与置顶产物 CRUD/置顶/排序/版本回滚/晋升：按会话属主或 ADMIN 校验并落 'session_workspace:write' 证据。
+        "SessionWorkspaceController.create",
+        "SessionWorkspaceController.pin",
+        "SessionWorkspaceController.promote",
+        "SessionWorkspaceController.remove",
+        "SessionWorkspaceController.reorder",
+        "SessionWorkspaceController.restore",
+        "SessionWorkspaceController.update",
         // 成功后由 ShiftHandoffService 落 'shift-handoff:write' 证据。
         // Wave 4 W4-4：资产移交 5 端点先校验发起人/接收人/属主/ADMIN，成功后落 'asset-transfer:write' 证据。
         "AssetTransferController.preview",

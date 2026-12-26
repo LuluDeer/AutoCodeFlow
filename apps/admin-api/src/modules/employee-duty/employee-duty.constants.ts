@@ -54,6 +54,47 @@ export const DUTY_DEFAULT_COOLDOWN_MINUTES = 30;
 /** 每小时运行次数缺省上限。 */
 export const DUTY_DEFAULT_MAX_RUNS_PER_HOUR = 10;
 
+/** 单轮巡检默认最多创建的工作项数（0 = 只读巡检）。 */
+export const DUTY_DEFAULT_MAX_WORK_ITEMS_PER_ROUND = 3;
+/** 单轮巡检工作项上限配置最大值。 */
+export const DUTY_MAX_WORK_ITEMS_PER_ROUND_LIMIT = 100;
+
+/** 连续无发现（no-op）触发自动降级/推荐降频的默认阈值（0 = 关闭）。 */
+export const DUTY_DEFAULT_NOOP_STEPDOWN_THRESHOLD = 10;
+/** 连续无发现阈值配置最大值。 */
+export const DUTY_NOOP_STEPDOWN_THRESHOLD_MAX = 1000;
+
+/** 职责重叠检测默认告警阈值（Jaccard + bigram 综合分 >= 0.35）。 */
+export const DUTY_OVERLAP_DEFAULT_THRESHOLD = 0.35;
+
+/** 零 token 预检门控类型（仅管理员可配置）。 */
+export const DUTY_PRECHECK_KINDS = [
+  "http_health",
+  "backlog_threshold",
+] as const;
+export type DutyPrecheckKind = (typeof DUTY_PRECHECK_KINDS)[number];
+
+/** HTTP 健康检查预检默认超时（毫秒）。 */
+export const DUTY_PRECHECK_DEFAULT_TIMEOUT_MS = 3000;
+export const DUTY_PRECHECK_MIN_TIMEOUT_MS = 200;
+export const DUTY_PRECHECK_MAX_TIMEOUT_MS = 15000;
+
+/** 效能 KPI 状态词表。 */
+export const DUTY_EFFECTIVENESS_KPI_STATUSES = [
+  "healthy",
+  "noisy",
+  "stepdown_recommended",
+  "idle",
+] as const;
+export type DutyEffectivenessKpiStatus =
+  (typeof DUTY_EFFECTIVENESS_KPI_STATUSES)[number];
+
+/** 静默巡检收口标记（启用 quietReplyEnabled 且无发现时写入摘要）。 */
+export const DUTY_QUIET_REPLY_MARKER = "NO_REPLY";
+
+/** 连续无发现达到降级阈值时的提醒通知 kind。 */
+export const DUTY_STEPDOWN_NOTIFICATION_KIND = "employee.duty.stepdown";
+
 /**
  * 定时巡检节拍（每分钟一轮）：charter 自身的 `intervalMinutes` 决定是否到期，
  * 节拍只负责唤起扫描；同周期去重由账本 `dedupeKey` 唯一索引仲裁。
@@ -106,3 +147,23 @@ export const DUTY_SKILL_SESSION_KIND = "ops_watch" as const;
 
 /** 值守会话发起人主体。 */
 export const DUTY_SKILL_ACTOR = "system:employee_duty";
+
+/** 零 token 预检门控配置（仅管理员可配）。 */
+export interface DutyPrecheckConfig {
+  kind: DutyPrecheckKind;
+  /** `http_health` 探测目标 HTTP(S) URL（经 SSRF 校验与 DNS pin）。 */
+  url?: string;
+  /** `backlog_threshold` 积压阈值：当前未关闭待办数 <= maxBacklog 时零 token 放行。 */
+  maxBacklog?: number;
+  /** `http_health` 请求超时毫秒数（200..15000，默认 3000）。 */
+  timeoutMs?: number;
+}
+
+/** 巡检效能缓存快照（落在 `employee_duty_charters.last_effectiveness_json`）。 */
+export interface DutyEffectivenessSnapshot {
+  patrolRounds: number;
+  actionableCount: number;
+  noopCount: number;
+  actionableRate: number;
+  kpiStatus: DutyEffectivenessKpiStatus;
+}

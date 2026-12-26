@@ -6,6 +6,7 @@ import { Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+import { validateDurableMemoryText } from "../../common/utils/untrusted-content.util";
 import { AuditService, type AuditLogPayload } from "../audit/audit.service";
 import {
   MEMORY_KINDS,
@@ -212,20 +213,26 @@ export function computeRememberFactKey(parts: RememberFactKeyParts): string {
     .digest("hex");
 }
 
-/** 正文校验：trim 后 1..500，空/超长一律 400（不静默截断，避免写入被改写的正文）。 */
+/** 正文校验：trim 后 1..500，剥离隐形走私字符并拒绝空/纯隐形/含凭据/超长（一律 400，不静默截断）。 */
 export function normalizeRememberText(input: unknown): string {
-  const text = typeof input === "string" ? input.trim() : "";
-  if (!text) {
+  const raw = typeof input === "string" ? input.trim() : "";
+  if (!raw) {
     throw new AppError(ErrorCode.VALIDATION_FAILED, {
       detail: "text 不能为空",
     });
   }
-  if (text.length > REMEMBER_FACT_TEXT_MAX_LENGTH) {
+  if (raw.length > REMEMBER_FACT_TEXT_MAX_LENGTH) {
     throw new AppError(ErrorCode.VALIDATION_FAILED, {
       detail: `text 长度不能超过 ${REMEMBER_FACT_TEXT_MAX_LENGTH}`,
     });
   }
-  return text;
+  const validation = validateDurableMemoryText(raw);
+  if (!validation.ok) {
+    throw new AppError(ErrorCode.VALIDATION_FAILED, {
+      detail: validation.reason ?? "text 未通过持久化记忆安全校验",
+    });
+  }
+  return validation.sanitized;
 }
 
 /** scope 白名单：`team` 有独立文案（不是「非法值」，而是「不该由运行时写」）。 */

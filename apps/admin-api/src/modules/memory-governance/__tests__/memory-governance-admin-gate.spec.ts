@@ -47,7 +47,16 @@ const SURFACES: [new (...args: never[]) => object, string[]][] = [
       "GET memories",
     ],
   ],
-  [MemoryConsolidateController, ["POST run", "GET status"]],
+  [
+    MemoryConsolidateController,
+    [
+      "POST run",
+      "GET status",
+      "GET revisions",
+      "GET revisions/:id/diff",
+      "POST revisions/:id/rollback",
+    ],
+  ],
 ];
 
 const METHOD_NAMES: Record<number, string> = {
@@ -203,7 +212,13 @@ describe("RolesGuard 行为（真守卫 · 假 transport）", () => {
     );
     expect(guard.canActivate(adminCtx)).toBe(true);
 
-    for (const name of ["run", "getStatus"]) {
+    for (const name of [
+      "run",
+      "getStatus",
+      "listRevisions",
+      "getRevisionDiff",
+      "rollbackRevision",
+    ]) {
       const admin = makeContext(
         MemoryConsolidateController,
         handlerOf(MemoryConsolidateController, name),

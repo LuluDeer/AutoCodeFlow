@@ -57,6 +57,14 @@ const ERROR_DEFS: Record<string, { status: number; message: string }> = {
     status: 400,
     message: "run_skill 动作必须配置技能目标",
   },
+  EMPLOYEE_DUTY_INVALID_PRECHECK_CONFIG: {
+    status: 400,
+    message: "零 token 预检配置不合法",
+  },
+  EMPLOYEE_DUTY_PRECHECK_URL_REQUIRED: {
+    status: 400,
+    message: "http_health 预检必须配置合法的 HTTP(S) URL",
+  },
 };
 
 export class EmployeeDutyError extends HttpException {

@@ -72,6 +72,7 @@ const RETRYABLE_NET_CODES = new Set([
   "ENETUNREACH",
   "ENETDOWN",
   "EHOSTUNREACH",
+  "LLM_STREAM_IDLE_STALL",
 ]);
 
 /** 可重试的 HTTP 状态码：超时 / 过早 / 限流 / 5xx（5xx 由前缀判定）。 */
@@ -416,7 +417,13 @@ export function describeLlmErrorKind(err: unknown): LlmFailureKind {
 
   const code = readCode(err);
   if (code) {
-    if (code === "ETIMEDOUT" || code === "ESOCKETTIMEDOUT") return "timeout";
+    if (
+      code === "ETIMEDOUT" ||
+      code === "ESOCKETTIMEDOUT" ||
+      code === "LLM_STREAM_IDLE_STALL"
+    ) {
+      return "timeout";
+    }
     if (RETRYABLE_NET_CODES.has(code)) return "network";
   }
 

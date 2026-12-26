@@ -2,6 +2,7 @@ import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { EntityManager, In, Repository } from "typeorm";
 
+import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import { recordOwnershipAssertion } from "../../../common/guards/ownership-assertion.store";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { AuditService } from "../../audit/audit.service";
@@ -20,6 +21,10 @@ import type {
   AddFolderSessionsDto,
   ListAgentSessionFoldersQueryDto,
 } from "./dto/folder-sessions.dto";
+import type {
+  EffectiveSessionFolderContextDto,
+  UpdateAgentSessionFolderContextDto,
+} from "./dto/session-folder-context.dto";
 import type { UpdateAgentSessionFolderDto } from "./dto/update-agent-session-folder.dto";
 import type {
   AgentSessionFolderListDto,
@@ -27,7 +32,14 @@ import type {
   FolderSessionsMutationResultDto,
 } from "./dto/agent-session-folder-view.dto";
 import {
+  AGENT_SESSION_FOLDER_MEMORY_MODES,
   AgentSessionFolder,
+  SESSION_FOLDER_KB_PREFIX_MAX_LENGTH,
+  SESSION_FOLDER_MAX_BOUND_KB_DOCS,
+  SESSION_FOLDER_MODEL_REF_MAX_LENGTH,
+  SESSION_FOLDER_SYSTEM_PROMPT_MAX_LENGTH,
+  SESSION_FOLDER_WORKING_DIR_MAX_LENGTH,
+  type AgentSessionFolderMemoryMode,
   type AgentSessionFolderScope,
 } from "./entities/agent-session-folder.entity";
 import { AgentSessionFolderItem } from "./entities/agent-session-folder-item.entity";
@@ -39,11 +51,60 @@ export const MAX_PRIVATE_FOLDERS_PER_USER = 50;
 /** `@WriteGuard` 对应的资源域名称（与控制器声明逐字一致）。 */
 export const SESSION_FOLDERS_WRITE_GUARD_RESOURCE = "agent-session-folders";
 
+/**
+ * 会话启动 / 消费侧解析文件夹可继承上下文所需的最小访问者视图
+ * （与 `AuthUser` 结构完全兼容，便于会话创建与运行时无缝复用）。
+ */
+export interface SessionFolderContextViewer {
+  id: number;
+  role?: UserRole | string;
+}
+
 /** 色标白名单：十六进制色值或简单语义 token，阻止样式/脚本注入。 */
 const SAFE_COLOR_RE = /^[#a-zA-Z0-9_-]{1,24}$/;
 
 /** 图标非法字符（控制字符及 HTML 敏感符号），兼容图标名与常用表情。 */
 const UNSAFE_ICON_RE = /[\u0000-\u001f\u007f<>'"`\\]/;
+
+/** 控制字符（含 NUL、回车换行与不可见控制码）。 */
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
+/** 模型引用非法字符（控制字符、空白及 HTML/注入敏感字符）。 */
+const UNSAFE_MODEL_REF_RE = /[\u0000-\u001f\u007f\s<>'"`\\]/;
+
+function isMemoryMode(value: unknown): value is AgentSessionFolderMemoryMode {
+  return (
+    typeof value === "string" &&
+    (AGENT_SESSION_FOLDER_MEMORY_MODES as readonly string[]).includes(value)
+  );
+}
+
+function hasPathTraversalSegment(rawPath: string): boolean {
+  return rawPath.split(/[\\/]/).some((segment) => segment === "..");
+}
+
+/** 判断归一化后的文件夹上下文是否存在任意非默认覆盖项。 */
+export function computeHasContextOverrides(ctx: {
+  systemPromptOverride: string | null;
+  boundKbDocIds: readonly string[];
+  kbFolderPrefix: string | null;
+  defaultModelRef: string | null;
+  defaultEmployeeId: string | null;
+  defaultExecutorId: string | null;
+  defaultWorkingDir: string | null;
+  memoryMode: AgentSessionFolderMemoryMode;
+}): boolean {
+  return (
+    ctx.systemPromptOverride !== null ||
+    ctx.boundKbDocIds.length > 0 ||
+    ctx.kbFolderPrefix !== null ||
+    ctx.defaultModelRef !== null ||
+    ctx.defaultEmployeeId !== null ||
+    ctx.defaultExecutorId !== null ||
+    ctx.defaultWorkingDir !== null ||
+    ctx.memoryMode !== "inherit"
+  );
+}
 
 function isUniqueViolation(err: unknown): boolean {
   const e = err as
@@ -179,7 +240,7 @@ export class AgentSessionFoldersService {
     };
   }
 
-  /** 创建文件夹；私有文件夹单用户上限 50 个。 */
+  /** 创建文件夹（支持初始化可继承工作区上下文）；私有文件夹单用户上限 50 个。 */
   async create(
     user: AuthUser,
     dto: CreateAgentSessionFolderDto,
@@ -189,6 +250,22 @@ export class AgentSessionFoldersService {
     const color = this.normalizeColor(dto.color);
     const icon = this.normalizeIcon(dto.icon);
     const projectId = dto.projectId ?? null;
+    const systemPromptOverride = this.normalizeSystemPromptOverride(
+      dto.systemPromptOverride,
+    );
+    const boundKbDocIds = this.normalizeBoundKbDocIds(dto.boundKbDocIds);
+    const kbFolderPrefix = this.normalizeKbFolderPrefix(dto.kbFolderPrefix);
+    const defaultModelRef = this.normalizeModelRef(dto.defaultModelRef);
+    const defaultEmployeeId = this.normalizeOptionalUuid(
+      dto.defaultEmployeeId,
+      "defaultEmployeeId",
+    );
+    const defaultExecutorId = this.normalizeOptionalUuid(
+      dto.defaultExecutorId,
+      "defaultExecutorId",
+    );
+    const defaultWorkingDir = this.normalizeWorkingDir(dto.defaultWorkingDir);
+    const memoryMode = this.normalizeMemoryMode(dto.memoryMode);
 
     let existingCount: number | null = null;
     if (scope === "private") {
@@ -221,22 +298,33 @@ export class AgentSessionFoldersService {
       color,
       icon,
       sortOrder,
+      systemPromptOverride,
+      boundKbDocIds,
+      kbFolderPrefix,
+      defaultModelRef,
+      defaultEmployeeId,
+      defaultExecutorId,
+      defaultWorkingDir,
+      memoryMode,
     });
     await this.folders.insert(entity);
     const saved = await this.folders.findOneOrFail({
       where: { id: entity.id },
     });
 
+    const view = this.toView(saved, []);
     await this.writeAudit(user, "agent_session_folder.create", saved.id, {
       scope: saved.scope,
       projectId: saved.projectId,
       name: saved.name,
+      memoryMode: view.memoryMode,
+      hasContextOverrides: view.hasContextOverrides,
     });
 
-    return this.toView(saved, []);
+    return view;
   }
 
-  /** 重命名 / 改色 / 换图标 / 改排序 / 改绑定项目（仅属主或 ADMIN，非属主 404）。 */
+  /** 更新文件夹元信息及可选可继承上下文（仅属主或 ADMIN，非属主 404）。 */
   async update(
     user: AuthUser,
     id: string,
@@ -266,6 +354,8 @@ export class AgentSessionFoldersService {
       patch.projectId = dto.projectId;
     }
 
+    Object.assign(patch, this.buildContextPatch(dto));
+
     if (Object.keys(patch).length > 0) {
       await this.folders.update(
         { id: folder.id, ownerUserId: folder.ownerUserId },
@@ -285,6 +375,80 @@ export class AgentSessionFoldersService {
     });
 
     return this.toView(updated, sessionIds);
+  }
+
+  /**
+   * 专用上下文配置更新入口（`PATCH /agent/session-folders/:id/context`）：
+   * 仅属主（私有）或属主 / ADMIN（团队）可编辑，写专用审计日志（不落敏感长提示词原文）。
+   */
+  async updateContext(
+    user: AuthUser,
+    id: string,
+    dto: UpdateAgentSessionFolderContextDto,
+  ): Promise<AgentSessionFolderViewDto> {
+    const folder = await this.folders.findOne({ where: { id } });
+    if (!folder) throw SessionFolderErrors.notFound();
+    this.assertCanManageFolder(user, folder);
+
+    const patch = this.buildContextPatch(dto);
+    if (Object.keys(patch).length > 0) {
+      await this.folders.update(
+        { id: folder.id, ownerUserId: folder.ownerUserId },
+        patch,
+      );
+    }
+
+    const updated =
+      (await this.folders.findOne({ where: { id: folder.id } })) ?? folder;
+    const sessionIds = await this.listVisibleSessionIdsInFolder(
+      user,
+      folder.id,
+    );
+    const view = this.toView(updated, sessionIds);
+
+    await this.writeAudit(
+      user,
+      "agent_session_folder.update_context",
+      folder.id,
+      {
+        fields: Object.keys(patch),
+        memoryMode: view.memoryMode,
+        boundKbDocCount: view.boundKbDocIds.length,
+        hasSystemPromptOverride: view.systemPromptOverride !== null,
+        hasContextOverrides: view.hasContextOverrides,
+      },
+    );
+
+    return view;
+  }
+
+  /**
+   * 获取指定文件夹的解析后可继承上下文快照（HTTP 读面，复用 `resolveFolderContextForSession`）。
+   */
+  async getEffectiveContext(
+    user: AuthUser,
+    id: string,
+  ): Promise<EffectiveSessionFolderContextDto> {
+    return this.resolveFolderContextForSession(id, user);
+  }
+
+  /**
+   * 面向会话创建与运行时的可复用文件夹上下文解析服务：
+   *  - 校验属主 / 团队可见性（越权或不存在一律同形 404，杜绝存在性探测）；
+   *  - 返回受治理的可继承上下文快照，其中 `systemPromptOverride` 仅作追加指令层、
+   *    永不覆盖平台管理员安全护栏。
+   */
+  async resolveFolderContextForSession(
+    folderId: string,
+    viewer: SessionFolderContextViewer,
+  ): Promise<EffectiveSessionFolderContextDto> {
+    if (!isUuidShape(folderId)) {
+      throw SessionFolderErrors.notFound();
+    }
+    const folder = await this.folders.findOne({ where: { id: folderId } });
+    if (!folder) throw SessionFolderErrors.notFound();
+    await this.assertCanReadFolder(viewer, folder);
+    return this.toEffectiveContext(folder);
   }
 
   /** 删除文件夹：只解除文件夹与会话的映射，绝不删会话本体。 */
@@ -446,7 +610,45 @@ export class AgentSessionFoldersService {
   // ── 权限与可见性判定 ───────────────────────────────────────────────────
 
   /**
-   * 文件夹元数据管理权限（重命名 / 改色 / 排序 / 删除）：
+   * 文件夹只读/继承权限判定（用于有效上下文读取与会话启动继承）：
+   * - `private`：严格仅属主本人，非属主（含 ADMIN）一律同形 404；
+   * - `team`：属主、全局 ADMIN、全团队/默认项目文件夹放行；绑定特定项目时需为该项目成员。
+   */
+  private async assertCanReadFolder(
+    viewer: SessionFolderContextViewer,
+    folder: AgentSessionFolder,
+  ): Promise<void> {
+    if (
+      !viewer ||
+      typeof viewer.id !== "number" ||
+      !Number.isFinite(viewer.id)
+    ) {
+      throw SessionFolderErrors.notFound();
+    }
+
+    if (folder.scope === "private") {
+      if (folder.ownerUserId !== viewer.id) {
+        throw SessionFolderErrors.notFound();
+      }
+      return;
+    }
+
+    if (folder.ownerUserId === viewer.id || viewer.role === UserRole.ADMIN) {
+      return;
+    }
+
+    if (folder.projectId === null || folder.projectId === DEFAULT_PROJECT_ID) {
+      return;
+    }
+
+    const role = await this.resolveProjectRole(viewer.id, folder.projectId);
+    if (!role) {
+      throw SessionFolderErrors.notFound();
+    }
+  }
+
+  /**
+   * 文件夹元数据管理权限（重命名 / 改色 / 排序 / 上下文编辑 / 删除）：
    * - `private`：严格仅属主本人，他人一律同形 404；
    * - `team`：仅属主或全局 ADMIN，非属主一律同形 404。
    */
@@ -706,6 +908,264 @@ export class AgentSessionFoldersService {
     return trimmed;
   }
 
+  private buildContextPatch(
+    dto: UpdateAgentSessionFolderContextDto,
+  ): Partial<AgentSessionFolder> {
+    const patch: Partial<AgentSessionFolder> = {};
+    if (dto.systemPromptOverride !== undefined) {
+      patch.systemPromptOverride = this.normalizeSystemPromptOverride(
+        dto.systemPromptOverride,
+      );
+    }
+    if (dto.boundKbDocIds !== undefined) {
+      patch.boundKbDocIds = this.normalizeBoundKbDocIds(dto.boundKbDocIds);
+    }
+    if (dto.kbFolderPrefix !== undefined) {
+      patch.kbFolderPrefix = this.normalizeKbFolderPrefix(dto.kbFolderPrefix);
+    }
+    if (dto.defaultModelRef !== undefined) {
+      patch.defaultModelRef = this.normalizeModelRef(dto.defaultModelRef);
+    }
+    if (dto.defaultEmployeeId !== undefined) {
+      patch.defaultEmployeeId = this.normalizeOptionalUuid(
+        dto.defaultEmployeeId,
+        "defaultEmployeeId",
+      );
+    }
+    if (dto.defaultExecutorId !== undefined) {
+      patch.defaultExecutorId = this.normalizeOptionalUuid(
+        dto.defaultExecutorId,
+        "defaultExecutorId",
+      );
+    }
+    if (dto.defaultWorkingDir !== undefined) {
+      patch.defaultWorkingDir = this.normalizeWorkingDir(dto.defaultWorkingDir);
+    }
+    if (dto.memoryMode !== undefined) {
+      patch.memoryMode = this.normalizeMemoryMode(dto.memoryMode);
+    }
+    return patch;
+  }
+
+  private normalizeSystemPromptOverride(
+    raw: string | null | undefined,
+  ): string | null {
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw !== "string") {
+      throw SessionFolderErrors.invalid("systemPromptOverride 必须为字符串");
+    }
+    if (raw.includes("\u0000")) {
+      throw SessionFolderErrors.invalid("systemPromptOverride 不能包含空字符");
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.length > SESSION_FOLDER_SYSTEM_PROMPT_MAX_LENGTH) {
+      throw SessionFolderErrors.invalid(
+        `systemPromptOverride 不能超过 ${SESSION_FOLDER_SYSTEM_PROMPT_MAX_LENGTH} 个字符`,
+      );
+    }
+    return trimmed;
+  }
+
+  private normalizeBoundKbDocIds(
+    raw: readonly string[] | null | undefined,
+  ): string[] {
+    if (raw === undefined || raw === null) return [];
+    if (!Array.isArray(raw)) {
+      throw SessionFolderErrors.invalid("boundKbDocIds 必须为 UUID 数组");
+    }
+    if (raw.length > SESSION_FOLDER_MAX_BOUND_KB_DOCS) {
+      throw SessionFolderErrors.invalid(
+        `boundKbDocIds 最多绑定 ${SESSION_FOLDER_MAX_BOUND_KB_DOCS} 篇知识库文档`,
+      );
+    }
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of raw) {
+      if (typeof item !== "string") {
+        throw SessionFolderErrors.invalid("boundKbDocIds 包含非字符串元素");
+      }
+      const trimmed = item.trim();
+      if (!isUuidShape(trimmed)) {
+        throw SessionFolderErrors.invalid("boundKbDocIds 包含非法 UUID");
+      }
+      const canonical = trimmed.toLowerCase();
+      if (!seen.has(canonical)) {
+        seen.add(canonical);
+        out.push(canonical);
+      }
+    }
+    return out;
+  }
+
+  private normalizeKbFolderPrefix(
+    raw: string | null | undefined,
+  ): string | null {
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw !== "string") {
+      throw SessionFolderErrors.invalid("kbFolderPrefix 必须为字符串");
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.length > SESSION_FOLDER_KB_PREFIX_MAX_LENGTH) {
+      throw SessionFolderErrors.invalid(
+        `kbFolderPrefix 不能超过 ${SESSION_FOLDER_KB_PREFIX_MAX_LENGTH} 个字符`,
+      );
+    }
+    if (CONTROL_CHAR_RE.test(trimmed) || hasPathTraversalSegment(trimmed)) {
+      throw SessionFolderErrors.invalid("kbFolderPrefix 格式不合法");
+    }
+    return trimmed;
+  }
+
+  private normalizeModelRef(raw: string | null | undefined): string | null {
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw !== "string") {
+      throw SessionFolderErrors.invalid("defaultModelRef 必须为字符串");
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.length > SESSION_FOLDER_MODEL_REF_MAX_LENGTH) {
+      throw SessionFolderErrors.invalid(
+        `defaultModelRef 不能超过 ${SESSION_FOLDER_MODEL_REF_MAX_LENGTH} 个字符`,
+      );
+    }
+    if (UNSAFE_MODEL_REF_RE.test(trimmed)) {
+      throw SessionFolderErrors.invalid("defaultModelRef 格式不合法");
+    }
+    return trimmed;
+  }
+
+  private normalizeOptionalUuid(
+    raw: string | null | undefined,
+    fieldName: string,
+  ): string | null {
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw !== "string") {
+      throw SessionFolderErrors.invalid(`${fieldName} 必须为 UUID 字符串`);
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (!isUuidShape(trimmed)) {
+      throw SessionFolderErrors.invalid(`${fieldName} 必须为合法 UUID`);
+    }
+    return trimmed.toLowerCase();
+  }
+
+  private normalizeWorkingDir(raw: string | null | undefined): string | null {
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw !== "string") {
+      throw SessionFolderErrors.invalid("defaultWorkingDir 必须为字符串");
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.length > SESSION_FOLDER_WORKING_DIR_MAX_LENGTH) {
+      throw SessionFolderErrors.invalid(
+        `defaultWorkingDir 不能超过 ${SESSION_FOLDER_WORKING_DIR_MAX_LENGTH} 个字符`,
+      );
+    }
+    if (CONTROL_CHAR_RE.test(trimmed) || hasPathTraversalSegment(trimmed)) {
+      throw SessionFolderErrors.invalid("defaultWorkingDir 格式不合法");
+    }
+    return trimmed;
+  }
+
+  private normalizeMemoryMode(
+    raw: AgentSessionFolderMemoryMode | null | undefined,
+  ): AgentSessionFolderMemoryMode {
+    if (raw === undefined || raw === null) return "inherit";
+    if (!isMemoryMode(raw)) {
+      throw SessionFolderErrors.invalid(
+        "memoryMode 仅支持 inherit / folder_only / disabled",
+      );
+    }
+    return raw;
+  }
+
+  private extractNormalizedStoredContext(folder: AgentSessionFolder): {
+    systemPromptOverride: string | null;
+    boundKbDocIds: string[];
+    kbFolderPrefix: string | null;
+    defaultModelRef: string | null;
+    defaultEmployeeId: string | null;
+    defaultExecutorId: string | null;
+    defaultWorkingDir: string | null;
+    memoryMode: AgentSessionFolderMemoryMode;
+    hasContextOverrides: boolean;
+  } {
+    const systemPromptOverride =
+      typeof folder.systemPromptOverride === "string" &&
+      folder.systemPromptOverride.trim().length > 0
+        ? folder.systemPromptOverride
+            .trim()
+            .slice(0, SESSION_FOLDER_SYSTEM_PROMPT_MAX_LENGTH)
+        : null;
+    const boundKbDocIds = Array.isArray(folder.boundKbDocIds)
+      ? folder.boundKbDocIds
+          .filter(
+            (id): id is string => typeof id === "string" && isUuidShape(id),
+          )
+          .slice(0, SESSION_FOLDER_MAX_BOUND_KB_DOCS)
+      : [];
+    const kbFolderPrefix =
+      typeof folder.kbFolderPrefix === "string" &&
+      folder.kbFolderPrefix.trim().length > 0
+        ? folder.kbFolderPrefix.trim()
+        : null;
+    const defaultModelRef =
+      typeof folder.defaultModelRef === "string" &&
+      folder.defaultModelRef.trim().length > 0
+        ? folder.defaultModelRef.trim()
+        : null;
+    const defaultEmployeeId =
+      typeof folder.defaultEmployeeId === "string" &&
+      isUuidShape(folder.defaultEmployeeId)
+        ? folder.defaultEmployeeId
+        : null;
+    const defaultExecutorId =
+      typeof folder.defaultExecutorId === "string" &&
+      isUuidShape(folder.defaultExecutorId)
+        ? folder.defaultExecutorId
+        : null;
+    const defaultWorkingDir =
+      typeof folder.defaultWorkingDir === "string" &&
+      folder.defaultWorkingDir.trim().length > 0
+        ? folder.defaultWorkingDir.trim()
+        : null;
+    const memoryMode: AgentSessionFolderMemoryMode = isMemoryMode(
+      folder.memoryMode,
+    )
+      ? folder.memoryMode
+      : "inherit";
+
+    const ctx = {
+      systemPromptOverride,
+      boundKbDocIds,
+      kbFolderPrefix,
+      defaultModelRef,
+      defaultEmployeeId,
+      defaultExecutorId,
+      defaultWorkingDir,
+      memoryMode,
+    };
+
+    return {
+      ...ctx,
+      hasContextOverrides: computeHasContextOverrides(ctx),
+    };
+  }
+
+  private toEffectiveContext(
+    folder: AgentSessionFolder,
+  ): EffectiveSessionFolderContextDto {
+    const ctx = this.extractNormalizedStoredContext(folder);
+    return {
+      folderId: folder.id,
+      folderName: folder.name,
+      ...ctx,
+    };
+  }
+
   private async writeAudit(
     user: AuthUser,
     action: string,
@@ -731,6 +1191,7 @@ export class AgentSessionFoldersService {
     folder: AgentSessionFolder,
     sessionIds: string[],
   ): AgentSessionFolderViewDto {
+    const ctx = this.extractNormalizedStoredContext(folder);
     return {
       id: folder.id,
       ownerUserId: folder.ownerUserId,
@@ -740,6 +1201,7 @@ export class AgentSessionFoldersService {
       color: folder.color,
       icon: folder.icon,
       sortOrder: folder.sortOrder,
+      ...ctx,
       sessionCount: sessionIds.length,
       sessionIds,
       createdAt: folder.createdAt,

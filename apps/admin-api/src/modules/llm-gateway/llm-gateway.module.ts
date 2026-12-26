@@ -17,6 +17,8 @@ import { LlmGatewayPlanService } from "./llm-gateway-plan.service";
 import { LlmGatewayKeyGuard } from "./llm-gateway-key.guard";
 import { LlmGatewayController } from "./llm-gateway.controller";
 import { LlmGatewayAdminController } from "./llm-gateway-admin.controller";
+import { LlmMaskingController } from "./masking/llm-masking.controller";
+import { LlmMaskingService } from "./masking/llm-masking.service";
 
 /**
  * W4-1：OpenAI 兼容 LLM 网关模块（独立装配，lead 在 `app.module.ts` 登记）。
@@ -39,7 +41,11 @@ import { LlmGatewayAdminController } from "./llm-gateway-admin.controller";
     SystemConfigModule,
     AiModule,
   ],
-  controllers: [LlmGatewayController, LlmGatewayAdminController],
+  controllers: [
+    LlmGatewayController,
+    LlmGatewayAdminController,
+    LlmMaskingController,
+  ],
   providers: [
     LlmGatewayAliasService,
     LlmGatewayBudgetService,
@@ -48,6 +54,7 @@ import { LlmGatewayAdminController } from "./llm-gateway-admin.controller";
     LlmGatewayRoutingVariantsService,
     LlmGatewayPlanService,
     LlmGatewayKeyGuard,
+    LlmMaskingService,
   ],
   exports: [
     LlmGatewayAliasService,
@@ -56,6 +63,7 @@ import { LlmGatewayAdminController } from "./llm-gateway-admin.controller";
     LlmGatewayRoutingService,
     LlmGatewayRoutingVariantsService,
     LlmGatewayPlanService,
+    LlmMaskingService,
   ],
 })
 export class LlmGatewayModule {}

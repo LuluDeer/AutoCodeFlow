@@ -1,12 +1,21 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
+import { plainToInstance } from "class-transformer";
+import { validate } from "class-validator";
 import { randomUUID } from "crypto";
-import type { FindManyOptions, FindOneOptions, Repository } from "typeorm";
+import type {
+  FindManyOptions,
+  FindOneOptions,
+  QueryRunner,
+  Repository,
+} from "typeorm";
 
 import {
   hasOwnershipAssertion,
   runOwnershipScope,
 } from "../../../../common/guards/ownership-assertion.store";
 import type { AuthUser } from "../../../../common/interfaces/auth-user.interface";
+import { ExtendSessionFolderContext1790000000422 } from "../../../../migrations/1790000000422-ExtendSessionFolderContext";
+import type { AuditService } from "../../../audit/audit.service";
 import type { ProjectMember } from "../../../project/entities/project-member.entity";
 import {
   DEFAULT_PROJECT_ID,
@@ -19,7 +28,14 @@ import {
   MAX_PRIVATE_FOLDERS_PER_USER,
   SESSION_FOLDERS_WRITE_GUARD_RESOURCE,
 } from "../agent-session-folders.service";
-import type { AgentSessionFolder } from "../entities/agent-session-folder.entity";
+import { CreateAgentSessionFolderDto } from "../dto/create-agent-session-folder.dto";
+import { UpdateAgentSessionFolderContextDto } from "../dto/session-folder-context.dto";
+import { UpdateAgentSessionFolderDto } from "../dto/update-agent-session-folder.dto";
+import {
+  SESSION_FOLDER_MAX_BOUND_KB_DOCS,
+  SESSION_FOLDER_SYSTEM_PROMPT_MAX_LENGTH,
+  type AgentSessionFolder,
+} from "../entities/agent-session-folder.entity";
 import type { AgentSessionFolderItem } from "../entities/agent-session-folder-item.entity";
 
 const ALICE: AuthUser = {
@@ -51,6 +67,10 @@ const SESS_ALICE_1 = "aaaa0000-0000-4000-8000-000000000001";
 const SESS_ALICE_2 = "aaaa0000-0000-4000-8000-000000000002";
 const SESS_BOB_1 = "bbbb0000-0000-4000-8000-000000000001";
 const SESS_SHARED_TO_BOB = "cccc0000-0000-4000-8000-000000000001";
+const KB_DOC_1 = "dddd0000-0000-4000-8000-000000000001";
+const KB_DOC_2 = "dddd0000-0000-4000-8000-000000000002";
+const EMP_OPS_1 = "eeee0000-0000-4000-8000-000000000001";
+const EXEC_PROD_1 = "ffff0000-0000-4000-8000-000000000001";
 
 function matchValue(actual: unknown, expected: unknown): boolean {
   if (
@@ -111,6 +131,14 @@ function createHarness() {
       color: partial.color ?? null,
       icon: partial.icon ?? null,
       sortOrder: partial.sortOrder ?? 0,
+      systemPromptOverride: partial.systemPromptOverride ?? null,
+      boundKbDocIds: partial.boundKbDocIds ? [...partial.boundKbDocIds] : [],
+      kbFolderPrefix: partial.kbFolderPrefix ?? null,
+      defaultModelRef: partial.defaultModelRef ?? null,
+      defaultEmployeeId: partial.defaultEmployeeId ?? null,
+      defaultExecutorId: partial.defaultExecutorId ?? null,
+      defaultWorkingDir: partial.defaultWorkingDir ?? null,
+      memoryMode: partial.memoryMode ?? "inherit",
       createdAt: nextDate(),
       updatedAt: nextDate(),
     })),
@@ -242,13 +270,20 @@ function createHarness() {
     }),
   } as unknown as Repository<ProjectMember>;
 
+  const auditLogs: Array<Record<string, unknown>> = [];
+  const auditService = {
+    log: jest.fn(async (entry: Record<string, unknown>) => {
+      auditLogs.push(entry);
+    }),
+  } as unknown as AuditService;
+
   const service = new AgentSessionFoldersService(
     foldersRepo,
     itemsRepo,
     sessionsRepo,
     projectsRepo,
     membersRepo,
-    null,
+    auditService,
   );
 
   return {
@@ -257,6 +292,7 @@ function createHarness() {
     itemRows,
     sessionRows,
     sessionsRepo,
+    auditLogs,
   };
 }
 
@@ -439,5 +475,379 @@ describe("AgentSessionFoldersService (W44-7)", () => {
     await service.remove(ALICE, f2.id);
     expect(sessionsRepo.delete).not.toHaveBeenCalled();
     expect(sessionRows).toHaveLength(4);
+  });
+
+  it("supports creating, updating, and clearing context-bearing workspace folder settings with hasContextOverrides tracking", async () => {
+    const { service } = createHarness();
+
+    const plain = await service.create(ALICE, { name: "Bare Folder" });
+    expect(plain.hasContextOverrides).toBe(false);
+    expect(plain.memoryMode).toBe("inherit");
+    expect(plain.boundKbDocIds).toEqual([]);
+    expect(plain.systemPromptOverride).toBeNull();
+
+    const rich = await service.create(ALICE, {
+      name: "Payment Gateway Ops",
+      scope: "team",
+      projectId: PROJ_ALPHA,
+      systemPromptOverride: "  Always verify change ticket before rollback.  ",
+      boundKbDocIds: [KB_DOC_1.toUpperCase(), KB_DOC_2, KB_DOC_1],
+      kbFolderPrefix: " runbooks/payments/ ",
+      defaultModelRef: " reasoning ",
+      defaultEmployeeId: EMP_OPS_1.toUpperCase(),
+      defaultExecutorId: EXEC_PROD_1,
+      defaultWorkingDir: " /srv/repos/payments ",
+      memoryMode: "folder_only",
+    });
+
+    expect(rich.hasContextOverrides).toBe(true);
+    expect(rich.systemPromptOverride).toBe(
+      "Always verify change ticket before rollback.",
+    );
+    expect(rich.boundKbDocIds).toEqual([KB_DOC_1, KB_DOC_2]);
+    expect(rich.kbFolderPrefix).toBe("runbooks/payments/");
+    expect(rich.defaultModelRef).toBe("reasoning");
+    expect(rich.defaultEmployeeId).toBe(EMP_OPS_1);
+    expect(rich.defaultExecutorId).toBe(EXEC_PROD_1);
+    expect(rich.defaultWorkingDir).toBe("/srv/repos/payments");
+    expect(rich.memoryMode).toBe("folder_only");
+
+    // Clear all context fields back to bare defaults via update()
+    const cleared = await service.update(ALICE, rich.id, {
+      systemPromptOverride: "   ",
+      boundKbDocIds: [],
+      kbFolderPrefix: null,
+      defaultModelRef: null,
+      defaultEmployeeId: null,
+      defaultExecutorId: null,
+      defaultWorkingDir: null,
+      memoryMode: "inherit",
+    });
+    expect(cleared.hasContextOverrides).toBe(false);
+    expect(cleared.systemPromptOverride).toBeNull();
+    expect(cleared.boundKbDocIds).toEqual([]);
+    expect(cleared.memoryMode).toBe("inherit");
+  });
+
+  it("updates folder context via dedicated updateContext with WriteGuard ownership assertion and safe audit log", async () => {
+    const { service, auditLogs } = createHarness();
+    const privateFolder = await service.create(ALICE, { name: "SOC2 Audit" });
+    const teamFolder = await service.create(ALICE, {
+      name: "Shared Runbooks",
+      scope: "team",
+    });
+
+    // Non-owner cannot patch context (isomorphic 404)
+    await expect(
+      service.updateContext(BOB, privateFolder.id, {
+        memoryMode: "disabled",
+      }),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      service.updateContext(ADMIN, privateFolder.id, {
+        memoryMode: "disabled",
+      }),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      service.updateContext(BOB, teamFolder.id, {
+        memoryMode: "folder_only",
+      }),
+    ).rejects.toThrow(NotFoundException);
+
+    // Owner updates private folder context and triggers ownership assertion + dedicated audit log
+    const secretInstruction = "Strictly cite SOC2 CC6.1 evidence artifacts.";
+    let asserted = false;
+    const updated = await runOwnershipScope(async () => {
+      const res = await service.updateContext(ALICE, privateFolder.id, {
+        systemPromptOverride: secretInstruction,
+        boundKbDocIds: [KB_DOC_1],
+        kbFolderPrefix: "compliance/soc2",
+        defaultModelRef: "balanced",
+        memoryMode: "folder_only",
+      });
+      asserted = hasOwnershipAssertion(
+        SESSION_FOLDERS_WRITE_GUARD_RESOURCE,
+        "write",
+      );
+      return res;
+    });
+
+    expect(asserted).toBe(true);
+    expect(updated.hasContextOverrides).toBe(true);
+    expect(updated.memoryMode).toBe("folder_only");
+    expect(updated.boundKbDocIds).toEqual([KB_DOC_1]);
+
+    const contextAudit = auditLogs.find(
+      (entry) => entry.action === "agent_session_folder.update_context",
+    );
+    expect(contextAudit).toBeDefined();
+    expect(contextAudit?.resourceId).toBe(privateFolder.id);
+    expect(contextAudit?.detail).toMatchObject({
+      memoryMode: "folder_only",
+      boundKbDocCount: 1,
+      hasSystemPromptOverride: true,
+      hasContextOverrides: true,
+    });
+    // Raw prompt text must not be dumped into audit details
+    expect(JSON.stringify(contextAudit?.detail)).not.toContain(
+      secretInstruction,
+    );
+
+    // ADMIN can update team folder context
+    const teamUpdated = await service.updateContext(ADMIN, teamFolder.id, {
+      defaultWorkingDir: "/opt/runbooks",
+      memoryMode: "disabled",
+    });
+    expect(teamUpdated.defaultWorkingDir).toBe("/opt/runbooks");
+    expect(teamUpdated.memoryMode).toBe("disabled");
+  });
+
+  it("resolves effective folder context with strict private and project-team visibility boundaries", async () => {
+    const { service } = createHarness();
+
+    const privateFolder = await service.create(ALICE, {
+      name: "Alice Private Context",
+      scope: "private",
+      systemPromptOverride: "Private rule",
+      boundKbDocIds: [KB_DOC_1],
+      memoryMode: "folder_only",
+    });
+    const workspaceTeam = await service.create(ALICE, {
+      name: "All-Hands Team Ops",
+      scope: "team",
+      defaultModelRef: "fast",
+      memoryMode: "disabled",
+    });
+    const alphaTeam = await service.create(ALICE, {
+      name: "Alpha Project Ops",
+      scope: "team",
+      projectId: PROJ_ALPHA,
+      kbFolderPrefix: "projects/alpha/",
+      defaultEmployeeId: EMP_OPS_1,
+      defaultExecutorId: EXEC_PROD_1,
+      defaultWorkingDir: "/srv/alpha",
+    });
+
+    // Private folder: owner succeeds; BOB and ADMIN get isomorphic 404
+    const privSnap = await service.resolveFolderContextForSession(
+      privateFolder.id,
+      ALICE,
+    );
+    expect(privSnap).toEqual({
+      folderId: privateFolder.id,
+      folderName: "Alice Private Context",
+      systemPromptOverride: "Private rule",
+      boundKbDocIds: [KB_DOC_1],
+      kbFolderPrefix: null,
+      defaultModelRef: null,
+      defaultEmployeeId: null,
+      defaultExecutorId: null,
+      defaultWorkingDir: null,
+      memoryMode: "folder_only",
+      hasContextOverrides: true,
+    });
+    // Defensively copied array: mutating returned array does not corrupt stored row
+    privSnap.boundKbDocIds.push(KB_DOC_2);
+    const privSnapAgain = await service.getEffectiveContext(
+      ALICE,
+      privateFolder.id,
+    );
+    expect(privSnapAgain.boundKbDocIds).toEqual([KB_DOC_1]);
+
+    await expect(
+      service.resolveFolderContextForSession(privateFolder.id, BOB),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      service.resolveFolderContextForSession(privateFolder.id, ADMIN),
+    ).rejects.toThrow(NotFoundException);
+
+    // Workspace-wide team folder: visible to BOB and ADMIN
+    const bobWsSnap = await service.resolveFolderContextForSession(
+      workspaceTeam.id,
+      BOB,
+    );
+    expect(bobWsSnap.defaultModelRef).toBe("fast");
+    expect(bobWsSnap.memoryMode).toBe("disabled");
+    expect(bobWsSnap.hasContextOverrides).toBe(true);
+
+    // Project-scoped team folder: visible to project member ALICE and ADMIN; 404 for non-member BOB
+    const aliceAlphaSnap = await service.getEffectiveContext(
+      ALICE,
+      alphaTeam.id,
+    );
+    expect(aliceAlphaSnap.kbFolderPrefix).toBe("projects/alpha/");
+    expect(aliceAlphaSnap.defaultEmployeeId).toBe(EMP_OPS_1);
+    expect(aliceAlphaSnap.defaultExecutorId).toBe(EXEC_PROD_1);
+    expect(aliceAlphaSnap.defaultWorkingDir).toBe("/srv/alpha");
+    expect(aliceAlphaSnap.memoryMode).toBe("inherit");
+    expect(aliceAlphaSnap.hasContextOverrides).toBe(true);
+
+    const adminAlphaSnap = await service.resolveFolderContextForSession(
+      alphaTeam.id,
+      ADMIN,
+    );
+    expect(adminAlphaSnap.folderId).toBe(alphaTeam.id);
+
+    await expect(
+      service.resolveFolderContextForSession(alphaTeam.id, BOB),
+    ).rejects.toThrow(NotFoundException);
+
+    // Non-UUID folderId yields clean 404 rather than DB error
+    await expect(
+      service.resolveFolderContextForSession("not-a-uuid", ALICE),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it("rejects unsafe or out-of-bounds context inputs in service and class-validator DTOs", async () => {
+    const { service } = createHarness();
+    const folder = await service.create(ALICE, { name: "Guarded" });
+
+    // Service-level guards
+    await expect(
+      service.updateContext(ALICE, folder.id, {
+        systemPromptOverride: "x".repeat(
+          SESSION_FOLDER_SYSTEM_PROMPT_MAX_LENGTH + 1,
+        ),
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.updateContext(ALICE, folder.id, {
+        systemPromptOverride: "bad\u0000prompt",
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    const tooManyDocs = Array.from(
+      { length: SESSION_FOLDER_MAX_BOUND_KB_DOCS + 1 },
+      () => randomUUID(),
+    );
+    await expect(
+      service.updateContext(ALICE, folder.id, { boundKbDocIds: tooManyDocs }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.updateContext(ALICE, folder.id, {
+        kbFolderPrefix: "runbooks/../../etc",
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.updateContext(ALICE, folder.id, {
+        defaultWorkingDir: "/srv/app/../../etc",
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.updateContext(ALICE, folder.id, {
+        defaultModelRef: "bad model\nref",
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.updateContext(ALICE, folder.id, {
+        memoryMode: "global_all" as never,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // DTO class-validator checks
+    const invalidCreate = plainToInstance(CreateAgentSessionFolderDto, {
+      name: "Test",
+      systemPromptOverride: "a".repeat(
+        SESSION_FOLDER_SYSTEM_PROMPT_MAX_LENGTH + 1,
+      ),
+      boundKbDocIds: tooManyDocs,
+      memoryMode: "invalid_mode",
+      defaultEmployeeId: "not-uuid",
+    });
+    const createErrs = await validate(invalidCreate);
+    const createProps = createErrs.map((e) => e.property);
+    expect(createProps).toEqual(
+      expect.arrayContaining([
+        "systemPromptOverride",
+        "boundKbDocIds",
+        "memoryMode",
+        "defaultEmployeeId",
+      ]),
+    );
+
+    const invalidContextPatch = plainToInstance(
+      UpdateAgentSessionFolderContextDto,
+      {
+        boundKbDocIds: ["not-a-uuid"],
+        kbFolderPrefix: "k".repeat(201),
+        defaultModelRef: "m".repeat(161),
+        defaultWorkingDir: "w".repeat(513),
+        memoryMode: "nope",
+      },
+    );
+    const patchErrs = await validate(invalidContextPatch);
+    expect(patchErrs.map((e) => e.property)).toEqual(
+      expect.arrayContaining([
+        "boundKbDocIds",
+        "kbFolderPrefix",
+        "defaultModelRef",
+        "defaultWorkingDir",
+        "memoryMode",
+      ]),
+    );
+
+    const validUpdate = plainToInstance(UpdateAgentSessionFolderDto, {
+      name: "Renamed",
+      boundKbDocIds: [KB_DOC_1, KB_DOC_2],
+      memoryMode: "folder_only",
+      defaultEmployeeId: EMP_OPS_1,
+      defaultExecutorId: EXEC_PROD_1,
+    });
+    expect(await validate(validUpdate)).toHaveLength(0);
+  });
+
+  it("migration ExtendSessionFolderContext1790000000422 has valid name and symmetrical up/down DDL", async () => {
+    const migration = new ExtendSessionFolderContext1790000000422();
+    expect(migration.name).toBe("ExtendSessionFolderContext1790000000422");
+
+    const upSql: string[] = [];
+    const downSql: string[] = [];
+    const upRunner = {
+      query: jest.fn(async (sql: string) => {
+        upSql.push(sql);
+      }),
+    } as unknown as QueryRunner;
+    const downRunner = {
+      query: jest.fn(async (sql: string) => {
+        downSql.push(sql);
+      }),
+    } as unknown as QueryRunner;
+
+    await migration.up(upRunner);
+    await migration.down(downRunner);
+
+    const expectedColumns = [
+      "system_prompt_override",
+      "bound_kb_doc_ids",
+      "kb_folder_prefix",
+      "default_model_ref",
+      "default_employee_id",
+      "default_executor_id",
+      "default_working_dir",
+      "memory_mode",
+    ];
+    for (const col of expectedColumns) {
+      expect(
+        upSql.some((s) => s.includes(`ADD COLUMN IF NOT EXISTS "${col}"`)),
+      ).toBe(true);
+      expect(
+        downSql.some((s) => s.includes(`DROP COLUMN IF EXISTS "${col}"`)),
+      ).toBe(true);
+    }
+    expect(
+      upSql.some((s) => s.includes("chk_agent_session_folders_memory_mode")),
+    ).toBe(true);
+    expect(
+      downSql.some((s) =>
+        s.includes(
+          'DROP CONSTRAINT IF EXISTS "chk_agent_session_folders_memory_mode"',
+        ),
+      ),
+    ).toBe(true);
   });
 });

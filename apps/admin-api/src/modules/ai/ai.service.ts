@@ -86,7 +86,11 @@ import {
   type LedgerMeta,
   type LedgerUsage,
 } from "./ai-quota.service";
-import { AiKeyPoolService } from "./ai-key-pool.service";
+import {
+  AiKeyPoolService,
+  type InvokeWithKeysOptions,
+} from "./ai-key-pool.service";
+import type { KeyPoolAffinityMode } from "./key-pool-affinity.util";
 import { estimateInputTokens, fingerprintSecret } from "./ai-quota.util";
 import { markNonSwitchable, describeErrorKind } from "./ai-fallback";
 
@@ -167,6 +171,12 @@ export interface MultimodalRequest {
   sessionId?: string | null;
   /** W47-6：可选关联的 agent_steps.seq（只进台账与配额上下文，不进出站请求体）。 */
   stepSeq?: number | null;
+  /** 可选 Key 池粘性亲和键（未显式提供时自动回落至 `sessionId`，保留上游 Prompt Cache 命中率）。 */
+  stickyKey?: string | null;
+  /** 可选 Key 池亲和模式（`cache_auto` | `session` | `turn` | `off` | `strict`）。 */
+  affinityMode?: KeyPoolAffinityMode;
+  /** 可选 Key 池亲和 TTL（毫秒）。 */
+  affinityTtlMs?: number;
 }
 
 export interface MultimodalResponse {
@@ -191,6 +201,21 @@ interface CallKeyTrace {
 function fingerprintApiKey(apiKey: string | null | undefined): string | null {
   const trimmed = typeof apiKey === "string" ? apiKey.trim() : "";
   return trimmed ? fingerprintSecret(trimmed) : null;
+}
+
+function buildKeyPoolOptions(
+  model: string,
+  req: MultimodalRequest,
+): InvokeWithKeysOptions {
+  const stickyKey = req.stickyKey ?? req.sessionId ?? null;
+  return {
+    model,
+    ...(stickyKey ? { stickyKey } : {}),
+    ...(req.affinityMode ? { affinityMode: req.affinityMode } : {}),
+    ...(req.affinityTtlMs !== undefined
+      ? { affinityTtlMs: req.affinityTtlMs }
+      : {}),
+  };
 }
 
 function createCallTraceTracker(
@@ -381,6 +406,7 @@ export class AiService {
     fallbackKey: string,
     fn: (bearer: string) => Promise<T>,
     trace?: CallKeyTrace,
+    options?: InvokeWithKeysOptions,
   ): Promise<T> {
     const run = (bearer: string, poolFp?: string): Promise<T> => {
       if (trace) {
@@ -393,8 +419,10 @@ export class AiService {
       return fn(bearer);
     };
     if (!this.keyPool) return run(fallbackKey);
-    return this.keyPool.invokeWithKeys(providerId, async (key, fp) =>
-      run(key ?? fallbackKey, fp),
+    return this.keyPool.invokeWithKeys(
+      providerId,
+      async (key, fp) => run(key ?? fallbackKey, fp),
+      options,
     );
   }
 
@@ -1313,10 +1341,22 @@ export class AiService {
           })
         : await invoke(route);
       const traceSnap = tracker.snapshot();
+      const latencyMs = Math.max(0, Date.now() - started);
+      const effectiveProvider = result.provider ?? route.provider;
+      if (traceSnap.keyFingerprint) {
+        this.keyPool?.recordKeyResponsiveness?.(
+          effectiveProvider,
+          traceSnap.keyFingerprint,
+          {
+            latencyMs,
+            outputTokens: result.usage.tokensOut,
+          },
+        );
+      }
       await this.settleQuotaSuccess(hold, result.usage, {
-        providerId: result.provider ?? route.provider,
+        providerId: effectiveProvider,
         model: result.model,
-        latencyMs: Math.max(0, Date.now() - started),
+        latencyMs,
         sessionId: req.sessionId ?? null,
         stepSeq: req.stepSeq ?? null,
         ttftMs: null,
@@ -1437,6 +1477,7 @@ export class AiService {
           ...pinCfg,
         }),
       trace,
+      buildKeyPoolOptions(route.model, req),
     );
 
     const choice = r.data?.choices?.[0];
@@ -1593,8 +1634,21 @@ export class AiService {
         : (await invoke(route)).result;
       const timings = computeStreamTimings();
       const traceSnap = tracker.snapshot();
+      const effectiveProvider = result.provider ?? route.provider;
+      if (traceSnap.keyFingerprint) {
+        this.keyPool?.recordKeyResponsiveness?.(
+          effectiveProvider,
+          traceSnap.keyFingerprint,
+          {
+            ttftMs: timings.ttftMs,
+            latencyMs: timings.latencyMs,
+            outputTokens: result.usage.tokensOut,
+            generationDurationMs: timings.generationDurationMs,
+          },
+        );
+      }
       await this.settleQuotaSuccess(hold, result.usage, {
-        providerId: result.provider ?? route.provider,
+        providerId: effectiveProvider,
         model: result.model,
         latencyMs: timings.latencyMs,
         sessionId: req.sessionId ?? null,
@@ -1670,6 +1724,7 @@ export class AiService {
           ...pinCfg,
         }),
       trace,
+      buildKeyPoolOptions(route.model, req),
     );
 
     const streamed = await consumeOpenAiSseStream(

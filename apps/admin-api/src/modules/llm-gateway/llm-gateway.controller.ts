@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Logger,
+  Optional,
   Post,
   Req,
   Res,
@@ -20,6 +21,7 @@ import {
 } from "@nestjs/swagger";
 import type { Response } from "express";
 import { Public } from "../../common/decorators/public.decorator";
+import { SkipTimeout } from "../../common/decorators/skip-timeout.decorator";
 import { WriteGuard } from "../../common/decorators/write-guard.decorator";
 import { AiService } from "../ai/ai.service";
 import {
@@ -44,6 +46,11 @@ import { LlmGatewayKeyGuard } from "./llm-gateway-key.guard";
 import type { LlmGatewayPrincipal } from "./llm-gateway-key.guard";
 import { LlmGatewayExceptionFilter } from "./llm-gateway.exception-filter";
 import { LlmGatewayError } from "./llm-gateway.errors";
+import {
+  LlmMaskingService,
+  type MaskingRequestSession,
+} from "./masking/llm-masking.service";
+import type { StreamingUnmasker } from "./masking/reversible-masker.util";
 import {
   ChatCompletionRequestDto,
   ChatCompletionResponseDto,
@@ -99,9 +106,11 @@ export class LlmGatewayController {
     private readonly routingVariants: LlmGatewayRoutingVariantsService,
     private readonly budget: LlmGatewayBudgetService,
     private readonly embeddings: AiEmbeddingsCollaborator,
+    @Optional() private readonly masking?: LlmMaskingService,
   ) {}
 
   @Post("chat/completions")
+  @SkipTimeout()
   @WriteGuard("llm-gateway", {
     scope: "token",
     reason:
@@ -134,6 +143,7 @@ export class LlmGatewayController {
       decisionTrace: null,
     };
 
+    let maskingSession: MaskingRequestSession | null = null;
     try {
       const policy =
         req.gatewayPolicy !== undefined
@@ -152,17 +162,13 @@ export class LlmGatewayController {
       const features = extractMessageFeatures(messages);
 
       // 粘性键：会话头 → 请求 user 字段 → Key 主体（前缀隔离命名空间）。
-      const stickyKey = stickyKeyOf(req, body, principal);
-      const sticky = await this.routing.resolveSticky(
-        stickyKey,
-        principal.apiKeyId,
-      );
+      const baseStickyKey = stickyKeyOf(req, body, principal);
 
       // W17-4 / W46-2：别名解析 + 智能策略/加权变体选择；全禁用 / 桶落空 / 无合格变体回落原 alias 解析。
       const aliasResolved = await this.routingVariants.resolveRequest(
         modelRequested,
         principal.apiKeyId,
-        stickyKey,
+        baseStickyKey,
         {
           estimatedPromptTokens: features.estimatedPromptTokens,
           maxTokens: body.max_tokens,
@@ -170,6 +176,14 @@ export class LlmGatewayController {
           hasTools: tools.length > 0,
         },
       );
+
+      // P1 #9：粘性键按本次请求的别名 / 模型隔离，避免同会话切换模型被旧绑定劫持。
+      const stickyKey = `${baseStickyKey}:m:${aliasResolved.aliasKey ?? modelRequested}`;
+      const sticky = await this.routing.resolveSticky(
+        stickyKey,
+        principal.apiKeyId,
+      );
+
       // 能力筛选；命中有效粘性绑定时复用既有目标。
       const effective = {
         providerId: aliasResolved.providerId,
@@ -192,7 +206,13 @@ export class LlmGatewayController {
         },
       };
 
-      if (sticky) {
+      const allowed = policy?.allowedModels;
+      const isModelAllowed = (model: string): boolean =>
+        !allowed || allowed.length === 0 || allowed.includes(model);
+
+      // P1 #9：校验粘性候选是否仍在 policy.allowedModels 内；若已失效则忽略旧绑定，
+      // 回落到本次解析目标并在允许时覆写粘性绑定，避免旧绑定触发误 403 或模型劫持。
+      if (sticky && isModelAllowed(sticky.model)) {
         const kept = await this.routing.assessTarget(
           sticky.providerId,
           sticky.model,
@@ -210,31 +230,10 @@ export class LlmGatewayController {
               stickyHit,
             },
           };
-        } else {
-          const reselection = await this.routing.assessTarget(
-            effective.providerId,
-            effective.model,
-            messages,
-          );
-          if (!reselection.eligible) {
-            await this.denyCapability(
-              principal,
-              modelRequested,
-              effective.model,
-              started,
-              reselection.reason,
-              routingFields,
-            );
-            return;
-          }
-          await this.routing.saveBinding(
-            stickyKey,
-            principal.apiKeyId,
-            effective,
-            null,
-          );
         }
-      } else {
+      }
+
+      if (!stickyHit) {
         const assessment = await this.routing.assessTarget(
           effective.providerId,
           effective.model,
@@ -251,16 +250,17 @@ export class LlmGatewayController {
           );
           return;
         }
-        await this.routing.saveBinding(
-          stickyKey,
-          principal.apiKeyId,
-          effective,
-          null,
-        );
+        if (isModelAllowed(effective.model)) {
+          await this.routing.saveBinding(
+            stickyKey,
+            principal.apiKeyId,
+            effective,
+            null,
+          );
+        }
       }
 
-      const allowed = policy?.allowedModels;
-      if (allowed && allowed.length > 0 && !allowed.includes(effective.model)) {
+      if (!isModelAllowed(effective.model)) {
         await this.policies.recordLog({
           apiKeyId: principal.apiKeyId,
           modelRequested,
@@ -277,6 +277,30 @@ export class LlmGatewayController {
         });
       }
 
+      // 可逆 PII / 密钥脱敏代理：出站脱敏，仅将统计计数写入 decisionTrace（零明文）。
+      let outboundMessages = messages;
+      if (this.masking) {
+        maskingSession = await this.masking.createRequestSession();
+        if (maskingSession.enabled) {
+          const masked = maskingSession.maskMessages(messages);
+          routingFields = {
+            ...routingFields,
+            decisionTrace: {
+              ...(routingFields.decisionTrace ?? {}),
+              masking: masked.stats,
+            },
+          };
+          if (masked.blocked) {
+            throw new LlmGatewayError("LLM_GATEWAY_REQUEST_INVALID", {
+              detail:
+                masked.blockedReason ??
+                "请求命中脱敏阻断策略，请移除敏感信息后重试",
+            });
+          }
+          outboundMessages = masked.masked;
+        }
+      }
+
       // 预算闸（X-14）：账本已到顶，或加上本次调用的预估上界就越界 ⇒ 落
       // rate_limited 台账并抛 429（OpenAI 错误体）；cap 为 NULL 时放行。
       let pricingMissing = false;
@@ -287,7 +311,7 @@ export class LlmGatewayController {
             ? `${effective.providerId}/${effective.model}`
             : effective.model,
           maxTokens: body.max_tokens,
-          messages,
+          messages: outboundMessages,
         });
         pricingMissing = gate.pricingMissing;
       } catch (err) {
@@ -329,7 +353,7 @@ export class LlmGatewayController {
       // GW-1：tools / tool_choice / response_format / temperature / top_p 归一后
       // 随请求交给 AiService（流式与非流式同一份请求体）。
       const aiReq = buildGatewayChatRequest({
-        messages,
+        messages: outboundMessages,
         provider: effective.providerId
           ? `${effective.providerId}/${effective.model}`
           : undefined,
@@ -351,11 +375,18 @@ export class LlmGatewayController {
             aiReq,
             started,
             routingFields,
+            maskingSession,
           );
           return;
         }
 
         const result = await this.ai.chatMultimodal(toAiServiceRequest(aiReq));
+        const restoredContent = maskingSession?.enabled
+          ? maskingSession.unmaskText(result.content)
+          : result.content;
+        const restoredToolCalls = maskingSession?.enabled
+          ? maskingSession.unmaskToolCalls(result.toolCalls)
+          : result.toolCalls;
         const usageDetail = extractDetailedUsageFromResponse(result.usage);
         const pricingRef =
           result.provider && !result.model.includes("/")
@@ -393,10 +424,10 @@ export class LlmGatewayController {
             id: completionId(),
             model: result.model,
             created: nowEpoch(),
-            content: result.content,
-            toolCalls: result.toolCalls,
+            content: restoredContent,
+            toolCalls: restoredToolCalls,
             finishReason: resolveFinishReason({
-              toolCalls: result.toolCalls,
+              toolCalls: restoredToolCalls,
               completionTokens: result.usage.tokensOut,
               maxTokens: aiReq.maxTokens,
             }),
@@ -417,6 +448,8 @@ export class LlmGatewayController {
         started,
         routingFields,
       );
+    } finally {
+      maskingSession?.destroy();
     }
   }
 
@@ -638,6 +671,7 @@ export class LlmGatewayController {
     aiReq: GatewayChatRequest,
     started: number,
     routingFields: RoutingLogFields,
+    maskingSession: MaskingRequestSession | null = null,
   ): Promise<void> {
     const id = completionId();
     const created = nowEpoch();
@@ -647,98 +681,212 @@ export class LlmGatewayController {
     res.flushHeaders?.();
 
     const writeChunk = (payload: Record<string, unknown>): void => {
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
     };
-    writeChunk(
-      buildCompletionChunk({
-        id,
-        model: modelResolved,
-        created,
-        delta: { role: "assistant", content: "" },
-      }),
-    );
 
     let upstreamModel = modelResolved;
-    const result = await this.ai.chatMultimodalStream(
-      toAiServiceRequest(aiReq),
-      {
+    let result: Awaited<ReturnType<AiService["chatMultimodalStream"]>>;
+
+    // P1 #8：flushHeaders() 之后任何上游/流式异常必须在 SSE 协议内体面收尾，
+    // 输出 OpenAI 兼容错误帧 + [DONE] 并 res.end()，绝不向 HTTP JSON 过滤器抛错。
+    try {
+      writeChunk(
+        buildCompletionChunk({
+          id,
+          model: modelResolved,
+          created,
+          delta: { role: "assistant", content: "" },
+        }),
+      );
+
+      const streamingUnmasker = maskingSession?.enabled
+        ? maskingSession.createStreamingUnmasker()
+        : null;
+      const toolCallUnmaskers = new Map<number, StreamingUnmasker>();
+
+      result = await this.ai.chatMultimodalStream(toAiServiceRequest(aiReq), {
         onDelta: (text) => {
-          writeChunk(
-            buildCompletionChunk({
-              id,
-              model: upstreamModel,
-              created,
-              delta: { content: text },
-            }),
-          );
+          const outText = streamingUnmasker
+            ? streamingUnmasker.push(text)
+            : text;
+          if (!streamingUnmasker || outText.length > 0) {
+            writeChunk(
+              buildCompletionChunk({
+                id,
+                model: upstreamModel,
+                created,
+                delta: { content: outText },
+              }),
+            );
+          }
         },
         // GW-1：流式工具调用增量直出 OpenAI `delta.tool_calls[i]`（index / id /
-        // name / arguments 增量均不丢）。
+        // name / arguments 增量均不丢）；开启可逆脱敏时按 index 透明还原参数分片。
         onToolCallDelta: (toolCallDelta) => {
+          if (
+            !maskingSession?.enabled ||
+            toolCallDelta.argumentsDelta === undefined
+          ) {
+            writeChunk(
+              buildCompletionChunk({
+                id,
+                model: upstreamModel,
+                created,
+                toolCallDelta,
+              }),
+            );
+            return;
+          }
+          let argUnmasker = toolCallUnmaskers.get(toolCallDelta.index);
+          if (!argUnmasker) {
+            argUnmasker = maskingSession.createStreamingUnmasker();
+            toolCallUnmaskers.set(toolCallDelta.index, argUnmasker);
+          }
+          const outArgs = argUnmasker.push(toolCallDelta.argumentsDelta);
+          if (outArgs || toolCallDelta.id || toolCallDelta.name) {
+            writeChunk(
+              buildCompletionChunk({
+                id,
+                model: upstreamModel,
+                created,
+                toolCallDelta: {
+                  ...toolCallDelta,
+                  argumentsDelta: outArgs,
+                },
+              }),
+            );
+          }
+        },
+      });
+      upstreamModel = result.model;
+
+      // 在 finish chunk 之前冲刷滑动窗口还原器残留缓冲，确保无截断占位符。
+      if (streamingUnmasker) {
+        const flushedContent = streamingUnmasker.flush();
+        if (flushedContent) {
           writeChunk(
             buildCompletionChunk({
               id,
               model: upstreamModel,
               created,
-              toolCallDelta,
+              delta: { content: flushedContent },
             }),
           );
-        },
-      },
-    );
-    upstreamModel = result.model;
+        }
+      }
+      for (const [index, argUnmasker] of toolCallUnmaskers.entries()) {
+        const flushedArgs = argUnmasker.flush();
+        if (flushedArgs) {
+          writeChunk(
+            buildCompletionChunk({
+              id,
+              model: upstreamModel,
+              created,
+              toolCallDelta: { index, argumentsDelta: flushedArgs },
+            }),
+          );
+        }
+      }
 
-    writeChunk(
-      buildCompletionChunk({
-        id,
-        model: upstreamModel,
-        created,
-        finishReason: resolveFinishReason({
-          toolCalls: result.toolCalls,
-          completionTokens: result.usage.tokensOut,
-          maxTokens: aiReq.maxTokens,
+      writeChunk(
+        buildCompletionChunk({
+          id,
+          model: upstreamModel,
+          created,
+          finishReason: resolveFinishReason({
+            toolCalls: result.toolCalls,
+            completionTokens: result.usage.tokensOut,
+            maxTokens: aiReq.maxTokens,
+          }),
+          usage: {
+            promptTokens: result.usage.tokensIn,
+            completionTokens: result.usage.tokensOut,
+          },
         }),
-        usage: {
-          promptTokens: result.usage.tokensIn,
-          completionTokens: result.usage.tokensOut,
-        },
-      }),
-    );
-    res.write("data: [DONE]\n\n");
-    res.end();
+      );
+      if (!res.writableEnded) {
+        res.write("data: [DONE]\n\n");
+        res.end();
+      }
+    } catch (err) {
+      const gwErr =
+        err instanceof LlmGatewayError
+          ? err
+          : new LlmGatewayError("LLM_GATEWAY_UPSTREAM_ERROR", {
+              detail: err instanceof Error ? err.message : String(err),
+            });
+      this.logger.warn(
+        `LLM 网关流式补全异常 [${gwErr.errorCode}]：${gwErr.message}`,
+      );
+      if (!res.writableEnded) {
+        try {
+          writeChunk({ error: gwErr.openai });
+          res.write("data: [DONE]\n\n");
+          res.end();
+        } catch {
+          // 客户端可能已提前断开连接，静默兜底结束
+        }
+      }
+      try {
+        await this.policies.recordLog({
+          apiKeyId: principal.apiKeyId,
+          modelRequested,
+          modelResolved: upstreamModel,
+          status: "error",
+          promptTokens: 0,
+          completionTokens: 0,
+          latencyMs: Date.now() - started,
+          errorCode: gwErr.errorCode,
+          ...routingFields,
+        });
+      } catch (logErr) {
+        this.logger.warn(
+          `网关流式异常台账写入失败：${logErr instanceof Error ? logErr.message : String(logErr)}`,
+        );
+      }
+      return;
+    }
 
-    const usageDetail = extractDetailedUsageFromResponse(result.usage);
-    const pricingRef =
-      result.provider && !upstreamModel.includes("/")
-        ? `${result.provider}/${upstreamModel}`
-        : upstreamModel;
-    const estimate = await this.estimateSafe(
-      pricingRef,
-      usageDetail.promptTokens,
-      usageDetail.completionTokens,
-      {
+    try {
+      const usageDetail = extractDetailedUsageFromResponse(result.usage);
+      const pricingRef =
+        result.provider && !upstreamModel.includes("/")
+          ? `${result.provider}/${upstreamModel}`
+          : upstreamModel;
+      const estimate = await this.estimateSafe(
+        pricingRef,
+        usageDetail.promptTokens,
+        usageDetail.completionTokens,
+        {
+          cachedInputTokens: usageDetail.cachedInputTokens,
+          cacheWriteTokens: usageDetail.cacheWriteTokens,
+          reasoningTokens: usageDetail.reasoningTokens,
+        },
+      );
+      await this.policies.recordLog({
+        apiKeyId: principal.apiKeyId,
+        modelRequested,
+        modelResolved: upstreamModel,
+        status: "ok",
+        promptTokens: usageDetail.promptTokens,
+        completionTokens: usageDetail.completionTokens,
         cachedInputTokens: usageDetail.cachedInputTokens,
         cacheWriteTokens: usageDetail.cacheWriteTokens,
         reasoningTokens: usageDetail.reasoningTokens,
-      },
-    );
-    await this.policies.recordLog({
-      apiKeyId: principal.apiKeyId,
-      modelRequested,
-      modelResolved: upstreamModel,
-      status: "ok",
-      promptTokens: usageDetail.promptTokens,
-      completionTokens: usageDetail.completionTokens,
-      cachedInputTokens: usageDetail.cachedInputTokens,
-      cacheWriteTokens: usageDetail.cacheWriteTokens,
-      reasoningTokens: usageDetail.reasoningTokens,
-      latencyMs: Date.now() - started,
-      errorCode: null,
-      costMicroUsd: estimate.costMicroUsd,
-      cacheSavingsMicroUsd: estimate.cacheSavingsMicroUsd ?? 0,
-      pricingVersion: estimate.pricingVersion,
-      ...routingFields,
-    });
+        latencyMs: Date.now() - started,
+        errorCode: null,
+        costMicroUsd: estimate.costMicroUsd,
+        cacheSavingsMicroUsd: estimate.cacheSavingsMicroUsd ?? 0,
+        pricingVersion: estimate.pricingVersion,
+        ...routingFields,
+      });
+    } catch (logErr) {
+      this.logger.warn(
+        `网关流式完成台账写入失败：${logErr instanceof Error ? logErr.message : String(logErr)}`,
+      );
+    }
   }
 
   /**
@@ -757,33 +905,46 @@ export class LlmGatewayController {
     routingFields: RoutingLogFields,
   ): Promise<boolean> {
     const concurrencyLimit = policy?.maxConcurrentRequests ?? null;
-    const concurrencyHeld =
-      concurrencyLimit != null && concurrencyLimit > 0
-        ? await this.policies.claimConcurrency(
-            principal.apiKeyId,
-            concurrencyLimit,
-          )
-        : true;
-    if (!concurrencyHeld) {
-      await this.policies.recordLog({
-        apiKeyId: principal.apiKeyId,
-        modelRequested,
-        modelResolved,
-        status: "rate_limited",
-        promptTokens: 0,
-        completionTokens: 0,
-        latencyMs: Date.now() - started,
-        errorCode: "LLM_GATEWAY_RATE_LIMITED",
-        ...routingFields,
-      });
-      throw new LlmGatewayError("LLM_GATEWAY_RATE_LIMITED");
+    // P1 #8：未配置并发上限时不占用槽位，返回 false，绝不释放未认领的并发槽位。
+    let concurrencyHeld = false;
+    if (concurrencyLimit != null && concurrencyLimit > 0) {
+      concurrencyHeld = await this.policies.claimConcurrency(
+        principal.apiKeyId,
+        concurrencyLimit,
+      );
+      if (!concurrencyHeld) {
+        await this.policies.recordLog({
+          apiKeyId: principal.apiKeyId,
+          modelRequested,
+          modelResolved,
+          status: "rate_limited",
+          promptTokens: 0,
+          completionTokens: 0,
+          latencyMs: Date.now() - started,
+          errorCode: "LLM_GATEWAY_RATE_LIMITED",
+          ...routingFields,
+        });
+        throw new LlmGatewayError("LLM_GATEWAY_RATE_LIMITED");
+      }
     }
-    const admitted = await this.policies.reserveCall(
-      principal.apiKeyId,
-      policy?.requestsPerMinute ?? null,
-    );
+
+    let admitted: boolean;
+    try {
+      admitted = await this.policies.reserveCall(
+        principal.apiKeyId,
+        policy?.requestsPerMinute ?? null,
+      );
+    } catch (err) {
+      if (concurrencyHeld) {
+        await this.policies.releaseConcurrency(principal.apiKeyId);
+      }
+      throw err;
+    }
+
     if (!admitted) {
-      await this.policies.releaseConcurrency(principal.apiKeyId);
+      if (concurrencyHeld) {
+        await this.policies.releaseConcurrency(principal.apiKeyId);
+      }
       await this.policies.recordLog({
         apiKeyId: principal.apiKeyId,
         modelRequested,

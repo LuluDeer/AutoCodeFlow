@@ -5,6 +5,7 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
+  IsNumber,
   IsObject,
   IsOptional,
   IsString,
@@ -17,11 +18,14 @@ import { PageQueryDto } from "../../../common/dto/pagination.dto";
 import {
   PROMPT_SNIPPET_QUERY_SCOPES,
   PROMPT_SNIPPET_SCOPES,
+  PROMPT_SNIPPET_VARIABLE_TYPES,
   type PromptSnippetQueryScope,
   type PromptSnippetScope,
+  type PromptSnippetVariableType,
 } from "../entities/prompt-snippet.entity";
 import {
   SNIPPET_CATEGORY_MAX,
+  SNIPPET_COMMIT_MESSAGE_MAX,
   SNIPPET_CONTENT_MAX,
   SNIPPET_DESCRIPTION_MAX,
   SNIPPET_IMPORT_MAX_ENTRIES,
@@ -30,7 +34,10 @@ import {
   SNIPPET_SLASH_MAX,
   SNIPPET_TAG_MAX_LEN,
   SNIPPET_TITLE_MAX,
+  SNIPPET_VAR_MAX_OPTIONS,
   SNIPPET_VAR_NAME_RE,
+  SNIPPET_VAR_OPTION_MAX_LEN,
+  SNIPPET_VAR_PATTERN_MAX_LEN,
 } from "../prompt-snippet-template.util";
 
 /** 单个占位符变量声明 DTO。 */
@@ -68,6 +75,51 @@ export class PromptSnippetVariableDto {
   @IsString()
   @MaxLength(200)
   placeholder?: string;
+
+  @ApiPropertyOptional({
+    enum: PROMPT_SNIPPET_VARIABLE_TYPES,
+    description:
+      "表单控件类型：text | textarea | select | number | date | boolean（缺省兼容单行文本）",
+  })
+  @IsOptional()
+  @IsIn(PROMPT_SNIPPET_VARIABLE_TYPES)
+  type?: PromptSnippetVariableType;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: "下拉选项列表（type=select 时使用，最多 50 项）",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(SNIPPET_VAR_MAX_OPTIONS)
+  @IsString({ each: true })
+  @MaxLength(SNIPPET_VAR_OPTION_MAX_LEN, { each: true })
+  options?: string[];
+
+  @ApiPropertyOptional({
+    type: Number,
+    description: "数值下限（type=number 时可选）",
+  })
+  @IsOptional()
+  @IsNumber()
+  min?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description: "数值上限（type=number 时可选）",
+  })
+  @IsOptional()
+  @IsNumber()
+  max?: number;
+
+  @ApiPropertyOptional({
+    maxLength: SNIPPET_VAR_PATTERN_MAX_LEN,
+    description: "自定义正则校验表达式（可选）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(SNIPPET_VAR_PATTERN_MAX_LEN)
+  pattern?: string;
 }
 
 /** POST /api/prompt-snippets：创建指令片段 / 参数化 Playbook。 */
@@ -162,6 +214,17 @@ export class CreatePromptSnippetDto {
   @IsOptional()
   @IsBoolean()
   isPinned?: boolean;
+
+  @ApiPropertyOptional({
+    type: String,
+    maxLength: SNIPPET_COMMIT_MESSAGE_MAX,
+    nullable: true,
+    description: "初始版本变更说明（写入 v1 不可变快照，可选）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(SNIPPET_COMMIT_MESSAGE_MAX)
+  commitMessage?: string | null;
 }
 
 /** PATCH /api/prompt-snippets/:id：局部更新片段（仅属主或 ADMIN）。 */
@@ -259,6 +322,17 @@ export class UpdatePromptSnippetDto {
   @IsOptional()
   @IsBoolean()
   isPinned?: boolean;
+
+  @ApiPropertyOptional({
+    type: String,
+    maxLength: SNIPPET_COMMIT_MESSAGE_MAX,
+    nullable: true,
+    description: "本次修订的版本提交说明（写入不可变版本历史，可选）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(SNIPPET_COMMIT_MESSAGE_MAX)
+  commitMessage?: string | null;
 }
 
 /** GET /api/prompt-snippets：筛选与分页查询。 */
@@ -308,7 +382,66 @@ export class ListPromptSnippetsQueryDto extends PageQueryDto {
   slash?: string;
 }
 
-/** POST /api/prompt-snippets/:id/render：按变量值渲染提示词。 */
+/** POST /api/prompt-snippets/:id/render：可选动态上下文（供内置上下文宏替换）。 */
+export class RenderMacroContextDto {
+  @ApiPropertyOptional({
+    maxLength: 64,
+    example: "Asia/Shanghai",
+    description: "IANA 时区（非法或未传安全回落 UTC）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  timezone?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 160,
+    description: "当前活跃项目名称或标识（映射 {{ACTIVE_PROJECT}}）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  activeProject?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 160,
+    description: "当前活跃数字员工名称或 ID（映射 {{ACTIVE_EMPLOYEE}}）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  activeEmployee?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 128,
+    description: "当前会话 ID（映射 {{SESSION_ID}}）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  sessionId?: string;
+
+  @ApiPropertyOptional({
+    maxLength: SNIPPET_CONTENT_MAX,
+    description: "客户端可选提供的剪贴板文本（映射 {{CLIPBOARD}}，缺省不报错）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(SNIPPET_CONTENT_MAX)
+  clipboard?: string;
+
+  @ApiPropertyOptional({
+    maxLength: SNIPPET_CONTENT_MAX,
+    description:
+      "客户端可选提供的选中文本（映射 {{SELECTED_TEXT}}，缺省不报错）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(SNIPPET_CONTENT_MAX)
+  selectedText?: string;
+}
+
+/** POST /api/prompt-snippets/:id/render：按变量值与上下文宏渲染提示词。 */
 export class RenderPromptSnippetDto {
   @ApiPropertyOptional({
     type: Object,
@@ -319,6 +452,47 @@ export class RenderPromptSnippetDto {
   @IsOptional()
   @IsObject()
   values?: Record<string, string>;
+
+  @ApiPropertyOptional({
+    type: RenderMacroContextDto,
+    description:
+      "渲染时动态上下文（服务端始终以当前登录用户注入 USER_NAME / USER_ROLE）",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => RenderMacroContextDto)
+  context?: RenderMacroContextDto;
+}
+
+/** GET /api/prompt-snippets/:id/versions：版本历史分页查询。 */
+export class ListPromptSnippetVersionsQueryDto extends PageQueryDto {}
+
+/** GET /api/prompt-snippets/:id/versions/:version/diff：版本对比查询参数。 */
+export class DiffPromptSnippetVersionQueryDto {
+  @ApiPropertyOptional({
+    maxLength: 32,
+    default: "previous",
+    description:
+      "对比基线：'previous'（默认，上一历史版本）| 'current'（当前生效内容）| 指定版本号（如 '1'）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  compareTo?: string;
+}
+
+/** POST /api/prompt-snippets/:id/versions/:version/restore：版本回滚可选说明。 */
+export class RestorePromptSnippetVersionDto {
+  @ApiPropertyOptional({
+    type: String,
+    maxLength: SNIPPET_COMMIT_MESSAGE_MAX,
+    nullable: true,
+    description: "可选回滚备注（自动附带 Restored from vN 前缀）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(SNIPPET_COMMIT_MESSAGE_MAX)
+  commitMessage?: string | null;
 }
 
 /** 单条待导入的前端旧 localStorage 常用语（与前端 PromptEntry 字段兼容）。 */

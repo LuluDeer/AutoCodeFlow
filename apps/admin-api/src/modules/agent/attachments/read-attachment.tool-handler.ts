@@ -6,8 +6,9 @@ import type {
 } from "../tools/agent-api.client";
 import type { AgentToolSpec } from "../tools/tool-registry";
 import {
-  ATTACHMENT_TOOL_DEFAULT_MAX_CHARS,
   ATTACHMENT_TOOL_MAX_MAX_CHARS,
+  ATTACHMENT_TOOL_MAX_QUERY_LENGTH,
+  ATTACHMENT_TOOL_MAX_SHEET_NAME_LENGTH,
   ATTACHMENT_TOOL_MIN_MAX_CHARS,
 } from "./agent-attachments.constants";
 import {
@@ -16,6 +17,21 @@ import {
   type ToolAttachmentListResult,
   type ToolReadAttachmentResult,
 } from "./agent-attachments.service";
+import {
+  LIST_ATTACHMENTS_TOOL_NAME,
+  LIST_ATTACHMENTS_TOOL_SPEC,
+  READ_ATTACHMENT_TOOL_NAME,
+  READ_ATTACHMENT_TOOL_SPEC,
+  READ_ATTACHMENT_TOOL_SPECS,
+} from "./read-attachment.tool-specs";
+
+export {
+  LIST_ATTACHMENTS_TOOL_NAME,
+  LIST_ATTACHMENTS_TOOL_SPEC,
+  READ_ATTACHMENT_TOOL_NAME,
+  READ_ATTACHMENT_TOOL_SPEC,
+  READ_ATTACHMENT_TOOL_SPECS,
+};
 
 /**
  * W44-6（r78 G1）：跨轮附件只读工具（`list_attachments` / `read_attachment`）规格与执行体。
@@ -26,11 +42,9 @@ import {
  *    `employee_run`、`chat` 等会话类型），无需修改审批闸门清单；
  *  - `sessionId` **只**来自执行器注入的 `ToolInvokeContext.sessionId`，模型参数里不接受
  *    `sessionId`（任何未知键均在参数闸显式拒绝，防止跨会话探测）；
- *  - `read_attachment` 支持 `offset` / `maxChars` 分页回读，避免大报表一次性撑爆模型上下文。
+ *  - `read_attachment` 支持 `offset` / `maxChars` 分页回读、`query` 关键词聚焦摘录，
+ *    以及针对 `.xlsx` 的 `sheetName` 工作表定向提取，避免大文档一次性撑爆模型上下文。
  */
-
-export const LIST_ATTACHMENTS_TOOL_NAME = "list_attachments";
-export const READ_ATTACHMENT_TOOL_NAME = "read_attachment";
 
 const UUID_SHAPE_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,66 +54,9 @@ const READ_ATTACHMENT_ALLOWED_KEYS = new Set<string>([
   "attachmentId",
   "offset",
   "maxChars",
+  "query",
+  "sheetName",
 ]);
-
-export const LIST_ATTACHMENTS_TOOL_SPEC: AgentToolSpec = {
-  name: LIST_ATTACHMENTS_TOOL_NAME,
-  description:
-    "List persisted attachments uploaded to the current session (reports, CSV/JSON/Markdown/logs, screenshots, documents). " +
-    "Returns lightweight metadata only (id, filename, mimeType, kind, sizeBytes, redacted, hasText, charCount, createdAt) " +
-    "without full content. Use this first to discover attachmentId values before calling read_attachment.",
-  parameters: {
-    type: "object",
-    properties: {},
-    required: [],
-    additionalProperties: false,
-  },
-  tier: "read",
-  effectBound: "call",
-  resourceKind: "none",
-};
-
-export const READ_ATTACHMENT_TOOL_SPEC: AgentToolSpec = {
-  name: READ_ATTACHMENT_TOOL_NAME,
-  description:
-    "Read a persisted text attachment from the current session by attachmentId, with character-level pagination " +
-    "(offset and maxChars) so large CSV/JSON/log reports do not overflow the context window. " +
-    "Sensitive credentials in text attachments are already redacted at upload. " +
-    "For non-text attachments (images/documents/binary), returns metadata and readable=false.",
-  parameters: {
-    type: "object",
-    properties: {
-      attachmentId: {
-        type: "string",
-        format: "uuid",
-        description: "Attachment UUID from list_attachments",
-      },
-      offset: {
-        type: "integer",
-        minimum: 0,
-        description:
-          "Starting character offset for paginated reading (default 0)",
-      },
-      maxChars: {
-        type: "integer",
-        minimum: ATTACHMENT_TOOL_MIN_MAX_CHARS,
-        maximum: ATTACHMENT_TOOL_MAX_MAX_CHARS,
-        description: `Maximum characters to return per call (default ${ATTACHMENT_TOOL_DEFAULT_MAX_CHARS}, min ${ATTACHMENT_TOOL_MIN_MAX_CHARS}, max ${ATTACHMENT_TOOL_MAX_MAX_CHARS})`,
-      },
-    },
-    required: ["attachmentId"],
-    additionalProperties: false,
-  },
-  tier: "read",
-  effectBound: "call",
-  resourceKind: "none",
-};
-
-/** 供主 agent 一行展开注册到 `tool-registry.ts` 的 `AGENT_INTERNAL_TOOL_SPECS`。 */
-export const READ_ATTACHMENT_TOOL_SPECS: readonly AgentToolSpec[] = [
-  LIST_ATTACHMENTS_TOOL_SPEC,
-  READ_ATTACHMENT_TOOL_SPEC,
-];
 
 /** Handler 依赖的最小服务端口（便于单测替身与惰性解析）。 */
 export type AttachmentToolServicePort = Pick<
@@ -208,6 +165,40 @@ export async function executeReadAttachmentTool(
       );
     }
     opts.maxChars = raw.maxChars;
+  }
+
+  if (raw.query !== undefined) {
+    if (typeof raw.query !== "string") {
+      throw new Error(`${READ_ATTACHMENT_TOOL_NAME}: query 必须是字符串`);
+    }
+    const trimmedQuery = raw.query.trim();
+    if (!trimmedQuery) {
+      throw new Error(`${READ_ATTACHMENT_TOOL_NAME}: query 不能为空白字符串`);
+    }
+    if (trimmedQuery.length > ATTACHMENT_TOOL_MAX_QUERY_LENGTH) {
+      throw new Error(
+        `${READ_ATTACHMENT_TOOL_NAME}: query 长度不能超过 ${ATTACHMENT_TOOL_MAX_QUERY_LENGTH} 字符`,
+      );
+    }
+    opts.query = trimmedQuery;
+  }
+
+  if (raw.sheetName !== undefined) {
+    if (typeof raw.sheetName !== "string") {
+      throw new Error(`${READ_ATTACHMENT_TOOL_NAME}: sheetName 必须是字符串`);
+    }
+    const trimmedSheet = raw.sheetName.trim();
+    if (!trimmedSheet) {
+      throw new Error(
+        `${READ_ATTACHMENT_TOOL_NAME}: sheetName 不能为空白字符串`,
+      );
+    }
+    if (trimmedSheet.length > ATTACHMENT_TOOL_MAX_SHEET_NAME_LENGTH) {
+      throw new Error(
+        `${READ_ATTACHMENT_TOOL_NAME}: sheetName 长度不能超过 ${ATTACHMENT_TOOL_MAX_SHEET_NAME_LENGTH} 字符`,
+      );
+    }
+    opts.sheetName = trimmedSheet;
   }
 
   const service = deps.resolveService();

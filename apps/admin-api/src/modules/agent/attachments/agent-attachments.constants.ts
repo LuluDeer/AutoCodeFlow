@@ -24,6 +24,8 @@ export const ATTACHMENT_MAX_MIME_LENGTH = 128;
 export const ATTACHMENT_TOOL_DEFAULT_MAX_CHARS = 8_000;
 export const ATTACHMENT_TOOL_MIN_MAX_CHARS = 100;
 export const ATTACHMENT_TOOL_MAX_MAX_CHARS = 32_000;
+export const ATTACHMENT_TOOL_MAX_QUERY_LENGTH = 200;
+export const ATTACHMENT_TOOL_MAX_SHEET_NAME_LENGTH = 128;
 
 /** WriteGuard 声明资源名（控制器与服务层落证共用同一常量）。 */
 export const ATTACHMENT_WRITE_GUARD_RESOURCE = "agent-session-attachment";
@@ -62,6 +64,12 @@ const DOCUMENT_ALLOWED_MIMES = new Set([
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   "application/rtf",
+]);
+
+/** 允许的归档包 MIME（受控 ZIP 安全解析器读取清单与文本摘录）。 */
+const ARCHIVE_ALLOWED_MIMES = new Set([
+  "application/zip",
+  "application/x-zip-compressed",
 ]);
 
 /** 常见文本扩展名（当客户端传 application/octet-stream 或省略 MIME 时用于推断）。 */
@@ -111,6 +119,10 @@ const DOCUMENT_EXTENSION_MIME_MAP: Readonly<Record<string, string>> = {
   ".pptx":
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   ".rtf": "application/rtf",
+};
+
+const ARCHIVE_EXTENSION_MIME_MAP: Readonly<Record<string, string>> = {
+  ".zip": "application/zip",
 };
 
 /** 禁止的危险/可执行 MIME。 */
@@ -170,6 +182,7 @@ export function normalizeMimeType(
     TEXT_EXTENSION_MIME_MAP[ext] ??
     IMAGE_EXTENSION_MIME_MAP[ext] ??
     DOCUMENT_EXTENSION_MIME_MAP[ext] ??
+    ARCHIVE_EXTENSION_MIME_MAP[ext] ??
     "";
 
   if (!cleaned || cleaned === "application/octet-stream") {
@@ -190,6 +203,7 @@ export function isAllowedAttachmentMime(mimeType: string): boolean {
   if (TEXT_EXACT_MIMES.has(mimeType)) return true;
   if (IMAGE_ALLOWED_MIMES.has(mimeType)) return true;
   if (DOCUMENT_ALLOWED_MIMES.has(mimeType)) return true;
+  if (ARCHIVE_ALLOWED_MIMES.has(mimeType)) return true;
   if (mimeType === "application/octet-stream") return true;
   return false;
 }

@@ -70,7 +70,7 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 `writeApprovalAudit("deployment.reject", …)` 这类透传包装，**允许跨行**）。判据始终是"扫到的必须进表格"，
 不是"认了函数名就放行"。**代码里新增一个 action 而文档没同步，守卫会红**（反向不校验——文档可以记录历史动作）。
 
-共 **218** 个 action / **42** 个域（2026-12-26 W43-A 补 1 个 action：员工复职（`employee.reactivate`）；2026-12-26 W41-B 补 1 个域 1 个 action：会话只读交接（`agent.session.assign`，写审计与站内通知均 fail-open，detail 记 sessionId / previousAssignedToUserId / assignedToUserId / assignedToUsername）；2026-12-26 R77 Wave 40 补 1 个 action：钉死任务一次性改派（`task.retryExecution`，覆写目标执行器重投）；2026-12-26 R71 Wave 34 补 1 个 action：超时请示升级（`decision.escalate`，主管接管或落人工；2026-12-26 R70 Wave 33 补 1 个域 2 个 action：员工写私有记忆、入站内容被护栏拦截；2026-12-25 R52 Wave 15 补 1 个域 10 个 action：授权复核活动、合规风险接受单、个人自动化通知载荷脱敏；2026-12-24 R48 Wave 11 补 2 个域 6 个 action：通知脱敏审计、审批策略指纹与会议结论；2026-12-24 R46 Wave 9 补 3 个域 6 个 action：运行质量汇总、文档批注锚点、合规证据链、护栏脱敏审计；2026-12-24 R44 Wave 7 补 10 个域 44 个 action：公司公告、采集定时同步、内容安全护栏、员工评测、换班申请、意见反馈箱、文档评论、服务台申请、合规巡检、个人自动化；2026-12-24 R43 Wave 6 补 9 个域 44 个 action：审批外出委托、班次交接、入职清单、回答反馈、提示词库、知识库网页导入、文档复审、隐私请求、会议纪要；同期 `kb-doc` 与 `workbench_pin` 先例已随表登记（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
+共 **280** 个 action / **52** 个域（2026-12-26 Wave 45–52 补 10 个域 62 个 action：ask_user/会话蒸馏、AI 备选策略与路由、能力配置与安装回滚、预算预警、员工环境绑定与输入 Schema、值守章程加固、员工自进化、跨环境配置晋升、IM 配对与吊销、入站触发重放、MCP OAuth 与工具漂移、记忆资产桥与整合回滚、虚拟模型预设、个人节点配对与命令面、提示词片段版本、运行时运维公告与清理、订阅死信批量重放；2026-12-26 W43-A 补 1 个 action：员工复职（`employee.reactivate`）；2026-12-26 W41-B 补 1 个域 1 个 action：会话只读交接（`agent.session.assign`，写审计与站内通知均 fail-open，detail 记 sessionId / previousAssignedToUserId / assignedToUserId / assignedToUsername）；2026-12-26 R77 Wave 40 补 1 个 action：钉死任务一次性改派（`task.retryExecution`，覆写目标执行器重投）；2026-12-26 R71 Wave 34 补 1 个 action：超时请示升级（`decision.escalate`，主管接管或落人工；2026-12-26 R70 Wave 33 补 1 个域 2 个 action：员工写私有记忆、入站内容被护栏拦截；2026-12-25 R52 Wave 15 补 1 个域 10 个 action：授权复核活动、合规风险接受单、个人自动化通知载荷脱敏；2026-12-24 R48 Wave 11 补 2 个域 6 个 action：通知脱敏审计、审批策略指纹与会议结论；2026-12-24 R46 Wave 9 补 3 个域 6 个 action：运行质量汇总、文档批注锚点、合规证据链、护栏脱敏审计；2026-12-24 R44 Wave 7 补 10 个域 44 个 action：公司公告、采集定时同步、内容安全护栏、员工评测、换班申请、意见反馈箱、文档评论、服务台申请、合规巡检、个人自动化；2026-12-24 R43 Wave 6 补 9 个域 44 个 action：审批外出委托、班次交接、入职清单、回答反馈、提示词库、知识库网页导入、文档复审、隐私请求、会议纪要；同期 `kb-doc` 与 `workbench_pin` 先例已随表登记（2026-12-23 R39 补：应用授权 P0-2 新增 `authorization` 域
 （`grant` / `deny` / `revoke` / `token.issue`）、用户凭据库 P0-3 新增 `credential` 域
 （`create` / `rotate` / `revoke` / `grant` / `grant.revoke`）、技能市场 P0-2 / P1-1 给
 `capability` 域补 `version.publish` / `version.yank` / `version.rollback` / `review.upsert`、
@@ -97,8 +97,8 @@ A2A P0-4 给 `apikey` 域补 `set_principal` ⇒ 144→158 action、26→28 域�
 | 域 | action |
 |---|---|
 | `access_review` | `access_review.cancel` · `access_review.complete` · `access_review.create` · `access_review.item_decided` · `access_review.start` |
-| `agent` | `agent.session.assign` |
-| `ai` | `ai.fallback.saved` |
+| `agent` | `agent.ask_user.answered` · `agent.session.assign` · `agent.session.crystallize_personal_automation` · `agent.session.crystallize_sop_draft` |
+| `ai` | `ai.fallback.exhausted` · `ai.fallback.policy.saved` · `ai.fallback.routed` · `ai.fallback.saved` |
 | `apikey` | `apikey.auth_failure` · `apikey.create` · `apikey.delete` · `apikey.revoke` · `apikey.rotate` · `apikey.set_principal` · `apikey.set_spend_limit` · `apikey.used` |
 | `appclient` | `appclient.create` · `appclient.revoke` · `appclient.update_redirect_uris` |
 | `application` | `application.create` · `application.delete` · `application.deploy` · `application.remove.fanout` · `application.update` |
@@ -108,32 +108,42 @@ A2A P0-4 给 `apikey` 域补 `set_principal` ⇒ 144→158 action、26→28 域�
 | `auth` | `auth.login` · `auth.logout` · `auth.session.revoke` · `auth.session.revoke_others` · `auth.totp.challenge` · `auth.totp.disable` · `auth.totp.enable` · `auth.totp.setup` |
 | `authorization` | `authorization.deny` · `authorization.grant` · `authorization.refresh.replay` · `authorization.revoke` · `authorization.token.issue` |
 | `bulk_ops` | `bulk_ops.delegations_cancel` · `bulk_ops.notifications` · `bulk_ops.work_items` |
-| `capability` | `capability.create` · `capability.degraded` · `capability.delete` · `capability.install` · `capability.provider_denied` · `capability.review.upsert` · `capability.sla_breach` · `capability.transfer` · `capability.uninstall` · `capability.update` · `capability.version.publish` · `capability.version.publish_blocked` · `capability.version.rollback` · `capability.version.security_scan` · `capability.version.yank` |
+| `capability` | `capability.config_update` · `capability.create` · `capability.degraded` · `capability.delete` · `capability.install` · `capability.installation.rollback` · `capability.provider_denied` · `capability.review.upsert` · `capability.sla_breach` · `capability.transfer` · `capability.uninstall` · `capability.update` · `capability.version.publish` · `capability.version.publish_blocked` · `capability.version.rollback` · `capability.version.security_scan` · `capability.version.yank` |
 | `config` | `config.create` · `config.delete` · `config.update` |
+| `cost_attribution` | `cost_attribution.budget_alert_triggered` |
 | `credential` | `credential.create` · `credential.grant` · `credential.grant.revoke` · `credential.refresh.success` · `credential.revoke` · `credential.rotate` |
 | `data_retention` | `data_retention.hold_create` · `data_retention.hold_release` · `data_retention.policy_update` · `data_retention.sweep` |
 | `decision` | `decision.escalate` · `decision.override` · `decision.raise` · `decision.resolve` |
 | `deployment` | `deployment.approve` · `deployment.cancel` · `deployment.delete` · `deployment.reject` · `deployment.rollback` · `deployment.stop` |
-| `employee` | `employee.archive` · `employee.create` · `employee.grant.batch_create` · `employee.grant.batch_revoke` · `employee.grant.create` · `employee.grant.expire` · `employee.grant.quota.updated` · `employee.grant.request.approve` · `employee.grant.request.cancel` · `employee.grant.request.create` · `employee.grant.request.reject` · `employee.grant.revoke` · `employee.memory.create` · `employee.memory.delete` · `employee.memory.episode` · `employee.memory.experience` · `employee.memory.promote` · `employee.memory.promote_reject` · `employee.memory.promote_request` · `employee.memory.remember` · `employee.memory.update` · `employee.reactivate` · `employee.run` · `employee.session.start` · `employee.task_board.create` · `employee.task_board.update` · `employee.version.publish` |
+| `employee` | `employee.archive` · `employee.create` · `employee.env_binding.remove` · `employee.env_binding.runtime_credential_skipped` · `employee.grant.batch_create` · `employee.grant.batch_revoke` · `employee.grant.create` · `employee.grant.expire` · `employee.grant.quota.updated` · `employee.grant.request.approve` · `employee.grant.request.cancel` · `employee.grant.request.create` · `employee.grant.request.reject` · `employee.grant.revoke` · `employee.input_schema.update` · `employee.memory.create` · `employee.memory.delete` · `employee.memory.episode` · `employee.memory.experience` · `employee.memory.promote` · `employee.memory.promote_reject` · `employee.memory.promote_request` · `employee.memory.remember` · `employee.memory.update` · `employee.reactivate` · `employee.run` · `employee.session.start` · `employee.task_board.create` · `employee.task_board.update` · `employee.version.publish` |
+| `employee_duty` | `employee_duty.charter.stepdown_flagged` · `employee_duty.charter.work_item_capped` |
+| `employee_evolution` | `employee_evolution.proposal.approve` · `employee_evolution.proposal.create` · `employee_evolution.proposal.reject` · `employee_evolution.reflect` · `employee_evolution.salience.threshold_crossed` |
 | `employee_goal` | `employee_goal.create` · `employee_goal.milestone.add` · `employee_goal.milestone.remove` · `employee_goal.milestone.toggle` · `employee_goal.milestone.update` · `employee_goal.update` |
+| `env_promotion` | `env_promotion.bundle.apply` · `env_promotion.bundle.approve` · `env_promotion.bundle.create` · `env_promotion.bundle.import` · `env_promotion.bundle.reject` · `env_promotion.bundle.rollback` · `env_promotion.bundle.submit` |
 | `executor` | `executor.cleanup_skipped` · `executor.delete` · `executor.install_cmd_viewed` · `executor.rotate_token` |
 | `executor_network_policy` | `executor_network_policy.upsert` |
 | `guardrails` | `guardrails.inbound_blocked` |
-| `im_identity` | `im_identity.bind` |
+| `im_identity` | `im_identity.bind` · `im_identity.revoke` |
+| `im_pairing` | `im_pairing.approve` · `im_pairing.deny` |
+| `inbound_trigger` | `inbound_trigger.delivery.replay` |
 | `kb_retrieval` | `kb_retrieval.answer` · `kb_retrieval.chunks_rebuilt` · `kb_retrieval.query` |
+| `mcp_server` | `mcp_server.oauth_authorized` · `mcp_server.oauth_exchange_failed` · `mcp_server.oauth_fingerprint_mismatch` · `mcp_server.oauth_refresh_failed` · `mcp_server.oauth_refreshed` · `mcp_server.oauth_revoked` · `mcp_server.oauth_started` · `mcp_server.tools_drift_detected` |
 | `member` | `member.grant` · `member.revoke` · `member.update` |
-| `memory_governance` | `memory_governance.archive` · `memory_governance.auto_score` · `memory_governance.merge` · `memory_governance.memory_consolidate` · `memory_governance.restore` · `memory_governance.review_approve` · `memory_governance.review_reject` · `memory_governance.review_submit` |
+| `memory_governance` | `memory_governance.archive` · `memory_governance.auto_score` · `memory_governance.memory_consolidate` · `memory_governance.memory_consolidate_rollback` · `memory_governance.merge` · `memory_governance.promote_to_kb` · `memory_governance.propose_sop_amendment` · `memory_governance.restore` · `memory_governance.review_approve` · `memory_governance.review_reject` · `memory_governance.review_submit` · `memory_governance.session_feedback` |
 | `memory_provenance` | `memory_provenance.forget_by_session` · `memory_provenance.origin_recorded` |
-| `node` | `node.dispatch.denied` · `node.executor.bind` · `node.executor.unbind` |
+| `model_preset` | `model_preset.create` · `model_preset.delete` · `model_preset.restore` · `model_preset.update` |
+| `node` | `node.dispatch.denied` · `node.executor.bind` · `node.executor.unbind` · `node.pairing.approve` · `node.pairing.reject` · `node.pairing.requested` · `node.pairing.superseded` · `node.surface.approve` · `node.surface.declare` |
 | `notification` | `notification.channel.update` · `notification.payload_redacted` · `notification.silence.create` · `notification.silence.delete` · `notification.silenced` |
 | `operation_quality` | `operation_quality.snapshot_generate` |
 | `personal_automation` | `personal_automation.payload_redacted` |
 | `project` | `project.create` · `project.delete` · `project.update` |
+| `prompt_snippet` | `prompt_snippet.create` · `prompt_snippet.delete` · `prompt_snippet.import_local` · `prompt_snippet.restore_version` · `prompt_snippet.update` |
 | `registry` | `registry.npm.list` · `registry.pypi.upload` |
 | `run_preset` | `run_preset.create` · `run_preset.delete` · `run_preset.run` · `run_preset.run_adhoc` · `run_preset.schedule_create` · `run_preset.schedule_delete` · `run_preset.schedule_toggle` · `run_preset.schedule_update` · `run_preset.update` |
+| `runtime_ops` | `runtime_ops.banner.create` · `runtime_ops.banner.delete` · `runtime_ops.banner.update` · `runtime_ops.storage.cleanup` |
 | `scim` | `scim.group_sync` · `scim.token_create` · `scim.token_revoke` · `scim.user_deactivated` · `scim.user_provisioned` |
 | `sop` | `sop.assign` · `sop.assignment.cancel` · `sop.clarification.escalated` · `sop.clarify` · `sop.complete` · `sop.deprecate` · `sop.draft` · `sop.publish` · `sop.reply` · `sop.restore` · `sop.timeout.stalled` · `sop.timeout.unclaimed` · `sop.update` |
-| `subscription` | `subscription.create` · `subscription.deadLetter.delete` · `subscription.delete` · `subscription.update` |
+| `subscription` | `subscription.create` · `subscription.deadLetter.delete` · `subscription.deadLetter.replayAll` · `subscription.delete` · `subscription.update` |
 | `task` | `task.analyzeExecution` · `task.batch_delete` · `task.batch_pause` · `task.batch_resume` · `task.batch_trigger` · `task.create` · `task.delete` · `task.fire_point_consumed` · `task.import` · `task.killExecution` · `task.pause` · `task.resume` · `task.retryExecution` · `task.rollback` · `task.rollbackToVersion` · `task.trigger` · `task.trigger_api` · `task.trigger_dependency` · `task.trigger_webhook` · `task.update` · `task.updateGlue` · `task.webhook_disable` |
 | `task_template` | `task_template.delete` · `task_template.import` · `task_template.update` |
 | `user` | `user.create` · `user.delete` · `user.import` · `user.offboard` · `user.update` |

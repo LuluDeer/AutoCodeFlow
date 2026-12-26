@@ -15,6 +15,18 @@ export const PROMPT_SNIPPET_QUERY_SCOPES = ["all", "private", "team"] as const;
 export type PromptSnippetQueryScope =
   (typeof PROMPT_SNIPPET_QUERY_SCOPES)[number];
 
+/** 参数表单控件类型封闭枚举（缺省视为普通单行文本 `text`，完全向后兼容）。 */
+export const PROMPT_SNIPPET_VARIABLE_TYPES = [
+  "text",
+  "textarea",
+  "select",
+  "number",
+  "date",
+  "boolean",
+] as const;
+export type PromptSnippetVariableType =
+  (typeof PROMPT_SNIPPET_VARIABLE_TYPES)[number];
+
 /** 片段占位符变量声明（持久化在 `prompt_snippets.variables` jsonb 列）。 */
 export interface PromptSnippetVariable {
   name: string;
@@ -22,6 +34,11 @@ export interface PromptSnippetVariable {
   defaultValue?: string;
   required?: boolean;
   placeholder?: string;
+  type?: PromptSnippetVariableType;
+  options?: string[];
+  min?: number;
+  max?: number;
+  pattern?: string;
 }
 
 /**

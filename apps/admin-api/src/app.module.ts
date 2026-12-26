@@ -248,6 +248,18 @@ import { ShiftHandoverModule } from "./modules/shift-handover/shift-handover.mod
 import { CompliancePostureModule } from "./modules/evidence-packs/compliance-posture/compliance-posture.module";
 import { ExecutorCapacityModule } from "./modules/executor/capacity/executor-capacity.module";
 import { GuardrailRedteamModule } from "./modules/guardrails/redteam/guardrail-redteam.module";
+// Wave 51–52：企业治理、自进化、运行时运维与工作台能力独立模块（零循环依赖）。
+import { MaintenanceWindowsModule } from "./modules/maintenance-windows/maintenance-windows.module";
+import { EnvPromotionModule } from "./modules/env-promotion/env-promotion.module";
+import { SessionWorkspaceModule } from "./modules/session-workspace/session-workspace.module";
+import { DeliveryDiagnosticsModule } from "./modules/delivery-diagnostics/delivery-diagnostics.module";
+import { EmployeeEvolutionModule } from "./modules/employee-evolution/employee-evolution.module";
+import { PolicyExplainModule } from "./modules/policy-explain/policy-explain.module";
+import { AgentFollowupsModule } from "./modules/agent-followups/agent-followups.module";
+import { ModelPresetsModule } from "./modules/model-presets/model-presets.module";
+import { ChangeImpactModule } from "./modules/change-impact/change-impact.module";
+import { RuntimeOpsModule } from "./modules/runtime-ops/runtime-ops.module";
+import { SideQuestionModule } from "./modules/agent/side-question/side-question.module";
 
 @Module({
   imports: [
@@ -1169,6 +1181,17 @@ import { GuardrailRedteamModule } from "./modules/guardrails/redteam/guardrail-r
     CostOptimizerModule,
     ShiftHandoverModule,
     GuardrailRedteamModule,
+    MaintenanceWindowsModule,
+    EnvPromotionModule,
+    SessionWorkspaceModule,
+    DeliveryDiagnosticsModule,
+    EmployeeEvolutionModule,
+    PolicyExplainModule,
+    AgentFollowupsModule,
+    ModelPresetsModule,
+    ChangeImpactModule,
+    RuntimeOpsModule,
+    SideQuestionModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

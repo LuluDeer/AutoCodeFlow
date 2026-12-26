@@ -17,6 +17,26 @@ import {
   AiProviderBudgetExceededError,
   AiProviderBudgetService,
 } from "./ai-provider-budget.service";
+import {
+  DEFAULT_KEY_AFFINITY_MAX_ENTRIES,
+  DEFAULT_KEY_AFFINITY_TTL_MS,
+  KEY_POOL_AFFINITY_MODES,
+  KeyPoolAffinityStore,
+  KeyResponsivenessTracker,
+  normalizeAffinityMode,
+  scoreKeyResponsiveness,
+  type KeyPoolAffinityMode,
+  type KeyResponsivenessSample,
+  type KeyResponsivenessSnapshot,
+} from "./key-pool-affinity.util";
+
+export {
+  KEY_POOL_AFFINITY_MODES,
+  scoreKeyResponsiveness,
+  type KeyPoolAffinityMode,
+  type KeyResponsivenessSample,
+  type KeyResponsivenessSnapshot,
+};
 
 /** 多 Key 池调度策略。 */
 export const AI_KEY_POOL_STRATEGIES = [
@@ -24,6 +44,7 @@ export const AI_KEY_POOL_STRATEGIES = [
   "drain",
   "weighted",
   "least_error",
+  "fastest",
 ] as const;
 
 export type AiKeyPoolStrategy = (typeof AI_KEY_POOL_STRATEGIES)[number];
@@ -45,6 +66,19 @@ export interface InvokeWithKeysOptions {
   strategy?: AiKeyPoolStrategy;
   /** 可选模型名：提供时开启模型级隔离冷却感知与单模型 404/拒绝隔离。 */
   model?: string | null;
+  /**
+   * 可选粘性亲和键（如数字员工 sessionId / conversationId / turnId）。
+   * 传入非空字符串且未指定 `affinityMode` 时默认开启 `cache_auto`（5 分钟滑窗 TTL），
+   * 连续轮次优先命中同一热 Key 以保留上游 Prompt Cache 命中率。
+   */
+  stickyKey?: string | null;
+  /**
+   * 亲和模式：`cache_auto` | `session` | `turn` | `off` | `strict`。
+   * 缺省：传入 `stickyKey` 时默认 `cache_auto`，未传时为 `off`。
+   */
+  affinityMode?: KeyPoolAffinityMode;
+  /** 可选覆盖本次绑定的亲和 TTL（毫秒）。 */
+  affinityTtlMs?: number;
 }
 
 /** 管理面编辑单把 Key 状态的载荷。 */
@@ -270,8 +304,9 @@ function effectiveKeyStatus(
  *    `isSecret: true`）；旧单键 `apiKey` 完全保留兼容，与多键合并去重。
  *  · 非密状态（健康分级 / 冷却 / 权重 / 备注 / 计数 / 指纹）落 `ai_provider_key_states`，
  *    绝不存明文或可逆密文。
- *  · 支持 4 种池调度策略（`round_robin` | `drain` | `weighted` | `least_error`），默认
- *    `round_robin` 兼容存量；支持三态健康分级（`ok` / `cooldown` 指数退避 / `exhausted`
+ *  · 支持 5 种池调度策略（`round_robin` | `drain` | `weighted` | `least_error` | `fastest`），默认
+ *    `round_robin` 兼容存量；支持会话/缓存保活亲和（`cache_auto` / `session` / `turn` / `strict` / `off`）、
+ *    EWMA TTFT/TPS 响应速度评分、三态健康分级（`ok` / `cooldown` 指数退避 / `exhausted`
  *    长周期隔离 / `disabled` 人工禁用）与模型级隔离冷却、Provider 级预算出池协同。
  */
 @Injectable()
@@ -282,6 +317,10 @@ export class AiKeyPoolService {
   private readonly cursor = new Map<string, number>();
   /** 进程内平滑加权轮询（SWRR）当前权重表（providerId → (fp → currentWeight)）。 */
   private readonly weightedState = new Map<string, Map<string, number>>();
+  /** 进程内有界 LRU+TTL 会话/缓存亲和表（(providerId, stickyKey) → keyFingerprint）。 */
+  private readonly affinityStore: KeyPoolAffinityStore;
+  /** 进程内轻量级 EWMA TTFT/TPS 响应速度追踪器（(providerId, keyFingerprint) → snapshot）。 */
+  private readonly responsiveness: KeyResponsivenessTracker;
   private readonly keyCooldownMs: number;
   private readonly maxKeyCooldownMs: number;
   private readonly exhaustedCooldownMs: number;
@@ -321,6 +360,21 @@ export class AiKeyPoolService {
       config.get("AI_KEY_POOL_STRATEGY"),
       "round_robin",
     );
+    const rawAffinityTtl = Number(config.get("AI_KEY_AFFINITY_TTL_SECONDS"));
+    const affinityTtlMs =
+      Number.isFinite(rawAffinityTtl) && rawAffinityTtl > 0
+        ? rawAffinityTtl * 1_000
+        : DEFAULT_KEY_AFFINITY_TTL_MS;
+    const rawAffinityMax = Number(config.get("AI_KEY_AFFINITY_MAX_ENTRIES"));
+    const affinityMaxEntries =
+      Number.isFinite(rawAffinityMax) && rawAffinityMax >= 1
+        ? Math.floor(rawAffinityMax)
+        : DEFAULT_KEY_AFFINITY_MAX_ENTRIES;
+    this.affinityStore = new KeyPoolAffinityStore({
+      ttlMs: affinityTtlMs,
+      maxEntries: affinityMaxEntries,
+    });
+    this.responsiveness = new KeyResponsivenessTracker();
   }
 
   private multiKeyKey(providerId: string): string {
@@ -554,6 +608,8 @@ export class AiKeyPoolService {
     for (const st of existing) {
       if (!fps.has(st.keyFingerprint)) {
         await this.stateRepo.remove(st);
+        this.affinityStore.invalidateProvider(providerId, st.keyFingerprint);
+        this.responsiveness.invalidateProvider(providerId, st.keyFingerprint);
       }
     }
     for (const fp of fps) {
@@ -708,17 +764,56 @@ export class AiKeyPoolService {
     }
   }
 
+  /** 记录指定 Key 的真实 TTFT / 吞吐（TPS）样本（供流式路径或上层指标回填）。 */
+  recordKeyResponsiveness(
+    providerId: string,
+    fingerprint: string,
+    sample: KeyResponsivenessSample,
+  ): KeyResponsivenessSnapshot | null {
+    return this.responsiveness.record(providerId, fingerprint, sample);
+  }
+
+  /** 查询指定 Key 当前的 EWMA TTFT/TPS 响应速度快照。 */
+  getKeyResponsiveness(
+    providerId: string,
+    fingerprint: string,
+  ): KeyResponsivenessSnapshot | null {
+    return this.responsiveness.getSnapshot(providerId, fingerprint);
+  }
+
+  /** 查询指定 `(providerId, stickyKey)` 当前命中的粘性热 Key 指纹（过期返回 null）。 */
+  getPinnedKeyFingerprint(
+    providerId: string,
+    stickyKey: string,
+  ): string | null {
+    return this.affinityStore.getFingerprint(providerId, stickyKey);
+  }
+
+  /** 清理某 provider 下指定 stickyKey（或全部）的亲和绑定。 */
+  clearAffinity(providerId: string, stickyKey?: string): void {
+    if (typeof stickyKey === "string" && stickyKey.trim().length > 0) {
+      this.affinityStore.delete(providerId, stickyKey);
+      return;
+    }
+    this.affinityStore.invalidateProvider(providerId);
+  }
+
   /**
    * 用 Key 池执行一次远端调用：
    *  1. 若配置了 Provider 级预算且已超限，直接抛出 HTTP 429 自动出池；
-   *  2. 按 `poolStrategy`（round_robin / drain / weighted / least_error）排布健康 Key；
+   *  2. 若传入 `stickyKey`，按 `affinityMode`（缺省 `cache_auto`）优先尝试热 Key 保活 Prompt Cache：
+   *     - `cache_auto` / `session` / `turn`：热 Key 健康时置顶优先，冷却或失败时无缝故障切换并重钉；
+   *     - `strict`：热 Key 不可用或失败时 fail-closed，绝不溢出到其他 Key；
+   *     - `off`：关闭亲和，完全按池策略调度；
+   *  3. 按 `poolStrategy`（round_robin / drain / weighted / least_error / fastest）排布健康 Key；
    *     跳过 `disabled`、处于长周期隔离的 `exhausted`、以及被当前模型隔离冷却的 Key；
-   *  3. 三态故障处理：
+   *  4. 三态故障处理与响应耗时采样：
+   *     - 成功时记录调用耗时样本（驱动 `fastest` 评分）并刷新亲和绑定；
    *     - 401/402/insufficient_quota → `exhausted` 长周期隔离并轮换下一把 Key；
    *     - 模型级 404/拒绝（携带 `options.model`）→ 仅记模型级冷却并轮换下一把 Key，不惩罚整把 Key；
    *     - 429/403 瞬时错误 → `cooldown` 指数退避并轮换下一把 Key；
    *     - 非 Key 级错误（5xx/网络等）→ 原样上抛给外层备选链。
-   *  4. 池为空时退化为单次调用（沿用 route.apiKey 的旧路径，行为不变）。
+   *  5. 池为空时退化为单次调用（沿用 route.apiKey 的旧路径，行为不变）。
    */
   async invokeWithKeys<T>(
     providerId: string,
@@ -768,16 +863,77 @@ export class AiKeyPoolService {
       healthy.push(fp);
     }
 
+    const stickyKey =
+      typeof options?.stickyKey === "string" ? options.stickyKey.trim() : "";
+    const affinityMode: KeyPoolAffinityMode = stickyKey
+      ? normalizeAffinityMode(options?.affinityMode, "cache_auto")
+      : "off";
+    const pinnedFp =
+      affinityMode !== "off"
+        ? this.affinityStore.getFingerprint(providerId, stickyKey, now)
+        : null;
+
     const strategy = options?.strategy
       ? normalizePoolStrategy(options.strategy, this.defaultStrategy)
       : await this.getPoolStrategy(providerId);
-    const orderedHealthy = this.orderHealthy(
-      healthy,
-      providerId,
-      strategy,
-      stateByFp,
-    );
-    const order = [...orderedHealthy, ...cooled];
+    const healthySet = new Set(healthy);
+    let order: string[];
+
+    if (affinityMode === "strict") {
+      if (pinnedFp !== null) {
+        if (healthySet.has(pinnedFp)) {
+          order = [pinnedFp];
+        } else {
+          const st = stateByFp.get(pinnedFp);
+          const status = !plainByFp.has(pinnedFp)
+            ? "removed"
+            : modelCooled.includes(pinnedFp)
+              ? `model_cooldown:${model}`
+              : effectiveKeyStatus(st, now);
+          throw new AiOpsError("AI_KEY_POOL_INVALID", {
+            detail: `provider「${providerId}」严格亲和键「${stickyKey}」绑定的 Key(${pinnedFp}) 当前不可用（状态=${status}），拒绝溢出到其他 Key`,
+          });
+        }
+      } else {
+        const orderedHealthy = this.orderHealthy(
+          healthy,
+          providerId,
+          strategy,
+          stateByFp,
+          now,
+        );
+        if (orderedHealthy.length === 0) {
+          if (modelCooled.length > 0 && model) {
+            throw new AiOpsError("AI_KEY_POOL_INVALID", {
+              detail: `provider「${providerId}」模型「${model}」全部 Key 均处于模型级冷却`,
+            });
+          }
+          throw new AiOpsError("AI_KEY_POOL_INVALID", {
+            detail: `provider「${providerId}」严格亲和模式下无可用健康 Key（拒绝溢出到冷却或禁用 Key）`,
+          });
+        }
+        order = [orderedHealthy[0]];
+      }
+    } else if (pinnedFp !== null && healthySet.has(pinnedFp)) {
+      const restHealthy = healthy.filter((fp) => fp !== pinnedFp);
+      const orderedRest = this.orderHealthy(
+        restHealthy,
+        providerId,
+        strategy,
+        stateByFp,
+        now,
+      );
+      order = [pinnedFp, ...orderedRest, ...cooled];
+    } else {
+      const orderedHealthy = this.orderHealthy(
+        healthy,
+        providerId,
+        strategy,
+        stateByFp,
+        now,
+      );
+      order = [...orderedHealthy, ...cooled];
+    }
 
     if (order.length === 0) {
       if (modelCooled.length > 0 && model) {
@@ -793,8 +949,17 @@ export class AiKeyPoolService {
     let lastErr: unknown;
     for (const fp of order) {
       const key = plainByFp.get(fp);
+      const attemptStartedAt = Date.now();
       try {
         const result = await fn(key, fp);
+        const elapsedMs = Math.max(1, Date.now() - attemptStartedAt);
+        this.responsiveness.record(providerId, fp, { latencyMs: elapsedMs });
+        if (affinityMode !== "off" && stickyKey) {
+          this.affinityStore.set(providerId, stickyKey, fp, {
+            mode: affinityMode,
+            ttlMs: options?.affinityTtlMs,
+          });
+        }
         await this.reportSuccess(providerId, fp);
         return result;
       } catch (err) {
@@ -817,7 +982,7 @@ export class AiKeyPoolService {
           reason: classified.reason,
           retryAfterMs: classified.retryAfterMs,
         });
-        // 继续下一把健康 Key
+        // 继续下一把健康 Key（strict 模式下 order 长度恒为 1，直接退出循环上抛 lastErr）
       }
     }
     throw lastErr;
@@ -829,6 +994,7 @@ export class AiKeyPoolService {
     providerId: string,
     strategy: AiKeyPoolStrategy,
     stateByFp: Map<string, AiProviderKeyState>,
+    now: number = Date.now(),
   ): string[] {
     if (healthy.length <= 1) return [...healthy];
 
@@ -843,6 +1009,24 @@ export class AiKeyPoolService {
 
       case "weighted": {
         return this.orderWeightedSmooth(healthy, providerId, stateByFp);
+      }
+
+      case "fastest": {
+        const rotated = this.rotate(healthy, providerId);
+        const rankIndex = new Map(rotated.map((fp, idx) => [fp, idx]));
+        return [...rotated].sort((a, b) => {
+          const scoreA = scoreKeyResponsiveness(
+            this.responsiveness.getSnapshot(providerId, a, now),
+          );
+          const scoreB = scoreKeyResponsiveness(
+            this.responsiveness.getSnapshot(providerId, b, now),
+          );
+          if (Math.abs(scoreB - scoreA) > 1e-6) return scoreB - scoreA;
+          const consA = stateByFp.get(a)?.consecutiveFailures ?? 0;
+          const consB = stateByFp.get(b)?.consecutiveFailures ?? 0;
+          if (consA !== consB) return consA - consB;
+          return (rankIndex.get(a) ?? 0) - (rankIndex.get(b) ?? 0);
+        });
       }
 
       case "least_error": {

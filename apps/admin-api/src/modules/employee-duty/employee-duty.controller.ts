@@ -28,13 +28,21 @@ import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { EmployeeDutyService } from "./employee-duty.service";
 import {
+  CheckDutyOverlapDto,
+  CheckDutyOverlapResponseDto,
   CreateEmployeeDutyCharterDto,
   DutyActionConfigDto,
   DutyActionTargetDto,
   DutyActionTemplateDto,
   DutyCharterDetailDto,
+  DutyCharterEffectivenessItemDto,
   DutyCharterListDto,
   DutyCharterResponseDto,
+  DutyEffectivenessQueryDto,
+  DutyEffectivenessSnapshotDto,
+  DutyEffectivenessSummaryDto,
+  DutyOverlapMatchDto,
+  DutyPrecheckConfigDto,
   DutyRunListDto,
   DutyRunOutcomeDto,
   DutyRunResponseDto,
@@ -47,7 +55,7 @@ import {
 /**
  * W4-7 值守职责管理面 —— `/api/employee-duty`，全部 **ADMIN**。
  *
- * charter 配置面 CRUD + 手动触发巡检；执行器与账本由 runner 服务承担。
+ * charter 配置面 CRUD + 重叠预警 + 效能汇总 + 手动触发巡检；执行器与账本由 runner 服务承担。
  */
 @ApiTags("Employee Duty")
 @ApiBearerAuth()
@@ -59,6 +67,12 @@ import {
   DutyActionConfigDto,
   DutyActionTargetDto,
   DutyActionTemplateDto,
+  DutyPrecheckConfigDto,
+  DutyEffectivenessSnapshotDto,
+  DutyOverlapMatchDto,
+  CheckDutyOverlapResponseDto,
+  DutyCharterEffectivenessItemDto,
+  DutyEffectivenessSummaryDto,
 )
 @UseGuards(JwtAuthGuard)
 @Roles(UserRole.ADMIN)
@@ -91,6 +105,33 @@ export class EmployeeDutyController {
   @ApiOkResponse({ type: DutyCharterListDto })
   list(@Query() query: ListChartersQueryDto): Promise<DutyCharterListDto> {
     return this.dutyService.list(query);
+  }
+
+  @Post("check-overlap")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "检测值守职责重叠预警",
+    description:
+      "基于 Jaccard + bigram 相似度检查草稿或编辑中的职责与现有值守的重叠风险（仅返回预警候选，不硬拦截有意冗余）。",
+  })
+  @ApiOkResponse({ type: CheckDutyOverlapResponseDto })
+  checkOverlap(
+    @Body() dto: CheckDutyOverlapDto,
+  ): Promise<CheckDutyOverlapResponseDto> {
+    return this.dutyService.checkOverlap(dto);
+  }
+
+  @Get("effectiveness")
+  @ApiOperation({
+    summary: "获取值守职责巡检效能与重复风险汇总",
+    description:
+      "汇总各值守职责的巡检轮次、有效产出率、连续无发现次数、自动降级推荐与重复风险计数。",
+  })
+  @ApiOkResponse({ type: DutyEffectivenessSummaryDto })
+  getEffectiveness(
+    @Query() query: DutyEffectivenessQueryDto,
+  ): Promise<DutyEffectivenessSummaryDto> {
+    return this.dutyService.getEffectiveness(query);
   }
 
   @Get(":id")

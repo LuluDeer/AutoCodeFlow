@@ -33,6 +33,10 @@ import {
   AddFolderSessionsDto,
   ListAgentSessionFoldersQueryDto,
 } from "./dto/folder-sessions.dto";
+import {
+  EffectiveSessionFolderContextDto,
+  UpdateAgentSessionFolderContextDto,
+} from "./dto/session-folder-context.dto";
 import { UpdateAgentSessionFolderDto } from "./dto/update-agent-session-folder.dto";
 import {
   AgentSessionFolderListDto,
@@ -74,9 +78,9 @@ export class AgentSessionFoldersController {
   @Post()
   @WriteGuard("agent-session-folders", { scope: "authenticated" })
   @ApiOperation({
-    summary: "创建会话文件夹（私有或团队共享）",
+    summary: "创建会话文件夹（私有或团队共享，支持工作区上下文配置）",
     description:
-      "支持设置名称、scope、色标、图标、关联项目与排序序号；单用户私有文件夹上限 50 个。",
+      "支持设置名称、scope、色标、图标、关联项目、排序序号及可继承上下文配置（追加指令、绑定知识库、默认模型/员工/执行器/工作目录、记忆隔离模式）；单用户私有文件夹上限 50 个。",
   })
   @ApiCreatedResponse({ type: AgentSessionFolderViewDto })
   @ApiBadRequestResponse({
@@ -92,10 +96,44 @@ export class AgentSessionFoldersController {
     return this.folders.create(user, dto);
   }
 
+  @Get(":id/effective-context")
+  @ApiOperation({
+    summary: "获取文件夹解析后的可继承上下文快照",
+    description:
+      "校验属主/团队可见性（越权同形 404），返回文件夹级追加系统指令、绑定知识库、默认模型/员工/执行器/工作目录、记忆隔离模式及 hasContextOverrides 标记，供新会话启动前预览或继承。",
+  })
+  @ApiOkResponse({ type: EffectiveSessionFolderContextDto })
+  @ApiNotFoundResponse({ description: "文件夹不存在或无权访问" })
+  getEffectiveContext(
+    @CurrentUser() user: AuthUser,
+    @Param("id", ParseUuidShapePipe) id: string,
+  ): Promise<EffectiveSessionFolderContextDto> {
+    return this.folders.getEffectiveContext(user, id);
+  }
+
+  @Patch(":id/context")
+  @WriteGuard("agent-session-folders", { scope: "ownership" })
+  @ApiOperation({
+    summary: "更新会话文件夹的可继承工作区上下文配置",
+    description:
+      "专用上下文配置更新入口：仅属主（私有）或属主 / ADMIN（团队）可编辑，写入专用审计日志；非属主同形 404。",
+  })
+  @ApiOkResponse({ type: AgentSessionFolderViewDto })
+  @ApiBadRequestResponse({ description: "上下文配置参数不合法" })
+  @ApiNotFoundResponse({ description: "文件夹不存在或无权操作" })
+  updateContext(
+    @CurrentUser() user: AuthUser,
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: UpdateAgentSessionFolderContextDto,
+  ): Promise<AgentSessionFolderViewDto> {
+    return this.folders.updateContext(user, id, dto);
+  }
+
   @Patch(":id")
   @WriteGuard("agent-session-folders", { scope: "ownership" })
   @ApiOperation({
-    summary: "更新会话文件夹（重命名 / 改色 / 换图标 / 改排序 / 改绑定项目）",
+    summary:
+      "更新会话文件夹（重命名 / 改色 / 换图标 / 改排序 / 改绑定项目 / 上下文配置）",
     description: "仅属主（私有）或属主 / ADMIN（团队）可编辑，非属主同形 404。",
   })
   @ApiOkResponse({ type: AgentSessionFolderViewDto })
