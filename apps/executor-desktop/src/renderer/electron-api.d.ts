@@ -586,8 +586,6 @@ export interface AcfConsoleBridge {
   kbSyncTogglePause: (input: { id: string; paused?: boolean }) => Promise<AcfConsoleResult<unknown>>;
   kbSyncNow: (input?: { id?: string }) => Promise<AcfConsoleResult<unknown>>;
   onKbSyncStatusChanged?: (handler: (payload: unknown) => void) => () => void;
-  /** W31：本机执行器 /health 只读投影（资源/冲突态/权威运行计数）。 */
-  getExecutorHealth?: () => Promise<unknown>;
   employeeAuditResource: (input: {
     resource: 'employee' | 'employee_grant' | 'employee_grant_request';
     resourceId: string;
@@ -799,6 +797,8 @@ export interface ElectronApiBridge {
   // ── 诊断 ──
   exportDiagnosticReport: () => Promise<any>;
   getHealthPanel: () => Promise<any>;
+  /** W31：本机执行器 /health 只读投影（资源/冲突态/权威运行计数）。 */
+  getExecutorHealth?: () => Promise<unknown>;
   // Wave 25 C12：诊断包导出（脱敏 zip，本地保存，不上传）。
   exportDiagnosticsBundle?: () => Promise<
     | { ok: true; data: { saved: boolean; fileName?: string; bytes?: number } }

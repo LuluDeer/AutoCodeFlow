@@ -17562,6 +17562,10 @@ export interface components {
             /** @description 30 天有效期的 refresh token，jti 唯一 */
             refreshToken: string;
         };
+        AutoResumeCandidateDto: {
+            sessionId: string;
+            turn: number;
+        };
         AutoScoreMemoriesDto: {
             /**
              * @description 只算不写库的预览模式
@@ -18736,7 +18740,9 @@ export interface components {
         ConflictPairListDto: {
             items: components["schemas"]["ConflictPairDto"][];
         };
-        ContinueAllAutoResumeDto: Record<string, never>;
+        ContinueAllAutoResumeDto: {
+            candidates?: components["schemas"]["AutoResumeCandidateDto"][] | null;
+        };
         ConvertWorkbenchSessionToSopDto: {
             /**
              * @description 与 commit 时一致的执行节奏（用于服务端确定性重建方案卡）
@@ -20934,7 +20940,9 @@ export interface components {
              */
             triggerSource: "cron" | "manual";
         };
-        DismissAutoResumeDto: Record<string, never>;
+        DismissAutoResumeDto: {
+            sessionId: string;
+        };
         DraftSopDto: {
             bodyMarkdown?: string;
             frontMatterYaml?: string;
@@ -27479,7 +27487,9 @@ export interface components {
              */
             ttlSeconds?: number;
         };
-        ReorderWorkbenchPinsDto: Record<string, never>;
+        ReorderWorkbenchPinsDto: {
+            ids: string[];
+        };
         ReplaceSessionGoalDto: {
             /** @description 已有目标时的期望 revision（CAS 期望值，从 1 起） */
             expectedRevision?: number;

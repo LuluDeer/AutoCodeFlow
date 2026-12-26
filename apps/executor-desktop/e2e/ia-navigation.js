@@ -26,8 +26,15 @@ async function switchToTab(win, tab) {
   const panelId = TAB_PANEL[tab];
   if (!panelId) throw new Error(`未知页签: ${tab}`);
   const target = win.locator(`#${panelId}`);
-  if (await target.isVisible().catch(() => false)) return target;
-  await win.keyboard.press('Control+k');
+  // ShellContent 常驻各页签。DOMContentLoaded 时可能还在等配置和 App 模块，
+  // 此时既不能判定当前页签，也不能向尚未注册快捷键的窗口发 Ctrl+K。
+  await expect(target).toBeAttached({ timeout: 15_000 });
+  if (await target.isVisible()) return target;
+  if (await win.locator('#workbench-panel').isVisible()) {
+    await win.getByTestId('wb-command-palette').click({ timeout: 15_000 });
+  } else {
+    await win.keyboard.press('Control+k');
+  }
   const entry = win.locator(`[data-testid="cc-entry-nav-${tab}"]`);
   await expect(entry).toBeVisible({ timeout: 15_000 });
   await entry.click();

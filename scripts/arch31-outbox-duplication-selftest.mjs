@@ -13,7 +13,7 @@
  *   ① 每个订阅收到的投递次数 == 事件数（正常路径恰一次：双实例 SKIP LOCKED
  *      claim 零重叠 + markFastPathDelivered 快速路径收口不双发）；
  *   ② 投递不丢（at-least-once 下界：收到的 == 期望的，签名头齐备）；
- *   ③ 经 ≥2 个补投扫描周期（OUTBOX_SCAN_INTERVAL_MS=5s）后计数不再增长
+ *   ③ 经 ≥2 个补投扫描周期（12s 稳定窗）及等待全表结清期间，计数不再增长
  *      ——这正是「快速路径收口前每个成功事件会被补投再投一遍」的历史回归锚；
  *   ④ DB 层：event_outbox 全部行 dispatchedAt 已回写（无残留未结行）。
  *
@@ -26,6 +26,7 @@
  * 退出码：全部通过 0；任一失败 1；环境不满足（无 docker）→ 显式 skip 且 0。
  */
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, openSync, closeSync, readFileSync } from 'node:fs';
 import { tmpdir, hostname } from 'node:os';
@@ -37,6 +38,7 @@ import { pickPrivateIPv4 } from "./lib/private-ip.mjs";
 
 const REPO_ROOT = process.cwd();
 const API_DIR = path.join(REPO_ROOT, 'apps', 'admin-api');
+const requireFromApi = createRequire(path.join(API_DIR, 'package.json'));
 
 const DOCKER_MODE = process.env.ARCH31_SKIP_DOCKER !== '1';
 const STAMP = Date.now();
@@ -276,8 +278,28 @@ async function waitDeliveries(perSubExpected, timeoutMs = 60_000) {
   };
 }
 
-function psql(sql) {
-  return run('docker', ['exec', PG_CONTAINER, 'psql', '-U', DB_USER, '-d', DB_NAME, '-tAc', sql]);
+// 与迁移共用 host TCP 连接参数，避免 docker exec 失败时把空 stdout 当作未结数 0。
+async function waitForOutbox(deadline) {
+  const { Client } = requireFromApi('pg');
+  const client = new Client({
+    host: DB_HOST, port: PG_PORT, user: DB_USER, password: DB_PASS, database: DB_NAME,
+    connectionTimeoutMillis: 5_000, query_timeout: 5_000,
+  });
+  try {
+    await client.connect();
+    for (;;) {
+      const { rows } = await client.query(`
+        SELECT "eventType", attempts, count(*)::int AS total,
+               (count(*) FILTER (WHERE "dispatchedAt" IS NULL))::int AS unsettled
+        FROM event_outbox GROUP BY "eventType", attempts ORDER BY "eventType", attempts
+      `);
+      const remaining = deadline - Date.now();
+      if (rows.every((r) => r.unsettled === 0) || remaining <= 0) return rows;
+      await sleep(Math.min(500, remaining));
+    }
+  } finally {
+    await client.end();
+  }
 }
 
 function summary() {
@@ -496,28 +518,32 @@ async function main() {
     deliveries.length > 0 && deliveries.every((d) => /^sha256=[0-9a-f]{64}$/.test(d.signature)),
     `样本=${JSON.stringify(deliveries[0])?.slice(0, 200)}`);
 
-  // ── [6] 稳定窗：≥2 个补投扫描周期后计数不增长（快速路径收口不双发的回归锚）
+  // ── [6] 宽限期内扫描器不会 claim 新行。未匹配订阅的事件（如 agent.session.finished）
+  // 也会入库，且只能靠到期后的扫描结清。先保留原稳定窗，仍有未结才继续等，
+  // 总预算覆盖宽限期 + 两轮扫描 + 余量，等待期间的重复投递同样计入断言。
+  const { OUTBOX_FAST_PATH_GRACE_MS, OUTBOX_SCAN_INTERVAL_MS } = requireFromApi(
+    './dist/modules/event-subscriptions/outbox-dispatcher.service.js',
+  );
+  const deadline = Date.now() + OUTBOX_FAST_PATH_GRACE_MS + 2 * OUTBOX_SCAN_INTERVAL_MS + 2_000;
+  if (!Number.isFinite(deadline)) throw new Error('无法确定 outbox 宽限期及扫描周期');
   const beforeStable = { ...waited };
   await sleep(STABILIZE_MS);
+  const stats = await waitForOutbox(deadline);
   const afterStable = {
     one: deliveries.filter((d) => d.path === '/hooks/one').length,
     two: deliveries.filter((d) => d.path === '/hooks/two').length,
   };
-  ok(`③ 稳定窗（${STABILIZE_MS / 1000}s ≥ 2 个补投周期）后零重复投递（恰一次语义）`,
+  ok(`③ 稳定窗（${STABILIZE_MS / 1000}s ≥ 2 个补投周期）及等待结清期间零重复投递（恰一次语义）`,
     afterStable.one === beforeStable.one && afterStable.two === beforeStable.two,
     `稳定前 one=${beforeStable.one}/two=${beforeStable.two}，稳定后 one=${afterStable.one}/two=${afterStable.two}`);
 
   // ── [7] DB 层：outbox 全部结清 + 重复投递定位诊断 ─────────────────────
-  const unsettled = psql('SELECT count(*) FROM event_outbox WHERE "dispatchedAt" IS NULL;');
-  const totalRows = psql('SELECT count(*) FROM event_outbox;');
-  ok('④ DB 层：event_outbox 全部行 dispatchedAt 已回写（双实例 claim 零残留）',
-    Number(unsettled.stdout?.trim()) === 0,
-    `总行=${totalRows.stdout?.trim()} 未结=${unsettled.stdout?.trim()} stderr=${unsettled.stderr?.slice(0, 120)}`);
-
-  // 诊断：区分「补投重复投递」（行数=事件数、attempts≥2）vs「事件被 emit 两次」
-  // （行数=2×事件数、attempts=1）——按 attempts 聚合打印。
-  console.log('  [诊断] outbox rows total =', (totalRows.stdout || '').trim(),
-    '| attempts 分布:', (psql('SELECT attempts || \'x:\' || count(*) FROM event_outbox GROUP BY attempts ORDER BY attempts;').stdout || '').trim().replace(/\n/g, ' '));
+  const failedRows = stats.filter((r) => r.eventType === 'execution.failed').reduce((n, r) => n + r.total, 0);
+  const unsettled = stats.reduce((n, r) => n + r.unsettled, 0);
+  ok(`④ DB 层：${N_EVENTS} 条 execution.failed 且 event_outbox 全部行 dispatchedAt 已回写（双实例 claim 零残留）`,
+    failedRows === N_EVENTS && unsettled === 0,
+    `execution.failed=${failedRows} 全表未结=${unsettled}`);
+  console.log('  [诊断] outbox 按事件类型及 attempts 分组:', stats);
   console.log('  [诊断] 投递时间线（按执行分组）:');
   const byExec = new Map();
   for (const d of deliveries) {

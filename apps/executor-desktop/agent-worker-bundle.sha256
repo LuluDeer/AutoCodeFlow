@@ -104,6 +104,6 @@ source-digest: b334da81f120ded39b4235a02d578f921cc5c8fd3d2f649d277593a9960689dc
 
 # 2026-12-25（R60 / Wave 23 C15）：main/agent/gui-capability.ts、gui-capability-driver.ts、agent-host.ts
 #   属 worker bundle 输入（gui.selftest.ts 按口径排除）；按维护规则同 commit 重打回填。
-#   回填环境：本机 macOS（node 26 / 同仓锁版 esbuild）。
+# 2026-12-26：按 CI 51955339121 和本机 Node 24 干净安装重打，二者字节一致。
 source-digest: b334da81f120ded39b4235a02d578f921cc5c8fd3d2f649d277593a9960689dc
-669b79bbea0543bf247fddcc841f7e404b0c9b5ea0e801cd881626a3b05fca99  index.js
+fd61421b734bd4d6c5b615c4d2b37e99f79db5c5978e96c0b5e09c57114a0d45  index.js

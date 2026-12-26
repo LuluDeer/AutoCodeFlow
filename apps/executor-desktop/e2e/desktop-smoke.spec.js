@@ -186,6 +186,29 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           'acfConsole.employeeListSessions', 'acfConsole.employeeSendMessage',
           'acfConsole.employeeSessionDetail', 'acfConsole.employeeSetFavorite',
           'acfConsole.employeeSteerSession', 'acfConsole.employeeTaskBoard',
+          // 员工会话：产物、审批、队列、归档、缓存与流式推送。
+          'acfConsole.employeeSessionArtifacts', 'acfConsole.employeeSessionDeliverables',
+          'acfConsole.employeeArtifactPreview', 'acfConsole.employeeArtifactSave', 'acfConsole.employeeArtifactReveal',
+          'acfConsole.employeeSessionApprovals', 'acfConsole.employeeSessionQueue',
+          'acfConsole.employeeSessionContextFolds', 'acfConsole.employeeSessionPopout', 'acfConsole.employeeSessionSearch',
+          'acfConsole.employeeSessionTitleSet', 'acfConsole.employeeSessionTitleRegenerate',
+          'acfConsole.employeeSessionArchiveCreate', 'acfConsole.employeeSessionArchiveList',
+          'acfConsole.employeeSessionArchiveGet', 'acfConsole.employeeSessionArchiveDelete',
+          'acfConsole.employeeSessionCacheGet', 'acfConsole.employeeSessionCachePut', 'acfConsole.employeeSessionCacheClear',
+          'acfConsole.employeeStreamStart', 'acfConsole.employeeStreamStop', 'acfConsole.onEmployeeStreamFrame',
+          // 员工工作台、本机协作与通知。
+          'acfConsole.employeeAuditResource', 'acfConsole.employeeMemories', 'acfConsole.employeeWorkScheduleGet',
+          'acfConsole.employeeTaskBoardUpsert', 'acfConsole.listMyNodes', 'acfConsole.employeeLocalExecutionLookup',
+          'acfConsole.employeeLocalFileAsk', 'acfConsole.employeeLocalFileExcerpt', 'acfConsole.employeeLocalDirectoryAsk',
+          'acfConsole.employeeProactiveReports', 'acfConsole.employeeProactiveMuteGet', 'acfConsole.employeeProactiveMuteSet',
+          'acfConsole.employeeNotificationFeed', 'acfConsole.employeeNotificationSeenGet',
+          'acfConsole.employeeNotificationSeenSet', 'acfConsole.onEmployeeNotificationSeenChanged',
+          // 文件夹同步与快捷键设置属于 acfConsole；随手问窗口操作走独立的 quickAsk 桥。
+          'acfConsole.kbSyncList', 'acfConsole.kbSyncPickAndAdd', 'acfConsole.kbSyncRemove',
+          'acfConsole.kbSyncTogglePause', 'acfConsole.kbSyncNow', 'acfConsole.onKbSyncStatusChanged',
+          'acfConsole.globalShortcutStatus', 'acfConsole.globalShortcutSet',
+          'acfConsole.quickAskShortcutStatus', 'acfConsole.quickAskShortcutSet',
+          'quickAsk', 'quickAsk.clipboardRead', 'quickAsk.togglePin', 'quickAsk.hide', 'quickAsk.expand', 'quickAsk.onExpand',
           'checkForUpdate', 'checkPort', 'clearHistory', 'closeWindow', 'createSession', 'decideApproval', 'deleteAppRelease',
           'deleteSession',
           'downloadUpdate', 'exportConfig', 'exportDiagnosticReport', 'exportExecLog', 'exportTextFile', 'exportSession', 'getNotifierFailure', 'onUpdateNotAvailable', 'getHistoryBefore', 'forkSession', 'getAgentStatus', 'getAutoLaunch',
@@ -216,6 +239,9 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           'setSessionPinned', 'testProvider', 'writeTerminal',
           // R31：本地数据占用 / 缓存清理 / Git worktree / 外部打开工作区文件。
           'getStorageUsage', 'clearStorageCache', 'gitWorktree', 'openWorkspaceFileExternal',
+          // 执行器健康投影、诊断包导出、本地 Agent 混合模型与 Git 检查点。
+          'getExecutorHealth', 'exportDiagnosticsBundle', 'listHybridModels',
+          'listGitCheckpoints', 'diffGitCheckpoint', 'restoreGitCheckpoint',
         ].sort(),
       );
     } finally {
