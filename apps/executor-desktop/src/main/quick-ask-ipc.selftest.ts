@@ -540,11 +540,168 @@ function testClipboardImageOomGuard(): void {
   assert.ok(Buffer.byteLength(resFitRaw.data.dataUrl, 'utf8') <= limit);
 }
 
+async function testPreloadEnvelopesAndColdOpenBuffer(): Promise<void> {
+  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+  const exposedHolder: { api: Record<string, any> | null } = { api: null };
+  const bridgeArgs = loadTranspiledTs(path.join(DESKTOP_ROOT, 'src', 'preload', 'bridge-args.ts'), {});
+  const localAppControlView = loadTranspiledTs(
+    path.join(DESKTOP_ROOT, 'src', 'preload', 'local-app-control-view.ts'),
+    {},
+  );
+  const switchTabBuffer = loadTranspiledTs(
+    path.join(DESKTOP_ROOT, 'src', 'main', 'switch-tab-buffer.ts'),
+    {},
+  );
+  let invokeHandler: (channel: string, ...args: unknown[]) => Promise<unknown> = async () => ({
+    ok: false,
+    error: 'unmocked',
+  });
+  const electronMock: Record<string, unknown> = {
+    contextBridge: {
+      exposeInMainWorld(key: string, api: Record<string, any>) {
+        if (key === 'electronAPI') exposedHolder.api = api;
+      },
+    },
+    ipcRenderer: {
+      sendSync: () => null,
+      on: (channel: string, fn: (...args: unknown[]) => void) => {
+        const list = listeners.get(channel) ?? [];
+        list.push(fn);
+        listeners.set(channel, list);
+      },
+      removeListener: (channel: string, fn: (...args: unknown[]) => void) => {
+        const list = listeners.get(channel) ?? [];
+        listeners.set(channel, list.filter((item) => item !== fn));
+      },
+      invoke: (channel: string, ...args: unknown[]) => invokeHandler(channel, ...args),
+    },
+  };
+  loadTranspiledTs(path.join(DESKTOP_ROOT, 'src', 'preload', 'index.ts'), {
+    electron: electronMock,
+    './bridge-args': bridgeArgs,
+    './local-app-control-view': localAppControlView,
+    '../main/switch-tab-buffer': switchTabBuffer,
+  });
+  const api = exposedHolder.api!;
+  assert.ok(api, 'preload must expose electronAPI');
+
+  // 1) quick-ask:expand 早到缓冲：在 onExpand 订阅前推送的事件不得丢失
+  const earlyPayload = { target: 'local', prompt: 'cold open prompt' };
+  for (const fn of listeners.get('quick-ask:expand') ?? []) {
+    fn({}, earlyPayload);
+  }
+  const received: unknown[] = [];
+  const unsub = api.quickAsk.onExpand((payload: unknown) => received.push(payload));
+  assert.deepStrictEqual(received, [earlyPayload], 'quickAsk.onExpand 必须补投早到缓冲的冷启动载荷');
+  unsub();
+
+  // 2) getWorkspaceGitDiff 单层包络（不再双层 { ok: true, data: { ok: true, data } }）
+  invokeHandler = async (channel) => {
+    assert.strictEqual(channel, 'localAgent:getWorkspaceGitDiff');
+    return { ok: true, data: { path: 'src/a.ts', diff: '@@ -1 +1 @@\n-a\n+b\n', truncated: false, totalLines: 3 } };
+  };
+  const diffRes = await api.getWorkspaceGitDiff({ sessionId: 's1', path: 'src/a.ts' });
+  assert.deepStrictEqual(diffRes, {
+    ok: true,
+    data: { path: 'src/a.ts', diff: '@@ -1 +1 @@\n-a\n+b\n', totalLines: 3 },
+  });
+
+  // 3) revertFile 失败提取 data.reason 且外层 ok 必须为 false（绝不伪装 ok:true）
+  invokeHandler = async () => ({ ok: true, data: { ok: false, reason: 'changed_since_diff' } });
+  const revertFail = await api.revertFile({ sessionId: 's1', seq: 2 });
+  assert.strictEqual(revertFail.ok, false);
+  assert.strictEqual(revertFail.error, 'changed_since_diff');
+  assert.strictEqual(revertFail.reason, 'changed_since_diff');
+
+  invokeHandler = async () => ({ ok: true, data: { ok: true } });
+  const revertOk = await api.revertFile({ sessionId: 's1', seq: 2 });
+  assert.strictEqual(revertOk.ok, true);
+
+  // 4) createTerminalSession / writeTerminal 单层包络
+  invokeHandler = async () => ({ ok: true, data: { ok: false, error: 'too_many_sessions' } });
+  const termFail = await api.createTerminalSession({ sessionId: 's1', workspaceRoot: '/ws' });
+  assert.strictEqual(termFail.ok, false);
+  assert.strictEqual(termFail.error, 'too_many_sessions');
+
+  invokeHandler = async () => ({ ok: true, data: { ok: true, sessionId: 's1' } });
+  const termOk = await api.createTerminalSession({ sessionId: 's1', workspaceRoot: '/ws' });
+  assert.deepStrictEqual(termOk, { ok: true, sessionId: 's1' });
+
+  invokeHandler = async () => ({ ok: true, data: { written: false } });
+  const writeFail = await api.writeTerminal('s1', 'ls\n');
+  assert.strictEqual(writeFail.ok, false);
+  assert.ok(typeof writeFail.error === 'string' && writeFail.error.length > 0);
+}
+
+async function testColdOpenExpandDelivery(): Promise<void> {
+  const { EventEmitter } = await import('node:events');
+  const { pathToFileURL } = await import('node:url');
+  const rendererFile = path.join(DESKTOP_ROOT, 'dist', 'renderer', 'index.html');
+  const sent: Array<{ channel: string; payload: unknown }> = [];
+  let loadedUrl = '';
+  let loading = true;
+  const wc = Object.assign(new EventEmitter(), {
+    isDestroyed: () => false,
+    getURL: () => loadedUrl,
+    isLoading: () => loading,
+    send: (channel: string, payload: unknown) => sent.push({ channel, payload }),
+  });
+  const statusWin = { isDestroyed: () => false, webContents: wc };
+  const handlers = new Map<string, (event: any, ...args: any[]) => any>();
+  const mod = loadTranspiledTs(path.join(DESKTOP_ROOT, 'src', 'main', 'quick-ask-ipc.ts'), {
+    'node:fs': fs,
+    'node:path': path,
+    electron: {
+      app: { getPath: () => os.tmpdir() },
+      BrowserWindow: { getAllWindows: () => [statusWin] },
+      clipboard: { readText: () => '', read: async () => [] },
+      ipcMain: { handle() {}, on() {} },
+      nativeImage: { createFromBuffer: () => ({ isEmpty: () => true, toPNG: () => Buffer.alloc(0) }) },
+    },
+    './ipc-sender-guard': ipcSenderGuard,
+    './ipc-error-sanitize': ipcErrorSanitize,
+    './logger': { info() {}, warn() {}, error() {} },
+    './index': {
+      windowManager: {
+        focusOrOpenStatus() {},
+        getStatusWindow: () => statusWin,
+      },
+    },
+    './window-manager': { resolveRendererIndex: () => rendererFile },
+    './quick-ask-window': {
+      getQuickAskWindow: () => null,
+      hideQuickAskWindow() {},
+      preloadQuickAskWindow() {},
+      toggleQuickAskPin: () => false,
+    },
+    './workbench-local-file-access-reader': localFileReader,
+    './acf-console/employee-local-file-excerpt-pure': excerptPure,
+  });
+  mod.registerQuickAskIpc(
+    { handle: (ch: string, fn: any) => handlers.set(ch, fn), on: () => undefined },
+    { preload: () => undefined },
+  );
+  const expandHandler = handlers.get(mod.QUICK_ASK_EXPAND_CHANNEL);
+  assert.ok(expandHandler, 'must register quickAsk:expand handler');
+  const res = expandHandler({}, { target: 'local', prompt: 'hello cold open' });
+  assert.deepStrictEqual(res, { ok: true, data: { delivered: true } }, '冷启动主窗 URL 为空时不得拒投');
+  assert.strictEqual(sent.length, 0, 'did-finish-load 之前暂缓投递');
+
+  loadedUrl = `${pathToFileURL(rendererFile).href}#workbench`;
+  loading = false;
+  wc.emit('did-finish-load');
+  assert.strictEqual(sent.length, 1, 'did-finish-load 后必须投递 quick-ask:expand');
+  assert.strictEqual(sent[0].channel, 'quick-ask:expand');
+  assert.deepStrictEqual(sent[0].payload, { target: 'local', prompt: 'hello cold open' });
+}
+
 async function main(): Promise<void> {
   await testPreloadFailClosed();
   await testSensitiveDenylistAndSenderGuard();
   testClipboardImageOomGuard();
-  console.log('quick-ask-ipc selftest: all assertions passed (BUG-PLAT-01 + BUG-PLAT-07)');
+  await testPreloadEnvelopesAndColdOpenBuffer();
+  await testColdOpenExpandDelivery();
+  console.log('quick-ask-ipc selftest: all assertions passed (BUG-PLAT-01 + BUG-PLAT-07 + P0/P1 fixes)');
 }
 
 void main().catch((err) => {

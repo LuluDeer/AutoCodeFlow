@@ -17,9 +17,11 @@ import { BrowserWindow, app, nativeTheme, screen, type Rectangle } from 'electro
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { getQuickAskShortcutStatus } from './global-shortcut';
+import { configStore } from './index';
 import log from './logger';
 import { isAllowedNavigation } from './navigation-policy';
-import { windowBackground } from './theme-colors';
+import { resolveStoredTheme } from './theme-bridge';
+import { windowBackground, type ResolvedTheme } from './theme-colors';
 import { installSessionPermissionPolicy, resolveRendererIndex } from './window-manager';
 
 export const QUICK_ASK_HASH = 'quick-ask';
@@ -41,6 +43,25 @@ export type QuickAskBounds = QuickAskWorkArea;
 
 let quickAskWindow: BrowserWindow | null = null;
 let quickAskLifecycleHooked = false;
+let quickAskResolvedTheme: ResolvedTheme | null = null;
+
+function resolveQuickAskInitialTheme(): ResolvedTheme {
+  if (quickAskResolvedTheme !== null) return quickAskResolvedTheme;
+  let storedTheme: unknown;
+  try {
+    storedTheme = configStore?.get?.('theme');
+  } catch {
+    storedTheme = undefined;
+  }
+  return resolveStoredTheme(storedTheme, Boolean(nativeTheme.shouldUseDarkColors));
+}
+
+/** 镜像已解析主题到 Quick-Ask 窗底色；新窗创建时读取同一状态，既有窗立即更新。 */
+export function setQuickAskResolvedTheme(theme: ResolvedTheme): void {
+  quickAskResolvedTheme = theme;
+  const win = quickAskWindow;
+  if (win && !win.isDestroyed()) win.setBackgroundColor(windowBackground(theme));
+}
 
 function rendererBaseUrl(): string | null {
   const raw = process.env.VITE_DEV_SERVER_URL;
@@ -175,7 +196,7 @@ export function ensureQuickAskWindow(): BrowserWindow | null {
   installSessionPermissionPolicy();
 
   const bounds = computeQuickAskBounds(currentCursorWorkArea());
-  const theme = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+  const theme = resolveQuickAskInitialTheme();
   try {
     const win = new BrowserWindow({
       x: bounds.x,

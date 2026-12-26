@@ -28,7 +28,7 @@ import {
   Shield,
   X,
 } from 'lucide-react';
-import { Badge, Button, IconButton, cn } from '../../ui';
+import { Badge, Button, IconButton, Input, cn } from '../../ui';
 import SelectionQuoteToolbar from './SelectionQuoteToolbar';
 import {
   appendQuoteToDraft,
@@ -403,6 +403,7 @@ export default function ConversationPane({
   const [selectedApprovalKey, setSelectedApprovalKey] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<{ sessionId: string; key: string; at: string } | null>(null);
   const [filePickerOpen, setFilePickerOpen] = useState(false);
+  const [filePickerQuery, setFilePickerQuery] = useState('');
   const [copyFeedback, setCopyFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   // R31：activity 开合状态存 window-local LRU 缓存（按 sessionId + activityKey），切会话不丢；
   // 这里只留一个版本号用于写入缓存后触发重渲染。
@@ -480,8 +481,11 @@ export default function ConversationPane({
     onClose: () => setFilePickerOpen(false),
     containerRef: filePickerRef,
     returnFocusRef: addFileRef,
-    initialFocusSelector: 'input[type="checkbox"]:not([disabled])',
+    initialFocusSelector: '[data-testid="wb-file-picker-filter"], input[type="checkbox"]:not([disabled])',
   });
+  usePaneEffect(() => {
+    if (!filePickerOpen) setFilePickerQuery('');
+  }, [filePickerOpen]);
   usePaneEffect(() => {
     const bump = (): void => setFindRuntimeVersion((value) => value + 1);
     conversationFindRuntimeListeners.add(bump);
@@ -1104,7 +1108,16 @@ export default function ConversationPane({
 
   function jumpToLatest(): void {
     const node = scrollRef.current;
-    if (node) node.scrollTop = node.scrollHeight;
+    if (node) {
+      const prefersReduced = typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (typeof node.scrollTo === 'function') {
+        node.scrollTo({ top: node.scrollHeight, behavior: prefersReduced ? 'auto' : 'smooth' });
+      } else {
+        node.scrollTop = node.scrollHeight;
+      }
+    }
     setAtBottom(true);
     setNewCount(0);
   }
@@ -2345,41 +2358,78 @@ export default function ConversationPane({
                             <X className="size-3.5" />
                           </IconButton>
                         </div>
-                        {fileBridge?.filesError ? (
-                          <p className="rounded-lg bg-danger-soft/40 px-2.5 py-1.5 text-ui-xs text-danger" role="alert">
-                            {fileBridge.filesError}
-                          </p>
-                        ) : null}
-                        {fileBridge?.filesLoading ? (
-                          <p className="text-ui-xs text-fg-muted">{lt('localWb2.files.loading')}</p>
-                        ) : null}
-                        {fileBridge && !fileBridge.filesError && !fileBridge.filesLoading && fileBridge.workspaceFiles.length === 0 ? (
-                          <p className="text-ui-xs text-fg-muted">{lt('localWb2.files.empty')}</p>
-                        ) : null}
-                        {fileListMeta.truncated ? (
-                          <p className="text-ui-xs text-fg-muted" role="status" data-testid="wb-file-list-truncated">
-                            {lt('localWb2.files.listTruncated', fileListMeta.shown, fileListMeta.total)}
-                          </p>
-                        ) : null}
-                        <div className="max-h-56 overflow-y-auto space-y-0.5">
-                          {(fileBridge?.workspaceFiles ?? []).map((entry) => (
-                            <label
-                              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-menu-hover"
-                              key={entry.path}
-                            >
-                              <input
-                                type="checkbox"
-                                className="rounded border-border-default accent-accent"
-                                checked={(fileBridge?.selectedPaths ?? []).includes(entry.path)}
-                                aria-label={entry.path}
-                                onChange={() => fileBridge?.toggleFile(entry.path)}
+                        {(() => {
+                          const allFiles = fileBridge?.workspaceFiles ?? [];
+                          const normalizedFilter = filePickerQuery.trim().toLowerCase();
+                          const filteredFiles = normalizedFilter
+                            ? allFiles.filter((entry) => entry.path.toLowerCase().includes(normalizedFilter))
+                            : allFiles;
+                          const isEn = typeof navigator !== 'undefined' && /^en/i.test(navigator.language || '');
+                          const filterPlaceholder = isEn ? 'Filter files by path…' : '按路径筛选文件…';
+                          const noMatchLabel = isEn ? 'No matching files' : '没有匹配的文件';
+                          return (
+                            <>
+                              <Input
+                                type="search"
+                                inputSize="sm"
+                                data-testid="wb-file-picker-filter"
+                                value={filePickerQuery}
+                                placeholder={filterPlaceholder}
+                                aria-label={filterPlaceholder}
+                                className="h-7 text-ui-xs"
+                                onChange={(event) => setFilePickerQuery(event.target.value)}
+                                onKeyDown={(event) => {
+                                  if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return;
+                                  if (event.key === 'Escape' && filePickerQuery) {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    setFilePickerQuery('');
+                                  }
+                                }}
                               />
-                              <span className="truncate font-mono text-ui-xs text-fg-primary" title={entry.path}>
-                                {entry.path}
-                              </span>
-                            </label>
-                          ))}
-                        </div>
+                              {fileBridge?.filesError ? (
+                                <p className="rounded-lg bg-danger-soft/40 px-2.5 py-1.5 text-ui-xs text-danger" role="alert">
+                                  {fileBridge.filesError}
+                                </p>
+                              ) : null}
+                              {fileBridge?.filesLoading ? (
+                                <p className="text-ui-xs text-fg-muted">{lt('localWb2.files.loading')}</p>
+                              ) : null}
+                              {fileBridge && !fileBridge.filesError && !fileBridge.filesLoading && allFiles.length === 0 ? (
+                                <p className="text-ui-xs text-fg-muted">{lt('localWb2.files.empty')}</p>
+                              ) : null}
+                              {fileListMeta.truncated ? (
+                                <p className="text-ui-xs text-fg-muted" role="status" data-testid="wb-file-list-truncated">
+                                  {lt('localWb2.files.listTruncated', fileListMeta.shown, fileListMeta.total)}
+                                </p>
+                              ) : null}
+                              {normalizedFilter && allFiles.length > 0 && filteredFiles.length === 0 ? (
+                                <p className="py-2 text-center text-ui-xs text-fg-muted" role="status" data-testid="wb-file-picker-no-match">
+                                  {noMatchLabel}
+                                </p>
+                              ) : null}
+                              <div className="max-h-56 overflow-y-auto space-y-0.5">
+                                {filteredFiles.map((entry) => (
+                                  <label
+                                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-menu-hover"
+                                    key={entry.path}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      className="rounded border-border-default accent-accent"
+                                      checked={(fileBridge?.selectedPaths ?? []).includes(entry.path)}
+                                      aria-label={entry.path}
+                                      onChange={() => fileBridge?.toggleFile(entry.path)}
+                                    />
+                                    <span className="truncate font-mono text-ui-xs text-fg-primary" title={entry.path}>
+                                      {entry.path}
+                                    </span>
+                                  </label>
+                                ))}
+                              </div>
+                            </>
+                          );
+                        })()}
                       </div>
                     ) : null}
                   </div>

@@ -20,6 +20,8 @@ interface TerminalEntry {
   sessionId: string;
   workspaceRoot: string;
   child: ChildProcessWithoutNullStreams;
+  cols?: number;
+  rows?: number;
 }
 
 const active = new Map<string, TerminalEntry>();
@@ -199,13 +201,11 @@ export function resizeTerminal(sessionId: string, cols: number, rows: number): b
   if (entry.child.stdin.destroyed || !entry.child.stdin.writable) return false;
   const width = Math.max(1, Math.min(500, Math.trunc(cols)));
   const height = Math.max(1, Math.min(500, Math.trunc(rows)));
-  try {
-    // Node 的 socket 没有 SIGWINCH；用 ANSI 同步终端尺寸，PTY 前端据此调整。
-    entry.child.stdin.write(`\u001b[8;${height};${width}t`);
-    return true;
-  } catch {
-    return false;
-  }
+  // 本模块采用 piped stdio（非真实 PTY），不能往 child.stdin 注入原始 ANSI 转义序列
+  // （否则会直接污染 shell 命令输入流）；只钳位并记录终端尺寸。
+  entry.cols = width;
+  entry.rows = height;
+  return true;
 }
 
 export function killTerminal(sessionId: string): boolean {

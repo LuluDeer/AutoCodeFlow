@@ -4,7 +4,16 @@
  * 逐字一致（C1 新增的 employee-attention 共享 store 已同步补进注入表）。
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { cn } from '../../ui';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  cn,
+} from '../../ui';
 import foxImg from '../../assets/acf-fox.png';
 import ModeSwitch from '../../components/shell/ModeSwitch';
 import { useEmployeeAttentionBadge } from '../../components/shell/employee-attention';
@@ -670,6 +679,45 @@ function RailLoadError({ text, retryLabel, testId, onRetry }: {
   );
 }
 
+/** 删除工作区确认模态框（替代阻塞式 window.confirm，复用设计系统 Dialog）。 */
+function WorkspaceDeleteDialog({
+  open,
+  title,
+  description,
+  cancelLabel,
+  confirmLabel,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  title: string;
+  description: string;
+  cancelLabel: string;
+  confirmLabel: string;
+  onClose: () => void;
+  onConfirm: () => void;
+}): React.JSX.Element | null {
+  if (!open) return null;
+  return (
+    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent role="alertdialog" showClose={false} className="max-w-sm p-5" data-testid="wb-workspace-delete-dialog">
+        <DialogHeader className="mb-3 pr-0">
+          <DialogTitle className="text-base">{title}</DialogTitle>
+          <DialogDescription className="text-ui-xs leading-relaxed">{description}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="mt-4">
+          <Button type="button" variant="secondary" size="sm" data-testid="wb-workspace-delete-cancel" onClick={onClose}>
+            {cancelLabel}
+          </Button>
+          <Button type="button" variant="danger" size="sm" data-testid="wb-workspace-delete-confirm" onClick={onConfirm}>
+            {confirmLabel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function SessionRail(props: SessionRailProps): React.JSX.Element {
   const chrome = useShellChrome();
   // C1：数字员工待办角标（共享 store 读 IPC 推送；null = 未知 → 隐藏）。
@@ -754,6 +802,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
       ? (en ? 'Group by project / Group by time (Current: Time)' : '按项目分组 / 按时间分组（当前：按时间）')
       : (en ? 'Group by project / Group by time / Timeline (Current: Timeline)' : '按项目分组 / 按时间分组 / 时间线（当前：时间线）');
   const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [pendingDeleteWorkspace, setPendingDeleteWorkspace] = useState<string | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const localScope = c.state.unreadOnly || c.state.view !== 'all';
   // 主区只知道 query + status。只有这两项仍匹配、左栏局部条件却排空时才给局部恢复。
@@ -783,8 +832,12 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
     void Promise.resolve(api.openWorkspaceFolder({ workspaceRoot: root })).catch(() => undefined);
   }
   function deleteWorkspace(root: string): void {
-    if (typeof window !== 'undefined' && typeof window.confirm === 'function'
-      && !window.confirm(lt('localWb4.rail.workspace.deleteConfirm'))) return;
+    setPendingDeleteWorkspace(root);
+  }
+  function confirmDeleteWorkspace(): void {
+    const root = pendingDeleteWorkspace;
+    if (!root) return;
+    setPendingDeleteWorkspace(null);
     setHiddenWorkspaces((prev) => (prev.includes(root) ? prev : [...prev, root]));
     const api = window.electronAPI;
     if (typeof api?.removeRecentWorkspace === 'function') {
@@ -952,6 +1005,16 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
             onExport={c.core.handleDiagnostics}
           />
         }
+      />
+
+      <WorkspaceDeleteDialog
+        open={pendingDeleteWorkspace !== null}
+        title={lt('localWb4.rail.workspace.delete')}
+        description={lt('localWb4.rail.workspace.deleteConfirm')}
+        cancelLabel={lt('localWb.action.cancel')}
+        confirmLabel={lt('localWb4.rail.workspace.delete')}
+        onClose={() => setPendingDeleteWorkspace(null)}
+        onConfirm={confirmDeleteWorkspace}
       />
     </aside>
   );

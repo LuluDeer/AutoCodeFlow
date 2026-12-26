@@ -18,6 +18,7 @@ import { TrayManager } from './tray';
 import { WindowManager } from './window-manager';
 import { registerIpcHandlers, startHeartbeat, sweepReleasesWithCurrentConfig, openTaskLogFolder } from './ipc-handlers';
 import { registerQuickAskIpc } from './quick-ask-ipc';
+import { setQuickAskResolvedTheme } from './quick-ask-window';
 import { setLocalSessionAttentionHandler } from './local-agent/ipc';
 import { getAutoLaunchEnabled, setAutoLaunchEnabled } from './autolaunch';
 import { initUpdater, setUpdateAvailableNotifier, checkForUpdatesFromTray } from './updater';
@@ -133,16 +134,19 @@ export const windowManager = new WindowManager();
 setEmployeeWindowOpener((input) => windowManager.openEmployeeSessionWindow(input));
 // ⑤ 启动首窗底色：读后端镜像 config.theme 解析；system 跟随 nativeTheme 偏好兜底，
 // 避免显式浅/暗用户重启后首窗边框/首绘闪错色。运行中切换走 theme:apply IPC 即时更新。
-windowManager.setResolvedTheme(
-  resolveStoredTheme(configStore.get('theme'), nativeTheme.shouldUseDarkColors),
-);
-// 工作台底色跟随深浅主题（与四页 windowManager.setResolvedTheme 同轨）。
+const initialResolvedTheme = resolveStoredTheme(configStore.get('theme'), nativeTheme.shouldUseDarkColors);
+windowManager.setResolvedTheme(initialResolvedTheme);
+setWorkbenchResolvedTheme(initialResolvedTheme);
+setQuickAskResolvedTheme(initialResolvedTheme);
+// 系统主题切换时（配置为 system / 未配置），同步扇出到主窗/向导、独立工作台与 Quick-Ask 浮窗。
 nativeTheme.on('updated', () => {
   if (configStore.get('theme') === 'system' || configStore.get('theme') === undefined) {
-    setWorkbenchResolvedTheme(nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
+    const resolved = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+    windowManager.setResolvedTheme(resolved);
+    setWorkbenchResolvedTheme(resolved);
+    setQuickAskResolvedTheme(resolved);
   }
 });
-setWorkbenchResolvedTheme(resolveStoredTheme(configStore.get('theme'), nativeTheme.shouldUseDarkColors));
 // DSK-04：系统通知（任务终态 / 执行器离线）
 export const notifier = new Notifier();
 

@@ -591,11 +591,20 @@ function hashOfUrl(rawUrl: string): string {
   return index >= 0 ? rawUrl.slice(index) : '';
 }
 
+function isTrustedMainRendererUrl(url: string): boolean {
+  if (url === '') return false;
+  if (!isTrustedSenderUrl(url, trustedSenderPolicy())) return false;
+  const hash = hashOfUrl(url);
+  return hash !== '#quick-ask' && hash !== '#employee' && hash !== '#wizard';
+}
+
 /**
  * 主窗口渲染层候选：可信来源 + 主 frame 所在页，排除向导/员工独立窗/quick-ask 自身。
  * 员工独立窗口与主窗口都渲染同一个 entry，靠入口 hash 区分（#employee / #wizard / #quick-ask）。
+ * 冷启动场景下 `focusOrOpenStatus()` 刚创建主状态窗时 `wc.getURL()` 仍为空串，此时允许命中
+ * 主状态窗并在 `did-finish-load` 后再二次校验 URL 后投递。
  */
-function isMainRendererWindow(win: BrowserWindow): boolean {
+function isMainRendererWindow(win: BrowserWindow, statusWin: BrowserWindow | null): boolean {
   if (win.isDestroyed()) return false;
   const wc = win.webContents;
   if (wc.isDestroyed()) return false;
@@ -605,10 +614,10 @@ function isMainRendererWindow(win: BrowserWindow): boolean {
   } catch {
     return false;
   }
-  if (url === '') return false;
-  if (!isTrustedSenderUrl(url, trustedSenderPolicy())) return false;
-  const hash = hashOfUrl(url);
-  return hash !== '#quick-ask' && hash !== '#employee' && hash !== '#wizard';
+  if (url === '') {
+    return statusWin !== null ? win === statusWin : wc.isLoading();
+  }
+  return isTrustedMainRendererUrl(url);
 }
 
 function sendExpandToWindow(win: BrowserWindow, payload: QuickAskExpandPayload): boolean {
@@ -616,10 +625,24 @@ function sendExpandToWindow(win: BrowserWindow, payload: QuickAskExpandPayload):
   const wc = win.webContents;
   if (wc.isDestroyed()) return false;
   const send = (): void => {
-    if (!wc.isDestroyed()) wc.send(QUICK_ASK_EXPAND_EVENT, payload);
+    if (win.isDestroyed() || wc.isDestroyed()) return;
+    let loadedUrl = '';
+    try {
+      loadedUrl = wc.getURL();
+    } catch {
+      return;
+    }
+    if (!isTrustedMainRendererUrl(loadedUrl)) return;
+    wc.send(QUICK_ASK_EXPAND_EVENT, payload);
   };
   try {
-    if (wc.isLoading()) {
+    let currentUrl = '';
+    try {
+      currentUrl = wc.getURL();
+    } catch {
+      currentUrl = '';
+    }
+    if (wc.isLoading() || currentUrl === '') {
       wc.once('did-finish-load', send);
     } else {
       send();
@@ -635,10 +658,14 @@ function sendExpandToWindow(win: BrowserWindow, payload: QuickAskExpandPayload):
 
 function defaultNotifyRenderer(payload: QuickAskExpandPayload): boolean {
   const quickAskWin = getQuickAskWindow();
+  const statusWin =
+    typeof windowManager?.getStatusWindow === 'function' ? windowManager.getStatusWindow() : null;
+  const candidates = new Set<BrowserWindow>(BrowserWindow.getAllWindows());
+  if (statusWin && !statusWin.isDestroyed()) candidates.add(statusWin);
   let delivered = false;
-  for (const win of BrowserWindow.getAllWindows()) {
+  for (const win of candidates) {
     if (win === quickAskWin) continue;
-    if (!isMainRendererWindow(win)) continue;
+    if (!isMainRendererWindow(win, statusWin)) continue;
     if (sendExpandToWindow(win, payload)) delivered = true;
   }
   return delivered;

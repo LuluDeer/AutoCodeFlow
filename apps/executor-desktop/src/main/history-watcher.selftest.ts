@@ -249,6 +249,38 @@ async function main(): Promise<void> {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
+  // ── 7. FSWatcher emit('error') 不崩主进程，自动回收旧句柄并在重试后恢复 ──
+  {
+    const dir = tmpDir('acf-hw-err-');
+    const metaDir = path.join(dir, 'meta');
+    fs.mkdirSync(metaDir, { recursive: true });
+    const clock = fakeClock();
+    const { EventEmitter } = await import('node:events');
+    const created: Array<InstanceType<typeof EventEmitter> & { closed: boolean; close: () => void }> = [];
+    const w = new HistoryWatcher({
+      onChange: () => {},
+      watchImpl: () => {
+        const h = Object.assign(new EventEmitter(), {
+          closed: false,
+          close() { this.closed = true; },
+        });
+        created.push(h);
+        return h;
+      },
+      schedule: clock.schedule,
+      cancel: clock.cancel,
+    });
+    w.start(metaDir);
+    ok(created.length === 1 && w.isActive(), 'FSWatcher error 前置：已挂上 watch');
+    // 若未挂 error 监听，EventEmitter.emit('error', ...) 会直接同步抛异常崩进程。
+    created[0].emit('error', new Error('EPERM: simulated watch error'));
+    ok(created[0].closed === true && !w.isActive(), '收到 FSWatcher error 后安全关闭旧柄且 isActive=false');
+    clock.advance(HISTORY_WATCH_RETRY_MS);
+    ok(created.length === 2 && w.isActive(), 'RETRY_MS 后自动重建新 watch 句柄恢复');
+    w.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
   console.log(`\n${passCount} assertions passed`);
 }
 

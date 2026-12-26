@@ -31,6 +31,9 @@ export interface NavItem {
  */
 export const TAB_ORDER: Tab[] = ['workbench', 'status', 'logs', 'history', 'apps', 'console', 'config', 'employee'];
 
+/** 执行器侧栏实际渲染的页签顺序（不含顶部 ModeSwitch 承载的 workbench / employee）。 */
+export const SIDEBAR_TAB_ORDER: readonly Tab[] = ['status', 'logs', 'history', 'apps', 'console', 'config'];
+
 /** 窄窗断点：≤1100px 侧栏自动收成图标轨（用户仍可手动展开）。 */
 export const NARROW_SIDEBAR_MAX = 1100;
 

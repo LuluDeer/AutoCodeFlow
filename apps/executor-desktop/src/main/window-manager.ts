@@ -451,11 +451,6 @@ export class WindowManager {
   private closeTipPending = false;
   /** TR-07：before-quit 后所有 close 一律放行，绝不把退出流程拦死。 */
   private appQuitting = false;
-  /** TR-07：向导窗正在构造（browser-window-created 同步触发时用于跳过教育）。 */
-  private creatingWizardWindow = false;
-  /** C12：员工独立窗口正在构造（同上；独立窗口的关闭是「收起一个会话窗」而不是
-   *  「最小化到托盘」，弹一次性关闭教育只会把再开——关的验收路径挡住）。 */
-  private creatingEmployeeWindow = false;
 
   constructor() {
     // index.ts 的 before-quit 会 preventDefault 并异步停机；只要事件一到就
@@ -463,16 +458,11 @@ export class WindowManager {
     app.on('before-quit', () => {
       this.appQuitting = true;
     });
-    // TR-07：状态窗（StatusWindow 所在 BrowserWindow）与工作台主窗都从同一
-    // 入口挂关闭教育；向导窗按口径不参与。browser-window-created 在
-    // `new BrowserWindow` 内同步触发，用 creatingWizardWindow 标志区分
-    // （此时 this.wizardWindow 尚未赋值）。
-    app.on('browser-window-created', (_event, win) => {
-      if (this.creatingWizardWindow) return;
-      // C12：员工独立窗口同样跳过（向导与独立窗口都不是「唯一主窗」）。
-      if (this.creatingEmployeeWindow) return;
-      this.installCloseEducation(win);
-    });
+  }
+
+  /** 只读获取当前主状态窗（供 quick-ask 冷启动展开定位，未创建/已销毁返回 null）。 */
+  getStatusWindow(): BrowserWindow | null {
+    return this.statusWindow && !this.statusWindow.isDestroyed() ? this.statusWindow : null;
   }
 
   /**
@@ -500,13 +490,14 @@ export class WindowManager {
     return this.closeTipShown;
   }
 
-  /** 记录「已教育」到主进程文件 + 镜像渲染层 localStorage（两处同一事实）。 */
+  /** 记录「已教育」到主进程文件 + 镜像主状态窗渲染层 localStorage（两处同一事实）。 */
   private markCloseTipShown(): void {
     this.closeTipShown = true;
     this.closeTipMarkerLoaded = true;
     writeCloseTipMarkerFile();
-    for (const target of BrowserWindow.getAllWindows()) {
-      void this.writeRendererCloseTipShown(target);
+    // 仅向主状态窗镜像，绝不向 quickAskWindow 或远端 workbenchWindow 注入 executeJavaScript。
+    if (this.statusWindow && !this.statusWindow.isDestroyed()) {
+      void this.writeRendererCloseTipShown(this.statusWindow);
     }
   }
 
@@ -626,7 +617,6 @@ export class WindowManager {
     const winW = Math.min(660, workArea.width);
     const winH = Math.min(780, workArea.height);
 
-    this.creatingWizardWindow = true;
     this.wizardWindow = new BrowserWindow({
       width: winW,
       height: winH,
@@ -642,7 +632,6 @@ export class WindowManager {
       backgroundColor: windowBackground(this.resolvedTheme),
       webPreferences: sharedWebPreferences(),
     });
-    this.creatingWizardWindow = false;
 
     showWhenReady(this.wizardWindow);
     // SEC-DSK-01：导航/弹窗/webview 守卫（每个窗口都必须挂）
@@ -800,7 +789,6 @@ export class WindowManager {
     const y = Math.min(Math.max(centered.y + offset, workArea.y), workArea.y + workArea.height - height);
 
     let win: BrowserWindow;
-    this.creatingEmployeeWindow = true;
     try {
       win = new BrowserWindow({
         width,
@@ -820,8 +808,6 @@ export class WindowManager {
     } catch (error) {
       log.warn('Employee session window failed to create:', error);
       return null;
-    } finally {
-      this.creatingEmployeeWindow = false;
     }
 
     // SEC-DSK-01：导航/弹窗/webview 守卫（每个窗口都必须挂）
@@ -920,8 +906,9 @@ export class WindowManager {
     win.on('maximize', () => win.webContents.send('window:maximize-change', true));
     win.on('unmaximize', () => win.webContents.send('window:maximize-change', false));
     win.on('close', () => { if (!win.isDestroyed()) persistWindowState(win); });
-    // TR-07：本窗（状态页/主窗）的 close 教育由构造函数里的
-    // browser-window-created 统一挂载（此处不得重复 install，否则 close 会双跑）。
+    // TR-07：仅对主状态窗安装一次性关闭教育，避免拦截 quickAskWindow、远端
+    // workbenchWindow、向导窗或员工独立窗，也不向非主窗注入 executeJavaScript。
+    this.installCloseEducation(win);
     // 拖动 / 缩放防抖落盘（400ms）；关闭时再补一次全量持久化。
     const schedulePersist = () => {
       if (this.persistTimer) clearTimeout(this.persistTimer);
@@ -935,14 +922,15 @@ export class WindowManager {
     win.on('resize', schedulePersist);
     // ④ 多显示器稳健性：拔屏 / 改缩放分辨率后，若窗口整体落到黑屏区域，
     // 重新钳回主屏工作区可见范围（纯可见性判定在 window-bounds）。
-    screen.on('display-metrics-changed', () => {
+    const onDisplayMetricsChanged = () => {
       if (win.isDestroyed()) return;
       const rect = win.getNormalBounds();
       if (!intersectsAnyDisplay(rect, currentDisplays())) {
         const primary = screen.getPrimaryDisplay().workArea;
         win.setBounds(centerInArea(primary, Math.min(rect.width, primary.width), Math.min(rect.height, primary.height)));
       }
-    });
+    };
+    screen.on('display-metrics-changed', onDisplayMetricsChanged);
     // SEC-DSK-01：导航/弹窗/webview 守卫（每个窗口都必须挂）
     hardenWindow(this.statusWindow);
     const initialTab = this.pendingInitialTab ?? 'main';
@@ -969,7 +957,14 @@ export class WindowManager {
     // UIAUD-B1-P1-1：崩溃恢复——status/config/history/apps 四页共享本窗口，
     // 重载入口页后由渲染层 localStorage 恢复上次停留的 Tab。
     installRendererCrashRecovery(this.statusWindow, 'status', initialTab);
-    this.statusWindow.on('closed', () => { this.statusWindow = null; });
+    win.on('closed', () => {
+      screen.removeListener('display-metrics-changed', onDisplayMetricsChanged);
+      if (this.persistTimer) {
+        clearTimeout(this.persistTimer);
+        this.persistTimer = null;
+      }
+      if (this.statusWindow === win) this.statusWindow = null;
+    });
     log.info('Status window opened');
   }
 

@@ -1,6 +1,7 @@
 /** AcfConsole 登录区：凭据输入、提交门禁、原位错误与登录中状态。 */
 import React from 'react';
-import { Lock, LogIn } from 'lucide-react';
+import { Eye, EyeOff, Lock, LogIn } from 'lucide-react';
+import { getRendererLocale } from '../../i18n';
 import { Button, Card, Field, Input } from '../../ui';
 import { ErrorBar, t } from './shared';
 
@@ -47,6 +48,8 @@ export function writeRememberedUsername(value: string, remember: boolean, store?
 }
 
 const rememberLabel = t('acfConsole.login.rememberUsername');
+const USERNAME_INPUT_ID = 'acfc-login-username';
+const PASSWORD_INPUT_ID = 'acfc-login-password';
 
 export interface LoginPanelProps {
   username: string;
@@ -75,6 +78,26 @@ export default function LoginPanel({
   onSubmit,
   onRetry,
 }: LoginPanelProps): React.JSX.Element {
+  const [showPassword, setShowPassword] = React.useState(false);
+  const usernameRef = React.useRef<HTMLInputElement | null>(null);
+  const passwordRef = React.useRef<HTMLInputElement | null>(null);
+  const initialFocusedRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (initialFocusedRef.current || sessionLoading) return;
+    initialFocusedRef.current = true;
+    if (username.trim()) {
+      passwordRef.current?.focus();
+    } else {
+      usernameRef.current?.focus();
+    }
+  }, [sessionLoading, username]);
+
+  const isEn = getRendererLocale() === 'en';
+  const passwordToggleLabel = showPassword
+    ? (isEn ? 'Hide password' : '隐藏密码')
+    : (isEn ? 'Show password' : '显示密码');
+
   return (
     <Card elevated className="p-6 shadow-sm">
       <form
@@ -89,8 +112,10 @@ export default function LoginPanel({
           <h2 className="text-sm font-semibold tracking-tight text-fg-primary">{t('acfConsole.login.title')}</h2>
         </div>
 
-        <Field label={t('acfConsole.login.username')}>
+        <Field label={t('acfConsole.login.username')} htmlFor={USERNAME_INPUT_ID}>
           <Input
+            id={USERNAME_INPUT_ID}
+            ref={usernameRef}
             autoComplete="username"
             value={username}
             placeholder={t('acfConsole.login.usernamePlaceholder')}
@@ -99,15 +124,34 @@ export default function LoginPanel({
           />
         </Field>
 
-        <Field label={t('acfConsole.login.password')}>
-          <Input
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            placeholder={t('acfConsole.login.passwordPlaceholder')}
-            onChange={(e) => onPasswordChange(e.target.value)}
-            disabled={submitting}
-          />
+        <Field label={t('acfConsole.login.password')} htmlFor={PASSWORD_INPUT_ID}>
+          <div className="relative">
+            <Input
+              id={PASSWORD_INPUT_ID}
+              ref={passwordRef}
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
+              value={password}
+              placeholder={t('acfConsole.login.passwordPlaceholder')}
+              onChange={(e) => onPasswordChange(e.target.value)}
+              disabled={submitting}
+              className="pr-8"
+            />
+            <button
+              type="button"
+              data-testid="acfc-password-toggle"
+              aria-label={passwordToggleLabel}
+              aria-pressed={showPassword}
+              title={passwordToggleLabel}
+              disabled={submitting}
+              onClick={() => setShowPassword((prev) => !prev)}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-6 items-center justify-center rounded-sm text-fg-muted hover:bg-subtle hover:text-fg-primary transition-colors cursor-pointer disabled:pointer-events-none disabled:opacity-40"
+            >
+              {showPassword
+                ? <EyeOff className="size-3.5" aria-hidden="true" />
+                : <Eye className="size-3.5" aria-hidden="true" />}
+            </button>
+          </div>
         </Field>
 
         <label className="inline-flex items-center gap-2 text-xs text-fg-secondary cursor-pointer select-none">

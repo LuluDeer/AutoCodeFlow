@@ -82,6 +82,8 @@ import { sanitizeConfigInput } from './config-sanitize';
 import { evaluateConfigWritePolicy } from './config-write-policy';
 import { testAdminApiConnection } from './connection-probe';
 import { parseThemeMode, registerThemeHandlers } from './theme-bridge';
+import { setQuickAskResolvedTheme } from './quick-ask-window';
+import { setWorkbenchResolvedTheme } from './workbench-window';
 // P3-5：config:save 的 workDir 落盘前校验（纯决策层，注入 fs 可自检）。
 import { validateWorkDirForSave } from './config-recovery';
 // 拓展包「配置导入/导出 + 执行日志导出」：纯函数层（文件名/导入解析/掩码
@@ -811,8 +813,16 @@ async function handleFileExportText(input: unknown) {
 export function registerIpcHandlers(): void {
   // W31-C1/C2/C3：本机执行器 /health 的只读投影（诊断通道；渲染层不自己发 HTTP）。
   registerExecutorHealthIpcHandlers(ipcMain, createExecutorHealthRuntimeDeps());
-  // ⑤ 主题双通道（apply 运行中镜像 / save 后端落盘）外提至 theme-bridge。
-  registerThemeHandlers(ipcMain, { setResolvedTheme: (t) => windowManager.setResolvedTheme(t), saveThemeConfig: (t) => configStore.save({ theme: t }) });
+  // ⑤ 主题双通道（apply 运行中镜像 / save 后端落盘）外提至 theme-bridge；
+  // 扇出到主窗/向导（windowManager）、独立工作台（workbench-window）与 Quick-Ask 浮窗。
+  registerThemeHandlers(ipcMain, {
+    setResolvedTheme: (t) => {
+      windowManager.setResolvedTheme(t);
+      setWorkbenchResolvedTheme(t);
+      setQuickAskResolvedTheme(t);
+    },
+    saveThemeConfig: (t) => configStore.save({ theme: t }),
+  });
 
   // P3 首帧防闪：preload 在页面脚本执行前**同步**取一次 config.theme 快照。
   // 只读三态、零参数、经 parseThemeMode 归一——不把整份 config（含 token 掩码等）

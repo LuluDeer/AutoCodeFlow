@@ -14,10 +14,17 @@
  * EmployeeList（+DiscoverPanel）/ EmployeeCenter / EmployeeDrawer，
  * 共享小件在 shared；本文件只做组装与登录门禁。
  */
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Users } from 'lucide-react';
 import { WorkbenchEmptyState } from '@autocodeflow/workbench-ui';
+import { getRendererLocale } from '../i18n';
 import { requestTabSwitch } from '../tab-switch';
+import {
+  DESKTOP_EMPLOYEE_PREFILL_EVENT,
+  drainPendingEmployeePrefill,
+  requestWorkbenchPrefill,
+  type PrefillPromptDetail,
+} from '../components/shell/desktop-workstation-events';
 import { Button, Spinner } from '../ui';
 import EmployeeCenter from './EmployeeCenter';
 import EmployeeDrawer from './EmployeeDrawer';
@@ -45,9 +52,43 @@ export interface EmployeeModuleProps {
 
 export default function EmployeeModule({ active = false }: EmployeeModuleProps): React.JSX.Element {
   const desk = useEmployeeDesk(active);
+  const [unauthedDiagnosticPrompt, setUnauthedDiagnosticPrompt] = useState<string | null>(null);
   // C10：快捷键事件监听只注册一次，读取最新 desk 状态/方法，避免闭包过期。
   const deskRef = useRef(desk);
   deskRef.current = desk;
+
+  // Wave 50: receive diagnostic / NL-fallback prompt prefills from SmartErrorDetectorBanner & nl-intent-router.
+  useEffect(() => {
+    const applyPrefill = (detail: PrefillPromptDetail | null): void => {
+      if (!detail?.prompt) return;
+      const current = deskRef.current;
+      if (current.auth === 'unauthed') {
+        setUnauthedDiagnosticPrompt(detail.prompt);
+        return;
+      }
+      setUnauthedDiagnosticPrompt(null);
+      if (!current.selectedId && current.mine.data && current.mine.data.length > 0) {
+        current.selectEmployee(current.mine.data[0].employeeId);
+      }
+      current.newSession();
+      current.setDraft(detail.prompt);
+    };
+
+    if (active && desk.auth !== 'unknown') {
+      applyPrefill(drainPendingEmployeePrefill());
+    }
+
+    const onPrefill = (event: Event): void => {
+      const detail = (event as CustomEvent<PrefillPromptDetail | undefined>).detail ?? null;
+      if (!detail?.prompt) return;
+      if (deskRef.current.auth === 'unknown') return;
+      // Consume buffer so we don't apply twice when auth transitions.
+      drainPendingEmployeePrefill();
+      applyPrefill(detail);
+    };
+    window.addEventListener(DESKTOP_EMPLOYEE_PREFILL_EVENT, onPrefill);
+    return () => window.removeEventListener(DESKTOP_EMPLOYEE_PREFILL_EVENT, onPrefill);
+  }, [active, desk.auth, desk.mine.data]);
 
   useEffect(() => {
     const onShortcut = (event: Event) => {
@@ -156,9 +197,27 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
             description={tEmployee('employee.auth.description')}
           />
           {authError ? <p className="text-ui-xs text-danger">{authError}</p> : null}
-          <Button type="button" variant="primary" size="sm" onClick={() => requestTabSwitch('console')}>
-            {tEmployee('employee.auth.goConsole')}
-          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button type="button" variant="primary" size="sm" onClick={() => requestTabSwitch('console')}>
+              {tEmployee('employee.auth.goConsole')}
+            </Button>
+            {unauthedDiagnosticPrompt ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="employee-fallback-workbench-diagnose"
+                onClick={() => {
+                  const prompt = unauthedDiagnosticPrompt;
+                  setUnauthedDiagnosticPrompt(null);
+                  requestWorkbenchPrefill({ prompt, source: 'employee-unauthed-fallback' });
+                  requestTabSwitch('workbench');
+                }}
+              >
+                {getRendererLocale() === 'en' ? 'Diagnose in Local Workbench' : '改用本地工作台诊断'}
+              </Button>
+            ) : null}
+          </div>
         </div>
       ) : (
         <>

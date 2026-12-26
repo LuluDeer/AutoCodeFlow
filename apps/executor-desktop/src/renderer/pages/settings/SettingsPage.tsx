@@ -81,15 +81,17 @@ function ConnectionStatusPill({ state }: { state: ReturnType<typeof useConfigSta
  * - 偏好开关即时保存；运维/网络/校验项通过底部悬浮保存岛显式确认
  */
 export default function SettingsPage({
+  active: pageActive = true,
   sidebarWidth,
   onSidebarWidthResize,
   onSidebarWidthReset,
 }: {
+  active?: boolean;
   sidebarWidth?: number;
   onSidebarWidthResize?: (delta: number) => void;
   onSidebarWidthReset?: () => void;
 }) {
-  const state = useConfigState();
+  const state = useConfigState(pageActive);
   const chrome = useShellChrome();
   const scope = useSettingsScope(state.t);
   const { t, active } = state;
@@ -149,7 +151,7 @@ export default function SettingsPage({
           role="region"
           aria-labelledby="settings-section-title"
           className={cn(
-            'cfg-scroll flex min-h-0 flex-1 flex-col',
+            'cfg-scroll acf-fade-up flex min-h-0 flex-1 flex-col',
             isFullHeightPane ? 'overflow-hidden' : 'overflow-y-auto',
           )}
           ref={(node) => {

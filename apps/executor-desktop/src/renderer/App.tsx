@@ -7,6 +7,10 @@ import { drainPendingEmployeePopoutOpen, queueEmployeePopoutOpen } from './emplo
 import QuickAskOverlay from './pages/QuickAskOverlay';
 import { isQuickAskRouteHash, subscribeQuickAskExpand } from './quick-ask-api';
 import {
+  requestEmployeePrefill,
+  requestWorkbenchPrefill,
+} from './components/shell/desktop-workstation-events';
+import {
   WORKBENCH_FOCUS_SESSION_EVENT,
   useWorkbenchAttention,
 } from './local-agent/useWorkbenchAttention';
@@ -26,6 +30,7 @@ import {
 import {
   NAV_ITEMS,
   NARROW_SIDEBAR_MAX,
+  SIDEBAR_TAB_ORDER,
   SIDEBAR_WIDTH,
   TAB_ORDER,
   clampSidebarWidth,
@@ -449,10 +454,11 @@ function MainWindow() {
   useAppWindowGlobalShortcuts(globalShortcutStateRef, shortcutBindingsRef, setPaletteOpen, setManualOverride);
   useAppWindowDaemonStatus(setDaemonOnline);
   useAppTabSwitchListener(setTab);
-  // W42 DESK-1：快捷提问窗「在主工作台打开」的展开通知（切页签 + 定位会话）。
+  // W42 DESK-1：快捷提问窗「在主工作台打开」的展开通知（切页签 + 定位会话 + 预填提示词）。
   useEffect(
     () =>
       subscribeQuickAskExpand((detail) => {
+        const prompt = typeof detail.prompt === 'string' ? detail.prompt.trim() : '';
         if (detail.target === 'employee') {
           setTab('employee');
           if (detail.sessionId) {
@@ -464,6 +470,9 @@ function MainWindow() {
               window.requestAnimationFrame(() => drainPendingEmployeePopoutOpen());
             });
           }
+          if (prompt) {
+            requestEmployeePrefill({ prompt, source: 'quick-ask' });
+          }
           return;
         }
         setTab('workbench');
@@ -472,6 +481,9 @@ function MainWindow() {
           window.requestAnimationFrame(() => {
             window.requestAnimationFrame(() => drainPendingWorkbenchFocus());
           });
+        }
+        if (prompt) {
+          requestWorkbenchPrefill({ prompt, source: 'quick-ask' });
         }
       }),
     [setTab],
@@ -521,16 +533,23 @@ function MainWindow() {
   }
 
   const onNavKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const idx = TAB_ORDER.indexOf(tab);
+    const targetId = e.target instanceof HTMLElement
+      ? e.target.closest<HTMLElement>('[role="tab"]')?.id
+      : undefined;
+    const focusedTab = targetId
+      ? SIDEBAR_TAB_ORDER.find((key) => `${key}-tab` === targetId)
+      : undefined;
+    const currentTab = focusedTab ?? (SIDEBAR_TAB_ORDER.includes(tab) ? tab : SIDEBAR_TAB_ORDER[0]);
+    const idx = SIDEBAR_TAB_ORDER.indexOf(currentTab);
     let next: Tab | null = null;
     if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-      next = TAB_ORDER[(idx + 1) % TAB_ORDER.length];
+      next = SIDEBAR_TAB_ORDER[(idx + 1) % SIDEBAR_TAB_ORDER.length];
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
-      next = TAB_ORDER[(idx - 1 + TAB_ORDER.length) % TAB_ORDER.length];
+      next = SIDEBAR_TAB_ORDER[(idx - 1 + SIDEBAR_TAB_ORDER.length) % SIDEBAR_TAB_ORDER.length];
     } else if (e.key === 'Home') {
-      next = TAB_ORDER[0];
+      next = SIDEBAR_TAB_ORDER[0];
     } else if (e.key === 'End') {
-      next = TAB_ORDER[TAB_ORDER.length - 1];
+      next = SIDEBAR_TAB_ORDER[SIDEBAR_TAB_ORDER.length - 1];
     }
     if (next) {
       e.preventDefault();

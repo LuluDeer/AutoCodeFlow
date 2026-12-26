@@ -141,6 +141,15 @@ export default function ModeSwitch({
     const next = MODES[(activeIndex + MODES.length + delta) % MODES.length];
     onSelect(next);
     buttons.current[MODES.indexOf(next)]?.focus();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (typeof document === 'undefined') return;
+        const nextBtn = document.querySelector<HTMLButtonElement>(
+          `[data-testid="mode-switch-${next}"]`,
+        );
+        if (typeof nextBtn?.focus === 'function') nextBtn.focus();
+      });
+    }
   }
 
   return (

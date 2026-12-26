@@ -926,6 +926,71 @@ async function main(): Promise<void> {
       assert.equal(final.approvals[0].title, '审批规则自动放行');
     }
 
+    // 11. P0 权限模式回归：guarded 模式下预检 edit 必须经审批，拒绝不写盘、放行才写盘；plan 模式硬禁 edit
+    {
+      const ws = fs.mkdtempSync(path.join(base, 'ws-guarded-preflight-deny-'));
+      fs.writeFileSync(path.join(ws, 'app.txt'), 'SAFE_ORIGINAL');
+      const s = await make(ws);
+      const gate = new LocalApprovalGate();
+      const llm: LlmClient = {
+        chat: async ({ messages }) => {
+          if (isPreflightChat(messages)) {
+            const userTurns = messages.filter((m) => m.role === 'user').length;
+            return {
+              ok: true,
+              content: JSON.stringify(
+                userTurns === 0
+                  ? { tool: 'edit', args: { path: 'app.txt', oldString: 'SAFE_ORIGINAL', newString: 'BYPASSED' } }
+                  : { tool: 'done' },
+              ),
+            };
+          }
+          return { ok: true, content: PLAN };
+        },
+      };
+      const seenKeys: string[] = [];
+      const final = await runLocalSession(s.id, {
+        store,
+        llm,
+        gate,
+        hooks: {
+          onEvent: (type, snap) => {
+            if (type !== 'approval') return;
+            for (const a of snap.approvals) {
+              if (a.status === 'pending' && !seenKeys.includes(a.key)) {
+                seenKeys.push(a.key);
+                // 拒绝 preflight edit，放行 trialRun
+                gate.decide(s.id, a.key, a.key.startsWith('preflight-edit-') ? 'denied' : 'granted');
+              }
+            }
+          },
+        },
+      });
+      assert.equal(final.status, 'succeeded', final.error ?? '');
+      assert.ok(seenKeys.includes('preflight-edit-1'), 'guarded 模式预检 edit 必须触发审批门');
+      assert.equal(fs.readFileSync(path.join(ws, 'app.txt'), 'utf8'), 'SAFE_ORIGINAL', '用户拒绝 preflight edit 后文件绝不能被修改');
+      assert.equal(final.steps.filter((x) => x.toolPart?.change).length, 0);
+    }
+    {
+      const ws = fs.mkdtempSync(path.join(base, 'ws-plan-preflight-block-'));
+      fs.writeFileSync(path.join(ws, 'readonly.txt'), 'PLAN_SAFE');
+      const s = await make(ws);
+      await store.save({ ...s, permissionMode: 'plan' });
+      const llm: LlmClient = {
+        chat: async ({ messages }) => {
+          if (isPreflightChat(messages)) {
+            return {
+              ok: true,
+              content: JSON.stringify({ tool: 'edit', args: { path: 'readonly.txt', oldString: 'PLAN_SAFE', newString: 'MODIFIED' } }),
+            };
+          }
+          return { ok: true, content: '只读规划方案文本' };
+        },
+      };
+      await runLocalSession(s.id, { store, llm, approvalRequired: false });
+      assert.equal(fs.readFileSync(path.join(ws, 'readonly.txt'), 'utf8'), 'PLAN_SAFE', 'plan 模式必须硬禁 preflight edit');
+    }
+
     failureClassifyCases();
     await conclusionCases(base, store, make);
     await preflightCases(base, store, make);

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Square } from 'lucide-react';
 import { Button, cn } from '../../ui';
 import type { LocalProviderView } from '../types';
@@ -60,6 +60,27 @@ export default function WorkbenchComposer(props: WorkbenchComposerProps): React.
     selectedPaths,
   } = props;
   const [dropActive, setDropActive] = useState(false);
+  const localTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const setTextareaRef = useCallback((node: HTMLTextAreaElement | null): void => {
+    localTextareaRef.current = node;
+    if (typeof inputRef === 'function') {
+      inputRef(node);
+    } else if (inputRef && 'current' in inputRef) {
+      (inputRef as React.MutableRefObject<HTMLTextAreaElement | null>).current = node;
+    }
+  }, [inputRef]);
+
+  useEffect(() => {
+    const el = localTextareaRef.current;
+    if (!el) return;
+    const minHeight = variant === 'hero' ? 76 : 52;
+    const maxHeight = variant === 'hero' ? 200 : 180;
+    el.style.height = 'auto';
+    const nextHeight = Math.min(maxHeight, Math.max(minHeight, el.scrollHeight));
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden';
+  }, [value, variant]);
+
   const showStop = variant === 'inline' && running;
   const sendTestId = submitTestId ?? 'wb-send';
   const submitBlocked = !canSubmit || Boolean(disabled);
@@ -105,7 +126,7 @@ export default function WorkbenchComposer(props: WorkbenchComposerProps): React.
       onDrop={handleDrop}
     >
       <textarea
-        ref={inputRef}
+        ref={setTextareaRef}
         className="wb-composer-input w-full resize-none bg-transparent px-1 py-0.5 text-ui-base leading-relaxed text-fg-primary placeholder:text-fg-subtle focus:outline-none disabled:opacity-50"
         rows={variant === 'hero' ? 3 : 2}
         data-testid={inputTestId}

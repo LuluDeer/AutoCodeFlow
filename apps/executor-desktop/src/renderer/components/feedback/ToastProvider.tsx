@@ -42,10 +42,19 @@ function clampMax(max: number | undefined): number {
   return Math.max(1, Math.trunc(max));
 }
 
+interface ToastTimerState {
+  timer: ReturnType<typeof setTimeout> | null;
+  remainingMs: number;
+  startedAt: number | null;
+  paused: boolean;
+}
+
+const RESUME_MIN_GRACE_MS = 300;
+
 export function ToastProvider({ children, max = 4 }: ToastProviderProps): React.JSX.Element {
   const [items, setItems] = React.useState<ToastItem[]>([]);
   const itemsRef = React.useRef<ToastItem[]>([]);
-  const timersRef = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const timersRef = React.useRef<Map<string, ToastTimerState>>(new Map());
   const seqRef = React.useRef(0);
   const limit = clampMax(max);
 
@@ -55,9 +64,9 @@ export function ToastProvider({ children, max = 4 }: ToastProviderProps): React.
   }, []);
 
   const clearTimer = React.useCallback((id: string) => {
-    const timer = timersRef.current.get(id);
-    if (timer !== undefined) {
-      clearTimeout(timer);
+    const state = timersRef.current.get(id);
+    if (state) {
+      if (state.timer !== null) clearTimeout(state.timer);
       timersRef.current.delete(id);
     }
   }, []);
@@ -70,8 +79,38 @@ export function ToastProvider({ children, max = 4 }: ToastProviderProps): React.
     [clearTimer, commit],
   );
 
+  const pause = React.useCallback((id: string) => {
+    const state = timersRef.current.get(id);
+    if (!state || state.paused) return;
+    const elapsed = state.startedAt !== null ? Math.max(0, Date.now() - state.startedAt) : 0;
+    state.remainingMs = Math.max(RESUME_MIN_GRACE_MS, state.remainingMs - elapsed);
+    if (state.timer !== null) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    state.startedAt = null;
+    state.paused = true;
+  }, []);
+
+  const resume = React.useCallback(
+    (id: string) => {
+      const state = timersRef.current.get(id);
+      if (!state || !state.paused) return;
+      if (!itemsRef.current.some((item) => item.id === id)) {
+        clearTimer(id);
+        return;
+      }
+      state.paused = false;
+      state.startedAt = Date.now();
+      state.timer = setTimeout(() => dismiss(id), state.remainingMs);
+    },
+    [clearTimer, dismiss],
+  );
+
   const clear = React.useCallback(() => {
-    for (const timer of timersRef.current.values()) clearTimeout(timer);
+    for (const state of timersRef.current.values()) {
+      if (state.timer !== null) clearTimeout(state.timer);
+    }
     timersRef.current.clear();
     commit([]);
   }, [commit]);
@@ -89,7 +128,12 @@ export function ToastProvider({ children, max = 4 }: ToastProviderProps): React.
 
       const durationMs = resolveToastDuration(input.tone, input.durationMs);
       if (durationMs > 0) {
-        timersRef.current.set(id, setTimeout(() => dismiss(id), durationMs));
+        timersRef.current.set(id, {
+          timer: setTimeout(() => dismiss(id), durationMs),
+          remainingMs: durationMs,
+          startedAt: Date.now(),
+          paused: false,
+        });
       }
       return id;
     },
@@ -109,7 +153,9 @@ export function ToastProvider({ children, max = 4 }: ToastProviderProps): React.
   // 唯一收口：Provider 卸载时清掉所有尚未触发的自动消失计时器。
   React.useEffect(
     () => () => {
-      for (const timer of timersRef.current.values()) clearTimeout(timer);
+      for (const state of timersRef.current.values()) {
+        if (state.timer !== null) clearTimeout(state.timer);
+      }
       timersRef.current.clear();
     },
     [],
@@ -123,6 +169,8 @@ export function ToastProvider({ children, max = 4 }: ToastProviderProps): React.
       <ToastViewport
         items={items}
         onDismiss={dismiss}
+        onPause={pause}
+        onResume={resume}
         closeLabel={tToast('toast.close')}
         regionLabel={tToast('toast.region')}
       />

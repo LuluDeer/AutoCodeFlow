@@ -177,7 +177,7 @@ async function editToolsCase(): Promise<void> {
       } }),
       JSON.stringify({ tool: 'done' }),
     ]);
-    const r = await runPreflight({ llm, root: tmp, files: [], maxTurns: 6 });
+    const r = await runPreflight({ llm, root: tmp, files: [], maxTurns: 6, allowEdit: true });
     assert.equal(r.error, undefined, `no error: ${r.error}`);
     assert.ok(r.editedPaths.includes('config.js'), `editedPaths: ${JSON.stringify(r.editedPaths)}`);
     assert.ok(Array.isArray(r.changes) && r.changes.length === 1, `changes recorded: ${JSON.stringify(r.changes)}`);

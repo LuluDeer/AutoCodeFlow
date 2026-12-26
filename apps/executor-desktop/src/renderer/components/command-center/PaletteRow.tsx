@@ -10,11 +10,19 @@ interface PaletteRowProps {
   onHover: () => void;
 }
 
+function paletteOptionId(id: string): string {
+  return `cc-opt-${id.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+}
+
 export function PaletteRow({ entry, selected, onHover }: PaletteRowProps): React.JSX.Element {
   const Icon = entry.icon;
   return (
     <button
+      id={paletteOptionId(entry.id)}
       type="button"
+      role="option"
+      aria-selected={selected}
+      data-selected={selected ? 'true' : undefined}
       data-testid={`cc-entry-${entry.id}`}
       onMouseEnter={onHover}
       onClick={entry.onSelect}
@@ -35,7 +43,15 @@ export function PaletteRow({ entry, selected, onHover }: PaletteRowProps): React
           {entry.detailQuery
             ? highlightSegments(entry.detail, entry.detailQuery).map((segment, index) => (
               segment.hit
-                ? <mark key={index} data-testid="cc-snippet-hit">{segment.text}</mark>
+                ? (
+                  <mark
+                    key={index}
+                    data-testid="cc-snippet-hit"
+                    className="rounded-xs bg-warning-soft px-0.5 font-medium text-warning"
+                  >
+                    {segment.text}
+                  </mark>
+                )
                 : segment.text
             ))
             : entry.detail}
@@ -57,7 +73,7 @@ interface PaletteGroupProps {
 export function PaletteGroup({ title, items, selectedId, onHover }: PaletteGroupProps): React.JSX.Element | null {
   if (items.length === 0) return null;
   return (
-    <div className="py-1.5">
+    <div role="group" aria-label={title} className="py-1.5">
       <div className="px-3 pb-2 text-ui-xs font-medium uppercase tracking-[0.06em] text-fg-subtle">
         {title}
       </div>

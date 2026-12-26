@@ -38,6 +38,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, Square } from 'lucide-react';
 import { Badge, Button, Spinner } from '../ui';
+import { prefersReducedMotion } from '../utils/scroll-reduced';
 import * as api from './api';
 import {
   isTerminalStatus,
@@ -284,7 +285,7 @@ export default function SessionPane({
   const [draftRestored, setDraftRestored] = useState(false);
   const [draftRestoreDismissed, setDraftRestoreDismissed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [scope, setScope] = useState<'once' | 'session'>('once');
+  const [scopes, setScopes] = useState<Record<string, 'once' | 'session'>>({});
   const [denyReasons, setDenyReasons] = useState<Record<string, string>>({});
   const [phrases, setPhrases] = useState<Record<string, string>>({});
   /** true = 当前 detail 来自本机缓存快照（需显式标注，不能冒充最新）。 */
@@ -540,6 +541,7 @@ export default function SessionPane({
     applyStream(emptyEmployeeStreamState());
     setSse(initialStreamConnectionState());
     setApprovals([]);
+    setScopes({});
     // 切会话：历史与产物都不许串号（产物回传值一并清空，由新会话重新加载）。
     setApprovalHistory([]);
     setHistoryState(active ? 'loading' : 'ready');
@@ -721,7 +723,10 @@ export default function SessionPane({
     if (!target) return; // 目标还没进 DOM（下一次渲染再试），不假装滚过
     findScrolledKeyRef.current = findHit.key;
     if (typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      target.scrollIntoView({
+        block: 'center',
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      });
     }
   }, [findOpen, findHit, detail, scrollRef]);
 
@@ -922,8 +927,8 @@ export default function SessionPane({
           approvals={approvals}
           approvalError={approvalError}
           busy={busy}
-          scope={scope}
-          onScopeChange={setScope}
+          scopes={scopes}
+          onScopesChange={setScopes}
           denyReasons={denyReasons}
           onDenyReasonsChange={setDenyReasons}
           phrases={phrases}

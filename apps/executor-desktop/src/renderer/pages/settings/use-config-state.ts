@@ -163,7 +163,7 @@ function useInstantSave({
 }
 
 /** 设置页统一配置状态：偏好类支持即时自动落盘，运维/网络/校验类走显式底部保存。 */
-export function useConfigState() {
+export function useConfigState(pageActive = true) {
   const locale: RendererLocale = resolveRendererLocale(() => navigator.language);
   const t = createSettingsTexts(locale);
   const [form, setForm] = useState<ConfigRecord>({});
@@ -349,6 +349,7 @@ export function useConfigState() {
   useConfigSectionDeepLink(useCallback((section) => setActive(section === 'python' ? 'system' : 'connection'), []));
 
   const writer = useConfigWriter({
+    active: pageActive,
     t, form, savedForm, isDirty, confirmOpenRef, setSavedForm, setSaved, refreshPyEnv,
     requestSaveRef, languageChangeReloadsUi, onSwitchSection,
   });

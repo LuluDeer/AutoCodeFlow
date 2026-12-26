@@ -34,6 +34,14 @@ ipcRenderer.on('switch-tab', (_: Electron.IpcRendererEvent, raw: unknown) => {
   switchTabBuffer.push(raw);
 });
 
+// Quick-Ask 冷启动展开的「早到消息」缓冲（与 switchTabBuffer 同构）：
+// 主窗首次创建时主进程在 did-finish-load 后立即推送 quick-ask:expand，可能早于 React
+// 挂载并订阅 quickAsk.onExpand；顶层常驻监听先保留最后一条，订阅时同步补投并清空。
+const quickAskExpandBuffer = createSwitchTabBuffer<unknown>();
+ipcRenderer.on('quick-ask:expand', (_: Electron.IpcRendererEvent, raw: unknown) => {
+  quickAskExpandBuffer.push(raw);
+});
+
 /** T1/T3：switch-tab 载荷二次白名单。主进程已归一一次，桥上再收一次形状：
  *  只放 tab + 三枚 history* 字段；未知键、超长串、非法值一律掉，字符串 tab
  *  保持旧形态（托盘菜单仍走纯字符串）。不新增 IPC channel。 */
@@ -1716,9 +1724,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       );
     },
     onExpand: (cb: (payload: unknown) => void) => {
-      const handler = (_: Electron.IpcRendererEvent, payload: unknown) => cb(payload);
-      ipcRenderer.on('quick-ask:expand', handler);
-      return () => ipcRenderer.removeListener('quick-ask:expand', handler);
+      return quickAskExpandBuffer.subscribe((payload) => cb(payload));
     },
   },
 
@@ -2000,21 +2006,33 @@ contextBridge.exposeInMainWorld('electronAPI', {
       (data) => (data === null ? null : projectLocalSession(data)),
     );
   },
-  revertFile: (input: { sessionId: string; seq: number }) => {
+  revertFile: async (input: { sessionId: string; seq: number }) => {
     const value = localAgentInput(input);
-    return invokeLocalAgent(
-      () => ipcRenderer.invoke('localAgent:revertFile', {
+    try {
+      const res: unknown = await ipcRenderer.invoke('localAgent:revertFile', {
         sessionId: asString(value.sessionId), seq: Number(value.seq),
-      }),
-      (data) => {
-        if (!isLocalRecord(data)) return { ok: false, error: 'invalid_input' };
-        if (data.ok === true) return { ok: true };
-        const error = typeof data.error === 'string'
-          ? data.error.slice(0, 64)
+      });
+      if (!isLocalRecord(res) || res.ok !== true) {
+        const rawErr = isLocalRecord(res) && typeof res.error === 'string'
+          ? res.error.trim().slice(0, 64)
+          : '';
+        const errCode = rawErr || 'invalid_input';
+        return { ok: false as const, error: errCode, reason: errCode };
+      }
+      const data = res.data;
+      if (!isLocalRecord(data)) {
+        return { ok: false as const, error: 'invalid_input', reason: 'invalid_input' };
+      }
+      if (data.ok === true) return { ok: true as const, data: { ok: true as const } };
+      const rawCode = typeof data.reason === 'string' && data.reason.trim()
+        ? data.reason.trim().slice(0, 64)
+        : typeof data.error === 'string' && data.error.trim()
+          ? data.error.trim().slice(0, 64)
           : 'invalid_input';
-        return { ok: false, error };
-      },
-    );
+      return { ok: false as const, error: rawCode, reason: rawCode };
+    } catch {
+      return { ok: false as const, error: 'invalid_input', reason: 'invalid_input' };
+    }
   },
   rewindToCheckpoint: (input: {
     id: string;
@@ -2202,55 +2220,87 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // 终端 PTY：只传 sessionId + 白名单输入；cwd/env/token 绝不进 renderer。
-  createTerminalSession: (input: { sessionId: string; workspaceRoot: string }) => {
+  createTerminalSession: async (input: { sessionId: string; workspaceRoot: string }) => {
     const value = localAgentInput(input);
-    return invokeLocalAgent(
-      () => ipcRenderer.invoke('localAgent:createTerminalSession', {
+    try {
+      const res: unknown = await ipcRenderer.invoke('localAgent:createTerminalSession', {
         sessionId: asString(value.sessionId, 256),
         workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG),
-      }),
-      (data) => {
-        if (!isLocalRecord(data)) return { ok: false, error: 'invalid_input' };
-        return {
-          ok: data.ok === true,
-          ...(typeof data.sessionId === 'string'
-            ? { sessionId: boundedText(data.sessionId, 256) }
-            : {}),
-          ...(typeof data.error === 'string' ? { error: safeLocalText(data.error, 240) } : {}),
-        };
-      },
-    );
+      });
+      if (!isLocalRecord(res) || res.ok !== true) {
+        const error = isLocalRecord(res) ? safeLocalText(res.error, 240) : '';
+        return { ok: false, error: error || 'local_agent_failed' };
+      }
+      const data = res.data;
+      if (!isLocalRecord(data)) return { ok: false, error: 'invalid_input' };
+      if (data.ok !== true) {
+        const error = typeof data.error === 'string' ? safeLocalText(data.error, 240) : '';
+        return { ok: false, error: error || 'terminal_create_failed' };
+      }
+      return {
+        ok: true,
+        ...(typeof data.sessionId === 'string'
+          ? { sessionId: boundedText(data.sessionId, 256) }
+          : {}),
+      };
+    } catch {
+      return { ok: false, error: 'local_agent_failed' };
+    }
   },
-  writeTerminal: (sessionId: string, data: string) =>
-    invokeLocalAgent(
-      () => ipcRenderer.invoke('localAgent:writeTerminal', {
+  writeTerminal: async (sessionId: string, data: string) => {
+    try {
+      const res: unknown = await ipcRenderer.invoke('localAgent:writeTerminal', {
         sessionId: asString(sessionId, 256),
         data: asString(data, 64 * 1024),
-      }),
-      (raw) => {
-        if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
-        return { ok: raw.written === true };
-      },
-    ),
-  resizeTerminal: (sessionId: string, cols: number, rows: number) =>
-    invokeLocalAgent(
-      () => ipcRenderer.invoke('localAgent:resizeTerminal', {
+      });
+      if (!isLocalRecord(res) || res.ok !== true) {
+        const error = isLocalRecord(res) ? safeLocalText(res.error, 240) : '';
+        return { ok: false, error: error || 'local_agent_failed' };
+      }
+      const raw = res.data;
+      if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
+      if (raw.written === true) return { ok: true };
+      const error = typeof raw.error === 'string' ? safeLocalText(raw.error, 240) : '';
+      return { ok: false, error: error || 'terminal_write_failed' };
+    } catch {
+      return { ok: false, error: 'local_agent_failed' };
+    }
+  },
+  resizeTerminal: async (sessionId: string, cols: number, rows: number) => {
+    try {
+      const res: unknown = await ipcRenderer.invoke('localAgent:resizeTerminal', {
         sessionId: asString(sessionId, 256),
         cols: Number(cols), rows: Number(rows),
-      }),
-      (raw) => {
-        if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
-        return { ok: raw.resized === true };
-      },
-    ),
-  killTerminal: (sessionId: string) =>
-    invokeLocalAgent(
-      () => ipcRenderer.invoke('localAgent:killTerminal', asString(sessionId, 256)),
-      (raw) => {
-        if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
-        return { ok: raw.killed === true };
-      },
-    ),
+      });
+      if (!isLocalRecord(res) || res.ok !== true) {
+        const error = isLocalRecord(res) ? safeLocalText(res.error, 240) : '';
+        return { ok: false, error: error || 'local_agent_failed' };
+      }
+      const raw = res.data;
+      if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
+      if (raw.resized === true) return { ok: true };
+      const error = typeof raw.error === 'string' ? safeLocalText(raw.error, 240) : '';
+      return { ok: false, error: error || 'terminal_resize_failed' };
+    } catch {
+      return { ok: false, error: 'local_agent_failed' };
+    }
+  },
+  killTerminal: async (sessionId: string) => {
+    try {
+      const res: unknown = await ipcRenderer.invoke('localAgent:killTerminal', asString(sessionId, 256));
+      if (!isLocalRecord(res) || res.ok !== true) {
+        const error = isLocalRecord(res) ? safeLocalText(res.error, 240) : '';
+        return { ok: false, error: error || 'local_agent_failed' };
+      }
+      const raw = res.data;
+      if (!isLocalRecord(raw)) return { ok: false, error: 'invalid_input' };
+      if (raw.killed === true) return { ok: true };
+      const error = typeof raw.error === 'string' ? safeLocalText(raw.error, 240) : '';
+      return { ok: false, error: error || 'terminal_kill_failed' };
+    } catch {
+      return { ok: false, error: 'local_agent_failed' };
+    }
+  },
   onTerminalData: (cb: (payload: { sessionId: string; data: string }) => void) => {
     const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
       if (!isLocalRecord(raw)) return;
@@ -2359,32 +2409,36 @@ contextBridge.exposeInMainWorld('electronAPI', {
     );
   },
   /** 单文件 diff 只读桥：只传 sessionId + 相对路径，不泄漏 root/env/token。 */
-  getWorkspaceGitDiff: (input: { sessionId: string; path: string; staged?: boolean }) => {
+  getWorkspaceGitDiff: async (input: { sessionId: string; path: string; staged?: boolean }) => {
     const value = localAgentInput(input);
-    return invokeLocalAgent(
-      () =>
-        ipcRenderer.invoke('localAgent:getWorkspaceGitDiff', {
-          sessionId: asString(value.sessionId, 256),
-          path: asString(value.path, WORKSPACE_PATH_MAX),
-          ...(value.staged === true ? { staged: true } : {}),
-        }),
-      (data) => {
-        if (!isLocalRecord(data) || typeof data.path !== 'string' || typeof data.diff !== 'string') {
-          return { ok: false, error: 'invalid_input' };
-        }
-        return {
-          ok: true,
-          data: {
-            path: safeLocalText(data.path, WORKSPACE_PATH_MAX),
-            diff: data.diff.length <= GIT_DIFF_MAX_BRIDGE_BYTES ? data.diff : '',
-            ...(data.truncated === true ? { truncated: true } : {}),
-            ...(typeof data.totalLines === 'number' && Number.isFinite(data.totalLines)
-              ? { totalLines: Math.max(0, Math.trunc(data.totalLines)) }
-              : {}),
-          },
-        };
-      },
-    );
+    try {
+      const res: unknown = await ipcRenderer.invoke('localAgent:getWorkspaceGitDiff', {
+        sessionId: asString(value.sessionId, 256),
+        path: asString(value.path, WORKSPACE_PATH_MAX),
+        ...(value.staged === true ? { staged: true } : {}),
+      });
+      if (!isLocalRecord(res) || res.ok !== true) {
+        const error = isLocalRecord(res) ? safeLocalText(res.error, 240) : '';
+        return { ok: false as const, error: error || 'local_agent_failed' };
+      }
+      const data = res.data;
+      if (!isLocalRecord(data) || typeof data.path !== 'string' || typeof data.diff !== 'string') {
+        return { ok: false as const, error: 'invalid_input' };
+      }
+      return {
+        ok: true as const,
+        data: {
+          path: safeLocalText(data.path, WORKSPACE_PATH_MAX),
+          diff: data.diff.length <= GIT_DIFF_MAX_BRIDGE_BYTES ? data.diff : '',
+          ...(data.truncated === true ? { truncated: true } : {}),
+          ...(typeof data.totalLines === 'number' && Number.isFinite(data.totalLines)
+            ? { totalLines: Math.max(0, Math.trunc(data.totalLines)) }
+            : {}),
+        },
+      };
+    } catch {
+      return { ok: false as const, error: 'local_agent_failed' };
+    }
   },
   /** R9/R10/R12 Git 写操作：push/switchBranch 只透传最小字段；不接受自报 root。 */
   gitWrite: (input: {

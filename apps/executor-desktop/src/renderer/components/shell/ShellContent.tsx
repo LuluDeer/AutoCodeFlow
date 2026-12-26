@@ -98,6 +98,7 @@ export function ShellContent({
         className={tab === 'config' ? 'flex h-full w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden' : 'hidden'}
       >
         <ConfigPage
+          active={tab === 'config'}
           sidebarWidth={sidebarWidth}
           onSidebarWidthResize={onSidebarWidthResize}
           onSidebarWidthReset={onSidebarWidthReset}

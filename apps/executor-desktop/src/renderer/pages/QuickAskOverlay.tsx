@@ -21,10 +21,11 @@ import {
   Pin,
   PinOff,
   Sparkles,
+  Square,
   Upload,
   X,
 } from 'lucide-react';
-import { Button, Input, Kbd, NativeSelect, Spinner, StatusDot, cn } from '../ui';
+import { Button, Kbd, NativeSelect, Spinner, StatusDot, cn } from '../ui';
 import {
   QUICK_ASK_CLIPBOARD_IMAGE_MAX_BYTES,
   QUICK_ASK_EMPLOYEE_MESSAGE_MAX_CHARS,
@@ -54,10 +55,18 @@ import {
   type QuickAskTargetSelection,
   type QuickAskTurnContext,
 } from '../quick-ask-api';
-import { employeeErrorMessage, listMyEmployees } from '../employee/api';
+import { cancelSession as cancelEmployeeSession, employeeErrorMessage, listMyEmployees } from '../employee/api';
+import { cancel as cancelLocalSession } from '../local-agent/api';
+import { MarkdownProse } from '../local-agent/components/MarkdownProse';
 import type { EmployeeView } from '../employee/model';
 import type { EmployeeStreamClientSubscription } from '../employee/employee-stream-client';
 import type { EmployeeStreamState } from '../employee/employee-stream-merge';
+import SmartErrorDetectorBanner from '../components/SmartErrorDetectorBanner';
+import { NlIntentShortcutStrip } from '../components/shell/NlIntentShortcutStrip';
+import { executeDesktopIntent } from '../components/shell/desktop-workstation-events';
+import { getRendererLocale } from '../i18n';
+import type { DetectedErrorSnippet } from '../utils/smart-error-detector';
+import type { IntentMatch } from '../utils/nl-intent-router';
 
 interface QuickAskCopy {
   title: string;
@@ -73,6 +82,8 @@ interface QuickAskCopy {
   clipboardError: string;
   placeholder: string;
   ask: string;
+  stop: string;
+  stopped: string;
   pin: string;
   pinned: string;
   pinError: string;
@@ -112,11 +123,11 @@ const COPY: Record<'zh' | 'en', QuickAskCopy> = {
     loadingEmployees: '加载数字员工…', employeesError: '数字员工不可用，仍可使用本地 Agent',
     attachClipboard: '附加剪贴板', clipboardAttached: '已附加剪贴板', clipboardTruncated: '已截断至 8 KB',
     removeClipboard: '移除剪贴板', clipboardEmpty: '剪贴板为空', clipboardError: '读取剪贴板失败',
-    placeholder: '输入问题，Enter / ⌘↵ 发送，↑ 回填上条…', ask: '提问', pin: '置顶', pinned: '已置顶', pinError: '置顶切换失败',
+    placeholder: '输入问题，Enter / ⌘↵ 发送，⇧↵ 换行，↑ 回填上条…', ask: '提问', stop: '停止', stopped: '已停止生成', pin: '置顶', pinned: '已置顶', pinError: '置顶切换失败',
     copy: '复制', copied: '已复制', copyError: '复制失败', expand: '在桌面打开', expandError: '打开桌面失败',
-    previewEmpty: '回答会在这里流式显示。Enter / ⌘↵ 发送 · ↑ 回填 · Esc 清空/隐藏。',
+    previewEmpty: '回答会在这里流式显示。Enter / ⌘↵ 发送 · ⇧↵ 换行 · ↑ 回填 · Esc 清空/隐藏。',
     running: '生成中…', waitingApproval: '等待在桌面审批', done: '已完成', failed: '失败',
-    submitHint: 'Enter / ⌘↵ 发送 · ↑ 回填 · Esc 清空/隐藏', bridgeUnavailable: 'Quick-Ask IPC 桥不可用',
+    submitHint: 'Enter / ⌘↵ 发送 · ⇧↵ 换行 · ↑ 回填 · Esc 清空/隐藏', bridgeUnavailable: 'Quick-Ask IPC 桥不可用',
     screenshotLabel: '剪贴板截图', screenshotAlt: '已粘贴的剪贴板截图预览',
     removeScreenshot: '移除截图', screenshotEmpty: '剪贴板中没有图片', screenshotError: '读取剪贴板截图失败',
     dropHint: `松开添加附件摘录 / 图片，最多 ${QUICK_ASK_MAX_DROPPED_FILES} 个`,
@@ -136,11 +147,11 @@ const COPY: Record<'zh' | 'en', QuickAskCopy> = {
     loadingEmployees: 'Loading digital employees…', employeesError: 'Digital employees unavailable — Local Agent still works',
     attachClipboard: 'Attach Clipboard', clipboardAttached: 'Clipboard attached', clipboardTruncated: 'truncated to 8 KB',
     removeClipboard: 'Remove clipboard', clipboardEmpty: 'Clipboard is empty', clipboardError: 'Failed to read clipboard',
-    placeholder: 'Ask anything — Enter / ⌘↵ to send, ↑ to recall…', ask: 'Ask', pin: 'Pin', pinned: 'Pinned', pinError: 'Failed to toggle pin',
+    placeholder: 'Ask anything — Enter / ⌘↵ send, Shift+Enter newline, ↑ recall…', ask: 'Ask', stop: 'Stop', stopped: 'Stopped', pin: 'Pin', pinned: 'Pinned', pinError: 'Failed to toggle pin',
     copy: 'Copy', copied: 'Copied', copyError: 'Copy failed', expand: 'Expand in Desk', expandError: 'Failed to expand in Desk',
-    previewEmpty: 'Answers stream here. Enter / ⌘↵ to send · ↑ recall · Esc clear/hide.',
+    previewEmpty: 'Answers stream here. Enter / ⌘↵ send · Shift+Enter newline · ↑ recall · Esc clear/hide.',
     running: 'Working…', waitingApproval: 'Waiting for approval in Desk', done: 'Done', failed: 'Failed',
-    submitHint: 'Enter / ⌘↵ send · ↑ recall · Esc clear/hide', bridgeUnavailable: 'Quick-Ask IPC bridge unavailable',
+    submitHint: 'Enter / ⌘↵ send · Shift+Enter newline · ↑ recall · Esc clear/hide', bridgeUnavailable: 'Quick-Ask IPC bridge unavailable',
     screenshotLabel: 'Screenshot', screenshotAlt: 'Attached image preview',
     removeScreenshot: 'Remove screenshot', screenshotEmpty: 'No image in clipboard', screenshotError: 'Failed to read clipboard image',
     dropHint: `Drop to attach file excerpts / image (up to ${QUICK_ASK_MAX_DROPPED_FILES} files)`,
@@ -515,24 +526,30 @@ function QuickAskPromptRow({
   onKeyDown,
   onSubmit,
 }: {
-  inputRef: React.RefObject<HTMLInputElement | null>;
+  inputRef: React.RefObject<HTMLTextAreaElement | null>;
   prompt: string;
   running: boolean;
   canSubmit: boolean;
   recalled: boolean;
   copy: QuickAskCopy;
   onPromptChange: (value: string) => void;
-  onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => void;
+  onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   onSubmit: () => void;
 }): React.ReactElement {
   return (
-    <div className="flex items-center gap-2">
-      <Input
+    <div className="flex items-end gap-2">
+      <textarea
         ref={inputRef}
         id="quick-ask-input"
         data-testid="quick-ask-input"
-        inputSize="md"
-        className={cn('min-w-0 flex-1', recalled && 'qa-input-recalled')}
+        rows={1}
+        className={cn(
+          'w-full min-w-0 flex-1 rounded-control border border-border-default bg-surface px-3 py-1.5 text-sm leading-snug text-fg-primary',
+          'placeholder:text-fg-subtle transition-[border-color,box-shadow,background-color] duration-fast ease-standard',
+          'hover:border-border-strong focus:outline-none focus:border-focus-ring focus:ring-2 focus:ring-focus-ring/20',
+          'min-h-[36px] max-h-[120px] resize-none overflow-y-auto',
+          recalled && 'qa-input-recalled',
+        )}
         autoFocus
         spellCheck={false}
         value={prompt}
@@ -566,6 +583,7 @@ function QuickAskPreview({
   copied,
   expanding,
   copy,
+  onStop,
   onCopy,
   onExpand,
 }: {
@@ -577,9 +595,33 @@ function QuickAskPreview({
   copied: boolean;
   expanding: boolean;
   copy: QuickAskCopy;
+  onStop: () => void;
   onCopy: () => void;
   onExpand: () => void;
 }): React.ReactElement {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+
+  useEffect(() => {
+    if (running && answer === '') {
+      stickToBottomRef.current = true;
+    }
+  }, [running, answer]);
+
+  useEffect(() => {
+    if (!stickToBottomRef.current) return;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [answer]);
+
+  const handleAnswerScroll = useCallback((): void => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = distanceFromBottom <= 28;
+  }, []);
+
   return (
     <section
       aria-label="Answer preview"
@@ -599,6 +641,19 @@ function QuickAskPreview({
           {running && <Spinner size="xs" label={copy.running} />}
         </span>
         <span className="flex shrink-0 items-center gap-1">
+          {running && (
+            <Button
+              type="button"
+              variant="danger-subtle"
+              size="xs"
+              data-testid="quick-ask-stop"
+              aria-label={copy.stop}
+              onClick={onStop}
+            >
+              <Square className="size-3 fill-current" aria-hidden="true" />
+              <span>{copy.stop}</span>
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -623,11 +678,14 @@ function QuickAskPreview({
           </Button>
         </span>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2" data-testid="quick-ask-answer">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleAnswerScroll}
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+        data-testid="quick-ask-answer"
+      >
         {answer ? (
-          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-fg-primary">
-            {answer}
-          </p>
+          <MarkdownProse text={answer} className="text-sm leading-relaxed" />
         ) : (
           <p className="text-xs leading-relaxed text-fg-subtle">{copy.previewEmpty}</p>
         )}
@@ -674,6 +732,7 @@ function useEmployeeDirectory(
 }
 
 export default function QuickAskOverlay(): React.ReactElement {
+  const quickAskLocale = getRendererLocale();
   const copy = useMemo(resolveCopy, []);
   const [prompt, setPrompt] = useState('');
   const [target, setTarget] = useState<QuickAskTargetSelection>({ kind: 'local' });
@@ -696,8 +755,9 @@ export default function QuickAskOverlay(): React.ReactElement {
   const [employeeSessionId, setEmployeeSessionId] = useState<string | null>(null);
   const [localSessionId, setLocalSessionId] = useState<string | null>(null);
 
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const mountedRef = useRef(true);
+  const runningRef = useRef(false);
   const targetInitializedRef = useRef(false);
   const statusRef = useRef('idle');
   const employeeSessionRef = useRef<string | null>(null);
@@ -713,6 +773,7 @@ export default function QuickAskOverlay(): React.ReactElement {
   const promptHistoryRef = useRef<string[]>([]);
   const historyIndexRef = useRef(-1);
   const promptRef = useRef('');
+  const droppedFilesRef = useRef<QuickAskDroppedFileAttachment[]>([]);
   const draggingFileRef = useRef(false);
   const dragCounterRef = useRef(0);
   const exitTimersRef = useRef<Map<string, number>>(new Map());
@@ -720,17 +781,31 @@ export default function QuickAskOverlay(): React.ReactElement {
   const submitRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
   promptRef.current = prompt;
+  droppedFilesRef.current = droppedFiles;
   draggingFileRef.current = draggingFile;
+
+  const setRunningSynced = useCallback((next: boolean): void => {
+    runningRef.current = next;
+    setRunning(next);
+  }, []);
 
   const bridgeAvailable = useMemo(() => isQuickAskBridgeAvailable(), []);
   const ctx = useMemo<QuickAskTurnContext>(
     () => ({
-      setAnswer, setStatus, setRunning, mountedRef, statusRef,
+      setAnswer, setStatus, setRunning: setRunningSynced, mountedRef, statusRef,
       employeeSessionRef, employeeBaselineRef, employeeStateRef, employeeSubRef, employeePollRef,
       localSessionRef, localBaselineRef, localUnsubRef, localPollRef,
     }),
-    [],
+    [setRunningSynced],
   );
+
+  // 自动增高多行输入框（36px ~ 120px，超出后内部滚动）
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(120, Math.max(36, el.scrollHeight))}px`;
+  }, [prompt]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -778,7 +853,7 @@ export default function QuickAskOverlay(): React.ReactElement {
   // 全局极速键盘流：Esc 优先关闭拖拽蒙层 → 清空输入 → 隐藏浮层；Cmd/Ctrl+Enter 随时发送。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.isComposing) return;
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         if (draggingFileRef.current || dragCounterRef.current > 0) {
@@ -795,7 +870,7 @@ export default function QuickAskOverlay(): React.ReactElement {
         void hideQuickAskWindow();
         return;
       }
-      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === 'Enter') {
         event.preventDefault();
         void submitRef.current();
       }
@@ -810,6 +885,7 @@ export default function QuickAskOverlay(): React.ReactElement {
   );
 
   const resetConversation = useCallback((): void => {
+    runningRef.current = false;
     resetQuickAskTurn(ctx);
     lastPromptRef.current = '';
     setEmployeeSessionId(null);
@@ -817,6 +893,21 @@ export default function QuickAskOverlay(): React.ReactElement {
     setNotice(null);
     setCopied(false);
   }, [ctx]);
+
+  const handleStop = useCallback((): void => {
+    stopEmployeeWatch(ctx);
+    stopLocalWatch(ctx);
+    setRunningSynced(false);
+    statusRef.current = 'idle';
+    setStatus('idle');
+    setNotice(copy.stopped);
+    if (target.kind === 'employee' && employeeSessionRef.current) {
+      void cancelEmployeeSession(employeeSessionRef.current).catch(() => {});
+    } else if (target.kind === 'local' && localSessionRef.current) {
+      void cancelLocalSession(localSessionRef.current).catch(() => {});
+    }
+    inputRef.current?.focus();
+  }, [copy.stopped, ctx, setRunningSynced, target.kind]);
 
   const removeChipWithExit = useCallback((key: string, commit: () => void): void => {
     if (exitTimersRef.current.has(key)) return;
@@ -857,10 +948,11 @@ export default function QuickAskOverlay(): React.ReactElement {
   );
 
   const handleSubmit = useCallback(async (): Promise<void> => {
-    if (running) return;
+    if (runningRef.current || running) return;
     const typed = prompt.trim();
     const message = composedMessage.trim();
     if (!message) return;
+    runningRef.current = true;
     lastPromptRef.current = typed;
     if (typed) {
       const hist = promptHistoryRef.current;
@@ -872,28 +964,34 @@ export default function QuickAskOverlay(): React.ReactElement {
     historyIndexRef.current = -1;
     setNotice(null);
     setCopied(false);
-    setRunning(true);
+    setRunningSynced(true);
     setAnswer('');
     statusRef.current = 'running';
     setStatus('running');
     try {
       await executeQuickAskTurn(ctx, target, message);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) {
+        runningRef.current = false;
+        return;
+      }
       if (employeeSessionRef.current) setEmployeeSessionId(employeeSessionRef.current);
       if (localSessionRef.current) setLocalSessionId(localSessionRef.current);
       setPrompt('');
       setClipboard(null);
       setClipboardImage(null);
       setImageMeta(null);
+      droppedFilesRef.current = [];
       setDroppedFiles([]);
       setFileMetaByName({});
     } catch (err: unknown) {
+      runningRef.current = false;
       if (!mountedRef.current) return;
+      setRunning(false);
       if (employeeSessionRef.current) setEmployeeSessionId(employeeSessionRef.current);
       if (localSessionRef.current) setLocalSessionId(localSessionRef.current);
       setNotice(quickAskErrorMessage(err));
     }
-  }, [composedMessage, ctx, prompt, running, target]);
+  }, [composedMessage, ctx, prompt, running, setRunningSynced, target]);
 
   submitRef.current = handleSubmit;
 
@@ -999,19 +1097,25 @@ export default function QuickAskOverlay(): React.ReactElement {
       }
 
       if (added.length > 0) {
+        const byName = new Map(droppedFilesRef.current.map((item) => [item.name, item]));
+        const acceptedMeta: Record<string, DroppedFileMeta> = {};
         let exceeded = false;
-        setDroppedFiles((prev) => {
-          const byName = new Map(prev.map((item) => [item.name, item]));
-          for (const item of added) {
-            if (!byName.has(item.name) && byName.size >= QUICK_ASK_MAX_DROPPED_FILES) {
-              exceeded = true;
-              continue;
-            }
-            byName.set(item.name, item);
+        for (const item of added) {
+          if (!byName.has(item.name) && byName.size >= QUICK_ASK_MAX_DROPPED_FILES) {
+            exceeded = true;
+            continue;
           }
-          return Array.from(byName.values());
-        });
-        setFileMetaByName((prev) => ({ ...prev, ...addedMeta }));
+          byName.set(item.name, item);
+          if (addedMeta[item.name]) {
+            acceptedMeta[item.name] = addedMeta[item.name];
+          }
+        }
+        const nextFiles = Array.from(byName.values());
+        droppedFilesRef.current = nextFiles;
+        setDroppedFiles(nextFiles);
+        if (Object.keys(acceptedMeta).length > 0) {
+          setFileMetaByName((prev) => ({ ...prev, ...acceptedMeta }));
+        }
         if (exceeded || nonImageFiles.length > QUICK_ASK_MAX_DROPPED_FILES) {
           setNotice(copy.fileDropLimit);
         } else if (firstError) {
@@ -1128,20 +1232,26 @@ export default function QuickAskOverlay(): React.ReactElement {
   }, []);
 
   const handleInputKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLInputElement>): void => {
-      if (event.nativeEvent.isComposing) return;
+    (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 
-      if (event.key === 'Enter') {
+      if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
+        event.stopPropagation();
         void handleSubmit();
         return;
       }
+
+      const el = event.currentTarget;
+      const selStart = el.selectionStart ?? 0;
+      const selEnd = el.selectionEnd ?? 0;
 
       if (event.key === 'ArrowUp') {
         const history = promptHistoryRef.current;
         if (history.length === 0) return;
         const browsingHistory = historyIndexRef.current !== -1;
-        if (prompt !== '' && !browsingHistory) return;
+        const atTopBoundary = selStart === selEnd && !prompt.slice(0, selStart).includes('\n');
+        if (prompt !== '' && !(browsingHistory && atTopBoundary)) return;
         event.preventDefault();
         const nextIndex = browsingHistory
           ? Math.max(0, historyIndexRef.current - 1)
@@ -1160,6 +1270,8 @@ export default function QuickAskOverlay(): React.ReactElement {
       }
 
       if (event.key === 'ArrowDown' && historyIndexRef.current !== -1) {
+        const atBottomBoundary = selStart === selEnd && !prompt.slice(selEnd).includes('\n');
+        if (!atBottomBoundary) return;
         const history = promptHistoryRef.current;
         event.preventDefault();
         if (historyIndexRef.current >= history.length - 1) {
@@ -1180,6 +1292,35 @@ export default function QuickAskOverlay(): React.ReactElement {
       }
     },
     [handleSubmit, prompt, triggerRecallFlash],
+  );
+
+  const handleDiagnoseClipboardError = useCallback(
+    (diagnosticPrompt: string, _detection: DetectedErrorSnippet): void => {
+      if (target.kind === 'local' && employees.length > 0 && employees[0]?.employeeId) {
+        const next: QuickAskTargetSelection = { kind: 'employee', employeeId: employees[0].employeeId };
+        setTarget(next);
+        storeQuickAskTarget(next);
+      }
+      setPrompt(diagnosticPrompt);
+      setClipboard(null);
+      inputRef.current?.focus();
+    },
+    [employees, target.kind],
+  );
+
+  const handleQuickAskIntentExecute = useCallback(
+    (match: IntentMatch): void => {
+      const targetTab = match.targetTab;
+      void expandQuickAskInDesk({
+        target: targetTab === 'employee' ? 'employee' : 'local',
+        ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
+      }).finally(() => {
+        executeDesktopIntent(match, {
+          rawQuery: prompt,
+        });
+      });
+    },
+    [prompt],
   );
 
   const statusView = describeQuickAskStatus(status, running, copy);
@@ -1257,7 +1398,9 @@ export default function QuickAskOverlay(): React.ReactElement {
           }}
           onRemoveFile={(name) => {
             removeChipWithExit(`file:${name}`, () => {
-              setDroppedFiles((prev) => prev.filter((item) => item.name !== name));
+              const nextFiles = droppedFilesRef.current.filter((item) => item.name !== name);
+              droppedFilesRef.current = nextFiles;
+              setDroppedFiles(nextFiles);
               setFileMetaByName((prev) => {
                 if (!(name in prev)) return prev;
                 const next = { ...prev };
@@ -1272,6 +1415,14 @@ export default function QuickAskOverlay(): React.ReactElement {
             {copy.bridgeUnavailable}
           </p>
         )}
+        {clipboard?.text ? (
+          <SmartErrorDetectorBanner
+            clipboardText={clipboard.text}
+            onDiagnose={handleDiagnoseClipboardError}
+            onDismiss={() => removeChipWithExit('clipboard', () => setClipboard(null))}
+            locale={quickAskLocale}
+          />
+        ) : null}
         <QuickAskPromptRow
           inputRef={inputRef}
           prompt={prompt}
@@ -1282,6 +1433,13 @@ export default function QuickAskOverlay(): React.ReactElement {
           onPromptChange={handlePromptChange}
           onKeyDown={handleInputKeyDown}
           onSubmit={() => void handleSubmit()}
+        />
+        <NlIntentShortcutStrip
+          query={prompt}
+          locale={quickAskLocale}
+          compact
+          testId="quick-ask-nl-intent-strip"
+          onExecute={handleQuickAskIntentExecute}
         />
         {notice && (
           <p role="status" className="acf-fade-up truncate text-xs text-fg-secondary" data-testid="quick-ask-notice">
@@ -1297,6 +1455,7 @@ export default function QuickAskOverlay(): React.ReactElement {
           copied={copied}
           expanding={expanding}
           copy={copy}
+          onStop={handleStop}
           onCopy={() => void handleCopy()}
           onExpand={() => void handleExpand()}
         />

@@ -82,6 +82,11 @@ const visibleText = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
     react: { ...React, __esModule: true, default: React },
     '../../ui': createUiStub(React.createElement),
     '../../i18n': { createCfgTexts: () => t, resolveRendererLocale: () => 'zh' },
+    '../../shortcuts/platform': { shortcutLabel: (key) => `⌘${key}` },
+    '../../shortcuts/shortcut-preferences': {
+      loadShortcutBindings: () => ({ 'command-palette': 'k' }),
+      SHORTCUT_CHANGED_EVENT: 'acf:shortcut-changed',
+    },
     './ShellChromeContext': {
       ShellWindowButtons: () => React.createElement('div', { 'data-testid': 'window-buttons' }),
       useShellChrome: () => null,

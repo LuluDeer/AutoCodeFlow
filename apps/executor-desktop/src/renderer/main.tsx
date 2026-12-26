@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { UI_LANGUAGE_DEFAULT } from '../main/ui-language';
 import { resolveRendererLocale, setRendererLanguageSetting } from './i18n';
 import {
+  THEME_STORAGE_KEY,
   applyThemeAttribute,
   parseThemeMode,
   readStoredModeOrFallback,
@@ -52,6 +53,10 @@ async function bootstrap(): Promise<void> {
   };
   applyTheme();
   themeMedia.addEventListener('change', applyTheme);
+  window.addEventListener('storage', (event: StorageEvent) => {
+    if (event.key !== null && event.key !== THEME_STORAGE_KEY) return;
+    applyTheme();
+  });
 
   const [{ default: App }, { default: ErrorBoundary }] = await Promise.all([
     import('./App'),

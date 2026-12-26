@@ -635,8 +635,8 @@ export interface SessionApprovalSectionProps {
   approvals: PendingApprovalView[];
   approvalError: string | null;
   busy: string | null;
-  scope: 'once' | 'session';
-  onScopeChange: (scope: 'once' | 'session') => void;
+  scopes: Record<string, 'once' | 'session'>;
+  onScopesChange: React.Dispatch<React.SetStateAction<Record<string, 'once' | 'session'>>>;
   denyReasons: Record<string, string>;
   onDenyReasonsChange: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   phrases: Record<string, string>;
@@ -649,15 +649,15 @@ export function SessionApprovalSection({
   approvals,
   approvalError,
   busy,
-  scope,
-  onScopeChange,
+  scopes,
+  onScopesChange,
   denyReasons,
   onDenyReasonsChange,
   phrases,
   onPhrasesChange,
   run,
 }: SessionApprovalSectionProps): React.JSX.Element {
-  const setScope = onScopeChange;
+  const setScopes = onScopesChange;
   const setDenyReasons = onDenyReasonsChange;
   const setPhrases = onPhrasesChange;
   return (
@@ -678,6 +678,25 @@ export function SessionApprovalSection({
             expiresAt: item.expiresAt,
             now: Date.now(),
           });
+          const cardScope: 'once' | 'session' = scopes[item.approvalKey] ?? 'once';
+          const phraseValue = (phrases[item.approvalKey] ?? '').trim();
+          const submitDeny = (): void => {
+            if (busy !== null) return;
+            void run(`deny-${item.approvalKey}`, () =>
+              api.decideApproval({
+                sessionId,
+                key: item.approvalKey,
+                decision: 'deny',
+                reason: denyReasons[item.approvalKey]?.trim() || undefined,
+              }),
+            );
+          };
+          const submitPhrase = (): void => {
+            if (busy !== null || !phraseValue) return;
+            void run(`phrase-${item.approvalKey}`, () =>
+              api.decideApprovalByPhrase(sessionId, item.approvalKey, phraseValue),
+            );
+          };
           return (
           <div
             key={item.approvalKey}
@@ -711,24 +730,42 @@ export function SessionApprovalSection({
               </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-1 text-ui-xs text-fg-secondary">
-                <input
-                  type="radio"
-                  name={`scope-${item.approvalKey}`}
-                  checked={scope === 'once'}
-                  onChange={() => setScope('once')}
-                />
-                {tEmployee('employee.approval.scopeOnce')}
-              </label>
-              <label className="flex items-center gap-1 text-ui-xs text-fg-secondary">
-                <input
-                  type="radio"
-                  name={`scope-${item.approvalKey}`}
-                  checked={scope === 'session'}
-                  onChange={() => setScope('session')}
-                />
-                {tEmployee('employee.approval.scopeSession')}
-              </label>
+              <div
+                role="radiogroup"
+                aria-label={`${item.toolName} · ${tEmployee('employee.approval.title')}`}
+                className="inline-flex items-center rounded-lg border border-border-subtle bg-subtle/60 p-0.5"
+              >
+                {(['once', 'session'] as const).map((option) => {
+                  const selected = cardScope === option;
+                  return (
+                    <label
+                      key={option}
+                      className={cn(
+                        'relative inline-flex cursor-pointer items-center rounded-md px-2 py-0.5 text-ui-xs transition-colors select-none focus-within:ring-2 focus-within:ring-focus-ring/50',
+                        selected
+                          ? 'bg-elevated font-medium text-fg-primary shadow-2xs'
+                          : 'text-fg-muted hover:text-fg-primary',
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name={`scope-${item.approvalKey}`}
+                        value={option}
+                        checked={selected}
+                        onChange={() =>
+                          setScopes((prev) => ({ ...prev, [item.approvalKey]: option }))
+                        }
+                        className="sr-only"
+                      />
+                      <span>
+                        {option === 'once'
+                          ? tEmployee('employee.approval.scopeOnce')
+                          : tEmployee('employee.approval.scopeSession')}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
               <Button
                 type="button"
                 variant="primary"
@@ -740,7 +777,7 @@ export function SessionApprovalSection({
                       sessionId,
                       key: item.approvalKey,
                       decision: 'grant',
-                      scope,
+                      scope: cardScope,
                     }),
                   )
                 }
@@ -753,6 +790,13 @@ export function SessionApprovalSection({
                 onChange={(e) =>
                   setDenyReasons((prev) => ({ ...prev, [item.approvalKey]: e.target.value }))
                 }
+                onKeyDown={(e) => {
+                  if (isComposingEvent(e)) return;
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    submitDeny();
+                  }
+                }}
                 placeholder={tEmployee('employee.approval.denyReasonPlaceholder')}
                 className="h-7 w-40 text-ui-xs"
               />
@@ -761,16 +805,7 @@ export function SessionApprovalSection({
                 variant="danger-subtle"
                 size="xs"
                 disabled={busy !== null}
-                onClick={() =>
-                  void run(`deny-${item.approvalKey}`, () =>
-                    api.decideApproval({
-                      sessionId,
-                      key: item.approvalKey,
-                      decision: 'deny',
-                      reason: denyReasons[item.approvalKey]?.trim() || undefined,
-                    }),
-                  )
-                }
+                onClick={submitDeny}
               >
                 <X className="size-3" aria-hidden="true" />
                 {tEmployee('employee.approval.deny')}
@@ -786,6 +821,13 @@ export function SessionApprovalSection({
                 onChange={(e) =>
                   setPhrases((prev) => ({ ...prev, [item.approvalKey]: e.target.value }))
                 }
+                onKeyDown={(e) => {
+                  if (isComposingEvent(e)) return;
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    submitPhrase();
+                  }
+                }}
                 placeholder={tEmployee('employee.approval.phrasePlaceholder')}
                 className="h-7 w-40 text-ui-xs"
               />
@@ -793,16 +835,8 @@ export function SessionApprovalSection({
                 type="button"
                 variant="secondary"
                 size="xs"
-                disabled={busy !== null || !(phrases[item.approvalKey] ?? '').trim()}
-                onClick={() =>
-                  void run(`phrase-${item.approvalKey}`, () =>
-                    api.decideApprovalByPhrase(
-                      sessionId,
-                      item.approvalKey,
-                      (phrases[item.approvalKey] ?? '').trim(),
-                    ),
-                  )
-                }
+                disabled={busy !== null || !phraseValue}
+                onClick={submitPhrase}
               >
                 {tEmployee('employee.approval.phraseSubmit')}
               </Button>
@@ -1158,9 +1192,13 @@ export function SessionComposer({
   const setSteerDraft = onSteerDraftChange;
   const [history, setHistory] = useState<string[]>(() => readPromptHistory(employeeId));
   const [historyOpen, setHistoryOpen] = useState(false);
+  const historyIndexRef = useRef<number>(-1);
+  const draftBeforeHistoryRef = useRef<string>('');
 
   useEffect(() => {
     setHistory(readPromptHistory(employeeId));
+    historyIndexRef.current = -1;
+    draftBeforeHistoryRef.current = '';
   }, [employeeId]);
 
   // C8：@ 引用（本会话产物 / 最近步骤）。候选只由 props 派生，composer **不取数**。
@@ -1190,7 +1228,19 @@ export function SessionComposer({
     setMentionActive(0);
     setMentionDismissed(false);
     setMentionNotice(null);
+    historyIndexRef.current = -1;
+    draftBeforeHistoryRef.current = '';
   }, [sessionId]);
+
+  // 自动增高多行输入框（56px..192px，超出后内部滚动）。
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = Math.min(192, Math.max(56, el.scrollHeight));
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 192 ? 'auto' : 'hidden';
+  }, [draft]);
 
   // C4：离线发送队列（每会话 FIFO、24h TTL、上限 20、只重放 followup）。
   const outbox = useEmployeeOutbox({ sessionId, sendText: sendDirect });
@@ -1236,6 +1286,7 @@ export function SessionComposer({
   };
 
   const onDraftInput = (el: HTMLTextAreaElement, value: string): void => {
+    historyIndexRef.current = -1;
     setDraft(value);
     syncCaret(el);
     setMentionDismissed(false);
@@ -1262,6 +1313,8 @@ export function SessionComposer({
   const send = async (): Promise<void> => {
     const text = draft.trim();
     if (!text || busy !== null || outbox.sending) return;
+    historyIndexRef.current = -1;
+    draftBeforeHistoryRef.current = '';
     // 队列为空且无 flush 才直发；队列非空/正在补发 → false → 走 enqueue 追加队尾，保持 FIFO 不插队。
     if (await outbox.trySendNow(text)) {
       setHistory(pushPromptHistoryEntry(employeeId, text));
@@ -1295,15 +1348,56 @@ export function SessionComposer({
       if (mentionKey.close) setMentionDismissed(true);
       return;
     }
-    if (e.key === 'ArrowUp' && draft.trim() === '' && history.length > 0) {
-      e.preventDefault();
-      setDraft(history[0]);
-      return;
+    const el = e.currentTarget;
+    const selStart = typeof el.selectionStart === 'number' ? el.selectionStart : 0;
+    const selEnd = typeof el.selectionEnd === 'number' ? el.selectionEnd : selStart;
+    if (e.key === 'ArrowUp' && history.length > 0) {
+      const browsing = historyIndexRef.current >= 0;
+      const atTopLine = selStart === selEnd && !draft.slice(0, selStart).includes('\n');
+      if ((!browsing && draft.trim() === '') || (browsing && atTopLine)) {
+        e.preventDefault();
+        if (!browsing) draftBeforeHistoryRef.current = draft;
+        const nextIdx = browsing
+          ? Math.min(history.length - 1, historyIndexRef.current + 1)
+          : 0;
+        historyIndexRef.current = nextIdx;
+        const recalled = history[nextIdx] ?? '';
+        pendingCaretRef.current = recalled.length;
+        setDraft(recalled);
+        return;
+      }
+    }
+    if (e.key === 'ArrowDown' && historyIndexRef.current >= 0) {
+      const atBottomLine = selStart === selEnd && !draft.slice(selEnd).includes('\n');
+      if (atBottomLine) {
+        e.preventDefault();
+        if (historyIndexRef.current === 0) {
+          historyIndexRef.current = -1;
+          const restored = draftBeforeHistoryRef.current;
+          pendingCaretRef.current = restored.length;
+          setDraft(restored);
+        } else {
+          const nextIdx = historyIndexRef.current - 1;
+          historyIndexRef.current = nextIdx;
+          const recalled = history[nextIdx] ?? '';
+          pendingCaretRef.current = recalled.length;
+          setDraft(recalled);
+        }
+        return;
+      }
     }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void send();
     }
+  };
+
+  const submitSteer = (): void => {
+    const text = steerDraft.trim();
+    if (busy !== null || !text) return;
+    void run('steer', () => api.steerSession(sessionId, text)).then((ok) => {
+      if (ok) setSteerDraft('');
+    });
   };
 
   return (
@@ -1413,7 +1507,7 @@ export function SessionComposer({
             placeholder={employeeName ? tEmployee('employee.composer.for', employeeName) : tEmployee('employee.composer.placeholder')}
             rows={2}
             maxLength={4000}
-            className="min-h-0 w-full text-ui-sm"
+            className="min-h-[56px] max-h-[192px] w-full resize-none text-ui-sm"
           />
         </div>
         <Button
@@ -1464,6 +1558,13 @@ export function SessionComposer({
           <Input
             value={steerDraft}
             onChange={(e) => setSteerDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (isComposingEvent(e)) return;
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                submitSteer();
+              }
+            }}
             placeholder={tEmployee('employee.composer.steerPlaceholder')}
             maxLength={4000}
             className="h-7 flex-1 text-ui-xs"
@@ -1473,13 +1574,7 @@ export function SessionComposer({
             variant="secondary"
             size="xs"
             disabled={busy !== null || !steerDraft.trim()}
-            onClick={() =>
-              void run('steer', () => api.steerSession(sessionId, steerDraft.trim())).then(
-                (ok) => {
-                  if (ok) setSteerDraft('');
-                },
-              )
-            }
+            onClick={submitSteer}
           >
             {tEmployee('employee.composer.steer')}
           </Button>

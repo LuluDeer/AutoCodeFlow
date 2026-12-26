@@ -55,12 +55,22 @@ const EDIT_STRING_MAX = 8 * 1024;
 /** diff 片段入 step 前的长度上限（2KB ≈ 2048 字符）。 */
 const CHANGE_MAX = 2 * 1024;
 
+export interface PreflightEditApprovalArgs {
+  path?: unknown;
+  oldString?: unknown;
+  newString?: unknown;
+}
+
 export interface PreflightOptions {
   llm: LlmClient;
   root: string;
   files: string[];
   maxTurns?: number;
   signal?: AbortSignal;
+  /** 是否允许 edit 直接写盘；默认 false（fail-closed），仅由调用方在权限模式允许或经审批后显式放开。 */
+  allowEdit?: boolean;
+  /** 允许 edit 时可选的写前审批门：返回 true 才执行 editWorkspace，否则拒绝落盘并回喂错误。 */
+  approveEdit?: (args: PreflightEditApprovalArgs) => Promise<boolean>;
 }
 
 export interface PreflightResult {
@@ -247,10 +257,14 @@ function editedNotice(paths: string[]): string {
  */
 export async function runPreflight(options: PreflightOptions): Promise<PreflightResult> {
   const { llm, root, files, signal } = options;
+  const allowEdit = options.allowEdit === true;
   const maxTurns = Math.max(1, Math.min(64, Math.floor(options.maxTurns ?? DEFAULT_MAX_TURNS)));
   const known = Array.isArray(files) ? files.filter((f): f is string => typeof f === 'string') : [];
+  const systemPrompt = allowEdit
+    ? PREFLIGHT_SYSTEM_PROMPT
+    : `${PREFLIGHT_SYSTEM_PROMPT}\n当前预检为只读模式，严禁调用 edit 修改任何文件；请仅使用 list / read_file / grep / done。`;
   const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-    { role: 'system', content: PREFLIGHT_SYSTEM_PROMPT },
+    { role: 'system', content: systemPrompt },
   ];
   let context = '';
   let toolCalls = 0;
@@ -303,7 +317,12 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
     const call = parseToolCall(res.content);
     messages.push({ role: 'assistant', content: String(res.content || '').slice(0, 2_000) });
     if (!call) {
-      messages.push({ role: 'user', content: '输出不是约定的严格 JSON。请只输出 {"tool":"list"} / {"tool":"read_file","args":{"path":"相对路径"}} / {"tool":"grep","args":{"pattern":"子串或正则"}} / {"tool":"edit","args":{"path":"相对路径","oldString":"唯一片段","newString":"新片段"}} / {"tool":"done"} 之一。' });
+      messages.push({
+        role: 'user',
+        content: allowEdit
+          ? '输出不是约定的严格 JSON。请只输出 {"tool":"list"} / {"tool":"read_file","args":{"path":"相对路径"}} / {"tool":"grep","args":{"pattern":"子串或正则"}} / {"tool":"edit","args":{"path":"相对路径","oldString":"唯一片段","newString":"新片段"}} / {"tool":"done"} 之一。'
+          : '输出不是约定的严格 JSON。请只输出 {"tool":"list"} / {"tool":"read_file","args":{"path":"相对路径"}} / {"tool":"grep","args":{"pattern":"子串或正则"}} / {"tool":"done"} 之一。',
+      });
       continue;
     }
     if (call.tool === 'done') return finish();
@@ -324,6 +343,24 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
       }
     } else if (call.tool === 'grep') {
       output = grepWorkspace(root, call.pattern, call.path);
+    } else if (!allowEdit) {
+      output = 'edit 失败：当前为只读预检模式，禁止直接修改工作区文件，请改为只读探查或将修改放入后续计划。';
+    } else if (typeof options.approveEdit === 'function') {
+      let approved = false;
+      try {
+        approved = (await options.approveEdit({
+          path: call.path,
+          oldString: call.oldString,
+          newString: call.newString,
+        })) === true;
+      } catch {
+        if (signal?.aborted) return finish('用户取消（首轮预检中止）');
+        approved = false;
+      }
+      if (signal?.aborted) return finish('用户取消（首轮预检中止）');
+      output = approved
+        ? editWorkspace(root, call.path, call.oldString, call.newString, editedPaths, changes)
+        : 'edit 失败：用户拒绝直接修改该文件，请停止直接写盘。';
     } else {
       output = editWorkspace(root, call.path, call.oldString, call.newString, editedPaths, changes);
     }

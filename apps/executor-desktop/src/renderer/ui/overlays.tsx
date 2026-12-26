@@ -416,7 +416,7 @@ export function TabsTrigger({
     <RadixTabs.Trigger
       className={cn(
         'inline-flex items-center justify-center gap-1.5 rounded-sm px-2.5 py-1 text-xs font-medium text-fg-muted',
-        'transition-all duration-fast ease-standard cursor-pointer select-none',
+        'transition-[background-color,color,box-shadow] duration-fast ease-standard cursor-pointer select-none',
         'hover:text-fg-primary',
         'data-[state=active]:bg-elevated data-[state=active]:text-fg-primary data-[state=active]:shadow-xs',
         className,

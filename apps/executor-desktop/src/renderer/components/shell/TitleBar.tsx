@@ -2,9 +2,17 @@ import React from 'react';
 import { Search } from 'lucide-react';
 import { Kbd } from '../../ui';
 import { createCfgTexts, resolveRendererLocale } from '../../i18n';
+import { shortcutLabel } from '../../shortcuts/platform';
+import { loadShortcutBindings, SHORTCUT_CHANGED_EVENT } from '../../shortcuts/shortcut-preferences';
 import { ShellWindowButtons, useShellChrome } from './ShellChromeContext';
 
 const shellT = createCfgTexts(resolveRendererLocale(() => navigator.language));
+
+function readPaletteShortcutLabel(): string {
+  const binding = loadShortcutBindings()['command-palette'] || 'k';
+  const key = /^[a-z]$/i.test(binding) ? binding.toUpperCase() : binding;
+  return shortcutLabel(key);
+}
 
 export interface ShellTitleBarProps {
   /** 兼容旧调用：路由名只作地标 aria-label，不在标题栏重复显示（页内 h1 是唯一可见标题）。 */
@@ -25,6 +33,17 @@ export function ShellTitleBar({
   const chrome = useShellChrome();
   const handleOpenPalette = onOpenPalette ?? chrome?.onOpenPalette;
   const handleDoubleClick = onDoubleClick ?? chrome?.onTitlebarDoubleClick;
+  const [paletteShortcut, setPaletteShortcut] = React.useState<string>(readPaletteShortcutLabel);
+
+  React.useEffect(() => {
+    const sync = (): void => setPaletteShortcut(readPaletteShortcutLabel());
+    window.addEventListener(SHORTCUT_CHANGED_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(SHORTCUT_CHANGED_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   return (
     <header
@@ -48,7 +67,7 @@ export function ShellTitleBar({
             <Search className="size-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
             <span className="truncate">{shellT('shell.quickJump')}</span>
           </span>
-          <Kbd className="h-[18px] min-w-0 px-1.5 text-ui-xs">⌘K</Kbd>
+          <Kbd className="h-[18px] min-w-0 px-1.5 text-ui-xs">{paletteShortcut}</Kbd>
         </button>
       </div>
 

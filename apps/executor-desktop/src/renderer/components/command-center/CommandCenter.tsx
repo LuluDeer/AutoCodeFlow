@@ -23,6 +23,11 @@ const SCOPES: readonly Scope[] = ['all', 'actions', 'tasks', 'files'];
 const TAB_KEYS: Record<Scope, CCTextKey> = {
   all: 'cc.tab.all', actions: 'cc.tab.actions', tasks: 'cc.tab.tasks', files: 'cc.tab.files',
 };
+const RESULTS_LISTBOX_ID = 'cc-results-listbox';
+
+function paletteOptionId(id: string): string {
+  return `cc-opt-${id.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+}
 
 /** 历史执行按需拉取：每次打开只拉一次；桥缺失/失败静默降级，不影响其它分组。 */
 function useExecutionHistory(open: boolean): ExecutionRecord[] {
@@ -312,12 +317,16 @@ export default function CommandCenter({
   sessions = [],
   onOpenSession,
   onOpenFile,
+  extraActions,
+  resolveIntentEntries,
+  renderBelowInput,
 }: CommandPaletteProps): React.JSX.Element { // ALLOW: 命令面板检索分组、键盘导航与滚动定位集中在本组件，拆分属独立重构任务。
   const [rawQuery, setRawQuery] = useState('');
   const [activeScope, setActiveScope] = useState<Scope>('all');
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [composing, setComposing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
 
   const workspaceRoot = useMemo(
     () => (sessions.find((session) => session?.workspaceRoot)?.workspaceRoot ?? ''),
@@ -386,6 +395,11 @@ export default function CommandCenter({
   });
 
   const entries: PaletteEntry[] = [];
+  if (q && (scope === 'all' || scope === 'actions') && typeof resolveIntentEntries === 'function') {
+    for (const intentEntry of resolveIntentEntries(query)) {
+      entries.push(wrap(intentEntry));
+    }
+  }
   if (isHome) {
     for (const change of recentChangedFiles(sessions, activeSessionId)) {
       entries.push(wrap({
@@ -448,6 +462,12 @@ export default function CommandCenter({
       activeTab, themeMode, onSelectTab, onNewWorkbenchSession, onCycleTheme, onToggleSidebar,
     }).filter((entry) => matchesQuery(entry.label, entry.keywords, q)).map(wrap);
     entries.push(...statics);
+    if (Array.isArray(extraActions) && extraActions.length > 0) {
+      const extras = extraActions
+        .filter((entry) => matchesQuery(entry.label, entry.keywords, q))
+        .map(wrap);
+      entries.push(...extras);
+    }
   }
   if (q && (scope === 'all' || scope === 'tasks')) {
     const transcriptQuery = normalizeConversationFindQuery(query);
@@ -465,7 +485,6 @@ export default function CommandCenter({
     }
   }
 
-  const safeIdx = Math.min(selectedIdx, Math.max(0, entries.length - 1));
   const groupOrder: Array<{ group: PaletteEntry['group']; title: string }> = [
     { group: 'change', title: tCC('cc.group.recentChanges') },
     { group: 'task', title: tCC(isHome ? 'cc.group.recentTasks' : 'cc.group.tasks') },
@@ -480,6 +499,26 @@ export default function CommandCenter({
   const groups = groupOrder
     .map(({ group, title }) => ({ title, items: entries.filter((entry) => entry.group === group) }))
     .filter(({ items }) => items.length > 0);
+  const orderedEntries = groups.flatMap((group) => group.items);
+  const safeIdx = Math.min(selectedIdx, Math.max(0, orderedEntries.length - 1));
+  const selectedId = orderedEntries[safeIdx]?.id;
+
+  useEffect(() => {
+    if (!open || !selectedId) return;
+    const container = resultsRef.current;
+    if (!container || typeof container.querySelector !== 'function') return;
+    const activeOption = container.querySelector<HTMLElement>('[data-selected="true"]');
+    if (activeOption && typeof activeOption.scrollIntoView === 'function') {
+      activeOption.scrollIntoView({ block: 'nearest' });
+    }
+  }, [open, selectedId]);
+
+  const chooseScope = (next: Scope): void => {
+    if (/^[>#@]/.test(rawQuery.trim())) setRawQuery(query);
+    setActiveScope(next);
+    setSelectedIdx(0);
+    inputRef.current?.focus();
+  };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
     if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -488,24 +527,31 @@ export default function CommandCenter({
       onOpenChange(false);
       return;
     }
-    if (entries.length === 0) return;
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      const idx = SCOPES.indexOf(scope);
+      const delta = event.shiftKey ? -1 : 1;
+      const nextScope = SCOPES[(idx + delta + SCOPES.length) % SCOPES.length] ?? 'all';
+      chooseScope(nextScope);
+      return;
+    }
+    if (orderedEntries.length === 0) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setSelectedIdx((prev) => (prev + 1) % entries.length);
+      setSelectedIdx((prev) => (prev + 1) % orderedEntries.length);
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setSelectedIdx((prev) => (prev - 1 + entries.length) % entries.length);
+      setSelectedIdx((prev) => (prev - 1 + orderedEntries.length) % orderedEntries.length);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setSelectedIdx(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      setSelectedIdx(orderedEntries.length - 1);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      entries[safeIdx]?.onSelect();
+      orderedEntries[safeIdx]?.onSelect();
     }
-  };
-
-  const chooseScope = (next: Scope): void => {
-    if (/^[>#@]/.test(rawQuery.trim())) setRawQuery(query);
-    setActiveScope(next);
-    setSelectedIdx(0);
-    inputRef.current?.focus();
   };
 
   const restoreHistory = (item: HistoryEntry): void => {
@@ -551,6 +597,11 @@ export default function CommandCenter({
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={open}
+            aria-controls={RESULTS_LISTBOX_ID}
+            aria-activedescendant={selectedId ? paletteOptionId(selectedId) : undefined}
             value={rawQuery}
             onChange={(event) => { setRawQuery(event.target.value); setSelectedIdx(0); }}
             onKeyDown={onKeyDown}
@@ -562,6 +613,9 @@ export default function CommandCenter({
           />
           <Kbd className="text-ui-xs">Esc</Kbd>
         </div>
+        {typeof renderBelowInput === 'function'
+          ? renderBelowInput({ query, closePalette: () => onOpenChange(false) })
+          : null}
         {history.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle px-4 py-1.5">
             <span className="text-ui-xs text-fg-subtle">{tCC('cc.history.label')}</span>
@@ -594,19 +648,25 @@ export default function CommandCenter({
             </button>
           </div>
         ) : null}
-        <div className="max-h-[340px] overflow-y-auto px-2 py-1.5">
+        <div
+          ref={resultsRef}
+          id={RESULTS_LISTBOX_ID}
+          role="listbox"
+          aria-label={tCC('palette.title')}
+          className="max-h-[340px] overflow-y-auto px-2 py-1.5"
+        >
           {renderCommandResults({
             transcriptActive: Boolean(q) && (scope === 'all' || scope === 'tasks'),
             transcriptStatus: transcriptSearch.status,
             transcriptRetry: transcriptSearch.retry,
             workspaceFilesFailed: workspaceFiles.error && sessionFiles.length === 0
               && (scope === 'all' || scope === 'files'),
-            entries,
+            entries: orderedEntries,
             groups,
-            selectedId: entries[safeIdx]?.id,
+            selectedId,
             emptyQuery: query,
             onClearEmpty: () => { setRawQuery(''); setActiveScope('all'); setSelectedIdx(0); inputRef.current?.focus(); },
-            onHover: (id) => setSelectedIdx(Math.max(0, entries.findIndex((entry) => entry.id === id))),
+            onHover: (id) => setSelectedIdx(Math.max(0, orderedEntries.findIndex((entry) => entry.id === id))),
           })}
         </div>
         <div className="flex items-center justify-between border-t border-border-subtle bg-app/50 px-4 py-2 text-ui-xs text-fg-subtle">

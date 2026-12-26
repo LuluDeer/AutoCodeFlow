@@ -295,7 +295,11 @@ export interface EmployeeStreamTimers {
 }
 
 const DEFAULT_TIMERS: EmployeeStreamTimers = {
-  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  setTimeout: (fn, ms) => {
+    const handle = setTimeout(fn, ms);
+    (handle as { unref?: () => void }).unref?.();
+    return handle;
+  },
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
   now: () => Date.now(),
   random: () => Math.random(),
@@ -321,6 +325,8 @@ export interface EmployeeStreamSubscription {
   stop(): void;
   /** 已见最大 durable seq（fromSeq 续传游标）。 */
   getCursor(): number;
+  /** 订阅是否仍处于活跃状态（未 stop 且未因终态自行收尾）。 */
+  isActive?: () => boolean;
 }
 
 function positiveMs(value: unknown, fallback: number): number {
@@ -401,7 +407,7 @@ export function subscribeEmployeeSession(
     } catch {
       // ignore
     }
-    return { stop: () => undefined, getCursor: () => 0 };
+    return { stop: () => undefined, getCursor: () => 0, isActive: () => false };
   }
   const timers: EmployeeStreamTimers = { ...DEFAULT_TIMERS, ...(opts.timers ?? {}) };
   const fetchImpl: typeof fetch =
@@ -577,12 +583,36 @@ export function subscribeEmployeeSession(
 
   void connect();
 
-  return { stop, getCursor: () => cursor };
+  return { stop, getCursor: () => cursor, isActive: () => !stopped };
 }
 
 // ── 主进程注册表（供 employee-ipc.ts 接线；每会话至多一条订阅）──────────────
 
 const activeStreams = new Map<string, EmployeeStreamSubscription>();
+const stopAllListeners = new Set<() => void>();
+
+/**
+ * 订阅「全部流被总闸清空（退出登录/停机）」通知，供 IPC 引用计数层同步清表。
+ */
+export function onAllEmployeeStreamsStopped(listener: () => void): () => void {
+  stopAllListeners.add(listener);
+  return () => {
+    stopAllListeners.delete(listener);
+  };
+}
+
+/** 查询某会话当前是否已有活跃 SSE 订阅（已终态停止的句柄自动摘除）。 */
+export function hasActiveEmployeeStreamSubscription(sessionId: string): boolean {
+  const sid = employeeStreamSessionId(sessionId);
+  if (!sid) return false;
+  const handle = activeStreams.get(sid);
+  if (!handle) return false;
+  if (handle.isActive && !handle.isActive()) {
+    activeStreams.delete(sid);
+    return false;
+  }
+  return true;
+}
 
 /**
  * 启动（或替换）某会话的 SSE 订阅：主进程读 auth 内存态，取当前 baseUrl /
@@ -599,6 +629,7 @@ export function startEmployeeStreamSubscription(
   const ctx = getActiveContext();
   if (!ctx) return { ok: false, error: '未登录或会话已失效' };
   stopEmployeeStreamSubscription(sid);
+  let handleRef: EmployeeStreamSubscription | null = null;
   const handle = subscribeEmployeeSession(
     sid,
     {
@@ -609,9 +640,17 @@ export function startEmployeeStreamSubscription(
         ? { fromSeq: Math.max(0, Math.trunc(fromSeq)) }
         : {}),
     },
-    onFrame,
+    (frame) => {
+      if (frameIsTerminal(frame) && handleRef && activeStreams.get(sid) === handleRef) {
+        activeStreams.delete(sid);
+      }
+      onFrame(frame);
+    },
   );
-  activeStreams.set(sid, handle);
+  handleRef = handle;
+  if (handle.isActive?.() !== false) {
+    activeStreams.set(sid, handle);
+  }
   return { ok: true, data: null };
 }
 
@@ -629,6 +668,13 @@ export function stopEmployeeStreamSubscription(sessionId: string): void {
 export function stopAllEmployeeStreamSubscriptions(): void {
   for (const handle of activeStreams.values()) handle.stop();
   activeStreams.clear();
+  for (const listener of [...stopAllListeners]) {
+    try {
+      listener();
+    } catch {
+      /* 清理回调异常不影响停机/登出 */
+    }
+  }
 }
 
 /** 诊断/自检用：当前活跃订阅数。 */

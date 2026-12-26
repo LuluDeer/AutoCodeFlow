@@ -1,4 +1,4 @@
-import { useRef, type CSSProperties } from 'react';
+import { useRef, type CSSProperties, type KeyboardEvent } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import foxImg from '../../assets/acf-fox.png';
 import { useShellChrome } from '../../components/shell/ShellChromeContext';
@@ -67,6 +67,46 @@ export default function SettingsNav({
   const { active, setActive, searchQuery, setSearchQuery, searchResults, pickSearchResult, dirtySections, t } = state;
   const chrome = useShellChrome();
   const navItems = useRef<HTMLDivElement>(null);
+  const activeExists = VIEWS.some((view) => view.id === active);
+  const fallbackViewId = VIEWS[0]?.id;
+
+  function handleNavKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (
+      event.key !== 'ArrowUp' &&
+      event.key !== 'ArrowDown' &&
+      event.key !== 'Home' &&
+      event.key !== 'End'
+    ) {
+      return;
+    }
+    const target = event.target instanceof HTMLElement
+      ? event.target.closest<HTMLButtonElement>('button[data-view]')
+      : null;
+    if (!target) return;
+    const buttons = Array.from(
+      navItems.current?.querySelectorAll<HTMLButtonElement>('button[data-view]') ?? [],
+    );
+    if (buttons.length === 0) return;
+    const currentIndex = buttons.indexOf(target);
+    if (currentIndex < 0) return;
+    let nextIndex = currentIndex;
+    if (event.key === 'ArrowDown') {
+      nextIndex = (currentIndex + 1) % buttons.length;
+    } else if (event.key === 'ArrowUp') {
+      nextIndex = (currentIndex - 1 + buttons.length) % buttons.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = buttons.length - 1;
+    }
+    const nextButton = buttons[nextIndex];
+    const nextView = nextButton?.dataset.view as ViewId | undefined;
+    if (!nextButton || !nextView) return;
+    event.preventDefault();
+    setActive(nextView);
+    nextButton.focus();
+  }
 
   return (
     <nav
@@ -141,7 +181,11 @@ export default function SettingsNav({
         </div>
       </div>
 
-      <div ref={navItems} className="flex-1 overflow-y-auto px-2 pb-4 pt-1 max-[820px]:px-1.5">
+      <div
+        ref={navItems}
+        onKeyDown={handleNavKeyDown}
+        className="flex-1 overflow-y-auto px-2 pb-4 pt-1 max-[820px]:px-1.5"
+      >
         {NAV_GROUPS.map((group, groupIndex) => (
           <div
             key={group.id}
@@ -157,11 +201,13 @@ export default function SettingsNav({
                 const Icon = view.icon;
                 const isActive = active === view.id;
                 const hasDirty = dirtySections.has(view.id);
+                const isTabStop = isActive || (!activeExists && view.id === fallbackViewId);
                 return (
                   <button
                     key={view.id}
                     type="button"
                     data-view={view.id}
+                    tabIndex={isTabStop ? 0 : -1}
                     onClick={() => setActive(view.id)}
                     aria-current={isActive ? 'page' : undefined}
                     aria-label={t(view.labelKey)}

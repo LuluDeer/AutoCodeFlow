@@ -21,6 +21,7 @@ const shellT = createCfgTexts(resolveRendererLocale(() => navigator.language));
 interface NavButtonProps {
   meta: NavItem;
   active: boolean;
+  tabIndex: number;
   collapsed: boolean;
   daemonOnline: boolean | null;
   onSelect: (next: Tab) => void;
@@ -29,6 +30,7 @@ interface NavButtonProps {
 function NavButton({
   meta,
   active,
+  tabIndex,
   collapsed,
   daemonOnline,
   onSelect,
@@ -48,7 +50,7 @@ function NavButton({
       aria-controls={meta.panel}
       aria-label={tooltipText}
       aria-keyshortcuts={`Control+${idx + 1} Meta+${idx + 1}`}
-      tabIndex={active ? 0 : -1}
+      tabIndex={tabIndex}
       title={collapsed ? undefined : tooltipText}
       onClick={() => onSelect(meta.key)}
       className={cn(
@@ -137,6 +139,14 @@ export function ShellSidebar({
         ? shellT('shell.theme.dark')
         : shellT('shell.theme.system');
   const themeAria = shellT('shell.themeAria', themeLabel);
+  // 当前页签不在执行器侧栏（如 employee / workbench）时，首个侧栏项保留 tabIndex=0，避免键盘 Tab 丢失整个导航列表。
+  const firstSidebarKey = groups.flatMap((group) => group.items)[0]?.key ?? systemNavItems[0]?.key ?? null;
+  const hasActiveSidebarTab =
+    groups.some((group) => group.items.some((item) => item.key === tab)) ||
+    systemNavItems.some((item) => item.key === tab);
+  const tabIndexFor = (key: Tab): number => (
+    tab === key || (!hasActiveSidebarTab && key === firstSidebarKey) ? 0 : -1
+  );
   return (
     <aside
       id="executor-sidebar"
@@ -213,6 +223,7 @@ export function ShellSidebar({
                 key={meta.key}
                 meta={meta}
                 active={tab === meta.key}
+                tabIndex={tabIndexFor(meta.key)}
                 collapsed={collapsed}
                 daemonOnline={daemonOnline}
                 onSelect={onSelect}
@@ -226,6 +237,7 @@ export function ShellSidebar({
               key={meta.key}
               meta={meta}
               active={tab === meta.key}
+              tabIndex={tabIndexFor(meta.key)}
               collapsed={collapsed}
               daemonOnline={daemonOnline}
               onSelect={onSelect}

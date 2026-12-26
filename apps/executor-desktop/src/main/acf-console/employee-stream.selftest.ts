@@ -463,6 +463,101 @@ async function run(): Promise<void> {
     sub.stop();
   });
 
+  await check('多窗口引用计数与生命周期清理（destroyed / render-process-gone / navigation / before-quit）', async () => {
+    const { EventEmitter } = await import('node:events');
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const ts = await import('typescript');
+
+    const streamIpcPath = path.join(__dirname, '..', '..', 'src', 'main', 'acf-console', 'employee-stream-ipc.ts');
+    const js = ts.transpileModule(fs.readFileSync(streamIpcPath, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+    }).outputText;
+
+    const appEmitter = new EventEmitter();
+    const activeSet = new Set<string>();
+    const started: string[] = [];
+    const stopped: string[] = [];
+    let stopAllCalls = 0;
+    const stopAllListeners: Array<() => void> = [];
+    const framesByWin = new Map<number, unknown[]>();
+    const makeWin = (id: number) => {
+      framesByWin.set(id, []);
+      const wc = Object.assign(new EventEmitter(), {
+        id,
+        isDestroyed: () => false,
+        send: (_ch: string, payload: unknown) => framesByWin.get(id)!.push(payload),
+      });
+      return { isDestroyed: () => false, webContents: wc };
+    };
+    const winA = makeWin(101);
+    const winB = makeWin(202);
+    const mod: { exports: Record<string, any> } = { exports: {} };
+    const mocks: Record<string, unknown> = {
+      electron: { app: appEmitter, BrowserWindow: { getAllWindows: () => [winA, winB] } },
+      './employee-stream': {
+        hasActiveEmployeeStreamSubscription: (sid: string) => activeSet.has(sid),
+        onAllEmployeeStreamsStopped: (fn: () => void) => {
+          stopAllListeners.push(fn);
+          return () => undefined;
+        },
+        startEmployeeStreamSubscription: (sid: string, _from: number | undefined, onFrame: (f: EmployeeStreamFrame) => void) => {
+          started.push(sid);
+          activeSet.add(sid);
+          onFrame({ kind: 'heartbeat', at: 1 });
+          return { ok: true, data: null };
+        },
+        stopEmployeeStreamSubscription: (sid: string) => {
+          stopped.push(sid);
+          activeSet.delete(sid);
+        },
+        stopAllEmployeeStreamSubscriptions: () => {
+          stopAllCalls += 1;
+          activeSet.clear();
+          for (const fn of stopAllListeners) fn();
+        },
+      },
+    };
+    new Function('exports', 'module', 'require', js)(mod.exports, mod, (id: string) => mocks[id]);
+
+    const handlers = new Map<string, (ev: any, input: unknown) => Promise<any>>();
+    mod.exports.registerEmployeeStreamIpcHandlers({
+      handle: (ch: string, fn: any) => handlers.set(ch, fn),
+      on: () => undefined,
+    });
+    const start = handlers.get('acfConsole:employeeStreamStart')!;
+    const stop = handlers.get('acfConsole:employeeStreamStop')!;
+
+    assert.deepEqual(await start({ sender: winA.webContents }, { sessionId: SESSION }), { ok: true, data: null });
+    assert.deepEqual(await start({ sender: winB.webContents }, { sessionId: SESSION }), { ok: true, data: null });
+    assert.equal(started.length, 1, '第二个窗口复用既有 SSE 流');
+
+    winA.webContents.emit('did-start-navigation', { isInPlace: true, isMainFrame: true });
+    assert.equal(stopped.length, 0, '页内 hash 导航不得停止 SSE');
+
+    await stop({ sender: winA.webContents }, { sessionId: SESSION });
+    assert.equal(stopped.length, 0, '还有其他订阅窗时不得停底层 SSE');
+
+    winB.webContents.emit('destroyed');
+    assert.deepEqual(stopped, [SESSION], '最后一个订阅窗销毁时必须停掉 SSE');
+
+    const winC = makeWin(303);
+    await start({ sender: winC.webContents }, { sessionId: SESSION });
+    assert.equal(started.length, 2);
+    winC.webContents.emit('render-process-gone');
+    assert.equal(stopped.length, 2, 'render-process-gone 必须释放 SSE');
+
+    const winD = makeWin(404);
+    await start({ sender: winD.webContents }, { sessionId: SESSION });
+    winD.webContents.emit('did-start-navigation', { isInPlace: false, isMainFrame: true });
+    assert.equal(stopped.length, 3, '主 frame 刷新/换页必须释放 SSE');
+
+    const winE = makeWin(505);
+    await start({ sender: winE.webContents }, { sessionId: SESSION });
+    appEmitter.emit('before-quit');
+    assert.equal(stopAllCalls, 1, 'before-quit 必须触发 stopAllEmployeeStreamSubscriptions');
+  });
+
   console.log(`\nemployee-stream selftest: ${cases} cases passed`);
 }
 

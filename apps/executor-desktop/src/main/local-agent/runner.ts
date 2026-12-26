@@ -39,7 +39,11 @@ import {
   type EnvironmentReport,
 } from '../agent/perception';
 import { listWorkspaceFiles } from './workspace';
-import { LOCAL_TOOL_PREFLIGHT, runPreflight } from './tool-preflight';
+import {
+  LOCAL_TOOL_PREFLIGHT,
+  runPreflight,
+  type PreflightEditApprovalArgs,
+} from './tool-preflight';
 
 export type LocalRunnerEventType = 'step' | 'status' | 'approval' | 'error' | 'done';
 export type LocalApprovalDecision = 'granted' | 'denied';
@@ -504,9 +508,10 @@ async function applyMatchedApprovalRule(
   tool: string,
   timestamp: string,
   persist: (type: LocalRunnerEventType, mutate: (s: LocalSession) => void) => Promise<LocalSession>,
+  failOnDeny = true,
 ): Promise<LocalApprovalDecision> {
   await persist('approval', (s) => {
-    s.status = matched.decision === 'grant' ? 'running' : 'failed';
+    s.status = matched.decision === 'grant' ? 'running' : (failOnDeny ? 'failed' : 'running');
     const recordStatus = matched.decision === 'grant' ? 'granted' : 'denied';
     const existing = s.approvals.find((a) => a.key === key);
     if (existing) {
@@ -520,7 +525,7 @@ async function applyMatchedApprovalRule(
         scope: matched.scope === 'workspace' ? 'workspace' : 'session',
       });
     }
-    if (matched.decision === 'deny') s.error = '用户拒绝执行试跑';
+    if (matched.decision === 'deny' && failOnDeny) s.error = '用户拒绝执行试跑';
   });
   // 规则表用 grant/deny 落盘，gate 的两态语义用 granted/denied —— 此处映射。
   return matched.decision === 'grant' ? 'granted' : 'denied';
@@ -579,6 +584,10 @@ async function preflightForPlan(
   sop: SopPayload,
   persist: (type: LocalRunnerEventType, mutate: (s: LocalSession) => void) => Promise<LocalSession>,
   timestamp: () => string,
+  policy: {
+    allowEdit: boolean;
+    approveEdit?: (args: PreflightEditApprovalArgs) => Promise<boolean>;
+  },
 ): Promise<string[]> {
   const record = async (
     error: string | undefined,
@@ -623,6 +632,8 @@ async function preflightForPlan(
       root,
       files: listWorkspaceFiles(root),
       signal: deps.signal,
+      allowEdit: policy.allowEdit,
+      ...(policy.approveEdit ? { approveEdit: policy.approveEdit } : {}),
     });
     if (result.context) sop.bodyMarkdown += `\n## 工作区预检（只读）\n${result.context}`;
     await record(result.error, result.readFiles, result.toolCalls, takeUsage());
@@ -808,6 +819,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
     key: string,
     detail: string,
     tool: string,
+    failOnDeny = true,
   ): Promise<LocalApprovalDecision> => {
     const gate = deps.gate ?? new LocalApprovalGate();
     const current = await deps.store.get(sessionId);
@@ -816,7 +828,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
     const matched = sessionRules.find((r) => r.tool === tool)
       ?? workspaceRules.find((r) => r.tool === tool);
     if (matched) {
-      return applyMatchedApprovalRule(matched, key, detail, tool, timestamp(), persist);
+      return applyMatchedApprovalRule(matched, key, detail, tool, timestamp(), persist, failOnDeny);
     }
     let approval: LocalApproval | null = null;
     const wait = gate.request(sessionId, key, (created) => { approval = created; }, tool);
@@ -846,7 +858,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
       await persist('approval', (s) => {
         const record = s.approvals.find((a) => a.key === key);
         if (record) record.status = decision;
-        if (decision === 'granted') s.status = 'running';
+        if (decision === 'granted' || !failOnDeny) s.status = 'running';
         else {
           s.status = 'failed';
           s.error = '用户拒绝执行试跑';
@@ -866,9 +878,37 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
         const preflightLlm = permissionMode === 'plan'
           ? wrapPlanModePreflightLlm(trackedLlm)
           : trackedLlm;
+        const allowPreflightEdit = permissionMode !== 'plan';
+        let preflightEditSeq = 0;
+        const approvePreflightEdit = permissionMode === 'guarded' && deps.approvalRequired !== false
+          ? async (args: PreflightEditApprovalArgs): Promise<boolean> => {
+            preflightEditSeq += 1;
+            const target = typeof args.path === 'string' && args.path.trim()
+              ? sanitizeToolText(args.path.trim(), 200)
+              : '(未指定文件)';
+            const decision = await requestApproval(
+              `preflight-edit-${preflightEditSeq}`,
+              `预检请求直接修改工作区文件：${target}`,
+              LOCAL_TOOL_PREFLIGHT,
+              false,
+            );
+            return decision === 'granted';
+          }
+          : undefined;
         editedPaths = await preflightForPlan(
-          deps, preflightLlm, takeUsage, runtimeDeps.workspaceRoot, sop, persist, timestamp,
+          deps,
+          preflightLlm,
+          takeUsage,
+          runtimeDeps.workspaceRoot,
+          sop,
+          persist,
+          timestamp,
+          {
+            allowEdit: allowPreflightEdit,
+            ...(approvePreflightEdit ? { approveEdit: approvePreflightEdit } : {}),
+          },
         );
+        if (signal?.aborted) throw new AbortError();
       }
       const candidate = await base.plan(input);
       const usage = takeUsage();

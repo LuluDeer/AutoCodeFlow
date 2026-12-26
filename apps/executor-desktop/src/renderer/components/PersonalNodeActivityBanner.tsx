@@ -663,7 +663,6 @@ export default function PersonalNodeActivityBanner({
   return (
     <section
       aria-label={copy.heading}
-      aria-live="polite"
       data-testid="personal-node-activity-banner"
       className={cn(
         'pnab-banner shrink-0 border-b border-border-default px-3 py-1.5 text-fg-primary',
@@ -729,6 +728,8 @@ export default function PersonalNodeActivityBanner({
           <div
             key={abortReceipt.id}
             role="status"
+            aria-live="polite"
+            aria-atomic="true"
             data-testid="personal-node-activity-receipt"
             className="pnab-receipt flex items-center justify-between gap-2 rounded-sm border border-success/25 bg-success-soft px-2 py-1 text-[11px] font-medium text-success"
           >
@@ -749,7 +750,9 @@ export default function PersonalNodeActivityBanner({
 
         {errorNotice && (
           <div
-            role="status"
+            role="alert"
+            aria-live="assertive"
+            aria-atomic="true"
             data-testid="personal-node-activity-error"
             className="pnab-notice-in flex items-center justify-between gap-2 rounded-sm border border-danger/25 bg-danger-soft px-2 py-1 text-[11px] font-medium text-danger"
           >

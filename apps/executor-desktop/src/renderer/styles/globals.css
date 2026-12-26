@@ -541,8 +541,42 @@
   background: var(--bg-subtle);
   color: var(--fg-primary);
 }
+.log-line-tool.is-ok {
+  color: var(--log-info);
+}
+.log-line-tool.is-err {
+  color: var(--log-error);
+}
+.log-mark {
+  border-radius: 2px;
+  padding: 0 2px;
+  background: color-mix(in srgb, var(--log-warn) 35%, transparent);
+  color: var(--log-fg);
+}
+.log-line.log-highlight {
+  background: color-mix(in srgb, var(--focus-ring) 25%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus-ring) 55%, transparent);
+}
+.log-line.log-trace-block {
+  border-left: 2px solid color-mix(in srgb, var(--focus-ring) 45%, transparent);
+  padding-left: 10px;
+}
+@keyframes log-line-arrive {
+  from {
+    background: color-mix(in srgb, var(--log-info) 24%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+.log-line.log-line-arrive {
+  animation: log-line-arrive 2s var(--ease-out) both;
+}
 
 @media (prefers-reduced-motion: reduce) {
+  .log-line.log-line-arrive {
+    animation: none;
+  }
   *,
   *::before,
   *::after {
