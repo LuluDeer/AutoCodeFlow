@@ -67,9 +67,13 @@ function makeService(audit: AuditService | null = null) {
     getRepository: jest.fn((entity: unknown) =>
       entity === KbDoc ? repo : versionRepo,
     ),
+    // 分块自动维护（W39-2）走原生 SQL：替身给一个空的 kb_doc_chunks，
+    // 让这些用例继续只断言文档侧副作用，不落 fail-open 分支。
+    query: jest.fn(async () => []),
   };
   const dataSource = {
     transaction: jest.fn(async (cb: (e: typeof em) => unknown) => cb(em)),
+    query: jest.fn(async () => []),
   };
   const service = new KbDocService(
     repo as unknown as ConstructorParameters<typeof KbDocService>[0],

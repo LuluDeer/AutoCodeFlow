@@ -346,6 +346,11 @@ export class KbIngestService {
     row.contentHash = contentHash;
     row.docId = docId;
     const saved = await this.sources.save(row);
+    // 落库后显式再维护一次分块：本方法写文档走的是 `kbDocs.create/update`，
+    // 那条路径内部已经同步过（同内容时 `writeDocChunks` 直接跳过，不会重写）。
+    // 这里显式留一个调用点，是为了让「来源侧新增写文档分支」时无法静默漏掉分块
+    // 维护（r75 P0-2 的原始缺陷正是「没人调所以永远没分块」）。失败已 fail-open。
+    await this.kbDocs.syncChunksForDoc(docId);
     return { source: saved, docId, changed: true };
   }
 

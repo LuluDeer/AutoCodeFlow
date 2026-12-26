@@ -12,6 +12,9 @@ import {
 } from './routes/execute';
 import { pushCallback } from './callback';
 import { noteDispatchAttemptSeq, forgetDispatchAttemptSeq } from './callback-attemptseq';
+// W39-4（W38 遗留 A）：领取回执 —— accept 成功后告诉中台「这条 execution 已被本机
+// 领取」，让 stale sweep 的两档判据在真实系统里真的能分出档。旁路：失败不影响执行。
+import { type PullClaimAckInput, sendPullClaimAck } from './pull-ack';
 // R2-1·P1b·A7：gitRepo 出站地址闸（与 HTTP 路由**同一份**实现 —— 两条领取
 // 入口（push / pull）的 SSRF 判据必须一致，否则「同一载荷走 push 被拒、走 pull
 // 放行」就是新的漂移面）。
@@ -365,6 +368,19 @@ export async function pullOnce(): Promise<void> {
   await pullOnceWithOutcome();
 }
 
+/**
+ * W39-4（W38 遗留 A）：领取回执的**唯一调用口**（fire-and-forget）。
+ *
+ * 为什么不在调用点直接 `void sendPullClaimAck(...)`：`sendPullClaimAck` 自己已经
+ * 全包 try/catch（契约「永不抛出」），但这条不变式不该只由被调方保证——一次未来
+ * 的重构把某个 await 前的同步抛出漏出去，就会顺着 pull 的 try 块把一轮**已经领取
+ * 成功**的取件记成 `error`（连带触发指数退避）。这里补一层 .catch 把它彻底挡在
+ * 取件语义之外：ack 的任何结局都不改变「这一轮 claimed」。
+ */
+function ackAcceptedExecution(input: PullClaimAckInput): void {
+  void sendPullClaimAck(input).catch((): undefined => undefined);
+}
+
 async function pullOnceWithOutcome(): Promise<PullOutcome> {
   if (pullInFlight) return 'idle';
   pullInFlight = true;
@@ -564,6 +580,9 @@ async function pullOnceWithOutcome(): Promise<PullOutcome> {
       }
     }
 
+    // W39-4：领取时刻由本机记（回执里的 claimedAt 就是它）。取在 accept **之前**
+    // ——口径是「本机开始领取」，而不是「回执发出」。
+    const claimStartedAt = Date.now();
     const accepted = acceptExecution(body as ExecuteRequest, traceparent, {
       slotPreReserved: true,
     });
@@ -575,6 +594,15 @@ async function pullOnceWithOutcome(): Promise<PullOutcome> {
       // runningExecutionIds 里）——此刻起它不再是「预留」，故撤销预留上报，
       // 避免中台把它从「实际运行」里又减一次（重复扣减会让显示比真值少 1）。
       untrackReservation();
+      // W39-4（W38 遗留 A）：所有权已移交 ⇒ 报一次「已领取」回执，让中台
+      // `claimedAttemptSeq` 真的落值（stale sweep 的两档判据据此分档）。
+      // fire-and-forget：回执的任何结局（网络失败 / 409 / 404）都不影响这次已经
+      // 在跑的执行，也不改变本轮的 claimed 结论（见 ackAcceptedExecution）。
+      ackAcceptedExecution({
+        executionId: task.executionId,
+        attemptSeq: task.attemptSeq,
+        claimedAt: claimStartedAt,
+      });
     } else if (accepted.status === 429) {
       // 防御路径（正常流程不可达——预留模式下 accept 的容量检查必然通过；
       // 仅当账本被异常推高/竞态残余时触发）：释放预留 + warn，但【不回调

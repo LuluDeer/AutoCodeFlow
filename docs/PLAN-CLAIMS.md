@@ -345,6 +345,7 @@
 | 1790000000368 | AddDeliverableOwnershipAndWorkItemExecution | AgentDeliverablesModule | R75 W38-2 归属键（r74 P0-2/P0-4）：`agent_turn_deliverables."employeeId"` uuid NULL（camelCase 沿用该表列口径）+ 索引；`work_item.executed_by_session_id` / `executed_by_run_id` uuid NULL + 各自索引；无 FK；交付物按 `agent_sessions.contextJson.employeeId`（服务器主体前缀 + UUID 形状）确定性回填，work_item 不回填 |
 | 1790000000369 | AddAiUsageLedgerSessionId | AiModule | R75 W38-4 成本双写之一：`ai_usage_ledger` 加 `sessionId` uuid NULL + 索引（无 FK、不回填）；让 token 用量能按会话反查员工 |
 | 1790000000370 | AddEmployeeCostEventDedupeKey | EmployeeModule | R75 W38-4 成本双写之二：`employee_cost_event` 加 `dedupe_key` varchar(255) NULL + 部分唯一索引（WHERE dedupe_key IS NOT NULL）；RU 结算同事务追事件时以它做幂等身份（重放只落一行、两次真实不同 settle 落两行） |
+| 1790000000371 | ExtendEmployeeCostEventScope | EmployeeModule | R76 W39-6 成本归因下沉到编排节点：`employee_cost_event.scope` 的 CHECK 值域由 `work_item \| run` 扩到 `work_item \| run \| node_run \| assigned_employee`（`node_run` 的 scope_id = `orchestration_node_run.id`；`assigned_employee` 的 scope_id = 该节点承接员工 id），列宽 `varchar(16)`→`varchar(32)`（`assigned_employee` 是 17 字符，只改 CHECK 会在写入时以 22001 失败），存量行零回填；down 刻意 fail-closed：库里若已有新值域行，重建旧 CHECK 以 23514 失败（把归因行改写成 `run` 等于抹掉「这笔钱属于哪个节点」的事实），要回滚须先人工处置 |
 
 ## OSS 对照调研批次（2026-10-31 起 · 10 个开源项目对照）
 

@@ -47,7 +47,7 @@ sudo ./deploy.sh --mode source --env production --i-know-its-production --build
 | 改动面筛选 | `changes`（2026-12-23）：按 first-parent diff 把改动归到 api / web / node / cli / mcp / node-sdk / python / py-packages / registry / desktop / docs / deps / deps-py / images / e2e / selftests / scripts 等分类；`scripts/`、workflow、根 `package*.json` 或 diff 不可得时一律 fail-open 全为 true（非 PR/push 事件同样全 true）。各包级 job 用它做 `needs` + `if` 裁剪，避免「改 1 个 lockfile 跑全量 50 job」；`run:` 文本一条不删，接线类守卫（check-guards-wired / ci-chain-parity）判据不变 |
 | 分支拓扑 | `branch-topology-guard`（PR/schedule 事件下验远端 develop 存在 + ci.yml `push.branches` 含 develop，防 auto-delete 误删 develop 导致 push 触发器与 coverage 门静默失效；2026-11-24） |
 | 镜像闸 | `docker-multiarch-build`：admin-api / executor-node / executor-python 三镜像 matrix，`linux/amd64+arm64` **只 build 不 push**（BUG-20） |
-| admin-api | `admin-api-test`（PG16+Redis7 services；typecheck+lint+jest coverage+迁移）；`admin-api-e2e-shard`（3 分片、各自独立库 + `jest --shard=N/3 --runInBand`）与 `admin-api-e2e-extra`（heartbeat/pg race、agent realtime、attemptseq、hardening、audit-verify）；`admin-api-migrations`（空库全链 309 个迁移 + 二跑幂等守卫 + 每次触发均执行 revert drill 与副作用断言；schedule 轮追加实体/迁移漂移检查） |
+| admin-api | `admin-api-test`（PG16+Redis7 services；typecheck+lint+jest coverage+迁移）；`admin-api-e2e-shard`（3 分片、各自独立库 + `jest --shard=N/3 --runInBand`）与 `admin-api-e2e-extra`（heartbeat/pg race、agent realtime、attemptseq、hardening、audit-verify）；`admin-api-migrations`（空库全链 310 个迁移 + 二跑幂等守卫 + 每次触发均执行 revert drill 与副作用断言；schedule 轮追加实体/迁移漂移检查） |
 | Node 包 | `executor-node-test`、`acf-cli-test`、`mcp-server-test`、`autocodeflow-node-sdk-test`（coverage）、`admin-web-build`（lint+build） |
 | admin-web | `admin-web-build`（lint+i18n+tsc+build，上传 `admin-web-dist`）；PR 门 `admin-web-test` 四分片；develop push 的 `admin-web-coverage-shard` 四分片（`--coverage --coverage.reporter=json`，各片阈值临时置 0）+ `admin-web-coverage` 合并 job（`scripts/merge-admin-web-coverage.mjs` 按 Istanbul 并集合并后判与 `vite.config.ts` 同源的全局阈值）；`admin-web-lighthouse` 性能审计 |
 | 安全 | `npm-audit`（5 项目 matrix，moderate 红灯，GHSA 豁免清单 fail-closed）；`lockfile-integrity`（8 项目含 `packages/docs-site` 执行 `npm ci --dry-run --ignore-scripts` 防锁文件漂移）；`secret-scan`（gitleaks 全量历史） |
@@ -91,6 +91,20 @@ Release PR merge ─► release-please 自动打 GitHub Release/tag v* ─► �
 - CI 闸只验证 `linux/amd64,linux/arm64` 可构建（setup-qemu + buildx，push:false）。
 - 正式发布仍走 `docker-compose build` / `deploy.sh -b`（单架构、本机构建）；三镜像 Dockerfile 均在各自 `apps/<app>/Dockerfile`（执行器镜像已 non-root，见 compose SEC-07 注）。
 - `> ⚠️ 待核实`：仓库内没有独立的 buildx 多架构发布流水线（release.yml 只发 npm/PyPI 包，不推镜像），生产如需 arm64 镜像需自行扩展 release.yml。
+
+## 部署前置：能力键要先建
+
+工具投影是 **fail-closed** 的：员工会话能看到的工具 = 它的「能力键」授予集合映射出来的子集。
+新工具上线时，中台侧必须先在能力键管理面建出对应键、再授进员工版本，否则该工具在真实会话里
+**不会出现**（投影裁掉），强制门禁侧同时 fail-closed。已知需要先建的键：
+
+| 能力键 | 映射工具 | 不建会怎样 |
+|---|---|---|
+| `deliverable.declare` | `present`（交付物声明，`employee_run` / `employee_chat` 两个面） | 员工无法声明交付物 ⇒ `agent_turn_deliverables` 又回到零生产者，"这员工干成了什么"永远空 |
+| `delegation.propose` | `delegate_to_employee`（员工侧委派，只进 `employee_chat`） | 员工之间无法派活 |
+
+升级顺序：**先建能力键并授进员工版本，再发布新版本中台**。反过来会导致新工具上线即不可用，
+且日志里只有"投影裁掉"，没有明显报错。
 
 ## 常见坑
 

@@ -48,6 +48,8 @@ import type {
   AgentToolCall,
   AgentToolTier,
 } from "../entities/agent-tool-call.entity";
+// W39-5：轮末工作区变更回写口（只收端口；实现见 deliverables/workspace-changes.turn-hook.ts）。
+import type { TurnWorkspaceChangesPort } from "../deliverables/workspace-changes.turn-hook";
 import { shapeToolResultForModel } from "../tools/tool-result-shaping";
 // Wave 33 · 员工可见性：待办摘要（纯渲染 + 端口；端口未装配即零注入，行为不变）。
 import { withWorkItemDigest } from "../tools/work-item-tools";
@@ -634,6 +636,13 @@ export class AgentRuntimeService {
 
   setSteerInbox(inbox: Pick<SteerInboxService, "drain">): void {
     this.steerInbox = inbox;
+  }
+
+  /** W39-5 装配点：轮末工作区变更回写口（可选端口，缺席即跳过；实现侧永不抛，故此处不 try）。 */
+  private workspaceChanges: TurnWorkspaceChangesPort | null = null;
+
+  setWorkspaceChangesPort(port: TurnWorkspaceChangesPort): void {
+    this.workspaceChanges = port;
   }
 
   /**
@@ -1528,6 +1537,8 @@ export class AgentRuntimeService {
             if (result.needsApproval) waitingForApproval = true;
           }
         }
+        // W39-5：本轮工具已落库 ⇒ 回写本轮工作区变更（端口缺席即跳过，永不抛）。
+        await this.workspaceChanges?.recordTurnChanges(sessionId, step);
         if (waitingForApproval) {
           this.logger.log(
             `Agent run paused for approval: session=${sessionId} steps=${usage.steps + 1}`,

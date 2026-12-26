@@ -2733,6 +2733,22 @@
       "owner": "arch-core",
       "reviewBy": "2027-03-31",
       "triageStatus": "triaged"
+    },
+    {
+      "id": "STC-159",
+      "tier": "P1",
+      "spec": "apps/admin-api/src/modules/memory-governance/__tests__/memory-governance-admin-gate.spec.ts",
+      "specLine": 245,
+      "needle": "const source = readFileSync(",
+      "reads": [
+        "app.module.ts"
+      ],
+      "asserts": "读 app.module.ts 源文本，断言 RolesGuard 仍以 APP_GUARD 全局注册（拆掉它等同于把 @Roles 降级成注释、治理面重新公开）",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "这条断言的对象**就是**「全局注册这一行还在」——运行时无法观测「某个 guard 是否被注册为 APP_GUARD」（Nest 不暴露该注册表），而正因为它被拆掉时不会有任何行为报错，才必须用文本钉住；替代方案是启动整个 AppModule（W37 已实测 230 模块加载 ≥300s 且零 socket，不可用）。",
+      "owner": "arch-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged"
     }
   ],
   "discipline": [

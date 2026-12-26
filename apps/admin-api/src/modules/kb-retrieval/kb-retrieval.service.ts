@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, Repository } from "typeorm";
@@ -9,6 +8,9 @@ import { recordOwnershipAssertion } from "../../common/guards/ownership-assertio
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { KB_RETRIEVAL_CODES } from "../../common/errors/catalog/kb-retrieval-codes";
 import { AuditService } from "../audit/audit.service";
+// 分块写的唯一实现放在 KB 写面侧（事务边界 + DELETE/INSERT 同口径），
+// 本服务只负责「校验 + 审计」这两件检索侧的事，避免两份 SQL 漂移。
+import { writeDocChunks } from "../knowledge-base/kb-chunks.autosync";
 import { UserRole } from "../users/entities/user.entity";
 import {
   KB_RETRIEVAL_DEFAULT_LIMIT,
@@ -24,7 +26,6 @@ import { KbDocChunk } from "./entities/kb-doc-chunk.entity";
 import {
   MAX_QUERY_CHARS,
   MAX_QUERY_TERMS,
-  chunkDocument,
   escapeLikePattern,
   extractQueryTerms,
   makeSnippet,
@@ -84,6 +85,18 @@ export interface KbRetrievalAnswerOutcome extends KbRetrievalAnswerResultDto {
   note?: string;
 }
 
+/**
+ * 内部重建的返回值：HTTP 契约（`RebuildChunksResultDto`）的**超集**，
+ * 只多两个内部字段，供 KB 写面记审计 / 判断是否需要真的回写分块。
+ * `rebuildChunks` 对外仍只返回契约里的三个字段。
+ */
+export interface KbChunkRebuildOutcome extends RebuildChunksResultDto {
+  /** 文档原文长度（审计用，不记正文）。 */
+  contentLength: number;
+  /** 是否真的写了库（原文未变时为 false，分块未动）。 */
+  written: boolean;
+}
+
 @Injectable()
 export class KbRetrievalService {
   private readonly logger = new Logger(KbRetrievalService.name);
@@ -99,7 +112,12 @@ export class KbRetrievalService {
 
   /* ─────────────────────────── 写面 ─────────────────────────── */
 
-  /** 重建文档分块：先可见性校验（owner 或 ADMIN），事务内删旧插新。 */
+  /**
+   * 对外重建入口：先可见性校验（owner 或 ADMIN）再写。
+   *
+   * 校验与审计留在本方法（对外行为不变），真正的 DELETE/INSERT 收口到
+   * `rebuildChunksInternal`，让 KB 写面能在落库成功后复用同一份实现。
+   */
   async rebuildChunks(
     user: AuthUser,
     docId: string,
@@ -113,52 +131,57 @@ export class KbRetrievalService {
     }
     recordOwnershipAssertion("kb-retrieval", "write");
 
-    const pieces = chunkDocument(doc.content);
-    const exec = async (
-      query: (sql: string, params?: unknown[]) => Promise<unknown>,
-    ): Promise<void> => {
-      await query(`DELETE FROM "kb_doc_chunks" WHERE "docId" = $1`, [docId]);
-      for (const piece of pieces) {
-        await query(
-          `INSERT INTO "kb_doc_chunks" ` +
-            `("id", "docId", "ordinal", "text", "startOffset", "endOffset") ` +
-            `VALUES ($1, $2, $3, $4, $5, $6)`,
-          [
-            randomUUID(),
-            docId,
-            piece.ordinal,
-            piece.text,
-            piece.startOffset,
-            piece.endOffset,
-          ],
-        );
-      }
-    };
-
-    if (typeof this.dataSource.transaction === "function") {
-      await this.dataSource.transaction(async (em) => {
-        await exec((sql, params) => em.query(sql, params));
-      });
-    } else {
-      await exec((sql, params) => this.dataSource.query(sql, params));
-    }
-
-    const anchors: KbChunkAnchorDto[] = pieces.map((piece) => ({
-      ordinal: piece.ordinal,
-      startOffset: piece.startOffset,
-      endOffset: piece.endOffset,
-    }));
+    const outcome = await this.rebuildChunksInternal(docId);
     await this.writeAudit({
       subject: userSubject(user),
       action: "kb_retrieval.chunks_rebuilt",
       resourceId: docId,
       detail: {
         docId,
-        chunkCount: pieces.length,
-        contentLength: doc.content.length,
+        chunkCount: outcome.chunkCount,
+        contentLength: outcome.contentLength,
       },
     });
-    return { docId, chunkCount: pieces.length, chunks: anchors };
+    return {
+      docId,
+      chunkCount: outcome.chunkCount,
+      chunks: outcome.chunks,
+    };
+  }
+
+  /**
+   * 内部重建（**不做用户校验**）：按 docId 读文档原文并重写分块。
+   *
+   * 调用方只有两类：本服务已过校验的 `rebuildChunks`，以及 KB 写面
+   * （`KbDocService` / `KbIngestService`）在自己落库成功后经
+   * `kb-chunks.autosync` 触发的维护 —— 后者的授权口径是「文档写成功了」，
+   * 不再重复判 owner（判了也只会误伤 ADMIN/ACL 路径）。
+   *
+   * 原文未变时分块不重写（`written=false`），chunk id 与 ordinal 保持稳定。
+   */
+  async rebuildChunksInternal(docId: string): Promise<KbChunkRebuildOutcome> {
+    const doc = await this.loadDocRow(docId);
+    if (!doc || doc.archivedAt) {
+      throw this.appError("KB_RETRIEVAL_NOT_FOUND", { docId });
+    }
+
+    const { chunkCount, written, pieces } = await writeDocChunks(
+      this.dataSource,
+      docId,
+      doc.content,
+    );
+    const anchors: KbChunkAnchorDto[] = pieces.map((piece) => ({
+      ordinal: piece.ordinal,
+      startOffset: piece.startOffset,
+      endOffset: piece.endOffset,
+    }));
+    return {
+      docId,
+      chunkCount,
+      chunks: anchors,
+      contentLength: doc.content.length,
+      written,
+    };
   }
 
   /* ─────────────────────────── 读面 ─────────────────────────── */

@@ -86,6 +86,7 @@ interface Harness {
     update: jest.Mock;
     getById: jest.Mock;
     archive: jest.Mock;
+    syncChunksForDoc: jest.Mock;
   };
   fetcher: { fetch: jest.Mock };
 }
@@ -103,6 +104,11 @@ function makeHarness(audit: AuditService | null = null): Harness {
     update: jest.fn(),
     getById: jest.fn(),
     archive: jest.fn(),
+    syncChunksForDoc: jest.fn(async (docId: string) => ({
+      docId,
+      status: "unchanged",
+      chunkCount: 0,
+    })),
   };
   const fetcher = { fetch: jest.fn() };
   const service = new KbIngestService(
@@ -324,6 +330,29 @@ describe("KbIngestService（W6-7 网页导入）", () => {
     const result = await service.resync(OWNER, row.id);
 
     expect(kbDocs.create).toHaveBeenCalledTimes(1);
+    expect(result.docId).toBe("33333333-3333-4333-8333-333333333333");
+  });
+
+  it("摄入落库后显式维护分块：按新 docId 调一次 syncChunksForDoc", async () => {
+    const { service, repo, fetcher, kbDocs } = makeHarness();
+    const row = makeSource();
+    repo.findOne.mockResolvedValue(row);
+    fetcher.fetch.mockResolvedValue({
+      url: row.url,
+      contentType: "text/html",
+      bytes: LONG_HTML.length,
+      text: LONG_HTML,
+    });
+    kbDocs.create.mockResolvedValue({
+      id: "33333333-3333-4333-8333-333333333333",
+    });
+
+    const result = await service.resync(OWNER, row.id);
+
+    expect(kbDocs.syncChunksForDoc).toHaveBeenCalledTimes(1);
+    expect(kbDocs.syncChunksForDoc).toHaveBeenCalledWith(
+      "33333333-3333-4333-8333-333333333333",
+    );
     expect(result.docId).toBe("33333333-3333-4333-8333-333333333333");
   });
 

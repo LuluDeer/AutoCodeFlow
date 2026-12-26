@@ -14,6 +14,22 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-26 · R76 / Wave 39 记忆与知识收权、分块自愈、执行器回执落地）
+
+| 项 | 内容 |
+|---|---|
+| 范围 | `apps/admin-api` 约 30 文件（含迁移 371、8 个新 spec / 收口文件）+ `apps/executor-node` 3 文件（2 新增）+ 文档与体量基线。**零浏览器改动**、零新错误码。 |
+| W39-1 记忆治理面收权 | r75 P0-1：`memory-governance` 两个控制器 **13 条路由**（治理 11 + 整合 2）一律类级 `@Roles(UserRole.ADMIN)`，读端点（stats / pending / conflicts / memories）也收；删掉原来的 `@WriteGuard("memory-governance",{scope:"authenticated"})`——同一路由上角色门控与写声明不共存（`route-authz-matrix` 判据 (2)），而 `@Roles(ADMIN)` 比 `authenticated` 更紧。spec 251 行钉住：真装饰器元数据 + 真 RolesGuard（ADMIN 过 / USER 403 / 无 user 拒）+ 路由清单固定 + `RolesGuard` 仍以 `APP_GUARD` 全局注册（否则 `@Roles` 只是注释）。**注意 `modules/memory/` 不动**：私人读面的 `PRIVATE_MEMORY_PREDICATE` 已含 `owner_user_id = $2`，给治理面加闸不等于给私人面加闸。 |
+| W39-2 知识分块自愈 | r75 P0-2：`rebuildChunks` 此前只被它自己的 controller 调 ⇒ 新建/编辑/归档/摄入都不重建分块，`kb_search` 核心承诺不成立。新增 `knowledge-base/kb-chunks.autosync.ts`（DELETE/INSERT 与 `rebuildChunks` 同口径、同事务边界），接进 `kb-doc.service` 的 create / update / restore 与 `kb-ingest.service` 摄入后四路；**重建失败只 warn、不回滚主写入**（主写入是用户意图，分块是可重算派生）。 |
+| W39-3 按源遗忘接线 | r75 P0-3：`isExcluded` 此前全仓无生产调用者。新增 `memory/provenance/memory-ingest-gate.ts` 收敛一份共享谓词（`isSessionIngestExcluded` / `writeMemoryOrigin` / 归一化），`remember-fact` 与 `episode.listener` **两个 origin 写者**都过闸门：已排除会话 ⇒ 0 条 memory + 0 条 origin + 一条 `skipped` 审计（不是静默成功）；`MemoryProvenanceService.isExcluded` 改为委派同一实现，管理面看到的排除状态与摄入面拦不拦不可能各说各话。**闸门 fail-open**（查库异常放行，只 warn），理由见 §5。另删掉无人调用的 `notFromExcludedSessionSql`：召回侧今天靠 `forgetBySession` 置 archived 排除，留一份没人拼的谓词只会养出第二个口径。 |
+| W39-4 执行器回执 | W38 遗留 A：`apps/executor-node/src/pull-ack.ts`（接受后发一次 ack、同 claim 不重复发、失败只 warn 且**永不抛**），`pull.ts` 用 `ackAcceptedExecution` 一行接在「已领取成功」之后并补一层 `.catch`——ack 的任何结局都不改变这一轮的 `claimed` 语义。 |
+| W39-5 工作区变更轮末 | W38 遗留 B：新增 `agent/deliverables/workspace-changes.turn-hook.ts`（`TurnWorkspaceChangesRecorder` + `recordTurnWorkspaceChanges`：台账 → 本轮步的调用 → 结构化事实），runtime 只加端口字段 + setter + 轮末一行 `await`（+6 非注释行）。**装配点是 lead 补的**：`deliverables.module.ts` 的 `onModuleInit` 里 `runtime.setWorkspaceChangesPort(new TurnWorkspaceChangesRecorder(...))`——没有这一步端口永远为 null，钩子等于没接。 |
+| W39-6 成本归因到节点 | W38 遗留 D：迁移 `1790000000371` 把 `employee_cost_event.scope` 的 CHECK 由 `work_item \| run` 扩到四值（`node_run` / `assigned_employee`），列宽 16→32（`assigned_employee` 是 17 字符，只改 CHECK 会以 22001 失败）；down 刻意 fail-closed（先人工处置归因行，否则重建旧 CHECK 以 23514 失败）。`EmployeeBudgetService.settle` 新增第四参归因上下文，`node-budget-settlement.util` 传 `{scope:"node_run", nodeRunId}`；**归因不参与 dedupe**（否则换归因就能给同一笔钱记第二次账）。读面 `COST_EVENT_SCOPES` 刻意不动，查节点级事件用 `scopeId`。 |
+| W39-7 调研 | r76 企业场景六轴 550 行：23 条（P0 6 / P1 10 / P2 7）+ §7 那 18 条「已覆盖但易误当缺口」减法清单 + §8 落地顺序 X-22 → X-16 → X-2+X-3 → X-5 → X-14。 |
+| 验证 | admin-api 定向 **133 套 / 1354 例**绿（memory / memory-governance / knowledge-base / kb-retrieval / deliverables / budget / transport / sweep / migrations）；守卫面 10 套 / 107 例绿（含 `route-authz-matrix`、`write-guard-coverage`）；执行器 106 套 / 2683 例绿；`typecheck:all` 通过；`check:docs`（内含 doc-style 用例）通过；`check-atlas-counts` 迁移自述 **310 个 / 末个 371**；`check:enum-drift` 150 个枚举声明通过。**lead 收口修了三处**：① `agent-node-completion.service.spec` 的 `settle` 期望补上第四参（否则断言真实新增的归因）；② `deliverables.module` 的端口装配（见 W39-5）；③ `agent-runtime.service.ts` 体量条目按实测重签 1395 / 880（该条目上次签字在 R70，HEAD 上早已超旧基线）。 |
+| 未验证（诚实） | ① **无真 PG**：闸门 SQL 只在内存替身里断言列名与谓词形状，没跑过「A 写、B 遗忘、A 再写被拒」；迁移 371 只跑单测，没跑空库全链与 revert drill；② **fail-open 的代价是真的**：排除表查询一失败，被遗忘会话可以再写一次记忆，且没有「跳过次数」计数器 ⇒ 监控上不可见；③ 治理面切 ADMIN 后没逐个前端页面核对普通用户入口（预期只在 ADMIN 菜单下）；④ **`pull/ack` 只过单测**，没做中台 + 执行器联调，「真实系统里已领取是否出现」仍未验证；⑤ 召回侧没有 SQL 级排除谓词（靠归档），若将来出现「忘了归档」的路径必须重新接。 |
+| 下一批 | ① r76 §8 顺序；② `pull/ack` 联调；③ 治理面要不要从 ADMIN 演进到「我的记忆我管理」（员工级 grant 自助）；④ 成本读面 `scope` 词表是否跟随表上 CHECK 扩到四值；⑤ 下一轮任务书直接吸收 r76 §7 的 18 条排除项。 |
+
 ## 本次交接（2026-12-26 · R75 / Wave 38 员工产出账本：交付物有写者、归属键、成本双写）
 
 | 项 | 内容 |

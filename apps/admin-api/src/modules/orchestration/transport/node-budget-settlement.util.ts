@@ -251,7 +251,12 @@ export async function executeNodeBudgetSettlement(
   let settleSucceeded = false;
   if (decision.settleUnits > 0n) {
     try {
-      await deps.budget.settle(allocationId, decision.settleRu);
+      // W39-6：归因到节点——事件的 scope_id 是 nodeRun 而不是分配层级，
+      // 成本才到得了编排节点级。不传 manager ⇒ 归因由预算服务自己写进同一事务。
+      await deps.budget.settle(allocationId, decision.settleRu, undefined, {
+        scope: "node_run",
+        nodeRunId,
+      });
       settleSucceeded = true;
     } catch (err: unknown) {
       deps.warn(

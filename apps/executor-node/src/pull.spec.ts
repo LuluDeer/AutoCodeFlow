@@ -6,6 +6,12 @@
  * 构造点），无法压进剩余的 29 行预算；把它们拆到独立 spec 文件属于独立重构，
  * 不在本次写域（写域仅限 pull.spec.ts 单文件）。后续应把「pull 控制面命令」与
  * 「账本并发正确性」两组用例拆出去，随后回收本豁免（基线/豁免只减不增）。
+ *
+ * W39-4 续记（同一豁免、逐条追加理由）：领取回执 `POST /executors/pull/ack` 的
+ * 3 条用例（accept 200 才发 / 回执失败不影响执行 / 拒绝领取不发）必须断言的是
+ * **pull 循环的时机**，而本文件的 accept 替身、槽位账本、admin-client 三件套正是
+ * 那句话的判据；回执模块内部的载荷形状与去重放在 pull-ack.spec.ts。本文件实测
+ * 非注释行 1107（阈值 900），仍靠本头部豁免；拆文件的账记在上一段。
  */
 jest.mock('./config', () => ({
   EXECUTOR_VERSION: '1.0.0',
@@ -61,6 +67,12 @@ jest.mock('./routes/execute', () => ({
 }));
 const pushCallback = jest.fn();
 jest.mock('./callback', () => ({ pushCallback }));
+// W39-4：领取回执（POST /executors/pull/ack）本文件只钉「pull 循环在什么时机调它
+// 一次、带什么」；回执模块内部的载荷形状/去重/失败分类由 pull-ack.spec.ts 覆盖。
+// 打桩而非打真：否则每个 accept 200 用例都会多一跳出站，把 requestMock /
+// adminPostMock 的 once 队列与调用次数断言（NETOPT-9-6 组）搅乱。
+const sendPullClaimAck = jest.fn().mockResolvedValue('sent');
+jest.mock('./pull-ack', () => ({ sendPullClaimAck }));
 const getRunningCount = jest.fn(() => Atomics.load(ledger, 0));
 // E-01-RPT: 预留计数上报——pull.ts 在模块加载时用真实 register 接线，故此处
 // 只需收集 provider（断言「上报值随预留状态跃迁」而非只断言调用关系）。
@@ -237,6 +249,79 @@ describe('pull loop (ARCH-32 + E-01 预留槽位)', () => {
     // 完成路径（entry.release）负责归还这个槽位——pull 循环侧账本仍 +1。
     expect(Atomics.load(ledger, 0)).toBe(1);
     expect(pushCallback).not.toHaveBeenCalled();
+  });
+
+  // ── W39-4（W38 遗留 A）：pull 领取回执的三个方向 ─────────────────────────
+  // ① 只有「本机已接受」（accept 200）才报；② 报失败不许影响执行；③ 拒绝领取
+  // 压根不报。回执模块内部的载荷形状/去重/状态码分类见 pull-ack.spec.ts。
+
+  it('W39-4: accept 200 后报一次领取回执（executionId / attemptSeq / 本机领取时刻）', async () => {
+    postMock.mockResolvedValueOnce({
+      data: {
+        code: 0,
+        message: 'ok',
+        data: { task: { executionId: 'exec-ack', task: {}, attemptSeq: 3 } },
+      },
+    });
+
+    await pullOnce();
+
+    expect(sendPullClaimAck).toHaveBeenCalledTimes(1);
+    expect(sendPullClaimAck).toHaveBeenCalledWith({
+      executionId: 'exec-ack',
+      attemptSeq: 3,
+      // 领取时刻取在 accept **之前**的本机毫秒时刻：中台把它落成 claimedAt 列，
+      // 宽限判据只用"过了多久"，不要求与中台时钟对齐，故只钉形态。
+      claimedAt: expect.any(Number),
+    });
+  });
+
+  it('W39-4: 回执失败不影响执行——异常被吞、仍按 claimed 处理、不补 failed 回调', async () => {
+    postMock.mockResolvedValueOnce({
+      data: {
+        code: 0,
+        message: 'ok',
+        data: { task: { executionId: 'exec-ack-boom', task: {}, attemptSeq: 1 } },
+      },
+    });
+    // 反证：回执侧真的抛了（网络失败/实现抛错都走这条），且抛在 accept 之后。
+    sendPullClaimAck.mockRejectedValueOnce(new Error('admin unreachable'));
+
+    await expect(pullOnce()).resolves.toBeUndefined();
+
+    expect(sendPullClaimAck).toHaveBeenCalledTimes(1);
+    // 执行已被本机接受：槽位仍归执行条目持有；回执是旁路，不产生 failed 回调。
+    expect(Atomics.load(ledger, 0)).toBe(1);
+    expect(pushCallback).not.toHaveBeenCalled();
+  });
+
+  it('W39-4: 拒绝领取（400/429）不发回执——只有"本机已接受"才报', async () => {
+    // 400：真失败（补 failed 回调）——中台执行行不会进入本机领取态，回执没意义。
+    postMock.mockResolvedValueOnce({
+      data: {
+        code: 0,
+        message: 'ok',
+        data: { task: { executionId: 'exec-ack-400', task: {}, attemptSeq: 0 } },
+      },
+    });
+    acceptExecution.mockReturnValueOnce({
+      status: 400,
+      payload: { error: 'bad payload' },
+    });
+    await pullOnce();
+    expect(sendPullClaimAck).not.toHaveBeenCalled();
+
+    // 429：容量账本漂移的瞬态拒绝（不回调）——同样不是「已接受」。
+    postMock.mockResolvedValueOnce({
+      data: {
+        code: 0,
+        message: 'ok',
+        data: { task: { executionId: 'exec-ack-429', task: {}, attemptSeq: 0 } },
+      },
+    });
+    acceptExecution.mockReturnValueOnce({ status: 429, payload: {} });
+    await pullOnce();
+    expect(sendPullClaimAck).not.toHaveBeenCalled();
   });
 
   it('accept 400（校验失败，真失败）：释放预留 + 维持 failed 回调语义', async () => {

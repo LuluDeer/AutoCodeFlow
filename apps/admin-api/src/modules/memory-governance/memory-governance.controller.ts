@@ -19,9 +19,10 @@ import {
 
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
-import { WriteGuard } from "../../common/decorators/write-guard.decorator";
+import { Roles } from "../../common/decorators/roles.decorator";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
+import { UserRole } from "../users/entities/user.entity";
 import {
   AutoScoreMemoriesDto,
   AutoScoreResultDto,
@@ -39,12 +40,22 @@ import { MemoryGovernanceService } from "./memory-governance.service";
 /**
  * W4-8 · 记忆治理面，路由前缀 `memory-governance`。
  *
- * 读面（统计 / 冲突对 / 治理列表）只要求登录；写面（打分 / 合并 / 归档 / 恢复）
- * 由 `@WriteGuard` 声明为已登录即可（authenticated 口径，无资源归属断言）。
+ * ## 授权形态（W39-1 收权）
+ *
+ * 类级 `@Roles(UserRole.ADMIN)`：**读写面一律 ADMIN**。治理面按定义是跨员工
+ * 视角——统计 / 冲突对 / 治理列表能读到任意员工的记忆正文，合并 / 归档 / 审阅
+ * 能改写它们，因此不存在「普通用户按 employeeId 自助」的合法场景。只要留一个
+ * 读端点给登录用户，「任何登录用户可读任意员工记忆正文」就依然成立，所以读面
+ * 也一并收口，不留版本身份差异。
+ *
+ * 角色门控与写声明**不共存**（`route-authz-matrix` 判据 (2)：同一路由同时有
+ * `@Roles` 与 `@WriteGuard` 判红），故本控制器不再挂 `@WriteGuard`；
+ * `@Roles(ADMIN)` 已经把写面收得比 `scope: "authenticated"` 更紧。
  */
 @ApiTags("Memory Governance")
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
+@Roles(UserRole.ADMIN)
 @Controller("memory-governance")
 export class MemoryGovernanceController {
   constructor(private readonly service: MemoryGovernanceService) {}
@@ -78,7 +89,6 @@ export class MemoryGovernanceController {
 
   @Post("auto-score")
   @HttpCode(HttpStatus.OK)
-  @WriteGuard("memory-governance", { scope: "authenticated" })
   @ApiOperation({
     summary: "一键智能打分",
     description:
@@ -114,7 +124,6 @@ export class MemoryGovernanceController {
 
   @Post("merge")
   @HttpCode(HttpStatus.OK)
-  @WriteGuard("memory-governance", { scope: "authenticated" })
   @ApiOperation({
     summary: "合并两条记忆",
     description:
@@ -127,7 +136,6 @@ export class MemoryGovernanceController {
 
   @Post(":id/archive")
   @HttpCode(HttpStatus.OK)
-  @WriteGuard("memory-governance", { scope: "authenticated" })
   @ApiOperation({
     summary: "归档一条记忆",
     description:
@@ -143,7 +151,6 @@ export class MemoryGovernanceController {
 
   @Post(":id/restore")
   @HttpCode(HttpStatus.OK)
-  @WriteGuard("memory-governance", { scope: "authenticated" })
   @ApiOperation({
     summary: "恢复一条归档记忆",
     description:
@@ -159,7 +166,6 @@ export class MemoryGovernanceController {
 
   @Post(":id/submit-review")
   @HttpCode(HttpStatus.OK)
-  @WriteGuard("memory-governance", { scope: "authenticated" })
   @ApiOperation({
     summary: "提交记忆审阅",
     description:
@@ -175,7 +181,6 @@ export class MemoryGovernanceController {
 
   @Post(":id/approve-review")
   @HttpCode(HttpStatus.OK)
-  @WriteGuard("memory-governance", { scope: "authenticated" })
   @ApiOperation({
     summary: "审阅通过记忆",
     description: "通过审阅：pending_review 记忆转为 active；其余状态拒绝。",
@@ -190,7 +195,6 @@ export class MemoryGovernanceController {
 
   @Post(":id/reject-review")
   @HttpCode(HttpStatus.OK)
-  @WriteGuard("memory-governance", { scope: "authenticated" })
   @ApiOperation({
     summary: "审阅驳回记忆",
     description:

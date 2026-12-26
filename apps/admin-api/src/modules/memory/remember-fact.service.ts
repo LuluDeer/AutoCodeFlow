@@ -13,6 +13,12 @@ import {
 } from "./dto/memory.dto";
 import { Memory, type MemoryKind } from "./entities/memory.entity";
 import { ACTIVE_EMPLOYEE_GRANT_SQL } from "./memory.service";
+import {
+  MEMORY_ORIGIN_INSERT_SQL,
+  isSessionIngestExcluded,
+  writeMemoryOrigin,
+} from "./provenance/memory-ingest-gate";
+import { MemoryProvenanceErrors } from "./provenance/memory-provenance.errors";
 
 /**
  * C05 · 员工运行期写记忆的**受控写入口**。
@@ -68,6 +74,19 @@ import { ACTIVE_EMPLOYEE_GRANT_SQL } from "./memory.service";
  * `forgetBySession` 正是按它反查）。缺省即 400，而不是静默丢字段。
  * 来源行写进 `memory_origins`（列名以迁移 360 为准），写失败只 warn：
  * 溯源失败不能回滚一条已经合法落库的记忆（与审计旁路同口径）。
+ *
+ * ## 摄入闸门（W39-3 / r75 P0-3）
+ *
+ * 写之前的第一件事是问 `isSessionIngestExcluded(sourceSessionId)`——按源遗忘
+ * 写下的 `memory_ingest_exclusions` 是否命中：
+ *
+ *  - **未命中**：照常走校验 / 去重 / 落库 / 溯源；
+ *  - **命中**：整体跳过（0 条 memory 行、0 条 origin 行），写一条 `skipped: true`
+ *    的审计 + warn，然后抛 `MEMORY_PROVENANCE_INVALID_INPUT`（文案写明「禁入」）。
+ *
+ * 为什么是「拒绝」而不是「静默成功」：`remember` 工具把返回值当成「已保存」回给
+ * 模型（`remember-tool.ts` 会把 AppError 转成模型可见的错误文本），静默返回成功
+ * 等于让模型对外宣称写了一条实际不存在的记忆。
  */
 
 /** 运行期可写的三个域（`team` 只能由人写，见文件头）。 */
@@ -148,12 +167,12 @@ export const REMEMBER_FACT_THREAD_BY_SESSION_SQL = `
    LIMIT 1
 `;
 
-/** 溯源写：列名与迁移 360 的 `memory_origins` 逐字一致（camelCase 物理列名）。 */
-export const REMEMBER_FACT_ORIGIN_INSERT_SQL = `
-  INSERT INTO "memory_origins"
-    ("memoryId", "sessionId", "messageSeq", "sourceType", "sourceId")
-  VALUES ($1, $2, NULL, $3, $4)
-`;
+/**
+ * 溯源写的 SQL：与 episode 提炼侧共用同一份文本（`provenance/memory-ingest-gate.ts`
+ * 的 `MEMORY_ORIGIN_INSERT_SQL`，列名与迁移 360 逐字一致）。保留本导出名，是因为
+ * 既有调用方/规格按这个名字引用它。
+ */
+export const REMEMBER_FACT_ORIGIN_INSERT_SQL = MEMORY_ORIGIN_INSERT_SQL;
 
 /** 去重键的可选维度（role 域两者都不传）。 */
 export interface RememberFactKeyParts {
@@ -345,6 +364,39 @@ export class RememberFactService {
       input?.sourceSessionId,
     );
     const sourceStepId = normalizeRememberSourceStepId(input?.sourceStepId);
+
+    // 摄入闸门（W39-3 / r75 P0-3）：写之前先问「这个来源会话被按源遗忘了吗」。
+    // 命中即整体跳过——不写 memory、不写 memory_origins 血缘，只留可审计记录后拒绝。
+    // 放在入参校验之后：入参本身不合法时仍按原口径 400，且一条 SQL 都不发。
+    if (
+      await isSessionIngestExcluded(
+        this.repo.manager,
+        sourceSessionId,
+        this.logger,
+      )
+    ) {
+      await this.writeMemoryAudit({
+        action: "employee.memory.remember",
+        resource: "employee",
+        resourceId: employeeId,
+        detail: {
+          employeeId,
+          memoryId: null,
+          scope,
+          kind,
+          contentLength: text.length,
+          duplicate: false,
+          skipped: true,
+          reason: "source_session_excluded",
+          sourceSessionId,
+        },
+      });
+      this.logger.warn(
+        `remember blocked (source session excluded): session=${sourceSessionId} ` +
+          `employee=${employeeId} scope=${scope} kind=${kind} (0 写)`,
+      );
+      throw MemoryProvenanceErrors.ingestExcluded(sourceSessionId);
+    }
 
     await this.requireEmployee(employeeId);
     // role 是**岗位共享**域：写进去的是一条别的持授权用户也会读到的事实，所以
@@ -546,29 +598,25 @@ export class RememberFactService {
    * `MemoryOrigin` / `MemoryIngestExclusion` 两个实体，而既有三套 standalone
    * memory e2e 只登记 `Memory` 一个实体（`test/memory-private-real-pg.e2e-spec.ts`
    * 与 `__tests__/role-task-memory.real-pg.spec.ts` 的 `forRoot({entities:[Memory]})`），
-   * 装配会直接 EntityMetadataNotFound。列名与迁移 360 逐字一致，写失败只 warn：
-   * 溯源失败不能否定一条已经合法落库的记忆。
+   * 装配会直接 EntityMetadataNotFound。写实现在 `provenance/memory-ingest-gate.ts`
+   * 里与 episode 提炼侧共用（那是「血缘的第一个写者」以外的第二个写者要走的同一条路），
+   * 写失败只 warn：溯源失败不能否定一条已经合法落库的记忆。
    */
   private async recordOrigin(
     memoryId: string,
     sourceSessionId: string,
     sourceStepId: string | null,
   ): Promise<void> {
-    try {
-      await this.repo.manager.query(REMEMBER_FACT_ORIGIN_INSERT_SQL, [
+    await writeMemoryOrigin(
+      this.repo.manager,
+      {
         memoryId,
-        sourceSessionId,
-        REMEMBER_FACT_SOURCE_TYPE,
-        sourceStepId,
-      ]);
-    } catch (err: unknown) {
-      this.logger.warn(
-        `memory origin write failed (fail-open): memoryId=${memoryId} ` +
-          `session=${sourceSessionId} err=${
-            err instanceof Error ? err.message : String(err)
-          }`,
-      );
-    }
+        sessionId: sourceSessionId,
+        sourceType: REMEMBER_FACT_SOURCE_TYPE,
+        sourceId: sourceStepId,
+      },
+      this.logger,
+    );
   }
 
   private toResult(

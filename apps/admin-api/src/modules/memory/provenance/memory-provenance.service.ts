@@ -8,6 +8,7 @@ import { AuditService } from "../../audit/audit.service";
 import { Memory } from "../entities/memory.entity";
 import { MemoryIngestExclusion } from "./entities/memory-ingest-exclusion.entity";
 import { MemoryOrigin } from "./entities/memory-origin.entity";
+import { isSessionIngestExcluded } from "./memory-ingest-gate";
 import { MemoryProvenanceErrors } from "./memory-provenance.errors";
 import {
   normalizeOrigins,
@@ -222,12 +223,19 @@ export class MemoryProvenanceService {
     };
   }
 
-  /** 摄入前调用：该 sessionId 是否已列入 memory_ingest_exclusions。 */
+  /**
+   * 摄入前调用：该 sessionId 是否已列入 memory_ingest_exclusions。
+   *
+   * 实现与摄入侧闸门共用 `isSessionIngestExcluded`（provenance/memory-ingest-gate.ts）：
+   * 管理面读到的排除状态与摄入面拦不拦是同一份谓词。会话 id 非 uuid 时直接 false
+   * （列是 uuid，畸形串只会换来 PG 22P02）。
+   */
   async isExcluded(sessionId: string): Promise<boolean> {
-    const sid = typeof sessionId === "string" ? sessionId.trim() : "";
-    if (!sid) return false;
-    const row = await this.exclusions.findOne({ where: { sessionId: sid } });
-    return row !== null && row !== undefined;
+    return isSessionIngestExcluded(
+      this.exclusions.manager,
+      sessionId,
+      this.logger,
+    );
   }
 
   /** 全部摄入排除记录（createdAt 倒序）。 */

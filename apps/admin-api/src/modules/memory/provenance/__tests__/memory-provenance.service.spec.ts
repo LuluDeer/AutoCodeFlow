@@ -71,6 +71,21 @@ class FakeExclusionRepository {
   rows: MemoryIngestExclusion[] = [];
   private next = 1;
 
+  /**
+   * `isExcluded` 自 W39-3 起委派给摄入侧共用闸门（`isSessionIngestExcluded`，
+   * 走 `manager.query`）。替身按同一条谓词应答，未知 SQL 照旧抛错。
+   */
+  manager = {
+    query: async (sql: string, params: unknown[] = []): Promise<unknown[]> => {
+      if (!sql.includes('"memory_ingest_exclusions"')) {
+        throw new Error(`unexpected SQL: ${sql.slice(0, 60)}`);
+      }
+      return this.rows
+        .filter((row) => row.sessionId === params[0])
+        .map(() => ({ "?column?": 1 }));
+    },
+  };
+
   create(values: Partial<MemoryIngestExclusion>): MemoryIngestExclusion {
     return {
       id: `exclusion-${this.next++}`,

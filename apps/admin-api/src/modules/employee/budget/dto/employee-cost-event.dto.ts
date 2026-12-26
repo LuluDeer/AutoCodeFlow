@@ -13,8 +13,10 @@ import { EmployeeCostEventDto } from "./work-item-budget-automation.dto";
  * 口径：
  *   · 事件表是 reserve/settle 的**只追加事实日志**（迁移 242），本切片不写库、
  *     不建表、不加索引，只做读面；
- *   · `scope` 词表与表上 CHECK 约束逐字一致（`work_item` / `run`），不是
- *     `budget_allocation` 的四层 scope —— 事件只记这两层；
+ *   · 读面 `scope` 词表是 `work_item` / `run`，不是 `budget_allocation` 的四层
+ *     scope。W39-6 已把**表上** CHECK 扩到 `node_run` / `assigned_employee`
+ *     （迁移 1790000000371），但本读面词表**未跟随**（跟随会改 OpenAPI 的 query
+ *     enum）——要查节点级事件，用 `scopeId=<nodeRunId>` 过滤即可；
  *   · `from` / `to` 复用 `employee-usage-window.util.ts` 的时间窗语义
  *     （ISO 8601 或 `YYYY-MM-DD`；缺省 `to`=现在、`from`=to-30d；跨度 ≤366 天），
  *     非法值一律 400 `VALIDATION_FAILED`（复用既有码，不新增错误码）；
@@ -25,7 +27,7 @@ import { EmployeeCostEventDto } from "./work-item-budget-automation.dto";
  * `check:response-schema` 要求新端点必须带可生成的响应类型。
  */
 
-/** 成本事件的 scope 闭集（与迁移 242 的 CHECK 约束逐字一致）。 */
+/** 读面 scope 闭集（迁移 242 的词表；表上 CHECK 已扩到四值，见迁移 1790000000371）。 */
 export const COST_EVENT_SCOPES = ["work_item", "run"] as const;
 
 export type CostEventScope = (typeof COST_EVENT_SCOPES)[number];

@@ -32,4 +32,17 @@ export const MemoryProvenanceErrors = {
   /** 404：记忆不存在。 */
   memoryNotFound: (id: string): AppError =>
     fail("MEMORY_PROVENANCE_MEMORY_NOT_FOUND", { id }),
+  /**
+   * 400：来源会话已被按源遗忘（`memory_ingest_exclusions` 命中），摄入被拒。
+   *
+   * 语义上更接近 403/409，但错误码分片 `common/errors/catalog/memory-provenance-codes.ts`
+   * 不在本切片的文件所有权里，本轮先复用同域 `MEMORY_PROVENANCE_INVALID_INPUT`
+   * （文案把「禁入」说清楚）；新增 `MEMORY_PROVENANCE_INGEST_EXCLUDED` 由 lead 接线。
+   */
+  ingestExcluded: (sessionId: string): AppError =>
+    fail("MEMORY_PROVENANCE_INVALID_INPUT", {
+      reason:
+        `来源会话 ${sessionId} 已被按源遗忘，禁入后续摄入` +
+        "（本次未写记忆、未写血缘）",
+    }),
 };

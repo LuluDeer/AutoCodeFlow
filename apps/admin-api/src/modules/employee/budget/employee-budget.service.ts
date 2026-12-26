@@ -43,6 +43,37 @@ export interface EmployeeBudgetAllocationListQuery {
   pageSize?: number;
 }
 
+/**
+ * 成本事件归因层级（W39-6）：与迁移 1790000000371 的 CHECK 值域逐字一致。
+ *
+ * 只列「预算分配层级表达不了」的两层——`work_item` / `run` 是不传归因时的默认
+ * 口径（scope/scope_id 由被结算的分配行推导），不在本词表里。
+ */
+export const BUDGET_SETTLE_ATTRIBUTION_SCOPES = [
+  "node_run",
+  "assigned_employee",
+] as const;
+
+export type BudgetSettleAttributionScope =
+  (typeof BUDGET_SETTLE_ATTRIBUTION_SCOPES)[number];
+
+/**
+ * settle 的可选归因上下文：这笔成本事件到底算在谁头上。
+ *
+ * 不传（既有全部调用方的现状）= 行为与 W38 逐字一致：事件的 scope/scope_id 取
+ * 被结算的分配行，`work_item_id` 按父链归集。
+ *
+ * 传 `node_run` ⇒ 事件 scope_id 是 `orchestration_node_run.id`；
+ * 传 `assigned_employee` ⇒ 是节点承接的员工 id（`node_run.assigned_employee_id`）。
+ * 只作用于**自开事务**（本方法自己写事件）的那条腿：传 `manager` 时事件由调用方
+ * 自己写，带归因会以 400 拒绝而不是静默丢弃。
+ */
+export interface BudgetSettleAttribution {
+  scope: BudgetSettleAttributionScope;
+  nodeRunId?: string | null;
+  assignedEmployeeId?: string | null;
+}
+
 interface BudgetAllocationRow {
   id: string;
   scope: BudgetScope;
@@ -142,7 +173,8 @@ const SETTLE_SQL = `
  * 否则一笔钱要么只进了聚合、要么只进了事件，两账再也对不上。事件写失败时整笔
  * settle 回滚（与 work-item 预算自动化既有口径一致）。
  *
- * 列的取法（`employee_cost_event` 的 CHECK 只允许 work_item / run）：
+ * 列的取法（**不传归因**时的默认口径；归因口径见下方
+ * `INSERT_SETTLE_COST_EVENT_ATTRIBUTED_SQL`）：
  *  · `scope` / `scope_id` 直接取被结算的分配行；
  *  · `work_item_id` 按账本层级补齐——work_item 层的 scope_id 就是工作项 id；
  *    run 层的父分配**必然**是 work_item 层（层级 employee→clone→work_item→run），
@@ -175,6 +207,42 @@ const INSERT_SETTLE_COST_EVENT_SQL = `
     FROM "budget_allocation" a
    WHERE a."id" = $1::uuid
      AND a."scope" IN ('work_item', 'run')
+  ON CONFLICT ("dedupe_key") WHERE "dedupe_key" IS NOT NULL DO NOTHING
+`;
+
+/**
+ * W39-6：带**归因**的结算成本事件（编排节点结算用）。
+ *
+ * 与上一条的差别只有两处：
+ *  · `scope` / `scope_id` 不再是分配行的层级，而是调用方声明的归因对象
+ *    （`node_run` → `orchestration_node_run.id`；`assigned_employee` → 员工 id）；
+ *  · 因此去掉了 `a."scope" IN ('work_item','run')` 谓词——归因与分配层级解耦，
+ *    钱包在 work_item 层还是 run 层都照写一条事件（否则节点结算若挂在别的层级上
+ *    会静默不记账）。
+ *
+ * `work_item_id` 仍按分配父链补齐（归集口径不变；父链上没有 work_item 层时为
+ * NULL，不臆造）。幂等身份与上一条**完全同源**：`$3` 仍是分配行+结算前态+金额。
+ * 归因**不参与**幂等——同一笔钱被重放时带什么归因都只有一行；反过来若把归因拼
+ * 进键，重试时换一个归因就能给同一笔钱记第二次账。
+ */
+const INSERT_SETTLE_COST_EVENT_ATTRIBUTED_SQL = `
+  INSERT INTO "employee_cost_event"
+    ("scope", "scope_id", "work_item_id", "amount_ru", "dedupe_key")
+  SELECT $4::varchar,
+         $5::uuid,
+         CASE
+           WHEN a."scope" = 'work_item' THEN a."scope_id"
+           WHEN a."scope" = 'run' THEN (
+             SELECT p."scope_id"
+               FROM "budget_allocation" p
+              WHERE p."id" = a."parent_id"
+                AND p."scope" = 'work_item'
+           )
+         END,
+         $2::numeric,
+         $3
+    FROM "budget_allocation" a
+   WHERE a."id" = $1::uuid
   ON CONFLICT ("dedupe_key") WHERE "dedupe_key" IS NOT NULL DO NOTHING
 `;
 
@@ -313,6 +381,37 @@ function requirePositiveAmountUnits(raw: unknown): bigint {
     throw invalidBudget("amountRu 必须 >0 且最多 4 位小数（≤1e12）");
   }
   return units;
+}
+
+interface ResolvedSettleAttribution {
+  scope: BudgetSettleAttributionScope;
+  scopeId: string;
+}
+
+/**
+ * 归因归一：按 scope 取对应 id 并校验 UUID 形状。
+ *
+ * 缺 id / 形状不对 ⇒ 400。不放行「scope 有值而 scope_id 是空串或垃圾」的行——
+ * 那种行会在读面里变成一条归不到任何对象的成本，比拒绝写入更糟。
+ */
+function resolveSettleAttribution(
+  raw: BudgetSettleAttribution | null | undefined,
+): ResolvedSettleAttribution | null {
+  if (raw === null || raw === undefined) return null;
+  const scope = raw.scope;
+  if (!BUDGET_SETTLE_ATTRIBUTION_SCOPES.includes(scope)) {
+    throw invalidBudget(
+      `attribution.scope 必须是 ${BUDGET_SETTLE_ATTRIBUTION_SCOPES.join(" / ")}（收到 ${String(scope)}）`,
+    );
+  }
+  const isNodeRun = scope === "node_run";
+  const id = isNodeRun ? raw.nodeRunId : raw.assignedEmployeeId;
+  if (!isUuidShape(id)) {
+    throw invalidBudget(
+      `attribution.${isNodeRun ? "nodeRunId" : "assignedEmployeeId"} 必须是 UUID`,
+    );
+  }
+  return { scope, scopeId: String(id) };
 }
 
 /**
@@ -526,17 +625,29 @@ export class EmployeeBudgetService {
    * tokens→RU 的节点结算走这里，此前只改聚合列、不留逐笔事实）。
    * 外部传入 `manager` 的路径（work-item 预算自动化）仍由调用方自己写事件
    * ——它已有一条同事务 INSERT，本方法不再重复写，避免同一笔钱落两行。
+   *
+   * W39-6：第 4 个可选参数 `attribution` 决定这条事件的**归因层级**。不传 = 与
+   * W38 逐字一致（scope/scope_id 取被结算的分配行）；传 `node_run` 则事件的
+   * scope_id 是编排节点 id，成本从此能落到节点级而不是只到工作项。归因与 `manager`
+   * 互斥（传了 manager 就没有本方法写的事件），同时给会 400，不静默丢弃。
    */
   async settle(
     allocationId: string,
     amountRu: unknown,
     manager?: EntityManager,
+    attribution?: BudgetSettleAttribution,
   ): Promise<EmployeeBudgetAllocationDto> {
     const amountUnits = requirePositiveAmountUnits(amountRu);
     const amountText = formatAmountRu(amountUnits);
     // 外部事务由调用方负责成本事件（work-item 自动化的既有口径）；只有本方法
     // 自己开事务时，才把 settle 与事件收进同一个 tx。
     const writeCostEvent = manager === undefined;
+    const resolvedAttribution = resolveSettleAttribution(attribution);
+    if (resolvedAttribution !== null && !writeCostEvent) {
+      throw invalidBudget(
+        "attribution 只对自开事务的 settle 生效；传 manager 时请由调用方自行写事件",
+      );
+    }
     const run = async (
       tx: EntityManager,
     ): Promise<EmployeeBudgetAllocationDto> => {
@@ -553,11 +664,26 @@ export class EmployeeBudgetService {
         });
       }
       if (writeCostEvent) {
-        await tx.query(INSERT_SETTLE_COST_EVENT_SQL, [
+        const dedupeKey = settleCostEventDedupeKey(
           allocationId,
+          exists[0].settled,
           amountText,
-          settleCostEventDedupeKey(allocationId, exists[0].settled, amountText),
-        ]);
+        );
+        if (resolvedAttribution === null) {
+          await tx.query(INSERT_SETTLE_COST_EVENT_SQL, [
+            allocationId,
+            amountText,
+            dedupeKey,
+          ]);
+        } else {
+          await tx.query(INSERT_SETTLE_COST_EVENT_ATTRIBUTED_SQL, [
+            allocationId,
+            amountText,
+            dedupeKey,
+            resolvedAttribution.scope,
+            resolvedAttribution.scopeId,
+          ]);
+        }
       }
       return toBudgetAllocationDto(updated[0]);
     };

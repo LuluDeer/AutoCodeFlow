@@ -14,6 +14,11 @@ import { UserRole } from "../users/entities/user.entity";
 import { type CreateKbDocDto, type UpdateKbDocDto } from "./dto/kb-doc.dto";
 import { KbDoc, type KbDocVisibility } from "./entities/kb-doc.entity";
 import { KbDocVersion } from "./entities/kb-doc-version.entity";
+import {
+  tryClearDocChunks,
+  trySyncDocChunks,
+  type ChunkSyncOutcome,
+} from "./kb-chunks.autosync";
 
 /** 列表行（响应 DTO 同形，service 层直接返回实体行做映射）。 */
 export type KbDocRow = KbDoc;
@@ -225,6 +230,9 @@ export class KbDocService {
       return saved;
     });
 
+    // 分块是派生索引：写面成功后再维护，失败只 warn（不回滚已提交正文）。
+    const chunkSync = await this.syncChunksForDoc(created.id, created.content);
+
     await this.writeAudit({
       action: "kb-doc.create",
       resource: "kb-doc",
@@ -237,6 +245,7 @@ export class KbDocService {
         projectId: created.projectId,
         titleLength: created.title.length,
         contentLength: created.content.length,
+        chunkSync: chunkSync.status,
       },
     });
     return created;
@@ -330,6 +339,8 @@ export class KbDocService {
     });
 
     recordOwnershipAssertion("kb-doc", "write");
+    // 正文可能已变 ⇒ 重建分块；原文逐字未变时 writeDocChunks 自己跳过写入。
+    const chunkSync = await this.syncChunksForDoc(updated.id, updated.content);
     await this.writeAudit({
       action: "kb-doc.update",
       resource: "kb-doc",
@@ -341,6 +352,7 @@ export class KbDocService {
         version: updated.version,
         visibility,
         contentLength: updated.content.length,
+        chunkSync: chunkSync.status,
       },
     });
     return updated;
@@ -372,13 +384,15 @@ export class KbDocService {
     recordOwnershipAssertion("kb-doc", "write");
 
     const fresh = (await this.repo.findOne({ where: { id } })) ?? existing;
+    // 归档后文档不再可检索 ⇒ 分块一并清空，不留孤儿行（失败只 warn）。
+    const chunkSync = await this.clearChunksForDoc(id);
     await this.writeAudit({
       action: "kb-doc.archive",
       resource: "kb-doc",
       resourceId: id,
       userId: user.id,
       username: user.username,
-      detail: { docId: id },
+      detail: { docId: id, chunkSync: chunkSync.status },
     });
     return fresh;
   }
@@ -461,6 +475,11 @@ export class KbDocService {
     });
 
     recordOwnershipAssertion("kb-doc", "write");
+    // 恢复历史版本等于换了一套正文 ⇒ 分块必须跟着回到那一版。
+    const chunkSync = await this.syncChunksForDoc(
+      restored.id,
+      restored.content,
+    );
     await this.writeAudit({
       action: "kb-doc.restore",
       resource: "kb-doc",
@@ -471,9 +490,51 @@ export class KbDocService {
         docId,
         restoredFromVersion: targetVersion,
         version: restored.version,
+        chunkSync: chunkSync.status,
       },
     });
     return restored;
+  }
+
+  /* ──────────────────── 分块自动维护（派生索引） ──────────────────── */
+
+  /**
+   * 落库成功后维护分块（fail-open）。
+   *
+   * 传 `content` 可省一次复读（create/update/restore 手里已有正文）；
+   * 不传则按 docId 复读，文档已不存在 / 已归档 ⇒ `skipped`。
+   * **不做用户校验**：授权已在调用点（controller 守卫 / 来源归属）完成，
+   * 这里再判 owner 只会误伤 ADMIN 与 ACL 路径。
+   */
+  async syncChunksForDoc(
+    docId: string,
+    content?: string,
+  ): Promise<ChunkSyncOutcome> {
+    try {
+      const body = content ?? (await this.loadSyncContent(docId));
+      if (body === null) {
+        return { docId, status: "skipped", chunkCount: 0 };
+      }
+      return await trySyncDocChunks(this.logger, this.dataSource, docId, body);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `kb-doc chunk autosync failed (fail-open): docId=${docId} err=${message}`,
+      );
+      return { docId, status: "failed", chunkCount: 0, error: message };
+    }
+  }
+
+  /** 归档 / 删除时清空该文档的分块（fail-open）。 */
+  async clearChunksForDoc(docId: string): Promise<ChunkSyncOutcome> {
+    return tryClearDocChunks(this.logger, this.dataSource, docId);
+  }
+
+  /** 分块同步用的正文复读：缺失或已归档 ⇒ null（不写分块）。 */
+  private async loadSyncContent(docId: string): Promise<string | null> {
+    const doc = await this.repo.findOne({ where: { id: docId } });
+    if (!doc || doc.archivedAt) return null;
+    return doc.content;
   }
 
   /* ─────────────────────────── 内部工具 ─────────────────────────── */
