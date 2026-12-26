@@ -106,6 +106,24 @@ export class CostAttributionItemDto {
   unpricedCalls: number;
 
   @ApiPropertyOptional({
+    description: "W47-2 命中 Prompt Cache 的输入 token 合计",
+  })
+  cachedInputTokens?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "W47-2 Prompt Cache 命中率（cachedInputTokens / promptTokens，0..1）",
+  })
+  cacheHitRate?: number;
+
+  @ApiPropertyOptional({
+    type: String,
+    description:
+      "W47-2 Prompt Cache 节省成本合计（微美元整数串，bigint 字符串）",
+  })
+  cacheSavingsMicroUsd?: string;
+
+  @ApiPropertyOptional({
     type: String,
     description:
       "Agent 步骤成本（微美元整数串；source 为 both / agent_step 时返回）",
@@ -159,6 +177,25 @@ export class CostAttributionSummaryDto {
   })
   @IsBoolean()
   amountIsLowerBound: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "W47-2 命中 Prompt Cache 的输入 token 总计（存在缓存指标时返回）",
+  })
+  cachedInputTokens?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "W47-2 整体 Prompt Cache 命中率（cachedInputTokens / totalPromptTokens，0..1，存在缓存指标时返回）",
+  })
+  cacheHitRate?: number;
+
+  @ApiPropertyOptional({
+    type: String,
+    description:
+      "W47-2 Prompt Cache 节省总金额（微美元整数串，存在缓存指标时返回）",
+  })
+  cacheSavingsMicroUsd?: string;
 
   @ApiPropertyOptional({
     type: String,

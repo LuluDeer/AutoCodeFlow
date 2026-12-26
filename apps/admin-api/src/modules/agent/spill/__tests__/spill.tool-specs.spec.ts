@@ -1,5 +1,5 @@
 /**
- * Wave 21（w21-spill）· read_spill 工具静态规格（不接线）。
+ * Wave 21（w21-spill）· read_spill 工具静态规格（已接线至 tool-registry）。
  */
 import { ALL_AGENT_TOOL_SPECS } from "../../tools/tool-registry";
 import {
@@ -17,9 +17,9 @@ describe("READ_SPILL_TOOL_SPEC", () => {
     expect(READ_SPILL_TOOL_SPECS).toEqual([READ_SPILL_TOOL_SPEC]);
   });
 
-  it("本切片不接线：ALL_AGENT_TOOL_SPECS 里还没有 read_spill", () => {
+  it("已接线：ALL_AGENT_TOOL_SPECS 包含 read_spill", () => {
     expect(
       ALL_AGENT_TOOL_SPECS.some((spec) => spec.name === "read_spill"),
-    ).toBe(false);
+    ).toBe(true);
   });
 });

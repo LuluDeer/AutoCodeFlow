@@ -20,6 +20,10 @@ import {
   unique: true,
 })
 @Index("idx_agent_session_resume_markers_settled_at", ["settledAt"])
+// PERF-05（迁移 1790000000411）：未结算未认领恢复候选按 startedAt 升序扫描。
+@Index("idx_agent_session_resume_markers_pending_started", ["startedAt"], {
+  where: '"settledAt" IS NULL AND "resumedAt" IS NULL',
+})
 export class AgentSessionResumeMarker {
   @PrimaryGeneratedColumn("uuid")
   id: string;

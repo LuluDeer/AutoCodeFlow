@@ -40,10 +40,17 @@ import { PRESENT_TOOL_SPEC } from "../deliverables/deliverables.tool-specs";
 /**
  * 工具定义（喂给 LLM 的 function-calling schema + 本地执行信息）。
  */
-import { MCP_META_TOOL_SPECS } from "./mcp-meta-tools";
+import {
+  DESCRIBE_MCP_TOOL_SPEC,
+  MCP_META_TOOL_SPECS,
+} from "./mcp-meta-tools";
 import { AUTONOMY_TOOL_SPECS } from "../autonomy/autonomy-tool-specs";
 import { KB_SEARCH_TOOL_SPEC } from "./kb-search-tool";
 import { REMEMBER_TOOL_SPEC } from "./remember-tool";
+import { READ_ATTACHMENT_TOOL_SPECS } from "../attachments/read-attachment.tool-specs";
+import { WEB_SEARCH_TOOL_SPEC } from "../web-search/web-search-tool.handler";
+import { READ_SPILL_TOOL_SPECS } from "../spill/spill.tool-specs";
+import { ASK_USER_TOOL_SPEC } from "../ask-user/ask-user.tool-handler";
 export interface AgentToolSpec {
   name: string;
   description: string;
@@ -1518,8 +1525,14 @@ export const AGENT_INTERNAL_TOOL_SPECS: readonly AgentToolSpec[] = [
   // 白名单里显式放行（有人值守）；无人值守会话不做横向派活。
   DELEGATE_TOOL_SPEC,
   ...MCP_META_TOOL_SPECS,
+  DESCRIBE_MCP_TOOL_SPEC,
   // W3-3：会话内子代理（spawn/control）内部工具。
   ...AUTONOMY_TOOL_SPECS,
+  // Wave 44–47：只读附件回读、受控 Web 检索、溢写回读、交互提问（均 tier=read）。
+  ...READ_ATTACHMENT_TOOL_SPECS,
+  WEB_SEARCH_TOOL_SPEC,
+  ...READ_SPILL_TOOL_SPECS,
+  ASK_USER_TOOL_SPEC,
 ];
 
 /** 闸门与 LLM 可见的全集：收编工具 + 内部工具（设计文档 10 §调整2）。 */
@@ -1550,6 +1563,15 @@ export const AGENT_TOOL_BY_NAME: ReadonlyMap<string, AgentToolSpec> = new Map(
  */
 const EMPLOYEE_CHAT_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "raise_decision",
+  // Wave 44–47：交互会话/工作台专用工具（tier=read，但不应经由通用只读推导自动放宽到
+  // ops_watch/incident/sop_*/app_scaffold/employee_run 等无人值守自动化会话；
+  // `chat`（null 不限）与 `employee_chat` 有人值守会话仍可完整使用）。
+  "describe_mcp_tool",
+  "list_attachments",
+  "read_attachment",
+  "web_search",
+  "read_spill",
+  "ask_user",
 ]);
 const isGenericReadTool = (t: AgentToolSpec): boolean =>
   t.tier === "read" && !EMPLOYEE_CHAT_ONLY_TOOLS.has(t.name);
@@ -1703,6 +1725,13 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
       // （不是「看得见但必然被拒」）。域由装配处的 allowedScopes 再收一次：只放 private。
       "remember",
       "raise_decision",
+      // Wave 44–47：有人值守员工对话可按需使用附件回读、溢写回读、受控检索、MCP 工具描述与结构化追问。
+      "describe_mcp_tool",
+      "list_attachments",
+      "read_attachment",
+      "web_search",
+      "read_spill",
+      "ask_user",
       // Wave 34 · W34-3：把一件事交给别的员工。
       //
       // 只给 employee_chat、**不给** employee_run：无人值守会话不该有横向派活面

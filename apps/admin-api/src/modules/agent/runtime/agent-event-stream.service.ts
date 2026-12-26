@@ -315,7 +315,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
   private readonly instanceId = randomBytes(12).toString("hex");
   private readonly emitter = new EventEmitter();
   private readonly subscribers = new Set<Subscriber>();
-  private readonly steers = new Map<string, string[]>();
+  private readonly steers: BoundedSessionMap<string[]>;
   /**
    * 本进程已见到的终态事件 seq（sessionId → terminal seq）。
    *
@@ -387,6 +387,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
       this.hasLocalSubscriber(sessionId),
     );
     this.terminalKinds = new BoundedSessionMap<number>(limit);
+    this.steers = new BoundedSessionMap<string[]>(limit);
   }
 
   /** 会话级进程内缓存上限（正整数，非法/缺省回落到默认常量）。 */
@@ -805,6 +806,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
     if (!terminal) return;
     this.accumulator.clear(sessionId);
     this.terminalKinds.delete(sessionId);
+    this.steers.delete(sessionId);
   }
 
   /**
@@ -883,6 +885,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
     }
     this.emitter.emit(abortChannel(sessionId));
     this.relay({ sessionId, abort: true });
+    this.steers.delete(sessionId);
     const fresh = await this.sessions.findById(sessionId);
     // R33 P1：中止收口的幂等重放。finish(aborted) 命中时已经收口过；这里再跑
     // 一次是为了覆盖「原本已 aborted」或「上次收口失败」留下的 pending 幽灵单
@@ -999,14 +1002,16 @@ export class AgentEventStreamService implements OnModuleDestroy {
       (await this.hasPendingApprovals(sessionId).catch(() => true));
     if (session.status === "running" || pending) {
       const steer = `[用户补充（${actorText}）] ${clean}`;
-      this.steers.set(sessionId, [
-        ...(this.steers.get(sessionId) ?? []),
-        steer,
-      ]);
       try {
         const key = agentSteerKey(sessionId);
         await this.getPublisher().rpush(key, steer);
         await this.getPublisher().expire(key, STEER_TTL_SECONDS);
+        return {
+          sessionId,
+          status: session.status,
+          stepSeq,
+          action: "steered",
+        };
       } catch (err: unknown) {
         this.logger.warn(
           `agent steer Redis 写入失败（内存兜底仍生效）: ${
@@ -1014,6 +1019,10 @@ export class AgentEventStreamService implements OnModuleDestroy {
           }`,
         );
       }
+      this.steers.set(sessionId, [
+        ...(this.steers.get(sessionId) ?? []),
+        steer,
+      ]);
       return { sessionId, status: session.status, stepSeq, action: "steered" };
     }
 

@@ -39,15 +39,29 @@ export interface LlmGatewayLogEntry {
   status: LlmGatewayLogStatus;
   promptTokens: number;
   completionTokens: number;
+  /** W47-2 Prompt Cache 命中输入 token 数（缺省 0）。 */
+  cachedInputTokens?: number | null;
+  /** W47-2 Prompt Cache 写入输入 token 数（缺省 0）。 */
+  cacheWriteTokens?: number | null;
+  /** W47-2 推理/思考 token 数（缺省 0）。 */
+  reasoningTokens?: number | null;
   latencyMs: number;
   errorCode: string | null;
   /** 可选成本估算（微美元；由预算服务在调用成功后传入）。 */
   costMicroUsd?: number | null;
+  /** W47-2 Prompt Cache 节省金额（微美元；缺省 0）。 */
+  cacheSavingsMicroUsd?: number | null;
   pricingVersion?: string | null;
   /** W17-4 路由决策：命中的变体 model（无变体路由 / 回落时为 null）。 */
   routingVariant?: string | null;
-  /** W17-4 路由决策原因：weighted / explicit / fallback / single。 */
+  /** W17-4 / W46-2 路由决策原因：weighted / cheapest / fastest / context_fit / explicit / fallback / single。 */
   routingReason?: LlmGatewayRoutingReason | null;
+  /** W46-2 最终命中的 Provider 注册表标识。 */
+  providerId?: string | null;
+  /** W46-2 API Key 脱敏指纹（前缀，≤16 字符）。 */
+  keyFingerprint?: string | null;
+  /** W46-2 路由与准入决策结构化轨迹摘要（不含请求/响应正文）。 */
+  decisionTrace?: Record<string, unknown> | null;
 }
 
 /** 分页结果。 */
@@ -58,6 +72,16 @@ export interface LlmGatewayLogPage {
 
 /** 并发计数桶键：在途并发计数复用速率桶，`windowKey` 固定为该值。 */
 const CONCURRENCY_WINDOW_KEY = "concurrency";
+
+/** PERF-04：Key 策略热路径短 TTL 缓存（5 秒），平衡查库开销与管理面改配生效时效。 */
+const POLICY_CACHE_TTL_MS = 5_000;
+/** PERF-04：Key 策略缓存条目上限，防海量 Key 导致内存无界增长。 */
+const POLICY_CACHE_MAX_SIZE = 1_000;
+
+interface PolicyCacheEntry {
+  value: LlmGatewayKeyPolicy | null;
+  expiresAt: number;
+}
 
 /** 分钟桶键（UTC+8 `YYYY-MM-DD HH:mm`，与 ai-quota 周期桶同口径）。 */
 function minuteBucketKey(now: Date = new Date()): string {
@@ -79,6 +103,12 @@ function minuteBucketKey(now: Date = new Date()): string {
 @Injectable()
 export class LlmGatewayPolicyService {
   private readonly logger = new Logger(LlmGatewayPolicyService.name);
+  private readonly policyCache = new Map<number, PolicyCacheEntry>();
+  private readonly policyInflight = new Map<
+    number,
+    Promise<LlmGatewayKeyPolicy | null>
+  >();
+  private policyCacheEpoch = 0;
 
   constructor(
     @InjectRepository(LlmGatewayKeyPolicy)
@@ -91,9 +121,82 @@ export class LlmGatewayPolicyService {
     private readonly apiKeyRepo: Repository<ApiKey>,
   ) {}
 
-  /** 读取策略行；无行返回 null（视为不限模型 / 不限速 / 启用）。 */
+  /**
+   * 读取策略行；无行返回 null（视为不限模型 / 不限速 / 启用）。
+   *
+   * PERF-04：5s 短 TTL 有界缓存（maxSize=1000）+ in-flight 合流；
+   * `upsertPolicy` / `deletePolicy` 立即精准失效。
+   */
   async getPolicy(apiKeyId: number): Promise<LlmGatewayKeyPolicy | null> {
-    return this.policyRepo.findOneBy({ apiKeyId });
+    const now = Date.now();
+    const cached = this.policyCache.get(apiKeyId);
+    if (cached) {
+      if (cached.expiresAt > now) {
+        this.policyCache.delete(apiKeyId);
+        this.policyCache.set(apiKeyId, cached);
+        return cached.value;
+      }
+      this.policyCache.delete(apiKeyId);
+    }
+
+    const inflight = this.policyInflight.get(apiKeyId);
+    if (inflight) return inflight;
+
+    const epochBefore = this.policyCacheEpoch;
+    const promise = this.policyRepo
+      .findOneBy({ apiKeyId })
+      .then((row) => {
+        if (this.policyCacheEpoch === epochBefore) {
+          this.writePolicyCache(
+            apiKeyId,
+            row,
+            Date.now() + POLICY_CACHE_TTL_MS,
+          );
+        }
+        return row;
+      })
+      .finally(() => {
+        if (this.policyInflight.get(apiKeyId) === promise) {
+          this.policyInflight.delete(apiKeyId);
+        }
+      });
+    this.policyInflight.set(apiKeyId, promise);
+    return promise;
+  }
+
+  /** 测试 / 运维清空策略缓存钩子；传 `apiKeyId` 时仅精准逐出该键，缺省清空全部。 */
+  clearPolicyCache(apiKeyId?: number): void {
+    this.policyCacheEpoch += 1;
+    if (apiKeyId !== undefined) {
+      this.policyCache.delete(apiKeyId);
+      this.policyInflight.delete(apiKeyId);
+      return;
+    }
+    this.policyCache.clear();
+    this.policyInflight.clear();
+  }
+
+  private writePolicyCache(
+    apiKeyId: number,
+    value: LlmGatewayKeyPolicy | null,
+    expiresAt: number,
+  ): void {
+    if (this.policyCache.has(apiKeyId)) {
+      this.policyCache.delete(apiKeyId);
+    } else if (this.policyCache.size >= POLICY_CACHE_MAX_SIZE) {
+      const now = Date.now();
+      for (const [key, entry] of this.policyCache.entries()) {
+        if (entry.expiresAt <= now) {
+          this.policyCache.delete(key);
+        }
+      }
+      while (this.policyCache.size >= POLICY_CACHE_MAX_SIZE) {
+        const oldestKey = this.policyCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.policyCache.delete(oldestKey);
+      }
+    }
+    this.policyCache.set(apiKeyId, { value, expiresAt });
   }
 
   /** 管理面：策略列表（拼接凭据展示信息，不含明文 / 哈希）。 */
@@ -137,6 +240,7 @@ export class LlmGatewayPolicyService {
         spendCapMicroUsd: dto.spendCapMicroUsd ?? null,
       });
       await this.policyRepo.save(row);
+      this.clearPolicyCache(apiKeyId);
       return this.toView(row);
     }
     // adr-026-exempt: 策略配置行写（白名单 / 限额 / 启用位为管理员配置，非并发状态流转；无其它写者竞争同一状态迁移）
@@ -151,6 +255,7 @@ export class LlmGatewayPolicyService {
         spendCapMicroUsd: dto.spendCapMicroUsd ?? null,
       },
     );
+    this.clearPolicyCache(apiKeyId);
     const updated = await this.policyRepo.findOneByOrFail({ id: existing.id });
     return this.toView(updated);
   }
@@ -158,6 +263,7 @@ export class LlmGatewayPolicyService {
   /** 删除策略行（回落默认放行；Key 本体仍由凭据面管控）。 */
   async deletePolicy(apiKeyId: number): Promise<void> {
     await this.policyRepo.delete({ apiKeyId });
+    this.clearPolicyCache(apiKeyId);
   }
 
   /**
@@ -191,12 +297,27 @@ export class LlmGatewayPolicyService {
         status: entry.status,
         promptTokens: Math.max(0, Math.floor(entry.promptTokens)),
         completionTokens: Math.max(0, Math.floor(entry.completionTokens)),
+        cachedInputTokens: Math.max(
+          0,
+          Math.floor(entry.cachedInputTokens ?? 0),
+        ),
+        cacheWriteTokens: Math.max(0, Math.floor(entry.cacheWriteTokens ?? 0)),
+        reasoningTokens: Math.max(0, Math.floor(entry.reasoningTokens ?? 0)),
         latencyMs: Math.max(0, Math.floor(entry.latencyMs)),
         errorCode: entry.errorCode,
         routingVariant: entry.routingVariant ?? null,
         routingReason: entry.routingReason ?? null,
         costMicroUsd: Math.max(0, Math.floor(entry.costMicroUsd ?? 0)),
+        cacheSavingsMicroUsd: Math.max(
+          0,
+          Math.floor(entry.cacheSavingsMicroUsd ?? 0),
+        ),
         pricingVersion: entry.pricingVersion ?? null,
+        providerId: entry.providerId ? entry.providerId.slice(0, 64) : null,
+        keyFingerprint: entry.keyFingerprint
+          ? entry.keyFingerprint.slice(0, 16)
+          : null,
+        decisionTrace: entry.decisionTrace ?? null,
       });
     } catch (err) {
       this.logger.warn(

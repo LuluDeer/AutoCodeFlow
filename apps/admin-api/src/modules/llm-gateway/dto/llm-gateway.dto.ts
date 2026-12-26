@@ -146,6 +146,61 @@ export class SavePolicyDto {
   spendCapMicroUsd?: number | null;
 }
 
+/** W47-2：模型长上下文阶梯定价单档（按总输入 token 下界匹配最高满足档位）。 */
+export class ModelPriceTierDto {
+  @ApiProperty({
+    type: Number,
+    description:
+      "阶梯触发下界（总输入 token 数，非负整数，例如 128000 / 200000）",
+    minimum: 0,
+  })
+  @IsInt()
+  @Min(0)
+  minInputTokens: number;
+
+  @ApiProperty({
+    type: Number,
+    description: "该阶梯输入单价（微美元 / 1k token，非负整数）",
+    minimum: 0,
+  })
+  @IsInt()
+  @Min(0)
+  inputMicroUsdPer1k: number;
+
+  @ApiProperty({
+    type: Number,
+    description: "该阶梯输出单价（微美元 / 1k token，非负整数）",
+    minimum: 0,
+  })
+  @IsInt()
+  @Min(0)
+  outputMicroUsdPer1k: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
+      "该阶梯 Prompt Cache 读单价（微美元 / 1k token，非负整数）；未配时继承基础缓存读单价或回落本档输入单价",
+    minimum: 0,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  cacheReadMicroUsdPer1k?: number | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
+      "该阶梯 Prompt Cache 写单价（微美元 / 1k token，非负整数）；未配时继承基础缓存写单价或回落本档输入单价",
+    minimum: 0,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  cacheWriteMicroUsdPer1k?: number | null;
+}
+
 /** POST /ai/llm-gateway/prices：模型单价维护载荷（微美元 / 1k token）。 */
 export class UpsertModelPriceDto {
   @ApiProperty({ description: "AI 提供方注册表标识", maxLength: 64 })
@@ -175,6 +230,42 @@ export class UpsertModelPriceDto {
   @IsInt()
   @Min(0)
   outputMicroUsdPer1k: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
+      "Prompt Cache 读单价（微美元 / 1k token，非负整数）；NULL 表示未配置（计费回落 inputMicroUsdPer1k）",
+    minimum: 0,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  cacheReadMicroUsdPer1k?: number | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
+      "Prompt Cache 写单价（微美元 / 1k token，非负整数）；NULL 表示未配置（计费回落 inputMicroUsdPer1k）",
+    minimum: 0,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  cacheWriteMicroUsdPer1k?: number | null;
+
+  @ApiPropertyOptional({
+    type: [ModelPriceTierDto],
+    description:
+      "长上下文阶梯定价数组（按 minInputTokens 匹配最高满足档位）；NULL 或空数组表示无阶梯",
+    nullable: true,
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ModelPriceTierDto)
+  tieredPricing?: ModelPriceTierDto[] | null;
 }
 
 /** 模型单价视图。 */
@@ -193,6 +284,27 @@ export class ModelPriceViewDto {
 
   @ApiProperty({ type: Number })
   outputMicroUsdPer1k: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    description: "Prompt Cache 读单价（微美元 / 1k token）；NULL 表示未配置",
+  })
+  cacheReadMicroUsdPer1k: number | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    description: "Prompt Cache 写单价（微美元 / 1k token）；NULL 表示未配置",
+  })
+  cacheWriteMicroUsdPer1k: number | null;
+
+  @ApiPropertyOptional({
+    type: [ModelPriceTierDto],
+    nullable: true,
+    description: "长上下文阶梯定价数组；NULL 表示无阶梯",
+  })
+  tieredPricing: ModelPriceTierDto[] | null;
 
   @ApiProperty({ type: String, format: "date-time" })
   effectiveFrom: string;
@@ -409,6 +521,30 @@ export class LogViewDto {
   @ApiProperty({})
   completionTokens: number;
 
+  @ApiPropertyOptional({
+    type: Number,
+    description: "W47-2 命中 Prompt Cache 的输入 token 数",
+  })
+  cachedInputTokens?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description: "W47-2 写入 Prompt Cache 的输入 token 数",
+  })
+  cacheWriteTokens?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description: "W47-2 推理/思考 token 数",
+  })
+  reasoningTokens?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description: "W47-2 Prompt Cache 节省金额（微美元）",
+  })
+  cacheSavingsMicroUsd?: number;
+
   @ApiProperty({})
   latencyMs: number;
 
@@ -425,9 +561,31 @@ export class LogViewDto {
   @ApiProperty({
     enum: [...LLM_GATEWAY_ROUTING_REASONS],
     nullable: true,
-    description: "路由决策原因：weighted / explicit / fallback / single",
+    description:
+      "路由决策原因：weighted / cheapest / fastest / context_fit / explicit / fallback / single",
   })
   routingReason: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: "W46-2 最终命中的 Provider 注册表标识",
+  })
+  providerId?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: "W46-2 API Key 脱敏指纹（前缀）",
+  })
+  keyFingerprint?: string | null;
+
+  @ApiPropertyOptional({
+    type: Object,
+    nullable: true,
+    description: "W46-2 路由与准入决策结构化轨迹摘要",
+  })
+  decisionTrace?: Record<string, unknown> | null;
 
   @ApiProperty({ type: String, format: "date-time" })
   createdAt: string;

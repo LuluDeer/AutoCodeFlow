@@ -5,6 +5,7 @@ import { EventSubscriptionDeadLetter } from "./entities/event-subscription-dead-
 import { EventOutbox } from "./entities/event-outbox.entity";
 import { EventOutboxDeadLetter } from "./entities/event-outbox-dead-letter.entity";
 import { EventSubscriptionService } from "./event-subscription.service";
+import { EventSubscriptionHealthService } from "./event-subscription-health.service";
 import { EventSubscriptionController } from "./event-subscription.controller";
 import {
   OutboundEventDispatcher,
@@ -46,6 +47,7 @@ import { AuditModule } from "../audit/audit.module";
   controllers: [EventSubscriptionController],
   providers: [
     EventSubscriptionService,
+    EventSubscriptionHealthService,
     OutboundEventDispatcher,
     OutboxDispatcher,
     // 令牌别名：OutboundEventDispatcher @Optional @Inject(OUTBOX_DISPATCHER_TOKEN)
@@ -63,6 +65,6 @@ import { AuditModule } from "../audit/audit.module";
       inject: [OutboundEventDispatcher],
     },
   ],
-  exports: [EventSubscriptionService],
+  exports: [EventSubscriptionService, EventSubscriptionHealthService],
 })
 export class EventSubscriptionModule {}

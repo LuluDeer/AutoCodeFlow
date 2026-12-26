@@ -78,6 +78,13 @@ export class CapabilityInstallation {
   /** 卸载时刻；NULL = 在装（部分唯一索引只约束这一段）。 */
   @Column({ type: "timestamptz", nullable: true })
   uninstalledAt: Date | null;
+
+  /** 安装当前生效的配置/参数快照（迁移 1790000000389，支持版本对比与一键回滚）。 */
+  @Column({
+    type: "jsonb",
+    default: () => "'{}'::jsonb",
+  })
+  configSnapshot: Record<string, unknown>;
 }
 
 /** 安装目标的类型闭包（与迁移的 `chk_capability_installations_scope_type` 同源）。 */
@@ -105,4 +112,6 @@ export interface CapabilityInstallationView {
   latestVersion: string;
   /** `canAutoUpdate(source, version, latestVersion)` 的结论：为 true 即"有更新"。 */
   updateAvailable: boolean;
+  /** 安装当前生效的配置/参数快照（敏感键已脱敏）。 */
+  configSnapshot?: Record<string, unknown>;
 }

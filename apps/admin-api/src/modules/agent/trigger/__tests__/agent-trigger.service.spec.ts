@@ -27,6 +27,10 @@ function harness(opts?: {
    * - 不给 → 不注入 systemConfig（模拟旧装配 / 服务缺席）
    */
   dbCronRow?: string | "MISSING" | "THROW";
+  /** 可选注入的紧急停机闸替身（不传 = 模拟旧装配，零破坏）。 */
+  killSwitch?: {
+    checkRuntimeAllowed: jest.Mock;
+  };
 }) {
   const bus = {
     on: jest.fn(),
@@ -84,8 +88,18 @@ function harness(opts?: {
     config as unknown as ConfigService,
     queue as never,
     systemConfig as never,
+    opts?.killSwitch as never,
   );
-  return { svc, bus, queue, sessions, scheduler, aggregator, systemConfig };
+  return {
+    svc,
+    bus,
+    queue,
+    sessions,
+    scheduler,
+    aggregator,
+    systemConfig,
+    killSwitch: opts?.killSwitch,
+  };
 }
 
 /** 注册事件处理器（走真实 onModuleInit 接线），返回 handler 映射。 */
@@ -679,5 +693,158 @@ describe("AgentTriggerService · isCronEnabled（中台配置优先）", () => {
     });
     await h.svc.scheduledWatch();
     expect(h.sessions.create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("W45-1 · AgentTriggerService 紧急停机闸硬熔断", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("全局拉闸期间拦截事件自动触发并写结构化 warn，不创建会话、不入队", async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    const killSwitch = {
+      checkRuntimeAllowed: jest.fn(async () => ({
+        allowed: false,
+        scope: "global",
+        reason: "事故应急停机",
+        pausedAt: "2026-12-26T18:00:00.000Z",
+      })),
+    };
+    const h = wired({
+      aggregatorConfig: { "agent.trigger.threshold": 1 },
+      killSwitch,
+    });
+
+    await h.handlers.get(DOMAIN_EVENTS.EXECUTION_FAILED)!({
+      taskId: "t-1",
+      executionId: "e-1",
+      projectId: "proj-a",
+    });
+
+    expect(killSwitch.checkRuntimeAllowed).toHaveBeenCalledWith("proj-a");
+    expect(h.sessions.create).not.toHaveBeenCalled();
+    expect(h.queue.add).not.toHaveBeenCalled();
+
+    const structured = warn.mock.calls
+      .map((c) => {
+        try {
+          return JSON.parse(String(c[0])) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })
+      .find((entry) => entry?.event === "agent.trigger.blocked_by_kill_switch");
+    expect(structured).toMatchObject({
+      event: "agent.trigger.blocked_by_kill_switch",
+      triggerType: DOMAIN_EVENTS.EXECUTION_FAILED,
+      resourceKey: "t-1",
+      projectId: "proj-a",
+      scope: "global",
+      reason: "事故应急停机",
+      pausedAt: "2026-12-26T18:00:00.000Z",
+    });
+  });
+
+  it("项目级拉闸只拦截对应项目，未拉闸项目照常建会话", async () => {
+    const killSwitch = {
+      checkRuntimeAllowed: jest.fn(async (projectId?: string | null) =>
+        projectId === "proj-blocked"
+          ? {
+              allowed: false,
+              scope: "project:proj-blocked",
+              reason: "单项目止血",
+              pausedAt: "2026-12-26T18:05:00.000Z",
+            }
+          : { allowed: true },
+      ),
+    };
+    const h = wired({
+      aggregatorConfig: { "agent.trigger.threshold": 1 },
+      killSwitch,
+    });
+
+    await h.handlers.get(DOMAIN_EVENTS.EXECUTION_FAILED)!({
+      taskId: "t-blocked",
+      executionId: "e-1",
+      projectId: "proj-blocked",
+    });
+    expect(h.sessions.create).not.toHaveBeenCalled();
+
+    await h.handlers.get(DOMAIN_EVENTS.EXECUTION_FAILED)!({
+      taskId: "t-ok",
+      executionId: "e-2",
+      projectId: "proj-ok",
+    });
+    expect(h.sessions.create).toHaveBeenCalledTimes(1);
+    expect(h.queue.add).toHaveBeenCalledTimes(1);
+  });
+
+  it("全局拉闸期间拦截定时巡检 scheduledWatch 并写结构化 warn，不建巡检会话", async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    const killSwitch = {
+      checkRuntimeAllowed: jest.fn(async () => ({
+        allowed: false,
+        scope: "global",
+        reason: "维护窗口停机",
+        pausedAt: "2026-12-26T18:10:00.000Z",
+      })),
+    };
+    const h = harness({ isLeader: true, killSwitch });
+
+    await h.svc.scheduledWatch();
+
+    expect(killSwitch.checkRuntimeAllowed).toHaveBeenCalledWith(null);
+    expect(h.sessions.list).not.toHaveBeenCalled();
+    expect(h.sessions.create).not.toHaveBeenCalled();
+    expect(h.queue.add).not.toHaveBeenCalled();
+    const structured = warn.mock.calls
+      .map((c) => {
+        try {
+          return JSON.parse(String(c[0])) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })
+      .find((entry) => entry?.event === "agent.trigger.blocked_by_kill_switch");
+    expect(structured).toMatchObject({
+      event: "agent.trigger.blocked_by_kill_switch",
+      triggerType: "cron:ops_watch",
+      scope: "global",
+      reason: "维护窗口停机",
+    });
+  });
+
+  it("killSwitch 查询异常时不冒泡且保守拦截自动触发", async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    const killSwitch = {
+      checkRuntimeAllowed: jest.fn(async () => {
+        throw new Error("pg timeout");
+      }),
+    };
+    const h = wired({
+      aggregatorConfig: { "agent.trigger.threshold": 1 },
+      killSwitch,
+    });
+
+    await expect(
+      h.handlers.get(DOMAIN_EVENTS.EXECUTOR_OFFLINE)!({
+        executorId: "ex-1",
+        address: "10.0.0.1:8000",
+        appName: "demo",
+      }),
+    ).resolves.toBeUndefined();
+    expect(h.sessions.create).not.toHaveBeenCalled();
+    expect(
+      warn.mock.calls.some((c) =>
+        String(c[0]).includes("agent.trigger.kill_switch_check_failed"),
+      ),
+    ).toBe(true);
   });
 });

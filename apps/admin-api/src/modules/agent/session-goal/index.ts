@@ -7,6 +7,8 @@ export {
   type SessionGoalActionInput,
   type SessionGoalAdmitReason,
   type SessionGoalAdmitResult,
+  type SessionGoalSafeAdmissionReason,
+  type SessionGoalSafeAdmissionResult,
   type SessionGoalView,
   type UpdateSessionGoalInput,
 } from "./session-goal.service";

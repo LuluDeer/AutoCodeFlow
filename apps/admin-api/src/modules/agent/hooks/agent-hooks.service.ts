@@ -72,6 +72,13 @@ export interface HookRunSummary extends AggregatedHookDecision {
 export interface RunHooksOptions {
   /** false = 只试跑并返回聚合结果，不写 agent_hook_runs（POST /test 用）。 */
   record?: boolean;
+  /** 可选：只试跑/执行指定 ID 的单条钩子（配合 record=false 可预览未启用的草稿钩子）。 */
+  hookId?: string;
+}
+
+export interface ListHookRunsFilter {
+  hookId?: string | null;
+  event?: HookEvent | null;
 }
 
 function invalidInput(detail: string): never {
@@ -332,17 +339,32 @@ export class AgentHooksService {
       });
     }
 
-    const candidates = await this.hooks.find({
-      where: { event, enabled: true },
-      order: { priority: "DESC", createdAt: "ASC" },
-    });
-    const ordered = [...candidates]
-      .filter((hook) => hook.event === event && hook.enabled !== false)
-      .sort((a, b) => {
-        const byPriority = (b.priority ?? 0) - (a.priority ?? 0);
-        if (byPriority !== 0) return byPriority;
-        return timeOf(a.createdAt) - timeOf(b.createdAt);
+    let ordered: AgentLifecycleHook[];
+    if (options.hookId) {
+      const single = await this.hooks.findOne({
+        where: { id: options.hookId },
       });
+      if (!single) throw hooksError("HOOKS_NOT_FOUND", { id: options.hookId });
+      if (single.event !== event) {
+        invalidInput(
+          `钩子 ${options.hookId} 绑定事件为 ${single.event}，与本次试跑事件 ${event} 不一致`,
+        );
+      }
+      ordered =
+        options.record === false || single.enabled !== false ? [single] : [];
+    } else {
+      const candidates = await this.hooks.find({
+        where: { event, enabled: true },
+        order: { priority: "DESC", createdAt: "ASC" },
+      });
+      ordered = [...candidates]
+        .filter((hook) => hook.event === event && hook.enabled !== false)
+        .sort((a, b) => {
+          const byPriority = (b.priority ?? 0) - (a.priority ?? 0);
+          if (byPriority !== 0) return byPriority;
+          return timeOf(a.createdAt) - timeOf(b.createdAt);
+        });
+    }
 
     const results: HookRunResult[] = [];
     for (const hook of ordered) {
@@ -360,13 +382,15 @@ export class AgentHooksService {
   async testHooks(
     event: HookEvent | string,
     ctx: HookRunContext = {},
+    options: Pick<RunHooksOptions, "hookId"> = {},
   ): Promise<HookRunSummary> {
-    return this.runHooks(event, ctx, { record: false });
+    return this.runHooks(event, ctx, { record: false, hookId: options.hookId });
   }
 
   async getRuns(
     limit: number = HOOK_LIST_LIMIT_DEFAULT,
     session?: string | null,
+    filter?: ListHookRunsFilter,
   ): Promise<AgentHookRun[]> {
     const numeric = Number(limit);
     const take =
@@ -377,7 +401,15 @@ export class AgentHooksService {
       order: { createdAt: "DESC" },
       take,
     };
-    if (session) options.where = { sessionId: session };
+    const where: Record<string, unknown> = {};
+    if (session) where.sessionId = session;
+    if (filter?.hookId) where.hookId = filter.hookId;
+    if (filter?.event) {
+      where.event = normalizeEvent(filter.event);
+    }
+    if (Object.keys(where).length > 0) {
+      options.where = where;
+    }
     return this.runs.find(options);
   }
 

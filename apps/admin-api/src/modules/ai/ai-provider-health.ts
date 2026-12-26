@@ -28,7 +28,15 @@ export const MAX_COOLDOWN_SECONDS = 600;
 /** 默认冷却 60s。 */
 export const DEFAULT_COOLDOWN_SECONDS = 60;
 
+/** 模型级隔离冷却毫秒数下限 / 上限 / 默认（2 分钟）。 */
+export const MIN_MODEL_COOLDOWN_MS = 1_000;
+export const MAX_MODEL_COOLDOWN_MS = 86_400_000;
+export const DEFAULT_MODEL_COOLDOWN_MS = 120_000;
+
 const REDIS_KEY_PREFIX = "ai:provider-cooldown:";
+const MODEL_REDIS_KEY_PREFIX = "ai:model-cooldown:";
+const MODEL_REDIS_INDEX_KEY = "ai:model-cooldown:index";
+const MAX_LOCAL_MODEL_COOLDOWNS = 10_000;
 
 /** 一条健康记录（持久化到 Redis / 镜像到本地 Map）。 */
 export interface ProviderHealthRecord {
@@ -49,6 +57,30 @@ export interface ProviderHealthView {
   updatedAt: string | null;
 }
 
+/** 模型级隔离冷却记录（持久化到 Redis / 镜像到本地 Map）。 */
+export interface ModelCooldownRecord {
+  providerId: string;
+  model: string;
+  keyFingerprint: string | null;
+  cooldownUntilMs: number;
+  ttlMs: number;
+  reason: string;
+  refusalCount: number;
+  updatedAt: string;
+}
+
+/** 模型级隔离冷却对外视图。 */
+export interface ModelCooldownView {
+  providerId: string;
+  model: string;
+  keyFingerprint: string | null;
+  cooldownUntil: string;
+  remainingMs: number;
+  reason: string;
+  refusalCount: number;
+  updatedAt: string;
+}
+
 function clampCooldownSeconds(raw: unknown): number {
   const n = Number(raw);
   if (!Number.isFinite(n)) return DEFAULT_COOLDOWN_SECONDS;
@@ -58,18 +90,77 @@ function clampCooldownSeconds(raw: unknown): number {
   );
 }
 
+function clampModelCooldownMs(raw: unknown, fallback: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.min(
+    MAX_MODEL_COOLDOWN_MS,
+    Math.max(MIN_MODEL_COOLDOWN_MS, Math.floor(n)),
+  );
+}
+
+function normalizeScopePart(value: string | null | undefined): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function modelScopeKey(
+  providerId: string,
+  model: string,
+  keyFp?: string | null,
+): string {
+  const fp = normalizeScopePart(keyFp);
+  return fp
+    ? `${providerId}\u0000${model}\u0000${fp}`
+    : `${providerId}\u0000${model}`;
+}
+
+function modelRedisMember(
+  providerId: string,
+  model: string,
+  keyFp?: string | null,
+): string {
+  const fp = normalizeScopePart(keyFp);
+  return fp
+    ? `${encodeURIComponent(providerId)}:${encodeURIComponent(model)}:${encodeURIComponent(fp)}`
+    : `${encodeURIComponent(providerId)}:${encodeURIComponent(model)}`;
+}
+
+function toModelCooldownView(
+  rec: ModelCooldownRecord,
+  now: number,
+): ModelCooldownView {
+  return {
+    providerId: rec.providerId,
+    model: rec.model,
+    keyFingerprint: rec.keyFingerprint,
+    cooldownUntil: new Date(rec.cooldownUntilMs).toISOString(),
+    remainingMs: Math.max(0, rec.cooldownUntilMs - now),
+    reason: rec.reason,
+    refusalCount: rec.refusalCount,
+    updatedAt: rec.updatedAt,
+  };
+}
+
 @Injectable()
 export class AiProviderHealthService implements OnModuleDestroy {
   private readonly logger = new Logger(AiProviderHealthService.name);
   private client: Redis | null = null;
   /** Redis 不可用时的进程内兜底镜像（不跨实例）。 */
   private readonly local = new Map<string, ProviderHealthRecord>();
+  /** 模型级隔离冷却的进程内兜底镜像（scopeKey -> ModelCooldownRecord）。 */
+  private readonly localModelCooldowns = new Map<string, ModelCooldownRecord>();
   private readonly cooldownSeconds: number;
+  private readonly defaultModelCooldownMs: number;
 
   constructor(private readonly config: ConfigService) {
     this.cooldownSeconds = clampCooldownSeconds(
       this.config.get("AI_FALLBACK_COOLDOWN_SECONDS"),
     );
+    const rawModelSec = Number(this.config.get("AI_MODEL_COOLDOWN_SECONDS"));
+    this.defaultModelCooldownMs =
+      Number.isFinite(rawModelSec) && rawModelSec > 0
+        ? clampModelCooldownMs(rawModelSec * 1_000, DEFAULT_MODEL_COOLDOWN_MS)
+        : DEFAULT_MODEL_COOLDOWN_MS;
   }
 
   private ensureRedis(): Redis | null {
@@ -208,5 +299,327 @@ export class AiProviderHealthService implements OnModuleDestroy {
       });
     }
     return views.sort((a, b) => a.providerId.localeCompare(b.providerId));
+  }
+
+  // ── W47-1：模型级隔离冷却（避免单模型 404/429 误杀整把 Key 或整个 Provider）──
+
+  private modelRedisKey(member: string): string {
+    return `${MODEL_REDIS_KEY_PREFIX}${member}`;
+  }
+
+  private pruneLocalModelCooldowns(now: number): void {
+    for (const [k, rec] of this.localModelCooldowns) {
+      if (rec.cooldownUntilMs <= now) {
+        this.localModelCooldowns.delete(k);
+      }
+    }
+    if (this.localModelCooldowns.size > MAX_LOCAL_MODEL_COOLDOWNS) {
+      const overflow =
+        this.localModelCooldowns.size - MAX_LOCAL_MODEL_COOLDOWNS;
+      let removed = 0;
+      for (const k of this.localModelCooldowns.keys()) {
+        this.localModelCooldowns.delete(k);
+        removed += 1;
+        if (removed >= overflow) break;
+      }
+    }
+  }
+
+  private async readModelCooldownRecord(
+    providerId: string,
+    model: string,
+    keyFp?: string | null,
+  ): Promise<ModelCooldownRecord | null> {
+    const scopeKey = modelScopeKey(providerId, model, keyFp);
+    const member = modelRedisMember(providerId, model, keyFp);
+    const redis = this.ensureRedis();
+    if (redis) {
+      try {
+        const raw = await redis.get(this.modelRedisKey(member));
+        if (raw) {
+          const parsed = JSON.parse(raw) as ModelCooldownRecord;
+          if (
+            parsed &&
+            typeof parsed.cooldownUntilMs === "number" &&
+            typeof parsed.providerId === "string" &&
+            typeof parsed.model === "string"
+          ) {
+            return parsed;
+          }
+        }
+        this.localModelCooldowns.delete(scopeKey);
+        return null;
+      } catch {
+        // Redis 不可用或缓存损坏 → 回落本地镜像
+      }
+    }
+    return this.localModelCooldowns.get(scopeKey) ?? null;
+  }
+
+  /**
+   * 记录单模型拒绝 / 限流：仅冷却 `(providerId, model[, keyFp])` 维度，
+   * 不触发整把 Key 或整个 Provider 熔断。
+   */
+  async recordModelRefusal(
+    providerId: string,
+    model: string,
+    keyFp?: string | null,
+    ttlMs?: number,
+    reason = "model_refusal",
+  ): Promise<ModelCooldownView | null> {
+    const pid = normalizeScopePart(providerId);
+    const mdl = normalizeScopePart(model);
+    if (!pid || !mdl) return null;
+    const fp = normalizeScopePart(keyFp) || null;
+    const now = Date.now();
+    const effectiveTtlMs = clampModelCooldownMs(
+      ttlMs,
+      this.defaultModelCooldownMs,
+    );
+    const ttlSeconds = Math.max(1, Math.ceil(effectiveTtlMs / 1_000));
+    const scopeKey = modelScopeKey(pid, mdl, fp);
+    const member = modelRedisMember(pid, mdl, fp);
+
+    const prev = await this.readModelCooldownRecord(pid, mdl, fp).catch(
+      (): ModelCooldownRecord | null => null,
+    );
+    const prevCount =
+      prev && prev.cooldownUntilMs > now ? prev.refusalCount : 0;
+
+    const record: ModelCooldownRecord = {
+      providerId: pid,
+      model: mdl,
+      keyFingerprint: fp,
+      cooldownUntilMs: now + effectiveTtlMs,
+      ttlMs: effectiveTtlMs,
+      reason: (reason || "model_refusal").slice(0, 128),
+      refusalCount: prevCount + 1,
+      updatedAt: new Date(now).toISOString(),
+    };
+
+    this.pruneLocalModelCooldowns(now);
+    this.localModelCooldowns.set(scopeKey, record);
+
+    const redis = this.ensureRedis();
+    if (redis) {
+      try {
+        await redis.set(
+          this.modelRedisKey(member),
+          JSON.stringify(record),
+          "EX",
+          ttlSeconds,
+        );
+        if (typeof redis.sadd === "function") {
+          await redis.sadd(MODEL_REDIS_INDEX_KEY, member);
+        }
+      } catch {
+        // 保留本地镜像；Redis 写失败不阻塞主调用
+      }
+    }
+
+    return toModelCooldownView(record, now);
+  }
+
+  /**
+   * 判定 `(providerId, model[, keyFp])` 当前是否处于模型级隔离冷却。
+   * 传入 `keyFp` 时：若该 Key+Model 被冷却，或整个 Provider+Model 被冷却，均返回 true。
+   */
+  async isModelCoolingDown(
+    providerId: string,
+    model: string,
+    keyFp?: string | null,
+    now: number = Date.now(),
+  ): Promise<boolean> {
+    const pid = normalizeScopePart(providerId);
+    const mdl = normalizeScopePart(model);
+    if (!pid || !mdl) return false;
+    const fp = normalizeScopePart(keyFp) || null;
+
+    if (fp) {
+      const keyRec = await this.readModelCooldownRecord(pid, mdl, fp).catch(
+        (): ModelCooldownRecord | null => null,
+      );
+      if (keyRec && keyRec.cooldownUntilMs > now) return true;
+    }
+
+    const modelRec = await this.readModelCooldownRecord(pid, mdl, null).catch(
+      (): ModelCooldownRecord | null => null,
+    );
+    return !!(modelRec && modelRec.cooldownUntilMs > now);
+  }
+
+  /**
+   * 解除模型级隔离冷却（支持按 providerId / model / keyFp 精确或批量清除；
+   * 全部缺省则清除所有模型级冷却）。返回实际清除条数。
+   */
+  async clearModelCooldown(
+    providerId?: string | null,
+    model?: string | null,
+    keyFp?: string | null,
+  ): Promise<number> {
+    const pid = normalizeScopePart(providerId) || null;
+    const mdl = normalizeScopePart(model) || null;
+    const fp = normalizeScopePart(keyFp) || null;
+
+    const matches = (rec: {
+      providerId: string;
+      model: string;
+      keyFingerprint: string | null;
+    }): boolean => {
+      if (pid && rec.providerId !== pid) return false;
+      if (mdl && rec.model !== mdl) return false;
+      if (fp && rec.keyFingerprint !== fp) return false;
+      return true;
+    };
+
+    const membersToClear = new Set<string>();
+    const localKeysToDelete = new Set<string>();
+
+    // 若给出了 providerId + model，显式加入精确目标成员（即便本地镜像尚未缓存）
+    if (pid && mdl) {
+      membersToClear.add(modelRedisMember(pid, mdl, fp));
+      localKeysToDelete.add(modelScopeKey(pid, mdl, fp));
+    }
+
+    for (const [scopeKey, rec] of this.localModelCooldowns) {
+      if (matches(rec)) {
+        localKeysToDelete.add(scopeKey);
+        membersToClear.add(
+          modelRedisMember(rec.providerId, rec.model, rec.keyFingerprint),
+        );
+      }
+    }
+
+    const redis = this.ensureRedis();
+    let redisCleared = 0;
+    if (redis) {
+      try {
+        if (typeof redis.smembers === "function") {
+          const indexed = await redis.smembers(MODEL_REDIS_INDEX_KEY);
+          for (const member of indexed) {
+            const raw = await redis.get(this.modelRedisKey(member));
+            if (!raw) {
+              if (typeof redis.srem === "function") {
+                await redis.srem(MODEL_REDIS_INDEX_KEY, member);
+              }
+              continue;
+            }
+            try {
+              const rec = JSON.parse(raw) as ModelCooldownRecord;
+              if (matches(rec)) {
+                membersToClear.add(member);
+                localKeysToDelete.add(
+                  modelScopeKey(rec.providerId, rec.model, rec.keyFingerprint),
+                );
+              }
+            } catch {
+              membersToClear.add(member);
+            }
+          }
+        }
+        for (const member of membersToClear) {
+          const deleted = await redis.del(this.modelRedisKey(member));
+          if (deleted > 0) redisCleared += deleted;
+          if (typeof redis.srem === "function") {
+            await redis.srem(MODEL_REDIS_INDEX_KEY, member);
+          }
+        }
+      } catch {
+        // Redis 清理失败不阻塞本地清理
+      }
+    }
+
+    let localCleared = 0;
+    for (const scopeKey of localKeysToDelete) {
+      if (this.localModelCooldowns.delete(scopeKey)) {
+        localCleared += 1;
+      }
+    }
+
+    return Math.max(redisCleared, localCleared);
+  }
+
+  /**
+   * 列出当前生效的模型级隔离冷却（优先合并 Redis 索引与本地镜像，剔除已过期项）。
+   */
+  async listActiveModelCooldowns(
+    optionsOrNow?:
+      | number
+      | { providerId?: string | null; model?: string | null; now?: number },
+  ): Promise<ModelCooldownView[]> {
+    const now =
+      typeof optionsOrNow === "number"
+        ? optionsOrNow
+        : (optionsOrNow?.now ?? Date.now());
+    const filterProvider =
+      typeof optionsOrNow === "object"
+        ? normalizeScopePart(optionsOrNow?.providerId)
+        : "";
+    const filterModel =
+      typeof optionsOrNow === "object"
+        ? normalizeScopePart(optionsOrNow?.model)
+        : "";
+
+    this.pruneLocalModelCooldowns(now);
+    const merged = new Map<string, ModelCooldownRecord>();
+
+    for (const [scopeKey, rec] of this.localModelCooldowns) {
+      if (rec.cooldownUntilMs > now) {
+        merged.set(scopeKey, rec);
+      }
+    }
+
+    const redis = this.ensureRedis();
+    if (redis && typeof redis.smembers === "function") {
+      try {
+        const members = await redis.smembers(MODEL_REDIS_INDEX_KEY);
+        for (const member of members) {
+          const raw = await redis.get(this.modelRedisKey(member));
+          if (!raw) {
+            if (typeof redis.srem === "function") {
+              await redis.srem(MODEL_REDIS_INDEX_KEY, member);
+            }
+            continue;
+          }
+          try {
+            const rec = JSON.parse(raw) as ModelCooldownRecord;
+            if (!rec || rec.cooldownUntilMs <= now) {
+              if (typeof redis.srem === "function") {
+                await redis.srem(MODEL_REDIS_INDEX_KEY, member);
+              }
+              continue;
+            }
+            const scopeKey = modelScopeKey(
+              rec.providerId,
+              rec.model,
+              rec.keyFingerprint,
+            );
+            const prev = merged.get(scopeKey);
+            if (!prev || rec.cooldownUntilMs >= prev.cooldownUntilMs) {
+              merged.set(scopeKey, rec);
+            }
+          } catch {
+            // 忽略损坏条目
+          }
+        }
+      } catch {
+        // Redis 不可用 → 退回本地镜像
+      }
+    }
+
+    const views: ModelCooldownView[] = [];
+    for (const rec of merged.values()) {
+      if (filterProvider && rec.providerId !== filterProvider) continue;
+      if (filterModel && rec.model !== filterModel) continue;
+      views.push(toModelCooldownView(rec, now));
+    }
+
+    return views.sort((a, b) => {
+      const p = a.providerId.localeCompare(b.providerId);
+      if (p !== 0) return p;
+      const m = a.model.localeCompare(b.model);
+      if (m !== 0) return m;
+      return (a.keyFingerprint ?? "").localeCompare(b.keyFingerprint ?? "");
+    });
   }
 }

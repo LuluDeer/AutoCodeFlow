@@ -31,6 +31,14 @@ export class OrchestrationGraph {
   @Column({ type: "jsonb", default: () => "'{}'::jsonb" })
   spec: Record<string, unknown>;
 
+  @Column({
+    name: "input_schema",
+    type: "jsonb",
+    nullable: true,
+    default: () => "'{}'::jsonb",
+  })
+  inputSchema: Record<string, unknown> | null;
+
   @Column({ type: "varchar", length: 16, default: "active" })
   status: OrchestrationGraphStatus;
 

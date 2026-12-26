@@ -78,6 +78,18 @@ export function isSpillArtifactId(id: string): boolean {
 }
 
 /**
+ * 兼容解析 `[SPILL:<uuid>]` 定位符或裸 UUID 字符串；非法格式返回 null。
+ */
+export function extractSpillArtifactId(locatorOrId: string): string | null {
+  if (typeof locatorOrId !== "string") return null;
+  const trimmed = locatorOrId.trim();
+  if (!trimmed) return null;
+  if (isSpillArtifactId(trimmed)) return trimmed;
+  const parsed = parseSpillLocator(trimmed);
+  return parsed && isSpillArtifactId(parsed) ? parsed : null;
+}
+
+/**
  * 校验并归一化溢写根目录：必须显式给出绝对路径。
  * 相对路径一律拒绝——目录由调用方配置，绝不能跟着当前工作目录漂走。
  */
@@ -110,6 +122,12 @@ export interface SpillSliceOptions {
   offset?: number;
   limit?: number;
   grep?: string | null;
+  /**
+   * 是否以正则模式解释 `grep`（支持 `/pattern/flags` 显式正则或直接正则；
+   * 含灾难性回溯形态或语法非法时自动降级为字面量子串包含）。
+   * 默认 `false`（保持纯文本子串语义向后兼容）。
+   */
+  regex?: boolean;
 }
 
 export interface SpillSliceResult {
@@ -117,6 +135,48 @@ export interface SpillSliceResult {
   nextOffset: number | null;
   total: number;
   matchLines?: number[];
+}
+
+const SLASH_REGEX_RE = /^\/(.+)\/([a-z]*)$/;
+const ALLOWED_REGEX_FLAGS = new Set(["i", "m", "u"]);
+/**
+ * 静态守卫：拦截典型嵌套量词（如 `(a+)+`、`(.*)*`、`(\w+){2,}`）与连续重复量词，
+ * 避免模型生成的病态正则在超长日志上触发 ReDoS 卡死事件循环。
+ */
+const NESTED_QUANTIFIER_RE = /\([^)]*[+*][^)]*\)[+*{]|([+*?])\s*\1/;
+const MAX_GREP_REGEX_LENGTH = 256;
+
+/**
+ * 将 `grep` 表达式安全编译为行过滤正则（支持 `/pattern/flags` 与裸正则）。
+ * 剔除带状态的 `g`/`y` flag；超长、含嵌套量词或语法非法时返回 `null`（调用方降级字面量包含）。
+ */
+export function compileSafeSpillRegex(pattern: string): RegExp | null {
+  if (
+    typeof pattern !== "string" ||
+    pattern.length === 0 ||
+    pattern.length > MAX_GREP_REGEX_LENGTH
+  ) {
+    return null;
+  }
+  let source = pattern;
+  let flags = "";
+  const slashMatch = SLASH_REGEX_RE.exec(pattern);
+  if (slashMatch) {
+    source = slashMatch[1];
+    flags = [
+      ...new Set(
+        slashMatch[2].split("").filter((f) => ALLOWED_REGEX_FLAGS.has(f)),
+      ),
+    ].join("");
+  }
+  if (!source || NESTED_QUANTIFIER_RE.test(source)) {
+    return null;
+  }
+  try {
+    return new RegExp(source, flags);
+  } catch {
+    return null;
+  }
 }
 
 function requireSpillInteger(value: number, name: string, min: number): number {
@@ -127,12 +187,13 @@ function requireSpillInteger(value: number, name: string, min: number): number {
 }
 
 /**
- * 在全文上按字符偏移分页读取，或在 grep 模式下按「纯文本包含」筛行。
+ * 在全文上按字符偏移分页读取，或在 grep 模式下按行筛选。
  *
  * - 普通模式：`text` 是 `[offset, offset+limit)` 的切片，`nextOffset` 为下一页
  *   的起始偏移（没有更多时为 null），`total` 为全文总字符数。
- * - grep 模式：`grep` 是字面量子串（不走正则），只返回包含它的行（以换行拼
- *   接后同样按 offset/limit 切片），`matchLines` 是 1 起的命中行号。
+ * - grep 模式：默认按字面量子串包含筛行；当 `options.regex === true` 时按安全正则
+ *   筛行（支持 `/pattern/flags` 与关键词/正则，非法或高危正则自动回落字面量包含），
+ *   `matchLines` 是 1 起的命中行号。
  */
 export function sliceSpillText(
   text: string,
@@ -148,11 +209,17 @@ export function sliceSpillText(
   const total = source.length;
 
   if (typeof options.grep === "string" && options.grep.length > 0) {
+    const matcherRe = options.regex
+      ? compileSafeSpillRegex(options.grep)
+      : null;
     const lines = source.split(/\r?\n/);
     const matchLines: number[] = [];
     const hits: string[] = [];
     for (let i = 0; i < lines.length; i += 1) {
-      if (lines[i].includes(options.grep)) {
+      const matched = matcherRe
+        ? matcherRe.test(lines[i])
+        : lines[i].includes(options.grep);
+      if (matched) {
         matchLines.push(i + 1);
         hits.push(lines[i]);
       }

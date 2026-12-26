@@ -14,10 +14,14 @@ import {
 } from "class-validator";
 
 import {
+  HOOK_DECISIONS,
   HOOK_EVENTS,
   HOOK_HANDLER_TYPES,
   HOOK_ON_ERROR_POLICIES,
+  HOOK_RUN_STATUSES,
+  type HookDecision,
   type HookEvent,
+  type HookRunStatus,
 } from "../hook.util";
 
 /** `POST /agent/hooks` 的请求体。 */
@@ -109,6 +113,71 @@ export class TestAgentHooksDto {
   @IsOptional()
   @IsObject()
   ctx?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description: "可选指定单个钩子 ID 进行试跑（支持试跑尚未启用的草稿钩子）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  hookId?: string;
+}
+
+/** 单条钩子试跑/执行结果 DTO（Swagger 响应模型）。 */
+export class HookRunResultDto {
+  @ApiProperty({ description: "钩子 ID" })
+  hookId: string;
+
+  @ApiProperty({ description: "钩子名称" })
+  hookName: string;
+
+  @ApiProperty({ enum: HOOK_EVENTS, description: "生命周期事件" })
+  event: HookEvent;
+
+  @ApiProperty({ enum: HOOK_DECISIONS, description: "单条裁决结果" })
+  decision: HookDecision;
+
+  @ApiProperty({ enum: HOOK_RUN_STATUSES, description: "执行状态" })
+  status: HookRunStatus;
+
+  @ApiProperty({ description: "执行耗时（毫秒）" })
+  durationMs: number;
+
+  @ApiPropertyOptional({ nullable: true, description: "失败或超时原因" })
+  error: string | null;
+
+  @ApiPropertyOptional({ description: "钩子返回的附加说明上下文" })
+  additionalContext?: string;
+
+  @ApiPropertyOptional({
+    type: Object,
+    description: "钩子建议的输入修订（运行时收紧门面不会直接覆写已审参数）",
+  })
+  updatedInput?: Record<string, unknown>;
+}
+
+/** `POST /agent/hooks/test` 的响应体（Swagger 响应模型）。 */
+export class TestAgentHooksResponseDto {
+  @ApiProperty({
+    enum: HOOK_DECISIONS,
+    description: "聚合裁决结果（deny > ask > allow）",
+  })
+  decision: HookDecision;
+
+  @ApiPropertyOptional({ description: "拼接后的附加说明上下文" })
+  additionalContext?: string;
+
+  @ApiPropertyOptional({
+    type: Object,
+    description: "合并后的 updatedInput（仅预览）",
+  })
+  updatedInput?: Record<string, unknown>;
+
+  @ApiProperty({
+    type: [HookRunResultDto],
+    description: "逐条命中钩子的执行明细",
+  })
+  results: HookRunResultDto[];
 }
 
 /** `GET /agent/hooks/runs` 的查询参数。 */
@@ -126,4 +195,52 @@ export class ListAgentHookRunsQueryDto {
   @IsString()
   @MaxLength(128)
   session?: string;
+
+  @ApiPropertyOptional({ description: "按 hookId 过滤执行账本" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  hookId?: string;
+
+  @ApiPropertyOptional({
+    enum: HOOK_EVENTS,
+    description: "按生命周期事件过滤执行账本",
+  })
+  @IsOptional()
+  @IsIn(HOOK_EVENTS)
+  event?: HookEvent;
+}
+
+/** `GET /agent/hooks/runs` 的单条执行历史响应 DTO（Swagger 响应模型）。 */
+export class AgentHookRunResponseDto {
+  @ApiProperty({ description: "执行记录 ID" })
+  id: string;
+
+  @ApiProperty({ description: "关联的钩子配置 ID" })
+  hookId: string;
+
+  @ApiProperty({ enum: HOOK_EVENTS, description: "生命周期事件" })
+  event: HookEvent;
+
+  @ApiPropertyOptional({
+    enum: HOOK_DECISIONS,
+    nullable: true,
+    description: "裁决结果",
+  })
+  decision: HookDecision | null;
+
+  @ApiProperty({ enum: HOOK_RUN_STATUSES, description: "执行状态" })
+  status: HookRunStatus;
+
+  @ApiProperty({ description: "执行耗时（毫秒）" })
+  durationMs: number;
+
+  @ApiPropertyOptional({ nullable: true, description: "错误信息" })
+  error: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: "关联的 Agent 会话 ID" })
+  sessionId: string | null;
+
+  @ApiProperty({ description: "记录创建时间" })
+  createdAt: Date;
 }

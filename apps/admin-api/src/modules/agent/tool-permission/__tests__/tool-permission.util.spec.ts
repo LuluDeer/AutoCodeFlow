@@ -301,4 +301,86 @@ describe("tool-permission.util（w21-tool-permission）", () => {
       expect(ruleContentFromArgs(null)).toBeNull();
     });
   });
+
+  describe("W44-1 扩展：session 作用域、参数条件匹配与明确返回结构", () => {
+    it("session 级作用域优先于 employee / project / global", () => {
+      const rules = [
+        rule({ id: "g", scopeType: "global", behavior: "allow" }),
+        rule({
+          id: "p",
+          scopeType: "project",
+          scopeId: "p1",
+          behavior: "allow",
+        }),
+        rule({
+          id: "e",
+          scopeType: "employee",
+          scopeId: "e1",
+          behavior: "ask",
+        }),
+        rule({
+          id: "s",
+          scopeType: "session",
+          scopeId: "sess-1",
+          name: "会话临时禁令",
+          behavior: "deny",
+        }),
+      ];
+      const res = evaluateToolPermission(
+        rules,
+        { toolName: "trigger_task" },
+        { projectId: "p1", employeeId: "e1", sessionId: "sess-1" },
+      );
+      expect(res).toMatchObject({
+        matched: true,
+        effect: "deny",
+        behavior: "deny",
+        ruleId: "s",
+        matchedRuleId: "s",
+        ruleName: "会话临时禁令",
+        matchedScopeType: "session",
+        matchedPriority: 0,
+      });
+      expect(res.reason).toContain("会话临时禁令");
+    });
+
+    it("支持 JSON 对象与 key=pattern（含嵌套路径）参数条件匹配", () => {
+      expect(
+        matchRuleContent('{"env":"prod","region":"cn-*"}', null, {
+          region: "cn-east",
+          env: "prod",
+        }),
+      ).toBe(true);
+      expect(
+        matchRuleContent('{"env":"prod","region":"cn-*"}', null, {
+          region: "us-east",
+          env: "prod",
+        }),
+      ).toBe(false);
+      expect(
+        matchRuleContent("params.env=prod*", null, {
+          params: { env: "prod-bj" },
+        }),
+      ).toBe(true);
+      expect(
+        matchRuleContent("params.env=prod*", null, {
+          params: { env: "staging" },
+        }),
+      ).toBe(false);
+    });
+
+    it("未命中时返回 matched=false, effect=null, ruleId=null, ruleName=null", () => {
+      const res = evaluateToolPermission([], { toolName: "get_task" });
+      expect(res).toMatchObject({
+        matched: false,
+        effect: null,
+        behavior: "default",
+        ruleId: null,
+        ruleName: null,
+        matchedScopeType: null,
+        matchedPriority: null,
+      });
+      expect(res.matchedRuleId).toBeUndefined();
+    });
+  });
 });

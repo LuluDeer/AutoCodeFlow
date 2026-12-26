@@ -1,4 +1,10 @@
-import { Module, OnModuleInit, Logger, forwardRef } from "@nestjs/common";
+import {
+  Module,
+  OnModuleInit,
+  OnModuleDestroy,
+  Logger,
+  forwardRef,
+} from "@nestjs/common";
 import { ModuleRef } from "@nestjs/core";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { ConfigModule } from "@nestjs/config";
@@ -145,6 +151,31 @@ import {
   createCapabilityCallGate,
   setCapabilityCallGate,
 } from "../capability/capability-call-gate";
+// Wave 44–47：工具权限、出站护栏、会话导出、受控检索、蒸馏、运行时扩展端口。
+import { AgentToolPermissionModule } from "./tool-permission/tool-permission.module";
+import { ToolPolicyGateCollaborator } from "./boundary/tool-policy-gate.collaborator";
+import { OutboundGuardrailService } from "../guardrails/outbound-guardrail.service";
+import { setOutboundGuardrailPort } from "./runtime/agent-outbound-guardrail.helper";
+import {
+  AgentSessionExportController,
+  AgentSessionExportService,
+} from "./session-export";
+import { WebSearchModule } from "./web-search/web-search.module";
+import {
+  SessionCrystallizeController,
+  SessionCrystallizeService,
+} from "./crystallize";
+import { AgentKillSwitchService } from "./kill-switch/agent-kill-switch.service";
+import { AgentCompactionService } from "./compaction/agent-compaction.service";
+import { AgentSpillService } from "./spill/spill.service";
+import { AgentSessionGoalService } from "./session-goal/session-goal.service";
+import { AgentHooksService } from "./hooks/agent-hooks.service";
+import { AgentDurableApprovalsService } from "./durable-approvals/agent-durable-approvals.service";
+import { SessionModelPreferenceService } from "./model-preference/session-model-preference.service";
+import { EmployeeEnvBindingsService } from "../employee/env-bindings/employee-env-bindings.service";
+import { InboundTriggerDispatchBridge } from "../inbound-triggers/inbound-trigger-dispatch.bridge";
+import { InboundTriggersService } from "../inbound-triggers/inbound-triggers.service";
+import { ChannelInboundRouterService } from "../im-identity/channel-inbound-router.service";
 
 @Module({
   imports: [
@@ -183,11 +214,15 @@ import {
     AuditModule,
     // R40-W2：入站 MCP 客户端（list_mcp_tools / call_mcp_tool 桥接执行体）。
     McpClientModule,
+    AgentToolPermissionModule,
+    WebSearchModule,
   ],
   controllers: [
     AgentController,
     AgentInteractionController,
     AgentGrantInventoryController,
+    AgentSessionExportController,
+    SessionCrystallizeController,
   ],
   providers: [
     AgentSessionService,
@@ -227,6 +262,9 @@ import {
     AgentProcessor,
     // P3：边界闸门 + 工具执行器 + 执行体客户端 + 只读工具绑定
     AgentBoundaryService,
+    ToolPolicyGateCollaborator,
+    AgentSessionExportService,
+    SessionCrystallizeService,
     // R291：DB/_env 同步策略快照（首帧 fail-closed，失效广播 + 30s 兜底）
     AgentPolicySnapshotService,
     ToolExecutorService,
@@ -302,7 +340,7 @@ import {
     AgentApprovalWakeupService,
   ],
 })
-export class AgentModule implements OnModuleInit {
+export class AgentModule implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AgentModule.name);
 
   constructor(
@@ -609,8 +647,72 @@ export class AgentModule implements OnModuleInit {
     // W1-S2：有未处置审批单时消息走 steer，不自动恢复（与 manual resume 同闸门）。
     this.eventStream.hasPendingApprovals = (sessionId: string) =>
       this.approvals.hasPendingForSession(sessionId);
+    // Wave 44–47：惰性装配工具权限闸、出站护栏、急停闸、压缩、溢写、目标准入、Hooks、持久化审批与会话模型偏好。
+    const tryGet = <T>(token: new (...args: never[]) => T): T | null => {
+      try {
+        return this.moduleRef.get(token, { strict: false }) ?? null;
+      } catch {
+        return null;
+      }
+    };
+    this.executor.setToolPolicyGate?.(tryGet(ToolPolicyGateCollaborator));
+    const outboundGuard = tryGet(OutboundGuardrailService);
+    if (outboundGuard) setOutboundGuardrailPort(outboundGuard);
+    const ks = tryGet(AgentKillSwitchService);
+    if (ks) this.runtime.setKillSwitch?.(ks);
+    const compaction = tryGet(AgentCompactionService);
+    if (compaction) this.runtime.setCompactionService?.(compaction);
+    const spill = tryGet(AgentSpillService);
+    if (spill) this.executor.setSpillService?.(spill);
+    const sessionGoal = tryGet(AgentSessionGoalService);
+    if (typeof sessionGoal?.checkRoundAdmissionSafe === "function") {
+      this.runtime.setSessionGoalChecker?.((sid) =>
+        sessionGoal.checkRoundAdmissionSafe(sid),
+      );
+    }
+    const agentHooks = tryGet(AgentHooksService);
+    if (typeof agentHooks?.runHooks === "function") {
+      this.executor.setLifecycleHooks?.(agentHooks);
+      this.runtime.setLifecycleHooks?.(agentHooks);
+    }
+    const durableApprovals = tryGet(AgentDurableApprovalsService);
+    if (durableApprovals) this.executor.setDurableApprovals?.(durableApprovals);
+    const modelPrefs = tryGet(SessionModelPreferenceService);
+    if (typeof modelPrefs?.resolveEffectiveModelForSession === "function") {
+      this.runtime.sessionModelResolver = (sid, req) =>
+        modelPrefs.resolveEffectiveModelForSession(sid, req);
+    }
+    // BUG-BE-14：装配数字员工受控环境变量摘要解析端口（仅暴露键名与脱敏状态，不读明文密钥）。
+    const envBindings = tryGet(EmployeeEnvBindingsService);
+    if (typeof envBindings?.resolveSafeSummaryForPrompt === "function") {
+      this.runtime.setEmployeeEnvSummaryResolver?.(envBindings);
+    }
+    // BUG-BE-07/08：统一派发桥接器同时接入签名入站 Webhook 触发器与 IM 双向员工对话路由。
+    const dispatchBridge = InboundTriggerDispatchBridge.fromDeps({
+      moduleRef: this.moduleRef,
+      sessions: this.sessions,
+      eventStream: this.eventStream,
+    });
+    const inboundTriggers = tryGet(InboundTriggersService);
+    if (typeof inboundTriggers?.setDispatchPort === "function") {
+      inboundTriggers.setDispatchPort(dispatchBridge);
+    }
+    const channelInboundRouter = tryGet(ChannelInboundRouterService);
+    if (typeof channelInboundRouter?.setDispatchPort === "function") {
+      channelInboundRouter.setDispatchPort(dispatchBridge);
+    }
     this.logger.log(
       `Agent tool executor wired. Implemented tools: ${this.api.implementedTools().length}`,
     );
+  }
+
+  /**
+   * BUG-BE-16：模块销毁时清理全部模块级全局端口指针，避免测试/重载跨实例泄漏旧引用。
+   */
+  onModuleDestroy(): void {
+    setOutboundGuardrailPort(null);
+    setPrivateMemoryContextPorts(null);
+    setInboundScreenDeps(null);
+    setCapabilityCallGate(null);
   }
 }

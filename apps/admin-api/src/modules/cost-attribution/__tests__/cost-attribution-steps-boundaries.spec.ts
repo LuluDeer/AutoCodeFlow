@@ -217,4 +217,67 @@ describe("Agent 步骤计费边界", () => {
       collectAgentStepBuckets(ds, window, "team", lookup),
     ).resolves.toEqual({ ...empty, ok: false });
   });
+
+  it("PERF-01：SQL 先按 sessionId 聚合再 JOIN，project 仅提取项目键，team/employee 不读取大 JSONB", async () => {
+    const { ds, query } = memorySource();
+    query.mockResolvedValue([
+      {
+        costMicroUsd: "1001",
+        tokensIn: "501",
+        tokensOut: "251",
+        stepCount: 5,
+        createdBy: "user:alice",
+        scopeJson: { projectIds: ["a", "b"] },
+        contextJson: null,
+      },
+    ]);
+
+    const projectRes = await collectAgentStepBuckets(
+      ds,
+      window,
+      "project",
+      lookup,
+    );
+    const projectSql = String(query.mock.calls[0]?.[0] ?? "");
+    expect(projectSql).toContain('GROUP BY s."sessionId"');
+    expect(projectSql).toContain('SUM(s."costMicroUsd")');
+    expect(projectSql).toContain('COUNT(*)::int AS "stepCount"');
+    expect(projectSql).toContain("jsonb_build_object");
+    expect(projectSql).not.toContain('sess."scopeJson" AS "scopeJson"');
+    expect(projectRes).toMatchObject({
+      ok: true,
+      totalCostMicroUsd: 1001n,
+      totalSteps: 5,
+    });
+    expect(Object.fromEntries(projectRes.buckets)).toMatchObject({
+      a: {
+        label: "Atlas",
+        stepCount: 5,
+        tokensIn: 251,
+        tokensOut: 126,
+        costMicroUsd: 501n,
+      },
+      b: {
+        label: "Beacon",
+        stepCount: 5,
+        tokensIn: 250,
+        tokensOut: 125,
+        costMicroUsd: 500n,
+      },
+    });
+
+    query.mockClear();
+    await collectAgentStepBuckets(ds, window, "team", lookup);
+    const teamSql = String(query.mock.calls[0]?.[0] ?? "");
+    expect(teamSql).toContain('GROUP BY s."sessionId"');
+    expect(teamSql).not.toContain("scopeJson");
+    expect(teamSql).not.toContain("contextJson");
+
+    query.mockClear();
+    await collectAgentStepBuckets(ds, window, "employee", lookup);
+    const empSql = String(query.mock.calls[0]?.[0] ?? "");
+    expect(empSql).toContain('GROUP BY s."sessionId"');
+    expect(empSql).not.toContain("scopeJson");
+    expect(empSql).not.toContain("contextJson");
+  });
 });

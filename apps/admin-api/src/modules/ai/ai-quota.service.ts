@@ -30,6 +30,8 @@ export interface QuotaContext {
    * `callerRef` 仍按既有口径写调用方覆盖的 provider 名，不拿它当会话键。
    */
   sessionId?: string | null;
+  /** W47-6：关联的 agent_steps.seq（可选，随会话透传至台账）。 */
+  stepSeq?: number | null;
   /** 预占 token 估值（输出预算 + 输入粗估）。 */
   estTokens: number;
   /** 预占调用次数，缺省 1。 */
@@ -67,6 +69,28 @@ export interface LedgerMeta {
   callerRef?: string | null;
   /** W38-4：归属会话；缺省时结算路径回落到 `hold.ctx.sessionId`。 */
   sessionId?: string | null;
+  /** W47-6：关联的 agent_steps.seq；缺省时回落到 `hold.ctx.stepSeq`。 */
+  stepSeq?: number | null;
+  /** W47-6：流式首块到达延迟毫秒数（非流式或失败未出块可为 null）。 */
+  ttftMs?: number | null;
+  /** W47-6：流式纯生成阶段耗时毫秒数（`totalMs - ttftMs`；输出速率唯一分母）。 */
+  generationDurationMs?: number | null;
+  /** W47-6：本次调用实际尝试次数（含重试/换 Key/切备选，缺省 1）。 */
+  attemptCount?: number;
+  /** W47-6：本次调用经历的备选 Provider / 模型切换跳数（缺省 0）。 */
+  fallbackHops?: number;
+  /** W47-6：实际使用 Key 的 16 位脱敏短指纹（用于多 Key 池归因，非明文）。 */
+  keyFingerprint?: string | null;
+}
+
+/** 台账 Trace 观测字段（W47-6，全可选，向后兼容）。 */
+export interface LedgerTrace {
+  stepSeq?: number | null;
+  ttftMs?: number | null;
+  generationDurationMs?: number | null;
+  attemptCount?: number;
+  fallbackHops?: number;
+  keyFingerprint?: string | null;
 }
 
 /** 规则 CRUD 入参。 */
@@ -269,6 +293,7 @@ export class AiQuotaService {
             callerRef: ctx.callerRef,
             sessionId: ctx.sessionId,
           },
+          { stepSeq: ctx.stepSeq ?? null },
         );
         throw new AiOpsError("AI_QUOTA_EXCEEDED", {
           purpose: ctx.purpose,
@@ -315,6 +340,7 @@ export class AiQuotaService {
   ): Promise<void> {
     // W38-4：会话键以 meta 为准，缺省回落到过闸时留下的 hold 上下文。
     const sessionId = meta.sessionId ?? hold?.ctx.sessionId ?? null;
+    const stepSeq = meta.stepSeq ?? hold?.ctx.stepSeq ?? null;
     if (hold) {
       const actualTokens = Math.max(0, usage.tokensIn + usage.tokensOut);
       for (const entry of hold.entries) {
@@ -346,6 +372,14 @@ export class AiQuotaService {
         callerRef: meta.callerRef,
         sessionId,
       },
+      {
+        stepSeq,
+        ttftMs: meta.ttftMs,
+        generationDurationMs: meta.generationDurationMs,
+        attemptCount: meta.attemptCount,
+        fallbackHops: meta.fallbackHops,
+        keyFingerprint: meta.keyFingerprint,
+      },
     );
   }
 
@@ -355,6 +389,7 @@ export class AiQuotaService {
     meta: LedgerMeta & { errorKind: string },
   ): Promise<void> {
     const sessionId = meta.sessionId ?? hold?.ctx.sessionId ?? null;
+    const stepSeq = meta.stepSeq ?? hold?.ctx.stepSeq ?? null;
     if (hold) await this.releaseEntries(hold.entries);
     await this.recordLedger(
       {
@@ -371,6 +406,14 @@ export class AiQuotaService {
         callerUserId: meta.callerUserId,
         callerRef: meta.callerRef,
         sessionId,
+      },
+      {
+        stepSeq,
+        ttftMs: meta.ttftMs,
+        generationDurationMs: meta.generationDurationMs,
+        attemptCount: meta.attemptCount,
+        fallbackHops: meta.fallbackHops,
+        keyFingerprint: meta.keyFingerprint,
       },
     );
   }
@@ -429,7 +472,42 @@ export class AiQuotaService {
       /** W38-4：归属会话（裸 uuid；非会话调用为 null）。 */
       sessionId?: string | null;
     },
+    trace?: LedgerTrace,
   ): Promise<void> {
+    const stepSeq =
+      typeof trace?.stepSeq === "number" &&
+      Number.isFinite(trace.stepSeq) &&
+      trace.stepSeq > 0
+        ? Math.floor(trace.stepSeq)
+        : null;
+    const ttftMs =
+      typeof trace?.ttftMs === "number" &&
+      Number.isFinite(trace.ttftMs) &&
+      trace.ttftMs >= 0
+        ? Math.floor(trace.ttftMs)
+        : null;
+    const generationDurationMs =
+      typeof trace?.generationDurationMs === "number" &&
+      Number.isFinite(trace.generationDurationMs) &&
+      trace.generationDurationMs >= 0
+        ? Math.floor(trace.generationDurationMs)
+        : null;
+    const attemptCount =
+      typeof trace?.attemptCount === "number" &&
+      Number.isFinite(trace.attemptCount)
+        ? Math.min(32767, Math.max(1, Math.floor(trace.attemptCount)))
+        : 1;
+    const fallbackHops =
+      typeof trace?.fallbackHops === "number" &&
+      Number.isFinite(trace.fallbackHops)
+        ? Math.min(32767, Math.max(0, Math.floor(trace.fallbackHops)))
+        : 0;
+    const rawFp =
+      typeof trace?.keyFingerprint === "string"
+        ? trace.keyFingerprint.trim()
+        : "";
+    const keyFingerprint = rawFp ? rawFp.slice(0, 16) : null;
+
     try {
       await this.ledgerRepo.insert({
         purpose: base.purpose,
@@ -445,6 +523,12 @@ export class AiQuotaService {
         callerUserId: caller.callerUserId ?? null,
         callerRef: caller.callerRef ?? null,
         sessionId: caller.sessionId ?? null,
+        stepSeq,
+        ttftMs,
+        generationDurationMs,
+        attemptCount,
+        fallbackHops,
+        keyFingerprint,
       });
     } catch (err) {
       // 台账写入失败不回滚主调用——只记 warn，归因缺失不影响业务路径。

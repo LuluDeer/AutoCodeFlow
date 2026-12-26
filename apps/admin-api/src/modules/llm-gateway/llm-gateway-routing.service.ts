@@ -1,9 +1,65 @@
-import { Injectable, Logger, Optional } from "@nestjs/common";
+import { Injectable, Logger, OnModuleDestroy, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import Redis from "ioredis";
 import { SystemConfigService } from "../config/config.service";
 import { AiService } from "../ai/ai.service";
 import { estimateInputTokens } from "../ai/ai-quota.util";
 import type { MultimodalMessage } from "../ai/ai.service";
 import { LlmGatewayError } from "./llm-gateway.errors";
+
+/** PERF-04：粘性绑定 Redis 单键前缀（`acf:llm-gw:sticky:<apiKeyId>:<stickyKey>`）。 */
+export const LLM_GATEWAY_STICKY_KEY_PREFIX = "acf:llm-gw:sticky:";
+
+/** 拼装单键粘性路由 Redis key，按 apiKeyId 隔离且 O(1) 零写锁。 */
+export function stickyRedisKey(apiKeyId: number, stickyKey: string): string {
+  return `${LLM_GATEWAY_STICKY_KEY_PREFIX}${apiKeyId}:${stickyKey}`;
+}
+
+/** PERF-04：粘性绑定单键 Redis 最小命令面（ioredis 天然满足，单测可传内存替身）。 */
+export interface StickyBindingRedisPort {
+  get(key: string): Promise<string | null>;
+  set(
+    key: string,
+    value: string,
+    mode: "EX",
+    ttlSeconds: number,
+  ): Promise<unknown>;
+  quit?(): Promise<unknown>;
+  disconnect?(): void;
+}
+
+function parseStickyBinding(
+  raw: string | null,
+  expectedApiKeyId: number,
+  now: number,
+): StickyBinding | null {
+  if (!raw) return null;
+  try {
+    const entry = JSON.parse(raw) as Partial<StickyBinding> | null;
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      typeof entry.model !== "string" ||
+      entry.model.length === 0 ||
+      typeof entry.expiresAt !== "number" ||
+      !Number.isFinite(entry.expiresAt) ||
+      entry.expiresAt <= now
+    ) {
+      return null;
+    }
+    const apiKeyId = Number(entry.apiKeyId);
+    if (apiKeyId !== expectedApiKeyId) return null;
+    return {
+      apiKeyId,
+      providerId:
+        typeof entry.providerId === "string" ? entry.providerId : null,
+      model: entry.model,
+      expiresAt: entry.expiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
 
 /** 单条模型能力元数据。 */
 export interface GatewayCapability {
@@ -28,33 +84,82 @@ export interface StickyBinding {
  * key = `${providerId}/${model}`，值 `{ contextWindow, visionSupported }`。
  * 未登记的目标按**保守放行**处理：不猜上下文窗口、不假定支持视觉。
  *
- * ## 粘性绑定
+ * ## 粘性绑定（PERF-04）
  *
- * 落 `system_configs`（键 `llmGateway.routeBindings`，JSONB）：
- * key = 粘性键（会话头 `x-llm-session` → 请求 `user` → 主体 userId），
- * 值 `{ apiKeyId, providerId, model, expiresAt }`。TTL 内同粘性键固定解析到
+ * 优先走单键 Redis `acf:llm-gw:sticky:<apiKeyId>:<stickyKey>`（原生 `EX` TTL，
+ * O(1) 读写、零 PG 单行写锁竞争、无 read-modify-write lost-update）；
+ * Redis 缺席或瞬态不可用时退化为进程内有界 LRU Map（`maxSize = 2000`），
+ * 不再高频写单行 `system_configs`。TTL 内同 `(apiKeyId, stickyKey)` 固定解析到
  * 同一已授权目标；目标过期 / 被禁用 / 被剔除时重选并覆写绑定。
- *
- * 多副本口径：绑定与能力表都在共享 DB（`system_configs`），副本间最终一致；
- * 本服务不做进程内缓存，每次现读，避免重启 / 副本切换后粘性漂移。
  */
 @Injectable()
-export class LlmGatewayRoutingService {
+export class LlmGatewayRoutingService implements OnModuleDestroy {
   private readonly logger = new Logger(LlmGatewayRoutingService.name);
 
   /** 能力元数据配置键。 */
   static readonly CONFIG_KEY_CAPABILITIES = "llmGateway.capabilities";
-  /** 粘性绑定配置键。 */
+  /** 历史粘性绑定配置键常量（PERF-04 起热路径已迁至单键 Redis / 有界内存 Map）。 */
   static readonly CONFIG_KEY_BINDINGS = "llmGateway.routeBindings";
 
   /** 缺省会话粘性 TTL（秒）：1800 = 30 分钟。 */
   static readonly DEFAULT_SESSION_TTL_SECONDS = 1_800;
+  /** Redis 缺席时的进程内粘性绑定 Map 上限。 */
+  static readonly LOCAL_STICKY_MAX_SIZE = 2_000;
+
+  private readonly localBindings = new Map<string, StickyBinding>();
+  private redisOverride: StickyBindingRedisPort | null = null;
+  private redisClient: Redis | null = null;
 
   constructor(
     private readonly systemConfig: SystemConfigService,
     // 注册表视图只读；缺席（单测 / 裁剪部署）时目标有效性校验放行空表。
     @Optional() private readonly ai?: AiService,
+    // PERF-04：全局 ConfigService（缺席时退化为有界内存 Map，保持既有 2 参构造兼容）。
+    @Optional() private readonly config?: ConfigService,
   ) {}
+
+  /** 测试 / 特殊装配：注入单键 Redis 替身（null 恢复默认探测）。 */
+  setRedis(port: StickyBindingRedisPort | null): void {
+    this.redisOverride = port;
+  }
+
+  /** 测试钩子：清空进程内兜底粘性绑定 Map。 */
+  clearLocalBindings(): void {
+    this.localBindings.clear();
+  }
+
+  onModuleDestroy(): void {
+    if (this.redisClient && this.redisClient.status !== "end") {
+      void this.redisClient.quit().catch(() => {
+        this.redisClient?.disconnect();
+      });
+    }
+    this.redisClient = null;
+  }
+
+  private getRedis(): StickyBindingRedisPort | null {
+    if (this.redisOverride) return this.redisOverride;
+    if (!this.config) return null;
+    const host = this.config.get<string>("redis.host");
+    if (!host) return null;
+    if (!this.redisClient || this.redisClient.status === "end") {
+      this.redisClient = new Redis({
+        host,
+        port: this.config.get<number>("redis.port"),
+        password: this.config.get<string>("redis.password"),
+        db: this.config.get<number>("redis.db", 0),
+        commandTimeout: 3_000,
+        retryStrategy: (times) => Math.min(times * 100, 3_000),
+        enableOfflineQueue: false,
+      });
+      this.redisClient.on("error", (err: Error) => {
+        this.logger.warn(
+          `网关粘性路由 Redis 连接错误（回落有界内存 Map）：${err.message}`,
+        );
+      });
+    }
+    return this.redisClient as unknown as StickyBindingRedisPort;
+  }
 
   // ── 能力元数据 ──────────────────────────────────────────────────────────
 
@@ -168,33 +273,53 @@ export class LlmGatewayRoutingService {
     return { eligible: true, reason: null };
   }
 
-  // ── 粘性绑定 ────────────────────────────────────────────────────────────
+  // ── 粘性绑定（PERF-04：单键 Redis 优先，缺席退化为有界内存 Map）─────────
 
-  /** 读取绑定表；脏 JSON / 缺行回落空表。 */
-  private async readBindings(): Promise<Record<string, StickyBinding>> {
-    const raw = await this.readJson(
-      LlmGatewayRoutingService.CONFIG_KEY_BINDINGS,
-    );
-    const out: Record<string, StickyBinding> = {};
-    const now = Date.now();
-    for (const [key, rawEntry] of Object.entries(raw)) {
-      const entry = rawEntry as Partial<StickyBinding>;
-      if (
-        typeof entry.model === "string" &&
-        entry.model.length > 0 &&
-        typeof entry.expiresAt === "number" &&
-        entry.expiresAt > now
+  private readLocalBinding(
+    apiKeyId: number,
+    stickyKey: string,
+    now: number,
+  ): StickyBinding | null {
+    const localKey = `${apiKeyId}:${stickyKey}`;
+    const entry = this.localBindings.get(localKey);
+    if (!entry) return null;
+    if (entry.expiresAt <= now) {
+      this.localBindings.delete(localKey);
+      return null;
+    }
+    // LRU 刷新访问顺序
+    this.localBindings.delete(localKey);
+    this.localBindings.set(localKey, entry);
+    return entry;
+  }
+
+  private writeLocalBinding(
+    apiKeyId: number,
+    stickyKey: string,
+    binding: StickyBinding,
+  ): void {
+    const localKey = `${apiKeyId}:${stickyKey}`;
+    if (this.localBindings.has(localKey)) {
+      this.localBindings.delete(localKey);
+    } else if (
+      this.localBindings.size >= LlmGatewayRoutingService.LOCAL_STICKY_MAX_SIZE
+    ) {
+      const now = Date.now();
+      for (const [k, v] of this.localBindings.entries()) {
+        if (v.expiresAt <= now) {
+          this.localBindings.delete(k);
+        }
+      }
+      while (
+        this.localBindings.size >=
+        LlmGatewayRoutingService.LOCAL_STICKY_MAX_SIZE
       ) {
-        out[key] = {
-          apiKeyId: Number(entry.apiKeyId),
-          providerId:
-            typeof entry.providerId === "string" ? entry.providerId : null,
-          model: entry.model,
-          expiresAt: entry.expiresAt,
-        };
+        const oldestKey = this.localBindings.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.localBindings.delete(oldestKey);
       }
     }
-    return out;
+    this.localBindings.set(localKey, binding);
   }
 
   /**
@@ -205,8 +330,25 @@ export class LlmGatewayRoutingService {
     stickyKey: string,
     apiKeyId: number,
   ): Promise<StickyBinding | null> {
-    const bindings = await this.readBindings();
-    const binding = bindings[stickyKey];
+    const now = Date.now();
+    let binding: StickyBinding | null = null;
+    const redis = this.getRedis();
+    if (redis) {
+      try {
+        const raw = await redis.get(stickyRedisKey(apiKeyId, stickyKey));
+        binding = parseStickyBinding(raw, apiKeyId, now);
+      } catch (err) {
+        this.logger.warn(
+          `读取粘性路由 Redis 失败（回落有界内存 Map）：${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+        binding = this.readLocalBinding(apiKeyId, stickyKey, now);
+      }
+    } else {
+      binding = this.readLocalBinding(apiKeyId, stickyKey, now);
+    }
+
     if (!binding || binding.apiKeyId !== apiKeyId) return null;
     const valid = await this.isTargetAvailable(
       binding.providerId,
@@ -222,23 +364,65 @@ export class LlmGatewayRoutingService {
     target: { providerId: string | null; model: string },
     ttlSeconds: number | null,
   ): Promise<void> {
-    const ttl =
-      ttlSeconds != null && ttlSeconds > 0
+    const floored =
+      ttlSeconds != null && Number.isFinite(ttlSeconds)
         ? Math.floor(ttlSeconds)
+        : 0;
+    const ttl =
+      floored > 0
+        ? floored
         : LlmGatewayRoutingService.DEFAULT_SESSION_TTL_SECONDS;
-    const bindings = await this.readBindings();
-    bindings[stickyKey] = {
+    const binding: StickyBinding = {
       apiKeyId,
       providerId: target.providerId,
       model: target.model,
       expiresAt: Date.now() + ttl * 1_000,
     };
-    await this.systemConfig.upsert({
-      key: LlmGatewayRoutingService.CONFIG_KEY_BINDINGS,
-      value: JSON.stringify(bindings),
-      description: "W5-1 网关会话粘性路由绑定",
-      valueType: "json",
-    });
+
+    const redis = this.getRedis();
+    if (redis) {
+      try {
+        await redis.set(
+          stickyRedisKey(apiKeyId, stickyKey),
+          JSON.stringify(binding),
+          "EX",
+          ttl,
+        );
+        return;
+      } catch (err) {
+        this.logger.warn(
+          `写入粘性路由 Redis 失败（回落有界内存 Map）：${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+
+    this.writeLocalBinding(apiKeyId, stickyKey, binding);
+  }
+
+  /**
+   * 汇总注册表中当前不可用的 providerId（禁用 / 未配密钥 / 被出域策略拒绝）。
+   * 只读、fail-open（无注册表或读失败时返回空集）。
+   */
+  async getUnavailableProviderIds(): Promise<Set<string>> {
+    const out = new Set<string>();
+    if (!this.ai) return out;
+    try {
+      const { providers } = await this.ai.listProviderViews();
+      for (const p of providers) {
+        if (!p.enabled || !p.hasApiKey || p.deniedForUse) {
+          out.add(p.id);
+        }
+      }
+    } catch (err) {
+      this.logger.warn(
+        `读取注册表不可用状态失败，按全部可用处理：${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+    return out;
   }
 
   /** 目标在注册表中是否仍可用（启用、已配密钥、未被出域策略禁止）。 */

@@ -1,23 +1,29 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
   HttpStatus,
+  Inject,
   Logger,
   Optional,
+  Param,
   Post,
   Query,
   Res,
+  ServiceUnavailableException,
   UseGuards,
 } from "@nestjs/common";
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiParam,
   ApiTags,
 } from "@nestjs/swagger";
 import type { Response } from "express";
@@ -30,6 +36,17 @@ import { RolesGuard } from "../../common/guards/roles.guard";
 import { AuditService } from "../audit/audit.service";
 import { UserRole } from "../users/entities/user.entity";
 import {
+  BudgetAlertRuleDto,
+  BudgetAlertRuleListDto,
+  BudgetForecastOverviewDto,
+  BudgetForecastQueryDto,
+  DeleteBudgetAlertRuleResponseDto,
+  EvaluateBudgetAlertsQueryDto,
+  EvaluateBudgetAlertsResultDto,
+  ListBudgetAlertRulesQueryDto,
+  UpsertBudgetAlertRuleDto,
+} from "./dto/budget-forecast.dto";
+import {
   CostAttributionQueryDto,
   CostAttributionResultDto,
   CostAttributionSnapshotListDto,
@@ -37,6 +54,7 @@ import {
   GenerateCostSnapshotResponseDto,
   ListCostSnapshotsQueryDto,
 } from "./dto/cost-attribution.dto";
+import { BudgetForecastService } from "./budget-forecast.service";
 import { forbiddenCostAttribution } from "./cost-attribution.errors";
 import { CostAttributionService } from "./cost-attribution.service";
 import { CostAttributionSnapshotService } from "./cost-attribution-snapshot.service";
@@ -46,6 +64,10 @@ const VIEW_AUDIT_ACTION = "cost_attribution.view";
 const EXPORT_AUDIT_ACTION = "cost_attribution.export";
 const SNAPSHOT_VIEW_AUDIT_ACTION = "cost_attribution.snapshot_view";
 const SNAPSHOT_GENERATE_AUDIT_ACTION = "cost_attribution.snapshot_generate";
+const FORECAST_VIEW_AUDIT_ACTION = "cost_attribution.forecast_view";
+const ALERT_RULE_UPSERT_AUDIT_ACTION = "cost_attribution.alert_rule_upsert";
+const ALERT_RULE_DELETE_AUDIT_ACTION = "cost_attribution.alert_rule_delete";
+const ALERT_EVALUATE_AUDIT_ACTION = "cost_attribution.alert_evaluate";
 
 @ApiTags("CostAttribution")
 @ApiBearerAuth()
@@ -57,8 +79,163 @@ export class CostAttributionController {
   constructor(
     private readonly service: CostAttributionService,
     private readonly snapshots: CostAttributionSnapshotService,
-    @Optional() private readonly audit?: AuditService | null,
+    @Optional()
+    @Inject(AuditService)
+    private readonly audit?: AuditService | null,
+    @Optional()
+    @Inject(BudgetForecastService)
+    private readonly forecast?: BudgetForecastService | null,
   ) {}
+
+  @Get("forecast")
+  @ApiOperation({
+    summary: "获取活跃预算池燃尽率预测、风险汇总与日消费预测序列（ADMIN）",
+    description:
+      "聚合网关 API Key 预算池与员工/项目周期预算池，返回燃尽率、预计耗尽时间、风险等级计数及近 N 天日消费与未来 7 天预测点。",
+  })
+  @ApiBadRequestResponse({ description: "参数校验失败" })
+  @ApiForbiddenResponse({ description: "COST_ATTRIBUTION_FORBIDDEN" })
+  @ApiOkResponse({ type: BudgetForecastOverviewDto })
+  async getForecast(
+    @Query() query: BudgetForecastQueryDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<BudgetForecastOverviewDto> {
+    this.assertAdmin(user);
+    const overview = await this.requireForecast().getForecastOverview({
+      scope: query?.scope,
+      days: query?.days,
+    });
+    await this.writeAudit(
+      FORECAST_VIEW_AUDIT_ACTION,
+      overview.scope,
+      {
+        scope: overview.scope,
+        days: overview.days,
+        totalPools: overview.summary.totalPools,
+        overPaceCount: overview.summary.overPaceCount,
+        atRiskCount: overview.summary.atRiskCount,
+        watchCount: overview.summary.watchCount,
+      },
+      user,
+    );
+    return overview;
+  }
+
+  @Get("alert-rules")
+  @ApiOperation({
+    summary: "列出预算预警规则（ADMIN）",
+    description: "返回多级软阈值与突增异常检测规则，可按 scope 过滤。",
+  })
+  @ApiBadRequestResponse({ description: "参数校验失败" })
+  @ApiForbiddenResponse({ description: "COST_ATTRIBUTION_FORBIDDEN" })
+  @ApiOkResponse({ type: BudgetAlertRuleListDto })
+  async listAlertRules(
+    @Query() query: ListBudgetAlertRulesQueryDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<BudgetAlertRuleListDto> {
+    this.assertAdmin(user);
+    return this.requireForecast().listRules(query?.scope);
+  }
+
+  @Post("alert-rules/evaluate")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "手工一键巡检预算软阈值与突增异常预警（ADMIN）",
+    description:
+      "支持 ?dryRun=true 预览命中告警；非 dryRun 时通过唯一索引原子去重落库并触发可选通知与审计。",
+  })
+  @ApiForbiddenResponse({ description: "COST_ATTRIBUTION_FORBIDDEN" })
+  @ApiOkResponse({ type: EvaluateBudgetAlertsResultDto })
+  async evaluateAlertRules(
+    @Query() query: EvaluateBudgetAlertsQueryDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<EvaluateBudgetAlertsResultDto> {
+    this.assertAdmin(user);
+    const dryRun = Boolean(query?.dryRun);
+    const result = await this.requireForecast().evaluateAlertsNow(dryRun);
+    await this.writeAudit(
+      ALERT_EVALUATE_AUDIT_ACTION,
+      dryRun ? "dry_run" : "live",
+      {
+        dryRun,
+        rulesEvaluated: result.rulesEvaluated,
+        poolsChecked: result.poolsChecked,
+        triggeredCount: result.triggeredCount,
+        deliveredCount: result.deliveredCount,
+        deduplicatedCount: result.deduplicatedCount,
+      },
+      user,
+    );
+    return result;
+  }
+
+  @Post("alert-rules")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "新增或更新预算预警规则（ADMIN）",
+    description:
+      "传入 id 时按 ID 更新；缺省按 (scope, targetId) 幂等 Upsert 多级阈值与突增配置。",
+  })
+  @ApiBadRequestResponse({ description: "参数校验失败" })
+  @ApiForbiddenResponse({ description: "COST_ATTRIBUTION_FORBIDDEN" })
+  @ApiNotFoundResponse({ description: "指定 id 的预算预警规则不存在" })
+  @ApiOkResponse({ type: BudgetAlertRuleDto })
+  async upsertAlertRule(
+    @Body() dto: UpsertBudgetAlertRuleDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<BudgetAlertRuleDto> {
+    this.assertAdmin(user);
+    const saved = await this.requireForecast().upsertRule(
+      dto,
+      user?.id ?? null,
+    );
+    await this.writeAudit(
+      ALERT_RULE_UPSERT_AUDIT_ACTION,
+      saved.id,
+      {
+        scope: saved.scope,
+        targetId: saved.targetId,
+        thresholdsPct: saved.thresholdsPct,
+        spikeMultiplier: saved.spikeMultiplier,
+        minSpikeMicroUsd: saved.minSpikeMicroUsd,
+        enabled: saved.enabled,
+      },
+      user,
+    );
+    return saved;
+  }
+
+  @Delete("alert-rules/:id")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "删除指定预算预警规则（ADMIN）",
+    description: "按规则 UUID 删除预算预警规则，并级联清理其历史投递台账。",
+  })
+  @ApiParam({ name: "id", description: "预警规则 UUID" })
+  @ApiBadRequestResponse({ description: "非法规则 ID" })
+  @ApiForbiddenResponse({ description: "COST_ATTRIBUTION_FORBIDDEN" })
+  @ApiNotFoundResponse({ description: "预算预警规则不存在" })
+  @ApiOkResponse({ type: DeleteBudgetAlertRuleResponseDto })
+  async deleteAlertRule(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<DeleteBudgetAlertRuleResponseDto> {
+    this.assertAdmin(user);
+    const result = await this.requireForecast().deleteRule(id);
+    await this.writeAudit(
+      ALERT_RULE_DELETE_AUDIT_ACTION,
+      result.id,
+      { deleted: result.deleted },
+      user,
+    );
+    return result;
+  }
 
   @Get("snapshots")
   @ApiOperation({
@@ -204,6 +381,13 @@ export class CostAttributionController {
 
   private assertAdmin(user: AuthUser): void {
     if (user?.role !== UserRole.ADMIN) forbiddenCostAttribution();
+  }
+
+  private requireForecast(): BudgetForecastService {
+    if (!this.forecast) {
+      throw new ServiceUnavailableException("预算燃尽预测服务未装配");
+    }
+    return this.forecast;
   }
 
   /** 审计记录：仅记筛选范围与账期元数据，不记明细行，失败不影响读面。 */

@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { Type } from "class-transformer";
 import {
   IsBoolean,
   IsObject,
@@ -7,13 +8,17 @@ import {
   IsUUID,
   MaxLength,
   MinLength,
+  ValidateNested,
 } from "class-validator";
 import { PageQueryDto } from "../../../common/dto/pagination.dto";
 import {
   MCP_CLIENT_STATUSES,
   type McpCachedTool,
   type McpClientStatus,
+  type McpDriftSummary,
+  type McpOAuthConfig,
 } from "../entities/mcp-client-server.entity";
+import { McpDriftSummaryDto, McpOAuthConfigDto } from "./mcp-health.dto";
 
 /**
  * R40-W2：入站 MCP 服务器管理面 DTO。
@@ -83,6 +88,26 @@ export class CreateMcpClientDto {
   @IsOptional()
   @IsObject()
   headers?: Record<string, string>;
+
+  @ApiPropertyOptional({
+    description:
+      "是否信任远端 MCP Server 声明的 readOnlyHint=true 注解（默认 false，开启后只读工具可豁免人工审批）",
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  trustReadOnlyAnnotations?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "非密 OAuth 2.1 发现元数据（authorizationEndpoint / tokenEndpoint / scopes / clientId；禁止传 secret）",
+    type: McpOAuthConfigDto,
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => McpOAuthConfigDto)
+  oauthConfigJson?: McpOAuthConfigDto | null;
 }
 
 /** PATCH /api/mcp-servers/:id 请求体（全可选；未给字段保持原值）。 */
@@ -143,6 +168,24 @@ export class UpdateMcpClientDto {
   @IsOptional()
   @IsObject()
   headers?: Record<string, string>;
+
+  @ApiPropertyOptional({
+    description: "是否信任远端 MCP Server 声明的 readOnlyHint=true 注解",
+  })
+  @IsOptional()
+  @IsBoolean()
+  trustReadOnlyAnnotations?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "非密 OAuth 2.1 发现元数据（传 null 清空，省略表示保持原值；禁止传 secret）",
+    type: McpOAuthConfigDto,
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => McpOAuthConfigDto)
+  oauthConfigJson?: McpOAuthConfigDto | null;
 }
 
 /** GET /api/mcp-servers 查询参数。 */
@@ -171,6 +214,11 @@ export class McpToolViewDto {
 
   @ApiProperty({ type: Object, description: "参数 JSON 结构定义" })
   inputSchema: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description: "远端工具声明的只读提示注解（annotations.readOnlyHint）",
+  })
+  readOnlyHint?: boolean;
 }
 
 /** MCP 服务器视图（脱敏读面：不含 token 明文）。 */
@@ -213,6 +261,34 @@ export class McpClientViewDto {
     description: "绑定的用户凭据 UUID（可空；响应不回传任何令牌）",
   })
   credentialId: string | null;
+
+  @ApiProperty({
+    description: "是否信任远端 readOnlyHint=true 注解（默认 false）",
+  })
+  trustReadOnlyAnnotations: boolean;
+
+  @ApiProperty({ nullable: true, description: "最近一次探活时间" })
+  lastProbeAt: Date | null;
+
+  @ApiProperty({ nullable: true, description: "最近一次探活耗时（毫秒）" })
+  lastProbeLatencyMs: number | null;
+
+  @ApiProperty({
+    type: McpDriftSummaryDto,
+    nullable: true,
+    description: "最近一次探活检测到的工具漂移摘要",
+  })
+  lastDriftSummary: McpDriftSummary | null;
+
+  @ApiProperty({ description: "是否检测到 401/403 需重新鉴权" })
+  authRequired: boolean;
+
+  @ApiProperty({
+    type: McpOAuthConfigDto,
+    nullable: true,
+    description: "非密 OAuth 2.1 发现元数据",
+  })
+  oauthConfigJson: McpOAuthConfig | null;
 
   @ApiProperty({
     type: [McpToolViewDto],

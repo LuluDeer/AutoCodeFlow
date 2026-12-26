@@ -65,7 +65,12 @@ export class LlmGatewayKeyGuard implements CanActivate {
       keyPrefix: apiKey.keyPrefix,
       scope: apiKey.scope,
     };
-    (req as Record<string, unknown>).gatewayPrincipal = principal;
+    const requestRecord = req as Record<string, unknown>;
+    requestRecord.gatewayPrincipal = principal;
+    // PERF-04：复用 Guard 阶段已读得的策略（含 null=无行默认放行），避免控制器重复查库。
+    if (this.policy) {
+      requestRecord.gatewayPolicy = policy;
+    }
     return true;
   }
 }

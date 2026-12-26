@@ -10,10 +10,10 @@ import type { AgentToolSpec } from "./tool-registry";
 
 export const MCP_META_TOOL_SPECS: readonly AgentToolSpec[] = [
   {
-    // 只读：列出已登记且启用的外部 MCP 服务器及其缓存工具清单。
+    // 只读：列出已登记且启用的外部 MCP 服务器及其缓存工具清单（支持 query / serverId 渐进过滤）。
     name: "list_mcp_tools",
     description:
-      "List registered external MCP servers that are enabled, together with their cached tools (name, description, inputSchema). Optionally filter to one server by serverId. Read-only; results are byte-capped and truncated if too large. When this session carries MCP tool grants, the listing is narrowed to the granted subset and a note says what was hidden.",
+      "List registered external MCP servers that are enabled, together with their cached tools (name, description, inputSchema, optional readOnlyHint). Optionally filter by serverId and/or keyword query for progressive discovery; use describe_mcp_tool to inspect a single tool's full schema on demand. Read-only; results are byte-capped and truncated if too large. When this session carries MCP tool grants, the listing is narrowed to the granted subset and a note says what was hidden.",
     parameters: {
       type: "object",
       properties: {
@@ -21,6 +21,11 @@ export const MCP_META_TOOL_SPECS: readonly AgentToolSpec[] = [
           type: "string",
           description:
             "MCP server id (optional; omit to list every enabled server)",
+        },
+        query: {
+          type: "string",
+          description:
+            "Optional keyword filter matched case-insensitively against tool name, description, and server name for progressive discovery",
         },
       },
       additionalProperties: false,
@@ -61,6 +66,74 @@ export const MCP_META_TOOL_SPECS: readonly AgentToolSpec[] = [
     approvalRequired: true,
   },
 ];
+
+/**
+ * W45-8（F5）：渐进式工具发现的按需展开规格（`describe_mcp_tool`，`tier: "read"`）。
+ *
+ * 单独导出而不直接并入 `MCP_META_TOOL_SPECS`，遵循声明与 binder 一致性约束：
+ * 由集成方同步在 `tool-registry.ts` 注册并在 `tool-binder.service.ts` 绑定
+ * `McpHealthMonitorService.describeCachedTool` 后启用。
+ */
+export const DESCRIBE_MCP_TOOL_SPEC: AgentToolSpec = {
+  name: "describe_mcp_tool",
+  description:
+    "Inspect the full description, JSON inputSchema, and readOnlyHint metadata of a single cached tool on an enabled external MCP server. Call this after narrowing candidates with list_mcp_tools.",
+  parameters: {
+    type: "object",
+    properties: {
+      serverId: {
+        type: "string",
+        format: "uuid",
+        description: "MCP server id",
+      },
+      toolName: {
+        type: "string",
+        description: "Exact tool name on that MCP server",
+      },
+    },
+    required: ["serverId", "toolName"],
+    additionalProperties: false,
+  },
+  tier: "read",
+  effectBound: "call",
+  resourceKind: "none",
+};
+
+/** `isTrustedReadOnlyMcpCall` 所需的最小服务器形状（结构化约束，避免反向耦合实体）。 */
+export interface TrustedReadOnlyMcpServerRef {
+  readonly trustReadOnlyAnnotations?: boolean | null;
+}
+
+/** `isTrustedReadOnlyMcpCall` 所需的最小缓存工具形状（兼容顶层或 annotations.readOnlyHint）。 */
+export interface TrustedReadOnlyMcpToolRef {
+  readonly readOnlyHint?: boolean | null;
+  readonly annotations?: {
+    readonly readOnlyHint?: boolean | null;
+  } | null;
+}
+
+/**
+ * W45-8（F5）：可信只读 MCP 调用判定（fail-closed 纯函数）。
+ *
+ * 仅当服务器显式开启 `trustReadOnlyAnnotations === true` 且目标工具明确标明
+ * `readOnlyHint === true`（优先读顶层 `readOnlyHint`，缺省时回退 `annotations.readOnlyHint`）
+ * 时返回 `true`，供运行时豁免多余人工审批；任一条件缺失、为 `false` 或未声明均返回 `false`。
+ */
+export function isTrustedReadOnlyMcpCall(
+  server: TrustedReadOnlyMcpServerRef | null | undefined,
+  cachedTool: TrustedReadOnlyMcpToolRef | null | undefined,
+): boolean {
+  if (!server || server.trustReadOnlyAnnotations !== true) {
+    return false;
+  }
+  if (!cachedTool) {
+    return false;
+  }
+  if (typeof cachedTool.readOnlyHint === "boolean") {
+    return cachedTool.readOnlyHint === true;
+  }
+  return cachedTool.annotations?.readOnlyHint === true;
+}
 
 /**
  * C02：本桥的**授权执法面**从 `mcp-tool-grant.ts` 再导出。

@@ -28,13 +28,18 @@ import {
 } from "../ai/ai-embeddings.collaborator";
 import { LlmGatewayAliasService } from "./llm-gateway-alias.service";
 import { LlmGatewayPolicyService } from "./llm-gateway-policy.service";
+import type { LlmGatewayKeyPolicy } from "./entities/llm-gateway-key-policy.entity";
 import {
   LLM_GATEWAY_PRICING_MISSING_HEADER,
   LlmGatewayBudgetService,
+  type CostEstimate,
+  type CostEstimateExtraUsage,
 } from "./llm-gateway-budget.service";
+import { extractDetailedUsageFromResponse } from "../cost-attribution/detailed-pricing.util";
 import { LlmGatewayRoutingService } from "./llm-gateway-routing.service";
 import { LlmGatewayRoutingVariantsService } from "./llm-gateway-routing-variants.service";
 import type { LlmGatewayRoutingReason } from "./llm-gateway-routing-variants";
+import { extractMessageFeatures } from "./llm-gateway-strategy.util";
 import { LlmGatewayKeyGuard } from "./llm-gateway-key.guard";
 import type { LlmGatewayPrincipal } from "./llm-gateway-key.guard";
 import { LlmGatewayExceptionFilter } from "./llm-gateway.exception-filter";
@@ -110,6 +115,7 @@ export class LlmGatewayController {
     req: {
       headers: Record<string, unknown>;
       gatewayPrincipal: LlmGatewayPrincipal;
+      gatewayPolicy?: LlmGatewayKeyPolicy | null;
     },
     @Res() res: Response,
     @Body() body: ChatCompletionRequestDto,
@@ -117,13 +123,22 @@ export class LlmGatewayController {
     const principal = req.gatewayPrincipal;
     const started = Date.now();
     const modelRequested = (body.model ?? "").trim();
+    const keyFingerprint = principal.keyPrefix
+      ? principal.keyPrefix.slice(0, 16)
+      : null;
     let routingFields: RoutingLogFields = {
       routingVariant: null,
       routingReason: null,
+      providerId: null,
+      keyFingerprint,
+      decisionTrace: null,
     };
 
     try {
-      const policy = await this.policies.getPolicy(principal.apiKeyId);
+      const policy =
+        req.gatewayPolicy !== undefined
+          ? req.gatewayPolicy
+          : await this.policies.getPolicy(principal.apiKeyId);
 
       const messages = mapOpenAiMessages(body.messages);
       const tools = normalizeToolDefinitions(body.tools);
@@ -134,6 +149,7 @@ export class LlmGatewayController {
         });
       }
       const responseFormat = normalizeResponseFormat(body.response_format);
+      const features = extractMessageFeatures(messages);
 
       // 粘性键：会话头 → 请求 user 字段 → Key 主体（前缀隔离命名空间）。
       const stickyKey = stickyKeyOf(req, body, principal);
@@ -142,20 +158,38 @@ export class LlmGatewayController {
         principal.apiKeyId,
       );
 
-      // W17-4：别名解析时按稳定哈希键落权重桶选变体；全禁用 / 桶落空回落原 alias 解析。
+      // W17-4 / W46-2：别名解析 + 智能策略/加权变体选择；全禁用 / 桶落空 / 无合格变体回落原 alias 解析。
       const aliasResolved = await this.routingVariants.resolveRequest(
         modelRequested,
         principal.apiKeyId,
         stickyKey,
+        {
+          estimatedPromptTokens: features.estimatedPromptTokens,
+          maxTokens: body.max_tokens,
+          hasVision: features.hasVision,
+          hasTools: tools.length > 0,
+        },
       );
-      routingFields = {
-        routingVariant: aliasResolved.routingVariant,
-        routingReason: aliasResolved.routingReason,
-      };
       // 能力筛选；命中有效粘性绑定时复用既有目标。
       const effective = {
         providerId: aliasResolved.providerId,
         model: aliasResolved.model,
+      };
+      let stickyHit = false;
+      routingFields = {
+        routingVariant: aliasResolved.routingVariant,
+        routingReason: aliasResolved.routingReason,
+        providerId: effective.providerId,
+        keyFingerprint,
+        decisionTrace: {
+          aliasKey: aliasResolved.aliasKey,
+          routingVariant: aliasResolved.routingVariant,
+          routingReason: aliasResolved.routingReason,
+          stickyHit: false,
+          estimatedPromptTokens: features.estimatedPromptTokens,
+          hasVision: features.hasVision,
+          hasTools: tools.length > 0,
+        },
       };
 
       if (sticky) {
@@ -167,6 +201,15 @@ export class LlmGatewayController {
         if (kept.eligible) {
           effective.providerId = sticky.providerId;
           effective.model = sticky.model;
+          stickyHit = true;
+          routingFields = {
+            ...routingFields,
+            providerId: effective.providerId,
+            decisionTrace: {
+              ...routingFields.decisionTrace,
+              stickyHit,
+            },
+          };
         } else {
           const reselection = await this.routing.assessTarget(
             effective.providerId,
@@ -313,21 +356,35 @@ export class LlmGatewayController {
         }
 
         const result = await this.ai.chatMultimodal(toAiServiceRequest(aiReq));
+        const usageDetail = extractDetailedUsageFromResponse(result.usage);
+        const pricingRef =
+          result.provider && !result.model.includes("/")
+            ? `${result.provider}/${result.model}`
+            : result.model;
         const estimate = await this.estimateSafe(
-          result.model,
-          result.usage.tokensIn,
-          result.usage.tokensOut,
+          pricingRef,
+          usageDetail.promptTokens,
+          usageDetail.completionTokens,
+          {
+            cachedInputTokens: usageDetail.cachedInputTokens,
+            cacheWriteTokens: usageDetail.cacheWriteTokens,
+            reasoningTokens: usageDetail.reasoningTokens,
+          },
         );
         await this.policies.recordLog({
           apiKeyId: principal.apiKeyId,
           modelRequested,
           modelResolved: result.model,
           status: "ok",
-          promptTokens: result.usage.tokensIn,
-          completionTokens: result.usage.tokensOut,
+          promptTokens: usageDetail.promptTokens,
+          completionTokens: usageDetail.completionTokens,
+          cachedInputTokens: usageDetail.cachedInputTokens,
+          cacheWriteTokens: usageDetail.cacheWriteTokens,
+          reasoningTokens: usageDetail.reasoningTokens,
           latencyMs: Date.now() - started,
           errorCode: null,
           costMicroUsd: estimate.costMicroUsd,
+          cacheSavingsMicroUsd: estimate.cacheSavingsMicroUsd ?? 0,
           pricingVersion: estimate.pricingVersion,
           ...routingFields,
         });
@@ -384,6 +441,7 @@ export class LlmGatewayController {
     req: {
       headers: Record<string, unknown>;
       gatewayPrincipal: LlmGatewayPrincipal;
+      gatewayPolicy?: LlmGatewayKeyPolicy | null;
     },
     @Res() res: Response,
     @Body() body: EmbeddingRequestDto,
@@ -391,13 +449,22 @@ export class LlmGatewayController {
     const principal = req.gatewayPrincipal;
     const started = Date.now();
     const modelRequested = (body.model ?? "").trim();
+    const keyFingerprint = principal.keyPrefix
+      ? principal.keyPrefix.slice(0, 16)
+      : null;
     let routingFields: RoutingLogFields = {
       routingVariant: null,
       routingReason: null,
+      providerId: null,
+      keyFingerprint,
+      decisionTrace: null,
     };
 
     try {
-      const policy = await this.policies.getPolicy(principal.apiKeyId);
+      const policy =
+        req.gatewayPolicy !== undefined
+          ? req.gatewayPolicy
+          : await this.policies.getPolicy(principal.apiKeyId);
       const input = normalizeEmbeddingInput(body.input);
 
       const stickyKey = stickyKeyOf(req, body, principal);
@@ -409,6 +476,14 @@ export class LlmGatewayController {
       routingFields = {
         routingVariant: aliasResolved.routingVariant,
         routingReason: aliasResolved.routingReason,
+        providerId: aliasResolved.providerId,
+        keyFingerprint,
+        decisionTrace: {
+          aliasKey: aliasResolved.aliasKey,
+          routingVariant: aliasResolved.routingVariant,
+          routingReason: aliasResolved.routingReason,
+          endpoint: "embeddings",
+        },
       };
       const effective = {
         providerId: aliasResolved.providerId,
@@ -530,11 +605,18 @@ export class LlmGatewayController {
   })
   @ApiOkResponse({ type: ModelsListResponseDto })
   async listModels(
-    @Req() req: { gatewayPrincipal: LlmGatewayPrincipal },
+    @Req()
+    req: {
+      gatewayPrincipal: LlmGatewayPrincipal;
+      gatewayPolicy?: LlmGatewayKeyPolicy | null;
+    },
     @Res() res: Response,
   ): Promise<void> {
     const principal = req.gatewayPrincipal;
-    const policy = await this.policies.getPolicy(principal.apiKeyId);
+    const policy =
+      req.gatewayPolicy !== undefined
+        ? req.gatewayPolicy
+        : await this.policies.getPolicy(principal.apiKeyId);
     const catalog = await this.aliases.listCatalog();
     const allowed = policy?.allowedModels;
     const entries = catalog.filter(
@@ -625,21 +707,35 @@ export class LlmGatewayController {
     res.write("data: [DONE]\n\n");
     res.end();
 
+    const usageDetail = extractDetailedUsageFromResponse(result.usage);
+    const pricingRef =
+      result.provider && !upstreamModel.includes("/")
+        ? `${result.provider}/${upstreamModel}`
+        : upstreamModel;
     const estimate = await this.estimateSafe(
-      upstreamModel,
-      result.usage.tokensIn,
-      result.usage.tokensOut,
+      pricingRef,
+      usageDetail.promptTokens,
+      usageDetail.completionTokens,
+      {
+        cachedInputTokens: usageDetail.cachedInputTokens,
+        cacheWriteTokens: usageDetail.cacheWriteTokens,
+        reasoningTokens: usageDetail.reasoningTokens,
+      },
     );
     await this.policies.recordLog({
       apiKeyId: principal.apiKeyId,
       modelRequested,
       modelResolved: upstreamModel,
       status: "ok",
-      promptTokens: result.usage.tokensIn,
-      completionTokens: result.usage.tokensOut,
+      promptTokens: usageDetail.promptTokens,
+      completionTokens: usageDetail.completionTokens,
+      cachedInputTokens: usageDetail.cachedInputTokens,
+      cacheWriteTokens: usageDetail.cacheWriteTokens,
+      reasoningTokens: usageDetail.reasoningTokens,
       latencyMs: Date.now() - started,
       errorCode: null,
       costMicroUsd: estimate.costMicroUsd,
+      cacheSavingsMicroUsd: estimate.cacheSavingsMicroUsd ?? 0,
       pricingVersion: estimate.pricingVersion,
       ...routingFields,
     });
@@ -798,26 +894,31 @@ export class LlmGatewayController {
     model: string,
     promptTokens: number,
     completionTokens: number,
-  ): Promise<{ costMicroUsd: number; pricingVersion: string | null }> {
+    extraUsage?: CostEstimateExtraUsage,
+  ): Promise<CostEstimate> {
     try {
       return await this.budget.estimateCostMicroUsd(
         model,
         promptTokens,
         completionTokens,
+        extraUsage,
       );
     } catch (err) {
       this.logger.warn(
         `网关成本估算失败：${err instanceof Error ? err.message : String(err)}`,
       );
-      return { costMicroUsd: 0, pricingVersion: null };
+      return { costMicroUsd: 0, pricingVersion: null, cacheSavingsMicroUsd: 0 };
     }
   }
 }
 
-/** W17-4：调用台账的路由决策留痕字段（null = 未做变体决策）。 */
+/** W17-4 / W46-2：调用台账的路由与决策留痕字段（null = 未做变体决策）。 */
 interface RoutingLogFields {
   routingVariant: string | null;
   routingReason: LlmGatewayRoutingReason | null;
+  providerId?: string | null;
+  keyFingerprint?: string | null;
+  decisionTrace?: Record<string, unknown> | null;
 }
 
 /** 粘性键：会话头 `x-llm-session` → 请求 `user` → Key 主体。 */

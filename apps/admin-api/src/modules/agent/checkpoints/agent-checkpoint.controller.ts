@@ -108,7 +108,8 @@ export class AgentCheckpointController {
   @Post("fork")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: "从当前状态或某个检查点 fork 前缀到新会话（原会话零改动）",
+    summary:
+      "从当前状态、任意步切片（upToStepSeq）或某个检查点 fork 前缀到新会话（原会话零改动）",
   })
   @ApiOkResponse({ type: AgentCheckpointBranchResultDto })
   fork(
@@ -118,7 +119,16 @@ export class AgentCheckpointController {
   ): Promise<AgentCheckpointBranchResultDto> {
     return this.checkpoints.fork(
       sessionId,
-      { checkpointId: dto?.checkpointId, label: dto?.label },
+      {
+        checkpointId: dto?.checkpointId,
+        label: dto?.label,
+        ...(dto?.upToStepSeq !== undefined
+          ? { upToStepSeq: dto.upToStepSeq }
+          : {}),
+        ...(dto?.followUpPrompt !== undefined
+          ? { followUpPrompt: dto.followUpPrompt }
+          : {}),
+      },
       viewer,
     );
   }

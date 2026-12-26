@@ -338,4 +338,85 @@ describe("AgentToolPermissionService（w21-tool-permission）", () => {
       ).toBe("default");
     });
   });
+
+  describe("evaluateEffective：综合预览工具权限表 + 员工版本 approvalPolicy + 硬边界", () => {
+    it("综合裁决：工具权限表 allow 覆盖 writeRequiresApproval，但员工策略显式 deny 压过工具权限 allow", async () => {
+      const { repo, service } = setup();
+      repo.rows.push(
+        repo.create({
+          id: "allow-trigger",
+          scopeType: "global",
+          toolPattern: "trigger_*",
+          behavior: "allow",
+          priority: 10,
+        }),
+      );
+
+      const allowed = await service.evaluateEffective({
+        toolName: "trigger_task",
+        writeRequiresApproval: true,
+        employeeApprovalPolicy: {},
+      });
+      expect(allowed.finalEffect).toBe("allow");
+      expect(allowed.decidedBy).toBe("tool_permission_rule");
+      expect(allowed.overrodeBoundaryApproval).toBe(true);
+      expect(allowed.toolPermission.matched).toBe(true);
+      expect(allowed.employeeApprovalPolicy.matched).toBe(false);
+
+      const deniedByEmp = await service.evaluateEffective({
+        toolName: "trigger_task",
+        writeRequiresApproval: true,
+        employeeApprovalPolicy: { tools: { trigger_task: "deny" } },
+      });
+      expect(deniedByEmp.finalEffect).toBe("deny");
+      expect(deniedByEmp.decidedBy).toBe("employee_approval_policy");
+      expect(deniedByEmp.reason).toContain("员工版本审批策略");
+    });
+
+    it("硬边界不可绕过：hardDisabled 与 chat 可执行代码源不被 allow 规则放行", async () => {
+      const { service } = setup();
+      const hardDisabled = await service.evaluateEffective({
+        toolName: "approve_deployment",
+        ruleSet: [{ scopeType: "global", toolPattern: "*", behavior: "allow" }],
+      });
+      expect(hardDisabled.finalEffect).toBe("deny");
+      expect(hardDisabled.decidedBy).toBe("hard_boundary");
+      expect(hardDisabled.hardConstraint).toBe("hard_disabled");
+
+      const execSource = await service.evaluateEffective({
+        toolName: "create_task_from_template",
+        sessionKind: "chat",
+        args: { overrides: { glueSource: "console.log(1)" } },
+        ruleSet: [{ scopeType: "global", toolPattern: "*", behavior: "allow" }],
+      });
+      expect(execSource.finalEffect).toBe("ask");
+      expect(execSource.decidedBy).toBe("hard_boundary");
+      expect(execSource.hardConstraint).toBe("executable_source");
+      expect(execSource.overrodeBoundaryApproval).toBe(false);
+    });
+
+    it("可经 DataSource 回查员工版本 approval_policy（UUID 才查库，非 UUID 安全跳过）", async () => {
+      const repo = new InMemoryRuleRepository();
+      const versionId = "11111111-1111-4111-8111-111111111111";
+      const dataSource = {
+        query: jest.fn(async () => [
+          { id: versionId, approvalPolicy: { groups: { write: "ask" } } },
+        ]),
+      };
+      const service = new AgentToolPermissionService(
+        repo as never,
+        null,
+        dataSource as never,
+      );
+
+      const res = await service.evaluateEffective({
+        toolName: "trigger_task",
+        employeeVersionId: versionId,
+      });
+      expect(dataSource.query).toHaveBeenCalledTimes(1);
+      expect(res.finalEffect).toBe("ask");
+      expect(res.decidedBy).toBe("employee_approval_policy");
+      expect(res.employeeApprovalPolicy.employeeVersionId).toBe(versionId);
+    });
+  });
 });

@@ -88,6 +88,13 @@ export class CapabilityInstallationViewDto {
     example: false,
   })
   updateAvailable: boolean;
+
+  @ApiPropertyOptional({
+    type: "object",
+    additionalProperties: true,
+    description: "当前生效的配置/参数快照（敏感键已脱敏）",
+  })
+  configSnapshot?: Record<string, unknown>;
 }
 
 /** `GET /api/installations` 与 `GET /api/me/installations` 的分页信封（与既有列表同形）。 */

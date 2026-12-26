@@ -16,6 +16,12 @@ import {
   type LlmBudgetPeriod,
   type UpsertModelPriceDto,
 } from "./dto/llm-gateway.dto";
+import {
+  calculateDetailedCostMicroUsd,
+  normalizeTieredPricing,
+  validateTieredPricingInput,
+  type PricingTierConfig,
+} from "../cost-attribution/detailed-pricing.util";
 
 /** 审计 action（与交接单 / 审计标签白名单共用）。 */
 export const LLM_GATEWAY_PRICE_UPSERT_AUDIT_ACTION = "llm_gateway.price_upsert";
@@ -44,15 +50,19 @@ const DEFAULT_PREAUTH_COMPLETION_TOKENS = 4_096;
 /** UTC+8 偏移（毫秒），与 `minuteBucketKey` 同口径。 */
 const UTC8_OFFSET_MS = 8 * 3_600_000;
 
-/** 向上取整 `n / 1000`（BigInt 整数运算，无浮点累计误差）。 */
-function ceilDiv1000(n: bigint): bigint {
-  return (n + 999n) / 1000n;
+/** PERF-04：模型单价表热路径进程内缓存 TTL（60 秒），`upsertPrice` 立即清空失效。 */
+const PRICE_CACHE_TTL_MS = 60_000;
+/** PERF-04：按 `(provider, model)` 查价缓存条目上限。 */
+const PRICE_LOOKUP_CACHE_MAX_SIZE = 1_000;
+
+interface PriceLookupCacheEntry {
+  value: ModelPrice | null;
+  expiresAt: number;
 }
 
-/** token 计数归一（非法 / 负数 → 0）。 */
-function safeTokens(value: number | null | undefined): bigint {
-  if (!Number.isFinite(value) || (value ?? 0) <= 0) return 0n;
-  return BigInt(Math.floor(value as number));
+interface PriceListCacheEntry {
+  value: ModelPriceView[];
+  expiresAt: number;
 }
 
 /** 微美元单价归一（非法 / 负数 → 0n）。 */
@@ -86,6 +96,17 @@ export function budgetWindowStart(
 export interface CostEstimate {
   costMicroUsd: number;
   pricingVersion: string | null;
+  /** W47-2 Prompt Cache 节省金额（微美元；未配置缓存单价或未命中时为 0 / 无价格时省略）。 */
+  cacheSavingsMicroUsd?: number;
+  /** W47-2 命中的长上下文阶梯下界 token 数（未命中阶梯时为 null / 无价格时省略）。 */
+  appliedTierMinTokens?: number | null;
+}
+
+/** W47-2 调用后精确计费附加 token 用量（缓存读/写与推理 token）。 */
+export interface CostEstimateExtraUsage {
+  cachedInputTokens?: number | null;
+  cacheWriteTokens?: number | null;
+  reasoningTokens?: number | null;
 }
 
 /**
@@ -114,6 +135,18 @@ export interface BudgetGateResult {
   windowStart: string | null;
 }
 
+/** 零副作用预算预检结论（供 W46-2 Dry-Run 模拟器只读使用，不写审计也不落台账）。 */
+export interface BudgetPreflightPreview {
+  allowed: boolean;
+  reason: "ledger_exhausted" | "projected_over_cap" | null;
+  estimatedCostMicroUsd: number;
+  pricingMissing: boolean;
+  capMicroUsd: number | null;
+  spendMicroUsd: number | null;
+  period: LlmBudgetPeriod | null;
+  windowStart: string | null;
+}
+
 /** 模型单价视图（与 `ModelPriceViewDto` 对齐）。 */
 export interface ModelPriceView {
   id: string;
@@ -121,6 +154,9 @@ export interface ModelPriceView {
   model: string;
   inputMicroUsdPer1k: number;
   outputMicroUsdPer1k: number;
+  cacheReadMicroUsdPer1k: number | null;
+  cacheWriteMicroUsdPer1k: number | null;
+  tieredPricing: PricingTierConfig[] | null;
   effectiveFrom: string;
 }
 
@@ -152,6 +188,14 @@ export interface SpendSummaryRow {
 @Injectable()
 export class LlmGatewayBudgetService {
   private readonly logger = new Logger(LlmGatewayBudgetService.name);
+  private readonly priceLookupCache = new Map<string, PriceLookupCacheEntry>();
+  private readonly priceLookupInflight = new Map<
+    string,
+    Promise<ModelPrice | null>
+  >();
+  private priceListCache: PriceListCacheEntry | null = null;
+  private priceListInflight: Promise<ModelPriceView[]> | null = null;
+  private priceCacheEpoch = 0;
 
   constructor(
     @InjectRepository(ModelPrice)
@@ -166,14 +210,98 @@ export class LlmGatewayBudgetService {
     @Optional() private readonly audit?: AuditService | null,
   ) {}
 
+  /** 清空模型单价缓存（`upsertPrice` 写后自动调用，亦供测试重置）。 */
+  clearPriceCache(): void {
+    this.priceCacheEpoch += 1;
+    this.priceLookupCache.clear();
+    this.priceLookupInflight.clear();
+    this.priceListCache = null;
+    this.priceListInflight = null;
+  }
+
+  private async lookupPrice(
+    provider: string | null,
+    modelName: string,
+  ): Promise<ModelPrice | null> {
+    const cacheKey = `${provider ?? ""}\0${modelName}`;
+    const now = Date.now();
+    const cached = this.priceLookupCache.get(cacheKey);
+    if (cached) {
+      if (cached.expiresAt > now) {
+        this.priceLookupCache.delete(cacheKey);
+        this.priceLookupCache.set(cacheKey, cached);
+        return cached.value;
+      }
+      this.priceLookupCache.delete(cacheKey);
+    }
+
+    const inflight = this.priceLookupInflight.get(cacheKey);
+    if (inflight) return inflight;
+
+    const epochBefore = this.priceCacheEpoch;
+    const promise = (async (): Promise<ModelPrice | null> => {
+      let price: ModelPrice | null = null;
+      if (provider) {
+        price = await this.priceRepo.findOne({
+          where: { provider, model: modelName },
+        });
+      }
+      if (!price) {
+        price = await this.priceRepo.findOne({
+          where: { model: modelName },
+          order: { effectiveFrom: "DESC" },
+        });
+      }
+      if (this.priceCacheEpoch === epochBefore) {
+        this.writePriceLookupCache(
+          cacheKey,
+          price,
+          Date.now() + PRICE_CACHE_TTL_MS,
+        );
+      }
+      return price;
+    })().finally(() => {
+      if (this.priceLookupInflight.get(cacheKey) === promise) {
+        this.priceLookupInflight.delete(cacheKey);
+      }
+    });
+
+    this.priceLookupInflight.set(cacheKey, promise);
+    return promise;
+  }
+
+  private writePriceLookupCache(
+    cacheKey: string,
+    value: ModelPrice | null,
+    expiresAt: number,
+  ): void {
+    if (this.priceLookupCache.has(cacheKey)) {
+      this.priceLookupCache.delete(cacheKey);
+    } else if (this.priceLookupCache.size >= PRICE_LOOKUP_CACHE_MAX_SIZE) {
+      const now = Date.now();
+      for (const [k, entry] of this.priceLookupCache.entries()) {
+        if (entry.expiresAt <= now) {
+          this.priceLookupCache.delete(k);
+        }
+      }
+      while (this.priceLookupCache.size >= PRICE_LOOKUP_CACHE_MAX_SIZE) {
+        const oldestKey = this.priceLookupCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.priceLookupCache.delete(oldestKey);
+      }
+    }
+    this.priceLookupCache.set(cacheKey, { value, expiresAt });
+  }
+
   /**
-   * 按模型单价估算本次调用成本（微美元）。
+   * 按模型单价估算本次调用成本（微美元；支持 Prompt Cache 读/写与长上下文阶梯定价）。
    * 支持 `provider/model` 与别名解析（无 provider 时按 model 查价）。
    */
   async estimateCostMicroUsd(
     model: string,
     promptTokens: number,
     completionTokens: number,
+    extraUsage?: CostEstimateExtraUsage,
   ): Promise<CostEstimate> {
     const raw = (model ?? "").trim();
     if (!raw) return { costMicroUsd: 0, pricingVersion: null };
@@ -194,29 +322,24 @@ export class LlmGatewayBudgetService {
       }
     }
 
-    let price: ModelPrice | null = null;
-    if (provider) {
-      price = await this.priceRepo.findOne({
-        where: { provider, model: modelName },
-      });
-    }
-    if (!price) {
-      price = await this.priceRepo.findOne({
-        where: { model: modelName },
-        order: { effectiveFrom: "DESC" },
-      });
-    }
+    const price = await this.lookupPrice(provider, modelName);
     if (!price) return { costMicroUsd: 0, pricingVersion: null };
 
-    const input = ceilDiv1000(
-      safeTokens(promptTokens) * safeMicroUsd(price.inputMicroUsdPer1k),
-    );
-    const output = ceilDiv1000(
-      safeTokens(completionTokens) * safeMicroUsd(price.outputMicroUsdPer1k),
+    const detailed = calculateDetailedCostMicroUsd(
+      {
+        promptTokens,
+        completionTokens,
+        cachedInputTokens: extraUsage?.cachedInputTokens,
+        cacheWriteTokens: extraUsage?.cacheWriteTokens,
+        reasoningTokens: extraUsage?.reasoningTokens,
+      },
+      price,
     );
     return {
-      costMicroUsd: Number(input + output),
+      costMicroUsd: Number(detailed.costMicroUsd),
       pricingVersion: price.effectiveFrom.toISOString(),
+      cacheSavingsMicroUsd: Number(detailed.cacheSavingsMicroUsd),
+      appliedTierMinTokens: detailed.appliedTierMinTokens,
     };
   }
 
@@ -348,12 +471,135 @@ export class LlmGatewayBudgetService {
     };
   }
 
-  /** 管理面：读取全部模型单价。 */
+  /**
+   * 零副作用预算与计价预检（W46-2 Dry-Run 专用）。
+   *
+   * 复用与 `checkCap` 相同的单价估算与窗口账本求和口径，但**绝不写审计、
+   * 绝不落台账、绝不抛预算拒绝异常**，只返回结构化预检结论。
+   */
+  async previewBudgetPreflight(
+    apiKeyId: number | null | undefined,
+    policy: LlmGatewayKeyPolicy | null | undefined,
+    request: {
+      model: string;
+      estimatedPromptTokens?: number | null;
+      maxTokens?: number | null;
+    },
+  ): Promise<BudgetPreflightPreview> {
+    const promptTokens =
+      typeof request.estimatedPromptTokens === "number" &&
+      Number.isFinite(request.estimatedPromptTokens) &&
+      request.estimatedPromptTokens > 0
+        ? Math.floor(request.estimatedPromptTokens)
+        : 0;
+    const maxTokens = request.maxTokens;
+    const completionTokens =
+      typeof maxTokens === "number" &&
+      Number.isSafeInteger(maxTokens) &&
+      maxTokens > 0
+        ? maxTokens
+        : DEFAULT_PREAUTH_COMPLETION_TOKENS;
+
+    const estimate = await this.estimateCostMicroUsd(
+      request.model ?? "",
+      promptTokens,
+      completionTokens,
+    );
+    const estimatedCostMicroUsd = estimate.costMicroUsd;
+    const pricingMissing = estimate.pricingVersion === null;
+
+    if (apiKeyId == null) {
+      return {
+        allowed: true,
+        reason: null,
+        estimatedCostMicroUsd,
+        pricingMissing,
+        capMicroUsd: null,
+        spendMicroUsd: null,
+        period: null,
+        windowStart: null,
+      };
+    }
+
+    const resolved =
+      policy !== undefined
+        ? policy
+        : await this.policyRepo.findOneBy({ apiKeyId });
+    const cap = resolved?.spendCapMicroUsd;
+    const period = resolved?.spendCapPeriod;
+    if (cap == null || period == null) {
+      return {
+        allowed: true,
+        reason: null,
+        estimatedCostMicroUsd,
+        pricingMissing,
+        capMicroUsd: null,
+        spendMicroUsd: null,
+        period: null,
+        windowStart: null,
+      };
+    }
+
+    const start = budgetWindowStart(period);
+    const windowStart = start ? start.toISOString() : null;
+    const spend = await this.sumSpend(apiKeyId, start);
+    const capBig = BigInt(cap);
+    const ledgerExhausted = spend + 1n > capBig;
+    const projectedOverCap =
+      spend + safeMicroUsd(estimatedCostMicroUsd) > capBig;
+    const allowed = !ledgerExhausted && !projectedOverCap;
+
+    return {
+      allowed,
+      reason: allowed
+        ? null
+        : ledgerExhausted
+          ? "ledger_exhausted"
+          : "projected_over_cap",
+      estimatedCostMicroUsd,
+      pricingMissing,
+      capMicroUsd: Number(cap),
+      spendMicroUsd: Number(spend),
+      period,
+      windowStart,
+    };
+  }
+
+  /** 管理面 / 策略路由：读取全部模型单价（PERF-04：60s TTL + in-flight 合流）。 */
   async listPrices(): Promise<ModelPriceView[]> {
-    const rows = await this.priceRepo.find({
-      order: { provider: "ASC", model: "ASC" },
-    });
-    return rows.map((r) => this.toPriceView(r));
+    const now = Date.now();
+    if (this.priceListCache && this.priceListCache.expiresAt > now) {
+      return [...this.priceListCache.value];
+    }
+    this.priceListCache = null;
+
+    if (this.priceListInflight) {
+      const list = await this.priceListInflight;
+      return [...list];
+    }
+
+    const epochBefore = this.priceCacheEpoch;
+    const promise = this.priceRepo
+      .find({ order: { provider: "ASC", model: "ASC" } })
+      .then((rows) => {
+        const views = rows.map((r) => this.toPriceView(r));
+        if (this.priceCacheEpoch === epochBefore) {
+          this.priceListCache = {
+            value: views,
+            expiresAt: Date.now() + PRICE_CACHE_TTL_MS,
+          };
+        }
+        return views;
+      })
+      .finally(() => {
+        if (this.priceListInflight === promise) {
+          this.priceListInflight = null;
+        }
+      });
+
+    this.priceListInflight = promise;
+    const list = await promise;
+    return [...list];
   }
 
   /** 管理面：新增或更新 `(provider, model)` 单价，并写 `llm_gateway.price_upsert` 审计。 */
@@ -375,10 +621,49 @@ export class LlmGatewayBudgetService {
         detail: "输入 / 输出单价须为非负安全整数（微美元 / 1k token）",
       });
     }
+    if (
+      dto.cacheReadMicroUsdPer1k !== undefined &&
+      dto.cacheReadMicroUsdPer1k !== null &&
+      (!Number.isSafeInteger(dto.cacheReadMicroUsdPer1k) ||
+        dto.cacheReadMicroUsdPer1k < 0)
+    ) {
+      throw llmBudgetError("LLM_BUDGET_INVALID_PRICE", {
+        detail: "Prompt Cache 读单价须为非负安全整数或 null",
+      });
+    }
+    if (
+      dto.cacheWriteMicroUsdPer1k !== undefined &&
+      dto.cacheWriteMicroUsdPer1k !== null &&
+      (!Number.isSafeInteger(dto.cacheWriteMicroUsdPer1k) ||
+        dto.cacheWriteMicroUsdPer1k < 0)
+    ) {
+      throw llmBudgetError("LLM_BUDGET_INVALID_PRICE", {
+        detail: "Prompt Cache 写单价须为非负安全整数或 null",
+      });
+    }
+    const tiersCheck = validateTieredPricingInput(dto.tieredPricing);
+    if (tiersCheck.ok === false) {
+      throw llmBudgetError("LLM_BUDGET_INVALID_PRICE", {
+        detail: tiersCheck.reason,
+      });
+    }
 
     const existing = await this.priceRepo.findOne({
       where: { provider, model },
     });
+    const resolvedCacheRead =
+      dto.cacheReadMicroUsdPer1k !== undefined
+        ? dto.cacheReadMicroUsdPer1k
+        : (existing?.cacheReadMicroUsdPer1k ?? null);
+    const resolvedCacheWrite =
+      dto.cacheWriteMicroUsdPer1k !== undefined
+        ? dto.cacheWriteMicroUsdPer1k
+        : (existing?.cacheWriteMicroUsdPer1k ?? null);
+    const resolvedTieredPricing =
+      dto.tieredPricing !== undefined
+        ? tiersCheck.value
+        : normalizeTieredPricing(existing?.tieredPricing);
+
     let row: ModelPrice;
     if (!existing) {
       // adr-026-exempt: 新建单价行首次落库 INSERT（新主键，不覆盖既有行状态）
@@ -387,8 +672,11 @@ export class LlmGatewayBudgetService {
         model,
         inputMicroUsdPer1k: dto.inputMicroUsdPer1k,
         outputMicroUsdPer1k: dto.outputMicroUsdPer1k,
+        cacheReadMicroUsdPer1k: resolvedCacheRead,
+        cacheWriteMicroUsdPer1k: resolvedCacheWrite,
+        tieredPricing: resolvedTieredPricing,
       });
-      await this.priceRepo.save(row);
+      row = await this.priceRepo.save(row);
     } else {
       // adr-026-exempt: 管理员配置单价写，非并发状态流转
       await this.priceRepo.update(
@@ -396,11 +684,16 @@ export class LlmGatewayBudgetService {
         {
           inputMicroUsdPer1k: dto.inputMicroUsdPer1k,
           outputMicroUsdPer1k: dto.outputMicroUsdPer1k,
+          cacheReadMicroUsdPer1k: resolvedCacheRead,
+          cacheWriteMicroUsdPer1k: resolvedCacheWrite,
+          tieredPricing: resolvedTieredPricing,
           effectiveFrom: new Date(),
         },
       );
       row = await this.priceRepo.findOneByOrFail({ id: existing.id });
     }
+
+    this.clearPriceCache();
 
     await this.writeAudit({
       action: LLM_GATEWAY_PRICE_UPSERT_AUDIT_ACTION,
@@ -411,6 +704,9 @@ export class LlmGatewayBudgetService {
         model,
         inputMicroUsdPer1k: dto.inputMicroUsdPer1k,
         outputMicroUsdPer1k: dto.outputMicroUsdPer1k,
+        cacheReadMicroUsdPer1k: resolvedCacheRead,
+        cacheWriteMicroUsdPer1k: resolvedCacheWrite,
+        tieredPricingCount: resolvedTieredPricing?.length ?? 0,
       },
     });
     return this.toPriceView(row);
@@ -436,40 +732,7 @@ export class LlmGatewayBudgetService {
       if (!windows.has(period)) windows.set(period, budgetWindowStart(period));
     }
 
-    const aggregated = new Map<
-      LlmBudgetPeriod,
-      Map<number, { spend: bigint; calls: number }>
-    >();
-    for (const [period, start] of windows.entries()) {
-      const sql = start
-        ? `SELECT l."apiKeyId",
-                  COALESCE(SUM(l."costMicroUsd"), 0)::text AS "spendMicroUsd",
-                  COUNT(*)::int AS "callCount"
-             FROM "llm_gateway_call_logs" l
-            WHERE l."createdAt" >= $1
-            GROUP BY l."apiKeyId"`
-        : `SELECT l."apiKeyId",
-                  COALESCE(SUM(l."costMicroUsd"), 0)::text AS "spendMicroUsd",
-                  COUNT(*)::int AS "callCount"
-             FROM "llm_gateway_call_logs" l
-            GROUP BY l."apiKeyId"`;
-      const rows: unknown = await this.logRepo.query(
-        sql,
-        start ? [start.toISOString()] : [],
-      );
-      const byKey = new Map<number, { spend: bigint; calls: number }>();
-      if (Array.isArray(rows)) {
-        for (const row of rows as Array<Record<string, unknown>>) {
-          const id = Number(row.apiKeyId);
-          if (!Number.isInteger(id)) continue;
-          byKey.set(id, {
-            spend: safeMicroUsd(row.spendMicroUsd as string | number),
-            calls: Number(row.callCount ?? 0),
-          });
-        }
-      }
-      aggregated.set(period, byKey);
-    }
+    const aggregated = await this.aggregateSpendByWindows(windows);
 
     return keys
       .map((key) => {
@@ -492,6 +755,166 @@ export class LlmGatewayBudgetService {
       .sort((a, b) => b.spendMicroUsd - a.spendMicroUsd);
   }
 
+  /**
+   * PERF-04：将 `day` / `month` / `total` 多周期串行扫描合并为单次聚合查询
+   * （使用 PG `FILTER (WHERE l."createdAt" >= $n)`；不含 `total` 时自动加最早窗口
+   * `WHERE` 剪枝）。遇不支持 `FILTER` 的旧驱动或单列 mock 时优雅回落。
+   */
+  private async aggregateSpendByWindows(
+    windows: Map<LlmBudgetPeriod, Date | null>,
+  ): Promise<
+    Map<LlmBudgetPeriod, Map<number, { spend: bigint; calls: number }>>
+  > {
+    const aggregated = new Map<
+      LlmBudgetPeriod,
+      Map<number, { spend: bigint; calls: number }>
+    >();
+    if (windows.size === 0) return aggregated;
+
+    if (windows.size === 1) {
+      const [[period, start]] = [...windows.entries()];
+      aggregated.set(period, await this.querySingleWindowSpend(start));
+      return aggregated;
+    }
+
+    for (const period of windows.keys()) {
+      aggregated.set(period, new Map());
+    }
+
+    const params: Date[] = [];
+    const selectCols: string[] = ['l."apiKeyId"'];
+
+    const dayStart = windows.get("day") ?? null;
+    if (windows.has("day") && dayStart) {
+      params.push(dayStart);
+      const idx = params.length;
+      selectCols.push(
+        `COALESCE(SUM(l."costMicroUsd") FILTER (WHERE l."createdAt" >= $${idx}), 0)::text AS "daySpendMicroUsd"`,
+        `COUNT(*) FILTER (WHERE l."createdAt" >= $${idx})::int AS "dayCallCount"`,
+      );
+    }
+
+    const monthStart = windows.get("month") ?? null;
+    if (windows.has("month") && monthStart) {
+      params.push(monthStart);
+      const idx = params.length;
+      selectCols.push(
+        `COALESCE(SUM(l."costMicroUsd") FILTER (WHERE l."createdAt" >= $${idx}), 0)::text AS "monthSpendMicroUsd"`,
+        `COUNT(*) FILTER (WHERE l."createdAt" >= $${idx})::int AS "monthCallCount"`,
+      );
+    }
+
+    if (windows.has("total")) {
+      selectCols.push(
+        `COALESCE(SUM(l."costMicroUsd"), 0)::text AS "totalSpendMicroUsd"`,
+        `COUNT(*)::int AS "totalCallCount"`,
+      );
+    }
+
+    let whereClause = "";
+    if (!windows.has("total") && params.length > 0) {
+      let earliestIdx = 1;
+      let earliestTime = params[0].getTime();
+      for (let i = 1; i < params.length; i += 1) {
+        if (params[i].getTime() < earliestTime) {
+          earliestTime = params[i].getTime();
+          earliestIdx = i + 1;
+        }
+      }
+      whereClause = `\n WHERE l."createdAt" >= $${earliestIdx}`;
+    }
+
+    const mergedSql = `SELECT ${selectCols.join(",\n       ")}
+  FROM "llm_gateway_call_logs" l${whereClause}
+ GROUP BY l."apiKeyId"`;
+
+    try {
+      const rows: unknown = await this.logRepo.query(mergedSql, params);
+      if (!Array.isArray(rows)) return aggregated;
+      for (const row of rows as Array<Record<string, unknown>>) {
+        const id = Number(row.apiKeyId);
+        if (!Number.isInteger(id)) continue;
+        const hasMergedCols =
+          "daySpendMicroUsd" in row ||
+          "monthSpendMicroUsd" in row ||
+          "totalSpendMicroUsd" in row;
+        if (hasMergedCols) {
+          if (windows.has("day")) {
+            aggregated.get("day")?.set(id, {
+              spend: safeMicroUsd(row.daySpendMicroUsd as string | number),
+              calls: Number(row.dayCallCount ?? 0),
+            });
+          }
+          if (windows.has("month")) {
+            aggregated.get("month")?.set(id, {
+              spend: safeMicroUsd(row.monthSpendMicroUsd as string | number),
+              calls: Number(row.monthCallCount ?? 0),
+            });
+          }
+          if (windows.has("total")) {
+            aggregated.get("total")?.set(id, {
+              spend: safeMicroUsd(row.totalSpendMicroUsd as string | number),
+              calls: Number(row.totalCallCount ?? 0),
+            });
+          }
+        } else {
+          // 兼容返回旧单周期列名（spendMicroUsd / callCount）的测试替身
+          const fallbackStat = {
+            spend: safeMicroUsd(row.spendMicroUsd as string | number),
+            calls: Number(row.callCount ?? 0),
+          };
+          for (const period of windows.keys()) {
+            aggregated.get(period)?.set(id, fallbackStat);
+          }
+        }
+      }
+      return aggregated;
+    } catch (err) {
+      this.logger.warn(
+        `花费汇总单 SQL 合并查询回落按窗口查询：${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      const fallbackEntries = await Promise.all(
+        [...windows.entries()].map(
+          async ([period, start]) =>
+            [period, await this.querySingleWindowSpend(start)] as const,
+        ),
+      );
+      return new Map(fallbackEntries);
+    }
+  }
+
+  private async querySingleWindowSpend(
+    start: Date | null,
+  ): Promise<Map<number, { spend: bigint; calls: number }>> {
+    const sql = start
+      ? `SELECT l."apiKeyId",
+                COALESCE(SUM(l."costMicroUsd"), 0)::text AS "spendMicroUsd",
+                COUNT(*)::int AS "callCount"
+           FROM "llm_gateway_call_logs" l
+          WHERE l."createdAt" >= $1
+          GROUP BY l."apiKeyId"`
+      : `SELECT l."apiKeyId",
+                COALESCE(SUM(l."costMicroUsd"), 0)::text AS "spendMicroUsd",
+                COUNT(*)::int AS "callCount"
+           FROM "llm_gateway_call_logs" l
+          GROUP BY l."apiKeyId"`;
+    const rows: unknown = await this.logRepo.query(sql, start ? [start] : []);
+    const byKey = new Map<number, { spend: bigint; calls: number }>();
+    if (Array.isArray(rows)) {
+      for (const row of rows as Array<Record<string, unknown>>) {
+        const id = Number(row.apiKeyId);
+        if (!Number.isInteger(id)) continue;
+        byKey.set(id, {
+          spend: safeMicroUsd(row.spendMicroUsd as string | number),
+          calls: Number(row.callCount ?? 0),
+        });
+      }
+    }
+    return byKey;
+  }
+
   private toPriceView(row: ModelPrice): ModelPriceView {
     return {
       id: row.id,
@@ -499,6 +922,15 @@ export class LlmGatewayBudgetService {
       model: row.model,
       inputMicroUsdPer1k: Number(row.inputMicroUsdPer1k),
       outputMicroUsdPer1k: Number(row.outputMicroUsdPer1k),
+      cacheReadMicroUsdPer1k:
+        row.cacheReadMicroUsdPer1k != null
+          ? Number(row.cacheReadMicroUsdPer1k)
+          : null,
+      cacheWriteMicroUsdPer1k:
+        row.cacheWriteMicroUsdPer1k != null
+          ? Number(row.cacheWriteMicroUsdPer1k)
+          : null,
+      tieredPricing: normalizeTieredPricing(row.tieredPricing),
       effectiveFrom: row.effectiveFrom.toISOString(),
     };
   }

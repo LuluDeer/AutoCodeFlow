@@ -1,10 +1,26 @@
+import {
+  calculateDetailedCostMicroUsd,
+  parseNormalizedPricingTiers,
+  selectTieredPriceRates,
+  type DetailedCostResult,
+  type DetailedTokenUsage,
+  type NormalizedPricingTier,
+} from "./detailed-pricing.util";
+
+export {
+  calculateDetailedCostMicroUsd,
+  selectTieredPriceRates,
+  type DetailedCostResult,
+  type DetailedTokenUsage,
+  type NormalizedPricingTier,
+};
+
 /**
- * 定价快照读取与整数成本计算（R6 / W41 D-3 口径：按调用发生时刻的点时单价估算，不编造金额）。
+ * 定价快照读取与整数成本计算（R6 / W41 D-3 / W47-2 口径：按调用发生时刻的点时单价估算，支持 Prompt Cache 与阶梯定价，不编造金额）。
  *
- * 与并行切片 W16-2 的 `model_prices` 表（迁移 1790000000324，
- * `llm-gateway-budget.service.ts` 的 `estimateCostMicroUsd`）逐字对齐：
- *   · 单价单位 = **微美元 / 1000 token**（`inputMicroUsdPer1k` / `outputMicroUsdPer1k`）；
- *   · 成本 = `ceil(promptTokens * inputPer1k / 1000)` + `ceil(completionTokens * outputPer1k / 1000)`；
+ * 与 `model_prices` 表（迁移 1790000000324 / 1790000000408，
+ * `llm-gateway-budget.service.ts` 共用 `detailed-pricing.util.ts`）逐字对齐：
+ *   · 单价单位 = **微美元 / 1000 token**（`inputMicroUsdPer1k` / `outputMicroUsdPer1k` / 可选缓存读/写与阶梯单价）；
  *   · 匹配顺序：`provider/model` 复合键优先（按 `/` 拆分 `modelResolved`），其次按
  *     `model` 单列；提供调用时刻 `at` 时选取 `effectiveFrom <= at` 的最新单价，若全部
  *     单价均晚于 `at` 则回落到最旧一条，缺省 `at` 时保留既有「最新单价」行为。
@@ -16,6 +32,12 @@
 export interface ModelPrice {
   readonly inputMicroUsdPer1k: bigint;
   readonly outputMicroUsdPer1k: bigint;
+  /** W47-2 Prompt Cache 读单价（微美元 / 1k token）；缺省时计费回落 `inputMicroUsdPer1k`。 */
+  readonly cacheReadMicroUsdPer1k?: bigint | null;
+  /** W47-2 Prompt Cache 写单价（微美元 / 1k token）；缺省时计费回落 `inputMicroUsdPer1k`。 */
+  readonly cacheWriteMicroUsdPer1k?: bigint | null;
+  /** W47-2 长上下文阶梯定价数组（按 `minInputTokens` 匹配最高满足档位）。 */
+  readonly tieredPricing?: readonly NormalizedPricingTier[] | null;
 }
 
 /** 带生效时间戳的单价版本，用于点时查价（`effectiveFromMs === null` 表示无版本兜底价）。 */
@@ -63,6 +85,17 @@ const OUTPUT_KEYS = [
   "output_price_micro_usd_per1k",
   "outputMicroUsdPer1K",
 ] as const;
+const CACHE_READ_KEYS = [
+  "cacheReadMicroUsdPer1k",
+  "cache_read_micro_usd_per1k",
+  "cacheReadMicroUsdPer1K",
+] as const;
+const CACHE_WRITE_KEYS = [
+  "cacheWriteMicroUsdPer1k",
+  "cache_write_micro_usd_per1k",
+  "cacheWriteMicroUsdPer1K",
+] as const;
+const TIERED_PRICING_KEYS = ["tieredPricing", "tiered_pricing"] as const;
 const EFFECTIVE_FROM_KEYS = ["effectiveFrom", "effective_from"] as const;
 
 /** 单价配置键（`system_configs.key`）。 */
@@ -142,10 +175,26 @@ export function priceRowToModelPrice(row: Record<string, unknown>): {
   const input = firstBigInt(row, INPUT_KEYS);
   const output = firstBigInt(row, OUTPUT_KEYS);
   if (!model || input === null || output === null) return null;
+  const cacheRead = firstBigInt(row, CACHE_READ_KEYS);
+  const cacheWrite = firstBigInt(row, CACHE_WRITE_KEYS);
+  let tieredPricing: NormalizedPricingTier[] | null = null;
+  for (const key of TIERED_PRICING_KEYS) {
+    if (row[key] !== undefined && row[key] !== null) {
+      tieredPricing = parseNormalizedPricingTiers(row[key]);
+      if (tieredPricing) break;
+    }
+  }
+  const price: ModelPrice = {
+    inputMicroUsdPer1k: input,
+    outputMicroUsdPer1k: output,
+    ...(cacheRead !== null ? { cacheReadMicroUsdPer1k: cacheRead } : {}),
+    ...(cacheWrite !== null ? { cacheWriteMicroUsdPer1k: cacheWrite } : {}),
+    ...(tieredPricing !== null ? { tieredPricing } : {}),
+  };
   return {
     provider: typeof row["provider"] === "string" ? row["provider"].trim() : "",
     model,
-    price: { inputMicroUsdPer1k: input, outputMicroUsdPer1k: output },
+    price,
     effectiveFromMs: firstTimestampMs(row, EFFECTIVE_FROM_KEYS),
   };
 }
@@ -336,29 +385,37 @@ export function lookupModelPrice(
   return book.byModel.get(modelName);
 }
 
-function ceilDiv1000(n: bigint): bigint {
-  return (n + 999n) / 1000n;
+/** 单次调用精确成本与 Prompt Cache 节省（统一委托 `calculateDetailedCostMicroUsd`）；无价格返回 null。 */
+export function computeDetailedCallCostMicroUsd(
+  usage: DetailedTokenUsage,
+  price: ModelPrice | undefined,
+): DetailedCostResult | null {
+  if (!price) return null;
+  return calculateDetailedCostMicroUsd(usage, price);
 }
 
-function safeTokens(value: number): bigint {
-  if (!Number.isFinite(value) || value <= 0) return 0n;
-  return BigInt(Math.floor(value));
-}
-
-/** 单次调用成本（微美元，与 W16-2 一致向上取整）；无价格返回 null。 */
+/** 单次调用成本（微美元，支持阶梯与可选缓存 token；与 W16-2 一致向上取整）；无价格返回 null。 */
 export function computeCallCostMicroUsd(
   promptTokens: number,
   completionTokens: number,
   price: ModelPrice | undefined,
+  extraUsage?: {
+    cachedInputTokens?: number | null;
+    cacheWriteTokens?: number | null;
+    reasoningTokens?: number | null;
+  },
 ): bigint | null {
   if (!price) return null;
-  const input = ceilDiv1000(
-    safeTokens(promptTokens) * price.inputMicroUsdPer1k,
-  );
-  const output = ceilDiv1000(
-    safeTokens(completionTokens) * price.outputMicroUsdPer1k,
-  );
-  return input + output;
+  return calculateDetailedCostMicroUsd(
+    {
+      promptTokens,
+      completionTokens,
+      cachedInputTokens: extraUsage?.cachedInputTokens,
+      cacheWriteTokens: extraUsage?.cacheWriteTokens,
+      reasoningTokens: extraUsage?.reasoningTokens,
+    },
+    price,
+  ).costMicroUsd;
 }
 
 /** 微美元整数 → USD 数值（保留 6 位小数，用于对账视图展示；精确账务仍以 `*MicroUsd` 字符串为准）。 */

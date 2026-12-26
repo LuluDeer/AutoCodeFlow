@@ -12,11 +12,19 @@ export const WORKSPACE_INSTRUCTION_TRUNCATION_MARKER =
 
 /** 解析只依赖这些字段；实体行与单测对象都满足。 */
 export interface WorkspaceInstructionDocLike {
+  id?: string | null;
   scopeType?: string | null;
   scopeId?: string | null;
   path?: string | null;
   content?: string | null;
   enabled?: boolean | null;
+}
+
+/** 运行时注入门面的确定性返回结构（供 rebuildMessages 消费与观测）。 */
+export interface InstructionPromptBlockResult {
+  block: string | null;
+  sha256: string | null;
+  matchedDocIds: string[];
 }
 
 export interface ResolveWorkspaceInstructionsOptions {
@@ -47,6 +55,7 @@ export interface WorkspaceInstructionScopeRef {
 /** 只读会话字段的结构化接口（避免 util 依赖实体装饰器）。 */
 export interface WorkspaceInstructionSessionLike {
   createdBy?: string | null;
+  projectId?: string | null;
   contextJson?: Record<string, unknown> | null;
   scopeJson?: Record<string, unknown> | null;
 }
@@ -114,6 +123,9 @@ export function compareWorkspaceInstructionDocs(
   const byDepth = pathDepth(aPath) - pathDepth(bPath);
   if (byDepth !== 0) return byDepth;
   if (aPath !== bPath) return aPath < bPath ? -1 : 1;
+  const aId = String(a.id ?? "");
+  const bId = String(b.id ?? "");
+  if (aId !== bId) return aId < bId ? -1 : 1;
   return 0;
 }
 
@@ -159,10 +171,14 @@ function normalizeMaxBytes(raw: number | undefined): number {
  *     `truncated += 1`，其后的文档全部计 dropped（预算已用尽）。
  *  3. 连固定前缀与标记都放不下则整条 dropped。
  */
-export function resolveWorkspaceInstructions(
+interface ResolvedWorkspaceInstructionsInternal extends ResolvedWorkspaceInstructions {
+  matchedDocIds: string[];
+}
+
+function resolveWorkspaceInstructionsInternal(
   docs: readonly WorkspaceInstructionDocLike[] | null | undefined,
   options: ResolveWorkspaceInstructionsOptions = {},
-): ResolvedWorkspaceInstructions {
+): ResolvedWorkspaceInstructionsInternal {
   const maxBytes = normalizeMaxBytes(options?.maxBytes);
   const candidates = (docs ?? [])
     .filter((doc): doc is WorkspaceInstructionDocLike => !!doc)
@@ -187,6 +203,7 @@ export function resolveWorkspaceInstructions(
   let text = "";
   let included = 0;
   let truncated = 0;
+  const matchedDocIds: string[] = [];
   for (let i = 0; i < unique.length; i += 1) {
     const doc = unique[i];
     const separator = text.length > 0 ? "\n\n" : "";
@@ -195,6 +212,9 @@ export function resolveWorkspaceInstructions(
     if (utf8Bytes(full) <= room) {
       text += separator + full;
       included += 1;
+      if (typeof doc.id === "string" && doc.id.trim().length > 0) {
+        matchedDocIds.push(doc.id);
+      }
       continue;
     }
     const clipped = clipSectionText(doc, room);
@@ -202,12 +222,24 @@ export function resolveWorkspaceInstructions(
       text += separator + clipped;
       included += 1;
       truncated += 1;
+      if (typeof doc.id === "string" && doc.id.trim().length > 0) {
+        matchedDocIds.push(doc.id);
+      }
       dropped += unique.length - i - 1;
     } else {
       dropped += unique.length - i;
     }
     break;
   }
+  return { text, included, dropped, truncated, matchedDocIds };
+}
+
+export function resolveWorkspaceInstructions(
+  docs: readonly WorkspaceInstructionDocLike[] | null | undefined,
+  options: ResolveWorkspaceInstructionsOptions = {},
+): ResolvedWorkspaceInstructions {
+  const { text, included, dropped, truncated } =
+    resolveWorkspaceInstructionsInternal(docs, options);
   return { text, included, dropped, truncated };
 }
 
@@ -221,12 +253,37 @@ export function buildWorkspaceInstructionBlock(
   docs: readonly WorkspaceInstructionDocLike[] | null | undefined,
   options: ResolveWorkspaceInstructionsOptions = {},
 ): string {
+  return buildInstructionPromptBlock(docs, options).block ?? "";
+}
+
+/**
+ * Wave 45（W45-4）：构造带指纹与命中文档 ID 的确定性提示词块。
+ *
+ * - 按 `user → project`、路径浅到深与字典序确定性拼接；
+ * - 标题计入 `maxBytes`（默认 64KB），超长按 UTF-8 码点安全截断并附截断标记；
+ * - 无可用文档或预算不足时返回 `{ block: null, sha256: null, matchedDocIds: [] }`。
+ */
+export function buildInstructionPromptBlock(
+  docs: readonly WorkspaceInstructionDocLike[] | null | undefined,
+  options: ResolveWorkspaceInstructionsOptions = {},
+): InstructionPromptBlockResult {
   const heading = `${WORKSPACE_INSTRUCTION_BLOCK_HEADING}\n\n`;
   const budget = normalizeMaxBytes(options?.maxBytes) - utf8Bytes(heading);
-  if (budget <= 0) return "";
-  const resolved = resolveWorkspaceInstructions(docs, { maxBytes: budget });
-  if (!resolved.text) return "";
-  return `${heading}${resolved.text}`;
+  if (budget <= 0) {
+    return { block: null, sha256: null, matchedDocIds: [] };
+  }
+  const resolved = resolveWorkspaceInstructionsInternal(docs, {
+    maxBytes: budget,
+  });
+  if (!resolved.text) {
+    return { block: null, sha256: null, matchedDocIds: [] };
+  }
+  const block = `${heading}${resolved.text}`;
+  return {
+    block,
+    sha256: sha256Content(block),
+    matchedDocIds: resolved.matchedDocIds,
+  };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -309,9 +366,12 @@ export function workspaceInstructionScopesForSession(
     }
   }
 
+  addProjectCandidate(out, seen, session?.projectId);
   addProjectCandidate(out, seen, context?.projectId);
+  addProjectCandidate(out, seen, asRecord(context?.extra)?.projectId);
   addProjectCandidate(out, seen, context?.scope);
   addProjectCandidate(out, seen, asRecord(session?.scopeJson)?.projectId);
+  addProjectCandidate(out, seen, asRecord(session?.scopeJson)?.projectIds);
 
   return out;
 }

@@ -67,6 +67,11 @@ export class CreateOrchestrationGraphDto {
   @IsObject()
   spec?: Record<string, unknown>;
 
+  @ApiPropertyOptional({ description: "图输入 Schema（JSON 对象）" })
+  @IsOptional()
+  @IsObject()
+  inputSchema?: Record<string, unknown>;
+
   @ApiPropertyOptional({ description: "创建人 user id（系统写入可省略）" })
   @IsOptional()
   @IsInt()
@@ -141,6 +146,13 @@ export class CreateOrchestrationEdgeDto {
   @IsOptional()
   @IsObject()
   condition?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description: "上下游字段交接映射（JSON 对象：目标字段 -> 上游结果点路径）",
+  })
+  @IsOptional()
+  @IsObject()
+  inputMapping?: Record<string, unknown>;
 }
 
 export class StartOrchestrationRunDto {
@@ -325,6 +337,12 @@ export class OrchestrationEdgeDto {
     unknown
   >;
 
+  @ApiPropertyOptional({
+    description: "上下游字段交接映射（JSON 对象）",
+    nullable: true,
+  })
+  inputMapping?: Record<string, unknown> | null;
+
   @ApiProperty({ type: Date, description: "创建时间" }) createdAt: Date;
 }
 
@@ -339,6 +357,12 @@ export class OrchestrationGraphDto {
   ownerEmployeeId: string;
 
   @ApiProperty({ description: "图规格" }) spec: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description: "图输入 Schema（JSON 对象）",
+    nullable: true,
+  })
+  inputSchema?: Record<string, unknown> | null;
 
   @ApiProperty({
     description: "图状态",

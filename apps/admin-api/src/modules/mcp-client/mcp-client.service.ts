@@ -2,6 +2,7 @@ import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { createHash } from "node:crypto";
+import { RuntimeSecretScrubber } from "../../common/utils/runtime-secret-scrubber.util";
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { paginate } from "../../common/dto/pagination.dto";
@@ -19,6 +20,12 @@ import {
   validateStaticHeaders,
 } from "./mcp-client.ssrf.util";
 import { handshake, postJsonRpc } from "./mcp-client.transport";
+import {
+  isMcpAuthRequiredError,
+  matchesToolQuery,
+  sanitizeOAuthConfig,
+  tokenizeSearchQuery,
+} from "./mcp-health.util";
 import {
   MCP_CALL_INPUT_MAX_BYTES,
   MCP_CALL_RESULT_MAX_BYTES,
@@ -158,11 +165,15 @@ export class McpClientService {
     await this.assertCredentialBindable(dto.credentialId);
 
     const headers = validateStaticHeaders(dto.headers);
+    const oauthConfigJson = sanitizeOAuthConfig(dto.oauthConfigJson);
     const entity = this.repo.create({
       name: trimmedName,
       url: dto.url.trim(),
       enabled: dto.enabled !== false,
       allowPrivateNetwork: dto.allowPrivateNetwork === true,
+      trustReadOnlyAnnotations: dto.trustReadOnlyAnnotations === true,
+      authRequired: false,
+      oauthConfigJson,
       status: "disconnected",
       toolCount: 0,
       toolsCache: [],
@@ -200,6 +211,12 @@ export class McpClientService {
       next.url = dto.url.trim();
     }
     if (dto.enabled !== undefined) next.enabled = dto.enabled;
+    if (dto.trustReadOnlyAnnotations !== undefined) {
+      next.trustReadOnlyAnnotations = dto.trustReadOnlyAnnotations;
+    }
+    if (dto.oauthConfigJson !== undefined) {
+      next.oauthConfigJson = sanitizeOAuthConfig(dto.oauthConfigJson);
+    }
     if (dto.allowPrivateNetwork !== undefined) {
       next.allowPrivateNetwork = dto.allowPrivateNetwork;
       // 开关变化后，已缓存的出站姿态需重连确认；状态回落 disconnected。
@@ -263,6 +280,7 @@ export class McpClientService {
       row.status = "connected";
       row.lastConnectedAt = new Date();
       row.lastError = null;
+      row.authRequired = false;
       row.toolCount = tools.length;
       row.toolsHash = hash;
       row.toolsCache = tools;
@@ -278,6 +296,9 @@ export class McpClientService {
       const message = this.sanitizeError(err);
       row.status = "error";
       row.lastError = message;
+      if (isMcpAuthRequiredError(err)) {
+        row.authRequired = true;
+      }
       await this.repo.save(row);
       this.logger.warn(`connect failed: id=${id} err=${message}`);
       return {
@@ -336,30 +357,76 @@ export class McpClientService {
     return { ok: true, isError, content: text, truncated };
   }
 
+  /**
+   * 复用既有 SSRF 校验、凭据解析、握手与分页 `tools/list` 拉取远端工具清单。
+   * 供 `McpHealthMonitorService` 探活与漂移检测复用，保持出站安全姿态单一事实源。
+   */
+  async fetchRemoteTools(
+    row: McpClientServer,
+    subject?: McpCallSubject,
+  ): Promise<{
+    tools: McpCachedTool[];
+    toolsHash: string;
+    sessionId?: string;
+  }> {
+    await validateMcpServerUrl(row.url, row.allowPrivateNetwork);
+    const { bearerToken, staticHeaders } = await this.loadCredentials(
+      row,
+      subject,
+    );
+    const { sessionId } = await handshake(row.url, {
+      bearerToken,
+      staticHeaders,
+    });
+    const tools = await this.listTools(row.url, sessionId, {
+      bearerToken,
+      staticHeaders,
+    });
+    return {
+      tools,
+      toolsHash: this.hashTools(tools),
+      sessionId,
+    };
+  }
+
+  /** 脱敏截断错误文案（与 connect / probe 共用同一口径）。 */
+  formatErrorMessage(err: unknown): string {
+    return this.sanitizeError(err);
+  }
+
   // ───────────────────────── Agent 桥接数据面 ─────────────────────────
 
   /**
    * `list_mcp_tools` 桥接：列出 enabled 且有缓存的服务器及其工具。
-   * 单服务器描述总字节超 30KB 时截断并提示按 serverId 查询。
+   * 支持按 `serverId` 和可选 `query` 关键词渐进过滤；描述总字节超 30KB 时截断。
    */
-  async listAgentTools(serverId?: string) {
+  async listAgentTools(serverId?: string, query?: string) {
+    const tokens = tokenizeSearchQuery(query);
     const rows = await this.repo.find({
       where: { enabled: true },
       order: { createdAt: "DESC" },
     });
     const servers = rows
       .filter((r) => !serverId || r.id === serverId)
-      .filter((r) => r.toolsCache.length > 0)
-      .map((r) => ({
-        serverId: r.id,
-        name: r.name,
-        status: r.status,
-        tools: r.toolsCache.map((t) => ({
-          name: t.name,
-          description: t.description,
-          inputSchema: t.inputSchema,
-        })),
-      }));
+      .map((r) => {
+        const matchedTools = (r.toolsCache ?? []).filter((t) =>
+          matchesToolQuery(tokens, r.name, t),
+        );
+        return {
+          serverId: r.id,
+          name: r.name,
+          status: r.status,
+          tools: matchedTools.map((t) => ({
+            name: t.name,
+            description: t.description,
+            inputSchema: t.inputSchema,
+            ...(t.readOnlyHint !== undefined
+              ? { readOnlyHint: t.readOnlyHint }
+              : {}),
+          })),
+        };
+      })
+      .filter((s) => s.tools.length > 0);
 
     // 总字节封顶；超出按服务器顺序截断。
     let budget = MCP_LISTING_MAX_BYTES;
@@ -507,7 +574,23 @@ export class McpClientService {
     let inputSchema = (r.inputSchema ?? {}) as Record<string, unknown>;
     const schemaBytes = Buffer.byteLength(JSON.stringify(inputSchema), "utf8");
     if (schemaBytes > MAX_SCHEMA_BYTES) inputSchema = { type: "object" };
-    return { name, description, inputSchema };
+    const normalized: McpCachedTool = { name, description, inputSchema };
+    const annotations =
+      typeof r.annotations === "object" &&
+      r.annotations !== null &&
+      !Array.isArray(r.annotations)
+        ? (r.annotations as Record<string, unknown>)
+        : null;
+    const rawReadOnly =
+      typeof r.readOnlyHint === "boolean"
+        ? r.readOnlyHint
+        : typeof annotations?.readOnlyHint === "boolean"
+          ? annotations.readOnlyHint
+          : undefined;
+    if (rawReadOnly !== undefined) {
+      normalized.readOnlyHint = rawReadOnly;
+    }
+    return normalized;
   }
 
   /** 刷新缓存（connect 失败时不落库，只返回本次清单供调用方核对）。 */
@@ -607,10 +690,11 @@ export class McpClientService {
     return createHash("sha256").update(payload).digest("hex").slice(0, 64);
   }
 
-  private sanitizeError(err: unknown): string {
-    const raw = err instanceof Error ? err.message : String(err);
-    // 错误文案不夹带 token；这里只做长度封顶。
-    return raw.slice(0, MCP_LAST_ERROR_MAX_CHARS);
+  private sanitizeError(
+    err: unknown,
+    scrubber: RuntimeSecretScrubber = new RuntimeSecretScrubber(),
+  ): string {
+    return scrubber.scrubError(err, { maxLength: MCP_LAST_ERROR_MAX_CHARS });
   }
 
   // ───────────────────────── secret 存取 ─────────────────────────
@@ -780,6 +864,12 @@ export class McpClientService {
       toolsHash: row.toolsHash,
       hasToken,
       credentialId: row.credentialId,
+      trustReadOnlyAnnotations: row.trustReadOnlyAnnotations === true,
+      lastProbeAt: row.lastProbeAt ?? null,
+      lastProbeLatencyMs: row.lastProbeLatencyMs ?? null,
+      lastDriftSummary: row.lastDriftSummary ?? null,
+      authRequired: row.authRequired === true,
+      oauthConfigJson: row.oauthConfigJson ?? null,
       toolsCache: row.toolsCache,
       createdBy: row.createdBy,
       createdAt: row.createdAt,

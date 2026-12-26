@@ -4,10 +4,11 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 import { AgentModule } from "../agent.module";
 import { AgentCheckpointController } from "./agent-checkpoint.controller";
 import { AgentCheckpointService } from "./agent-checkpoint.service";
+import { AgentSessionBranchesController } from "./agent-session-branches.controller";
 import { AgentSessionCheckpoint } from "./entities/agent-session-checkpoint.entity";
 
 /**
- * W19 checkpoint slice 模块。
+ * W19 checkpoint slice 模块（含会话分支聚合读面）。
  *
  * - `TypeOrmModule.forFeature([AgentSessionCheckpoint])` 只注册本切片新表；
  * - 导入 `AgentModule` 以消费其导出的 `AgentSessionService`（单向依赖；
@@ -18,7 +19,7 @@ import { AgentSessionCheckpoint } from "./entities/agent-session-checkpoint.enti
  */
 @Module({
   imports: [AgentModule, TypeOrmModule.forFeature([AgentSessionCheckpoint])],
-  controllers: [AgentCheckpointController],
+  controllers: [AgentCheckpointController, AgentSessionBranchesController],
   providers: [AgentCheckpointService],
   exports: [AgentCheckpointService],
 })

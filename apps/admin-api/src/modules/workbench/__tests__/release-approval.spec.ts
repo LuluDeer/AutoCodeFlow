@@ -6,6 +6,8 @@ import {
 } from "../../agent/runtime/agent-approvals.service";
 import { sopContentHash, type SopFrontMatter } from "../../sop/sop-frontmatter";
 import {
+  RELEASE_CACHE_MAX_ENTRIES,
+  RELEASE_CACHE_TTL_MS,
   RELEASE_PUBLISHED_BY,
   RELEASE_TOOL_NAME,
   ReleaseApprovalService,
@@ -368,5 +370,87 @@ describe("ReleaseApprovalService · releaseIfApproved（消耗发布）", () => 
       published: false,
       reason: "dependency_unavailable",
     });
+  });
+});
+
+describe("ReleaseApprovalService · 进程内缓存有界 LRU + 24h TTL（PERF-06）", () => {
+  it("sessionByRequestKey 与 argsByApprovalKey 均受 2000 条 LRU 上限约束，淘汰最久未用键", () => {
+    const svc = new ReleaseApprovalService(
+      null,
+      null,
+      null,
+      null,
+    ) as unknown as {
+      sessionByRequestKey: {
+        size: number;
+        get(k: string): string | undefined;
+        set(k: string, v: string): void;
+      };
+      argsByApprovalKey: {
+        size: number;
+        get(k: string): Record<string, unknown> | undefined;
+        set(k: string, v: Record<string, unknown>): void;
+      };
+    };
+
+    for (let i = 0; i < RELEASE_CACHE_MAX_ENTRIES; i += 1) {
+      svc.sessionByRequestKey.set(`req-${i}`, `sess-${i}`);
+      svc.argsByApprovalKey.set(`apr-${i}`, {
+        sopId: `sop-${i}`,
+        cardHash: `card-${i}`,
+        contentHash: `hash-${i}`,
+      });
+    }
+    expect(svc.sessionByRequestKey.size).toBe(RELEASE_CACHE_MAX_ENTRIES);
+    expect(svc.argsByApprovalKey.size).toBe(RELEASE_CACHE_MAX_ENTRIES);
+
+    // 刷新 req-0 / apr-0，新增 5 条 → 最久未用的 1..5 被淘汰，0 保留
+    expect(svc.sessionByRequestKey.get("req-0")).toBe("sess-0");
+    expect(svc.argsByApprovalKey.get("apr-0")).toBeDefined();
+    for (let j = 0; j < 5; j += 1) {
+      svc.sessionByRequestKey.set(`new-req-${j}`, `new-sess-${j}`);
+      svc.argsByApprovalKey.set(`new-apr-${j}`, {
+        sopId: `new-sop-${j}`,
+        cardHash: `new-card-${j}`,
+        contentHash: `new-hash-${j}`,
+      });
+    }
+    expect(svc.sessionByRequestKey.size).toBe(RELEASE_CACHE_MAX_ENTRIES);
+    expect(svc.argsByApprovalKey.size).toBe(RELEASE_CACHE_MAX_ENTRIES);
+    expect(svc.sessionByRequestKey.get("req-0")).toBe("sess-0");
+    expect(svc.sessionByRequestKey.get("req-1")).toBeUndefined();
+    expect(svc.argsByApprovalKey.get("apr-0")).toBeDefined();
+    expect(svc.argsByApprovalKey.get("apr-1")).toBeUndefined();
+  });
+
+  it("超过 24h TTL 后自动失效并回落 DB（findReviewSession）恢复", async () => {
+    const baseNow = 1_700_000_000_000;
+    const nowSpy = jest.spyOn(Date, "now").mockReturnValue(baseNow);
+    try {
+      const approvals = makeApprovals();
+      const sessions = makeSessions();
+      const svc = new ReleaseApprovalService(
+        approvals.port,
+        sessions.port,
+        makeSops().port,
+        makePolicy(),
+      );
+
+      const first = await svc.requestRelease(REQUEST);
+      expect(sessions.port.findReviewSession).toHaveBeenCalledTimes(1);
+
+      // TTL 内再次请求命中内存缓存，不再查库
+      const cached = await svc.requestRelease(REQUEST);
+      expect(cached.sessionId).toBe(first.sessionId);
+      expect(sessions.port.findReviewSession).toHaveBeenCalledTimes(1);
+
+      // 超过 24h TTL：缓存失效，回落 findReviewSession 恢复同一会话
+      nowSpy.mockReturnValue(baseNow + RELEASE_CACHE_TTL_MS + 1);
+      const afterTtl = await svc.requestRelease(REQUEST);
+      expect(afterTtl.sessionId).toBe(first.sessionId);
+      expect(sessions.port.findReviewSession).toHaveBeenCalledTimes(2);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

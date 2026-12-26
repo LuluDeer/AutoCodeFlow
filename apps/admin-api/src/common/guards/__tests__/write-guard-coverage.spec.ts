@@ -645,6 +645,9 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         // @WriteGuard public），其后 intake 做 sender→平台 user 绑定校验。
         // 与 ADMIN 的 POST intake 手动入口并存，不替换。
         "ImIdentityController.webhook",
+        // 统一入站触发器 webhook 接入面（@Public + @WriteGuard scope=public）：
+        // 凭触发器级 HMAC 签名或 Bearer 令牌常数时间比对鉴权，不依赖 JWT 会话。
+        "InboundTriggersController.ingest",
         // P4-E：`wait_event` 事件的机器面上报（CI 流水线 / 外部系统）。
         // 不新造令牌体系——复用既有 API Key（`acf_…`，manage 档），认证与 scope
         // 矩阵都走 `ApiKeyAuth`；@Public 是给全局 JwtAuthGuard 让路，真正的鉴权
@@ -681,6 +684,9 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         // sha256 + timingSafeEqual 比对）触发；规则不存在/停用/令牌错一律同一 401，
         // 不泄露规则存在性，载荷 64KB 上限。
         "PersonalAutomationWebhookController.receive",
+        // 沙箱执行器审计事件上报（@Public + @WriteGuard scope=token）：
+        // 执行器凭机器侧 Bearer 令牌经 SandboxPolicyAuthHelper 自证身份后落审计行。
+        "SandboxPolicyController.reportAuditEvent",
         "ScimV2Controller.createUser",
         "ScimV2Controller.patchUser",
         "ScimV2Controller.createGroup",
@@ -702,6 +708,24 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
 
     expect(ids).toEqual(
       [
+        // 会话附件上传/删除：服务层按会话属主或 ADMIN 校验并落写面证据。
+        "AgentAttachmentsController.remove",
+        "AgentAttachmentsController.upload",
+        // 会话诊断干跑回放：校验目标会话归属或 ADMIN 权限后落写面证据。
+        "AgentDiagnosticsController.replayDryRun",
+        // 会话书签与批量打标签：按当前登录用户专属书签属主校验落证。
+        "AgentSessionBookmarksController.batchTag",
+        "AgentSessionBookmarksController.upsert",
+        // 会话文件夹管理：更新/删除/增删会话均按文件夹属主或团队管理员校验落证。
+        "AgentSessionFoldersController.addSessions",
+        "AgentSessionFoldersController.remove",
+        "AgentSessionFoldersController.removeSession",
+        "AgentSessionFoldersController.update",
+        // 会话只读复盘分享链接创建/撤销：按会话属主或 ADMIN 校验落证。
+        "AgentSessionSharesController.create",
+        "AgentSessionSharesController.revoke",
+        // 会话结构化追问作答：校验会话发起人/参与者属主或 ADMIN 后落写面证据。
+        "AskUserController.answer",
         // P1 员工本地文件一次性访问：四条写面都先按 `申请行.userId === 当前用户`
         // 锁行（lockRequest 要求 created/bound 态 + 活跃会话 + 节点凭据），
         // create/advance 落 `employee-local-file-access:write` 证据。
@@ -711,7 +735,11 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         "EmployeeLocalFileAccessController.decide",
         "EventSubscriptionController.remove",
         "EventSubscriptionController.replay",
+        // 批量重放订阅死信：同 replay 校验订阅属主或 ADMIN 并落 'event-subscription:write' 证据。
+        "EventSubscriptionController.replayAll",
         "EventSubscriptionController.update",
+        // 失败执行归因后一键发起数字员工排障会话：按任务读权限与员工有效授权校验落证。
+        "ExecutionTriageController.launchEmployee",
         "KbSharesController.create",
         "KbSharesController.remove",
         "KbSharesController.restore",
@@ -748,6 +776,12 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         // Wave 4 W4-3：预设更新/删除校验属主或 ADMIN 并落 'run-preset:write' 证据。
         "RunPresetsController.update",
         "RunPresetsController.remove",
+        // 提示词片段更新/删除：按片段属主（private 仅本人，team 需属主或 ADMIN）校验落证。
+        "PromptSnippetsController.remove",
+        "PromptSnippetsController.update",
+        // 会话级模型偏好设置/清除：按会话属主或 ADMIN 校验后落写面证据。
+        "SessionModelPreferenceController.clearPreference",
+        "SessionModelPreferenceController.setPreference",
         // 成功后由 ShiftHandoffService 落 'shift-handoff:write' 证据。
         // Wave 4 W4-4：资产移交 5 端点先校验发起人/接收人/属主/ADMIN，成功后落 'asset-transfer:write' 证据。
         "AssetTransferController.preview",

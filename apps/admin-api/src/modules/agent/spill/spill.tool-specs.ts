@@ -11,13 +11,17 @@ import { SPILL_DEFAULT_READ_LIMIT } from "./spill.util";
 export const READ_SPILL_TOOL_SPEC: AgentToolSpec = {
   name: "read_spill",
   description:
-    "读取当前会话中被溢写保存的大工具结果。传入 [SPILL:<id>] 定位符，可省略 offset/limit 从开头读取；grep 为纯文本子串，只返回包含它的行。返回 {text,nextOffset,total,matchLines?}。",
+    "读取当前会话中被溢写保存的大工具结果。传入 [SPILL:<id>] 定位符（或 spillId UUID），可省略 offset/limit 从开头读取；grep 支持关键词或正则行过滤（如 ERROR|FATAL 或 /timeout/i），只返回命中的行。返回 {id,locator,toolName,toolCallId,bytes,text,nextOffset,total,matchLines?}。",
   parameters: {
     type: "object",
     properties: {
       locator: {
         type: "string",
-        description: "溢写定位符，形如 [SPILL:<id>]",
+        description: "溢写定位符，形如 [SPILL:<id>]（也可直接传入溢写 UUID）",
+      },
+      spillId: {
+        type: "string",
+        description: "溢写记录 UUID（locator 的兼容别名）",
       },
       offset: {
         type: "integer",
@@ -31,7 +35,8 @@ export const READ_SPILL_TOOL_SPEC: AgentToolSpec = {
       },
       grep: {
         type: "string",
-        description: "纯文本子串过滤：只返回包含该子串的行",
+        description:
+          "行过滤关键词或正则表达式（如 ERROR|FATAL 或 /timeout/i）：只返回命中的行",
       },
     },
     required: ["locator"],

@@ -27,6 +27,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { McpClientService } from "./mcp-client.service";
+import { McpHealthMonitorService } from "./mcp-health-monitor.service";
 import {
   CreateMcpClientDto,
   InvokeMcpToolDto,
@@ -37,6 +38,13 @@ import {
   McpInvokeResultDto,
   UpdateMcpClientDto,
 } from "./dto/mcp-client.dto";
+import {
+  McpDriftReportDto,
+  McpProbeAllResultDto,
+  McpProbeResultDto,
+  McpToolSearchQueryDto,
+  McpToolSearchResultDto,
+} from "./dto/mcp-health.dto";
 
 /**
  * R40-W2：入站 MCP 服务器管理面 —— `/api/mcp-servers`，全部 **ADMIN**。
@@ -56,7 +64,10 @@ import {
 @UseGuards(JwtAuthGuard)
 @Controller("mcp-servers")
 export class McpClientController {
-  constructor(private readonly mcpClientService: McpClientService) {}
+  constructor(
+    private readonly mcpClientService: McpClientService,
+    private readonly healthMonitor: McpHealthMonitorService,
+  ) {}
 
   @Get()
   @Roles(UserRole.ADMIN)
@@ -69,6 +80,29 @@ export class McpClientController {
       status: query.status,
       name: query.name,
     });
+  }
+
+  @Get("tools/search")
+  @Roles(UserRole.ADMIN)
+  @ApiOkResponse({ type: McpToolSearchResultDto })
+  @ApiOperation({
+    summary: "渐进式检索已缓存的 MCP 工具（紧凑单行摘要，不含完整 schema）",
+  })
+  searchTools(@Query() query: McpToolSearchQueryDto) {
+    return this.healthMonitor.searchCachedTools({
+      query: query.q,
+      serverId: query.serverId,
+      readOnlyOnly: query.readOnlyOnly,
+      limit: query.limit,
+    });
+  }
+
+  @Get(":id/drift")
+  @Roles(UserRole.ADMIN)
+  @ApiOkResponse({ type: McpDriftReportDto })
+  @ApiOperation({ summary: "查看 MCP 服务器最近一次探活的工具漂移报告" })
+  getDrift(@Param("id", ParseUUIDPipe) id: string) {
+    return this.healthMonitor.getDriftReport(id);
   }
 
   @Get(":id")
@@ -89,6 +123,21 @@ export class McpClientController {
     @Req() req: Request,
   ) {
     return this.mcpClientService.create(dto, {
+      userId: user.id,
+      username: user.username,
+      ip: req?.ip,
+    });
+  }
+
+  @Post("probe-all")
+  @HttpCode(200)
+  @Roles(UserRole.ADMIN)
+  @ApiOkResponse({ type: McpProbeAllResultDto })
+  @ApiOperation({
+    summary: "全局健康巡检（批量探活全部已启用 MCP 服务器并检测工具漂移）",
+  })
+  probeAll(@CurrentUser() user: AuthUser, @Req() req: Request) {
+    return this.healthMonitor.probeAllEnabled({
       userId: user.id,
       username: user.username,
       ip: req?.ip,
@@ -138,6 +187,27 @@ export class McpClientController {
     return this.mcpClientService.connect(id, {
       subjectKind: "user",
       subjectId: String(user.id),
+    });
+  }
+
+  @Post(":id/probe")
+  @HttpCode(200)
+  @Roles(UserRole.ADMIN)
+  @ApiOkResponse({ type: McpProbeResultDto })
+  @ApiOperation({
+    summary: "一键探活并检测工具清单漂移",
+    description:
+      "非抛错安全探针（无需请求体）；识别 401/403 标记 authRequired，计算新增/移除/schema 变更并留存审计与告警日志。",
+  })
+  probe(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthUser,
+    @Req() req: Request,
+  ) {
+    return this.healthMonitor.probeServer(id, {
+      userId: user.id,
+      username: user.username,
+      ip: req?.ip,
     });
   }
 

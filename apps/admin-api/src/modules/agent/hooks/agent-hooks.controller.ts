@@ -27,9 +27,11 @@ import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { ParseUuidShapePipe } from "../../../common/pipes/parse-uuid-shape.pipe";
 import { UserRole } from "../../users/entities/user.entity";
 import {
+  AgentHookRunResponseDto,
   CreateAgentHookDto,
   ListAgentHookRunsQueryDto,
   TestAgentHooksDto,
+  TestAgentHooksResponseDto,
   UpdateAgentHookDto,
 } from "./dto/agent-hooks.dto";
 import { AgentHooksService } from "./agent-hooks.service";
@@ -83,19 +85,34 @@ export class AgentHooksController {
   @Post("test")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "试跑匹配的钩子 并返回聚合裁决（不写账本）" })
-  @ApiOkResponse({ description: "聚合后的 decision / context / results" })
+  @ApiOkResponse({
+    description: "聚合后的 decision / context / results",
+    type: TestAgentHooksResponseDto,
+  })
   test(@Body() dto: TestAgentHooksDto) {
     const ctx: Record<string, unknown> = { ...(dto.ctx ?? {}) };
     if (dto.sessionId !== undefined) ctx.sessionId = dto.sessionId;
     if (dto.toolName !== undefined) ctx.toolName = dto.toolName;
     if (dto.input !== undefined) ctx.input = dto.input;
+    if (dto.hookId !== undefined) {
+      return this.hooks.testHooks(dto.event, ctx, { hookId: dto.hookId });
+    }
     return this.hooks.testHooks(dto.event, ctx);
   }
 
   @Get("runs")
   @ApiOperation({ summary: "查询 Agent 钩子执行账本（ADMIN）" })
-  @ApiOkResponse({ description: "按创建时间倒序的钩子执行记录" })
+  @ApiOkResponse({
+    description: "按创建时间倒序的钩子执行记录",
+    type: [AgentHookRunResponseDto],
+  })
   listRuns(@Query() query: ListAgentHookRunsQueryDto) {
+    if (query.hookId !== undefined || query.event !== undefined) {
+      return this.hooks.getRuns(query.limit ?? 50, query.session, {
+        hookId: query.hookId,
+        event: query.event,
+      });
+    }
     return this.hooks.getRuns(query.limit ?? 50, query.session);
   }
 }

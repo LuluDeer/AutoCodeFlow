@@ -1,10 +1,11 @@
-import { Injectable, Logger, Optional } from "@nestjs/common";
+import { Injectable, Logger, OnModuleInit, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { AuditService } from "../../audit/audit.service";
 import { RuntimeKillSwitch } from "./entities/runtime-kill-switch.entity";
+import { KillSwitchCacheSyncService } from "./kill-switch-cache-sync.service";
 import { killSwitchError } from "./kill-switch.errors";
 
 export type KillSwitchScope = "global" | "project";
@@ -28,6 +29,33 @@ export interface KillSwitchState {
   projects: KillSwitchProjectState[];
 }
 
+/** `checkRuntimeAllowed()` 的返回形状。 */
+export interface KillSwitchRuntimeCheckResult {
+  allowed: boolean;
+  /** 命中停机闸的作用域标识（`global` 或 `project:<id>`）。 */
+  scope?: string;
+  /** 拉闸原因。 */
+  reason?: string;
+  /** 拉闸时间（ISO 8601）。 */
+  pausedAt?: string;
+}
+
+/** `getActiveSnapshot()` 的返回形状：仅含当前生效（paused=true）的停机闸摘要。 */
+export interface KillSwitchActiveSnapshot {
+  /** 是否存在任一生效停机闸（全局或任一项目）。 */
+  anyActive: boolean;
+  /** 全局停机闸是否处于生效态。 */
+  globalPaused: boolean;
+  /** 全局生效拉闸详情；未拉闸时为 null。 */
+  global: KillSwitchStateEntry | null;
+  /** 当前处于拉闸态的项目列表（按 scopeId 升序）。 */
+  activeProjects: KillSwitchProjectState[];
+  /** 当前处于拉闸态的项目数。 */
+  activeProjectCount: number;
+  /** 本次快照采样时间（ISO 8601）。 */
+  checkedAt: string;
+}
+
 /** `setSwitch()` 的输入。scope 省略时默认 global；只给 scopeId 时视为 project。 */
 export interface SetKillSwitchInput {
   scope?: KillSwitchScope;
@@ -40,37 +68,77 @@ export const KILL_SWITCH_AUDIT_RESOURCE = "agent_kill_switch";
 export const KILL_SWITCH_SET_AUDIT_ACTION = "agent.kill_switch.set";
 export const KILL_SWITCH_RESUME_AUDIT_ACTION = "agent.kill_switch.resume";
 
+/** 热路径本地内存缓存 TTL（毫秒）：兼顾零 DB 压力与多实例兜底时效。 */
+export const KILL_SWITCH_CACHE_TTL_MS = 2_000;
+
 const MAX_SCOPE_ID_LENGTH = 128;
 const MAX_REASON_LENGTH = 500;
 const MAX_BY_LENGTH = 128;
+const MAX_CACHE_ENTRIES = 1_000;
 const DEFAULT_RESUME_REASON = "手动恢复";
 
+/** 统一缓存键口径：`global` 或 `project:<id>`。 */
+export function killSwitchCacheKey(
+  scope: KillSwitchScope,
+  scopeId?: string | null,
+): string {
+  if (scope === "global") return "global";
+  const id = (scopeId ?? "").trim();
+  return id ? `project:${id}` : "global";
+}
+
+interface CachedSwitchEntry {
+  entry: KillSwitchStateEntry | null;
+  expiresAt: number;
+}
+
+interface CachedSnapshotEntry {
+  snapshot: KillSwitchActiveSnapshot;
+  expiresAt: number;
+}
+
+interface ActiveRowsIndex {
+  global: KillSwitchStateEntry | null;
+  projects: Map<string, KillSwitchStateEntry>;
+  snapshot: KillSwitchActiveSnapshot;
+}
+
 /**
- * Wave 19（w19-kill-switch）：Agent 全局/项目级紧急停机闸。
+ * Agent 全局/项目级紧急停机闸（含 2s TTL 内存缓存 + 可选 Redis Pub/Sub 跨实例失效）。
  *
- * 读路径 `isPaused(scope?, scopeId?)` 给 runtime 每步前调用：
- *   - 无参（或不带 project scopeId）→ 只看 global 闸；
- *   - `isPaused("project", scopeId)` → global 闸 **优先**，global 未拉闸时再看该项目；
- *   - 任一命中 → true（`paused=true` 行即命中）。
+ * 读路径 `checkRuntimeAllowed(projectId?)` / `assertRuntimeAllowed(projectId?)` /
+ * `isPaused(scope?, scopeId?)` 供 runtime、controller、trigger、subagent 热路径调用：
+ *   - 优先查进程内 2s TTL 缓存（按 `global` 和 `project:<id>` 键控），命中零 DB 压力；
+ *   - global 闸 **优先**：global 拉闸时立即熔断所有项目；
+ *   - 并发 cache miss 合并为单次 DB 查询，并用 generation 防止读写交错导致的旧值回填。
  *
- * 写路径 `setSwitch` 用单条 `INSERT ... ON CONFLICT ("scope","scopeId") DO UPDATE`
- * （TypeORM repository.upsert）——不先 SELECT 再 save，没有读改写竞态；唯一约束
- * 保证同一 (scope, scopeId) 永远只有一行（global 的 scopeId 归一为空串）。
- * 同一操作重复提交幂等：重复写同一 (scope, scopeId) 只更新这一行、行数不变。
- *
- * 写操作通过 `@Optional() AuditService` 记 append-only 审计（缺席 fail-open，
- * 与既有模块同款；不影响闸本身的写入）。
+ * 写路径 `setSwitch` / `pause` / `resume` 用单条 `INSERT ... ON CONFLICT ("scope","scopeId")
+ * DO UPDATE` 落库后立刻清理本地缓存，并通过可选的 `KillSwitchCacheSyncService`
+ * 向 Redis Pub/Sub 广播失效（fail-open，不可用时退化为 2s TTL 兜底）。
  */
 @Injectable()
-export class AgentKillSwitchService {
+export class AgentKillSwitchService implements OnModuleInit {
   private readonly logger = new Logger(AgentKillSwitchService.name);
+  private readonly cache = new Map<string, CachedSwitchEntry>();
+  private snapshotCache: CachedSnapshotEntry | null = null;
+  private cacheGeneration = 0;
+  private inflightActiveLoad: Promise<RuntimeKillSwitch[]> | null = null;
 
   constructor(
     @InjectRepository(RuntimeKillSwitch)
     private readonly repo: Repository<RuntimeKillSwitch>,
     @Optional()
     private readonly audit: AuditService | null = null,
+    @Optional()
+    private readonly cacheSync: KillSwitchCacheSyncService | null = null,
   ) {}
+
+  onModuleInit(): void {
+    this.cacheSync?.bindHandlers({
+      onEvict: (key) => this.invalidateLocalCache(key),
+      onFlush: () => this.clearLocalCache(),
+    });
+  }
 
   /**
    * 当前闸状态：global 为 null 表示从未设置过全局闸（不是「没暂停」——
@@ -97,10 +165,87 @@ export class AgentKillSwitchService {
   }
 
   /**
+   * 批量活跃拉闸摘要（带 2s TTL 缓存），仅含当前生效（paused=true）的全局与项目闸，
+   * 供管理台顶部红条实时展示。
+   */
+  async getActiveSnapshot(): Promise<KillSwitchActiveSnapshot> {
+    const now = Date.now();
+    if (this.snapshotCache && now < this.snapshotCache.expiresAt) {
+      return this.cloneSnapshot(this.snapshotCache.snapshot);
+    }
+    const index = await this.refreshActiveCache();
+    return this.cloneSnapshot(index.snapshot);
+  }
+
+  /**
+   * 运行时热路径闸门判定：
+   *   - global 拉闸 → `{ allowed: false, scope: "global", reason, pausedAt }`
+   *   - 指定 projectId 拉闸 → `{ allowed: false, scope: "project:<id>", reason, pausedAt }`
+   *   - 均未拉闸 → `{ allowed: true }`
+   *
+   * 优先命中 2s TTL 进程内缓存，热路径零 DB 压力；底层 DB 读取失败时如实抛错。
+   */
+  async checkRuntimeAllowed(
+    projectId?: string | null,
+  ): Promise<KillSwitchRuntimeCheckResult> {
+    const normalizedProjectId =
+      typeof projectId === "string" ? projectId.trim() : "";
+    const now = Date.now();
+
+    const cachedGlobal = this.readCached("global", now);
+    if (cachedGlobal !== undefined) {
+      if (cachedGlobal?.paused === true) {
+        return this.blockedResult("global", cachedGlobal);
+      }
+      if (!normalizedProjectId) {
+        return { allowed: true };
+      }
+      const projectKey = killSwitchCacheKey("project", normalizedProjectId);
+      const cachedProject = this.readCached(projectKey, now);
+      if (cachedProject !== undefined) {
+        return cachedProject?.paused === true
+          ? this.blockedResult(projectKey, cachedProject)
+          : { allowed: true };
+      }
+    }
+
+    const index = await this.refreshActiveCache(
+      normalizedProjectId || undefined,
+    );
+    if (index.global?.paused === true) {
+      return this.blockedResult("global", index.global);
+    }
+    if (normalizedProjectId) {
+      const projectEntry = index.projects.get(normalizedProjectId);
+      if (projectEntry?.paused === true) {
+        return this.blockedResult(
+          killSwitchCacheKey("project", normalizedProjectId),
+          projectEntry,
+        );
+      }
+    }
+    return { allowed: true };
+  }
+
+  /**
+   * 便捷硬熔断闸门：命中停机闸时直接抛 503 AppError（`KILL_SWITCH_ACTIVE`）。
+   */
+  async assertRuntimeAllowed(projectId?: string | null): Promise<void> {
+    const verdict = await this.checkRuntimeAllowed(projectId);
+    if (!verdict.allowed) {
+      throw killSwitchError("KILL_SWITCH_ACTIVE", {
+        scope: verdict.scope ?? "global",
+        reason: verdict.reason ?? "紧急停机闸已开启",
+        pausedAt: verdict.pausedAt ?? "",
+      });
+    }
+  }
+
+  /**
    * 设置闸状态（upsert）。reason 必填（trim 后非空）。
    *
-   * 语义：`paused:true` 拉闸；`paused:false` 等价于恢复（也可走 `resume()`）。
-   * 写成功返回最新全量状态（与 getState() 同形）。
+   * 语义：`paused:true` 拉闸；`paused:false` 等价于恢复（也可走 `pause()` / `resume()`）。
+   * 落库后立刻清理本地缓存并广播 Redis 失效；写成功返回最新全量状态（与 getState() 同形）。
    */
   async setSwitch(
     input: SetKillSwitchInput,
@@ -121,6 +266,11 @@ export class AgentKillSwitchService {
         skipUpdateIfNoValuesChanged: false,
       },
     );
+
+    const cacheKey = killSwitchCacheKey(normalized.scope, normalized.scopeId);
+    this.invalidateLocalCache(cacheKey);
+    await this.cacheSync?.publishInvalidate(cacheKey);
+
     await this.writeAudit(viewer, KILL_SWITCH_SET_AUDIT_ACTION, {
       scope: normalized.scope,
       scopeId: normalized.scopeId || null,
@@ -131,31 +281,35 @@ export class AgentKillSwitchService {
   }
 
   /**
-   * 任一命中即 true（global 优先）：
-   *   - global 行 paused=true → 对所有调用都 true；
-   *   - 传入 `("project", scopeId)` 且该项目行 paused=true → true；
-   *   - 其余 → false。
-   *
-   * 只读、无副作用；每步前可调用（单次 find，表极小）。失败时抛错，由调用方
-   * 决定 fail-open/fail-closed（本方法不作 swallowing）。
+   * 任一命中即 true（global 优先），复用 2s TTL 本地缓存与跨实例失效通道。
    */
   async isPaused(
     scope: KillSwitchScope = "global",
     scopeId?: string | null,
   ): Promise<boolean> {
-    const active = await this.repo.find({ where: { paused: true } });
-    if (active.some((row) => row.scope === "global" && row.paused === true)) {
-      return true;
-    }
-    if (scope === "project") {
-      const id = (scopeId ?? "").trim();
-      if (!id) return false;
-      return active.some(
-        (row) =>
-          row.scope === "project" && row.scopeId === id && row.paused === true,
-      );
-    }
-    return false;
+    const targetProjectId = scope === "project" ? scopeId : null;
+    const verdict = await this.checkRuntimeAllowed(targetProjectId);
+    return !verdict.allowed;
+  }
+
+  /**
+   * 拉闸（= setSwitch paused:true 的显式入口，与 resume() 对称）。
+   */
+  async pause(
+    scope: KillSwitchScope,
+    scopeId: string | null | undefined,
+    viewer: AuthUser,
+    reason: string,
+  ): Promise<KillSwitchState> {
+    return this.setSwitch(
+      {
+        scope,
+        scopeId: scopeId ?? undefined,
+        paused: true,
+        reason,
+      },
+      viewer,
+    );
   }
 
   /**
@@ -179,7 +333,162 @@ export class AgentKillSwitchService {
     );
   }
 
+  /** 清理单个本地缓存键（`global` 或 `project:<id>`）；未传 key 时全清。 */
+  invalidateLocalCache(key?: string): void {
+    this.cacheGeneration += 1;
+    this.inflightActiveLoad = null;
+    this.snapshotCache = null;
+    if (!key) {
+      this.cache.clear();
+      return;
+    }
+    this.cache.delete(key);
+  }
+
+  /** 清空全部本地停机闸缓存（供 Redis 重连自愈或单测使用）。 */
+  clearLocalCache(): void {
+    this.invalidateLocalCache();
+  }
+
   // ── 内部 ──────────────────────────────────────────────────────────────
+
+  private blockedResult(
+    scope: string,
+    entry: KillSwitchStateEntry,
+  ): KillSwitchRuntimeCheckResult {
+    return {
+      allowed: false,
+      scope,
+      reason: entry.reason,
+      pausedAt: entry.at,
+    };
+  }
+
+  private readCached(
+    key: string,
+    now: number,
+  ): KillSwitchStateEntry | null | undefined {
+    const item = this.cache.get(key);
+    if (!item) return undefined;
+    if (now >= item.expiresAt) {
+      this.cache.delete(key);
+      return undefined;
+    }
+    return item.entry;
+  }
+
+  private writeCached(
+    key: string,
+    entry: KillSwitchStateEntry | null,
+    expiresAt: number,
+  ): void {
+    if (this.cache.size >= MAX_CACHE_ENTRIES && !this.cache.has(key)) {
+      this.evictStaleOrOldest(Date.now());
+    }
+    this.cache.set(key, { entry, expiresAt });
+  }
+
+  private evictStaleOrOldest(now: number): void {
+    for (const [k, v] of this.cache.entries()) {
+      if (now >= v.expiresAt) {
+        this.cache.delete(k);
+      }
+    }
+    if (this.cache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = this.cache.keys().next().value;
+      if (typeof oldestKey === "string") {
+        this.cache.delete(oldestKey);
+      }
+    }
+  }
+
+  private async loadActiveRows(): Promise<RuntimeKillSwitch[]> {
+    if (!this.inflightActiveLoad) {
+      const pending = this.repo
+        .find({ where: { paused: true } })
+        .finally(() => {
+          if (this.inflightActiveLoad === pending) {
+            this.inflightActiveLoad = null;
+          }
+        });
+      this.inflightActiveLoad = pending;
+    }
+    return this.inflightActiveLoad;
+  }
+
+  private async refreshActiveCache(
+    requestedProjectId?: string,
+  ): Promise<ActiveRowsIndex> {
+    const generation = this.cacheGeneration;
+    const rows = await this.loadActiveRows();
+    const now = Date.now();
+    const checkedAt = new Date(now).toISOString();
+
+    let globalEntry: KillSwitchStateEntry | null = null;
+    const projectMap = new Map<string, KillSwitchStateEntry>();
+    const activeProjects: KillSwitchProjectState[] = [];
+
+    for (const row of rows) {
+      if (row.paused !== true) continue;
+      if (row.scope === "global") {
+        if (globalEntry === null) {
+          globalEntry = this.toEntry(row);
+        }
+      } else if (row.scope === "project") {
+        const id = (row.scopeId ?? "").trim();
+        if (!id || projectMap.has(id)) continue;
+        const entry = this.toEntry(row);
+        projectMap.set(id, entry);
+        activeProjects.push({ scopeId: id, ...entry });
+      }
+    }
+    activeProjects.sort((a, b) => a.scopeId.localeCompare(b.scopeId));
+
+    const snapshot: KillSwitchActiveSnapshot = {
+      anyActive: globalEntry !== null || activeProjects.length > 0,
+      globalPaused: globalEntry !== null,
+      global: globalEntry,
+      activeProjects,
+      activeProjectCount: activeProjects.length,
+      checkedAt,
+    };
+
+    if (generation === this.cacheGeneration) {
+      const expiresAt = now + KILL_SWITCH_CACHE_TTL_MS;
+      for (const [cachedKey, cachedVal] of this.cache.entries()) {
+        if (cachedKey.startsWith("project:") && cachedVal.entry?.paused) {
+          const cachedId = cachedKey.slice("project:".length);
+          if (!projectMap.has(cachedId)) {
+            this.cache.delete(cachedKey);
+          }
+        }
+      }
+      this.writeCached("global", globalEntry, expiresAt);
+      for (const [id, entry] of projectMap.entries()) {
+        this.writeCached(killSwitchCacheKey("project", id), entry, expiresAt);
+      }
+      if (requestedProjectId && !projectMap.has(requestedProjectId)) {
+        this.writeCached(
+          killSwitchCacheKey("project", requestedProjectId),
+          null,
+          expiresAt,
+        );
+      }
+      this.snapshotCache = { snapshot, expiresAt };
+    }
+
+    return { global: globalEntry, projects: projectMap, snapshot };
+  }
+
+  private cloneSnapshot(
+    snapshot: KillSwitchActiveSnapshot,
+  ): KillSwitchActiveSnapshot {
+    return {
+      ...snapshot,
+      global: snapshot.global ? { ...snapshot.global } : null,
+      activeProjects: snapshot.activeProjects.map((item) => ({ ...item })),
+    };
+  }
 
   private normalizeInput(input: SetKillSwitchInput): {
     scope: KillSwitchScope;

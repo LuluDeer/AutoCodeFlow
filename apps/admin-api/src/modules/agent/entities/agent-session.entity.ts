@@ -161,6 +161,13 @@ export interface AgentBudget {
 })
 // Wave 41（r77 B-1）：按交接接收人反查可见会话（与迁移 1790000000376 逐字一致）。
 @Index("IDX_agent_sessions_assigned_to_user_id", ["assignedToUserId"])
+// PERF-05（迁移 1790000000411）：按发起人时间倒序列表 & 活跃会话巡检热路径。
+@Index("idx_agent_sessions_created_by_created_at", ["createdBy", "createdAt"], {
+  where: '"createdBy" IS NOT NULL',
+})
+@Index("idx_agent_sessions_active_updated_at", ["updatedAt"], {
+  where: `"status" IN ('pending', 'running', 'waiting_input')`,
+})
 export class AgentSession {
   @PrimaryGeneratedColumn("uuid")
   id: string;

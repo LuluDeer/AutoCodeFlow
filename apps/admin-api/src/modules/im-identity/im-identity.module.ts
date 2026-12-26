@@ -1,29 +1,52 @@
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { AuditModule } from "../audit/audit.module";
+import { NotificationModule } from "../notification/notification.module";
 import { UsersModule } from "../users/users.module";
 import { ProjectsModule } from "../project/projects.module";
+import { ChannelRouteRule } from "./entities/channel-route-rule.entity";
+import { ChannelSessionBinding } from "./entities/channel-session-binding.entity";
 import { ImIdentity } from "./entities/im-identity.entity";
+import { ChannelInboundRouterService } from "./channel-inbound-router.service";
+import { ChannelReceiptDispatcherService } from "./channel-receipt-dispatcher.service";
+import { ChannelRoutesController } from "./channel-routes.controller";
 import { ImIdentityService } from "./im-identity.service";
 import { ImIntakeService } from "./im-intake.service";
 import { ImIdentityController } from "./im-identity.controller";
 
 /**
- * N6：IM 身份绑定 + Intake 编排模块。依赖单向：本表 repo + UsersService（校验
- * 绑定目标真实存在）+ AuditService（写面落证）+ ProjectsModule（Intake 的
- * ProjectAccessService）。AuditService 在 service 内 @Optional，缺席时 fail-open
- * （单测内存替身无需装配审计）。Workbench 只以纯函数 preview-validator 复用，
- * 不 import WorkbenchModule（workbench 不反向依赖本模块，无循环）。
+ * N6 + W47-4（MA-F5）：IM 身份绑定 + Intake 编排 + 员工入站路由与终态回执模块。
+ *
+ * 依赖单向：本模块三张表（`im_identities` / `channel_route_rules` /
+ * `channel_session_bindings`）+ `UsersModule` + `AuditModule` + `ProjectsModule`
+ * + `NotificationModule`（回执默认渠道投递兜底）。
+ * 不反向 import `EmployeeModule` / `AgentModule`（通过 `EMPLOYEE_CHAT_DISPATCH_PORT`
+ * 端口解耦，避免模块环）；Workbench 只以纯函数 preview-validator 复用。
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([ImIdentity]),
+    TypeOrmModule.forFeature([
+      ImIdentity,
+      ChannelRouteRule,
+      ChannelSessionBinding,
+    ]),
     UsersModule,
     AuditModule,
     ProjectsModule,
+    NotificationModule,
   ],
-  controllers: [ImIdentityController],
-  providers: [ImIdentityService, ImIntakeService],
-  exports: [ImIdentityService, ImIntakeService],
+  controllers: [ImIdentityController, ChannelRoutesController],
+  providers: [
+    ImIdentityService,
+    ImIntakeService,
+    ChannelInboundRouterService,
+    ChannelReceiptDispatcherService,
+  ],
+  exports: [
+    ImIdentityService,
+    ImIntakeService,
+    ChannelInboundRouterService,
+    ChannelReceiptDispatcherService,
+  ],
 })
 export class ImIdentityModule {}

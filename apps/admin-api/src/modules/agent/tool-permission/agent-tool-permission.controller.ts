@@ -33,6 +33,8 @@ import {
 } from "./agent-tool-permission.service";
 import {
   CreateToolPermissionRuleDto,
+  EvaluateEffectiveToolPermissionDto,
+  EvaluateEffectiveToolPermissionResponseDto,
   EvaluateToolPermissionDto,
   ListToolPermissionRulesQueryDto,
   UpdateToolPermissionRuleDto,
@@ -46,7 +48,8 @@ import {
  *  - POST   /              → 新建（仅管理员）
  *  - PATCH  /:id           → 更新（仅管理员，字段缺省保留旧值）
  *  - DELETE /:id           → 删除（仅管理员）
- *  - POST   /evaluate      → dry-run 预览（不落库）
+ *  - POST   /evaluate           → dry-run 预览（不落库）
+ *  - POST   /evaluate-effective → 综合预览（工具权限表 + 员工版本 approvalPolicy + 边界硬约束）
  *
  * 权限：class 级 JwtAuthGuard + RolesGuard，读面放行 ADMIN/USER；写面方法级
  * `@Roles(UserRole.ADMIN)` 覆写为仅管理员。
@@ -111,12 +114,35 @@ export class AgentToolPermissionController {
   evaluate(
     @Body() dto: EvaluateToolPermissionDto,
   ): ToolPermissionPreviewResult {
+    const scope = {
+      scopeType: dto.scopeType,
+      scopeId: dto.scopeId,
+      ...(dto.projectId !== undefined ? { projectId: dto.projectId } : {}),
+      ...(dto.employeeId !== undefined ? { employeeId: dto.employeeId } : {}),
+      ...(dto.sessionId !== undefined ? { sessionId: dto.sessionId } : {}),
+    };
     return this.toolPermissions.preview(
       dto.ruleSet,
       dto.toolName,
       dto.args,
-      { scopeType: dto.scopeType, scopeId: dto.scopeId },
+      scope,
       dto.ruleContent,
     );
+  }
+
+  @Post("evaluate-effective")
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      "综合预览工具权限最终裁决（工具权限规则表 + 员工版本 approvalPolicy + 边界硬约束）",
+  })
+  @ApiOkResponse({
+    type: EvaluateEffectiveToolPermissionResponseDto,
+    description: "最终有效裁决结果及各策略层命中明细",
+  })
+  evaluateEffective(
+    @Body() dto: EvaluateEffectiveToolPermissionDto,
+  ): Promise<EvaluateEffectiveToolPermissionResponseDto> {
+    return this.toolPermissions.evaluateEffective(dto);
   }
 }

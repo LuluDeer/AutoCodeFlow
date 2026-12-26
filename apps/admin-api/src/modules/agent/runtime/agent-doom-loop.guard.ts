@@ -97,6 +97,9 @@ function reminderFor(level: DoomLoopLevel, count: number): string {
   }
 }
 
+/** 默认进程内会话状态上限（LRU 淘汰最久未用会话，防止异常中断会话永久滞留）。 */
+export const DOOM_LOOP_MAX_ENTRIES = 1024;
+
 /**
  * 会话级守卫。生产由 AgentModule 单例提供；纯状态、无 DB/Redis 依赖，
  * 单测可直接 new。
@@ -105,14 +108,38 @@ export class AgentDoomLoopGuard {
   private readonly counters = new Map<string, { key: string; count: number }>();
   /** W4-6：周期震荡检测用的近期调用指纹（有界环形历史）。 */
   private readonly history = new Map<string, LoopObservation[]>();
+  private readonly maxEntries: number;
   private static readonly HISTORY_LIMIT = 12;
+
+  constructor(maxEntries: number = DOOM_LOOP_MAX_ENTRIES) {
+    this.maxEntries =
+      Number.isFinite(maxEntries) && maxEntries > 0
+        ? Math.trunc(maxEntries)
+        : DOOM_LOOP_MAX_ENTRIES;
+  }
+
+  /** 当前滞留的会话数（有界性诊断口径）。 */
+  get size(): number {
+    return Math.max(this.counters.size, this.history.size);
+  }
+
+  private setBounded<V>(map: Map<string, V>, key: string, value: V): void {
+    // delete + set：把本次活跃会话移到队尾，实现按最近使用序淘汰。
+    map.delete(key);
+    map.set(key, value);
+    while (map.size > this.maxEntries) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
 
   /** 记一次工具调用；返回本次是否触发升级提醒。 */
   observe(sessionId: string, call: DoomLoopCall): DoomLoopVerdict {
     const key = canonicalCallKey(call.toolName, call.args);
     const previous = this.counters.get(sessionId);
     const count = previous?.key === key ? previous.count + 1 : 1;
-    this.counters.set(sessionId, { key, count });
+    this.setBounded(this.counters, sessionId, { key, count });
     const level = [...DOOM_LOOP_THRESHOLDS]
       .reverse()
       .find((threshold) => count >= threshold) as DoomLoopLevel | undefined;
@@ -129,7 +156,7 @@ export class AgentDoomLoopGuard {
     const nextHistory = [...prior, obs].slice(
       -AgentDoomLoopGuard.HISTORY_LIMIT,
     );
-    this.history.set(sessionId, nextHistory);
+    this.setBounded(this.history, sessionId, nextHistory);
     const cycle = detectLoopCycle(
       nextHistory,
       readContextGuardConfig().cycleMinRepeats,

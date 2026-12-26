@@ -50,6 +50,8 @@ import { ChannelConfigStore } from "../../notification/channel-config.store";
 import { AgentToolCall } from "../entities/agent-tool-call.entity";
 import { AgentStep } from "../entities/agent-step.entity";
 import { AgentSession } from "../entities/agent-session.entity";
+// W44-2：对外通知出站护栏（复用模块级端口，无模块环；未装配即放行）。
+import { screenExternalNotifyOutbound } from "../runtime/agent-outbound-guardrail.helper";
 // Phase 1 切片 3b-2：employee_run 的受控外发（notify.send）必须先过员工能力求值。
 // 只 import 服务类（不做模块级依赖），运行期经 ModuleRef 惰性解析，保持 AgentModule
 // 不 import EmployeeModule 的单向依赖（EmployeeModule → AgentModule，见模块头注）。
@@ -121,6 +123,27 @@ import {
   executePresentTool,
   lookupPresentTurnSeq,
 } from "../deliverables/deliverables.tool-handler";
+import { AgentAttachmentsService } from "../attachments/agent-attachments.service";
+import {
+  READ_ATTACHMENT_TOOL_NAME,
+  bindAttachmentTools,
+} from "../attachments/read-attachment.tool-handler";
+import { WebSearchService } from "../web-search/web-search.service";
+import {
+  WEB_SEARCH_TOOL_NAME,
+  executeWebSearchTool,
+} from "../web-search/web-search-tool.handler";
+import { AgentSpillService } from "../spill/spill.service";
+import {
+  READ_SPILL_TOOL_NAME,
+  bindReadSpillTool,
+} from "../spill/spill-tool-handler";
+import { AskUserService } from "../ask-user/ask-user.service";
+import {
+  ASK_USER_TOOL_NAME,
+  bindAskUserTool,
+} from "../ask-user/ask-user.tool-handler";
+import { McpHealthMonitorService } from "../../mcp-client/mcp-health-monitor.service";
 
 /** 会话 createdBy 的用户主体前缀（与 private-memory-context 逐字一致，那边未导出）。 */
 const USER_PRINCIPAL_PREFIX = "user:";
@@ -234,7 +257,9 @@ export class ToolBinderService implements OnModuleInit {
     this.bindMemoryTools();
     // Wave 38 · W38-1：每轮交付物声明（present；两个员工面白名单 + 能力投影）。
     this.bindDeliverablesTools();
-    // R40-W2：入站 MCP 桥接（list_mcp_tools / call_mcp_tool）。
+    // Wave 44–47：附件回读 / 受控 Web 检索 / 溢写回读 / 交互提问（均经 ModuleRef 惰性解析）。
+    this.bindEnterpriseReadTools();
+    // R40-W2：入站 MCP 桥接（list_mcp_tools / call_mcp_tool / describe_mcp_tool）。
     this.bindMcpClientTools();
     // W3-3：会话内子代理（spawn_subagent / control_subagent）。
     this.bindAutonomyTools();
@@ -1444,12 +1469,13 @@ export class ToolBinderService implements OnModuleInit {
       const mcp = this.resolveAdjacent(McpClientService, "list_mcp_tools");
       const serverId =
         typeof args.serverId === "string" ? args.serverId : undefined;
+      const query = typeof args.query === "string" ? args.query : undefined;
       // Wave 33 · C02：按 grant 过滤。端口未装配 ⇒ note 缺省、listing 原样
       // （逐字等于改造前）。端口返回 null 与「未装配」同义；返回 [] 才是全拒。
       const filtered = await filterMcpToolListingByGrants({
         port: this.mcpToolGrantPort(),
         ctx,
-        listing: await mcp.listAgentTools(serverId),
+        listing: await mcp.listAgentTools(serverId, query),
       });
       return filtered.note
         ? { ...filtered.listing, note: filtered.note }
@@ -1480,6 +1506,34 @@ export class ToolBinderService implements OnModuleInit {
       const subject = await this.resolveMcpCallSubject(ctx);
       return mcp.callAgentTool(serverId, toolName, toolArgs, subject);
     });
+    this.api.register("describe_mcp_tool", async (args) => {
+      const monitor = this.resolveAdjacent(
+        McpHealthMonitorService,
+        "describe_mcp_tool",
+      );
+      const serverId = typeof args.serverId === "string" ? args.serverId : "";
+      const toolName = typeof args.toolName === "string" ? args.toolName : "";
+      return monitor.describeCachedTool(serverId, toolName);
+    });
+  }
+
+  private bindEnterpriseReadTools(): void {
+    bindAttachmentTools(this.api, () =>
+      this.resolveAdjacent(AgentAttachmentsService, READ_ATTACHMENT_TOOL_NAME),
+    );
+    this.api.register(WEB_SEARCH_TOOL_NAME, (args, ctx) => {
+      const service = this.resolveAdjacent(
+        WebSearchService,
+        WEB_SEARCH_TOOL_NAME,
+      );
+      return executeWebSearchTool(service, args, ctx);
+    });
+    bindReadSpillTool(this.api, () =>
+      this.resolveAdjacent(AgentSpillService, READ_SPILL_TOOL_NAME),
+    );
+    bindAskUserTool(this.api, () =>
+      this.resolveAdjacent(AskUserService, ASK_USER_TOOL_NAME),
+    );
   }
 
   /**
@@ -1700,11 +1754,23 @@ export class ToolBinderService implements OnModuleInit {
         typeof args.label === "string" && args.label.trim()
           ? args.label.trim()
           : undefined;
+      const announceMode =
+        args.announceMode === "each" || args.announceMode === "barrier"
+          ? args.announceMode
+          : undefined;
+      const batchId =
+        typeof args.batchId === "string" && args.batchId.trim()
+          ? args.batchId.trim()
+          : undefined;
       const subagents = this.resolveAdjacent(
         AgentSubagentService,
         "spawn_subagent",
       );
-      return subagents.spawn(sessionId, { task, label }, undefined);
+      return subagents.spawn(
+        sessionId,
+        { task, label, announceMode, batchId },
+        undefined,
+      );
     });
 
     this.api.register("control_subagent", async (args, ctx) => {
@@ -1872,10 +1938,27 @@ export class ToolBinderService implements OnModuleInit {
         throw new Error("notify.send: 通知服务未装配（内部装配错误）");
       }
 
+      // ⑤b 出站方向护栏（W44-2）：先评估后截断标题，防止敏感凭据被截断漏判；
+      //     未装配出站护栏端口时无痛透传原文。
+      const guarded = await screenExternalNotifyOutbound({
+        title,
+        content,
+        sessionId: ctx?.sessionId ?? null,
+        userId: session?.createdBy ?? null,
+        source: "tool:notify.send",
+      });
+      if (guarded.blocked) {
+        throw new Error(`notify.send: ${guarded.content}`);
+      }
+      const safeTitle =
+        guarded.title.length > 80
+          ? `${guarded.title.slice(0, 77)}...`
+          : guarded.title;
+
       // ⑥ 复用既有通知服务：不传 webhookUrl / 收件人，渠道只来自 eligible。
       await notifications.notify(
-        title.length > 80 ? `${title.slice(0, 77)}...` : title,
-        content,
+        safeTitle,
+        guarded.content,
         level,
         undefined,
         eligible,

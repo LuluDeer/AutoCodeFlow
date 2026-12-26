@@ -9,6 +9,7 @@ import { OrchestrationBrainDecisionAdapter } from "./adapters/orchestration-brai
 import { CheckpointController } from "./checkpoint/checkpoint.controller";
 import { NodeRuntimeService } from "./dispatch/node-runtime.service";
 import { OrchestrationDispatchService } from "./dispatch/orchestration-dispatch.service";
+import { OrchestrationEdgeAdvancerService } from "./dispatch/orchestration-edge-advancer.service";
 import { OrchestrationRunPromoterService } from "./dispatch/orchestration-run-promoter.service";
 import { OrchestrationRetrySweepService } from "./intervention/orchestration-retry-sweep.service";
 import { OrchestrationInterventionService } from "./intervention/orchestration-intervention.service";
@@ -33,6 +34,8 @@ import { OrchestrationNode } from "./entities/orchestration-node.entity";
 import { OrchestrationNodeRun } from "./entities/orchestration-node-run.entity";
 import { OrchestrationRun } from "./entities/orchestration-run.entity";
 import { OrchestrationTraceSpan } from "./entities/orchestration-trace-span.entity";
+import { OrchestrationGraphToolsController } from "./graph-tools/orchestration-graph-tools.controller";
+import { OrchestrationGraphToolsService } from "./graph-tools/orchestration-graph-tools.service";
 import { OrchestrationGraphController } from "./orchestration-graph.controller";
 import { OrchestrationInterventionController } from "./orchestration-intervention.controller";
 import { OrchestrationNodeGateController } from "./orchestration-node-gate.controller";
@@ -101,6 +104,7 @@ import { WaitEventTransportAdapter } from "./transport/wait-event-transport.adap
     ]),
   ],
   controllers: [
+    OrchestrationGraphToolsController,
     OrchestrationGraphController,
     OrchestrationRunController,
     RunOverviewController,
@@ -122,6 +126,8 @@ import { WaitEventTransportAdapter } from "./transport/wait-event-transport.adap
     AgentCheckpointService,
     NodeRuntimeService,
     OrchestrationDispatchService,
+    OrchestrationEdgeAdvancerService,
+    OrchestrationGraphToolsService,
     OrchestrationJoinService,
     OrchestrationInterventionService,
     OrchestrationBrainDecisionAdapter,
@@ -164,6 +170,8 @@ import { WaitEventTransportAdapter } from "./transport/wait-event-transport.adap
     OrchestrationService,
     AgentCheckpointService,
     NodeRuntimeService,
+    OrchestrationEdgeAdvancerService,
+    OrchestrationGraphToolsService,
     OrchestrationJoinService,
     OrchestrationInterventionService,
     AgentNodeCompletionService,

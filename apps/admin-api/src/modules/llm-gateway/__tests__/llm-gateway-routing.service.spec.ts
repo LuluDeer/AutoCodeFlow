@@ -4,7 +4,9 @@ import type { SystemConfigService } from "../../config/config.service";
 import { SystemConfig } from "../../config/entities/system-config.entity";
 import {
   LlmGatewayRoutingService,
+  stickyRedisKey,
   validateCapabilityKey,
+  type StickyBindingRedisPort,
 } from "../llm-gateway-routing.service";
 
 const caps = "llmGateway.capabilities";
@@ -25,12 +27,13 @@ function setup(withRegistry = false) {
   const findOne = jest.fn(async (key: string) =>
     Object.assign(new SystemConfig(), { key, value: store.get(key) }),
   );
+  const upsert = jest.fn(async (dto: { key: string; value?: string }) => {
+    store.set(dto.key, dto.value ?? "");
+    return Object.assign(new SystemConfig(), dto);
+  });
   const config: Pick<SystemConfigService, "findOne" | "upsert"> = {
     findOne,
-    async upsert(dto) {
-      store.set(dto.key, dto.value ?? "");
-      return Object.assign(new SystemConfig(), dto);
-    },
+    upsert,
   };
   const listProviderViews = jest.fn<Registry, []>();
   const registry: Pick<AiService, "listProviderViews"> = { listProviderViews };
@@ -38,7 +41,7 @@ function setup(withRegistry = false) {
     config as SystemConfigService,
     withRegistry ? (registry as AiService) : undefined,
   );
-  return { service, store, findOne, listProviderViews };
+  return { service, store, findOne, upsert, listProviderViews };
 }
 
 describe("LlmGatewayRoutingService 能力筛选", () => {
@@ -142,26 +145,25 @@ describe("LlmGatewayRoutingService 粘性路由", () => {
     jest.restoreAllMocks();
   });
 
-  it("保存清理失效项，默认 TTL 30 分钟；覆盖后原 key 不可复用且到期即时失效", async () => {
-    const { service, store } = setup();
-    const kept = { ...target, apiKeyId: 1, expiresAt: now + 5000 };
-    store.set(
-      bindings,
-      JSON.stringify({
-        kept,
-        expired: { ...kept, expiresAt: now },
-        bad: { ...kept, model: "" },
-        missing: {},
-        invalid: { ...kept, expiresAt: "forever" },
-      }),
-    );
+  it("Redis 缺席时退化为有界内存 Map：不写 system_configs、默认 TTL 30 分钟、按 apiKeyId 隔离且到期即时失效", async () => {
+    const { service, store, upsert } = setup();
     await service.saveBinding("s", 2, target, null);
-    expect(JSON.parse(store.get(bindings)!)).toEqual({
-      kept,
-      s: { ...target, apiKeyId: 2, expiresAt: now + 1800000 },
+    expect(upsert).not.toHaveBeenCalled();
+    expect(store.get(bindings)).toBeUndefined();
+    await expect(service.resolveSticky("s", 2)).resolves.toEqual({
+      ...target,
+      apiKeyId: 2,
+      expiresAt: now + 1800000,
     });
+    await expect(service.resolveSticky("s", 99)).resolves.toBeNull();
+
+    // 另一 apiKeyId 同 stickyKey 互不覆盖；小数 TTL 向下取整且边界即刻失效
     await service.saveBinding("s", 3, target, 2.9);
-    await expect(service.resolveSticky("s", 2)).resolves.toBeNull();
+    await expect(service.resolveSticky("s", 2)).resolves.toEqual({
+      ...target,
+      apiKeyId: 2,
+      expiresAt: now + 1800000,
+    });
     await expect(service.resolveSticky("s", 3)).resolves.toEqual({
       ...target,
       apiKeyId: 3,
@@ -169,6 +171,83 @@ describe("LlmGatewayRoutingService 粘性路由", () => {
     });
     jest.mocked(Date.now).mockReturnValue(now + 2000);
     await expect(service.resolveSticky("s", 3)).resolves.toBeNull();
+  });
+
+  it("Redis 在场时使用单键 acf:llm-gw:sticky:<apiKeyId>:<stickyKey> + 原生 EX TTL，零 system_configs 写锁", async () => {
+    const { service, upsert } = setup();
+    const redisStore = new Map<string, { value: string; ttl: number }>();
+    const redis: StickyBindingRedisPort = {
+      get: jest.fn(async (key: string) => redisStore.get(key)?.value ?? null),
+      set: jest.fn(
+        async (key: string, value: string, _mode: "EX", ttl: number) => {
+          redisStore.set(key, { value, ttl });
+          return "OK";
+        },
+      ),
+    };
+    service.setRedis(redis);
+
+    await service.saveBinding("s:conv-1", 7, target, 120);
+    const expectedKey = stickyRedisKey(7, "s:conv-1");
+    expect(expectedKey).toBe("acf:llm-gw:sticky:7:s:conv-1");
+    expect(redis.set).toHaveBeenCalledWith(
+      expectedKey,
+      JSON.stringify({
+        apiKeyId: 7,
+        providerId: target.providerId,
+        model: target.model,
+        expiresAt: now + 120_000,
+      }),
+      "EX",
+      120,
+    );
+    expect(upsert).not.toHaveBeenCalled();
+
+    await expect(service.resolveSticky("s:conv-1", 7)).resolves.toEqual({
+      ...target,
+      apiKeyId: 7,
+      expiresAt: now + 120_000,
+    });
+    expect(redis.get).toHaveBeenCalledWith(expectedKey);
+    await expect(service.resolveSticky("s:conv-1", 8)).resolves.toBeNull();
+  });
+
+  it("Redis 读写异常时优雅退化为有界内存 Map，不抛错也不写 system_configs", async () => {
+    const { service, upsert } = setup();
+    const failingRedis: StickyBindingRedisPort = {
+      get: jest.fn(async () => {
+        throw new Error("redis down");
+      }),
+      set: jest.fn(async () => {
+        throw new Error("redis down");
+      }),
+    };
+    service.setRedis(failingRedis);
+
+    await service.saveBinding("s:fallback", 5, target, 60);
+    expect(upsert).not.toHaveBeenCalled();
+    await expect(service.resolveSticky("s:fallback", 5)).resolves.toEqual({
+      ...target,
+      apiKeyId: 5,
+      expiresAt: now + 60_000,
+    });
+  });
+
+  it("有界内存 Map 超过 maxSize=2000 时驱逐最老条目，防止内存无界增长", async () => {
+    const { service } = setup();
+    const max = LlmGatewayRoutingService.LOCAL_STICKY_MAX_SIZE;
+    for (let i = 0; i < max + 5; i += 1) {
+      await service.saveBinding(`k-${i}`, 1, target, 600);
+    }
+    // 最老的 5 条已被驱逐，最新条目仍命中
+    await expect(service.resolveSticky("k-0", 1)).resolves.toBeNull();
+    await expect(service.resolveSticky("k-4", 1)).resolves.toBeNull();
+    await expect(
+      service.resolveSticky(`k-${max + 4}`, 1),
+    ).resolves.toMatchObject({
+      ...target,
+      apiKeyId: 1,
+    });
   });
 
   type Provider = Awaited<Registry>["providers"][number];

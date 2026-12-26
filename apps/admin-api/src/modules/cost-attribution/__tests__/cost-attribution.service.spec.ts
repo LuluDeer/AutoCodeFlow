@@ -443,6 +443,294 @@ describe("CostAttributionService", () => {
       response: { errorCode: "COST_ATTRIBUTION_INVALID_GROUP_BY" },
     });
   });
+
+  describe("PERF-01 查询与内存优化", () => {
+    it("team / employee 维度跳过 projects / project_members / tasks；project 维度 tasks 用 DISTINCT 且无序行仍确定性等分", async () => {
+      const dsTeam = makeDataSource();
+      const queryTeam = dsTeam.query as unknown as jest.Mock;
+      await new CostAttributionService(dsTeam).aggregate({ groupBy: "team" });
+      const teamSqls = queryTeam.mock.calls.map(([s]: [string]) => s);
+      expect(teamSqls.some((s) => s.includes('FROM "projects"'))).toBe(false);
+      expect(teamSqls.some((s) => s.includes('FROM "project_members"'))).toBe(
+        false,
+      );
+      expect(teamSqls.some((s) => s.includes('FROM "tasks"'))).toBe(false);
+
+      const dsEmp = makeDataSource();
+      const queryEmp = dsEmp.query as unknown as jest.Mock;
+      await new CostAttributionService(dsEmp).aggregate({
+        groupBy: "employee",
+      });
+      const empSqls = queryEmp.mock.calls.map(([s]: [string]) => s);
+      expect(empSqls.some((s) => s.includes('FROM "projects"'))).toBe(false);
+      expect(empSqls.some((s) => s.includes('FROM "project_members"'))).toBe(
+        false,
+      );
+      expect(empSqls.some((s) => s.includes('FROM "tasks"'))).toBe(false);
+
+      // project 维度：tasks 使用 SELECT DISTINCT 且不带 ORDER BY，内存确定性排序保证余数分配稳定
+      const queryProj = jest.fn(async (sql: string): Promise<unknown> => {
+        if (sql.includes('FROM "llm_gateway_call_logs"')) {
+          return [
+            {
+              apiKeyId: 1,
+              modelResolved: "m-priced",
+              promptTokens: 1_000,
+              completionTokens: 100,
+              createdAt: "2026-12-15T10:00:00Z",
+            },
+          ];
+        }
+        if (sql.includes('FROM "api_keys"')) return [{ id: 1, userId: 7 }];
+        if (sql.includes('FROM "users"')) return [{ id: 7, username: "alice" }];
+        if (sql.includes('FROM "projects"')) {
+          return [
+            { id: "p-1", name: "Atlas" },
+            { id: "p-2", name: "Beacon" },
+            { id: "p-3", name: "Comet" },
+          ];
+        }
+        if (sql.includes('FROM "project_members"')) return [];
+        if (sql.includes('FROM "tasks"')) {
+          // 刻意乱序返回，验证内存排序后的确定性余数分配
+          return [
+            { ownerUserId: 7, projectId: "p-3" },
+            { ownerUserId: 7, projectId: "p-1" },
+            { ownerUserId: 7, projectId: "p-2" },
+          ];
+        }
+        if (sql.includes('FROM "model_prices"')) {
+          return [
+            {
+              model: "m-priced",
+              inputMicroUsdPer1k: 1_000,
+              outputMicroUsdPer1k: 1_000,
+              effectiveFrom: "2026-12-01T00:00:00Z",
+            },
+          ];
+        }
+        return [];
+      });
+      const res = await new CostAttributionService({
+        query: queryProj,
+      } as unknown as import("typeorm").DataSource).aggregate({
+        groupBy: "project",
+      });
+      const tasksSql = queryProj.mock.calls
+        .map(([s]: [string]) => s)
+        .find((s) => s.includes('FROM "tasks"'));
+      expect(tasksSql).toContain('SELECT DISTINCT "ownerUserId", "projectId"');
+      expect(tasksSql).not.toContain("ORDER BY");
+      const byKey = new Map(res.items.map((i) => [i.key, i]));
+      expect(byKey.get("p-1")?.costMicroUsd).toBe("367");
+      expect(byKey.get("p-2")?.costMicroUsd).toBe("367");
+      expect(byKey.get("p-3")?.costMicroUsd).toBe("366");
+    });
+
+    it("source=both 时 agent_steps 与 llm_gateway_call_logs 并行执行", async () => {
+      let agentStepsStarted = false;
+      let logsStartedBeforeStepsSettled = false;
+      let releaseSteps!: () => void;
+      const stepsGate = new Promise<void>((resolve) => {
+        releaseSteps = resolve;
+      });
+
+      const query = jest.fn(async (sql: string): Promise<unknown> => {
+        if (sql.includes('FROM "agent_steps"')) {
+          agentStepsStarted = true;
+          await stepsGate;
+          return [
+            {
+              costMicroUsd: "3000",
+              tokensIn: 500,
+              tokensOut: 100,
+              stepCount: 2,
+              createdBy: "user:alice",
+            },
+          ];
+        }
+        if (sql.includes('FROM "llm_gateway_call_logs"')) {
+          // 此时 agent_steps 尚未 resolve，证明两条主查询真正并行而非串行等待
+          logsStartedBeforeStepsSettled = agentStepsStarted;
+          releaseSteps();
+          return [
+            {
+              apiKeyId: 1,
+              callCount: 1,
+              pricedCalls: 1,
+              unpricedCalls: 0,
+              promptTokens: 1_000,
+              completionTokens: 200,
+              cachedInputTokens: 0,
+              cacheWriteTokens: 0,
+              costMicroUsd: "5000",
+              cacheSavingsMicroUsd: "0",
+            },
+          ];
+        }
+        if (sql.includes('FROM "api_keys"')) return [{ id: 1, userId: 7 }];
+        if (sql.includes('FROM "users"')) {
+          return [{ id: 7, username: "alice", department: "平台" }];
+        }
+        if (sql.includes('FROM "model_prices"')) {
+          return [
+            {
+              model: "m-priced",
+              inputMicroUsdPer1k: 1_000,
+              outputMicroUsdPer1k: 1_000,
+              effectiveFrom: "2026-12-01T00:00:00Z",
+            },
+          ];
+        }
+        return [];
+      });
+
+      const res = await new CostAttributionService({
+        query,
+      } as unknown as import("typeorm").DataSource).aggregate({
+        groupBy: "team",
+        source: "both",
+        from: "2026-12-01",
+        to: "2026-12-31",
+      });
+
+      expect(logsStartedBeforeStepsSettled).toBe(true);
+      expect(res.summary).toMatchObject({
+        totalCostMicroUsd: "5000",
+        totalAgentStepCostMicroUsd: "3000",
+        reconciliationDeltaMicroUsd: "2000",
+      });
+      expect(res.items[0]).toMatchObject({
+        key: "team:平台",
+        calls: 1,
+        costMicroUsd: "5000",
+        agentStepCostMicroUsd: "3000",
+        agentStepCount: 2,
+      });
+    });
+
+    it("无阶梯价走 SQL 聚合路径（含多时间切片与大额 bigint/缓存节省）；存在窗内阶梯价自动切换有界分批流式路径", async () => {
+      // 1) 无阶梯价 + 窗内存在 2 个单价版本 → 走多切片 SQL 聚合路径
+      const multiSliceQuery = jest.fn(
+        async (sql: string, _params?: unknown[]): Promise<unknown> => {
+          if (sql.includes('FROM "llm_gateway_call_logs"')) {
+            return [
+              {
+                apiKeyId: 1,
+                callCount: 2,
+                pricedCalls: 2,
+                unpricedCalls: 0,
+                promptTokens: 100_000,
+                completionTokens: 2_000,
+                cachedInputTokens: 80_000,
+                cacheWriteTokens: 0,
+                costMicroUsd: "9200000000000114000",
+                cacheSavingsMicroUsd: "216000",
+              },
+            ];
+          }
+          if (sql.includes('FROM "api_keys"')) return [{ id: 1, userId: 7 }];
+          if (sql.includes('FROM "users"'))
+            return [{ id: 7, username: "alice" }];
+          if (sql.includes('FROM "model_prices"')) {
+            return [
+              {
+                provider: "openai",
+                model: "gpt-4o",
+                inputMicroUsdPer1k: 5_000,
+                outputMicroUsdPer1k: 15_000,
+                effectiveFrom: "2026-06-01T00:00:00Z",
+              },
+              {
+                provider: "openai",
+                model: "gpt-4o",
+                inputMicroUsdPer1k: 2_500,
+                outputMicroUsdPer1k: 10_000,
+                effectiveFrom: "2026-01-01T00:00:00Z",
+              },
+            ];
+          }
+          return [];
+        },
+      );
+      const aggRes = await new CostAttributionService({
+        query: multiSliceQuery,
+      } as unknown as import("typeorm").DataSource).aggregate({
+        groupBy: "employee",
+        from: "2026-01-01",
+        to: "2026-12-31",
+      });
+      const logCall = multiSliceQuery.mock.calls.find(([s]) =>
+        s.includes('FROM "llm_gateway_call_logs"'),
+      );
+      expect(logCall?.[0]).toContain('GROUP BY "apiKeyId"');
+      expect(logCall?.[0]).toContain("slices(slice_idx, from_ts, to_ts");
+      expect(aggRes.summary).toEqual({
+        totalCostMicroUsd: "9200000000000114000",
+        totalCalls: 2,
+        unpricedCalls: 0,
+        unpricedCoverage: 0,
+        amountIsLowerBound: false,
+        cachedInputTokens: 80_000,
+        cacheHitRate: 0.8,
+        cacheSavingsMicroUsd: "216000",
+      });
+
+      // 2) 窗内生效价格含 tieredPricing → 自动回落有界分批逐行路径并精确算阶梯价
+      const tieredQuery = jest.fn(async (sql: string): Promise<unknown> => {
+        if (sql.includes('FROM "llm_gateway_call_logs"')) {
+          return [
+            {
+              id: "log-1",
+              apiKeyId: 1,
+              modelResolved: "anthropic/claude-sonnet",
+              promptTokens: 150_000,
+              completionTokens: 1_000,
+              cachedInputTokens: 0,
+              cacheWriteTokens: 0,
+              createdAt: "2026-12-15T10:00:00Z",
+            },
+          ];
+        }
+        if (sql.includes('FROM "api_keys"')) return [{ id: 1, userId: 7 }];
+        if (sql.includes('FROM "users"')) return [{ id: 7, username: "alice" }];
+        if (sql.includes('FROM "model_prices"')) {
+          return [
+            {
+              provider: "anthropic",
+              model: "claude-sonnet",
+              inputMicroUsdPer1k: 3_000,
+              outputMicroUsdPer1k: 15_000,
+              tieredPricing: [
+                {
+                  minInputTokens: 128_000,
+                  inputMicroUsdPer1k: 6_000,
+                  outputMicroUsdPer1k: 22_500,
+                },
+              ],
+              effectiveFrom: "2026-12-01T00:00:00Z",
+            },
+          ];
+        }
+        return [];
+      });
+      const tieredRes = await new CostAttributionService({
+        query: tieredQuery,
+      } as unknown as import("typeorm").DataSource).aggregate({
+        groupBy: "employee",
+        from: "2026-12-01",
+        to: "2026-12-31",
+      });
+      const tieredLogSql = tieredQuery.mock.calls
+        .map(([s]: [string]) => s)
+        .find((s) => s.includes('FROM "llm_gateway_call_logs"'));
+      expect(tieredLogSql).not.toContain('GROUP BY "apiKeyId"');
+      expect(tieredLogSql).toContain("LIMIT $4");
+      expect(tieredLogSql).not.toContain("reasoningTokens");
+      // 150k >= 128k 命中二档：150*6000 + 1*22500 = 922_500
+      expect(tieredRes.summary.totalCostMicroUsd).toBe("922500");
+    });
+  });
 });
 
 describe("CostAttributionSnapshotService", () => {

@@ -33,11 +33,48 @@ describe("Wave 19 · KillSwitchController 权限声明", () => {
       Reflect.getMetadata(ROLES_KEY, KillSwitchController.prototype.getState),
     ).toBeUndefined();
     expect(
+      Reflect.getMetadata(
+        ROLES_KEY,
+        KillSwitchController.prototype.getActiveSnapshot,
+      ),
+    ).toBeUndefined();
+    expect(
+      Reflect.getMetadata(
+        PATH_METADATA,
+        KillSwitchController.prototype.getActiveSnapshot,
+      ),
+    ).toBe("active");
+    expect(
       Reflect.getMetadata(ROLES_KEY, KillSwitchController.prototype.setSwitch),
     ).toEqual([UserRole.ADMIN]);
     expect(
       Reflect.getMetadata(ROLES_KEY, KillSwitchController.prototype.resume),
     ).toEqual([UserRole.ADMIN]);
+  });
+
+  it("GET active 委托 getActiveSnapshot 返回生效摘要", async () => {
+    const snapshot = {
+      anyActive: true,
+      globalPaused: true,
+      global: {
+        paused: true,
+        reason: "事故",
+        by: "root",
+        at: "2026-01-01T00:00:00.000Z",
+      },
+      activeProjects: [],
+      activeProjectCount: 0,
+      checkedAt: "2026-01-01T00:00:01.000Z",
+    };
+    const fake = {
+      setSwitch: jest.fn(),
+      getState: jest.fn(),
+      getActiveSnapshot: jest.fn(async () => snapshot),
+      resume: jest.fn(),
+    };
+    const controller = new KillSwitchController(fake as never);
+    await expect(controller.getActiveSnapshot()).resolves.toEqual(snapshot);
+    expect(fake.getActiveSnapshot).toHaveBeenCalledTimes(1);
   });
 
   it("非 ADMIN 调 setSwitch → KILL_SWITCH_ADMIN_ONLY 403（handler 内 assertAdmin）", async () => {

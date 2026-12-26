@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
@@ -8,29 +8,80 @@ import {
   computePolicyGeneration,
   currentPolicySnapshot,
 } from "../workbench/preview-validator";
+import { ChannelInboundRouterService } from "./channel-inbound-router.service";
 import type { ImIntakeDto, ImIntakeResultDto } from "./dto/im-intake.dto";
+import {
+  CHANNEL_ROUTE_PLATFORMS,
+  type ChannelRoutePlatform,
+} from "./entities/channel-route-rule.entity";
 import { ImIdentityService } from "./im-identity.service";
 import { scanImMessage, type ImInjectionScanResult } from "./injection-guard";
 
+const MAX_EXTERNAL_ID_LEN = 160;
+
 /**
- * N6 · IM 一等入口 Intake 编排核心。
+ * 可选通道上下文扩展：兼容既有 `ImIntakeDto`，同时支持上层/webhook 透传群聊与线程 ID
+ * 以精确命中 `channel_route_rules` 并复用线程绑定会话。
+ */
+export type ImIntakeChannelInput = ImIntakeDto & {
+  externalChatId?: string;
+  externalThreadId?: string;
+  chatId?: string;
+  threadId?: string;
+};
+
+/** 命中 `employee_chat` 路由规则后附带的双向员工对话派发结果。 */
+export interface ImIntakeRouteDispatchResult {
+  mode: "employee_chat";
+  action: "dispatched" | "dispatch_port_unwired";
+  routeRuleId: string | null;
+  employeeId: string | null;
+  sessionId: string | null;
+  reusedSession: boolean;
+  dispatchStatus: string | null;
+  externalChatId: string;
+  externalThreadId: string;
+}
+
+/** 保持与 `ImIntakeResultDto` 完全兼容，仅在命中 `employee_chat` 路由时附带 `routeDispatch`。 */
+export type ImIntakeServiceResult = ImIntakeResultDto & {
+  routeDispatch?: ImIntakeRouteDispatchResult;
+};
+
+function normalizeOptionalExternalId(raw: string | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, MAX_EXTERNAL_ID_LEN);
+}
+
+function isChannelRoutePlatform(
+  platform: string,
+): platform is ChannelRoutePlatform {
+  return (CHANNEL_ROUTE_PLATFORMS as readonly string[]).includes(platform);
+}
+
+/**
+ * N6 + W47-4 · IM 一等入口 Intake 编排核心。
  *
  * 一条已验签的 IM 消息 → 注入扫描 → 身份解析与绑定校验 → ProjectRole 校验 →
- * 生成方案卡预览（或 fail-closed 拒绝）。四步顺序固定，任一步失败立即抛
- * AppError，不进入后续、不部分执行、不落 SOP / activation（提交仍走 workbench）。
+ * 方案卡预览；若注入了 `ChannelInboundRouterService` 且命中 `employee_chat`
+ * 路由规则，则进一步派发双向员工对话并返回 `routeDispatch`；未命中或命中
+ * `preview_only` 规则严格保持原有只读方案卡预览行为零回归。
  *
- * 纯编排：注入扫描与方案卡复用现有确定性纯函数（scanImMessage / buildPreview），
- * 身份与角色走既有 service 注入。跨模块只 import workbench 的纯函数文件，
- * 不 import WorkbenchModule（workbench 不反向依赖 im-identity，无循环）。
+ * 跨模块只 import workbench 的纯函数文件，不 import WorkbenchModule；
+ * `ChannelInboundRouterService` 同属 `ImIdentityModule`，无模块环。
  */
 @Injectable()
 export class ImIntakeService {
   constructor(
     private readonly imIdentity: ImIdentityService,
     private readonly projectAccess: ProjectAccessService,
+    @Optional()
+    private readonly channelRouter?: ChannelInboundRouterService,
   ) {}
 
-  async intake(dto: ImIntakeDto): Promise<ImIntakeResultDto> {
+  async intake(dto: ImIntakeChannelInput): Promise<ImIntakeServiceResult> {
     // ── 1. 注入扫描：CRITICAL 命中即拒绝，且不进入身份解析 ──────────────
     const scan: ImInjectionScanResult = scanImMessage(dto.message);
     if (!scan.safe) {
@@ -75,7 +126,7 @@ export class ImIntakeService {
 
     // ── 4. 生成方案卡预览：message 作为 goal 直接复用 workbench 纯函数 ──
     const preview = buildPreview({ goal: dto.message, cadence: dto.cadence });
-    return {
+    const baseResult: ImIntakeResultDto = {
       checks: preview.checks,
       card: preview.card,
       eligible: preview.eligible,
@@ -88,5 +139,55 @@ export class ImIntakeService {
       },
       scan: { safe: scan.safe, findings: scan.findings },
     };
+
+    // ── 5. 可选双向员工路由：仅在命中 employee_chat 规则时派发员工对话 ──
+    if (this.channelRouter && isChannelRoutePlatform(dto.platform)) {
+      const explicitChatId = normalizeOptionalExternalId(
+        dto.externalChatId ?? dto.chatId,
+      );
+      const externalChatId = (explicitChatId ?? dto.imSenderId).slice(
+        0,
+        MAX_EXTERNAL_ID_LEN,
+      );
+      const explicitThreadId = normalizeOptionalExternalId(
+        dto.externalThreadId ?? dto.threadId,
+      );
+      const externalThreadId = (
+        explicitThreadId ??
+        (explicitChatId
+          ? `chat:${externalChatId}:${dto.imSenderId}`
+          : `dm:${dto.imSenderId}`)
+      ).slice(0, MAX_EXTERNAL_ID_LEN);
+
+      const routed = await this.channelRouter.routeInboundMessage({
+        platform: dto.platform,
+        externalChatId,
+        externalThreadId,
+        userId: identity.platformUserId,
+        message: dto.message,
+      });
+
+      if (
+        routed.action === "dispatched" ||
+        routed.action === "dispatch_port_unwired"
+      ) {
+        return {
+          ...baseResult,
+          routeDispatch: {
+            mode: "employee_chat",
+            action: routed.action,
+            routeRuleId: routed.route.rule?.id ?? null,
+            employeeId: routed.route.rule?.employeeId ?? null,
+            sessionId: routed.sessionId ?? null,
+            reusedSession: Boolean(routed.reusedSession),
+            dispatchStatus: routed.dispatchStatus ?? null,
+            externalChatId,
+            externalThreadId,
+          },
+        };
+      }
+    }
+
+    return baseResult;
   }
 }

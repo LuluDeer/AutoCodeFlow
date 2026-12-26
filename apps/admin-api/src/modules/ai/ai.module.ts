@@ -25,6 +25,7 @@ import { AiUsageLedger } from "./entities/ai-usage-ledger.entity";
 import { AiProviderKeyState } from "./entities/ai-provider-key-state.entity";
 import { AiQuotaService } from "./ai-quota.service";
 import { AiKeyPoolService } from "./ai-key-pool.service";
+import { AiProviderBudgetService } from "./ai-provider-budget.service";
 import { AiOpsService } from "./ai-ops.service";
 import { AiOpsController } from "./ai-ops.controller";
 import { AiEmbeddingsCollaborator } from "./ai-embeddings.collaborator";
@@ -62,6 +63,7 @@ import { AiEmbeddingsCollaborator } from "./ai-embeddings.collaborator";
     AiProviderHealthService,
     AiQuotaService,
     AiKeyPoolService,
+    AiProviderBudgetService,
     AiOpsService,
     AiEmbeddingsCollaborator,
   ],
@@ -72,6 +74,9 @@ import { AiEmbeddingsCollaborator } from "./ai-embeddings.collaborator";
     AiSopDraftService,
     AiSopSessionService,
     AiEmbeddingsCollaborator,
+    AiProviderHealthService,
+    AiKeyPoolService,
+    AiProviderBudgetService,
   ],
 })
 export class AiModule {}

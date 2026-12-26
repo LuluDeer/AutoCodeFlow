@@ -336,4 +336,151 @@ describe("AgentSpillService", () => {
       ),
     ).toBe(false);
   });
+
+  it("maybeSpillToolOutput：未超阈值原样内联，超阈值自动落盘落库并返回首尾预览 + [SPILL:<id>]", async () => {
+    const shortRes = await service.maybeSpillToolOutput(
+      SESSION_ID,
+      "step-1",
+      "call-short",
+      "get_execution_logs",
+      "short output",
+      4096,
+    );
+    expect(shortRes.spilled).toBe(false);
+    expect(shortRes.truncated).toBe(false);
+    expect(shortRes.content).toBe("short output");
+    expect(shortRes.locator).toBeNull();
+    expect(repo.rows).toHaveLength(0);
+
+    const longText = `HEADER-START\n${"middle line content\n".repeat(300)}FOOTER-END-ERROR-500`;
+    const spilledRes = await service.maybeSpillToolOutput(
+      SESSION_ID,
+      "step-2",
+      "call-long",
+      "get_execution_logs",
+      longText,
+      4096,
+    );
+    expect(spilledRes.spilled).toBe(true);
+    expect(spilledRes.truncated).toBe(true);
+    expect(spilledRes.spillId).toBeTruthy();
+    expect(spilledRes.locator).toBe(`[SPILL:${spilledRes.spillId}]`);
+    expect(spilledRes.content).toContain("HEADER-START");
+    expect(spilledRes.content).toContain("FOOTER-END-ERROR-500");
+    expect(spilledRes.content).toContain(spilledRes.locator!);
+    expect(spilledRes.content).toContain("read_spill");
+    expect(repo.rows).toHaveLength(1);
+    expect(repo.rows[0].toolCallId).toBe("call-long");
+    expect(repo.rows[0].toolName).toBe("get_execution_logs");
+
+    // 本会话可通过 readForSession 完整回读；跨会话同形 SPILL_NOT_FOUND
+    const full = await service.readForSession(SESSION_ID, spilledRes.locator!, {
+      offset: 0,
+      limit: 20_000,
+    });
+    expect(full.text).toBe(longText);
+    await expect(
+      service.readForSession(OTHER_SESSION_ID, spilledRes.locator!),
+    ).rejects.toMatchObject({ errorCode: "SPILL_NOT_FOUND" });
+  });
+
+  it("maybeSpillToolOutput：落库失败时 fail-open 回落首尾裁剪且不抛错", async () => {
+    const brokenRepo = new InMemoryArtifactRepository();
+    brokenRepo.save = async () => {
+      throw new Error("PG connection refused");
+    };
+    const brokenService = new AgentSpillService(
+      brokenRepo as unknown as Repository<AgentSpillArtifact>,
+      makeSessions(),
+      { baseDir, maxChars: 10, ttlMs: 60_000 },
+    );
+
+    const longText = `HEAD-MARK ${"x".repeat(5000)} TAIL-MARK`;
+    const res = await brokenService.maybeSpillToolOutput(
+      SESSION_ID,
+      "step-3",
+      "call-fail",
+      "get_execution_logs",
+      longText,
+      4096,
+    );
+    expect(res.spilled).toBe(false);
+    expect(res.truncated).toBe(true);
+    expect(res.spillId).toBeNull();
+    expect(res.locator).toBeNull();
+    expect(res.content).toContain("HEAD-MARK");
+    expect(res.content).toContain("TAIL-MARK");
+    expect(res.content.length).toBeLessThanOrEqual(2000);
+  });
+
+  it("saveText 纵深防御脱敏（BUG-BE-02）：明文密钥/Bearer Token/DSN 密码/私钥块绝不落盘，纯数字 tokens 计数保留", async () => {
+    const bearerSecret = "tok_live_9876543210abcdef";
+    const openAiSecret = "sk-live-secretKeyValue123456";
+    const envSecret = "super_secret_autoflow_value_99";
+    const dbPassword = "db_prod_password_42";
+    const pemBody = "MIIEowIBAAKCAQEAnFakePrivateKeyMaterialLine1234567890";
+    const raw = [
+      `Authorization: Bearer ${bearerSecret}`,
+      `api_key=${openAiSecret}`,
+      `AUTOFLOW_TOKEN=${envSecret}`,
+      `dsn=postgres://app:${dbPassword}@db.internal:5432/prod`,
+      `-----BEGIN RSA PRIVATE KEY-----\n${pemBody}\n-----END RSA PRIVATE KEY-----`,
+      `"total_tokens": 512`,
+    ].join("\n");
+
+    const saved = await service.saveText(
+      SESSION_ID,
+      { toolCallId: "call-sec", toolName: "get_execution_logs", content: raw },
+      ALICE,
+    );
+    expect(saved).not.toBeNull();
+
+    const onDisk = await fsp.readFile(repo.rows[0].path, "utf8");
+    expect(onDisk).not.toContain(bearerSecret);
+    expect(onDisk).not.toContain(openAiSecret);
+    expect(onDisk).not.toContain(envSecret);
+    expect(onDisk).not.toContain(dbPassword);
+    expect(onDisk).not.toContain(pemBody);
+    expect(onDisk).toContain("[REDACTED");
+    expect(onDisk).toContain('"total_tokens": 512');
+
+    // bytes 与 sha256 必须与实际落盘的脱敏文件严格一致
+    expect(saved!.bytes).toBe(Buffer.byteLength(onDisk, "utf8"));
+    expect(saved!.sha256).toBe(
+      createHash("sha256").update(onDisk, "utf8").digest("hex"),
+    );
+
+    const readBack = await service.readByLocator(
+      saved!.locator,
+      { offset: 0, limit: 20_000 },
+      ALICE,
+    );
+    expect(readBack.text).toBe(onDisk);
+  });
+
+  it("maybeSpillToolOutput 纵深防御脱敏（BUG-BE-02）：直调时磁盘文件与返回预览均不含明文密钥", async () => {
+    const bearerSecret = "my_secret_bearer_token_xyz_12345";
+    const longWithSecret =
+      `HEADER Authorization: Bearer ${bearerSecret}\n` +
+      `${"normal log line content\n".repeat(250)}` +
+      `TAIL AUTOFLOW_SECRET=top_secret_tail_val`;
+
+    const res = await service.maybeSpillToolOutput(
+      SESSION_ID,
+      "step-sec",
+      "call-sec-2",
+      "get_execution_logs",
+      longWithSecret,
+      4096,
+    );
+    expect(res.spilled).toBe(true);
+    expect(res.content).not.toContain(bearerSecret);
+    expect(res.content).not.toContain("top_secret_tail_val");
+
+    const onDisk = await fsp.readFile(repo.rows[0].path, "utf8");
+    expect(onDisk).not.toContain(bearerSecret);
+    expect(onDisk).not.toContain("top_secret_tail_val");
+    expect(onDisk).toContain("HEADER");
+    expect(onDisk).toContain("TAIL");
+  });
 });

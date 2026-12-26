@@ -26,6 +26,21 @@ export const FALLBACK_PURPOSES: readonly AiPurpose[] = [
   "video",
 ];
 
+/** 模型能力档位（用于 same_tier_first 同档优先降级编排）。 */
+export const FALLBACK_TIERS = ["fast", "balanced", "reasoning"] as const;
+export type FallbackTier = (typeof FALLBACK_TIERS)[number];
+
+/** 相对成本取值区间（1–100，越小越便宜）。 */
+export const MIN_RELATIVE_COST = 1;
+export const MAX_RELATIVE_COST = 100;
+
+/** 显式优先级取值区间（0–1000，越小越优先）。 */
+export const MIN_FALLBACK_PRIORITY = 0;
+export const MAX_FALLBACK_PRIORITY = 1_000;
+
+/** 单条备选最多声明的能力标签数。 */
+export const MAX_CAPABILITY_TAGS = 20;
+
 /** 一条备选配置。 */
 export interface FallbackEntry {
   /** provider id（小写归一）。 */
@@ -34,6 +49,14 @@ export interface FallbackEntry {
   model?: string;
   /** 是否启用；缺省 true。 */
   enabled: boolean;
+  /** 可选模型档位（fast / balanced / reasoning）。 */
+  tier?: FallbackTier;
+  /** 可选相对成本（1–100，越小越便宜）。 */
+  relativeCost?: number;
+  /** 可选声明的能力列表（如 vision / tools / json / video）。 */
+  capabilities?: string[];
+  /** 可选显式优先级（数值越小越优先，同档位/同成本时作为决胜因子）。 */
+  priority?: number;
 }
 
 /** 持久化形态：`{ fallbacks: FallbackEntry[] }`。 */
@@ -52,6 +75,68 @@ function normalizeId(raw: unknown): string {
 function normalizeModel(raw: unknown): string | undefined {
   const v = typeof raw === "string" ? raw.trim() : "";
   return v ? v : undefined;
+}
+
+/** 归一模型档位；非法值返回 undefined（保守降级，不拖垮整链）。 */
+export function normalizeFallbackTier(raw: unknown): FallbackTier | undefined {
+  if (typeof raw !== "string") return undefined;
+  const v = raw.trim().toLowerCase();
+  return (FALLBACK_TIERS as readonly string[]).includes(v)
+    ? (v as FallbackTier)
+    : undefined;
+}
+
+/** 归一相对成本（钳位至 1–100）；非有限数返回 undefined。 */
+export function normalizeRelativeCost(raw: unknown): number | undefined {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return undefined;
+  return Math.min(MAX_RELATIVE_COST, Math.max(MIN_RELATIVE_COST, raw));
+}
+
+/** 归一显式优先级（钳位至 0–1000 整数）；非有限数返回 undefined。 */
+export function normalizeFallbackPriority(raw: unknown): number | undefined {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return undefined;
+  return Math.min(
+    MAX_FALLBACK_PRIORITY,
+    Math.max(MIN_FALLBACK_PRIORITY, Math.floor(raw)),
+  );
+}
+
+/** 归一能力标签集合：小写 trim、去重、截断上限；空输入返回 undefined。 */
+export function normalizeCapabilities(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= MAX_CAPABILITY_TAGS) break;
+    if (typeof item !== "string") continue;
+    const tag = item.trim().toLowerCase().slice(0, 40);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/** 归一单条备选条目（保留可选元数据，缺席字段不写键以保持存量序列化兼容）。 */
+export function normalizeFallbackEntryRecord(
+  record: Record<string, unknown>,
+): FallbackEntry | null {
+  const provider = normalizeId(record.provider);
+  if (!provider) return null;
+  const model = normalizeModel(record.model);
+  const tier = normalizeFallbackTier(record.tier);
+  const relativeCost = normalizeRelativeCost(record.relativeCost);
+  const capabilities = normalizeCapabilities(record.capabilities);
+  const priority = normalizeFallbackPriority(record.priority);
+  return {
+    provider,
+    ...(model ? { model } : {}),
+    enabled: record.enabled !== false,
+    ...(tier ? { tier } : {}),
+    ...(relativeCost !== undefined ? { relativeCost } : {}),
+    ...(capabilities ? { capabilities } : {}),
+    ...(priority !== undefined ? { priority } : {}),
+  };
 }
 
 /**
@@ -85,15 +170,11 @@ export function parseFallbackConfig(
     if (out.length >= MAX_FALLBACKS) break;
     const record = item as Record<string, unknown> | null;
     if (!record || typeof record !== "object") continue;
-    const provider = normalizeId(record.provider);
-    if (!provider) continue;
-    if (seen.has(provider)) continue;
-    seen.add(provider);
-    out.push({
-      provider,
-      model: normalizeModel(record.model),
-      enabled: record.enabled !== false,
-    });
+    const normalized = normalizeFallbackEntryRecord(record);
+    if (!normalized) continue;
+    if (seen.has(normalized.provider)) continue;
+    seen.add(normalized.provider);
+    out.push(normalized);
   }
   return out;
 }

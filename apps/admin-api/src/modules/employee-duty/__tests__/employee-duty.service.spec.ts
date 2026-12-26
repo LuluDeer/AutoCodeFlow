@@ -2,10 +2,14 @@
  * W4-7 值守职责域 colocated 单测：纯校验 / CAS 冲突 / 版本递增（假仓储，不连真库）。
  * 真实 PG 落账、冷却 / 预算 / 并发去重 / 动作分支见 artifacts/enterprise-w4/verify-w4-duty.spec.ts。
  */
+import { BadRequestException, ValidationPipe } from "@nestjs/common";
 import { EmployeeDutyService } from "../employee-duty.service";
 import { EmployeeDutyError } from "../employee-duty.errors";
 import { EmployeeDutyCharter } from "../entities/employee-duty-charter.entity";
-import type { CreateEmployeeDutyCharterDto } from "../dto/employee-duty.dto";
+import {
+  ListChartersQueryDto,
+  type CreateEmployeeDutyCharterDto,
+} from "../dto/employee-duty.dto";
 import type { DutyActionType } from "../employee-duty.constants";
 
 const actor = { id: 7, username: "tester" };
@@ -165,5 +169,36 @@ describe("EmployeeDutyService 校验与 CAS", () => {
     expect((err as EmployeeDutyError).errorCode).toBe(
       "EMPLOYEE_DUTY_EMPLOYEE_NOT_FOUND",
     );
+  });
+
+  it("P1: ListChartersQueryDto.enabled 正确解析 ?enabled=false/true，不把 'false' 强转为 true", async () => {
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      forbidNonWhitelisted: true,
+    });
+    const meta = {
+      type: "query" as const,
+      metatype: ListChartersQueryDto,
+    };
+
+    const disabled = await pipe.transform({ enabled: "false" }, meta);
+    expect(disabled.enabled).toBe(false);
+
+    const enabled = await pipe.transform({ enabled: "true" }, meta);
+    expect(enabled.enabled).toBe(true);
+
+    const boolFalse = await pipe.transform({ enabled: false }, meta);
+    expect(boolFalse.enabled).toBe(false);
+
+    const boolTrue = await pipe.transform({ enabled: true }, meta);
+    expect(boolTrue.enabled).toBe(true);
+
+    const omitted = await pipe.transform({}, meta);
+    expect(omitted.enabled).toBeUndefined();
+
+    await expect(
+      pipe.transform({ enabled: "not-a-boolean" }, meta),
+    ).rejects.toThrow(BadRequestException);
   });
 });

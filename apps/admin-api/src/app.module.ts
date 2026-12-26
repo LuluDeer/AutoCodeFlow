@@ -216,6 +216,38 @@ import { NodeModule } from "./modules/node/node.module";
 import { MemoryModule } from "./modules/memory/memory.module";
 // P4-A：显式编排图/边/运行/检查点/trace（独立模块，直接装配，不动既有模块）。
 import { OrchestrationModule } from "./modules/orchestration/orchestration.module";
+// Wave 44–47：企业治理与数字员工核心能力模块（均独立装配、零循环依赖）。
+import { AgentAttachmentsModule } from "./modules/agent/attachments/agent-attachments.module";
+import { AgentSessionFoldersModule } from "./modules/agent/session-folders/agent-session-folders.module";
+import { PromptSnippetsModule } from "./modules/prompt-snippets/prompt-snippets.module";
+import { PresenceModule } from "./modules/presence/presence.module";
+import { EvidencePacksModule } from "./modules/evidence-packs/evidence-packs.module";
+import { SessionModelPreferenceModule } from "./modules/agent/model-preference";
+import { EmployeeEnvBindingsModule } from "./modules/employee/env-bindings/employee-env-bindings.module";
+import { InboundTriggersModule } from "./modules/inbound-triggers/inbound-triggers.module";
+import { AgentDurableApprovalsModule } from "./modules/agent/durable-approvals";
+import { SandboxPolicyModule } from "./modules/sandbox-policy/sandbox-policy.module";
+import { AskUserModule } from "./modules/agent/ask-user";
+import { AgentDiagnosticsModule } from "./modules/agent/diagnostics/agent-diagnostics.module";
+// Wave 48–50：企业级诊断、对比、版本治理、成本/排程/交班/影响面分析独立模块（零循环依赖）。
+import { ExecutionDiffModule } from "./modules/task/execution-diff/execution-diff.module";
+import { ExecutionTriageModule } from "./modules/task/triage/execution-triage.module";
+import { ScheduleAdvisorModule } from "./modules/task/schedule-advisor/schedule-advisor.module";
+import { TaskReliabilityModule } from "./modules/task/reliability/task-reliability.module";
+import { EmployeePreflightModule } from "./modules/employee/preflight/employee-preflight.module";
+import { EmployeeRoiModule } from "./modules/employee/roi/employee-roi.module";
+import { AgentSessionSharesModule } from "./modules/agent/session-shares/agent-session-shares.module";
+import { AgentSessionBookmarksModule } from "./modules/agent/session-bookmarks/agent-session-bookmarks.module";
+import { AgentArenaModule } from "./modules/agent/arena/agent-arena.module";
+import { OpsBriefingModule } from "./modules/ops-briefing/ops-briefing.module";
+import { SopDiffModule } from "./modules/sop/sop-diff/sop-diff.module";
+import { OrchestrationRevisionsModule } from "./modules/orchestration/revisions/orchestration-revisions.module";
+import { CredentialImpactModule } from "./modules/user-credentials/impact/credential-impact.module";
+import { CostOptimizerModule } from "./modules/cost-attribution/optimizer/cost-optimizer.module";
+import { ShiftHandoverModule } from "./modules/shift-handover/shift-handover.module";
+import { CompliancePostureModule } from "./modules/evidence-packs/compliance-posture/compliance-posture.module";
+import { ExecutorCapacityModule } from "./modules/executor/capacity/executor-capacity.module";
+import { GuardrailRedteamModule } from "./modules/guardrails/redteam/guardrail-redteam.module";
 
 @Module({
   imports: [
@@ -993,7 +1025,15 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
 
     AuthModule,
     UsersModule,
+    // 路由优先级：静态路由（executions/compare、schedule-advisor/heatmap、triage）
+    // 必须在 TaskModule（含 GET /tasks/:id 与 /tasks/executions/:execId）之前注册。
+    ExecutionDiffModule,
+    ExecutionTriageModule,
+    ScheduleAdvisorModule,
+    TaskReliabilityModule,
     TaskModule,
+    // 路由优先级：GET /executors/capacity/health 必须在 ExecutorModule（含 GET /:id）之前注册。
+    ExecutorCapacityModule,
     ExecutorModule,
     SchedulerModule,
     NotificationModule,
@@ -1031,6 +1071,9 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     CapabilityInstallationModule,
     ImIdentityModule,
     CapabilityActivationModule,
+    // 路由优先级：POST /employees/:employeeId/preflight 与 GET /employees/analytics/roi-scorecard 先于 EmployeeModule 注册。
+    EmployeePreflightModule,
+    EmployeeRoiModule,
     EmployeeModule,
     EmployeeLeaseModule,
     EmployeeBudgetModule,
@@ -1102,6 +1145,30 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
     ExecutorNetworkPolicyModule,
     KbRetrievalModule,
     ScimModule,
+    AgentAttachmentsModule,
+    AgentSessionFoldersModule,
+    PromptSnippetsModule,
+    PresenceModule,
+    // 路由优先级：GET /evidence-packs/compliance-posture 必须在 EvidencePacksModule（含 GET /:id）之前注册。
+    CompliancePostureModule,
+    EvidencePacksModule,
+    SessionModelPreferenceModule,
+    EmployeeEnvBindingsModule,
+    InboundTriggersModule,
+    AgentDurableApprovalsModule,
+    SandboxPolicyModule,
+    AskUserModule,
+    AgentDiagnosticsModule,
+    AgentSessionSharesModule,
+    AgentSessionBookmarksModule,
+    AgentArenaModule,
+    OpsBriefingModule,
+    SopDiffModule,
+    OrchestrationRevisionsModule,
+    CredentialImpactModule,
+    CostOptimizerModule,
+    ShiftHandoverModule,
+    GuardrailRedteamModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

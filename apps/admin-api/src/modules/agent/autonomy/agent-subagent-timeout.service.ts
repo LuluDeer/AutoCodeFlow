@@ -15,6 +15,7 @@ import {
 import { AgentEventStreamService } from "../runtime/agent-event-stream.service";
 import { redactNullableText } from "../runtime/agent-session.service";
 import { resolveSubagentPolicy } from "./subagent-policy";
+import { AgentSubagentAnnounceService } from "./agent-subagent-announce.service";
 
 /** 单轮扫描上限（有界清扫）。 */
 export const SUBAGENT_TIMEOUT_SWEEP_LIMIT = 500;
@@ -49,6 +50,8 @@ export class AgentSubagentTimeoutService {
     private readonly leaderGate: LeaderGateService | null = null,
     @Optional()
     private readonly config?: ConfigService | null,
+    @Optional()
+    private readonly announce?: AgentSubagentAnnounceService | null,
   ) {}
 
   @Cron("0 * * * * *")
@@ -107,6 +110,21 @@ export class AgentSubagentTimeoutService {
             err instanceof Error ? err.message : String(err)
           }`,
         );
+      }
+      if (this.announce) {
+        try {
+          await this.announce.handleChildTerminal(
+            row.id,
+            "aborted",
+            errorMessage,
+          );
+        } catch (err: unknown) {
+          this.logger.warn(
+            `subagent timeout announce failed (session already aborted): ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
       }
     }
     if (swept.length > 0) {

@@ -10,7 +10,7 @@ import {
   assertAndPinHttpUrl,
   pinnedAxiosConfig,
 } from "../../common/utils/safe-http.util";
-import { sanitizeSecrets } from "../../common/utils/sanitize-secrets.util";
+import { RuntimeSecretScrubber } from "../../common/utils/runtime-secret-scrubber.util";
 import { AuditService } from "../audit/audit.service";
 import { SystemConfigService } from "../config/config.service";
 import { type CredentialActor } from "./user-credentials.service";
@@ -66,6 +66,30 @@ const tokenEndpointConfigKey = (providerKey: string) =>
 
 /** 新有效期兜底：响应缺省 expires_in 时的上限。 */
 const MAX_EXPIRES_IN_SECONDS = 24 * 3_600;
+
+/** 同辈持租约时的有界等待结算超时（ms）。 */
+export const DEFAULT_LEASE_SETTLEMENT_TIMEOUT_MS = 4_500;
+
+/** 结算等待栅栏的退避轮询参数（100 → 150 → 225 → 338 → 500ms）。 */
+const LEASE_POLL_INITIAL_DELAY_MS = 100;
+const LEASE_POLL_MAX_DELAY_MS = 500;
+const LEASE_POLL_BACKOFF_FACTOR = 1.5;
+
+/** 凭据 payload 中明确属于非密元数据的键，其余键一律登记进运行期擦除器。 */
+const NON_SECRET_PAYLOAD_KEYS = new Set([
+  "tokenType",
+  "scope",
+  "tokenEndpoint",
+  "clientId",
+  "username",
+]);
+
+interface ClaimLeaseResult {
+  claimed: boolean;
+  reason?:
+    "peer_held" | "failed" | "gone" | "already_refreshed" | "cas_conflict";
+  observedVersion: number;
+}
 
 export interface RefreshResult {
   /** 刷新后的解密 payload（调用方据此取 bearer，不回库重读密文）。 */
@@ -130,19 +154,94 @@ export class CredentialRefreshService {
     return promise;
   }
 
+  /**
+   * 分布式 OAuth 刷新结算等待栅栏：当同辈实例持有刷新租约时，按有界退避轮询数据库行，
+   * 等待 `version` 递增或 `refreshLeaseUntil` 清零/过期后再返回新令牌，避免立刻读回
+   * 旧过期 token 撞上游 401；等待期间若被撤销或翻为 `failed` 终态则立即抛错。
+   */
+  async waitForLeaseSettlement(
+    credentialId: string,
+    prevVersion: number,
+    timeoutMs: number = DEFAULT_LEASE_SETTLEMENT_TIMEOUT_MS,
+  ): Promise<RefreshResult> {
+    const boundedTimeoutMs = Math.max(0, timeoutMs);
+    const deadline = Date.now() + boundedTimeoutMs;
+    let delayMs = LEASE_POLL_INITIAL_DELAY_MS;
+
+    while (true) {
+      const snapshot = await this.readCurrentRow(credentialId);
+      if (!snapshot || snapshot.revokedAt) {
+        throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
+          resource: "user_credential",
+          credentialId,
+        });
+      }
+      if (snapshot.refreshState === "failed") {
+        throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
+          resource: "user_credential",
+          credentialId,
+          reason: "refresh_failed",
+        });
+      }
+
+      const nowMs = Date.now();
+      const versionAdvanced = snapshot.version > prevVersion;
+      const leaseReleased =
+        !snapshot.refreshLeaseUntil ||
+        snapshot.refreshLeaseUntil.getTime() <= nowMs;
+      if (versionAdvanced || leaseReleased) {
+        return this.toRefreshResult(snapshot);
+      }
+
+      const remainingMs = deadline - nowMs;
+      if (remainingMs <= 0) {
+        this.logger.warn(
+          `等待同辈实例 OAuth 刷新租约结算超时（credentialId=${credentialId}，prevVersion=${prevVersion}，timeoutMs=${boundedTimeoutMs}），回退返回当前行状态`,
+        );
+        return this.toRefreshResult(snapshot);
+      }
+
+      await this.sleep(Math.min(delayMs, remainingMs));
+      delayMs = Math.min(
+        Math.round(delayMs * LEASE_POLL_BACKOFF_FACTOR),
+        LEASE_POLL_MAX_DELAY_MS,
+      );
+    }
+  }
+
   // ── 内部 ──────────────────────────────────────────────────────────────
 
   private async doRefresh(
     row: UserCredential,
     actor: CredentialActor | null,
   ): Promise<RefreshResult> {
+    const scrubber = new RuntimeSecretScrubber();
     const claim = await this.claimLease(row);
     if (!claim.claimed) {
-      // 别人（或别的实例）持有租约：不打远端，重读当前行返回现有状态。
-      return this.readCurrent(row.id);
+      if (claim.reason === "gone") {
+        throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
+          resource: "user_credential",
+          credentialId: row.id,
+        });
+      }
+      if (claim.reason === "failed") {
+        throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
+          resource: "user_credential",
+          credentialId: row.id,
+          reason: "refresh_failed",
+        });
+      }
+      if (claim.reason === "already_refreshed") {
+        return this.readCurrent(row.id);
+      }
+      // 别人（或别的实例）正在刷新：不打远端，进入有界结算等待栅栏，待新令牌落库后返回。
+      return this.waitForLeaseSettlement(row.id, claim.observedVersion);
     }
+
     const oldPayload = this.decryptPayload(row.payloadEnc);
+    scrubber.rememberRecord(oldPayload, NON_SECRET_PAYLOAD_KEYS);
     if (!oldPayload.refreshToken) {
+      await this.releaseLeaseQuietly(row, scrubber, claim.observedVersion);
       throw new AppError(ErrorCode.VALIDATION_FAILED, {
         detail: "凭据缺少 refreshToken，无法自动刷新",
       });
@@ -152,40 +251,95 @@ export class CredentialRefreshService {
     try {
       exchange = await this.exchangeRefreshToken(oldPayload, row.providerKey);
     } catch (err) {
-      await this.handleExchangeFailure(row, actor, err);
+      await this.handleExchangeFailure(
+        row,
+        actor,
+        err,
+        scrubber,
+        claim.observedVersion,
+      );
+      scrubber.scrubErrorInPlace(err);
       throw err;
     }
 
-    return this.persistSuccess(row, actor, oldPayload, exchange);
+    scrubber.remember(exchange.accessToken);
+    scrubber.remember(exchange.rotatedRefreshToken);
+    return this.persistSuccess(
+      row,
+      actor,
+      oldPayload,
+      exchange,
+      scrubber,
+      claim.observedVersion,
+    );
   }
 
   /**
    * 事务内行锁抢占租约：复核 `refreshState` / 撤销 / 他人租约，CAS 写
-   * `refreshLeaseUntil` + `version+1`。抢占失败返回当前行状态，不抛错。
+   * `refreshLeaseUntil`。抢占失败返回原因与观测版本号，不抛错。
    */
-  private async claimLease(row: UserCredential): Promise<{ claimed: boolean }> {
+  private async claimLease(row: UserCredential): Promise<ClaimLeaseResult> {
     const manager = this.repo.manager;
     if (!manager || typeof manager.transaction !== "function") {
       // 内存替身路径：无事务/锁能力，直接按内存行抢占（单测分支）。
+      if (row.revokedAt) {
+        return { claimed: false, reason: "gone", observedVersion: row.version };
+      }
+      if (row.refreshState === "failed") {
+        return {
+          claimed: false,
+          reason: "failed",
+          observedVersion: row.version,
+        };
+      }
       const held =
         row.refreshLeaseUntil && row.refreshLeaseUntil.getTime() > Date.now();
-      if (held) return { claimed: false };
+      if (held) {
+        return {
+          claimed: false,
+          reason: "peer_held",
+          observedVersion: row.version,
+        };
+      }
       row.refreshLeaseUntil = new Date(Date.now() + REFRESH_LEASE_TTL_MS);
       row.refreshAttemptedAt = new Date();
-      return { claimed: true };
+      return { claimed: true, observedVersion: row.version };
     }
     return manager.transaction(async (em) => {
       const locked = await em.getRepository(UserCredential).findOne({
         where: { id: row.id },
         lock: { mode: "pessimistic_write" },
       });
-      if (!locked || locked.revokedAt) return { claimed: false };
-      if (locked.refreshState === "failed") return { claimed: false };
+      if (!locked || locked.revokedAt) {
+        return { claimed: false, reason: "gone", observedVersion: row.version };
+      }
+      if (locked.refreshState === "failed") {
+        return {
+          claimed: false,
+          reason: "failed",
+          observedVersion: locked.version,
+        };
+      }
       if (
         locked.refreshLeaseUntil &&
         locked.refreshLeaseUntil.getTime() > Date.now()
       ) {
-        return { claimed: false };
+        return {
+          claimed: false,
+          reason: "peer_held",
+          observedVersion: locked.version,
+        };
+      }
+      if (
+        locked.version > row.version &&
+        locked.expiresAt &&
+        locked.expiresAt.getTime() > Date.now() + REFRESH_SAFETY_MARGIN_MS
+      ) {
+        return {
+          claimed: false,
+          reason: "already_refreshed",
+          observedVersion: locked.version,
+        };
       }
       const now = new Date();
       const updated = await em
@@ -198,29 +352,55 @@ export class CredentialRefreshService {
         })
         .where('"id" = :id', { id: row.id })
         .andWhere('"version" = :version', { version: locked.version })
+        .andWhere('"revokedAt" IS NULL')
         .execute();
-      return { claimed: (updated.affected ?? 0) > 0 };
+      if ((updated.affected ?? 0) > 0) {
+        return { claimed: true, observedVersion: locked.version };
+      }
+      return {
+        claimed: false,
+        reason: "cas_conflict",
+        observedVersion: locked.version,
+      };
     });
   }
 
-  /** 重读当前行（含密文列）并解密，返回现有可用状态。 */
-  private async readCurrent(credentialId: string): Promise<RefreshResult> {
-    const row = await this.repo
+  /** 读取当前行（含密文列）。 */
+  private async readCurrentRow(
+    credentialId: string,
+  ): Promise<UserCredential | null> {
+    return this.repo
       .createQueryBuilder("c")
       .addSelect("c.payloadEnc")
       .where("c.id = :id", { id: credentialId })
       .getOne();
-    if (!row) {
-      throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
-        resource: "user_credential",
-        credentialId,
-      });
-    }
+  }
+
+  private toRefreshResult(row: UserCredential): RefreshResult {
     return {
       payload: this.decryptPayload(row.payloadEnc),
       expiresAt: row.expiresAt,
       version: row.version,
     };
+  }
+
+  /** 重读当前行（含密文列）并解密，返回现有可用状态；已删除 / 已撤销 / 终态失败一律拒绝。 */
+  private async readCurrent(credentialId: string): Promise<RefreshResult> {
+    const row = await this.readCurrentRow(credentialId);
+    if (!row || row.revokedAt) {
+      throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
+        resource: "user_credential",
+        credentialId,
+      });
+    }
+    if (row.refreshState === "failed") {
+      throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
+        resource: "user_credential",
+        credentialId,
+        reason: "refresh_failed",
+      });
+    }
+    return this.toRefreshResult(row);
   }
 
   /** 解析 token 端点：provider 映射配置优先，凭据 metadata 兜底。 */
@@ -324,12 +504,14 @@ export class CredentialRefreshService {
     };
   }
 
-  /** 成功落库：新信封、新 expiresAt、状态回 `ok`、清租约与失败留痕、version+1。 */
+  /** 成功落库：新信封、新 expiresAt、状态回 `ok`、清租约与失败留痕、version+1（严格 CAS）。 */
   private async persistSuccess(
     row: UserCredential,
     actor: CredentialActor | null,
     oldPayload: Record<string, string>,
     exchange: TokenExchangeResult,
+    scrubber: RuntimeSecretScrubber,
+    expectedVersion: number,
   ): Promise<RefreshResult> {
     const newPayload: Record<string, string> = {
       ...oldPayload,
@@ -343,18 +525,24 @@ export class CredentialRefreshService {
     const payloadEnc = this.encryptPayload(newPayload);
 
     const manager = this.repo.manager;
-    let nextVersion = row.version;
+    let nextVersion = expectedVersion;
+    let preempted = false;
     if (manager && typeof manager.transaction === "function") {
       await manager.transaction(async (em) => {
         const locked = await em.getRepository(UserCredential).findOne({
           where: { id: row.id },
           lock: { mode: "pessimistic_write" },
         });
-        if (!locked) {
+        if (!locked || locked.revokedAt) {
           throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
             resource: "user_credential",
             credentialId: row.id,
           });
+        }
+        if (locked.version !== expectedVersion) {
+          // 并发已被其他实例抢先完成刷新（或轮换）：绝不覆盖，退出事务后安全返回最新持久化凭据。
+          preempted = true;
+          return;
         }
         const updated = await em
           .getRepository(UserCredential)
@@ -370,31 +558,51 @@ export class CredentialRefreshService {
             version: () => '"version" + 1',
           })
           .where('"id" = :id', { id: row.id })
-          .andWhere('"version" = :version', { version: locked.version })
+          .andWhere('"version" = :version', { version: expectedVersion })
+          .andWhere('"revokedAt" IS NULL')
           .execute();
         if (!(updated.affected ?? 0)) {
-          // 并发被别的刷新者抢先：重读其结果，不在本事务里覆盖。
-          const current = await this.readCurrent(row.id);
-          nextVersion = current.version;
+          // CAS 未命中（被其他刷新者抢先或并发撤销）：绝不覆盖，退出事务后重读最新状态。
+          preempted = true;
           return;
         }
-        nextVersion = locked.version + 1;
+        nextVersion = expectedVersion + 1;
       });
     } else {
+      if (row.revokedAt) {
+        throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
+          resource: "user_credential",
+          credentialId: row.id,
+        });
+      }
+      if (row.version !== expectedVersion) {
+        return this.readCurrent(row.id);
+      }
       row.payloadEnc = payloadEnc;
       row.expiresAt = expiresAt;
       row.refreshState = "ok";
       row.refreshLeaseUntil = null;
       row.refreshLastError = null;
-      row.version += 1;
+      row.refreshAttemptedAt = new Date();
+      row.version = expectedVersion + 1;
       nextVersion = row.version;
     }
 
-    await this.writeAudit("credential.refresh.success", row, actor, {
-      version: nextVersion,
-      expiresInSeconds: exchange.expiresInSeconds,
-      rotatedRefresh: exchange.rotatedRefreshToken !== null,
-    });
+    if (preempted) {
+      return this.readCurrent(row.id);
+    }
+
+    await this.writeAudit(
+      "credential.refresh.success",
+      row,
+      actor,
+      {
+        version: nextVersion,
+        expiresInSeconds: exchange.expiresInSeconds,
+        rotatedRefresh: exchange.rotatedRefreshToken !== null,
+      },
+      scrubber,
+    );
     return { payload: newPayload, expiresAt, version: nextVersion };
   }
 
@@ -403,6 +611,8 @@ export class CredentialRefreshService {
     row: UserCredential,
     actor: CredentialActor | null,
     err: unknown,
+    scrubber: RuntimeSecretScrubber,
+    expectedVersion: number,
   ): Promise<void> {
     // 终态判定按 errorCode 鸭子识别（不依赖 instanceof：Jest/重复模块实例下
     // 跨拷贝的 instanceof 可能失配）。4xx invalid_grant 家族 = RELATED；
@@ -410,9 +620,7 @@ export class CredentialRefreshService {
     const terminal =
       (err as AppError | null)?.errorCode ===
       ErrorCode.RELATED_RESOURCE_NOT_FOUND;
-    const reason = sanitizeSecrets(this.failureText(err), {
-      maxLength: 200,
-    }).slice(0, 200);
+    const reason = scrubber.scrubError(err, { maxLength: 200 }).slice(0, 200);
 
     const manager = this.repo.manager;
     const patch: QueryDeepPartialEntity<UserCredential> = terminal
@@ -437,14 +645,16 @@ export class CredentialRefreshService {
             .update(UserCredential)
             .set(patch)
             .where('"id" = :id', { id: row.id })
+            .andWhere('"version" = :version', { version: expectedVersion })
+            .andWhere('"revokedAt" IS NULL')
             .execute();
         });
       } catch (txErr) {
         this.logger.warn(
-          `刷新失败状态落库异常（不覆盖原始错误）：${this.failureText(txErr)}`,
+          `刷新失败状态落库异常（不覆盖原始错误）：${scrubber.scrubError(txErr, { maxLength: 200 })}`,
         );
       }
-    } else {
+    } else if (!row.revokedAt && row.version === expectedVersion) {
       Object.assign(row, patch);
     }
 
@@ -453,7 +663,42 @@ export class CredentialRefreshService {
       row,
       actor,
       { reason, terminal },
+      scrubber,
     );
+  }
+
+  /** 抢占租约后进入兑换前即终止（如缺 refreshToken）时释放租约，避免悬空 30s。 */
+  private async releaseLeaseQuietly(
+    row: UserCredential,
+    scrubber: RuntimeSecretScrubber,
+    expectedVersion: number,
+  ): Promise<void> {
+    const manager = this.repo.manager;
+    if (manager && typeof manager.transaction === "function") {
+      try {
+        await manager.transaction(async (em) => {
+          await em
+            .getRepository(UserCredential)
+            .createQueryBuilder()
+            .update(UserCredential)
+            .set({ refreshLeaseUntil: null })
+            .where('"id" = :id', { id: row.id })
+            .andWhere('"version" = :version', { version: expectedVersion })
+            .andWhere('"revokedAt" IS NULL')
+            .execute();
+        });
+      } catch (releaseErr) {
+        this.logger.warn(
+          `释放刷新租约失败（不阻塞原异常）：${scrubber.scrubError(releaseErr, { maxLength: 200 })}`,
+        );
+      }
+    } else if (!row.revokedAt && row.version === expectedVersion) {
+      row.refreshLeaseUntil = null;
+    }
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   private classifyNetworkError(err: unknown): AppError {
@@ -471,10 +716,6 @@ export class CredentialRefreshService {
     return new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {
       reason: "refresh token exchange failed",
     });
-  }
-
-  private failureText(err: unknown): string {
-    return err instanceof Error ? err.message : String(err);
   }
 
   private refreshAllowPrivateNetwork(): boolean {
@@ -512,6 +753,7 @@ export class CredentialRefreshService {
     row: UserCredential,
     actor: CredentialActor | null,
     detail: Record<string, unknown>,
+    scrubber: RuntimeSecretScrubber = new RuntimeSecretScrubber(),
   ): Promise<void> {
     try {
       await this.audit.log({
@@ -529,7 +771,7 @@ export class CredentialRefreshService {
       });
     } catch (err) {
       this.logger.warn(
-        `审计写入失败（${action}，已落库，不阻塞）：${this.failureText(err)}`,
+        `审计写入失败（${action}，已落库，不阻塞）：${scrubber.scrubError(err, { maxLength: 200 })}`,
       );
     }
   }

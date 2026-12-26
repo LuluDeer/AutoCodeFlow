@@ -10,6 +10,16 @@ export {
   type WorkspaceInstructionResolution,
 } from "./workspace-instruction.service";
 export {
+  clearWorkspaceInstructionRuntimePort,
+  getWorkspaceInstructionRuntimePort,
+  resolveInstructionPromptBlock,
+  setWorkspaceInstructionRuntimePort,
+  withWorkspaceInstructionPromptBlock,
+  type ResolveInstructionPromptBlockOptions,
+  type WithWorkspaceInstructionPromptResult,
+  type WorkspaceInstructionRuntimePort,
+} from "./workspace-instruction-runtime.facade";
+export {
   WORKSPACE_INSTRUCTION_SCOPE_TYPES,
   WorkspaceInstructionDoc,
   type WorkspaceInstructionScopeType,
@@ -18,12 +28,14 @@ export {
   WORKSPACE_INSTRUCTION_BLOCK_HEADING,
   WORKSPACE_INSTRUCTION_MAX_BYTES,
   WORKSPACE_INSTRUCTION_TRUNCATION_MARKER,
+  buildInstructionPromptBlock,
   buildWorkspaceInstructionBlock,
   compareWorkspaceInstructionDocs,
   resolveWorkspaceInstructions,
   sha256Content,
   truncateUtf8ToBytes,
   workspaceInstructionScopesForSession,
+  type InstructionPromptBlockResult,
   type ResolvedWorkspaceInstructions,
   type ResolveWorkspaceInstructionsOptions,
   type WorkspaceInstructionDocLike,

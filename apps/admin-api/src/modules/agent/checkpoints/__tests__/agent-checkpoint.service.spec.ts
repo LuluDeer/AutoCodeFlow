@@ -119,6 +119,7 @@ class FakeAgentSessionService {
   private nextStepId = 1;
 
   seedSession(id: string, patch: Record<string, unknown> = {}): void {
+    const now = new Date(Date.UTC(2026, 0, 1, 0, 0, this.sessions.size + 1));
     this.sessions.set(id, {
       id,
       kind: "chat",
@@ -128,6 +129,13 @@ class FakeAgentSessionService {
       createdBy: "user:alice",
       parentSessionId: null,
       contextJson: null,
+      summary: null,
+      errorMessage: null,
+      resultJson: null,
+      totalSteps: 0,
+      totalToolCalls: 0,
+      createdAt: now,
+      updatedAt: now,
       ...patch,
     });
     this.steps.set(id, []);
@@ -137,6 +145,10 @@ class FakeAgentSessionService {
     const rows = this.steps.get(sessionId) ?? [];
     rows.push(step);
     this.steps.set(sessionId, rows);
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      session.totalSteps = rows.length;
+    }
   }
 
   snapshotOf(sessionId: string): string {
@@ -150,6 +162,14 @@ class FakeAgentSessionService {
     return this.sessions.get(id) ?? null;
   }
 
+  async findChildren(
+    parentSessionId: string,
+  ): Promise<Array<Record<string, unknown>>> {
+    return [...this.sessions.values()].filter(
+      (s) => s.parentSessionId === parentSessionId,
+    );
+  }
+
   async listSteps(sessionId: string): Promise<AgentStep[]> {
     return [...(this.steps.get(sessionId) ?? [])].sort((a, b) => a.seq - b.seq);
   }
@@ -158,6 +178,7 @@ class FakeAgentSessionService {
     input: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     const id = `99999999-9999-4999-8999-${String(this.nextNewSession++).padStart(12, "0")}`;
+    const now = new Date(Date.UTC(2026, 0, 1, 0, 1, this.nextNewSession));
     const row = {
       id,
       status: "pending",
@@ -167,6 +188,13 @@ class FakeAgentSessionService {
       parentSessionId: input.parentSessionId ?? null,
       contextJson: input.context ?? null,
       createdBy: input.createdBy ?? null,
+      summary: null,
+      errorMessage: null,
+      resultJson: null,
+      totalSteps: 0,
+      totalToolCalls: 0,
+      createdAt: now,
+      updatedAt: now,
     };
     this.sessions.set(id, row);
     this.steps.set(id, []);
@@ -201,6 +229,10 @@ class FakeAgentSessionService {
     );
     rows.push(row);
     this.steps.set(sessionId, rows);
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      session.totalSteps = rows.length;
+    }
     this.appendCalls.push({ sessionId, input });
     return row;
   }
@@ -480,5 +512,146 @@ describe("AgentCheckpointService (W19 checkpoint slice)", () => {
 
     const list = await service.list(SESSION_ID, ALICE);
     expect(list.map((c) => c.id).sort()).toEqual([first.id, second.id].sort());
+  });
+
+  it("fork 传 upToStepSeq 与 followUpPrompt：自动隐式落检查点切片、原会话零改动、写入 branchMeta 与 forkFollowUpPrompt", async () => {
+    sessions.addStep(
+      SESSION_ID,
+      makeStep(SESSION_ID, 3, "assistant", "第三步（不应被带入）"),
+    );
+    const before = sessions.snapshotOf(SESSION_ID);
+
+    const result = await service.fork(
+      SESSION_ID,
+      {
+        upToStepSeq: 2,
+        label: "  保守排查方案  ",
+        followUpPrompt: "  先检查日志再决定是否重启  ",
+      },
+      ALICE,
+    );
+
+    expect(result.kind).toBe("fork");
+    expect(result.checkpointId).toBeTruthy();
+    expect(result.checkpointSeq).toBe(2);
+    expect(result.copiedSteps).toBe(2);
+    expect(result.followUpPrompt).toBe("先检查日志再决定是否重启");
+
+    // 自动隐式落了 1 条检查点，原会话只读零改动
+    expect(repo.rows).toHaveLength(1);
+    expect(repo.rows[0].id).toBe(result.checkpointId);
+    expect(repo.rows[0].seq).toBe(2);
+    expect(sessions.snapshotOf(SESSION_ID)).toBe(before);
+
+    // 新分支仅复制前 2 步，并写入 context.forkFollowUpPrompt 与 branchMeta
+    const newSteps = await sessions.listSteps(result.newSessionId);
+    expect(newSteps.map((s) => s.seq)).toEqual([1, 2]);
+    const createdInput =
+      sessions.createInputs[sessions.createInputs.length - 1]!;
+    expect(createdInput.context).toMatchObject({
+      forkFollowUpPrompt: "先检查日志再决定是否重启",
+      branchMeta: {
+        forkedFromSessionId: SESSION_ID,
+        forkedAtStepSeq: 2,
+        label: "保守排查方案",
+      },
+    });
+  });
+
+  it("fork 传非法 upToStepSeq 或超长 followUpPrompt → 400 且不落隐式检查点", async () => {
+    const badSeq = await captureError(() =>
+      service.fork(SESSION_ID, { upToStepSeq: -1 }, ALICE),
+    );
+    expect(badSeq.errorCode).toBe("AGENT_CHECKPOINT_INVALID_INPUT");
+    expect(badSeq.getStatus()).toBe(400);
+
+    const badPrompt = await captureError(() =>
+      service.fork(
+        SESSION_ID,
+        { upToStepSeq: 1, followUpPrompt: "x".repeat(4001) },
+        ALICE,
+      ),
+    );
+    expect(badPrompt.errorCode).toBe("AGENT_CHECKPOINT_INVALID_INPUT");
+    expect(badPrompt.getStatus()).toBe(400);
+    expect(repo.rows).toHaveLength(0);
+    expect(sessions.createInputs).toHaveLength(0);
+  });
+
+  it("listBranches：聚合根会话与全部同源兄弟/子孙分支，排除子代理与无权分支，越权 404", async () => {
+    const rootSession = sessions.sessions.get(SESSION_ID)!;
+    rootSession.summary = "根会话结论：发现执行器心跳超时";
+    rootSession.totalToolCalls = 3;
+
+    const branch1 = await service.fork(
+      SESSION_ID,
+      { upToStepSeq: 1, label: "分支 A", followUpPrompt: "走路径 A" },
+      ALICE,
+    );
+    const branch2 = await service.fork(
+      SESSION_ID,
+      { upToStepSeq: 2, label: "分支 B" },
+      ALICE,
+    );
+    const grandchild = await service.fork(
+      branch1.newSessionId,
+      { upToStepSeq: 1, label: "分支 A-1" },
+      ALICE,
+    );
+
+    // 混入一个子代理会话和一个其他用户（Bob）的无权分支，均应被排除
+    sessions.seedSession("44444444-4444-4444-8444-444444444444", {
+      parentSessionId: SESSION_ID,
+      triggerSource: `agent:${SESSION_ID}`,
+      contextJson: { subagent: true },
+      createdBy: "user:alice",
+    });
+    sessions.seedSession("55555555-5555-4555-8555-555555555555", {
+      parentSessionId: SESSION_ID,
+      triggerSource: "checkpoint:fork",
+      createdBy: "user:bob",
+    });
+
+    // 从孙分支查询也能回溯到根会话并看到所有同源可见兄弟
+    const res = await service.listBranches(grandchild.newSessionId, ALICE);
+    expect(res.rootSessionId).toBe(SESSION_ID);
+    expect(res.currentSessionId).toBe(grandchild.newSessionId);
+    expect(res.total).toBe(4);
+    expect(res.branches.map((b) => b.id)).toEqual([
+      SESSION_ID,
+      branch1.newSessionId,
+      branch2.newSessionId,
+      grandchild.newSessionId,
+    ]);
+    expect(res.currentIndex).toBe(3);
+
+    expect(res.branches[0]).toMatchObject({
+      id: SESSION_ID,
+      parentSessionId: null,
+      forkedAtStepSeq: null,
+      stepCount: 2,
+      toolCallCount: 3,
+      branchKind: "root",
+      summaryPreview: "根会话结论：发现执行器心跳超时",
+      isCurrent: false,
+    });
+    expect(res.branches[1]).toMatchObject({
+      id: branch1.newSessionId,
+      parentSessionId: SESSION_ID,
+      forkedAtStepSeq: 1,
+      stepCount: 1,
+      branchKind: "fork",
+      label: "分支 A",
+      followUpPrompt: "走路径 A",
+      isCurrent: false,
+    });
+    expect(res.branches[3].isCurrent).toBe(true);
+
+    // 越权用户查询同形 404
+    const denied = await captureError(() =>
+      service.listBranches(SESSION_ID, BOB),
+    );
+    expect(denied.errorCode).toBe("AGENT_SESSION_NOT_FOUND");
+    expect(denied.getStatus()).toBe(404);
   });
 });

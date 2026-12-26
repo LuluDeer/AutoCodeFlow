@@ -13,16 +13,46 @@ export {
   type CreateAgentHookInput,
   type HookRunResult,
   type HookRunSummary,
+  type ListHookRunsFilter,
   type RunHooksOptions,
   type UpdateAgentHookInput,
 } from "./agent-hooks.service";
 export {
+  HOOK_ALLOW_COMMAND_ENV,
+  HOOK_COMMAND_DIR_ENV,
+  HOOK_COMMAND_MAX_STDERR_BYTES,
+  HOOK_COMMAND_MAX_STDOUT_BYTES,
+  HOOK_COMMAND_SAFE_PATH,
   HOOK_EXECUTOR,
+  HOOK_EXECUTOR_DEFAULT_TIMEOUT_MS,
+  HOOK_EXECUTOR_MAX_TIMEOUT_MS,
+  HOOK_SIGNATURE_HEADER,
+  HOOK_WEBHOOK_ALLOW_PRIVATE_NETWORK_ENV,
+  HOOK_WEBHOOK_MAX_RESPONSE_BYTES,
+  HOOK_WEBHOOK_SECRET_ENV,
+  HookSecurityError,
   HookTimeoutError,
+  assertNoShellMetacharacters,
+  createHardenedHookExecutor,
   defaultHookExecutor,
+  parseAndValidateCommandHandler,
+  signHookWebhookPayload,
+  verifyHookWebhookSignature,
   type HookExecutor,
   type HookExecutorContext,
+  type HookExecutorOptions,
+  type HookSecurityErrorCode,
+  type ParsedCommandHandler,
 } from "./hook-executor";
+export {
+  HOOK_ADDITIONAL_CONTEXT_MAX_CHARS,
+  evaluatePreToolHooksTightenOnly,
+  fireLifecycleHookSafe,
+  type FireLifecycleHookSafeOptions,
+  type PreToolHookEvalContext,
+  type PreToolHookTightenResult,
+  type PreToolHooksServicePort,
+} from "./hook-runtime.facade";
 export {
   HOOK_DECISIONS,
   HOOK_EVENTS,
@@ -49,6 +79,15 @@ export {
   type HookRunStatus,
   type ParsedHookOutput,
 } from "./hook.util";
+export {
+  AgentHookRunResponseDto,
+  CreateAgentHookDto,
+  HookRunResultDto,
+  ListAgentHookRunsQueryDto,
+  TestAgentHooksDto,
+  TestAgentHooksResponseDto,
+  UpdateAgentHookDto,
+} from "./dto/agent-hooks.dto";
 export { AgentLifecycleHook } from "./entities/agent-lifecycle-hook.entity";
 export { AgentHookRun } from "./entities/agent-hook-run.entity";
 export { hooksError, type HooksErrorCode } from "./hooks.errors";

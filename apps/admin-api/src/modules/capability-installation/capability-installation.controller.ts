@@ -1,9 +1,11 @@
 import {
+  Body,
   Controller,
   Delete,
   Get,
   HttpCode,
   Param,
+  Post,
   Query,
 } from "@nestjs/common";
 import {
@@ -11,6 +13,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiParam,
+  ApiQuery,
   ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
@@ -22,6 +25,14 @@ import { ErrorCode } from "../../common/errors/error-codes";
 import type { RequestUser } from "../../common/interfaces/auth-user.interface";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { CapabilityInstallationService } from "./capability-installation.service";
+import { CapabilityVersionHistoryService } from "./capability-version-history.service";
+import {
+  CapabilityInstallationRevisionDiffDto,
+  CapabilityInstallationRevisionListDto,
+  CapabilityInstallationRollbackResultDto,
+  DiffCapabilityRevisionsQueryDto,
+  RollbackCapabilityInstallationDto,
+} from "./dto/capability-version-history.dto";
 import { ListInstallationsQueryDto } from "./dto/list-installations-query.dto";
 import {
   CapabilityInstallationViewDto,
@@ -109,5 +120,111 @@ export class MyInstallationController {
     const actor = actorOfRequest(user);
     if (!actor) throw new AppError(ErrorCode.INVALID_CREDENTIALS);
     return this.svc.listMine(actor, query.page, query.pageSize);
+  }
+}
+
+/**
+ * W44-11（r78 K2）：安装版本历史、字段级配置对比与一键回滚端点。
+ *
+ *  GET  /api/capability-installations/:id/revisions
+ *  GET  /api/capability-installations/:id/revisions/diff?from=1&to=2
+ *  POST /api/capability-installations/:id/rollback
+ *
+ * 读端点受全局 JwtAuthGuard 保护并在服务层校验作用域可达性（越权统一 404）；
+ * 写端点（rollback）声明 `@WriteGuard("capability-installation", { scope: "authenticated" })`，
+ * 与既有安装/卸载端点保持一致（禁止与 `@Roles` 在同一 handler 上共存）。
+ */
+@ApiTags("Capability Installation")
+@ApiBearerAuth("JWT")
+@Controller("capability-installations")
+export class CapabilityInstallationRevisionController {
+  constructor(private readonly history: CapabilityVersionHistoryService) {}
+
+  @Get(":id/revisions")
+  @ApiOperation({
+    summary:
+      "列出指定安装实例的版本修订历史（按 revisionNo 倒序，敏感配置已脱敏）",
+  })
+  @ApiParam({ name: "id", description: "安装行 UUID" })
+  @ApiOkResponse({
+    type: CapabilityInstallationRevisionListDto,
+    description: "修订历史列表（含当前版本与每条修订的脱敏快照）",
+  })
+  @ApiResponse({ status: 404, description: "安装记录不存在或无权访问" })
+  listRevisions(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: RequestUser,
+  ): Promise<CapabilityInstallationRevisionListDto> {
+    const actor = actorOfRequest(user);
+    if (!actor) throw new AppError(ErrorCode.INVALID_CREDENTIALS);
+    return this.history.listRevisions(id, actor);
+  }
+
+  @Get(":id/revisions/diff")
+  @ApiOperation({
+    summary: "对比同一安装实例两个修订的版本与配置字段差异（敏感值脱敏）",
+  })
+  @ApiParam({ name: "id", description: "安装行 UUID" })
+  @ApiQuery({
+    name: "from",
+    required: true,
+    type: Number,
+    description: "起始修订号",
+  })
+  @ApiQuery({
+    name: "to",
+    required: true,
+    type: Number,
+    description: "目标修订号",
+  })
+  @ApiOkResponse({
+    type: CapabilityInstallationRevisionDiffDto,
+    description:
+      "结构化字段级 diff（version 变化 + configSnapshot 新增/修改/删除）",
+  })
+  @ApiResponse({ status: 400, description: "修订号参数无效" })
+  @ApiResponse({
+    status: 404,
+    description: "安装记录或指定修订不存在 / 无权访问",
+  })
+  diffRevisions(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Query() query: DiffCapabilityRevisionsQueryDto,
+    @CurrentUser() user?: RequestUser,
+  ): Promise<CapabilityInstallationRevisionDiffDto> {
+    const actor = actorOfRequest(user);
+    if (!actor) throw new AppError(ErrorCode.INVALID_CREDENTIALS);
+    return this.history.diffRevisions(id, query.from, query.to, actor);
+  }
+
+  @Post(":id/rollback")
+  @WriteGuard("capability-installation", { scope: "authenticated" })
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "将安装实例一键回滚到指定历史修订（恢复版本与配置快照并记录审计）",
+  })
+  @ApiParam({ name: "id", description: "安装行 UUID" })
+  @ApiOkResponse({
+    type: CapabilityInstallationRollbackResultDto,
+    description: "回滚后的版本状态与新追加的 rollback 修订记录",
+  })
+  @ApiResponse({
+    status: 404,
+    description: "安装记录或目标修订不存在 / 无权访问",
+  })
+  @ApiResponse({ status: 409, description: "安装已卸载或发生并发修改冲突" })
+  rollback(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: RollbackCapabilityInstallationDto,
+    @CurrentUser() user?: RequestUser,
+  ): Promise<CapabilityInstallationRollbackResultDto> {
+    const actor = actorOfRequest(user);
+    if (!actor) throw new AppError(ErrorCode.INVALID_CREDENTIALS);
+    return this.history.rollbackToRevision(
+      id,
+      dto.targetRevision,
+      actor,
+      dto.reason,
+    );
   }
 }

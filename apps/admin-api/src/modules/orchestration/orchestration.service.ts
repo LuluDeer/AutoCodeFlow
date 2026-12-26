@@ -140,6 +140,9 @@ export class OrchestrationService {
       ownerEmployeeId: dto.ownerEmployeeId,
       dedupeKey: dto.dedupeKey,
       spec: dto.spec ?? {},
+      ...(dto.inputSchema !== undefined
+        ? { inputSchema: dto.inputSchema }
+        : {}),
       status: "active",
       ...(dto.createdBy !== undefined ? { createdBy: dto.createdBy } : {}),
     });
@@ -167,6 +170,7 @@ export class OrchestrationService {
       version: graph.version,
       ownerEmployeeId: graph.ownerEmployeeId,
       spec: graph.spec,
+      inputSchema: graph.inputSchema ?? null,
       status: graph.status,
       dedupeKey: graph.dedupeKey,
       createdAt: graph.createdAt,
@@ -339,6 +343,9 @@ export class OrchestrationService {
         toNodeId: dto.toNodeId,
         branchKey: dto.branchKey ?? null,
         condition: dto.condition ?? {},
+        ...(dto.inputMapping !== undefined
+          ? { inputMapping: dto.inputMapping }
+          : {}),
       };
       await manager.insert(OrchestrationEdge, { id, ...payload });
       const saved =

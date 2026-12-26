@@ -32,6 +32,18 @@ import {
 } from "../../common/interfaces/auth-user.interface";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import {
+  CredentialExpiringAlertsResponseDto,
+  CredentialExpiringQueryDto,
+  CredentialGrantLedgerQueryDto,
+  CredentialGrantLedgerResponseDto,
+  RevokeGrantByIdBodyDto,
+  RevokeGrantByIdResponseDto,
+} from "./dto/credential-grant-ledger.dto";
+import {
+  CredentialGrantLedgerService,
+  type CredentialLedgerViewer,
+} from "./credential-grant-ledger.service";
+import {
   CreateCredentialGrantDto,
   CreateUserCredentialDto,
   ListCredentialGrantsQueryDto,
@@ -73,6 +85,22 @@ function credentialActor(
     throw new AppError(ErrorCode.API_KEY_JWT_ONLY_SURFACE);
   }
   return { userId: user.id, username: user.username, ip };
+}
+
+function credentialLedgerViewer(
+  user: RequestUser | undefined | null,
+  ip?: string,
+): CredentialLedgerViewer {
+  if (!user) throw new AppError(ErrorCode.INVALID_CREDENTIALS);
+  if (isApiKeyUser(user)) {
+    throw new AppError(ErrorCode.API_KEY_JWT_ONLY_SURFACE);
+  }
+  return {
+    userId: user.id,
+    role: user.role,
+    username: user.username,
+    ip,
+  };
 }
 
 /**
@@ -295,5 +323,89 @@ export class UserCredentialsController {
   ): Promise<void> {
     const actor = credentialActor(user, req?.ip);
     await this.svc.revokeGrant(actor, id, grantId);
+  }
+}
+
+/**
+ * 凭据按员工作用域授权可见性与临期轮换台账（`/api/user-credentials/*`），全部 **JWT-only**。
+ *
+ * 与 `/api/me/credentials` 共用同一凭据库实体与安全边界：
+ * - ADMIN 可查看全局台账并跨属主快捷撤销授权；
+ * - 普通用户仅可见本人名下凭据的授权台账与临期预警；
+ * - 静态路由 `ledger` / `expiring` 显式排在参数化路由 `grants/:grantId/revoke-by-id` 之前。
+ */
+@ApiTags("User Credentials")
+@ApiBearerAuth("JWT")
+@UseGuards(JwtAuthGuard)
+@Controller("user-credentials")
+export class UserCredentialsLedgerController {
+  constructor(private readonly ledgerSvc: CredentialGrantLedgerService) {}
+
+  @Get("ledger")
+  @ApiOperation({
+    summary: "凭据授权台账（按员工/状态/临期/关键字筛选 + 全局摘要指标）",
+    description:
+      "ADMIN 可查看全局授权台账，普通用户仅查看本人拥有的凭据授权台账；响应仅回掩码预览，不含明文或密文。",
+  })
+  @ApiOkResponse({ type: CredentialGrantLedgerResponseDto })
+  @ApiForbiddenResponse({
+    description: "API Key 主体不得访问凭据授权台账（API_KEY_JWT_ONLY_SURFACE）",
+  })
+  async getLedger(
+    @Query() query: CredentialGrantLedgerQueryDto,
+    @CurrentUser() user?: RequestUser,
+  ): Promise<CredentialGrantLedgerResponseDto> {
+    const viewer = credentialLedgerViewer(user);
+    return this.ledgerSvc.getGrantLedger(viewer, {
+      employeeId: query.employeeId,
+      status: query.status,
+      expiringWithinDays: query.expiringWithinDays,
+      search: query.search,
+    });
+  }
+
+  @Get("expiring")
+  @ApiOperation({
+    summary: "临期凭据与授权预警清单（支持 withinDays，默认 14 天）",
+    description:
+      "返回未来 withinDays 天内即将到期的凭据、有效授权，以及超过 90 天未轮换的在用凭据清单。",
+  })
+  @ApiOkResponse({ type: CredentialExpiringAlertsResponseDto })
+  @ApiForbiddenResponse({
+    description: "API Key 主体不得访问凭据临期巡检（API_KEY_JWT_ONLY_SURFACE）",
+  })
+  async getExpiring(
+    @Query() query: CredentialExpiringQueryDto,
+    @CurrentUser() user?: RequestUser,
+  ): Promise<CredentialExpiringAlertsResponseDto> {
+    const viewer = credentialLedgerViewer(user);
+    return this.ledgerSvc.getExpiringAlerts(viewer, query.withinDays);
+  }
+
+  @Post("grants/:grantId/revoke-by-id")
+  @HttpCode(200)
+  @WriteGuard("credential", { scope: "authenticated" })
+  @ApiOperation({
+    summary:
+      "按 grantId 快捷撤销凭据授权（校验凭据属主或 ADMIN，写审计，幂等）",
+    description:
+      "供台账页一键撤销授权；非属主且非 ADMIN 统一返回 RELATED_RESOURCE_NOT_FOUND（与不存在同形）。",
+  })
+  @ApiParam({ name: "grantId", description: "授权行 UUID" })
+  @ApiOkResponse({ type: RevokeGrantByIdResponseDto })
+  @ApiNotFoundResponse({
+    description: "RELATED_RESOURCE_NOT_FOUND（授权不存在或非本人凭据，同形）",
+  })
+  @ApiForbiddenResponse({
+    description: "API Key 主体不得代持撤销授权（API_KEY_JWT_ONLY_SURFACE）",
+  })
+  async revokeGrantById(
+    @Param("grantId", ParseUuidShapePipe) grantId: string,
+    @Body() dto?: RevokeGrantByIdBodyDto,
+    @CurrentUser() user?: RequestUser,
+    @Req() req?: { ip?: string },
+  ): Promise<RevokeGrantByIdResponseDto> {
+    const viewer = credentialLedgerViewer(user, req?.ip);
+    return this.ledgerSvc.revokeGrantById(viewer, grantId, dto?.reason);
   }
 }

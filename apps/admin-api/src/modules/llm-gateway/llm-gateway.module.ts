@@ -13,6 +13,7 @@ import { LlmGatewayBudgetService } from "./llm-gateway-budget.service";
 import { LlmGatewayPolicyService } from "./llm-gateway-policy.service";
 import { LlmGatewayRoutingService } from "./llm-gateway-routing.service";
 import { LlmGatewayRoutingVariantsService } from "./llm-gateway-routing-variants.service";
+import { LlmGatewayPlanService } from "./llm-gateway-plan.service";
 import { LlmGatewayKeyGuard } from "./llm-gateway-key.guard";
 import { LlmGatewayController } from "./llm-gateway.controller";
 import { LlmGatewayAdminController } from "./llm-gateway-admin.controller";
@@ -45,6 +46,7 @@ import { LlmGatewayAdminController } from "./llm-gateway-admin.controller";
     LlmGatewayPolicyService,
     LlmGatewayRoutingService,
     LlmGatewayRoutingVariantsService,
+    LlmGatewayPlanService,
     LlmGatewayKeyGuard,
   ],
   exports: [
@@ -53,6 +55,7 @@ import { LlmGatewayAdminController } from "./llm-gateway-admin.controller";
     LlmGatewayPolicyService,
     LlmGatewayRoutingService,
     LlmGatewayRoutingVariantsService,
+    LlmGatewayPlanService,
   ],
 })
 export class LlmGatewayModule {}

@@ -43,6 +43,39 @@ export interface McpCachedTool {
   description: string | null;
   /** JSON Schema 形态的参数表（LLM function-calling 用）。 */
   inputSchema: Record<string, unknown>;
+  /**
+   * 远端工具声明的只读提示注解（对应 MCP 协议 `annotations.readOnlyHint`）。
+   * 仅在远端显式声明布尔值时落库；未声明时省略（按非只读处理）。
+   */
+  readOnlyHint?: boolean;
+}
+
+/** 单条工具的 inputSchema 变更摘要。 */
+export interface McpToolSchemaChange {
+  name: string;
+  previousHash: string;
+  currentHash: string;
+}
+
+/** 最近一次探活计算得到的工具清单漂移摘要（`lastDriftSummary` jsonb 形状）。 */
+export interface McpDriftSummary {
+  detectedAt: string;
+  hasDrift: boolean;
+  added: string[];
+  removed: string[];
+  schemaChanged: McpToolSchemaChange[];
+  previousCount: number;
+  currentCount: number;
+  previousHash: string | null;
+  currentHash: string | null;
+}
+
+/** 非密 OAuth 2.1 发现元数据（`oauthConfigJson` jsonb 形状，禁止存放任何 secret）。 */
+export interface McpOAuthConfig {
+  authorizationEndpoint?: string;
+  tokenEndpoint?: string;
+  scopes?: string[];
+  clientId?: string;
 }
 
 /**
@@ -108,6 +141,33 @@ export class McpClientServer {
    */
   @Column({ type: "uuid", nullable: true })
   credentialId: string | null;
+
+  /**
+   * 是否信任远端 MCP 服务器声明的 `readOnlyHint: true` 注解（默认关闭，fail-closed）。
+   * 显式开启后，标明只读的工具可在运行时豁免多余人工审批（迁移 396）。
+   */
+  @Column({ type: "boolean", default: false })
+  trustReadOnlyAnnotations: boolean;
+
+  /** 最近一次后台或手动探活时间（迁移 396）。 */
+  @Column({ type: "timestamptz", nullable: true })
+  lastProbeAt: Date | null;
+
+  /** 最近一次探活耗时（毫秒；迁移 396）。 */
+  @Column({ type: "integer", nullable: true })
+  lastProbeLatencyMs: number | null;
+
+  /** 最近一次探活检测到的工具清单漂移摘要（新增/移除/schema 变更；迁移 396）。 */
+  @Column({ type: "jsonb", nullable: true })
+  lastDriftSummary: McpDriftSummary | null;
+
+  /** 探活或连接检测到 401/403 鉴权失效时置 true；成功后重置为 false（迁移 396）。 */
+  @Column({ type: "boolean", default: false })
+  authRequired: boolean;
+
+  /** 非密 OAuth 2.1 发现元数据（authorizationEndpoint / tokenEndpoint / scopes / clientId；迁移 396）。 */
+  @Column({ type: "jsonb", nullable: true })
+  oauthConfigJson: McpOAuthConfig | null;
 
   /** 创建者（users.id，可空；只留痕，无外键）。 */
   @Column({ type: "integer", nullable: true })

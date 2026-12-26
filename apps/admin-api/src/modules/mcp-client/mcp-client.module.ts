@@ -4,6 +4,7 @@ import { SystemConfigModule } from "../config/config.module";
 import { UserCredentialsModule } from "../user-credentials/user-credentials.module";
 import { McpClientServer } from "./entities/mcp-client-server.entity";
 import { McpClientService } from "./mcp-client.service";
+import { McpHealthMonitorService } from "./mcp-health-monitor.service";
 import { McpClientController } from "./mcp-client.controller";
 
 /**
@@ -27,7 +28,7 @@ import { McpClientController } from "./mcp-client.controller";
     UserCredentialsModule,
   ],
   controllers: [McpClientController],
-  providers: [McpClientService],
-  exports: [McpClientService],
+  providers: [McpClientService, McpHealthMonitorService],
+  exports: [McpClientService, McpHealthMonitorService],
 })
 export class McpClientModule {}

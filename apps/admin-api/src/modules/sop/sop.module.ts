@@ -22,6 +22,7 @@ import { SopAssignmentActionsService } from "./sop-assignment-actions.service";
 import { AgentMediaRetentionService } from "./agent-media-retention.service";
 import { SopController } from "./sop.controller";
 import { SopCollabController } from "./sop-collab.controller";
+import { SopValidateController } from "./sop-validate.controller";
 import { AgentModule } from "../agent/agent.module";
 import { ExecutorModule } from "../executor/executor.module";
 import { NotificationModule } from "../notification/notification.module";
@@ -70,7 +71,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     AuditModule,
     BullModule.registerQueue({ name: AGENT_QUEUE_NAME }),
   ],
-  controllers: [SopController, SopCollabController],
+  controllers: [SopValidateController, SopController, SopCollabController],
   providers: [
     SopService,
     // ARCH-03：把 SopService 绑到 agent 工具层的 SOP_CLARIFY_PORT 端口。

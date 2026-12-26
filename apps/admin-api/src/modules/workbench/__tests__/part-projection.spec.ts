@@ -10,7 +10,10 @@ import {
   PartProjectionService,
 } from "../part-projection.service";
 import { S3LogStorage } from "../../task/log-storage/s3-log-storage";
-import { WorkbenchBlobStore } from "../workbench-blob.store";
+import {
+  WORKBENCH_BLOB_MEMORY_MAX_BYTES_DEFAULT,
+  WorkbenchBlobStore,
+} from "../workbench-blob.store";
 
 const CURRENT: GenerationToken = "aaaaaaaaaaaaaaaa";
 const OLD: GenerationToken = "bbbbbbbbbbbbbbbb";
@@ -218,5 +221,70 @@ describe("N10 Part blob + 投影接线", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("WorkbenchBlobStore · 无 S3 内存字节预算与 LRU 淘汰（PERF-06）", () => {
+  it("默认预算为 64 MiB，且支持构造参数与环境变量覆盖", () => {
+    const prevEnv = process.env.WORKBENCH_BLOB_MEMORY_MAX_BYTES;
+    try {
+      delete process.env.WORKBENCH_BLOB_MEMORY_MAX_BYTES;
+      const defaultStore = new WorkbenchBlobStore(fakeConfig());
+      expect(defaultStore.maxMemoryBytes).toBe(
+        WORKBENCH_BLOB_MEMORY_MAX_BYTES_DEFAULT,
+      );
+      expect(defaultStore.maxMemoryBytes).toBe(64 * 1024 * 1024);
+
+      process.env.WORKBENCH_BLOB_MEMORY_MAX_BYTES = "4096";
+      const envStore = new WorkbenchBlobStore(fakeConfig());
+      expect(envStore.maxMemoryBytes).toBe(4096);
+
+      const ctorStore = new WorkbenchBlobStore(fakeConfig(), 1024);
+      expect(ctorStore.maxMemoryBytes).toBe(1024);
+    } finally {
+      if (prevEnv === undefined) {
+        delete process.env.WORKBENCH_BLOB_MEMORY_MAX_BYTES;
+      } else {
+        process.env.WORKBENCH_BLOB_MEMORY_MAX_BYTES = prevEnv;
+      }
+    }
+  });
+
+  it("按 UTF-8 字节预算 LRU 淘汰最旧 blob，get 命中刷新活跃序，remove/覆写精确记账", async () => {
+    // 预算 100 字节，每条 40 字节 → 最多同时保留 2 条（80 <= 100）
+    const blobs = new WorkbenchBlobStore(fakeConfig(), 100);
+    await blobs.put("k1", "a".repeat(40));
+    await blobs.put("k2", "b".repeat(40));
+    expect(blobs.currentMemoryBytes).toBe(80);
+    expect(blobs.currentMemoryCount).toBe(2);
+
+    // 读取 k1 刷新 LRU 序，再写 k3（40 字节）→ 最久未用的 k2 被淘汰，k1/k3 保留
+    expect(await blobs.get("k1")).toBe("a".repeat(40));
+    await blobs.put("k3", "c".repeat(40));
+    expect(blobs.currentMemoryBytes).toBe(80);
+    expect(blobs.currentMemoryCount).toBe(2);
+    expect(await blobs.get("k1")).toBe("a".repeat(40));
+    expect(await blobs.get("k3")).toBe("c".repeat(40));
+    await expect(blobs.get("k2")).rejects.toThrow(/不存在/);
+
+    // 覆写 k1 为 60 字节（60 + 40 = 100，刚好不超预算）
+    await blobs.put("k1", "d".repeat(60));
+    expect(blobs.currentMemoryBytes).toBe(100);
+    expect(blobs.currentMemoryCount).toBe(2);
+
+    // remove 精确扣减字节数
+    await blobs.remove("k1");
+    expect(blobs.currentMemoryBytes).toBe(40);
+    expect(blobs.currentMemoryCount).toBe(1);
+  });
+
+  it("单条超大 blob 超过总预算时不撑爆堆内存（跳过本地滞留，预算不变量恒成立）", async () => {
+    const blobs = new WorkbenchBlobStore(fakeConfig(), 64);
+    await blobs.put("small", "x".repeat(32));
+    const ref = await blobs.put("huge", "y".repeat(128));
+    expect(ref.byteLength).toBe(128);
+    expect(blobs.currentMemoryBytes).toBe(32);
+    expect(await blobs.get("small")).toBe("x".repeat(32));
+    await expect(blobs.get("huge")).rejects.toThrow(/不存在/);
   });
 });

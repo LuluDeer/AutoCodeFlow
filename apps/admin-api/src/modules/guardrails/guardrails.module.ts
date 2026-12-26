@@ -5,6 +5,7 @@ import { GuardrailPolicy } from "./entities/guardrail-policy.entity";
 import { GuardrailHit } from "./entities/guardrail-hit.entity";
 import { GuardrailsController } from "./guardrails.controller";
 import { GuardrailsService } from "./guardrails.service";
+import { OutboundGuardrailService } from "./outbound-guardrail.service";
 
 /**
  * W7-3：内容安全护栏独立模块（策略 CRUD / 评估引擎 / 测试预览 / 命中记录）。
@@ -21,7 +22,7 @@ import { GuardrailsService } from "./guardrails.service";
 @Module({
   imports: [TypeOrmModule.forFeature([GuardrailPolicy, GuardrailHit])],
   controllers: [GuardrailsController],
-  providers: [GuardrailsService],
-  exports: [GuardrailsService],
+  providers: [GuardrailsService, OutboundGuardrailService],
+  exports: [GuardrailsService, OutboundGuardrailService],
 })
 export class GuardrailsModule {}

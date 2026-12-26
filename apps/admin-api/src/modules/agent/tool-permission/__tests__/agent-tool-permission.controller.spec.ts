@@ -28,6 +28,7 @@ describe("AgentToolPermissionController（w21-tool-permission routes）", () => 
       update: jest.fn().mockResolvedValue({ id: "rule-1" }),
       remove: jest.fn().mockResolvedValue({ id: "rule-1", deleted: true }),
       preview: jest.fn().mockReturnValue({ behavior: "default" }),
+      evaluateEffective: jest.fn().mockResolvedValue({ finalEffect: "allow" }),
     };
     return {
       service,
@@ -69,6 +70,10 @@ describe("AgentToolPermissionController（w21-tool-permission routes）", () => 
       Reflect.getMetadata(PATH_METADATA, proto.evaluate),
       Reflect.getMetadata(METHOD_METADATA, proto.evaluate),
     ]).toEqual(["evaluate", RequestMethod.POST]);
+    expect([
+      Reflect.getMetadata(PATH_METADATA, proto.evaluateEffective),
+      Reflect.getMetadata(METHOD_METADATA, proto.evaluateEffective),
+    ]).toEqual(["evaluate-effective", RequestMethod.POST]);
   });
 
   it("写面方法级 @Roles 覆写为仅 ADMIN（读面不设）", () => {
@@ -84,6 +89,9 @@ describe("AgentToolPermissionController（w21-tool-permission routes）", () => 
     ]);
     expect(Reflect.getMetadata(ROLES_KEY, proto.list)).toBeUndefined();
     expect(Reflect.getMetadata(ROLES_KEY, proto.evaluate)).toBeUndefined();
+    expect(
+      Reflect.getMetadata(ROLES_KEY, proto.evaluateEffective),
+    ).toBeUndefined();
   });
 
   it("各 handler 把参数原样委派给 service", async () => {
@@ -136,5 +144,17 @@ describe("AgentToolPermissionController（w21-tool-permission routes）", () => 
       { scopeType: "project", scopeId: "p1" },
       dto.ruleContent,
     );
+  });
+
+  it("evaluateEffective 委派给 service.evaluateEffective", async () => {
+    const { controller, service } = makeController();
+    const dto = {
+      toolName: "trigger_task",
+      projectId: "p1",
+      employeeId: "e1",
+      employeeApprovalPolicy: { defaultMode: "ask" },
+    };
+    await controller.evaluateEffective(dto);
+    expect(service.evaluateEffective).toHaveBeenCalledWith(dto);
   });
 });

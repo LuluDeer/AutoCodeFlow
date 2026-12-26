@@ -186,3 +186,27 @@ export class ReplayDeadLetterResponseDto {
   })
   error?: string;
 }
+
+/**
+ * `POST /event-subscriptions/{id}/dead-letters/replay-all` 的响应：
+ * 批量重放该订阅最近最多 50 条死信的统计结果。
+ */
+export class ReplayAllDeadLettersResponseDto {
+  @ApiProperty({
+    description: "本次尝试批量重放的死信条数（最多 50 条，最新在前）",
+    example: 12,
+  })
+  attempted: number;
+
+  @ApiProperty({
+    description: "重放成功并已删除的死信条数",
+    example: 10,
+  })
+  succeeded: number;
+
+  @ApiProperty({
+    description: "重放失败并保留的死信条数",
+    example: 2,
+  })
+  failed: number;
+}

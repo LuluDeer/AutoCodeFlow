@@ -36,13 +36,19 @@ export interface AgentStepCollectResult {
   readonly ok: boolean;
 }
 
-interface AgentStepJoinRow {
+export interface AgentStepJoinRow {
   costMicroUsd: string | number | bigint | null;
-  tokensIn: number | string | null;
-  tokensOut: number | string | null;
-  createdBy: string | null;
-  scopeJson: Record<string, unknown> | null;
-  contextJson: Record<string, unknown> | null;
+  tokensIn?: number | string | null;
+  tokensOut?: number | string | null;
+  stepCount?: number | string | null;
+  createdBy?: string | null;
+  scopeJson?: Record<string, unknown> | null;
+  contextJson?: Record<string, unknown> | null;
+}
+
+export interface AgentStepQueryResult {
+  readonly rows: AgentStepJoinRow[];
+  readonly ok: boolean;
 }
 
 /**
@@ -172,41 +178,89 @@ export function resolveAgentSessionProjectIds(
   return [];
 }
 
+function buildAgentStepSessionSql(groupBy: CostAttributionGroupBy): string {
+  // PERF-01：先按 sessionId 在 SQL 层聚合 step 成本与 token，再 JOIN agent_sessions，
+  // 消除按 step 倍数重复传输完整 scopeJson / contextJson 大 JSONB 的放大开销。
+  const projectJsonSelect =
+    groupBy === "project"
+      ? ", CASE WHEN jsonb_typeof(sess.\"scopeJson\") = 'object' " +
+        "AND (sess.\"scopeJson\"->'projectId' IS NOT NULL " +
+        "OR sess.\"scopeJson\"->'projects' IS NOT NULL " +
+        "OR sess.\"scopeJson\"->'projectIds' IS NOT NULL) " +
+        "THEN jsonb_build_object('projectId', sess.\"scopeJson\"->'projectId', " +
+        "'projects', sess.\"scopeJson\"->'projects', " +
+        "'projectIds', sess.\"scopeJson\"->'projectIds') " +
+        'END AS "scopeJson", ' +
+        "CASE WHEN jsonb_typeof(sess.\"contextJson\") = 'object' " +
+        "AND (sess.\"contextJson\"->'projectId' IS NOT NULL " +
+        "OR sess.\"contextJson\"->'projects' IS NOT NULL " +
+        "OR sess.\"contextJson\"->'projectIds' IS NOT NULL) " +
+        "THEN jsonb_build_object('projectId', sess.\"contextJson\"->'projectId', " +
+        "'projects', sess.\"contextJson\"->'projects', " +
+        "'projectIds', sess.\"contextJson\"->'projectIds') " +
+        'END AS "contextJson" '
+      : " ";
+
+  return (
+    'SELECT agg."costMicroUsd" AS "costMicroUsd", ' +
+    'agg."tokensIn" AS "tokensIn", ' +
+    'agg."tokensOut" AS "tokensOut", ' +
+    'agg."stepCount" AS "stepCount", ' +
+    'sess."createdBy" AS "createdBy"' +
+    projectJsonSelect +
+    "FROM (" +
+    'SELECT s."sessionId" AS "sessionId", ' +
+    'SUM(s."costMicroUsd")::text AS "costMicroUsd", ' +
+    'SUM(GREATEST(COALESCE(s."tokensIn", 0), 0))::bigint AS "tokensIn", ' +
+    'SUM(GREATEST(COALESCE(s."tokensOut", 0), 0))::bigint AS "tokensOut", ' +
+    'COUNT(*)::int AS "stepCount" ' +
+    'FROM "agent_steps" s ' +
+    'WHERE s."createdAt" >= $1 AND s."createdAt" <= $2 ' +
+    'AND s."costMicroUsd" IS NOT NULL ' +
+    'AND s."costMicroUsd" >= 0 ' +
+    'GROUP BY s."sessionId"' +
+    ") agg " +
+    'INNER JOIN "agent_sessions" sess ON sess."id" = agg."sessionId"'
+  );
+}
+
 /**
- * W41 D-2：从 `agent_steps.costMicroUsd`（迁移 1790000000373）关联 `agent_sessions`
- * 聚合时间窗内的步骤级真实落库成本，用于与网关调用成本并排对账。
+ * 仅执行 `agent_steps` 按会话预聚合查询，供 `source=both / agent_step` 与关系表/网关日志并行执行。
  *
- * fail-open：表/列缺失或无数据时返回空映射与 `0n`，不阻断成本分摊主读面。
+ * fail-open：表/列缺失或异常时返回 `{ rows: [], ok: false }`，绝不阻断主读面。
  */
-export async function collectAgentStepBuckets(
+export async function queryAgentStepSessionRows(
   dataSource: DataSource,
   window: CostAttributionWindow,
   groupBy: CostAttributionGroupBy,
-  lookup: AttributionLookupContext,
   logger?: Logger,
-): Promise<AgentStepCollectResult> {
-  let rows: AgentStepJoinRow[];
+): Promise<AgentStepQueryResult> {
   try {
-    const raw = (await dataSource.query(
-      'SELECT s."costMicroUsd" AS "costMicroUsd", ' +
-        's."tokensIn" AS "tokensIn", ' +
-        's."tokensOut" AS "tokensOut", ' +
-        'sess."createdBy" AS "createdBy", ' +
-        'sess."scopeJson" AS "scopeJson", ' +
-        'sess."contextJson" AS "contextJson" ' +
-        'FROM "agent_steps" s ' +
-        'INNER JOIN "agent_sessions" sess ON sess."id" = s."sessionId" ' +
-        'WHERE s."createdAt" >= $1 AND s."createdAt" <= $2 ' +
-        'AND s."costMicroUsd" IS NOT NULL',
-      [window.from, window.to],
-    )) as AgentStepJoinRow[];
-    rows = Array.isArray(raw) ? raw : [];
+    const raw = (await dataSource.query(buildAgentStepSessionSql(groupBy), [
+      window.from,
+      window.to,
+    ])) as AgentStepJoinRow[];
+    return { rows: Array.isArray(raw) ? raw : [], ok: true };
   } catch (err: unknown) {
     logger?.warn(
       `[cost-attribution] agent_steps read failed (fail-open to 0): ${
         err instanceof Error ? err.message : String(err)
       }`,
     );
+    return { rows: [], ok: false };
+  }
+}
+
+/**
+ * 将 `queryAgentStepSessionRows` 返回的会话聚合行（亦兼容单测直接返回的逐 step 行形状）
+ * 归并到目标分组桶中。
+ */
+export function aggregateAgentStepRows(
+  queryResult: AgentStepQueryResult,
+  groupBy: CostAttributionGroupBy,
+  lookup: AttributionLookupContext,
+): AgentStepCollectResult {
+  if (!queryResult.ok) {
     return {
       buckets: new Map<string, AgentStepBucket>(),
       totalCostMicroUsd: 0n,
@@ -225,6 +279,7 @@ export async function collectAgentStepBuckets(
     costMicroUsd: bigint,
     tokensIn: number,
     tokensOut: number,
+    stepCount: number,
   ) => {
     let bucket = buckets.get(key);
     if (!bucket) {
@@ -238,19 +293,24 @@ export async function collectAgentStepBuckets(
       };
       buckets.set(key, bucket);
     }
-    bucket.stepCount += 1;
+    bucket.stepCount += stepCount;
     bucket.tokensIn += tokensIn;
     bucket.tokensOut += tokensOut;
     bucket.costMicroUsd += costMicroUsd;
   };
 
-  for (const row of rows) {
+  for (const row of queryResult.rows) {
     const cost = parseMicroUsdBigInt(row.costMicroUsd);
     if (cost === null) continue;
+    const stepCount =
+      row.stepCount === undefined || row.stepCount === null
+        ? 1
+        : asNonNegativeInt(row.stepCount);
+    if (stepCount <= 0) continue;
     const tokensIn = asNonNegativeInt(row.tokensIn);
     const tokensOut = asNonNegativeInt(row.tokensOut);
     totalCostMicroUsd += cost;
-    totalSteps += 1;
+    totalSteps += stepCount;
 
     const userId = resolveAgentSessionUserId(row.createdBy, lookup);
 
@@ -268,6 +328,7 @@ export async function collectAgentStepBuckets(
           cost,
           tokensIn,
           tokensOut,
+          stepCount,
         );
       } else {
         const costShares = splitBigIntEqually(cost, projectIds.length);
@@ -281,6 +342,7 @@ export async function collectAgentStepBuckets(
             costShares[i],
             inShares[i],
             outShares[i],
+            stepCount,
           );
         }
       }
@@ -291,7 +353,7 @@ export async function collectAgentStepBuckets(
       const dept = userId ? lookup.departmentByUserId.get(userId) : undefined;
       const key = `team:${dept ?? UNASSIGNED_KEY}`;
       const label = dept || UNASSIGNED_GROUP_LABEL;
-      addToBucket(key, label, cost, tokensIn, tokensOut);
+      addToBucket(key, label, cost, tokensIn, tokensOut, stepCount);
       continue;
     }
 
@@ -303,6 +365,7 @@ export async function collectAgentStepBuckets(
         cost,
         tokensIn,
         tokensOut,
+        stepCount,
       );
     } else {
       const principal =
@@ -315,9 +378,32 @@ export async function collectAgentStepBuckets(
         cost,
         tokensIn,
         tokensOut,
+        stepCount,
       );
     }
   }
 
   return { buckets, totalCostMicroUsd, totalSteps, ok: true };
+}
+
+/**
+ * W41 D-2 / PERF-01：从 `agent_steps.costMicroUsd`（迁移 1790000000373）按会话预聚合后关联 `agent_sessions`
+ * 聚合时间窗内的步骤级真实落库成本，用于与网关调用成本并排对账。
+ *
+ * fail-open：表/列缺失或无数据时返回空映射与 `0n`，不阻断成本分摊主读面。
+ */
+export async function collectAgentStepBuckets(
+  dataSource: DataSource,
+  window: CostAttributionWindow,
+  groupBy: CostAttributionGroupBy,
+  lookup: AttributionLookupContext,
+  logger?: Logger,
+): Promise<AgentStepCollectResult> {
+  const queried = await queryAgentStepSessionRows(
+    dataSource,
+    window,
+    groupBy,
+    logger,
+  );
+  return aggregateAgentStepRows(queried, groupBy, lookup);
 }

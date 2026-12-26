@@ -19,8 +19,20 @@ import {
   isSessionScopeEligible,
 } from "../runtime/agent-approvals.service";
 import { waitingForApproval } from "../runtime/agent-approval-waiting";
-import { AgentBoundaryService } from "../boundary/agent-boundary.service";
-import { EXECUTABLE_SOURCE_KEYS } from "../boundary/agent-boundary.service";
+import {
+  AgentBoundaryService,
+  EXECUTABLE_SOURCE_KEYS,
+} from "../boundary/agent-boundary.service";
+import type { ToolPolicyGatePort } from "../boundary/tool-policy-gate.collaborator";
+import {
+  applyPreToolLifecycleHooks,
+  buildPostToolHookContext,
+  createEmptyToolExecutorExtensionPorts,
+  firePostToolHookSafe,
+  maybeSpillLargeToolObservation,
+  tryConsumeDurableApprovalIfNeeded,
+  type ToolExecutorExtensionPorts,
+} from "./tool-executor.extensions.util";
 import { SOP_CLARIFY_PORT, type SopClarifyPort } from "./sop-clarify.port";
 import {
   ALL_AGENT_TOOL_SPECS,
@@ -85,7 +97,11 @@ import { backfillEmployeeAuditOutcome } from "../../employee/evaluation/employee
 // v2 切片 D：employee_run / employee_chat 两条平行门禁的薄装配与分发在 evaluation 侧。
 import { employeeSessionGate } from "../../employee/evaluation/employee-chat-gate";
 // Wave 33 · C09：能力调用闸的纯函数入口（端口未装配 ⇒ 恒 allow，行为不变）。
-import { checkCapabilityCall } from "../../capability/capability-call-gate";
+import {
+  applyToolPolicyGate,
+  handleBoundaryCheckError,
+  runCapabilityCallGate,
+} from "./tool-executor.policy-gate.util";
 
 /**
  * R38（2026-11-05，Lead 已裁定 I3 维持 fail-closed）：**消费失败提示**的纯函数。
@@ -290,6 +306,31 @@ export class ToolExecutorService implements AgentToolExecutor {
 
   setEmployeeEvaluator(evaluator: EmployeeRunEvaluator): void {
     this.employeeEvaluator = evaluator;
+  }
+
+  /** Wave 44（W44-1）：工具权限规则 + 员工版本 approvalPolicy 运行时策略闸门装配口（setter，不增构造器参数）。 */
+  private toolPolicyGate: ToolPolicyGatePort | null = null;
+
+  setToolPolicyGate(gate: ToolPolicyGatePort | null): void {
+    this.toolPolicyGate = gate;
+  }
+
+  /** Wave 45–47：生命周期 Hooks / 持久化审批 / 超长输出溢写扩展端口。 */
+  private readonly extPorts: ToolExecutorExtensionPorts =
+    createEmptyToolExecutorExtensionPorts();
+
+  setLifecycleHooks(hooks: ToolExecutorExtensionPorts["lifecycleHooks"]): void {
+    this.extPorts.lifecycleHooks = hooks;
+  }
+
+  setDurableApprovals(
+    svc: ToolExecutorExtensionPorts["durableApprovals"],
+  ): void {
+    this.extPorts.durableApprovals = svc;
+  }
+
+  setSpillService(spill: ToolExecutorExtensionPorts["spillService"]): void {
+    this.extPorts.spillService = spill;
   }
 
   /**
@@ -612,24 +653,16 @@ export class ToolExecutorService implements AgentToolExecutor {
     // 端口未装配 ⇒ checkCapabilityCall 恒 allow ⇒ 行为逐字不变。闸内异常向
     // 外抛是刻意的：它读的是"有没有配置"而不是授权证据，与 boundary 的
     // "策略读不到即 fail-closed"不同源，装配处传 failOpenOnError: true。
-    const capabilityCall = await checkCapabilityCall(toolName, args);
-    if (capabilityCall.allowed === false) {
-      const capabilityReason = sanitize.sanitizeString(capabilityCall.reason);
-      await persist(
-        deniedRow(
-          rowIds,
-          tierOf(toolName),
-          this.sanitizeArgs(args),
-          capabilityReason,
-        ),
-      );
-      this.logger.warn(
-        `Agent tool call denied by capability gate: session=${session.id} ` +
-          `tool=${toolName} capability=${capabilityCall.capabilityKey ?? "-"} ` +
-          `verdict=${capabilityCall.verdict}`,
-      );
-      return { content: `【调用被拒绝】${capabilityReason}`, truncated: false }; // mutation-residue-ok: 能力闸拒绝路径不产出任何结果，truncated 恒 false
-    }
+    const capabilityDenied = await runCapabilityCallGate({
+      session,
+      toolName,
+      args,
+      rowIds,
+      sanitizeArgs: (v) => this.sanitizeArgs(v),
+      persist,
+      logWarn: (msg) => this.logger.warn(msg),
+    });
+    if (capabilityDenied) return capabilityDenied;
 
     // ── 闸门（唯一入口）──
     //
@@ -655,27 +688,46 @@ export class ToolExecutorService implements AgentToolExecutor {
         approvedKey,
       );
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.logger.warn(
-        `Agent boundary check failed (policy unreadable) — failing closed: ` +
-          `session=${session.id} tool=${toolName} err=${sanitize.sanitizeString(msg)}`,
-      );
-      await persist(
-        deniedRow(
-          rowIds,
-          tierOf(toolName),
-          this.sanitizeArgs(args),
-          `策略不可读（fail-closed）：${sanitize.sanitizeString(msg)}`,
-        ),
-      );
-      return {
-        content:
-          `【调用被拒绝】策略不可读（fail-closed）：${msg}。` +
-          `这是环境侧的问题（配置读取失败），不是本次调用本身有问题；` +
-          `请让管理员修复配置后重试，本次调用没有任何副作用。`,
-        truncated: false,
-      };
+      return handleBoundaryCheckError({
+        session,
+        toolName,
+        args,
+        rowIds,
+        sanitizeArgs: (v) => this.sanitizeArgs(v),
+        persist,
+        logWarn: (msg) => this.logger.warn(msg),
+        err,
+      });
     }
+
+    // Wave 44（W44-1）：工具权限规则表 + 员工版本 approvalPolicy 三态闸门（仅在硬边界未 DENY 时组合；绝不绕过硬边界）。
+    verdict = await applyToolPolicyGate(this.toolPolicyGate, {
+      session,
+      toolName,
+      args,
+      boundaryVerdict: verdict,
+      approvedApprovalKey: approvedKey,
+    });
+    // Wave 45（W45-4/W45-7）：先匹配持久化作用域审批（仅消费基础边界/策略的 NEED_APPROVAL），
+    // 再跑 PreToolUse 单向收紧钩子（只透传人工审批重放键 approvedKey，绝不透传 durable:...）。
+    const durableRes = await tryConsumeDurableApprovalIfNeeded(this.extPorts, {
+      session,
+      toolName,
+      toolArgs: args,
+      verdict,
+      approvedKey,
+      currentPolicyFingerprint,
+    });
+    verdict = durableRes.verdict;
+    const approvedByDurableGrant = durableRes.durableApprovalId !== null;
+    verdict = await applyPreToolLifecycleHooks(this.extPorts, {
+      session,
+      toolName,
+      toolArgs: args,
+      verdict,
+      approvedApprovalKey: approvedKey,
+      onWarn: (msg) => this.logger.warn(msg),
+    });
 
     if (verdict.kind === "DENY") {
       await persist(
@@ -792,7 +844,11 @@ export class ToolExecutorService implements AgentToolExecutor {
     //
     // S1-C2：走**会话级授权**时不领取——它是常驻授权（可反复命中直到过期/
     // 策略变更），被 consume 掉就退化成"一次免审"。故只有**一次性单**进这里。
-    if (verdict.approvedApprovalKey && !approvedBySessionGrant) {
+    if (
+      verdict.approvedApprovalKey &&
+      !approvedBySessionGrant &&
+      !approvedByDurableGrant
+    ) {
       const claimed = await this.approvals.consume(
         verdict.approvedApprovalKey,
         // N3：领取的原子谓词里带上当前策略指纹（不一致 ⇒ 命中 0 行 ⇒ 拒绝）。
@@ -970,6 +1026,12 @@ export class ToolExecutorService implements AgentToolExecutor {
           args: this.sanitizeArgs(args),
           ...failed.patch,
         });
+        await firePostToolHookSafe(
+          this.extPorts,
+          "PostToolUseFailure",
+          { sessionId: session.id, toolName, input: args, error: msg },
+          (w) => this.logger.warn(w),
+        );
         return failed.observation;
       }
 
@@ -999,8 +1061,21 @@ export class ToolExecutorService implements AgentToolExecutor {
         args: this.sanitizeArgs(args),
         ...finalized.patch,
       });
-
-      return finalized.observation;
+      await firePostToolHookSafe(
+        this.extPorts,
+        result.isError ? "PostToolUseFailure" : "PostToolUse",
+        buildPostToolHookContext(session.id, toolName, args, result),
+        (w) => this.logger.warn(w),
+      );
+      if (result.isError) return finalized.observation;
+      return maybeSpillLargeToolObservation(this.extPorts, {
+        sessionId: session.id,
+        stepId,
+        toolCallId: call.id,
+        toolName,
+        serialized: finalized.sanitizedSerialized,
+        observation: finalized.observation,
+      });
     } catch (err: unknown) {
       // r266（第 266 轮审批重放残余风险）：一次性审批在副作用**之前**已 consume，
       // 且**不可回退**。执行或落库一旦抛错，若本行停在 in_flight / awaiting_approval，

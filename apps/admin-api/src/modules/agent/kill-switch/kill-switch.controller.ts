@@ -15,6 +15,7 @@ import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../users/entities/user.entity";
 import { AgentKillSwitchService } from "./agent-kill-switch.service";
 import {
+  KillSwitchActiveSnapshotDto,
   KillSwitchStateDto,
   ResumeKillSwitchDto,
   SetKillSwitchDto,
@@ -47,6 +48,17 @@ export class KillSwitchController {
   @ApiOkResponse({ type: KillSwitchStateDto })
   async getState(): Promise<KillSwitchStateDto> {
     return this.killSwitch.getState();
+  }
+
+  @Get("active")
+  @ApiOperation({
+    summary: "读取当前生效的停机闸摘要（管理台顶部红条实时展示）",
+    description:
+      "走 2s TTL 内存缓存返回当前处于 paused=true 状态的全局与项目级停机闸批量摘要。",
+  })
+  @ApiOkResponse({ type: KillSwitchActiveSnapshotDto })
+  async getActiveSnapshot(): Promise<KillSwitchActiveSnapshotDto> {
+    return this.killSwitch.getActiveSnapshot();
   }
 
   @Post()

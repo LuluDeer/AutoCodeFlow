@@ -1,10 +1,23 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import type { FindOptionsWhere, Repository } from "typeorm";
+import { DataSource, type FindOptionsWhere, type Repository } from "typeorm";
 
 import { AuditService } from "../../audit/audit.service";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../users/entities/user.entity";
+import { EXECUTABLE_SOURCE_KEYS } from "../boundary/agent-boundary.service";
+import {
+  evaluateEmployeeApprovalPolicy,
+  isUuidShape,
+  resolveEffectiveToolPolicy,
+  type ToolPolicyHardConstraint,
+} from "../boundary/employee-approval-policy.util";
+import {
+  AGENT_TOOL_BY_NAME,
+  HARD_DISABLED_REASON,
+  toolsForSessionKind,
+} from "../tools/tool-registry";
+import type { AgentSessionKind } from "../entities/agent-session.entity";
 import { AgentToolPermissionRule } from "./entities/agent-tool-permission-rule.entity";
 import { ToolPermissionErrors } from "./tool-permission.errors";
 import {
@@ -12,16 +25,19 @@ import {
   filterEffectiveRules,
   ruleContentFromArgs,
   TOOL_PERMISSION_BEHAVIORS,
+  TOOL_PERMISSION_EVAL_SCOPE_TYPES,
   TOOL_PERMISSION_RULE_CONTENT_MAX_LENGTH,
   TOOL_PERMISSION_SCOPE_ID_MAX_LENGTH,
   TOOL_PERMISSION_SCOPE_TYPES,
   TOOL_PERMISSION_TOOL_PATTERN_MAX_LENGTH,
   type ToolPermissionBehavior,
+  type ToolPermissionEvalScopeType,
   type ToolPermissionEvaluationResult,
   type ToolPermissionRuleLike,
   type ToolPermissionScopeContext,
   type ToolPermissionScopeType,
 } from "./tool-permission.util";
+import type { EvaluateEffectiveToolPermissionResponseDto } from "./dto/tool-permission.dto";
 
 export const TOOL_PERMISSION_AUDIT_RESOURCE = "agent_tool_permission_rule";
 export const TOOL_PERMISSION_CREATE_AUDIT_ACTION =
@@ -69,18 +85,48 @@ export interface ToolPermissionEvaluateForInput extends ToolPermissionScopeConte
   toolName: string;
   ruleContent?: string | null;
   args?: unknown;
+  /** 可选：会话级临时规则（与数据库已启用规则一起参与统一裁决）。 */
+  sessionRules?: readonly ToolPermissionRuleLike[] | null;
 }
 
 export interface ToolPermissionEvaluateResult extends ToolPermissionEvaluationResult {
-  effectiveRules: ToolPermissionRuleView[];
+  effectiveRules: Array<ToolPermissionRuleView | ToolPermissionRuleLike>;
 }
 
 export interface ToolPermissionPreviewResult extends ToolPermissionEvaluationResult {
   effectiveRules: ToolPermissionRuleLike[];
 }
 
-interface NormalizedToolPermissionFields {
-  scopeType: ToolPermissionScopeType;
+export interface PreviewToolPermissionRuleInput {
+  id?: string | null;
+  name?: string | null;
+  scopeType: ToolPermissionEvalScopeType | string;
+  scopeId?: string | null;
+  toolPattern: string;
+  ruleContent?: string | null;
+  behavior: ToolPermissionBehavior | string;
+  priority?: number | null;
+  enabled?: boolean | null;
+}
+
+export interface EvaluateEffectiveToolPermissionInput extends ToolPermissionScopeContext {
+  toolName: string;
+  toolTier?: "read" | "write" | "dangerous" | null;
+  ruleContent?: string | null;
+  args?: Record<string, unknown> | null;
+  employeeVersionId?: string | null;
+  employeeApprovalPolicy?: Record<string, unknown> | null;
+  ruleSet?: ReadonlyArray<PreviewToolPermissionRuleInput> | null;
+  sessionKind?: string | null;
+  writeRequiresApproval?: boolean;
+  allowDangerous?: boolean;
+  dangerousRequiresApproval?: boolean;
+}
+
+interface NormalizedToolPermissionFields<
+  TScope extends ToolPermissionEvalScopeType = ToolPermissionScopeType,
+> {
+  scopeType: TScope;
   scopeId: string | null;
   toolPattern: string;
   ruleContent: string | null;
@@ -107,6 +153,8 @@ export class AgentToolPermissionService {
     private readonly rules: Repository<AgentToolPermissionRule>,
     @Optional()
     private readonly audit: AuditService | null = null,
+    @Optional()
+    private readonly dataSource: DataSource | null = null,
   ) {}
 
   /** 列表：按 scopeType / scopeId / enabled 过滤，priority 高者在前。 */
@@ -214,7 +262,7 @@ export class AgentToolPermissionService {
   }
 
   /**
-   * 从库里取 enabled 规则，对一次工具调用做统一裁决。
+   * 从库里取 enabled 规则（并合入可选的会话级临时规则），对一次工具调用做统一裁决。
    * 返回裁决结果 + 本次生效的规则视图集（effectiveRules）。
    */
   async evaluateFor(
@@ -234,12 +282,20 @@ export class AgentToolPermissionService {
       scopeId: input.scopeId ?? null,
       projectId: input.projectId ?? null,
       employeeId: input.employeeId ?? null,
+      sessionId: input.sessionId ?? null,
     };
-    const rows = await this.rules.find({ where: { enabled: true } });
-    const call = { toolName, ruleContent };
-    const evaluation = evaluateToolPermission(rows, call, scope);
-    const effectiveRules = filterEffectiveRules(rows, call, scope).map((row) =>
-      this.toView(row as AgentToolPermissionRule),
+    const dbRows = await this.rules.find({ where: { enabled: true } });
+    const sessionRules = Array.isArray(input.sessionRules)
+      ? input.sessionRules
+      : [];
+    const combined: ToolPermissionRuleLike[] = [...dbRows, ...sessionRules];
+    const call = { toolName, ruleContent, args: input.args };
+    const evaluation = evaluateToolPermission(combined, call, scope);
+    const effectiveRules = filterEffectiveRules(combined, call, scope).map(
+      (row) =>
+        "createdAt" in row
+          ? this.toView(row as AgentToolPermissionRule)
+          : { ...row },
     );
     return { ...evaluation, effectiveRules };
   }
@@ -247,13 +303,10 @@ export class AgentToolPermissionService {
   /**
    * DRY-RUN 预览：只对传入的 ruleSet 做内存求值，不读库、不写库、不写审计。
    * args 可为任意形状（字符串直接当内容；对象优先取 ruleContent 字段，否则
-   * JSON 序列化）。显式 ruleContent 优先于 args 推导。
+   * JSON 序列化；同时支持 JSON 对象与 `key=value` 参数条件匹配）。
    */
   preview(
-    ruleSet:
-      | ReadonlyArray<CreateToolPermissionRuleInput & { id?: string | null }>
-      | null
-      | undefined,
+    ruleSet: ReadonlyArray<PreviewToolPermissionRuleInput> | null | undefined,
     toolName: string,
     args?: unknown,
     scope: ToolPermissionScopeContext = {},
@@ -261,10 +314,14 @@ export class AgentToolPermissionService {
   ): ToolPermissionPreviewResult {
     const list = Array.isArray(ruleSet) ? ruleSet : [];
     const normalized: ToolPermissionRuleLike[] = list.map((item) => {
-      const fields = this.normalizeFields(item);
+      const fields = this.normalizePreviewFields(item);
       return {
         ...fields,
-        id: (item as { id?: string | null })?.id ?? undefined,
+        id: item?.id ?? undefined,
+        name:
+          typeof item?.name === "string" && item.name.trim()
+            ? item.name.trim()
+            : undefined,
       };
     });
     const content =
@@ -272,12 +329,111 @@ export class AgentToolPermissionService {
     const call = {
       toolName: typeof toolName === "string" ? toolName.trim() : "",
       ruleContent: content,
+      args,
     };
     const evaluation = evaluateToolPermission(normalized, call, scope);
     const effectiveRules = filterEffectiveRules(normalized, call, scope).map(
       (rule) => ({ ...rule }),
     );
     return { ...evaluation, effectiveRules };
+  }
+
+  /**
+   * 综合预览工具权限规则表 + 员工版本 `approvalPolicy` + 边界硬约束的最终有效裁决结果。
+   * 供 `POST /api/agent/tool-permissions/evaluate-effective` 调试器调用（不落库、不写审计）。
+   */
+  async evaluateEffective(
+    input: EvaluateEffectiveToolPermissionInput,
+  ): Promise<EvaluateEffectiveToolPermissionResponseDto> {
+    const toolName =
+      typeof input?.toolName === "string" ? input.toolName.trim() : "";
+    if (!toolName) {
+      throw ToolPermissionErrors.invalidInput("工具名不能为空");
+    }
+
+    const scope: ToolPermissionScopeContext = {
+      scopeType: input.scopeType ?? null,
+      scopeId: input.scopeId ?? null,
+      projectId: input.projectId ?? null,
+      employeeId: input.employeeId ?? null,
+      sessionId: input.sessionId ?? null,
+    };
+
+    const ruleEval = Array.isArray(input.ruleSet)
+      ? this.preview(
+          input.ruleSet,
+          toolName,
+          input.args,
+          scope,
+          input.ruleContent,
+        )
+      : await this.evaluateFor({
+          toolName,
+          args: input.args,
+          ruleContent: input.ruleContent,
+          ...scope,
+        });
+
+    const resolvedEmployeePolicy =
+      await this.resolveEmployeePolicyForPreview(input);
+    const spec = AGENT_TOOL_BY_NAME.get(toolName);
+    const toolTier = spec?.tier ?? input.toolTier ?? "write";
+
+    const empEval = evaluateEmployeeApprovalPolicy(
+      resolvedEmployeePolicy.approvalPolicy,
+      {
+        toolName,
+        toolTier,
+        resourceKind: spec?.resourceKind ?? null,
+        args: input.args,
+        ruleContent: input.ruleContent,
+      },
+    );
+
+    const boundaryPreview = this.previewBoundaryBaseline(
+      toolName,
+      toolTier,
+      input,
+    );
+    const combined = resolveEffectiveToolPolicy({
+      toolName,
+      boundaryDefaultEffect: boundaryPreview.effect,
+      hardConstraint: boundaryPreview.hardConstraint,
+      boundaryReason: boundaryPreview.reason,
+      toolPermission: ruleEval,
+      employeeApprovalPolicy: empEval,
+      employeeVersionId: resolvedEmployeePolicy.employeeVersionId,
+    });
+
+    return {
+      toolName,
+      finalEffect: combined.finalEffect,
+      decidedBy: combined.decidedBy,
+      reason: combined.reason,
+      overrodeBoundaryApproval: combined.overrodeBoundaryApproval,
+      hardConstraint: combined.hardConstraint,
+      toolPermission: {
+        matched: ruleEval.matched,
+        effect: ruleEval.effect,
+        behavior: ruleEval.behavior,
+        ruleId: ruleEval.ruleId,
+        ruleName: ruleEval.ruleName,
+        matchedScopeType: ruleEval.matchedScopeType,
+        matchedPriority: ruleEval.matchedPriority,
+        reason: ruleEval.reason,
+        effectiveRuleCount: ruleEval.effectiveRules.length,
+      },
+      employeeApprovalPolicy: {
+        matched: empEval.matched,
+        effect: empEval.effect,
+        source: empEval.source,
+        matchedKey: empEval.matchedKey,
+        ruleName: empEval.ruleName,
+        employeeVersionId: resolvedEmployeePolicy.employeeVersionId,
+        reason: empEval.reason,
+      },
+      effectiveRules: ruleEval.effectiveRules.map((rule) => ({ ...rule })),
+    };
   }
 
   // ── 内部辅助 ────────────────────────────────────────────────────────
@@ -310,6 +466,171 @@ export class AgentToolPermissionService {
         patch.priority !== undefined ? patch.priority : existing.priority,
       enabled: patch.enabled !== undefined ? patch.enabled : existing.enabled,
     };
+  }
+
+  private normalizePreviewFields(
+    input: PreviewToolPermissionRuleInput,
+  ): NormalizedToolPermissionFields<ToolPermissionEvalScopeType> {
+    const scopeType = input?.scopeType;
+    if (
+      typeof scopeType !== "string" ||
+      !(TOOL_PERMISSION_EVAL_SCOPE_TYPES as readonly string[]).includes(
+        scopeType,
+      )
+    ) {
+      throw ToolPermissionErrors.invalidInput("作用域类型无效");
+    }
+    const normScopeType = scopeType as ToolPermissionEvalScopeType;
+    const base = this.normalizeFields({
+      ...input,
+      scopeType: normScopeType === "session" ? "employee" : normScopeType,
+    });
+    return { ...base, scopeType: normScopeType };
+  }
+
+  private async resolveEmployeePolicyForPreview(
+    input: EvaluateEffectiveToolPermissionInput,
+  ): Promise<{
+    employeeVersionId: string | null;
+    approvalPolicy: Record<string, unknown> | null;
+  }> {
+    if (
+      input.employeeApprovalPolicy &&
+      typeof input.employeeApprovalPolicy === "object" &&
+      !Array.isArray(input.employeeApprovalPolicy)
+    ) {
+      return {
+        employeeVersionId: input.employeeVersionId ?? null,
+        approvalPolicy: input.employeeApprovalPolicy,
+      };
+    }
+    if (!this.dataSource) {
+      return {
+        employeeVersionId: input.employeeVersionId ?? null,
+        approvalPolicy: null,
+      };
+    }
+    if (isUuidShape(input.employeeVersionId)) {
+      const rows = (await this.dataSource.query(
+        `SELECT "id", "approval_policy" AS "approvalPolicy" FROM "employee_version" WHERE "id" = $1 LIMIT 1`,
+        [input.employeeVersionId],
+      )) as Array<{ id?: string; approvalPolicy?: Record<string, unknown> }>;
+      if (rows.length > 0) {
+        return {
+          employeeVersionId: rows[0].id ?? input.employeeVersionId,
+          approvalPolicy: rows[0].approvalPolicy ?? null,
+        };
+      }
+    }
+    const employeeId =
+      input.employeeId ??
+      (input.scopeType === "employee" ? input.scopeId : null);
+    if (isUuidShape(employeeId)) {
+      const rows = (await this.dataSource.query(
+        `SELECT v."id", v."approval_policy" AS "approvalPolicy" ` +
+          `FROM "employee" e ` +
+          `JOIN "employee_version" v ON v."id" = e."current_version_id" ` +
+          `WHERE e."id" = $1 LIMIT 1`,
+        [employeeId],
+      )) as Array<{ id?: string; approvalPolicy?: Record<string, unknown> }>;
+      if (rows.length > 0) {
+        return {
+          employeeVersionId: rows[0].id ?? null,
+          approvalPolicy: rows[0].approvalPolicy ?? null,
+        };
+      }
+    }
+    return {
+      employeeVersionId: input.employeeVersionId ?? null,
+      approvalPolicy: null,
+    };
+  }
+
+  private previewBoundaryBaseline(
+    toolName: string,
+    toolTier: "read" | "write" | "dangerous",
+    input: EvaluateEffectiveToolPermissionInput,
+  ): {
+    effect: ToolPermissionBehavior;
+    hardConstraint: ToolPolicyHardConstraint | null;
+    reason: string | null;
+  } {
+    const spec = AGENT_TOOL_BY_NAME.get(toolName);
+    const sessionKind = input.sessionKind?.trim() || "chat";
+    if (spec?.hardDisabled) {
+      return {
+        effect: "deny",
+        hardConstraint: "hard_disabled",
+        reason: `${toolName} 硬禁用。${HARD_DISABLED_REASON}`,
+      };
+    }
+    if (input.sessionKind) {
+      const allowed = toolsForSessionKind(sessionKind as AgentSessionKind);
+      if (allowed !== null && !allowed.includes(toolName)) {
+        return {
+          effect: "deny",
+          hardConstraint: "not_in_toolset",
+          reason: `工具 ${toolName} 不在会话类型「${sessionKind}」的可用集合内。`,
+        };
+      }
+    }
+    if (toolTier === "dangerous" && !input.allowDangerous) {
+      return {
+        effect: "deny",
+        hardConstraint: "dangerous_disabled",
+        reason: `危险类工具 ${toolName} 当前未启用（agent.policy.allowDangerous=false）。`,
+      };
+    }
+    if (
+      spec?.executableSourceFields &&
+      spec.executableSourceFields.length > 0 &&
+      input.args
+    ) {
+      const hits: string[] = [];
+      for (const field of spec.executableSourceFields) {
+        const val = input.args[field];
+        if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+        for (const key of Object.keys(val as Record<string, unknown>)) {
+          if (EXECUTABLE_SOURCE_KEYS.has(key)) hits.push(`${field}.${key}`);
+        }
+      }
+      if (hits.length > 0) {
+        if (sessionKind !== "chat") {
+          return {
+            effect: "deny",
+            hardConstraint: "executable_source_in_automation",
+            reason: `自动化会话（kind=${sessionKind}）不得经 ${toolName} 的 ${hits.join(" / ")} 引入可执行代码源。`,
+          };
+        }
+        return {
+          effect: "ask",
+          hardConstraint: "executable_source",
+          reason: `${toolName} 的 ${hits.join(" / ")} 含可执行代码源，需人工确认。`,
+        };
+      }
+    }
+    if (toolTier === "dangerous" && input.dangerousRequiresApproval !== false) {
+      return {
+        effect: "ask",
+        hardConstraint: "dangerous",
+        reason: `危险类工具 ${toolName} 需人工审批。`,
+      };
+    }
+    if (spec?.approvalRequired) {
+      return {
+        effect: "ask",
+        hardConstraint: "approval_required",
+        reason: `工具 ${toolName} 需人工审批（逐工具强制审批闸）。`,
+      };
+    }
+    if (toolTier === "write" && input.writeRequiresApproval === true) {
+      return {
+        effect: "ask",
+        hardConstraint: null,
+        reason: `写类工具 ${toolName} 需人工审批。`,
+      };
+    }
+    return { effect: "allow", hardConstraint: null, reason: null };
   }
 
   private normalizeFields(

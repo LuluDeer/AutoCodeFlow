@@ -1,17 +1,18 @@
 /**
- * Wave 21（w21-tool-permission）：统一工具权限规则纯函数。
+ * Wave 21（w21-tool-permission）+ Wave 44（W44-1）：统一工具权限规则纯函数。
  *
- * 判定口径（确定性、无 IO，可被 AgentBoundaryService 的同步 check 直接调用）：
- *   ① 只取 enabled、scope 匹配（global 全体；project / employee 同 scopeId）、
- *      toolPattern 命中、ruleContent 命中（规则无内容约束时视为全匹配）的规则；
- *   ② 最具体的作用域层优先：employee → project → global；
+ * 判定口径（确定性、无 IO）：
+ *   ① 只取 enabled、scope 匹配（global 全体；project / employee / session 同 scopeId）、
+ *      toolPattern 命中、ruleContent / 参数条件命中（规则无内容约束时视为全匹配）的规则；
+ *   ② 最具体的作用域层优先：session → employee → project → global；
  *   ③ 同一作用域层内只取 priority 最高的规则；
  *   ④ 同层同优先级出现多条冲突规则时按 deny > ask > allow 聚合；
- *   ⑤ 一条都没命中 → behavior = "default"。
+ *   ⑤ 一条都没命中 → matched=false, effect=null, behavior="default"。
  *
- * 注意：本文件不依赖 Nest / TypeORM，是纯函数，供单测直接覆盖。
+ * 注意：本文件不依赖 Nest / TypeORM，是纯函数，供运行时闸门与单测直接复用。
  */
 
+/** 数据库持久化支持的作用域类型（与 agent_tool_permission_rules CHECK 约束一致）。 */
 export const TOOL_PERMISSION_SCOPE_TYPES = [
   "global",
   "project",
@@ -19,6 +20,16 @@ export const TOOL_PERMISSION_SCOPE_TYPES = [
 ] as const;
 export type ToolPermissionScopeType =
   (typeof TOOL_PERMISSION_SCOPE_TYPES)[number];
+
+/** 规则求值 / 预览支持的作用域类型（含会话级临时规则）。 */
+export const TOOL_PERMISSION_EVAL_SCOPE_TYPES = [
+  "global",
+  "project",
+  "employee",
+  "session",
+] as const;
+export type ToolPermissionEvalScopeType =
+  (typeof TOOL_PERMISSION_EVAL_SCOPE_TYPES)[number];
 
 export const TOOL_PERMISSION_BEHAVIORS = ["allow", "ask", "deny"] as const;
 export type ToolPermissionBehavior = (typeof TOOL_PERMISSION_BEHAVIORS)[number];
@@ -39,21 +50,26 @@ export interface ToolPermissionCall {
    * 规则 ruleContent 为 null / 空串时代表「不限定内容」。
    */
   ruleContent?: string | null;
+  /** 可选：原始调用参数对象，供 JSON 对象或 `key=pattern` 参数条件精确匹配。 */
+  args?: unknown;
 }
 
 /** 当前评估的作用域上下文。 */
 export interface ToolPermissionScopeContext {
-  scopeType?: ToolPermissionScopeType | null;
+  scopeType?: ToolPermissionEvalScopeType | null;
   scopeId?: string | null;
-  /** 可选补充：调用者同时属于哪些项目 / 员工（多层级同轮求值时用）。 */
+  /** 可选补充：调用者同时属于哪些项目 / 员工 / 会话（多层级同轮求值时用）。 */
   projectId?: string | null;
   employeeId?: string | null;
+  sessionId?: string | null;
 }
 
 /** 规则的最小结构子集（实体 / DTO / 草稿都可直接传入）。 */
 export interface ToolPermissionRuleLike {
   id?: string | null;
-  scopeType: ToolPermissionScopeType;
+  /** 可选规则展示名；缺省时由 scopeType + toolPattern [+ ruleContent] 自动生成。 */
+  name?: string | null;
+  scopeType: ToolPermissionEvalScopeType;
   scopeId?: string | null;
   toolPattern: string;
   ruleContent?: string | null;
@@ -63,15 +79,31 @@ export interface ToolPermissionRuleLike {
 }
 
 export interface ToolPermissionEvaluationResult {
+  /** 是否命中至少一条已启用规则。 */
+  matched: boolean;
+  /** 命中时的明确裁决效果；未命中时为 null。 */
+  effect: ToolPermissionBehavior | null;
+  /** 兼容既有口径：命中时同 effect，未命中时为 "default"。 */
   behavior: ToolPermissionEvaluationBehavior;
+  /** 命中的优胜规则编号；未命中或草稿无 id 时为 null。 */
+  ruleId: string | null;
+  /** 兼容既有字段：仅命中且规则有 id 时赋值。 */
   matchedRuleId?: string;
+  /** 命中的优胜规则可读名称；未命中时为 null。 */
+  ruleName: string | null;
+  /** 命中规则的作用域；未命中时为 null。 */
+  matchedScopeType: ToolPermissionEvalScopeType | null;
+  /** 命中规则的优先级；未命中时为 null。 */
+  matchedPriority: number | null;
+  /** 中文裁决说明。 */
   reason: string;
 }
 
-const SCOPE_RANK: Record<ToolPermissionScopeType, number> = {
-  employee: 0,
-  project: 1,
-  global: 2,
+const SCOPE_RANK: Record<ToolPermissionEvalScopeType, number> = {
+  session: 0,
+  employee: 1,
+  project: 2,
+  global: 3,
 };
 
 const BEHAVIOR_RANK: Record<ToolPermissionBehavior, number> = {
@@ -80,7 +112,8 @@ const BEHAVIOR_RANK: Record<ToolPermissionBehavior, number> = {
   allow: 2,
 };
 
-const SCOPE_WORD: Record<ToolPermissionScopeType, string> = {
+const SCOPE_WORD: Record<ToolPermissionEvalScopeType, string> = {
+  session: "会话级",
   employee: "员工级",
   project: "项目级",
   global: "全局",
@@ -92,8 +125,75 @@ const BEHAVIOR_WORD: Record<ToolPermissionBehavior, string> = {
   allow: "允许",
 };
 
+const KEY_VALUE_CONDITION_RE = /^[A-Za-z_][A-Za-z0-9_.-]*=[^=\r\n]+$/;
+
 function escapeGlobPart(part: string): string {
   return part.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchGlobAnchored(pattern: string, text: string): boolean {
+  const source = pattern.split("*").map(escapeGlobPart).join(".*");
+  try {
+    return new RegExp(`^${source}$`, "s").test(text);
+  } catch {
+    return false;
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function readArgPath(args: Record<string, unknown>, pathKey: string): unknown {
+  if (Object.prototype.hasOwnProperty.call(args, pathKey)) {
+    return args[pathKey];
+  }
+  if (!pathKey.includes(".")) return undefined;
+  let current: unknown = args;
+  for (const segment of pathKey.split(".")) {
+    if (!isPlainRecord(current)) return undefined;
+    if (!Object.prototype.hasOwnProperty.call(current, segment)) {
+      return undefined;
+    }
+    current = current[segment];
+  }
+  return current;
+}
+
+function matchStructuredValue(expected: unknown, actual: unknown): boolean {
+  if (expected === null) return actual === null;
+  if (actual === undefined || actual === null) return false;
+  if (typeof expected === "string") {
+    const text = String(actual);
+    return expected.includes("*")
+      ? matchGlobAnchored(expected, text)
+      : text === expected;
+  }
+  if (typeof expected === "number" || typeof expected === "boolean") {
+    return actual === expected || String(actual) === String(expected);
+  }
+  try {
+    return JSON.stringify(actual) === JSON.stringify(expected);
+  } catch {
+    return false;
+  }
+}
+
+/** 生成规则的可读名称（供日志、审计与用户提示使用）。 */
+export function formatToolPermissionRuleName(
+  rule: ToolPermissionRuleLike,
+): string {
+  const explicit = typeof rule.name === "string" ? rule.name.trim() : "";
+  if (explicit) return explicit;
+  const scopeLabel = SCOPE_WORD[rule.scopeType] ?? rule.scopeType;
+  const scopeSuffix =
+    rule.scopeType !== "global" && rule.scopeId ? `(${rule.scopeId})` : "";
+  const contentRaw =
+    typeof rule.ruleContent === "string" ? rule.ruleContent.trim() : "";
+  const contentSuffix = contentRaw
+    ? ` [${contentRaw.length > 48 ? `${contentRaw.slice(0, 48)}…` : contentRaw}]`
+    : "";
+  return `${scopeLabel}${scopeSuffix}:${rule.toolPattern}${contentSuffix}`;
 }
 
 /**
@@ -104,37 +204,58 @@ export function matchToolPattern(pattern: string, toolName: string): boolean {
   if (typeof pattern !== "string" || typeof toolName !== "string") return false;
   if (!pattern || !toolName) return false;
   if (!pattern.includes("*")) return pattern === toolName;
-  const source = pattern.split("*").map(escapeGlobPart).join(".*");
-  try {
-    return new RegExp(`^${source}$`, "s").test(toolName);
-  } catch {
-    return false;
-  }
+  return matchGlobAnchored(pattern, toolName);
 }
 
 /**
- * ruleContent 与调用内容的匹配：
+ * ruleContent 与调用内容 / 参数对象的匹配：
  *   · 规则没有 ruleContent（null/undefined/空串）→ 不限定，恒匹配；
- *   · 规则含 `*` → 同款通配（整串锚定）；
+ *   · 传入结构化 `args` 且 ruleContent 是 JSON 对象（如 `{"env":"prod","region":"cn-*"}`）
+ *     → 按键值逐项精确/通配比对（支持 `a.b` 点路径）；
+ *   · 传入结构化 `args` 且 ruleContent 是 `key=value`（如 `env=prod*`）且 args 含该字段
+ *     → 按字段值精确/通配比对（未命中字段时再退回文本包含，兼容命令串参数）；
+ *   · 规则含 `*` → 整串通配；
  *   · 无 `*` → 调用内容包含该片段即匹配（区分大小写）。
- * 调用方没传内容（null/undefined）而规则有内容约束 → 不匹配。
+ * 调用方没传内容（null/undefined）且未命中结构化参数而规则有内容约束 → 不匹配。
  */
 export function matchRuleContent(
   ruleContent: string | null | undefined,
   content: string | null | undefined,
+  args?: unknown,
 ): boolean {
   if (ruleContent === null || ruleContent === undefined) return true;
   const pattern = String(ruleContent);
   if (!pattern) return true;
+
+  const trimmed = pattern.trim();
+  if (isPlainRecord(args) && trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (isPlainRecord(parsed)) {
+        const entries = Object.entries(parsed);
+        return entries.every(([key, expected]) =>
+          matchStructuredValue(expected, readArgPath(args, key)),
+        );
+      }
+    } catch {
+      // 非合法 JSON，退回普通字符串/通配匹配
+    }
+  }
+
+  if (isPlainRecord(args) && KEY_VALUE_CONDITION_RE.test(trimmed)) {
+    const eqIdx = trimmed.indexOf("=");
+    const key = trimmed.slice(0, eqIdx);
+    const expected = trimmed.slice(eqIdx + 1).trim();
+    const actual = readArgPath(args, key);
+    if (actual !== undefined) {
+      return matchStructuredValue(expected, actual);
+    }
+  }
+
   if (content === null || content === undefined) return false;
   const text = String(content);
   if (pattern.includes("*")) {
-    const source = pattern.split("*").map(escapeGlobPart).join(".*");
-    try {
-      return new RegExp(`^${source}$`, "s").test(text);
-    } catch {
-      return false;
-    }
+    return matchGlobAnchored(pattern, text);
   }
   return text.includes(pattern);
 }
@@ -158,7 +279,7 @@ export function ruleContentFromArgs(args: unknown): string | null {
   return String(args);
 }
 
-function scopeRankOf(scopeType: ToolPermissionScopeType): number {
+function scopeRankOf(scopeType: ToolPermissionEvalScopeType): number {
   return SCOPE_RANK[scopeType] ?? Number.MAX_SAFE_INTEGER;
 }
 
@@ -186,6 +307,12 @@ export function scopeMatchesRule(
     }
     return Boolean(scope.employeeId) && scope.employeeId === rule.scopeId;
   }
+  if (rule.scopeType === "session") {
+    if (scope.scopeType === "session" && scope.scopeId === rule.scopeId) {
+      return true;
+    }
+    return Boolean(scope.sessionId) && scope.sessionId === rule.scopeId;
+  }
   return false;
 }
 
@@ -200,7 +327,7 @@ function isMatchableRule(rule: ToolPermissionRuleLike): boolean {
 }
 
 /**
- * 筛选出本次调用的全部生效候选（enabled + scope 匹配 + 工具通配 + 内容匹配），
+ * 筛选出本次调用的全部生效候选（enabled + scope 匹配 + 工具通配 + 内容/参数条件匹配），
  * 并按裁决优先级排序：scope 越具体越靠前 → 同 scope priority 越高越靠前 →
  * 同优先级按 deny > ask > allow 排。
  */
@@ -210,12 +337,16 @@ export function filterEffectiveRules(
   scope: ToolPermissionScopeContext = {},
 ): ToolPermissionRuleLike[] {
   if (!Array.isArray(rules)) return [];
+  const effectiveContent =
+    call?.ruleContent !== undefined
+      ? call.ruleContent
+      : ruleContentFromArgs(call?.args);
   const matched: ToolPermissionRuleLike[] = rules.filter(
     (rule) =>
       isMatchableRule(rule) &&
       scopeMatchesRule(rule, scope) &&
       matchToolPattern(rule.toolPattern, call?.toolName ?? "") &&
-      matchRuleContent(rule.ruleContent, call?.ruleContent),
+      matchRuleContent(rule.ruleContent, effectiveContent, call?.args),
   );
   return [...matched].sort((a, b) => {
     const byScope = scopeRankOf(a.scopeType) - scopeRankOf(b.scopeType);
@@ -229,8 +360,8 @@ export function filterEffectiveRules(
 /**
  * 统一工具权限规则裁决入口。
  *
- * 返回的 `matchedRuleId` 只在真正命中时给出：同层同优先级冲突聚合时，
- * 取该层该优先级里承担最终 behavior 的第一条规则。
+ * 返回 `{ matched, effect, behavior, ruleId, matchedRuleId, ruleName, reason }`：
+ * 同层同优先级冲突聚合时，取该层该优先级里承担最终 behavior 的第一条规则。
  */
 export function evaluateToolPermission(
   rules: readonly ToolPermissionRuleLike[] | null | undefined,
@@ -240,7 +371,13 @@ export function evaluateToolPermission(
   const candidates = filterEffectiveRules(rules, call, scope);
   if (candidates.length === 0) {
     return {
+      matched: false,
+      effect: null,
       behavior: "default",
+      ruleId: null,
+      ruleName: null,
+      matchedScopeType: null,
+      matchedPriority: null,
       reason: "未命中任何已启用的工具权限规则，按默认流程处理",
     };
   }
@@ -261,16 +398,24 @@ export function evaluateToolPermission(
     : tied.some((rule) => rule.behavior === "ask")
       ? "ask"
       : "allow";
-  const winner = tied.find((rule) => rule.behavior === behavior);
+  const winner = tied.find((rule) => rule.behavior === behavior) ?? tied[0];
   const scopeType = winner?.scopeType ?? topScope[0]?.scopeType ?? "global";
+  const ruleName = winner ? formatToolPermissionRuleName(winner) : null;
+  const ruleId = winner?.id ?? null;
   const reason =
     tied.length > 1
-      ? `同一作用域同优先级命中 ${tied.length} 条冲突规则，按拒绝优先聚合为「${BEHAVIOR_WORD[behavior]}」`
-      : `命中${SCOPE_WORD[scopeType]}规则（${BEHAVIOR_WORD[behavior]}，优先级 ${topPriority}）`;
+      ? `同一作用域同优先级命中 ${tied.length} 条冲突规则，按拒绝优先聚合为「${BEHAVIOR_WORD[behavior]}」（生效规则：${ruleName ?? ruleId ?? "-"}）`
+      : `命中${SCOPE_WORD[scopeType]}规则「${ruleName ?? ruleId ?? "-"}」（${BEHAVIOR_WORD[behavior]}，优先级 ${topPriority}）`;
 
   return {
+    matched: true,
+    effect: behavior,
     behavior,
-    matchedRuleId: winner?.id ?? undefined,
+    ruleId,
+    matchedRuleId: ruleId ?? undefined,
+    ruleName,
+    matchedScopeType: scopeType,
+    matchedPriority: topPriority,
     reason,
   };
 }

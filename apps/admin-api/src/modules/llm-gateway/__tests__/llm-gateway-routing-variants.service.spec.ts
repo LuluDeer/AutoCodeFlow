@@ -215,4 +215,74 @@ describe("LlmGatewayRoutingVariantsService", () => {
     expect(query).toHaveBeenCalledWith(expect.any(String), [null]);
     expect(find).not.toHaveBeenCalled();
   });
+
+  it("PERF-04：readRecentLatencyMetrics 30s TTL 缓存 + in-flight 合流，失败不污染缓存", async () => {
+    let now = 1_700_000_000_000;
+    const nowSpy = jest.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const { service, query } = setup(["a"]);
+      let resolveFirst!: (rows: unknown[]) => void;
+      query.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      );
+
+      // 1. 并发 4 次冷启动请求合流为 1 次 DB 扫描
+      const inflight = [
+        service.readRecentLatencyMetrics(),
+        service.readRecentLatencyMetrics(),
+        service.readRecentLatencyMetrics(),
+        service.readRecentLatencyMetrics(),
+      ];
+      resolveFirst([
+        {
+          variant: "openai/gpt-4o-mini",
+          modelResolved: "gpt-4o-mini",
+          calls: 10,
+          errors: 1,
+          avgOkLatencyMs: 240,
+          avgLatencyMs: 260,
+        },
+      ]);
+      const results = await Promise.all(inflight);
+      expect(query).toHaveBeenCalledTimes(1);
+      for (const m of results) {
+        expect(m.get("openai/gpt-4o-mini")).toMatchObject({
+          calls: 10,
+          errors: 1,
+          avgLatencyMs: 240,
+        });
+      }
+
+      // 2. 30s 内再次读取直接命中缓存，不打库
+      now += 15_000;
+      await service.readRecentLatencyMetrics();
+      expect(query).toHaveBeenCalledTimes(1);
+
+      // 3. 超过 30s 后过期；若本次查库失败则 fail-open 且不污染缓存，下次立即重查
+      now += 15_001;
+      query.mockRejectedValueOnce(new Error("db timeout"));
+      const fallback = await service.readRecentLatencyMetrics();
+      expect(fallback.size).toBe(0);
+      expect(query).toHaveBeenCalledTimes(2);
+
+      query.mockResolvedValueOnce([
+        {
+          variant: "openai/gpt-4o-mini",
+          modelResolved: "gpt-4o-mini",
+          calls: 20,
+          errors: 0,
+          avgOkLatencyMs: 180,
+          avgLatencyMs: 180,
+        },
+      ]);
+      const recovered = await service.readRecentLatencyMetrics();
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(recovered.get("openai/gpt-4o-mini")?.avgLatencyMs).toBe(180);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
 });

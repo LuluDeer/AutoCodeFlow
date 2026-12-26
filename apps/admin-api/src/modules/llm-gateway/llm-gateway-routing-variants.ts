@@ -8,14 +8,20 @@ import { LlmGatewayError } from "./llm-gateway.errors";
  * FNV-1a 32 位稳定哈希取模 → 同键永远落同一桶 → 稳定选同一变体；桶落入
  * 未分配的余量（权重和 < 100）或候选全禁用 / 0 权重 → 回落原 alias 解析。
  *
- * 四类决策原因（写调用台账 `routingReason`）：
+ * 决策原因（写调用台账 `routingReason`）：
  * - `weighted`：多个可用变体，按稳定哈希桶选中某一 model；
+ * - `cheapest`：按每 1k Token 综合单价最低选中；
+ * - `fastest`：按近期健康与延迟指标最优选中；
+ * - `context_fit`：按满足上下文窗口下界的最小窗口模型选中；
  * - `single`：只有一个可用变体（或别名无变体配置，单目标直走）；
  * - `fallback`：变体组存在但无可用项 / 桶落空 → 原 alias 解析；
  * - `explicit`：请求直接点名 model（未命中 alias），显式选路。
  */
 export const LLM_GATEWAY_ROUTING_REASONS = [
   "weighted",
+  "cheapest",
+  "fastest",
+  "context_fit",
   "explicit",
   "fallback",
   "single",

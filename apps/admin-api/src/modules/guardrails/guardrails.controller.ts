@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   HttpCode,
+  Optional,
   Param,
   Patch,
   Post,
@@ -31,6 +32,11 @@ import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { GuardrailsService } from "./guardrails.service";
+import {
+  EvaluateOutboundGuardrailDto,
+  OutboundGuardrailEvaluateResultDto,
+  OutboundGuardrailService,
+} from "./outbound-guardrail.service";
 import { CreateGuardrailPolicyDto } from "./dto/create-guardrail-policy.dto";
 import { UpdateGuardrailPolicyDto } from "./dto/update-guardrail-policy.dto";
 import { ListGuardrailPoliciesQueryDto } from "./dto/list-guardrail-policies-query.dto";
@@ -64,7 +70,11 @@ import {
 @UseGuards(JwtAuthGuard)
 @Controller("guardrails")
 export class GuardrailsController {
-  constructor(private readonly guardrails: GuardrailsService) {}
+  constructor(
+    private readonly guardrails: GuardrailsService,
+    @Optional()
+    private readonly outboundGuardrail: OutboundGuardrailService | null = null,
+  ) {}
 
   @Get("policies")
   @ApiOperation({
@@ -183,6 +193,26 @@ export class GuardrailsController {
       dto.record,
       dto.direction,
     );
+  }
+
+  @Post("evaluate-outbound")
+  @WriteGuard("guardrails", { scope: "authenticated" })
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "测试预览：评估模型终稿或外发通知在出站护栏下的拦截/脱敏效果",
+    description:
+      "按启用且方向为 output / both 的护栏策略评估终稿（final_reply）或对外通知（external_notify）；" +
+      "block 返回安全替代文案，redact/mask 返回脱敏文本，warn/audit 放行；persist=true 时写入 guardrail_hits（默认不落库）。",
+  })
+  @ApiOkResponse({ type: OutboundGuardrailEvaluateResultDto })
+  @ApiBadRequestResponse({ description: "GUARDRAIL_INVALID_RULE" })
+  evaluateOutbound(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: EvaluateOutboundGuardrailDto,
+  ): Promise<OutboundGuardrailEvaluateResultDto> {
+    const service =
+      this.outboundGuardrail ?? new OutboundGuardrailService(this.guardrails);
+    return service.evaluatePreview(user, dto);
   }
 
   @Get("hits")

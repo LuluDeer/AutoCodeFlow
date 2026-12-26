@@ -381,3 +381,354 @@ describe("LlmGatewayBudgetService 预授权闸（X-14）：金额边界", () => 
     }
   });
 });
+
+describe("LlmGatewayBudgetService Prompt Cache 与阶梯定价（W47-2）", () => {
+  it("upsertPrice 支持读写缓存读/写单价与阶梯数组，并拒绝非法缓存/阶梯单价", async () => {
+    const { service } = makeBudgetService({ price: null });
+
+    await expect(
+      service.upsertPrice({
+        provider: "anthropic",
+        model: "claude-sonnet",
+        inputMicroUsdPer1k: 3_000,
+        outputMicroUsdPer1k: 15_000,
+        cacheReadMicroUsdPer1k: -10,
+      }),
+    ).rejects.toMatchObject({ errorCode: "LLM_BUDGET_INVALID_PRICE" });
+
+    await expect(
+      service.upsertPrice({
+        provider: "anthropic",
+        model: "claude-sonnet",
+        inputMicroUsdPer1k: 3_000,
+        outputMicroUsdPer1k: 15_000,
+        tieredPricing: [
+          {
+            minInputTokens: 128_000,
+            inputMicroUsdPer1k: 6_000,
+            outputMicroUsdPer1k: 22_500,
+          },
+          {
+            minInputTokens: 128_000,
+            inputMicroUsdPer1k: 7_000,
+            outputMicroUsdPer1k: 24_000,
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ errorCode: "LLM_BUDGET_INVALID_PRICE" });
+
+    const created = await service.upsertPrice({
+      provider: "anthropic",
+      model: "claude-sonnet",
+      inputMicroUsdPer1k: 3_000,
+      outputMicroUsdPer1k: 15_000,
+      cacheReadMicroUsdPer1k: 300,
+      cacheWriteMicroUsdPer1k: 3_750,
+      tieredPricing: [
+        {
+          minInputTokens: 128_000,
+          inputMicroUsdPer1k: 6_000,
+          outputMicroUsdPer1k: 22_500,
+          cacheReadMicroUsdPer1k: 600,
+        },
+      ],
+    });
+    expect(created.cacheReadMicroUsdPer1k).toBe(300);
+    expect(created.cacheWriteMicroUsdPer1k).toBe(3_750);
+    expect(created.tieredPricing).toEqual([
+      {
+        minInputTokens: 128_000,
+        inputMicroUsdPer1k: 6_000,
+        outputMicroUsdPer1k: 22_500,
+        cacheReadMicroUsdPer1k: 600,
+      },
+    ]);
+  });
+
+  it("estimateCostMicroUsd 精确计算 Prompt Cache 读/写与 >128k 阶梯，并写入 PolicyService 台账缓存字段", async () => {
+    const priced = makeBudgetService({
+      price: {
+        provider: "anthropic",
+        model: "claude-sonnet",
+        inputMicroUsdPer1k: 3_000,
+        outputMicroUsdPer1k: 15_000,
+        cacheReadMicroUsdPer1k: 300,
+        cacheWriteMicroUsdPer1k: 3_750,
+        tieredPricing: [
+          {
+            minInputTokens: 128_000,
+            inputMicroUsdPer1k: 6_000,
+            outputMicroUsdPer1k: 22_500,
+            cacheReadMicroUsdPer1k: 600,
+            cacheWriteMicroUsdPer1k: 7_500,
+          },
+        ],
+      },
+    });
+
+    // 150k 输入（120k 缓存命中 + 30k 非缓存）+ 2k 输出 -> 命中 128k 阶梯
+    // 30k*6000/1k (=180_000) + 120k*600/1k (=72_000) + 2k*22500/1k (=45_000) = 297_000
+    // cacheSavings = 150k*6000/1k (=900_000) - 252_000 = 648_000
+    const est = await priced.service.estimateCostMicroUsd(
+      "anthropic/claude-sonnet",
+      150_000,
+      2_000,
+      { cachedInputTokens: 120_000, reasoningTokens: 400 },
+    );
+    expect(est.costMicroUsd).toBe(297_000);
+    expect(est.cacheSavingsMicroUsd).toBe(648_000);
+    expect(est.appliedTierMinTokens).toBe(128_000);
+
+    const inserts: Array<Record<string, unknown>> = [];
+    const policyService = new LlmGatewayPolicyService(
+      {} as never,
+      {
+        async insert(entry: Record<string, unknown>) {
+          inserts.push(entry);
+        },
+      } as never,
+      {} as never,
+      {} as never,
+    );
+    await policyService.recordLog({
+      apiKeyId: 7,
+      modelRequested: "claude-sonnet",
+      modelResolved: "claude-sonnet",
+      status: "ok",
+      promptTokens: 150_000,
+      completionTokens: 2_000,
+      cachedInputTokens: 120_000,
+      cacheWriteTokens: 0,
+      reasoningTokens: 400,
+      latencyMs: 320,
+      errorCode: null,
+      costMicroUsd: est.costMicroUsd,
+      cacheSavingsMicroUsd: est.cacheSavingsMicroUsd,
+      pricingVersion: est.pricingVersion,
+    });
+    expect(inserts[0]).toMatchObject({
+      cachedInputTokens: 120_000,
+      cacheWriteTokens: 0,
+      reasoningTokens: 400,
+      costMicroUsd: 297_000,
+      cacheSavingsMicroUsd: 648_000,
+    });
+  });
+});
+
+describe("LlmGatewayBudgetService 热路径优化（PERF-04）", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("模型价格查询 60s TTL 缓存 + 合流；upsertPrice 立即清空缓存", async () => {
+    let now = 1_700_000_000_000;
+    jest.spyOn(Date, "now").mockImplementation(() => now);
+
+    let priceRow = {
+      id: "pr-1",
+      provider: "openai",
+      model: "gpt-test",
+      inputMicroUsdPer1k: 3_000,
+      outputMicroUsdPer1k: 15_000,
+      effectiveFrom: new Date("2026-12-01T00:00:00.000Z"),
+    };
+    const findOne = jest.fn(async () => priceRow);
+    const find = jest.fn(async () => [priceRow]);
+    const priceRepo = {
+      findOne,
+      find,
+      findOneByOrFail: jest.fn(async () => priceRow),
+      create: (d: Record<string, unknown>) => d,
+      save: jest.fn(async (d: Record<string, unknown>) => ({
+        ...priceRow,
+        ...d,
+      })),
+      update: jest.fn(async (_c: unknown, patch: Partial<typeof priceRow>) => {
+        priceRow = { ...priceRow, ...patch };
+      }),
+    };
+    const service = new LlmGatewayBudgetService(
+      priceRepo as never,
+      { findOneBy: jest.fn(), find: jest.fn(async () => []) } as never,
+      { query: jest.fn(async () => []) } as never,
+      { find: jest.fn(async () => []) } as never,
+    );
+
+    // 1. 并发 estimateCostMicroUsd 仅打 1 次 priceRepo.findOne，60s 内重复调用命中缓存
+    const [a, b] = await Promise.all([
+      service.estimateCostMicroUsd("openai/gpt-test", 1_000, 1_000),
+      service.estimateCostMicroUsd("openai/gpt-test", 1_000, 1_000),
+    ]);
+    expect(a.costMicroUsd).toBe(18_000);
+    expect(b.costMicroUsd).toBe(18_000);
+    expect(findOne).toHaveBeenCalledTimes(1);
+
+    await service.estimateCostMicroUsd("openai/gpt-test", 1_000, 1_000);
+    expect(findOne).toHaveBeenCalledTimes(1);
+
+    // 2. listPrices 同样 60s 内命中缓存
+    await service.listPrices();
+    await service.listPrices();
+    expect(find).toHaveBeenCalledTimes(1);
+
+    // 3. upsertPrice 立即清空价格缓存，新单价立即可见
+    await service.upsertPrice({
+      provider: "openai",
+      model: "gpt-test",
+      inputMicroUsdPer1k: 5_000,
+      outputMicroUsdPer1k: 20_000,
+    });
+    const afterUpsert = await service.estimateCostMicroUsd(
+      "openai/gpt-test",
+      1_000,
+      1_000,
+    );
+    expect(afterUpsert.costMicroUsd).toBe(25_000);
+    const listAfterUpsert = await service.listPrices();
+    expect(listAfterUpsert[0].inputMicroUsdPer1k).toBe(5_000);
+    expect(find).toHaveBeenCalledTimes(2);
+
+    // 4. 超过 60s TTL 后自动过期重查
+    const findOneCallsBeforeExpiry = findOne.mock.calls.length;
+    now += 60_001;
+    await service.estimateCostMicroUsd("openai/gpt-test", 1_000, 1_000);
+    expect(findOne.mock.calls.length).toBe(findOneCallsBeforeExpiry + 1);
+  });
+
+  it("getSpendSummary 合并 day / month / total 三周期为单次 SQL 聚合查询", async () => {
+    const queryCalls: Array<{ sql: string; params: unknown[] }> = [];
+    const logRepo = {
+      query: jest.fn(async (sql: string, params: unknown[]) => {
+        queryCalls.push({ sql, params });
+        return [
+          {
+            apiKeyId: 1,
+            daySpendMicroUsd: "100",
+            dayCallCount: 2,
+            monthSpendMicroUsd: "500",
+            monthCallCount: 10,
+            totalSpendMicroUsd: "1200",
+            totalCallCount: 25,
+          },
+          {
+            apiKeyId: 2,
+            daySpendMicroUsd: "50",
+            dayCallCount: 1,
+            monthSpendMicroUsd: "900",
+            monthCallCount: 9,
+            totalSpendMicroUsd: "1500",
+            totalCallCount: 15,
+          },
+          {
+            apiKeyId: 3,
+            daySpendMicroUsd: "0",
+            dayCallCount: 0,
+            monthSpendMicroUsd: "0",
+            monthCallCount: 0,
+            totalSpendMicroUsd: "3000",
+            totalCallCount: 40,
+          },
+        ];
+      }),
+    };
+    const service = new LlmGatewayBudgetService(
+      {} as never,
+      {
+        find: jest.fn(async () => [
+          { apiKeyId: 1, spendCapPeriod: "day", spendCapMicroUsd: 1000 },
+          { apiKeyId: 2, spendCapPeriod: "month", spendCapMicroUsd: 5000 },
+          { apiKeyId: 3, spendCapPeriod: "total", spendCapMicroUsd: 10000 },
+        ]),
+      } as never,
+      logRepo as never,
+      {
+        find: jest.fn(async () => [
+          { id: 1, name: "day-key", keyPrefix: "acf_1" },
+          { id: 2, name: "month-key", keyPrefix: "acf_2" },
+          { id: 3, name: "total-key", keyPrefix: "acf_3" },
+        ]),
+      } as never,
+    );
+
+    const summary = await service.getSpendSummary();
+    // 3 个周期合并为精确 1 次 SQL 聚合扫描，且 Date 参数直接绑定
+    expect(queryCalls).toHaveLength(1);
+    expect(queryCalls[0].sql).toContain('FILTER (WHERE l."createdAt" >= $1)');
+    expect(queryCalls[0].sql).toContain('FILTER (WHERE l."createdAt" >= $2)');
+    expect(queryCalls[0].params).toHaveLength(2);
+    expect(queryCalls[0].params[0]).toBeInstanceOf(Date);
+    expect(queryCalls[0].params[1]).toBeInstanceOf(Date);
+
+    expect(summary).toEqual([
+      {
+        apiKeyId: 3,
+        name: "total-key",
+        keyPrefix: "acf_3",
+        period: "total",
+        capMicroUsd: 10000,
+        spendMicroUsd: 3000,
+        callCount: 40,
+      },
+      {
+        apiKeyId: 2,
+        name: "month-key",
+        keyPrefix: "acf_2",
+        period: "month",
+        capMicroUsd: 5000,
+        spendMicroUsd: 900,
+        callCount: 9,
+      },
+      {
+        apiKeyId: 1,
+        name: "day-key",
+        keyPrefix: "acf_1",
+        period: "day",
+        capMicroUsd: 1000,
+        spendMicroUsd: 100,
+        callCount: 2,
+      },
+    ]);
+  });
+
+  it("getSpendSummary 遇不支持 FILTER 的旧 mock 时优雅回落按窗口查询", async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      const logRepo = {
+        query: jest.fn(async (sql: string) => {
+          if (sql.includes("FILTER")) {
+            throw new Error("FILTER not supported by legacy mock");
+          }
+          return [{ apiKeyId: 1, spendMicroUsd: "250", callCount: 3 }];
+        }),
+      };
+      const service = new LlmGatewayBudgetService(
+        {} as never,
+        {
+          find: jest.fn(async () => [
+            { apiKeyId: 1, spendCapPeriod: "day", spendCapMicroUsd: 1000 },
+            { apiKeyId: 2, spendCapPeriod: "total", spendCapMicroUsd: 5000 },
+          ]),
+        } as never,
+        logRepo as never,
+        {
+          find: jest.fn(async () => [
+            { id: 1, name: "k1", keyPrefix: "acf_1" },
+            { id: 2, name: "k2", keyPrefix: "acf_2" },
+          ]),
+        } as never,
+      );
+
+      const summary = await service.getSpendSummary();
+      expect(summary.find((r) => r.apiKeyId === 1)).toMatchObject({
+        spendMicroUsd: 250,
+        callCount: 3,
+      });
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});

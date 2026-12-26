@@ -29,8 +29,15 @@ import { LlmGatewayBudgetService } from "./llm-gateway-budget.service";
 import { LlmGatewayPolicyService } from "./llm-gateway-policy.service";
 import { LlmGatewayRoutingService } from "./llm-gateway-routing.service";
 import { LlmGatewayRoutingVariantsService } from "./llm-gateway-routing-variants.service";
+import { LlmGatewayPlanService } from "./llm-gateway-plan.service";
 import { validateCapabilityKey } from "./llm-gateway-routing.service";
 import { LlmGatewayError } from "./llm-gateway.errors";
+import {
+  DryRunRequestDto,
+  DryRunResponseDto,
+  routingStrategiesResponseSchema,
+  SaveRoutingStrategiesDto,
+} from "./dto/llm-gateway-plan.dto";
 import {
   aliasMapResponseSchema,
   capabilitiesResponseSchema,
@@ -66,6 +73,7 @@ export class LlmGatewayAdminController {
     private readonly routing: LlmGatewayRoutingService,
     private readonly budget: LlmGatewayBudgetService,
     private readonly routingVariants: LlmGatewayRoutingVariantsService,
+    private readonly plan: LlmGatewayPlanService,
   ) {}
 
   // ── 别名映射 ──────────────────────────────────────────────────────────
@@ -281,6 +289,58 @@ export class LlmGatewayAdminController {
   ) {
     this.assertRoutingAdmin(user);
     return this.routingVariants.getStats(alias ?? null);
+  }
+
+  // ── W46-2：智能路由策略与零消耗 Dry-Run 模拟器 ────────────────────────────
+
+  @Get("routing-strategies")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary:
+      "读取各别名的智能选路策略（weighted / cheapest / fastest / context_fit）",
+  })
+  @ApiOkResponse({
+    schema: routingStrategiesResponseSchema,
+    description: "别名到选路策略的映射表",
+  })
+  async getRoutingStrategies() {
+    return this.routingVariants.getRoutingStrategies();
+  }
+
+  @Put("routing-strategies")
+  @Roles(UserRole.ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "保存各别名的智能选路策略（weighted / cheapest / fastest / context_fit）",
+  })
+  @ApiOkResponse({
+    schema: routingStrategiesResponseSchema,
+    description: "已保存的别名选路策略映射表",
+  })
+  async saveRoutingStrategies(
+    @Body() dto: SaveRoutingStrategiesDto,
+    @CurrentUser() user?: AuthUser,
+  ) {
+    return this.routingVariants.saveRoutingStrategies(dto.strategies, {
+      userId: user?.id,
+      username: user?.username,
+    });
+  }
+
+  @Post("dry-run")
+  @Roles(UserRole.ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "零消耗 Dry-Run 模拟路由策略、能力筛选、白名单与预算预检（不发上游、不落库、不扣限流）",
+  })
+  @ApiOkResponse({
+    type: DryRunResponseDto,
+    description: "结构化决策轨迹与候选评估结果",
+  })
+  async dryRun(@Body() dto: DryRunRequestDto) {
+    return this.plan.simulateDryRun(dto);
   }
 
   private assertRoutingAdmin(user?: AuthUser): void {

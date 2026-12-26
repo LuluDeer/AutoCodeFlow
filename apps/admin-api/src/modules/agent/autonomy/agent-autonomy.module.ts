@@ -4,6 +4,7 @@ import { AgentModule } from "../agent.module";
 import { AgentSession } from "../entities/agent-session.entity";
 import { AgentScheduledDelivery } from "./entities/agent-scheduled-delivery.entity";
 import { AgentSubagentService } from "./agent-subagent.service";
+import { AgentSubagentAnnounceService } from "./agent-subagent-announce.service";
 import { AgentSubagentTimeoutService } from "./agent-subagent-timeout.service";
 import { AgentDeliveryService } from "./agent-delivery.service";
 import { AgentAutonomyController } from "./agent-autonomy.controller";
@@ -28,9 +29,14 @@ import { AgentAutonomyController } from "./agent-autonomy.controller";
   controllers: [AgentAutonomyController],
   providers: [
     AgentSubagentService,
+    AgentSubagentAnnounceService,
     AgentDeliveryService,
     AgentSubagentTimeoutService,
   ],
-  exports: [AgentSubagentService, AgentDeliveryService],
+  exports: [
+    AgentSubagentService,
+    AgentSubagentAnnounceService,
+    AgentDeliveryService,
+  ],
 })
 export class AgentAutonomyModule {}

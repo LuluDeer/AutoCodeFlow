@@ -2,7 +2,10 @@ export { AgentSpillModule, SpillModule } from "./spill.module";
 export { AgentSpillController } from "./spill.controller";
 export {
   AgentSpillService,
+  SPILL_TOOL_OUTPUT_DEFAULT_THRESHOLD_CHARS,
   type AgentSpillServiceOptions,
+  type MaybeSpillToolOutputResult,
+  type ReadSpillForSessionResult,
   type SaveSpillTextInput,
   type SaveSpillTextResult,
 } from "./spill.service";
@@ -19,6 +22,8 @@ export {
   SPILL_RETRIEVAL_HINT,
   assertSpillDirectory,
   buildSpillLocator,
+  compileSafeSpillRegex,
+  extractSpillArtifactId,
   isSpillArtifactId,
   normalizeSpillMaxChars,
   parseSpillLocator,
@@ -33,4 +38,16 @@ export {
   READ_SPILL_TOOL_SPEC,
   READ_SPILL_TOOL_SPECS,
 } from "./spill.tool-specs";
+export {
+  READ_SPILL_MAX_GREP_CHARS,
+  READ_SPILL_MAX_LIMIT,
+  READ_SPILL_TOOL_NAME,
+  ReadSpillToolHandler,
+  bindReadSpillTool,
+  executeReadSpillTool,
+  parseReadSpillToolArgs,
+  type ParsedReadSpillToolArgs,
+  type ReadSpillToolDeps,
+  type SpillToolServicePort,
+} from "./spill-tool-handler";
 export { SPILL_CODES } from "../../../common/errors/catalog/spill-codes";

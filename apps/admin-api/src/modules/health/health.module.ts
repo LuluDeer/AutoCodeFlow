@@ -4,6 +4,7 @@ import { BullModule } from "@nestjs/bullmq";
 import { ConfigModule } from "@nestjs/config";
 import { HealthController } from "./health.controller";
 import { HealthService } from "./health.service";
+import { ControlPlaneDoctorService } from "./doctor.service";
 import { Task } from "../task/entities/task.entity";
 import { Executor } from "../executor/entities/executor.entity";
 import { TaskExecution } from "../task/entities/task-execution.entity";
@@ -15,6 +16,6 @@ import { TaskExecution } from "../task/entities/task-execution.entity";
     ConfigModule,
   ],
   controllers: [HealthController],
-  providers: [HealthService],
+  providers: [HealthService, ControlPlaneDoctorService],
 })
 export class HealthModule {}

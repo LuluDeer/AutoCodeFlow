@@ -3,10 +3,16 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 import { SecretsCryptoModule } from "../../common/secrets/secrets-crypto.module";
 import { AuditModule } from "../audit/audit.module";
 import { SystemConfigModule } from "../config/config.module";
+import { Employee } from "../employee/entities/employee.entity";
+import { CredentialGrantLedgerService } from "./credential-grant-ledger.service";
+import { CredentialLifecycleWatchService } from "./credential-lifecycle-watch.service";
 import { CredentialRefreshService } from "./credential-refresh.service";
 import { CredentialGrant } from "./entities/credential-grant.entity";
 import { UserCredential } from "./entities/user-credential.entity";
-import { UserCredentialsController } from "./user-credentials.controller";
+import {
+  UserCredentialsController,
+  UserCredentialsLedgerController,
+} from "./user-credentials.controller";
 import { UserCredentialsService } from "./user-credentials.service";
 
 /**
@@ -31,13 +37,22 @@ import { UserCredentialsService } from "./user-credentials.service";
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([UserCredential, CredentialGrant]),
+    TypeOrmModule.forFeature([UserCredential, CredentialGrant, Employee]),
     SecretsCryptoModule,
     AuditModule,
     SystemConfigModule,
   ],
-  controllers: [UserCredentialsController],
-  providers: [UserCredentialsService, CredentialRefreshService],
-  exports: [UserCredentialsService],
+  controllers: [UserCredentialsController, UserCredentialsLedgerController],
+  providers: [
+    UserCredentialsService,
+    CredentialRefreshService,
+    CredentialGrantLedgerService,
+    CredentialLifecycleWatchService,
+  ],
+  exports: [
+    UserCredentialsService,
+    CredentialGrantLedgerService,
+    CredentialLifecycleWatchService,
+  ],
 })
 export class UserCredentialsModule {}

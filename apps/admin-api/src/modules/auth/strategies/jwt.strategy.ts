@@ -71,6 +71,7 @@ export const SSE_TICKET_PATH_SUFFIXES = [
   "/logs/stream",
   "/metrics/stream",
   "/executions/stream",
+  "/inbound-triggers/live-stream",
 ];
 
 /** Dynamic SSE stream routes (with session ID path param) accepting `?ticket=`. */

@@ -2,6 +2,7 @@
  * Wave 21（w21-session-goal）· AgentSessionGoalService 单测
  * （内存 Repository 替身，不连 PG）。
  */
+import { Logger } from "@nestjs/common";
 import type { Repository } from "typeorm";
 
 import { AppError } from "../../../../common/errors/app-error";
@@ -437,5 +438,127 @@ describe("AgentSessionGoalService · admitRound 轮次 cap", () => {
       roundsStarted: 2,
       revision: 6,
     });
+  });
+});
+
+describe("AgentSessionGoalService · checkRoundAdmissionSafe 无副作用安全包装", () => {
+  it("无 goal 行直接放行，且零写入", async () => {
+    const repo = new InMemoryGoalRepository();
+    const service = makeService(repo);
+    const result = await service.checkRoundAdmissionSafe(SESSION_ID);
+    expect(result).toEqual({
+      admitted: true,
+      reason: "no_goal",
+      message: null,
+      suggestedStatus: null,
+      goal: null,
+      degraded: false,
+    });
+    expect(repo.updates).toHaveLength(0);
+    expect(repo.saves).toBe(0);
+  });
+
+  it("active 且未达上限：放行但不递增 roundsStarted / revision（无副作用）", async () => {
+    const repo = new InMemoryGoalRepository();
+    repo.rows.push(
+      makeRow({
+        phase: "active",
+        roundsStarted: 1,
+        maxGoalRounds: 5,
+        revision: 2,
+      }),
+    );
+    const service = makeService(repo);
+    const result = await service.checkRoundAdmissionSafe(SESSION_ID);
+    expect(result.admitted).toBe(true);
+    expect(result.reason).toBe("active");
+    expect(result.message).toBeNull();
+    expect(result.suggestedStatus).toBeNull();
+    expect(result.degraded).toBe(false);
+    expect(result.goal?.roundsStarted).toBe(1);
+    expect(repo.updates).toHaveLength(0);
+    expect(repo.rows[0].roundsStarted).toBe(1);
+    expect(repo.rows[0].revision).toBe(2);
+  });
+
+  it("paused / blocked / 达轮次上限 / complete 返回清晰中文原因与 waiting_input，零写入", async () => {
+    const repo = new InMemoryGoalRepository();
+    repo.rows.push(
+      makeRow({ phase: "paused", roundsStarted: 2, maxGoalRounds: 5 }),
+    );
+    const service = makeService(repo);
+
+    const paused = await service.checkRoundAdmissionSafe(SESSION_ID);
+    expect(paused).toMatchObject({
+      admitted: false,
+      reason: "paused",
+      suggestedStatus: "waiting_input",
+      degraded: false,
+    });
+    expect(paused.message).toContain("暂停");
+
+    repo.rows[0].phase = "blocked";
+    repo.rows[0].blockedReason = "等待 DBA 授权";
+    const blocked = await service.checkRoundAdmissionSafe(SESSION_ID);
+    expect(blocked).toMatchObject({
+      admitted: false,
+      reason: "blocked",
+      suggestedStatus: "waiting_input",
+      degraded: false,
+    });
+    expect(blocked.message).toContain("阻塞");
+    expect(blocked.message).toContain("等待 DBA 授权");
+
+    repo.rows[0].phase = "active";
+    repo.rows[0].roundsStarted = 5;
+    repo.rows[0].maxGoalRounds = 5;
+    const limited = await service.checkRoundAdmissionSafe(SESSION_ID);
+    expect(limited).toMatchObject({
+      admitted: false,
+      reason: "limit",
+      suggestedStatus: "waiting_input",
+      degraded: false,
+    });
+    expect(limited.message).toContain("轮次上限");
+
+    repo.rows[0].phase = "complete";
+    const completed = await service.checkRoundAdmissionSafe(SESSION_ID);
+    expect(completed).toMatchObject({
+      admitted: false,
+      reason: "complete",
+      suggestedStatus: "waiting_input",
+      degraded: false,
+    });
+    expect(completed.message).toContain("已完成");
+
+    expect(repo.updates).toHaveLength(0);
+    expect(repo.saves).toBe(0);
+  });
+
+  it("查库失败 fail-open 放行并记录 warn，不抛错", async () => {
+    const repo = new InMemoryGoalRepository();
+    repo.findOne = async () => {
+      throw new Error("pg connection lost");
+    };
+    const warnSpy = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      const service = makeService(repo);
+      const result = await service.checkRoundAdmissionSafe(SESSION_ID);
+      expect(result).toEqual({
+        admitted: true,
+        reason: "db_error",
+        message: null,
+        suggestedStatus: null,
+        goal: null,
+        degraded: true,
+      });
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("pg connection lost"),
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

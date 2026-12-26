@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import { IsInt, IsOptional, Min } from "class-validator";
+import { IsInt, IsOptional, Max, Min } from "class-validator";
 
 /** W17-3：回环防护配置（GET / PUT /loop-guard/config 的响应体）。 */
 export class LoopGuardConfigDto {
@@ -20,15 +20,42 @@ export class LoopGuardConfigDto {
   cooldownMs: number;
 }
 
-/** W17-3：PUT /loop-guard/config 请求体（服务层逐字段校验并抛 LOOP_GUARD_INVALID_CONFIG）。 */
+/** W17-3：PUT /loop-guard/config 请求体（字段范围与 loop-guard.config.ts 同口径）。 */
 export class UpdateLoopGuardConfigDto {
-  @ApiProperty({ description: "统计窗口时长（毫秒）", example: 60000 })
+  @ApiProperty({
+    description: "统计窗口时长（毫秒）",
+    example: 60000,
+    minimum: 1_000,
+    maximum: 86_400_000,
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1_000)
+  @Max(86_400_000)
   windowMs: number;
 
-  @ApiProperty({ description: "窗口内最大回合数", example: 6 })
+  @ApiProperty({
+    description: "窗口内最大回合数",
+    example: 6,
+    minimum: 1,
+    maximum: 10_000,
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10_000)
   maxTurns: number;
 
-  @ApiProperty({ description: "超过窗口后的冷却时长（毫秒）", example: 300000 })
+  @ApiProperty({
+    description: "超过窗口后的冷却时长（毫秒）",
+    example: 300000,
+    minimum: 0,
+    maximum: 86_400_000,
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(86_400_000)
   cooldownMs: number;
 }
 

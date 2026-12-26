@@ -3,8 +3,10 @@ import { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../users/entities/user.entity";
 import { EventSubscription } from "../entities/event-subscription.entity";
 import { ParseUUIDPipe } from "@nestjs/common";
+import { PATH_METADATA } from "@nestjs/common/constants";
 import { ROLES_KEY } from "../../../common/decorators/roles.decorator";
 import { WRITE_GUARD_KEY } from "../../../common/decorators/write-guard.decorator";
+import { MAX_BATCH_REPLAY_DEAD_LETTERS } from "../event-subscription.service";
 
 /**
  * QA-02（coverage 第一阶段）：FEAT-07 出站订阅 HTTP 面的控制器行为。
@@ -45,16 +47,43 @@ describe("EventSubscriptionController — 端点委托契约（QA-02）", () => 
         subscription: { id: SUB_ID },
         deadLetter: { id: DL_ID },
       }),
+      getDeadLettersForBatchReplay: jest.fn().mockResolvedValue({
+        subscription: { id: SUB_ID },
+        deadLetters: [{ id: DL_ID }],
+      }),
+      recordBatchReplayAudit: jest.fn().mockResolvedValue(undefined),
     };
     const dispatcher = {
       replayDeadLetter: jest.fn().mockResolvedValue({ ok: true }),
     };
+    const healthService = {
+      getHealthList: jest.fn().mockResolvedValue({
+        summary: {
+          totalSubscriptions: 1,
+          enabledSubscriptions: 1,
+          healthyCount: 1,
+          degradedCount: 0,
+          failingCount: 0,
+          idleCount: 0,
+          totalPendingCount: 0,
+          totalRetryingCount: 0,
+          totalDeadLetterCount: 0,
+        },
+        items: [],
+      }),
+      getSubscriptionHealth: jest.fn().mockResolvedValue({
+        subscriptionId: SUB_ID,
+        status: "healthy",
+        recentEvents: [],
+      }),
+    };
     const controller = new EventSubscriptionController(
       svc as any,
       dispatcher as any,
+      healthService as any,
     );
     const req = { user: admin } as any;
-    return { controller, svc, dispatcher, req };
+    return { controller, svc, dispatcher, healthService, req };
   };
 
   it("list forwards req.user — the ADMIN/all-own query split happens in the service", async () => {
@@ -202,5 +231,109 @@ describe("EventSubscriptionController — 端点委托契约（QA-02）", () => 
         )?.scope,
       ).toBe("ownership");
     }
+  });
+
+  it("healthList 委托给 EventSubscriptionHealthService 且无 @Roles；静态路由 health 声明在 :id 之前", async () => {
+    const { controller, healthService, req } = makeDeps();
+    const query = { status: "failing" as const };
+    const result = await controller.healthList(query, req);
+    expect(healthService.getHealthList).toHaveBeenCalledWith(req.user, query);
+    expect(result.summary.totalSubscriptions).toBe(1);
+
+    expect(
+      Reflect.getMetadata(
+        ROLES_KEY,
+        EventSubscriptionController.prototype.healthList,
+      ),
+    ).toBeUndefined();
+    expect(
+      Reflect.getMetadata(
+        PATH_METADATA,
+        EventSubscriptionController.prototype.healthList,
+      ),
+    ).toBe("health");
+
+    // 确认原型方法声明顺序中静态路径 `healthList` 先于动态参数路径 `healthDetail` / `update` / `deadLetters`
+    const methodNames = Object.getOwnPropertyNames(
+      EventSubscriptionController.prototype,
+    );
+    expect(methodNames.indexOf("healthList")).toBeLessThan(
+      methodNames.indexOf("healthDetail"),
+    );
+    expect(methodNames.indexOf("healthList")).toBeLessThan(
+      methodNames.indexOf("update"),
+    );
+    expect(methodNames.indexOf("healthList")).toBeLessThan(
+      methodNames.indexOf("deadLetters"),
+    );
+  });
+
+  it("healthDetail 委托给 EventSubscriptionHealthService 且无 @Roles", async () => {
+    const { controller, healthService, req } = makeDeps();
+    const result = await controller.healthDetail(SUB_ID, req);
+    expect(healthService.getSubscriptionHealth).toHaveBeenCalledWith(
+      SUB_ID,
+      req.user,
+    );
+    expect(result.subscriptionId).toBe(SUB_ID);
+    expect(
+      Reflect.getMetadata(
+        ROLES_KEY,
+        EventSubscriptionController.prototype.healthDetail,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("replayAll 带 @WriteGuard(ownership) 与 replay 同权，并统计 attempted/succeeded/failed", async () => {
+    const { controller, svc, dispatcher, req } = makeDeps();
+    svc.getDeadLettersForBatchReplay.mockResolvedValueOnce({
+      subscription: { id: SUB_ID },
+      deadLetters: [{ id: "dl-1" }, { id: "dl-2" }, { id: "dl-3" }],
+    });
+    dispatcher.replayDeadLetter
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: false, error: "502 Bad Gateway" })
+      .mockRejectedValueOnce(new Error("unexpected socket error"));
+
+    const result = await controller.replayAll(SUB_ID, req);
+    expect(svc.getDeadLettersForBatchReplay).toHaveBeenCalledWith(
+      SUB_ID,
+      req.user,
+      MAX_BATCH_REPLAY_DEAD_LETTERS,
+    );
+    expect(result).toEqual({ attempted: 3, succeeded: 1, failed: 2 });
+    expect(svc.recordBatchReplayAudit).toHaveBeenCalledWith(SUB_ID, req.user, {
+      attempted: 3,
+      succeeded: 1,
+      failed: 2,
+    });
+
+    expect(
+      Reflect.getMetadata(
+        ROLES_KEY,
+        EventSubscriptionController.prototype.replayAll,
+      ),
+    ).toBeUndefined();
+    expect(
+      Reflect.getMetadata(
+        WRITE_GUARD_KEY,
+        EventSubscriptionController.prototype.replayAll,
+      ),
+    ).toEqual({
+      resource: "event-subscription",
+      scope: "ownership",
+    });
+  });
+
+  it("replayAll 无死信时直接返回 { attempted: 0, succeeded: 0, failed: 0 }", async () => {
+    const { controller, svc, dispatcher, req } = makeDeps();
+    svc.getDeadLettersForBatchReplay.mockResolvedValueOnce({
+      subscription: { id: SUB_ID },
+      deadLetters: [],
+    });
+
+    const result = await controller.replayAll(SUB_ID, req);
+    expect(result).toEqual({ attempted: 0, succeeded: 0, failed: 0 });
+    expect(dispatcher.replayDeadLetter).not.toHaveBeenCalled();
   });
 });

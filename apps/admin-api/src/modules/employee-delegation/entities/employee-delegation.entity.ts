@@ -178,6 +178,32 @@ export class EmployeeDelegation {
   })
   dispatchLastError: string | null;
 
+  /** 委派交接附带的交付物 id 列表（W46-6；默认空数组）。 */
+  @Column({
+    name: "deliverable_ids",
+    type: "jsonb",
+    nullable: true,
+    default: () => "'[]'::jsonb",
+  })
+  deliverableIds: string[] | null;
+
+  /** 委派交接结构化 JSON 上下文（W46-6；默认空对象）。 */
+  @Column({
+    name: "structured_context",
+    type: "jsonb",
+    nullable: true,
+    default: () => "'{}'::jsonb",
+  })
+  structuredContext: Record<string, unknown> | null;
+
+  /** 发起本次委派的源会话 id（W46-6；可空）。 */
+  @Column({ name: "source_session_id", type: "uuid", nullable: true })
+  sourceSessionId: string | null;
+
+  /** 委派链一键固化生成的编排图 id（W46-6；防重复固化并便于跳转）。 */
+  @Column({ name: "saved_graph_id", type: "uuid", nullable: true })
+  savedGraphId: string | null;
+
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;
 

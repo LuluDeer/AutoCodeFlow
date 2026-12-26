@@ -1,5 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { IsIn, IsOptional, IsString, MaxLength } from "class-validator";
+import {
+  IsIn,
+  IsObject,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from "class-validator";
 import type { CapabilityInstallScopeType } from "../entities/capability-installation.entity";
 
 /**
@@ -42,4 +48,25 @@ export class InstallCapabilityDto {
   @IsString()
   @MaxLength(128)
   scopeId?: string;
+
+  @ApiPropertyOptional({
+    type: "object",
+    additionalProperties: true,
+    description:
+      "安装或升级时的配置/参数快照（写入修订历史，可用于版本对比与一键回滚）",
+    example: { timeoutMs: 5000, retries: 2 },
+  })
+  @IsOptional()
+  @IsObject()
+  configSnapshot?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    maxLength: 500,
+    description: "本次安装/升级/配置更新的变更备注（写入修订历史）",
+    example: "Upgrade to 2.0.0 with increased timeout",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  changeNote?: string;
 }

@@ -532,4 +532,42 @@ describe("AgentHooksService · runHooks", () => {
   it("服务侧自己的超时兜底不依赖注入 executor 自律", async () => {
     expect(new HookTimeoutError(10).code).toBe("HOOK_TIMEOUT");
   });
+
+  it("testHooks 支持按 hookId 试跑草稿钩子；getRuns 支持 hookId 与 event 过滤", async () => {
+    const { service, runRows } = createHarness();
+    const draft = await service.create({
+      name: "草稿拦截",
+      event: "PreToolUse",
+      handlerType: "webhook",
+      handler: "https://example.test/draft",
+      enabled: false,
+    });
+    const active = await service.create({
+      name: "活跃观测",
+      event: "PostToolUse",
+      handlerType: "webhook",
+      handler: "https://example.test/post",
+      enabled: true,
+    });
+
+    const dryRun = await service.testHooks(
+      "PreToolUse",
+      { sessionId: "s-draft", toolName: "run_task" },
+      { hookId: draft.id },
+    );
+    expect(dryRun.results).toHaveLength(1);
+    expect(dryRun.results[0].hookId).toBe(draft.id);
+    expect(runRows).toHaveLength(0);
+
+    await service.runHooks("PostToolUse", { sessionId: "s-run" });
+    const byHook = await service.getRuns(10, undefined, {
+      hookId: active.id,
+      event: "PostToolUse",
+    });
+    expect(byHook).toHaveLength(1);
+    expect(byHook[0].hookId).toBe(active.id);
+    expect(
+      await service.getRuns(10, undefined, { event: "SessionStart" }),
+    ).toEqual([]);
+  });
 });

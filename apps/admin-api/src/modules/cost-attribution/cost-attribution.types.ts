@@ -51,6 +51,12 @@ export interface CostAttributionItem {
   costMicroUsd: string;
   pricedCalls: number;
   unpricedCalls: number;
+  /** W47-2 命中 Prompt Cache 的输入 token 合计（网关调用维度）。 */
+  cachedInputTokens?: number;
+  /** W47-2 Prompt Cache 命中率（cachedInputTokens / promptTokens，0..1，保留 6 位小数）。 */
+  cacheHitRate?: number;
+  /** W47-2 Prompt Cache 节省金额合计（微美元整数串，bigint 字符串）。 */
+  cacheSavingsMicroUsd?: string;
   /** `source` 为 `both` 或 `agent_step` 时返回：Agent 步骤落库成本（微美元整数串）。 */
   agentStepCostMicroUsd?: string;
   /** `source` 为 `both` 或 `agent_step` 时返回：Agent 步骤落库成本（USD）。 */
@@ -71,6 +77,12 @@ export interface CostAttributionSummary {
   unpricedCoverage: number;
   /** 是否存在未计价调用（`unpricedCalls > 0`）：为 true 时汇总金额仅为下界估算。 */
   amountIsLowerBound: boolean;
+  /** W47-2 命中 Prompt Cache 的输入 token 总计（存在缓存命中/写入/节省时返回）。 */
+  cachedInputTokens?: number;
+  /** W47-2 整体 Prompt Cache 命中率（cachedInputTokens / totalPromptTokens，0..1，存在缓存指标时返回）。 */
+  cacheHitRate?: number;
+  /** W47-2 Prompt Cache 节省总金额（微美元整数串，存在缓存指标时返回）。 */
+  cacheSavingsMicroUsd?: string;
   /** `source` 为 `both` 或 `agent_step` 时返回：Agent 步骤总成本（微美元整数串）。 */
   totalAgentStepCostMicroUsd?: string;
   /** `source` 为 `both` 或 `agent_step` 时返回：Agent 步骤总成本（USD）。 */
@@ -97,7 +109,10 @@ export interface CostAttributionAccumulator {
   calls: number;
   promptTokens: number;
   completionTokens: number;
+  cachedInputTokens: number;
+  cacheWriteTokens: number;
   costMicroUsd: bigint;
+  cacheSavingsMicroUsd: bigint;
   pricedCalls: number;
   unpricedCalls: number;
 }

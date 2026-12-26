@@ -121,3 +121,31 @@ export class KillSwitchStateDto {
   })
   projects: KillSwitchProjectStateDto[];
 }
+
+/** GET /agent/kill-switch/active 响应体：供管理台顶部红条实时展示生效拉闸态。 */
+export class KillSwitchActiveSnapshotDto {
+  @ApiProperty({ description: "是否存在任意生效拉闸（全局或任一项目）" })
+  anyActive: boolean;
+
+  @ApiProperty({ description: "全局停机闸是否处于拉闸态" })
+  globalPaused: boolean;
+
+  @ApiProperty({
+    type: KillSwitchStateEntryDto,
+    nullable: true,
+    description: "全局拉闸详情；全局未拉闸时为 null",
+  })
+  global: KillSwitchStateEntryDto | null;
+
+  @ApiProperty({
+    type: [KillSwitchProjectStateDto],
+    description: "当前处于拉闸态（paused=true）的项目列表",
+  })
+  activeProjects: KillSwitchProjectStateDto[];
+
+  @ApiProperty({ description: "当前处于拉闸态的项目数" })
+  activeProjectCount: number;
+
+  @ApiProperty({ description: "快照采样时间（ISO 8601）" })
+  checkedAt: string;
+}

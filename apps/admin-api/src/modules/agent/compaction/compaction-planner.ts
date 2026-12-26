@@ -26,6 +26,10 @@ import {
 
 /** 触发压缩的默认阈值比例（tokenBefore > contextWindow * thresholdRatio）。 */
 export const DEFAULT_THRESHOLD_RATIO = 0.8;
+/** 按余量触发压缩时的默认最大余量上限（避免大窗口下按比例扣掉过多空间、过早压缩）。 */
+export const DEFAULT_COMPACTION_HEADROOM_MAX_TOKENS = 16_000;
+/** 未指定 headroomTokens 时按窗口比例计算的默认余量系数（小窗口如 24k → 4.8k，与 0.8 同口径）。 */
+export const DEFAULT_COMPACTION_HEADROOM_RATIO = 0.2;
 /** 默认保留的最近消息条数（按不可拆组向上取整）。 */
 export const DEFAULT_RETAIN_TAIL = 8;
 /** 与 agent-context.ts 的 PER_MESSAGE_OVERHEAD_TOKENS 同口径（未导出）。 */
@@ -48,6 +52,11 @@ export interface CompactionPlanOptions {
   maxTokens?: number;
   /** 阈值比例 (0, 1]，默认 0.8。 */
   thresholdRatio?: number;
+  /**
+   * 按窗口余量触发压缩的预留 token（不盲扣模型最大输出上限）。
+   * 显式传入且未同时传 `thresholdRatio` 时，触发线为 `contextWindow - headroomTokens`。
+   */
+  headroomTokens?: number;
   /** 至少保留的尾部消息条数，默认 8。 */
   retainTail?: number;
   /** 摘要文本（用于估算 tokenAfter）；缺省按空摘要计。 */
@@ -209,6 +218,53 @@ function skippedPlan(
 }
 
 /**
+ * 解析压缩触发所需的窗口余量（headroom tokens）。
+ *
+ * - 显式传入合法非负 `headroomTokens` 时直接使用（钳位到 `contextWindow`）；
+ * - 缺省时取 `min(16_000, floor(contextWindow * 0.2))`：
+ *   24k 窗口预留 4.8k（80% 触发），128k 窗口预留 16k（87.5% 触发），
+ *   不盲目扣除模型最大输出上限，避免大窗口下过早触发压缩。
+ */
+export function resolveCompactionHeadroomTokens(
+  contextWindow: number,
+  headroomTokens?: number,
+): number {
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0) return 0;
+  if (
+    typeof headroomTokens === "number" &&
+    Number.isFinite(headroomTokens) &&
+    headroomTokens >= 0
+  ) {
+    return Math.min(Math.floor(headroomTokens), contextWindow);
+  }
+  return Math.min(
+    DEFAULT_COMPACTION_HEADROOM_MAX_TOKENS,
+    Math.floor(contextWindow * DEFAULT_COMPACTION_HEADROOM_RATIO),
+  );
+}
+
+/**
+ * 按窗口余量判断是否应触发持久化压缩（不盲扣输出上限，避免过早压缩）。
+ *
+ * 边界：剩余可用余量严格小于 `headroomTokens`（等价于 `estimatedTokens > contextWindow - headroom`）
+ * 时返回 `true`；恰好等于阈值线不触发。非法或非正输入恒返回 `false`。
+ */
+export function shouldTriggerCompaction(
+  estimatedTokens: number,
+  contextWindow: number,
+  headroomTokens?: number,
+): boolean {
+  if (!Number.isFinite(estimatedTokens) || estimatedTokens <= 0) return false;
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0) return false;
+  const headroom = resolveCompactionHeadroomTokens(
+    contextWindow,
+    headroomTokens,
+  );
+  const triggerThreshold = Math.max(0, contextWindow - headroom);
+  return estimatedTokens > triggerThreshold;
+}
+
+/**
  * 计算一次压缩计划。
  *
  * 边界语义：`tokenBefore <= contextWindow * thresholdRatio` 时 needed=false
@@ -240,10 +296,26 @@ export function planCompaction(
   if (!Number.isFinite(contextWindow) || contextWindow <= 0) {
     throw new RangeError("contextWindow 必须是正数");
   }
+  if (
+    options.headroomTokens !== undefined &&
+    (!Number.isFinite(options.headroomTokens) || options.headroomTokens < 0)
+  ) {
+    throw new RangeError("headroomTokens 必须是非负数");
+  }
 
   const ordered = [...steps].sort((a, b) => a.seq - b.seq);
   const tokenBefore = estimateCompactionTokens(ordered);
-  const thresholdTokens = contextWindow * thresholdRatio;
+  const thresholdTokens =
+    options.headroomTokens !== undefined && options.thresholdRatio === undefined
+      ? Math.max(
+          0,
+          contextWindow -
+            resolveCompactionHeadroomTokens(
+              contextWindow,
+              options.headroomTokens,
+            ),
+        )
+      : contextWindow * thresholdRatio;
 
   if (tokenBefore <= thresholdTokens) {
     return skippedPlan(tokenBefore, thresholdTokens, "below-threshold");

@@ -85,4 +85,27 @@ describe("LlmGatewayKeyGuard", () => {
       guard.canActivate(ctxWith("Bearer acf_abc123")),
     ).rejects.toMatchObject({ errorCode: "LLM_GATEWAY_POLICY_DISABLED" });
   });
+
+  it("PERF-04：将已查得的 policy（含 null）挂到 req.gatewayPolicy 供控制器复用", async () => {
+    const policyRow = { enabled: true, allowedModels: ["gpt-4o-mini"] };
+    const guardWithRow = new LlmGatewayKeyGuard(
+      makeApiKeys({ apiKey: KEY }) as never,
+      { getPolicy: jest.fn(async () => policyRow) } as never,
+    );
+    const ctx1 = ctxWith("Bearer acf_abc123");
+    await expect(guardWithRow.canActivate(ctx1)).resolves.toBe(true);
+    expect(
+      ctx1.switchToHttp().getRequest<Record<string, unknown>>().gatewayPolicy,
+    ).toBe(policyRow);
+
+    const guardWithNull = new LlmGatewayKeyGuard(
+      makeApiKeys({ apiKey: KEY }) as never,
+      makePolicy(null) as never,
+    );
+    const ctx2 = ctxWith("Bearer acf_abc123");
+    await expect(guardWithNull.canActivate(ctx2)).resolves.toBe(true);
+    expect(
+      ctx2.switchToHttp().getRequest<Record<string, unknown>>().gatewayPolicy,
+    ).toBeNull();
+  });
 });

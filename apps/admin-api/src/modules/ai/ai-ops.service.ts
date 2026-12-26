@@ -1,14 +1,26 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { AiService } from "./ai.service";
 import { AiQuotaService, type ProviderUsageSummary } from "./ai-quota.service";
-import { AiKeyPoolService, type AiKeyView } from "./ai-key-pool.service";
-import { AiProviderHealthService } from "./ai-provider-health";
-import type { ProviderHealthView } from "./ai-provider-health";
+import {
+  AiKeyPoolService,
+  type AiKeyPoolStrategy,
+  type AiKeyView,
+} from "./ai-key-pool.service";
+import {
+  AiProviderHealthService,
+  type ModelCooldownView,
+  type ProviderHealthView,
+} from "./ai-provider-health";
 import { AiFallbackService } from "./ai-fallback.service";
 import type { FallbackEntry } from "./ai-fallback";
 import type { AiUsageLedger } from "./entities/ai-usage-ledger.entity";
 import type { AiPurpose } from "./ai-providers";
 import { describeErrorKind } from "./ai-fallback";
+import {
+  AiProviderBudgetService,
+  type ProviderBudgetRuleInput,
+  type ProviderBudgetStatus,
+} from "./ai-provider-budget.service";
 
 /** 看板单 provider 卡片。 */
 export interface AiOpsProviderCard {
@@ -21,9 +33,13 @@ export interface AiOpsProviderCard {
     total: number;
     healthy: number;
     cooled: number;
+    exhausted: number;
+    disabled: number;
+    strategy: AiKeyPoolStrategy;
     keys: AiKeyView[];
   };
   usage: ProviderUsageSummary | null;
+  budget: ProviderBudgetStatus | null;
 }
 
 /** GET /ai/ops/health-dashboard 聚合视图。 */
@@ -36,6 +52,8 @@ export interface AiOpsDashboard {
     fallbacks: Record<AiPurpose, FallbackEntry[]>;
     health: ProviderHealthView[];
   };
+  modelCooldowns: ModelCooldownView[];
+  providerBudgets: ProviderBudgetStatus[];
 }
 
 /** POST /ai/ops/health-probe 单 provider 探测结果。 */
@@ -65,9 +83,11 @@ export class AiOpsService {
     private readonly keyPool: AiKeyPoolService,
     private readonly health: AiProviderHealthService,
     private readonly fallback: AiFallbackService,
+    @Optional()
+    private readonly budget?: AiProviderBudgetService,
   ) {}
 
-  /** 聚合看板：健康冷却 + Key 池 + 近窗口用量 + 最近台账 + 备选链摘要。 */
+  /** 聚合看板：健康冷却 + 模型级冷却 + Key 池 + Provider 预算 + 近窗口用量 + 最近台账 + 备选链摘要。 */
   async dashboard(windowHours = 1): Promise<AiOpsDashboard> {
     const [
       { providers },
@@ -75,21 +95,36 @@ export class AiOpsService {
       usageSummary,
       recentLedger,
       fallbackView,
+      modelCooldowns,
     ] = await Promise.all([
       this.aiService.listProviderViews(),
       this.health.snapshot(),
       this.quota.usageSummary(windowHours),
       this.quota.recentLedger(50),
       this.fallback.listAdminView(),
+      this.health.listActiveModelCooldowns(),
     ]);
+
+    const providerBudgets = this.budget
+      ? await this.budget.getProviderBudgetStatuses({
+          providerIds: providers.map((p) => p.id),
+        })
+      : [];
 
     const healthBy = new Map(healthSnap.map((h) => [h.providerId, h]));
     const usageBy = new Map(usageSummary.map((u) => [u.providerId, u]));
+    const budgetBy = new Map(providerBudgets.map((b) => [b.providerId, b]));
 
     const cards: AiOpsProviderCard[] = await Promise.all(
       providers.map(async (entry) => {
-        const keys = await this.keyPool.listKeyViews(entry.id);
-        const cooled = keys.filter((k) => k.inCooldown).length;
+        const [keys, strategy] = await Promise.all([
+          this.keyPool.listKeyViews(entry.id),
+          this.keyPool.getPoolStrategy(entry.id),
+        ]);
+        const healthy = keys.filter((k) => k.status === "ok").length;
+        const cooled = keys.filter((k) => k.status === "cooldown").length;
+        const exhausted = keys.filter((k) => k.status === "exhausted").length;
+        const disabled = keys.filter((k) => k.status === "disabled").length;
         return {
           id: entry.id,
           label: entry.label,
@@ -98,11 +133,15 @@ export class AiOpsService {
           health: healthBy.get(entry.id) ?? null,
           keyPool: {
             total: keys.length,
-            healthy: keys.length - cooled,
+            healthy,
             cooled,
+            exhausted,
+            disabled,
+            strategy,
             keys,
           },
           usage: usageBy.get(entry.id) ?? null,
+          budget: budgetBy.get(entry.id.toLowerCase()) ?? null,
         };
       }),
     );
@@ -116,7 +155,56 @@ export class AiOpsService {
         fallbacks: fallbackView.fallbacks,
         health: fallbackView.health,
       },
+      modelCooldowns,
+      providerBudgets,
     };
+  }
+
+  /** 查看当前生效的模型级隔离冷却（可按 providerId / model 过滤）。 */
+  async listModelCooldowns(filter?: {
+    providerId?: string;
+    model?: string;
+  }): Promise<ModelCooldownView[]> {
+    return this.health.listActiveModelCooldowns({
+      providerId: filter?.providerId,
+      model: filter?.model,
+    });
+  }
+
+  /** 解除指定（或全部）模型级隔离冷却，并返回清除条数与剩余生效列表。 */
+  async clearModelCooldown(filter?: {
+    providerId?: string;
+    model?: string;
+    keyFingerprint?: string;
+  }): Promise<{ cleared: number; remaining: ModelCooldownView[] }> {
+    const cleared = await this.health.clearModelCooldown(
+      filter?.providerId,
+      filter?.model,
+      filter?.keyFingerprint,
+    );
+    const remaining = await this.health.listActiveModelCooldowns();
+    return { cleared, remaining };
+  }
+
+  /** 查看 Provider 级预算上限与当前消耗（合并已注册 provider 视图）。 */
+  async listProviderBudgets(
+    providerId?: string,
+  ): Promise<ProviderBudgetStatus[]> {
+    if (!this.budget) return [];
+    const { providers } = await this.aiService.listProviderViews();
+    return this.budget.getProviderBudgetStatuses({
+      providerIds: providers.map((p) => p.id),
+      providerId: providerId || null,
+    });
+  }
+
+  /** 批量保存 Provider 级预算规则并返回最新评估状态。 */
+  async saveProviderBudgets(
+    rules: readonly ProviderBudgetRuleInput[],
+  ): Promise<ProviderBudgetStatus[]> {
+    if (!this.budget) return [];
+    await this.budget.saveBudgetRules(rules);
+    return this.listProviderBudgets();
   }
 
   /**

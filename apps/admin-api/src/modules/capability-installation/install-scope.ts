@@ -135,3 +135,23 @@ export function viewerOf(actor: InstallationActor): {
     ...(actor.isAdmin ? { role: UserRole.ADMIN } : {}),
   };
 }
+
+/** 校验调用者对目标安装作用域的可达性（读面、写面与版本历史共用同一判据）。 */
+export async function isScopeAccessible(
+  scope: InstallScopePort,
+  scopeType: string,
+  scopeId: string,
+  actor: InstallationActor,
+): Promise<boolean> {
+  if (scopeType === "user") {
+    return scopeId === String(actor.userId) || actor.isAdmin;
+  }
+  if (actor.isAdmin) return true;
+  if (scopeType === "project") {
+    return scope.canAccessProject(actor.userId, scopeId);
+  }
+  const employee = await scope.findEmployee(scopeId);
+  return canAccessEmployee(employee, actor, (projectId) =>
+    scope.canAccessProject(actor.userId, projectId),
+  );
+}

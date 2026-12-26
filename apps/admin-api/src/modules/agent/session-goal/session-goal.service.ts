@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
 
@@ -75,6 +75,30 @@ export type SessionGoalAdmitResult =
       goal: SessionGoalView | null;
     };
 
+/** 无副作用安全准入检查的归一化原因。 */
+export type SessionGoalSafeAdmissionReason =
+  | "no_goal"
+  | "active"
+  | "paused"
+  | "blocked"
+  | "complete"
+  | "limit"
+  | "db_error";
+
+/**
+ * `checkRoundAdmissionSafe` 的返回契约：
+ *  - 无 goal 行或查库失败（fail-open + warn）：`admitted: true`；
+ *  - 暂停 / 阻塞 / 达轮次上限 / 已完成：`admitted: false` + 清晰中文 `message` + `suggestedStatus: "waiting_input"`。
+ */
+export interface SessionGoalSafeAdmissionResult {
+  admitted: boolean;
+  reason: SessionGoalSafeAdmissionReason;
+  message: string | null;
+  suggestedStatus: "waiting_input" | null;
+  goal: SessionGoalView | null;
+  degraded: boolean;
+}
+
 /**
  * Wave 21（w21-session-goal）：会话级目标服务。
  *
@@ -85,6 +109,8 @@ export type SessionGoalAdmitResult =
  */
 @Injectable()
 export class AgentSessionGoalService {
+  private readonly logger = new Logger(AgentSessionGoalService.name);
+
   constructor(
     @InjectRepository(AgentSessionGoal)
     private readonly goals: Repository<AgentSessionGoal>,
@@ -280,6 +306,118 @@ export class AgentSessionGoalService {
       fresh ?? { ...goal, roundsStarted: round, revision },
     );
     return { admitted: true, round, revision, goal: view };
+  }
+
+  /**
+   * W45-3：无副作用的运行时轮次准入安全包装（只读、绝不写 DB、绝不抛错）。
+   *
+   * 边界口径：
+   *  - 无 goal 行：直接放行（大多数普通会话不配目标，不应被误拦）；
+   *  - 查库异常：fail-open 放行并记 `warn`（`degraded: true`），避免目标表抖动拖垮主链；
+   *  - active 且未达 `maxGoalRounds`：放行（不递增 `roundsStarted`，真正递增仍走 `admitRound`）；
+   *  - paused / blocked / 达轮次上限 / complete：拒绝准入，返回清晰中文原因与建议状态 `waiting_input`。
+   */
+  async checkRoundAdmissionSafe(
+    sessionId: string,
+  ): Promise<SessionGoalSafeAdmissionResult> {
+    const normalizedId = typeof sessionId === "string" ? sessionId.trim() : "";
+    if (!normalizedId) {
+      return {
+        admitted: true,
+        reason: "no_goal",
+        message: null,
+        suggestedStatus: null,
+        goal: null,
+        degraded: false,
+      };
+    }
+
+    let goal: AgentSessionGoal | null;
+    try {
+      goal = await this.goals.findOne({ where: { sessionId: normalizedId } });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `session goal round admission check failed (fail-open) session=${normalizedId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return {
+        admitted: true,
+        reason: "db_error",
+        message: null,
+        suggestedStatus: null,
+        goal: null,
+        degraded: true,
+      };
+    }
+
+    if (!goal) {
+      return {
+        admitted: true,
+        reason: "no_goal",
+        message: null,
+        suggestedStatus: null,
+        goal: null,
+        degraded: false,
+      };
+    }
+
+    const view = this.toView(goal);
+    if (canAdmitRound(goal)) {
+      return {
+        admitted: true,
+        reason: "active",
+        message: null,
+        suggestedStatus: null,
+        goal: view,
+        degraded: false,
+      };
+    }
+
+    if (goal.phase === "paused") {
+      return {
+        admitted: false,
+        reason: "paused",
+        message: `会话目标已暂停（已执行 ${goal.roundsStarted}/${goal.maxGoalRounds} 轮），请恢复目标后再继续`,
+        suggestedStatus: "waiting_input",
+        goal: view,
+        degraded: false,
+      };
+    }
+
+    if (goal.phase === "blocked") {
+      const detail = goal.blockedReason?.trim();
+      return {
+        admitted: false,
+        reason: "blocked",
+        message: detail
+          ? `会话目标已阻塞（${detail}），请先处理阻塞项并恢复目标`
+          : "会话目标已阻塞，请先处理阻塞项并恢复目标",
+        suggestedStatus: "waiting_input",
+        goal: view,
+        degraded: false,
+      };
+    }
+
+    if (goal.phase === "complete") {
+      return {
+        admitted: false,
+        reason: "complete",
+        message: `会话目标已完成（共 ${goal.roundsStarted}/${goal.maxGoalRounds} 轮），请确认结束或更新目标后再继续`,
+        suggestedStatus: "waiting_input",
+        goal: view,
+        degraded: false,
+      };
+    }
+
+    return {
+      admitted: false,
+      reason: "limit",
+      message: `会话目标已达轮次上限（${goal.roundsStarted}/${goal.maxGoalRounds} 轮），请人工确认或调高轮次上限后再继续`,
+      suggestedStatus: "waiting_input",
+      goal: view,
+      degraded: false,
+    };
   }
 
   /** 清除：按 revision CAS 删除整行（要留痕用 complete）。 */

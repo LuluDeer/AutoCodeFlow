@@ -10,7 +10,7 @@ export const AUTONOMY_TOOL_SPECS: readonly AgentToolSpec[] = [
   {
     name: "spawn_subagent",
     description:
-      "Spawn a sub-agent session under the current session to handle a focused task. The child inherits the parent's owner, scope and budget (budget can only be narrower, never wider); nesting is capped at 2 levels. Returns the child session id and initial status. Do not pass a parent session id: the parent is always the current session.",
+      "Spawn a sub-agent session under the current session to handle a focused task. The child inherits the parent's owner, scope and budget (budget can only be narrower, never wider); nesting is capped at 2 levels. When the child reaches a terminal state it automatically announces back to the parent: use announceMode='each' (default) for immediate push notification, or announceMode='barrier' with a shared batchId UUID to merge all siblings into one handoff report once the entire batch finishes. Returns the child session id and initial status. Do not pass a parent session id: the parent is always the current session.",
     parameters: {
       type: "object",
       properties: {
@@ -24,6 +24,18 @@ export const AUTONOMY_TOOL_SPECS: readonly AgentToolSpec[] = [
           maxLength: 128,
           description:
             "Optional human-readable label / title for the child session",
+        },
+        announceMode: {
+          type: "string",
+          enum: ["each", "barrier"],
+          description:
+            "Completion announce mode: 'each' (default, push immediately on terminal state) or 'barrier' (hold until all siblings sharing batchId finish, then deliver one merged report)",
+        },
+        batchId: {
+          type: "string",
+          format: "uuid",
+          description:
+            "Optional UUID grouping parallel sub-agents into one batch (required when announceMode is 'barrier')",
         },
       },
       required: ["task"],

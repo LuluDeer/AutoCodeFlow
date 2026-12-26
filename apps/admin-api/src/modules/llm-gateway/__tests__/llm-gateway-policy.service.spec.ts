@@ -14,6 +14,7 @@ function makePolicyService() {
   const logRows: Array<Record<string, unknown>> = [];
   const buckets = new Map<string, { usedCalls: number }>();
   let queryCalls = 0;
+  let findOneByCalls = 0;
 
   const policyRepo = {
     create: (data: Partial<FakePolicyRow>) => ({
@@ -27,6 +28,7 @@ function makePolicyService() {
       return row;
     },
     async findOneBy({ apiKeyId }: { apiKeyId: number }) {
+      findOneByCalls += 1;
       return policyRows.find((r) => r.apiKeyId === apiKeyId) ?? null;
     },
     async findOneByOrFail({ id }: { id: string }) {
@@ -107,7 +109,13 @@ function makePolicyService() {
     apiKeyRepo as never,
   );
 
-  return { service, policyRows, logRows, getQueryCalls: () => queryCalls };
+  return {
+    service,
+    policyRows,
+    logRows,
+    getQueryCalls: () => queryCalls,
+    getFindOneByCalls: () => findOneByCalls,
+  };
 }
 
 describe("LlmGatewayPolicyService 策略 CRUD", () => {
@@ -241,5 +249,77 @@ describe("LlmGatewayPolicyService 台账查询", () => {
     const all = await service.recentLogs(1, 2, null);
     expect(all.total).toBe(3);
     expect(all.rows).toHaveLength(2);
+  });
+});
+
+describe("LlmGatewayPolicyService 策略缓存（PERF-04）", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("5s 短 TTL 命中缓存并合流并发读；upsert / delete / clearPolicyCache 立即失效", async () => {
+    let now = 1_700_000_000_000;
+    jest.spyOn(Date, "now").mockImplementation(() => now);
+
+    const { service, getFindOneByCalls } = makePolicyService();
+    // 1. 并发读 null 也合流为 1 次查库并命中缓存
+    const concurrent = await Promise.all([
+      service.getPolicy(7),
+      service.getPolicy(7),
+      service.getPolicy(7),
+    ]);
+    expect(concurrent).toEqual([null, null, null]);
+    expect(getFindOneByCalls()).toBe(1);
+
+    await expect(service.getPolicy(7)).resolves.toBeNull();
+    expect(getFindOneByCalls()).toBe(1);
+
+    // 2. upsertPolicy 精准失效，立即读到新策略（upsert 自身 1 次 + getPolicy 1 次）
+    await service.upsertPolicy(7, {
+      allowedModels: ["gpt-4o-mini"],
+      requestsPerMinute: 60,
+      maxConcurrentRequests: 4,
+      enabled: true,
+    });
+    const callsAfterUpsert = getFindOneByCalls();
+    const loaded = await service.getPolicy(7);
+    expect(loaded?.allowedModels).toEqual(["gpt-4o-mini"]);
+    expect(getFindOneByCalls()).toBe(callsAfterUpsert + 1);
+    // 再次读取命中缓存，不再打库
+    await expect(service.getPolicy(7)).resolves.toMatchObject({
+      requestsPerMinute: 60,
+    });
+    expect(getFindOneByCalls()).toBe(callsAfterUpsert + 1);
+
+    // 3. 超过 5s TTL 自动过期重读
+    now += 5_001;
+    await service.getPolicy(7);
+    expect(getFindOneByCalls()).toBe(callsAfterUpsert + 2);
+
+    // 4. clearPolicyCache 钩子清空后重读
+    service.clearPolicyCache();
+    await service.getPolicy(7);
+    expect(getFindOneByCalls()).toBe(callsAfterUpsert + 3);
+
+    // 5. deletePolicy 精准失效，立即读到 null
+    await service.deletePolicy(7);
+    await expect(service.getPolicy(7)).resolves.toBeNull();
+    expect(getFindOneByCalls()).toBe(callsAfterUpsert + 4);
+  });
+
+  it("缓存容量达到 maxSize=1000 后驱逐最老条目，防止无界增长", async () => {
+    const { service, getFindOneByCalls } = makePolicyService();
+    for (let id = 1; id <= 1005; id += 1) {
+      await service.getPolicy(id);
+    }
+    expect(getFindOneByCalls()).toBe(1005);
+
+    // 最新条目仍在缓存中（0 次新增查库）
+    await service.getPolicy(1005);
+    expect(getFindOneByCalls()).toBe(1005);
+
+    // 最老条目 id=1 已被驱逐（触发重新查库）
+    await service.getPolicy(1);
+    expect(getFindOneByCalls()).toBe(1006);
   });
 });

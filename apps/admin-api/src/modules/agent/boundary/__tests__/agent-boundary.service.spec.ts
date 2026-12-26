@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import {
   AgentBoundaryService,
   EXECUTABLE_SOURCE_KEYS,
+  MAX_CONSECUTIVE_FAILURE_ENTRIES,
 } from "../agent-boundary.service";
 import type { AgentSession } from "../../entities/agent-session.entity";
 import {
@@ -791,5 +792,59 @@ describe("AgentBoundaryService · 自由文本字段（TOOLS-05）", () => {
       0,
     );
     expect(v).toMatchObject({ kind: "DENY", reason: "invalid_params" });
+  });
+});
+
+describe("AgentBoundaryService · 熔断计数有界 LRU（PERF-06）", () => {
+  it("超上限 4096 时淘汰最久未用 (session, tool) 键，且 check/recordOutcome 刷新活跃序", () => {
+    const { svc } = harness();
+    const chatSession = (id: string) =>
+      session({
+        id,
+        kind: "chat",
+        scopeJson: { unrestricted: true },
+      } as never);
+
+    // 先把 s-0 与 s-1 均打到熔断阈值（3 次连续失败）
+    for (let k = 0; k < 3; k += 1) {
+      svc.recordOutcome("s-0", "get_task", false);
+      svc.recordOutcome("s-1", "get_task", false);
+    }
+    // 填满到上限 4096
+    for (let i = 2; i < MAX_CONSECUTIVE_FAILURE_ENTRIES; i += 1) {
+      svc.recordOutcome(`s-${i}`, "get_task", false);
+    }
+    expect(
+      (svc as unknown as { consecutiveFailures: Map<string, number> })
+        .consecutiveFailures.size,
+    ).toBe(MAX_CONSECUTIVE_FAILURE_ENTRIES);
+
+    // 通过 check 命中刷新 s-0 的 LRU 顺序，s-1 保持最久未用
+    expect(
+      svc.check(chatSession("s-0"), "get_task", { taskId: "t-1" }, 0),
+    ).toMatchObject({
+      kind: "DENY",
+      reason: "circuit_open",
+    });
+
+    // 再写入 20 个新会话键：最久未用的 s-1..s-20 被淘汰，s-0 仍保留在表内
+    for (let j = 0; j < 20; j += 1) {
+      svc.recordOutcome(`overflow-${j}`, "get_task", false);
+    }
+    expect(
+      (svc as unknown as { consecutiveFailures: Map<string, number> })
+        .consecutiveFailures.size,
+    ).toBe(MAX_CONSECUTIVE_FAILURE_ENTRIES);
+    expect(
+      svc.check(chatSession("s-0"), "get_task", { taskId: "t-1" }, 0),
+    ).toMatchObject({
+      kind: "DENY",
+      reason: "circuit_open",
+    });
+    expect(
+      svc.check(chatSession("s-1"), "get_task", { taskId: "t-1" }, 0),
+    ).toMatchObject({
+      kind: "ALLOW",
+    });
   });
 });

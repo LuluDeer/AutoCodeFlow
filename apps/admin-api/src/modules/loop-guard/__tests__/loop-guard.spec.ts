@@ -4,8 +4,10 @@
  * 只验证纯函数、checkAndHit 的判定映射与审计 detail 脱敏、两个接入点的
  * 「拒绝即短路」；真实 PostgreSQL 的 ON CONFLICT 原子性属第 3 级，另行验收。
  */
+import { BadRequestException, ValidationPipe } from "@nestjs/common";
 import { A2aTaskService } from "../../a2a/a2a-task.service";
 import { PersonalAutomationsService } from "../../personal-automations/personal-automations.service";
+import { UpdateLoopGuardConfigDto } from "../dto/loop-guard.dto";
 import {
   LOOP_GUARD_CHAIN_MAX_TURNS,
   LOOP_GUARD_DEFAULT_CONFIG,
@@ -373,5 +375,58 @@ describe("loop-guard · 两个接入点的拒绝短路", () => {
         scope: "automation",
       }),
     );
+  });
+
+  it("BUG-FE-05: UpdateLoopGuardConfigDto 在全局 ValidationPipe(forbidNonWhitelisted) 下放行合法配置并拦截越界/多余字段", async () => {
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      forbidNonWhitelisted: true,
+    });
+    const meta = {
+      type: "body" as const,
+      metatype: UpdateLoopGuardConfigDto,
+    };
+
+    const valid = await pipe.transform(
+      { windowMs: 60_000, maxTurns: 6, cooldownMs: 300_000 },
+      meta,
+    );
+    expect(valid).toBeInstanceOf(UpdateLoopGuardConfigDto);
+    expect(valid).toEqual({
+      windowMs: 60_000,
+      maxTurns: 6,
+      cooldownMs: 300_000,
+    });
+
+    // 与 loop-guard.config.ts 同口径：windowMs>=1000、maxTurns>=1、cooldownMs>=0
+    const boundary = await pipe.transform(
+      { windowMs: "1000", maxTurns: "1", cooldownMs: "0" },
+      meta,
+    );
+    expect(boundary).toEqual({
+      windowMs: 1_000,
+      maxTurns: 1,
+      cooldownMs: 0,
+    });
+
+    await expect(
+      pipe.transform({ windowMs: 999, maxTurns: 6, cooldownMs: 0 }, meta),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      pipe.transform({ windowMs: 60_000, maxTurns: 0, cooldownMs: 0 }, meta),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      pipe.transform({ windowMs: 60_000, maxTurns: 6, cooldownMs: -1 }, meta),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      pipe.transform(
+        { windowMs: 60_000, maxTurns: 6, cooldownMs: 300_000, extra: 1 },
+        meta,
+      ),
+    ).rejects.toThrow(BadRequestException);
   });
 });

@@ -102,7 +102,7 @@ describe("finalizeToolResult（R67 搬出后的独立契约）", () => {
     );
   });
 
-  it("落库副本走注入的 sanitizeResult，而回给模型的 content 用**原文**（R41 取舍）", () => {
+  it("落库副本走注入的 sanitizeResult，而回给模型的 content 用**原文**（R41 取舍）；同时暴露已脱敏 sanitizedSerialized 供溢写使用", () => {
     const out = finalizeToolResult({
       ...base,
       data: { token: "SECRET" },
@@ -115,6 +115,9 @@ describe("finalizeToolResult（R67 搬出后的独立契约）", () => {
     });
     expect(out.patch.result).toEqual({ token: "***" });
     expect(out.observation.content).toContain("SECRET");
+    expect(out.serialized).toContain("SECRET");
+    expect(out.sanitizedSerialized).not.toContain("SECRET");
+    expect(out.sanitizedSerialized).toContain("***");
   });
 
   it("stateChangedAt 是 Date（窗口关闭时刻由本模块生成，只有一处实现）", () => {

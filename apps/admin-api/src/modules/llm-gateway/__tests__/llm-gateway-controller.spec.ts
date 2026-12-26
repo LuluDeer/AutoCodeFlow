@@ -97,9 +97,12 @@ function makeController(
   const embeddings = {
     createEmbeddings: jest.fn(),
   };
+  const aliases = {
+    listCatalog: jest.fn().mockResolvedValue([]),
+  };
   const controller = new LlmGatewayController(
     ai as unknown as AiService,
-    {} as never,
+    aliases as never,
     policies as never,
     routing as never,
     routingVariants as never,
@@ -492,5 +495,44 @@ describe("LlmGatewayController.createEmbeddings (POST /v1/embeddings)", () => {
       { model: "fast", input: "hi" } as never,
     );
     expect(res.headers["x-llm-pricing-missing"]).toBe("1");
+  });
+
+  it("PERF-04：请求携带 req.gatewayPolicy（含 null）时直接复用，不重复调用 policies.getPolicy", async () => {
+    const { controller, ai, policies, embeddings } = makeController();
+    ai.chatMultimodal.mockResolvedValue({
+      content: "ok",
+      usage: { tokensIn: 1, tokensOut: 1 },
+      model: "gpt-4o-mini",
+    });
+    embeddings.createEmbeddings.mockResolvedValue({
+      provider: "openai",
+      model: "gpt-4o-mini",
+      data: [{ object: "embedding", index: 0, embedding: [0.1] }],
+      usage: { promptTokens: 1, totalTokens: 1 },
+    });
+
+    await controller.chatCompletions(
+      { headers: {}, gatewayPrincipal: PRINCIPAL, gatewayPolicy: null },
+      makeRes() as never,
+      { model: "fast", messages: [{ role: "user", content: "hi" }] } as never,
+    );
+    await controller.createEmbeddings(
+      {
+        headers: {},
+        gatewayPrincipal: PRINCIPAL,
+        gatewayPolicy: {
+          allowedModels: ["gpt-4o-mini"],
+          enabled: true,
+        } as LlmGatewayKeyPolicy,
+      },
+      makeRes() as never,
+      { model: "fast", input: "hi" } as never,
+    );
+    await controller.listModels(
+      { gatewayPrincipal: PRINCIPAL, gatewayPolicy: null },
+      makeRes() as never,
+    );
+
+    expect(policies.getPolicy).not.toHaveBeenCalled();
   });
 });

@@ -57,6 +57,8 @@ export interface ToolObservation {
 export interface ToolResultFinalization {
   /** 模型侧看的原始序列化（也用于算 sha256）。 */
   serialized: string;
+  /** 脱敏后的完整序列化（供溢写落盘等持久化副产物使用，绝不含明文机密）。 */
+  sanitizedSerialized: string;
   /** 原始序列化是否超过模型侧上限。 */
   truncated: boolean;
   patch: ToolResultPersistPatch;
@@ -87,6 +89,7 @@ export function finalizeToolResult(
   const shaped = shapeToolResultForModel(serialized, maxChars);
   return {
     serialized,
+    sanitizedSerialized: sanitizedFull,
     truncated,
     patch: {
       ...buildPersistedResultPayload({

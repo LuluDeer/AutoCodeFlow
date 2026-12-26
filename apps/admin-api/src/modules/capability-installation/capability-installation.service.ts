@@ -34,12 +34,18 @@ import {
 } from "./entities/capability-installation.entity";
 import {
   INSTALL_SCOPE_PORT,
-  canAccessEmployee,
   installedByKey,
+  isScopeAccessible,
   viewerOf,
   type InstallationActor,
   type InstallScopePort,
 } from "./install-scope";
+import { CapabilityVersionHistoryService } from "./capability-version-history.service";
+import {
+  deepEqualJson,
+  normalizeConfigSnapshot,
+  redactConfigSnapshot,
+} from "./revision-diff.util";
 
 /** 部分唯一索引名（幂等安装的仲裁点；并发同时装时用它把 23505 归因回既有行）。 */
 const ACTIVE_UNIQUE_CONSTRAINT = "uq_capability_installations_active";
@@ -94,6 +100,8 @@ export class CapabilityInstallationService {
     private readonly scope: InstallScopePort,
     @Optional()
     private readonly audit: AuditService | null = null,
+    @Optional()
+    private readonly versionHistory: CapabilityVersionHistoryService | null = null,
   ) {}
 
   /** 安装到我 / 我的项目 / 我的数字员工；同目标重复安装幂等返回既有行。 */
@@ -112,15 +120,27 @@ export class CapabilityInstallationService {
     await this.assertScopeAccessible(scope.scopeType, scope.scopeId, actor);
 
     const existing = await this.findActive(cap.id, scope);
-    if (existing) return this.converge(existing, cap, version, actor);
+    if (existing) return this.converge(existing, cap, version, dto, actor);
 
     const { row, created } = await this.insertActive(
       cap,
       scope,
       version,
+      dto,
       actor,
     );
     if (created) {
+      if (this.versionHistory) {
+        await this.versionHistory.recordRevision({
+          installationId: row.id,
+          capabilityId: cap.id,
+          version: row.version,
+          action: "install",
+          configSnapshot: row.configSnapshot,
+          changeNote: dto.changeNote ?? null,
+          actor,
+        });
+      }
       await this.writeAudit("capability.install", row, { key: cap.key }, actor);
     }
     return this.toView(row, cap);
@@ -250,20 +270,7 @@ export class CapabilityInstallationService {
     scopeId: string,
     actor: InstallationActor,
   ): Promise<void> {
-    if (scopeType === "user") {
-      if (scopeId === String(actor.userId) || actor.isAdmin) return;
-      scopeDenied();
-    }
-    if (actor.isAdmin) return;
-    if (scopeType === "project") {
-      const ok = await this.scope.canAccessProject(actor.userId, scopeId);
-      if (!ok) scopeDenied();
-      return;
-    }
-    const employee = await this.scope.findEmployee(scopeId);
-    const ok = await canAccessEmployee(employee, actor, (projectId) =>
-      this.scope.canAccessProject(actor.userId, projectId),
-    );
+    const ok = await isScopeAccessible(this.scope, scopeType, scopeId, actor);
     if (!ok) scopeDenied();
   }
 
@@ -309,16 +316,69 @@ export class CapabilityInstallationService {
     existing: CapabilityInstallation,
     cap: Capability,
     version: string,
+    dto: InstallCapabilityDto,
     actor: InstallationActor,
   ): Promise<CapabilityInstallationView> {
-    if (existing.version === version) return this.toView(existing, cap);
+    const previousConfig = normalizeConfigSnapshot(existing.configSnapshot);
+    const nextConfig =
+      dto.configSnapshot !== undefined
+        ? normalizeConfigSnapshot(dto.configSnapshot)
+        : previousConfig;
+    const configChanged =
+      dto.configSnapshot !== undefined &&
+      !deepEqualJson(previousConfig, nextConfig);
+
+    if (existing.version === version) {
+      if (!configChanged) return this.toView(existing, cap);
+      const res = await this.repo.update(
+        { id: existing.id, version: existing.version, uninstalledAt: IsNull() },
+        { configSnapshot: nextConfig },
+      );
+      if (!res.affected) {
+        this.logger.warn(
+          `capability installation ${existing.id} 已在校验后被并发修改或卸载，本次配置更新让位`,
+        );
+        const latest = await this.repo.findOne({ where: { id: existing.id } });
+        if (!latest) {
+          throw new AppError(ErrorCode.CAPABILITY_INSTALLATION_NOT_FOUND);
+        }
+        return this.toView(latest, cap);
+      }
+      existing.configSnapshot = nextConfig;
+      if (this.versionHistory) {
+        await this.versionHistory.ensureBaselineRevision({
+          installationId: existing.id,
+          capabilityId: cap.id,
+          version: existing.version,
+          configSnapshot: previousConfig,
+          actor,
+        });
+        await this.versionHistory.recordRevision({
+          installationId: existing.id,
+          capabilityId: cap.id,
+          version: existing.version,
+          action: "config_update",
+          configSnapshot: nextConfig,
+          changeNote: dto.changeNote ?? null,
+          actor,
+        });
+      }
+      await this.writeAudit(
+        "capability.config_update",
+        existing,
+        { key: cap.key },
+        actor,
+      );
+      return this.toView(existing, cap);
+    }
+
     const from = existing.version;
     const contentHash = cap.contentHash ?? null;
     // ADR-026：版本快照的改写带上「读到的版本」与「仍在装」两个前置条件。
     // 并发下另一条已把它升到别的版本 → 命中 0 行，让位并回到最新行，不覆盖别人。
     const res = await this.repo.update(
       { id: existing.id, version: from, uninstalledAt: IsNull() },
-      { version, contentHash },
+      { version, contentHash, configSnapshot: nextConfig },
     );
     if (!res.affected) {
       this.logger.warn(
@@ -332,6 +392,25 @@ export class CapabilityInstallationService {
     }
     existing.version = version;
     existing.contentHash = contentHash;
+    existing.configSnapshot = nextConfig;
+    if (this.versionHistory) {
+      await this.versionHistory.ensureBaselineRevision({
+        installationId: existing.id,
+        capabilityId: cap.id,
+        version: from,
+        configSnapshot: previousConfig,
+        actor,
+      });
+      await this.versionHistory.recordRevision({
+        installationId: existing.id,
+        capabilityId: cap.id,
+        version,
+        action: "upgrade",
+        configSnapshot: nextConfig,
+        changeNote: dto.changeNote ?? null,
+        actor,
+      });
+    }
     await this.writeAudit(
       "capability.install",
       existing,
@@ -352,6 +431,7 @@ export class CapabilityInstallationService {
     cap: Capability,
     scope: ScopeTarget,
     version: string,
+    dto: InstallCapabilityDto,
     actor: InstallationActor,
   ): Promise<{ row: CapabilityInstallation; created: boolean }> {
     const draft = this.repo.create({
@@ -363,6 +443,7 @@ export class CapabilityInstallationService {
       installedBy: installedByKey(actor),
       enabled: true,
       uninstalledAt: null,
+      configSnapshot: normalizeConfigSnapshot(dto.configSnapshot),
     });
     try {
       // adr-026-exempt: 新建实体首次落库插入（非读取既有行后回写），不覆盖并发写入的既有状态
@@ -418,6 +499,7 @@ export class CapabilityInstallationService {
       uninstalledAt: row.uninstalledAt,
       latestVersion: cap.version,
       updateAvailable: canAutoUpdate(cap.source, row.version, cap.version),
+      configSnapshot: redactConfigSnapshot(row.configSnapshot),
     };
   }
 

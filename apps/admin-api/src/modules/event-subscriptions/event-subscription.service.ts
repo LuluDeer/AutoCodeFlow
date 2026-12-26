@@ -98,6 +98,9 @@ function invalidateSubscriptionSnapshots(reason: string): void {
   }
 }
 
+/** 单次一键批量重放最多处理的死信条数（按最新在前）。 */
+export const MAX_BATCH_REPLAY_DEAD_LETTERS = 50;
+
 /**
  * FEAT-07: 出站事件订阅 CRUD。
  *
@@ -452,6 +455,61 @@ export class EventSubscriptionService {
       });
     }
     return { subscription: sub, deadLetter };
+  }
+
+  /**
+   * 批量重放死信前置查询（属主/ADMIN 校验 + 显式带出 `sub.secret` + 最近最多 50 条死信）。
+   *
+   * 同 `getDeadLetterForReplay`：
+   * - `addSelect("sub.secret")` 确保每条死信用当前 url/secret 正确签名；
+   * - `assertCanManage(sub, user)` 同步落 `event-subscription:write` 证据，满足
+   *   `@WriteGuard("event-subscription", { scope: "ownership" })` 的 A2-B 运行时强制；
+   * - 返回的 `subscription` 仅传给 dispatcher 使用，controller 只向调用方回
+   *   `{ attempted, succeeded, failed }`，明文 secret 绝不出这一层。
+   */
+  async getDeadLettersForBatchReplay(
+    id: string,
+    user: AuthUser,
+    limit = MAX_BATCH_REPLAY_DEAD_LETTERS,
+  ): Promise<{
+    subscription: EventSubscription;
+    deadLetters: EventSubscriptionDeadLetter[];
+  }> {
+    const sub = await this.subRepo
+      .createQueryBuilder("sub")
+      .addSelect("sub.secret")
+      .where("sub.id = :id", { id })
+      .getOne();
+    if (!sub)
+      throw new AppError(ErrorCode.EVENT_SUBSCRIPTION_NOT_FOUND, { id });
+    this.assertCanManage(sub, user);
+    const parsedLimit = Number.isFinite(limit)
+      ? Math.floor(limit)
+      : MAX_BATCH_REPLAY_DEAD_LETTERS;
+    const safeLimit = Math.max(
+      1,
+      Math.min(MAX_BATCH_REPLAY_DEAD_LETTERS, parsedLimit),
+    );
+    const deadLetters = await this.deadLetterRepo.find({
+      where: { subscriptionId: id },
+      order: { createdAt: "DESC" },
+      take: safeLimit,
+    });
+    return { subscription: sub, deadLetters };
+  }
+
+  /** 批量重放审计落证（best-effort fail-open，仅记录计数，不落明文 URL/密钥）。 */
+  async recordBatchReplayAudit(
+    subscriptionId: string,
+    user: AuthUser,
+    result: { attempted: number; succeeded: number; failed: number },
+  ): Promise<void> {
+    await this.writeAudit({
+      user,
+      action: "subscription.deadLetter.replayAll",
+      resourceId: subscriptionId,
+      detail: result,
+    });
   }
 
   async deleteDeadLetter(deadLetterId: string): Promise<void> {

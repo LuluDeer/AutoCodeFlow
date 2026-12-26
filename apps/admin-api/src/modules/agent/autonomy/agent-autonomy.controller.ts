@@ -27,6 +27,7 @@ import {
   SpawnSubagentDto,
   SubagentMessageDto,
   SubagentPolicyDto,
+  SubagentTreeResponseDto,
   SubagentWaitDto,
 } from "./dto/subagent.dto";
 import {
@@ -62,7 +63,16 @@ export class AgentAutonomyController {
     @Body() dto: SpawnSubagentDto,
     @CurrentUser() user: AuthUser,
   ) {
-    return this.subagents.spawn(id, { task: dto.task, label: dto.label }, user);
+    return this.subagents.spawn(
+      id,
+      {
+        task: dto.task,
+        label: dto.label,
+        announceMode: dto.announceMode,
+        batchId: dto.batchId,
+      },
+      user,
+    );
   }
 
   @Get("sessions/:id/subagents")
@@ -73,6 +83,19 @@ export class AgentAutonomyController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.subagents.listChildren(id, user);
+  }
+
+  @Get("sessions/:id/subagents/tree")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({
+    summary: "查询指定会话的子代理父子拓扑树（状态、回报态与耗时）",
+  })
+  @ApiOkResponse({ type: SubagentTreeResponseDto })
+  subagentTree(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.subagents.getSubagentTree(id, user);
   }
 
   @Get("subagents/:id")

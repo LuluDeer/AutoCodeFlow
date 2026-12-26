@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
 
@@ -14,13 +14,16 @@ import {
 } from "./entities/workspace-instruction-doc.entity";
 import { workspaceInstructionError } from "./workspace-instruction.errors";
 import {
+  buildInstructionPromptBlock,
   buildWorkspaceInstructionBlock,
   compareWorkspaceInstructionDocs,
   resolveWorkspaceInstructions,
   sha256Content,
   workspaceInstructionScopesForSession,
+  type InstructionPromptBlockResult,
   type ResolveWorkspaceInstructionsOptions,
   type WorkspaceInstructionScopeRef,
+  type WorkspaceInstructionSessionLike,
 } from "./workspace-instruction.util";
 
 /**
@@ -70,6 +73,8 @@ export interface WorkspaceInstructionRemoveResult {
  */
 @Injectable()
 export class WorkspaceInstructionService {
+  private readonly logger = new Logger(WorkspaceInstructionService.name);
+
   constructor(
     @InjectRepository(WorkspaceInstructionDoc)
     private readonly docs: Repository<WorkspaceInstructionDoc>,
@@ -267,6 +272,46 @@ export class WorkspaceInstructionService {
       scopes,
       documentIds: docs.map((doc) => doc.id),
     };
+  }
+
+  /**
+   * Wave 45（W45-4）：面向 `rebuildMessages()` 的运行时指令注入方法。
+   *
+   * 直接消费已加载的 `session` 对象（零额外 session 表查询），按 `user` / `project`
+   * 确定性拼接并按 UTF-8 字节预算裁剪；数据库异常时严格 fail-open 返回空块并记告警日志。
+   */
+  async resolveInstructionPromptBlock(
+    session: WorkspaceInstructionSessionLike | null | undefined,
+    options: ResolveWorkspaceInstructionsOptions = {},
+  ): Promise<InstructionPromptBlockResult> {
+    if (!session) {
+      return { block: null, sha256: null, matchedDocIds: [] };
+    }
+    const scopes = workspaceInstructionScopesForSession(session);
+    if (scopes.length === 0) {
+      return { block: null, sha256: null, matchedDocIds: [] };
+    }
+    try {
+      const docs: WorkspaceInstructionDoc[] = [];
+      for (const scope of scopes) {
+        const found = await this.docs.find({
+          where: {
+            scopeType: scope.scopeType,
+            scopeId: scope.scopeId,
+            enabled: true,
+          },
+        });
+        docs.push(...found);
+      }
+      return buildInstructionPromptBlock(docs, options);
+    } catch (error) {
+      this.logger.warn(
+        `工作区指令读取失败（已 fail-open 跳过注入）：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return { block: null, sha256: null, matchedDocIds: [] };
+    }
   }
 
   private async findExact(

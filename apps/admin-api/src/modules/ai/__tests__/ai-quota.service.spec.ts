@@ -260,3 +260,117 @@ describe("AiQuotaService 台账 sessionId 归属（W38-4）", () => {
     expect(ledger[ledger.length - 1]?.sessionId).toBeNull();
   });
 });
+
+/** BUG-BE-13（W47-6）：台账 Trace 6 列（stepSeq / ttftMs / generationDurationMs / attemptCount / fallbackHops / keyFingerprint）落库。 */
+describe("AiQuotaService 台账 Trace 指标落库（W47-6 / BUG-BE-13）", () => {
+  const SESSION_ID = "00000000-0000-4000-8000-0000000000bb";
+
+  it("settleSuccess：透传全部 6 个 Trace 字段并规整指纹长度", async () => {
+    const { service, ledger } = makeService([makeRule({ tokenBudget: "100" })]);
+    const hold = await service.preflight({
+      purpose: "agent",
+      providerId: "p1",
+      estTokens: 40,
+      sessionId: SESSION_ID,
+      stepSeq: 5,
+    });
+    await service.settleSuccess(
+      hold,
+      { tokensIn: 15, tokensOut: 30, cachedTokens: 5 },
+      {
+        providerId: "p2",
+        model: "m2",
+        latencyMs: 620,
+        ttftMs: 120,
+        generationDurationMs: 500,
+        attemptCount: 3,
+        fallbackHops: 1,
+        keyFingerprint: "0123456789abcdef9999",
+      },
+    );
+
+    const row = ledger.find((l) => l.status === "succeeded");
+    expect(row).toMatchObject({
+      sessionId: SESSION_ID,
+      stepSeq: 5,
+      latencyMs: 620,
+      ttftMs: 120,
+      generationDurationMs: 500,
+      attemptCount: 3,
+      fallbackHops: 1,
+      keyFingerprint: "0123456789abcdef",
+    });
+  });
+
+  it("settleSuccess：存量未传 Trace 字段时落安全默认值，不破坏兼容", async () => {
+    const { service, ledger } = makeService([]);
+    await service.settleSuccess(
+      null,
+      { tokensIn: 8, tokensOut: 12 },
+      { providerId: "p1", model: "m1", latencyMs: 50 },
+    );
+
+    expect(ledger[0]).toMatchObject({
+      stepSeq: null,
+      ttftMs: null,
+      generationDurationMs: null,
+      attemptCount: 1,
+      fallbackHops: 0,
+      keyFingerprint: null,
+    });
+  });
+
+  it("settleFailure 与 quota_rejected：同样正确持久化 Trace 字段", async () => {
+    const { service, ledger } = makeService([makeRule({ tokenBudget: "50" })]);
+    const hold = await service.preflight({
+      purpose: "agent",
+      providerId: "p1",
+      estTokens: 40,
+      sessionId: SESSION_ID,
+      stepSeq: 9,
+    });
+    await expect(
+      service.preflight({
+        purpose: "agent",
+        providerId: "p1",
+        estTokens: 40,
+        sessionId: SESSION_ID,
+        stepSeq: 10,
+      }),
+    ).rejects.toMatchObject({ errorCode: "AI_QUOTA_EXCEEDED" });
+
+    await service.settleFailure(hold, {
+      providerId: "p1",
+      model: "m1",
+      latencyMs: 310,
+      errorKind: "http_503",
+      ttftMs: 90,
+      generationDurationMs: 220,
+      attemptCount: 2,
+      fallbackHops: 1,
+      keyFingerprint: "fedcba9876543210",
+    });
+
+    const rejected = ledger.find((l) => l.status === "quota_rejected");
+    expect(rejected).toMatchObject({
+      sessionId: SESSION_ID,
+      stepSeq: 10,
+      ttftMs: null,
+      generationDurationMs: null,
+      attemptCount: 1,
+      fallbackHops: 0,
+      keyFingerprint: null,
+    });
+
+    const failed = ledger.find((l) => l.status === "failed");
+    expect(failed).toMatchObject({
+      sessionId: SESSION_ID,
+      stepSeq: 9,
+      ttftMs: 90,
+      generationDurationMs: 220,
+      attemptCount: 2,
+      fallbackHops: 1,
+      keyFingerprint: "fedcba9876543210",
+    });
+  });
+});

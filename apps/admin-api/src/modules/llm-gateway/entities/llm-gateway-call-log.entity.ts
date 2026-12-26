@@ -25,6 +25,8 @@ export type LlmGatewayLogStatus = (typeof LLM_GATEWAY_LOG_STATUSES)[number];
  */
 @Entity("llm_gateway_call_logs")
 @Index("idx_llm_gateway_logs_key_created", ["apiKeyId", "createdAt"])
+@Index("idx_llm_gateway_logs_status_created", ["status", "createdAt"])
+@Index("idx_llm_gateway_logs_created_at", ["createdAt"])
 export class LlmGatewayCallLog {
   @PrimaryGeneratedColumn("uuid")
   id: string;
@@ -51,6 +53,18 @@ export class LlmGatewayCallLog {
   @Column({ type: "int", default: 0 })
   completionTokens: number;
 
+  /** W47-2 命中 Prompt Cache 的输入 token 数（默认 0）。 */
+  @Column({ type: "int", default: 0 })
+  cachedInputTokens: number;
+
+  /** W47-2 写入 Prompt Cache 的输入 token 数（默认 0）。 */
+  @Column({ type: "int", default: 0 })
+  cacheWriteTokens: number;
+
+  /** W47-2 推理/思考 token 数（已计入 completionTokens，默认 0）。 */
+  @Column({ type: "int", default: 0 })
+  reasoningTokens: number;
+
   @Column({ type: "int", default: 0 })
   latencyMs: number;
 
@@ -70,9 +84,25 @@ export class LlmGatewayCallLog {
   @Column({ type: "bigint", default: 0, transformer: microUsdTransformer })
   costMicroUsd: number;
 
+  /** W47-2 Prompt Cache 节省金额（微美元，整数）；未命中或未配缓存单价时为 0。 */
+  @Column({ type: "bigint", default: 0, transformer: microUsdTransformer })
+  cacheSavingsMicroUsd: number;
+
   /** 成本估算所用单价版本（生效时间 ISO 串）；无价格时为 NULL。 */
   @Column({ type: "varchar", length: 64, nullable: true })
   pricingVersion: string | null;
+
+  /** W46-2 最终路由选中的 Provider 注册表标识；未解析 / 拒绝时为 NULL。 */
+  @Column({ type: "varchar", length: 64, nullable: true })
+  providerId: string | null;
+
+  /** W46-2 API Key 脱敏指纹（前缀 / 短摘要，≤16 字符，绝不存明文密钥）。 */
+  @Column({ type: "varchar", length: 16, nullable: true })
+  keyFingerprint: string | null;
+
+  /** W46-2 路由与准入决策结构化轨迹（JSONB 摘要，绝不存请求 / 响应正文）。 */
+  @Column({ type: "jsonb", nullable: true })
+  decisionTrace: Record<string, unknown> | null;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt: Date;

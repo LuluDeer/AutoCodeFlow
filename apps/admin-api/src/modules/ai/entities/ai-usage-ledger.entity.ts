@@ -14,6 +14,7 @@ export type AiUsageStatus = "succeeded" | "failed" | "quota_rejected";
 @Index("idx_ai_usage_ledger_provider_created", ["providerId", "createdAt"])
 @Index("idx_ai_usage_ledger_createdAt", ["createdAt"])
 @Index("idx_ai_usage_ledger_sessionId", ["sessionId"])
+@Index("idx_ai_usage_ledger_session_created", ["sessionId", "createdAt"])
 export class AiUsageLedger {
   @PrimaryGeneratedColumn("uuid")
   id: string;
@@ -62,6 +63,30 @@ export class AiUsageLedger {
    */
   @Column({ type: "uuid", nullable: true })
   sessionId: string | null;
+
+  /** W47-6：关联的 agent_steps.seq（非会话调用或存量行为 null）。 */
+  @Column({ type: "int", nullable: true })
+  stepSeq: number | null;
+
+  /** W47-6：首块输出延迟毫秒数（非流式或失败未出块为 null）。 */
+  @Column({ type: "int", nullable: true })
+  ttftMs: number | null;
+
+  /** W47-6：纯生成阶段耗时毫秒数（输出速率分母；非流式或失败为 null）。 */
+  @Column({ type: "int", nullable: true })
+  generationDurationMs: number | null;
+
+  /** W47-6：本次调用实际尝试次数（含重试与切换，默认 1）。 */
+  @Column({ type: "smallint", default: 1 })
+  attemptCount: number;
+
+  /** W47-6：本次调用经历的备选 Provider / 模型回落跳数（默认 0）。 */
+  @Column({ type: "smallint", default: 0 })
+  fallbackHops: number;
+
+  /** W47-6：实际使用 Key 的 16 位不可逆短指纹（用于多 Key 池归因，非原文，可空）。 */
+  @Column({ type: "varchar", length: 16, nullable: true })
+  keyFingerprint: string | null;
 
   @Column({ type: "timestamptz", default: () => "now()" })
   createdAt: Date;

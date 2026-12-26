@@ -1,5 +1,7 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
-import type { ConfigService } from "@nestjs/config";
+import { ConfigService } from "@nestjs/config";
+import { InjectDataSource } from "@nestjs/typeorm";
+import { DataSource } from "typeorm";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
@@ -11,7 +13,48 @@ import {
 } from "../entities/agent-session.entity";
 import { AgentSessionService } from "../runtime/agent-session.service";
 import { AgentEventStreamService } from "../runtime/agent-event-stream.service";
+import {
+  SUBAGENT_ANNOUNCE_MODES,
+  type SubagentAnnounceMode,
+} from "./agent-subagent-announce.service";
 import { resolveSubagentPolicy, type SubagentPolicy } from "./subagent-policy";
+import {
+  buildSubagentTree,
+  querySubagentTreeRows,
+  SUBAGENT_TREE_MAX_DEPTH,
+  SUBAGENT_TREE_MAX_NODES,
+  type SubagentAnnounceState,
+  type SubagentTreeNode,
+  type SubagentTreeResult,
+  type SubagentTreeRow,
+  type SubagentTreeSummary,
+} from "./subagent-tree";
+
+export type {
+  SubagentAnnounceMode,
+  SubagentAnnounceState,
+  SubagentTreeNode,
+  SubagentTreeResult,
+  SubagentTreeSummary,
+};
+
+const UUID_SHAPE_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface SpawnSubagentInput {
+  task: string;
+  label?: string;
+  announceMode?: SubagentAnnounceMode;
+  batchId?: string;
+}
+
+export interface SpawnSubagentResult {
+  childSessionId: string;
+  status: string;
+  kind: string;
+  announceMode?: SubagentAnnounceMode;
+  batchId?: string;
+}
 
 /**
  * W3-3：会话内技术子代理（spawn / control）后端闭环。
@@ -42,6 +85,9 @@ export class AgentSubagentService {
     private readonly stream: AgentEventStreamService,
     @Optional()
     private readonly config?: ConfigService | null,
+    @Optional()
+    @InjectDataSource()
+    private readonly dataSource?: DataSource | null,
   ) {}
 
   /** 当前生效的子代理策略（并发上限 / 超时，来自 ConfigService）。 */
@@ -61,10 +107,10 @@ export class AgentSubagentService {
    */
   async spawn(
     parentSessionId: string,
-    input: { task: string; label?: string },
+    input: SpawnSubagentInput,
     viewer?: AuthUser | null,
     budgetOverride?: Partial<AgentBudget>,
-  ): Promise<{ childSessionId: string; status: string; kind: string }> {
+  ): Promise<SpawnSubagentResult> {
     const task = input.task?.trim() ?? "";
     if (!task) {
       throw new AppError(ErrorCode.VALIDATION_FAILED, {
@@ -76,6 +122,11 @@ export class AgentSubagentService {
         detail: `任务指令超出 ${AgentSubagentService.MAX_TEXT_LENGTH} 字上限`,
       });
     }
+
+    const { announceMode, batchId } = normalizeSpawnAnnounceOptions(
+      input.announceMode,
+      input.batchId,
+    );
 
     const parent = await this.sessions.requireById(parentSessionId);
     assertAgentSessionAccess(viewer, parent);
@@ -118,11 +169,24 @@ export class AgentSubagentService {
         label: input.label?.trim() ?? null,
         parentSessionId: parent.id,
         subagent: true,
+        ...(input.announceMode !== undefined ? { announceMode } : {}),
+        ...(batchId !== null ? { batchId } : {}),
       },
       scope: parent.scopeJson ?? {},
       budget,
       subagentTimeoutAt: new Date(Date.now() + policy.timeoutMs),
     });
+
+    // W45-5：直接条件 SQL 写入新增回报列，避免侵入 AgentSession 实体定义。
+    if (this.dataSource) {
+      await this.dataSource.query(
+        `UPDATE "agent_sessions"
+            SET "subagentAnnounceMode" = $2,
+                "subagentBatchId" = $3
+          WHERE "id" = $1`,
+        [child.id, announceMode, batchId],
+      );
+    }
 
     // 复用既有消息 / 入队链路把首条任务指令投递给子会话（不直写 run()、不绕过状态机）。
     await this.stream.sendMessageAndResume(child.id, {
@@ -133,9 +197,67 @@ export class AgentSubagentService {
     });
 
     this.logger.log(
-      `subagent spawned: parent=${parent.id} child=${child.id} depth=${depth + 1}`,
+      `subagent spawned: parent=${parent.id} child=${child.id} depth=${depth + 1} ` +
+        `announceMode=${announceMode} batchId=${batchId ?? "none"}`,
     );
-    return { childSessionId: child.id, status: child.status, kind: child.kind };
+    return {
+      childSessionId: child.id,
+      status: child.status,
+      kind: child.kind,
+      ...(input.announceMode !== undefined ? { announceMode } : {}),
+      ...(batchId !== null ? { batchId } : {}),
+    };
+  }
+
+  // ── tree ──────────────────────────────────────────────────────────────
+
+  /**
+   * W45-5：返回以 `rootSessionId` 为根的完整父子拓扑树（含状态、回报态与耗时），
+   * 供前端拓扑面板与 CLI `acf agent tree` 消费。
+   */
+  async getSubagentTree(
+    rootSessionId: string,
+    viewer?: AuthUser | null,
+  ): Promise<SubagentTreeResult> {
+    const root = await this.sessions.requireById(rootSessionId);
+    assertAgentSessionAccess(viewer, root);
+
+    if (this.dataSource) {
+      const { rows, truncated } = await querySubagentTreeRows(
+        this.dataSource,
+        root.id,
+      );
+      if (rows.length > 0) {
+        return buildSubagentTree(root.id, rows, { truncated });
+      }
+    }
+
+    // 无 DataSource（内存单测替身）时按 findChildren 广度优先组装同形拓扑。
+    const rows: SubagentTreeRow[] = [];
+    const queue: Array<{ session: AgentSession; depth: number }> = [
+      { session: root, depth: 0 },
+    ];
+    const visited = new Set<string>([root.id]);
+    let truncated = false;
+
+    while (queue.length > 0) {
+      const next = queue.shift()!;
+      rows.push(sessionToTreeRow(next.session, next.depth));
+      if (rows.length >= SUBAGENT_TREE_MAX_NODES) {
+        if (queue.length > 0) truncated = true;
+        break;
+      }
+      if (next.depth >= SUBAGENT_TREE_MAX_DEPTH) continue;
+      const children =
+        (await this.sessions.findChildren?.(next.session.id)) ?? [];
+      for (const child of children) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        queue.push({ session: child, depth: next.depth + 1 });
+      }
+    }
+
+    return buildSubagentTree(root.id, rows, { truncated });
   }
 
   // ── list ──────────────────────────────────────────────────────────────
@@ -497,4 +619,67 @@ function normalizeSubagentWaitPollInterval(value: unknown): number {
     return SUBAGENT_WAIT_POLL_INTERVAL_MS_DEFAULT;
   }
   return Math.trunc(n);
+}
+
+function normalizeSpawnAnnounceOptions(
+  rawMode?: SubagentAnnounceMode,
+  rawBatchId?: string,
+): { announceMode: SubagentAnnounceMode; batchId: string | null } {
+  if (
+    rawMode !== undefined &&
+    !(SUBAGENT_ANNOUNCE_MODES as readonly string[]).includes(rawMode)
+  ) {
+    throw new AppError(ErrorCode.VALIDATION_FAILED, {
+      detail: "spawn_subagent: announceMode 仅支持 'each' 或 'barrier'",
+    });
+  }
+  const trimmedBatchId =
+    typeof rawBatchId === "string" ? rawBatchId.trim() : "";
+  if (rawBatchId !== undefined && !UUID_SHAPE_RE.test(trimmedBatchId)) {
+    throw new AppError(ErrorCode.VALIDATION_FAILED, {
+      detail: "spawn_subagent: batchId 必须是合法 UUID",
+    });
+  }
+  const announceMode: SubagentAnnounceMode = rawMode ?? "each";
+  const batchId = trimmedBatchId ? trimmedBatchId : null;
+  if (announceMode === "barrier" && batchId === null) {
+    throw new AppError(ErrorCode.VALIDATION_FAILED, {
+      detail: "spawn_subagent: announceMode 为 'barrier' 时必须提供 batchId",
+    });
+  }
+  return { announceMode, batchId };
+}
+
+function sessionToTreeRow(
+  session: AgentSession,
+  depth: number,
+): SubagentTreeRow {
+  const ctx = (session.contextJson ?? null) as Record<string, unknown> | null;
+  const ctxMode =
+    ctx?.announceMode === "each" || ctx?.announceMode === "barrier"
+      ? ctx.announceMode
+      : null;
+  const ctxBatchId = typeof ctx?.batchId === "string" ? ctx.batchId : null;
+  return {
+    id: session.id,
+    parentSessionId: session.parentSessionId ?? null,
+    status: session.status,
+    kind: session.kind,
+    title: session.title ?? null,
+    summary: session.summary ?? null,
+    errorMessage: session.errorMessage ?? null,
+    totalSteps: session.totalSteps,
+    totalToolCalls: session.totalToolCalls,
+    totalTokensIn: session.totalTokensIn,
+    totalTokensOut: session.totalTokensOut,
+    waitingFor: session.waitingFor ?? null,
+    subagentTimeoutAt: session.subagentTimeoutAt ?? null,
+    subagentAnnouncedAt: null,
+    subagentBatchId: ctxBatchId,
+    subagentAnnounceMode: ctxMode,
+    startedAt: session.startedAt ?? null,
+    finishedAt: session.finishedAt ?? null,
+    createdAt: session.createdAt,
+    depth,
+  };
 }

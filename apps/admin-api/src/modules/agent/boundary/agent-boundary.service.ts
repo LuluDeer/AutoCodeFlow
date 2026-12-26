@@ -33,6 +33,10 @@ import type { AgentPolicySnapshotSource } from "./agent-policy-snapshot.service"
  * 「为什么被拒」的统计失去意义。
  */
 
+/** NEED_APPROVAL 的触发源，便于上层策略协作者区分「可被 allow 覆盖的写审批闸」与不可绕过的代码源/危险/逐工具闸。 */
+export type BoundaryApprovalCause =
+  "dangerous" | "executable_source" | "approval_required" | "write_policy";
+
 /** 闸门判定结果。 */
 export type BoundaryVerdict =
   // approvedApprovalKey：本次放行所依据的审批单键（执行体据此原子领取；
@@ -40,7 +44,12 @@ export type BoundaryVerdict =
   // 一个键，调用方不必重算。
   | { kind: "ALLOW"; spec: AgentToolSpec; approvedApprovalKey?: string }
   | { kind: "DENY"; reason: DenyReason; message: string }
-  | { kind: "NEED_APPROVAL"; spec: AgentToolSpec; message: string };
+  | {
+      kind: "NEED_APPROVAL";
+      spec: AgentToolSpec;
+      message: string;
+      approvalCause?: BoundaryApprovalCause;
+    };
 
 /** 拒绝原因——与 `autoflow_agent_denied_total{reason}` 的标签取值一一对应。 */
 export type DenyReason =
@@ -150,6 +159,9 @@ const DANGEROUS_PATTERNS: ReadonlyArray<{ re: RegExp; label: string }> = [
   },
 ];
 
+/** 进程内熔断计数表上限（LRU 淘汰最久未用键，防止异常中断会话键永久残留）。 */
+export const MAX_CONSECUTIVE_FAILURE_ENTRIES = 4096;
+
 @Injectable()
 export class AgentBoundaryService {
   private readonly logger = new Logger(AgentBoundaryService.name);
@@ -228,7 +240,7 @@ export class AgentBoundaryService {
     const rateLimit = this.resolveRateLimit();
 
     const breakerKey = `${session.id}:${toolName}`;
-    const failures = this.consecutiveFailures.get(breakerKey) ?? 0;
+    const failures = this.touchFailureCount(breakerKey);
     if (failures >= rateLimit.maxConsecutiveFailures) {
       return this.deny(
         "circuit_open",
@@ -276,6 +288,7 @@ export class AgentBoundaryService {
             kind: "NEED_APPROVAL",
             spec,
             message: `危险类工具 ${toolName} 需人工审批。`,
+            approvalCause: "dangerous",
           };
         }
       }
@@ -306,6 +319,7 @@ export class AgentBoundaryService {
           kind: "NEED_APPROVAL",
           spec,
           message: `工具 ${toolName} 需人工审批（发布/修订会改变执行器 Agent 的执行依据）。`,
+          approvalCause: "approval_required",
         };
       }
 
@@ -314,6 +328,7 @@ export class AgentBoundaryService {
           kind: "NEED_APPROVAL",
           spec,
           message: `写类工具 ${toolName} 需人工审批。`,
+          approvalCause: "write_policy",
         };
       }
     }
@@ -411,6 +426,7 @@ export class AgentBoundaryService {
         message:
           `${where} 含可执行代码源（会落到任务定义的代码源列，随后由执行器` +
           `执行）——需人工确认这是本人意图，而不是被注入的载荷。`,
+        approvalCause: "executable_source",
       };
     }
 
@@ -595,15 +611,27 @@ export class AgentBoundaryService {
    * 为什么由执行器回调而不是闸门自己判断：闸门在**执行前**运行，拿不到
    * 本次结果。执行器执行后回调，下一步闸门即可看到累计值。
    */
+  private touchFailureCount(key: string): number {
+    const count = this.consecutiveFailures.get(key);
+    if (count === undefined) return 0;
+    this.consecutiveFailures.delete(key);
+    this.consecutiveFailures.set(key, count);
+    return count;
+  }
+
   recordOutcome(sessionId: string, toolName: string, ok: boolean): void {
     const key = `${sessionId}:${toolName}`;
     if (ok) {
       this.consecutiveFailures.delete(key);
     } else {
-      this.consecutiveFailures.set(
-        key,
-        (this.consecutiveFailures.get(key) ?? 0) + 1,
-      );
+      const next = (this.consecutiveFailures.get(key) ?? 0) + 1;
+      this.consecutiveFailures.delete(key);
+      this.consecutiveFailures.set(key, next);
+      while (this.consecutiveFailures.size > MAX_CONSECUTIVE_FAILURE_ENTRIES) {
+        const oldest = this.consecutiveFailures.keys().next().value;
+        if (oldest === undefined) break;
+        this.consecutiveFailures.delete(oldest);
+      }
     }
   }
 
