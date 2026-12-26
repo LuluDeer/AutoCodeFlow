@@ -36,10 +36,11 @@ import { getErrMsg } from '../utils/error';
 import { authApi } from '../api/auth';
 import { logoutRemote } from '../api/logout';
 import { ROUTE_BY_PATH, homePathForRole } from '../routes/route-registry';
-import { buildShellMenu } from './buildShellMenu';
+import { activeShellItem, buildShellMenu, SHELL_GROUP_KEYS, type MenuEntry } from './buildShellMenu';
 import { siderFooterStyle } from './mainLayoutStyles';
 // IA-V2：侧栏视觉微调只经此文件生效，不改 index.css（其他 agent 并行持有）。
 import '../styles/nav-v2.css';
+import './shellNavigation.css';
 // WEB-2：命令面板/快捷键速查只在用户真的唤起时才需要——改成按需 chunk，
 // 不再整块塞进 entry（首屏 24 个资源里少两个大依赖，HTTP/1.1 下少一波）。
 const CommandPalette = lazy(() => import('../components/CommandPalette'));
@@ -79,8 +80,6 @@ const DRAWER_FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),s
 // 无需 zustand 重量级方案；key 命名对齐 autoflow-theme 惯例）
 const SIDER_COLLAPSED_KEY = 'autoflow-sider-collapsed';
 const MENU_OPEN_KEYS_KEY = 'autoflow-menu-open-keys';
-// 默认展开 ADMIN 第一域（执行中心）；USER 外壳无分组，此键会被 readMenuOpenKeys 过滤掉。
-const DEFAULT_OPEN_KEYS = ['g-adm-exec'];
 
 // F-25（DEEP_REVIEW 0ef3bbe）：按平台动态显示搜索快捷键（Mac ⌘K / 其他 Ctrl K），
 // 与 CommandPalette 实际监听的 metaKey||ctrlKey 保持一致。判定逻辑抽到
@@ -108,17 +107,63 @@ export function readCollapsedPreference(): boolean {
 }
 
 /** 读取持久化分组展开键（过滤掉已不存在的分组键，防止 IA 调整后残留脏值） */
-export function readMenuOpenKeys(validKeys: string[]): string[] {
+export function readMenuOpenKeys(validKeys: string[], defaults = ['g-adm-exec']): string[] {
+  const valid = new Set(validKeys);
+  const fallback = defaults.filter((key) => valid.has(key));
   try {
     const raw = window.localStorage.getItem(MENU_OPEN_KEYS_KEY);
-    if (!raw) return DEFAULT_OPEN_KEYS;
+    if (!raw) return fallback;
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return DEFAULT_OPEN_KEYS;
-    const valid = new Set(validKeys);
-    return parsed.filter((k): k is string => typeof k === 'string' && valid.has(k));
+    if (!Array.isArray(parsed)) return fallback;
+    return [...new Set(parsed.filter((k): k is string => typeof k === 'string' && valid.has(k)))];
   } catch {
-    return DEFAULT_OPEN_KEYS;
+    return fallback;
   }
+}
+
+/** 自动展开只对当前页面有效；手动收起、展开单独记忆，图标栏浮层不改写内联菜单。 */
+function useShellNavigation(items: MenuEntry[], pathname: string, collapsed: boolean, drawerActive: boolean) {
+  const { selectedKey, selectedGroupKey } = activeShellItem(items, pathname);
+  const groupKeys = items.filter((entry) => 'children' in entry).map((entry) => entry.key);
+  // 初始化时角色可能未补齐：先读合法分组键，渲染时再与当前角色的可见组取交集。
+  const [manual, setManual] = useState<string[]>(() => readMenuOpenKeys(SHELL_GROUP_KEYS, []));
+  const [dismissed, setDismissed] = useState(false);
+  const [popup, setPopup] = useState<string[]>([]);
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => { setDismissed(false); }, [pathname]);
+  useEffect(() => { setPopup([]); }, [collapsed, pathname]);
+  const auto = selectedGroupKey && !dismissed && !manual.includes(selectedGroupKey) ? selectedGroupKey : undefined;
+  const openKeys = manual.filter((key) => groupKeys.includes(key));
+  if (auto) openKeys.push(auto);
+  const setOpenKeys = (keys: string[]) => {
+    if (collapsed) return setPopup(keys);
+    if (selectedGroupKey) setDismissed(!keys.includes(selectedGroupKey));
+    const next = keys.filter((key) => key !== auto && groupKeys.includes(key));
+    setManual(next);
+    try {
+      window.localStorage.setItem(MENU_OPEN_KEYS_KEY, JSON.stringify(next));
+    } catch { /* 无存储权限时仅在会话内记忆 */ }
+  };
+  // 只滚动菜单本身，不能让深链定位把整页正文也滚走。
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || collapsed) return;
+    const reveal = () => {
+      const row = nav.querySelector('.ant-menu-item-selected');
+      if (!row) return;
+      const bounds = nav.getBoundingClientRect();
+      const item = row.getBoundingClientRect();
+      if (item.bottom > bounds.bottom) nav.scrollTop += item.bottom - bounds.bottom;
+      else if (item.top < bounds.top) nav.scrollTop -= bounds.top - item.top;
+    };
+    const frame = requestAnimationFrame(reveal);
+    nav.addEventListener('transitionend', reveal, { once: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      nav.removeEventListener('transitionend', reveal);
+    };
+  }, [selectedKey, selectedGroupKey, collapsed, drawerActive]);
+  return { navRef, selectedKey, openKeys: collapsed ? popup : openKeys, setOpenKeys };
 }
 
 // UI-02：主题三态切换按钮的图标/文案/aria 标签（light → dark → system 循环）
@@ -279,7 +324,8 @@ export default function MainLayout() {
   // 顶栏只留高频入口（项目切换/待办/通知/用户），不隐藏任何可达入口。
   const isMobile = useIsMobile();
   // UI-03：折叠态持久化到 localStorage（跨会话记忆用户偏好）
-  const [collapsed, setCollapsedState] = useState<boolean>(() => readCollapsedPreference());
+  const [desktopCollapsed, setCollapsedState] = useState<boolean>(() => readCollapsedPreference());
+  const collapsed = !isMobile && desktopCollapsed;
   useAutoCollapseSider(isMobile, setCollapsedState);
   const setCollapsed = (v: boolean) => {
     setCollapsedState(v);
@@ -369,19 +415,7 @@ export default function MainLayout() {
       });
   }, [user?.role, setUser, setProfileError, t]);
 
-  // IA-ROLE：按角色装配侧栏；USER 四个平级入口，ADMIN 五个域（命令面板兜底全路由）。
   const menuItems = buildShellMenu(t, isAdmin);
-  // UI-03：分组折叠/展开持久化——受控 openKeys + onOpenKeys 回写 localStorage。
-  // 初始值读持久化（残留脏键被 readMenuOpenKeys 过滤），否则默认展开任务/执行。
-  const [openKeys, setOpenKeysState] = useState<string[]>(() => readMenuOpenKeys(menuItems.map((g) => g.key)));
-  const setOpenKeys = (keys: string[]) => {
-    setOpenKeysState(keys);
-    try {
-      window.localStorage.setItem(MENU_OPEN_KEYS_KEY, JSON.stringify(keys));
-    } catch {
-      /* localStorage 不可用时静默降级为会话内记忆 */
-    }
-  };
 
   // UI-09 / A11Y-P1：移动端抽屉。关闭态 inert + visibility:hidden（不进 Tab/读屏树）；
   // 打开态升级为 dialog：背景 inert、焦点进入首导航项、Tab 在抽屉内循环。
@@ -418,23 +452,9 @@ export default function MainLayout() {
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   useMenuReturnFocus(moreMenuOpen, moreTriggerRef);
 
-  const selectedKey = '/' + location.pathname.split('/')[1];
-
-  // NAV-EXPAND-01：直达/刷新系统类子页（/users、/audit、/settings 等深链）时，
-  // 自动展开选中项所属的分组。此前 openKeys 只由用户点击驱动并持久化，深链
-  // 进来后父分组保持折叠——选中项高亮在一棵不可见的菜单里，用户失去位置感
-  // （实测 /users、/settings、/audit 直达均复现）。只「加」不「删」，不回写
-  // 持久化，不干扰用户对其他分组的手动折叠；用户随后手动收起也仍被尊重
-  // （effect 只在分组归属变化时触发，不会立刻又弹开）。
-  const selectedGroupKey = menuItems.find((g) =>
-    'children' in g && g.children.some((c) => c.key === selectedKey),
-  )?.key;
-  useEffect(() => {
-    if (!selectedGroupKey) return;
-    setOpenKeysState((prev) =>
-      prev.includes(selectedGroupKey) ? prev : [...prev, selectedGroupKey],
-    );
-  }, [selectedGroupKey]);
+  const { navRef, selectedKey, openKeys, setOpenKeys } = useShellNavigation(
+    menuItems, location.pathname, collapsed, drawerActive,
+  );
 
   // Build breadcrumb items from the current path（UI-10：名称走 i18n key）
   // NAV-UNIFY：能精确命中注册表的路径段优先用 descriptor.labelKey（与菜单/面板同源）；
@@ -529,24 +549,15 @@ export default function MainLayout() {
     { key: 'search', icon: <SearchOutlined />, label: t('nav.search.aria') },
   ];
 
-  // 渲染带 tooltip 的菜单项（折叠时）；叶子入口与分组分别包 Tooltip
-  const menuItemsWithTooltip = collapsed
-    ? menuItems.map((item) =>
-        'children' in item
-          ? {
-              ...item,
-              label: <Tooltip placement="right" title={item.label}>{item.label}</Tooltip>,
-              children: item.children.map((child) => ({
-                ...child,
-                label: <Tooltip placement="right" title={child.label}>{child.label}</Tooltip>,
-              })),
-            }
-          : {
-              ...item,
-              label: <Tooltip placement="right" title={item.label}>{item.label}</Tooltip>,
-            },
-      )
-    : menuItems;
+  // 折叠图标仍有提示；深链落在详情页时，父入口标为当前位置，而非详情页本身。
+  const decorateItem = (item: MenuEntry) => ({
+    ...item,
+    'aria-current': item.key === selectedKey ? (item.key === location.pathname ? 'page' : 'location') : undefined,
+    label: collapsed ? <Tooltip placement="right" title={item.label}>{item.label}</Tooltip> : item.label,
+  });
+  const menuItemsWithTooltip = menuItems.map((entry) => 'children' in entry
+    ? { ...decorateItem(entry), children: entry.children.map(decorateItem) }
+    : decorateItem(entry));
 
   return (
     // UI-09：mobile-sider-open 挂根 Layout——CSS 媒体查询据此滑入侧边栏并显示遮罩
@@ -559,7 +570,7 @@ export default function MainLayout() {
           （样式见 src/styles/a11y-focus.css，由 main.tsx 引入） */}
       <a href="#main-content" className="a11y-skip-link" tabIndex={drawerActive ? -1 : undefined} aria-hidden={drawerActive || undefined}>{t('nav.skipToContent')}</a>
       <Sider
-        className="acf-nav-v2"
+        className="acf-nav-v2 acf-shell-sider"
         data-testid="mobile-sider"
         id="mobile-sider-drawer"
         role={drawerActive ? 'dialog' : undefined}
@@ -623,22 +634,22 @@ export default function MainLayout() {
         </button>
 
         {/* UI-12：侧边栏菜单包进 navigation landmark 并命名，读屏可直达主导航 */}
-        <nav aria-label={t('nav.aria.main')} data-testid="mobile-sider-nav">
+        <nav ref={navRef} aria-label={t('nav.aria.main')} data-testid="mobile-sider-nav">
           <Menu
             className="acf-shell-menu"
             mode="inline"
-            selectedKeys={[selectedKey]}
+            selectedKeys={selectedKey ? [selectedKey] : []}
             openKeys={openKeys}
             onOpenChange={setOpenKeys}
             items={menuItemsWithTooltip as MenuProps['items']}
             onClick={({ key }) => nav(key)}
-            style={{ border: 'none', marginTop: 8, paddingBottom: 56 }}
+            style={{ border: 'none' }}
           />
         </nav>
 
         {/* 侧边栏底部折叠按钮 —— UI-12：外层 div 的 onClick 与内层 Button 重复触发，
             去掉外层点击（仅作布局容器），可访问名与展开态收敛到 Button 上 */}
-        <div style={siderFooterStyle(collapsed, token.colorBorderSecondary)}>
+        {!isMobile && <div style={siderFooterStyle(collapsed, token.colorBorderSecondary)}>
           <Tooltip title={collapsed ? t('nav.sider.expand') : t('nav.sider.collapse')} placement="right">
             <Button
               type="text"
@@ -648,9 +659,11 @@ export default function MainLayout() {
               icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
               style={{ fontSize: 15, color: token.colorTextSecondary }}
               onClick={() => setCollapsed(!collapsed)}
-            />
+            >
+              {!collapsed && t('nav.sider.collapse')}
+            </Button>
           </Tooltip>
-        </div>
+        </div>}
       </Sider>
 
       <Layout inert={drawerActive ? true : undefined} aria-hidden={drawerActive || undefined}>

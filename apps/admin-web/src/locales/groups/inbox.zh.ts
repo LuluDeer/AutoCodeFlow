@@ -46,6 +46,7 @@ export default {
   'inbox.filter.empty': '当前筛选下没有可显示的小节',
   'inbox.filter.readonly': '只读关注',
   'inbox.filter.viewFullInbox': '查看完整收件箱',
+  'inbox.searchPlaceholder': '搜索待办标题或摘要',
   'inbox.inspectProgress': '打开会话查看最近一步的时间',
   'inbox.group.collapse': '收起',
   'inbox.group.expand': '展开',

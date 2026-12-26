@@ -47,6 +47,7 @@ export default {
   'inbox.filter.empty': 'No sections match the current filters',
   'inbox.filter.readonly': 'Read-only',
   'inbox.filter.viewFullInbox': 'View full inbox',
+  'inbox.searchPlaceholder': 'Search inbox titles or summaries',
   'inbox.inspectProgress':
     'Open the session to see when its last step was recorded',
   'inbox.group.collapse': 'Collapse',

@@ -38,6 +38,7 @@ import { parseInboxSectionsParam } from './inbox/inboxSectionsParam';
 // QUEUE-PAGES-V5：本页私有版式词汇（分组小节 / 行内主次 / 空小节压行）
 import '../styles/queue-pages-v5.css';
 import './inbox/inbox-row.css';
+import './lists-hierarchy.css';
 import { showApiError } from '../utils/error';
 import { useRaceGuard } from '../utils/raceGuard';
 import { agentKindLabel } from '../utils/agent-label';
@@ -348,8 +349,7 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
   const { t } = useTranslation();
   const subtitle = inboxSubtitleText(item, t);
   const title = inboxTitleText(item, t);
-  // 只读参考小节（失败会话 / SOP 澄清 / 阻塞工单）没有处置动作，行整体降为次级墨色，
-  // 扫读时与「需要动手」的待办行区分开（动作区仍只保留详情深链）。
+  // 只读小节以字重区别于需要处置的待办，详情深链仍由权限决定。
   const readonly = READONLY_SECTIONS.has(item.section);
   // ADR-045：发布审批行（`sop_publish`）走专用卡——通用行只有「会话标题 · 工具名 ·
   // 理由」，主管看不到被批的是哪份方案、批下去会发生什么。判定只看工具名（逐工具
@@ -397,7 +397,7 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
             </Tag>
           )}
         </div>
-        {subtitle && <p className="qp-row-sub">{subtitle}</p>}
+        {subtitle && <p className="qp-row-sub" title={subtitle}>{subtitle}</p>}
       </div>
       <div className="qp-row-actions">
         <InboxRowActions
@@ -572,10 +572,10 @@ export default function InboxPage() {
   };
 
   return (
-    <div data-testid="inbox-page" className="cx-page cx-list-page">
+    <div data-testid="inbox-page" className="cx-page cx-list-page inbox-list">
       <PageHeader
         title={t('inbox.title')}
-        description={<span className="qp-page-desc">{t(canWrite ? 'inbox.description' : 'dashboard.createFirstHint')}</span>}
+        description={t(canWrite ? 'inbox.description' : 'dashboard.createFirstHint')}
         extra={<Button icon={<ReloadOutlined aria-hidden />} onClick={() => void reload()} loading={loading}>{t('inbox.action.refresh')}</Button>}
       />
 
@@ -598,29 +598,25 @@ export default function InboxPage() {
         </div>
       ) : (
         <>
-          {/*
-           * QUEUE-PAGES-V5：三个分段 + 裸搜索框收进一条 `cx-toolbar`。
-           *
-           * 此前 `全部 / 需处理 / 只读关注`（antd Radio 组）在左、搜索框在下一行
-           * 且各自带独立外边距，两个控件像两套筛选体系。现在它们是同一条工具条的
-           * 两段：分段在左、搜索右对齐（`cx-toolbar-spacer`），窄屏自动换行。
-           */}
-          <div className="cx-card qp-panel">
-            <div className="cx-toolbar">
-              <div className="cx-toolbar-row">
-                <InboxFilterBar value={filterMode} onChange={setFilterMode} />
-                <span className="cx-toolbar-spacer" />
-                <Input
-                  allowClear
-                  className="cx-toolbar-search"
-                  aria-label={t('nav.search.aria')}
-                  prefix={<SearchOutlined aria-hidden />}
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </div>
-            </div>
+          <div className="cx-toolbar-row inbox-filters">
+            <InboxFilterBar value={filterMode} onChange={setFilterMode} />
+            <Input
+              allowClear
+              className="cx-toolbar-search"
+              aria-label={t('nav.search.aria')}
+              aria-description={t('inbox.searchPlaceholder')}
+              placeholder={t('inbox.searchPlaceholder')}
+              prefix={<SearchOutlined aria-hidden />}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
           </div>
+          {sectionFilter && visibleGroups.length > 0 && (
+            <div className="inbox-scope">
+              {Array.from(sectionFilter, key => <Tag key={key}>{t(`inbox.section.${key}`)}</Tag>)}
+              <Button type="link" size="small" onClick={showFullInbox}>{t('inbox.filter.viewFullInbox')}</Button>
+            </div>
+          )}
           {!canWrite && (
             <Space wrap data-testid="inbox-user-actions">
               <Link to="/workbench" className="qp-tap-link">{t('nav.workbench')}</Link>

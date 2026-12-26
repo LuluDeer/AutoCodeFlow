@@ -34,6 +34,7 @@ export function hasSubsessionParent(item: { parentId?: unknown } | null | undefi
 
 interface SessionRowProps {
   item: RailSession;
+  query?: string;
   selected: boolean;
   tabIndex: number;
   queuedPosition?: number;
@@ -98,8 +99,23 @@ export function useStableRowHandlers(handlers: RowHandlers): RowHandlers {
   }), []);
 }
 
+/** 与标题/目标检索使用同一大小写口径。目标只摘录命中附近，不把整段提示词铺到侧栏。 */
+function matchText(text: string, needle: string, excerpt = false): React.ReactNode {
+  const index = text.toLocaleLowerCase().indexOf(needle);
+  if (index < 0) return null;
+  const start = excerpt ? Math.max(0, index - 5) : 0;
+  const end = index + needle.length;
+  return (
+    <>
+      {start > 0 && '…'}{text.slice(start, index)}
+      <mark className="rounded-sm bg-accent-soft font-medium text-accent">{text.slice(index, end)}</mark>
+      {text.slice(end, excerpt ? end + 32 : undefined)}
+    </>
+  );
+}
+
 export const SessionRow = React.memo(function SessionRow({
-  item, selected, tabIndex, queuedPosition, renaming, renameDraft, confirming, busy,
+  item, query = '', selected, tabIndex, queuedPosition, renaming, renameDraft, confirming, busy,
   unread = false, pinned = false, archived = false, groups = [], groupId = null,
   canPin = false, canArchive = false, canGroup = false, canReorder = false,
   onSelect, onBeginRename, onRenameDraftChange, onCommitRename, onCancelRename,
@@ -108,6 +124,9 @@ export const SessionRow = React.memo(function SessionRow({
 }: SessionRowProps): React.JSX.Element {
   const { rt } = useRailRuntime();
   const title = item.title || item.goal || t('localWb.session.untitled');
+  const needle = query.trim().toLocaleLowerCase();
+  const titleMatch = needle ? matchText(title, needle) : null;
+  const goalMatch = needle && !titleMatch && item.goal ? matchText(item.goal, needle, true) : null;
   const pending = item.status === 'waiting_approval';
   const readError = item.error === SESSION_READ_ERROR_MARKER;
   const [exportedName, setExportedName] = useState<string | null>(null);
@@ -345,15 +364,18 @@ export const SessionRow = React.memo(function SessionRow({
                 <StatusSymbol item={item} position={queuedPosition} />
               </span>
               <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                <span
-                  className={cn(
-                    'wb-session-title min-w-0 flex-1 truncate whitespace-nowrap text-sm leading-snug',
-                    selected ? 'font-medium text-fg-primary' : 'font-normal text-fg-secondary group-hover:text-fg-primary',
-                  )}
-                  data-testid="wb-session-title"
-                  title={title}
-                >
-                  <span className="wb-session-title-text">{title}</span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span
+                    className={cn(
+                      'wb-session-title min-w-0 truncate whitespace-nowrap text-sm leading-snug',
+                      selected ? 'font-medium text-fg-primary' : 'font-normal text-fg-secondary group-hover:text-fg-primary',
+                    )}
+                    data-testid="wb-session-title"
+                    title={title}
+                  >
+                    <span className="wb-session-title-text">{titleMatch ?? title}</span>
+                  </span>
+                  {goalMatch && <span className="truncate text-ui-xs text-fg-muted" data-testid="wb-session-goal-match">{goalMatch}</span>}
                 </span>
                   {unread ? (
                     <span
@@ -398,8 +420,8 @@ export const SessionRow = React.memo(function SessionRow({
               {timeLabel ? (
                 <span
                   className={cn(
-                    'wb-session-time -mr-2 shrink-0 self-center text-right text-[10px] leading-none text-fg-subtle tabular-nums transition-opacity',
-                    menuOpen ? 'opacity-0' : 'group-hover:opacity-0',
+                    'wb-session-time -mr-1 min-w-6 shrink-0 self-center text-right text-ui-xs leading-none text-fg-muted tabular-nums transition-opacity',
+                    menuOpen ? 'opacity-0' : 'group-hover:opacity-0 group-focus-within:opacity-0',
                   )}
                   data-testid="wb-session-time"
                   title={item.updatedAt}

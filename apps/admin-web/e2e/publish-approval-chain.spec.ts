@@ -44,6 +44,7 @@
  */
 import { test, expect, type Page, type Route } from '@playwright/test';
 import {
+  selectWorkbenchCadence,
   sendWorkbenchGoal,
   waitForWorkbench,
   waitForWorkbenchInspector,
@@ -344,17 +345,9 @@ async function seedAuth(page: Page, role: 'user' | 'admin') {
  * LegacyFlow 的 goal 输入框 / 频率下拉 /「预览方案」/「确认方案」/
  * `workbench-commit-success` 已随该文件删除而下线（`src/` 内零生产渲染），
  * 这里改用 `workbench-legacy.helper` 的语义化入口驱动 Composer。
- * 频率 chip 在 hero 大输入形态下可能收在「更多选项」面板里，故先按可见性判断。
  */
 async function submitCard(page: Page): Promise<void> {
-  const group = page.getByRole('group', { name: '执行频率' });
-  if ((await group.count()) === 0 || !(await group.first().isVisible())) {
-    await page.getByTestId('workbench-composer-more').click();
-  }
-  const chip = group.getByRole('button', { name: '每月', exact: true });
-  await expect(chip).toBeVisible();
-  await chip.click();
-  await expect(chip, 'cadence chip must reflect the selection').toHaveAttribute('aria-pressed', 'true');
+  await selectWorkbenchCadence(page, '每月');
   await sendWorkbenchGoal(page, GOAL);
   await waitForWorkbenchSession(page);
 }

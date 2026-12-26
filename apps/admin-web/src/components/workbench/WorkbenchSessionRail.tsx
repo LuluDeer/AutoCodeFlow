@@ -8,15 +8,15 @@
  * 筛选（搜索 / 状态 / 类型）是纯前端 useMemo 过滤；`filterActive && hasMore`
  * 时自动翻页，失败则保留已有结果、等待用户重试。
  */
-import { useEffect, useMemo, useState } from 'react';
-import { Button, Input, Select, Tooltip } from 'antd';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Input, Select, Tooltip, type InputRef } from 'antd';
 import {
   BulbOutlined,
   CompassOutlined,
   FileTextOutlined,
+  FilterOutlined,
   InboxOutlined,
   MessageOutlined,
-  MoreOutlined,
   PlusOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
@@ -41,7 +41,7 @@ import UnitBoundary from '../../i18n/UnitBoundary';
 import { useSessionOverrides } from './session-prefs/useSessionOverrides';
 import SessionRowMoreMenu from './session-prefs/SessionRowMoreMenu';
 import ShowArchivedToggle from './session-prefs/ShowArchivedToggle';
-import { applySessionOverrides, countArchived, type SessionView } from './session-prefs/session-overrides';
+import { applySessionOverrides, type SessionView } from './session-prefs/session-overrides';
 import SessionRailLoadMore from './session-prefs/SessionRailLoadMore';
 import SessionArchivedGroup from './session-prefs/SessionArchivedGroup';
 // 状态文案只此一份（statusLabel.ts 的 sessionStatusLabel 是事实标准）。
@@ -49,6 +49,7 @@ import SessionArchivedGroup from './session-prefs/SessionArchivedGroup';
 // 分支（已补回模块）；② 未知状态兜底直接回显英文原值 status（现统一为
 // statusLabel.status.unknown 本地化兜底，属**有意行为修正**，见 PR 说明）。
 import { sessionStatusLabel } from './statusLabel';
+import './workbench-session-rail.css';
 
 interface Starter {
   key: string;
@@ -137,33 +138,35 @@ function SessionRailRow({
   // 行时间与「最近更新」排序同源：updatedAt 优先，旧数据缺省回退 createdAt。
   const rowTime = item.updatedAt ?? item.createdAt;
   return (
-    <button
-      type="button"
-      data-testid="workbench-rail-session"
-      aria-current={active ? 'true' : undefined}
-      onClick={() => onRestore(item.sessionId)}
-      className={`cxwb-session${active ? ' cxwb-session--active' : ''}`}
-      title={displayTitle}
-      style={density === 'compact' ? COMPACT_ROW_STYLE : undefined}
-    >
-      <span className="cxwb-session-main">
-        <span className="cxwb-session-title" title={displayTitle}>
-          {displayTitle}
-        </span>
-        <span className="cxwb-session-sub">
-          <span className={`cxwb-session-state cxwb-session-state--${tone}`}>
-            <WorkbenchStatusDot tone={statusDotTone(tone)} size="sm" />
-            {kindLabel(t, sessionKindOf(item))}
+    <div className="cxwb-session-item">
+      <button
+        type="button"
+        data-testid="workbench-rail-session"
+        aria-current={active ? 'true' : undefined}
+        onClick={() => onRestore(item.sessionId)}
+        className={`cxwb-session${active ? ' cxwb-session--active' : ''}`}
+        title={displayTitle}
+        style={density === 'compact' ? COMPACT_ROW_STYLE : undefined}
+      >
+        <span className="cxwb-session-main">
+          <span className="cxwb-session-title" title={displayTitle}>
+            {displayTitle}
           </span>
-          {awaiting ? null : <span className="cxwb-session-status">{sessionStatusLabel(t, item.status)}</span>}
-          <span className="cxwb-session-time" title={formatDateTime(rowTime)}>
-            {formatRelativeTime(rowTime, t)}
+          <span className="cxwb-session-sub">
+            <span className={`cxwb-session-state cxwb-session-state--${tone}`}>
+              <WorkbenchStatusDot tone={statusDotTone(tone)} size="sm" />
+              {kindLabel(t, sessionKindOf(item))}
+            </span>
+            <span className={awaiting ? 'cxwb-badge' : 'cxwb-session-status'}>{sessionStatusLabel(t, item.status)}</span>
+            <span className="cxwb-session-time" title={formatDateTime(rowTime)}>
+              {formatRelativeTime(rowTime, t)}
+            </span>
           </span>
         </span>
-      </span>
-      {awaiting ? <span className="cxwb-badge">{t('workbench.approval.status.pending')}</span> : null}
+      </button>
       <SessionRowMoreMenu
         sessionId={item.sessionId}
+        displayTitle={displayTitle}
         pinned={pinned}
         archived={archived}
         customTitle={customTitle}
@@ -171,7 +174,7 @@ function SessionRailRow({
         onToggleArchive={() => onToggleArchive(item.sessionId)}
         onRename={(title) => onRename(item.sessionId, title)}
       />
-    </button>
+    </div>
   );
 }
 
@@ -278,6 +281,8 @@ export default function WorkbenchSessionRail({
   onToggleFavorite,
 }: WorkbenchSessionRailProps) { // ALLOW: R40 侧边栏会话筛选与记忆收藏入口集中在同一主组件，函数体略超 300 行阈值
   const { t } = useTranslation();
+  const searchRef = useRef<InputRef>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [kind, setKind] = useState<SessionKindFilter>('all');
@@ -288,15 +293,22 @@ export default function WorkbenchSessionRail({
   // R40-S8：置顶 / 归档 / 重命名覆盖态（纯本地 localStorage，纯函数层容错）。
   const prefs = useSessionOverrides();
 
+  // 工具带吸顶时可能已滚至列表深处；只在条件改变时回顶，续页不打断阅读。
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [query, status, kind]);
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return sessions.filter((item) => {
       if (status !== 'all' && item.status !== status) return false;
       if (kind !== 'all' && sessionKindOf(item) !== kind) return false;
       if (!needle) return true;
-      return sessionFallbackTitle(item).toLowerCase().includes(needle) || item.sessionId.toLowerCase().includes(needle);
+      return prefs.overrides[item.sessionId]?.customTitle?.toLowerCase().includes(needle)
+        || sessionFallbackTitle(item).toLowerCase().includes(needle)
+        || item.sessionId.toLowerCase().includes(needle);
     });
-  }, [sessions, query, status, kind]);
+  }, [sessions, query, status, kind, prefs.overrides]);
 
   // 排序是纯本地派生：`recent` 按 updatedAt ?? createdAt 倒序（缺失回退 createdAt）；
   // 不改 sessions、不触发请求。
@@ -319,7 +331,8 @@ export default function WorkbenchSessionRail({
     value === 'running' || value === 'waiting_input' || value === 'waiting_approval';
   const activeItems = visible.filter((view) => isActiveStatus(view.item.status));
   const recentItems = visible.filter((view) => !isActiveStatus(view.item.status));
-  const archivedCount = countArchived(sessions, prefs.overrides);
+  const visibleCount = visible.length + (prefs.showArchived ? archived.length : 0);
+  const archivedOnly = visibleCount === 0 && archived.length > 0;
   const isEmpty = !error && filtered.length === 0;
   const count = initialError ? t('workbench.session.countUnknown') : total > 0 ? total : sessions.length;
 
@@ -327,6 +340,8 @@ export default function WorkbenchSessionRail({
     setQuery('');
     setStatus('all');
     setKind('all');
+    setFilterOpen(false);
+    searchRef.current?.focus();
   };
   // 偏好是持久化的本地视图状态，不随「清除筛选」重置（只清搜索/状态/类型）。
   const applyPreferences = (next: SessionListPreferences) => {
@@ -343,6 +358,27 @@ export default function WorkbenchSessionRail({
     onToggleArchive: prefs.toggleArchive,
     onRename: prefs.rename,
   };
+
+  // 搜会话时结果先于员工区展示；保留同一个 key，避免重置员工收藏等局部状态。
+  const employeeSection = (
+    <WorkbenchEmployeeSection
+      key="employees"
+      employees={employees}
+      employeeDeskStatus={employeeDeskStatus}
+      hasMoreEmployees={hasMoreEmployees}
+      onLoadMoreEmployees={onLoadMoreEmployees}
+      onRetryEmployees={onRetryEmployees}
+      activeEmployeeId={activeEmployeeId}
+      onSelect={onSelectEmployee ?? (() => {})}
+      historySessions={historySessions}
+      historyState={historyState}
+      onRetryHistory={onRetryHistory ?? (() => {})}
+      onRestoreSession={onRestoreSession ?? (() => {})}
+      onOpenMemory={onOpenMemory}
+      onOpenDiscover={onOpenDiscover}
+      onToggleFavorite={onToggleFavorite}
+    />
+  );
 
   return (
     <div
@@ -375,7 +411,11 @@ export default function WorkbenchSessionRail({
             </Tooltip>
             <Button
               type="text"
-              icon={<MoreOutlined aria-hidden />}
+              icon={<FilterOutlined aria-hidden />}
+              className="cxwb-rail-filter-toggle"
+              disabled={initialError}
+              title={t('workbench.v2.filterToggle')}
+              data-active={status !== 'all' || kind !== 'all'}
               onClick={() => setFilterOpen((v) => !v)}
               aria-expanded={filterOpen}
               aria-label={t('workbench.v2.filterToggle')}
@@ -385,28 +425,63 @@ export default function WorkbenchSessionRail({
         </div>
       </div>
 
-      <div className="cxwb-rail-scroll" data-testid="workbench-session-list">
+      <div className="cxwb-rail-scroll" data-testid="workbench-session-list" ref={scrollRef}>
         {/* 搜索与筛选是工具带而不是栏头：三栏的滚动区必须在同一 y 起点开始，
             所以它们留在滚动容器里 sticky 吸顶，栏头只承担标题 + 工具。 */}
         {!initialError ? (
           <div className="cxwb-rail-toolband">
             <Input
+              ref={searchRef}
               className="cxwb-search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || (!query && !filterActive && !filterOpen)) return;
+                event.stopPropagation();
+                if (event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                clearFilters();
+              }}
               placeholder={t('workbench.session.search')}
               allowClear
               aria-label={t('workbench.session.search')}
             />
 
+            {filterActive ? (
+              <div className="cxwb-rail-active-filters" data-testid="workbench-rail-active-filters">
+                <span className="cxwb-rail-filter-summary" role="status">
+                  {status !== 'all' && <span>{sessionStatusLabel(t, status)}</span>}
+                  {kind !== 'all' && <span>{kindLabel(t, kind)}</span>}
+                  {!loadingFiltered && !error && !archivedOnly && (
+                    <span>{t('console.wb.sessionCount', { count: visibleCount })}</span>
+                  )}
+                </span>
+                <Button type="link" size="small" data-testid="workbench-rail-clear-filters" onClick={clearFilters}>
+                  {t('workbench.session.clearFilters')}
+                </Button>
+              </div>
+            ) : null}
+
             <UnitBoundary unit="workbenchPrefs">
-              <ShowArchivedToggle checked={prefs.showArchived} count={archivedCount} onChange={prefs.setShowArchived} />
+              <ShowArchivedToggle checked={prefs.showArchived} count={archived.length} onChange={prefs.setShowArchived} />
             </UnitBoundary>
 
             {filterOpen ? (
-              <div className="cxwb-filter-panel" data-testid="workbench-rail-filter-panel">
+              <div
+                className="cxwb-filter-panel"
+                data-testid="workbench-rail-filter-panel"
+                onKeyDown={(event) => {
+                  // 弹出的选项列表优先消费 Escape，下一次才收起面板，保留已选条件。
+                  if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+                  if ((event.target as HTMLElement).getAttribute('aria-expanded') === 'true') return;
+                  event.stopPropagation();
+                  setFilterOpen(false);
+                  searchRef.current?.focus();
+                }}
+              >
                 <div className="cxwb-filter-row" title={t('workbench.filter.all')}>
                   <Select<StatusFilter>
+                    data-testid="workbench-rail-status"
                     value={status}
                     onChange={setStatus}
                     aria-label={t('workbench.session.filter.status')}
@@ -446,22 +521,7 @@ export default function WorkbenchSessionRail({
             ) : null}
           </div>
         ) : null}
-        <WorkbenchEmployeeSection
-          employees={employees}
-          employeeDeskStatus={employeeDeskStatus}
-          hasMoreEmployees={hasMoreEmployees}
-          onLoadMoreEmployees={onLoadMoreEmployees}
-          onRetryEmployees={onRetryEmployees}
-          activeEmployeeId={activeEmployeeId}
-          onSelect={onSelectEmployee ?? (() => {})}
-          historySessions={historySessions}
-          historyState={historyState}
-          onRetryHistory={onRetryHistory ?? (() => {})}
-          onRestoreSession={onRestoreSession ?? (() => {})}
-          onOpenMemory={onOpenMemory}
-          onOpenDiscover={onOpenDiscover}
-          onToggleFavorite={onToggleFavorite}
-        />
+        {!filterActive && employeeSection}
         {error && !pageFailed ? (
           <div className="cxwb-rail-error">
             <span>{error}</span>
@@ -480,11 +540,8 @@ export default function WorkbenchSessionRail({
                 <span className="cxwb-rail-empty-icon" aria-hidden="true">
                   <InboxOutlined />
                 </span>
-                <span className="cxwb-rail-empty-title">{t('console.wb.searchEmpty')}</span>
+                <span className="cxwb-rail-empty-title" role="status">{t('console.wb.searchEmpty')}</span>
                 <span className="cxwb-rail-empty-desc">{t('console.wb.searchEmptyDesc')}</span>
-                <Button size="small" data-testid="workbench-rail-clear-filters" onClick={clearFilters}>
-                  {t('workbench.session.clearFilters')}
-                </Button>
               </>
             ) : (
               <>
@@ -508,6 +565,12 @@ export default function WorkbenchSessionRail({
           </div>
         ) : (
           <>
+            {archivedOnly && !error ? (
+              <div className="cxwb-rail-archived-only" role="status">
+                <InboxOutlined aria-hidden />
+                {loadingFiltered ? t('workbench.session.loading') : t('workbenchPrefs.session.archivedGroup')}
+              </div>
+            ) : null}
             {startersOpen && !activeEmployeeId ? (
               <div className="cxwb-starters">
                 <div className="cxwb-group-label">
@@ -562,6 +625,7 @@ export default function WorkbenchSessionRail({
             />
           </>
         )}
+        {filterActive && employeeSection}
       </div>
 
       {isEmpty && !filterActive ? null : (

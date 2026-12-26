@@ -127,7 +127,7 @@ function extractJsFn(js, name) {
     'localWb4.setup.checklistTodo', 'localWb4.setup.itemDone', 'localWb4.setup.itemTodo',
     'localWb4.setup.workspace', 'localWb4.setup.model', 'localWb2.exec.offHint',
     'localWb2.exec.enableStandard', 'localWb4.action.settings',
-    'localWb4.landing.more', 'localWb4.landing.moreHint',
+    'localWb4.landing.inputLabel', 'localWb4.landing.start',
   ];
   const text = (key, ...args) => key.replace(/\{(\d+)\}/g, (_m, i) => String(args[Number(i)] ?? ''));
   Object.defineProperty(globalThis, 'navigator', { value: { language: 'zh-CN' }, configurable: true });
@@ -181,13 +181,12 @@ function extractJsFn(js, name) {
   const T = (key, ...args) => key + (args.length ? `(${args.join('|')})` : '');
   const ui = createUiStub(createElement);
   const lucide = createLucideStub(createElement);
-  const calls = { config: 0, pick: 0, goal: 0, exec: 0, advExec: 0 };
+  const calls = { config: 0, pick: 0, goal: 0, exec: 0 };
   const parts = loadTs('./components/WorkbenchLandingParts.tsx', {
     react,
     '../../ui': ui,
     'lucide-react': lucide,
     '../texts': { lt: T },
-    '../texts-workspace': { tWs: T },
     '../texts-session': { tSession: T },
     './shared': { t: T },
   });
@@ -214,7 +213,7 @@ function extractJsFn(js, name) {
             'data-testid': props.inputTestId,
             value: props.value,
             onChange: props.onChange,
-          }));
+          }), props.footer);
       },
     },
     '../draft-greeting': { draftGreetingKey: () => 'localWb4.draft.greeting.morning' },
@@ -251,7 +250,6 @@ function extractJsFn(js, name) {
     workspace: '', recentWorkspaces: [], onUseRecent() {}, onPick() { calls.pick += 1; },
     execOff: false, onEnableExec() { calls.exec += 1; },
     relayReady: false, relayHint: null,
-    advancedGoal: '', onAdvancedGoalChange() {}, onAdvancedCreate() {}, canAdvancedCreate: false,
     onOpenConfig() { calls.config += 1; },
   };
 
@@ -282,10 +280,11 @@ function extractJsFn(js, name) {
   eq(calls.pick, 1, '工作区项 → onPick');
   eq(calls.goal, 1, '目标项 → 聚焦首屏输入框');
   eq(calls.exec, 1, '启用动作 → onEnableExec（LocalWorkbench 接 c.enableStandardExecution）');
-  const more = byTestId(first, 'wb-landing-more');
-  eq(more.length, 1, 'AdvancedOptions 放在「更多选项」里');
-  ok(nodesOf(more[0]).some((n) => n.type === 'select'), 'AdvancedOptions 的模型/工作区真实渲染');
-  ok(nodesOf(more[0]).some((n) => n.type === 'textarea'), 'AdvancedOptions 的目标表单真实渲染');
+  eq(byTestId(first, 'wb-landing-more').length, 0, '首启没有重复的更多选项');
+  eq(nodesOf(first).filter((n) => n.type === 'textarea').map((n) => n.props['data-testid']), ['wb-start-input'], '只有主输入框用于描述目标');
+  for (const id of ['wb-workspace-picker-trigger', 'wb-model-picker-trigger', 'permission-stub']) {
+    eq(byTestId(first, id).length, 1, `主输入区保留唯一 ${id}`);
+  }
 
   // ② 补齐后转完成 / 部分完成 / 输入目标即完成。
   reset();
@@ -314,20 +313,54 @@ function extractJsFn(js, name) {
   const withSessions = render({ ...base, guide: guide({ goalDone: true }), firstRun: false, recentSessions: sessions });
   eq(byTestId(withSessions, 'wb-readiness').length, 0, '有会话（非首启）不显示首启清单');
   eq(byTestId(withSessions, 'wb-landing-recent').length, 1, '有会话仍显示最近会话锚点');
+  eq(nodesOf(withSessions).filter((n) => n.type === 'textarea').length, 1, '回访时也只有一个目标输入框');
+  for (const id of ['wb-start-input', 'wb-workspace-picker-trigger', 'wb-model-picker-trigger', 'permission-stub']) {
+    eq(byTestId(withSessions, id).length, 1, `回访保留 ${id}`);
+  }
   const fallback = render({ ...base, guide: guide(), recentSessions: sessions });
   eq(byTestId(fallback, 'wb-readiness').length, 0, '未显式传 firstRun 时按是否有会话回退');
 
-  // ④ AdvancedOptions 独立挂载时 execOff 动作与高级目标仍可用。
-  const adv = parts.AdvancedOptions({
-    execOff: true, onOpenConfig() {}, onEnableExec() { calls.advExec += 1; },
-    workspace: '/work', onPick() {}, recentWorkspaces: [], onUseRecent() {},
-    models: [], model: '', onModelChange() {}, relayReady: false, relayHint: null,
-    advancedGoal: '目标文本', onAdvancedGoalChange() {}, onAdvancedCreate() {}, canAdvancedCreate: false, busy: false,
-  });
-  eq(byTestId(adv, 'wb-enable-exec').length, 1, 'AdvancedOptions 单独使用时 execOff 仍有启用动作');
-  byTestId(adv, 'wb-enable-exec')[0].props.onClick();
-  eq(calls.advExec, 1, 'AdvancedOptions 启用动作回调');
-  ok(nodesOf(adv).some((n) => n.props?.value === '目标文本'), 'advancedGoal 值落到高级表单');
+  // ④ 回访时没有首启清单，也能在模型选择器直接接入模型。
+  reset();
+  const offline = render({ ...base, firstRun: false, models: [], model: '', relayHint: '中继离线' });
+  eq(byTestId(offline, 'wb-readiness').length, 0, '历史清空时仍尊重 firstRun=false');
+  ok(textOf(offline).includes('中继离线'), '保留中继状态');
+  eq(byTestId(offline, 'wb-model-connect').length, 1, '无可用模型仍有接入入口');
+  calls.config = 0;
+  byTestId(offline, 'wb-model-connect')[0].props.onClick();
+  eq(calls.config, 1, '接入入口调用配置页');
+
+  // 仅可替换还未编辑的纯示例；手写、手改和拖入的内容均走 composer.onChange。
+  reset();
+  const submitted = [];
+  const props = { ...base, firstRun: true, guide: guide(), createHint: '创建还缺：模型、工作区、目标', onStart: (value) => submitted.push(value) };
+  function suggest(id) {
+    const before = render(props);
+    const focusCount = calls.goal;
+    byTestId(before, `wb-draft-suggestion-${id}`)[0].props.onClick();
+    const after = render(props);
+    eq(calls.goal, focusCount + 1, `${id} 回到唯一主输入框`);
+    eq(submitted, [], `${id} 不自动发送`);
+    eq(byTestId(after, 'wb-check-goal').length, 0, '有目标时不再要求写目标');
+    ok(!textOf(byTestId(after, 'wb-readiness-status')[0]).includes('目标'), '不再播报过时的缺目标汇总');
+    return composerProps.value;
+  }
+  const plan = 'localWb4.quick.planPrompt';
+  const risk = 'localWb4.quick.riskPrompt';
+  eq(suggest('plan'), plan, '空白直接填入');
+  eq(suggest('risk'), risk, '未编辑的示例可切换');
+  composerProps.onChange(`${risk}，只看今天\n`);
+  const draft = `${risk}，只看今天\n${plan}`;
+  eq(suggest('plan'), draft, '保留手改内容，已有换行不重复');
+  eq(suggest('plan'), draft, '重复点击同一示例不重复追加');
+  eq(suggest('risk'), `${draft}\n${risk}`, '后续切换也不得覆盖手写草稿');
+  const blocked = render({ ...props, busy: true });
+  const disabled = byTestId(blocked, 'wb-draft-suggestion-test')[0];
+  eq(disabled.props.disabled, true, '忙碌时不允许插入示例');
+  disabled.props.onClick();
+  render(props);
+  composerProps.onSubmit();
+  eq(submitted, [`${draft}\n${risk}`], '只有主动提交才发送完整目标');
 
   // ⑤ R30：首启工作区/模型选择器 listbox 键盘契约
   //   roving tabindex（唯一 tab stop）+ aria-activedescendant + Arrow/Home/End + Enter + Esc 回 trigger。
@@ -546,10 +579,9 @@ function extractJsFn(js, name) {
   const pageSrc = readFileSync(resolve(here, '..', 'pages', 'LocalWorkbench.tsx'), 'utf8');
   const assertMatch = (src, re, message) => { assert.match(src, re, message); checks += 1; };
   assertMatch(landingSrc, /<ReadinessStrip\b/, 'landing 复用 ReadinessStrip');
-  assertMatch(landingSrc, /<AdvancedOptions\b/, 'landing 复用 AdvancedOptions');
   assertMatch(landingSrc, /onFocusGoal=\{\(\) => inputRef\.current\?\.focus\(\)\}/, '目标项接首屏输入框');
   assertMatch(landingSrc, /onEnableExec=\{onEnableExec\}/, 'execOff 按钮接 onEnableExec');
-  assertMatch(landingSrc, /advancedGoal=\{advancedGoal\}/, '高级目标透传 AdvancedOptions');
+  assertMatch(pageSrc, /onStart=\{\(prompt\) => void c\.createFromPrompt\(prompt\)\}/, '唯一主输入框走一行创建链路');
   assertMatch(pageSrc, /guide=\{c\.guide\}/, 'LocalWorkbench 透传 controller.guide');
   assertMatch(pageSrc, /firstRun=\{c\.firstRun\}/, 'LocalWorkbench 透传 controller.firstRun');
   assertMatch(pageSrc, /createHint=\{c\.createHint\}/, 'LocalWorkbench 透传 controller.createHint');

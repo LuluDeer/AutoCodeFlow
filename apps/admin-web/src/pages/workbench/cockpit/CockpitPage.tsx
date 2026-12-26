@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Alert, Button, Select, Segmented, Space, Typography, theme } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, AuditOutlined, ProfileOutlined, ReloadOutlined, TeamOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { isAdminUser, useAuthStore } from '../../../store/auth';
@@ -16,6 +16,12 @@ import OrgPanel from './OrgPanel';
 import './cockpit-responsive.css';
 
 const { Text } = Typography;
+const sectionIcons = {
+  clones: TeamOutlined,
+  decisions: AuditOutlined,
+  'work-items': ProfileOutlined,
+  org: ApartmentOutlined,
+};
 
 /** 工作台驾驶舱：/workbench 的视图状态，不新增一级路由。 */
 export default function CockpitPage() {
@@ -27,6 +33,8 @@ export default function CockpitPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey((value) => value + 1);
   const url = useCockpitUrlState(refresh);
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
 
   // R11-2：验收在 click() 返回后立刻读面板可见性；URL 路由提交是异步的。
   // 用乐观 section 同步渲染面板，URL 追上后即回落，深链/前进后退仍以 URL 为准。
@@ -36,6 +44,12 @@ export default function CockpitPage() {
     if (pendingSection === url.section) setPendingSection(null);
   }, [pendingSection, url.section]);
   const selectSection = (value: string) => {
+    // 仅在导航已吸顶时回到新分区开头，不打断首屏、筛选或刷新时的阅读位置。
+    const layout = layoutRef.current;
+    const nav = navRef.current;
+    if (value !== section && layout && nav && layout.getBoundingClientRect().top < nav.getBoundingClientRect().top) {
+      layout.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }
     flushSync(() => setPendingSection(normalizeCockpitSection(value)));
     url.setSection(value);
   };
@@ -53,58 +67,46 @@ export default function CockpitPage() {
     );
   }
 
-  const nav = tabs ? (
-    isMobile ? (
-      <Select
-        className="cockpit-nav-select"
-        style={{ width: '100%', minHeight: 'var(--acf-touch-target)' }}
-        aria-label={t('workbench.cockpit.nav.label')}
-        data-testid="cockpit-section-select"
-        value={section}
-        options={COCKPIT_SECTIONS.map((section) => ({
-          value: section,
-          label: sectionLabel(t, section),
-        }))}
-        onChange={selectSection}
-      />
-    ) : (
-      <Segmented
-        aria-label={t('workbench.cockpit.nav.label')}
-        data-testid="cockpit-section-tabs"
-        value={section}
-        options={COCKPIT_SECTIONS.map((section) => ({
-          value: section,
-          label: sectionLabel(t, section),
-        }))}
-        onChange={(value) => selectSection(String(value))}
-      />
-    )
+  const navLabel = t('workbench.cockpit.nav.label');
+  const options = COCKPIT_SECTIONS.map((value) => ({ value, label: sectionLabel(t, value) }));
+  const nav = isMobile ? (
+    <Select
+      className="cockpit-nav-select"
+      style={{ width: '100%', minHeight: 'var(--acf-touch-target)' }}
+      aria-label={navLabel}
+      prefix={t('workbench.cockpit.nav.section')}
+      data-testid="cockpit-section-select"
+      value={section}
+      options={options}
+      onChange={selectSection}
+    />
+  ) : tabs ? (
+    <Segmented
+      aria-label={navLabel}
+      aria-controls="cockpit-panel"
+      tabIndex={-1}
+      data-testid="cockpit-section-tabs"
+      value={section}
+      options={options}
+      onChange={(value) => selectSection(String(value))}
+    />
   ) : (
-    <nav
-      aria-label={t('workbench.cockpit.nav.label')}
-      data-testid="cockpit-section-nav"
-      style={{
-        width: 200,
-        flexShrink: 0,
-        borderInlineEnd: `1px solid ${token.colorBorderSecondary}`,
-        paddingInlineEnd: token.padding,
-      }}
-    >
-      <Space orientation="vertical" size={4} style={{ width: '100%' }}>
-        {COCKPIT_SECTIONS.map((item) => (
-          <Button
-            key={item}
-            type={section === item ? 'primary' : 'text'}
-            block
-            data-testid={`cockpit-section-${item}`}
-            aria-current={section === item ? 'page' : undefined}
-            onClick={() => selectSection(item)}
-          >
-            {sectionLabel(t, item)}
-          </Button>
-        ))}
-      </Space>
-    </nav>
+    options.map(({ value, label }) => {
+      const Icon = sectionIcons[value];
+      return (
+        <Button
+          key={value}
+          type="text"
+          icon={<Icon aria-hidden />}
+          data-testid={`cockpit-section-${value}`}
+          aria-controls="cockpit-panel"
+          aria-current={section === value ? 'page' : undefined}
+          onClick={() => selectSection(value)}
+        >
+          {label}
+        </Button>
+      );
+    })
   );
 
   const panel = section === 'decisions' ? (
@@ -157,13 +159,10 @@ export default function CockpitPage() {
 
   return (
     <div className="cockpit-page" style={{ maxWidth: 1280, margin: '0 auto' }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: token.paddingLG, marginBottom: token.paddingLG }}>
-        <Space orientation="vertical" size={4}>
-          <h1 style={{ margin: 0, fontSize: token.fontSizeHeading3 }}>
-            {t('workbench.cockpit.title')}
-          </h1>
-          <Text type="secondary">{t('workbench.cockpit.description')}</Text>
-        </Space>
+      <header className="cockpit-header">
+        <h1 style={{ margin: 0, fontSize: token.fontSizeHeading3 }}>
+          {t('workbench.cockpit.title')}
+        </h1>
         <Button
           icon={<ReloadOutlined aria-hidden />}
           aria-label={t('workbench.cockpit.refresh')}
@@ -172,20 +171,28 @@ export default function CockpitPage() {
         >
           {t('workbench.cockpit.refresh')}
         </Button>
+        <Text type="secondary">{t('workbench.cockpit.description')}</Text>
       </header>
-      <div className="cockpit-layout">
-        {nav}
-        <main className="cockpit-main" data-testid="cockpit-main">
-          <Space orientation="vertical" size={token.paddingLG} style={{ width: '100%' }}>
+      <div className="cockpit-layout" ref={layoutRef}>
+        <nav
+          className="cockpit-nav"
+          ref={navRef}
+          aria-label={navLabel}
+          data-testid={tabs ? undefined : 'cockpit-section-nav'}
+        >
+          {nav}
+        </nav>
+        <section className="cockpit-main" id="cockpit-panel" aria-labelledby="cockpit-heading" data-testid="cockpit-main">
+          <Space orientation="vertical" size={isMobile ? token.padding : token.paddingLG} style={{ width: '100%' }}>
             <div>
-              <h2 style={{ margin: 0, fontSize: token.fontSizeLG }}>
+              <h2 id="cockpit-heading" aria-live="polite" style={{ margin: 0, fontSize: token.fontSizeLG }}>
                 {sectionLabel(t, section)}
               </h2>
-              <Text type="secondary">{sectionDescription(t, url.section)}</Text>
+              <Text type="secondary">{sectionDescription(t, section)}</Text>
             </div>
             {panel}
           </Space>
-        </main>
+        </section>
       </div>
     </div>
   );

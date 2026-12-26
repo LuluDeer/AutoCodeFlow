@@ -1,0 +1,74 @@
+/* 浮层挂在 body 下；给两侧留出 Popover 内边距及视口安全边距。 */
+.cxwb-prompt-panel {
+  --prompt-active: var(--status-info-fg, var(--cx-info));
+  width: min(320px, 100vw - 48px);
+  color: var(--cx-ink);
+}
+
+.cxwb-prompt-panel .ant-tabs .ant-tabs-tab:is(:hover, .ant-tabs-tab-active) .ant-tabs-tab-btn {
+  color: var(--prompt-active);
+}
+
+.cxwb-prompt-panel .ant-tabs .ant-tabs-ink-bar {
+  background: var(--prompt-active);
+}
+
+.cxwb-prompt-history,
+.cxwb-prompt-library {
+  max-height: min(320px, 45dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.cxwb-prompt-toolbar,
+.cxwb-prompt-row,
+.cxwb-prompt-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cxwb-prompt-toolbar {
+  margin-bottom: 8px;
+}
+
+.cxwb-prompt-toolbar .ant-input-affix-wrapper,
+.cxwb-prompt-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.cxwb-prompt-panel button.cxwb-prompt-row,
+.cxwb-prompt-row-main {
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--cx-radius-sm);
+  background: transparent;
+  color: var(--cx-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cxwb-prompt-panel button.cxwb-prompt-row:is(:hover, :focus-visible),
+.cxwb-prompt-row-main:is(:hover, :focus-visible) {
+  background: var(--status-info-bg, var(--cx-info-soft));
+  color: var(--prompt-active);
+  outline-color: var(--prompt-active);
+  outline-offset: -2px;
+}
+
+.cxwb-prompt-row-title {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.cxwb-prompt-row-text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}

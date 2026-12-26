@@ -1,10 +1,52 @@
 /* P1.5 驾驶舱四档视口布局（R11 真浏览器修复 D1-D3）。
  * 只承载布局/触控适配；表格→卡片的结构级降级由 useIsMobile + 组件完成。 */
 
+/* 长列表由文档滚动。壳层 overflow:auto 形成了自身不滚动的 sticky 容器，
+   仅在驾驶舱解除该容器，保留文档滚动与原有列表内部的横向滚动。 */
+#main-content:has(> .cockpit-page) {
+  overflow: visible !important;
+}
+
+.cockpit-header {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--acf-space-1) var(--acf-space-3);
+  align-items: center;
+  margin-bottom: var(--acf-space-5);
+}
+
+.cockpit-header .ant-typography {
+  grid-column: 1 / -1;
+}
+
 .cockpit-layout {
   display: flex;
   align-items: flex-start;
   gap: var(--acf-space-6);
+  scroll-margin-top: calc(var(--acf-header-height) + var(--acf-space-3));
+}
+
+.cockpit-nav {
+  position: sticky;
+  top: calc(var(--acf-header-height) + var(--acf-space-3));
+  z-index: 5;
+  display: grid;
+  gap: var(--acf-space-1);
+  flex: 0 0 200px;
+  border-inline-end: 1px solid var(--acf-color-border);
+  padding-inline-end: var(--acf-space-4);
+}
+
+.cockpit-nav .ant-btn {
+  justify-content: flex-start;
+  min-height: var(--acf-touch-target);
+}
+
+.cockpit-nav .ant-btn[aria-current='page'] {
+  background: var(--acf-color-accent-soft);
+  box-shadow: inset 3px 0 var(--acf-color-primary);
+  color: var(--acf-color-primary);
+  font-weight: var(--acf-fw-semibold);
 }
 
 .cockpit-page {
@@ -21,7 +63,29 @@
      并排会把 1024 主区压到约 430px，组织树等面板无法可达。 */
   .cockpit-layout {
     flex-direction: column;
-    gap: var(--acf-space-4);
+    gap: var(--acf-space-2);
+    scroll-margin-top: var(--acf-header-height);
+  }
+  .cockpit-nav {
+    top: var(--acf-header-height);
+    display: block;
+    flex: none;
+    width: 100%;
+    padding: var(--acf-space-2) 0;
+    border: 0;
+    background: var(--acf-color-bg);
+  }
+  .cockpit-nav .ant-segmented-item-selected-text {
+    color: var(--acf-color-primary);
+    font-weight: var(--acf-fw-semibold);
+  }
+  .cockpit-nav :is(.ant-segmented-item, .ant-select):has(input:focus-visible) {
+    outline: 2px solid var(--acf-color-focus-ring);
+    outline-offset: 2px;
+  }
+  .cockpit-main :focus,
+  .cockpit-work-list {
+    scroll-margin-top: calc(var(--acf-header-height) + var(--acf-touch-target) + var(--acf-space-6));
   }
   .cockpit-main {
     width: 100%;
@@ -35,12 +99,70 @@
   .cockpit-page {
     padding: var(--acf-space-3);
   }
+  .cockpit-header {
+    margin-bottom: var(--acf-space-2);
+  }
 
   /* D3：antd v6 的 Select 不再渲染 .ant-select-selector，全局 min-height 规则
      打不到根节点；这里直接钉在 Select 触发区本身，≥44px 触控目标。 */
   .cockpit-nav-select {
     width: 100%;
     min-height: var(--acf-touch-target);
+  }
+  .cockpit-nav-select .ant-select-prefix {
+    color: var(--acf-color-text-secondary);
+    padding-inline-end: var(--acf-space-2);
+    border-inline-end: 1px solid var(--acf-color-border);
+  }
+  .cockpit-nav-select .ant-select-content {
+    font-weight: var(--acf-fw-semibold);
+  }
+
+  .cockpit-work-filters.ant-space {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--acf-touch-target);
+  }
+  .cockpit-work-filters .ant-space-item:first-child {
+    grid-column: 1 / -1;
+  }
+  .cockpit-work-filters .ant-space-item:nth-child(3) {
+    grid-column: 2 / -1;
+  }
+  .cockpit-work-filters .ant-space-item:nth-child(4) {
+    grid-column: 1 / 3;
+  }
+  .cockpit-work-filters :is(.ant-select, .ant-input-affix-wrapper, .ant-btn) {
+    width: 100%;
+  }
+  .cockpit-work-list {
+    display: grid;
+    gap: var(--acf-space-3);
+    list-style: none;
+  }
+  .cockpit-work-list > li {
+    padding: var(--acf-space-3) var(--acf-space-3) 0;
+    background: var(--acf-color-surface);
+    border: 1px solid var(--acf-color-border);
+    border-radius: var(--acf-radius-md);
+    overflow-wrap: anywhere;
+  }
+  .cockpit-work-title {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--acf-space-2);
+    margin-bottom: var(--acf-space-1);
+  }
+  .cockpit-work-list summary {
+    margin-top: var(--acf-space-2);
+    border-top: 1px solid var(--acf-color-border);
+    line-height: var(--acf-touch-target);
+    color: var(--acf-color-link);
+    cursor: pointer;
+  }
+  .cockpit-work-list + .ant-pagination {
+    justify-content: center;
+    margin-top: var(--acf-space-3);
   }
 }
 

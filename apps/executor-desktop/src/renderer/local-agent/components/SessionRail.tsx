@@ -214,24 +214,28 @@ function useRailState(input: RailControllerInput, canDiagnostics: boolean): Rail
 interface RailDerived {
   railSessions: RailSession[]; base: RailSession[]; statusCounts: Record<SessionStatusFilter, number>;
   unreadCount: number; visible: RailSession[]; ordered: RailSession[]; pinned: RailSession[];
-  rest: RailSession[]; archived: RailSession[]; queuedPositions: Map<string, number>;
+  rest: RailSession[]; queuedPositions: Map<string, number>;
   rovingSessions: RailSession[]; rovingId: string | null;
   emptyRailReason: ReturnType<typeof emptyRailReasonOf>; linkSelection: boolean;
 }
 
-function useRailDerived(input: RailControllerInput, state: RailState): RailDerived {
+function useRailDerived(input: RailControllerInput, state: RailState, hiddenWorkspaces: readonly string[]): RailDerived {
   const railSessions = useMemo(() => input.sessions.map((item) => {
     const session = item as RailSession;
     const override = state.overrides[session.id];
     return override ? { ...session, ...override } as RailSession : session;
   }), [input.sessions, state.overrides]);
-  const base = useMemo(() => railSessions.filter((item) => state.view === 'archived'
-    ? item.archived === true
-    : item.archived !== true && (state.view !== 'groups'
-      || (state.activeGroupId
-        ? groupIdOf(item, state.organization.membership) === state.activeGroupId
-        : groupIdOf(item, state.organization.membership) === null))),
-  [railSessions, state.view, state.activeGroupId, state.organization.membership]);
+  const base = useMemo(() => {
+    const hidden = new Set(hiddenWorkspaces);
+    return railSessions.filter((item) => {
+      if (state.view === 'archived') return item.archived === true;
+      if (item.archived) return false;
+      if (state.view === 'groups') return groupIdOf(item, state.organization.membership) === state.activeGroupId;
+      // 工作区隐藏仅作用于项目桶；置顶、按时间和时间线仍沿用各自的范围。
+      return item.pinned || state.listMode !== 'project' || !hidden.size
+        || !hidden.has((item.workspaceRoot || '').replace(/[\\/]+$/, '') || '__default_workspace__');
+    });
+  }, [railSessions, state.view, state.activeGroupId, state.organization.membership, state.listMode, hiddenWorkspaces]);
   const statusCounts = useMemo(() => {
     const counts: Record<SessionStatusFilter, number> = {
       all: base.length, waiting_approval: 0, failed: 0, succeeded: 0,
@@ -252,7 +256,6 @@ function useRailDerived(input: RailControllerInput, state: RailState): RailDeriv
   );
   const pinned = useMemo(() => ordered.filter((item) => item.pinned === true), [ordered]);
   const rest = useMemo(() => ordered.filter((item) => item.pinned !== true), [ordered]);
-  const archived = useMemo(() => railSessions.filter((item) => item.archived === true), [railSessions]);
   const queuedPositions = useMemo(() => {
     const map = new Map<string, number>();
     let count = 0;
@@ -274,14 +277,16 @@ function useRailDerived(input: RailControllerInput, state: RailState): RailDeriv
     input.onSelect(visible[0].id);
   }, [linkSelection, visible, input.selectedId, input.onSelect]);
   useEffect(() => {
+    // 搜索结果只是子集，不能用它覆盖其他会话的手动顺序。
+    if (input.query.trim()) return;
     const order = reconcileOrder(railSessions, state.organization.order);
     if (sameOrder(order, state.organization.order)) return;
     state.setOrganization((prev) => ({ ...prev, order }));
-  }, [railSessions, state.organization, state.setOrganization]);
+  }, [input.query, railSessions, state.organization, state.setOrganization]);
 
   return {
     railSessions, base, statusCounts, unreadCount, visible, ordered, pinned, rest,
-    archived, queuedPositions, rovingSessions, rovingId, emptyRailReason, linkSelection,
+    queuedPositions, rovingSessions, rovingId, emptyRailReason, linkSelection,
   };
 }
 
@@ -580,7 +585,7 @@ interface SessionRailController extends RailDerived {
   handleDrawerKey: (event: React.KeyboardEvent<HTMLElement>) => void;
 }
 
-function useSessionRailController(input: RailControllerInput): SessionRailController {
+function useSessionRailController(input: RailControllerInput, hiddenWorkspaces: readonly string[]): SessionRailController {
   const runtime = useRailRuntime();
   const canPin = Boolean(runtime.bridge?.hasRailMethod('setSessionPinned'));
   const canArchive = Boolean(runtime.bridge?.hasRailMethod('setSessionArchived'));
@@ -588,7 +593,7 @@ function useSessionRailController(input: RailControllerInput): SessionRailContro
   const canReorder = Boolean(runtime.bridge?.hasRailMethod('reorderSession'));
   const canDiagnostics = Boolean(runtime.bridge?.hasRailMethod('exportDiagnosticReport'));
   const state = useRailState(input, canDiagnostics);
-  const derived = useRailDerived(input, state);
+  const derived = useRailDerived(input, state, hiddenWorkspaces);
   const core = useRailCoreActions(input, state, derived, runtime, {
     pin: canPin, archive: canArchive, group: canGroup, diagnostics: canDiagnostics,
   });
@@ -701,7 +706,11 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
   // C1：数字员工待办角标（共享 store 读 IPC 推送；null = 未知 → 隐藏）。
   const employeeBadge = useEmployeeAttentionBadge();
   const runtime = useRailRuntime();
-  const c = useSessionRailController(props);
+  const {
+    workspaceNames, setWorkspaceNames, hiddenWorkspaces, setHiddenWorkspaces,
+    workspaceOrder, changeWorkspaceOrder,
+  } = useWorkspacePreferences();
+  const c = useSessionRailController(props, hiddenWorkspaces);
   const {
     sessions, selectedId, query, onQueryChange, onNewSession, onExport, onAskDelete,
     onCancelDelete, onRemove, onRestore, confirmDeleteId, showDeleted, deletedCount = 0,
@@ -727,6 +736,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
       <SessionRow
         key={item.id}
         item={session}
+        query={query}
         selected={selectedId === item.id}
         tabIndex={item.id === c.rovingId ? 0 : -1}
         queuedPosition={c.queuedPositions.get(item.id)}
@@ -775,10 +785,15 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
       ? (en ? 'Group by project / Group by time (Current: Time)' : '按项目分组 / 按时间分组（当前：按时间）')
       : (en ? 'Group by project / Group by time / Timeline (Current: Timeline)' : '按项目分组 / 按时间分组 / 时间线（当前：时间线）');
   const [filtersExpanded, setFiltersExpanded] = useState(false);
-  const {
-    workspaceNames, setWorkspaceNames, hiddenWorkspaces, setHiddenWorkspaces,
-    workspaceOrder, changeWorkspaceOrder,
-  } = useWorkspacePreferences();
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const localScope = c.state.unreadOnly || c.state.view !== 'all';
+  // 主区只知道 query + status。只有这两项仍匹配、左栏局部条件却排空时才给局部恢复。
+  const localMiss = localScope && !railLoadErrorKey && c.visible.length === 0
+    && (statusFilter === 'all' ? sessions.length > 0 : sessions.some((item) => item.status === statusFilter));
+  function resetScope(): void {
+    c.setUnreadOnly(false);
+    c.setView('all');
+  }
 
   function renameWorkspace(root: string, name: string): void {
     setWorkspaceNames((prev) => ({ ...prev, [root]: name }));
@@ -814,10 +829,6 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
       .map((item) => item.id);
     for (const id of ids) c.core.handleArchive(id, true);
   }
-  const focusSearch = (): void => {
-    if (typeof document === 'undefined') return;
-    document.querySelector<HTMLInputElement>('[data-testid="wb-search"]')?.focus();
-  };
   function retryNotice(): void {
     const retry = c.state.noticeRetry;
     if (!retry) return;
@@ -848,6 +859,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
       />
 
       <RailToolbar
+        searchInputRef={searchInputRef}
         query={query}
         onQueryChange={onQueryChange}
         searchPlaceholder={tSession('localWb3.search.placeholder')}
@@ -867,8 +879,10 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         workspaceLabel={lt('localWb4.rail.workspace')}
         addWorkspaceLabel={lt('localWb4.rail.addWorkspace')}
         onAddWorkspace={onAddWorkspace}
-        onFocusSearch={focusSearch}
-        onToggleFilters={() => setFiltersExpanded((prev) => !prev)}
+        resultCount={c.visible.length}
+        groupName={c.state.view === 'groups' ? c.state.organization.groups.find((group) => group.id === c.state.activeGroupId)?.name : undefined}
+        onResetScope={localMiss ? resetScope : undefined}
+        onFiltersExpandedChange={setFiltersExpanded}
         filtersExpanded={filtersExpanded}
         view={c.state.view}
         onViewChange={c.setView}
@@ -891,6 +905,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
       <RailListBody
         pinned={c.pinned}
         rest={c.rest}
+        filtering={Boolean(query.trim()) || statusFilter !== 'all' || c.state.unreadOnly}
         workspaceRoots={workspaceRoots}
         workspaceNames={workspaceNames}
         hiddenWorkspaces={hiddenWorkspaces}
@@ -926,15 +941,16 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         onRecolorGroup={c.groups.handleRecolorGroup}
         onDeleteGroup={c.groups.handleDeleteGroup}
         canGroup={c.canGroup}
-        archived={c.archived}
+        archived={c.visible}
         archiveSelected={c.state.archiveSelected}
         busy={busy}
         onToggleArchive={c.groups.handleToggleArchive}
         onRestore={c.core.handleRestoreArchive}
         onDeleteArchiveSelected={c.groups.handleDeleteArchiveSelected}
-        emptyNode={c.visible.length === 0 && c.emptyRailReason !== 'error' ? (
+        emptyNode={!localScope && c.visible.length === 0 && c.emptyRailReason !== 'error' ? (
           <RailEmptyState
             reason={c.emptyRailReason}
+            drawerSearchRef={drawerOpen ? searchInputRef : undefined}
             query={query}
             statusFilter={statusFilter}
             onQueryChange={onQueryChange}

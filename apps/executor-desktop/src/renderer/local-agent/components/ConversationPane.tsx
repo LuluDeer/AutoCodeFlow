@@ -1385,7 +1385,7 @@ export default function ConversationPane({
 
   return (
     <div
-      className="wb-conversation-wrap relative flex h-full min-h-0 flex-col bg-surface"
+      className="wb-conversation-wrap relative flex h-full min-h-0 flex-col bg-surface [anchor-scope:--wb-stream,--wb-composer]"
       onKeyDown={handleConversationFindKeyDown}
     >
       {findOpen ? (
@@ -1454,7 +1454,7 @@ export default function ConversationPane({
         </div>
       ) : null}
       <div
-        className="wb-conversation-scroll min-h-0 flex-1 overflow-y-auto focus:outline-none"
+        className="wb-conversation-scroll min-h-0 flex-1 overflow-y-auto focus:outline-none [anchor-name:--wb-stream]"
         ref={scrollRef}
         onScroll={handleScroll}
         onMouseUp={handleSelectionQuotePointerUp}
@@ -2034,26 +2034,6 @@ export default function ConversationPane({
         />
       ) : null}
 
-      {!atBottom ? (
-        <div className="pointer-events-none absolute bottom-32 left-1/2 z-20 -translate-x-1/2">
-          <button
-            type="button"
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-border-default bg-elevated px-3 py-1.5 text-xs font-medium text-fg-primary shadow-md transition-colors hover:bg-subtle cursor-pointer"
-            data-testid="wb-jump-latest"
-            onClick={jumpToLatest}
-          >
-            <ArrowDown className="size-3.5 text-accent" />
-            <span>
-              {jumpLatestText(
-                newCount,
-                lt('localWb4.conversation.backToLatest'),
-                (count) => lt('localWb4.conversation.newMessages', count),
-              )}
-            </span>
-          </button>
-        </div>
-      ) : null}
-
       {/* D13 消息队列：对话滚动区之后、composer 之前；空队列整块不渲染。 */}
       {messageQueue && messageQueue.items.length > 0 ? (
         <div className="wb-message-queue-dock shrink-0 bg-panel px-5 pt-2" data-testid="wb-message-queue-dock">
@@ -2074,7 +2054,7 @@ export default function ConversationPane({
           <footer
             ref={composerFooterRef}
             className={cn(
-              'wb-composer shrink-0 bg-panel px-5 pb-4 pt-2',
+              'wb-composer shrink-0 bg-panel px-5 pb-4 pt-2 [anchor-name:--wb-composer]',
               composerMode === 'floating'
                 && 'absolute inset-x-0 bottom-0 z-20 border-t border-border-subtle bg-panel/95 shadow-lg backdrop-blur',
             )}
@@ -2383,6 +2363,29 @@ export default function ConversationPane({
           </footer>
         );
       })()}
+
+      {/* 浮动 footer 须先于锚定元素；消息区底边已避开队列，再取它与输入区顶边中较高的一条。 */}
+      {!atBottom ? (
+        <button
+          type="button"
+          className={cn(
+            'absolute left-1/2 z-10 mb-2 -translate-x-1/2 [position-visibility:no-overflow]',
+            'bottom-[max(anchor(--wb-stream_bottom),anchor(--wb-composer_top))]',
+            'inline-flex items-center gap-1.5 rounded-full border border-border-default bg-elevated px-3 py-1.5 text-xs font-medium text-fg-primary shadow-md transition-colors hover:bg-subtle cursor-pointer',
+          )}
+          data-testid="wb-jump-latest"
+          onClick={jumpToLatest}
+        >
+          <ArrowDown className="size-3.5 text-accent" />
+          <span>
+            {jumpLatestText(
+              newCount,
+              lt('localWb4.conversation.backToLatest'),
+              (count) => lt('localWb4.conversation.newMessages', count),
+            )}
+          </span>
+        </button>
+      ) : null}
 
       {rewindTarget ? (
         <RewindScopePicker

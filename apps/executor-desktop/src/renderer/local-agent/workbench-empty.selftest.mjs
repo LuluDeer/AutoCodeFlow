@@ -168,7 +168,6 @@ function eq(actual, expected, message) {
     '../../ui': ui,
     'lucide-react': createLucideStub(createElement),
     '../texts': { lt: T },
-    '../texts-workspace': { tWs: T },
     '../texts-session': { tSession: T },
     './shared': sharedStub,
   });
@@ -199,7 +198,6 @@ function eq(actual, expected, message) {
     models: [{ id: 'local', model: 'chat-model', label: 'Dev' }], model: 'local', onModelChange() {},
     workspace: '/work/review', recentWorkspaces: [], onUseRecent() {}, onPick() {},
     execOff: false, onEnableExec() {}, relayReady: false, relayHint: null,
-    advancedGoal: '', onAdvancedGoalChange() {}, onAdvancedCreate() {}, canAdvancedCreate: false,
     onOpenConfig() {},
   };
   const now = Date.now();
@@ -215,6 +213,13 @@ function eq(actual, expected, message) {
   const tree = landing({ ...baseLanding, recentSessions: sessions, onSelectRecent: (id) => { picked = id; } });
 
   eq(byTestId(tree, 'wb-empty-stage').length, 1, '草稿页根节点保留');
+  eq(byTestId(tree, 'wb-landing-more').length, 0, '回访无重复表单');
+  // 本文件是浅渲染；子组件展开与真实回调由 first-run-workbench.selftest 覆盖。
+  const composers = nodesOf(tree).filter((n) => n.type === 'WorkbenchComposerStub');
+  eq(composers.length, 1, '回访仅保留一个任务输入区');
+  eq(composers[0].props.inputTestId, 'wb-start-input', '唯一任务输入区使用主输入框');
+  eq(nodesOf(tree).filter((n) => n.type === 'WorkspacePicker').length, 1, '主输入区保留工作区选择器');
+  eq(nodesOf(composers[0].props.footer).filter((n) => n.type === 'ModelPicker').length, 1, '输入区工具栏保留模型选择器');
   eq(byTestId(tree, 'wb-draft-greeting').length, 1, '保留 1 个问候');
   const suggestions = nodesOf(tree).filter((n) => String(n.props?.['data-testid'] || '').startsWith('wb-draft-suggestion-') && n.props?.['data-testid'] !== 'wb-draft-suggestions');
   eq(suggestions.length, 4, '保留 4 个既有建议词');

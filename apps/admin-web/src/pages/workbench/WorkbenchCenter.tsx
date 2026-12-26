@@ -5,7 +5,7 @@
  * 会话态：一行会话头（标题 + meta chips + 工作态 + 检查入口）→ 时间线（独立滚动）
  * → 底部 Composer dock。所有 data-testid / i18n key / onSend 语义逐字保留。
  */
-import { useRef } from 'react';
+import { useId, useRef } from 'react';
 import { Button, Spin } from 'antd';
 import {
   BulbOutlined,
@@ -108,12 +108,12 @@ export default function WorkbenchCenter({
   const { t, i18n } = useTranslation();
 
   const insertExample = useRef<(example: string) => void>(null);
+  const suggestLabelId = useId();
   const quickStarts = [
     {
       key: 'summarize',
       label: t('workbench.starter.summarize.label'),
       benefit: t('console.wb.starter.summarize.benefit'),
-      tag: t('workbench.kind.chat'),
       prompt: t('workbench.starter.summarize.prompt'),
       icon: <MessageOutlined aria-hidden />,
     },
@@ -121,7 +121,6 @@ export default function WorkbenchCenter({
       key: 'sop',
       label: t('workbench.starter.sop.label'),
       benefit: t('console.wb.starter.sop.benefit'),
-      tag: t('workbench.kind.sop'),
       prompt: t('workbench.starter.sop.prompt'),
       icon: <FileTextOutlined aria-hidden />,
     },
@@ -129,7 +128,6 @@ export default function WorkbenchCenter({
       key: 'plan',
       label: t('workbench.starter.plan.label'),
       benefit: t('console.wb.starter.plan.benefit'),
-      tag: t('workbench.kind.plan'),
       prompt: t('workbench.starter.plan.prompt'),
       icon: <BulbOutlined aria-hidden />,
     },
@@ -137,7 +135,6 @@ export default function WorkbenchCenter({
       key: 'review',
       label: t('workbench.v2.starterReview'),
       benefit: t('console.wb.starter.review.benefit'),
-      tag: t('console.wb.starter.review.tag'),
       prompt: t('workbench.v2.starterReviewPrompt'),
       icon: <FileSearchOutlined aria-hidden />,
     },
@@ -203,7 +200,7 @@ export default function WorkbenchCenter({
 
           {!employeeDraft && !employeeLinkStatus ? (
           <div className="cxwb-suggest-block">
-            <div className="cxwb-suggest-label">{t('console.wb.suggestTitle')}</div>
+            <div className="cxwb-suggest-label" id={suggestLabelId}>{t('console.wb.suggestTitle')}</div>
             <div
               className="cxwb-suggest"
               role="group"
@@ -216,16 +213,14 @@ export default function WorkbenchCenter({
                   type="button"
                   className="cxwb-suggest-item"
                   data-testid={starterTestId(index, item.key)}
+                  aria-describedby={suggestLabelId}
                   title={item.prompt}
                   disabled={sending || running || employeeAccessBusy}
                   onClick={() => insertExample.current?.(item.prompt)}
                 >
                   <span className="cxwb-suggest-icon" aria-hidden="true">{item.icon}</span>
                   <span className="cxwb-suggest-body">
-                    <span className="cxwb-suggest-title-row">
-                      <span className="cxwb-suggest-title">{item.label}</span>
-                      <span className="cxwb-suggest-tag">{item.tag}</span>
-                    </span>
+                    <span className="cxwb-suggest-title">{item.label}</span>
                     <span className="cxwb-suggest-desc">{item.benefit}</span>
                   </span>
                 </button>

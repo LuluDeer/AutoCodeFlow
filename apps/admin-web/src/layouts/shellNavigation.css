@@ -1,0 +1,102 @@
+/* Only the middle pane scrolls. Keep the brand and collapse control reachable. */
+.autoflow-layout .acf-shell-sider {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.acf-shell-sider > .ant-layout-sider-children {
+  display: flex;
+  flex-direction: column;
+}
+
+.acf-shell-sider > .ant-layout-sider-children > button {
+  flex-shrink: 0;
+}
+
+.acf-shell-sider nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-block: 10px 16px;
+}
+
+.acf-shell-sider .acf-shell-menu > .ant-menu-item,
+.acf-shell-sider .acf-shell-menu .ant-menu-submenu-title {
+  margin-block: 2px;
+  height: 38px;
+  line-height: 38px;
+  font-weight: 500;
+}
+
+.acf-shell-sider .acf-shell-menu > .ant-menu-item .ant-menu-title-content,
+.acf-shell-sider .acf-shell-menu .ant-menu-submenu-title .ant-menu-title-content {
+  font-size: 14px;
+}
+
+.acf-shell-sider:not(.ant-layout-sider-collapsed) .acf-shell-menu > .ant-menu-item,
+.acf-shell-sider:not(.ant-layout-sider-collapsed) .acf-shell-menu .ant-menu-submenu-title {
+  padding-inline: 13px !important;
+}
+
+.acf-shell-sider .acf-shell-menu > .ant-menu-submenu {
+  margin-block: 2px;
+}
+
+.acf-shell-sider .acf-shell-menu > .acf-shell-section-start {
+  margin-block-start: 14px;
+}
+
+/* Separate direct actions, operational sections and administration. */
+.acf-shell-sider .acf-shell-menu > .ant-menu-item + .ant-menu-submenu::before,
+.acf-shell-sider .acf-shell-menu > .acf-shell-admin-start::before {
+  content: '';
+  display: block;
+  margin: 10px 12px;
+  border-block-start: 1px solid var(--acf-color-border);
+}
+
+.acf-shell-sider .acf-shell-menu .ant-menu-submenu-arrow,
+.acf-shell-sider .acf-shell-menu .ant-menu-item-icon {
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-shell-sider .acf-shell-menu .ant-menu-submenu-selected:not(.ant-menu-submenu-open) > .ant-menu-submenu-title,
+.acf-shell-sider .acf-shell-menu .ant-menu-submenu-selected > .ant-menu-submenu-title .ant-menu-item-icon {
+  color: var(--acf-color-link);
+}
+
+/* One guide for the group rather than a repeated icon for every nested page. */
+.acf-shell-sider .acf-shell-menu .ant-menu-sub.ant-menu-inline {
+  margin-inline: 24px 0;
+  width: auto;
+  padding-inline: 6px 0;
+  border-inline-start: 1px solid var(--acf-color-border);
+}
+
+.acf-shell-sider .acf-shell-menu .ant-menu-sub .ant-menu-item {
+  height: 36px;
+  line-height: 36px;
+  margin-block: 1px;
+  padding-inline: 10px 6px !important;
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-shell-sider .acf-shell-menu .ant-menu-sub .ant-menu-item-icon {
+  display: none;
+}
+
+.acf-shell-sider .acf-shell-menu .ant-menu-sub .ant-menu-title-content {
+  margin-inline-start: 0;
+}
+
+@media (max-width: 768px) {
+  .acf-shell-sider .acf-shell-menu .ant-menu-item,
+  .acf-shell-sider .acf-shell-menu .ant-menu-submenu-title {
+    min-height: 44px;
+  }
+}

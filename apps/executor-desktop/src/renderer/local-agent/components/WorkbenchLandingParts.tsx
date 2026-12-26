@@ -1,17 +1,11 @@
-/**
- * WorkbenchLanding 的展示子组件抽取：就绪清单、更多选项、错误/详情告警。
- * 保持 testid 与交互契约不变，仅为把主组件函数体压到体量上限以内。
- */
+/** WorkbenchLanding 的就绪清单、权限提醒与错误/详情告警。 */
 import React from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  FolderOpen,
 } from 'lucide-react';
-import { Button, Input, NativeSelect, Textarea, cn } from '../../ui';
-import type { LocalProviderView } from '../types';
+import { Button } from '../../ui';
 import { lt, type LtKey } from '../texts';
-import { tWs } from '../texts-workspace';
 import { tSession } from '../texts-session';
 import { t } from './shared';
 import type { CreateMissingItem } from './useLocalWorkbenchController';
@@ -47,7 +41,7 @@ export function LandingAlerts({
   return (
     <>
       {error ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/30 bg-danger-soft/40 px-3.5 py-2.5 text-xs text-danger" role="alert">
+        <div className="mx-auto mb-3 flex w-full max-w-4xl shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-danger-soft/60 px-3.5 py-2.5 text-ui-sm text-danger" role="alert">
           <span className="flex-1 min-w-[160px]">{error}</span>
           <div className="flex flex-wrap items-center gap-1.5">
             {missingItems.map((item) => (
@@ -71,7 +65,7 @@ export function LandingAlerts({
       ) : null}
 
       {detailError ? (
-        <article className="flex items-start justify-between gap-3 rounded-xl border border-warning/35 bg-warning-soft/35 px-3.5 py-2.5 text-xs" role="alert">
+        <article className="mx-auto mb-3 flex w-full max-w-4xl shrink-0 items-start justify-between gap-3 rounded-lg bg-warning-soft/60 px-3.5 py-2.5 text-ui-sm" role="alert">
           <div className="flex items-start gap-2 min-w-0">
             <AlertTriangle className="size-4 text-warning shrink-0 mt-0.5" />
             <div className="min-w-0 space-y-0.5">
@@ -98,9 +92,7 @@ export interface ReadinessStripProps {
   modelDone: boolean;
   goalDone: boolean;
   setupDone: boolean;
-  workspaceLabel: string;
-  modelLabel: string;
-  modelTitle: string;
+  execOff: boolean;
   workspace: string;
   /** 首启缺项汇总（controller.createHint，可选）；缺省时回落到通用待办文案。 */
   hint?: string | null;
@@ -116,36 +108,24 @@ export function ReadinessStrip({
   modelDone,
   goalDone,
   setupDone,
-  workspaceLabel,
-  modelLabel,
-  modelTitle,
+  execOff,
   workspace,
   hint = null,
   onPick,
   onOpenConfig,
   onFocusGoal,
 }: ReadinessStripProps): React.JSX.Element {
-  const readinessItemClass = (done: boolean) => cn(
-    'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs transition-colors select-none',
-    done
-      ? 'text-fg-muted cursor-default'
-      : 'bg-warning-soft/50 text-fg-primary hover:bg-warning-soft cursor-pointer',
-    'disabled:opacity-80',
-  );
-
   // 三项全就绪：只保留一行「全部就绪」摘要，不再重复列三个检查项。
   if (setupDone) {
     return (
       <section
-        className="flex flex-col items-center gap-1.5 pt-1"
+        className="flex min-h-7 items-center justify-center"
         data-testid="wb-readiness"
         data-ready="true"
         aria-label={lt('localWb4.setup.checklistAria')}
       >
-        <span className="sr-only" data-testid="wb-readiness-status" role="status">
-          {lt('localWb4.setup.checklistDone')}
-        </span>
-        <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-fg-muted">
+        {/* 保留单行高度，输入第一个字时不挪动编辑区；只读时让可见的权限提示优先。 */}
+        <span data-testid="wb-readiness-status" role="status" className={execOff ? 'sr-only' : 'inline-flex items-center gap-1.5 text-ui-sm text-fg-muted'}>
           <CheckCircle2 className="size-3.5 text-success" aria-hidden="true" />
           {lt('localWb4.setup.checklistDone')}
         </span>
@@ -158,58 +138,52 @@ export function ReadinessStrip({
     {
       key: 'model',
       done: modelDone,
-      title: modelDone ? modelTitle : undefined,
-      name: lt('localWb4.setup.model'),
-      label: modelDone ? modelLabel : lt('localWb4.setup.connectModel'),
+      label: lt('localWb4.setup.connectModel'),
       onClick: onOpenConfig,
     },
     {
       key: 'workspace',
       done: workspaceDone,
       title: workspace || undefined,
-      name: lt('localWb4.setup.workspace'),
-      label: workspaceDone ? workspaceLabel : lt('localWb4.setup.pickWorkspace'),
+      label: lt('localWb4.setup.pickWorkspace'),
       onClick: onPick,
     },
     {
       key: 'goal',
       done: goalDone,
-      title: undefined,
-      name: tSession('localWb3.guide.step4'),
-      label: '',
+      label: tSession('localWb3.guide.step4'),
       onClick: onFocusGoal,
     },
   ];
 
   return (
     <section
-      className="flex flex-col items-center gap-1.5 pt-1"
+      className="flex min-h-7 flex-wrap items-center justify-center gap-x-2 gap-y-1 text-ui-sm"
       data-testid="wb-readiness"
       data-ready="false"
       aria-label={lt('localWb4.setup.checklistAria')}
     >
-      <span className="text-xs font-medium text-fg-muted">{lt('localWb4.setup.checklistLead')}</span>
+      <span className="text-fg-subtle">{lt('localWb4.setup.checklistLead')}</span>
       <div className="flex flex-wrap items-center justify-center gap-1">
         {missing.filter((item) => !item.done).map((item) => (
           <button
             key={item.key}
             type="button"
-            className={readinessItemClass(item.done)}
+            className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-md px-1.5 font-medium text-fg-secondary underline decoration-border-strong underline-offset-4 transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-60"
             data-testid={`wb-check-${item.key}`}
-            data-done={item.done ? 'true' : 'false'}
-            disabled={busy || item.done}
+            data-done="false"
+            disabled={busy}
             title={item.title}
             onClick={item.onClick}
           >
-            <span className={cn('size-1.5 shrink-0 rounded-full', item.done ? 'bg-success' : 'bg-warning')} aria-hidden="true" />
-            <span className="text-fg-muted">{item.name}</span>
-            {item.label ? <span className="max-w-[150px] truncate font-medium text-fg-secondary">{item.label}</span> : null}
-            <span className="sr-only">{item.done ? lt('localWb4.setup.itemDone') : lt('localWb4.setup.itemTodo')}</span>
+            {item.key !== 'goal' ? <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" /> : null}
+            {item.label}
+            <span className="sr-only">{lt('localWb4.setup.itemTodo')}</span>
           </button>
         ))}
       </div>
       <span
-        className="text-xs text-fg-subtle"
+        className="sr-only"
         data-testid="wb-readiness-status"
         role="status"
       >
@@ -230,18 +204,21 @@ export interface ExecOffNoticeProps {
 export function ExecOffNotice({ busy, onOpenConfig, onEnableExec }: ExecOffNoticeProps): React.JSX.Element {
   return (
     <div
-      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/35 bg-warning-soft/35 px-3 py-2 text-xs"
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-warning-soft/50 px-3 py-2.5 text-ui-sm"
       role="status"
       data-testid="wb-exec-off"
     >
-      <span className="min-w-0 flex-1 text-fg-primary">{lt('localWb2.exec.offHint')}</span>
-      <div className="flex items-center gap-1.5">
-        <Button type="button" variant="secondary" size="xs" onClick={onOpenConfig}>
+      <div className="flex min-w-0 flex-1 basis-80 items-start gap-2 text-fg-secondary">
+        <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+        <p className="text-balance">{lt('localWb2.exec.offHint')}</p>
+      </div>
+      <div className="ml-auto flex flex-wrap items-center gap-1.5">
+        <Button type="button" variant="ghost" size="xs" onClick={onOpenConfig}>
           {lt('localWb4.action.settings')}
         </Button>
         <Button
           type="button"
-          variant="primary"
+          variant="secondary"
           size="xs"
           data-testid="wb-enable-exec"
           disabled={busy}
@@ -250,163 +227,6 @@ export function ExecOffNotice({ busy, onOpenConfig, onEnableExec }: ExecOffNotic
           {lt('localWb2.exec.enableStandard')}
         </Button>
       </div>
-    </div>
-  );
-}
-
-/* ── 更多选项（高级配置折叠区）────────────────────────────────────────────── */
-
-export interface AdvancedOptionsProps {
-  execOff: boolean;
-  /** 首屏已常显 ExecOffNotice 时置 true，避免折叠区重复同一动作。 */
-  hideExecNotice?: boolean;
-  onOpenConfig: () => void;
-  onEnableExec: () => void;
-  workspace: string;
-  onPick: () => void;
-  recentWorkspaces: string[];
-  onUseRecent: (path: string) => void;
-  models: LocalProviderView[];
-  model: string;
-  onModelChange: (value: string) => void;
-  relayReady: boolean;
-  relayHint: string | null;
-  advancedGoal: string;
-  onAdvancedGoalChange: (value: string) => void;
-  onAdvancedCreate: () => void;
-  canAdvancedCreate: boolean;
-  busy: boolean;
-}
-
-export function AdvancedOptions({
-  execOff,
-  hideExecNotice = false,
-  onOpenConfig,
-  onEnableExec,
-  workspace,
-  onPick,
-  recentWorkspaces,
-  onUseRecent,
-  models,
-  model,
-  onModelChange,
-  relayReady,
-  relayHint,
-  advancedGoal,
-  onAdvancedGoalChange,
-  onAdvancedCreate,
-  canAdvancedCreate,
-  busy,
-}: AdvancedOptionsProps): React.JSX.Element {
-  return (
-    <div className="mt-2.5 space-y-3 text-xs">
-      <p className="text-xs text-fg-muted">{lt('localWb4.landing.moreHint')}</p>
-
-      {execOff && !hideExecNotice ? (
-        <ExecOffNotice busy={busy} onOpenConfig={onOpenConfig} onEnableExec={onEnableExec} />
-      ) : null}
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-fg-secondary">{t('localWb.new.workspace')}</span>
-          <div className="flex items-center gap-1.5">
-            <Input
-              inputSize="sm"
-              value={workspace}
-              readOnly
-              placeholder={t('localWb.new.workspacePlaceholder')}
-              title={workspace || undefined}
-            />
-            <Button type="button" variant="secondary" size="sm" onClick={onPick} disabled={busy}>
-              <FolderOpen className="size-3.5" />
-              {t('localWb.new.pick')}
-            </Button>
-          </div>
-        </label>
-
-        {recentWorkspaces.length > 0 ? (
-          <label className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-fg-secondary">{tWs('ws.recent.label')}</span>
-            <NativeSelect
-              selectSize="sm"
-              value=""
-              disabled={busy}
-              aria-label={tWs('ws.recent.label')}
-              onChange={(e) => { if (e.target.value) onUseRecent(e.target.value); }}
-            >
-              <option value="">{tWs('ws.recent.placeholder')}</option>
-              {recentWorkspaces.map((item) => (
-                <option key={item} value={item} title={item}>{item.split(/[\\/]/).pop() || item}</option>
-              ))}
-            </NativeSelect>
-          </label>
-        ) : null}
-
-        <label className="flex flex-col gap-1 sm:col-span-2">
-          <span className="text-xs font-medium text-fg-secondary">{t('localWb.new.model')}</span>
-          {models.length === 0 && !relayReady ? (
-            <div className="flex items-center gap-1.5">
-              <Input
-                inputSize="sm"
-                readOnly
-                disabled
-                aria-label={lt('localWb4.setup.noModelHint')}
-                value={lt('localWb4.setup.noModelHint')}
-              />
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                data-testid="wb-model-connect"
-                disabled={busy}
-                onClick={onOpenConfig}
-              >
-                {lt('localWb4.setup.connectModel')}
-              </Button>
-            </div>
-          ) : (
-            <NativeSelect
-              selectSize="sm"
-              value={model}
-              aria-label={t('localWb.new.model')}
-              disabled={busy}
-              onChange={(e) => onModelChange(e.target.value)}
-            >
-              {relayReady ? <option value="__relay__">{lt('localWb2.model.relay')}</option> : null}
-              {models.map((item) => (
-                <option key={item.id} value={item.id}>{item.label} · {item.model}</option>
-              ))}
-            </NativeSelect>
-          )}
-        </label>
-      </div>
-
-      {relayHint ? <p className="text-xs text-warning">{relayHint}</p> : null}
-
-      <details className="group/adv rounded-lg border border-border-subtle bg-subtle/40 px-3 py-2">
-        <summary className="cursor-pointer text-xs font-medium text-fg-muted hover:text-fg-primary select-none">
-          {lt('localWb4.landing.advanced')}
-        </summary>
-        <div className="mt-2 space-y-2">
-          <label className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-fg-secondary">{lt('localWb4.landing.advancedGoal')}</span>
-            <Textarea
-              rows={2}
-              className="min-h-[56px]"
-              value={advancedGoal}
-              onChange={(e) => onAdvancedGoalChange(e.target.value)}
-            />
-          </label>
-          <div className="flex items-center justify-end gap-1.5">
-            <Button type="button" variant="secondary" size="xs" onClick={onOpenConfig}>
-              {lt('localWb4.action.settings')}
-            </Button>
-            <Button type="button" variant="primary" size="xs" disabled={!canAdvancedCreate} onClick={onAdvancedCreate}>
-              {lt('localWb4.landing.createAndStart')}
-            </Button>
-          </div>
-        </div>
-      </details>
     </div>
   );
 }

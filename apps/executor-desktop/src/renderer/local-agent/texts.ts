@@ -72,7 +72,7 @@ export const ZH = {
   // Round21 权限档位提示：新建会话区告知 minimal/非法档位跑不了，并可一键切到 standard。
   // 首启权限提示：如实描述只读档的实际表现（实测：模型产出的文件会落盘，但不运行代码，任务以未完成收尾），
   // 不写「任务会失败」这种像故障的话，也不谎称「不改动文件」。
-  'localWb2.exec.offHint': '当前为只读权限：助手可以写出方案文件，但不会运行代码，因此任务无法验证完成。可在配置中调整。',
+  'localWb2.exec.offHint': '当前为只读权限，可生成方案文件；运行代码或验证结果需启用沙箱执行。',
   'localWb2.exec.enableStandard': '启用沙箱执行（standard）',
   'localWb2.exec.enableFailed': '启用沙箱执行失败',
   // 工作台重排：加载/忙碌状态、审批跳转、空态卡片与审批参数标签。
@@ -518,7 +518,7 @@ export const EN = {
   'localWb2.recovery.interrupted': 'The executor restarted and the task was interrupted. Please relaunch.',
   'localWb2.recovery.stalled': 'This task may have been interrupted (no updates for a while). You can relaunch it.',
   // Round21 permission-profile hint: warn about minimal/invalid profiles before creating a session.
-  'localWb2.exec.offHint': 'Permissions are read-only: the assistant can write plan files but will not run code, so the task cannot be verified. You can change this in settings.',
+  'localWb2.exec.offHint': 'Read-only access allows writing plan files. Enable sandbox execution to run code or verify results.',
   'localWb2.exec.enableStandard': 'Enable sandbox execution (standard)',
   'localWb2.exec.enableFailed': 'Failed to enable sandbox execution',
   // Workbench refresh: loading/busy status, approval jump, empty-state cards and approval labels.

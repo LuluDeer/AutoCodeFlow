@@ -1,0 +1,100 @@
+/* 只调整会话列表，不影响同栏的员工与历史行。 */
+.wb-ux-rail .cxwb-session-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.wb-ux-rail .cxwb-session-item .cxwb-session {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.wb-ux-rail .cxwb-session-item .cxwb-session-main {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.wb-ux-rail .cxwb-session-item .cxwb-session-sub {
+  min-width: 0;
+  color: var(--text-muted);
+}
+
+.wb-ux-rail .cxwb-session-item .cxwb-session-state {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+}
+
+.wb-ux-rail .cxwb-session-sub .cxwb-badge {
+  min-width: 0;
+  padding-inline: 5px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-ux-rail .cxwb-session-more {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--cx-radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.wb-ux-rail .cxwb-session-more:hover,
+.wb-ux-rail .cxwb-session-more[aria-expanded='true'],
+.wb-ux-rail .cxwb-rail-filter-toggle.ant-btn:is([data-active='true'], [aria-expanded='true']) {
+  background: var(--surface-card-selected);
+  color: var(--wb-focus);
+}
+
+.wb-ux-rail .cxwb-session-more:focus-visible {
+  outline: 2px solid var(--wb-focus);
+}
+
+.wb-ux-rail .cxwb-rail-active-filters,
+.wb-ux-rail .cxwb-rail-filter-summary,
+.wb-ux-rail .cxwb-rail-archived-only {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--text-secondary);
+  font-size: var(--ui-text-caption);
+}
+
+.wb-ux-rail .cxwb-rail-filter-summary {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wb-ux-rail .cxwb-rail-active-filters .ant-btn {
+  padding-inline: 2px;
+  font-size: inherit;
+}
+
+.wb-ux-rail .cxwb-rail-archived-only {
+  justify-content: center;
+  padding-block: 12px;
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  .wb-ux-rail .cxwb-session-more {
+    width: 44px;
+    height: 44px;
+  }
+
+  .wb-ux-rail .cxwb-rail-active-filters .ant-btn,
+  .wb-ux-rail .cxwb-filter-row .ant-select {
+    min-height: 36px;
+  }
+}

@@ -26,13 +26,12 @@ import {
   updatePromptEntry,
   type PromptEntry,
 } from './prompt-library';
+import './PromptLibraryPopover.css';
 
 export interface PromptLibraryPopoverProps {
   /** 把文本填入当前草稿（光标处/末尾由 Composer 负责）；不自动发送。 */
   onInsert: (text: string) => void;
 }
-
-const PANEL_WIDTH = 320;
 
 export default function PromptLibraryPopover({
   onInsert,
@@ -211,10 +210,10 @@ export default function PromptLibraryPopover({
         open={open}
         onOpenChange={setOpen}
         trigger="click"
-        placement="topLeft"
+        placement="top"
         destroyOnHidden
         content={
-          <div style={{ width: PANEL_WIDTH }}>
+          <div className="cxwb-prompt-panel">
             <Tabs
               size="small"
               activeKey={tab}

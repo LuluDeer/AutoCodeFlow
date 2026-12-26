@@ -53,6 +53,7 @@ function projectBucketsInline(
 export interface RailListProps {
   pinned: LocalSessionView[];
   rest: LocalSessionView[];
+  filtering?: boolean;
   workspaceRoots?: readonly string[];
   workspaceNames?: Record<string, string>;
   hiddenWorkspaces?: readonly string[];
@@ -137,7 +138,9 @@ export function RailListBody(props: RailListProps): React.JSX.Element {
     projectBucketsInline(rest, props.workspaceRoots),
     props.workspaceOrder ?? [],
   );
-  const visibleBuckets = bucketOrder.filter((bucket) => !(props.hiddenWorkspaces ?? []).includes(bucket.key));
+  // 仅收起无命中的工作区，保留完整 bucketOrder，避免搜索时写坏拖动顺序。
+  const visibleBuckets = bucketOrder.filter((bucket) => !(props.hiddenWorkspaces ?? []).includes(bucket.key)
+    && (!props.filtering || bucket.sessions.length > 0));
 
   function commitWorkspaceOrder(next: string[]): void {
     if (next.length === 0) return;
@@ -195,7 +198,7 @@ export function RailListBody(props: RailListProps): React.JSX.Element {
                 ? props.groups.find((group) => group.id === props.activeGroupId)?.name || labels.top
                 : labels.top}
             </h2>
-            <ul className="space-y-0.5">{rest.map(props.renderRow)}</ul>
+            <ul className="space-y-0.5">{pinned.map(props.renderRow)}{rest.map(props.renderRow)}</ul>
           </section>
         </>
       ) : props.view === 'archived' ? (

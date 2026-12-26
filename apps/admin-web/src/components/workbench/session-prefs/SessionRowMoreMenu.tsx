@@ -1,11 +1,10 @@
 /**
  * R40-S8：会话行右侧轻量「更多」菜单（置顶/重命名/归档）。
  *
- * - 触发器是 `type="text"` 紧凑小图标按钮，不挤压标题宽度；
- * - 点击事件向上 stopPropagation，避免触发行选中；
+ * - 触发器和会话行按钮是兄弟节点，原生按钮支持 Enter / 空格；
  * - 菜单与重命名弹窗的文案走 `workbenchPrefs.*` 词条。
  */
-import { useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import { Popover, Tooltip } from 'antd';
 import {
   EditOutlined,
@@ -19,6 +18,7 @@ import RenameSessionModal from './RenameSessionModal';
 
 export interface SessionRowMoreMenuProps {
   sessionId: string;
+  displayTitle: string;
   pinned: boolean;
   archived: boolean;
   customTitle?: string;
@@ -28,6 +28,7 @@ export interface SessionRowMoreMenuProps {
 }
 
 export default function SessionRowMoreMenu({
+  displayTitle,
   pinned,
   archived,
   customTitle,
@@ -38,8 +39,13 @@ export default function SessionRowMoreMenu({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const firstAction = useRef<HTMLButtonElement>(null);
 
-  const close = () => setOpen(false);
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
 
   const handlePin = () => {
     onTogglePin();
@@ -71,21 +77,27 @@ export default function SessionRowMoreMenu({
 
   return (
     <UnitBoundary unit="workbenchPrefs">
-      <span
-        className="cxwb-session-prefs"
-        // 阻止冒泡到外层会话行按钮，避免点开菜单时触发 onRestore。
-        onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => event.stopPropagation()}
-      >
+      <span className="cxwb-session-prefs">
         <Popover
           open={open}
           onOpenChange={setOpen}
+          afterOpenChange={(shown) => { if (shown) firstAction.current?.focus(); }}
           trigger="click"
           placement="bottomRight"
           destroyOnHidden
           content={
-            <div className="cxwb-session-prefs-menu" role="menu">
+            <div
+              className="cxwb-session-prefs-menu"
+              role="group"
+              aria-label={displayTitle}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape') return;
+                event.stopPropagation();
+                close();
+              }}
+            >
               <button
+                ref={firstAction}
                 type="button"
                 style={menuItemStyle}
                 onClick={handlePin}
@@ -123,16 +135,16 @@ export default function SessionRowMoreMenu({
             title={t('workbenchPrefs.session.moreActions')}
             placement="bottom"
           >
-            <span
-              role="button"
-              tabIndex={0}
-              aria-label={t('workbenchPrefs.session.moreActions')}
+            <button
+              type="button"
+              ref={trigger}
+              className="cxwb-session-more"
+              aria-expanded={open}
+              aria-label={`${t('workbenchPrefs.session.moreActions')} · ${displayTitle}`}
               data-testid="workbench-prefs-row-more"
-              onClick={(event) => event.stopPropagation()}
-              onKeyDown={(event) => event.stopPropagation()}
             >
               <MoreOutlined aria-hidden />
-            </span>
+            </button>
           </Tooltip>
         </Popover>
         <RenameSessionModal

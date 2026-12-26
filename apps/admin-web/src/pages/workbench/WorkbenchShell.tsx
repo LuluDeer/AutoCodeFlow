@@ -435,8 +435,8 @@ export default function WorkbenchShell({
             </Button>
             {showTopNewSession ? (
               <Button
-                type="primary"
-                className="wb2-primary"
+                type={newConversation ? 'default' : 'primary'}
+                className={newConversation ? 'cxwb-new-session' : 'wb2-primary'}
                 icon={<PlusOutlined aria-hidden />}
                 onClick={onNewTask}
                 data-testid="workbench-start-task"

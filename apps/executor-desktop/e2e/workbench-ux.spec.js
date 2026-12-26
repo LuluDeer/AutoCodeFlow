@@ -175,7 +175,10 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       // 当前 IA（A4 自动收起）：首启无会话也保留会话栏本体（否则看不到模式切换/会话入口），
       // 不再强制 is-rail-collapsed。断言改为「左栏在视口内且主区占据剩余宽度」。
       await expect(panel.getByTestId('wb-rail')).toBeVisible();
-      await expect(panel.getByTestId('wb-new-session').first()).toBeVisible();
+      await expect(panel.getByTestId('wb-rail-new-session-primary')).toBeVisible();
+      const headerNew = panel.locator('.wb-head').getByTestId('wb-new-session');
+      await expect(headerNew).toHaveCount(1); // 快捷键仍通过该节点调用 startNewSession。
+      await expect(headerNew).toBeHidden();
       const width = await panel.evaluate(() => ({
         main: document.querySelector('.wb-main')?.getBoundingClientRect().width || 0,
         rail: document.querySelector('.wb-rail')?.getBoundingClientRect().width || 0,

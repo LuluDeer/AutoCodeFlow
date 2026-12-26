@@ -67,6 +67,7 @@ export default {
   'execs.killConfirm': 'Terminate this execution?',
   'execs.killConfirmRunningDesc': 'The execution will be interrupted and cannot be recovered.',
   'execs.killConfirmWaitingDesc': 'This execution is queued by a mutex group. Terminating removes it from the queue; it will not run automatically.',
+  'execs.moreFilters': 'More filters',
   'execs.pager.next': 'Next',
   'execs.pager.prev': 'Previous',
   'execs.range.1h': 'Last 1 hour',

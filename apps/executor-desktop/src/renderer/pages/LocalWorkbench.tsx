@@ -195,20 +195,18 @@ export function FilteredOutMain({ query, hasSession = true, onClear }: {
   const bodyKey = hasSession ? 'localWb4.main.filteredOutBody' : 'localWb4.rail.noMatchBody';
   return (
     <div
-      className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center"
+      className="flex h-full min-h-0 flex-col items-center gap-2 overflow-y-auto px-6 py-5 text-center"
       data-testid="wb-main-filtered-out"
       role="status"
     >
-      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-subtle text-fg-muted">
-        <Search className="size-5" />
-      </span>
-      <strong className="text-sm font-semibold text-fg-primary">{lt(titleKey)}</strong>
-      <p className="max-w-sm text-xs text-fg-muted leading-relaxed">{lt(bodyKey)}</p>
+      <Search className="mt-auto mb-1 size-6 shrink-0 text-fg-subtle" aria-hidden="true" />
+      <strong className="text-ui-lg font-semibold text-fg-primary">{lt(titleKey)}</strong>
+      <p className="max-w-md text-balance text-ui-caption text-fg-muted">{lt(bodyKey)}</p>
       <Button
         type="button"
         variant="secondary"
         size="sm"
-        className="mt-1"
+        className="mt-2 mb-auto shrink-0"
         data-testid="wb-empty-clear-filter"
         onClick={onClear}
       >
@@ -224,21 +222,19 @@ export function MainLoadError({ onRetry, messageKey = 'localWb4.rail.loadFailed'
 }): React.JSX.Element {
   return (
     <div
-      className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center"
+      className="flex h-full min-h-0 flex-col items-center gap-2 overflow-y-auto px-6 py-5 text-center"
       data-testid="wb-main-load-error"
       role="alert"
     >
-      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-danger-soft text-danger">
-        <AlertTriangle className="size-5" />
-      </span>
-      <strong className="text-sm font-semibold text-fg-primary">{lt('localWb4.main.loadErrorTitle')}</strong>
-      <p className="max-w-sm text-xs text-danger">{lt(messageKey)}</p>
-      <p className="max-w-sm text-xs text-fg-muted leading-relaxed">{lt('localWb4.main.loadErrorBody')}</p>
+      <AlertTriangle className="mt-auto mb-1 size-6 shrink-0 text-danger" aria-hidden="true" />
+      <strong className="text-ui-lg font-semibold text-fg-primary">{lt('localWb4.main.loadErrorTitle')}</strong>
+      <p className="max-w-sm text-ui-caption text-danger">{lt(messageKey)}</p>
+      <p className="max-w-sm text-ui-caption text-fg-muted">{lt('localWb4.main.loadErrorBody')}</p>
       <Button
         type="button"
         variant="secondary"
         size="sm"
-        className="mt-1"
+        className="mt-2 mb-auto shrink-0"
         data-testid="wb-main-load-error-retry"
         onClick={onRetry}
       >
@@ -569,10 +565,6 @@ export default function LocalWorkbench({
                   onPermissionModeChange={c.setDraftPermissionMode}
                   relayReady={c.relayReady}
                   relayHint={c.relayHint}
-                  advancedGoal={c.goal}
-                  onAdvancedGoalChange={c.setGoal}
-                  onAdvancedCreate={() => void c.create()}
-                  canAdvancedCreate={Boolean(c.canCreate && !c.busy)}
                   onOpenConfig={c.openConfig}
                   recentSessions={c.sessions}
                   onSelectRecent={selectSessionAndMark}

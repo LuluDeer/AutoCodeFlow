@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useId, useMemo, useRef } from 'react';
 import { Table,
   Button,
   Input,
@@ -13,7 +13,7 @@ import { Table,
 import type { TablePaginationConfig } from 'antd';
 import { message } from '../utils/toast';
 import {
-  SearchOutlined, FilterOutlined, ReloadOutlined,
+  SearchOutlined, FilterOutlined, ReloadOutlined, DownOutlined, UpOutlined,
   SwapOutlined, DownloadOutlined, LeftOutlined, RightOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -92,6 +92,7 @@ import ExecMobileCard from './executions/mobileCards';
 import '../styles/list-pages-v5.css';
 // Round4-B 三页页面级精修（表格密度 / 工具条分组 / 移动卡片节奏）
 import './task-list/list-slice.css';
+import './lists-hierarchy.css';
 
 const { RangePicker } = DatePicker;
 
@@ -294,6 +295,8 @@ export default function ExecutionsPage() {
   const [executorFilter, setExecutorFilter] = useState(() => searchParams.get('executor') || '');
   const [runtimeFilter, setRuntimeFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('runtime'), RUNTIME_PARAM_VALUES));
   const [triggerTypeFilter, setTriggerTypeFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('triggerType'), TRIGGER_TYPE_PARAM_VALUES));
+  const advancedId = useId();
+  const [advancedOpen, setAdvancedOpen] = useState(!!(runtimeFilter || triggerTypeFilter || executorFilter));
   // 时间范围从 URL 起止 ISO 串还原（P2-2 起纳入深链）；任一时刻非法/缺失则回落空区间。
   // 兼容 Dashboard 失败卡/窗口卡传来的 from/to（summary 的 30 天窗口）——
   // 深链口径必须与 Dashboard「近 30 天」一致，否则卡片 N 与列表 total 对不上。
@@ -813,11 +816,9 @@ export default function ExecutionsPage() {
     [t, presetAnchor],
   );
 
-  // VISUAL（列表页 V5）：三页统一骨架——页头 → 页级计数 → 一张面板（卡头 + 工具条
-  // + 贴边表格 + 底栏分页）。8 个筛选控件不再铺在页头下面当一排裸控件：它们收进
-  // 所属面板的 cx-toolbar，与所过滤的表格同卡；保存视图与分页模式收在同一行右侧。
+  // 次级筛选收起后仍回显有效条件，包括视图回填、浏览器前进后退写入的值。
   return (
-    <div className="cx-page cx-list-page">
+    <div className="cx-page cx-list-page exec-history">
       {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，刷新进 extra） */}
       <PageHeader
         title={t('execs.title')}
@@ -827,6 +828,7 @@ export default function ExecutionsPage() {
             {/* 审计 P2：导出当前筛选结果的当前页为 CSV（空页禁用，无可导内容）。
                 ⚠️ 语义**保持不变**：仍只导这一页。全量导出是右边那个独立按钮。 */}
             <Button
+              type="text"
               icon={<DownloadOutlined />}
               disabled={executions.length === 0}
               onClick={handleExportCsv}
@@ -844,6 +846,7 @@ export default function ExecutionsPage() {
               {/* 禁用按钮不触发鼠标事件 → 包一层 span 让 Tooltip 仍能提示 */}
               <span>
                 <Button
+                  type="text"
                   icon={<DownloadOutlined />}
                   loading={exportingAll}
                   disabled={!isAdmin || exportingAll}
@@ -890,11 +893,11 @@ export default function ExecutionsPage() {
           type="warning"
           showIcon
           data-testid="execs-failure-buckets"
-          title={t('execs.failureBuckets.title', {
-            total: failureBuckets.reduce((n, b) => n + b.count, 0),
-          })}
-          description={
+          title={
             <Space size={8} wrap>
+              <strong>{t('execs.failureBuckets.title', {
+                total: failureBuckets.reduce((n, b) => n + b.count, 0),
+              })}</strong>
               {failureBuckets.map((b) => (
                 <Tag key={b.reason} color={b.reason === 'unknown' ? 'default' : 'red'}>
                   {failureReasonLabel(b.reason, t)} × {b.count}
@@ -905,13 +908,102 @@ export default function ExecutionsPage() {
         />
       )}
 
-      <section className="cx-card lpx-panel" data-testid="executions-panel">
-        <div className="cx-card-head">
-          <div>
-            <h2 className="cx-card-title">{t('nav.executions')}</h2>
+      <section className="cx-card lpx-panel" data-testid="executions-panel" aria-label={t('nav.executions')}>
+        <div className="cx-toolbar" data-testid="executions-toolbar">
+          <div className="cx-toolbar-row exec-filters">
+            <Input
+              className="cx-toolbar-search"
+              aria-label={t('execs.searchPlaceholder')}
+              placeholder={t('execs.searchPlaceholder')}
+              prefix={<SearchOutlined />}
+              value={search}
+              // §2.1：筛选变化必须同时重置游标栈（原因见 resetCursorStack 注释）。
+              onChange={e => { setSearch(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
+              allowClear
+            />
+            <Select
+              mode="multiple"
+              aria-label={t('execs.statusAll')}
+              placeholder={t('execs.statusAll')}
+              allowClear
+              value={selectValueFor(statuses)}
+              onChange={(v) => {
+                setStatuses((v as string[]).map(String));
+                setPage(1);
+                resetCursorStack(stablePaging);
+              }}
+              options={[
+                { value: 'pending',   label: t('execs.status.pending') },
+                { value: 'running',   label: t('execs.status.running') },
+                { value: 'waiting',   label: t('execs.status.waiting') },
+                { value: 'success',   label: t('execs.status.success') },
+                { value: 'failed',    label: t('execs.status.failed') },
+                { value: 'timeout',   label: t('execs.status.timeout') },
+                { value: 'killed',    label: t('execs.status.killed') },
+                { value: 'cancelled', label: t('execs.status.cancelled') },
+              ]}
+            />
+            <RangePicker
+              showTime
+              format="MM-DD HH:mm"
+              presets={timePresets}
+              placeholder={[t('execs.timeStart'), t('execs.timeEnd')]}
+              value={timeRange}
+              onOpenChange={(open) => { if (open) setPresetAnchor(dayjs()); }}
+              onChange={val => { setTimeRange(val as [Dayjs, Dayjs] | null); setPage(1); resetCursorStack(stablePaging); }}
+            />
+            <div className="exec-filter-actions">
+              <Button type="text" icon={<FilterOutlined aria-hidden />} aria-expanded={advancedOpen}
+                aria-controls={advancedId} onClick={() => setAdvancedOpen(open => !open)}>
+                {t('execs.moreFilters')}
+                {advancedOpen ? <UpOutlined aria-hidden /> : <DownOutlined aria-hidden />}
+              </Button>
+              {hasFilters && <Button type="link" onClick={clearFilters}>{t('execs.clearFilters')}</Button>}
+            </div>
           </div>
-          <div className="cx-card-tools">
-            {/* COLSET：列设置入口（显隐 + 顺序 + 重置默认）。移动端卡片视图无列概念。 */}
+          <div id={advancedId} className="exec-secondary" hidden={!advancedOpen}>
+            <Select
+              aria-label={t('execs.runtimeAll')}
+              placeholder={t('execs.runtimeAll')}
+              allowClear
+              value={runtimeFilter}
+              onChange={v => { setRuntimeFilter(v); setPage(1); resetCursorStack(stablePaging); }}
+              options={Object.keys(RUNTIME_T_KEYS).map(v => ({ value: v, label: runtimeLabel(v, t) }))}
+            />
+            <Select
+              aria-label={t('execs.triggerAll')}
+              placeholder={t('execs.triggerAll')}
+              allowClear
+              value={triggerTypeFilter}
+              onChange={v => { setTriggerTypeFilter(v); setPage(1); resetCursorStack(stablePaging); }}
+              options={TRIGGER_OPTIONS.map(v => ({ value: v, label: triggerLabel(v, t) }))}
+            />
+            <Input
+              aria-label={t('execs.executorPlaceholder')}
+              placeholder={t('execs.executorPlaceholder')}
+              value={executorFilter}
+              onChange={e => { setExecutorFilter(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
+              allowClear
+            />
+          </div>
+          {!advancedOpen && (runtimeFilter || triggerTypeFilter || executorFilter) && (
+            <div className="exec-active-filters">
+              {runtimeFilter && <Tag>{runtimeLabel(runtimeFilter, t)}</Tag>}
+              {triggerTypeFilter && <Tag>{triggerLabel(triggerTypeFilter, t)}</Tag>}
+              {executorFilter && <Tag>{t('execs.executorPlaceholder')}: {executorFilter}</Tag>}
+            </div>
+          )}
+          <div className="exec-view-tools">
+            <SavedViewsBar
+              views={execViews.views}
+              activeId={execViews.activeId}
+              onSave={saveExecView}
+              onRename={(id, name) => execViews.rename(id, name)}
+              onRemove={execViews.remove}
+              onApply={applyExecView}
+              onClearActive={() => execViews.activate(null)}
+            />
+            <PagingModePopover stablePaging={stablePaging} onChange={toggleStablePaging} />
             {!isMobile && (
               <ColumnSettingsPopover
                 buttonTestId="executions-column-settings"
@@ -927,112 +1019,9 @@ export default function ExecutionsPage() {
           </div>
         </div>
 
-        <div className="cx-toolbar" data-testid="executions-toolbar">
-          {/* 第 1 行：搜索 + 状态 / 运行时 / 触发方式 + 执行器 + 清除；右侧分页模式 */}
-          <div className="cx-toolbar-row">
-            <Input
-              className="cx-toolbar-search"
-              placeholder={t('execs.searchPlaceholder')}
-              prefix={<SearchOutlined />}
-              value={search}
-              // §2.1：筛选变化必须同时重置游标栈（原因见 resetCursorStack 注释）。
-              onChange={e => { setSearch(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
-              allowClear
-            />
-            <Select
-              mode="multiple"
-              placeholder={t('execs.statusAll')}
-              allowClear
-              style={{ width: 188 }}
-              value={selectValueFor(statuses)}
-              onChange={(v) => {
-                setStatuses((v as string[]).map(String));
-                setPage(1);
-                resetCursorStack(stablePaging);
-              }}
-              suffix={<FilterOutlined />}
-              maxTagCount="responsive"
-              options={[
-                { value: 'pending',   label: t('execs.status.pending') },
-                { value: 'running',   label: t('execs.status.running') },
-                { value: 'waiting',   label: t('execs.status.waiting') },
-                { value: 'success',   label: t('execs.status.success') },
-                { value: 'failed',    label: t('execs.status.failed') },
-                { value: 'timeout',   label: t('execs.status.timeout') },
-                { value: 'killed',    label: t('execs.status.killed') },
-                { value: 'cancelled', label: t('execs.status.cancelled') },
-              ]}
-            />
-            <Select
-              placeholder={t('execs.runtimeAll')}
-              allowClear
-              style={{ width: 132 }}
-              value={runtimeFilter}
-              onChange={v => { setRuntimeFilter(v); setPage(1); resetCursorStack(stablePaging); }}
-              suffix={<FilterOutlined />}
-              options={Object.keys(RUNTIME_T_KEYS).map(v => ({ value: v, label: runtimeLabel(v, t) }))}
-            />
-            <Select
-              placeholder={t('execs.triggerAll')}
-              allowClear
-              style={{ width: 148 }}
-              value={triggerTypeFilter}
-              onChange={v => { setTriggerTypeFilter(v); setPage(1); resetCursorStack(stablePaging); }}
-              suffix={<FilterOutlined />}
-              options={TRIGGER_OPTIONS.map(v => ({ value: v, label: triggerLabel(v, t) }))}
-            />
-            <Input
-              placeholder={t('execs.executorPlaceholder')}
-              value={executorFilter}
-              onChange={e => { setExecutorFilter(e.target.value); setPage(1); resetCursorStack(stablePaging); }}
-              allowClear
-              style={{ width: 164 }}
-            />
-            {hasFilters && (
-              <Button size="small" onClick={clearFilters}>{t('execs.clearFilters')}</Button>
-            )}
-            <span className="cx-toolbar-spacer" />
-            {/* 保存视图与翻页模式同组，避免第二行孤立换行。 */}
-            <SavedViewsBar
-              views={execViews.views}
-              activeId={execViews.activeId}
-              onSave={saveExecView}
-              onRename={(id, name) => execViews.rename(id, name)}
-              onRemove={execViews.remove}
-              onApply={applyExecView}
-              onClearActive={() => execViews.activate(null)}
-            />
-            {/* 游标分页能力保留，但入口收敛为高级说明，不再占筛选栏主视觉 */}
-            <PagingModePopover stablePaging={stablePaging} onChange={toggleStablePaging} />
-          </div>
-
-          {/* 第 2 行：时间窗口 */}
-          <div className="cx-toolbar-row">
-            {/* 快捷区间定义见上方 timePresets：时刻粒度与手选一致，预设只是少点几下。 */}
-            <RangePicker
-              showTime
-              format="MM-DD HH:mm"
-              presets={timePresets}
-              placeholder={[t('execs.timeStart'), t('execs.timeEnd')]}
-              value={timeRange}
-              // W4：展开即把锚点刷新为「此刻」，预设窗口永远相对当前时刻（长时间
-              // 挂机不重渲也不会给出过期窗口）。
-              onOpenChange={(open) => {
-                if (open) setPresetAnchor(dayjs());
-              }}
-              onChange={val => { setTimeRange(val as [Dayjs, Dayjs] | null); setPage(1); resetCursorStack(stablePaging); }}
-              style={{ width: 300 }}
-            />
-          </div>
-        </div>
-
         {/* 选中态操作条：与工具条同色系，不再挤在筛选行里把两大组控件混在一起 */}
         {selectedIds.length > 0 && (
           <div className="lpx-bulkbar">
-            <span className="lpx-bulkbar-label">
-              <SwapOutlined />
-              {t('execs.compare', { count: selectedIds.length })}
-            </span>
             <Button
               icon={<SwapOutlined />}
               type="primary"

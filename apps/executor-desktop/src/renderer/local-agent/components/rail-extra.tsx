@@ -42,7 +42,6 @@ export function UnreadChip({ active, count, onToggle }: {
       data-testid="wb-status-filter-unread"
       aria-label={`${rt('rail.filter.unread')} ${count}`}
       aria-pressed={active}
-      tabIndex={active ? 0 : -1}
       onClick={onToggle}
     >
       <span
@@ -336,7 +335,7 @@ export function ArchivePanel({ sessions, selected, busy, onToggle, onRestore, on
       </div>
       <div className="flex items-center gap-1.5 rounded-md border border-border-subtle bg-subtle/40 px-2 py-1">
         <span className="min-w-0 flex-1 text-ui-xs text-fg-muted">
-          {visibleSelected.length === 0 ? rt('rail.archive.empty') : rt('rail.archive.selected', visibleSelected.length)}
+          {rt('rail.archive.selected', visibleSelected.length)}
         </span>
         <Button
           type="button"

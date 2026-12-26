@@ -266,9 +266,9 @@ export default function ClonesPanel({
         value={ownerQuery}
         onChange={(event) => onOwnerQueryChange(event.target.value)}
       />
-      <Tooltip title={t('workbench.action.retry')}>
+      <Tooltip title={t('workbench.cockpit.refresh')}>
         <Button
-          aria-label={t('workbench.action.retry')}
+          aria-label={t('workbench.cockpit.refresh')}
           icon={<ReloadOutlined aria-hidden />}
           data-testid="cockpit-clone-refresh"
           loading={loading}
@@ -302,9 +302,7 @@ export default function ClonesPanel({
       <Empty
         image={Empty.PRESENTED_IMAGE_SIMPLE}
         description={t('workbench.cockpit.clone.selectEmployee')}
-      >
-        <Button onClick={() => void loadEmployees()}>{t('workbench.action.retry')}</Button>
-      </Empty>
+      />
     );
 
   return (

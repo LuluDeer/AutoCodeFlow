@@ -17,6 +17,7 @@
  */
 import {
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -29,12 +30,14 @@ import {
   Input,
   Popconfirm,
   Popover,
+  Select,
   Space,
   Tag,
   Tooltip,
   Typography,
 } from 'antd';
 import {
+  ClockCircleOutlined,
   DownOutlined,
   PaperClipOutlined,
   SendOutlined,
@@ -55,7 +58,7 @@ import { recordPromptHistory } from './prompt-library/prompt-library';
 
 /**
  * Prompt-first composer: auto-growing textarea, Enter to send / Shift+Enter
- * newline, optional cadence chips, key-value builder, and local file staging.
+ * newline, optional cadence picker, key-value builder, and local file staging.
  *
  * 当前 POST /workbench/chat-sessions 与 POST /workbench/sessions/:id/messages
  * 的后端 DTO 只有 prompt/content，没有可消费的附件正文字段；浏览器读取的
@@ -72,17 +75,6 @@ const CADENCES: ComposerCadence[] = [
   'weekly',
   'monthly',
 ];
-
-/**
- * AR-04（R374）：频次 chip 的点击盒下限 24×24。
- *
- * `styles/workbench-v5.css` 把 `.cxwb-chip-btn` 压到 `height: 22px`（hero 底栏
- * 与 ≤1360px 紧凑档各写了一次），真 Chromium 实测 38×22 / 51×22——低于
- * 24px 最小点击目标。这里用**内联** minHeight/height 抬到 24（内联优先于类），
- * 不动那份样式表（它有 hero / ≤1360 / ≤768 多档，改一处会牵动底栏换行）。
- * 只改高度不改横向 padding：chip 宽度不变，1024/1440 底栏换行行为不受影响。
- */
-const CADENCE_CHIP_HIT_STYLE = { height: 24, minHeight: 24 } as const;
 
 export const WORKBENCH_ATTACHMENT_MAX_BYTES = 1024 * 1024;
 export const WORKBENCH_ATTACHMENT_TOTAL_BYTES = 4 * 1024 * 1024;
@@ -255,7 +247,7 @@ function cadenceLabel(
 }
 
 /**
- * 底栏宽度够放「更多/附件/频次/发送」时才把频次 chips 放底栏；
+ * 底栏宽度够放「更多/附件/频次/发送」时才把频次选择器放底栏；
  * 窄屏（<1280，含两栏平板与手机）收进「更多选项」面板，保证底栏单行。
  */
 function useWideFooter(): boolean {
@@ -343,23 +335,44 @@ export default function WorkbenchComposer({
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<ComponentRef<typeof Input.TextArea>>(null);
+  const enterHintId = useId();
+  const showStarterHint = hero && !textOnly && !disabled && !sending && !running;
   const replaceableExample = useRef(false);
+  const pendingCaret = useRef<number | null>(null);
   const lastSeedTokenRef = useRef(seedToken);
   const submittingRef = useRef(false);
+
+  // 等受控值提交到 textarea 后再落光标，长草稿同时露出末行；不延迟抢回后续焦点。
+  const focusDraft = (position: number) => {
+    const node = inputRef.current?.resizableTextArea?.textArea;
+    if (!node || node.disabled) return;
+    node.focus({ preventScroll: true });
+    node.setSelectionRange(position, position);
+    if (position >= node.value.length) node.scrollTop = node.scrollHeight;
+    node.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  };
+
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null) return;
+    focusDraft(pendingCaret.current);
+    pendingCaret.current = null;
+  }, [prompt]);
 
   useImperativeHandle(
     insertExampleRef,
     () => (example: string) => {
       if (disabled || sending || running || textOnly || submittingRef.current)
         return;
-      if (!prompt || replaceableExample.current) {
-        setPrompt(example);
-        replaceableExample.current = true;
-      } else if (!prompt.trimEnd().endsWith(example)) {
-        const separator = prompt.endsWith('\n') ? '' : '\n';
-        setPrompt(prompt + separator + example);
+      const replace = !prompt || replaceableExample.current;
+      if (prompt === example || (!replace && prompt.trimEnd().endsWith(example))) {
+        focusDraft(prompt.length);
+        return;
       }
-      inputRef.current?.focus({ cursor: 'end' });
+      const separator = prompt.endsWith('\n') ? '' : '\n';
+      const next = replace ? example : prompt + separator + example;
+      replaceableExample.current = replace;
+      pendingCaret.current = next.length;
+      setPrompt(next);
     },
     [disabled, prompt, running, sending, textOnly],
   );
@@ -579,20 +592,17 @@ export default function WorkbenchComposer({
   // R40-S8：常用语/历史填入草稿——优先插入光标处；无原生 textarea 引用时追加到末尾。
   // 只改草稿，不自动发送。
   const insertTextAtCursor = (text: string) => {
+    if (disabled || sending || submittingRef.current) return;
+    replaceableExample.current = false;
     const node = inputRef.current?.resizableTextArea?.textArea;
-    if (node) {
-      const start = node.selectionStart ?? prompt.length;
-      const end = node.selectionEnd ?? prompt.length;
-      setPrompt(prompt.slice(0, start) + text + prompt.slice(end));
-      requestAnimationFrame(() => {
-        inputRef.current?.focus();
-        const pos = start + text.length;
-        node.setSelectionRange(pos, pos);
-      });
-    } else {
-      setPrompt(prompt + (prompt ? '\n' : '') + text);
-      inputRef.current?.focus({ cursor: 'end' });
-    }
+    const start = node?.selectionStart ?? prompt.length;
+    const end = node?.selectionEnd ?? prompt.length;
+    const inserted = !node && prompt ? `\n${text}` : text;
+    const next = prompt.slice(0, start) + inserted + prompt.slice(end);
+    const caret = start + inserted.length;
+    if (next === prompt) return focusDraft(caret);
+    pendingCaret.current = caret;
+    setPrompt(next);
   };
 
   const kvEditor = (
@@ -683,30 +693,23 @@ export default function WorkbenchComposer({
   );
 
   const wideFooter = useWideFooter();
-
-  const cadenceGroup = (
-    <div
-      className="cxwb-cadence"
-      role="group"
+  const cadenceInFooter = hero && wideFooter;
+  const cadencePicker = (
+    <Select<ComposerCadence>
+      data-testid="workbench-cadence"
+      className={`cxwb-cadence-select${cadence !== 'once' ? ' cxwb-cadence-select--active' : ''}`}
+      classNames={{ popup: { root: 'cxwb-cadence-popup' } }}
       aria-label={t('workbench.field.cadence')}
-    >
-      {CADENCES.map((value) => (
-        <Button
-          key={value}
-          size="small"
-          type="text"
-          className="cxwb-chip-btn"
-          // AR-04：24px 点击盒（见 CADENCE_CHIP_HIT_STYLE）。可访问名 = 按钮文字
-          // （单次/每小时/…），组名由外层 role="group" aria-label 提供。
-          style={CADENCE_CHIP_HIT_STYLE}
-          aria-pressed={cadence === value}
-          onClick={() => setCadence(value)}
-          disabled={disabled}
-        >
-          {cadenceLabel(t, value)}
-        </Button>
-      ))}
-    </div>
+      size="small"
+      variant="borderless"
+      prefix={<ClockCircleOutlined aria-hidden />}
+      value={cadence}
+      options={CADENCES.map((value) => ({ value, label: cadenceLabel(t, value) }))}
+      onChange={setCadence}
+      disabled={disabled || sending}
+      virtual={false}
+      popupMatchSelectWidth={140}
+    />
   );
 
   const fileInput = (
@@ -724,7 +727,7 @@ export default function WorkbenchComposer({
     />
   );
 
-  return (
+  const composer = (
     <div
       className={`cxwb-composer wb-ux-composer${hero ? ' cxwb-composer--hero' : ''}`}
       data-testid="workbench-composer"
@@ -732,16 +735,19 @@ export default function WorkbenchComposer({
       <Input.TextArea
         ref={inputRef}
         className="cxwb-composer-textarea"
+        aria-label={t('workbench.composer.placeholder')}
+        aria-describedby={showStarterHint ? enterHintId : undefined}
         value={prompt}
         onChange={(e) => {
           replaceableExample.current = false;
           setPrompt(e.target.value);
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            void submit();
-          }
+          if (e.key !== 'Enter' || e.shiftKey) return;
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+          e.preventDefault();
+          // 长按 Enter 激活示例时，后续重复按键已落到输入框，不应直接发送。
+          if (!e.repeat) void submit();
         }}
         placeholder={t('workbench.composer.placeholder')}
         autoSize={{ minRows: hero ? 3 : 2, maxRows: 8 }}
@@ -826,7 +832,7 @@ export default function WorkbenchComposer({
               {t('workbench.params.button')}
             </Button>
           </Popover>
-          {hero && wideFooter ? null : cadenceGroup}
+          {cadenceInFooter ? null : cadencePicker}
           {fileInput}
         </div>
       ) : null}
@@ -874,7 +880,7 @@ export default function WorkbenchComposer({
           {!textOnly ? (
             <PromptLibraryPopover onInsert={insertTextAtCursor} />
           ) : null}
-          {!textOnly && hero && wideFooter ? cadenceGroup : null}
+          {!textOnly && cadenceInFooter ? cadencePicker : null}
         </div>
 
         <div className="cxwb-composer-right">
@@ -890,7 +896,7 @@ export default function WorkbenchComposer({
             >
               {t('workbench.composer.disabledHint')}
             </Text>
-          ) : (
+          ) : showStarterHint ? null : (
             <span className="cxwb-composer-hint">
               {t('workbench.composer.enterHint')}
             </span>
@@ -913,5 +919,16 @@ export default function WorkbenchComposer({
 
       {!textOnly && !moreOpen ? fileInput : null}
     </div>
+  );
+
+  return (
+    <>
+      {composer}
+      {showStarterHint ? (
+        <span id={enterHintId} className="cxwb-starter-hint">
+          {t('workbench.composer.enterHint')}
+        </span>
+      ) : null}
+    </>
   );
 }

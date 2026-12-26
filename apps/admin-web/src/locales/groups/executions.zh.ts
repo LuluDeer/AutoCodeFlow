@@ -67,6 +67,7 @@ export default {
   'execs.killConfirm': '确认终止此执行？',
   'execs.killConfirmRunningDesc': '终止后执行将中断且不可恢复。',
   'execs.killConfirmWaitingDesc': '该执行正在互斥排队中。终止会将其从队列移除，且不再自动运行。',
+  'execs.moreFilters': '更多筛选',
   'execs.pager.next': '下一页',
   'execs.pager.prev': '上一页',
   'execs.range.1h': '最近 1 小时',

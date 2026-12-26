@@ -1,0 +1,189 @@
+/* 本地列表层级：工具与内容分组，不改变共享表格、卡片或主题。 */
+.exec-history .cx-toolbar {
+  background: var(--cx-surface);
+}
+
+.exec-history .exec-filters,
+.exec-history .exec-secondary:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(164px, .7fr) minmax(280px, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.exec-history .exec-secondary:not([hidden]) {
+  grid-template-columns: repeat(2, minmax(0, 180px)) minmax(0, 280px);
+}
+
+.exec-history .exec-filters > :not(.exec-filter-actions),
+.exec-history .exec-secondary > * {
+  width: 100%;
+  min-width: 0;
+}
+
+.exec-history .exec-filter-actions,
+.exec-history .exec-view-tools,
+.exec-history .exec-active-filters,
+.inbox-list .inbox-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.exec-history .exec-filter-actions .ant-btn {
+  padding-inline: 8px;
+}
+
+.exec-history .exec-view-tools .lpx-views {
+  margin-inline-end: auto;
+}
+
+.exec-history .exec-active-filters .ant-tag,
+.inbox-list .inbox-scope .ant-tag {
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 共享表格把测宽行也加了 12px 上下留白，需保留测宽但不占可见行高。 */
+.exec-history .lpx-panel .ant-table-tbody > tr.ant-table-measure-row > td {
+  padding: 0 !important;
+  border: 0;
+}
+
+.exec-history .lpx-panel .ant-table-thead > tr > th,
+.exec-history .lpx-panel .ant-table-tbody > tr > td {
+  padding: 10px 12px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.exec-history .lpx-card-title {
+  flex: 1;
+}
+
+.exec-history .lpx-card-meta,
+.exec-history .lpx-card-error {
+  overflow-wrap: anywhere;
+}
+
+.inbox-list .inbox-filters {
+  justify-content: space-between;
+}
+
+.inbox-list .qp-filterbar .ant-segmented-item-label {
+  padding-inline: 12px;
+  line-height: 30px;
+  font-size: 13px;
+}
+
+.inbox-list .qp-section .cx-section-head {
+  justify-content: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0;
+  gap: 6px;
+}
+
+.inbox-list .qp-section--empty {
+  align-items: center;
+}
+
+.inbox-list .qp-section-hint,
+.inbox-list .qp-row-sub {
+  margin: 0;
+}
+
+.inbox-list .qp-row-title {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  color: var(--cx-ink);
+}
+
+.inbox-list .qp-row-sub,
+.inbox-list .qp-row-time,
+.inbox-list .qp-count {
+  color: var(--cx-ink-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.inbox-list .qp-row-sub {
+  display: block;
+  overflow: visible;
+}
+
+.inbox-list .qp-row-actions .ant-space {
+  column-gap: 10px !important;
+}
+
+.inbox-list .qp-row-actions .qp-act-link {
+  margin: 0;
+  color: var(--cx-accent-ink);
+}
+
+@media (max-width: 1150px) {
+  .exec-history .exec-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 819px) {
+  .exec-history .exec-secondary:not([hidden]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .exec-history .exec-secondary .ant-input-affix-wrapper {
+    grid-column: 1 / -1;
+  }
+
+  .inbox-list .inbox-filters .qp-filterbar {
+    width: 100%;
+  }
+
+  .inbox-list .qp-filterbar .ant-segmented-item {
+    flex: 1;
+  }
+
+  .inbox-list .qp-filterbar .ant-segmented-item-label {
+    justify-content: center;
+    min-height: 36px;
+    padding-inline: 4px;
+  }
+
+  .inbox-list .inbox-filters .ant-input-affix-wrapper,
+  .exec-history .cx-toolbar .ant-input-affix-wrapper {
+    align-items: center;
+  }
+
+  .inbox-list .qp-row-actions .qp-act-link {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 660px) {
+  .exec-history .exec-filters .ant-picker,
+  .exec-history .exec-filter-actions {
+    grid-column: 1 / -1;
+  }
+
+  .exec-history .exec-filter-actions {
+    justify-content: space-between;
+  }
+
+  /* 390 下视图、保存、翻页共一排；编辑视图或英文长标签仍可自然换行。 */
+  .exec-history .exec-view-tools,
+  .exec-history .exec-view-tools .lpx-views {
+    gap: 4px;
+  }
+
+  .exec-history .exec-view-tools .lpx-views .ant-select {
+    min-width: 120px !important;
+    max-width: 100%;
+  }
+
+  .exec-history .exec-view-tools .ant-btn {
+    padding-inline: 4px;
+    gap: 4px;
+  }
+}
